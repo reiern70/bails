@@ -12,7 +12,8 @@
 				"tabindex": { "required": false, "values": ["-1"] },
 				"data-dt-selection": { "required": false, "values": ["one"] },
 				"data-dt-selected-class": { "required": false, "server": "value" },
-				"data-dt-fill": { "required": false, "values": [""] }
+				"data-dt-fill": { "required": false, "values": [""] },
+				"aria-busy": { "required": false, "values": ["true"] }
 			}
 		},
 		{
@@ -401,7 +402,10 @@
 			"in": "actions",
 			"selector": ".ant-data-table-selection-count",
 			"look": "table-selection-count",
-			"classes": ["ant-data-table-selection-count"]
+			"classes": ["ant-data-table-selection-count"],
+			"attributes": {
+				"hidden": { "required": false, "values": [""] }
+			}
 		},
 		{
 			"name": "selection-count-label",
@@ -593,6 +597,80 @@
 			"attributes": {
 				"data-dt-width": { "required": false, "server": "value", "pattern": "^(\\d{1,3}(\\.\\d{1,6})?%|\\d{1,4}(\\.\\d{1,4})?(px|rem|em))$" }
 			}
+		},
+		{
+			"name": "busy",
+			"selector": "table[data-antilia-table][aria-busy=\"true\"]",
+			"attributes": {
+				"data-antilia-table": { "required": true },
+				"aria-busy": { "required": true, "values": ["true"] }
+			}
+		},
+		{
+			"name": "row-template",
+			"in": "root",
+			"selector": ":scope > tbody > template.ant-data-table-row-template, :scope > tbody > tr.ant-data-table-body-row > td .ant-data-table-body > table > tbody > template.ant-data-table-row-template",
+			"classes": ["ant-data-table-row-template"],
+			"attributes": {
+				"data-dt-rows": { "required": true, "server": "url" },
+				"data-dt-first": { "required": true, "pattern": "^\\d{1,15}$" },
+				"data-dt-count": { "required": true, "pattern": "^([1-9]\\d{0,2}|1000)$" },
+				"data-dt-item-count": { "required": true, "pattern": "^\\d{1,15}$" },
+				"data-dt-recount": { "required": false, "server": "value" },
+				"data-dt-poll": { "required": false, "pattern": "^[1-9]\\d{3,6}$" }
+			}
+		},
+		{
+			"name": "template-row",
+			"in": "row-template",
+			"selector": "tr"
+		},
+		{
+			"name": "template-field",
+			"in": "template-row",
+			"selector": "[data-dt-field]",
+			"attributes": {
+				"data-dt-field": { "required": true, "server": "value" }
+			}
+		},
+		{
+			"name": "row-field",
+			"in": "row",
+			"selector": "[data-dt-field]",
+			"attributes": {
+				"data-dt-field": { "required": true, "server": "value" }
+			}
+		},
+		{
+			"name": "footer-field",
+			"in": "footer",
+			"selector": "[data-dt-field]",
+			"attributes": {
+				"data-dt-field": { "required": true, "server": "value" }
+			}
+		},
+		{
+			"name": "rows-error",
+			"in": "root",
+			"selector": ":scope > tfoot > tr.ant-data-table-rows-error",
+			"classes": ["ant-data-table-rows-error"],
+			"attributes": {
+				"hidden": { "required": false, "values": [""] }
+			}
+		},
+		{
+			"name": "rows-error-text",
+			"in": "rows-error",
+			"selector": ":scope > td[role=\"alert\"]",
+			"attributes": {
+				"role": { "required": true, "values": ["alert"] },
+				"colspan": { "required": true, "server": "value" }
+			}
+		},
+		{
+			"name": "rows-error-shown",
+			"in": "root",
+			"selector": ":scope > tfoot > tr.ant-data-table-rows-error:not([hidden])"
 		}
 	],
 	"states": {
@@ -778,6 +856,46 @@
 			"required": false,
 			"parts": ["root", "overlay", "columns", "column", "headers", "row", "footer"],
 			"absent": ["navigation-row", "body-row"]
+		},
+		"json-paged": {
+			"fixtures": ["json-paged.html"],
+			"required": false,
+			"parts": ["root", "navigation-row", "navigation", "paging", "navigator-label", "label", "navigator",
+				"first", "previous", "next", "last", "headers", "selection-header", "select-page", "header", "unsorted",
+				"sort", "sort-title", "sort-arrows", "row", "row-selection", "row-select", "row-action", "row-field",
+				"row-selected", "select-page-some", "action-disabled", "row-template", "template-row", "template-field",
+				"footer", "footer-field", "rows-error", "rows-error-text", "previous-disabled"],
+			"absent": ["busy", "rows-error-shown", "refocused", "next-disabled", "select-page-all", "more"],
+			"texts": { "label": "Showing 1 to 3 of 900" }
+		},
+		"json-loading": {
+			"fixtures": ["json-loading.html"],
+			"required": false,
+			"parts": ["root", "busy", "navigation-row", "navigation", "paging", "navigator-label", "label", "navigator",
+				"first", "previous", "next", "last", "headers", "selection-header", "select-page", "header", "unsorted",
+				"sort", "sort-title", "sort-arrows", "row-template", "template-row", "template-field", "footer",
+				"footer-field", "rows-error", "rows-error-text"],
+			"absent": ["row", "rows-error-shown", "more"]
+		},
+		"json-empty": {
+			"fixtures": ["json-empty.html"],
+			"required": false,
+			"parts": ["root", "navigation-row", "navigation", "paging", "navigator-label", "label", "navigator",
+				"first", "previous", "next", "last", "headers", "selection-header", "select-page", "header", "unsorted",
+				"sort", "sort-title", "sort-arrows", "row-template", "template-row", "template-field", "footer",
+				"footer-field", "rows-error", "rows-error-text", "previous-disabled", "next-disabled"],
+			"absent": ["busy", "row", "rows-error-shown", "more"],
+			"texts": { "label": "No Records Found" }
+		},
+		"json-error": {
+			"fixtures": ["json-error.html"],
+			"required": false,
+			"parts": ["root", "navigation-row", "navigation", "paging", "navigator-label", "label", "navigator",
+				"first", "previous", "next", "last", "headers", "selection-header", "select-page", "header", "unsorted",
+				"sort", "sort-title", "sort-arrows", "row", "row-selection", "row-select", "row-action", "row-field",
+				"row-selected", "select-page-some", "action-disabled", "row-template", "template-row", "template-field",
+				"footer", "footer-field", "rows-error", "rows-error-text", "rows-error-shown"],
+			"absent": ["busy", "more"]
 		}
 	},
 	"events": [
@@ -791,6 +909,10 @@
 		{
 			"name": "antilia-table-top",
 			"fields": ["id"]
+		},
+		{
+			"name": "antilia-table-rows",
+			"fields": ["id", "answer", "row"]
 		}
 	]
 }

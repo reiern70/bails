@@ -1,6 +1,7 @@
 <form class="antilia-wizard" method="post" id="wizard">
-<div class="antilia-wizard-header"><div class="antilia-wizard-title" role="heading" aria-level="2" tabindex="-1" id="wizard-title">Plan</div></div>
+<button type="submit" class="antilia-wizard-title-hidden" aria-hidden="true" name="next" tabindex="-1"></button>
+<div class="antilia-wizard-header"><div class="antilia-wizard-title" aria-level="2" id="wizard-title" role="heading" tabindex="-1">Plan</div></div>
 <div class="antilia-wizard-feedback" id="wizard-feedback"></div>
-<div class="antilia-wizard-body" role="group" aria-labelledby="wizard-title"><button type="submit" class="antilia-wizard-title-hidden" tabindex="-1" aria-hidden="true" name="next"></button><div><p>What you take.</p></div></div>
-<div class="antilia-wizard-buttons antilia-wizard-buttons-bottom"><button type="submit" class="ant-button antilia-wizard-previous" name="previous">Previous</button><button type="submit" class="ant-button ant-button--primary antilia-wizard-next" name="next">Next</button></div>
+<div class="antilia-wizard-body" aria-labelledby="wizard-title" role="group"><div><p>What you take.</p></div></div>
+<div class="antilia-wizard-buttons antilia-wizard-buttons-bottom"><button type="submit" class="ant-button antilia-wizard-previous" formnovalidate="" name="previous"><span class="ant-button__label">Previous</span></button><button type="submit" class="ant-button ant-button--primary antilia-wizard-next" name="next"><span class="ant-button__label">Next</span></button></div>
 </form>

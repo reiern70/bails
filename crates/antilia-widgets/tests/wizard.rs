@@ -168,10 +168,7 @@ async fn the_wizard_shows_its_first_step_in_its_form() {
         tester.element("wizard:form:body:delivery:street").is_none(),
         "the other steps are not in the page"
     );
-    tester.assert_contains(
-        "<button type=\"submit\" class=\"antilia-wizard-title-hidden\" tabindex=\"-1\" aria-hidden=\"true\" \
-         name=\"next\"></button>",
-    );
+    tester.assert_attribute("wizard:form:default", "name", "next");
     let head: Vec<String> = tester.head().into_iter().map(|item| item.url.to_string()).collect();
     assert!(
         head.iter()
@@ -250,7 +247,7 @@ async fn next_checks_the_step_shown_alone_and_previous_keeps_what_was_typed() {
     assert_eq!(step(&tester), "confirm");
     tester.assert_text("wizard:form:body:confirm:summary", "Ana, 1 Sea Road, Atlantic City");
     assert!(has_button(&tester, "finish") && !has_button(&tester, "next"));
-    tester.assert_contains("aria-hidden=\"true\" name=\"finish\"></button>");
+    tester.assert_attribute("wizard:form:default", "name", "finish");
 
     // Finish runs the handler.
     tester.form("wizard:form").submit_with("finish").await;
@@ -628,12 +625,18 @@ async fn the_markup_of_each_step_keeps_the_contract_of_advanced_widgets() {
         }
         assert_eq!(contract_check(&form(&tester), state), Vec::<String>::new(), "{state}");
     }
+    // Bails lacks the optional states' Cancel, First and Last, buttons above and trail of steps (#408), and the
+    // nested one names its buttons from the outer form (#142, #483).
+    let contract = markup_contract::contract("wizard");
+    let required: Vec<&String> = contract
+        .states
+        .iter()
+        .filter(|(_, state)| state.required)
+        .map(|(name, _)| name)
+        .collect();
     let mut all = states;
     all.sort_unstable();
-    assert!(
-        markup_contract::contract("wizard").states.keys().eq(all),
-        "the contract has a state no step checks"
-    );
+    assert!(required.into_iter().eq(all), "the contract has a state no step checks");
 }
 
 #[tokio::test]

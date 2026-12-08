@@ -355,9 +355,17 @@ impl<S: Send + Sync, C: Children<S>> Component<S> for Wizard<S, C> {
     }
 }
 
-/// The parts of the wizard's form: its title, its messages, its body and its buttons Previous, Next and Finish.
-type Parts<'a, S, C> =
-    wizard_view::Form<Title, FeedbackPanel, Body<'a, S, C>, Button<'a, S, C>, Button<'a, S, C>, Button<'a, S, C>>;
+/// The parts of the wizard's form: its default button, its title, its messages, its body and its buttons Previous,
+/// Next and Finish.
+type Parts<'a, S, C> = wizard_view::Form<
+    DefaultButton<'a, S, C>,
+    Title,
+    FeedbackPanel,
+    Body<'a, S, C>,
+    Button<'a, S, C>,
+    Button<'a, S, C>,
+    Button<'a, S, C>,
+>;
 
 /// The wizard's form, made anew for each render and each event, as the step shown asks.
 struct WizardForm<'a, S, C> {
@@ -374,6 +382,7 @@ impl<'a, S, C: Children<S>> WizardForm<'a, S, C> {
             wizard,
             steps,
             form: Form::new(wizard_view::Form {
+                default: DefaultButton { wizard, steps },
                 title: Title(title),
                 feedback: FeedbackPanel::within_parent(),
                 body: Body { wizard, steps },
@@ -467,7 +476,30 @@ impl<S> Component<S> for Title {
     }
 }
 
-/// The element of the step shown, which holds it, and the default button of the form.
+/// The form's first button, which Enter presses: Next, or Finish on the last step.
+struct DefaultButton<'a, S, C> {
+    wizard: &'a Wizard<S, C>,
+    steps: &'a Markup,
+}
+
+impl<S, C: Children<S>> Component<S> for DefaultButton<'_, S, C> {
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        let last = self.wizard.shown(self.steps, state).is_some_and(|(_, last)| last);
+        let default = if last { Kind::Finish } else { Kind::Next };
+        // Named as the form names its buttons: in a form inside another, from the outermost one (#142).
+        cx.set_attribute("name", &sibling_name(&cx.field_name(), default.id()));
+        if let Some(action) = cx.inner_form_action() {
+            cx.set_attribute("formaction", &action);
+        }
+        cx.render_element(markup, &(), state)
+    }
+
+    fn is_visible(&self, state: &S) -> bool {
+        self.wizard.shown(self.steps, state).is_some()
+    }
+}
+
+/// The element of the step shown, which holds it.
 struct Body<'a, S, C> {
     wizard: &'a Wizard<S, C>,
     steps: &'a Markup,
@@ -480,21 +512,7 @@ impl<S, C: Children<S>> Component<S> for Body<'_, S, C> {
             cx.set_attribute("aria-labelledby", &title.markup_id());
         }
         cx.open_tag(markup);
-        if let Some((step, last)) = self.wizard.shown(self.steps, state) {
-            // The form's first button, which Enter presses: Next, or Finish on the last step.
-            let default = if last { Kind::Finish } else { Kind::Next };
-            // Named as the form names its buttons: in a form inside another, from the outermost one (#142).
-            let name = sibling_name(&cx.field_name(), default.id());
-            let action = cx.inner_form_action();
-            let out = cx.out();
-            out.markup(
-                "<button type=\"submit\" class=\"antilia-wizard-title-hidden\" tabindex=\"-1\" aria-hidden=\"true\"",
-            );
-            out.attribute("name", &name);
-            if let Some(action) = action {
-                out.attribute("formaction", &action);
-            }
-            out.markup("></button>");
+        if let Some((step, _)) = self.wizard.shown(self.steps, state) {
             // The input the user typed in the step before going back, shown again.
             if let Some(wizard) = self.wizard.state.get(state) {
                 let prefix = format!("{BODY}{sep}{}{sep}", step.key, sep = ComponentPath::SEPARATOR);
@@ -720,6 +738,6 @@ mod tests {
     fn the_wizard_s_form_has_its_parts() {
         let form = form_markup();
         let ids: Vec<&str> = form.children().map(Markup::id).collect();
-        assert_eq!(ids, [TITLE, "feedback", BODY, "previous", "next", "finish"]);
+        assert_eq!(ids, ["default", TITLE, "feedback", BODY, "previous", "next", "finish"]);
     }
 }

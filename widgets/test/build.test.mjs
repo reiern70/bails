@@ -179,6 +179,7 @@ for (const [name, start] of [
 	['dropdown', 'startDropdowns'],
 	['menu', 'startMenu'],
 	['notifications', 'startNotifications'],
+	['popover', 'startPopovers'],
 	['tabs', 'startTabs'],
 	['uploader', 'startUploader']
 ]) {

@@ -3,13 +3,48 @@
 	"parts": [
 		{
 			"name": "root",
-			"selector": "form.antilia-wizard",
+			"selector": ".antilia-wizard",
 			"look": "wizard",
 			"classes": ["antilia-wizard"],
+			"tags": ["form", "div"],
 			"attributes": {
 				"method": { "required": false, "values": ["post"] },
+				"id": { "required": false },
+				"action": { "required": false, "server": "url" },
+				"enctype": { "required": false }
+			}
+		},
+		{
+			"name": "fields",
+			"in": "root",
+			"selector": ":scope > div.hidden-fields",
+			"attributes": {
+				"hidden": { "required": false },
 				"id": { "required": false }
 			}
+		},
+		{
+			"name": "default",
+			"in": "root",
+			"selector": ":scope > button.antilia-wizard-title-hidden",
+			"look": "wizard-title-hidden",
+			"classes": ["antilia-wizard-title-hidden"],
+			"attributes": {
+				"type": { "required": true, "values": ["submit"] },
+				"tabindex": { "required": true, "values": ["-1"] },
+				"aria-hidden": { "required": true, "values": ["true"] },
+				"name": { "required": true, "values": ["next", "finish"] }
+			}
+		},
+		{
+			"name": "default-next",
+			"in": "root",
+			"selector": ":scope > button.antilia-wizard-title-hidden[name=\"next\"]"
+		},
+		{
+			"name": "default-finish",
+			"in": "root",
+			"selector": ":scope > button.antilia-wizard-title-hidden[name=\"finish\"]"
 		},
 		{
 			"name": "header",
@@ -17,6 +52,23 @@
 			"selector": ":scope > .antilia-wizard-header",
 			"look": "wizard-header",
 			"classes": ["antilia-wizard-header"]
+		},
+		{
+			"name": "trail",
+			"in": "header",
+			"selector": ":scope > .antilia-wizard-breadcrumb",
+			"look": "wizard-breadcrumb",
+			"classes": ["antilia-wizard-breadcrumb"]
+		},
+		{
+			"name": "trail-link",
+			"in": "trail",
+			"selector": "a.antilia-breadcrumb-link",
+			"look": "breadcrumb-link",
+			"classes": ["antilia-breadcrumb-link"],
+			"attributes": {
+				"href": { "required": true, "server": "url" }
+			}
 		},
 		{
 			"name": "title",
@@ -32,10 +84,20 @@
 			}
 		},
 		{
+			"name": "buttons-top",
+			"in": "root",
+			"selector": ":scope > .antilia-wizard-buttons-top",
+			"look": "wizard-buttons-top",
+			"classes": ["antilia-wizard-buttons-top"]
+		},
+		{
 			"name": "feedback",
 			"in": "root",
 			"selector": ":scope > .antilia-wizard-feedback",
-			"classes": ["antilia-wizard-feedback"]
+			"classes": ["antilia-wizard-feedback"],
+			"attributes": {
+				"hidden": { "required": false }
+			}
 		},
 		{
 			"name": "body",
@@ -49,32 +111,9 @@
 			}
 		},
 		{
-			"name": "default",
-			"in": "body",
-			"selector": ":scope > button.antilia-wizard-title-hidden",
-			"look": "wizard-title-hidden",
-			"classes": ["antilia-wizard-title-hidden"],
-			"attributes": {
-				"type": { "required": true, "values": ["submit"] },
-				"tabindex": { "required": true, "values": ["-1"] },
-				"aria-hidden": { "required": true, "values": ["true"] },
-				"name": { "required": true, "values": ["next", "finish"] }
-			}
-		},
-		{
-			"name": "default-next",
-			"in": "body",
-			"selector": ":scope > button.antilia-wizard-title-hidden[name=\"next\"]"
-		},
-		{
-			"name": "default-finish",
-			"in": "body",
-			"selector": ":scope > button.antilia-wizard-title-hidden[name=\"finish\"]"
-		},
-		{
 			"name": "step",
 			"in": "body",
-			"selector": ":scope > :not(button)"
+			"selector": ":scope > *"
 		},
 		{
 			"name": "buttons",
@@ -91,14 +130,47 @@
 			"classes": ["antilia-wizard-buttons-bottom"]
 		},
 		{
+			"name": "cancel",
+			"in": "buttons",
+			"selector": "button.antilia-wizard-cancel",
+			"look": "button",
+			"classes": ["ant-button", "antilia-wizard-cancel"],
+			"optional-classes": ["ant-button--ghost", "ant-button--small", "ant-button--medium", "ant-button--large"],
+			"attributes": {
+				"type": { "required": true, "values": ["submit"] },
+				"name": { "required": true, "server": "value" },
+				"formnovalidate": { "required": true },
+				"disabled": { "required": false }
+			}
+		},
+		{
+			"name": "first",
+			"in": "buttons",
+			"selector": "button.antilia-wizard-first",
+			"look": "button",
+			"classes": ["ant-button", "antilia-wizard-first"],
+			"optional-classes": ["ant-button--secondary", "ant-button--small", "ant-button--medium",
+				"ant-button--large"],
+			"attributes": {
+				"type": { "required": true, "values": ["submit"] },
+				"name": { "required": true, "server": "value" },
+				"formnovalidate": { "required": true },
+				"disabled": { "required": false }
+			}
+		},
+		{
 			"name": "previous",
 			"in": "buttons",
 			"selector": "button.antilia-wizard-previous",
 			"look": "button",
 			"classes": ["ant-button", "antilia-wizard-previous"],
+			"optional-classes": ["ant-button--secondary", "ant-button--small", "ant-button--medium",
+				"ant-button--large"],
 			"attributes": {
 				"type": { "required": true, "values": ["submit"] },
-				"name": { "required": true, "values": ["previous"] }
+				"name": { "required": true, "server": "value" },
+				"formnovalidate": { "required": true },
+				"disabled": { "required": false }
 			}
 		},
 		{
@@ -107,9 +179,25 @@
 			"selector": "button.antilia-wizard-next",
 			"look": "button-primary",
 			"classes": ["ant-button", "ant-button--primary", "antilia-wizard-next"],
+			"optional-classes": ["ant-button--small", "ant-button--medium", "ant-button--large"],
 			"attributes": {
 				"type": { "required": true, "values": ["submit"] },
-				"name": { "required": true, "values": ["next"] }
+				"name": { "required": true, "server": "value" },
+				"disabled": { "required": false }
+			}
+		},
+		{
+			"name": "last",
+			"in": "buttons",
+			"selector": "button.antilia-wizard-last",
+			"look": "button",
+			"classes": ["ant-button", "antilia-wizard-last"],
+			"optional-classes": ["ant-button--secondary", "ant-button--small", "ant-button--medium",
+				"ant-button--large"],
+			"attributes": {
+				"type": { "required": true, "values": ["submit"] },
+				"name": { "required": true, "server": "value" },
+				"disabled": { "required": false }
 			}
 		},
 		{
@@ -118,17 +206,37 @@
 			"selector": "button.antilia-wizard-finish",
 			"look": "button-primary",
 			"classes": ["ant-button", "ant-button--primary", "antilia-wizard-finish"],
+			"optional-classes": ["ant-button--small", "ant-button--medium", "ant-button--large"],
 			"attributes": {
 				"type": { "required": true, "values": ["submit"] },
-				"name": { "required": true, "values": ["finish"] }
+				"name": { "required": true, "server": "value" },
+				"disabled": { "required": false }
 			}
+		},
+		{
+			"name": "icon",
+			"in": "buttons",
+			"selector": "button > span.ant-button__icon",
+			"look": "button-icon",
+			"classes": ["ant-button__icon"],
+			"attributes": {
+				"aria-hidden": { "required": true, "values": ["true"] }
+			}
+		},
+		{
+			"name": "label",
+			"in": "buttons",
+			"selector": "button > span.ant-button__label",
+			"look": "button-label",
+			"classes": ["ant-button__label"]
 		}
 	],
 	"states": {
 		"first": {
 			"fixtures": ["first.html"],
-			"parts": ["root", "header", "title", "feedback", "body", "default", "step", "buttons", "buttons-bottom",
-				"default-next", "next"],
+			"parts": ["root", "header", "title", "feedback", "body", "default", "step", "buttons", "default-next",
+				"buttons-bottom", "next"],
+			"optional": ["fields", "label", "icon", "trail", "trail-link", "buttons-top", "cancel", "first", "last"],
 			"absent": ["default-finish", "previous", "finish"],
 			"texts": { "title": "Account", "next": "Next" },
 			"styles": [
@@ -141,17 +249,91 @@
 		},
 		"middle": {
 			"fixtures": ["middle.html"],
-			"parts": ["root", "header", "title", "feedback", "body", "default", "step", "buttons", "buttons-bottom",
-				"default-next", "previous", "next"],
+			"parts": ["root", "header", "title", "feedback", "body", "default", "step", "buttons", "default-next",
+				"buttons-bottom", "previous", "next"],
+			"optional": ["fields", "label", "icon", "trail", "trail-link", "buttons-top", "cancel", "first", "last"],
 			"absent": ["default-finish", "finish"],
 			"texts": { "title": "Plan", "previous": "Previous" }
 		},
 		"last": {
 			"fixtures": ["last.html"],
-			"parts": ["root", "header", "title", "feedback", "body", "default", "step", "buttons", "buttons-bottom",
-				"default-finish", "previous", "finish"],
+			"parts": ["root", "header", "title", "feedback", "body", "default", "step", "buttons", "default-finish",
+				"buttons-bottom", "previous", "finish"],
+			"optional": ["fields", "label", "icon", "trail", "trail-link", "buttons-top", "cancel", "first", "last"],
 			"absent": ["default-next", "next"],
 			"texts": { "title": "Review", "finish": "Finish" }
+		},
+		"full-first": {
+			"fixtures": ["full-first.html"],
+			"required": false,
+			"parts": ["root", "header", "title", "feedback", "body", "default", "step", "buttons", "default-next",
+				"buttons-bottom", "cancel", "first", "previous", "next", "last", "icon", "label"],
+			"optional": ["fields"],
+			"absent": ["default-finish", "trail", "finish"],
+			"texts": {
+				"title": "Account",
+				"cancel": "Cancel",
+				"first": "First",
+				"previous": "Previous",
+				"next": "Next",
+				"last": "Last"
+			}
+		},
+		"full-middle": {
+			"fixtures": ["full-middle.html"],
+			"required": false,
+			"parts": ["root", "header", "title", "feedback", "body", "default", "step", "buttons", "default-next",
+				"trail", "trail-link", "buttons-bottom", "cancel", "first", "previous", "next", "last", "icon", "label"],
+			"optional": ["fields"],
+			"absent": ["default-finish", "finish"],
+			"texts": { "title": "Plan", "trail-link": "Account" }
+		},
+		"full-last": {
+			"fixtures": ["full-last.html"],
+			"required": false,
+			"parts": ["root", "header", "title", "feedback", "body", "default", "step", "buttons", "default-finish",
+				"trail", "trail-link", "buttons-bottom", "cancel", "first", "previous", "next", "last", "finish",
+				"icon", "label"],
+			"optional": ["fields"],
+			"absent": ["default-next"],
+			"texts": { "title": "Review", "finish": "Finish" }
+		},
+		"top": {
+			"fixtures": ["top.html"],
+			"required": false,
+			"parts": ["root", "header", "title", "feedback", "body", "default", "step", "buttons", "default-next",
+				"buttons-top", "previous", "next"],
+			"optional": ["fields", "label"],
+			"absent": ["default-finish", "buttons-bottom", "finish"],
+			"texts": { "title": "Plan", "next": "Next" }
+		},
+		"trail-in-title": {
+			"fixtures": ["trail-in-title.html"],
+			"required": false,
+			"parts": ["root", "header", "title", "feedback", "body", "default", "step", "buttons", "default-next",
+				"trail", "trail-link", "buttons-bottom", "previous", "next"],
+			"optional": ["fields", "label"],
+			"absent": ["default-finish", "finish"],
+			"classes": { "title": ["antilia-wizard-title-hidden"], "trail": ["antilia-wizard-breadcrumb-in-title"] },
+			"texts": { "title": "Plan", "trail-link": "Account" }
+		},
+		"trail-below": {
+			"fixtures": ["trail-below.html"],
+			"required": false,
+			"parts": ["root", "header", "title", "feedback", "body", "default", "step", "buttons", "default-next",
+				"trail", "trail-link", "buttons-bottom", "previous", "next"],
+			"optional": ["fields", "label"],
+			"absent": ["default-finish", "finish"],
+			"texts": { "title": "Plan", "trail-link": "Account" }
+		},
+		"nested": {
+			"fixtures": ["nested.html"],
+			"required": false,
+			"parts": ["root", "header", "title", "feedback", "body", "default", "step", "buttons", "default-next",
+				"buttons-bottom", "previous", "next"],
+			"optional": ["label"],
+			"absent": ["fields", "default-finish", "finish"],
+			"texts": { "title": "Plan", "next": "Next" }
 		}
 	},
 	"events": []

@@ -69,6 +69,7 @@ mod nested;
 mod no_client;
 mod notifications;
 mod panics;
+mod popover;
 mod progress_bar;
 mod push;
 mod queue;
