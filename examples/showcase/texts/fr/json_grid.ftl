@@ -1,0 +1,9 @@
+page-title = Grille JSON · Antilia Widgets
+users-edit-form-fields-first_name-label = Prénom
+users-edit-form-fields-last_name-label = Nom
+users-edit-form-fields-country-label = Pays
+users-edit-form-fields-city-label = Ville
+users-edit-form-fields-address-label = Adresse
+antilia-crud-new-title = Nouvel utilisateur
+antilia-crud-edit-title = Modifier l'utilisateur
+antilia-crud-delete-title = Supprimer l'utilisateur

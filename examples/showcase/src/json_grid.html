@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head>
+<link rel="stylesheet" bails:asset="css/DynamicTableExamplePage.css">
+</bails:head>
+</head>
+<body>
+<bails:extend layout="demo.html">
+<span bails:id="copying"></span>
+<div bails:id="users" class="ant-dataview">
+<table bails:id="columns">
+<td bails:id="number">{{@number}}</td>
+<td bails:id="id">{{id}}</td>
+<td bails:id="first_name" data-footer="{{users}}">{{first_name}}</td>
+<td bails:id="last_name"><b>{{last_name}}</b></td>
+<td bails:id="born" data-footer="{{age}}">{{born}}</td>
+<td bails:id="address">{{address}}, {{city}}, {{country_name}}</td>
+<td bails:id="phones"><span class="user-phones"><b><bails:message key="grid-home">Home:</bails:message></b> <span data-antilia-copy="{{home_phone}}" data-antilia-copy-on="dblclick" data-antilia-host-class="antilia-clipboard-host">{{home_phone}}<template><span class="antilia-clipboard-copied" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 12l5 5L20 6" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path></svg></span><span class="antilia-clipboard-status" role="status"></span></template></span><b><bails:message key="grid-cell">Cell:</bails:message></b> <span data-antilia-copy="{{cell_phone}}" data-antilia-copy-on="dblclick" data-antilia-host-class="antilia-clipboard-host">{{cell_phone}}<template><span class="antilia-clipboard-copied" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 12l5 5L20 6" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path></svg></span><span class="antilia-clipboard-status" role="status"></span></template></span></span></td>
+</table>
+<div bails:id="form" class="user-edit">
+<label><bails:message key="grid-field-first-name">First name</bails:message> <input type="text" bails:id="first_name" autocomplete="given-name"></label>
+<label><bails:message key="grid-field-last-name">Last name</bails:message> <input type="text" bails:id="last_name" autocomplete="family-name"></label>
+<label><bails:message key="grid-field-country">Country</bails:message> <select bails:id="country" autocomplete="country"></select></label>
+<label><bails:message key="grid-field-city">City</bails:message> <input type="text" bails:id="city" autocomplete="address-level2"></label>
+<label><bails:message key="grid-field-address">Address</bails:message> <input type="text" bails:id="address" autocomplete="street-address"></label>
+</div>
+</div>
+</bails:extend>
+</body>
+</html>
