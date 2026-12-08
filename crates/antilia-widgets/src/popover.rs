@@ -512,10 +512,14 @@ where
                 format!("a Popover takes no `{}` events", event.name()),
             ))
         } else {
-            cx.param::<u32>(OPENING_FIELD).map(|opening| {
-                let open = |popover: &&mut PopoverState| {
-                    popover.is_open() && opening.is_none_or(|opening| opening == popover.opened)
-                };
+            cx.param::<u32>(OPENING_FIELD).and_then(|opening| {
+                let opening = opening.ok_or_else(|| {
+                    Error::new(
+                        ErrorKind::BadRequest,
+                        format!("a Popover's close names no `{OPENING_FIELD}`"),
+                    )
+                })?;
+                let open = |popover: &&mut PopoverState| popover.is_open() && opening == popover.opened;
                 match self.state.get_mut(state).filter(open) {
                     Some(popover) => {
                         let path = cx.path().to_string();
@@ -526,6 +530,7 @@ where
                     }
                     None => cx.keep_page(),
                 }
+                Ok(())
             })
         };
         Box::pin(std::future::ready(result))

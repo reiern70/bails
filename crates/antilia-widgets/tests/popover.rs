@@ -161,17 +161,17 @@ async fn a_handler_opens_one_with_its_content_and_the_browser_closes_it() {
     assert!(html.contains(r#"data-antilia-popover="1""#), "{html}");
     assert!(html.contains("Closed 0 times</p></div></div>"), "{html}");
 
-    tester.fire("status", "close").await;
+    tester.fire_with("status", "close", &[("opening", "1")]).await;
     tester.assert_updated("status");
     tester.assert_text("closings", "1");
     assert!(!written(&tester, "status").contains("antilia-popover-body"));
 
-    tester.fire("status", "close").await;
+    tester.fire_with("status", "close", &[("opening", "1")]).await;
     tester.assert_text("closings", "1");
 }
 
 #[tokio::test]
-async fn a_close_of_another_opening_leaves_the_popover_open() {
+async fn a_close_names_its_opening_and_one_of_another_leaves_the_popover_open() {
     let mut tester = page().await;
 
     tester.fire_with("status", "close", &[("opening", "2")]).await;
@@ -184,6 +184,10 @@ async fn a_close_of_another_opening_leaves_the_popover_open() {
 
     let mut tester = page().await;
     tester.fire_with("status", "close", &[("opening", "one")]).await;
+    tester.assert_status(StatusCode::BAD_REQUEST);
+
+    let mut tester = page().await;
+    tester.fire("status", "close").await;
     tester.assert_status(StatusCode::BAD_REQUEST);
 }
 

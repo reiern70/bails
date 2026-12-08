@@ -143,6 +143,6 @@
 		"closing": { "fixtures": ["closing.html"], "parts": ["root", "bubble", "bubble-hidden", "body"] }
 	},
 	"events": [
-		{ "name": "close", "part": "root", "fields": [] }
+		{ "name": "close", "part": "root", "fields": ["opening"] }
 	]
 }

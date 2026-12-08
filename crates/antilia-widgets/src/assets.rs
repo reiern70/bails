@@ -1,12 +1,13 @@
 // The files of the browser side of the widgets in `assets/`, as `widgets/scripts/assets.mjs` copied them from
-// `dist/bails` of `widgets/vendor/antilia-core-v11.0.0-RC27.tgz`
-// and `dist/css` of `widgets/vendor/antilia-rendered-v11.0.0-RC27.tgz`.
+// `dist/bails` of `widgets/vendor/antilia-core-v11.0.0-RC28.tgz`
+// and `dist/css` of `widgets/vendor/antilia-rendered-v11.0.0-RC28.tgz`.
 // Do not edit: run `node widgets/scripts/assets.mjs`.
 
 assets! {
     style AUTOCOMPLETE_CSS "autocomplete.css";
     style BUTTON_CSS "button.css";
     style CLIPBOARD_CSS "clipboard.css";
+    style COLLAPSIBLE_CSS "collapsible.css";
     style DATA_TABLE_CSS "data-table.css";
     style DATE_PICKER_CSS "date-picker.css";
     style DIALOG_CSS "dialog.css";

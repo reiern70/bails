@@ -173,6 +173,7 @@ for (const [name, start] of [
 	['autocomplete', 'startAutocompletes'],
 	['button', 'startButtons'],
 	['clipboard', 'startClipboard'],
+	['collapsible', 'startCollapsibles'],
 	['data-table', 'startDataTable'],
 	['date-picker', 'startDatePickers'],
 	['dialog', 'startDialogs'],
