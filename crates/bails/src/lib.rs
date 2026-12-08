@@ -164,6 +164,7 @@ pub mod session;
 pub mod socket;
 pub mod state;
 pub mod stats;
+pub mod style;
 pub mod table;
 pub mod text;
 
@@ -178,7 +179,9 @@ pub use announce::{Announcement, Reach};
 pub use app::{App, AppBuilder, DefaultErrorPages, DuplicateTabs, ErrorPage, ErrorPages, ExpiredPages};
 pub use bails_macros::{asset, lens, template};
 pub use body::Body;
-pub use component::{Child, Children, Component, EachChild, EventUrls, Markup, RenderContext, Template, WithChildren};
+pub use component::{
+    Child, Children, Component, EachChild, EventUrls, Markup, RenderContext, Template, Varied, WithChildren,
+};
 pub use components::{ComponentExt, Container, Decorated, Label, Link, ListView, RepeatingView, TrustedLabel};
 pub use download::{Download, DownloadFailure, DownloadMode};
 pub use error::{Error, ErrorKind, Result};
@@ -205,6 +208,7 @@ pub use state::{
     InstanceId, MemoryStore, RenderKey, SealedStore, SealingKey, SessionId, Spend, SpentId, SpentSet, StateKey,
     StateStore, StateToken, StoredState,
 };
+pub use style::{InvalidName, Style, Variation};
 pub use text::{Arg, Args, Language, Text, Texts, TextsBuilder};
 
 /// A boxed future that can move between threads, as `tower` services and object-safe async traits need.

@@ -1,4 +1,4 @@
-error: `languages/bare.es.html`, the form of `languages/bare.html` in `es`, holds no <bails:child/>, where `languages/bare.html` holds one: a form in another language is a layout when its template's file is
+error: `languages/bare.es.html`, the form of `languages/bare.html` in `es`, holds no <bails:child/>, where `languages/bare.html` holds one: a form is a layout when its template's file is
  --> tests/ui/language_form_layout_without_child.rs:1:19
   |
 1 | #[bails::template("languages/bare.html")]

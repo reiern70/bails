@@ -74,7 +74,7 @@ pub fn expand(input: &AssetInput, source_file: Option<PathBuf>) -> syn::Result<T
     with_forms(&constructor, &module, &relative, &file, &content_type, &crate_dir()).map_err(error)
 }
 
-/// The expression of the asset of `file`, with its minified form (#323) and its forms in other languages (#245).
+/// The expression of the asset of `file`, with its minified form (#323) and its forms in styles and languages (#245).
 ///
 /// # Errors
 ///
@@ -102,13 +102,20 @@ pub fn with_forms(
         let expression = one(constructor, module, &relative, &form.file, content_type, crate_dir)?;
         let ident = quote::format_ident!("__BAILS_FORM_{k}");
         statics.push(quote!(static #ident: ::bails::asset::Asset = #expression;));
-        let tag = &form.tag;
-        entries.push(quote!((#tag, &#ident)));
+        if form.variation.is_some() {
+            return Err(format!(
+                "`{}` is a form of an asset in a variation, which only a component's template has: an asset's form is \
+                 in a style, a language or both",
+                form.name
+            ));
+        }
+        let [style, tag] = [&form.style, &form.tag].map(|value| value.as_deref().unwrap_or_default());
+        entries.push(quote!((#style, #tag, &#ident)));
     }
     Ok(quote! {
         {
             #(#statics)*
-            (#own).with_languages(&[#(#entries),*])
+            (#own).with_forms(&[#(#entries),*])
         }
     })
 }

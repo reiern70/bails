@@ -1,0 +1,5 @@
+error: styles/order.html: `order.style-dark.variation-compact.html` names its form otherwise than Bails reads it: name it `order.variation-compact.style-dark.html`, its variation, its style and its language in this order, the language as BCP 47 writes it
+ --> tests/ui/style_form_named_otherwise.rs:1:19
+  |
+1 | #[bails::template("styles/order.html")]
+  |                   ^^^^^^^^^^^^^^^^^^^

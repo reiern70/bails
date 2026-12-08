@@ -59,46 +59,70 @@ pub struct TemplateInfo {
     forms: Option<(&'static Forms, usize)>,
 }
 
-/// The roots of a template's forms in other languages, by language (#245).
+/// The roots of a template's forms in variations, styles and languages (#245).
 #[derive(Debug)]
 pub struct Forms {
     own: &'static [&'static Markup],
     forms: &'static [Form],
 }
 
-/// The roots of a template's form in one language (#245).
+/// The roots of a template's form in a variation, a style and a language (#245); `""` for none.
 #[derive(Debug)]
 pub struct Form {
+    variation: &'static str,
+    style: &'static str,
     tag: &'static str,
     roots: &'static [&'static Markup],
 }
 
 impl Forms {
-    /// The forms of a template whose own roots are `own`, sorted by tag.
+    /// The forms of a template whose own roots are `own`.
     #[doc(hidden)]
     pub const fn new(own: &'static [&'static Markup], forms: &'static [Form]) -> Self {
         Self { own, forms }
     }
 
-    /// The languages, as BCP 47 writes them: `es`, `es-PA`.
-    pub fn languages(&self) -> impl Iterator<Item = &'static str> + use<> {
-        self.forms.iter().map(|form| form.tag)
+    /// The keys of its forms, as their names write them: `es`, `style-dark.es`, `variation-compact`.
+    pub fn keys(&self) -> impl Iterator<Item = String> + use<> {
+        let some = |value: &'static str| (!value.is_empty()).then_some(value);
+        self.forms
+            .iter()
+            .map(move |form| bails_template::forms::key(some(form.variation), some(form.style), some(form.tag)))
     }
 
-    /// The `k`-th root a request in `tag` renders.
-    fn root(&self, k: usize, tag: Option<&str>) -> Option<&'static Markup> {
-        let form = tag.and_then(|tag| {
-            bails_template::forms::truncations(tag).find_map(|tag| self.forms.iter().find(|form| form.tag == tag))
+    /// The `k`-th root a request in `variation`, `style` and `tag` renders.
+    fn root(
+        &self,
+        k: usize,
+        variation: Option<&str>,
+        style: Option<&str>,
+        tag: Option<&str>,
+    ) -> Option<&'static Markup> {
+        let form = bails_template::forms::candidates(variation, style, tag).find_map(|(variation, style, tag)| {
+            let [variation, style, tag] = [variation, style, tag].map(Option::unwrap_or_default);
+            self.forms
+                .iter()
+                .find(|form| form.variation == variation && form.style == style && form.tag == tag)
         });
         form.map_or(self.own, |form| form.roots).get(k).copied()
     }
 }
 
 impl Form {
-    /// The form in the language `tag`, whose roots are `roots`.
+    /// The form in `variation`, `style` and `tag`, `""` for none, whose roots are `roots`.
     #[doc(hidden)]
-    pub const fn new(tag: &'static str, roots: &'static [&'static Markup]) -> Self {
-        Self { tag, roots }
+    pub const fn new(
+        variation: &'static str,
+        style: &'static str,
+        tag: &'static str,
+        roots: &'static [&'static Markup],
+    ) -> Self {
+        Self {
+            variation,
+            style,
+            tag,
+            roots,
+        }
     }
 }
 
@@ -364,13 +388,37 @@ impl Markup {
 
     /// The root of the same template or fragment that a request in `language` renders (#245).
     pub fn in_language(&'static self, language: &crate::Language) -> &'static Markup {
-        self.in_form(|| Some(language.form_tag()))
+        self.in_form(None, None, language)
     }
 
-    /// [`Self::in_language`] for the tag `tag` gives, asked for only when the template has forms.
-    pub(crate) fn in_form(&'static self, tag: impl FnOnce() -> Option<String>) -> &'static Markup {
+    /// The root of the same template or fragment that a component in `variation` renders on a page in `style` and
+    /// `language` (#245).
+    pub fn in_form(
+        &'static self,
+        variation: Option<&crate::Variation>,
+        style: Option<&crate::Style>,
+        language: &crate::Language,
+    ) -> &'static Markup {
+        self.pick(variation, || Choice {
+            style: style.cloned(),
+            tag: Some(language.form_tag()),
+        })
+    }
+
+    /// The root of the same template or fragment in `variation` and the `choice` asked for only when it has forms.
+    pub(crate) fn pick(
+        &'static self,
+        variation: Option<&crate::Variation>,
+        choice: impl FnOnce() -> Choice,
+    ) -> &'static Markup {
         match self.template.and_then(TemplateInfo::forms_and_root) {
-            Some((forms, k)) if self.element.is_none() => forms.root(k, tag().as_deref()).unwrap_or(self),
+            Some((forms, k)) if self.element.is_none() => {
+                let choice = choice();
+                let style = choice.style.as_ref().map(crate::Style::name);
+                forms
+                    .root(k, variation.map(crate::Variation::name), style, choice.tag.as_deref())
+                    .unwrap_or(self)
+            }
             _ => self,
         }
     }
@@ -760,20 +808,33 @@ impl Attribute {
     }
 }
 
-thread_local! {
-    /// The tag of the locale of the render or Ajax answer made on this thread (#245).
-    static CHOSEN: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+/// The style and the language a page's forms are chosen in (#245).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Choice {
+    /// The style.
+    pub(crate) style: Option<crate::Style>,
+    /// The tag of the language, [`crate::Language::form_tag`].
+    pub(crate) tag: Option<String>,
 }
 
-/// Has the templates' structs give their forms in `locale` on this thread until the guard drops (#245).
-pub(crate) fn choosing(locale: &crate::Language) -> Chosen {
-    let before = CHOSEN.with(|chosen| chosen.replace(Some(locale.form_tag())));
+thread_local! {
+    /// The choice of the render or Ajax answer made on this thread (#245).
+    static CHOSEN: std::cell::RefCell<Option<Choice>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Has the templates' structs give their forms in `locale` and `style` on this thread until the guard drops (#245).
+pub(crate) fn choosing(locale: &crate::Language, style: Option<&crate::Style>) -> Chosen {
+    let choice = Choice {
+        style: style.cloned(),
+        tag: Some(locale.form_tag()),
+    };
+    let before = CHOSEN.with(|chosen| chosen.replace(Some(choice)));
     Chosen { before }
 }
 
-/// The guard of [`choosing`], which puts back the language chosen before.
+/// The guard of [`choosing`], which puts back the choice made before.
 pub(crate) struct Chosen {
-    before: Option<String>,
+    before: Option<Choice>,
 }
 
 impl Drop for Chosen {
@@ -783,18 +844,29 @@ impl Drop for Chosen {
     }
 }
 
+/// The choice of the render being made on the thread, else of the request being answered.
+fn choice() -> Choice {
+    CHOSEN
+        .try_with(|chosen| chosen.borrow().clone())
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| Choice {
+            style: crate::current::style(),
+            tag: crate::current::locale().map(|locale| locale.form_tag()),
+        })
+}
+
 /// The root a template's struct gives for `root` (#245).
 fn chosen(root: &'static Markup) -> &'static Markup {
     if root.template.and_then(TemplateInfo::forms_and_root).is_none() {
         return root;
     }
-    root.in_form(|| {
-        CHOSEN
-            .try_with(|chosen| chosen.borrow().clone())
-            .ok()
-            .flatten()
-            .or_else(|| crate::current::locale().map(|locale| locale.form_tag()))
-    })
+    root.pick(None, choice)
+}
+
+/// The root of `root`'s template in `variation`, in the choice of the render or the request (#245).
+pub(crate) fn varied(root: &'static Markup, variation: &crate::Variation) -> &'static Markup {
+    root.pick(Some(variation), choice)
 }
 
 /// What the code the `#[template]` macro writes uses: not an interface of Bails.

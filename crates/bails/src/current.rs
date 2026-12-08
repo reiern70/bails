@@ -94,15 +94,23 @@ pub(crate) struct Scope {
     pub(crate) answering: Option<Answering>,
     /// What the access rule answered for its components' needs (#160), kept for the request alone.
     answers: Answers,
+    /// The style of the session's pages when the request started (#245).
+    style: Option<crate::Style>,
 }
 
 impl Scope {
     pub(crate) fn new(app: Arc<Inner>, exchange: Exchange, answering: Option<Answering>) -> Arc<Self> {
+        let style = exchange
+            .session
+            .borrow()
+            .ok()
+            .and_then(|session| session.style().cloned());
         Arc::new(Self {
             app,
             exchange,
             answering,
             answers: Answers::default(),
+            style,
         })
     }
 
@@ -215,6 +223,11 @@ pub fn language() -> Option<Language> {
 /// outside a request.
 pub fn locale() -> Option<Language> {
     with(|scope| Some(scope.exchange.locale.clone()))
+}
+
+/// The style of the request's session's pages when it started (#245); `None` outside a request, or without one.
+pub fn style() -> Option<crate::Style> {
+    with(|scope| scope.style.clone())
 }
 
 /// How the application runs; `None` outside a request.

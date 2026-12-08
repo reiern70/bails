@@ -1,4 +1,4 @@
-error: `languages/reframed.es.html` extends no layout, where `languages/reframed.html` extends `languages/other_frame.html`: a form in another language extends the layouts its template's file does
+error: `languages/reframed.es.html` extends no layout, where `languages/reframed.html` extends `languages/other_frame.html`: a form extends the layouts its template's file does
  --> tests/ui/language_form_without_layout.rs:1:19
   |
 1 | #[bails::template("languages/reframed.html")]

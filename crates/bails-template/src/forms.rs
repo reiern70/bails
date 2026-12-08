@@ -1,16 +1,117 @@
-//! The forms of a template's or an asset's file in other languages, `page.es.html` next to `page.html` (#245).
+//! The forms of a template's or an asset's file in a variation, a style or a language, `page.es.html` next to
+//! `page.html` (#245).
 
 use std::path::{Path, PathBuf};
 
-/// A form of a file in another language.
+/// The prefix of a style's segment in a form's name: `page.style-dark.html`.
+pub const STYLE: &str = "style-";
+
+/// The prefix of a variation's segment in a form's name: `card.variation-compact.html`.
+pub const VARIATION: &str = "variation-";
+
+/// The longest name of a style or a variation.
+pub const NAME_LIMIT: usize = 32;
+
+/// A form of a file in a variation, a style or a language.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Form {
+    /// The variation: `compact`.
+    pub variation: Option<String>,
+    /// The style: `dark`.
+    pub style: Option<String>,
     /// The language: `es`, `es-PA`, `zh-Hant`.
-    pub tag: String,
+    pub tag: Option<String>,
     /// The file's name, as listed: `page.es.html`.
     pub name: String,
     /// The file's canonical path.
     pub file: PathBuf,
+}
+
+impl Form {
+    /// Its key, as its name writes it: `variation-compact.style-dark.es`.
+    pub fn key(&self) -> String {
+        key(self.variation.as_deref(), self.style.as_deref(), self.tag.as_deref())
+    }
+
+    /// Whether it is the form of `variation`, `style` and `tag`.
+    pub fn is(&self, variation: Option<&str>, style: Option<&str>, tag: Option<&str>) -> bool {
+        self.variation.as_deref() == variation && self.style.as_deref() == style && self.tag.as_deref() == tag
+    }
+}
+
+/// The key of the form in `variation`, `style` and `tag`, as its name writes it: `variation-compact.style-dark.es`.
+pub fn key(variation: Option<&str>, style: Option<&str>, tag: Option<&str>) -> String {
+    let segments = [
+        variation.map(|name| format!("{VARIATION}{name}")),
+        style.map(|name| format!("{STYLE}{name}")),
+        tag.map(str::to_owned),
+    ];
+    segments.into_iter().flatten().collect::<Vec<_>>().join(".")
+}
+
+/// Whether `name` names a style or a variation: a lower case letter, then lower case letters, digits and `-`, 32 at
+/// most.
+pub fn is_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    (1..=NAME_LIMIT).contains(&bytes.len())
+        && bytes[0].is_ascii_lowercase()
+        && bytes
+            .iter()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'-')
+}
+
+/// What the part of a file's name between its stem and its extension is.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Middle {
+    /// A form: its variation, style and language.
+    Form {
+        /// The variation.
+        variation: Option<String>,
+        /// The style.
+        style: Option<String>,
+        /// The language.
+        tag: Option<String>,
+    },
+    /// A form named otherwise than its key: the key.
+    OtherwiseNamed(String),
+    /// A form whose style or variation is not a name: the segment.
+    NotAName(String),
+    /// A form naming two styles, two variations or two languages: the segment.
+    Twice(String),
+    /// Not a form.
+    Other,
+}
+
+/// What `middle`, the part of a file's name between its stem and its extension, is.
+pub fn read_middle(middle: &str) -> Middle {
+    let (mut variation, mut style, mut tag) = (None, None, None);
+    for segment in middle.split('.') {
+        let named = segment.strip_prefix(VARIATION).or_else(|| segment.strip_prefix(STYLE));
+        if named.is_some_and(|name| !is_name(name)) {
+            return Middle::NotAName(segment.to_owned());
+        }
+        let (slot, value) = if let Some(name) = segment.strip_prefix(VARIATION) {
+            (&mut variation, name.to_owned())
+        } else if let Some(name) = segment.strip_prefix(STYLE) {
+            (&mut style, name.to_owned())
+        } else {
+            match read_segment(segment) {
+                Segment::Language => (&mut tag, segment.to_owned()),
+                Segment::OtherCase(canonical) => (&mut tag, canonical),
+                Segment::Other => return Middle::Other,
+            }
+        };
+        if slot.is_some() {
+            return Middle::Twice(segment.to_owned());
+        }
+        *slot = Some(value);
+    }
+    let key = key(variation.as_deref(), style.as_deref(), tag.as_deref());
+    if key == middle {
+        Middle::Form { variation, style, tag }
+    } else {
+        Middle::OtherwiseNamed(key)
+    }
 }
 
 /// What a segment of a file's name is, read as a language.
@@ -65,16 +166,44 @@ pub fn truncations(tag: &str) -> impl Iterator<Item = &str> {
     std::iter::successors(Some(tag), |tag| tag.rsplit_once('-').map(|(shorter, _)| shorter))
 }
 
-/// The form of `forms` a request in `tag` takes.
-pub fn best<'f>(tag: &str, forms: &'f [Form]) -> Option<&'f Form> {
-    truncations(tag).find_map(|tag| forms.iter().find(|form| form.tag == tag))
+/// The forms a request in `variation`, `style` and `tag` takes, closest first: the variation and the style, the style,
+/// the variation, then neither, each in `tag`'s [`truncations`] then in no language.
+pub fn candidates<'a>(
+    variation: Option<&'a str>,
+    style: Option<&'a str>,
+    tag: Option<&'a str>,
+) -> impl Iterator<Item = (Option<&'a str>, Option<&'a str>, Option<&'a str>)> + 'a {
+    let pairs = [(variation, style), (None, style), (variation, None), (None, None)];
+    (0..pairs.len())
+        .filter(move |&k| !pairs[..k].contains(&pairs[k]))
+        .flat_map(move |k| {
+            let (variation, style) = pairs[k];
+            tag.into_iter()
+                .flat_map(truncations)
+                .map(Some)
+                .chain([None])
+                .map(move |tag| (variation, style, tag))
+        })
+        .filter(|&key| key != (None, None, None))
 }
 
-/// The forms of `file` in other languages, next to it, sorted by tag.
+/// The form of `forms` a request in `variation`, `style` and `tag` takes.
+pub fn best<'f>(
+    variation: Option<&str>,
+    style: Option<&str>,
+    tag: Option<&str>,
+    forms: &'f [Form],
+) -> Option<&'f Form> {
+    candidates(variation, style, tag)
+        .find_map(|(variation, style, tag)| forms.iter().find(|form| form.is(variation, style, tag)))
+}
+
+/// The forms of `file` in variations, styles and languages, next to it, sorted by key.
 ///
 /// # Errors
 ///
-/// When the folder cannot be listed, or a form is named in other case, is not a file or leads out of the folder.
+/// When the folder cannot be listed, or a form is named otherwise than its key, is not a file or leads out of the
+/// folder.
 pub fn forms_of(file: &Path) -> Result<Vec<Form>, String> {
     let Some(name) = file.file_name().and_then(|name| name.to_str()) else {
         return Ok(Vec::new());
@@ -98,13 +227,14 @@ pub fn forms_of(file: &Path) -> Result<Vec<Form>, String> {
             .and_then(|rest| rest.strip_prefix('.'))
             .and_then(|rest| rest.strip_suffix(extension))
             .and_then(|rest| rest.strip_suffix('.'))
-            .filter(|middle| !middle.is_empty() && !middle.contains('.'))
+            .filter(|middle| !middle.is_empty())
         else {
             continue;
         };
-        let form = folder.join(&other);
-        match read_segment(middle) {
-            Segment::Language if form.is_file() => {
+        let other = other.to_string_lossy();
+        let form = folder.join(other.as_ref());
+        match read_middle(middle) {
+            Middle::Form { variation, style, tag } if form.is_file() => {
                 let canonical = |path: &Path| {
                     path.canonicalize()
                         .map_err(|error| format!("cannot read {}: {error}", path.display()))
@@ -118,28 +248,47 @@ pub fn forms_of(file: &Path) -> Result<Vec<Form>, String> {
                     ));
                 }
                 forms.push(Form {
-                    tag: middle.to_owned(),
-                    name: other.to_string_lossy().into_owned(),
+                    variation,
+                    style,
+                    tag,
+                    name: other.into_owned(),
                     file,
                 });
             }
-            Segment::Language => {
+            Middle::Form { .. } => {
                 return Err(format!(
                     "the form of `{name}` in `{middle}`, {}, is not a file",
                     form.display()
                 ));
             }
-            Segment::OtherCase(tag) => {
+            Middle::OtherwiseNamed(key) => {
+                return Err(match read_segment(&key) {
+                    Segment::Language => format!(
+                        "`{other}` names the language `{key}` otherwise than BCP 47 writes it: name it \
+                         `{stem}.{key}.{extension}`, the form of `{name}` in `{key}`"
+                    ),
+                    _ => format!(
+                        "`{other}` names its form otherwise than Bails reads it: name it `{stem}.{key}.{extension}`, its \
+                         variation, its style and its language in this order, the language as BCP 47 writes it"
+                    ),
+                });
+            }
+            Middle::NotAName(segment) => {
                 return Err(format!(
-                    "`{}` names the language `{tag}` otherwise than BCP 47 writes it: name it \
-                     `{stem}.{tag}.{extension}`, the form of `{name}` in `{tag}`",
-                    other.to_string_lossy()
+                    "`{other}` names a form `{segment}` whose name is not one: a lower case letter, then lower case \
+                     letters, digits and `-`, {NAME_LIMIT} at most"
                 ));
             }
-            Segment::Other => {}
+            Middle::Twice(segment) => {
+                return Err(format!(
+                    "`{other}` names a form with two variations, styles or languages, the second `{segment}`: a form \
+                     has at most one of each"
+                ));
+            }
+            Middle::Other => {}
         }
     }
-    forms.sort_by(|a, b| a.tag.cmp(&b.tag));
+    forms.sort_by_key(Form::key);
     Ok(forms)
 }
 
@@ -245,16 +394,119 @@ mod tests {
             ["zh-Hant-TW", "zh-Hant", "zh"]
         );
         assert_eq!(truncations("es").collect::<Vec<_>>(), ["es"]);
-        let form = |tag: &str| Form {
-            tag: tag.to_owned(),
-            name: format!("page.{tag}.html"),
-            file: PathBuf::from(format!("page.{tag}.html")),
+        let form = |variation: Option<&str>, style: Option<&str>, tag: Option<&str>| Form {
+            variation: variation.map(str::to_owned),
+            style: style.map(str::to_owned),
+            tag: tag.map(str::to_owned),
+            name: String::new(),
+            file: PathBuf::new(),
         };
-        let forms = [form("es"), form("es-PA"), form("fr-CA")];
-        assert_eq!(best("es-PA", &forms).map(|form| form.tag.as_str()), Some("es-PA"));
-        assert_eq!(best("es-MX", &forms).map(|form| form.tag.as_str()), Some("es"));
-        assert_eq!(best("fr", &forms), None);
-        assert_eq!(best("de", &forms), None);
+        let forms = [
+            form(None, None, Some("es")),
+            form(None, None, Some("es-PA")),
+            form(None, None, Some("fr-CA")),
+        ];
+        let best_tag = |tag| best(None, None, Some(tag), &forms).map(Form::key);
+        assert_eq!(best_tag("es-PA").as_deref(), Some("es-PA"));
+        assert_eq!(best_tag("es-MX").as_deref(), Some("es"));
+        assert_eq!(best_tag("fr"), None);
+        assert_eq!(best_tag("de"), None);
+    }
+
+    #[test]
+    fn the_candidates_go_closest_first() {
+        let keys = |variation, style, tag| {
+            candidates(variation, style, tag)
+                .map(|(variation, style, tag)| key(variation, style, tag))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            keys(Some("compact"), Some("dark"), Some("es-PA")),
+            [
+                "variation-compact.style-dark.es-PA",
+                "variation-compact.style-dark.es",
+                "variation-compact.style-dark",
+                "style-dark.es-PA",
+                "style-dark.es",
+                "style-dark",
+                "variation-compact.es-PA",
+                "variation-compact.es",
+                "variation-compact",
+                "es-PA",
+                "es",
+            ]
+        );
+        assert_eq!(
+            keys(None, Some("dark"), Some("es")),
+            ["style-dark.es", "style-dark", "es"]
+        );
+        assert_eq!(keys(Some("compact"), None, None), ["variation-compact"]);
+        assert!(keys(None, None, None).is_empty());
+
+        let form = |variation: Option<&str>, style: Option<&str>, tag: Option<&str>| Form {
+            variation: variation.map(str::to_owned),
+            style: style.map(str::to_owned),
+            tag: tag.map(str::to_owned),
+            name: String::new(),
+            file: PathBuf::new(),
+        };
+        let forms = [
+            form(None, None, Some("es")),
+            form(None, Some("dark"), None),
+            form(Some("compact"), None, Some("es")),
+        ];
+        let found = |variation, style, tag| best(variation, style, tag, &forms).map(Form::key);
+        // The style comes before the variation, and both before the language alone.
+        assert_eq!(
+            found(Some("compact"), Some("dark"), Some("es")).as_deref(),
+            Some("style-dark")
+        );
+        assert_eq!(
+            found(Some("compact"), None, Some("es-PA")).as_deref(),
+            Some("variation-compact.es")
+        );
+        assert_eq!(found(Some("compact"), None, Some("fr")), None);
+        assert_eq!(found(None, Some("light"), Some("es")).as_deref(), Some("es"));
+    }
+
+    #[test]
+    fn a_middle_names_a_variation_a_style_and_a_language_in_this_order() {
+        let form = |variation: Option<&str>, style: Option<&str>, tag: Option<&str>| Middle::Form {
+            variation: variation.map(str::to_owned),
+            style: style.map(str::to_owned),
+            tag: tag.map(str::to_owned),
+        };
+        assert_eq!(read_middle("es"), form(None, None, Some("es")));
+        assert_eq!(read_middle("style-dark"), form(None, Some("dark"), None));
+        assert_eq!(read_middle("variation-compact"), form(Some("compact"), None, None));
+        assert_eq!(
+            read_middle("variation-compact.style-high-contrast2.zh-Hant"),
+            form(Some("compact"), Some("high-contrast2"), Some("zh-Hant"))
+        );
+        for (middle, key) in [
+            ("es.style-dark", "style-dark.es"),
+            ("style-dark.variation-compact", "variation-compact.style-dark"),
+            ("style-dark.es-pa", "style-dark.es-PA"),
+        ] {
+            assert_eq!(read_middle(middle), Middle::OtherwiseNamed(key.to_owned()), "{middle}");
+        }
+        for segment in [
+            "style-Dark",
+            "style-",
+            "variation-2col",
+            "style-dark_mode",
+            &format!("style-{}", "a".repeat(33)),
+        ] {
+            assert_eq!(read_middle(segment), Middle::NotAName(segment.to_owned()), "{segment}");
+        }
+        assert_eq!(read_middle("style-a.style-b"), Middle::Twice("style-b".to_owned()));
+        assert_eq!(read_middle("es.fr"), Middle::Twice("fr".to_owned()));
+        // A copy kept by hand, a minified form, or anything else is no form.
+        for middle in ["old", "bak", "es.min", "style-dark.min", "Style-dark", "v2", "es.old"] {
+            assert_eq!(read_middle(middle), Middle::Other, "{middle}");
+        }
+        assert!(is_name(&"a".repeat(32)));
+        assert!(!is_name(&"a".repeat(33)));
     }
 
     /// A folder of its own in the temporary folder, emptied.
@@ -273,6 +525,9 @@ mod tests {
             "page.es.html",
             "page.es-PA.html",
             "page.zh-Hant.html",
+            "page.style-dark.html",
+            "page.variation-compact.style-dark.es.html",
+            "page.style-dark.min.html",
             "page.old.html",
             "page.bak.html",
             "page.v2.html",
@@ -284,8 +539,17 @@ mod tests {
             std::fs::write(dir.join(name), "").unwrap();
         }
         let forms = forms_of(&dir.join("page.html")).unwrap();
-        let tags: Vec<&str> = forms.iter().map(|form| form.tag.as_str()).collect();
-        assert_eq!(tags, ["es", "es-PA", "zh-Hant"]);
+        let keys: Vec<String> = forms.iter().map(Form::key).collect();
+        assert_eq!(
+            keys,
+            [
+                "es",
+                "es-PA",
+                "style-dark",
+                "variation-compact.style-dark.es",
+                "zh-Hant"
+            ]
+        );
         assert_eq!(forms[0].name, "page.es.html");
         assert_eq!(forms[0].file, dir.canonicalize().unwrap().join("page.es.html"));
         // A file without an extension has none.
@@ -305,6 +569,19 @@ mod tests {
         );
         assert!(error.contains("name it `logo.es-PA.svg`"), "{error}");
         std::fs::remove_file(dir.join("logo.es-pa.svg")).unwrap();
+        for (name, expected) in [
+            ("logo.es.style-dark.svg", "name it `logo.style-dark.es.svg`"),
+            ("logo.style-Dark.svg", "names a form `style-Dark` whose name is not one"),
+            (
+                "logo.style-a.style-b.svg",
+                "with two variations, styles or languages, the second `style-b`",
+            ),
+        ] {
+            std::fs::write(dir.join(name), "").unwrap();
+            let error = forms_of(&dir.join("logo.svg")).unwrap_err();
+            assert!(error.contains(expected), "{error}");
+            std::fs::remove_file(dir.join(name)).unwrap();
+        }
         std::fs::create_dir(dir.join("logo.fr.svg")).unwrap();
         let error = forms_of(&dir.join("logo.svg")).unwrap_err();
         assert!(
@@ -324,7 +601,7 @@ mod tests {
         // A link to another file of the folder is the form it names.
         std::os::unix::fs::symlink("logo.es.svg", dir.join("assets/logo.es-PA.svg")).unwrap();
         let forms = forms_of(&dir.join("assets/logo.svg")).unwrap();
-        assert_eq!(forms[1].tag, "es-PA");
+        assert_eq!(forms[1].tag.as_deref(), Some("es-PA"));
         assert_eq!(forms[1].name, "logo.es-PA.svg");
         assert_eq!(forms[1].file, dir.canonicalize().unwrap().join("assets/logo.es.svg"));
         // A link out of the folder is refused, rather than serve what it leads to.

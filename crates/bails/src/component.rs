@@ -333,22 +333,7 @@ where
     T: Template + Children<S>,
 {
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
-        if !markup.has_body() {
-            let name = markup.element().map_or("", |element| element.name());
-            return Err(Error::new(
-                ErrorKind::Internal,
-                format!(
-                    "a panel needs an element with a body, but <{name}> at {} has none",
-                    markup.location()
-                ),
-            ));
-        }
-        // In development, the template as its files are now (#255).
-        let template = cx.template_root(T::markup())?;
-        cx.open_tag(markup);
-        cx.render_body(template, self, state)?;
-        cx.close_tag(markup);
-        Ok(())
+        render_template(self, T::markup(), None, markup, state, cx)
     }
 
     fn child<'a>(&'a self, _markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
@@ -362,6 +347,150 @@ where
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
         for_each_child_of(T::markup(), self, visit)
+    }
+}
+
+/// Renders `children`, whose template's root is `root`, in `variation`, into the element of `markup`.
+fn render_template<S>(
+    children: &dyn Children<S>,
+    root: &'static Markup,
+    variation: Option<&crate::Variation>,
+    markup: &Markup,
+    state: &S,
+    cx: &mut RenderContext<'_>,
+) -> Result<()> {
+    if !markup.has_body() {
+        let name = markup.element().map_or("", |element| element.name());
+        return Err(Error::new(
+            ErrorKind::Internal,
+            format!(
+                "a panel needs an element with a body, but <{name}> at {} has none",
+                markup.location()
+            ),
+        ));
+    }
+    // In development, the template as its files are now (#255).
+    let template = cx.template_root(root, variation)?;
+    cx.open_tag(markup);
+    cx.render_body(template, children, state)?;
+    cx.close_tag(markup);
+    Ok(())
+}
+
+/// A template's component in a variation (#245): it renders its template's form named in it,
+/// `card.variation-compact.html`, as the components inside it render their own templates' forms.
+pub struct Varied<T> {
+    variation: crate::Variation,
+    inner: T,
+}
+
+impl<T> Varied<T> {
+    /// `inner` in `variation`.
+    pub fn new(variation: crate::Variation, inner: T) -> Self {
+        Self { variation, inner }
+    }
+
+    /// Its variation.
+    pub fn variation(&self) -> &crate::Variation {
+        &self.variation
+    }
+
+    /// The component in it.
+    pub fn inner(&self) -> &T {
+        &self.inner
+    }
+}
+
+impl<T: Template> Varied<T> {
+    /// The root of its template in its variation, in the choice of the render or the request.
+    fn root(&self) -> &'static Markup {
+        let root = crate::markup::varied(T::markup(), &self.variation);
+        if cfg!(debug_assertions) {
+            crate::reread::current(root)
+        } else {
+            root
+        }
+    }
+}
+
+impl<S, T> Component<S> for Varied<T>
+where
+    T: Template + Children<S> + Component<S>,
+{
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        render_template(&self.inner, T::markup(), Some(&self.variation), markup, state, cx)
+    }
+
+    fn is_visible(&self, state: &S) -> bool {
+        self.inner.is_visible(state)
+    }
+
+    fn is_enabled(&self, state: &S) -> bool {
+        self.inner.is_enabled(state)
+    }
+
+    fn placeholder(&self) -> bool {
+        self.inner.placeholder()
+    }
+
+    fn has_markup_id(&self) -> bool {
+        self.inner.has_markup_id()
+    }
+
+    fn child<'a>(&'a self, _markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
+        child_of(self.root(), &self.inner, id)
+    }
+
+    fn for_each_child(
+        &self,
+        _markup: &Markup,
+        _state: &S,
+        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
+    ) -> Result<()> {
+        for_each_child_of(self.root(), &self.inner, visit)
+    }
+
+    fn on_event<'a>(
+        &'a self,
+        event: &'a Event,
+        state: &'a mut S,
+        cx: &'a mut EventContext<'_>,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.inner.on_event(event, state, cx)
+    }
+
+    fn on_announcement(&self, announcement: &mut Announcement<'_, S>) {
+        self.inner.on_announcement(announcement);
+    }
+
+    fn on_resource<'a>(
+        &'a self,
+        name: &'a str,
+        params: &'a Params,
+        state: &'a mut S,
+        cx: &'a ResourceContext<'_>,
+    ) -> BoxFuture<'a, Result<Answer>> {
+        self.inner.on_resource(name, params, state, cx)
+    }
+
+    fn resource_body(&self, name: &str) -> ResourceBody {
+        self.inner.resource_body(name)
+    }
+
+    fn head(&self, state: &S, head: &mut Head<'_>) -> Result<()> {
+        self.inner.head(state, head)
+    }
+
+    fn form_part(&self) -> Option<FormPart<'_, S>> {
+        self.inner.form_part()
+    }
+
+    fn type_name(&self) -> &'static str {
+        self.inner.type_name()
+    }
+
+    fn provide(&self, state: &S, given: &mut Given<'_>) {
+        self.inner.provide(state, given);
     }
 }
 
@@ -727,6 +856,8 @@ pub struct RenderContext<'r> {
     shown: Vec<(ComponentPath, Vec<String>)>,
     /// The request the page renders for; none outside an application.
     page: Option<PageContext<'r>>,
+    /// The style of the session's pages (#245).
+    style: Option<crate::Style>,
     /// The nonce of the answer's Content-Security-Policy (#183), when a whole page renders under one.
     nonce: Option<&'r str>,
     /// The Ajax attributes of the events of the next element opened (#186), each event's in the order they came.
@@ -827,6 +958,7 @@ impl<'r> RenderContext<'r> {
             head: Head::new(),
             shown: Vec::new(),
             page: None,
+            style: None,
             nonce: None,
             ajax: Vec::new(),
             listeners: &[],
@@ -847,11 +979,15 @@ impl<'r> RenderContext<'r> {
         self
     }
 
-    /// The markup to render for `markup`, the root of a template a component renders: its form in the page's language
-    /// (#245); in [`Mode::Development`], the template read again when its files changed, or an error when its components
-    /// changed (#255).
-    pub(crate) fn template_root(&self, markup: &'static Markup) -> Result<&'static Markup> {
-        let markup = markup.in_language(self.locale());
+    /// The markup to render for `markup`, the root of a template a component in `variation` renders: its form in it
+    /// and the page's style and language (#245); in [`Mode::Development`], the template read again when its files
+    /// changed, or an error when its components changed (#255).
+    pub(crate) fn template_root(
+        &self,
+        markup: &'static Markup,
+        variation: Option<&crate::Variation>,
+    ) -> Result<&'static Markup> {
+        let markup = markup.in_form(variation, self.style(), self.locale());
         if self.mode == Mode::Development {
             crate::reread::check(markup, self.poll)
         } else {
@@ -867,8 +1003,14 @@ impl<'r> RenderContext<'r> {
 
     /// Renders for the request `page` describes, as the application does (#66).
     pub(crate) fn with_page(mut self, page: PageContext<'r>) -> Self {
+        self.style = page.style();
         self.page = Some(page);
         self
+    }
+
+    /// The style of the session's pages (#245): what the forms of templates and assets are chosen in.
+    pub fn style(&self) -> Option<&crate::Style> {
+        self.style.as_ref()
     }
 
     /// Renders a whole page whose answer's Content-Security-Policy names `nonce` (#183).
@@ -998,8 +1140,8 @@ impl<'r> RenderContext<'r> {
         state: &S,
     ) -> Result<(String, OwnId, Vec<HeadItem>)> {
         let depth = self.path.depth() + 1;
-        let _chosen = crate::markup::choosing(self.locale());
-        self.head.set_locale(self.locale().clone());
+        let _chosen = crate::markup::choosing(self.locale(), self.style());
+        self.head.set_locale(self.locale().clone(), self.style().cloned());
         self.render_child_with(id, component, markup, state, true)?;
         self.refused.take().map_or(Ok(()), Err)?;
         let own = match self.first.take().filter(|(at, _)| *at == depth) {
@@ -1015,8 +1157,8 @@ impl<'r> RenderContext<'r> {
     /// asks each child, and renders it into the empty markup.
     pub(crate) fn render_root<S>(&mut self, root: &dyn Component<S>, state: &S) -> Result<()> {
         // The templates' structs give their forms in the page's language while it renders (#245).
-        let _chosen = crate::markup::choosing(self.locale());
-        self.head.set_locale(self.locale().clone());
+        let _chosen = crate::markup::choosing(self.locale(), self.style());
+        self.head.set_locale(self.locale().clone(), self.style().cloned());
         root.head(state, &mut self.head)?;
         let around = self.given.len();
         root.provide(state, &mut Given::new(&mut self.given));
@@ -1312,7 +1454,7 @@ impl<'r> RenderContext<'r> {
     /// components. A [head item](crate::HeadItem) of an asset needs no such care: the page writes it with the base
     /// path.
     pub fn url_of_asset(&self, asset: &crate::asset::Asset) -> String {
-        let asset = asset.in_language(self.locale());
+        let asset = asset.in_form(self.style(), self.locale());
         crate::app::base::join(self.routes.and_then(Routes::base), asset.url())
     }
 
@@ -1589,11 +1731,11 @@ impl<'r> RenderContext<'r> {
                     self.head.script(*url);
                 }
                 HeadPart::StyleAsset(asset) => {
-                    let url = asset.in_language(self.locale()).url();
+                    let url = asset.in_form(self.style(), self.locale()).url();
                     self.head.style(url);
                 }
                 HeadPart::ScriptAsset(asset) => {
-                    let url = asset.in_language(self.locale()).url();
+                    let url = asset.in_form(self.style(), self.locale()).url();
                     self.head.script(url);
                 }
                 HeadPart::Markup { body, location } => {

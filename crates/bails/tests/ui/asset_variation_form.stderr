@@ -1,0 +1,5 @@
+error: `logo.variation-compact.svg` is a form of an asset in a variation, which only a component's template has: an asset's form is in a style, a language or both
+ --> tests/ui/asset_variation_form.rs:1:50
+  |
+1 | static LOGO: bails::asset::Asset = bails::asset!("styles/logo.svg");
+  |                                                  ^^^^^^^^^^^^^^^^^

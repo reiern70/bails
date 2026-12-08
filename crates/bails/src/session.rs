@@ -679,13 +679,14 @@ impl<S: SessionData> AnyData for S {
 ///   calls kept for the next page (#63) and the download tickets the session spent (#179).
 /// - 2: what the browser told of itself (#186), besides.
 /// - 3: the destination remembered for the browser to go on to (#270), besides.
+/// - 4: the style of the session's pages (#245), besides.
 ///
 /// A release that brings a new format is deployed in two steps on several servers (see
 /// [rolling deploys](self#rolling-deploys)): with [`AppBuilder::session_format`](crate::AppBuilder::session_format)
 /// pinned to 2 until every server runs the version that reads 3, then without the pin. While it is pinned to 2, no
 /// destination is remembered: [`EventContext::intercept`](crate::EventContext::intercept) and its kin send the browser
 /// to their page, and the page it was going to is forgotten.
-pub const SESSION_FORMAT: u8 = 3;
+pub const SESSION_FORMAT: u8 = 4;
 
 /// A session as its store keeps it: its fields, each with the format it came in, are written and read by
 /// [`encode`](Self::encode) and [`decode`](Self::decode), in the order they came.
@@ -709,6 +710,8 @@ struct Record {
     /// Where the browser goes on to once the page it was sent to is done with it (#270): a path of the application's
     /// with its query.
     destination: Option<String>,
+    /// The style of the session's pages (#245).
+    style: Option<String>,
 }
 
 impl Record {
@@ -728,6 +731,7 @@ impl Record {
         fields.write(1, &self.spent)?;
         fields.write(2, &self.client)?;
         fields.write(3, &self.destination)?;
+        fields.write(4, &self.style)?;
         Ok(Bytes::from(fields.bytes))
     }
 
@@ -758,6 +762,7 @@ impl Record {
             spent: fields.read(1)?,
             client: fields.read(2)?,
             destination: fields.read(3)?,
+            style: fields.read(4)?,
         })
     }
 }
@@ -839,6 +844,8 @@ pub(crate) struct RequestSession {
     data: Option<Box<dyn AnyData>>,
     /// The language the user chose.
     language: Option<Language>,
+    /// The style of the session's pages (#245).
+    style: Option<crate::Style>,
     /// Whether a login renewed the session, or a logout ended it, so it has a new id.
     moved: bool,
     /// Whether the request found a record of the session that lives, under the id it adopted.
@@ -879,6 +886,7 @@ impl RequestSession {
             carried,
             data: None,
             language: None,
+            style: None,
             moved: false,
             found: false,
             logged_out: false,
@@ -931,6 +939,15 @@ impl RequestSession {
         self.language = language;
     }
 
+    /// The style of the session's pages (#245).
+    pub(crate) fn style(&self) -> Option<&crate::Style> {
+        self.style.as_ref()
+    }
+
+    pub(crate) fn set_style(&mut self, style: Option<crate::Style>) {
+        self.style = style;
+    }
+
     /// A new id, with the same data.
     pub(crate) fn renew(&mut self) {
         self.id = SessionId::generate();
@@ -944,6 +961,7 @@ impl RequestSession {
         self.stored = None;
         self.data = None;
         self.language = None;
+        self.style = None;
         self.calls.clear();
         self.client = None;
         self.destination = None;
@@ -1413,6 +1431,7 @@ impl Sessions {
         session.adopt(sent);
         session.found = true;
         session.language = record.language.as_deref().and_then(Language::parse);
+        session.style = record.style.as_deref().and_then(|name| crate::Style::new(name).ok());
         session.calls = record
             .calls
             .as_deref()
@@ -1473,12 +1492,13 @@ impl Sessions {
             return Ok(closing);
         }
         let stored = session.stored.as_ref();
-        let (data, language, calls, client, destination) = if kept {
+        let (data, language, style, calls, client, destination) = if kept {
             let data = match &session.data {
                 Some(data) => data.kept()?,
                 None => stored.and_then(|record| record.data.clone()),
             };
             let language = session.language.as_ref().map(ToString::to_string);
+            let style = session.style.as_ref().map(ToString::to_string);
             let calls = if session.calls.is_empty() {
                 None
             } else {
@@ -1490,6 +1510,7 @@ impl Sessions {
             (
                 data,
                 language,
+                style,
                 calls,
                 session.client.clone(),
                 session.destination.clone(),
@@ -1504,6 +1525,7 @@ impl Sessions {
             (
                 stored.and_then(|record| record.data.clone()),
                 stored.and_then(|record| record.language.clone()),
+                stored.and_then(|record| record.style.clone()),
                 stored.and_then(|record| record.calls.clone()),
                 stored.and_then(|record| record.client.clone()),
                 destination,
@@ -1511,6 +1533,8 @@ impl Sessions {
         };
         // A record of a format before 3, as an application pins for a rolling deploy (#233), keeps no destination.
         let destination = destination.filter(|_| self.format >= 3);
+        // Nor before 4 a style (#245).
+        let style = style.filter(|_| self.format >= 4);
         let spent: Vec<(u64, [u8; 16])> = session
             .spent
             .iter()
@@ -1522,6 +1546,7 @@ impl Sessions {
         closing.drop_carried = session.carried && kept_now.is_none() && !session.left_alone;
         let nothing = data.is_none()
             && language.is_none()
+            && style.is_none()
             && calls.is_none()
             && spent.is_empty()
             && client.is_none()
@@ -1538,6 +1563,7 @@ impl Sessions {
                 created,
                 seen: now,
                 language,
+                style,
                 data,
                 calls,
                 spent,
@@ -1547,6 +1573,7 @@ impl Sessions {
             let changed = kept_now.is_none_or(|kept| {
                 kept.data != record.data
                     || kept.language != record.language
+                    || kept.style.as_ref().filter(|_| self.format >= 4) != record.style.as_ref()
                     || kept.calls != record.calls
                     || kept.spent != record.spent
                     || kept.client != record.client
@@ -1962,6 +1989,7 @@ mod tests {
             spent: Vec::new(),
             client: None,
             destination: None,
+            style: None,
         };
         let mut session = brought(sessions.ty, true);
         session.language = Language::parse("es");
@@ -1993,6 +2021,7 @@ mod tests {
             spent: Vec::new(),
             client: None,
             destination: None,
+            style: None,
         };
 
         assert!(!sessions.expired(&record(now - 1000, now - 1000), now));
@@ -2043,6 +2072,7 @@ mod tests {
             spent: Vec::new(),
             client: None,
             destination: None,
+            style: None,
         });
         assert!(matches!(
             sessions.closing_at(&session, false, 1_000).unwrap().write,
@@ -2088,6 +2118,7 @@ mod tests {
             spent: Vec::new(),
             client: None,
             destination: destination.map(str::to_owned),
+            style: None,
         }
     }
 
@@ -2291,6 +2322,7 @@ mod tests {
             spent: Vec::new(),
             client: None,
             destination: None,
+            style: None,
         };
         let (expired, unreadable) = (SessionId::generate(), SessionId::generate());
         store
@@ -2332,6 +2364,7 @@ mod tests {
             spent: Vec::new(),
             client: None,
             destination: None,
+            style: None,
         };
         store
             .save(&kept, record.encode(SESSION_FORMAT).unwrap(), HOUR)
@@ -2399,6 +2432,7 @@ mod tests {
             spent: vec![(1_764_892_920_000, [7; 16])],
             client: (format >= 2).then_some(client),
             destination: (format >= 3).then(|| "/orders/7?tab=lines".to_owned()),
+            style: (format >= 4).then(|| "dark".to_owned()),
         }
     }
 

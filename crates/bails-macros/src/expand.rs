@@ -166,75 +166,148 @@ fn chain(path: &LitStr, file: PathBuf, settings: Settings) -> syn::Result<Vec<Re
     .map_err(at)
 }
 
-/// The chains of the forms in other languages of the template `main` starts with, by language (#245).
-fn form_chains(path: &LitStr, main: &[Read], settings: Settings) -> syn::Result<Vec<(String, Vec<Read>)>> {
+/// A form's key: its variation, style and language.
+type Key = (Option<String>, Option<String>, Option<String>);
+
+/// The forms of a template in variations, styles and languages (#245): the chain of each distinct form, named by the
+/// first key it serves, and the keys of the table, each with its chain.
+struct FormChains {
+    chains: Vec<(String, Vec<Read>)>,
+    keys: Vec<(Key, usize)>,
+}
+
+/// The [`FormChains`] of the template `main` starts with: for every key of the variations, styles and languages its
+/// files' forms have, each file's closest form, or itself; a key whose files are all the template's own is left out.
+fn form_chains(path: &LitStr, main: &[Read], settings: Settings) -> syn::Result<FormChains> {
     let at = |message: String| syn::Error::new(path.span(), message);
     let mut found = Vec::with_capacity(main.len());
     for read in main {
         found.push(forms::forms_of(&read.file).map_err(|error| at(format!("{}: {error}", read.label)))?);
     }
-    let mut tags: Vec<&str> = found.iter().flatten().map(|form| form.tag.as_str()).collect();
-    tags.sort_unstable();
-    tags.dedup();
-    let mut chains = Vec::with_capacity(tags.len());
-    for tag in tags {
-        // The file of the `k`-th place of the chain in `tag`, and its label.
-        let pick = |k: usize| match forms::best(tag, &found[k]) {
-            Some(form) => {
-                let label = match main[k].label.rsplit_once('/') {
-                    Some((folder, _)) => format!("{folder}/{}", form.name),
-                    None => form.name.clone(),
-                };
-                (form.file.clone(), label)
-            }
-            None => (main[k].file.clone(), main[k].label.clone()),
-        };
-        let (file, label) = pick(0);
-        let source = read_file(&file).map_err(at)?;
-        let first = Read::new(file, label, source, settings).map_err(at)?;
-        let chain = layouts::chain_with(
-            first,
-            |file, layout, next| {
-                let extended = &main[next - 1].label;
-                let Some(expected) = main.get(next) else {
-                    return Err(format!(
-                        "extends the layout `{layout}`, where `{extended}` extends none: a form in another language \
-                         extends the layouts its template's file does"
-                    ));
-                };
-                let found = file
-                    .parent()
-                    .map(|folder| folder.join(layout))
-                    .and_then(|candidate| candidate.canonicalize().ok());
-                if found.as_deref() != Some(expected.file.as_path()) {
-                    return Err(format!(
-                        "extends the layout `{layout}`, where `{extended}` extends `{}`: a form in another language \
-                         extends the layouts its template's file does",
-                        expected.label
-                    ));
+    let values = |of: fn(&forms::Form) -> &Option<String>| {
+        let mut values: Vec<Option<&str>> = found
+            .iter()
+            .flatten()
+            .filter_map(|form| of(form).as_deref())
+            .map(Some)
+            .collect();
+        values.sort_unstable();
+        values.dedup();
+        values.insert(0, None);
+        values
+    };
+    let (variations, styles, tags) = (
+        values(|form| &form.variation),
+        values(|form| &form.style),
+        values(|form| &form.tag),
+    );
+    let mut picked: Vec<Vec<Option<usize>>> = Vec::new();
+    let mut result = FormChains {
+        chains: Vec::new(),
+        keys: Vec::new(),
+    };
+    for &variation in &variations {
+        for &style in &styles {
+            for &tag in &tags {
+                if (variation, style, tag) == (None, None, None) {
+                    continue;
                 }
-                let (file, label) = pick(next);
-                Ok(layouts::Located {
-                    file,
-                    label: Some(label),
-                })
-            },
-            |file, _| read_file(file),
-        )
-        .map_err(at)?;
-        if chain.len() < main.len() {
-            let last = chain.last().expect("the chain starts with the template");
-            return Err(at(format!(
-                "`{}` extends no layout, where `{}` extends `{}`: a form in another language extends the layouts its \
-                 template's file does",
-                last.label,
-                main[chain.len() - 1].label,
-                main[chain.len()].label
-            )));
+                // The form each file of the chain takes for the key, or itself.
+                let picks: Vec<Option<usize>> = found
+                    .iter()
+                    .map(|forms| {
+                        forms::best(variation, style, tag, forms).map(|form| {
+                            forms
+                                .iter()
+                                .position(|other| std::ptr::eq(other, form))
+                                .unwrap_or_default()
+                        })
+                    })
+                    .collect();
+                if picks.iter().all(Option::is_none) {
+                    continue;
+                }
+                let n = match picked.iter().position(|other| *other == picks) {
+                    Some(n) => n,
+                    None => {
+                        let key = forms::key(variation, style, tag);
+                        let chain = form_chain(path, main, &found, &picks, settings)?;
+                        result.chains.push((key, chain));
+                        picked.push(picks);
+                        picked.len() - 1
+                    }
+                };
+                let owned = |value: Option<&str>| value.map(str::to_owned);
+                result.keys.push(((owned(variation), owned(style), owned(tag)), n));
+            }
         }
-        chains.push((tag.to_owned(), chain));
     }
-    Ok(chains)
+    Ok(result)
+}
+
+/// The chain of the form whose `k`-th file is `found[k][picks[k]]`, or `main[k]`'s own.
+fn form_chain(
+    path: &LitStr,
+    main: &[Read],
+    found: &[Vec<forms::Form>],
+    picks: &[Option<usize>],
+    settings: Settings,
+) -> syn::Result<Vec<Read>> {
+    let at = |message: String| syn::Error::new(path.span(), message);
+    // The file of the `k`-th place of the chain, and its label.
+    let pick = |k: usize| match picks[k].map(|n| &found[k][n]) {
+        Some(form) => {
+            let label = match main[k].label.rsplit_once('/') {
+                Some((folder, _)) => format!("{folder}/{}", form.name),
+                None => form.name.clone(),
+            };
+            (form.file.clone(), label)
+        }
+        None => (main[k].file.clone(), main[k].label.clone()),
+    };
+    let (file, label) = pick(0);
+    let source = read_file(&file).map_err(at)?;
+    let first = Read::new(file, label, source, settings).map_err(at)?;
+    let chain = layouts::chain_with(
+        first,
+        |file, layout, next| {
+            let extended = &main[next - 1].label;
+            let Some(expected) = main.get(next) else {
+                return Err(format!(
+                    "extends the layout `{layout}`, where `{extended}` extends none: a form extends the layouts its \
+                     template's file does"
+                ));
+            };
+            let found = file
+                .parent()
+                .map(|folder| folder.join(layout))
+                .and_then(|candidate| candidate.canonicalize().ok());
+            if found.as_deref() != Some(expected.file.as_path()) {
+                return Err(format!(
+                    "extends the layout `{layout}`, where `{extended}` extends `{}`: a form extends the layouts its \
+                     template's file does",
+                    expected.label
+                ));
+            }
+            let (file, label) = pick(next);
+            Ok(layouts::Located {
+                file,
+                label: Some(label),
+            })
+        },
+        |file, _| read_file(file),
+    )
+    .map_err(at)?;
+    if chain.len() < main.len() {
+        let last = chain.last().expect("the chain starts with the template");
+        return Err(at(format!(
+            "`{}` extends no layout, where `{}` extends `{}`: a form extends the layouts its template's file does",
+            last.label,
+            main[chain.len() - 1].label,
+            main[chain.len()].label
+        )));
+    }
+    Ok(chain)
 }
 
 /// What `file` holds.
@@ -296,13 +369,8 @@ struct LayoutField {
     key: u64,
 }
 
-fn generate(
-    input: &DeriveInput,
-    chain: Vec<Read>,
-    forms: Vec<(String, Vec<Read>)>,
-    path: &LitStr,
-) -> syn::Result<TokenStream> {
-    let has_forms = !forms.is_empty();
+fn generate(input: &DeriveInput, chain: Vec<Read>, forms: FormChains, path: &LitStr) -> syn::Result<TokenStream> {
+    let has_forms = !forms.keys.is_empty();
     let ident = &input.ident;
     let vis = &input.vis;
     let attrs = &input.attrs;
@@ -431,13 +499,18 @@ fn generate(
     let markup_body = markup_body(&statics_module, &root_markup, has_forms);
     // The forms in other languages (#245): a module of statics for each, and their table.
     let form_items = if has_forms {
-        let mut modules = Vec::with_capacity(forms.len());
-        let mut entries = Vec::with_capacity(forms.len());
-        for (n, (tag, chain)) in forms.into_iter().enumerate() {
-            let (module, entry) = form_module(path, n + 1, &tag, chain, &own)?;
+        let mut modules = Vec::with_capacity(forms.chains.len());
+        let mut roots = Vec::with_capacity(forms.chains.len());
+        for (n, (key, chain)) in forms.chains.into_iter().enumerate() {
+            let (module, its_roots) = form_module(path, n + 1, &key, chain, &own)?;
             modules.push(module);
-            entries.push(entry);
+            roots.push(its_roots);
         }
+        let entries = forms.keys.iter().map(|((variation, style, tag), n)| {
+            let [variation, style, tag] = [variation, style, tag].map(|value| value.as_deref().unwrap_or_default());
+            let roots = &roots[*n];
+            quote!(::bails::markup::Form::new(#variation, #style, #tag, #roots))
+        });
         let fragment_roots = statics.fragment_roots.iter().map(|(markup, _)| markup);
         Some(quote! {
             pub(super) const MODULE: &str = ::core::module_path!();
@@ -545,11 +618,11 @@ struct Own<'a> {
     strip_comments: bool,
 }
 
-/// The module of the statics of the `n`-th form, in `tag`, and its entry in the table of the forms (#245).
+/// The module of the statics of the `n`-th form, named by its first key `key`, and its roots (#245).
 fn form_module(
     path: &LitStr,
     n: usize,
-    tag: &str,
+    key: &str,
     chain: Vec<Read>,
     own: &Own<'_>,
 ) -> syn::Result<(TokenStream, TokenStream)> {
@@ -561,12 +634,12 @@ fn form_module(
         .filter(|(read, file)| read.file.to_string_lossy() != file.as_str())
         .map(|(read, _)| format!("`{}`", read.label))
         .collect();
-    let named = format!("{}, the form of `{label}` in `{tag}`,", forms.join(" and "));
+    let named = format!("{}, the form of `{label}` in `{key}`,", forms.join(" and "));
     if chain[0].template.child.is_some() != own.is_layout {
         let (holds, own_holds) = if own.is_layout { ("no", "one") } else { ("a", "none") };
         return Err(at(format!(
-            "{named} holds {holds} <bails:child/>, where `{label}` holds {own_holds}: a form in another language is a \
-             layout when its template's file is"
+            "{named} holds {holds} <bails:child/>, where `{label}` holds {own_holds}: a form is a layout \
+             when its template's file is"
         )));
     }
     let labels: Vec<String> = chain.iter().map(|read| read.label.clone()).collect();
@@ -589,17 +662,17 @@ fn form_module(
             names => format!("the fragments {}", shape::listed(names)),
         };
         return Err(at(format!(
-            "{named} holds {}, where `{label}` holds {}: a form in another language holds its template's fragments, \
-             in the same order",
+            "{named} holds {}, where `{label}` holds {}: a form holds its template's fragments, in the \
+             same order",
             fragments(&names),
             fragments(&own_names)
         )));
     }
     let other = |place: String, change: String| {
         at(format!(
-            "{named} has other components than `{label}`: {place}{change}. A form in another language holds the same \
-             bails:ids as its template's file, in the same order, of the same kinds, in the same enclosures, so the \
-             same struct renders both"
+            "{named} has other components than `{label}`: {place}{change}. A form holds the same bails:ids as its \
+             template's file, in the same order, of the same kinds, in the same enclosures, so the same struct renders \
+             both"
         ))
     };
     shape::compare(&own.root, &shape::of(&merged.root), "").map_err(|change| other(String::new(), change))?;
@@ -669,7 +742,7 @@ fn form_module(
     let own_files = own.files;
     let items = &statics.items;
     let module = format_ident!("form_{n}");
-    let doc = format!("The statics of the form of `{label}` in `{tag}` (#245).");
+    let doc = format!("The statics of the form of `{label}` in `{key}` (#245).");
     let tokens = quote! {
         #[doc = #doc]
         pub(super) mod #module {
@@ -698,8 +771,8 @@ fn form_module(
             #registration
         }
     };
-    let entry = quote!(::bails::markup::Form::new(#tag, &[&#module::#root_markup #(, &#module::#fragment_roots)*]));
-    Ok((tokens, entry))
+    let roots = quote!(&[&#module::#root_markup #(, &#module::#fragment_roots)*]);
+    Ok((tokens, roots))
 }
 
 /// The `MessageAttribute` of a `bails:message-…` attribute (#242).
