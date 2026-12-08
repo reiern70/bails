@@ -1,14 +1,18 @@
 //! The JSON grid, `/dynamic-data-table`: the users in the CRUD panel, on the data table whose cells are templates
 //! filled with each row's JSON.
 
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use antilia_widgets::crud::{Columns, Crud, CrudState};
-use antilia_widgets::table::{BodyHeight, Column, Place, Reading, Selection, TableData, ToolbarAction};
+use antilia_widgets::table::{
+    BodyHeight, Column, FileColumnStore, KeptColumns, Place, Reading, Resizing, Selection, SessionColumnStore,
+    TableData, ToolbarAction,
+};
 use antilia_widgets::{DialogSize, Dropdown, Icon, NotifyExt, fields};
 use bails::form::{Level, Range, ValidationError};
 use bails::{
-    Component, ComponentExt, Container, DataPage, EventContext, Form, Head, InState, Loaded, Markup, PageContext,
+    Component, ComponentExt, Container, DataPage, EventContext, Form, Head, InState, Link, Loaded, Markup, PageContext,
     RenderContext, Result, TextField, lens, template,
 };
 use serde::{Deserialize, Serialize};
@@ -43,6 +47,19 @@ const HOURGLASS: Icon = Icon::svg(
      M6 21h12 M7 3c0 5 10 6 10 9s-10 4-10 9 M17 3c0 5-10 6-10 9s10 4 10 9\"></path></svg>",
 );
 
+/// The key the grid's columns are kept under, in either store.
+pub const COLUMNS_KEY: &str = "json-grid-users";
+
+/// The columns of the grid as each session arranged them.
+static IN_SESSION: LazyLock<Arc<SessionColumnStore>> = LazyLock::new(|| Arc::new(SessionColumnStore::new()));
+
+/// The columns of the grid in a file of the temporary folder, the same for everyone, which survives restarts.
+static IN_FILE: LazyLock<Arc<FileColumnStore>> = LazyLock::new(|| {
+    Arc::new(FileColumnStore::new(
+        std::env::temp_dir().join("bails-showcase-columns"),
+    ))
+});
+
 /// The keys the grid sorts by.
 pub const SORTABLE: [&str; 3] = ["first_name", "last_name", "born"];
 
@@ -68,6 +85,44 @@ pub struct GridOptions {
     pub unit: HeightUnit,
     /// The body's height in `unit`; none, the rows' own, when not above zero.
     pub height: i32,
+    /// How the columns are resized; not at all for `None`.
+    #[serde(default = "stretching")]
+    pub resize: Option<Resizing>,
+    /// Whether the grid is as wide as the page, else as its columns.
+    #[serde(default = "yes")]
+    pub full: bool,
+    /// Whether the columns share the width by the proportions the page sets, else by their content.
+    #[serde(default)]
+    pub proportions: bool,
+    #[serde(default)]
+    pub kept: KeptIn,
+}
+
+/// Where the grid keeps its columns as the user arranged them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum KeptIn {
+    #[default]
+    Session,
+    File,
+}
+
+impl KeptIn {
+    /// The grid's columns kept there.
+    pub fn columns(self) -> KeptColumns {
+        match self {
+            Self::Session => KeptColumns::new(IN_SESSION.clone(), COLUMNS_KEY),
+            Self::File => KeptColumns::new(IN_FILE.clone(), COLUMNS_KEY),
+        }
+    }
+}
+
+fn stretching() -> Option<Resizing> {
+    Some(Resizing::Stretch)
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Default for GridOptions {
@@ -80,6 +135,10 @@ impl Default for GridOptions {
             bar: Place::Top,
             unit: HeightUnit::Pixels,
             height: BODY_HEIGHT,
+            resize: stretching(),
+            full: true,
+            proportions: false,
+            kept: KeptIn::Session,
         }
     }
 }
@@ -172,6 +231,7 @@ impl DataPage for JsonGridPage {
 
     fn build(page: &View) -> Box<dyn Component<View>> {
         let options = page.options;
+        let share = move |value: f64| if options.proportions { value } else { 0.0 };
         Box::new(JsonGridView {
             layout: demo(page.frame.notifications, Demo::shown_by("json_grid.rs")),
             copying: Copying,
@@ -223,6 +283,48 @@ impl DataPage for JsonGridPage {
                     .required()
                     .validator(Range::between(-MOST_HEIGHT, MOST_HEIGHT))
                     .on_update("change", redrawn),
+                resize: choice(
+                    InState(lens!(JsonGrid => options.resize)),
+                    vec![None, Some(Resizing::Fit), Some(Resizing::Stretch)],
+                    |resize: &Option<Resizing>| match resize {
+                        None => "resize-none",
+                        Some(Resizing::Fit) => "resize-fit",
+                        Some(Resizing::Stretch) => "resize-stretch",
+                    },
+                )
+                .on_update("change", resized),
+                width: choice(
+                    InState(lens!(JsonGrid => options.full)),
+                    vec![false, true],
+                    |full: &bool| {
+                        if *full { "width-parent" } else { "width-content" }
+                    },
+                )
+                .on_update("change", resized),
+                proportions: choice(
+                    InState(lens!(JsonGrid => options.proportions)),
+                    vec![false, true],
+                    |set: &bool| {
+                        if *set { "proportions-set" } else { "proportions-content" }
+                    },
+                )
+                .on_update("change", resized),
+                state: choice(
+                    InState(lens!(JsonGrid => options.kept)),
+                    vec![KeptIn::Session, KeptIn::File],
+                    |kept: &KeptIn| match kept {
+                        KeptIn::Session => "state-session",
+                        KeptIn::File => "state-file",
+                    },
+                )
+                .on_update("change", |page: &mut View, cx: &mut EventContext<'_>| {
+                    page.users.table_mut().set_columns(None);
+                    cx.add("users");
+                }),
+            }),
+            reset_columns: Link::new(|page: &mut View, cx: &mut EventContext<'_>| {
+                page.options.kept.columns().reset(page.users.table_mut(), cx);
+                cx.add("users");
             }),
             users: Crud::new(
                 UserRecords::shared(),
@@ -233,17 +335,54 @@ impl DataPage for JsonGridPage {
             .dialog_size(DialogSize::Medium)
             .with_children(json_grid_view::Users {
                 columns: Columns::new(json_grid_view::users::Columns {
-                    number: Column::new(fields!(User: id)).header("grid-number"),
-                    id: Column::new(fields!(User: id)).header("grid-id"),
-                    first_name: Column::new(fields!(User: first_name))
-                        .header("grid-first-name")
-                        .sortable("first_name"),
-                    last_name: Column::new(fields!(User: last_name))
-                        .header("grid-last-name")
-                        .sortable("last_name"),
-                    born: Column::new(fields!(User: born)).header("grid-born").sortable("born"),
-                    address: Column::new(fields!(User: address, city, country_name)).header("grid-address"),
-                    phones: Column::new(fields!(User: home_phone, cell_phone)).header("grid-phones"),
+                    number: shared(
+                        Column::new(fields!(User: id)).header("grid-number").fixed_width(),
+                        share(0.4),
+                    ),
+                    id: shared(
+                        Column::new(fields!(User: id)).header("grid-id").fixed_width(),
+                        share(0.5),
+                    ),
+                    first_name: arranged(
+                        Column::new(fields!(User: first_name))
+                            .header("grid-first-name")
+                            .sortable("first_name"),
+                        share(1.1),
+                    ),
+                    last_name: arranged(
+                        Column::new(fields!(User: last_name))
+                            .header("grid-last-name")
+                            .sortable("last_name"),
+                        share(1.1),
+                    ),
+                    born: arranged(
+                        Column::new(fields!(User: born)).header("grid-born").sortable("born"),
+                        share(0.9),
+                    ),
+                    address: arranged(
+                        Column::new(fields!(User: address, city, country_name)).header("grid-address"),
+                        share(2.0),
+                    ),
+                    phones: arranged(
+                        Column::new(fields!(User: home_phone, cell_phone)).header("grid-phones"),
+                        share(2.4),
+                    ),
+                    home_phone: arranged(
+                        Column::new(fields!(User: home_phone)).header("grid-home-phone"),
+                        share(1.1),
+                    )
+                    .hidden(),
+                    cell_phone: arranged(
+                        Column::new(fields!(User: cell_phone)).header("grid-cell-phone"),
+                        share(1.1),
+                    )
+                    .hidden(),
+                    city: arranged(Column::new(fields!(User: city)).header("grid-city"), share(1.0)).hidden(),
+                    country: arranged(
+                        Column::new(fields!(User: country_name)).header("grid-country"),
+                        share(1.0),
+                    )
+                    .hidden(),
                 }),
                 form: Container::new(json_grid_view::users::Form {
                     first_name: TextField::new(lens!(User => first_name))
@@ -269,6 +408,11 @@ impl DataPage for JsonGridPage {
                     .clear_selection_on_navigation(options.clear)
                     .selection_bar(options.bar)
                     .body_height(options.body_height())
+                    .column_chooser()
+                    .movable_columns()
+                    .resizable_columns(options.resize)
+                    .full_width(options.full)
+                    .keep_columns(options.kept.columns())
                     .waiting_toolbar_action(
                         ToolbarAction::new("slow", "grid-slow", HOURGLASS),
                         |_: &mut View, cx: &mut EventContext<'_>| {
@@ -318,6 +462,34 @@ where
             move |value: &T| text(&format!("grid-option-{}", name(value))),
         ))
         .required()
+}
+
+/// A column whose share of the grid's width is `share`, none when it is 0.
+fn shared(column: Column<User>, share: f64) -> Column<User> {
+    column.proportion(share)
+}
+
+/// A column the user hides, moves and resizes, whose share of the grid's width is `share`.
+fn arranged(column: Column<User>, share: f64) -> Column<User> {
+    shared(column.hideable().movable(), share)
+}
+
+/// Draws the grid again after the way its columns are sized changed, which forgets the widths they were resized to.
+fn resized(page: &mut View, cx: &mut EventContext<'_>) {
+    let kept = page.options.kept.columns();
+    let session = cx.page_context().session_key();
+    let columns = page
+        .users
+        .table()
+        .columns()
+        .cloned()
+        .or_else(|| kept.load(session.as_ref()));
+    if let Some(mut columns) = columns {
+        columns.widths.clear();
+        kept.save(session.as_ref(), &columns);
+        page.users.table_mut().set_columns(Some(columns));
+    }
+    cx.add("users");
 }
 
 /// Draws the grid again after one of its options changed.

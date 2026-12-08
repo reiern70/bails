@@ -29,6 +29,10 @@ antilia-table-clear-selection = Clear selection
 antilia-table-page-selected = All { $count } rows on this page are selected.
 antilia-table-select-all = Select all { $total } rows
 antilia-table-all-selected = All { $total } rows are selected.
+antilia-table-columns = Columns
+antilia-table-apply = Apply
+antilia-table-move-column = Move the column: drag it, or use the arrow keys
+antilia-table-resize-column = Resize column
 
 ## The drop-down (#64).
 

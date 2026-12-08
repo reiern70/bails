@@ -744,6 +744,64 @@ async fn the_json_grid_chooses_its_rows_selects_every_user_and_lays_out_its_body
     assert!(browser.take_violations().is_empty());
 }
 
+/// The ids of the header cells of the JSON grid, joined by commas, as a script.
+const GRID_COLUMNS: &str = "[...document.querySelectorAll('tr.ant-data-table-headers > th')]\
+     .map((th) => th.getAttribute('data-dt-column-id')).join()";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_json_grids_columns_are_moved_resized_chosen_kept_and_reset() {
+    let (_server, browser, tab) = page("/dynamic-data-table").await;
+    let first = "_selection,number,id,first_name,last_name,born,address,phones,_actions";
+    tab.wait_for(&format!("{GRID_COLUMNS} === '{first}'")).await;
+
+    tab.run("document.querySelector(\"th[data-dt-column-id='first_name'] .antilia-col-mover\").focus()")
+        .await;
+    tab.press("ArrowRight").await;
+    tab.wait_for(&format!(
+        "{GRID_COLUMNS} === '_selection,number,id,last_name,first_name,born,address,phones,_actions' && \
+         document.activeElement.closest('th')?.getAttribute('data-dt-column-id') === 'first_name'"
+    ))
+    .await;
+
+    let born = "th[data-dt-column-id='born'] .antilia-col-mover";
+    let distance: f64 = tab
+        .eval(&format!(
+            "(() => {{ const mover = document.querySelector(\"{born}\").getBoundingClientRect(); \
+             const last = document.querySelector(\"th[data-dt-column-id='last_name']\").getBoundingClientRect(); \
+             return last.left + 10 - (mover.left + mover.width / 2); }})()"
+        ))
+        .await;
+    tab.drag(born, distance, 0.0).await;
+    tab.wait_for(&format!(
+        "{GRID_COLUMNS} === '_selection,number,id,born,last_name,first_name,address,phones,_actions' && \
+         !document.querySelector('.antilia-col-drop-marker, .antilia-col-move-ghost')"
+    ))
+    .await;
+
+    let address = "document.querySelector(\"th[data-dt-column-id='address']\").getBoundingClientRect().width";
+    let before: f64 = tab.eval(address).await;
+    tab.drag("th[data-dt-column-id='address'] > .antilia-col-resizer", 60.0, 0.0)
+        .await;
+    tab.wait_for(&format!("Math.abs({address} - {before} - 60) < 3")).await;
+
+    tab.click("details.ant-data-table-column-chooser > summary").await;
+    tab.click("[data-dt-column='city']").await;
+    tab.click("[data-dt-apply]").await;
+    let arranged = "_selection,number,id,born,last_name,first_name,address,phones,city,_actions";
+    tab.wait_for(&format!("{GRID_COLUMNS} === '{arranged}'")).await;
+
+    tab.run("location.reload()").await;
+    tab.wait_for(&format!(
+        "document.readyState === 'complete' && {GRID_COLUMNS} === '{arranged}'"
+    ))
+    .await;
+
+    tab.click(&by_path("reset_columns")).await;
+    tab.wait_for(&format!("{GRID_COLUMNS} === '{first}'")).await;
+    assert!(browser.take_violations().is_empty());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_bean_grid_edits_a_user_from_the_link_of_their_last_name() {

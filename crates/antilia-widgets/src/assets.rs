@@ -16,10 +16,12 @@ assets! {
     style LOOK_DAISYUI_CSS "look-daisyui.css";
     style LOOK_CSS "look.css";
     style MENU_CSS "menu.css";
+    style MOVABLE_COLUMNS_CSS "movable-columns.css";
     style NOTIFICATIONS_CSS "notifications.css";
     style PALETTE_CSS "palette.css";
     style POPOVER_CSS "popover.css";
     style PROGRESS_BAR_CSS "progress-bar.css";
+    style RESIZABLE_COLUMNS_CSS "resizable-columns.css";
     style SERVER_AUTOCOMPLETE_CSS "server/autocomplete.css";
     style SERVER_CLIPBOARD_CSS "server/clipboard.css";
     style SERVER_DATA_TABLE_CSS "server/data-table.css";

@@ -2414,6 +2414,96 @@ async fn grid_act(tester: &mut Tester, action: &str, key: &str) {
         .await;
 }
 
+/// Sends the grid's action `action` with the value `value`, as its column chooser and its module do.
+async fn grid_value(tester: &mut Tester, action: &str, value: &str) {
+    tester
+        .fire_with("users:table", ACTION_EVENT, &[("action", action), ("value", value)])
+        .await;
+    tester.assert_status(StatusCode::OK);
+}
+
+/// The ids of the grid's header cells, in their order.
+fn grid_headers(tester: &Tester) -> Vec<String> {
+    let html = tester.html();
+    html.match_indices("data-dt-column-id=\"")
+        .map(|(at, start)| {
+            let rest = &html[at + start.len()..];
+            rest[..rest.find('"').expect("the id ends")].to_owned()
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn the_json_grids_columns_are_chosen_moved_resized_kept_in_the_session_and_reset() {
+    let mut tester = showcase();
+    tester.start::<JsonGridPage>(()).await;
+    tester
+        .assert_contains("<option value=\"resize-stretch\" selected>stretching the table</option>")
+        .assert_contains("<option value=\"width-parent\" selected>full width</option>")
+        .assert_contains("<option value=\"proportions-content\" selected>by content</option>")
+        .assert_contains("<option value=\"state-session\" selected>in the session</option>")
+        .assert_contains("data-dt-column=\"city\" aria-pressed=\"false\"")
+        .assert_contains("data-dt-resize=\"stretch\"")
+        .assert_contains("data-dt-fill");
+    let first = [
+        "_selection",
+        "number",
+        "id",
+        "first_name",
+        "last_name",
+        "born",
+        "address",
+        "phones",
+        "_actions",
+    ];
+    assert_eq!(grid_headers(&tester), first);
+    assert_eq!(tester.html().matches("class=\"antilia-col-mover\"").count(), 5);
+
+    grid_value(
+        &mut tester,
+        "_antilia-show-columns",
+        "first_name,last_name,born,address,city",
+    )
+    .await;
+    grid_value(&mut tester, "_antilia-move-column", "6,2").await;
+    grid_value(&mut tester, "_antilia-resize-columns", "first_name:240").await;
+    let arranged = [
+        "_selection",
+        "number",
+        "id",
+        "city",
+        "first_name",
+        "last_name",
+        "born",
+        "address",
+        "_actions",
+    ];
+    assert_eq!(grid_headers(&tester), arranged);
+
+    tester.start::<JsonGridPage>(()).await;
+    assert_eq!(grid_headers(&tester), arranged, "kept in the session");
+
+    tester
+        .fire_with("options:proportions", "change", &[("proportions", "proportions-set")])
+        .await;
+    tester.assert_contains("data-dt-width=\"4.7059%\"");
+    tester
+        .fire_with("options:resize", "change", &[("resize", "resize-fit")])
+        .await;
+    tester.assert_contains("data-dt-resize=\"fit\"");
+    tester
+        .fire_with("options:resize", "change", &[("resize", "resize-none")])
+        .await;
+    tester
+        .assert_not_contains("data-dt-resize")
+        .assert_not_contains("antilia-col-resizer");
+
+    tester.click("reset_columns").await;
+    assert_eq!(grid_headers(&tester), first);
+    tester.start::<JsonGridPage>(()).await;
+    assert_eq!(grid_headers(&tester), first);
+}
+
 #[tokio::test]
 async fn the_json_grid_sorts_pages_and_finds_the_users_with_their_footer() {
     let mut tester = showcase();

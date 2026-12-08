@@ -28,6 +28,10 @@ antilia-table-clear-selection = Effacer la sélection
 antilia-table-page-selected = Les { $count } lignes de cette page sont sélectionnées.
 antilia-table-select-all = Sélectionner les { $total } lignes
 antilia-table-all-selected = Les { $total } lignes sont sélectionnées.
+antilia-table-columns = Colonnes
+antilia-table-apply = Appliquer
+antilia-table-move-column = Déplacer la colonne : faites-la glisser ou utilisez les touches fléchées
+antilia-table-resize-column = Redimensionner la colonne
 
 ## The drop-down (#64).
 

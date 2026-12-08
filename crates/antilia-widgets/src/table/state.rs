@@ -7,6 +7,8 @@ use std::str::FromStr;
 use bails::data::Sort;
 use serde::{Deserialize, Serialize};
 
+use super::columns::ColumnsState;
+
 /// What a table keeps in its page's state between requests: the core's [`TableState`](bails::table::TableState), the
 /// page it shows, its sort and its filter, and the keys of its selected rows. Never its rows, which its provider reads
 /// for each request (#29).
@@ -34,6 +36,9 @@ pub struct TableState<F = ()> {
     /// The rows a page shows, as the user chose them; `None` for the reading's own.
     #[serde(default)]
     per_page: Option<u64>,
+    /// The columns as the user arranged them; `None` until the table reads them from its store, or the user does.
+    #[serde(default)]
+    columns: Option<ColumnsState>,
 }
 
 impl<F> TableState<F> {
@@ -132,6 +137,25 @@ impl<F> TableState<F> {
         self.per_page
     }
 
+    /// The columns as the user arranged them; `None` until the table reads them from its store, or the user does.
+    pub fn columns(&self) -> Option<&ColumnsState> {
+        self.columns.as_ref()
+    }
+
+    /// Arranges the columns as `columns` says; `None` to read them from the table's store again, or else to show them
+    /// as they are at first.
+    pub fn set_columns(&mut self, columns: Option<ColumnsState>) {
+        self.columns = columns.map(ColumnsState::checked);
+    }
+
+    /// Shows the columns as they are at first, whatever the table's store keeps: [`KeptColumns::reset`] keeps that in
+    /// the store too.
+    ///
+    /// [`KeptColumns::reset`]: super::KeptColumns::reset
+    pub fn reset_columns(&mut self) {
+        self.columns = Some(ColumnsState::default());
+    }
+
     /// Shows `rows` rows a page, from the first page.
     pub fn set_per_page(&mut self, rows: u64) {
         self.per_page = Some(rows.max(1));
@@ -169,6 +193,7 @@ impl<F> From<bails::table::TableState<F>> for TableState<F> {
             selected: Vec::new(),
             all: false,
             per_page: None,
+            columns: None,
         }
     }
 }

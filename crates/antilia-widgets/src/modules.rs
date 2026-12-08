@@ -43,6 +43,14 @@ pub(crate) static DATA_TABLE_JS: Asset = Asset::new(
     include_bytes!("../modules/data-table.js"),
 );
 
+/// `modules/columns.js`: the columns of the data tables moved by their handles and resized by their edges, with a
+/// pointer or the keys, the moves and the widths sent to the server (#410).
+pub(crate) static COLUMNS_JS: Asset = Asset::new(
+    "widgets/modules/columns.js",
+    "text/javascript; charset=utf-8",
+    include_bytes!("../modules/columns.js"),
+);
+
 /// `modules/date-picker.js`: the date pickers' calendars, drawn, opened, placed and closed, their keys, the dates
 /// typed into their boxes, and the date chosen written into their `<input>`s: the module of `@antilia/rendered` with
 /// Bails' adapter.
@@ -123,6 +131,7 @@ pub(crate) static ALL: &[&Asset] = &[
     &BUTTON_JS,
     &CLIPBOARD_JS,
     &COLLAPSIBLE_JS,
+    &COLUMNS_JS,
     &DATA_TABLE_JS,
     &DATE_PICKER_JS,
     &DIALOG_JS,

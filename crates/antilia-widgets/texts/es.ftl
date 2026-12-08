@@ -28,6 +28,10 @@ antilia-table-clear-selection = Quitar la selección
 antilia-table-page-selected = Las { $count } filas de esta página están seleccionadas.
 antilia-table-select-all = Seleccionar las { $total } filas
 antilia-table-all-selected = Las { $total } filas están seleccionadas.
+antilia-table-columns = Columnas
+antilia-table-apply = Aplicar
+antilia-table-move-column = Mover la columna: arrástrela o use las teclas de flecha
+antilia-table-resize-column = Cambiar el ancho de la columna
 
 ## The drop-down (#64).
 

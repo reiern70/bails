@@ -31,6 +31,7 @@
 //! sorting, by the key of one of its columns alone (#151).
 
 mod column;
+mod columns;
 mod navigation;
 mod state;
 mod template;
@@ -54,9 +55,15 @@ use crate::look::{Look, Part, WidgetLook};
 use crate::{assets, modules};
 
 pub use column::{Column, Fields, Headers};
+pub use columns::{
+    ColumnStore, ColumnsState, EXTRAS_COLUMN, FileColumnStore, KeptColumns, MIN_WIDTH, MOST_WIDTH, Resizing,
+    SELECTION_COLUMN, SessionColumnStore,
+};
 pub use navigation::{BodyHeight, PLUS, Place, ToolbarAction};
 pub use state::{AsTableState, TableState};
 
+use column::Tools;
+use columns::{Facts, is_valid_move};
 use navigation::{CLEAR, Navigating, pages_around};
 use template::{RowActionsOf, Template, fill};
 
@@ -115,6 +122,18 @@ pub const MORE_ACTION: &str = "_antilia-more";
 /// The start of the action that sorts the rows by a column's key: `_bails-sort:<key>`.
 pub const SORT_ACTION_PREFIX: &str = "_bails-sort:";
 
+/// The action of the column chooser, whose field [`VALUE_FIELD`] holds the ids of the columns chosen, separated by
+/// commas (#410).
+pub const SHOW_COLUMNS_ACTION: &str = "_antilia-show-columns";
+
+/// The action that moves a column, whose field [`VALUE_FIELD`] holds `<from>,<to>`: the place among the columns shown
+/// of the column moved, and of the one it goes in front of, or their number for the end.
+pub const MOVE_COLUMN_ACTION: &str = "_antilia-move-column";
+
+/// The action that tells the widths of the columns shown, whose field [`VALUE_FIELD`] holds `<id>:<pixels>` for each,
+/// separated by commas.
+pub const RESIZE_COLUMNS_ACTION: &str = "_antilia-resize-columns";
+
 /// The start of the names of the table's own actions, which the application's may not take.
 pub const RESERVED_ACTION_PREFIX: &str = "_";
 
@@ -129,6 +148,18 @@ const MOST_PER_PAGE: u64 = 1000;
 
 /// The longest value of a choice the table reads.
 const MOST_VALUE: usize = 20;
+
+/// The longest value of the column chooser's action, as its module sends it.
+const MOST_CHOSEN: usize = 256;
+
+/// The longest value of the action that tells the widths of the columns.
+const MOST_WIDTHS: usize = 4096;
+
+/// The share of the table's width of the selection's column, when its columns have shares.
+const SELECTION_SHARE: f64 = 0.4;
+
+/// The share of the table's width of the column a component adds, the CRUD panel's actions, when its columns have shares.
+const EXTRAS_SHARE: f64 = 1.1;
 
 /// The most rows an infinite table shows when the reading is not told otherwise.
 const MOST_ROWS: u64 = 500;
@@ -165,14 +196,41 @@ pub(crate) struct Extras<'a, S> {
     pub(crate) prefix: Option<(&'a str, &'a dyn Component<S>, &'a Markup)>,
 }
 
-/// What the table shows that its navigation tells: the table's id, its rows, its state, how many cells wide it is
-/// and its look.
+/// What the table shows that its navigation tells: the table's id, its rows, its state, how many cells wide it is,
+/// its look and its columns.
 struct Shown<'a, R, F: 'static> {
     id: &'a str,
     data: &'a TableData<R>,
     kept: &'a Kept<F>,
     width: &'a str,
     look: &'a Look,
+    layout: &'a Layout,
+}
+
+/// How the user may arrange the table's columns (#410).
+#[derive(Default)]
+struct Arranging {
+    /// Whether the navigation has a column chooser.
+    chooser: bool,
+    /// Whether the movable columns have a handle that moves them.
+    moving: bool,
+    resizing: Option<Resizing>,
+    /// The narrowest a column is resized to, in pixels.
+    min_width: Option<u16>,
+    /// Whether the table is as wide as its parent, else as its columns.
+    fill: bool,
+    kept: Option<KeptColumns>,
+}
+
+/// How the table lays its columns out as it renders: the widths of the cells of its header row, if it sizes them,
+/// whether it is as wide as its parent, and the columns of its chooser.
+#[derive(Default)]
+struct Layout {
+    /// The width of each column shown, of `data-dt-width`, when the table has a `colgroup` of its own.
+    widths: Option<Vec<Option<String>>>,
+    fill: bool,
+    /// The id of each column the chooser offers, the text of its header and whether it is shown.
+    chooser: Vec<(String, String, bool)>,
 }
 
 /// The data of a table's footer row, which the columns' footer templates are filled with (`data-footer`): the totals
@@ -503,12 +561,12 @@ pub(crate) fn requested(event: &Event) -> Result<Option<(String, Option<String>)
 
 /// The value of a choice that `event`, the table's [`ACTION_EVENT`], holds in its field [`VALUE_FIELD`]; an error of
 /// kind [`BadRequest`](ErrorKind::BadRequest) for one longer than any the table offers.
-fn chosen(event: &Event) -> Result<Option<String>> {
+fn chosen(event: &Event, most: usize) -> Result<Option<String>> {
     if event.name() != ACTION_EVENT {
         return Ok(None);
     }
     match event.form().get(VALUE_FIELD) {
-        Some(value) if value.len() > MOST_VALUE => Err(Error::new(
+        Some(value) if value.len() > most => Err(Error::new(
             ErrorKind::BadRequest,
             "the value of the table's event is longer than any it offers",
         )),
@@ -603,6 +661,7 @@ pub struct AntiliaTable<S, R, F, C = ()> {
     row_actions: Option<Box<RowActionsFn<R>>>,
     look: WidgetLook<S>,
     navigating: Navigating<S>,
+    arranging: Arranging,
 }
 
 impl<S: 'static, R: 'static> AntiliaTable<S, R, ()> {
@@ -624,6 +683,7 @@ impl<S: 'static, R: 'static> AntiliaTable<S, R, ()> {
             row_actions: None,
             look: WidgetLook::default(),
             navigating: Navigating::default(),
+            arranging: Arranging::default(),
         }
     }
 }
@@ -657,7 +717,52 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
             row_actions: self.row_actions,
             look: self.look,
             navigating: self.navigating,
+            arranging: self.arranging,
         }
+    }
+
+    /// The same table, whose navigation has a column chooser, «Columns», which shows and hides the columns that may
+    /// be ([`Column::hideable`]) once its choice is applied (#410).
+    pub fn column_chooser(mut self) -> Self {
+        self.arranging.chooser = true;
+        self
+    }
+
+    /// The same table, whose movable columns ([`Column::movable`]) the user moves by a handle in their headers,
+    /// dragged by a pointer, a pen or a finger with a marker where it drops, or by the arrow keys; the others keep
+    /// their places.
+    pub fn movable_columns(mut self) -> Self {
+        self.arranging.moving = true;
+        self
+    }
+
+    /// The same table, whose columns the user resizes, but those of a fixed width ([`Column::fixed_width`]), by the
+    /// right edge of their headers, dragged with a guide and the width shown, or by the arrow keys, as `resizing` says;
+    /// not at all for `None`, as by default.
+    pub fn resizable_columns(mut self, resizing: Option<Resizing>) -> Self {
+        self.arranging.resizing = resizing;
+        self
+    }
+
+    /// The same table, whose columns are resized to `pixels` at the narrowest, [`MIN_WIDTH`] by default.
+    pub fn min_column_width(mut self, pixels: u16) -> Self {
+        self.arranging.min_width = Some(pixels);
+        self
+    }
+
+    /// The same table, as wide as its parent, which its columns share by their shares ([`Column::proportion`]), or by
+    /// their content; as wide as its columns for `false`, as by default. Once the user resized its columns, it is as
+    /// wide as them, but when it keeps its width ([`Resizing::Fit`]).
+    pub fn full_width(mut self, fill: bool) -> Self {
+        self.arranging.fill = fill;
+        self
+    }
+
+    /// The same table, which keeps its columns as the user arranges them in `kept`, beyond the page's state: it reads
+    /// them from there when its state has none, and keeps them there whenever the user chooses, moves or resizes them.
+    pub fn keep_columns(mut self, kept: KeptColumns) -> Self {
+        self.arranging.kept = Some(kept);
+        self
     }
 
     /// The same table, whose parts take the classes of the look `look` gives from the page's state: `table
@@ -851,6 +956,16 @@ fn missing_state() -> Error {
     Error::new(ErrorKind::Internal, "the lens of the table's state points at nothing")
 }
 
+/// What the arrangement of the columns needs of `column`, whose id is `id`.
+fn facts_of<'a, R>(id: &'a str, column: &Column<R>) -> Facts<'a> {
+    Facts {
+        id,
+        hideable: column.is_hideable(),
+        hidden: column.is_hidden(),
+        movable: column.is_movable(),
+    }
+}
+
 fn no_selection() -> Error {
     Error::new(
         ErrorKind::Internal,
@@ -949,22 +1064,237 @@ where
             return Err(no_selection());
         }
         let data = (self.rows)(state);
-        let cells = self.cells(markup, extras, cx)?;
+        let session = cx.page_context().and_then(|page| page.session_key());
+        let columns = self.columns_state(kept, session.as_ref());
+        let cells = self.arrange(self.cells(markup, extras, cx)?, columns.as_ref());
+        let layout = self.layout(&cells, columns, cx)?;
         let look = self.look.get(state, cx);
         cx.append_attribute("class", &look.classes(&[Part::TABLE]), " ");
         if let Some(extras) = extras {
             cx.append_attribute("class", extras.class, " ");
         }
         cx.set_attribute(TABLE_ATTRIBUTE, "");
+        if layout.fill {
+            cx.set_attribute("data-dt-fill", "");
+        }
+        if let Some(resizing) = self.arranging.resizing {
+            cx.append_attribute("class", "antilia-resizable-columns", " ");
+            cx.set_attribute("data-dt-resize", resizing.name());
+            let least = self.arranging.min_width.unwrap_or(MIN_WIDTH).min(9999);
+            cx.set_attribute("data-dt-min-width", &least.to_string());
+        }
         if cx.is_enabled() {
             let url = cx.event_url(ACTION_EVENT);
             cx.set_attribute(format!("{EVENT_ATTRIBUTE_PREFIX}{ACTION_EVENT}"), &url);
         }
         // The table's element first, which an Ajax update finds by its id, then its content and the children in it.
         cx.open_tag(markup);
-        self.content(&id, &cells, data, kept, extras, &look, state, cx)?;
+        self.content(&id, &cells, data, kept, extras, &look, &layout, state, cx)?;
         cx.close_tag(markup);
         Ok(())
+    }
+
+    /// The columns as the user arranged them: those the table's state keeps, else those its store keeps for the
+    /// session `session`.
+    fn columns_state(&self, kept: &Kept<F>, session: Option<&bails::SessionKey>) -> Option<ColumnsState> {
+        match kept.selection().and_then(TableState::columns) {
+            Some(columns) => Some(columns.clone()),
+            None => self.arranging.kept.as_ref().and_then(|kept| kept.load(session)),
+        }
+    }
+
+    /// What the arrangement needs of each of the table's columns, with its id, in the order of its HTML.
+    fn facts(&self) -> Vec<Facts<'_>> {
+        let mut facts = Vec::new();
+        self.columns
+            .each_child(&mut |id, column: &Column<R>| facts.push(facts_of(id, column)));
+        facts
+    }
+
+    /// The columns of the table's HTML, `cells`, shown and in the order `columns` gives them, then the one a component
+    /// adds.
+    fn arrange<'m>(&self, cells: Vec<Cells<'m, R>>, columns: Option<&ColumnsState>) -> Vec<Cells<'m, R>> {
+        let (own, extra): (Vec<_>, Vec<_>) = cells.into_iter().partition(|cells| cells.header.is_some());
+        let facts: Vec<Facts<'m>> = own
+            .iter()
+            .filter_map(|cells| cells.header.map(|(markup, column)| facts_of(markup.id(), column)))
+            .collect();
+        let shown = columns::shown(&facts, columns);
+        let mut slots: Vec<Option<Cells<'m, R>>> = own.into_iter().map(Some).collect();
+        let mut arranged: Vec<Cells<'m, R>> = shown.iter().filter_map(|index| slots[*index].take()).collect();
+        arranged.extend(extra);
+        arranged
+    }
+
+    /// How the table lays out `cells`, the columns it shows, arranged as `columns` says.
+    fn layout(&self, cells: &[Cells<'_, R>], columns: Option<ColumnsState>, cx: &RenderContext<'_>) -> Result<Layout> {
+        let mut ids: Vec<&str> = Vec::with_capacity(cells.len() + 1);
+        let mut shares = Vec::with_capacity(cells.len() + 1);
+        if self.selection != Selection::None {
+            ids.push(SELECTION_COLUMN);
+            shares.push(SELECTION_SHARE);
+        }
+        let mut shared = false;
+        for cells in cells {
+            match cells.header {
+                Some((markup, column)) => {
+                    ids.push(markup.id());
+                    shared |= column.share().is_some();
+                    shares.push(column.share().unwrap_or(1.0));
+                }
+                None => {
+                    ids.push(EXTRAS_COLUMN);
+                    shares.push(EXTRAS_SHARE);
+                }
+            }
+        }
+        let resized: Option<Vec<u32>> = self
+            .arranging
+            .resizing
+            .and(columns.as_ref())
+            .and_then(|columns| ids.iter().map(|id| columns.widths.get(*id).copied()).collect());
+        let percent = |values: &[f64]| -> Vec<Option<String>> {
+            let total: f64 = values.iter().sum();
+            values
+                .iter()
+                .map(|value| (total > 0.0).then(|| format!("{:.4}%", value / total * 100.0)))
+                .collect()
+        };
+        let fill = self.arranging.fill;
+        let (widths, fill) = match resized {
+            Some(pixels) if fill && self.arranging.resizing == Some(Resizing::Fit) => (
+                percent(&pixels.iter().map(|pixels| f64::from(*pixels)).collect::<Vec<_>>()),
+                true,
+            ),
+            Some(pixels) => (pixels.iter().map(|pixels| Some(format!("{pixels}px"))).collect(), false),
+            None if shared => (percent(&shares), fill),
+            None => (vec![None; ids.len()], fill),
+        };
+        let sized = widths.iter().any(Option::is_some);
+        let mut chooser = Vec::new();
+        if self.arranging.chooser {
+            let facts = self.facts();
+            let order = columns::ordered(&facts, columns.as_ref());
+            let all_hidden = columns::shown(&facts, columns.as_ref()).len() == facts.len()
+                && facts.iter().any(|facts| columns::is_hidden(facts, columns.as_ref()));
+            for index in order {
+                let facts = &facts[index];
+                if let Some(column) = facts.hideable.then(|| self.column(facts.id)).flatten() {
+                    let shown = all_hidden || !columns::is_hidden(facts, columns.as_ref());
+                    chooser.push((facts.id.to_owned(), cx.text(column.header_key(facts.id))?, shown));
+                }
+            }
+        }
+        Ok(Layout {
+            widths: sized.then_some(widths),
+            fill,
+            chooser,
+        })
+    }
+
+    /// The columns as the user arranged them before the event: those of the table's state, else those of its store
+    /// for the session of `cx`, else as they are at first.
+    fn arranged(&self, state: &S, cx: &EventContext<'_>) -> Result<ColumnsState> {
+        let session = cx.page_context().session_key();
+        Ok(self
+            .columns_state(self.table(state)?, session.as_ref())
+            .unwrap_or_default())
+    }
+
+    /// Keeps `columns` in the table's state and in its store, for the session of `cx`.
+    fn keep(&self, columns: ColumnsState, state: &mut S, cx: &EventContext<'_>) -> Result<()> {
+        let columns = columns.checked();
+        if let Some(kept) = &self.arranging.kept {
+            kept.save(cx.page_context().session_key().as_ref(), &columns);
+        }
+        self.selection_mut(state)?.set_columns(Some(columns));
+        Ok(())
+    }
+
+    /// Shows the columns that may be hidden whose ids `value` names, separated by commas, and hides the others; one
+    /// column at least stays shown.
+    fn show_columns(&self, value: Option<&str>, state: &mut S, cx: &EventContext<'_>) -> Result<()> {
+        let chosen: Vec<&str> = value
+            .unwrap_or_default()
+            .split(',')
+            .filter(|id| !id.is_empty())
+            .collect();
+        let facts = self.facts();
+        let hidden: Vec<String> = facts
+            .iter()
+            .filter(|facts| facts.hideable && !chosen.contains(&facts.id))
+            .map(|facts| facts.id.to_owned())
+            .collect();
+        if hidden.len() == facts.len() {
+            return Err(Error::new(
+                ErrorKind::BadRequest,
+                "the column chooser hides every column",
+            ));
+        }
+        let mut columns = self.arranged(state, cx)?;
+        columns.hidden = Some(hidden);
+        self.keep(columns, state, cx)
+    }
+
+    /// Moves a column shown as `value`, `<from>,<to>`, says, when it moves a movable column and leaves the others in
+    /// their places.
+    fn move_column(&self, value: Option<&str>, state: &mut S, cx: &EventContext<'_>) -> Result<()> {
+        let refused = || Error::new(ErrorKind::BadRequest, "the table moves no column so");
+        let (from, to) = value
+            .and_then(|value| value.split_once(','))
+            .and_then(|(from, to)| Some((from.parse::<usize>().ok()?, to.parse::<usize>().ok()?)))
+            .ok_or_else(refused)?;
+        let mut columns = self.arranged(state, cx)?;
+        let facts = self.facts();
+        let shown = columns::shown(&facts, Some(&columns));
+        let movable: Vec<bool> = shown.iter().map(|index| facts[*index].movable).collect();
+        if !self.arranging.moving || !is_valid_move(&movable, from, to) {
+            return Err(refused());
+        }
+        let mut order: Vec<&str> = columns::ordered(&facts, Some(&columns))
+            .into_iter()
+            .map(|index| facts[index].id)
+            .collect();
+        let moved = facts[shown[from]].id;
+        order.retain(|id| *id != moved);
+        let place = match shown.get(to) {
+            Some(index) => order.iter().position(|id| *id == facts[*index].id),
+            None => shown
+                .last()
+                .and_then(|last| order.iter().position(|id| *id == facts[*last].id))
+                .map(|place| place + 1),
+        }
+        .unwrap_or(order.len());
+        order.insert(place, moved);
+        columns.order = order.into_iter().map(str::to_owned).collect();
+        self.keep(columns, state, cx)
+    }
+
+    /// Keeps the widths of the columns shown as `value`, `<id>:<pixels>,…`, says.
+    fn resize_columns(&self, value: Option<&str>, state: &mut S, cx: &EventContext<'_>) -> Result<()> {
+        let refused = || Error::new(ErrorKind::BadRequest, "the table has no such widths of columns");
+        if self.arranging.resizing.is_none() {
+            return Err(refused());
+        }
+        let facts = self.facts();
+        let mut columns = self.arranged(state, cx)?;
+        for pair in value.unwrap_or_default().split(',').filter(|pair| !pair.is_empty()) {
+            let (id, pixels) = pair.split_once(':').ok_or_else(refused)?;
+            let known = id == SELECTION_COLUMN || id == EXTRAS_COLUMN || facts.iter().any(|facts| facts.id == id);
+            let pixels = pixels
+                .parse::<f64>()
+                .ok()
+                .filter(|pixels| pixels.is_finite())
+                .map(f64::round)
+                .filter(|pixels| (1.0..=f64::from(MOST_WIDTH)).contains(pixels))
+                .ok_or_else(refused)?;
+            if !known {
+                return Err(refused());
+            }
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            columns.widths.insert(id.to_owned(), pixels as u32);
+        }
+        self.keep(columns, state, cx)
     }
 
     /// Handles the action `action` of the row with `key`, or of none: see the [module](self).
@@ -1051,6 +1381,15 @@ where
                 self.sort(&action[SORT_ACTION_PREFIX.len()..], state)?;
                 cx.add(path);
             }
+            SHOW_COLUMNS_ACTION if self.arranging.chooser => {
+                self.show_columns(value, state, cx)?;
+                cx.add(path);
+            }
+            MOVE_COLUMN_ACTION => {
+                self.move_column(value, state, cx)?;
+                cx.add(path);
+            }
+            RESIZE_COLUMNS_ACTION => self.resize_columns(value, state, cx)?,
             _ if action.starts_with(RESERVED_ACTION_PREFIX) => {
                 return Err(Error::new(
                     ErrorKind::NotFound,
@@ -1224,6 +1563,37 @@ where
         table.sort().filter(|sort| self.sorts_by(&sort.key))
     }
 
+    /// What the header cells of `cells`, the columns shown, carry: the handles that move the movable ones and the
+    /// edges that resize them, but the last one's when the table keeps its width.
+    fn tools(&self, cells: &[Cells<'_, R>], cx: &RenderContext<'_>) -> Result<Tools> {
+        let mut tools = Tools {
+            named: self.arranging.moving || self.arranging.resizing.is_some(),
+            ..Tools::default()
+        };
+        let columns = || cells.iter().filter_map(|cells| cells.header);
+        if self.arranging.moving {
+            tools.movers = columns()
+                .filter(|(_, column)| column.is_movable())
+                .map(|(markup, _)| markup.id().to_owned())
+                .collect();
+            tools.move_label = cx.text("antilia-table-move-column")?;
+        }
+        if let Some(resizing) = self.arranging.resizing {
+            let last = cells
+                .last()
+                .and_then(|cells| cells.header)
+                .map(|(markup, _)| markup.id());
+            tools.resizers = columns()
+                .filter(|(markup, column)| {
+                    column.is_resizable() && !(resizing == Resizing::Fit && Some(markup.id()) == last)
+                })
+                .map(|(markup, _)| markup.id().to_owned())
+                .collect();
+            tools.resize_label = cx.text("antilia-table-resize-column")?;
+        }
+        Ok(tools)
+    }
+
     /// The columns of the table's HTML, in its order, each with its component, then the one of `extras`.
     fn cells<'m>(
         &'m self,
@@ -1291,6 +1661,7 @@ where
         kept: &Kept<F>,
         extras: Option<&Extras<'_, S>>,
         look: &Look,
+        layout: &Layout,
         state: &S,
         cx: &mut RenderContext<'_>,
     ) -> Result<()> {
@@ -1301,6 +1672,18 @@ where
         let paged = !data.is_infinite();
         let place = self.navigating.place;
         let mut prefix = extras.and_then(|extras| extras.prefix);
+        if let Some(widths) = &layout.widths {
+            let out = cx.out();
+            out.markup("<colgroup class=\"ant-data-table-colgroup\">");
+            for width in widths {
+                out.markup("<col");
+                if let Some(width) = width {
+                    out.attribute("data-dt-width", width);
+                }
+                out.markup(">");
+            }
+            out.markup("</colgroup>");
+        }
         cx.out().markup("<thead>");
         if paged && place.top() {
             let shown = Shown {
@@ -1309,6 +1692,7 @@ where
                 kept,
                 width: &width,
                 look,
+                layout,
             };
             self.write_navigation(&shown, "top", prefix.take(), state, cx)?;
         }
@@ -1316,15 +1700,24 @@ where
             self.write_selection_bar(data, kept, &width, cx)?;
         }
         let select_page = cx.text("antilia-table-select-page")?;
+        let tools = self.tools(cells, cx)?;
+        let named = tools.named;
         let out = cx.out();
         out.markup("<tr class=\"ant-data-table-headers\">");
+        if selectable {
+            out.markup("<th class=\"ant-data-table-selection\"");
+            if named {
+                out.attribute("data-dt-column-id", SELECTION_COLUMN);
+            }
+            out.markup(">");
+        }
         match self.selection {
             Selection::None => {}
-            Selection::One => out.markup("<th class=\"ant-data-table-selection\"></th>"),
+            Selection::One => out.markup("</th>"),
             Selection::Many => {
                 let all = !data.rows().is_empty() && data.rows().iter().all(selected);
                 let some = !all && data.rows().iter().any(selected);
-                out.markup("<th class=\"ant-data-table-selection\"><input type=\"checkbox\"");
+                out.markup("<input type=\"checkbox\"");
                 out.attribute("class", &look.classes(&[Part::TABLE_SELECT_PAGE]));
                 out.attribute("data-dt-action", SELECT_PAGE_ACTION);
                 out.attribute("data-dt-action-unchecked", DESELECT_PAGE_ACTION);
@@ -1349,7 +1742,7 @@ where
         } else {
             Vec::new()
         };
-        let headers = Headers::new(self.sort_of(kept.table()).cloned(), links);
+        let headers = Headers::new(self.sort_of(kept.table()).cloned(), links).with_tools(tools);
         for (column_markup, column) in cells.iter().filter_map(|cells| cells.header) {
             cx.render_child(column_markup.id(), column, column_markup, &headers)?;
         }
@@ -1361,6 +1754,9 @@ where
             let out = cx.out();
             out.markup("<th");
             out.attribute("class", class);
+            if named {
+                out.attribute("data-dt-column-id", EXTRAS_COLUMN);
+            }
             out.markup("><div class=\"ant-data-table-header\"><span class=\"ant-data-table-sort-title\">");
             out.text(header);
             out.markup("</span></div></th>");
@@ -1442,6 +1838,7 @@ where
                 kept,
                 width: &width,
                 look,
+                layout,
             };
             self.write_navigation(&shown, "bottom", prefix, state, cx)?;
         }
@@ -1466,6 +1863,7 @@ where
             kept,
             width,
             look,
+            layout,
         } = *shown;
         let count = u64::try_from(data.rows().len()).unwrap_or(u64::MAX);
         let label = if count > 0 {
@@ -1592,7 +1990,7 @@ where
             out.markup("</a>");
         }
         out.markup("</div></div></div>");
-        self.toolbar(data, kept, cx)?;
+        self.toolbar(data, kept, layout, cx)?;
         cx.out().markup("</div></td></tr>");
         Ok(())
     }
@@ -1635,15 +2033,20 @@ where
     }
 
     /// Writes the table's actions and how many rows are selected, when it has any.
-    fn toolbar(&self, data: &TableData<R>, kept: &Kept<F>, cx: &mut RenderContext<'_>) -> Result<()> {
+    fn toolbar(&self, data: &TableData<R>, kept: &Kept<F>, layout: &Layout, cx: &mut RenderContext<'_>) -> Result<()> {
         let selected = match (self.selection, kept.selection()) {
             (Selection::None, _) | (_, None) => 0,
             (_, Some(selection)) => selection.selected_count(data.count()),
         };
         let counted = self.navigating.count && selected > 0;
-        if self.navigating.toolbar.is_empty() && !counted {
+        if self.navigating.toolbar.is_empty() && !counted && layout.chooser.is_empty() {
             return Ok(());
         }
+        let chooser = if layout.chooser.is_empty() {
+            None
+        } else {
+            Some((cx.text("antilia-table-columns")?, cx.text("antilia-table-apply")?))
+        };
         let enabled = cx.is_enabled();
         let mut labels = Vec::with_capacity(self.navigating.toolbar.len());
         for (action, _) in &self.navigating.toolbar {
@@ -1671,6 +2074,9 @@ where
             out.markup(">");
             action.icon().write(out);
             out.markup("</button></span>");
+        }
+        if let Some((title, apply)) = chooser {
+            write_chooser(out, &layout.chooser, &title, &apply, enabled);
         }
         if let Some((count, clear)) = count {
             out.markup("<span class=\"ant-data-table-selection-count\"><span role=\"status\">");
@@ -1878,6 +2284,45 @@ pub(crate) fn template(column: &Markup, cx: &RenderContext<'_>) -> Result<String
     Ok(out.into_string())
 }
 
+/// Writes the column chooser of the table's navigation, titled `title`, whose button `apply` sends the columns chosen
+/// among `columns`, each with its id, the text of its header and whether it is shown.
+fn write_chooser(
+    out: &mut bails::HtmlWriter,
+    columns: &[(String, String, bool)],
+    title: &str,
+    apply: &str,
+    enabled: bool,
+) {
+    out.markup("<span><details class=\"ant-data-table-column-chooser\"><summary class=\"ant-data-table-action\"");
+    out.attribute("title", title);
+    out.attribute("aria-label", title);
+    out.markup(
+        "><svg aria-hidden=\"true\" focusable=\"false\" viewBox=\"0 0 24 24\" width=\"18\" height=\"18\"><path \
+         fill=\"currentColor\" d=\"M3 4h18v16H3zm2 2v12h4V6zm6 0v12h2V6zm4 0v12h4V6z\"></path></svg></summary>\
+         <div class=\"ant-data-table-column-chooser-menu\" role=\"group\"",
+    );
+    out.attribute("aria-label", title);
+    out.markup("><ul>");
+    for (id, header, shown) in columns {
+        out.markup("<li><button type=\"button\" class=\"ant-data-table-column-chooser-column\"");
+        out.attribute("data-dt-column", id);
+        out.attribute("aria-pressed", if *shown { "true" } else { "false" });
+        out.markup("><span class=\"ant-data-table-column-chooser-tick\" aria-hidden=\"true\">&#10003;</span><span>");
+        out.text(header);
+        out.markup("</span></button></li>");
+    }
+    out.markup(
+        "</ul><button type=\"button\" class=\"ant-data-table-button ant-data-table-button-primary\" data-dt-apply=\"\"",
+    );
+    out.attribute("data-dt-action", SHOW_COLUMNS_ACTION);
+    if !enabled {
+        out.markup(" disabled");
+    }
+    out.markup(">");
+    out.text(apply);
+    out.markup("</button></div></details></span>");
+}
+
 fn no_key(action: &str) -> Error {
     Error::new(ErrorKind::BadRequest, format!("the action `{action}` names no row"))
 }
@@ -1904,7 +2349,12 @@ where
         state: &'a mut S,
         cx: &'a mut EventContext<'_>,
     ) -> BoxFuture<'a, Result<()>> {
-        let value = match chosen(event) {
+        let most = match event.form().get(ACTION_FIELD) {
+            Some(SHOW_COLUMNS_ACTION) => MOST_CHOSEN,
+            Some(RESIZE_COLUMNS_ACTION) => MOST_WIDTHS,
+            _ => MOST_VALUE,
+        };
+        let value = match chosen(event, most) {
             Ok(value) => value,
             Err(error) => return Box::pin(ready(Err(error))),
         };
@@ -1934,6 +2384,11 @@ where
         head.script(modules::DATA_TABLE_JS.url());
         for style in styles() {
             head.style(style.url());
+        }
+        if self.arranging.moving || self.arranging.resizing.is_some() {
+            head.script(modules::COLUMNS_JS.url());
+            head.style(assets::MOVABLE_COLUMNS_CSS.url());
+            head.style(assets::RESIZABLE_COLUMNS_CSS.url());
         }
         Ok(())
     }
