@@ -256,6 +256,7 @@ mod input;
 pub mod look;
 mod modules;
 pub mod notifications;
+mod progress_bar;
 pub mod style;
 mod tables;
 pub mod theme;
@@ -284,6 +285,7 @@ pub use dropdown::{ChoiceGroups, Dropdown, DropdownOptions, MultiDropdown, NoGro
 pub use look::{Aspect, Look, LookChoice, Part};
 pub use menu::{Menu, MenuIcon, MenuItem};
 pub use notifications::{Notification, Notifications, NotifyExt, Position};
+pub use progress_bar::{ProgressBar, ProgressOptions};
 pub use style::{LookExt, Styled, ThemeExt, bootstrap_mode};
 pub use tabs::Tabs;
 pub use theme::{Theme, ThemeChoice, ThemeError};

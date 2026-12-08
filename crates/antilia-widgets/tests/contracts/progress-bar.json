@@ -1,0 +1,91 @@
+{
+	"widget": "progress-bar",
+	"parts": [
+		{
+			"name": "root",
+			"selector": ".antilia-progress-bar",
+			"look": "progress",
+			"classes": ["antilia-progress-bar"],
+			"tags": ["div"]
+		},
+		{
+			"name": "value",
+			"in": "root",
+			"selector": ":scope > progress.antilia-progress-bar-value",
+			"look": "progress-value",
+			"classes": ["antilia-progress-bar-value"],
+			"tags": ["progress"],
+			"attributes": {
+				"max": { "required": true, "values": ["100"] },
+				"value": { "required": false, "pattern": "^(100|[1-9]?[0-9])$" },
+				"aria-label": { "required": false, "server": "value" }
+			}
+		},
+		{
+			"name": "known-value",
+			"in": "root",
+			"selector": ":scope > progress.antilia-progress-bar-value[value]"
+		},
+		{
+			"name": "unknown-value",
+			"in": "root",
+			"selector": ":scope > progress.antilia-progress-bar-value:not([value])"
+		},
+		{
+			"name": "label",
+			"in": "root",
+			"selector": ":scope > .antilia-progress-bar-label",
+			"look": "progress-label",
+			"classes": ["antilia-progress-bar-label"],
+			"tags": ["span"],
+			"attributes": {
+				"aria-hidden": { "required": true, "values": ["true"] }
+			}
+		}
+	],
+	"states": {
+		"known": {
+			"fixtures": ["known.html"],
+			"parts": ["root", "value", "known-value", "label"],
+			"absent": ["unknown-value"],
+			"lacks": { "root": ["antilia-progress-bar-still"] },
+			"texts": { "value": "40%", "label": "40%" }
+		},
+		"labelled": {
+			"fixtures": ["labelled.html"],
+			"parts": ["root", "value", "known-value", "label"],
+			"absent": ["unknown-value"],
+			"texts": { "value": "75%", "label": "3 of 4 <&>" }
+		},
+		"still": {
+			"fixtures": ["still.html"],
+			"parts": ["root", "value", "known-value", "label"],
+			"absent": ["unknown-value"],
+			"classes": { "root": ["antilia-progress-bar-still"] },
+			"styles": [
+				{
+					"sheet": "progress-bar.css",
+					"selector": ".antilia-progress-bar-still > .antilia-progress-bar-value::-moz-progress-bar",
+					"declarations": { "animation": "none" }
+				}
+			]
+		},
+		"finished": {
+			"fixtures": ["finished.html"],
+			"parts": ["root", "value", "known-value", "label"],
+			"absent": ["unknown-value"],
+			"texts": { "value": "100%", "label": "100%" }
+		},
+		"unknown": {
+			"fixtures": ["unknown.html"],
+			"parts": ["root", "value", "unknown-value"],
+			"absent": ["known-value", "label"]
+		},
+		"no-script": {
+			"fixtures": ["no-script.html"],
+			"parts": ["root", "value", "known-value", "label"],
+			"absent": ["unknown-value"]
+		}
+	},
+	"events": []
+}
