@@ -258,6 +258,13 @@ async fn a_tab_chosen_is_kept_in_the_address_and_a_lazy_panel_loads_when_chosen(
     tab.wait_for("byPath('cases:lazy_case:reports:live:clock')?.textContent.includes('UTC') === true")
         .await;
     tab.wait_for("location.search.includes('report=live')").await;
+
+    tab.click("[data-tab=\"months_case\"] > [role=\"tab\"]").await;
+    tab.click(&by_path("cases:months_case:months:january:record")).await;
+    tab.wait_for("byPath('cases:months_case:year').textContent === 'The year: 190 sales.'")
+        .await;
+    tab.wait_for("byPath('cases:months_case:months:january:text').textContent.startsWith('January: 13 sales.')")
+        .await;
     assert!(browser.take_violations().is_empty());
 }
 
@@ -270,7 +277,18 @@ async fn an_item_of_a_submenu_is_told_and_the_side_bar_marks_the_view_chosen() {
     tab.click(&format!("{application} [data-menu-item=\"file\"]")).await;
     tab.click(&format!("{application} [data-menu-item=\"save\"]")).await;
     tab.wait_for(
-        "byPath('cases:application_case:application_status').textContent === 'You chose File › Save, via Ajax.'",
+        "byPath('cases:application_case:application_status').textContent === \
+         'The server saved notes.txt: 3 lines, via Ajax.'",
+    )
+    .await;
+
+    tab.click(&format!("{application} [data-menu-item=\"edit\"]")).await;
+    tab.click(&format!("{application} [data-menu-item=\"cut\"]")).await;
+    tab.wait_for("!byPath('cases:application_case:document').textContent.includes('Book the flights')")
+        .await;
+    tab.wait_for(
+        "byPath('cases:application_case:application').querySelector('[data-menu-item=\"paste\"]')\
+         ?.getAttribute('aria-disabled') === null",
     )
     .await;
 
