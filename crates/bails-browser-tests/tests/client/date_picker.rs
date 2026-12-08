@@ -659,7 +659,7 @@ async fn in_spanish_the_week_starts_on_monday_the_clock_has_24_hours_and_dates_a
     let day = "form:day";
 
     tab.click(&toggle(day)).await;
-    showing(&tab, day, "febrero de 2027", "2027-02-14").await;
+    showing(&tab, day, "Febrero de 2027", "2027-02-14").await;
     let grid: (String, String, String) = tab
         .eval(&format!(
             "(() => {{ const grid = {}.querySelector('table'); return [grid.querySelector('th').textContent, \
@@ -677,7 +677,7 @@ async fn in_spanish_the_week_starts_on_monday_the_clock_has_24_hours_and_dates_a
         )
     );
     tab.press("Home").await;
-    showing(&tab, day, "febrero de 2027", "2027-02-08").await;
+    showing(&tab, day, "Febrero de 2027", "2027-02-08").await;
     tab.press("Escape").await;
     shut(&tab, day).await;
 
