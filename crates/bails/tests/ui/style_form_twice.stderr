@@ -1,0 +1,5 @@
+error: styles/twice.html: `twice.style-dark.style-light.html` names a form with two variations, styles or languages, the second `style-light`: a form has at most one of each
+ --> tests/ui/style_form_twice.rs:1:19
+  |
+1 | #[bails::template("styles/twice.html")]
+  |                   ^^^^^^^^^^^^^^^^^^^

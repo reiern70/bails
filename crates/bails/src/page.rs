@@ -676,6 +676,11 @@ impl<'r> PageContext<'r> {
         .with_routes(routes)
     }
 
+    /// The style of the session's pages (#245); `None` while a handler holds the session's guard.
+    pub fn style(&self) -> Option<crate::Style> {
+        self.session.borrow().ok().and_then(|session| session.style().cloned())
+    }
+
     /// The context of the request of `parts`, with its `session`, `language` and `locale`.
     pub(crate) fn of(
         parts: &'r Parts,

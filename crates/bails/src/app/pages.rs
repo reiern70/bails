@@ -480,6 +480,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let kept_calls = cx.kept_calls();
             let requested = cx.take_requested().filter(|_| exchange.ajax);
             let language = cx.language().clone();
+            let restyled = cx.restyled();
             let rejected = cx.is_rejected();
             let mut feedback = cx.take_feedback();
             let pushes = cx.take_pushes();
@@ -539,7 +540,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             }
             // After a login or a logout, the next version is kept under the session's new id, and the whole page
             // renders anew, with the new tokens, as after a change of the language.
-            let anew = exchange.session.lock().moved() || language != exchange.language;
+            let anew = exchange.session.lock().moved() || language != exchange.language || restyled;
             let wanted = requested.filter(|_| !anew).map(Wanted::read).transpose()?.flatten();
             if rejected {
                 // A form refused its input after writing some of it: the state goes back to the stored one.

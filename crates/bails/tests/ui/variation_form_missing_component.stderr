@@ -1,0 +1,5 @@
+error: `styles/missing.variation-compact.html`, the form of `styles/missing.html` in `variation-compact`, has other components than `styles/missing.html`: at its root, removed `name`. A form holds the same bails:ids as its template's file, in the same order, of the same kinds, in the same enclosures, so the same struct renders both
+ --> tests/ui/variation_form_missing_component.rs:1:19
+  |
+1 | #[bails::template("styles/missing.html")]
+  |                   ^^^^^^^^^^^^^^^^^^^^^

@@ -1,4 +1,4 @@
-error: `languages/fragments.es.html`, the form of `languages/fragments.html` in `es`, holds no fragments, where `languages/fragments.html` holds the fragment `row`: a form in another language holds its template's fragments, in the same order
+error: `languages/fragments.es.html`, the form of `languages/fragments.html` in `es`, holds no fragments, where `languages/fragments.html` holds the fragment `row`: a form holds its template's fragments, in the same order
  --> tests/ui/language_form_missing_fragment.rs:1:19
   |
 1 | #[bails::template("languages/fragments.html")]

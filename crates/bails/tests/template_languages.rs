@@ -205,7 +205,7 @@ async fn a_heads_asset_and_a_components_asset_take_their_form_in_the_language() 
     assert!(es.name().ends_with("/assets/flag.es.svg"), "{}", es.name());
     assert_ne!(es.integrity(), FLAG.integrity());
     assert!(std::ptr::eq(FLAG.in_language(&english), &FLAG));
-    let forms: Vec<&str> = FLAG.languages().map(|(tag, _)| tag).collect();
+    let forms: Vec<&str> = FLAG.forms().map(|(_, tag, _)| tag).collect();
     assert_eq!(forms, ["es"], "neither flag.old.svg nor flag.es.min.svg is a form");
 
     let mut tester = tester("es");
@@ -255,14 +255,14 @@ fn a_template_without_forms_costs_nothing_more() {
         .unwrap()
         .forms()
         .unwrap();
-    assert_eq!(forms.languages().collect::<Vec<_>>(), ["es", "es-PA", "fr"]);
+    assert_eq!(forms.keys().collect::<Vec<_>>(), ["es", "es-PA", "fr"]);
     // The card's form in Spanish, and the shop's fragment's forms, `shop.old.html` and `shop.bak.html` none of them.
     let card = <Card<()> as Template>::markup().template().unwrap().forms().unwrap();
-    assert_eq!(card.languages().collect::<Vec<_>>(), ["es"]);
+    assert_eq!(card.keys().collect::<Vec<_>>(), ["es"]);
     let item = <shop_view::Item<()> as Template>::markup()
         .template()
         .unwrap()
         .forms()
         .unwrap();
-    assert_eq!(item.languages().collect::<Vec<_>>(), ["es", "es-PA", "fr"]);
+    assert_eq!(item.keys().collect::<Vec<_>>(), ["es", "es-PA", "fr"]);
 }

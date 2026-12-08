@@ -252,6 +252,8 @@ pub struct EventContext<'r> {
     language: Language,
     /// The locale of the request (#244), which follows its language.
     locale: Language,
+    /// Whether the handler changed the style of the session's pages (#245).
+    restyled: bool,
     session: &'r SessionCell,
     /// The templates the component sits in, found on the way down to it.
     scope: Scope,
@@ -339,6 +341,7 @@ impl<'r> EventContext<'r> {
             texts,
             language: exchange.language.clone(),
             locale: exchange.locale.clone(),
+            restyled: false,
             session: &exchange.session,
             scope: Scope::default(),
             ajax: exchange.ajax,
@@ -530,6 +533,24 @@ impl<'r> EventContext<'r> {
     /// ([`cookie::values`](crate::cookie::values)).
     pub fn cookie(&self, name: &str) -> Option<&'r str> {
         crate::cookie::value(&self.parts.headers, name)
+    }
+
+    /// Keeps `style` in the session as the style of its pages (#245), whose forms they render in; the page renders anew
+    /// in it. `None` forgets it.
+    pub fn set_style(&mut self, style: Option<crate::Style>) {
+        let mut session = self.session.lock();
+        self.restyled |= session.style() != style.as_ref();
+        session.set_style(style);
+    }
+
+    /// The style of the session's pages (#245).
+    pub fn style(&self) -> Option<crate::Style> {
+        self.session.lock().style().cloned()
+    }
+
+    /// Whether the handler changed the style of the session's pages.
+    pub(crate) fn restyled(&self) -> bool {
+        self.restyled
     }
 
     /// Keeps `language` in the session as the one the user chose, for this request's texts from now on and for the

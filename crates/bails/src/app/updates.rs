@@ -146,7 +146,7 @@ impl Wanted {
         } else {
             rendering.language
         };
-        let _chosen = crate::markup::choosing(locale);
+        let _chosen = crate::markup::choosing(locale, rendering.page.style().as_ref());
         let mut updates = Vec::with_capacity(self.updates.len());
         let mut head = Head::new();
         for target in &self.updates {

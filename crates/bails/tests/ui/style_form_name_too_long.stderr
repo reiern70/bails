@@ -1,0 +1,5 @@
+error: styles/long.html: `long.style-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.html` names a form `style-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa` whose name is not one: a lower case letter, then lower case letters, digits and `-`, 32 at most
+ --> tests/ui/style_form_name_too_long.rs:1:19
+  |
+1 | #[bails::template("styles/long.html")]
+  |                   ^^^^^^^^^^^^^^^^^^

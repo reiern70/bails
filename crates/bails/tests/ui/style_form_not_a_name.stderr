@@ -1,0 +1,5 @@
+error: styles/bad.html: `bad.style-9dark.html` names a form `style-9dark` whose name is not one: a lower case letter, then lower case letters, digits and `-`, 32 at most
+ --> tests/ui/style_form_not_a_name.rs:1:19
+  |
+1 | #[bails::template("styles/bad.html")]
+  |                   ^^^^^^^^^^^^^^^^^
