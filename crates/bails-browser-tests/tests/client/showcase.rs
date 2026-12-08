@@ -235,3 +235,64 @@ async fn a_double_click_issues_one_invoice() {
     );
     assert!(browser.take_violations().is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_tab_chosen_is_kept_in_the_address_and_a_lazy_panel_loads_when_chosen() {
+    let (_server, browser, tab) = page("/tabs").await;
+
+    tab.click("[data-tab=\"lazy_case\"] > [role=\"tab\"]").await;
+    tab.wait_for("location.search.includes('case=lazy_case')").await;
+    tab.click("[data-tab=\"live\"] > [role=\"tab\"]").await;
+    tab.wait_for("byPath('cases:lazy_case:reports:live:clock')?.textContent.includes('UTC') === true")
+        .await;
+    tab.wait_for("location.search.includes('report=live')").await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn an_item_of_a_submenu_is_told_and_the_side_bar_marks_the_view_chosen() {
+    let (_server, browser, tab) = page("/menus").await;
+    let application = by_path("cases:application_case:application");
+
+    tab.click(&format!("{application} [data-menu-item=\"file\"]")).await;
+    tab.click(&format!("{application} [data-menu-item=\"save\"]")).await;
+    tab.wait_for(
+        "byPath('cases:application_case:application_status').textContent === 'You chose File › Save, via Ajax.'",
+    )
+    .await;
+
+    tab.click("[data-tab=\"sidebar_case\"] > [role=\"tab\"]").await;
+    tab.click(&format!(
+        "{} [data-menu-item=\"inventory\"]",
+        by_path("cases:sidebar_case:sidebar")
+    ))
+    .await;
+    tab.wait_for("byPath('cases:sidebar_case:content:heading').textContent === 'Reports › Inventory'")
+        .await;
+    tab.wait_for(
+        "byPath('cases:sidebar_case:sidebar').querySelector('[aria-current=\"page\"]')?.dataset.menuItem === 'inventory'",
+    )
+    .await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_key_of_mosquitoes_leads_to_a_mosquito_by_the_answers() {
+    let (_server, browser, tab) = page("/wizard").await;
+
+    tab.click(&by_id("bails-key:form:body:couplet_1:answer.0")).await;
+    tab.click(&by_path("key:form:next")).await;
+    tab.wait_for("byPath('key:form:title').textContent === 'Anopheles'")
+        .await;
+    tab.click(&by_path("key:form:previous")).await;
+    tab.wait_for("byPath('key:form:title').textContent === 'Couplet 1'")
+        .await;
+    tab.click(&by_id("bails-key:form:body:couplet_1:answer.1")).await;
+    tab.click(&by_path("key:form:next")).await;
+    tab.wait_for("byPath('key:form:title').textContent === 'Couplet 2'")
+        .await;
+    assert!(browser.take_violations().is_empty());
+}

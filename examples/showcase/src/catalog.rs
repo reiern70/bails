@@ -152,13 +152,13 @@ pub const DEMOS: [Demo; 40] = [
     coming("code-editor", Category::Forms, 421),
     coming("rich-text-editor", Category::Forms, 422),
     coming("ckeditor", Category::Forms, 423),
-    coming("wizard", Category::Forms, SHOWCASE),
+    shown("wizard", Category::Forms, "/wizard", "wizard.rs"),
     shown("double-submit", Category::Forms, "/double-submit", "double_submit.rs"),
     coming("scrollbar", Category::Layout, 329),
     coming("split-panel", Category::Layout, 115),
     coming("resizable", Category::Layout, 417),
-    coming("tabs", Category::Layout, SHOWCASE),
-    coming("menus", Category::Layout, SHOWCASE),
+    shown("tabs", Category::Layout, "/tabs", "tabs.rs"),
+    shown("menus", Category::Layout, "/menus", "menus.rs"),
     coming("breadcrumbs", Category::Layout, 117),
     shown("modal-dialog", Category::Layout, "/modal-dialog", "modal_dialog.rs"),
     coming("desktop", Category::Layout, 418),
@@ -208,6 +208,9 @@ impl Demo {
             "notifications" => 3,
             "modal-dialog" => 3,
             "double-submit" => 3,
+            "tabs" => 3,
+            "menus" => 3,
+            "wizard" => 3,
             "dropdown" => 3,
             "date-picker" => 2,
             _ => 0,
@@ -312,7 +315,7 @@ mod tests {
             Some("https://github.com/reiern70/bails/blob/main/examples/showcase/src/dropdown.rs")
         );
         assert_eq!(
-            Demo::of("tabs").unwrap().issue_url().as_deref(),
+            Demo::of("autocomplete").unwrap().issue_url().as_deref(),
             Some("https://github.com/reiern70/bails/issues/449")
         );
     }

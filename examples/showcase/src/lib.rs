@@ -7,11 +7,15 @@ mod dropdown;
 mod errors;
 mod frame;
 mod home;
+mod icons;
+mod menus;
 mod modal_dialog;
 mod names;
 mod notifications;
 mod style;
+mod tabs;
 mod units;
+mod wizard;
 
 use antilia_widgets::{WidgetTextsExt, WidgetsExt};
 use bails::{App, AppBuilder, Mode, Texts};
@@ -21,8 +25,11 @@ pub use date_picker::DatePickerPage;
 pub use double_submit::DoubleSubmitPage;
 pub use dropdown::DropdownPage;
 pub use home::HomePage;
+pub use menus::{MenusPage, Place};
 pub use modal_dialog::ModalDialogPage;
 pub use notifications::NotificationsPage;
+pub use tabs::{Chosen, TabsPage};
+pub use wizard::WizardPage;
 
 /// The languages.
 pub const LANGUAGES: [&str; 4] = ["en", "de", "es", "fr"];
@@ -51,6 +58,18 @@ pub fn texts() -> Texts {
         .add_template("modal_dialog", "de", include_str!("../texts/de/modal_dialog.ftl"))
         .add_template("modal_dialog", "es", include_str!("../texts/es/modal_dialog.ftl"))
         .add_template("modal_dialog", "fr", include_str!("../texts/fr/modal_dialog.ftl"))
+        .add_template("menus", "en", include_str!("../texts/en/menus.ftl"))
+        .add_template("menus", "de", include_str!("../texts/de/menus.ftl"))
+        .add_template("menus", "es", include_str!("../texts/es/menus.ftl"))
+        .add_template("menus", "fr", include_str!("../texts/fr/menus.ftl"))
+        .add_template("wizard", "en", include_str!("../texts/en/wizard.ftl"))
+        .add_template("wizard", "de", include_str!("../texts/de/wizard.ftl"))
+        .add_template("wizard", "es", include_str!("../texts/es/wizard.ftl"))
+        .add_template("wizard", "fr", include_str!("../texts/fr/wizard.ftl"))
+        .add_template("tabs", "en", include_str!("../texts/en/tabs.ftl"))
+        .add_template("tabs", "de", include_str!("../texts/de/tabs.ftl"))
+        .add_template("tabs", "es", include_str!("../texts/es/tabs.ftl"))
+        .add_template("tabs", "fr", include_str!("../texts/fr/tabs.ftl"))
         .add_template("notifications", "en", include_str!("../texts/en/notifications.ftl"))
         .add_template("notifications", "de", include_str!("../texts/de/notifications.ftl"))
         .add_template("notifications", "es", include_str!("../texts/es/notifications.ftl"))
@@ -73,9 +92,12 @@ pub fn texts() -> Texts {
 pub fn builder(mode: Mode) -> AppBuilder {
     App::builder()
         .mount::<HomePage>("/")
+        .mount::<WizardPage>("/wizard")
         .mount::<DoubleSubmitPage>("/double-submit")
         .mount::<ModalDialogPage>("/modal-dialog")
         .mount::<NotificationsPage>("/notifications")
+        .mount::<TabsPage>("/tabs")
+        .mount::<MenusPage>("/menus")
         .mount::<DropdownPage>("/dropdown")
         .mount::<DatePickerPage>("/date-picker")
         .home::<HomePage>()
