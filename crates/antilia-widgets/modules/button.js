@@ -1,4 +1,4 @@
-/* The browser side of the widgets of antilia-widgets, built from widgets/src/button.ts and the modules of @antilia/rendered in widgets/vendor/antilia-rendered-v11.0.0-RC27.tgz by widgets/scripts/build.mjs. Apache-2.0. */
+/* The browser side of the widgets of antilia-widgets, built from widgets/src/button.ts and the modules of @antilia/rendered in widgets/vendor/antilia-rendered-v11.0.0-RC28.tgz by widgets/scripts/build.mjs. Apache-2.0. */
 const{bailsAdapter}=(()=>{var CALL_NAME=/^[a-z][a-z0-9.-]*$/;var noServer=Object.freeze({name:"none",fire:()=>false,takes:()=>false,onNodeAdded:()=>()=>void 0,onNodeRemoving:()=>()=>void 0,onCall:()=>()=>void 0,register:(name)=>{checkCallName(name);return()=>void 0;},resourceUrl:()=>null,token:()=>null,headers:()=>Object.freeze({})});var EVENT=/^[a-z][a-z0-9-]*$/;function fieldsOf(fields={}){const list=[];for(const[name,value]of Object.entries(fields)){const values=Array.isArray(value)?value:[value];for(const each of values){if(each!==null&&each!==void 0){list.push({name,value:String(each)});}}}
 return list;}
 function routeOf(element,prefix,event){return EVENT.test(event)?element.closest(`[${prefix}${event}]`):null;}

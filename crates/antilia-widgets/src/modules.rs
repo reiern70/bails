@@ -27,6 +27,13 @@ pub(crate) static CLIPBOARD_JS: Asset = Asset::new(
     include_bytes!("../modules/clipboard.js"),
 );
 
+/// `modules/collapsible.js`: the toggles of the collapsible panels that remember them, sent to the server.
+pub(crate) static COLLAPSIBLE_JS: Asset = Asset::new(
+    "widgets/modules/collapsible.js",
+    "text/javascript; charset=utf-8",
+    include_bytes!("../modules/collapsible.js"),
+);
+
 /// `modules/data-table.js`: the data tables' actions, sent as their elements are clicked or their checkboxes change,
 /// the indeterminate checkbox of the rows shown, the next rows of an infinite table loaded as its end comes into sight,
 /// the focus given back after an update, and the call that scrolls a table back into sight.
@@ -107,6 +114,7 @@ pub(crate) static ALL: &[&Asset] = &[
     &AUTOCOMPLETE_JS,
     &BUTTON_JS,
     &CLIPBOARD_JS,
+    &COLLAPSIBLE_JS,
     &DATA_TABLE_JS,
     &DATE_PICKER_JS,
     &DIALOG_JS,

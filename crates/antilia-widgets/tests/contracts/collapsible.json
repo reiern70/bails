@@ -1,0 +1,131 @@
+{
+	"widget": "collapsible",
+	"parts": [
+		{
+			"name": "root",
+			"selector": ".antilia-collapsible-frame",
+			"look": "collapsible-frame",
+			"classes": ["antilia-collapsible-frame"],
+			"attributes": {
+				"id": { "required": false }
+			}
+		},
+		{
+			"name": "details",
+			"in": "root",
+			"selector": ":scope > details.antilia-collapsible",
+			"look": "collapsible",
+			"classes": ["antilia-collapsible"],
+			"tags": ["details"],
+			"attributes": {
+				"open": { "required": false, "values": [""] },
+				"data-antilia-expanded": { "required": false, "values": ["true", "false"] }
+			}
+		},
+		{
+			"name": "details-open",
+			"in": "root",
+			"selector": ":scope > details.antilia-collapsible[open]",
+			"attributes": {
+				"open": { "required": true, "values": [""] },
+				"data-antilia-expanded": { "required": false, "values": ["true", "false"] }
+			}
+		},
+		{
+			"name": "details-remembered",
+			"in": "root",
+			"selector": ":scope > details.antilia-collapsible[data-antilia-expanded]",
+			"attributes": {
+				"data-antilia-expanded": { "required": true, "values": ["true", "false"] }
+			}
+		},
+		{
+			"name": "title",
+			"in": "details",
+			"selector": ":scope > summary.antilia-collapsible-title",
+			"look": "collapsible-title",
+			"classes": ["antilia-collapsible-title"],
+			"tags": ["summary"],
+			"attributes": {
+				"id": { "required": true }
+			}
+		},
+		{
+			"name": "body",
+			"in": "details",
+			"selector": ":scope > .antilia-collapsible-body",
+			"look": "collapsible-body",
+			"classes": ["antilia-collapsible-body"],
+			"tags": ["div"]
+		},
+		{
+			"name": "actions",
+			"in": "root",
+			"selector": ":scope > .antilia-collapsible-actions",
+			"look": "collapsible-actions",
+			"classes": ["antilia-collapsible-actions"],
+			"tags": ["div"],
+			"attributes": {
+				"id": { "required": true }
+			}
+		},
+		{
+			"name": "action",
+			"in": "actions",
+			"selector": ":scope > button.ant-button",
+			"tags": ["button"],
+			"attributes": {
+				"type": { "required": true, "values": ["button"] }
+			}
+		}
+	],
+	"states": {
+		"collapsed": {
+			"fixtures": ["collapsed.html"],
+			"parts": ["root", "details", "title", "body"],
+			"absent": ["details-open", "details-remembered", "actions"],
+			"texts": { "title": "Country", "body": "Panama <&> Spain" },
+			"styles": [
+				{
+					"sheet": "collapsible.css",
+					"selector": ".antilia-collapsible-frame",
+					"declarations": { "position": "relative" }
+				}
+			]
+		},
+		"expanded": {
+			"fixtures": ["expanded.html"],
+			"parts": ["root", "details", "details-open", "title", "body"],
+			"absent": ["details-remembered", "actions"],
+			"texts": { "title": "Country", "body": "Panama <&> Spain" }
+		},
+		"remembered": {
+			"fixtures": ["remembered.html"],
+			"parts": ["root", "details", "details-remembered", "title", "body"],
+			"absent": ["details-open", "actions"],
+			"texts": { "title": "Country", "body": "Panama <&> Spain" }
+		},
+		"remembered-open": {
+			"fixtures": ["remembered-open.html"],
+			"parts": ["root", "details", "details-open", "details-remembered", "title", "body"],
+			"absent": ["actions"],
+			"texts": { "title": "Country", "body": "Panama <&> Spain" }
+		},
+		"actions": {
+			"fixtures": ["actions.html"],
+			"parts": ["root", "details", "details-open", "title", "body", "actions", "action"],
+			"absent": ["details-remembered"],
+			"texts": { "title": "Country (2)", "body": "Panama <&> Spain" },
+			"styles": [
+				{
+					"sheet": "collapsible.css",
+					"selector": ".antilia-collapsible-actions",
+					"declarations": { "position": "absolute" }
+				}
+			]
+		}
+	},
+	"events": [
+		{ "name": "toggle", "part": "details", "fields": ["open"] }
+	]
+}

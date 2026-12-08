@@ -250,6 +250,7 @@ mod button;
 mod calendar;
 pub mod chips;
 mod clipboard;
+pub mod collapsible;
 pub mod date_picker;
 pub mod dialog;
 pub mod dropdown;
@@ -286,6 +287,7 @@ pub use autocomplete::{Autocomplete, AutocompleteOptions, ChoiceItem, ChoiceProv
 pub use button::{Button, ButtonOptions, ButtonSize, ButtonVariant};
 pub use chips::{Chips, ChipsOptions, NoSuggestions};
 pub use clipboard::{Clipboard, ClipboardOptions, CopyOn};
+pub use collapsible::{CollapsibleActions, CollapsiblePanel};
 pub use date_picker::{DatePicker, DatePickerOptions};
 pub use dialog::{Dialog, DialogSize, DialogState};
 pub use dropdown::{ChoiceGroups, Dropdown, DropdownOptions, MultiDropdown, NoGroups};

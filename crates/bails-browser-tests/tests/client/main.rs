@@ -36,6 +36,7 @@ mod calls;
 mod chips;
 mod client_info;
 mod clipboard;
+mod collapsible;
 mod crud_panel;
 mod csp;
 mod data_table;
