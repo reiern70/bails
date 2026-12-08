@@ -623,13 +623,17 @@ async fn the_json_grid_copies_a_phone_sorts_and_adds_a_user_in_its_dialog() {
 
     tab.click(&by_path("users:toolbar:new")).await;
     tab.wait_for(&opened("users:edit")).await;
-    tab.type_into(&by_path("users:edit:form:fields:first_name"), "Wilma").await;
-    tab.type_into(&by_path("users:edit:form:fields:last_name"), "Browsergrid").await;
+    tab.type_into(&by_path("users:edit:form:fields:first_name"), "Wilma")
+        .await;
+    tab.type_into(&by_path("users:edit:form:fields:last_name"), "Browsergrid")
+        .await;
     choose(&tab, "users:edit:form:fields:country", "Norway").await;
     tab.type_into(&by_path("users:edit:form:fields:city"), "Bergen").await;
-    tab.type_into(&by_path("users:edit:form:fields:address"), "2 Harbour Road").await;
+    tab.type_into(&by_path("users:edit:form:fields:address"), "2 Harbour Road")
+        .await;
     tab.click(&by_path("users:edit:form:save")).await;
-    tab.wait_for("document.body.textContent.includes('Wilma Browsergrid')").await;
+    tab.wait_for("document.body.textContent.includes('Wilma Browsergrid')")
+        .await;
     tab.wait_for(&format!("!({})", opened("users:edit"))).await;
     assert!(browser.take_violations().is_empty());
 }
@@ -642,7 +646,10 @@ async fn the_bean_grid_edits_a_user_from_the_link_of_their_last_name() {
     tab.wait_for(&opened("user_dialog")).await;
     tab.type_into(&by_path("user_dialog:user_form:city"), " Nord").await;
     tab.click(&by_path("user_dialog:user_form:save")).await;
-    tab.wait_for(&format!("!({}) && document.body.textContent.includes(' Nord, ')", opened("user_dialog")))
-        .await;
+    tab.wait_for(&format!(
+        "!({}) && document.body.textContent.includes(' Nord, ')",
+        opened("user_dialog")
+    ))
+    .await;
     assert!(browser.take_violations().is_empty());
 }

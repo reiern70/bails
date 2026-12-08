@@ -417,11 +417,7 @@ impl Footer<String> for UsersFooter {
         let today = DateTime::from_timestamp(i64::try_from(now).unwrap_or_default(), 0)
             .unwrap_or_default()
             .date_naive();
-        let ages: Vec<u32> = RECORDS
-            .kept(filter)
-            .iter()
-            .filter_map(|user| user.age(today))
-            .collect();
+        let ages: Vec<u32> = RECORDS.kept(filter).iter().filter_map(|user| user.age(today)).collect();
         let average = if ages.is_empty() {
             0
         } else {
