@@ -144,8 +144,8 @@ are on disk, see [Files](#files).
   domain and rules as `bails-look`. Only a choice writes it.
 - **Pages and sessions.** Each example keeps 256 page instances (10 a session, 5 versions each) and 1000 sessions;
   the ones used least recently go first, and a page whose state went shows Bails' "page expired" page.
-- **Robots** are asked to stay out of the examples (`robots.txt`: `Disallow: /`), whose pages make sessions, the
-  showcase's too.
+- **Robots** are asked to stay out of the examples (`robots.txt`: `Disallow: /`), whose pages make sessions; the
+  showcase at `bails.<domain>` lets them read its home alone (#508).
 - **No access log**, neither Caddy's nor the site's: nothing records who visited. The site writes only Bails'
   warnings and errors, which hold no URL, session or address.
 

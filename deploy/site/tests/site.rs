@@ -115,8 +115,9 @@ async fn the_showcase_answers_at_the_sites_own_host_and_links_every_other_exampl
         assert!(!home.body.contains("elsewhere"), "{host}");
         assert!(!home.body.contains("\"><script>"), "{host}");
     }
+    // Robots may read the home alone, Bails' main page (#508).
     let robots = get(&site, "bails.example.com", "/robots.txt", "203.0.113.1", &[]).await;
-    assert_eq!(robots.body, "User-agent: *\nDisallow: /\n");
+    assert_eq!(robots.body, "User-agent: *\nAllow: /$\nDisallow: /\n");
 
     let local = bails_site::site(settings()).await.unwrap();
     let home = get(&local, "localhost:3000", "/", "203.0.113.1", &[]).await;

@@ -405,9 +405,12 @@ pub async fn site(settings: Settings) -> io::Result<Router> {
 
     let sites = Arc::new(Sites {
         hosts,
-        showcase: example(Router::new().bails(bounded(
-            showcase::builder(Mode::Production).extension(SiteExamples(&EXAMPLES)),
-        ))),
+        showcase: served(
+            Router::new().bails(bounded(
+                showcase::builder(Mode::Production).extension(SiteExamples(&EXAMPLES)),
+            )),
+            SHOWCASE_ROBOTS,
+        ),
         domain: settings.index.domain().to_owned(),
     });
     Ok(Router::new()
@@ -428,11 +431,21 @@ pub async fn crud_database() -> sqlx::SqlitePool {
     pool
 }
 
-/// An example's router: the favicon's files and the robots' file, and `app` for the rest. Robots stay out of the
-/// examples: their pages make sessions and states.
+/// The robots' file of the examples: their pages make sessions and states.
+const ROBOTS: &str = "User-agent: *\nDisallow: /\n";
+
+/// The robots' file of the showcase at the site's own host (#508): its home alone, Bails' main page.
+const SHOWCASE_ROBOTS: &str = "User-agent: *\nAllow: /$\nDisallow: /\n";
+
+/// An example's router: the favicon's files and the robots' file, [`ROBOTS`], and `app` for the rest.
 fn example(app: Router) -> Router {
+    served(app, ROBOTS)
+}
+
+/// The favicon's files and the robots' file, `robots`, and `app` for the rest.
+fn served(app: Router, robots: &'static str) -> Router {
     favicon::routes()
-        .route("/robots.txt", get(|| async { text("User-agent: *\nDisallow: /\n") }))
+        .route("/robots.txt", get(move || async move { text(robots) }))
         .fallback_service(app)
 }
 
