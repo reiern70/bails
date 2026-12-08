@@ -32,6 +32,7 @@
 //! [`on_update`](bails::ComponentExt::on_update) take it as from any `<select>`. Without scripts the `<select>` is the
 //! field.
 
+use std::collections::HashMap;
 use std::future::ready;
 
 use bails::form::{ChoiceRenderer, DisplayChoices, Field, FormPart, ValidationError};
@@ -348,21 +349,21 @@ where
                 .unwrap_or_default(),
         };
         // The chosen ones in the order of the value while the order matters, else in that of the choices.
+        let index = places(entries.iter().map(|entry| entry.value.as_str()));
+        let mut taken = vec![false; entries.len()];
         let mut chosen: Vec<usize> = Vec::new();
-        if self.ordered {
-            for value in &values {
-                if let Some(at) = entries.iter().position(|entry| &entry.value == value)
-                    && !chosen.contains(&at)
-                {
-                    chosen.push(at);
-                }
+        for value in &values {
+            if let Some(&at) = index.get(value.as_str())
+                && !taken[at]
+            {
+                taken[at] = true;
+                chosen.push(at);
             }
-        } else {
-            chosen = (0..entries.len())
-                .filter(|at| values.contains(&entries[*at].value))
-                .collect();
         }
-        let available: Vec<usize> = (0..entries.len()).filter(|at| !chosen.contains(at)).collect();
+        if !self.ordered {
+            chosen.sort_unstable();
+        }
+        let available: Vec<usize> = (0..entries.len()).filter(|at| !taken[*at]).collect();
         let enabled = cx.is_enabled();
 
         let mut class = look.classes(&[Part::PALETTE]);
@@ -398,7 +399,7 @@ where
             let entry = &entries[at];
             content.markup("<option");
             content.attribute("value", &entry.value);
-            if chosen.contains(&at) {
+            if taken[at] {
                 content.markup(" selected");
             }
             if entry.disabled {
@@ -472,6 +473,15 @@ where
     fn form_part(&self) -> Option<FormPart<'_, S>> {
         Some(FormPart::Field(self))
     }
+}
+
+/// The place of each value among `values`, the first where one is twice.
+fn places<'a>(values: impl Iterator<Item = &'a str>) -> HashMap<&'a str, usize> {
+    let mut places = HashMap::new();
+    for (at, value) in values.enumerate() {
+        places.entry(value).or_insert(at);
+    }
+    places
 }
 
 /// What the server draws of the palette after its `<select>`.
@@ -657,50 +667,50 @@ impl<L, M, R, D> Palette<L, M, R, D> {
         R: ChoiceRenderer<T>,
         D: DisabledChoices<T>,
     {
-        let mut sent: Vec<&str> = Vec::new();
-        for value in input.iter().map(String::as_str).filter(|value| !value.is_empty()) {
-            if !sent.contains(&value) {
-                sent.push(value);
-            }
-        }
         let choices = self.choices.get(state);
         let values: Vec<String> = choices.iter().map(|choice| self.renderer.value(choice)).collect();
-        let before: Vec<String> = self
+        let index = places(values.iter().map(String::as_str));
+        let disabled: Vec<bool> = choices.iter().map(|choice| self.disabled.is_disabled(choice)).collect();
+        let before: Vec<usize> = self
             .lens
             .get(state)
-            .map(|chosen| chosen.iter().map(|value| self.renderer.value(value)).collect())
+            .map(|chosen| {
+                chosen
+                    .iter()
+                    .filter_map(|value| index.get(self.renderer.value(value).as_str()).copied())
+                    .collect()
+            })
             .unwrap_or_default();
-        let disabled: Vec<bool> = choices.iter().map(|choice| self.disabled.is_disabled(choice)).collect();
-        for value in &sent {
-            match values.iter().position(|known| known == value) {
-                Some(at) if !disabled[at] || before.iter().any(|chosen| chosen == value) => {}
+        let mut was = vec![false; values.len()];
+        for at in &before {
+            was[*at] = true;
+        }
+        // Each value sent once at most, so what is kept never outgrows the choices: the first that is none ends it.
+        let mut taken = vec![false; values.len()];
+        let mut order: Vec<usize> = Vec::new();
+        for value in input.iter().filter(|value| !value.is_empty()) {
+            match index.get(value.as_str()) {
+                Some(&at) if !disabled[at] || was[at] => {
+                    if !taken[at] {
+                        taken[at] = true;
+                        order.push(at);
+                    }
+                }
                 _ => return Err(ValidationError::new("not-a-choice")),
             }
         }
-        let kept: Vec<&str> = before
-            .iter()
-            .map(String::as_str)
-            .filter(|value| {
-                !sent.contains(value)
-                    && values
-                        .iter()
-                        .position(|known| known == value)
-                        .is_some_and(|at| disabled[at])
-            })
-            .collect();
-        sent.extend(kept);
-        if sent.is_empty() && self.required {
+        for at in before {
+            if disabled[at] && !taken[at] {
+                taken[at] = true;
+                order.push(at);
+            }
+        }
+        if order.is_empty() && self.required {
             return Err(input::required());
         }
-        let order: Vec<usize> = if self.ordered {
-            sent.iter()
-                .filter_map(|value| values.iter().position(|known| known == value))
-                .collect()
-        } else {
-            (0..values.len())
-                .filter(|at| sent.contains(&values[*at].as_str()))
-                .collect()
-        };
+        if !self.ordered {
+            order.sort_unstable();
+        }
         let mut choices: Vec<Option<T>> = choices.into_iter().map(Some).collect();
         let chosen = order.into_iter().filter_map(|at| choices[at].take()).collect();
         self.lens.set(state, chosen);

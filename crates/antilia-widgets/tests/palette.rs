@@ -1,10 +1,11 @@
 //! The palettes the server draws (#403): around the `<select multiple>` the form sends, the list of the available
 //! choices and that of the chosen ones, with their titles, their rows and ids, the buttons between them and a template;
 //! the chosen ones first in their order while the order matters, numbered, and the buttons that move them; the labels
-//! escaped everywhere they are written; a filter from eight choices and the first page of each list; a change by Ajax in
-//! the order sent, a value that is no choice and a disabled choice refused, a disabled choice chosen before kept, and
-//! nothing chosen in a required palette refused; a disabled palette; the form sent without the client; and the markup
-//! of each state the server writes is that of the contract of `@antilia/rendered`.
+//! escaped everywhere they are written; a filter from eight choices and the first page of each list; a change by Ajax
+//! in the order sent, each choice once however often sent, a value that is no choice and a disabled choice refused, a
+//! disabled choice chosen before kept, and nothing chosen in a required palette refused; a disabled palette; the form
+//! sent without the client; and the markup of each state the server writes is that of the contract of
+//! `@antilia/rendered`.
 
 mod markup_contract;
 
@@ -414,6 +415,29 @@ async fn a_change_by_ajax_keeps_the_order_sent_and_refuses_what_is_no_choice() {
     tester
         .assert_text("columns-shown", "email,name")
         .assert_text("changes", "2");
+}
+
+#[tokio::test]
+async fn a_body_of_many_values_ends_at_the_first_that_is_no_choice_and_takes_each_choice_once() {
+    let mut tester = report().await;
+
+    // Ten thousand values that are no choice after one that is, as a forged request sends them: refused.
+    let forged: Vec<String> = (0..10_000).map(|n| format!("column-{n}")).collect();
+    let mut fields = vec![("columns", "phone")];
+    fields.extend(forged.iter().map(|value| ("columns", value.as_str())));
+    tester.fire_with("form:columns", "change", &fields).await;
+    tester
+        .assert_text("columns-shown", "country,name")
+        .assert_text("changes", "0");
+
+    // The same choices sent again and again: each taken once, in the order first sent.
+    let fields: Vec<(&str, &str)> = (0..5_000)
+        .flat_map(|_| [("columns", "email"), ("columns", "phone")])
+        .collect();
+    tester.fire_with("form:columns", "change", &fields).await;
+    tester
+        .assert_text("columns-shown", "email,phone")
+        .assert_text("changes", "1");
 }
 
 #[tokio::test]
