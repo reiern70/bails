@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head>
+<link rel="stylesheet" bails:asset="css/MenusPage.css">
+</bails:head>
+</head>
+<body>
+<bails:extend layout="demo.html">
+<div class="menus-demo">
+<div bails:id="cases">
+<section bails:id="application_case">
+<p class="menus-demo__intro"><bails:message key="application-intro">Most items call the server via Ajax.</bails:message></p>
+<div class="menus-demo__window">
+<nav bails:id="application" class="menus-demo__application"></nav>
+<div class="menus-demo__document"><bails:message key="document-text">notes.txt</bails:message></div>
+</div>
+<p bails:id="application_status" class="menus-demo__status" role="status">Choose an item.</p>
+</section>
+<section bails:id="navigation_case">
+<p class="menus-demo__intro"><bails:message key="navigation-intro">Each item leads to this page.</bails:message></p>
+<nav bails:id="navigation" class="menus-demo__navigation"></nav>
+<div class="menus-demo__page">
+<h4 bails:id="where" class="menus-demo__where">You are at Welcome.</h4>
+<p bails:id="address" class="menus-demo__text">The address of the page names the section.</p>
+</div>
+</section>
+<section bails:id="sidebar_case" class="menus-demo__app">
+<nav bails:id="sidebar" class="menus-demo__sidebar"></nav>
+<div bails:id="content" class="menus-demo__content">
+<h4 bails:id="heading" class="menus-demo__where">Reports › Sales</h4>
+<p class="menus-demo__text"><bails:message key="sidebar-text">The server rendered the side bar again.</bails:message></p>
+</div>
+</section>
+<section bails:id="settings_case">
+<form bails:id="form" class="menus-demo__controls">
+<label class="menus-demo__control"><input type="checkbox" bails:id="vertical"> <bails:message key="vertical">Down the side</bails:message></label>
+<label class="menus-demo__control"><bails:message key="design">Design</bails:message> <select bails:id="design"></select></label>
+<label class="menus-demo__control"><input type="checkbox" bails:id="inline"> <bails:message key="inline">Submenus open in place</bails:message></label>
+<label class="menus-demo__control"><input type="checkbox" bails:id="hover"> <bails:message key="hover">Open on hover</bails:message></label>
+</form>
+<div bails:id="preview" class="menus-demo__preview"><nav bails:id="settings"></nav></div>
+<p bails:id="settings_status" class="menus-demo__status" role="status">Change the settings.</p>
+</section>
+<section bails:id="gallery_case">
+<h4 class="menus-demo__group"><bails:message key="along-the-top">Along the top</bails:message></h4>
+<div class="menus-demo__gallery menus-demo__gallery--top">
+<figure bails:id="top_designs" class="menus-demo__example"><figcaption bails:id="name">Bar</figcaption><nav bails:id="menu"></nav></figure>
+</div>
+<h4 class="menus-demo__group"><bails:message key="down-the-side">Down the side</bails:message></h4>
+<div class="menus-demo__gallery menus-demo__gallery--side">
+<figure bails:id="side_designs" class="menus-demo__example"><figcaption bails:id="name">Bar</figcaption><nav bails:id="menu"></nav></figure>
+</div>
+</section>
+</div>
+</div>
+</bails:extend>
+</body>
+</html>

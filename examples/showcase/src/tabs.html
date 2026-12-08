@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head>
+<link rel="stylesheet" bails:asset="css/TabbedPanelPage.css">
+</bails:head>
+</head>
+<body>
+<bails:extend layout="demo.html">
+<div class="tabs-demo">
+<div bails:id="cases">
+<section bails:id="documents_case">
+<div bails:id="documents" class="tabs-demo__documents">
+<div bails:id="welcome">
+<p class="tabs-demo__text"><bails:message key="welcome-text">This tab and the documents keep what you type in them.</bails:message></p>
+<p class="tabs-demo__text"><button type="button" class="ant-button ant-button--secondary ant-button--small" bails:id="open_panel_dialog"><bails:message key="panel-dialog">Open a dialog from this panel</bails:message></button></p>
+<div bails:id="panel_dialog">
+<div class="modal-dialog-header">
+<h1 class="modal-dialog-title"><bails:message key="panel-dialog-title">A dialog of the panel</bails:message></h1>
+<button type="button" class="modal-dialog-close">×</button>
+</div>
+<div class="modal-dialog-body"><p><bails:message key="panel-dialog-body">This dialog is rendered in the panel of the tab.</bails:message></p></div>
+<div class="modal-dialog-footer"><button type="button" class="ant-button ant-button--small" data-modal-close><bails:message key="panel-dialog-close">Close</bails:message></button></div>
+</div>
+</div>
+<div bails:id="notes">
+<form bails:id="form" class="tabs-demo__document">
+<textarea bails:id="text" class="tabs-demo__editor" rows="6"></textarea>
+<div><button class="ant-button" bails:id="save"><bails:message key="save">Save</bails:message></button></div>
+</form>
+</div>
+<div bails:id="todo">
+<form bails:id="form" class="tabs-demo__document">
+<textarea bails:id="text" class="tabs-demo__editor" rows="6"></textarea>
+<div><button class="ant-button" bails:id="save"><bails:message key="save">Save</bails:message></button></div>
+</form>
+</div>
+</div>
+<p bails:id="status" class="tabs-demo__status" role="status">Type in a document and save it.</p>
+</section>
+<section bails:id="designs_case">
+<form bails:id="form" class="tabs-demo__controls">
+<label class="tabs-demo__control"><input type="checkbox" bails:id="vertical"> <bails:message key="vertical">Down the side</bails:message></label>
+<label class="tabs-demo__control"><bails:message key="design">Design</bails:message> <select bails:id="design"></select></label>
+</form>
+<div bails:id="settings" class="tabs-demo__settings">
+<div bails:id="profile"><p class="tabs-demo__text"><bails:message key="profile-text">Your name, your picture and how others see you.</bails:message></p></div>
+<div bails:id="alerts"><p class="tabs-demo__text"><bails:message key="alerts-text">What we tell you about.</bails:message></p></div>
+<div bails:id="privacy"><p class="tabs-demo__text"><bails:message key="privacy-text">Who sees your activity.</bails:message></p></div>
+</div>
+</section>
+<section bails:id="lazy_case">
+<div bails:id="reports" class="tabs-demo__reports">
+<div bails:id="summary"><p class="tabs-demo__text"><bails:message key="summary-text">Rendered with the page.</bails:message></p></div>
+<div bails:id="report"><p class="tabs-demo__text"><bails:message key="report-text">The report.</bails:message></p></div>
+<div bails:id="live"><p class="tabs-demo__text" bails:id="clock">Live figures.</p></div>
+</div>
+</section>
+<section bails:id="months_case">
+<div bails:id="months" class="tabs-demo__months">
+<div bails:id="january"><p class="tabs-demo__text" bails:id="text">The figures of January.</p></div>
+<div bails:id="february"><p class="tabs-demo__text" bails:id="text">The figures of February.</p></div>
+<div bails:id="march"><p class="tabs-demo__text" bails:id="text">The figures of March.</p></div>
+<div bails:id="april"><p class="tabs-demo__text" bails:id="text">The figures of April.</p></div>
+<div bails:id="may"><p class="tabs-demo__text" bails:id="text">The figures of May.</p></div>
+<div bails:id="june"><p class="tabs-demo__text" bails:id="text">The figures of June.</p></div>
+<div bails:id="july"><p class="tabs-demo__text" bails:id="text">The figures of July.</p></div>
+<div bails:id="august"><p class="tabs-demo__text" bails:id="text">The figures of August.</p></div>
+<div bails:id="september"><p class="tabs-demo__text" bails:id="text">The figures of September.</p></div>
+<div bails:id="october"><p class="tabs-demo__text" bails:id="text">The figures of October.</p></div>
+<div bails:id="november"><p class="tabs-demo__text" bails:id="text">The figures of November.</p></div>
+<div bails:id="december"><p class="tabs-demo__text" bails:id="text">The figures of December.</p></div>
+</div>
+</section>
+<section bails:id="gallery_case">
+<h4 class="tabs-demo__group"><bails:message key="along-the-top">Made for tabs along the top</bails:message></h4>
+<div class="tabs-demo__gallery tabs-demo__gallery--top">
+<figure bails:id="top_designs" class="tabs-demo__example"><figcaption bails:id="name">Segmented</figcaption>
+<div bails:id="tabs">
+<div bails:id="overview"><p class="tabs-demo__text"><bails:message key="overview-text">A light, warm jacket.</bails:message></p></div>
+<div bails:id="specs"><p class="tabs-demo__text"><bails:message key="specs-text">Weight 420 g.</bails:message></p></div>
+<div bails:id="reviews"><p class="tabs-demo__text"><bails:message key="reviews-text">4.7 out of 5.</bails:message></p></div>
+</div>
+</figure>
+</div>
+<h4 class="tabs-demo__group"><bails:message key="down-the-side">Made for tabs down the side</bails:message></h4>
+<div class="tabs-demo__gallery tabs-demo__gallery--side">
+<figure bails:id="side_designs" class="tabs-demo__example"><figcaption bails:id="name">Side bar</figcaption>
+<div bails:id="tabs">
+<div bails:id="account"><p class="tabs-demo__text"><bails:message key="account-text">Who you are.</bails:message></p></div>
+<div bails:id="shipping"><p class="tabs-demo__text"><bails:message key="shipping-text">Where it goes.</bails:message></p></div>
+<div bails:id="payment"><p class="tabs-demo__text"><bails:message key="payment-text">How you pay.</bails:message></p></div>
+<div bails:id="review"><p class="tabs-demo__text"><bails:message key="review-text">Everything at a glance.</bails:message></p></div>
+</div>
+</figure>
+</div>
+</section>
+</div>
+</div>
+</bails:extend>
+</body>
+</html>

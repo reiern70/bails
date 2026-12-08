@@ -1,0 +1,159 @@
+/*
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+.tabs-demo {
+	display: grid;
+	gap: 16px;
+	/* one column as wide as the page, not as its widest content: a phone does not scroll sideways */
+	grid-template-columns: minmax(0, 1fr);
+}
+
+.tabs-demo section {
+	padding: 16px;
+	border: 1px solid var(--border-color);
+	border-radius: var(--radius);
+	background: var(--surface);
+}
+
+.tabs-demo__heading {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	justify-content: flex-end;
+	margin-bottom: 12px;
+}
+
+.tabs-demo__documents .antilia-tabs-panel {
+	min-height: 180px;
+}
+
+.tabs-demo__document {
+	display: grid;
+	gap: 8px;
+}
+
+.tabs-demo__editor {
+	box-sizing: border-box;
+	width: 100%;
+	min-height: 120px;
+	padding: 8px;
+	border: 1px solid var(--border-color);
+	border-radius: 6px;
+	background: var(--surface);
+	color: inherit;
+	font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	resize: vertical;
+}
+
+.tabs-demo__text {
+	margin: 0;
+	line-height: 1.5;
+}
+
+.tabs-demo__status,
+.tabs-demo__closing {
+	margin: 12px 0 0;
+	color: var(--muted);
+	font-size: 14px;
+}
+
+.tabs-demo__controls {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px 24px;
+	align-items: center;
+	margin: 0 0 12px;
+}
+
+.tabs-demo__control {
+	display: inline-flex;
+	gap: 6px;
+	align-items: center;
+}
+
+/* narrower than the twelve months, which then do not fit */
+.tabs-demo__months {
+	max-width: 36em;
+}
+
+.tabs-demo__months .antilia-tabs-panel {
+	min-height: 64px;
+	line-height: 1.5;
+}
+
+.tabs-demo__reports .antilia-tabs-panel,
+.tabs-demo__drafts .antilia-tabs-panel {
+	min-height: 96px;
+	line-height: 1.5;
+}
+
+.tabs-demo__settings .antilia-tabs-panel {
+	min-height: 120px;
+	line-height: 1.5;
+}
+
+/* the icons of the buttons of the React and Svelte apps */
+.tabs-demo__icon {
+	display: inline-flex;
+	line-height: 0;
+}
+
+.tabs-demo__icon svg {
+	width: 1em;
+	height: 1em;
+	fill: currentColor;
+}
+
+/* the gallery of looks */
+.tabs-demo__group {
+	margin: 16px 0 8px;
+	color: var(--muted);
+	font-size: 13px;
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+}
+
+.tabs-demo__gallery {
+	display: grid;
+	gap: 16px;
+}
+
+/* the looks along the top one below the other, those down the side side by side */
+.tabs-demo__gallery--top {
+	grid-template-columns: 1fr;
+}
+
+.tabs-demo__gallery--side {
+	grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr));
+}
+
+.tabs-demo__example {
+	min-width: 0;
+	margin: 0;
+	padding: 12px;
+	border: 1px dashed var(--border-color);
+	border-radius: 8px;
+}
+
+.tabs-demo__example figcaption {
+	margin: 0 0 10px;
+	font-size: 13px;
+	font-weight: 600;
+}
+
+.tabs-demo__example .antilia-tabs-panel {
+	min-height: 64px;
+	font-size: 14px;
+	line-height: 1.5;
+}

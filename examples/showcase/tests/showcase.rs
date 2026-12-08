@@ -5,7 +5,8 @@ use bails_test::{StatusCode, Tester};
 use http::header::ACCEPT_LANGUAGE;
 use showcase::catalog::{Category, DEMOS, Demo, Status};
 use showcase::{
-    DatePickerPage, DoubleSubmitPage, DropdownPage, HomePage, LANGUAGES, ModalDialogPage, NotificationsPage, app, texts,
+    DatePickerPage, DoubleSubmitPage, DropdownPage, HomePage, LANGUAGES, MenusPage, ModalDialogPage, NotificationsPage,
+    Place, TabsPage, WizardPage, app, texts,
 };
 use site_bar::COOKIE;
 
@@ -126,7 +127,10 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
             "notifications",
             "dropdown",
             "date-picker",
+            "wizard",
             "double-submit",
+            "tabs",
+            "menus",
             "modal-dialog"
         ]
     );
@@ -160,7 +164,7 @@ async fn the_home_page_lists_every_demo_by_category() {
         }
     }
     tester
-        .assert_text("demo_count", "5")
+        .assert_text("demo_count", "8")
         .assert_text("look_count", "4")
         .assert_text("theme_count", "12")
         .assert_contains("<span class=\"index__name\">Dropdown</span>")
@@ -188,9 +192,9 @@ async fn the_details_of_a_demo_open_in_a_dialog() {
         .assert_contains("Dropdown and MultiDropdown of antilia-widgets are drop-downs")
         .assert_contains("href=\"/dropdown\"");
 
-    tester.click("categories:layout:demos:tabs:details_open").await;
+    tester.click("categories:forms:demos:autocomplete:details_open").await;
     tester
-        .assert_text("details:details_title", "Tabs")
+        .assert_text("details:details_title", "Autocomplete")
         .assert_text("details:details_badge", "Coming: its issue tells how far it is")
         .assert_contains("See issue #449 &rarr;")
         .assert_contains("href=\"https://github.com/reiern70/bails/issues/449\"");
@@ -339,8 +343,8 @@ async fn a_demo_links_its_neighbours_and_its_code_and_tells_what_it_is_about() {
     tester
         .assert_attribute("previous", "href", "/dropdown")
         .assert_text("previous", "‹ Dropdown")
-        .assert_attribute("next", "href", "/double-submit")
-        .assert_text("next", "Double submits ›");
+        .assert_attribute("next", "href", "/wizard")
+        .assert_text("next", "Wizard ›");
 
     let tester = toasts().await;
     tester.assert_not_contains("bails:path=\"previous\"");
@@ -642,4 +646,207 @@ async fn an_invoice_is_issued_once_however_it_is_sent() {
         "{}",
         notifications(&tester)
     );
+}
+
+#[tokio::test]
+async fn the_tabs_keep_the_tab_chosen_in_the_address_and_redraw_in_the_design_chosen() {
+    let mut tester = showcase();
+    tester.start::<TabsPage>(showcase::Chosen::default()).await;
+    tester
+        .assert_text(
+            "cases:documents_case:status",
+            "Type in a document and save it; the tab chosen is in the page's address.",
+        )
+        .assert_contains(">notes.txt<")
+        .assert_contains(">January<")
+        .assert_contains("Made for tabs along the top");
+
+    tester
+        .fire_with("cases:designs_case:form:vertical", "change", &[])
+        .await;
+    tester.assert_updated("cases:designs_case:settings");
+    tester
+        .fire_with("cases:designs_case:form:design", "change", &[("design", "underline")])
+        .await;
+    tester.assert_updated("cases:designs_case:settings");
+
+    tester
+        .form("cases:documents_case:documents:notes:form")
+        .fill("text", "Buy bread")
+        .submit_with("save")
+        .await;
+    assert!(
+        notifications(&tester).contains("Saved notes.txt."),
+        "{}",
+        notifications(&tester)
+    );
+
+    let mut tester = showcase();
+    tester
+        .start::<TabsPage>(showcase::Chosen {
+            case: Some("months_case".into()),
+            month: Some("march".into()),
+            ..showcase::Chosen::default()
+        })
+        .await;
+    tester.assert_text(
+        "cases:months_case:months:march:text",
+        "The figures of March. More tabs than fit: the button at the end of the tabs opens a menu of them all.",
+    );
+}
+
+#[tokio::test]
+async fn the_menus_tell_the_item_chosen() {
+    let mut tester = showcase();
+    tester.start::<MenusPage>(Place::default()).await;
+    tester.assert_status(StatusCode::OK);
+    tester
+        .assert_text(
+            "cases:application_case:application_status",
+            "Choose an item: those with an arrow open a submenu.",
+        )
+        .assert_contains(">Open recent<")
+        .assert_contains(">report.md<");
+
+    tester.click("cases:application_case:application:save").await;
+    tester
+        .assert_updated("cases:application_case:application_status")
+        .assert_text(
+            "cases:application_case:application_status",
+            "You chose File › Save, via Ajax.",
+        );
+
+    tester.click("cases:application_case:application:report").await;
+    tester.assert_text(
+        "cases:application_case:application_status",
+        "You chose File › Open recent › report.md, via Ajax.",
+    );
+
+    tester.click("cases:application_case:application:start-again").await;
+    tester.assert_text(
+        "cases:application_case:application_status",
+        "You chose File › Start again: the page was loaded anew.",
+    );
+
+    tester.click("cases:settings_case:preview:settings:copy").await;
+    tester.assert_text(
+        "cases:settings_case:settings_status",
+        "You chose Edit › Copy, via Ajax.",
+    );
+    tester
+        .fire_with("cases:settings_case:form:vertical", "change", &[])
+        .await;
+    tester.assert_updated("cases:settings_case:preview");
+}
+
+#[tokio::test]
+async fn the_navigation_marks_the_section_in_the_address() {
+    let mut tester = showcase();
+    tester
+        .start::<MenusPage>(Place {
+            section: Some("laptops".into()),
+            ..Place::default()
+        })
+        .await;
+    tester
+        .assert_text("cases:navigation_case:where", "You are at Products › Laptops.")
+        .assert_contains("section=laptops. Bookmark it")
+        .assert_contains("/menus?case=navigation_case&amp;section=chargers");
+    let navigation = tester
+        .element("cases:navigation_case:navigation")
+        .expect("the navigation")
+        .html()
+        .to_owned();
+    let current = navigation.find("aria-current=\"page\"").expect("a current item");
+    let laptops = navigation.find("section=laptops").expect("the laptops");
+    assert!(laptops < current && current - laptops < 200, "{navigation}");
+}
+
+#[tokio::test]
+async fn the_side_bar_shows_the_view_chosen() {
+    let mut tester = showcase();
+    tester.start::<MenusPage>(Place::default()).await;
+    tester.assert_text("cases:sidebar_case:content:heading", "Reports › Sales");
+    tester.click("cases:sidebar_case:sidebar:last-year").await;
+    tester
+        .assert_updated("cases:sidebar_case:sidebar")
+        .assert_updated("cases:sidebar_case:content")
+        .assert_text("cases:sidebar_case:content:heading", "Reports › Archive › Last year");
+}
+
+#[tokio::test]
+async fn the_key_of_mosquitoes_branches_on_the_answers() {
+    let mut tester = showcase();
+    tester.start::<WizardPage>(()).await;
+    tester.assert_status(StatusCode::OK);
+    tester
+        .assert_text("key:form:title", "Couplet 1")
+        .assert_contains("The palps of the female, beside the proboscis:");
+
+    tester.form("key:form").submit_with("next").await;
+    tester.assert_text("key:form:title", "Couplet 1");
+    assert!(
+        tester.element("key:form").unwrap().html().contains("is required"),
+        "{}",
+        tester.element("key:form").unwrap().html()
+    );
+
+    tester
+        .form("key:form")
+        .select("body:couplet_1:answer", "b")
+        .submit_with("next")
+        .await;
+    tester.assert_text("key:form:title", "Couplet 2");
+    tester
+        .form("key:form")
+        .select("body:couplet_2:answer", "a")
+        .submit_with("next")
+        .await;
+    tester.assert_text("key:form:title", "Couplet 3");
+    tester
+        .form("key:form")
+        .select("body:couplet_3:answer", "b")
+        .submit_with("next")
+        .await;
+    tester
+        .assert_text("key:form:title", "Aedes albopictus")
+        .assert_text("key:form:body:aedes_albopictus:route", "Your answers: 1b → 2a → 3b");
+
+    tester.form("key:form").submit_with("finish").await;
+    assert!(
+        notifications(&tester).contains("Identified as Aedes albopictus."),
+        "{}",
+        notifications(&tester)
+    );
+    tester.assert_text("key:form:title", "Couplet 1");
+}
+
+#[tokio::test]
+async fn the_image_card_is_described_or_given_a_text() {
+    let mut tester = showcase();
+    tester.start::<WizardPage>(()).await;
+    tester.assert_text("card:form:title", "What to do with the picture");
+    tester
+        .form("card:form")
+        .select("body:way:choice", "caption")
+        .submit_with("next")
+        .await;
+    tester.assert_text("card:form:title", "A text over the picture");
+    tester
+        .form("card:form")
+        .fill("body:caption:text", "Hello hills")
+        .select("body:caption:position", "bottom")
+        .submit_with("next")
+        .await;
+    tester
+        .assert_text("card:form:title", "Preview of the card")
+        .assert_text("card:form:body:preview:text", "Hello hills")
+        .assert_invisible("card:form:body:preview:description");
+    tester.form("card:form").submit_with("finish").await;
+    assert!(
+        notifications(&tester).contains("The card is ready."),
+        "{}",
+        notifications(&tester)
+    );
+    tester.assert_text("card:form:title", "What to do with the picture");
 }

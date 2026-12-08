@@ -1,0 +1,147 @@
+/*
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+.menus-demo {
+	display: grid;
+	gap: 16px;
+}
+
+/* as narrow as the page: the pills of the cases scroll rather than widen it, on a phone */
+.menus-demo > *,
+.menus-demo__app > * {
+	min-width: 0;
+}
+
+.menus-demo section {
+	padding: 16px;
+	border: 1px solid var(--border-color);
+	border-radius: var(--radius);
+	background: var(--surface);
+}
+
+.menus-demo__intro,
+.menus-demo__text {
+	margin: 0 0 12px;
+	line-height: 1.5;
+}
+
+.menus-demo__text {
+	margin: 0;
+}
+
+/* a window of an application: its menu bar over a document */
+.menus-demo__window {
+	display: grid;
+	gap: 0;
+	border: 1px solid var(--border-color);
+	border-radius: var(--radius);
+	overflow: clip;
+}
+
+.menus-demo__window > .menus-demo__application .antilia-menu-list {
+	border-width: 0 0 1px;
+	border-radius: 0;
+}
+
+.menus-demo__document {
+	min-height: 180px;
+	padding: 16px;
+	color: var(--muted);
+	font: 13px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	white-space: pre-line;
+}
+
+.menus-demo__page,
+.menus-demo__content {
+	min-height: 140px;
+	padding: 16px 4px 0;
+}
+
+.menus-demo__where {
+	margin: 0 0 8px;
+	font-size: 18px;
+}
+
+/* the side bar beside the view it shows, one above the other on a phone */
+.menus-demo__app {
+	display: grid;
+	grid-template-columns: minmax(200px, 240px) 1fr;
+	gap: 24px;
+	align-items: start;
+}
+
+.menus-demo__app .menus-demo__content {
+	padding-top: 4px;
+}
+
+@media (max-width: 640px) {
+	.menus-demo__app {
+		grid-template-columns: 1fr;
+	}
+}
+
+.menus-demo__status {
+	margin: 12px 0 0;
+	color: var(--muted);
+	font-size: 14px;
+}
+
+.menus-demo__controls {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px 24px;
+	align-items: center;
+	margin-bottom: 16px;
+}
+
+.menus-demo__control {
+	display: inline-flex;
+	gap: 6px;
+	align-items: center;
+}
+
+.menus-demo__preview {
+	min-height: 220px;
+}
+
+.menus-demo__preview .antilia-menu-vertical {
+	max-width: 240px;
+}
+
+.menus-demo__group {
+	margin: 0 0 12px;
+	font-size: 15px;
+}
+
+.menus-demo__group:not(:first-child) {
+	margin-top: 24px;
+}
+
+.menus-demo__gallery {
+	display: grid;
+	gap: 16px;
+}
+
+.menus-demo__gallery--side {
+	grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+}
+
+.menus-demo__example {
+	margin: 0;
+}
+
+.menus-demo__example figcaption {
+	margin-bottom: 6px;
+	color: var(--muted);
+	font-size: 13px;
+}
