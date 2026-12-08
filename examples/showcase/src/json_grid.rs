@@ -2,7 +2,7 @@
 //! filled with each row's JSON.
 
 use antilia_widgets::crud::{Columns, Crud, CrudState};
-use antilia_widgets::table::{Column, Reading, TableData};
+use antilia_widgets::table::{BodyHeight, Column, Place, Reading, Selection, TableData};
 use antilia_widgets::{DialogSize, Dropdown, fields};
 use bails::form::ValidationError;
 use bails::{
@@ -21,6 +21,12 @@ struct JsonGridView;
 
 /// The rows a page of the grid shows.
 pub const PER_PAGE: u64 = 25;
+
+/// The rows a page of the grid may show, as the user chooses them.
+pub const ROWS_PER_PAGE: [u64; 4] = [25, 50, 100, 500];
+
+/// The height of the grid's body, in pixels, under its header.
+pub const BODY_HEIGHT: u16 = 800;
 
 /// The keys the grid sorts by.
 pub const SORTABLE: [&str; 3] = ["first_name", "last_name", "born"];
@@ -112,6 +118,17 @@ impl DataPage for JsonGridPage {
                     city: TextField::new(lens!(User => city)).required().max_length(MAX_LENGTH),
                     address: TextField::new(lens!(User => address)).required().max_length(MAX_LENGTH),
                 }),
+            })
+            .in_navigation()
+            .table(|table| {
+                table
+                    .rows_per_page(ROWS_PER_PAGE)
+                    .page_numbers()
+                    .navigation(Place::Top)
+                    .selection(Selection::Many)
+                    .selection_count()
+                    .selection_bar(Place::Top)
+                    .body_height(Some(BodyHeight::Pixels(BODY_HEIGHT)))
             })
             .describe(|user: &User| format!("{} {}", user.first_name, user.last_name))
             .validator(checked),
