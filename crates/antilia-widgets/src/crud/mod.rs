@@ -1144,6 +1144,7 @@ where
         let extras = Extras {
             class: TABLE_CLASS,
             column: (ACTIONS, cx.text(ACTIONS)?, buttons.into_string()),
+            prefix: None,
         };
         self.0.table.render_with(markup, state, Some(&extras), cx)
     }

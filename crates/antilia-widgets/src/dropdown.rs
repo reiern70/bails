@@ -53,6 +53,7 @@ use bails::form::{ChoiceRenderer, DisplayChoices, Field, FormPart, ValidationErr
 use bails::markup::{Element, ElementKind};
 use bails::{
     BoxFuture, Component, Error, ErrorKind, Head, HtmlWriter, Lens, Markup, Model, PageContext, RenderContext, Result,
+    TrustedHtml,
 };
 use serde::{Deserialize, Serialize};
 
@@ -161,7 +162,7 @@ struct Choices<M, R, G> {
 }
 
 /// Asks for the drop-down's module and style sheets: Advanced Widgets', the server's among them.
-fn styles(head: &mut Head<'_>) {
+pub(crate) fn styles(head: &mut Head<'_>) {
     head.script(modules::DROPDOWN_JS.url());
     for style in [
         &assets::THEMES_CSS,
@@ -270,6 +271,63 @@ impl<M, R, G> Choices<M, R, G> {
         cx.close_tag(&WRAPPER);
         Ok(())
     }
+}
+
+/// Writes a drop-down of one choice that no field holds, in the markup of a widget of its own, as the rows a table's
+/// page shows (#411): its wrapper of the id `id`, its `<select>` of the attributes `attributes` with the choices,
+/// each a value and its label, the one at `chosen` shown, and what the module draws of it.
+pub(crate) fn write_choice(
+    out: &mut HtmlWriter,
+    cx: &RenderContext<'_>,
+    look: &Look,
+    id: &str,
+    choices: &[(String, String)],
+    chosen: usize,
+    attributes: &[(&str, &str)],
+) -> Result<()> {
+    let options = DropdownOptions::with_texts(cx)?;
+    let entries: Vec<Entry> = choices
+        .iter()
+        .map(|(value, label)| Entry {
+            value: value.clone(),
+            label: label.clone(),
+            group: None,
+        })
+        .collect();
+    let shown: Vec<bool> = (0..entries.len()).map(|at| at == chosen).collect();
+    let enabled = cx.is_enabled();
+    out.markup("<div");
+    out.attribute("class", &look.classes(&[Part::DROPDOWN]));
+    out.attribute("id", id);
+    out.attribute(HOST, "");
+    out.attribute("data-active-class", &look.classes(&[Part::DROPDOWN_OPTION_ACTIVE]));
+    out.markup("><select");
+    let control = format!("{id}-control");
+    out.attribute("id", &control);
+    out.attribute("class", NATIVE_CLASS);
+    for (name, value) in attributes {
+        out.attribute(name, value);
+    }
+    if !enabled {
+        out.markup(" disabled");
+    }
+    out.markup(">");
+    out.trusted(&TrustedHtml::trust(select_options(&entries, &shown)));
+    out.markup("</select>");
+    let drawn = Drawn {
+        id: &control,
+        look,
+        options: &options,
+        entries: &entries,
+        shown: &shown,
+        multiple: false,
+        required: true,
+        enabled,
+        invalid: false,
+    };
+    out.trusted(&TrustedHtml::trust(drawn.html()));
+    out.markup("</div>");
+    Ok(())
 }
 
 /// A choice as the drop-down writes it: its option's value, its label, and its group.

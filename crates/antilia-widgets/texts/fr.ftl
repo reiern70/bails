@@ -21,6 +21,13 @@ antilia-table-last = Dernière page
 antilia-table-select-row = Sélectionner la ligne
 antilia-table-select-page = Sélectionner toutes les lignes de cette page
 antilia-table-more = Afficher plus
+antilia-table-page = Aller à la page { $page }
+antilia-table-rows-per-page = Lignes par page
+antilia-table-selected-count = Sélection : { $count }
+antilia-table-clear-selection = Effacer la sélection
+antilia-table-page-selected = Les { $count } lignes de cette page sont sélectionnées.
+antilia-table-select-all = Sélectionner les { $total } lignes
+antilia-table-all-selected = Les { $total } lignes sont sélectionnées.
 
 ## The drop-down (#64).
 
