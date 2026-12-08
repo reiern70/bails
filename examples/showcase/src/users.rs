@@ -3,10 +3,10 @@
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use antilia_widgets::table::Footer;
+use antilia_widgets::table::{ExportValue, Footer};
 use bails::data::{DataProvider, KeyOf, Query, Records, Sort, SortOrder, Versioned, Written};
 use bails::{Args, Error, ErrorKind, Keyed, PageContext, Result};
-use chrono::{DateTime, NaiveDate};
+use chrono::{DateTime, Datelike, NaiveDate};
 use serde_json::{Value, json};
 
 use crate::frame::text_with;
@@ -403,6 +403,15 @@ impl Records for UserRecords {
 
     async fn delete(&self, key: &u32, version: u64, _cx: &PageContext<'_>) -> Result<Written> {
         Ok(self.remove(*key, version))
+    }
+}
+
+/// `date` as a cell of an export.
+pub fn exported_day(date: NaiveDate) -> ExportValue {
+    ExportValue::Date {
+        year: date.year(),
+        month: u8::try_from(date.month()).unwrap_or(1),
+        day: u8::try_from(date.day()).unwrap_or(1),
     }
 }
 

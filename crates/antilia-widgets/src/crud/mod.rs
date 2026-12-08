@@ -1278,6 +1278,17 @@ where
         }
     }
 
+    /// The table's exports (#412).
+    fn on_resource<'b>(
+        &'b self,
+        name: &'b str,
+        params: &'b Params,
+        state: &'b mut T,
+        cx: &'b ResourceContext<'_>,
+    ) -> BoxFuture<'b, Result<Answer>> {
+        self.0.table.on_resource(name, params, state, cx)
+    }
+
     fn on_announcement(&self, announcement: &mut Announcement<'_, T>) {
         self.0.table.on_announcement(announcement);
     }

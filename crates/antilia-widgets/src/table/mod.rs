@@ -32,6 +32,7 @@
 
 mod column;
 mod columns;
+mod export;
 mod navigation;
 mod state;
 mod template;
@@ -45,8 +46,9 @@ use bails::data::{DataProvider, Query, Sort};
 use bails::markup::Node;
 use bails::table::last_page;
 use bails::{
-    Args, BoxFuture, Component, ComponentPath, EachChild, Error, ErrorKind, Event, EventContext, Head, HtmlWriter,
-    Keyed, Lens, Markup, Model, PageContext, RenderContext, Result, TrustedHtml, WithChildren,
+    Answer, Args, BoxFuture, Component, ComponentPath, Download, EachChild, Error, ErrorKind, Event, EventContext,
+    Head, HtmlWriter, Keyed, Lens, Markup, Model, PageContext, Params, RenderContext, ResourceContext, Result,
+    TrustedHtml, WithChildren,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -59,11 +61,13 @@ pub use columns::{
     ColumnStore, ColumnsState, EXTRAS_COLUMN, FileColumnStore, KeptColumns, MIN_WIDTH, MOST_WIDTH, Resizing,
     SELECTION_COLUMN, SessionColumnStore,
 };
+pub use export::{Export, ExportFormat, ExportValue};
 pub use navigation::{BodyHeight, PLUS, Place, ToolbarAction};
 pub use state::{AsTableState, TableState};
 
 use column::Tools;
 use columns::{Facts, is_valid_move};
+use export::{Exporting, Sheet};
 use navigation::{CLEAR, Navigating, pages_around};
 use template::{RowActionsOf, Template, fill};
 
@@ -662,6 +666,7 @@ pub struct AntiliaTable<S, R, F, C = ()> {
     look: WidgetLook<S>,
     navigating: Navigating<S>,
     arranging: Arranging,
+    exports: Vec<Exporting<R, F>>,
 }
 
 impl<S: 'static, R: 'static> AntiliaTable<S, R, ()> {
@@ -684,6 +689,7 @@ impl<S: 'static, R: 'static> AntiliaTable<S, R, ()> {
             look: WidgetLook::default(),
             navigating: Navigating::default(),
             arranging: Arranging::default(),
+            exports: Vec::new(),
         }
     }
 }
@@ -718,6 +724,7 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
             look: self.look,
             navigating: self.navigating,
             arranging: self.arranging,
+            exports: self.exports,
         }
     }
 
@@ -924,6 +931,42 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
         );
         self.navigating.toolbar.retain(|(other, _)| other.name() != name);
         self.navigating.toolbar.push((action, Box::new(handler)));
+        self
+    }
+
+    /// Adds `export` to the table's navigation (#412): a link that downloads the rows its filter keeps, or those
+    /// selected, as a file of its format, read from its provider; the table keeps one export of each format.
+    ///
+    /// ```
+    /// # use bails::{InState, Loaded, lens};
+    /// # use bails::data::{DataProvider, Query};
+    /// # use bails::{Keyed, PageContext, Result};
+    /// # use antilia_widgets::table::{AntiliaTable, Export, TableData, TableState};
+    /// # #[derive(Clone, serde::Serialize)] struct Order { id: u32 }
+    /// # impl Keyed for Order { type Key = u32; fn key(&self) -> u32 { self.id } }
+    /// # struct Orders;
+    /// # impl DataProvider for Orders {
+    /// #     type Row = Order;
+    /// #     type Filter = ();
+    /// #     async fn count(&self, _: &(), _: &PageContext<'_>) -> Result<u64> { Ok(0) }
+    /// #     async fn rows(&self, _: &Query<'_, ()>, _: &PageContext<'_>) -> Result<Vec<Order>> { Ok(vec![]) }
+    /// #     async fn row(&self, _: &u32, _: &PageContext<'_>) -> Result<Option<Order>> { Ok(None) }
+    /// # }
+    /// # struct Shown { orders: TableState }
+    /// # struct Data { orders: TableData<Order> }
+    /// # type View = Loaded<Shown, Data>;
+    /// let table = AntiliaTable::new(InState(lens!(Shown => orders)), |page: &View| &page.data().orders)
+    ///     .export(Export::csv(Orders).file_name("orders.csv").with_footer())
+    ///     .export(Export::xlsx(Orders).file_name("orders.xlsx").with_footer());
+    /// # let _: &dyn bails::Component<View> = &table;
+    /// ```
+    pub fn export<P>(mut self, export: Export<P>) -> Self
+    where
+        P: DataProvider<Row = R, Filter = F> + 'static,
+    {
+        let exporting = Exporting::from(export);
+        self.exports.retain(|other| other.format != exporting.format);
+        self.exports.push(exporting);
         self
     }
 
@@ -1390,6 +1433,12 @@ where
                 cx.add(path);
             }
             RESIZE_COLUMNS_ACTION => self.resize_columns(value, state, cx)?,
+            _ if key.is_none() && self.exports.iter().any(|export| export.format.action() == action) => {
+                let export = self.exports.iter().find(|export| export.format.action() == action);
+                if let Some(export) = export {
+                    cx.download(Download::resource(path, export.format.resource()))?;
+                }
+            }
             _ if action.starts_with(RESERVED_ACTION_PREFIX) => {
                 return Err(Error::new(
                     ErrorKind::NotFound,
@@ -1554,6 +1603,73 @@ where
         let mut keys = Vec::new();
         self.columns.each_child(&mut |_, column| keys.extend(column.sort()));
         keys
+    }
+
+    /// The file of the export whose resource is `name` (#412): the rows the filter keeps, or those selected, in the
+    /// columns shown and exported, with the footer when it holds every row.
+    async fn exported(&self, name: &str, state: &S, cx: &ResourceContext<'_>) -> Result<Answer> {
+        let export = self
+            .exports
+            .iter()
+            .find(|export| export.format.resource() == name)
+            .ok_or_else(|| Error::new(ErrorKind::NotFound, format!("the table has no resource `{name}`")))?;
+        let session = cx.session_key();
+        let mut all = Vec::new();
+        self.columns
+            .each_child(&mut |id, column: &Column<R>| all.push((id, column)));
+        let facts: Vec<Facts<'_>> = all.iter().map(|(id, column)| facts_of(id, column)).collect();
+        let arranged = self.columns_state(self.table(state)?, session.as_ref());
+        let columns: Vec<(&str, &Column<R>)> = columns::shown(&facts, arranged.as_ref())
+            .into_iter()
+            .map(|index| all[index])
+            .filter(|(_, column)| column.is_exported())
+            .collect();
+        let headers = columns
+            .iter()
+            .map(|(id, column)| cx.text(column.header_key(id)))
+            .collect::<Result<Vec<_>>>()?;
+        let page = cx.page_context();
+        let read = {
+            let table = self.table(state)?.table();
+            export.rows(table.filter(), self.sort_of(table), &page)
+        };
+        let mut rows = read.await?;
+        let data = (self.rows)(state);
+        let selection = match self.selection {
+            Selection::None => None,
+            Selection::One | Selection::Many => self
+                .table(state)?
+                .selection()
+                .filter(|selection| selection.selected_count(data.count()) > 0),
+        };
+        if let Some(selection) = selection {
+            rows.retain(|row| selection.is_selected(&row.key()));
+        }
+        let whole = selection.is_none() && data.count() <= export.most();
+        let footer = data
+            .footer()
+            .filter(|_| export.footer() && whole)
+            .map(|footer| columns.iter().map(|(_, column)| column.footer_value(footer)).collect());
+        let rows = rows
+            .iter()
+            .map(|row| {
+                let json = serde_json::to_value(row).unwrap_or(Value::Null);
+                columns
+                    .iter()
+                    .map(|(_, column)| column.export_value(row, &json))
+                    .collect()
+            })
+            .collect();
+        let sheet = Sheet {
+            headers,
+            formats: columns
+                .iter()
+                .map(|(_, column)| column.format().map(str::to_owned))
+                .collect(),
+            rows,
+            footer,
+        };
+        Ok(Answer::bytes(export.content_type(), export.file(&sheet)?).download(export.file_name()))
     }
 
     /// The order of the rows that `table` asks for, when one of the table's columns sorts them so; else `None`, the
@@ -1990,7 +2106,7 @@ where
             out.markup("</a>");
         }
         out.markup("</div></div></div>");
-        self.toolbar(data, kept, layout, cx)?;
+        self.toolbar(data, kept, layout, shown.look, cx)?;
         cx.out().markup("</div></td></tr>");
         Ok(())
     }
@@ -2033,13 +2149,20 @@ where
     }
 
     /// Writes the table's actions and how many rows are selected, when it has any.
-    fn toolbar(&self, data: &TableData<R>, kept: &Kept<F>, layout: &Layout, cx: &mut RenderContext<'_>) -> Result<()> {
+    fn toolbar(
+        &self,
+        data: &TableData<R>,
+        kept: &Kept<F>,
+        layout: &Layout,
+        look: &Look,
+        cx: &mut RenderContext<'_>,
+    ) -> Result<()> {
         let selected = match (self.selection, kept.selection()) {
             (Selection::None, _) | (_, None) => 0,
             (_, Some(selection)) => selection.selected_count(data.count()),
         };
         let counted = self.navigating.count && selected > 0;
-        if self.navigating.toolbar.is_empty() && !counted && layout.chooser.is_empty() {
+        if self.navigating.toolbar.is_empty() && !counted && layout.chooser.is_empty() && self.exports.is_empty() {
             return Ok(());
         }
         let chooser = if layout.chooser.is_empty() {
@@ -2051,6 +2174,12 @@ where
         let mut labels = Vec::with_capacity(self.navigating.toolbar.len());
         for (action, _) in &self.navigating.toolbar {
             labels.push(cx.text(action.label())?);
+        }
+        let mut exports = Vec::with_capacity(self.exports.len());
+        for export in &self.exports {
+            let action = export.format.action();
+            let url = enabled.then(|| cx.link_url(&link_event(action, None)));
+            exports.push((export.format, cx.text(export.label())?, url));
         }
         let count = if counted {
             let args = Args::new().with("count", selected);
@@ -2077,6 +2206,20 @@ where
         }
         if let Some((title, apply)) = chooser {
             write_chooser(out, &layout.chooser, &title, &apply, enabled);
+        }
+        for (format, label, url) in &exports {
+            out.markup("<span><a role=\"button\"");
+            out.attribute("class", &look.classes(&[Part::TABLE_ACTION, format.part()]));
+            out.attribute("data-dt-action", format.action());
+            out.attribute("title", label);
+            out.attribute("aria-label", label);
+            match url {
+                Some(url) => out.attribute("href", url),
+                None => out.markup(" aria-disabled=\"true\""),
+            }
+            out.markup(">");
+            format.icon().write(out);
+            out.markup("</a></span>");
         }
         if let Some((count, clear)) = count {
             out.markup("<span class=\"ant-data-table-selection-count\"><span role=\"status\">");
@@ -2370,6 +2513,17 @@ where
             Err(error) => return Box::pin(ready(Err(error))),
         };
         Box::pin(async move { self.act(&action, key.as_deref(), value.as_deref(), state, cx).await })
+    }
+
+    fn on_resource<'a>(
+        &'a self,
+        name: &'a str,
+        params: &'a Params,
+        state: &'a mut S,
+        cx: &'a ResourceContext<'_>,
+    ) -> BoxFuture<'a, Result<Answer>> {
+        let _ = params;
+        Box::pin(self.exported(name, state, cx))
     }
 
     /// Gives the widgets inside it its own look, if it has one (#301).

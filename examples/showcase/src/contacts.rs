@@ -493,6 +493,8 @@ pub struct ContactRow {
     pub country_name: String,
     pub city: &'static str,
     pub born: String,
+    #[serde(skip)]
+    pub born_on: NaiveDate,
     pub age: u32,
     /// What its actions say to those who hear them.
     pub card: String,
@@ -513,6 +515,7 @@ impl ContactRow {
             country_name: names::country(contact.country),
             city: contact.city,
             born: born(contact.born),
+            born_on: contact.born,
             age: contact.age(),
             card: text("contacts-card"),
             vcard: text("contacts-vcard"),
