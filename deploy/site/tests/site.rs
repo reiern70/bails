@@ -1158,11 +1158,13 @@ async fn the_language_chosen_on_the_index_is_kept_in_the_sites_cookie_and_the_ex
         .await;
         assert!(page.body.contains("<html lang=\"de\""), "{name}");
         assert!(page.body.contains("Sprache"), "{name}: the bar's label");
-        assert!(
-            page.body
-                .contains("<option value=\"de\" lang=\"de\" selected>Deutsch</option>"),
-            "{name}"
-        );
+        // The showcase has a frame of its own, as Advanced Widgets' demo, whose choice of the language is a drop-down.
+        let chosen = if name == "showcase" {
+            "<option value=\"de\" selected>Deutsch</option>"
+        } else {
+            "<option value=\"de\" lang=\"de\" selected>Deutsch</option>"
+        };
+        assert!(page.body.contains(chosen), "{name}");
     }
 }
 

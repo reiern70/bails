@@ -26,7 +26,7 @@
 	}
 }
 
-bails.{$DOMAIN}, crud.bails.{$DOMAIN}, counter.bails.{$DOMAIN}, guestbook.bails.{$DOMAIN}, people.bails.{$DOMAIN}, contacts.bails.{$DOMAIN}, booking.bails.{$DOMAIN}, account.bails.{$DOMAIN}, notes.bails.{$DOMAIN}, themes.bails.{$DOMAIN}, coupons.bails.{$DOMAIN}, tasks.bails.{$DOMAIN} {
+bails.{$DOMAIN}, showcase.bails.{$DOMAIN}, crud.bails.{$DOMAIN}, counter.bails.{$DOMAIN}, guestbook.bails.{$DOMAIN}, people.bails.{$DOMAIN}, contacts.bails.{$DOMAIN}, booking.bails.{$DOMAIN}, account.bails.{$DOMAIN}, notes.bails.{$DOMAIN}, themes.bails.{$DOMAIN}, coupons.bails.{$DOMAIN}, tasks.bails.{$DOMAIN} {
 	request_body {
 		max_size 1MB
 	}

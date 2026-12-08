@@ -1,0 +1,294 @@
+//! The demos, in the order of Advanced Widgets' demo, then Bails' basics.
+
+/// The categories, in the home page's order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Category {
+    /// Applications.
+    Examples,
+    /// Grids, lists and trees.
+    Data,
+    /// Feedback to the user.
+    Feedback,
+    /// Form fields.
+    Forms,
+    /// Page layout.
+    Layout,
+    /// Themes and looks.
+    Themes,
+    /// Bails' own components.
+    Basics,
+}
+
+impl Category {
+    /// Every category, in order.
+    pub const ALL: [Category; 7] = [
+        Category::Examples,
+        Category::Data,
+        Category::Feedback,
+        Category::Forms,
+        Category::Layout,
+        Category::Themes,
+        Category::Basics,
+    ];
+
+    /// The key: `category-<key>` in the texts.
+    pub fn key(self) -> &'static str {
+        match self {
+            Category::Examples => "examples",
+            Category::Data => "data",
+            Category::Feedback => "feedback",
+            Category::Forms => "forms",
+            Category::Layout => "layout",
+            Category::Themes => "themes",
+            Category::Basics => "basics",
+        }
+    }
+
+    /// The category `key`.
+    pub fn of(key: &str) -> Option<Category> {
+        Category::ALL.into_iter().find(|category| category.key() == key)
+    }
+
+    /// The category's demos.
+    pub fn demos(self) -> impl Iterator<Item = &'static Demo> {
+        DEMOS.iter().filter(move |demo| demo.category == self)
+    }
+}
+
+/// Whether a demo is shown or coming.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Status {
+    /// Shown at `path`, by `src/<source>`.
+    Shown {
+        /// The address.
+        path: &'static str,
+        /// The code's file.
+        source: &'static str,
+        /// Whether it works without JavaScript.
+        without_javascript: bool,
+    },
+    /// Coming with an issue.
+    Coming {
+        /// The issue.
+        issue: u32,
+    },
+}
+
+/// A demo; `id` names its texts, `demo-<id>`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Demo {
+    /// The id.
+    pub id: &'static str,
+    /// The category.
+    pub category: Category,
+    /// Shown or coming.
+    pub status: Status,
+}
+
+/// The repository.
+pub const REPOSITORY: &str = "https://github.com/reiern70/bails";
+
+/// The issue of the showcase itself.
+const SHOWCASE: u32 = 449;
+
+const fn shown(id: &'static str, category: Category, path: &'static str, source: &'static str) -> Demo {
+    Demo {
+        id,
+        category,
+        status: Status::Shown {
+            path,
+            source,
+            without_javascript: true,
+        },
+    }
+}
+
+const fn coming(id: &'static str, category: Category, issue: u32) -> Demo {
+    Demo {
+        id,
+        category,
+        status: Status::Coming { issue },
+    }
+}
+
+/// Every demo, in order.
+pub const DEMOS: [Demo; 40] = [
+    coming("address-book", Category::Examples, 115),
+    coming("json-grid", Category::Data, SHOWCASE),
+    coming("bean-grid", Category::Data, SHOWCASE),
+    coming("json-infinite-list", Category::Data, 116),
+    coming("tree", Category::Data, 114),
+    coming("tree-grid", Category::Data, 416),
+    coming("master-detail", Category::Data, SHOWCASE),
+    coming("progress-bar", Category::Feedback, 401),
+    coming("notifications", Category::Feedback, SHOWCASE),
+    coming("popovers", Category::Feedback, 402),
+    shown("dropdown", Category::Forms, "/dropdown", "dropdown.rs"),
+    coming("autocomplete", Category::Forms, SHOWCASE),
+    coming("palette", Category::Forms, 403),
+    shown("date-picker", Category::Forms, "/date-picker", "date_picker.rs"),
+    coming("buttons", Category::Forms, 404),
+    coming("downloads", Category::Forms, SHOWCASE),
+    coming("upload", Category::Forms, SHOWCASE),
+    coming("resumable-upload", Category::Forms, SHOWCASE),
+    coming("code-editor", Category::Forms, 421),
+    coming("rich-text-editor", Category::Forms, 422),
+    coming("ckeditor", Category::Forms, 423),
+    coming("wizard", Category::Forms, SHOWCASE),
+    coming("double-submit", Category::Forms, SHOWCASE),
+    coming("scrollbar", Category::Layout, 329),
+    coming("split-panel", Category::Layout, 115),
+    coming("resizable", Category::Layout, 417),
+    coming("tabs", Category::Layout, SHOWCASE),
+    coming("menus", Category::Layout, SHOWCASE),
+    coming("breadcrumbs", Category::Layout, 117),
+    coming("modal-dialog", Category::Layout, SHOWCASE),
+    coming("desktop", Category::Layout, 418),
+    coming("theme-editor", Category::Themes, SHOWCASE),
+    coming("looks", Category::Themes, SHOWCASE),
+    coming("labels", Category::Basics, SHOWCASE),
+    coming("links", Category::Basics, SHOWCASE),
+    coming("forms", Category::Basics, SHOWCASE),
+    coming("validation", Category::Basics, SHOWCASE),
+    coming("lists", Category::Basics, SHOWCASE),
+    coming("panels", Category::Basics, SHOWCASE),
+    coming("partial-updates", Category::Basics, SHOWCASE),
+];
+
+impl Demo {
+    /// The demo `id`.
+    pub fn of(id: &str) -> Option<&'static Demo> {
+        DEMOS.iter().find(|demo| demo.id == id)
+    }
+
+    /// The demo the page at `source` shows; panics when there is none.
+    pub fn shown_by(source: &str) -> &'static Demo {
+        DEMOS
+            .iter()
+            .find(|demo| matches!(demo.status, Status::Shown { source: shown, .. } if shown == source))
+            .unwrap_or_else(|| panic!("no demo is shown by {source}"))
+    }
+
+    /// The demos shown.
+    pub fn shown() -> impl Iterator<Item = &'static Demo> {
+        DEMOS.iter().filter(|demo| demo.path().is_some())
+    }
+
+    /// `demo-<id>`.
+    pub fn name_key(&self) -> String {
+        format!("demo-{}", self.id)
+    }
+
+    /// `demo-<id>-description`.
+    pub fn description_key(&self) -> String {
+        format!("demo-{}-description", self.id)
+    }
+
+    /// The keys of the paragraphs of the demo's explanation.
+    pub fn explanation_keys(&self) -> Vec<String> {
+        let paragraphs = match self.id {
+            "dropdown" => 3,
+            "date-picker" => 2,
+            _ => 0,
+        };
+        (1..=paragraphs)
+            .map(|paragraph| format!("demo-{}-explanation-{paragraph}", self.id))
+            .collect()
+    }
+
+    /// The page's address, when shown.
+    pub fn path(&self) -> Option<&'static str> {
+        match self.status {
+            Status::Shown { path, .. } => Some(path),
+            Status::Coming { .. } => None,
+        }
+    }
+
+    /// The issue's URL, when coming.
+    pub fn issue_url(&self) -> Option<String> {
+        match self.status {
+            Status::Shown { .. } => None,
+            Status::Coming { issue } => Some(format!("{REPOSITORY}/issues/{issue}")),
+        }
+    }
+
+    /// The page's code on GitHub, when shown.
+    pub fn source_url(&self) -> Option<String> {
+        match self.status {
+            Status::Shown { source, .. } => Some(format!("{REPOSITORY}/blob/main/examples/showcase/src/{source}")),
+            Status::Coming { .. } => None,
+        }
+    }
+
+    /// Whether it works without JavaScript.
+    pub fn without_javascript(&self) -> bool {
+        matches!(
+            self.status,
+            Status::Shown {
+                without_javascript: true,
+                ..
+            }
+        )
+    }
+
+    /// The shown demo before.
+    pub fn previous(&self) -> Option<&'static Demo> {
+        let shown: Vec<&Demo> = Demo::shown().collect();
+        let at = shown.iter().position(|demo| demo.id == self.id)?;
+        at.checked_sub(1).map(|before| shown[before])
+    }
+
+    /// The shown demo after.
+    pub fn next(&self) -> Option<&'static Demo> {
+        let shown: Vec<&Demo> = Demo::shown().collect();
+        let at = shown.iter().position(|demo| demo.id == self.id)?;
+        shown.get(at + 1).copied()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_ids_are_unique_and_keys_of_texts() {
+        for (index, demo) in DEMOS.iter().enumerate() {
+            assert!(
+                demo.id.bytes().all(|byte| byte.is_ascii_lowercase() || byte == b'-'),
+                "{}",
+                demo.id
+            );
+            assert!(
+                DEMOS[..index].iter().all(|other| other.id != demo.id),
+                "{} twice",
+                demo.id
+            );
+        }
+    }
+
+    #[test]
+    fn the_categories_come_in_their_order() {
+        let mut categories: Vec<Category> = DEMOS.iter().map(|demo| demo.category).collect();
+        categories.dedup();
+        assert_eq!(categories, Category::ALL);
+    }
+
+    #[test]
+    fn the_shown_demos_link_each_other_in_their_order() {
+        let dropdown = Demo::of("dropdown").unwrap();
+        let date_picker = Demo::of("date-picker").unwrap();
+        assert_eq!(dropdown.previous(), None);
+        assert_eq!(dropdown.next(), Some(date_picker));
+        assert_eq!(date_picker.previous(), Some(dropdown));
+        assert_eq!(date_picker.next(), None);
+        assert_eq!(Demo::shown_by("date_picker.rs"), date_picker);
+        assert_eq!(
+            dropdown.source_url().as_deref(),
+            Some("https://github.com/reiern70/bails/blob/main/examples/showcase/src/dropdown.rs")
+        );
+        assert_eq!(
+            Demo::of("tabs").unwrap().issue_url().as_deref(),
+            Some("https://github.com/reiern70/bails/issues/449")
+        );
+    }
+}

@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head>
+<link rel="stylesheet" bails:asset="css/DatePickerPage.css">
+</bails:head>
+</head>
+<body>
+<bails:extend layout="demo.html">
+<div class="datepicker-demo">
+<form bails:id="form" class="datepicker-demo__form">
+<section>
+<h3><bails:message key="dates">A date</bails:message></h3>
+<label class="datepicker-demo__field"><bails:message key="born">Born</bails:message> <input type="date" bails:id="born"></label>
+<label class="datepicker-demo__field"><bails:message key="start">Contract starts</bails:message> <input type="date" bails:id="start"></label>
+</section>
+<section>
+<h3><bails:message key="dates-and-times">A date and time</bails:message></h3>
+<label class="datepicker-demo__field"><bails:message key="appointment">Appointment</bails:message> <input type="datetime-local" bails:id="appointment"></label>
+<label class="datepicker-demo__field"><bails:message key="departure">Departure</bails:message> <input type="datetime-local" bails:id="departure"></label>
+</section>
+<section>
+<h3><bails:message key="box-title">In a box that scrolls</bails:message></h3>
+<div class="datepicker-demo__box">
+<p><bails:message key="box-text">This box scrolls and cuts off what overflows it.</bails:message></p>
+<label class="datepicker-demo__field"><bails:message key="deadline">Deadline</bails:message> <input type="date" bails:id="deadline"></label>
+</div>
+</section>
+<section>
+<h3><bails:message key="locale-title">Locale</bails:message></h3>
+<label class="datepicker-demo__field"><bails:message key="calendar-locale">Calendars in</bails:message> <select bails:id="calendar_locale"></select></label>
+<label class="datepicker-demo__field"><bails:message key="disabled-title">Disabled</bails:message> <input type="date" bails:id="disabled"></label>
+</section>
+<p><button class="datepicker-demo__send" bails:id="send"><bails:message key="send">Send</bails:message></button></p>
+</form>
+<p bails:id="choices" class="datepicker-demo__choices">Born May 17, 1990; contract from nothing; appointment nothing; departure nothing.</p>
+</div>
+</bails:extend>
+</body>
+</html>

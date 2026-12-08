@@ -43,6 +43,7 @@ notes = { path = "../../examples/notes" }
 # The markup contracts of @antilia/rendered (#400), which the copy buttons' test reads as antilia-widgets' tests do.
 scraper.workspace = true
 people = { path = "../../examples/people" }
+showcase = { path = "../../examples/showcase" }
 tasks = { path = "../../examples/tasks" }
 
 [lints]

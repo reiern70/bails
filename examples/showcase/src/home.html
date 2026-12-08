@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head>
+<link rel="stylesheet" bails:asset="css/home-index.css">
+<script type="module" bails:asset="home.js"></script>
+</bails:head>
+</head>
+<body>
+<bails:extend layout="frame.html">
+<main>
+<section class="showcase">
+<div class="container showcase__inner">
+<div class="showcase__text">
+<h1><bails:message key="brand">Antilia Widgets</bails:message></h1>
+<p class="hero__lead"><bails:message key="lead">Reusable components for Bails, rendered on the server in Rust, with Ajax and real-time support.</bails:message></p>
+<p class="showcase__actions">
+<a class="showcase__primary" href="#index"><bails:message key="browse">Browse the demos</bails:message> &darr;</a>
+<a class="showcase__secondary" href="#what-runs-where" bails:id="runs_where_open"><bails:message key="what-runs-where">What runs where</bails:message></a>
+</p>
+</div>
+<div class="showcase__side">
+<ul class="showcase__facts">
+<li><strong bails:id="demo_count">2</strong> <bails:message key="fact-demos">demos</bails:message></li>
+<li><strong bails:id="look_count">4</strong> <bails:message key="fact-looks">looks</bails:message></li>
+<li><strong bails:id="theme_count">12</strong> <bails:message key="fact-themes">themes</bails:message></li>
+</ul>
+</div>
+</div>
+</section>
+
+<section class="container index" id="index">
+<h2 class="index__title"><bails:message key="index-title">Every demo, by category</bails:message></h2>
+<p class="index__lead"><bails:message key="index-lead">Point at a demo to preview it, click it to open it.</bails:message></p>
+<div class="index__body">
+<div class="index__columns">
+<div class="index__group" bails:id="categories">
+<h3 class="index__category" bails:id="category">Data</h3>
+<ul class="index__list">
+<li bails:id="demos">
+<a class="index__link" bails:id="entry"><span class="index__name">JSON Grid</span></a>
+<button type="button" class="index__details" bails:id="details_open" bails:message-title="details" bails:message-aria-label="details"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><path fill="currentColor" d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"/></svg></button>
+</li>
+</ul>
+</div>
+</div>
+<aside class="index__preview" aria-hidden="true">
+<img class="index__preview-shot" alt="" width="640" height="400" hidden>
+<p class="index__preview-name"></p>
+<p class="index__preview-description"></p>
+</aside>
+</div>
+</section>
+
+<div bails:id="details">
+<div class="modal-dialog-header">
+<h1 id="details-title" class="modal-dialog-title" bails:id="details_title">JSON Grid</h1>
+<button type="button" class="modal-dialog-close">×</button>
+</div>
+<div class="antilia-scrollbar"><div class="modal-dialog-body">
+<div class="demo-details">
+<p class="demo-details__lead" bails:id="details_lead">What the demo shows.</p>
+<p class="demo-details__meta"><span class="demo-details__category" bails:id="details_category">Data</span> <span class="framework">Bails</span> <span class="framework" bails:id="details_badge">Without JavaScript</span></p>
+<div class="demo-details__explanation"><bails:container bails:id="details_explanation"><p bails:id="details_paragraph">What the demo explains.</p></bails:container></div>
+</div>
+</div></div>
+<div class="modal-dialog-footer">
+<button type="button" class="ant-button" data-modal-close><bails:message key="close">Close</bails:message></button>
+<a class="ant-button ant-button--primary ant-button--medium" bails:id="details_go">Open the demo &rarr;</a>
+</div>
+</div>
+</main>
+</bails:extend>
+</body>
+</html>
