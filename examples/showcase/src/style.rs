@@ -14,4 +14,4 @@ pub static BUTTONS: Asset = bails::asset!("css/button.css");
 /// The showcase's own rules.
 pub static SHOWCASE: Asset = bails::asset!("css/showcase.css");
 
-pub const ALL: [&Asset; 4] = [&BASE, &TEAL, &BUTTONS, &SHOWCASE];
+pub static ALL: [&Asset; 4] = [&BASE, &TEAL, &BUTTONS, &SHOWCASE];
