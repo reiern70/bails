@@ -240,6 +240,21 @@ async fn holding(tab: &Tab, path: &str, value: &str, shown: &str) {
     .await;
 }
 
+/// Waits until the date picker at `path` has no date and its box keeps `shown`, marked invalid.
+async fn unreadable(tab: &Tab, path: &str, shown: &str) {
+    holding(tab, path, "", shown).await;
+    until(
+        tab,
+        path,
+        &format!(
+            "{}.getAttribute('aria-invalid') === 'true' && {}.classList.contains('antilia-datepicker-invalid')",
+            element(&text(path)),
+            element(&format!("bails-{path}"))
+        ),
+    )
+    .await;
+}
+
 /// Waits until the label `said` shows `text`.
 async fn said(tab: &Tab, text: &str) {
     tab.wait_for(&format!("byPath('said').textContent === {text:?}")).await;
@@ -544,14 +559,14 @@ async fn what_is_typed_is_read_as_english_writes_a_date_and_a_date_out_of_the_ra
     holding(&tab, day, "2027-02-03", "02/03/2027").await;
     said(&tab, "day 2027-02-03").await;
 
-    // Text that is no date empties the field as the box is left.
+    // Text that is no date stays in the box, marked invalid, and empties the field as the box is left.
     typed(&tab, day, "someday").await;
     tab.press("Tab").await;
-    holding(&tab, day, "", "").await;
+    unreadable(&tab, day, "someday").await;
     said(&tab, "day ").await;
     typed(&tab, day, "02/30/2027").await;
     tab.press("Tab").await;
-    holding(&tab, day, "", "").await;
+    unreadable(&tab, day, "02/30/2027").await;
 
     // A day out of the range shows invalid, and the server refuses it: the page shows it with the field marked.
     tab.run("window.marker = 'kept'").await;
@@ -659,7 +674,7 @@ async fn in_spanish_the_week_starts_on_monday_the_clock_has_24_hours_and_dates_a
     let day = "form:day";
 
     tab.click(&toggle(day)).await;
-    showing(&tab, day, "febrero de 2027", "2027-02-14").await;
+    showing(&tab, day, "Febrero de 2027", "2027-02-14").await;
     let grid: (String, String, String) = tab
         .eval(&format!(
             "(() => {{ const grid = {}.querySelector('table'); return [grid.querySelector('th').textContent, \
@@ -677,7 +692,7 @@ async fn in_spanish_the_week_starts_on_monday_the_clock_has_24_hours_and_dates_a
         )
     );
     tab.press("Home").await;
-    showing(&tab, day, "febrero de 2027", "2027-02-08").await;
+    showing(&tab, day, "Febrero de 2027", "2027-02-08").await;
     tab.press("Escape").await;
     shut(&tab, day).await;
 

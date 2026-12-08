@@ -5,11 +5,11 @@
 			"name": "root",
 			"selector": "[data-antilia-upload]",
 			"attributes": {
-				"data-antilia-upload": { "required": true },
+				"data-antilia-upload": { "required": true, "server": "url" },
 				"data-max-files": { "required": false },
 				"data-max-size": { "required": false },
 				"data-chunk-size": { "required": false },
-				"data-place": { "required": false },
+				"data-place": { "required": false, "server": "value" },
 				"data-locale": { "required": false },
 				"data-item-done": { "required": false },
 				"data-item-failed": { "required": false },
@@ -18,6 +18,12 @@
 				"data-status-failed": { "required": false },
 				"data-zone-over": { "required": false },
 				"data-zone-invalid": { "required": false },
+				"data-at-once": { "required": false },
+				"data-auto-start": { "required": false, "values": ["false"] },
+				"data-keep-on-page": { "required": false, "values": ["true"] },
+				"data-ask-to-resume": { "required": false, "values": ["false"] },
+				"data-remember": { "required": false, "values": ["false"] },
+				"data-recall": { "required": false, "values": ["false"] },
 				"aria-required": { "required": false, "values": ["true"] }
 			}
 		},
@@ -26,8 +32,8 @@
 			"in": "root",
 			"selector": ":scope > input[type=\"hidden\"][name$=\".grant\"]",
 			"attributes": {
-				"name": { "required": true },
-				"value": { "required": true }
+				"name": { "required": true, "server": "value" },
+				"value": { "required": true, "server": "value" }
 			}
 		},
 		{
@@ -42,7 +48,7 @@
 			"in": "widget",
 			"selector": ":scope > input[type=\"file\"].antilia-file-picker-native",
 			"attributes": {
-				"name": { "required": true }
+				"name": { "required": true, "server": "value" }
 			}
 		},
 		{
@@ -60,7 +66,17 @@
 			"in": "widget",
 			"selector": ":scope > .antilia-file-picker",
 			"look": "file-picker",
-			"classes": ["antilia-file-picker", "antilia-file-picker-drop-zone"]
+			"classes": ["antilia-file-picker"]
+		},
+		{
+			"name": "picker-drop-zone",
+			"in": "widget",
+			"selector": ":scope > .antilia-file-picker.antilia-file-picker-drop-zone"
+		},
+		{
+			"name": "picker-button",
+			"in": "widget",
+			"selector": ":scope > .antilia-file-picker.antilia-file-picker-button"
 		},
 		{
 			"name": "zone",
@@ -74,18 +90,18 @@
 		},
 		{
 			"name": "choose",
-			"in": "zone",
+			"in": "picker",
 			"selector": "button.antilia-file-picker-choose",
 			"look": "file-picker-choose",
 			"classes": ["antilia-file-picker-choose"],
 			"attributes": {
 				"type": { "required": true, "values": ["button"] },
-				"aria-label": { "required": true }
+				"aria-label": { "required": false }
 			}
 		},
 		{
 			"name": "summary",
-			"in": "zone",
+			"in": "picker",
 			"selector": ".antilia-file-picker-summary",
 			"look": "file-picker-summary",
 			"classes": ["antilia-file-picker-summary"]
@@ -275,9 +291,26 @@
 			"look": "resumable-upload-item",
 			"classes": ["antilia-resumable-upload-item"],
 			"attributes": {
-				"data-state": { "required": true, "values": ["queued", "starting", "uploading", "paused", "retrying",
-					"offline", "interrupted", "done", "failed", "canceled"] }
+				"data-state": { "required": true, "values": ["ready", "queued", "starting", "uploading", "paused",
+					"retrying", "offline", "interrupted", "done", "failed", "canceled"] }
 			}
+		},
+		{
+			"name": "item-offered",
+			"in": "list",
+			"selector": ":scope > li.antilia-resumable-upload-item[data-state=\"interrupted\"][data-upload-id]",
+			"attributes": {
+				"data-upload-id": { "required": true, "server": "value" },
+				"data-size": { "required": true },
+				"data-sent": { "required": true },
+				"data-type": { "required": false },
+				"data-modified": { "required": false }
+			}
+		},
+		{
+			"name": "item-ready",
+			"in": "list",
+			"selector": ":scope > li.antilia-resumable-upload-item[data-state=\"ready\"]"
 		},
 		{
 			"name": "item-name",
@@ -333,15 +366,15 @@
 			"in": "item",
 			"selector": ":scope > input[type=\"hidden\"]",
 			"attributes": {
-				"name": { "required": true },
-				"value": { "required": true }
+				"name": { "required": true, "server": "value" },
+				"value": { "required": true, "server": "value" }
 			}
 		}
 	],
 	"states": {
 		"written": {
 			"fixtures": ["written.html", "written-one.html"],
-			"parts": ["root", "grant", "widget", "native", "picker", "zone", "choose", "summary", "error", "question",
+			"parts": ["root", "grant", "widget", "native", "picker", "picker-drop-zone", "zone", "choose", "summary", "error", "question",
 				"toolbar", "pause-all", "resume-all", "clear", "list", "announcer", "template", "template-item",
 				"template-question-text", "template-question-actions", "template-question-resume",
 				"template-question-cancel", "template-text", "template-refusal"],
@@ -349,9 +382,54 @@
 				"item"],
 			"lacks": { "picker": ["antilia-file-picker-disabled", "antilia-file-picker-over"] }
 		},
+		"written-button": {
+			"required": false,
+			"fixtures": ["written-button.html"],
+			"parts": ["root", "grant", "widget", "native", "picker", "picker-button", "choose", "summary", "error",
+				"question", "toolbar", "pause-all", "resume-all", "clear", "list", "announcer", "template", "template-item",
+				"template-text", "template-refusal"],
+			"absent": ["picker-drop-zone", "zone", "native-taken", "native-disabled", "error-shown", "question-shown",
+				"toolbar-shown", "list-shown", "item"],
+			"lacks": { "picker": ["antilia-file-picker-disabled", "antilia-file-picker-over"] }
+		},
+		"settings": {
+			"required": false,
+			"fixtures": ["settings.html"],
+			"parts": ["root", "grant", "widget", "native", "picker", "picker-drop-zone", "zone", "choose", "summary",
+				"error", "question", "toolbar", "list", "announcer", "template", "template-item", "template-text",
+				"template-refusal"],
+			"absent": ["native-taken", "error-shown", "question-shown", "toolbar-shown", "list-shown", "item"]
+		},
+		"offering": {
+			"required": false,
+			"fixtures": ["offering.html"],
+			"parts": ["root", "grant", "widget", "native", "picker", "zone", "question", "list", "list-shown", "item",
+				"item-offered", "item-name", "item-size", "item-play-shown", "item-stop", "item-progress", "item-status",
+				"template", "template-item"],
+			"absent": ["native-taken", "question-shown", "toolbar-shown", "list-busy", "item-pause-shown", "item-sent"],
+			"classes": { "item": ["antilia-resumable-upload-item-paused"] },
+			"texts": {
+				"item-name": "beach.png",
+				"item-size": "33 B",
+				"item-status": "Stopped at 16 B of 33 B: choose the file again to go on"
+			}
+		},
+		"ready": {
+			"required": false,
+			"fixtures": ["ready.html"],
+			"parts": ["root", "widget", "native-taken", "toolbar-shown", "resume-all-shown", "list-shown", "item",
+				"item-ready", "item-name", "item-size", "item-play-shown", "item-stop", "item-progress", "item-status"],
+			"absent": ["pause-all-shown", "clear-shown", "list-busy", "item-pause-shown", "item-sent", "question-shown"],
+			"lacks": {
+				"item": ["antilia-resumable-upload-item-done", "antilia-resumable-upload-item-failed",
+					"antilia-resumable-upload-item-paused"]
+			},
+			"texts": { "item-name": "beach.png", "item-size": "33 byte", "item-status": "Ready to send" }
+		},
 		"holding": {
+			"required": false,
 			"fixtures": ["holding.html"],
-			"parts": ["root", "grant", "widget", "native", "picker", "zone", "question", "toolbar", "toolbar-shown",
+			"parts": ["root", "grant", "widget", "native", "picker", "picker-drop-zone", "zone", "question", "toolbar", "toolbar-shown",
 				"clear-shown", "list", "list-shown", "announcer", "template", "template-item", "item", "item-name",
 				"item-size", "item-stop", "item-progress", "item-status", "item-sent"],
 			"absent": ["native-taken", "question-shown", "pause-all-shown", "resume-all-shown", "list-busy",
@@ -437,8 +515,8 @@
 		},
 		"recalled": {
 			"fixtures": ["recalled.html"],
-			"parts": ["root", "widget", "question-shown", "asked", "asked-resume", "asked-cancel", "list-shown", "item",
-				"item-play-shown", "item-status"],
+			"parts": ["root", "widget", "question-shown", "asked", "asked-resume", "asked-cancel", "toolbar-shown",
+				"list-shown", "item", "item-play-shown", "item-status"],
 			"absent": ["item-pause-shown", "item-sent", "list-busy"],
 			"classes": { "item": ["antilia-resumable-upload-item-paused"] },
 			"texts": {
@@ -479,5 +557,15 @@
 			"texts": { "error": "Not accepted: notes.txt" }
 		}
 	},
-	"events": []
+	"events": [
+		{ "name": "uploaded", "part": "root", "fields": ["id", "name", "type", "size"] },
+		{ "name": "failed", "part": "root", "fields": ["name", "error"] },
+		{ "name": "canceled", "part": "root", "fields": ["name"] }
+	],
+	"calls": [
+		{ "name": "antilia.upload.start", "fields": ["id"] },
+		{ "name": "antilia.upload.pause", "fields": ["id"] },
+		{ "name": "antilia.upload.resume", "fields": ["id"] },
+		{ "name": "antilia.upload.cancel", "fields": ["id"] }
+	]
 }

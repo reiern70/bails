@@ -77,11 +77,12 @@
 				{
 					"sheet": "server/clipboard.css",
 					"media": "(scripting: none)",
-					"selector": "[data-antilia-copy]",
+					"selector": "[data-antilia-copy]:not([data-antilia-copy-on=\"dblclick\"])",
 					"declarations": { "display": "none" }
 				}
 			]
 		}
 	},
-	"events": []
+	"events": [],
+	"calls": [{ "name": "antilia.clipboard.copy", "fields": ["text"] }]
 }

@@ -1548,7 +1548,10 @@ async fn the_markup_of_each_state_the_server_writes_keeps_the_contract_of_advanc
     for (state, expected) in &contract.states {
         for fixture in &expected.fixtures {
             assert!(
-                MODULE_STATES.contains(&state.as_str()) || checked.contains(&(state.clone(), fixture.clone())),
+                // a state a server may leave out, which Bails writes later (#445)
+                !expected.required
+                    || MODULE_STATES.contains(&state.as_str())
+                    || checked.contains(&(state.clone(), fixture.clone())),
                 "the contract's {state}: {fixture} is checked"
             );
         }

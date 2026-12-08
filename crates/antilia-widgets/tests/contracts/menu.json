@@ -6,6 +6,7 @@
 			"selector": "[data-antilia-menu]",
 			"look": "menu",
 			"classes": ["antilia-menu"],
+			"tags": ["nav", "div"],
 			"attributes": {
 				"data-antilia-menu": { "required": true, "values": [""] },
 				"data-open-on-hover": { "required": false, "values": [""] }
@@ -58,7 +59,7 @@
 			"attributes": {
 				"role": { "required": true, "values": ["menuitem"] },
 				"id": { "required": false },
-				"data-menu-item": { "required": false },
+				"data-menu-item": { "required": false, "server": "value" },
 				"href": { "required": false },
 				"aria-current": { "required": false, "values": ["page"] },
 				"aria-disabled": { "required": false, "values": ["true"] },
@@ -157,7 +158,7 @@
 			"attributes": {
 				"role": { "required": true, "values": ["menuitem"] },
 				"id": { "required": false },
-				"data-menu-item": { "required": false },
+				"data-menu-item": { "required": false, "server": "value" },
 				"href": { "required": false },
 				"aria-current": { "required": false, "values": ["page"] },
 				"aria-disabled": { "required": false, "values": ["true"] },

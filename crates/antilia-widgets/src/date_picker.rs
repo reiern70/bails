@@ -40,10 +40,11 @@
 //! arrows move by a day and a week, Home and End to the week's first and last day, Page Up and Page Down by a month,
 //! with Shift by a year; Enter and Space choose; Escape closes it, and Tab and Shift+Tab stay in it. Its title shows
 //! the months of the year and then twelve years. The days before the first date and after the last are not chosen. What
-//! is typed into the box is read as the page's language writes a date; text that is no date empties the field, and a
-//! date out of the range shows invalid, which the server refuses. The `<input>` holds the date as ISO text and sends
-//! its `input` and `change` events, so a form and [`on_update`](bails::ComponentExt::on_update) take it. A change the
-//! server refuses leaves the date picker as it was before.
+//! is typed into the box is read as the page's language writes a date; text that is no date empties the field and shows
+//! invalid, keeping what was typed, and a date out of the range shows invalid, which the server refuses. The `<input>`
+//! holds the date as ISO text and sends its `input` and `change` events, so a form and
+//! [`on_update`](bails::ComponentExt::on_update) take it. A change the server refuses leaves the date picker as it was
+//! before.
 //!
 //! # Without the client
 //!
