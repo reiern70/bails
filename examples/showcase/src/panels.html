@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head>
+<link rel="stylesheet" bails:asset="css/BasicsPage.css">
+</bails:head>
+</head>
+<body>
+<bails:extend layout="demo.html">
+<div class="basics-demo">
+<section class="basics-demo__card">
+<h3><bails:message key="panels-cards-title">A panel, twice</bails:message></h3>
+<p class="basics-demo__hint"><bails:message key="panels-cards-hint">A panel has its template and its texts; the page shows it twice, each with its part of the state.</bails:message></p>
+<div bails:id="ada"></div>
+<div bails:id="grace"></div>
+</section>
+<section class="basics-demo__card" bails:id="notes">
+<h3><bails:message key="panels-note-title">Fragments</bails:message></h3>
+<p class="basics-demo__hint"><bails:message key="panels-note-hint">Two fragments of the page's template, the note read or edited, chosen by the state.</bails:message></p>
+<div bails:id="note"></div>
+</section>
+<section class="basics-demo__card" bails:id="order">
+<h3><bails:message key="panels-order-title">An enclosure</bails:message></h3>
+<p class="basics-demo__hint"><bails:message key="panels-order-hint">The line of the discount shows with its label only: hidden, it leaves nothing behind.</bails:message></p>
+<p class="basics-demo__output" bails:id="total">Total: 100 €</p>
+<p class="basics-demo__output panels-demo__discount" bails:enclosure="discount"><bails:message key="panels-discount-line">Discount:</bails:message> <span bails:id="discount">10% off</span></p>
+<p class="basics-demo__row"><a class="ant-button" bails:id="apply"><span bails:id="apply_text">Apply a discount</span></a></p>
+</section>
+</div>
+<bails:fragment name="reading">
+<p class="basics-demo__output panels-demo__note" bails:id="shown">Buy milk.</p>
+<p class="basics-demo__row"><a class="ant-button" bails:id="edit"><bails:message key="panels-edit">Edit</bails:message></a></p>
+</bails:fragment>
+<bails:fragment name="editing">
+<form bails:id="edit_form">
+<label class="basics-demo__field"><bails:message key="panels-note">Note</bails:message> <textarea rows="4" bails:id="text"></textarea></label>
+<p class="basics-demo__row"><button class="ant-button ant-button--primary" bails:id="done"><bails:message key="panels-done">Done</bails:message></button></p>
+</form>
+</bails:fragment>
+</bails:extend>
+</body>
+</html>

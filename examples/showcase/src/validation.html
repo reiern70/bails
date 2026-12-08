@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head>
+<link rel="stylesheet" bails:asset="css/BasicsPage.css">
+</bails:head>
+</head>
+<body>
+<bails:extend layout="demo.html">
+<div class="basics-demo">
+<section class="basics-demo__card basics-demo__card--wide">
+<h3><bails:message key="validation-signup-title">Sign up</bails:message></h3>
+<p class="basics-demo__hint"><bails:message key="validation-signup-hint">The server checks each field as you type and again when the form is sent; each error shows at its field.</bails:message></p>
+<form bails:id="form" class="forms-demo__form" novalidate>
+<div class="basics-demo__field">
+<label for="signup-username"><bails:message key="validation-username">User name</bails:message></label>
+<input type="text" id="signup-username" autocomplete="username" bails:id="username">
+<small class="basics-demo__hint"><bails:message key="validation-username-hint">3 to 20 lowercase letters, digits or _; admin, root and bails are taken.</bails:message></small>
+<div bails:id="username_feedback"></div>
+</div>
+<div class="basics-demo__field">
+<label for="signup-email"><bails:message key="validation-email">Email</bails:message></label>
+<input type="email" id="signup-email" autocomplete="email" bails:id="email">
+<div bails:id="email_feedback"></div>
+</div>
+<div class="basics-demo__field">
+<label for="signup-repeat"><bails:message key="validation-repeat">Email again</bails:message></label>
+<input type="email" id="signup-repeat" autocomplete="off" bails:id="repeat">
+<div bails:id="repeat_feedback"></div>
+</div>
+<div class="basics-demo__field">
+<label for="signup-age"><bails:message key="validation-age">Age, 18 to 120</bails:message></label>
+<input type="number" id="signup-age" bails:id="age">
+<div bails:id="age_feedback"></div>
+</div>
+<div class="forms-demo__wide">
+<label class="forms-demo__check"><input type="checkbox" bails:id="terms"> <bails:message key="validation-terms">I accept the terms</bails:message></label>
+<div bails:id="terms_feedback"></div>
+</div>
+<p class="basics-demo__row forms-demo__wide"><button class="ant-button ant-button--primary" bails:id="sign_up"><bails:message key="validation-sign-up">Sign up</bails:message></button></p>
+</form>
+</section>
+<section class="basics-demo__card basics-demo__card--wide" bails:id="members">
+<h3><bails:message key="validation-members-title">Signed up</bails:message></h3>
+<p class="basics-demo__hint" bails:id="none"><bails:message key="validation-members-none">Nobody yet.</bails:message></p>
+<ul bails:id="list" class="validation-demo__members">
+<li bails:id="member"><strong bails:id="member_name">ada</strong> <span bails:id="member_email">ada@example.com</span></li>
+</ul>
+</section>
+</div>
+</bails:extend>
+</body>
+</html>

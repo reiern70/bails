@@ -189,6 +189,20 @@ demo-palette-explanation-1 = Palette of antilia-widgets chooses several values o
 demo-palette-explanation-2 = When the order matters (ordered), the chosen ones keep the order they were chosen in and are moved up and down with the buttons next to them, with Alt and the arrow keys or by dragging them to their place; the form posts them in that order and the Vec keeps it. Untick the check box and the columns show in the order of the choices again. Untick the check box of the skills and they have no filter: it filters in the browser, over the choices the page holds, without asking the server. The columns' palette has titles of its own, and the other check box numbers its rows (numbered) or not. The text below the form follows every change via Ajax.
 demo-palette-explanation-3 = The countries are many choices, some 250: each list draws the first 30 rows and 30 more each time it is scrolled to its end, so a palette with thousands of choices opens as fast as one with ten. PaletteOptions::page_size changes how many, 0 draws them all. The filter searches all countries, drawn or not, and draws its matches from the first one; the arrow keys, Shift, Ctrl+A and «Add all» also reach the rows not drawn yet.
 demo-palette-explanation-4 = The filter matches anywhere in the names unless PaletteOptions::matches says otherwise: from their start, anywhere, at their end or at the start of their words, with PaletteMatch. The part of a name it matched is underlined.
+demo-labels-explanation-1 = A Label shows a value of the page's state in place of its element's body, always escaped: type a message with tags in it and show it, and the tags are text. A label's model is a closure over the state, so it follows every change; «Show» updates it via Ajax, and without JavaScript the page loads again with it.
+demo-labels-explanation-2 = A Label of a Text shows a text of the bundles in the page's language, with arguments, its plural chosen by the language's rules; one of a Number, a Date or a DateTime writes it as the page's locale does: change the language above. Its attributes follow the state too: the ticket's status sets its class and its tooltip.
+demo-links-explanation-1 = A Link runs a handler on the server when it is clicked. A handler that names the components to update updates just them via Ajax, as «Count via Ajax» does; one that names none, «Count, loading the page», has the browser load the page's new version whole. Without JavaScript both are followed as plain links to the page's version, and the page loads with the count.
+demo-links-explanation-2 = A link to a page by its type and parameters writes its bookmarkable URL, the looks in daisyUI; a handler sends the browser to a page with cx.redirect, the tabs of the months, or to another site with cx.redirect_to_site, only of an origin the application lists: github.com here, so the site not listed is refused. A disabled link has no address, and the server runs no handler of it.
+demo-forms-explanation-1 = A Form posts its fields, with JavaScript via Ajax or without it as the browser does, and the server processes them in Wicket's order: each field reads its input and converts it into the type of its place in the state, a String, an Option<u32>, a NaiveDate, a Decimal read as the page's locale writes it, a bool, one choice of a list or several, an UploadedFile; then the button's handler runs. Here it keeps what was saved, which the page shows below.
+demo-forms-explanation-2 = Input that does not convert, an age of «abc», is refused: the state stays as it was, the field shows what was typed, marked invalid, and the message says why, in a notification here. «Reset» skips the fields: its handler runs without reading them. The form sends a file as multipart, and the server keeps it while the page uses it.
+demo-validation-explanation-1 = A field checks its input on the server once converted: required, a Length, a Range, a Pattern, or any function of the value, as the user names taken here; a Form's own validators check the state with every field's input written into it, as the two emails, which must be the same. An error is a text of the bundles, the field's own first, form-username-no-match, then the general one, no-match, in the page's language.
+demo-validation-explanation-2 = The form checks its fields as you type, with Form::validating: each pause sends them, the server converts and checks them without keeping anything, and the form is drawn again with its errors, each in the FeedbackPanel of its field, and the fields marked invalid. Sent, a refused form keeps what was typed and shows its errors; an accepted one signs the user up. Without JavaScript the form is checked when it is sent.
+demo-lists-explanation-1 = A ListView repeats its element for each item of a list in the page's state, the components of each row built by a function of the item's key. The key is the row's path, items:3, so a row keeps it as items are added, removed and moved: a click on a row's link finds its item, whatever moved since. Without JavaScript every link and the form work too; with it, each updates the list alone.
+demo-lists-explanation-2 = A RepeatingView takes children built in code, each of its own type under a key of its own, repeating its element for each: the days of the week here, the weekend's with a class of their own. A DataTable shows rows a page at a time, read from a DataProvider at each request and never kept: the page keeps the table's page, sort and filter alone. Its headers sort the users and its navigator turns their pages, via Ajax or loading the page.
+demo-panels-explanation-1 = A panel is a component with a template of its own, <bails:panel>, and texts of its own: the contact card here, written once and shown twice, each card with its part of the page's state, its calls and whether it is a favourite. Its links update the card alone via Ajax; its texts, «Call» and «Called 2 times», come from its own bundle. Every page of this demo extends a layout, demo.html, which extends the frame's, as Wicket's markup inheritance.
+demo-panels-explanation-2 = A fragment is a piece of a page's template rendered where the code puts it: the note is read in one fragment and edited in another, the state choosing which, as Wicket's Fragment. An enclosure shows the markup around a component only while the component is visible: the discount's line, its label and all, goes with the discount, as Wicket's <wicket:enclosure>. Without JavaScript every link and the form work too.
+demo-partial-updates-explanation-1 = An Ajax event changes the page's state on the server and names the components to draw again; the answer brings them alone, and the rest of the page stays as it is, with the focus and what was typed. A field's change, with on_update, sends its value first: the product's choice brings the variants and the price; with on_change each pause in the typing does, and the text comes back in capitals with its length.
+demo-partial-updates-explanation-2 = A timer, on_timer, sends an event every second while the state says it runs: the clock is drawn again, and Stop ends it. An announcement reaches the components that listen for its type: the add links name neither the cart nor the last product, which hear the product added and add themselves to the answer, as Wicket's events. A component hidden with a placeholder keeps its id in the page, so an answer can show it there.
 
 # The messages of the forms' checks.
 required = '{ $label }' is required.
@@ -527,3 +541,201 @@ column-city = City
 column-country = Country
 column-born = Born
 column-company = Company
+
+# The Labels demo.
+labels-escaped-title = Text from the state
+labels-escaped-hint = Whatever is typed is written escaped: its tags show as text.
+labels-escaped-typed = Message
+labels-escaped-show = Show
+labels-texts-title = Texts in the page's language
+labels-texts-hint = A text of the bundles with its arguments, its plural chosen by the language.
+labels-messages = { $count ->
+    [0] No new messages
+    [one] One new message
+   *[other] { $count } new messages
+}
+labels-texts-fewer = One less
+labels-texts-more = One more
+labels-locale-title = Numbers and dates in the locale
+labels-locale-hint = Written as the page's language and region write them.
+labels-locale-number = A number
+labels-locale-amount = An amount
+labels-locale-amount-code = By its currency's code
+labels-locale-share = A share
+labels-locale-date = A date
+labels-locale-short-date = Short
+labels-locale-date-time = With a time
+labels-attributes-title = Attributes from the state
+labels-attributes-hint = The class and the tooltip of the label follow the state too.
+labels-attributes-ticket = Ticket #42:
+labels-open = Open
+labels-closed = Closed
+labels-open-title = Waiting for an answer
+labels-closed-title = Answered and closed
+labels-close = Close it
+labels-reopen = Open it again
+
+# The Links demo.
+links-handlers-title = Handlers on the server
+links-handlers-hint = A link runs its handler on the server: one updates the count via Ajax, the other loads the page again.
+links-by-ajax = Count via Ajax
+links-by-page = Count, loading the page
+links-counts = { $ajax } via Ajax, { $page } loading the page.
+links-pages-title = Links to pages
+links-pages-hint = To a page by its type and parameters: a URL to bookmark, or one the server sends the browser to.
+links-to-looks = The looks in daisyUI
+links-to-tabs = The months' tabs, via the server
+links-out-title = Links out
+links-out-hint = To another site: straight, or via the server, which sends the browser only to the origins the application lists.
+links-repository = Bails on GitHub, in a new tab
+links-through-server = GitHub, via the server
+links-elsewhere = A site not listed
+links-refused = The server sends the browser to no site the application does not list.
+links-failed = The link leads nowhere.
+links-enabled-title = Enabled or not
+links-enabled-hint = A disabled link has no address and runs nothing, whatever is sent.
+links-guarded = Say hello
+links-guarded-clicked = Hello from the server!
+links-disable = Disable it
+links-enable = Enable it
+
+# The Forms and fields demo.
+forms-profile-title = A profile
+forms-profile-hint = Each field converts its input on the server into a value of the page's state: text, a number, a date, an amount as the page's locale writes it, one choice or several, yes or no, a file.
+forms-name = Name
+forms-age = Age
+forms-born = Born
+forms-budget = Budget in euros
+forms-country = Country
+forms-choose = Choose one
+forms-about = About you
+forms-about-sample = I write programs for engines.
+forms-plan = Plan
+forms-plan-free = Free
+forms-plan-pro = Pro
+forms-plan-team = Team
+forms-interests = Interests
+forms-interest-rust = Rust
+forms-interest-web = The web
+forms-interest-databases = Databases
+forms-interest-design = Design
+forms-newsletter = Send me the newsletter
+forms-newsletter-short = Newsletter
+forms-attachment = An attachment, at most 1 MB
+forms-attachment-short = Attachment
+forms-save = Save
+forms-reset = Reset
+forms-saved-title = What the server took
+forms-nothing = Nothing saved yet: change the fields and save.
+forms-yes = Yes
+forms-no = No
+forms-none = none
+forms-date = { DATETIME($date, dateStyle: "long") }
+forms-money = { NUMBER($amount, style: "currency", currency: "EUR") }
+forms-file = { $name }, { NUMBER($size) } bytes
+
+# The Validation demo.
+length-out-of-range = '{ $label }' must be between { $min } and { $max } characters long.
+validation-signup-title = Sign up
+validation-signup-hint = The server checks each field as you type and again when the form is sent; each error shows at its field.
+validation-username = User name
+validation-username-hint = 3 to 20 lowercase letters, digits or _; admin, root and bails are taken.
+validation-email = Email
+validation-repeat = Email again
+validation-age = Age, 18 to 120
+validation-terms = I accept the terms
+validation-sign-up = Sign up
+validation-taken = '{ $input }' is taken.
+validation-emails-differ = The two emails differ.
+validation-welcome = Welcome, { $name }!
+validation-members-title = Signed up
+validation-members-none = Nobody yet.
+
+# The Lists and repeaters demo.
+lists-shopping-title = A row for each item
+lists-shopping-hint = A ListView repeats its row for each item of the state, keyed by the item's id: a row keeps its path as the others come, go and move.
+lists-sample-bread = Bread
+lists-sample-cheese = Cheese
+lists-sample-apples = Apples
+lists-up-title = Up
+lists-down-title = Down
+lists-remove = Remove
+lists-empty = The list is empty.
+lists-new-item = New item
+lists-add = Add
+lists-full = The list takes 20 items at most.
+lists-days-title = Children built in code
+lists-days-hint = A RepeatingView repeats its element for each child the code adds, each of its own type and key.
+lists-monday = Monday
+lists-tuesday = Tuesday
+lists-wednesday = Wednesday
+lists-thursday = Thursday
+lists-friday = Friday
+lists-saturday = Saturday
+lists-sunday = Sunday
+lists-users-title = A page at a time
+lists-users-hint = A DataTable reads the page of rows it shows from a DataProvider at each request, sorted by the header clicked; only its page, order and filter are kept.
+lists-first-name = First name
+lists-last-name = Last name
+lists-city = City
+lists-country = Country
+
+# The Panels demo.
+panels-cards-title = A panel, twice
+panels-cards-hint = A panel has its template and its texts; the page shows it twice, each with its part of the state.
+panels-role-analyst = Analyst
+panels-role-admiral = Rear admiral
+panels-note-title = Fragments
+panels-note-hint = Two fragments of the page's template, the note read or edited, chosen by the state.
+panels-note-sample = Buy milk.
+    Call Grace about the compiler.
+panels-note = Note
+panels-edit = Edit
+panels-done = Done
+panels-order-title = An enclosure
+panels-order-hint = The line of the discount shows with its label only: hidden, it leaves nothing behind.
+panels-total = Total: { NUMBER($amount, style: "currency", currency: "EUR") }
+panels-discount-line = Discount:
+panels-discount = { $percent }% off
+panels-discount-apply = Apply a discount
+panels-discount-remove = Remove the discount
+
+# The Partial updates demo.
+updates-choice-title = A choice updating another
+updates-choice-hint = The product's change is sent with its value; the server answers with the variants and the price alone.
+updates-product = Product
+updates-variant = Variant
+updates-product-shirt = T-shirt
+updates-product-shoes = Shoes
+updates-product-hat = Hat
+updates-one-size = One size
+updates-price = { $product }, { $variant }: { NUMBER($price, style: "currency", currency: "EUR") }
+updates-typing-title = As it is typed
+updates-typing-hint = Each pause in the typing sends the text; the server answers with what it makes of it.
+updates-typed = Some text
+updates-letters = { $count ->
+    [one] one character
+   *[other] { $count } characters
+}
+updates-clock-title = On a timer
+updates-clock-hint = The clock asks the server every second while it runs, and is drawn again alone.
+updates-ticks = { $count ->
+    [one] one tick
+   *[other] { $count } ticks
+}
+updates-stop = Stop
+updates-start = Start
+updates-announce-title = Announcements
+updates-announce-hint = A link announces the product it adds; the cart and the last product, which hear it, update themselves.
+updates-add = Add to the cart
+updates-cart = { $count ->
+    [0] The cart is empty.
+    [one] One product in the cart.
+   *[other] { $count } products in the cart.
+}
+updates-last-added = Last: { $product }
+updates-placeholder-title = Shown and hidden
+updates-placeholder-hint = A hidden component leaves a placeholder with its id, so an answer can show it in its place.
+updates-details = Shipping takes two days; returns are free for thirty days.
+updates-details-show = Show the details
+updates-details-hide = Hide the details

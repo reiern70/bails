@@ -189,6 +189,20 @@ demo-palette-explanation-1 = La Palette d’antilia-widgets choisit plusieurs va
 demo-palette-explanation-2 = Quand l’ordre compte (ordered), les choisies gardent l’ordre dans lequel elles ont été choisies et montent ou descendent avec les boutons à côté, avec Alt et les flèches ou en les glissant à leur place ; le formulaire les envoie dans cet ordre et le Vec le garde. Sans la coche, les colonnes reprennent l’ordre des choix. Sans la coche des compétences, elles n’ont pas de filtre : il filtre dans le navigateur, sur les choix de la page, sans interroger le serveur. La palette des colonnes a ses propres titres, et l’autre case numérote ses lignes (numbered) ou non. Le texte sous le formulaire suit chaque changement par Ajax.
 demo-palette-explanation-3 = Les pays sont beaucoup de choix, quelque 250 : chaque liste dessine les 30 premières lignes et 30 de plus chaque fois qu’on la fait défiler jusqu’au bout, si bien qu’une palette de milliers de choix s’ouvre aussi vite qu’une de dix. PaletteOptions::page_size change leur nombre, 0 les dessine toutes. Le filtre cherche dans tous les pays, dessinés ou non, et dessine ses résultats depuis le premier ; les flèches, Maj, Ctrl+A et « Tout ajouter » atteignent aussi les lignes pas encore dessinées.
 demo-palette-explanation-4 = Le filtre cherche n’importe où dans les noms, sauf si PaletteOptions::matches dit autre chose : au début, n’importe où, à la fin ou au début de leurs mots, avec PaletteMatch. La partie d’un nom qu’il a trouvée est soulignée.
+demo-labels-explanation-1 = Un Label affiche une valeur de l'état de la page à la place du contenu de son élément, toujours échappée : saisissez un message avec des balises et affichez-le, et les balises sont du texte. Le modèle d'un Label est une fermeture sur l'état, il suit donc chaque changement ; « Afficher » le met à jour via Ajax, et sans JavaScript la page se recharge avec lui.
+demo-labels-explanation-2 = Un Label d'un Text affiche un texte des paquets dans la langue de la page, avec des arguments, son pluriel choisi par les règles de la langue ; celui d'un Number, d'un Date ou d'un DateTime l'écrit comme le font les paramètres régionaux de la page : changez la langue ci-dessus. Ses attributs suivent aussi l'état : le statut du ticket fixe sa classe et son infobulle.
+demo-links-explanation-1 = Un Link exécute un gestionnaire sur le serveur quand on clique dessus. Un gestionnaire qui nomme les composants à mettre à jour ne met à jour qu'eux via Ajax, comme « Compter via Ajax » ; un qui n'en nomme aucun, « Compter en rechargeant la page », fait charger au navigateur la nouvelle version de la page entière. Sans JavaScript, les deux sont suivis comme de simples liens vers la version de la page, qui se charge avec le compte.
+demo-links-explanation-2 = Un lien vers une page par son type et ses paramètres écrit son URL à garder en favori, les styles en daisyUI ; un gestionnaire envoie le navigateur vers une page avec cx.redirect, les onglets des mois, ou vers un autre site avec cx.redirect_to_site, seulement d'une origine que l'application liste : ici github.com, donc le site non listé est refusé. Un lien désactivé n'a pas d'adresse, et le serveur n'exécute aucun de ses gestionnaires.
+demo-forms-explanation-1 = Un Form envoie ses champs, avec JavaScript via Ajax ou sans lui comme le fait le navigateur, et le serveur les traite dans l'ordre de Wicket : chaque champ lit sa saisie et la convertit dans le type de sa place dans l'état, un String, un Option<u32>, un NaiveDate, un Decimal lu comme l'écrivent les paramètres régionaux de la page, un bool, un choix d'une liste ou plusieurs, un UploadedFile ; puis le gestionnaire du bouton s'exécute. Ici il garde ce qui a été enregistré, que la page montre en dessous.
+demo-forms-explanation-2 = Une saisie qui ne se convertit pas, un âge de « abc », est refusée : l'état reste tel qu'il était, le champ montre ce qui a été saisi, marqué invalide, et le message dit pourquoi, ici dans une notification. « Réinitialiser » saute les champs : son gestionnaire s'exécute sans les lire. Le formulaire envoie un fichier en multipart, et le serveur le garde tant que la page l'utilise.
+demo-validation-explanation-1 = Un champ vérifie sa saisie sur le serveur une fois convertie : obligatoire, un Length, un Range, un Pattern, ou n'importe quelle fonction de la valeur, comme ici les noms d'utilisateur pris ; les validateurs propres d'un Form vérifient l'état avec la saisie de tous les champs écrite dedans, comme les deux e-mails, qui doivent être identiques. Une erreur est un texte des paquets, d'abord celui du champ, form-username-no-match, puis le général, no-match, dans la langue de la page.
+demo-validation-explanation-2 = Le formulaire vérifie ses champs pendant la saisie, avec Form::validating : chaque pause les envoie, le serveur les convertit et les vérifie sans rien garder, et le formulaire est redessiné avec ses erreurs, chacune dans le FeedbackPanel de son champ, et les champs marqués invalides. Envoyé, un formulaire refusé garde ce qui a été saisi et montre ses erreurs ; un formulaire accepté inscrit l'utilisateur. Sans JavaScript, le formulaire est vérifié à l'envoi.
+demo-lists-explanation-1 = Un ListView répète son élément pour chaque élément d'une liste de l'état de la page, les composants de chaque ligne construits par une fonction de la clé de l'élément. La clé est le chemin de la ligne, items:3, donc une ligne le garde pendant que des éléments sont ajoutés, retirés et déplacés : un clic sur un lien d'une ligne trouve son élément, quoi qu'il ait bougé depuis. Sans JavaScript, tous les liens et le formulaire fonctionnent aussi ; avec lui, chacun ne met à jour que la liste.
+demo-lists-explanation-2 = Un RepeatingView prend des enfants construits dans le code, chacun de son propre type sous une clé à lui, et répète son élément pour chacun : ici les jours de la semaine, ceux du week-end avec une classe à eux. Une DataTable montre des lignes page par page, lues depuis un DataProvider à chaque requête et jamais gardées : la page ne garde que la page, le tri et le filtre de la table. Ses en-têtes trient les utilisateurs et son navigateur tourne leurs pages, via Ajax ou en rechargeant la page.
+demo-panels-explanation-1 = Un panneau est un composant avec son propre modèle, <bails:panel>, et ses propres textes : ici la carte de contact, écrite une fois et montrée deux, chaque carte avec sa part de l'état de la page, ses appels et si elle est favorite. Ses liens ne mettent à jour que la carte via Ajax ; ses textes, « Appeler » et « Appelé 2 fois », viennent de son propre paquet. Chaque page de cette démo étend une mise en page, demo.html, qui étend celle du cadre, comme l'héritage de balisage de Wicket.
+demo-panels-explanation-2 = Un fragment est un morceau du modèle d'une page rendu là où le code le place : la note est lue dans un fragment et modifiée dans un autre, l'état choisissant lequel, comme le Fragment de Wicket. Une enclosure n'affiche le balisage autour d'un composant que tant que le composant est visible : la ligne de la remise, libellé compris, part avec la remise, comme le <wicket:enclosure> de Wicket. Sans JavaScript, tous les liens et le formulaire fonctionnent aussi.
+demo-partial-updates-explanation-1 = Un événement Ajax change l'état de la page sur le serveur et nomme les composants à redessiner ; la réponse n'apporte qu'eux, et le reste de la page reste tel quel, avec le focus et ce qui a été saisi. Le changement d'un champ, avec on_update, envoie d'abord sa valeur : le choix du produit apporte les variantes et le prix ; avec on_change, chaque pause dans la saisie le fait, et le texte revient en majuscules avec sa longueur.
+demo-partial-updates-explanation-2 = Un minuteur, on_timer, envoie un événement chaque seconde tant que l'état dit qu'il tourne : l'horloge est redessinée, et Arrêter y met fin. Une annonce atteint les composants qui écoutent son type : les liens d'ajout ne nomment ni le panier ni le dernier produit, qui entendent le produit ajouté et s'ajoutent eux-mêmes à la réponse, comme les événements de Wicket. Un composant masqué avec un emplacement garde son id dans la page, pour qu'une réponse puisse l'y montrer.
 
 # Les messages des vérifications des formulaires.
 required = « { $label } » est obligatoire.
@@ -527,3 +541,201 @@ column-city = Ville
 column-country = Pays
 column-born = Naissance
 column-company = Entreprise
+
+# Les libellés.
+labels-escaped-title = Du texte de l'état
+labels-escaped-hint = Ce qui est saisi est écrit échappé : ses balises s'affichent comme du texte.
+labels-escaped-typed = Message
+labels-escaped-show = Afficher
+labels-texts-title = Des textes dans la langue de la page
+labels-texts-hint = Un texte des paquets avec ses arguments, son pluriel choisi par la langue.
+labels-messages = { $count ->
+    [0] Aucun nouveau message
+    [one] Un nouveau message
+   *[other] { $count } nouveaux messages
+}
+labels-texts-fewer = Un de moins
+labels-texts-more = Un de plus
+labels-locale-title = Nombres et dates dans les paramètres régionaux
+labels-locale-hint = Écrits comme la langue et la région de la page les écrivent.
+labels-locale-number = Un nombre
+labels-locale-amount = Un montant
+labels-locale-amount-code = Avec le code de sa devise
+labels-locale-share = Une part
+labels-locale-date = Une date
+labels-locale-short-date = Courte
+labels-locale-date-time = Avec l'heure
+labels-attributes-title = Des attributs de l'état
+labels-attributes-hint = La classe et l'infobulle du libellé suivent aussi l'état.
+labels-attributes-ticket = Ticket nº 42 :
+labels-open = Ouvert
+labels-closed = Fermé
+labels-open-title = En attente d'une réponse
+labels-closed-title = Répondu et fermé
+labels-close = Le fermer
+labels-reopen = Le rouvrir
+
+# Les liens.
+links-handlers-title = Des gestionnaires sur le serveur
+links-handlers-hint = Un lien exécute son gestionnaire sur le serveur : l'un met le compte à jour via Ajax, l'autre recharge la page.
+links-by-ajax = Compter via Ajax
+links-by-page = Compter en rechargeant la page
+links-counts = { $ajax } via Ajax, { $page } en rechargeant la page.
+links-pages-title = Des liens vers des pages
+links-pages-hint = Vers une page par son type et ses paramètres : une URL à garder en favori, ou une vers laquelle le serveur envoie le navigateur.
+links-to-looks = Les styles en daisyUI
+links-to-tabs = Les onglets des mois, via le serveur
+links-out-title = Des liens vers l'extérieur
+links-out-hint = Vers un autre site : directement, ou via le serveur, qui n'envoie le navigateur qu'aux origines que l'application liste.
+links-repository = Bails sur GitHub, dans un nouvel onglet
+links-through-server = GitHub, via le serveur
+links-elsewhere = Un site non listé
+links-refused = Le serveur n'envoie le navigateur vers aucun site que l'application ne liste pas.
+links-failed = Le lien ne mène nulle part.
+links-enabled-title = Activé ou non
+links-enabled-hint = Un lien désactivé n'a pas d'adresse et n'exécute rien, quoi qu'on envoie.
+links-guarded = Dire bonjour
+links-guarded-clicked = Bonjour du serveur !
+links-disable = Le désactiver
+links-enable = L'activer
+
+# Les formulaires et champs.
+forms-profile-title = Un profil
+forms-profile-hint = Chaque champ convertit sa saisie sur le serveur en une valeur de l'état de la page : du texte, un nombre, une date, un montant comme l'écrivent les paramètres régionaux de la page, un choix ou plusieurs, oui ou non, un fichier.
+forms-name = Nom
+forms-age = Âge
+forms-born = Naissance
+forms-budget = Budget en euros
+forms-country = Pays
+forms-choose = Choisissez-en un
+forms-about = À propos de vous
+forms-about-sample = J'écris des programmes pour des machines.
+forms-plan = Formule
+forms-plan-free = Gratuite
+forms-plan-pro = Pro
+forms-plan-team = Équipe
+forms-interests = Centres d’intérêt
+forms-interest-rust = Rust
+forms-interest-web = Le web
+forms-interest-databases = Bases de données
+forms-interest-design = Design
+forms-newsletter = Envoyez-moi la lettre d’information
+forms-newsletter-short = Lettre d’information
+forms-attachment = Une pièce jointe, 1 Mo au plus
+forms-attachment-short = Pièce jointe
+forms-save = Enregistrer
+forms-reset = Réinitialiser
+forms-saved-title = Ce que le serveur a pris
+forms-nothing = Rien d'enregistré encore : modifiez les champs et enregistrez.
+forms-yes = Oui
+forms-no = Non
+forms-none = aucun
+forms-date = { DATETIME($date, dateStyle: "long") }
+forms-money = { NUMBER($amount, style: "currency", currency: "EUR") }
+forms-file = { $name }, { NUMBER($size) } octets
+
+# La validation.
+length-out-of-range = « { $label } » doit compter entre { $min } et { $max } caractères.
+validation-signup-title = S'inscrire
+validation-signup-hint = Le serveur vérifie chaque champ pendant la saisie et à nouveau à l'envoi du formulaire ; chaque erreur s'affiche à son champ.
+validation-username = Nom d'utilisateur
+validation-username-hint = De 3 à 20 minuscules, chiffres ou _ ; admin, root et bails sont pris.
+validation-email = E-mail
+validation-repeat = E-mail à nouveau
+validation-age = Âge, de 18 à 120
+validation-terms = J'accepte les conditions
+validation-sign-up = S'inscrire
+validation-taken = « { $input } » est pris.
+validation-emails-differ = Les deux e-mails diffèrent.
+validation-welcome = Bienvenue, { $name } !
+validation-members-title = Inscrits
+validation-members-none = Personne encore.
+
+# Les listes et répéteurs.
+lists-shopping-title = Une ligne par élément
+lists-shopping-hint = Un ListView répète sa ligne pour chaque élément de l'état, par l'id de l'élément : une ligne garde son chemin pendant que les autres arrivent, partent et bougent.
+lists-sample-bread = Pain
+lists-sample-cheese = Fromage
+lists-sample-apples = Pommes
+lists-up-title = Monter
+lists-down-title = Descendre
+lists-remove = Retirer
+lists-empty = La liste est vide.
+lists-new-item = Nouvel élément
+lists-add = Ajouter
+lists-full = La liste prend 20 éléments au plus.
+lists-days-title = Des enfants construits dans le code
+lists-days-hint = Un RepeatingView répète son élément pour chaque enfant que le code ajoute, chacun de son propre type et de sa propre clé.
+lists-monday = Lundi
+lists-tuesday = Mardi
+lists-wednesday = Mercredi
+lists-thursday = Jeudi
+lists-friday = Vendredi
+lists-saturday = Samedi
+lists-sunday = Dimanche
+lists-users-title = Une page à la fois
+lists-users-hint = Une DataTable lit à chaque requête la page de lignes qu'elle montre depuis un DataProvider, triées par l'en-tête cliqué ; seuls sa page, son ordre et son filtre sont gardés.
+lists-first-name = Prénom
+lists-last-name = Nom
+lists-city = Ville
+lists-country = Pays
+
+# Les panneaux.
+panels-cards-title = Un panneau, deux fois
+panels-cards-hint = Un panneau a son modèle et ses textes ; la page le montre deux fois, chacun avec sa part de l'état.
+panels-role-analyst = Analyste
+panels-role-admiral = Contre-amiral
+panels-note-title = Des fragments
+panels-note-hint = Deux fragments du modèle de la page, la note lue ou modifiée, choisis par l'état.
+panels-note-sample = Acheter du lait.
+    Appeler Grace au sujet du compilateur.
+panels-note = Note
+panels-edit = Modifier
+panels-done = Terminé
+panels-order-title = Une enclosure
+panels-order-hint = La ligne de la remise ne s'affiche qu'avec son libellé : masquée, elle ne laisse rien.
+panels-total = Total : { NUMBER($amount, style: "currency", currency: "EUR") }
+panels-discount-line = Remise :
+panels-discount = { $percent } % de moins
+panels-discount-apply = Appliquer une remise
+panels-discount-remove = Retirer la remise
+
+# Les mises à jour partielles.
+updates-choice-title = Un choix qui en met un autre à jour
+updates-choice-hint = Le changement du produit est envoyé avec sa valeur ; le serveur répond avec les variantes et le prix seuls.
+updates-product = Produit
+updates-variant = Variante
+updates-product-shirt = T-shirt
+updates-product-shoes = Chaussures
+updates-product-hat = Chapeau
+updates-one-size = Taille unique
+updates-price = { $product }, { $variant } : { NUMBER($price, style: "currency", currency: "EUR") }
+updates-typing-title = Pendant la saisie
+updates-typing-hint = Chaque pause dans la saisie envoie le texte ; le serveur répond avec ce qu'il en fait.
+updates-typed = Un texte
+updates-letters = { $count ->
+    [one] un caractère
+   *[other] { $count } caractères
+}
+updates-clock-title = Avec un minuteur
+updates-clock-hint = L'horloge interroge le serveur chaque seconde tant qu'elle tourne, et est redessinée seule.
+updates-ticks = { $count ->
+    [one] un tic
+   *[other] { $count } tics
+}
+updates-stop = Arrêter
+updates-start = Démarrer
+updates-announce-title = Des annonces
+updates-announce-hint = Un lien annonce le produit qu'il ajoute ; le panier et le dernier produit, qui l'entendent, se mettent à jour eux-mêmes.
+updates-add = Ajouter au panier
+updates-cart = { $count ->
+    [0] Le panier est vide.
+    [one] Un produit dans le panier.
+   *[other] { $count } produits dans le panier.
+}
+updates-last-added = Dernier : { $product }
+updates-placeholder-title = Montré et masqué
+updates-placeholder-hint = Un composant masqué laisse un emplacement avec son id, pour qu'une réponse puisse le montrer à sa place.
+updates-details = La livraison prend deux jours ; les retours sont gratuits pendant trente jours.
+updates-details-show = Montrer les détails
+updates-details-hide = Masquer les détails

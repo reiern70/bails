@@ -1,0 +1,11 @@
+page-title = Formulare und Felder · Antilia Widgets
+form-name-label = Name
+form-age-label = Alter
+form-born-label = Geboren
+form-budget-label = Budget
+form-country-label = Land
+form-about-label = Über Sie
+form-plan-label = Tarif
+form-interests-label = Interessen
+form-newsletter-label = Newsletter
+form-attachment-label = Anhang
