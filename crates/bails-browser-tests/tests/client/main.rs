@@ -68,6 +68,7 @@ mod nested;
 mod no_client;
 mod notifications;
 mod panics;
+mod progress_bar;
 mod push;
 mod queue;
 mod redirect_to_site;
