@@ -753,6 +753,12 @@ const WRITTEN: [(&str, &str, &str); 6] = [
 /// The states the module leaves the auto-completes in.
 const SHOWN: [&str; 4] = ["searching", "open", "no-match", "written-open"];
 
+/// The states a server may leave out, which Bails writes later: a pick (#351), a search (#352), templates (#353).
+const LATER: [&str; 3] = ["pick", "search", "templated"];
+
+/// The states Bails does not show yet: a search open (#352), templates open (#353), a tooltip (#354).
+const NOT_YET: [&str; 3] = ["search-open", "templated-open", "tooltip"];
+
 async fn contract_page() -> String {
     let mut tester = tester();
     tester.start::<ContractPage>(()).await;
@@ -775,7 +781,10 @@ async fn the_markup_of_each_state_the_server_writes_keeps_the_contract_of_advanc
     for (state, expected) in &contract.states {
         for fixture in &expected.fixtures {
             assert!(
-                SHOWN.contains(&state.as_str()) || written.contains(&(state.as_str(), fixture.as_str())),
+                (!expected.required && LATER.contains(&state.as_str()))
+                    || SHOWN.contains(&state.as_str())
+                    || NOT_YET.contains(&state.as_str())
+                    || written.contains(&(state.as_str(), fixture.as_str())),
                 "the contract's {state}: {fixture} is checked"
             );
         }

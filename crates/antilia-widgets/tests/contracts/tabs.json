@@ -18,7 +18,8 @@
 			"classes": ["antilia-tabs-list"],
 			"attributes": {
 				"role": { "required": true, "values": ["tablist"] },
-				"aria-orientation": { "required": true, "values": ["horizontal", "vertical"] }
+				"aria-orientation": { "required": true, "values": ["horizontal", "vertical"] },
+				"aria-label": { "required": false }
 			}
 		},
 		{
@@ -29,7 +30,9 @@
 			"classes": ["antilia-tab"],
 			"attributes": {
 				"role": { "required": true, "values": ["presentation"] },
-				"data-tab": { "required": true }
+				"data-tab": { "required": true },
+				"data-close-on-request": { "required": false, "values": [""] },
+				"data-modified": { "required": false, "values": ["true", "false"] }
 			}
 		},
 		{
@@ -54,7 +57,9 @@
 			"classes": ["antilia-tab"],
 			"attributes": {
 				"role": { "required": true, "values": ["presentation"] },
-				"data-tab": { "required": true }
+				"data-tab": { "required": true },
+				"data-close-on-request": { "required": false, "values": [""] },
+				"data-modified": { "required": false, "values": ["true", "false"] }
 			}
 		},
 		{
@@ -70,6 +75,98 @@
 				"aria-controls": { "required": true },
 				"tabindex": { "required": true, "values": ["-1"] }
 			}
+		},
+		{
+			"name": "icon",
+			"in": "link-chosen",
+			"selector": ":scope > .antilia-tab-icon",
+			"look": "tab-icon",
+			"classes": ["antilia-tab-icon"]
+		},
+		{
+			"name": "mark",
+			"in": "list",
+			"selector": ":scope > .antilia-tab > a.antilia-tab-button > .antilia-tab-mark",
+			"look": "tab-mark",
+			"classes": ["antilia-tab-mark"],
+			"attributes": {
+				"role": { "required": true, "values": ["img"] },
+				"aria-label": { "required": true },
+				"title": { "required": false }
+			}
+		},
+		{
+			"name": "mark-shown",
+			"in": "list",
+			"selector": ":scope > .antilia-tab.antilia-tab-modified > a.antilia-tab-button > .antilia-tab-mark:not([hidden])"
+		},
+		{
+			"name": "mark-hidden",
+			"in": "list",
+			"selector": ":scope > .antilia-tab:not(.antilia-tab-modified) > a.antilia-tab-button > .antilia-tab-mark[hidden]"
+		},
+		{
+			"name": "actions-chosen",
+			"in": "tab-chosen",
+			"selector": ":scope > .antilia-tab-actions",
+			"look": "tab-actions",
+			"classes": ["antilia-tab-actions"]
+		},
+		{
+			"name": "action-chosen",
+			"in": "actions-chosen",
+			"selector": ":scope > button",
+			"attributes": {
+				"type": { "required": true, "values": ["button"] },
+				"tabindex": { "required": true, "values": ["0"] }
+			}
+		},
+		{
+			"name": "actions-other",
+			"in": "tab-other",
+			"selector": ":scope > .antilia-tab-actions",
+			"look": "tab-actions",
+			"classes": ["antilia-tab-actions"]
+		},
+		{
+			"name": "action-other",
+			"in": "actions-other",
+			"selector": ":scope > button",
+			"attributes": {
+				"type": { "required": true, "values": ["button"] },
+				"tabindex": { "required": true, "values": ["-1"] }
+			}
+		},
+		{
+			"name": "close-chosen",
+			"in": "tab-chosen",
+			"selector": ":scope > button.antilia-tab-close",
+			"look": "tab-close",
+			"classes": ["antilia-tab-close"],
+			"attributes": {
+				"type": { "required": true, "values": ["button"] },
+				"aria-label": { "required": true },
+				"title": { "required": false },
+				"tabindex": { "required": true, "values": ["0"] }
+			}
+		},
+		{
+			"name": "close-other",
+			"in": "tab-other",
+			"selector": ":scope > button.antilia-tab-close",
+			"look": "tab-close",
+			"classes": ["antilia-tab-close"],
+			"attributes": {
+				"type": { "required": true, "values": ["button"] },
+				"aria-label": { "required": true },
+				"title": { "required": false },
+				"tabindex": { "required": true, "values": ["-1"] }
+			}
+		},
+		{
+			"name": "tab-closed",
+			"in": "list",
+			"selector": ":scope > .antilia-tab[hidden]"
 		},
 		{
 			"name": "overflow",
@@ -147,6 +244,28 @@
 			}
 		},
 		{
+			"name": "entry-icon",
+			"in": "entry-current",
+			"selector": ":scope > .antilia-menu-icon",
+			"classes": ["antilia-menu-icon"]
+		},
+		{
+			"name": "entry-mark",
+			"in": "submenu",
+			"selector": "a.antilia-menu-submenu-link > .antilia-tabs-overflow-mark",
+			"classes": ["antilia-tabs-overflow-mark"],
+			"attributes": {
+				"role": { "required": true, "values": ["img"] },
+				"aria-label": { "required": true },
+				"title": { "required": false }
+			}
+		},
+		{
+			"name": "entry-closed",
+			"in": "submenu",
+			"selector": ":scope > li[hidden] > a.antilia-menu-submenu-link"
+		},
+		{
 			"name": "panels",
 			"in": "root",
 			"selector": ":scope > .antilia-tabs-panels",
@@ -201,7 +320,7 @@
 			"lacks": { "entry": ["antilia-menu-current"] },
 			"styles": [
 				{
-					"sheet": "bails/tabs.css",
+					"sheet": "tabs.css",
 					"selector": "a.antilia-tab-button",
 					"declarations": { "text-decoration": "none" }
 				}
@@ -235,6 +354,27 @@
 			],
 			"absent": ["overflow-hidden", "overflow-open"]
 		},
+		"editing": {
+			"fixtures": ["editor.html"],
+			"parts": [
+				"root", "list", "tab-chosen", "link-chosen", "icon", "tab-other", "link-other", "mark", "mark-shown",
+				"mark-hidden", "actions-chosen", "action-chosen", "actions-other", "action-other", "close-chosen",
+				"close-other", "overflow", "overflow-button", "overflow-closed", "submenu", "entry-current", "entry",
+				"entry-icon", "entry-mark", "panels", "panel-shown", "panel-hidden", "overflow-hidden", "submenu-hidden"
+			],
+			"absent": ["tab-closed", "entry-closed", "panel-lazy", "panel-busy", "overflow-open"]
+		},
+		"closed": {
+			"fixtures": ["closed.html"],
+			"parts": [
+				"root", "list", "tab-chosen", "link-chosen", "icon", "tab-other", "link-other", "mark", "mark-shown",
+				"mark-hidden", "actions-chosen", "action-chosen", "actions-other", "action-other", "close-chosen",
+				"close-other", "tab-closed", "overflow", "overflow-button", "overflow-closed", "submenu", "entry-current",
+				"entry", "entry-icon", "entry-mark", "entry-closed", "panels", "panel-shown", "panel-hidden",
+				"overflow-hidden", "submenu-hidden"
+			],
+			"absent": ["panel-lazy", "panel-busy", "overflow-open"]
+		},
 		"menu-open": {
 			"fixtures": ["menu-open.html"],
 			"parts": [
@@ -245,6 +385,8 @@
 		}
 	},
 	"events": [
-		{ "name": "select", "part": "root", "fields": ["tab", "from"] }
+		{ "name": "select", "part": "root", "fields": ["tab", "from"] },
+		{ "name": "close", "part": "root", "fields": ["tab"] },
+		{ "name": "closing", "part": "root", "fields": ["tab", "modified"] }
 	]
 }
