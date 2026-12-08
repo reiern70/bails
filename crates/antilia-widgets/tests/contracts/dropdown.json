@@ -20,7 +20,8 @@
 			"classes": ["antilia-dropdown-native"],
 			"attributes": {
 				"id": { "required": true },
-				"name": { "required": true }
+				"name": { "required": true },
+				"size": { "required": false }
 			}
 		},
 		{
@@ -275,7 +276,7 @@
 			"lacks": { "root": ["antilia-dropdown-open", "antilia-dropdown-multiple"] }
 		},
 		"placeholder": {
-			"fixtures": ["placeholder.html"],
+			"fixtures": ["placeholder.html", "placeholder-none-text.html"],
 			"parts": ["root", "select", "toggle", "placeholder", "arrow", "menu", "filter", "list", "option", "option-none",
 				"empty", "template", "template-value", "template-placeholder"],
 			"absent": ["value", "expanded-toggle", "shown-menu", "active-option", "hidden-option", "shown-empty"],

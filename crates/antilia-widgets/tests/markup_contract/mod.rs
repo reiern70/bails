@@ -47,6 +47,15 @@ pub struct Attribute {
 pub struct State {
     /// Its fixtures.
     pub fixtures: Vec<String>,
+    /// Whether every server writes it; false for one a server may leave out.
+    #[serde(default = "always")]
+    #[allow(dead_code)]
+    pub required: bool,
+}
+
+/// A state is required unless its contract says otherwise.
+fn always() -> bool {
+    true
 }
 
 /// The folder of the vendored contracts, from this crate or from the browser tests', which use this module too.

@@ -483,6 +483,8 @@ const WRITTEN: [(&str, &str, &str); 6] = [
 
 /// The states the module leaves the drop-downs in.
 const SHOWN: [&str; 3] = ["open", "filtered", "no-match"];
+/// The fixtures Bails does not write yet: a none option with a text of its own (#441).
+const NOT_YET: [&str; 1] = ["placeholder-none-text.html"];
 
 async fn contract_page() -> String {
     let mut tester = Tester::new(app());
@@ -506,7 +508,9 @@ async fn the_markup_of_each_state_the_server_writes_keeps_the_contract_of_advanc
     for (state, expected) in &contract.states {
         for fixture in &expected.fixtures {
             assert!(
-                SHOWN.contains(&state.as_str()) || written.contains(&(state.as_str(), fixture.as_str())),
+                SHOWN.contains(&state.as_str())
+                    || NOT_YET.contains(&fixture.as_str())
+                    || written.contains(&(state.as_str(), fixture.as_str())),
                 "the contract's {state}: {fixture} is checked"
             );
         }

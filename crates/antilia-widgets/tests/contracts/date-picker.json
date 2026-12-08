@@ -40,7 +40,8 @@
 				"name": { "required": true },
 				"value": { "required": false },
 				"min": { "required": false },
-				"max": { "required": false }
+				"max": { "required": false },
+				"required": { "required": false }
 			}
 		},
 		{
@@ -577,6 +578,13 @@
 			"fixtures": ["outside.html"],
 			"parts": ["root", "native", "field", "text", "invalid-text", "toggle", "popup", "template"],
 			"absent": ["expanded-toggle", "shown-popup", "days"],
+			"classes": { "root": ["antilia-datepicker-invalid"] },
+			"lacks": { "root": ["antilia-datepicker-open"] }
+		},
+		"unreadable": {
+			"fixtures": ["unreadable.html"],
+			"parts": ["root", "native", "field", "text", "invalid-text", "toggle", "popup", "template"],
+			"absent": ["invalid-native", "expanded-toggle", "shown-popup", "days"],
 			"classes": { "root": ["antilia-datepicker-invalid"] },
 			"lacks": { "root": ["antilia-datepicker-open"] }
 		},

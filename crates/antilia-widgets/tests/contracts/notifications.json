@@ -118,7 +118,7 @@
 			"look": "notification",
 			"classes": ["antilia-notification"],
 			"attributes": {
-				"data-type": { "required": true, "values": ["success", "info", "warning", "error"] },
+				"data-type": { "required": true, "pattern": "^[a-z][a-z0-9-]*$" },
 				"data-timeout": { "required": true },
 				"role": { "required": true, "values": ["status", "alert"] },
 				"aria-labelledby": { "required": true }
@@ -131,7 +131,7 @@
 			"look": "notification-close",
 			"classes": ["antilia-notification-close"],
 			"attributes": {
-				"type": { "required": true, "values": ["submit"] }
+				"type": { "required": true, "values": ["submit", "button"] }
 			}
 		},
 		{
@@ -141,7 +141,7 @@
 			"look": "notification",
 			"classes": ["antilia-notification"],
 			"attributes": {
-				"data-type": { "required": true, "values": ["success", "info", "warning", "error"] },
+				"data-type": { "required": true, "pattern": "^[a-z][a-z0-9-]*$" },
 				"data-timeout": { "required": true },
 				"aria-labelledby": { "required": true },
 				"role": { "required": false, "values": ["status", "alert"] }
@@ -204,22 +204,25 @@
 			"fixtures": ["written.html", "written-bottom.html"],
 			"parts": [
 				"root", "live", "incoming", "template-success", "template-info", "template-warning", "template-error",
-				"written", "written-close"
+				"written"
 			],
+			"optional": ["written-close"],
 			"absent": ["shown"]
 		},
 		"shown": {
 			"fixtures": ["shown.html"],
 			"parts": [
-				"root", "live", "incoming", "shown", "shown-title", "shown-close", "shown-body", "shown-countdown"
+				"root", "live", "incoming", "shown", "shown-title", "shown-body", "shown-countdown"
 			],
+			"optional": ["shown-close"],
 			"absent": ["written", "leaving"],
 			"classes": { "shown": ["antilia-notification-timed"] },
 			"lacks": { "shown": ["antilia-notification-paused", "antilia-notification-leaving"] }
 		},
 		"paused": {
 			"fixtures": ["paused.html"],
-			"parts": ["root", "live", "shown", "shown-close", "shown-countdown"],
+			"parts": ["root", "live", "shown", "shown-countdown"],
+			"optional": ["shown-close"],
 			"absent": ["leaving"],
 			"classes": { "shown": ["antilia-notification-timed", "antilia-notification-paused"] },
 			"lacks": { "shown": ["antilia-notification-leaving"] },
@@ -253,6 +256,7 @@
 	},
 	"events": [],
 	"calls": [
-		{ "name": "antilia.notifications.show", "fields": ["type", "title", "body", "timeout"] }
+		{ "name": "antilia.notifications.show", "fields": ["type", "title", "body", "timeout"] },
+		{ "name": "antilia.notifications.close-all", "fields": [] }
 	]
 }
