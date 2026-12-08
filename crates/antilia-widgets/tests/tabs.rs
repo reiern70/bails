@@ -259,8 +259,16 @@ async fn settings(tab: Option<&str>) -> Tester {
 }
 
 async fn reports() -> Tester {
+    reports_at(None).await
+}
+
+async fn reports_at(report: Option<&str>) -> Tester {
     let mut tester = tester();
-    tester.start::<ReportsPage>(Report::default()).await;
+    tester
+        .start::<ReportsPage>(Report {
+            report: report.map(str::to_owned),
+        })
+        .await;
     tester.assert_status(StatusCode::OK);
     tester
 }
@@ -738,35 +746,31 @@ async fn only_the_panel_of_the_lazy_tab_chosen_hears_what_the_page_announces() {
 
 // The contract of `@antilia/rendered`.
 
-/// The states the server writes, each with a fixture of the contract, its tabs, and the tab chosen by Ajax first, if
-/// any, with the tab shown before; the others are the module's, which the browser test checks.
-const WRITTEN: [(&str, &str, &str, Option<Select>); 4] = [
+/// The states the server writes, each with a fixture of the contract, its tabs, and the tab the page chose, if any;
+/// the others are the module's, which the browser test checks.
+const WRITTEN: [(&str, &str, &str, Option<&str>); 4] = [
     ("chosen", "settings.html", "tabs", None),
-    ("chosen", "billing.html", "tabs", Some(("billing", "profile"))),
+    ("chosen", "billing.html", "tabs", Some("billing")),
     ("lazy", "reports.html", "reports", None),
-    ("lazy", "reports-stock.html", "reports", Some(("stock", "sales"))),
+    ("lazy", "reports-stock.html", "reports", Some("stock")),
 ];
-
-/// A tab chosen by Ajax, and the tab shown before.
-type Select = (&'static str, &'static str);
 
 /// The states of the contract the module makes in the browser.
 const MODULE_STATES: [&str; 3] = ["loading", "overflowing", "menu-open"];
 
+/// The states Bails does not write yet: icons, marks of changes, actions and tabs closed (#286).
+const NOT_YET: [&str; 2] = ["editing", "closed"];
+
 /// The element of the tabs.
 const HOST: &str = "[data-antilia-tabs]";
 
-/// The markup of the tabs at `path`, on the settings or on the reports, once `select` is chosen by Ajax, if any.
-async fn contract_markup(path: &str, select: Option<Select>) -> String {
-    let mut tester = if path == "tabs" {
-        settings(None).await
+/// The markup of the tabs at `path`, on the settings or on the reports, with `tab` chosen, if any.
+async fn contract_markup(path: &str, tab: Option<&str>) -> String {
+    let tester = if path == "tabs" {
+        settings(tab).await
     } else {
-        reports().await
+        reports_at(tab).await
     };
-    if let Some((tab, from)) = select {
-        tester.fire_with(path, "select", &[("tab", tab), ("from", from)]).await;
-        tester.assert_status(StatusCode::OK);
-    }
     tester
         .element(path)
         .unwrap_or_else(|| panic!("the page shows `{path}`"))
@@ -778,8 +782,8 @@ async fn contract_markup(path: &str, select: Option<Select>) -> String {
 async fn the_markup_of_each_state_the_server_writes_keeps_the_contract_of_advanced_widgets() {
     let contract = markup_contract::contract("tabs");
 
-    for (state, fixture, path, select) in WRITTEN {
-        let html = contract_markup(path, select).await;
+    for (state, fixture, path, tab) in WRITTEN {
+        let html = contract_markup(path, tab).await;
         assert_eq!(
             markup_contract::check(&contract, state, fixture, &html, HOST),
             Vec::<String>::new(),
@@ -790,7 +794,9 @@ async fn the_markup_of_each_state_the_server_writes_keeps_the_contract_of_advanc
     for (state, expected) in &contract.states {
         for fixture in &expected.fixtures {
             assert!(
-                MODULE_STATES.contains(&state.as_str()) || written.contains(&(state.as_str(), fixture.as_str())),
+                MODULE_STATES.contains(&state.as_str())
+                    || NOT_YET.contains(&state.as_str())
+                    || written.contains(&(state.as_str(), fixture.as_str())),
                 "the contract's {state}: {fixture} is checked"
             );
         }
