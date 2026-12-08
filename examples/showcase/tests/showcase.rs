@@ -9,9 +9,9 @@ use http::{Method, Request};
 use http_body_util::BodyExt;
 use showcase::catalog::{Category, DEMOS, Demo, Status};
 use showcase::{
-    AutocompletePage, DatePickerPage, DoubleSubmitPage, DownloadsPage, DropdownPage, HomePage, LANGUAGES, LooksPage,
-    LooksParams, MenusPage, ModalDialogPage, NotificationsPage, Place, ResumableUploadPage, TabsPage, ThemeEditorPage,
-    UploadPage, WizardPage, app, texts,
+    AutocompletePage, DatePickerPage, DoubleSubmitPage, DownloadsPage, DropdownPage, FormsPage, HomePage, LANGUAGES,
+    LabelsPage, LinksPage, LooksPage, LooksParams, MenusPage, ModalDialogPage, NotificationsPage, Place,
+    ResumableUploadPage, TabsPage, ThemeEditorPage, UploadPage, ValidationPage, WizardPage, app, texts,
 };
 use site_bar::COOKIE;
 use tower_service::Service;
@@ -143,7 +143,11 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
             "menus",
             "modal-dialog",
             "theme-editor",
-            "looks"
+            "looks",
+            "labels",
+            "links",
+            "forms",
+            "validation"
         ]
     );
 }
@@ -176,7 +180,7 @@ async fn the_home_page_lists_every_demo_by_category() {
         }
     }
     tester
-        .assert_text("demo_count", "14")
+        .assert_text("demo_count", "18")
         .assert_text("look_count", "4")
         .assert_text("theme_count", "12")
         .assert_contains("<span class=\"index__name\">Dropdown</span>")
@@ -368,6 +372,12 @@ async fn a_demo_links_its_neighbours_and_its_code_and_tells_what_it_is_about() {
     tester.start::<LooksPage>(LooksParams::default()).await;
     tester
         .assert_attribute("previous", "href", "/theme-editor")
+        .assert_attribute("next", "href", "/labels")
+        .assert_text("next", "Labels ›");
+    let mut tester = showcase();
+    tester.start::<ValidationPage>(()).await;
+    tester
+        .assert_attribute("previous", "href", "/forms")
         .assert_not_contains("bails:path=\"next\"");
 }
 
@@ -1692,4 +1702,257 @@ async fn the_auto_completes_take_the_keys_typed_without_the_client() {
 
     tester.form("form").fill("owner", "99999").submit_with("send").await;
     tester.assert_not_contains("Sent: ");
+}
+
+#[tokio::test]
+async fn a_label_writes_the_state_escaped_its_texts_in_the_language_and_its_values_in_the_locale() {
+    let mut tester = showcase();
+    tester.start::<LabelsPage>(()).await;
+    tester
+        .assert_text("echoed", "<b>Bails</b> & \"friends\"")
+        .assert_contains("&lt;b&gt;Bails&lt;/b&gt; &amp; &quot;friends&quot;")
+        .assert_text("messages", "One new message")
+        .assert_text("number", "1,234,567.891")
+        .assert_text("amount", "€1,234.50")
+        .assert_text("amount_code", "USD 1,234.50")
+        .assert_text("share", "25.6%")
+        .assert_text("date", "December 31, 2026")
+        .assert_text("short_date", "12/31/26")
+        .assert_text("date_time", "Dec 31, 2026, 6:30 PM")
+        .assert_text("status", "Open")
+        .assert_attribute("status", "class", "labels-demo__status labels-demo__status--open")
+        .assert_attribute("status", "title", "Waiting for an answer");
+
+    tester.form("echo").fill("typed", "<i>hi</i>").submit_with("show").await;
+    tester
+        .assert_updated("echoed")
+        .assert_text("echoed", "<i>hi</i>")
+        .assert_not_contains("<i>hi</i>");
+
+    tester.click("more").await;
+    tester
+        .assert_updated("messages")
+        .assert_text("messages", "2 new messages");
+    tester.click("fewer").await;
+    tester.click("fewer").await;
+    tester
+        .assert_text("messages", "No new messages")
+        .assert_attribute("fewer", "aria-disabled", "true")
+        .assert_no_attribute("fewer", "href");
+
+    tester.click("toggle").await;
+    tester
+        .assert_updated("status")
+        .assert_text("status", "Closed")
+        .assert_attribute("status", "class", "labels-demo__status labels-demo__status--closed")
+        .assert_attribute("status", "title", "Answered and closed")
+        .assert_text("toggle", "Open it again");
+
+    let mut tester = showcase();
+    tester.set_header(ACCEPT_LANGUAGE, "de-DE");
+    tester.start::<LabelsPage>(()).await;
+    tester
+        .assert_text("messages", "Eine neue Nachricht")
+        .assert_text("number", "1.234.567,891")
+        .assert_text("amount", "1.234,50 €")
+        .assert_text("date", "31. Dezember 2026")
+        .assert_text("status", "Offen");
+}
+
+#[tokio::test]
+async fn a_link_runs_its_handler_via_ajax_or_loading_the_page_and_leads_to_pages_and_listed_sites() {
+    let mut tester = showcase();
+    tester.start::<LinksPage>(()).await;
+    tester.assert_text("counts", "0 via Ajax, 0 loading the page.");
+
+    tester.click("by_ajax").await;
+    tester
+        .assert_updated("counts")
+        .assert_text("counts", "1 via Ajax, 0 loading the page.");
+    tester.click("by_page").await;
+    tester.assert_text("counts", "1 via Ajax, 1 loading the page.");
+
+    tester
+        .assert_attribute("to_looks", "href", "/looks?framework=daisyui")
+        .assert_text("looks_url", "/looks?framework=daisyui")
+        .assert_attribute("repository", "href", "https://github.com/reiern70/bails")
+        .assert_attribute("repository", "rel", "noopener noreferrer");
+
+    tester.click("elsewhere").await;
+    assert_eq!(tester.left_for(), None);
+    assert!(
+        notifications(&tester).contains("The server sends the browser to no site the application does not list."),
+        "{}",
+        notifications(&tester)
+    );
+    tester.click("through_server").await;
+    assert_eq!(tester.left_for(), Some("https://github.com/reiern70/bails"));
+
+    let mut tester = showcase();
+    tester.start::<LinksPage>(()).await;
+    tester.click("guarded").await;
+    assert!(notifications(&tester).contains("Hello from the server!"));
+    tester.click("switch").await;
+    tester
+        .assert_updated("guarded")
+        .assert_attribute("guarded", "aria-disabled", "true")
+        .assert_no_attribute("guarded", "href")
+        .assert_text("switch", "Enable it");
+
+    tester.click("to_tabs").await;
+    tester.assert_page::<TabsPage>();
+    assert_eq!(tester.params::<TabsPage>().case.as_deref(), Some("months_case"));
+}
+
+#[tokio::test]
+async fn the_links_are_followed_without_javascript() {
+    let mut tester = showcase();
+    tester.set_javascript(false);
+    tester.start::<LinksPage>(()).await;
+    tester.click("by_ajax").await;
+    tester.click("by_page").await;
+    tester.assert_text("counts", "1 via Ajax, 1 loading the page.");
+    tester.click("switch").await;
+    tester.assert_attribute("guarded", "aria-disabled", "true");
+}
+
+#[tokio::test]
+async fn the_fields_convert_their_input_into_the_state_and_a_refused_one_keeps_it() {
+    let mut tester = showcase();
+    tester.start::<FormsPage>(()).await;
+    tester
+        .assert_value("form:name", "Ada Lovelace")
+        .assert_value("form:age", "36")
+        .assert_value("form:born", "1815-12-10")
+        .assert_value("form:budget", "1250.50")
+        .assert_value("form:country", "GB")
+        .assert_visible("saved:nothing")
+        .assert_invisible("saved:values");
+
+    tester
+        .form("form")
+        .fill("budget", "abc")
+        .fill("age", "40")
+        .submit_with("save")
+        .await;
+    tester
+        .assert_attribute("form:budget", "aria-invalid", "true")
+        .assert_value("form:budget", "abc")
+        .assert_visible("saved:nothing");
+    assert!(
+        notifications(&tester).contains("&#39;Budget&#39; must be a number.")
+            || notifications(&tester).contains("'Budget' must be a number."),
+        "{}",
+        notifications(&tester)
+    );
+
+    tester
+        .form("form")
+        .fill("name", "Grace Hopper")
+        .fill("age", "85")
+        .fill("born", "1906-12-09")
+        .fill("budget", "2,500.75")
+        .fill("about", "I find bugs.")
+        .select("country", "US")
+        .select("plan", "team")
+        .select_many("interests", &["databases"])
+        .check("newsletter", false)
+        .attach("attachment", "note.txt", "text/plain", b"hello\n")
+        .submit_with("save")
+        .await;
+    tester
+        .assert_updated("saved")
+        .assert_text("saved:values:saved_name", "Grace Hopper")
+        .assert_text("saved:values:saved_age", "85")
+        .assert_text("saved:values:saved_born", "December 9, 1906")
+        .assert_text("saved:values:saved_budget", "€2,500.75")
+        .assert_text("saved:values:saved_country", "United States")
+        .assert_text("saved:values:saved_about", "I find bugs.")
+        .assert_text("saved:values:saved_plan", "Team")
+        .assert_text("saved:values:saved_interests", "Databases")
+        .assert_text("saved:values:saved_newsletter", "No")
+        .assert_text("saved:values:saved_attachment", "note.txt, 6 bytes");
+
+    tester.form("form").fill("name", "").submit_with("reset").await;
+    tester
+        .assert_value("form:name", "Ada Lovelace")
+        .assert_visible("saved:nothing");
+}
+
+#[tokio::test]
+async fn a_form_is_posted_without_javascript_in_the_locale_of_the_page() {
+    let mut tester = showcase();
+    tester.set_javascript(false).set_header(ACCEPT_LANGUAGE, "es-ES");
+    tester.start::<FormsPage>(()).await;
+    tester.assert_value("form:budget", "1250,50");
+    tester.form("form").fill("budget", "3000,5").submit_with("save").await;
+    tester
+        .assert_text("saved:values:saved_budget", "3000,50 €")
+        .assert_text("saved:values:saved_country", "Reino Unido");
+}
+
+#[tokio::test]
+async fn a_field_is_checked_as_it_is_typed_and_the_form_by_its_own_rules() {
+    let mut tester = showcase();
+    tester.start::<ValidationPage>(()).await;
+
+    tester.form("form").fill("username", "Admin").validate().await;
+    tester
+        .assert_updated("form")
+        .assert_attribute("form:username", "aria-invalid", "true")
+        .assert_feedback(
+            "form:username_feedback",
+            &["'User name' takes lowercase letters, digits and _ only."],
+        );
+    assert!(shown(&tester).is_empty(), "no notification while typing");
+
+    tester
+        .form("form")
+        .fill("username", "admin")
+        .fill("email", "ada@example")
+        .fill("repeat", "ada@example.com")
+        .fill("age", "12")
+        .submit_with("sign_up")
+        .await;
+    tester
+        .assert_feedback("form:username_feedback", &["'admin' is taken."])
+        .assert_feedback("form:email_feedback", &["'ada@example' is not a valid email address."])
+        .assert_feedback("form:age_feedback", &["'Age' must be between 18 and 120."])
+        .assert_feedback("form:terms_feedback", &["Accept the terms to sign up."])
+        .assert_visible("members:none");
+
+    tester
+        .form("form")
+        .fill("username", "ada_l")
+        .fill("email", "ada@example.com")
+        .fill("repeat", "ada@example.org")
+        .fill("age", "36")
+        .check("terms", true)
+        .submit_with("sign_up")
+        .await;
+    tester.assert_feedback("form:repeat_feedback", &["The two emails differ."]);
+
+    tester
+        .form("form")
+        .fill("username", "ada_l")
+        .fill("email", "ada@example.com")
+        .fill("repeat", "ADA@example.com")
+        .fill("age", "36")
+        .check("terms", true)
+        .submit_with("sign_up")
+        .await;
+    tester
+        .assert_updated("members")
+        .assert_text("members:list:member:0:member_name", "ada_l")
+        .assert_value("form:username", "");
+    assert!(notifications(&tester).contains("Welcome, ada_l!"));
+
+    let mut tester = showcase();
+    tester.set_header(ACCEPT_LANGUAGE, "fr");
+    tester.start::<ValidationPage>(()).await;
+    tester.form("form").fill("username", "ab").validate().await;
+    tester.assert_feedback(
+        "form:username_feedback",
+        &["« Nom d'utilisateur » doit compter entre 3 et 20 caractères."],
+    );
 }

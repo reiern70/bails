@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head>
+<link rel="stylesheet" bails:asset="css/BasicsPage.css">
+</bails:head>
+</head>
+<body>
+<bails:extend layout="demo.html">
+<div class="basics-demo">
+<section class="basics-demo__card">
+<h3><bails:message key="labels-escaped-title">Text from the state</bails:message></h3>
+<p class="basics-demo__hint"><bails:message key="labels-escaped-hint">Whatever is typed is written escaped: its tags show as text.</bails:message></p>
+<form bails:id="echo" class="basics-demo__row">
+<label class="basics-demo__field"><bails:message key="labels-escaped-typed">Message</bails:message> <input type="text" bails:id="typed"></label>
+<button class="ant-button ant-button--primary" bails:id="show"><bails:message key="labels-escaped-show">Show</bails:message></button>
+</form>
+<p class="basics-demo__output"><span bails:id="echoed">&lt;b&gt;Bails&lt;/b&gt;</span></p>
+</section>
+<section class="basics-demo__card">
+<h3><bails:message key="labels-texts-title">Texts in the page's language</bails:message></h3>
+<p class="basics-demo__hint"><bails:message key="labels-texts-hint">A text of the bundles with its arguments, its plural chosen by the language.</bails:message></p>
+<p class="basics-demo__output"><span bails:id="messages">One new message</span></p>
+<p class="basics-demo__row">
+<a class="ant-button" bails:id="fewer"><bails:message key="labels-texts-fewer">One less</bails:message></a>
+<a class="ant-button" bails:id="more"><bails:message key="labels-texts-more">One more</bails:message></a>
+</p>
+</section>
+<section class="basics-demo__card">
+<h3><bails:message key="labels-locale-title">Numbers and dates in the locale</bails:message></h3>
+<p class="basics-demo__hint"><bails:message key="labels-locale-hint">Written as the page's language and region write them.</bails:message></p>
+<dl class="basics-demo__values">
+<dt><bails:message key="labels-locale-number">A number</bails:message></dt><dd bails:id="number">1,234,567.891</dd>
+<dt><bails:message key="labels-locale-amount">An amount</bails:message></dt><dd bails:id="amount">€1,234.50</dd>
+<dt><bails:message key="labels-locale-amount-code">By its currency's code</bails:message></dt><dd bails:id="amount_code">USD 1,234.50</dd>
+<dt><bails:message key="labels-locale-share">A share</bails:message></dt><dd bails:id="share">25.6%</dd>
+<dt><bails:message key="labels-locale-date">A date</bails:message></dt><dd bails:id="date">December 31, 2026</dd>
+<dt><bails:message key="labels-locale-short-date">Short</bails:message></dt><dd bails:id="short_date">12/31/26</dd>
+<dt><bails:message key="labels-locale-date-time">With a time</bails:message></dt><dd bails:id="date_time">Dec 31, 2026, 6:30 PM</dd>
+</dl>
+</section>
+<section class="basics-demo__card">
+<h3><bails:message key="labels-attributes-title">Attributes from the state</bails:message></h3>
+<p class="basics-demo__hint"><bails:message key="labels-attributes-hint">The class and the tooltip of the label follow the state too.</bails:message></p>
+<p class="basics-demo__output"><bails:message key="labels-attributes-ticket">Ticket #42:</bails:message> <span class="labels-demo__status" bails:id="status">Open</span></p>
+<p class="basics-demo__row"><a class="ant-button" bails:id="toggle"><span bails:id="toggle_text">Close it</span></a></p>
+</section>
+</div>
+</bails:extend>
+</body>
+</html>

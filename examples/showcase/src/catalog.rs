@@ -169,10 +169,10 @@ pub const DEMOS: [Demo; 40] = [
     coming("desktop", Category::Layout, 418),
     scripted("theme-editor", Category::Themes, "/theme-editor", "theme_editor.rs"),
     shown("looks", Category::Themes, "/looks", "looks.rs"),
-    coming("labels", Category::Basics, SHOWCASE),
-    coming("links", Category::Basics, SHOWCASE),
-    coming("forms", Category::Basics, SHOWCASE),
-    coming("validation", Category::Basics, SHOWCASE),
+    shown("labels", Category::Basics, "/labels", "labels.rs"),
+    shown("links", Category::Basics, "/links", "links.rs"),
+    shown("forms", Category::Basics, "/forms", "forms.rs"),
+    shown("validation", Category::Basics, "/validation", "validation.rs"),
     coming("lists", Category::Basics, SHOWCASE),
     coming("panels", Category::Basics, SHOWCASE),
     coming("partial-updates", Category::Basics, SHOWCASE),
@@ -224,6 +224,10 @@ impl Demo {
             "dropdown" => 3,
             "autocomplete" => 3,
             "date-picker" => 2,
+            "labels" => 2,
+            "links" => 2,
+            "forms" => 2,
+            "validation" => 2,
             _ => 0,
         };
         (1..=paragraphs)
@@ -317,6 +321,8 @@ mod tests {
         let modal_dialog = Demo::of("modal-dialog").unwrap();
         let theme_editor = Demo::of("theme-editor").unwrap();
         let looks = Demo::of("looks").unwrap();
+        let labels = Demo::of("labels").unwrap();
+        let validation = Demo::of("validation").unwrap();
         assert_eq!(notifications.previous(), None);
         assert_eq!(notifications.next(), Some(dropdown));
         assert_eq!(dropdown.previous(), Some(notifications));
@@ -325,7 +331,9 @@ mod tests {
         assert_eq!(date_picker.previous(), Some(autocomplete));
         assert_eq!(modal_dialog.next(), Some(theme_editor));
         assert_eq!(theme_editor.next(), Some(looks));
-        assert_eq!(looks.next(), None);
+        assert_eq!(looks.next(), Some(labels));
+        assert_eq!(labels.previous(), Some(looks));
+        assert_eq!(validation.next(), None);
         assert_eq!(Demo::shown_by("date_picker.rs"), date_picker);
         assert_eq!(
             dropdown.source_url().as_deref(),

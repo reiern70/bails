@@ -185,6 +185,14 @@ demo-autocomplete-explanation-2 = Die gewählten Werte sind Chips in den Farben 
 demo-autocomplete-explanation-3 = Deaktiviert zeigt eine Autovervollständigung ihre Werte ausgegraut, ohne das x der Chips, und man kann nicht in ihr tippen; ein Formular, das sie sendet, lässt ihre Werte, wie sie waren.
 demo-date-picker-explanation-1 = Der DatePicker von antilia-widgets nimmt ein Datum, oder ein Datum mit Uhrzeit, aus einem Kalender oder getippt in sein Feld. Das Feld schreibt das Datum, wie die Sprache der Seite es tut, und liest es so getippt zurück; der Kalender nennt Monate und Wochentage in dieser Sprache und beginnt die Woche mit dem ersten Tag der Region; die Uhrzeit hat die Uhr der Region, 24 Stunden oder 12 mit AM und PM. Das Eingabefeld hält den Wert als ISO-Text, den das Formular sendet und der Server in ein NaiveDate oder NaiveDateTime umwandelt, wobei er die Grenzen prüft, an die sich der Kalender hält.
 demo-date-picker-explanation-2 = Öffnen Sie den Kalender mit seiner Schaltfläche. Die Pfeiltasten bewegen um einen Tag oder eine Woche, Bild auf und Bild ab um einen Monat, mit Umschalt um ein Jahr, Enter wählt und Escape schließt; der Titel zeigt die Monate des Jahres und dann die Jahre. Wählen Sie unten ein anderes Gebietsschema, um bei den Kalendern den ersten Wochentag und die Uhr wechseln zu sehen: Die Sprache der Seite bleibt. Text, der kein Datum ist, meldet der Server, und der Text unter dem Formular folgt jeder Änderung per Ajax.
+demo-labels-explanation-1 = Ein Label zeigt einen Wert aus dem Zustand der Seite anstelle des Inhalts seines Elements, immer maskiert: Tippen Sie eine Nachricht mit Tags und zeigen Sie sie, und die Tags sind Text. Das Modell eines Labels ist eine Closure über dem Zustand, also folgt es jeder Änderung; «Zeigen» aktualisiert es per Ajax, ohne JavaScript lädt die Seite mit ihm neu.
+demo-labels-explanation-2 = Ein Label eines Text zeigt einen Text der Bündel in der Sprache der Seite, mit Argumenten, seinen Plural nach den Regeln der Sprache; eines einer Number, eines Date oder einer DateTime schreibt sie, wie das Gebietsschema der Seite es tut: Wechseln Sie oben die Sprache. Auch seine Attribute folgen dem Zustand: Der Status des Tickets setzt seine Klasse und seinen Tooltip.
+demo-links-explanation-1 = Ein Link führt beim Klick einen Handler auf dem Server aus. Ein Handler, der die zu aktualisierenden Komponenten nennt, aktualisiert nur diese per Ajax, wie «Per Ajax zählen»; einer, der keine nennt, «Zählen und Seite laden», lässt den Browser die neue Version der Seite ganz laden. Ohne JavaScript werden beide als einfache Links zur Version der Seite verfolgt, und die Seite lädt mit der Zählung.
+demo-links-explanation-2 = Ein Link zu einer Seite nach ihrem Typ und ihren Parametern schreibt ihre URL als Lesezeichen, die Looks in daisyUI; ein Handler schickt den Browser mit cx.redirect zu einer Seite, den Reitern der Monate, oder mit cx.redirect_to_site zu einer anderen Website, nur einer Origin, die die Anwendung auflistet: hier github.com, also wird die nicht aufgelistete Website abgelehnt. Ein deaktivierter Link hat keine Adresse, und der Server führt keinen seiner Handler aus.
+demo-forms-explanation-1 = Ein Form sendet seine Felder, mit JavaScript per Ajax oder ohne es, wie der Browser es tut, und der Server verarbeitet sie in der Reihenfolge von Wicket: Jedes Feld liest seine Eingabe und wandelt sie in den Typ seines Platzes im Zustand um, einen String, ein Option<u32>, ein NaiveDate, ein Decimal, gelesen wie das Gebietsschema der Seite es schreibt, ein bool, eine Auswahl aus einer Liste oder mehrere, eine UploadedFile; dann läuft der Handler des Buttons. Hier behält er das Gespeicherte, das die Seite unten zeigt.
+demo-forms-explanation-2 = Eine Eingabe, die sich nicht umwandeln lässt, ein Alter von «abc», wird abgelehnt: Der Zustand bleibt, wie er war, das Feld zeigt das Getippte, als ungültig markiert, und die Meldung sagt warum, hier in einer Benachrichtigung. «Zurücksetzen» überspringt die Felder: Sein Handler läuft, ohne sie zu lesen. Das Formular sendet eine Datei als Multipart, und der Server behält sie, solange die Seite sie nutzt.
+demo-validation-explanation-1 = Ein Feld prüft seine Eingabe auf dem Server nach der Umwandlung: Pflicht, eine Length, eine Range, ein Pattern oder eine beliebige Funktion des Werts, wie hier die vergebenen Benutzernamen; die eigenen Validatoren eines Form prüfen den Zustand mit der Eingabe aller Felder darin, wie die beiden E-Mails, die gleich sein müssen. Ein Fehler ist ein Text der Bündel, zuerst der des Felds, form-username-no-match, dann der allgemeine, no-match, in der Sprache der Seite.
+demo-validation-explanation-2 = Das Formular prüft seine Felder beim Tippen, mit Form::validating: Jede Pause sendet sie, der Server wandelt sie um und prüft sie, ohne etwas zu behalten, und das Formular wird mit seinen Fehlern neu gezeichnet, jeder im FeedbackPanel seines Felds, die Felder als ungültig markiert. Abgesendet behält ein abgelehntes Formular das Getippte und zeigt seine Fehler; ein angenommenes meldet den Benutzer an. Ohne JavaScript wird das Formular beim Absenden geprüft.
 
 # Die Meldungen der Prüfungen der Formulare.
 required = '{ $label }' ist ein Pflichtfeld.
@@ -510,3 +518,112 @@ autocomplete-team-placeholder = Benutzer nach Namen hinzufügen
 autocomplete-countries-placeholder = Land eingeben
 autocomplete-nobody = niemand
 autocomplete-choices = Verantwortlich: { $owner }; Team: { $team }; Länder: { $countries }.
+
+# Die Beschriftungen.
+labels-escaped-title = Text aus dem Zustand
+labels-escaped-hint = Was getippt wird, wird maskiert geschrieben: seine Tags erscheinen als Text.
+labels-escaped-typed = Nachricht
+labels-escaped-show = Zeigen
+labels-texts-title = Texte in der Sprache der Seite
+labels-texts-hint = Ein Text der Bündel mit seinen Argumenten, seinen Plural wählt die Sprache.
+labels-messages = { $count ->
+    [0] Keine neuen Nachrichten
+    [one] Eine neue Nachricht
+   *[other] { $count } neue Nachrichten
+}
+labels-texts-fewer = Eine weniger
+labels-texts-more = Eine mehr
+labels-locale-title = Zahlen und Daten im Gebietsschema
+labels-locale-hint = Geschrieben, wie Sprache und Region der Seite sie schreiben.
+labels-locale-number = Eine Zahl
+labels-locale-amount = Ein Betrag
+labels-locale-amount-code = Mit dem Code der Währung
+labels-locale-share = Ein Anteil
+labels-locale-date = Ein Datum
+labels-locale-short-date = Kurz
+labels-locale-date-time = Mit Uhrzeit
+labels-attributes-title = Attribute aus dem Zustand
+labels-attributes-hint = Auch die Klasse und der Tooltip der Beschriftung folgen dem Zustand.
+labels-attributes-ticket = Ticket #42:
+labels-open = Offen
+labels-closed = Geschlossen
+labels-open-title = Wartet auf eine Antwort
+labels-closed-title = Beantwortet und geschlossen
+labels-close = Schließen
+labels-reopen = Wieder öffnen
+
+# Die Links.
+links-handlers-title = Handler auf dem Server
+links-handlers-hint = Ein Link führt seinen Handler auf dem Server aus: Einer aktualisiert die Zählung per Ajax, der andere lädt die Seite neu.
+links-by-ajax = Per Ajax zählen
+links-by-page = Zählen und Seite laden
+links-counts = { $ajax } per Ajax, { $page } mit neu geladener Seite.
+links-pages-title = Links zu Seiten
+links-pages-hint = Zu einer Seite nach ihrem Typ und ihren Parametern: eine URL als Lesezeichen oder eine, zu der der Server den Browser schickt.
+links-to-looks = Die Looks in daisyUI
+links-to-tabs = Die Reiter der Monate, über den Server
+links-out-title = Links nach außen
+links-out-hint = Zu einer anderen Website: direkt oder über den Server, der den Browser nur zu den Origins schickt, die die Anwendung auflistet.
+links-repository = Bails auf GitHub, in einem neuen Tab
+links-through-server = GitHub, über den Server
+links-elsewhere = Eine nicht aufgelistete Website
+links-refused = Der Server schickt den Browser zu keiner Website, die die Anwendung nicht auflistet.
+links-failed = Der Link führt nirgendwohin.
+links-enabled-title = Aktiviert oder nicht
+links-enabled-hint = Ein deaktivierter Link hat keine Adresse und führt nichts aus, was auch immer gesendet wird.
+links-guarded = Hallo sagen
+links-guarded-clicked = Hallo vom Server!
+links-disable = Deaktivieren
+links-enable = Aktivieren
+
+# Die Formulare und Felder.
+forms-profile-title = Ein Profil
+forms-profile-hint = Jedes Feld wandelt seine Eingabe auf dem Server in einen Wert des Zustands der Seite um: Text, eine Zahl, ein Datum, einen Betrag, wie das Gebietsschema der Seite ihn schreibt, eine Auswahl oder mehrere, ja oder nein, eine Datei.
+forms-name = Name
+forms-age = Alter
+forms-born = Geboren
+forms-budget = Budget in Euro
+forms-country = Land
+forms-choose = Bitte wählen
+forms-about = Über Sie
+forms-about-sample = Ich schreibe Programme für Maschinen.
+forms-plan = Tarif
+forms-plan-free = Kostenlos
+forms-plan-pro = Pro
+forms-plan-team = Team
+forms-interests = Interessen
+forms-interest-rust = Rust
+forms-interest-web = Das Web
+forms-interest-databases = Datenbanken
+forms-interest-design = Design
+forms-newsletter = Schicken Sie mir den Newsletter
+forms-newsletter-short = Newsletter
+forms-attachment = Ein Anhang, höchstens 1 MB
+forms-attachment-short = Anhang
+forms-save = Speichern
+forms-reset = Zurücksetzen
+forms-saved-title = Was der Server übernahm
+forms-nothing = Noch nichts gespeichert: Ändern Sie die Felder und speichern Sie.
+forms-yes = Ja
+forms-no = Nein
+forms-none = keine
+forms-date = { DATETIME($date, dateStyle: "long") }
+forms-money = { NUMBER($amount, style: "currency", currency: "EUR") }
+forms-file = { $name }, { NUMBER($size) } Bytes
+
+# Die Validierung.
+length-out-of-range = '{ $label }' muss zwischen { $min } und { $max } Zeichen lang sein.
+validation-signup-title = Anmelden
+validation-signup-hint = Der Server prüft jedes Feld beim Tippen und noch einmal beim Absenden; jeder Fehler erscheint an seinem Feld.
+validation-username = Benutzername
+validation-username-hint = 3 bis 20 Kleinbuchstaben, Ziffern oder _; admin, root und bails sind vergeben.
+validation-email = E-Mail
+validation-repeat = E-Mail wiederholen
+validation-age = Alter, 18 bis 120
+validation-terms = Ich akzeptiere die Bedingungen
+validation-sign-up = Anmelden
+validation-taken = '{ $input }' ist vergeben.
+validation-emails-differ = Die beiden E-Mails unterscheiden sich.
+validation-welcome = Willkommen, { $name }!
+validation-members-title = Angemeldet
+validation-members-none = Noch niemand.

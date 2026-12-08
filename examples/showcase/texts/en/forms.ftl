@@ -1,0 +1,11 @@
+page-title = Forms and fields · Antilia Widgets
+form-name-label = Name
+form-age-label = Age
+form-born-label = Born
+form-budget-label = Budget
+form-country-label = Country
+form-about-label = About you
+form-plan-label = Plan
+form-interests-label = Interests
+form-newsletter-label = Newsletter
+form-attachment-label = Attachment
