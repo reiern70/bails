@@ -1,0 +1,11 @@
+page-title = Resumable upload · Antilia Widgets
+hint = Choose or drop large files: pause them, resume them, reload the page and go on with them.
+breaking = The server breaks off a chunk now and then
+received = What the server received
+received-name = File
+received-size = Size
+received-sha256 = SHA-256
+received-none = Nothing yet: the server lists here each file it received whole, then deletes it.
+tracked = Unfinished uploads the server keeps for you
+tracked-none = None.
+tracked-discard = Discard

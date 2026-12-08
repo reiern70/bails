@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head>
+<link rel="stylesheet" bails:asset="css/ResumableUploadPage.css">
+</bails:head>
+</head>
+<body>
+<bails:extend layout="demo.html">
+<div class="resumable-demo">
+<section class="resumable-demo__case">
+<p class="resumable-demo__hint"><bails:message key="hint">Choose or drop large files: pause them, resume them, reload the page and go on with them.</bails:message></p>
+<form bails:id="form" class="resumable-demo__uploads"><div bails:id="uploads"></div></form>
+<p bails:id="limits" class="resumable-demo__hint">Files of 100 MB at most, sent in chunks of 8 MB.</p>
+</section>
+<section class="resumable-demo__settings">
+<label class="resumable-demo__check"><input type="checkbox" bails:id="breaking"> <bails:message key="breaking">The server breaks off a chunk now and then</bails:message></label>
+</section>
+<section bails:id="tracked" class="resumable-demo__received">
+<h3><bails:message key="tracked">Unfinished uploads the server keeps for you</bails:message></h3>
+<ul class="resumable-demo__tracked">
+<li bails:id="uploads"><span bails:id="name">video.mp4</span>
+<span bails:id="progress" class="resumable-demo__number">8 MB of 90 MB</span>
+<button type="button" bails:id="discard"><bails:message key="tracked-discard">Discard</bails:message></button></li>
+</ul>
+<p bails:id="none" class="resumable-demo__hint"><bails:message key="tracked-none">None.</bails:message></p>
+</section>
+<section bails:id="received" class="resumable-demo__received">
+<h3><bails:message key="received">What the server received</bails:message></h3>
+<table bails:id="table" class="resumable-demo__table">
+<thead>
+<tr>
+<th><bails:message key="received-name">File</bails:message></th>
+<th><bails:message key="received-size">Size</bails:message></th>
+<th><bails:message key="received-sha256">SHA-256</bails:message></th>
+</tr>
+</thead>
+<tbody>
+<tr bails:id="files">
+<td bails:id="name">video.mp4</td>
+<td bails:id="size" class="resumable-demo__number">90 MB</td>
+<td bails:id="sha256" class="resumable-demo__digest">e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855</td>
+</tr>
+</tbody>
+</table>
+<p bails:id="none" class="resumable-demo__hint"><bails:message key="received-none">Nothing yet: the server lists here each file it received whole, then deletes it.</bails:message></p>
+</section>
+</div>
+</bails:extend>
+</body>
+</html>

@@ -18,9 +18,13 @@ path = "src/main.rs"
 bails.workspace = true
 antilia-widgets.workspace = true
 chrono.workspace = true
+flate2.workspace = true
 frameworks.workspace = true
+http.workspace = true
 rust_decimal = { workspace = true, features = ["serde-with-str"] }
 serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
 site-bar.workspace = true
 
 [dev-dependencies]
@@ -28,8 +32,9 @@ axum.workspace = true
 bails-axum.workspace = true
 favicon.workspace = true
 bails-test.workspace = true
-http.workspace = true
+http-body-util.workspace = true
 tokio = { workspace = true, features = ["net", "rt-multi-thread"] }
+tower-service.workspace = true
 
 [lints]
 workspace = true

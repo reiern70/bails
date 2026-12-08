@@ -69,7 +69,7 @@ pub fn by_name(codes: impl IntoIterator<Item = &'static str>, name: impl Fn(&str
 }
 
 /// Lowercase, without marks.
-fn fold(text: &str) -> String {
+pub fn fold(text: &str) -> String {
     let mut folded = String::with_capacity(text.len());
     for letter in text.chars().flat_map(char::to_lowercase) {
         match letter {

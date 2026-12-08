@@ -14,4 +14,7 @@ pub static BUTTONS: Asset = bails::asset!("css/button.css");
 /// The showcase's own rules.
 pub static SHOWCASE: Asset = bails::asset!("css/showcase.css");
 
+/// The picture of the downloads' demo, which its static link saves.
+pub static DOWNLOADS_PNG: Asset = bails::asset!("images/downloads.png");
+
 pub static ALL: [&Asset; 4] = [&BASE, &TEAL, &BUTTONS, &SHOWCASE];

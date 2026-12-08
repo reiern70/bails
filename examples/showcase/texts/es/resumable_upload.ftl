@@ -1,0 +1,11 @@
+page-title = Subida reanudable · Antilia Widgets
+hint = Elija o arrastre archivos grandes: páuselos, reanúdelos, recargue la página y siga con ellos.
+breaking = El servidor corta un trozo de vez en cuando
+received = Lo que recibió el servidor
+received-name = Archivo
+received-size = Tamaño
+received-sha256 = SHA-256
+received-none = Nada aún: el servidor lista aquí cada archivo que recibió entero, y luego lo borra.
+tracked = Subidas sin terminar que el servidor guarda para usted
+tracked-none = Ninguna.
+tracked-discard = Descartar

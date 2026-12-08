@@ -3944,12 +3944,17 @@ dependencies = [
  "bails-test",
  "chrono",
  "favicon",
+ "flate2",
  "frameworks",
  "http",
+ "http-body-util",
  "rust_decimal",
  "serde",
+ "serde_json",
+ "sha2 0.11.3",
  "site-bar",
  "tokio",
+ "tower-service",
 ]
 
 [[package]]
