@@ -180,6 +180,7 @@ for (const [name, start] of [
 	['dropdown', 'startDropdowns'],
 	['menu', 'startMenu'],
 	['notifications', 'startNotifications'],
+	['palette', 'startPalettes'],
 	['popover', 'startPopovers'],
 	['tabs', 'startTabs'],
 	['uploader', 'startUploader']

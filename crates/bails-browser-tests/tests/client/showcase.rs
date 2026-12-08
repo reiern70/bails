@@ -135,6 +135,47 @@ async fn the_drop_downs_are_told_below_the_form_and_a_unit_is_chosen_in_a_dialog
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_palettes_move_and_order_the_choices_told_below_the_form() {
+    let (_server, browser, tab) = page("/palette").await;
+    tab.wait_for(
+        "[...document.querySelectorAll('select.antilia-palette-native')].every((select) => select.tabIndex === -1)",
+    )
+    .await;
+
+    // A double click adds a skill.
+    tab.double_click(&format!(
+        "{} [data-value=\"sql\"]",
+        by_id("bails-form:skills-control-available")
+    ))
+    .await;
+    tab.wait_for("byPath('choices').textContent.startsWith('Skills: Rust, Bails, SQL;')")
+        .await;
+
+    // Up moves the column highlighted.
+    tab.click(&format!(
+        "{} [data-value=\"email\"]",
+        by_id("bails-form:columns-control-selected")
+    ))
+    .await;
+    tab.click(&format!("{} .antilia-palette-up", by_path("form:columns")))
+        .await;
+    tab.wait_for("byPath('choices').textContent.endsWith('columns: Name, Email, Country.')")
+        .await;
+
+    // The words typed at the start of the words of a name.
+    tab.click(&format!("{} .antilia-palette-filter", by_path("form:match_words")))
+        .await;
+    tab.type_text("s ge").await;
+    tab.wait_for(&format!(
+        "[...document.querySelectorAll({:?})].map((row) => row.textContent).join() === 'South Georgia & South Sandwich Islands'",
+        format!("{} .antilia-palette-available .antilia-palette-item:not([hidden])", by_path("form:match_words"))
+    ))
+    .await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_dates_are_told_below_the_form_and_the_calendars_take_the_locale_chosen() {
     let (_server, browser, tab) = page("/date-picker").await;
 

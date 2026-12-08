@@ -85,6 +85,14 @@ pub(crate) static NOTIFICATIONS_JS: Asset = Asset::new(
     include_bytes!("../modules/notifications.js"),
 );
 
+/// `modules/palette.js`: the palettes' choices moved by their buttons, keys and drags, their filter, their pages and the
+/// choice written into their `<select>`s: the module of `@antilia/rendered` with Bails' adapter.
+pub(crate) static PALETTE_JS: Asset = Asset::new(
+    "widgets/modules/palette.js",
+    "text/javascript; charset=utf-8",
+    include_bytes!("../modules/palette.js"),
+);
+
 /// `modules/tabs.js`: the tabs' choice in place, their keys, and the menu of all tabs: the module of
 /// `@antilia/rendered` with Bails' adapter.
 pub(crate) static TABS_JS: Asset = Asset::new(
@@ -121,6 +129,7 @@ pub(crate) static ALL: &[&Asset] = &[
     &DROPDOWN_JS,
     &MENU_JS,
     &NOTIFICATIONS_JS,
+    &PALETTE_JS,
     &POPOVER_JS,
     &TABS_JS,
     &UPLOADER_JS,

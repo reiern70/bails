@@ -37,6 +37,20 @@ antilia-dropdown-no-match = Keine Treffer
 antilia-dropdown-more = +{ $count } weitere
 antilia-dropdown-remove = { $choice } entfernen
 
+
+## The palette (#403).
+
+antilia-palette-available-title = Verfügbar
+antilia-palette-selected-title = Ausgewählt
+antilia-palette-add = Hinzufügen
+antilia-palette-add-all = Alle hinzufügen
+antilia-palette-remove = Entfernen
+antilia-palette-remove-all = Alle entfernen
+antilia-palette-up = Nach oben
+antilia-palette-down = Nach unten
+antilia-palette-filter = Filtern…
+antilia-palette-empty = Nichts hier
+
 ## The date picker (#64).
 
 antilia-datepicker-symbols = TT MM JJJJ hh mm

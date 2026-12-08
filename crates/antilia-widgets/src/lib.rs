@@ -117,6 +117,9 @@
 //! - [`chips`]: [`Chips`], several values, each a chip, typed in or chosen from a list the server writes into the
 //!   page; rendered on the server as an auto-complete of several that searches the list in the browser, and a plain
 //!   `<input>` of values apart by commas without scripts (#229).
+//! - [`palette`]: [`Palette`], several choices out of many, moved between the list of the available ones and that of
+//!   the chosen ones, kept in the order the user gives them if it matters; rendered on the server, its lists, buttons,
+//!   filter and drags driven by Bails' own module, and a plain `<select multiple>` without scripts (#403).
 //!
 //! # The theme
 //!
@@ -262,6 +265,7 @@ mod input;
 pub mod look;
 mod modules;
 pub mod notifications;
+pub mod palette;
 pub mod popover;
 mod progress_bar;
 pub mod style;
@@ -295,6 +299,7 @@ pub use icon::Icon;
 pub use look::{Aspect, Look, LookChoice, Part};
 pub use menu::{Menu, MenuIcon, MenuItem};
 pub use notifications::{Notification, Notifications, NotifyExt, Position};
+pub use palette::{DisabledChoices, NoneDisabled, Palette, PaletteMatch, PaletteOptions};
 pub use popover::{Popover, PopoverDesign, PopoverOptions, PopoverPlacement, PopoverState, PopoverVariant};
 pub use progress_bar::{ProgressBar, ProgressOptions};
 pub use style::{LookExt, Styled, ThemeExt, bootstrap_mode};

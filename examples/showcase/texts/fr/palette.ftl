@@ -1,0 +1,16 @@
+page-title = Palette · Antilia Widgets
+unordered = Dans n’importe quel ordre
+filterable = Avec un filtre
+skills = Compétences
+ordered-title = L’ordre compte
+ordered = L’ordre compte
+numbered = Numéroter les lignes
+columns = Colonnes du rapport
+many-title = Beaucoup de choix
+countries = Pays
+match-title = Comment le filtre cherche
+match-hint = Tapez « gu » ou « lande » dans les trois premiers filtres et « ét u » ou « nouvelle » dans le dernier : les parties d’un nom qu’il a trouvées sont soulignées. PaletteOptions::matches prend un PaletteMatch.
+match-start = Commence par
+match-anywhere = N’importe où
+match-end = Finit par
+match-words = Débuts de mots

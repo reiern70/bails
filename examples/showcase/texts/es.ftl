@@ -183,6 +183,10 @@ demo-autocomplete-explanation-2 = Los valores elegidos son chips en los colores 
 demo-autocomplete-explanation-3 = Deshabilitado, un autocompletado muestra sus valores en gris, sin la x de los chips, y no se puede escribir en él; un formulario que lo envía deja sus valores como estaban.
 demo-date-picker-explanation-1 = El DatePicker de antilia-widgets toma una fecha, o una fecha con hora, de un calendario o escrita en su campo. El campo escribe la fecha como lo hace el idioma de la página, y la lee escrita así; el calendario nombra los meses y los días en ese idioma y empieza la semana por el primer día de la región; la hora tiene el reloj de la región, de 24 horas o de 12 con a. m. y p. m. El campo guarda el valor como texto ISO, que el formulario envía y el servidor convierte en un NaiveDate o un NaiveDateTime, comprobando los límites que el calendario respeta.
 demo-date-picker-explanation-2 = Abra el calendario con su botón. Las flechas mueven un día o una semana, Re Pág y Av Pág un mes, con Mayús un año, Intro elige y Escape cierra; el título muestra los meses del año, y luego los años. Elija otra configuración regional abajo para ver cómo los calendarios cambian su primer día de la semana y su reloj: el idioma de la página se mantiene. El texto que no es una fecha lo indica el servidor, y el texto bajo el formulario sigue cada cambio por Ajax.
+demo-palette-explanation-1 = Palette de antilia-widgets elige varios valores entre muchos: los disponibles a la izquierda, los elegidos a la derecha y entre ellos flechas que llevan los resaltados, o todos, de un lado al otro. Un clic resalta una opción, con Ctrl o Mayús varias; un doble clic, Intro o arrastrarla a la otra lista también la mueve. Los disponibles tienen un filtro a partir de ocho opciones. El servidor dibuja la paleta y el módulo propio de Bails mueve las opciones: el <select multiple> permanece oculto en la página y guarda la elección, de modo que un formulario la envía como siempre y un manejador de su evento change recibe el aviso por Ajax como con cualquier select; sin JavaScript se muestra el select.
+demo-palette-explanation-2 = Cuando el orden importa (ordered), los elegidos conservan el orden en que se eligieron y se suben y bajan con los botones de al lado, con Alt y las flechas o arrastrándolos a su sitio; el formulario los envía en ese orden y el Vec lo conserva. Sin la marca, las columnas vuelven a mostrarse en el orden de las opciones. Sin la marca de los conocimientos no tienen filtro: filtra en el navegador, sobre las opciones de la página, sin preguntar al servidor. La paleta de las columnas tiene títulos propios, y la otra casilla numera sus filas (numbered) o no. El texto bajo el formulario sigue cada cambio por Ajax.
+demo-palette-explanation-3 = Los países son muchas opciones, unas 250: cada lista dibuja las 30 primeras filas y 30 más cada vez que se desplaza hasta su final, así que una paleta con miles de opciones se abre tan rápido como una con diez. PaletteOptions::page_size cambia cuántas, 0 las dibuja todas. El filtro busca en todos los países, dibujados o no, y dibuja sus coincidencias desde la primera; las flechas, Mayús, Ctrl+A y «Añadir todos» también llegan a las filas aún no dibujadas.
+demo-palette-explanation-4 = El filtro busca en cualquier parte de los nombres salvo que PaletteOptions::matches diga otra cosa: al principio, en cualquier parte, al final o al inicio de sus palabras, con PaletteMatch. La parte del nombre que coincide queda subrayada.
 demo-labels-explanation-1 = Un Label muestra un valor del estado de la página en lugar del contenido de su elemento, siempre escapado: escriba un mensaje con etiquetas y muéstrelo, y las etiquetas son texto. El modelo de un Label es una clausura sobre el estado, así que sigue cada cambio; «Mostrar» lo actualiza vía Ajax, y sin JavaScript la página se carga de nuevo con él.
 demo-labels-explanation-2 = Un Label de un Text muestra un texto de los paquetes en el idioma de la página, con argumentos, su plural según las reglas del idioma; uno de un Number, un Date o un DateTime lo escribe como lo hace la configuración regional de la página: cambie el idioma arriba. Sus atributos también siguen al estado: el estado de la incidencia fija su clase y su descripción emergente.
 demo-links-explanation-1 = Un Link ejecuta un manejador en el servidor cuando se pulsa. Un manejador que nombra los componentes a actualizar actualiza solo esos vía Ajax, como «Contar vía Ajax»; uno que no nombra ninguno, «Contar cargando la página», hace que el navegador cargue entera la nueva versión de la página. Sin JavaScript ambos se siguen como enlaces simples a la versión de la página, y la página se carga con la cuenta.
@@ -538,6 +542,19 @@ autocomplete-team-placeholder = Añada usuarios por su nombre
 autocomplete-countries-placeholder = Escriba un país
 autocomplete-nobody = nadie
 autocomplete-choices = Responsable: { $owner }; equipo: { $team }; países: { $countries }.
+
+# La demo de la paleta.
+palette-choices = Conocimientos: { $skills }; columnas: { $columns }.
+palette-countries-chosen = { $count } elegidos: { $countries }.
+palette-columns-available = Columnas omitidas
+palette-columns-selected = En el informe
+column-name = Nombre
+column-email = Correo
+column-phone = Teléfono
+column-city = Ciudad
+column-country = País
+column-born = Nacimiento
+column-company = Empresa
 
 # Las etiquetas.
 labels-escaped-title = Texto del estado

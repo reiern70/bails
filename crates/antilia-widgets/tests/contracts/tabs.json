@@ -43,7 +43,7 @@
 			"classes": ["antilia-tab-button"],
 			"attributes": {
 				"role": { "required": true, "values": ["tab"] },
-				"href": { "required": true },
+				"href": { "required": true, "server": "url" },
 				"aria-selected": { "required": true, "values": ["true"] },
 				"aria-controls": { "required": true },
 				"tabindex": { "required": true, "values": ["0"] }
@@ -70,7 +70,7 @@
 			"classes": ["antilia-tab-button"],
 			"attributes": {
 				"role": { "required": true, "values": ["tab"] },
-				"href": { "required": true },
+				"href": { "required": true, "server": "url" },
 				"aria-selected": { "required": true, "values": ["false"] },
 				"aria-controls": { "required": true },
 				"tabindex": { "required": true, "values": ["-1"] }
@@ -226,7 +226,7 @@
 			"classes": ["antilia-menu-submenu-link"],
 			"attributes": {
 				"data-tab": { "required": true },
-				"href": { "required": true },
+				"href": { "required": true, "server": "url" },
 				"aria-current": { "required": true, "values": ["true"] },
 				"role": { "required": true, "values": ["menuitem"] }
 			}
@@ -239,7 +239,7 @@
 			"classes": ["antilia-menu-submenu-link"],
 			"attributes": {
 				"data-tab": { "required": true },
-				"href": { "required": true },
+				"href": { "required": true, "server": "url" },
 				"role": { "required": true, "values": ["menuitem"] }
 			}
 		},

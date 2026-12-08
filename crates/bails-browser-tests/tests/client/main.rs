@@ -69,6 +69,7 @@ mod morph;
 mod nested;
 mod no_client;
 mod notifications;
+mod palette;
 mod panics;
 mod popover;
 mod progress_bar;

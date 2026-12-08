@@ -1,0 +1,549 @@
+{
+	"widget": "palette",
+	"parts": [
+		{
+			"name": "root",
+			"selector": "[data-antilia-palette]",
+			"look": "palette",
+			"classes": ["antilia-palette"],
+			"tags": ["div"],
+			"attributes": {
+				"id": { "required": true },
+				"data-antilia-palette": { "required": true, "values": [""] },
+				"data-match": { "required": true, "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$" },
+				"data-page-size": { "required": true, "pattern": "^(0|[1-9][0-9]{0,3})$" },
+				"data-active-class": { "required": true, "server": "value" }
+			}
+		},
+		{
+			"name": "select",
+			"in": "root",
+			"selector": ":scope > select.antilia-palette-native",
+			"classes": ["antilia-palette-native"],
+			"tags": ["select"],
+			"attributes": {
+				"id": { "required": true },
+				"name": { "required": true },
+				"multiple": { "required": true, "values": [""] },
+				"disabled": { "required": false, "values": [""] }
+			}
+		},
+		{
+			"name": "disabled-select",
+			"in": "root",
+			"selector": ":scope > select.antilia-palette-native[disabled]"
+		},
+		{
+			"name": "option",
+			"in": "select",
+			"selector": ":scope > option",
+			"tags": ["option"],
+			"attributes": {
+				"value": { "required": true },
+				"selected": { "required": false, "values": [""] },
+				"disabled": { "required": false, "values": [""] }
+			}
+		},
+		{ "name": "chosen-option", "in": "select", "selector": ":scope > option[selected]" },
+		{
+			"name": "available",
+			"in": "root",
+			"selector": ":scope > .antilia-palette-side.antilia-palette-available",
+			"look": "palette-side",
+			"classes": ["antilia-palette-side", "antilia-palette-available"],
+			"tags": ["div"]
+		},
+		{
+			"name": "available-title",
+			"in": "available",
+			"selector": ":scope > .antilia-palette-title",
+			"look": "palette-title",
+			"classes": ["antilia-palette-title"],
+			"tags": ["div"],
+			"attributes": {
+				"id": { "required": true }
+			}
+		},
+		{
+			"name": "filter",
+			"in": "available",
+			"selector": ":scope > input.antilia-palette-filter",
+			"look": "palette-filter",
+			"classes": ["antilia-palette-filter"],
+			"tags": ["input"],
+			"attributes": {
+				"type": { "required": true, "values": ["search"] },
+				"autocomplete": { "required": true, "values": ["off"] },
+				"aria-controls": { "required": true },
+				"placeholder": { "required": true },
+				"aria-label": { "required": true },
+				"disabled": { "required": false, "values": [""] }
+			}
+		},
+		{
+			"name": "available-scroller",
+			"in": "available",
+			"selector": ":scope > .antilia-scrollbar",
+			"look": "scrollbar",
+			"classes": ["antilia-scrollbar"],
+			"tags": ["div"]
+		},
+		{
+			"name": "available-list",
+			"in": "available-scroller",
+			"selector": ":scope > ul.antilia-palette-list",
+			"look": "palette-list",
+			"classes": ["antilia-palette-list"],
+			"tags": ["ul"],
+			"attributes": {
+				"id": { "required": true },
+				"tabindex": { "required": true, "values": ["0", "-1"] },
+				"role": { "required": true, "values": ["listbox"] },
+				"aria-multiselectable": { "required": true, "values": ["true"] },
+				"aria-labelledby": { "required": true },
+				"aria-disabled": { "required": false, "values": ["true"] },
+				"aria-activedescendant": { "required": false }
+			}
+		},
+		{
+			"name": "available-item",
+			"in": "available-list",
+			"selector": ":scope > li.antilia-palette-item",
+			"look": "palette-item",
+			"classes": ["antilia-palette-item"],
+			"tags": ["li"],
+			"attributes": {
+				"id": { "required": true },
+				"role": { "required": true, "values": ["option"] },
+				"data-value": { "required": true },
+				"aria-selected": { "required": true, "values": ["true", "false"] },
+				"aria-disabled": { "required": false, "values": ["true"] }
+			}
+		},
+		{
+			"name": "available-number",
+			"in": "available-item",
+			"selector": ":scope > .antilia-palette-number",
+			"look": "palette-number",
+			"classes": ["antilia-palette-number"],
+			"tags": ["span"],
+			"attributes": {
+				"aria-hidden": { "required": true, "values": ["true"] }
+			}
+		},
+		{
+			"name": "available-text",
+			"in": "available-item",
+			"selector": ":scope > .antilia-palette-text",
+			"look": "palette-text",
+			"classes": ["antilia-palette-text"],
+			"tags": ["span"]
+		},
+		{
+			"name": "available-empty",
+			"in": "available-scroller",
+			"selector": ":scope > .antilia-palette-empty",
+			"look": "palette-empty",
+			"classes": ["antilia-palette-empty"],
+			"tags": ["div"],
+			"attributes": {
+				"hidden": { "required": false, "values": [""] }
+			}
+		},
+		{
+			"name": "shown-available-empty",
+			"in": "available-scroller",
+			"selector": ":scope > .antilia-palette-empty:not([hidden])"
+		},
+		{
+			"name": "selected",
+			"in": "root",
+			"selector": ":scope > .antilia-palette-side.antilia-palette-selected",
+			"look": "palette-side",
+			"classes": ["antilia-palette-side", "antilia-palette-selected"],
+			"tags": ["div"]
+		},
+		{
+			"name": "selected-title",
+			"in": "selected",
+			"selector": ":scope > .antilia-palette-title",
+			"look": "palette-title",
+			"classes": ["antilia-palette-title"],
+			"tags": ["div"],
+			"attributes": {
+				"id": { "required": true }
+			}
+		},
+		{
+			"name": "selected-scroller",
+			"in": "selected",
+			"selector": ":scope > .antilia-scrollbar",
+			"look": "scrollbar",
+			"classes": ["antilia-scrollbar"],
+			"tags": ["div"]
+		},
+		{
+			"name": "selected-list",
+			"in": "selected-scroller",
+			"selector": ":scope > ul.antilia-palette-list",
+			"look": "palette-list",
+			"classes": ["antilia-palette-list"],
+			"tags": ["ul"],
+			"attributes": {
+				"id": { "required": true },
+				"tabindex": { "required": true, "values": ["0", "-1"] },
+				"role": { "required": true, "values": ["listbox"] },
+				"aria-multiselectable": { "required": true, "values": ["true"] },
+				"aria-labelledby": { "required": true },
+				"aria-disabled": { "required": false, "values": ["true"] },
+				"aria-activedescendant": { "required": false }
+			}
+		},
+		{
+			"name": "selected-item",
+			"in": "selected-list",
+			"selector": ":scope > li.antilia-palette-item",
+			"look": "palette-item",
+			"classes": ["antilia-palette-item"],
+			"tags": ["li"],
+			"attributes": {
+				"id": { "required": true },
+				"role": { "required": true, "values": ["option"] },
+				"data-value": { "required": true },
+				"aria-selected": { "required": true, "values": ["true", "false"] },
+				"aria-disabled": { "required": false, "values": ["true"] }
+			}
+		},
+		{
+			"name": "selected-number",
+			"in": "selected-item",
+			"selector": ":scope > .antilia-palette-number",
+			"look": "palette-number",
+			"classes": ["antilia-palette-number"],
+			"tags": ["span"],
+			"attributes": {
+				"aria-hidden": { "required": true, "values": ["true"] }
+			}
+		},
+		{
+			"name": "selected-text",
+			"in": "selected-item",
+			"selector": ":scope > .antilia-palette-text",
+			"look": "palette-text",
+			"classes": ["antilia-palette-text"],
+			"tags": ["span"]
+		},
+		{
+			"name": "selected-empty",
+			"in": "selected-scroller",
+			"selector": ":scope > .antilia-palette-empty",
+			"look": "palette-empty",
+			"classes": ["antilia-palette-empty"],
+			"tags": ["div"],
+			"attributes": {
+				"hidden": { "required": false, "values": [""] }
+			}
+		},
+		{
+			"name": "shown-selected-empty",
+			"in": "selected-scroller",
+			"selector": ":scope > .antilia-palette-empty:not([hidden])"
+		},
+		{
+			"name": "disabled-item",
+			"in": "available-list",
+			"selector": ":scope > li.antilia-palette-item[aria-disabled=\"true\"]"
+		},
+		{
+			"name": "buttons",
+			"in": "root",
+			"selector": ":scope > .antilia-palette-buttons:not(.antilia-palette-order)",
+			"look": "palette-buttons",
+			"classes": ["antilia-palette-buttons"],
+			"tags": ["div"],
+			"attributes": {
+				"role": { "required": true, "values": ["group"] }
+			}
+		},
+		{
+			"name": "order",
+			"in": "root",
+			"selector": ":scope > .antilia-palette-buttons.antilia-palette-order",
+			"look": "palette-order",
+			"classes": ["antilia-palette-buttons", "antilia-palette-order"],
+			"tags": ["div"],
+			"attributes": {
+				"role": { "required": true, "values": ["group"] }
+			}
+		},
+		{
+			"name": "add",
+			"in": "buttons",
+			"selector": ":scope > button.antilia-palette-add",
+			"look": "palette-button",
+			"classes": ["antilia-palette-button", "antilia-palette-add"],
+			"tags": ["button"],
+			"attributes": {
+				"type": { "required": true, "values": ["button"] },
+				"title": { "required": true },
+				"aria-label": { "required": true },
+				"disabled": { "required": false, "values": [""] }
+			}
+		},
+		{
+			"name": "add-all",
+			"in": "buttons",
+			"selector": ":scope > button.antilia-palette-add-all",
+			"look": "palette-button",
+			"classes": ["antilia-palette-button", "antilia-palette-add-all"],
+			"tags": ["button"],
+			"attributes": {
+				"type": { "required": true, "values": ["button"] },
+				"title": { "required": true },
+				"aria-label": { "required": true },
+				"disabled": { "required": false, "values": [""] }
+			}
+		},
+		{
+			"name": "remove",
+			"in": "buttons",
+			"selector": ":scope > button.antilia-palette-remove",
+			"look": "palette-button",
+			"classes": ["antilia-palette-button", "antilia-palette-remove"],
+			"tags": ["button"],
+			"attributes": {
+				"type": { "required": true, "values": ["button"] },
+				"title": { "required": true },
+				"aria-label": { "required": true },
+				"disabled": { "required": false, "values": [""] }
+			}
+		},
+		{
+			"name": "remove-all",
+			"in": "buttons",
+			"selector": ":scope > button.antilia-palette-remove-all",
+			"look": "palette-button",
+			"classes": ["antilia-palette-button", "antilia-palette-remove-all"],
+			"tags": ["button"],
+			"attributes": {
+				"type": { "required": true, "values": ["button"] },
+				"title": { "required": true },
+				"aria-label": { "required": true },
+				"disabled": { "required": false, "values": [""] }
+			}
+		},
+		{
+			"name": "up",
+			"in": "order",
+			"selector": ":scope > button.antilia-palette-up",
+			"look": "palette-button",
+			"classes": ["antilia-palette-button", "antilia-palette-up"],
+			"tags": ["button"],
+			"attributes": {
+				"type": { "required": true, "values": ["button"] },
+				"title": { "required": true },
+				"aria-label": { "required": true },
+				"disabled": { "required": false, "values": [""] }
+			}
+		},
+		{
+			"name": "down",
+			"in": "order",
+			"selector": ":scope > button.antilia-palette-down",
+			"look": "palette-button",
+			"classes": ["antilia-palette-button", "antilia-palette-down"],
+			"tags": ["button"],
+			"attributes": {
+				"type": { "required": true, "values": ["button"] },
+				"title": { "required": true },
+				"aria-label": { "required": true },
+				"disabled": { "required": false, "values": [""] }
+			}
+		},
+		{
+			"name": "arrow",
+			"in": "add",
+			"selector": ":scope > .antilia-palette-arrow",
+			"look": "palette-arrow",
+			"classes": ["antilia-palette-arrow"],
+			"tags": ["span"],
+			"attributes": {
+				"aria-hidden": { "required": true, "values": ["true"] }
+			}
+		},
+		{
+			"name": "enabled-button",
+			"in": "root",
+			"selector": ":scope > div > button.antilia-palette-button:not([disabled])"
+		},
+		{
+			"name": "disabled-button",
+			"in": "root",
+			"selector": ":scope > div > button.antilia-palette-button[disabled]"
+		},
+		{ "name": "template", "in": "root", "selector": ":scope > template", "tags": ["template"] },
+		{
+			"name": "template-item",
+			"in": "template",
+			"selector": "li.antilia-palette-item",
+			"look": "palette-item",
+			"classes": ["antilia-palette-item"],
+			"tags": ["li"],
+			"attributes": {
+				"role": { "required": true, "values": ["option"] },
+				"aria-selected": { "required": true, "values": ["false"] }
+			}
+		},
+		{
+			"name": "template-number",
+			"in": "template-item",
+			"selector": ":scope > .antilia-palette-number",
+			"look": "palette-number",
+			"classes": ["antilia-palette-number"],
+			"tags": ["span"],
+			"attributes": {
+				"aria-hidden": { "required": true, "values": ["true"] }
+			}
+		},
+		{
+			"name": "template-text",
+			"in": "template-item",
+			"selector": ":scope > .antilia-palette-text",
+			"look": "palette-text",
+			"classes": ["antilia-palette-text"],
+			"tags": ["span"]
+		},
+		{
+			"name": "template-match",
+			"in": "template",
+			"selector": ".antilia-palette-match",
+			"look": "palette-match",
+			"classes": ["antilia-palette-match"],
+			"tags": ["span"]
+		},
+		{
+			"name": "template-marker",
+			"in": "template",
+			"selector": ".antilia-palette-marker",
+			"look": "palette-marker",
+			"classes": ["antilia-palette-marker"],
+			"tags": ["div"],
+			"attributes": {
+				"aria-hidden": { "required": true, "values": ["true"] }
+			}
+		},
+		{
+			"name": "template-ghost",
+			"in": "template",
+			"selector": ".antilia-palette-ghost",
+			"look": "palette-ghost",
+			"classes": ["antilia-palette-ghost"],
+			"tags": ["div"],
+			"attributes": {
+				"aria-hidden": { "required": true, "values": ["true"] }
+			}
+		}
+	],
+	"states": {
+		"any-order": {
+			"fixtures": ["any-order.html"],
+			"parts": ["root", "select", "option", "available", "available-title", "available-scroller", "available-list", "available-empty", "selected", "selected-title", "selected-scroller", "selected-list", "selected-empty", "buttons", "add", "add-all", "remove", "remove-all", "arrow", "disabled-button", "template", "template-item", "template-text", "template-match", "template-marker", "template-ghost", "available-item", "available-text", "selected-item", "selected-text", "chosen-option", "disabled-item", "enabled-button"],
+			"absent": ["disabled-select", "filter", "order", "up", "down", "available-number", "selected-number", "template-number", "shown-available-empty", "shown-selected-empty"],
+			"lacks": { "root": ["antilia-palette-ordered", "antilia-palette-numbered", "antilia-palette-disabled"] },
+			"texts": {
+				"available-title": "Available",
+				"selected-title": "Selected",
+				"available-empty": "Nothing here",
+				"selected-empty": "Nothing here",
+				"available-text": "Red",
+				"selected-text": "Green",
+				"disabled-item": "Black",
+				"add": "›",
+				"add-all": "»"
+			},
+			"styles": [
+				{
+					"sheet": "palette.css",
+					"selector": ".antilia-palette > .antilia-palette-native",
+					"declarations": { "position": "absolute", "opacity": "0" }
+				}
+			]
+		},
+		"empty": {
+			"fixtures": ["empty.html"],
+			"parts": ["root", "select", "option", "available", "available-title", "available-scroller", "available-list", "available-empty", "selected", "selected-title", "selected-scroller", "selected-list", "selected-empty", "buttons", "add", "add-all", "remove", "remove-all", "arrow", "disabled-button", "template", "template-item", "template-text", "template-match", "template-marker", "template-ghost", "available-item", "available-text", "enabled-button", "shown-selected-empty"],
+			"absent": ["disabled-select", "chosen-option", "filter", "order", "selected-item", "shown-available-empty", "template-number"],
+			"lacks": { "root": ["antilia-palette-ordered", "antilia-palette-numbered", "antilia-palette-disabled"] },
+			"texts": {
+				"available-title": "Available",
+				"selected-title": "Selected",
+				"available-empty": "Nothing here",
+				"selected-empty": "Nothing here"
+			}
+		},
+		"ordered": {
+			"fixtures": ["ordered.html"],
+			"parts": ["root", "select", "option", "available", "available-title", "available-scroller", "available-list", "available-empty", "selected", "selected-title", "selected-scroller", "selected-list", "selected-empty", "buttons", "add", "add-all", "remove", "remove-all", "arrow", "disabled-button", "template", "template-item", "template-text", "template-match", "template-marker", "template-ghost", "available-item", "available-text", "selected-item", "selected-text", "chosen-option", "order", "up", "down", "available-number", "selected-number", "template-number", "enabled-button"],
+			"absent": ["disabled-select", "filter", "shown-available-empty", "shown-selected-empty"],
+			"classes": { "root": ["antilia-palette-ordered", "antilia-palette-numbered"] },
+			"lacks": { "root": ["antilia-palette-disabled"] },
+			"texts": {
+				"available-title": "Colours",
+				"selected-title": "Your order",
+				"chosen-option": "Yellow",
+				"selected-text": "Yellow",
+				"selected-number": "1.",
+				"available-number": "1.",
+				"up": "↑",
+				"down": "↓"
+			}
+		},
+		"disabled": {
+			"fixtures": ["disabled.html"],
+			"parts": ["root", "select", "option", "available", "available-title", "available-scroller", "available-list", "available-empty", "selected", "selected-title", "selected-scroller", "selected-list", "selected-empty", "buttons", "add", "add-all", "remove", "remove-all", "arrow", "disabled-button", "template", "template-item", "template-text", "template-match", "template-marker", "template-ghost", "available-item", "available-text", "selected-item", "selected-text", "chosen-option", "disabled-select", "disabled-item"],
+			"absent": ["enabled-button", "filter", "order", "shown-available-empty", "shown-selected-empty"],
+			"classes": { "root": ["antilia-palette-disabled"] },
+			"lacks": { "root": ["antilia-palette-ordered", "antilia-palette-numbered"] },
+			"texts": {
+				"available-title": "Available",
+				"selected-title": "Selected",
+				"available-empty": "Nothing here",
+				"selected-empty": "Nothing here"
+			}
+		},
+		"filtered": {
+			"fixtures": ["filtered.html"],
+			"parts": ["root", "select", "option", "available", "available-title", "available-scroller", "available-list", "available-empty", "selected", "selected-title", "selected-scroller", "selected-list", "selected-empty", "buttons", "add", "add-all", "remove", "remove-all", "arrow", "disabled-button", "template", "template-item", "template-text", "template-match", "template-marker", "template-ghost", "available-item", "available-text", "selected-item", "selected-text", "chosen-option", "filter", "enabled-button"],
+			"absent": ["disabled-select", "disabled-item", "order", "shown-available-empty", "shown-selected-empty"],
+			"lacks": { "root": ["antilia-palette-ordered", "antilia-palette-numbered", "antilia-palette-disabled"] },
+			"texts": { "available-text": "Panama", "selected-text": "Spain" }
+		},
+		"paged": {
+			"fixtures": ["paged.html"],
+			"parts": ["root", "select", "option", "available", "available-title", "available-scroller", "available-list", "available-empty", "selected", "selected-title", "selected-scroller", "selected-list", "selected-empty", "buttons", "add", "add-all", "remove", "remove-all", "arrow", "disabled-button", "template", "template-item", "template-text", "template-match", "template-marker", "template-ghost", "available-item", "available-text", "selected-item", "selected-text", "chosen-option", "filter", "enabled-button"],
+			"absent": ["disabled-select", "disabled-item", "order", "shown-available-empty", "shown-selected-empty"],
+			"lacks": { "root": ["antilia-palette-ordered", "antilia-palette-numbered", "antilia-palette-disabled"] }
+		},
+		"no-script": {
+			"fixtures": ["no-script.html"],
+			"parts": ["root", "select", "option", "available", "available-title", "available-scroller", "available-list", "available-empty", "selected", "selected-title", "selected-scroller", "selected-list", "selected-empty", "buttons", "add", "add-all", "remove", "remove-all", "arrow", "disabled-button", "template", "template-item", "template-text", "template-match", "template-marker", "template-ghost", "available-item", "available-text", "selected-item", "selected-text", "chosen-option", "enabled-button"],
+			"absent": ["order", "filter"],
+			"lacks": { "root": ["antilia-palette-ordered", "antilia-palette-numbered", "antilia-palette-disabled"] },
+			"styles": [
+				{
+					"sheet": "server/palette.css",
+					"media": "(scripting: none)",
+					"selector": ".antilia-palette > select.antilia-palette-native",
+					"declarations": { "position": "static", "opacity": "1", "pointer-events": "auto" }
+				},
+				{
+					"sheet": "server/palette.css",
+					"media": "(scripting: none)",
+					"selector": ".antilia-palette > .antilia-palette-side, .antilia-palette > .antilia-palette-buttons",
+					"declarations": { "display": "none" }
+				}
+			]
+		}
+	},
+	"events": []
+}

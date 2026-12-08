@@ -1,0 +1,16 @@
+page-title = Palette · Antilia Widgets
+unordered = Any order
+filterable = Show a filter
+skills = Skills
+ordered-title = The order matters
+ordered = Order matters
+numbered = Number the rows
+columns = Columns of the report
+many-title = Many choices
+countries = Countries
+match-title = How the filter matches
+match-hint = Type “gu” or “land” into the first three filters and “s ge” or “new” into the last: the parts of a name it matched are underlined. PaletteOptions::matches takes one of PaletteMatch.
+match-start = Starts with
+match-anywhere = Anywhere
+match-end = Ends with
+match-words = Starts of words

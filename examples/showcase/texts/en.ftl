@@ -183,6 +183,10 @@ demo-autocomplete-explanation-2 = The chosen values are chips in the theme's col
 demo-autocomplete-explanation-3 = Disabled, an auto-complete shows its values greyed out, without the x of the chips, and cannot be typed in; a form sending it leaves its values as they were.
 demo-date-picker-explanation-1 = The DatePicker of antilia-widgets takes a date, or a date with a time, from a calendar or typed into its field. The field writes the date as the page's language does, and reads it back typed so; the calendar names the months and the days in that language and starts the week on the first day of the region; the time has the region's clock, 24 hours or 12 with AM and PM. The input holds the value as ISO text, which the form posts and the server converts into a NaiveDate or a NaiveDateTime, checking the bounds the calendar keeps to.
 demo-date-picker-explanation-2 = Open the calendar with its button. The arrow keys move by a day or a week, Page Up and Page Down by a month, with Shift by a year, Enter chooses and Escape closes; the title shows the months of the year, and then the years. Choose another locale below to see the calendars change their first day of the week and their clock: the language of the page stays. Text that is no date is reported by the server, and the text below the form follows every change via Ajax.
+demo-palette-explanation-1 = Palette of antilia-widgets chooses several values out of many: the available ones on the left, the chosen ones on the right and arrows between them moving the highlighted ones, or all of them, from one side to the other. Click to highlight a choice, Ctrl or Shift with the click for several; a double click, Enter or dragging a choice to the other list moves it too. The available ones get a filter from eight choices on. The server draws the palette and Bails' own module moves the choices: the <select multiple> stays in the page, hidden, and holds the choice, so a form posts it as always and a handler of its change event is told via Ajax as with any select; without JavaScript the select shows.
+demo-palette-explanation-2 = When the order matters (ordered), the chosen ones keep the order they were chosen in and are moved up and down with the buttons next to them, with Alt and the arrow keys or by dragging them to their place; the form posts them in that order and the Vec keeps it. Untick the check box and the columns show in the order of the choices again. Untick the check box of the skills and they have no filter: it filters in the browser, over the choices the page holds, without asking the server. The columns' palette has titles of its own, and the other check box numbers its rows (numbered) or not. The text below the form follows every change via Ajax.
+demo-palette-explanation-3 = The countries are many choices, some 250: each list draws the first 30 rows and 30 more each time it is scrolled to its end, so a palette with thousands of choices opens as fast as one with ten. PaletteOptions::page_size changes how many, 0 draws them all. The filter searches all countries, drawn or not, and draws its matches from the first one; the arrow keys, Shift, Ctrl+A and «Add all» also reach the rows not drawn yet.
+demo-palette-explanation-4 = The filter matches anywhere in the names unless PaletteOptions::matches says otherwise: from their start, anywhere, at their end or at the start of their words, with PaletteMatch. The part of a name it matched is underlined.
 demo-labels-explanation-1 = A Label shows a value of the page's state in place of its element's body, always escaped: type a message with tags in it and show it, and the tags are text. A label's model is a closure over the state, so it follows every change; «Show» updates it via Ajax, and without JavaScript the page loads again with it.
 demo-labels-explanation-2 = A Label of a Text shows a text of the bundles in the page's language, with arguments, its plural chosen by the language's rules; one of a Number, a Date or a DateTime writes it as the page's locale does: change the language above. Its attributes follow the state too: the ticket's status sets its class and its tooltip.
 demo-links-explanation-1 = A Link runs a handler on the server when it is clicked. A handler that names the components to update updates just them via Ajax, as «Count via Ajax» does; one that names none, «Count, loading the page», has the browser load the page's new version whole. Without JavaScript both are followed as plain links to the page's version, and the page loads with the count.
@@ -538,6 +542,19 @@ autocomplete-team-placeholder = Add users by name
 autocomplete-countries-placeholder = Type a country
 autocomplete-nobody = nobody
 autocomplete-choices = Owner: { $owner }; team: { $team }; countries: { $countries }.
+
+# The Palette demo.
+palette-choices = Skills: { $skills }; columns: { $columns }.
+palette-countries-chosen = { $count } chosen: { $countries }.
+palette-columns-available = Columns left out
+palette-columns-selected = In the report
+column-name = Name
+column-email = Email
+column-phone = Phone
+column-city = City
+column-country = Country
+column-born = Born
+column-company = Company
 
 # The Labels demo.
 labels-escaped-title = Text from the state

@@ -1,0 +1,92 @@
+/*
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+.palette-demo__form {
+	display: grid;
+	gap: 16px;
+	/* one column as wide as the page, not as its widest content: a phone does not scroll sideways */
+	grid-template-columns: minmax(0, 1fr);
+}
+
+.palette-demo__form section {
+	padding: 16px;
+	border: 1px solid var(--border-color);
+	border-radius: var(--radius);
+	background: var(--surface);
+}
+
+.palette-demo__field {
+	display: grid;
+	gap: 6px;
+	font-size: 14px;
+}
+
+.palette-demo__field .antilia-palette {
+	display: grid;
+	width: 100%;
+	max-width: 720px;
+}
+
+/* the four ways of matching two by two, one above the other on narrow screens */
+.palette-demo__matches {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+	gap: 16px;
+}
+
+.palette-demo__hint {
+	margin: 0 0 12px;
+	font-size: 13px;
+	color: var(--muted, inherit);
+}
+
+.palette-demo__count {
+	margin: 10px 0 0;
+	font-size: 13px;
+	color: var(--muted, inherit);
+}
+
+.palette-demo__checks {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0 20px;
+}
+
+.palette-demo__check {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	margin-bottom: 12px;
+	font-size: 14px;
+	cursor: pointer;
+}
+
+.palette-demo__form > p {
+	margin: 0;
+}
+
+.palette-demo__send {
+	padding: 8px 18px;
+	border: 0;
+	border-radius: 999px;
+	background: var(--primary);
+	color: var(--on-primary, #fff);
+	font: inherit;
+	cursor: pointer;
+}
+
+.palette-demo__choices {
+	padding: 12px 16px;
+	border-left: 4px solid var(--accent, var(--primary));
+	background: var(--surface);
+}

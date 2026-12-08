@@ -13,8 +13,8 @@ use showcase::catalog::{Category, DEMOS, Demo, Status};
 use showcase::{
     AddressBookPage, AutocompletePage, BeanGridPage, DatePickerPage, DoubleSubmitPage, DownloadsPage, DropdownPage,
     FormsPage, HomePage, JsonGridPage, LANGUAGES, LabelsPage, LinksPage, ListsPage, LooksPage, LooksParams,
-    MasterDetailPage, MenusPage, ModalDialogPage, NotificationsPage, PanelsPage, PartialUpdatesPage, Place,
-    ResumableUploadPage, TabsPage, ThemeEditorPage, UploadPage, ValidationPage, WizardPage, app, texts,
+    MasterDetailPage, MenusPage, ModalDialogPage, NotificationsPage, PalettePage, PanelsPage, PartialUpdatesPage,
+    Place, ResumableUploadPage, TabsPage, ThemeEditorPage, UploadPage, ValidationPage, WizardPage, app, texts,
 };
 use site_bar::COOKIE;
 use tower_service::Service;
@@ -140,6 +140,7 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
             "notifications",
             "dropdown",
             "autocomplete",
+            "palette",
             "date-picker",
             "downloads",
             "upload",
@@ -190,7 +191,7 @@ async fn the_home_page_lists_every_demo_by_category() {
         }
     }
     tester
-        .assert_text("demo_count", "25")
+        .assert_text("demo_count", "26")
         .assert_text("look_count", "4")
         .assert_text("theme_count", "12")
         .assert_contains("<span class=\"index__name\">Dropdown</span></a>")
@@ -219,12 +220,12 @@ async fn the_details_of_a_demo_open_in_a_dialog() {
         .assert_contains("Dropdown and MultiDropdown of antilia-widgets are drop-downs")
         .assert_contains("href=\"/dropdown\"");
 
-    tester.click("categories:forms:demos:palette:details_open").await;
+    tester.click("categories:forms:demos:buttons:details_open").await;
     tester
-        .assert_text("details:details_title", "Palette")
+        .assert_text("details:details_title", "Buttons")
         .assert_text("details:details_badge", "Coming: its issue tells how far it is")
-        .assert_contains("See issue #403 &rarr;")
-        .assert_contains("href=\"https://github.com/reiern70/bails/issues/403\"");
+        .assert_contains("See issue #404 &rarr;")
+        .assert_contains("href=\"https://github.com/reiern70/bails/issues/404\"");
 }
 
 #[tokio::test]
@@ -368,8 +369,8 @@ async fn a_demo_links_its_neighbours_and_its_code_and_tells_what_it_is_about() {
 
     let tester = dates().await;
     tester
-        .assert_attribute("previous", "href", "/autocomplete")
-        .assert_text("previous", "‹ Autocomplete")
+        .assert_attribute("previous", "href", "/palette")
+        .assert_text("previous", "‹ Palette")
         .assert_attribute("next", "href", "/downloads")
         .assert_text("next", "Downloads ›");
 
@@ -442,6 +443,83 @@ async fn a_unit_is_chosen_in_a_dialog() {
         "unit",
         "Unit of measure: Kilowatt-hour (kWh): 1,000 watt-hours, for the electricity a home or a business uses",
     );
+}
+
+async fn palettes() -> Tester {
+    let mut tester = showcase();
+    tester.start::<PalettePage>(()).await;
+    tester.assert_status(StatusCode::OK);
+    tester
+}
+
+#[tokio::test]
+async fn the_palettes_are_told_below_the_form_and_sent() {
+    let mut tester = palettes().await;
+    tester
+        .assert_text("choices", "Skills: Rust, Bails; columns: Name, Country, Email.")
+        .assert_text("form:countries_chosen", "3 chosen: Germany, Spain, Uruguay.")
+        .assert_attribute("previous", "href", "/autocomplete")
+        .assert_attribute("next", "href", "/date-picker")
+        .assert_contains(">Columns left out<")
+        .assert_contains(">In the report<");
+    let disabled = tester
+        .element("form:disabled")
+        .expect("the disabled one")
+        .html()
+        .to_owned();
+    assert!(disabled.contains("antilia-palette-disabled"), "{disabled}");
+
+    // The columns in the order sent; unordered, in the order of the choices again.
+    tester
+        .fire_with("form:columns", "change", &[("columns", "email"), ("columns", "name")])
+        .await;
+    tester
+        .assert_updated("choices")
+        .assert_text("choices", "Skills: Rust, Bails; columns: Email, Name.");
+    tester.fire_with("form:ordered", "change", &[]).await;
+    tester
+        .assert_updated("form:columns")
+        .assert_text("choices", "Skills: Rust, Bails; columns: Name, Email.");
+    let columns = tester.element("form:columns").expect("the columns").html().to_owned();
+    assert!(!columns.contains("antilia-palette-ordered"), "{columns}");
+
+    // No filter for the skills once the check box says so.
+    assert!(
+        tester
+            .element("form:skills")
+            .expect("the skills")
+            .html()
+            .contains("antilia-palette-filter")
+    );
+    tester.fire_with("form:filterable", "change", &[]).await;
+    tester.assert_updated("form:skills");
+    assert!(
+        !tester
+            .element("form:skills")
+            .expect("the skills")
+            .html()
+            .contains("antilia-palette-filter")
+    );
+
+    tester
+        .fire_with("form:countries", "change", &[("countries", "UY")])
+        .await;
+    tester.assert_text("form:countries_chosen", "1 chosen: Uruguay.");
+
+    tester
+        .form("form")
+        .select_many("skills", &["css", "sql"])
+        .submit_with("send")
+        .await;
+    tester.assert_contains("Sent: Skills: CSS, SQL; columns: Name, Email.");
+
+    let mut tester = showcase();
+    tester.set_header(ACCEPT_LANGUAGE, "fr");
+    tester.start::<PalettePage>(()).await;
+    tester
+        .assert_contains("<title>Palette · Antilia Widgets</title>")
+        .assert_contains(">Dans n’importe quel ordre<")
+        .assert_text("form:countries_chosen", "3 choisis : Allemagne, Espagne, Uruguay.");
 }
 
 #[tokio::test]
