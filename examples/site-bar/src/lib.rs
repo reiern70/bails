@@ -1,11 +1,11 @@
 //! The bar the examples' site puts on top of every example it serves (#222), and the look a visitor chose for all of
 //! them. It is not an example of its own.
 //!
-//! The site serves each example at a host of its own, `crud.bails.<domain>`, and their index at `bails.<domain>`
-//! (#175). A visitor chooses a theme and a look on the index or in any example's bar. The choice is kept in one
-//! cookie, [`COOKIE`], on `bails.<domain>` and the hosts under it, so it follows the visitor from host to host. The
-//! cookie's value is a [`SiteLook`]: a theme and a look, each from a fixed list. It holds nothing about the visitor,
-//! and a value that is not one of those is read as the default.
+//! The site serves each example at a host of its own, `crud.bails.<domain>`, and the showcase, which links them, at
+//! `bails.<domain>` (#175, #505). A visitor chooses a theme and a look in the showcase or in any example's bar. The
+//! choice is kept in one cookie, [`COOKIE`], on `bails.<domain>` and the hosts under it, so it follows the visitor from
+//! host to host. The cookie's value is a [`SiteLook`]: a theme and a look, each from a fixed list. It holds nothing
+//! about the visitor, and a value that is not one of those is read as the default.
 //!
 //! The site gives each example a [`SiteIndex`], the domain it was configured with, never one a request brings.
 //!
@@ -19,7 +19,7 @@
 //! The bar's last choice is the language (#224), one of [`LANGUAGES`], which the application keeps with
 //! [`EventContext::set_language`](bails::EventContext::set_language). On the site it is kept in a cookie of its own,
 //! [`LANGUAGE_COOKIE`], with the same domain and rules as the look's ([`SiteIndex::language_cookie`]), so the language
-//! chosen on the index or in any example follows the visitor too. The bar's texts are in `texts/`, in the four
+//! chosen in the showcase or in any example follows the visitor too. The bar's texts are in `texts/`, in the four
 //! languages, which an application adds to its own with [`SiteBarTextsExt::site_bar_texts`].
 
 use std::sync::Arc;
@@ -149,7 +149,7 @@ impl SiteLook {
     }
 }
 
-/// Where the examples' index is, as the site is configured: the host that answers with the index, such as
+/// Where the examples' index is, as the site is configured: the host that answers with the showcase, such as
 /// `bails.example.com`, or `localhost:3000` on a developer's computer. Each example is at a host under it. The site
 /// puts it into every request of its examples ([`AppBuilder::extension`](bails::AppBuilder::extension)).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -251,6 +251,11 @@ impl SiteIndex {
         )
     }
 }
+
+/// The site's other examples, by their hosts' first labels, which the showcase links from its home at their hosts
+/// under the [`SiteIndex`] (#505). The site puts it into every request of the showcase.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SiteExamples(pub &'static [&'static str]);
 
 /// The bar's style sheet.
 pub static BAR_CSS: Asset = Asset::new("site-bar/bar.css", "text/css; charset=utf-8", include_bytes!("bar.css"));

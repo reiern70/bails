@@ -2,6 +2,8 @@
 
 use std::future::poll_fn;
 
+use antilia_widgets::crud::{DELETE_ACTION, EDIT_ACTION, NEW_ACTION};
+use antilia_widgets::table::ACTION_EVENT;
 use bails::{App, Body, Mode};
 use bails_test::{StatusCode, Tester};
 use http::header::{ACCEPT_LANGUAGE, CONTENT_DISPOSITION};
@@ -9,10 +11,10 @@ use http::{Method, Request};
 use http_body_util::BodyExt;
 use showcase::catalog::{Category, DEMOS, Demo, Status};
 use showcase::{
-    AutocompletePage, DatePickerPage, DoubleSubmitPage, DownloadsPage, DropdownPage, FormsPage, HomePage, LANGUAGES,
-    LabelsPage, LinksPage, ListsPage, LooksPage, LooksParams, MenusPage, ModalDialogPage, NotificationsPage,
-    PalettePage, PanelsPage, PartialUpdatesPage, Place, ResumableUploadPage, TabsPage, ThemeEditorPage, UploadPage,
-    ValidationPage, WizardPage, app, texts,
+    AddressBookPage, AutocompletePage, BeanGridPage, DatePickerPage, DoubleSubmitPage, DownloadsPage, DropdownPage,
+    FormsPage, HomePage, JsonGridPage, LANGUAGES, LabelsPage, LinksPage, ListsPage, LooksPage, LooksParams,
+    MasterDetailPage, MenusPage, ModalDialogPage, NotificationsPage, PalettePage, PanelsPage, PartialUpdatesPage,
+    Place, ResumableUploadPage, TabsPage, ThemeEditorPage, UploadPage, ValidationPage, WizardPage, app, texts,
 };
 use site_bar::COOKIE;
 use tower_service::Service;
@@ -131,6 +133,10 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
     assert_eq!(
         shown,
         [
+            "address-book",
+            "json-grid",
+            "bean-grid",
+            "master-detail",
             "notifications",
             "dropdown",
             "autocomplete",
@@ -185,7 +191,7 @@ async fn the_home_page_lists_every_demo_by_category() {
         }
     }
     tester
-        .assert_text("demo_count", "22")
+        .assert_text("demo_count", "26")
         .assert_text("look_count", "4")
         .assert_text("theme_count", "12")
         .assert_contains("<span class=\"index__name\">Dropdown</span>")
@@ -368,7 +374,9 @@ async fn a_demo_links_its_neighbours_and_its_code_and_tells_what_it_is_about() {
         .assert_text("next", "Downloads ›");
 
     let tester = toasts().await;
-    tester.assert_not_contains("bails:path=\"previous\"");
+    tester
+        .assert_attribute("previous", "href", "/master-detail")
+        .assert_text("previous", "‹ Master and Detail");
     let tester = team().await;
     tester
         .assert_attribute("next", "href", "/theme-editor")
@@ -2200,4 +2208,469 @@ async fn an_ajax_answer_brings_the_components_named_alone() {
         .assert_updated("details")
         .assert_visible("details")
         .assert_text("details_switch", "Hide the details");
+}
+
+/// The keys of the rows the table at `table` shows, in their order.
+fn row_keys(tester: &Tester, table: &str) -> Vec<u32> {
+    let row = format!("<tr id=\"bails-{table}-row-");
+    let html = tester.html();
+    html.match_indices(&row)
+        .map(|(at, _)| {
+            let rest = &html[at + row.len()..];
+            rest[..rest.find('"').expect("the row's id ends")]
+                .parse()
+                .expect("a key")
+        })
+        .collect()
+}
+
+/// The keys of the rows Bails' table of the Bean grid shows, in their order.
+fn bean_keys(tester: &Tester) -> Vec<u32> {
+    const ROW: &str = "bails:path=\"grid:table:rows:";
+    let html = tester.html();
+    html.match_indices(ROW)
+        .filter_map(|(at, _)| {
+            let rest = &html[at + ROW.len()..];
+            rest[..rest.find('"').expect("the path ends")].parse().ok()
+        })
+        .collect()
+}
+
+async fn grid_act(tester: &mut Tester, action: &str, key: &str) {
+    tester
+        .fire_with("users:table", ACTION_EVENT, &[("action", action), ("key", key)])
+        .await;
+}
+
+#[tokio::test]
+async fn the_json_grid_sorts_pages_and_finds_the_users_with_their_footer() {
+    let mut tester = showcase();
+    tester.start::<JsonGridPage>(()).await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_contains("Showing 1 to 25 of")
+        .assert_contains("Average age ")
+        .assert_contains("data-antilia-copy-on=\"dblclick\"")
+        .assert_contains("<b>Home:</b>");
+    assert_eq!(row_keys(&tester, "users:table").len(), 25);
+
+    grid_act(&mut tester, "_bails-sort:last_name", "").await;
+    assert!(tester.html().contains("<b>Alvarez</b>"));
+    grid_act(&mut tester, "_bails-sort:last_name", "").await;
+    assert!(tester.html().contains("<b>Zimmermann</b>"));
+    assert!(!tester.html().contains("<b>Alvarez</b>"));
+    grid_act(&mut tester, "_bails-next", "").await;
+    tester.assert_contains("Showing 26 to 50 of");
+    grid_act(&mut tester, "_bails-sort:city", "").await;
+    tester.assert_status(StatusCode::NOT_FOUND);
+
+    let mut tester = showcase();
+    tester.start::<JsonGridPage>(()).await;
+    tester
+        .form("users:table:crud_search:search")
+        .fill("text", "yusuf")
+        .submit_with("find")
+        .await;
+    let found = row_keys(&tester, "users:table");
+    assert!(!found.is_empty());
+    let html = tester.html();
+    assert_eq!(html.matches("<td>Yusuf</td>").count(), found.len().min(25));
+    assert!(html.contains(" users</td>") || html.contains("1 user</td>"));
+}
+
+#[tokio::test]
+async fn the_json_grid_chooses_its_rows_a_page_and_selects_every_user_from_its_navigation() {
+    let mut tester = showcase();
+    tester.start::<JsonGridPage>(()).await;
+    tester
+        .assert_contains("<span>Rows per page</span>")
+        .assert_contains("data-dt-body-height=\"800px\"")
+        .assert_contains("class=\"ant-data-table-navigation-prefix\"")
+        .assert_contains("data-dt-action=\"antilia-crud-new\" title=\"New user\"");
+    tester
+        .fire_with(
+            "users:table",
+            ACTION_EVENT,
+            &[
+                ("action", antilia_widgets::table::ROWS_PER_PAGE_ACTION),
+                ("value", "50"),
+            ],
+        )
+        .await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_contains("Showing 1 to 50 of");
+    assert_eq!(row_keys(&tester, "users:table").len(), 50);
+
+    grid_act(&mut tester, "_antilia-select-page", "").await;
+    tester
+        .assert_contains("All 50 rows on this page are selected.")
+        .assert_contains("50 selected</span>");
+    grid_act(&mut tester, "_antilia-select-all", "").await;
+    tester.assert_contains("rows are selected.");
+    grid_act(&mut tester, "_antilia-clear-selection", "").await;
+    tester.assert_not_contains("ant-data-table-selection-count");
+}
+
+#[tokio::test]
+async fn the_json_grids_options_place_its_navigation_and_choose_its_selection_and_body() {
+    let mut tester = showcase();
+    tester.start::<JsonGridPage>(()).await;
+    tester
+        .assert_contains("<option value=\"top\" selected>top</option>")
+        .assert_contains("<option value=\"many\" selected>many rows</option>")
+        .assert_contains("<option value=\"pixels\" selected>pixels</option>")
+        .assert_contains("value=\"800\"")
+        .assert_contains("data-dt-action=\"slow\" title=\"A slow action, taking two seconds\"");
+    assert_eq!(tester.html().matches("ant-data-table-page-size").count(), 1);
+
+    tester
+        .fire_with("options:navigation", "change", &[("navigation", "both")])
+        .await;
+    tester.assert_status(StatusCode::OK).assert_updated("users");
+    assert_eq!(tester.html().matches("ant-data-table-page-size").count(), 2);
+
+    let first = row_keys(&tester, "users:table")[0].to_string();
+    grid_act(&mut tester, "_antilia-select", &first).await;
+    tester.assert_contains("1 selected</span>");
+    tester
+        .fire_with("options:count", "change", &[("count", "count-hidden")])
+        .await;
+    tester.assert_not_contains("ant-data-table-selection-count");
+    tester
+        .fire_with("options:selection", "change", &[("selection", "none")])
+        .await;
+    tester.assert_not_contains("ant-data-table-selection\"");
+    tester
+        .fire_with("options:selection", "change", &[("selection", "one")])
+        .await;
+    tester
+        .fire_with("options:count", "change", &[("count", "count-shown")])
+        .await;
+    tester.assert_not_contains("ant-data-table-selection-count");
+
+    tester.fire_with("options:unit", "change", &[("unit", "parent")]).await;
+    tester
+        .assert_updated("options:body_height")
+        .assert_contains("data-dt-body-height=\"100%\"")
+        .assert_contains("ant-dataview-sized");
+    tester
+        .fire_with("options:body_height", "change", &[("body_height", "-1")])
+        .await;
+    tester.assert_not_contains("data-dt-body-height");
+    tester.fire_with("options:unit", "change", &[("unit", "window")]).await;
+    tester
+        .assert_contains("data-dt-body-height=\"100vh\"")
+        .assert_not_contains("ant-dataview-sized");
+    tester
+        .fire_with("options:body_height", "change", &[("body_height", "100000")])
+        .await;
+    tester.assert_contains("data-dt-body-height=\"100vh\"");
+    tester.fire_with("options:unit", "change", &[("unit", "inches")]).await;
+    tester.assert_contains("data-dt-body-height=\"100vh\"");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_json_grids_slow_action_tells_it_is_done() {
+    let mut tester = showcase();
+    tester.start::<JsonGridPage>(()).await;
+    grid_act(&mut tester, "slow", "").await;
+    tester.assert_status(StatusCode::OK);
+    assert!(told(&tester, "The slow action is done."), "{:?}", shown(&tester));
+}
+
+#[tokio::test]
+async fn the_json_grid_adds_edits_and_deletes_a_user_in_its_dialogs() {
+    let mut tester = showcase();
+    tester.start::<JsonGridPage>(()).await;
+    grid_act(&mut tester, NEW_ACTION, "").await;
+    tester.assert_text("users:edit:title", "New user");
+    tester
+        .form("users:edit:form")
+        .fill("fields:first_name", "<b>Quillon</b>")
+        .fill("fields:last_name", "Jsongrid")
+        .select("fields:country", "DE")
+        .fill("fields:city", "Leipzig")
+        .fill("fields:address", "1 Mill Lane")
+        .submit_with("save")
+        .await;
+    assert!(
+        shown(&tester).iter().any(|text| text.contains("was added")),
+        "{:?}",
+        shown(&tester)
+    );
+
+    tester
+        .form("users:table:crud_search:search")
+        .fill("text", "jsongrid")
+        .submit_with("find")
+        .await;
+    let keys = row_keys(&tester, "users:table");
+    assert_eq!(keys.len(), 1);
+    tester
+        .assert_contains("&lt;b&gt;Quillon&lt;/b&gt;")
+        .assert_not_contains("<b>Quillon</b>")
+        .assert_contains("1 Mill Lane, Leipzig, Germany")
+        .assert_contains("1 user");
+    let key = keys[0].to_string();
+
+    grid_act(&mut tester, EDIT_ACTION, &key).await;
+    tester
+        .assert_text("users:edit:title", "Edit user")
+        .assert_value("users:edit:form:fields:city", "Leipzig");
+    tester
+        .form("users:edit:form")
+        .fill("fields:city", &"x".repeat(61))
+        .submit_with("save")
+        .await;
+    tester.assert_attribute("users:edit:form:fields:city", "aria-invalid", "true");
+    tester
+        .form("users:edit:form")
+        .fill("fields:city", "Bergen")
+        .select("fields:country", "NO")
+        .submit_with("save")
+        .await;
+    tester.assert_contains("1 Mill Lane, Bergen, Norway");
+
+    grid_act(&mut tester, DELETE_ACTION, &key).await;
+    tester.form("users:delete:confirm").submit_with("yes").await;
+    assert!(
+        shown(&tester).iter().any(|text| text.contains("was deleted")),
+        "{:?}",
+        shown(&tester)
+    );
+    assert!(row_keys(&tester, "users:table").is_empty());
+}
+
+#[tokio::test]
+async fn the_bean_grid_renders_each_cell_as_a_component_and_edits_in_its_dialogs() {
+    let mut tester = showcase();
+    tester.start::<BeanGridPage>(()).await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_contains("Showing 1 to 25 of");
+    let first = format!("grid:table:rows:{}", bean_keys(&tester)[0]);
+    tester
+        .assert_attribute(&format!("{first}:phones:home"), "data-antilia-copy-on", "dblclick")
+        .assert_contains("aria-label=\"Edit Alba ");
+    assert!(!open(&tester, "user_dialog"));
+
+    tester.click("grid:table:top:headers:last_name").await;
+    tester.assert_updated("grid:table");
+    tester.click("grid:table:top:navigation:next").await;
+    tester.assert_contains("Showing 26 to 50 of");
+
+    tester.click("add").await;
+    assert!(open(&tester, "user_dialog"));
+    tester.assert_text("user_dialog:user_title", "New user");
+    tester
+        .form("user_dialog:user_form")
+        .fill("first_name", "Ottilie")
+        .fill("last_name", "Beangrid")
+        .select("country", "FR")
+        .fill("city", "Nantes")
+        .fill("address", "<script>x</script>")
+        .submit_with("save")
+        .await;
+    assert!(!open(&tester, "user_dialog"));
+    assert!(notifications(&tester).contains("Ottilie Beangrid was added."));
+
+    tester.form("search").fill("text", "beangrid").submit_with("find").await;
+    tester.assert_updated("grid");
+    let keys = bean_keys(&tester);
+    assert_eq!(keys.len(), 1);
+    tester.assert_contains("&lt;script&gt;x&lt;/script&gt;, Nantes, France");
+    let row = format!("grid:table:rows:{}", keys[0]);
+
+    tester.click(&format!("{row}:last_name:link")).await;
+    assert!(open(&tester, "user_dialog"));
+    tester
+        .assert_text("user_dialog:user_title", "Edit user")
+        .assert_value("user_dialog:user_form:city", "Nantes");
+    tester
+        .form("user_dialog:user_form")
+        .fill("address", "3 Garden Row")
+        .submit_with("save")
+        .await;
+    assert!(notifications(&tester).contains("Ottilie Beangrid was saved."));
+    tester.assert_contains("3 Garden Row, Nantes, France");
+
+    tester.click(&format!("{row}:actions:delete")).await;
+    assert!(open(&tester, "delete_dialog"));
+    tester.assert_text("delete_dialog:question", "Delete Ottilie Beangrid?");
+    tester.click("delete_dialog:confirm").await;
+    assert!(notifications(&tester).contains("Ottilie Beangrid was deleted."));
+    assert!(bean_keys(&tester).is_empty());
+}
+
+/// The keys of the rows Bails' table of the master and detail page shows, in their order.
+fn resident_keys(tester: &Tester) -> Vec<u32> {
+    const ROW: &str = "bails:path=\"tables:users:rows:";
+    let html = tester.html();
+    html.match_indices(ROW)
+        .filter_map(|(at, _)| {
+            let rest = &html[at + ROW.len()..];
+            rest[..rest.find('"').expect("the path ends")].parse().ok()
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn the_master_shows_the_users_of_the_country_chosen_in_the_detail_and_all_again() {
+    let mut tester = showcase();
+    tester.start::<MasterDetailPage>(()).await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_text("tables:users_title", "All users")
+        .assert_contains("Showing 1 to 10 of 12")
+        .assert_contains("aria-label=\"Show the users in Canada\"");
+    assert_eq!(resident_keys(&tester).len(), 10);
+
+    tester
+        .fire_with("tables:countries", ACTION_EVENT, &[("action", "choose"), ("key", "CA")])
+        .await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_text("tables:users_title", "Users in Canada")
+        .assert_contains("aria-pressed=\"true\"");
+    let canadians = resident_keys(&tester);
+    assert_eq!(canadians.len(), 10);
+    tester.assert_text(&format!("tables:users:rows:{}:number", canadians[0]), "1");
+
+    tester
+        .fire_with("tables:countries", ACTION_EVENT, &[("action", "choose"), ("key", "CA")])
+        .await;
+    tester
+        .assert_text("tables:users_title", "All users")
+        .assert_not_contains("aria-pressed=\"true\"");
+
+    tester
+        .fire_with("tables:countries", ACTION_EVENT, &[("action", "choose"), ("key", "XX")])
+        .await;
+    tester.assert_status(StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn the_master_and_detail_take_the_width_and_the_layout_chosen() {
+    let mut tester = showcase();
+    tester.start::<MasterDetailPage>(()).await;
+    tester.assert_attribute(
+        "tables",
+        "class",
+        "master-detail__tables master-detail--stacked master-detail--parent",
+    );
+    tester
+        .form("options")
+        .select("layout", "sideBySide")
+        .select("width", "content")
+        .submit()
+        .await;
+    tester.assert_attribute(
+        "tables",
+        "class",
+        "master-detail__tables master-detail--sideBySide master-detail--content",
+    );
+}
+
+const COUNTRY_DE: &str = "filters:facets:country:collapsible:values:DE:chosen";
+
+async fn tick(tester: &mut Tester, path: &str, checked: bool) {
+    let name = path.strip_prefix("filters:facets:").expect("a check box of the facets");
+    let fields: &[(&str, &str)] = if checked { &[(name, "on")] } else { &[] };
+    tester.fire_with(path, "change", fields).await;
+}
+
+#[tokio::test]
+async fn the_address_book_counts_by_facets_and_chips_what_is_chosen() {
+    let mut tester = showcase();
+    tester.start::<AddressBookPage>(()).await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_text("summary:count", "2,500 of 2,500 contacts")
+        .assert_text("filters:facets:country:collapsible:values:DE:count", "285")
+        .assert_text("filters:facets:country:collapsible:more", "12 more: find them above")
+        .assert_contains("May 21, 1973")
+        .assert_not_contains("bails:path=\"summary:chips:");
+    assert_eq!(row_keys(&tester, "table").len(), 25);
+
+    tick(&mut tester, COUNTRY_DE, true).await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_text("summary:count", "285 of 2,500 contacts")
+        .assert_text("filters:facets:country:collapsible:values:US:count", "262")
+        .assert_text("summary:chips:0-DE:value", "Germany")
+        .assert_attribute("summary:chips:0-DE:remove", "aria-label", "Remove Germany")
+        .assert_contains("Country (1)");
+
+    tester.click("summary:chips:0-DE:remove").await;
+    tester
+        .assert_text("summary:count", "2,500 of 2,500 contacts")
+        .assert_not_contains("bails:path=\"summary:chips:");
+}
+
+#[tokio::test]
+async fn a_value_found_is_chosen_and_the_eraser_and_clear_all_clear_the_filters() {
+    let mut tester = showcase();
+    tester.start::<AddressBookPage>(()).await;
+    let find = "filters:facets:profession:collapsible:find";
+    tester
+        .fire_with(find, "change", &[("profession:collapsible:find", "PILOT")])
+        .await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_text("summary:chips:2-PILOT:value", "Pilot")
+        .assert_contains("Profession (1)");
+    tester
+        .fire_with(find, "change", &[("profession:collapsible:find", "ASTRONAUT")])
+        .await;
+    tester.assert_not_contains("summary:chips:2-ASTRONAUT");
+
+    tick(&mut tester, COUNTRY_DE, true).await;
+    tester.assert_contains("Country (1)");
+    tester.click("filters:facets:country:collapsible:actions:clear").await;
+    tester
+        .assert_not_contains("Country (1)")
+        .assert_contains("Profession (1)");
+    tester.click("filters:clear_all").await;
+    tester
+        .assert_text("summary:count", "2,500 of 2,500 contacts")
+        .assert_not_contains("Profession (1)");
+}
+
+#[tokio::test]
+async fn the_address_book_searches_sorts_shows_a_card_and_saves_a_vcard() {
+    let mut tester = showcase();
+    tester.start::<AddressBookPage>(()).await;
+    tester
+        .fire_with("search:text", "input", &[("text", "dario.alvarez102")])
+        .await;
+    tester.assert_text("summary:count", "1 of 2,500 contacts");
+    assert_eq!(row_keys(&tester, "table"), [102]);
+
+    tester
+        .fire_with("table", ACTION_EVENT, &[("action", "card"), ("key", "102")])
+        .await;
+    tester
+        .assert_text("card_dialog:card_title", "Dario Alvarez")
+        .assert_text("card_dialog:lives", "Leipzig, Germany")
+        .assert_attribute("card_dialog:email", "href", "mailto:dario.alvarez102@example.com")
+        .assert_attribute("card_dialog:phone", "href", "tel:+89-525-5681");
+
+    tester
+        .fire_with("table", ACTION_EVENT, &[("action", "vcard"), ("key", "102")])
+        .await;
+    tester.assert_status(StatusCode::OK);
+    tester
+        .fire_with("table", ACTION_EVENT, &[("action", "card"), ("key", "103")])
+        .await;
+    tester.assert_status(StatusCode::NOT_FOUND);
+
+    let mut tester = showcase();
+    tester.start::<AddressBookPage>(()).await;
+    tester
+        .fire_with("table", ACTION_EVENT, &[("action", "_bails-sort:born"), ("key", "")])
+        .await;
+    tester
+        .assert_contains(", 1955 <small")
+        .assert_contains("Showing 1 to 25 of 2500");
 }

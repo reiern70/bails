@@ -205,7 +205,7 @@ fn weekdays() -> RepeatingView<View> {
 }
 
 /// Asks for the style sheets of Advanced Widgets' data table, whose classes Bails' table writes; it writes nothing.
-struct TableStyles;
+pub struct TableStyles;
 
 impl<S> Component<S> for TableStyles {
     fn render(&self, _markup: &Markup, _state: &S, _cx: &mut RenderContext<'_>) -> Result<()> {

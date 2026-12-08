@@ -1,0 +1,9 @@
+page-title = JSON Grid · Antilia Widgets
+users-edit-form-fields-first_name-label = First name
+users-edit-form-fields-last_name-label = Last name
+users-edit-form-fields-country-label = Country
+users-edit-form-fields-city-label = City
+users-edit-form-fields-address-label = Address
+antilia-crud-new-title = New user
+antilia-crud-edit-title = Edit user
+antilia-crud-delete-title = Delete user

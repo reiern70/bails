@@ -21,6 +21,13 @@ antilia-table-last = Ir a última página
 antilia-table-select-row = Seleccionar la fila
 antilia-table-select-page = Seleccionar todas las filas de esta página
 antilia-table-more = Mostrar más
+antilia-table-page = Ir a la página { $page }
+antilia-table-rows-per-page = Filas por página
+antilia-table-selected-count = { $count } seleccionados
+antilia-table-clear-selection = Quitar la selección
+antilia-table-page-selected = Las { $count } filas de esta página están seleccionadas.
+antilia-table-select-all = Seleccionar las { $total } filas
+antilia-table-all-selected = Las { $total } filas están seleccionadas.
 
 ## The drop-down (#64).
 

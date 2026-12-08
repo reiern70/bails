@@ -208,7 +208,7 @@ use std::sync::Arc;
 use bails::asset::Asset;
 use bails::data::{KeyOf, Records, Versioned, Written};
 use bails::form::{FeedbackPanel, Field, FormHandler, FormPart, Level, Submitter, ValidationError, Validator};
-use bails::table::TableState;
+
 use bails::{
     Announcement, Answer, Args, BoxFuture, Button, Child, Component, ComponentPath, Container, EachChild, Error,
     ErrorKind, Event, EventContext, Form, Head, HtmlWriter, Keyed, Lens, Link, Markup, Model, PageContext, Params,
@@ -218,7 +218,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::dialog::{Dialog, DialogSize, DialogState};
 use crate::look::{self, Look, Part, WidgetLook};
-use crate::table::{self, AntiliaTable, Column, Extras, Reading, TableData};
+use crate::table::{self, AntiliaTable, Column, Extras, PLUS, Reading, TableData, TableState, ToolbarAction};
 use crate::{NotifyExt, assets};
 
 #[bails::template("crud.html")]
@@ -234,6 +234,9 @@ pub(crate) static CRUD_CSS: Asset = Asset::new(
 
 /// The panel's parts, its children.
 const TOOLBAR: &str = "toolbar";
+/// The search in the table's navigation, the table's child ([`Crud::in_navigation`]), and its element.
+const SEARCH: &str = "crud_search";
+const PREFIX: &str = "prefix";
 const MESSAGES: &str = "messages";
 const TABLE: &str = "table";
 const EDIT: &str = "edit";
@@ -242,6 +245,9 @@ const DELETE: &str = "delete";
 /// The form of the dialog that edits, the dialog's child, and the place of its fields, the form's.
 const EDIT_FORM: &str = "form";
 const FIELDS: &str = "fields";
+
+/// The table's action in its navigation that creates a record ([`Crud::in_navigation`]).
+pub const NEW_ACTION: &str = "antilia-crud-new";
 
 /// The row's action of the data table that edits its record, and the text of its button.
 pub const EDIT_ACTION: &str = "antilia-crud-edit";
@@ -273,7 +279,7 @@ const QUESTION: &str = "antilia-crud-delete-question";
 
 /// The markup of the panel's part `id`.
 fn part_markup(id: &str) -> &'static Markup {
-    <CrudView<(), (), (), ()> as Template>::markup()
+    <CrudView<(), (), (), (), ()> as Template>::markup()
         .find(id)
         .unwrap_or_else(|| panic!("crud.html has no `{id}`"))
 }
@@ -355,7 +361,8 @@ impl<R> CrudState<R> {
         Self::default()
     }
 
-    /// The table's page, sort and search, which Bails' table and the data table of Advanced Widgets share.
+    /// The table's page, sort and search, which Bails' table and the data table of Advanced Widgets share, with the
+    /// rows selected and the rows a page shows as the user chose them.
     pub fn table(&self) -> &TableState<String> {
         &self.table
     }
@@ -454,6 +461,7 @@ pub struct Crud<T, P: Records, K = ()> {
     table: AntiliaTable<T, P::Row, String, PartColumns<K>>,
     parts: Arc<K>,
     per_page: u64,
+    in_navigation: bool,
     size: DialogSize,
     describe: Option<Box<Describe<P::Row>>>,
     validators: Vec<Box<dyn Validator<P::Row>>>,
@@ -490,6 +498,7 @@ where
             table,
             parts,
             per_page: ROWS_PER_PAGE,
+            in_navigation: false,
             size: DialogSize::Medium,
             describe: None,
             validators: Vec::new(),
@@ -512,6 +521,7 @@ impl<T, P: Records, K> Crud<T, P, K> {
             table: self.table.columns(PartColumns(Arc::clone(&parts))),
             parts,
             per_page: self.per_page,
+            in_navigation: self.in_navigation,
             size: self.size,
             describe: self.describe,
             validators: self.validators,
@@ -550,6 +560,16 @@ impl<T, P: Records, K> Crud<T, P, K> {
         T: 'static,
     {
         self.look = Arc::new(WidgetLook::of(look));
+        self
+    }
+
+    /// The panel's table as `configure` makes it: with the rows a page shows chosen by the user, its navigation at the
+    /// bottom, its rows selected, as [`AntiliaTable`]'s builders do.
+    pub fn table<C>(mut self, configure: C) -> Self
+    where
+        C: FnOnce(AntiliaTable<T, P::Row, String, PartColumns<K>>) -> AntiliaTable<T, P::Row, String, PartColumns<K>>,
+    {
+        self.table = configure(self.table);
         self
     }
 
@@ -668,8 +688,8 @@ where
     }
 }
 
-/// The columns of the panel's parts, for its [`AntiliaTable`].
-struct PartColumns<K>(Arc<K>);
+/// The columns of a panel's table, its parts', which [`Crud::table`] gives its [`AntiliaTable`] with.
+pub struct PartColumns<K>(Arc<K>);
 
 impl<R: 'static, K: EachChild<dyn CrudPart<R>>> EachChild<Column<R>> for PartColumns<K> {
     fn each_child<'a>(&'a self, visit: &mut dyn FnMut(&'static str, &'a Column<R>)) {
@@ -862,6 +882,45 @@ where
         Ok(())
     }
 
+    /// Shows the search and «New» in the table's navigation, as Advanced Widgets' grids do, and not in a toolbar above
+    /// it: the search before the paging, «New» an icon among the table's actions.
+    pub fn in_navigation(mut self) -> Self {
+        let state = Arc::clone(&self.state);
+        self.in_navigation = true;
+        let new = ToolbarAction::new(NEW_ACTION, "antilia-crud-new-title", PLUS);
+        self.table = self
+            .table
+            .toolbar_action(new, move |state_: &mut T, cx: &mut EventContext<'_>| {
+                let crud = ancestor(cx.path(), 1);
+                open_new(&*state, state_, cx, &crud);
+            });
+        self
+    }
+
+    /// The search in the table's navigation.
+    fn prefix(&self) -> impl Component<T> + '_ {
+        let search = Arc::clone(&self.state);
+        Container::new(crud_view::Prefix {
+            search: Form::new(crud_view::prefix::Search {
+                text: TextField::new(Within::new(
+                    &self.state,
+                    |crud| Some(&crud.search),
+                    |crud| Some(&mut crud.search),
+                )),
+                find: look::dressed(Button::new(|_: &mut T, _: &mut EventContext<'_>| {}), &[Part::BUTTON]),
+            })
+            .independent()
+            .on_submit(move |state: &mut T, cx: &mut EventContext<'_>| {
+                if let Some(crud) = search.get_mut(state) {
+                    let text = crud.search.trim().to_owned();
+                    crud.table.set_filter(text);
+                }
+                let crud = ancestor(cx.path(), 3);
+                refresh(cx, &crud);
+            }),
+        })
+    }
+
     /// The toolbar: the search and the button «New».
     fn toolbar(&self) -> impl Component<T> + '_ {
         let search = Arc::clone(&self.state);
@@ -889,14 +948,7 @@ where
             new: look::dressed(
                 Link::new(move |state: &mut T, cx: &mut EventContext<'_>| {
                     let crud = ancestor(cx.path(), 2);
-                    if let Some(panel) = new.get_mut(state) {
-                        panel.editing = Some(Editing {
-                            key: None,
-                            version: 0,
-                            draft: P::Row::default(),
-                        });
-                        panel.edit.open(cx, below(&crud, &[EDIT]));
-                    }
+                    open_new(&*new, state, cx, &crud);
                 }),
                 &[Part::BUTTON, Part::BUTTON_PRIMARY],
             ),
@@ -975,7 +1027,7 @@ where
         let parts = self.elements(markup)?;
         let columns = parts.columns;
         let shown = (self.rows)(state);
-        if shown.per_page() != self.per_page {
+        if shown.per_page() != self.per_page && !self.table.offers(shown.per_page()) {
             return Err(Error::new(
                 ErrorKind::Internal,
                 format!(
@@ -989,7 +1041,9 @@ where
         }
         cx.append_attribute("class", CLASS, " ");
         cx.open_tag(markup);
-        cx.render_child(TOOLBAR, &self.toolbar(), part_markup(TOOLBAR), state)?;
+        if !self.in_navigation {
+            cx.render_child(TOOLBAR, &self.toolbar(), part_markup(TOOLBAR), state)?;
+        }
         cx.render_child(MESSAGES, &FeedbackPanel::of(""), part_markup(MESSAGES), state)?;
         cx.render_child(TABLE, &Listed(self), columns, state)?;
         cx.render_child(EDIT, &self.edit_dialog(&parts), part_markup(EDIT), state)?;
@@ -1101,6 +1155,23 @@ fn refresh(cx: &mut EventContext<'_>, crud: &ComponentPath) {
     }
 }
 
+/// Opens the dialog of the panel at `crud` on a new record.
+fn open_new<T, R: Keyed + Default>(
+    lens: &dyn Lens<T, Target = CrudState<R>>,
+    state: &mut T,
+    cx: &mut EventContext<'_>,
+    crud: &ComponentPath,
+) {
+    if let Some(panel) = lens.get_mut(state) {
+        panel.editing = Some(Editing {
+            key: None,
+            version: 0,
+            draft: R::default(),
+        });
+        panel.edit.open(cx, below(crud, &[EDIT]));
+    }
+}
+
 /// The answer to a key that is not one of the rows shown, or of a record gone since: a warning, and the rows again.
 fn gone(cx: &mut EventContext<'_>, crud: &ComponentPath) -> Result<()> {
     let text = cx.text(GONE)?;
@@ -1141,14 +1212,27 @@ where
             buttons.text(&cx.text(action)?);
             buttons.markup("</a>");
         }
+        let search = self.0.prefix();
         let extras = Extras {
             class: TABLE_CLASS,
             column: (ACTIONS, cx.text(ACTIONS)?, buttons.into_string()),
+            prefix: self
+                .0
+                .in_navigation
+                .then(|| (SEARCH, &search as &dyn Component<T>, part_markup(PREFIX))),
         };
         self.0.table.render_with(markup, state, Some(&extras), cx)
     }
 
+    /// The table writes its element, with the id of its path.
+    fn has_markup_id(&self) -> bool {
+        true
+    }
+
     fn child<'b>(&'b self, markup: &'b Markup, state: &T, id: &str) -> Option<Child<'b, T>> {
+        if self.0.in_navigation && id == SEARCH {
+            return Some(Child::owned(Box::new(self.0.prefix()), part_markup(PREFIX)));
+        }
         self.0.table.child(markup, state, id)
     }
 
@@ -1158,6 +1242,9 @@ where
         state: &T,
         visit: &mut dyn FnMut(&str, Child<'_, T>) -> Result<()>,
     ) -> Result<()> {
+        if self.0.in_navigation {
+            visit(SEARCH, Child::owned(Box::new(self.0.prefix()), part_markup(PREFIX)))?;
+        }
         self.0.table.for_each_child(markup, state, visit)
     }
 
@@ -1857,11 +1944,11 @@ mod tests {
 
     #[test]
     fn the_panel_s_template_has_its_parts() {
-        let ids: Vec<&str> = <CrudView<(), (), (), ()> as Template>::markup()
+        let ids: Vec<&str> = <CrudView<(), (), (), (), ()> as Template>::markup()
             .children()
             .map(Markup::id)
             .collect();
-        assert_eq!(ids, [TOOLBAR, MESSAGES, EDIT, DELETE]);
+        assert_eq!(ids, [TOOLBAR, MESSAGES, EDIT, DELETE, PREFIX]);
         let form: Vec<&str> = part_markup(EDIT)
             .find(EDIT_FORM)
             .expect("the dialog has its form")

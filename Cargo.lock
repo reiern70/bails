@@ -489,7 +489,6 @@ dependencies = [
  "coupons",
  "crud",
  "favicon",
- "fluent-bundle",
  "form_urlencoded",
  "futures-util",
  "getrandom 0.4.3",

@@ -88,9 +88,6 @@ pub struct Demo {
 /// The repository.
 pub const REPOSITORY: &str = "https://github.com/reiern70/bails";
 
-/// The issue of the showcase itself.
-const SHOWCASE: u32 = 449;
-
 /// A shown demo that needs JavaScript.
 const fn scripted(id: &'static str, category: Category, path: &'static str, source: &'static str) -> Demo {
     Demo {
@@ -126,13 +123,13 @@ const fn coming(id: &'static str, category: Category, issue: u32) -> Demo {
 
 /// Every demo, in order.
 pub const DEMOS: [Demo; 40] = [
-    coming("address-book", Category::Examples, 115),
-    coming("json-grid", Category::Data, SHOWCASE),
-    coming("bean-grid", Category::Data, SHOWCASE),
+    scripted("address-book", Category::Examples, "/address-book", "address_book.rs"),
+    shown("json-grid", Category::Data, "/dynamic-data-table", "json_grid.rs"),
+    shown("bean-grid", Category::Data, "/bean-dynamic-data-table", "bean_grid.rs"),
     coming("json-infinite-list", Category::Data, 116),
     coming("tree", Category::Data, 114),
     coming("tree-grid", Category::Data, 416),
-    coming("master-detail", Category::Data, SHOWCASE),
+    scripted("master-detail", Category::Data, "/master-detail", "master_detail.rs"),
     coming("progress-bar", Category::Feedback, 401),
     scripted(
         "notifications",
@@ -215,6 +212,10 @@ impl Demo {
     /// The keys of the paragraphs of the demo's explanation.
     pub fn explanation_keys(&self) -> Vec<String> {
         let paragraphs = match self.id {
+            "address-book" => 3,
+            "json-grid" => 3,
+            "bean-grid" => 2,
+            "master-detail" => 2,
             "notifications" => 3,
             "modal-dialog" => 3,
             "double-submit" => 3,
@@ -333,7 +334,17 @@ mod tests {
         let looks = Demo::of("looks").unwrap();
         let labels = Demo::of("labels").unwrap();
         let validation = Demo::of("validation").unwrap();
-        assert_eq!(notifications.previous(), None);
+        let json_grid = Demo::of("json-grid").unwrap();
+        let bean_grid = Demo::of("bean-grid").unwrap();
+        let address_book = Demo::of("address-book").unwrap();
+        assert_eq!(address_book.previous(), None);
+        assert_eq!(address_book.next(), Some(json_grid));
+        assert_eq!(json_grid.previous(), Some(address_book));
+        assert_eq!(json_grid.next(), Some(bean_grid));
+        let master_detail = Demo::of("master-detail").unwrap();
+        assert_eq!(bean_grid.next(), Some(master_detail));
+        assert_eq!(master_detail.next(), Some(notifications));
+        assert_eq!(notifications.previous(), Some(master_detail));
         assert_eq!(notifications.next(), Some(dropdown));
         assert_eq!(dropdown.previous(), Some(notifications));
         assert_eq!(dropdown.next(), Some(autocomplete));
@@ -352,8 +363,8 @@ mod tests {
             Some("https://github.com/reiern70/bails/blob/main/examples/showcase/src/dropdown.rs")
         );
         assert_eq!(
-            Demo::of("json-grid").unwrap().issue_url().as_deref(),
-            Some("https://github.com/reiern70/bails/issues/449")
+            Demo::of("tree").unwrap().issue_url().as_deref(),
+            Some("https://github.com/reiern70/bails/issues/114")
         );
     }
 }

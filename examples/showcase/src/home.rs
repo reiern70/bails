@@ -2,10 +2,11 @@
 
 use antilia_widgets::{Dialog, DialogState, Theme};
 use bails::{
-    Args, Component, ComponentExt, Label, Link, ListView, Markup, Page, PageContext, RenderContext, Result, Text,
-    template,
+    Args, Component, ComponentExt, Container, Label, Link, ListView, Markup, Page, PageContext, RenderContext, Result,
+    Text, template,
 };
 use serde::{Deserialize, Serialize};
+use site_bar::{SiteExamples, SiteIndex};
 
 use crate::catalog::{Category, DEMOS, Demo, Status};
 use crate::frame::{Frame, Framed, frame, looks, open_runs_where};
@@ -18,6 +19,8 @@ pub struct Home {
     pub frame: Frame,
     pub details: DialogState,
     pub detail: Option<String>,
+    /// The site's other examples, each its name and its address (#505); none outside the site.
+    pub examples: Vec<(String, String)>,
 }
 
 impl Framed for Home {
@@ -45,8 +48,16 @@ impl Page for HomePage {
     type State = Home;
 
     async fn init(_params: (), cx: &PageContext<'_>) -> Result<Home> {
+        let examples = match (cx.extension::<SiteIndex>(), cx.extension::<SiteExamples>()) {
+            (Some(site), Some(SiteExamples(names))) => names
+                .iter()
+                .map(|name| ((*name).to_owned(), site.example_url(name)))
+                .collect(),
+            _ => Vec::new(),
+        };
         Ok(Home {
             frame: Frame::of(cx),
+            examples,
             ..Home::default()
         })
     }
@@ -59,6 +70,15 @@ impl Page for HomePage {
             look_count: Label::new(|_: &Home| looks().len()),
             // Advanced Widgets' twelve: neither the browser's nor Teal.
             theme_count: Label::new(|_: &Home| Theme::all().len() - 1),
+            site_examples: Container::new(home_view::SiteExamples {
+                site_example: ListView::new(
+                    |home: &Home| home.examples.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>(),
+                    |name: String| home_view::site_examples::SiteExample {
+                        site_entry: SiteEntry(name),
+                    },
+                ),
+            })
+            .visible_when(|home: &Home| !home.examples.is_empty()),
             categories: ListView::new(
                 |_: &Home| Category::ALL.map(Category::key).to_vec(),
                 |key: &'static str| {
@@ -149,6 +169,27 @@ impl Component<Home> for Entry {
             out.text(&text);
             out.markup("</span>");
         }
+        cx.close_tag(markup);
+        Ok(())
+    }
+}
+
+/// The link to one of the site's other examples, at its host, with what it shows for the preview.
+struct SiteEntry(String);
+
+impl Component<Home> for SiteEntry {
+    fn render(&self, markup: &Markup, home: &Home, cx: &mut RenderContext<'_>) -> Result<()> {
+        let Some((name, url)) = home.examples.iter().find(|(name, _)| *name == self.0) else {
+            return Ok(());
+        };
+        let description = cx.text(&format!("example-{name}"))?;
+        cx.set_attribute("href", url);
+        cx.set_attribute("data-description", &description);
+        cx.open_tag(markup);
+        let out = cx.out();
+        out.markup("<span class=\"index__name\">");
+        out.text(name);
+        out.markup("</span>");
         cx.close_tag(markup);
         Ok(())
     }

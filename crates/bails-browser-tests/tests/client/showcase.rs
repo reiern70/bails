@@ -32,10 +32,15 @@ fn opened(path: &str) -> String {
 
 /// Chooses the option starting with `text`.
 async fn choose(tab: &Tab, path: &str, text: &str) {
-    tab.click(&by_id(&format!("bails-{path}-control-toggle"))).await;
+    choose_in(tab, &format!("bails-{path}"), text).await;
+}
+
+/// Chooses the option starting with `text` of the drop-down whose `<select>` has the id `select`.
+async fn choose_in(tab: &Tab, select: &str, text: &str) {
+    tab.click(&by_id(&format!("{select}-control-toggle"))).await;
     let id: String = tab
         .eval(&format!(
-            "[...document.querySelectorAll('[id^=\"bails-{path}-control-option-\"]')]\
+            "[...document.querySelectorAll('[id^=\"{select}-control-option-\"]')]\
              .find((option) => option.textContent.trim().startsWith({text:?})).id"
         ))
         .await;
@@ -641,6 +646,145 @@ async fn the_answers_bring_the_variants_the_text_typed_the_clock_and_the_cart_al
         .await;
     tab.click(&by_path("details_switch")).await;
     tab.wait_for("byPath('details')?.textContent.includes('Shipping') === true")
+        .await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_json_grid_copies_a_phone_sorts_and_adds_a_user_in_its_dialog() {
+    let (_server, browser, tab) = page("/dynamic-data-table").await;
+    tab.run(
+        "Object.defineProperty(navigator.clipboard, 'writeText', \
+         { configurable: true, value: async (text) => void (window.copied ??= []).push(text) })",
+    )
+    .await;
+    tab.double_click("[data-antilia-copy^='555-']").await;
+    tab.wait_for("window.copied?.length === 1 && window.copied[0].startsWith('555-')")
+        .await;
+
+    tab.click("th a[data-dt-action='_bails-sort:last_name']").await;
+    tab.wait_for("[...document.querySelectorAll('td b')].some((name) => name.textContent === 'Alvarez')")
+        .await;
+
+    tab.click("[data-dt-action='antilia-crud-new']").await;
+    tab.wait_for(&opened("users:edit")).await;
+    tab.type_into(&by_path("users:edit:form:fields:first_name"), "Wilma")
+        .await;
+    tab.type_into(&by_path("users:edit:form:fields:last_name"), "Browsergrid")
+        .await;
+    choose(&tab, "users:edit:form:fields:country", "Norway").await;
+    tab.type_into(&by_path("users:edit:form:fields:city"), "Bergen").await;
+    tab.type_into(&by_path("users:edit:form:fields:address"), "2 Harbour Road")
+        .await;
+    tab.click(&by_path("users:edit:form:save")).await;
+    tab.wait_for("document.body.textContent.includes('Wilma Browsergrid')")
+        .await;
+    tab.wait_for(&format!("!({})", opened("users:edit"))).await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_json_grid_chooses_its_rows_selects_every_user_and_lays_out_its_body_as_its_options_say() {
+    let (_server, browser, tab) = page("/dynamic-data-table").await;
+    let body = "document.querySelector('.ant-data-table-body')";
+    tab.wait_for(&format!(
+        "{body}.getBoundingClientRect().height === 800 && {body}.scrollHeight > {body}.clientHeight"
+    ))
+    .await;
+
+    choose_in(&tab, "bails-users:table-rows-top", "50").await;
+    tab.wait_for(
+        "document.body.textContent.includes('Showing 1 to 50 of') && \
+         document.querySelectorAll('tr[data-key]').length === 50",
+    )
+    .await;
+    tab.click(".ant-data-table-select-page").await;
+    tab.wait_for("document.querySelector('.ant-data-table-selection-toolbar a')?.textContent.startsWith('Select all')")
+        .await;
+    tab.click(".ant-data-table-selection-toolbar a").await;
+    tab.wait_for(
+        "document.body.textContent.includes('rows are selected.') && \
+         document.querySelector('.ant-data-table-selection-count')?.textContent.includes(' selected')",
+    )
+    .await;
+
+    choose_in(&tab, "grid-option-navigation", "both").await;
+    tab.wait_for("document.querySelectorAll('.ant-data-table-page-size').length === 2")
+        .await;
+    choose_in(&tab, "grid-option-unit", "percent of the parent").await;
+    tab.wait_for(&format!(
+        "{body}.getAttribute('data-dt-body-height') === '100%' && \
+         document.querySelector('#grid-option-body_height').value === '100' && \
+         document.querySelector('.ant-dataview-sized').getBoundingClientRect().height === 600"
+    ))
+    .await;
+    tab.click("[data-dt-action='slow']").await;
+    tab.wait_for("document.body.textContent.includes('The slow action is done.')")
+        .await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_bean_grid_edits_a_user_from_the_link_of_their_last_name() {
+    let (_server, browser, tab) = page("/bean-dynamic-data-table").await;
+    tab.click("[bails\\:path$=':last_name:link']").await;
+    tab.wait_for(&opened("user_dialog")).await;
+    tab.type_into(&by_path("user_dialog:user_form:city"), " Nord").await;
+    tab.click(&by_path("user_dialog:user_form:save")).await;
+    tab.wait_for(&format!(
+        "!({}) && document.body.textContent.includes(' Nord, ')",
+        opened("user_dialog")
+    ))
+    .await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_master_shows_a_countrys_users_and_the_tables_go_side_by_side() {
+    let (_server, browser, tab) = page("/master-detail").await;
+    tab.click("[data-dt-action='choose'][aria-label='Show the users in Japan']")
+        .await;
+    tab.wait_for(
+        "document.querySelectorAll('.master-detail__title')[1].textContent === 'Users in Japan' && \
+         document.querySelector(\"[aria-label='Show the users in Japan']\").getAttribute('aria-pressed') === 'true'",
+    )
+    .await;
+    choose(&tab, "options:layout", "side by side").await;
+    tab.wait_for("document.getElementById('bails-tables').classList.contains('master-detail--sideBySide')")
+        .await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_address_book_filters_by_a_box_ticked_and_a_value_found_and_shows_a_card() {
+    let (_server, browser, tab) = page("/address-book").await;
+    let count = "document.querySelector('.contacts__count').textContent";
+    tab.click(&by_id("bails-filters:facets:country:collapsible:values:DE:chosen"))
+        .await;
+    tab.wait_for(&format!("{count} === '285 of 2,500 contacts'")).await;
+
+    tab.type_into("input[placeholder='Find a profession…']", "pil").await;
+    tab.wait_for(
+        "[...document.querySelectorAll('[role=option]')].some((option) => option.textContent.trim() === 'Pilot')",
+    )
+    .await;
+    tab.run(
+        "[...document.querySelectorAll('[role=option]')].find((option) => option.textContent.trim() === 'Pilot').click()",
+    )
+    .await;
+    tab.wait_for(&format!(
+        "{count} !== '285 of 2,500 contacts' && document.querySelectorAll('.contacts__chip').length === 2"
+    ))
+    .await;
+
+    tab.click("[data-dt-action='card']").await;
+    tab.wait_for(&opened("card_dialog")).await;
+    tab.wait_for("document.getElementById('card-dialog-title').textContent.length > 0")
         .await;
     assert!(browser.take_violations().is_empty());
 }

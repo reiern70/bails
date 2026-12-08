@@ -1,0 +1,14 @@
+category-site-examples = Bails examples
+example-crud = A shop's products in SQLite: listed, searched, sorted, paged, created, edited and deleted.
+example-people = A thousand people in a data table loaded as JSON, and the same table rendered on the server.
+example-guestbook = Messages a page at a time, and a form that checks them, with links of its own to choose the language.
+example-booking = A booking form with auto-completes, drop-downs, date pickers and chips, in every theme and look.
+example-coupons = Discount codes, each with a button that copies it, and the page's look changed by Ajax.
+example-album = Photos and notes sent in pieces that resume after a break, with their progress, kept in a folder of each visitor's own.
+example-claims = A repair claim with a photo and attachments in Bails' own file fields, checked as their bytes come, with or without JavaScript.
+example-contacts = An address book whose contacts are added in dialogs the server opens and closes.
+example-account = An account's settings in tabs rendered by Ajax, and a wizard that invites someone.
+example-notes = A notebook with a menu bar and a side menu whose items update the page.
+example-themes = A theme made from a built-in one, its colors checked on the server, its widgets previewed, and its CSS and Rust to take away.
+example-counter = A number and the links that change it, over plain POST and over Ajax.
+example-tasks = A list of tasks of each visitor's own, which the server pushes to every tab open on it, with a notification of what changed.

@@ -1,7 +1,10 @@
 //! The showcase of antilia-widgets, as Advanced Widgets' demo (#449).
 
+mod address_book;
 mod autocomplete;
+mod bean_grid;
 pub mod catalog;
+mod contacts;
 mod date_picker;
 mod double_submit;
 mod downloads;
@@ -11,10 +14,12 @@ mod forms;
 mod frame;
 mod home;
 mod icons;
+mod json_grid;
 mod labels;
 mod links;
 mod lists;
 mod looks;
+mod master_detail;
 mod menus;
 mod modal_dialog;
 mod names;
@@ -40,17 +45,21 @@ use bails::table::TableTextsExt;
 use bails::{App, AppBuilder, Mode, Texts};
 use frameworks::FrameworksExt;
 
+pub use address_book::AddressBookPage;
 pub use autocomplete::AutocompletePage;
+pub use bean_grid::BeanGridPage;
 pub use date_picker::DatePickerPage;
 pub use double_submit::DoubleSubmitPage;
 pub use downloads::DownloadsPage;
 pub use dropdown::DropdownPage;
 pub use forms::FormsPage;
 pub use home::HomePage;
+pub use json_grid::JsonGridPage;
 pub use labels::LabelsPage;
 pub use links::LinksPage;
 pub use lists::ListsPage;
 pub use looks::{LooksPage, LooksParams};
+pub use master_detail::MasterDetailPage;
 pub use menus::{MenusPage, Place};
 pub use modal_dialog::ModalDialogPage;
 pub use notifications::NotificationsPage;
@@ -84,6 +93,10 @@ pub fn texts() -> Texts {
         .add("de", include_str!("../texts/de/names.ftl"))
         .add("es", include_str!("../texts/es/names.ftl"))
         .add("fr", include_str!("../texts/fr/names.ftl"))
+        .add("en", include_str!("../texts/en/site_examples.ftl"))
+        .add("de", include_str!("../texts/de/site_examples.ftl"))
+        .add("es", include_str!("../texts/es/site_examples.ftl"))
+        .add("fr", include_str!("../texts/fr/site_examples.ftl"))
         .add_template("double_submit", "en", include_str!("../texts/en/double_submit.ftl"))
         .add_template("double_submit", "de", include_str!("../texts/de/double_submit.ftl"))
         .add_template("double_submit", "es", include_str!("../texts/es/double_submit.ftl"))
@@ -184,6 +197,22 @@ pub fn texts() -> Texts {
         .add_template("panels", "de", include_str!("../texts/de/panels.ftl"))
         .add_template("panels", "es", include_str!("../texts/es/panels.ftl"))
         .add_template("panels", "fr", include_str!("../texts/fr/panels.ftl"))
+        .add_template("json_grid", "en", include_str!("../texts/en/json_grid.ftl"))
+        .add_template("json_grid", "de", include_str!("../texts/de/json_grid.ftl"))
+        .add_template("json_grid", "es", include_str!("../texts/es/json_grid.ftl"))
+        .add_template("json_grid", "fr", include_str!("../texts/fr/json_grid.ftl"))
+        .add_template("bean_grid", "en", include_str!("../texts/en/bean_grid.ftl"))
+        .add_template("bean_grid", "de", include_str!("../texts/de/bean_grid.ftl"))
+        .add_template("bean_grid", "es", include_str!("../texts/es/bean_grid.ftl"))
+        .add_template("bean_grid", "fr", include_str!("../texts/fr/bean_grid.ftl"))
+        .add_template("master_detail", "en", include_str!("../texts/en/master_detail.ftl"))
+        .add_template("master_detail", "de", include_str!("../texts/de/master_detail.ftl"))
+        .add_template("master_detail", "es", include_str!("../texts/es/master_detail.ftl"))
+        .add_template("master_detail", "fr", include_str!("../texts/fr/master_detail.ftl"))
+        .add_template("address_book", "en", include_str!("../texts/en/address_book.ftl"))
+        .add_template("address_book", "de", include_str!("../texts/de/address_book.ftl"))
+        .add_template("address_book", "es", include_str!("../texts/es/address_book.ftl"))
+        .add_template("address_book", "fr", include_str!("../texts/fr/address_book.ftl"))
         .add_template("contact_card", "en", include_str!("../texts/en/contact_card.ftl"))
         .add_template("contact_card", "de", include_str!("../texts/de/contact_card.ftl"))
         .add_template("contact_card", "es", include_str!("../texts/es/contact_card.ftl"))
@@ -203,6 +232,10 @@ pub fn texts() -> Texts {
 pub fn builder(mode: Mode) -> AppBuilder {
     App::builder()
         .mount::<HomePage>("/")
+        .mount::<AddressBookPage>("/address-book")
+        .mount::<JsonGridPage>("/dynamic-data-table")
+        .mount::<BeanGridPage>("/bean-dynamic-data-table")
+        .mount::<MasterDetailPage>("/master-detail")
         .mount::<WizardPage>("/wizard")
         .mount::<DoubleSubmitPage>("/double-submit")
         .mount::<ModalDialogPage>("/modal-dialog")
