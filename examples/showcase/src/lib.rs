@@ -1,5 +1,6 @@
 //! The showcase of antilia-widgets, as Advanced Widgets' demo (#449).
 
+mod autocomplete;
 pub mod catalog;
 mod date_picker;
 mod double_submit;
@@ -30,6 +31,7 @@ use bails::form::FileTextsExt;
 use bails::{App, AppBuilder, Mode, Texts};
 use frameworks::FrameworksExt;
 
+pub use autocomplete::AutocompletePage;
 pub use date_picker::DatePickerPage;
 pub use double_submit::DoubleSubmitPage;
 pub use downloads::DownloadsPage;
@@ -129,6 +131,10 @@ pub fn texts() -> Texts {
         .add_template("dropdown", "de", include_str!("../texts/de/dropdown.ftl"))
         .add_template("dropdown", "es", include_str!("../texts/es/dropdown.ftl"))
         .add_template("dropdown", "fr", include_str!("../texts/fr/dropdown.ftl"))
+        .add_template("autocomplete", "en", include_str!("../texts/en/autocomplete.ftl"))
+        .add_template("autocomplete", "de", include_str!("../texts/de/autocomplete.ftl"))
+        .add_template("autocomplete", "es", include_str!("../texts/es/autocomplete.ftl"))
+        .add_template("autocomplete", "fr", include_str!("../texts/fr/autocomplete.ftl"))
         .add_template("date_picker", "en", include_str!("../texts/en/date_picker.ftl"))
         .add_template("date_picker", "de", include_str!("../texts/de/date_picker.ftl"))
         .add_template("date_picker", "es", include_str!("../texts/es/date_picker.ftl"))
@@ -161,6 +167,7 @@ pub fn builder(mode: Mode) -> AppBuilder {
         .mount::<ThemeEditorPage>("/theme-editor")
         .mount::<LooksPage>("/looks")
         .mount::<DropdownPage>("/dropdown")
+        .mount::<AutocompletePage>("/autocomplete")
         .mount::<DatePickerPage>("/date-picker")
         .home::<HomePage>()
         .texts(texts())

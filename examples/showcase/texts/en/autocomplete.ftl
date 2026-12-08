@@ -1,0 +1,11 @@
+page-title = Autocomplete · Antilia Widgets
+single = One value
+multiple = Many values
+owner = Owner (required)
+team = Team
+countries = Countries
+reviewer = Reviewer
+markets = Markets
+form-owner-label = Owner (required)
+form-team-label = Team
+form-countries-label = Countries

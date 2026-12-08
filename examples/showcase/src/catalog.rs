@@ -142,7 +142,7 @@ pub const DEMOS: [Demo; 40] = [
     ),
     coming("popovers", Category::Feedback, 402),
     shown("dropdown", Category::Forms, "/dropdown", "dropdown.rs"),
-    coming("autocomplete", Category::Forms, SHOWCASE),
+    scripted("autocomplete", Category::Forms, "/autocomplete", "autocomplete.rs"),
     coming("palette", Category::Forms, 403),
     shown("date-picker", Category::Forms, "/date-picker", "date_picker.rs"),
     coming("buttons", Category::Forms, 404),
@@ -222,6 +222,7 @@ impl Demo {
             "looks" => 5,
             "theme-editor" => 2,
             "dropdown" => 3,
+            "autocomplete" => 3,
             "date-picker" => 2,
             _ => 0,
         };
@@ -311,6 +312,7 @@ mod tests {
     fn the_shown_demos_link_each_other_in_their_order() {
         let notifications = Demo::of("notifications").unwrap();
         let dropdown = Demo::of("dropdown").unwrap();
+        let autocomplete = Demo::of("autocomplete").unwrap();
         let date_picker = Demo::of("date-picker").unwrap();
         let modal_dialog = Demo::of("modal-dialog").unwrap();
         let theme_editor = Demo::of("theme-editor").unwrap();
@@ -318,8 +320,9 @@ mod tests {
         assert_eq!(notifications.previous(), None);
         assert_eq!(notifications.next(), Some(dropdown));
         assert_eq!(dropdown.previous(), Some(notifications));
-        assert_eq!(dropdown.next(), Some(date_picker));
-        assert_eq!(date_picker.previous(), Some(dropdown));
+        assert_eq!(dropdown.next(), Some(autocomplete));
+        assert_eq!(autocomplete.next(), Some(date_picker));
+        assert_eq!(date_picker.previous(), Some(autocomplete));
         assert_eq!(modal_dialog.next(), Some(theme_editor));
         assert_eq!(theme_editor.next(), Some(looks));
         assert_eq!(looks.next(), None);
@@ -329,7 +332,7 @@ mod tests {
             Some("https://github.com/reiern70/bails/blob/main/examples/showcase/src/dropdown.rs")
         );
         assert_eq!(
-            Demo::of("autocomplete").unwrap().issue_url().as_deref(),
+            Demo::of("json-grid").unwrap().issue_url().as_deref(),
             Some("https://github.com/reiern70/bails/issues/449")
         );
     }

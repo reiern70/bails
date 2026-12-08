@@ -1,0 +1,11 @@
+page-title = Saisie semi-automatique · Antilia Widgets
+single = Une valeur
+multiple = Plusieurs valeurs
+owner = Responsable (obligatoire)
+team = Équipe
+countries = Pays
+reviewer = Relecteur ou relectrice
+markets = Marchés
+form-owner-label = Responsable (obligatoire)
+form-team-label = Équipe
+form-countries-label = Pays

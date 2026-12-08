@@ -9,9 +9,9 @@ use http::{Method, Request};
 use http_body_util::BodyExt;
 use showcase::catalog::{Category, DEMOS, Demo, Status};
 use showcase::{
-    DatePickerPage, DoubleSubmitPage, DownloadsPage, DropdownPage, HomePage, LANGUAGES, LooksPage, LooksParams,
-    MenusPage, ModalDialogPage, NotificationsPage, Place, ResumableUploadPage, TabsPage, ThemeEditorPage, UploadPage,
-    WizardPage, app, texts,
+    AutocompletePage, DatePickerPage, DoubleSubmitPage, DownloadsPage, DropdownPage, HomePage, LANGUAGES, LooksPage,
+    LooksParams, MenusPage, ModalDialogPage, NotificationsPage, Place, ResumableUploadPage, TabsPage, ThemeEditorPage,
+    UploadPage, WizardPage, app, texts,
 };
 use site_bar::COOKIE;
 use tower_service::Service;
@@ -132,6 +132,7 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
         [
             "notifications",
             "dropdown",
+            "autocomplete",
             "date-picker",
             "downloads",
             "upload",
@@ -175,7 +176,7 @@ async fn the_home_page_lists_every_demo_by_category() {
         }
     }
     tester
-        .assert_text("demo_count", "13")
+        .assert_text("demo_count", "14")
         .assert_text("look_count", "4")
         .assert_text("theme_count", "12")
         .assert_contains("<span class=\"index__name\">Dropdown</span>")
@@ -203,12 +204,12 @@ async fn the_details_of_a_demo_open_in_a_dialog() {
         .assert_contains("Dropdown and MultiDropdown of antilia-widgets are drop-downs")
         .assert_contains("href=\"/dropdown\"");
 
-    tester.click("categories:forms:demos:autocomplete:details_open").await;
+    tester.click("categories:forms:demos:palette:details_open").await;
     tester
-        .assert_text("details:details_title", "Autocomplete")
+        .assert_text("details:details_title", "Palette")
         .assert_text("details:details_badge", "Coming: its issue tells how far it is")
-        .assert_contains("See issue #449 &rarr;")
-        .assert_contains("href=\"https://github.com/reiern70/bails/issues/449\"");
+        .assert_contains("See issue #403 &rarr;")
+        .assert_contains("href=\"https://github.com/reiern70/bails/issues/403\"");
 }
 
 #[tokio::test]
@@ -334,8 +335,8 @@ async fn every_page_speaks_the_language_asked() {
 async fn a_demo_links_its_neighbours_and_its_code_and_tells_what_it_is_about() {
     let mut tester = dropdowns().await;
     tester
-        .assert_attribute("next", "href", "/date-picker")
-        .assert_text("next", "Date and time pickers ›")
+        .assert_attribute("next", "href", "/autocomplete")
+        .assert_text("next", "Autocomplete ›")
         .assert_attribute(
             "code",
             "href",
@@ -352,8 +353,8 @@ async fn a_demo_links_its_neighbours_and_its_code_and_tells_what_it_is_about() {
 
     let tester = dates().await;
     tester
-        .assert_attribute("previous", "href", "/dropdown")
-        .assert_text("previous", "‹ Dropdown")
+        .assert_attribute("previous", "href", "/autocomplete")
+        .assert_text("previous", "‹ Autocomplete")
         .assert_attribute("next", "href", "/downloads")
         .assert_text("next", "Downloads ›");
 
@@ -1567,4 +1568,128 @@ async fn the_panels_open_a_dialog_and_the_notifications_come_in_each_level() {
         .collect();
     assert_eq!(levels, ["info", "warning", "error", "success"], "{told:?}");
     assert_eq!(told.len(), 4, "{told:?}");
+}
+
+async fn autocompletes() -> Tester {
+    let mut tester = showcase();
+    tester.start::<AutocompletePage>(()).await;
+    tester.assert_status(StatusCode::OK);
+    tester
+}
+
+/// What the auto-complete at `path` answers for `term`, as its module asks for it.
+async fn suggested(tester: &mut Tester, path: &str, term: &str) -> String {
+    let url = tester
+        .element(path)
+        .expect("the auto-complete")
+        .attribute("data-url")
+        .expect("the URL of its choices")
+        .to_owned();
+    let state = after(tester.html(), "<meta name=\"bails-state\" content=\"");
+    tester
+        .fetch_url(format!("{url}&term={term}&s={state}"))
+        .await
+        .text()
+        .to_owned()
+}
+
+#[tokio::test]
+async fn the_auto_completes_suggest_users_and_countries_and_show_the_disabled_values() {
+    let mut tester = autocompletes().await;
+    tester
+        .assert_text("choices", "Owner: nobody; team: nobody; countries: nobody.")
+        .assert_contains("placeholder=\"Type a first or last name\"")
+        .assert_contains(">Ximena Ivanova<")
+        .assert_contains(">Brazil<");
+    let disabled = tester.element("form:markets").expect("the markets").html().to_owned();
+    assert!(disabled.contains("antilia-autocomplete-disabled"), "{disabled}");
+    assert!(!disabled.contains("antilia-chip-remove"), "{disabled}");
+
+    let users = suggested(&mut tester, "form:owner", "alb").await;
+    assert!(
+        users.starts_with(r#"[{"id":"23","label":"Alba Schmidt"},{"id":"41","label":"Alba Eriksen"}"#),
+        "{users}"
+    );
+    assert_eq!(users.matches("\"id\"").count(), 10, "{users}");
+    let countries = suggested(&mut tester, "form:countries", "spa").await;
+    assert_eq!(countries, r#"[{"id":"ES","label":"Spain"}]"#);
+
+    let mut tester = showcase();
+    tester.set_header(ACCEPT_LANGUAGE, "es");
+    tester.start::<AutocompletePage>(()).await;
+    tester
+        .assert_contains("<title>Autocompletado · Antilia Widgets</title>")
+        .assert_contains(">Un valor<");
+    let countries = suggested(&mut tester, "form:countries", "esp").await;
+    assert_eq!(countries, r#"[{"id":"ES","label":"España"}]"#);
+}
+
+#[tokio::test]
+async fn the_choices_are_told_below_the_form_and_sent() {
+    let mut tester = autocompletes().await;
+
+    tester
+        .fire_with(
+            "form:owner",
+            "change",
+            &[("owner", r#"[{"id":"23","label":"Alba Schmidt"}]"#)],
+        )
+        .await;
+    tester
+        .assert_updated("choices")
+        .assert_text("choices", "Owner: Alba Schmidt; team: nobody; countries: nobody.");
+    tester
+        .fire_with(
+            "form:countries",
+            "change",
+            &[(
+                "countries",
+                r#"[{"id":"ES","label":"Spain"},{"id":"JP","label":"Japan"}]"#,
+            )],
+        )
+        .await;
+    tester.assert_text("choices", "Owner: Alba Schmidt; team: nobody; countries: Spain, Japan.");
+
+    tester.fire_with("form:owner", "change", &[("owner", "[]")]).await;
+    tester
+        .assert_updated("choices")
+        .assert_text("choices", "Owner: Alba Schmidt; team: nobody; countries: Spain, Japan.");
+    tester.assert_updated("notifications");
+    assert!(
+        notifications(&tester).contains("Owner (required)' is required."),
+        "{}",
+        notifications(&tester)
+    );
+
+    tester
+        .form("form")
+        .fill("owner", r#"[{"id":"23","label":"Alba Schmidt"}]"#)
+        .fill(
+            "team",
+            r#"[{"id":"41","label":"Alba Eriksen"},{"id":"1","label":"Ximena Ivanova"}]"#,
+        )
+        .fill("countries", r#"[{"id":"ES","label":"Spain"}]"#)
+        .submit_with("send")
+        .await;
+    tester
+        .assert_contains("Sent: Owner: Alba Schmidt; team: Alba Eriksen, Ximena Ivanova; countries: Spain.")
+        .assert_contains(">Ximena Ivanova<")
+        .assert_contains(">Japan<");
+}
+
+#[tokio::test]
+async fn the_auto_completes_take_the_keys_typed_without_the_client() {
+    let mut tester = autocompletes().await;
+    tester.set_javascript(false);
+
+    tester
+        .form("form")
+        .fill("owner", "23")
+        .fill("countries", "ES, JP")
+        .submit_with("send")
+        .await;
+    tester.assert_contains("Sent: Owner: Alba Schmidt; team: nobody; countries: Spain, Japan.");
+
+    tester.form("form").fill("owner", "99999").submit_with("send").await;
+    tester.assert_not_contains("Sent: ");
 }

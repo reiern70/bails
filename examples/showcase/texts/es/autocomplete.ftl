@@ -1,0 +1,11 @@
+page-title = Autocompletado · Antilia Widgets
+single = Un valor
+multiple = Varios valores
+owner = Responsable (obligatorio)
+team = Equipo
+countries = Países
+reviewer = Revisor/a
+markets = Mercados
+form-owner-label = Responsable (obligatorio)
+form-team-label = Equipo
+form-countries-label = Países

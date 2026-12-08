@@ -1,0 +1,11 @@
+page-title = Autovervollständigung · Antilia Widgets
+single = Ein Wert
+multiple = Mehrere Werte
+owner = Verantwortlich (Pflicht)
+team = Team
+countries = Länder
+reviewer = Prüfer/in
+markets = Märkte
+form-owner-label = Verantwortlich (Pflicht)
+form-team-label = Team
+form-countries-label = Länder
