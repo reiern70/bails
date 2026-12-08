@@ -61,6 +61,22 @@
 	white-space: pre-line;
 }
 
+.menus-demo__document--zoom-0 {
+	font-size: 10px;
+}
+
+.menus-demo__document--zoom-1 {
+	font-size: 12px;
+}
+
+.menus-demo__document--zoom-3 {
+	font-size: 16px;
+}
+
+.menus-demo__document--zoom-4 {
+	font-size: 20px;
+}
+
 .menus-demo__page,
 .menus-demo__content {
 	min-height: 140px;

@@ -93,6 +93,7 @@ pub struct Sample {
     pub date: Option<NaiveDate>,
     pub tab: String,
     pub dialog: DialogState,
+    pub menu: String,
 }
 
 impl Default for Sample {
@@ -102,6 +103,7 @@ impl Default for Sample {
             date: NaiveDate::from_ymd_opt(2026, 10, 12),
             tab: String::new(),
             dialog: DialogState::default(),
+            menu: "menu-home".into(),
         }
     }
 }
@@ -304,22 +306,21 @@ fn sample(column: Column) -> Box<dyn Component<LooksDemo>> {
             notes: Container::empty(),
             history: Container::empty(),
         }),
-        menu: Menu::new().design(Design::Pills).items([
-            MenuItem::event("menu-home", |_: &mut LooksDemo, _: &mut EventContext<'_>| {})
-                .icon(MenuIcon::svg_trusted(icons::HOME))
-                .current_when(|_: &LooksDemo| true),
-            MenuItem::submenu(
-                "menu-products",
-                [
-                    MenuItem::event("menu-laptops", |_: &mut LooksDemo, _: &mut EventContext<'_>| {})
-                        .icon(MenuIcon::svg_trusted(icons::LAPTOP)),
-                    MenuItem::separator(),
-                    MenuItem::event("menu-phones", |_: &mut LooksDemo, _: &mut EventContext<'_>| {})
-                        .icon(MenuIcon::svg_trusted(icons::PHONE)),
-                ],
-            ),
-            MenuItem::event("menu-about", |_: &mut LooksDemo, _: &mut EventContext<'_>| {}),
-        ]),
+        menu: Menu::new()
+            .design(Design::Pills)
+            .items([
+                chosen(column, "menu-home").icon(MenuIcon::svg_trusted(icons::HOME)),
+                MenuItem::submenu(
+                    "menu-products",
+                    [
+                        chosen(column, "menu-laptops").icon(MenuIcon::svg_trusted(icons::LAPTOP)),
+                        MenuItem::separator(),
+                        chosen(column, "menu-phones").icon(MenuIcon::svg_trusted(icons::PHONE)),
+                    ],
+                ),
+                chosen(column, "menu-about"),
+            ])
+            .with_markup_id(),
         open_dialog: WidgetButton::new(|_: &LooksDemo| ButtonOptions::new(text("looks-dialog-open"))).on(
             "click",
             move |state: &mut LooksDemo, cx| {
@@ -333,6 +334,15 @@ fn sample(column: Column) -> Box<dyn Component<LooksDemo>> {
         })
         .size(DialogSize::Small),
     })
+}
+
+/// An item of the sample's menu, which the server marks as current when it is chosen, redrawing the menu alone.
+fn chosen(column: Column, key: &'static str) -> MenuItem<LooksDemo> {
+    MenuItem::event(key, move |state: &mut LooksDemo, cx: &mut EventContext<'_>| {
+        key.clone_into(&mut state.samples[column.at()].menu);
+        cx.add(format!("{}:sample:menu", column.name()));
+    })
+    .current_when(move |state: &LooksDemo| state.samples[column.at()].menu == key)
 }
 
 /// A button that tells it was clicked.

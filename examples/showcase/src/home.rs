@@ -124,20 +124,16 @@ impl Page for HomePage {
     }
 }
 
-/// The badge's text key and title key.
+/// The badge's text key and title key: a demo still coming has one.
 fn badge_of(demo: &Demo) -> Option<(&'static str, &'static str)> {
     match demo.status {
         Status::Coming { .. } => Some(("badge-coming", "badge-coming-title")),
-        Status::Shown {
-            without_javascript: true,
-            ..
-        } => Some(("badge-without-javascript", "badge-without-javascript-title")),
         Status::Shown { .. } => None,
     }
 }
 
 fn badge_key(demo: &Demo) -> &'static str {
-    badge_of(demo).map_or("badge-without-javascript", |(_, title)| title)
+    badge_of(demo).map_or("badge-coming-title", |(_, title)| title)
 }
 
 /// A demo's link in the index, with its badge and preview data.

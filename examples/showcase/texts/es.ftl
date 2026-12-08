@@ -45,8 +45,6 @@ open-demo = Abrir la demo
 open-issue = Ver la incidencia #{ $issue }
 badge-coming = Pronto
 badge-coming-title = Pronto: su incidencia dice cuánto falta
-badge-without-javascript = HTML
-badge-without-javascript-title = Funciona también sin JavaScript
 
 # Las categorías, en el orden de la página de inicio.
 category-examples = Ejemplos
@@ -286,6 +284,7 @@ options-size-small = Pequeño
 options-size-medium = Mediano
 options-size-large = Grande
 options-width = Ancho propio
+options-summary = El servidor guarda para el próximo diálogo: { $options }.
 options-open = Abrir un diálogo
 dialog-title = Diálogo { $level }
 dialog-text = Este diálogo tiene las opciones elegidas arriba. Abra otro anidado en él: se abre sobre este y toma Escape y el foco hasta que se cierra. Sin Escape ni la ×, Cerrar en el pie lo sigue cerrando.
@@ -315,14 +314,20 @@ gallery_case = Una galería de diseños
 welcome = Bienvenida
 notes = notas.txt
 todo = tareas.txt
-welcome-text = Esta pestaña y los documentos guardan lo que escribe en ellos mientras pasa de uno a otro: los paneles de todas las pestañas están en la página. Guarde un documento, y el servidor lo dice.
+welcome-text = Esta pestaña y los documentos guardan lo que escribe en ellos mientras pasa de uno a otro: los paneles de todas las pestañas están en la página. Guarde un documento: el servidor cuenta sus líneas y palabras y vuelve a dibujar la línea bajo las pestañas, por Ajax.
 panel-dialog = Abrir un diálogo desde este panel
 panel-dialog-title = Un diálogo del panel
 panel-dialog-body = Este diálogo se dibuja en el panel de la pestaña, cuya caja pintaría la fila de pestañas por encima de él. Mientras está abierto, se muestra por encima de toda la página.
 panel-dialog-close = Cerrar
 save = Guardar
 documents-start = Escriba en un documento y guárdelo; la pestaña elegida está en la dirección de la página.
-documents-saved = { $name } guardado.
+documents-saved = El servidor guardó { $name }: { $lines ->
+    [one] una línea
+   *[other] { $lines } líneas
+}, { $words ->
+    [one] una palabra
+   *[other] { $words } palabras
+}, por Ajax.
 vertical = Al lado
 design = Diseño
 design-tabs = Pestañas
@@ -347,6 +352,7 @@ report = Informe
 report-text = El informe, dibujado por el servidor cuando eligió esta pestaña.
 live = En vivo
 live-text = Cifras en vivo, dibujadas de nuevo cada vez que elige esta pestaña: { $time }.
+refresh-clock = Preguntar de nuevo al servidor
 january = Enero
 february = Febrero
 march = Marzo
@@ -359,7 +365,15 @@ september = Septiembre
 october = Octubre
 november = Noviembre
 december = Diciembre
-month-text = Las cifras de { $month }. Más pestañas de las que caben: el botón al final de las pestañas abre un menú con todas.
+month-text = { $month }: { $sales ->
+    [one] una venta
+   *[other] { $sales } ventas
+}. Registre una, y el servidor vuelve a dibujar solo esta línea y el total del año, por Ajax. Más pestañas de las que caben: el botón al final de las pestañas abre un menú con todas.
+record-sale = Registrar una venta
+year-sales = El año: { $sales ->
+    [one] una venta
+   *[other] { $sales } ventas
+}.
 along-the-top = Pensados para pestañas arriba
 down-the-side = Pensados para pestañas al lado
 overview = Resumen

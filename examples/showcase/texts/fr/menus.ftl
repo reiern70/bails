@@ -10,13 +10,39 @@ cases-sidebar_case-sidebar-antilia-menu-label = Vues
 cases-settings_case-preview-settings-antilia-menu-label = Application
 cases-gallery_case-top_designs-menu-antilia-menu-label = Vues
 cases-gallery_case-side_designs-menu-antilia-menu-label = Vues
-application-intro = La plupart des éléments appellent le serveur par Ajax et le disent en dessous ; Fichier › Recommencer recharge la page, et Aide › Page d’accueil mène à une page. Certains éléments sont désactivés.
-document-text =
-    notes.txt
-
+application-intro = Chaque élément demande au serveur par Ajax de modifier le document, puis de le redessiner, avec le menu et la ligne en dessous : Annuler, Rétablir, Couper, Copier, Coller et le zoom ne sont actifs que lorsqu’ils peuvent agir. Fichier › Recommencer recharge la page, et Aide › Page d’accueil mène à une page.
+notes-lines =
     Acheter du lait
     Appeler la banque
     Réserver les vols
+todo-lines =
+    - Écrire la démo des menus
+    - La tester dans trois frameworks
+report-lines =
+    Ventes : 1 280 €
+    Commandes : 32
+    Retours : 2
+untitled = sans-titre.txt
+document-empty = (vide)
+created = Le serveur a créé { $name }, par Ajax.
+opened = Le serveur a ouvert { $name } : { $lines ->
+    [one] une ligne
+   *[other] { $lines } lignes
+}, par Ajax.
+saved = Le serveur a enregistré { $name } : { $lines ->
+    [one] une ligne
+   *[other] { $lines } lignes
+}, par Ajax.
+exported = Le serveur a exporté { $name } en { $format } : { $lines ->
+    [one] une ligne
+   *[other] { $lines } lignes
+}, par Ajax.
+undone = Le serveur a annulé la dernière modification de { $name }, par Ajax : Rétablir est actif.
+redone = Le serveur a rétabli la modification de { $name }, par Ajax.
+cut-line = Le serveur a coupé « { $line } » dans son presse-papiers, par Ajax : Coller est actif.
+copied = Le serveur a copié « { $line } » dans son presse-papiers, par Ajax : Coller est actif.
+pasted = Le serveur a collé « { $line } » à la fin, par Ajax.
+zoomed = Le serveur a mis le zoom à { $percent } %, par Ajax.
 application-start = Choisissez un élément : ceux avec une flèche ouvrent un sous-menu.
 chose = Vous avez choisi { $path }, par Ajax.
 linked = Vous avez choisi { $path } : la page a été rechargée.

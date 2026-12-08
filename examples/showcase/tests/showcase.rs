@@ -194,8 +194,9 @@ async fn the_home_page_lists_every_demo_by_category() {
         .assert_text("demo_count", "26")
         .assert_text("look_count", "4")
         .assert_text("theme_count", "12")
-        .assert_contains("<span class=\"index__name\">Dropdown</span>")
-        .assert_contains("data-description=\"A drop-down in the colors of the theme");
+        .assert_contains("<span class=\"index__name\">Dropdown</span></a>")
+        .assert_contains("data-description=\"A drop-down in the colors of the theme")
+        .assert_not_contains("Works without JavaScript too");
 }
 
 /// `examples` as `Examples`.
@@ -215,7 +216,7 @@ async fn the_details_of_a_demo_open_in_a_dialog() {
     tester
         .assert_updated("details")
         .assert_text("details:details_title", "Dropdown")
-        .assert_text("details:details_badge", "Works without JavaScript too")
+        .assert_invisible("details:details_badge")
         .assert_contains("Dropdown and MultiDropdown of antilia-widgets are drop-downs")
         .assert_contains("href=\"/dropdown\"");
 
@@ -707,7 +708,17 @@ async fn a_member_refused_stays_in_the_open_dialog() {
 #[tokio::test]
 async fn the_options_shape_the_nested_dialogs() {
     let mut tester = team().await;
+    tester.assert_text(
+        "options:summary",
+        "The server keeps for the next dialog: Medium · Escape closes it · An × in the corner closes it · \
+         Its title drags it · A double click on its title folds it.",
+    );
     tester.fire_with("options:close_on_escape", "change", &[]).await;
+    tester.assert_updated("options:summary").assert_text(
+        "options:summary",
+        "The server keeps for the next dialog: Medium · An × in the corner closes it · Its title drags it · \
+         A double click on its title folds it.",
+    );
     tester.fire_with("options:close_button", "change", &[]).await;
     tester.fire_with("options:size", "change", &[("size", "large")]).await;
     tester
@@ -716,6 +727,11 @@ async fn the_options_shape_the_nested_dialogs() {
     tester.assert_updated("options:width");
     assert!(notifications(&tester).contains("Width of its own takes a number and a CSS unit"));
     tester.fire_with("options:width", "change", &[("width", "40em")]).await;
+    tester.assert_text(
+        "options:summary",
+        "The server keeps for the next dialog: Large · Width of its own 40em · Its title drags it · \
+         A double click on its title folds it.",
+    );
 
     tester.click("options:open").await;
     assert!(open(&tester, "dialog_1"));
@@ -796,14 +812,16 @@ async fn the_tabs_keep_the_tab_chosen_in_the_address_and_redraw_in_the_design_ch
 
     tester
         .form("cases:documents_case:documents:notes:form")
-        .fill("text", "Buy bread")
+        .fill("text", "Buy bread\n\nand butter")
         .submit_with("save")
         .await;
-    assert!(
-        notifications(&tester).contains("Saved notes.txt."),
-        "{}",
-        notifications(&tester)
-    );
+    tester
+        .assert_updated("cases:documents_case:status")
+        .assert_not_updated("cases:documents_case:documents")
+        .assert_text(
+            "cases:documents_case:status",
+            "The server saved notes.txt: 2 lines, 4 words, via Ajax.",
+        );
 
     let mut tester = showcase();
     tester
@@ -813,10 +831,155 @@ async fn the_tabs_keep_the_tab_chosen_in_the_address_and_redraw_in_the_design_ch
             ..showcase::Chosen::default()
         })
         .await;
-    tester.assert_text(
-        "cases:months_case:months:march:text",
-        "The figures of March. More tabs than fit: the button at the end of the tabs opens a menu of them all.",
+    tester
+        .assert_text(
+            "cases:months_case:months:march:text",
+            "March: 15 sales. Record one, and the server redraws this line and the year's total alone, via Ajax. \
+             More tabs than fit: the button at the end of the tabs opens a menu of them all.",
+        )
+        .assert_text("cases:months_case:year", "The year: 189 sales.");
+    tester.click("cases:months_case:months:march:record").await;
+    tester
+        .assert_updated("cases:months_case:months:march:text")
+        .assert_updated("cases:months_case:year")
+        .assert_not_updated("cases:months_case:months")
+        .assert_text("cases:months_case:year", "The year: 190 sales.");
+    assert!(
+        tester
+            .element("cases:months_case:months:march:text")
+            .expect("March's line")
+            .text()
+            .starts_with("March: 16 sales.")
     );
+}
+
+#[tokio::test]
+async fn a_lazy_panel_asks_the_server_again_for_its_clock_alone() {
+    let mut tester = showcase();
+    tester
+        .start::<TabsPage>(showcase::Chosen {
+            case: Some("lazy_case".into()),
+            report: Some("live".into()),
+            ..showcase::Chosen::default()
+        })
+        .await;
+    tester.assert_contains("UTC.");
+    tester.click("cases:lazy_case:reports:live:refresh").await;
+    tester
+        .assert_updated("cases:lazy_case:reports:live:clock")
+        .assert_not_updated("cases:lazy_case:reports");
+}
+
+const DOCUMENT: &str = "cases:application_case:document";
+
+const APPLICATION_STATUS: &str = "cases:application_case:application_status";
+
+/// Clicks the application's item `item` and asserts the server redrew the document, the menu and the status, which
+/// says `said`.
+async fn edit(tester: &mut Tester, item: &str, said: &str) {
+    tester
+        .click(&format!("cases:application_case:application:{item}"))
+        .await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_updated(DOCUMENT)
+        .assert_updated("cases:application_case:application")
+        .assert_updated(APPLICATION_STATUS)
+        .assert_not_updated("cases:navigation_case")
+        .assert_text(APPLICATION_STATUS, said);
+}
+
+#[tokio::test]
+async fn the_application_menu_edits_the_document_on_the_server() {
+    let mut tester = showcase();
+    tester.start::<MenusPage>(Place::default()).await;
+    tester.assert_status(StatusCode::OK);
+    tester
+        .assert_text(
+            APPLICATION_STATUS,
+            "Choose an item: those with an arrow open a submenu.",
+        )
+        .assert_text(DOCUMENT, "notes.txt Buy milk Call the bank Book the flights")
+        .assert_attribute(DOCUMENT, "class", "menus-demo__document menus-demo__document--zoom-2")
+        .assert_contains(">Open recent<")
+        .assert_contains(">report.md<");
+
+    edit(&mut tester, "save", "The server saved notes.txt: 3 lines, via Ajax.").await;
+    edit(
+        &mut tester,
+        "cut",
+        "The server cut «Book the flights» into its clipboard, via Ajax: Paste is enabled.",
+    )
+    .await;
+    tester.assert_text(DOCUMENT, "notes.txt Buy milk Call the bank");
+    edit(
+        &mut tester,
+        "paste",
+        "The server pasted «Book the flights» at the end, via Ajax.",
+    )
+    .await;
+    edit(
+        &mut tester,
+        "paste",
+        "The server pasted «Book the flights» at the end, via Ajax.",
+    )
+    .await;
+    tester.assert_text(
+        DOCUMENT,
+        "notes.txt Buy milk Call the bank Book the flights Book the flights",
+    );
+    edit(
+        &mut tester,
+        "undo",
+        "The server undid the last change of notes.txt, via Ajax: Redo is enabled.",
+    )
+    .await;
+    tester.assert_text(DOCUMENT, "notes.txt Buy milk Call the bank Book the flights");
+    edit(
+        &mut tester,
+        "redo",
+        "The server did again the change of notes.txt, via Ajax.",
+    )
+    .await;
+    edit(&mut tester, "report", "The server opened report.md: 3 lines, via Ajax.").await;
+    tester.assert_text(DOCUMENT, "report.md Sales: 1 280 € Orders: 32 Returns: 2");
+    edit(
+        &mut tester,
+        "csv",
+        "The server exported report.md as CSV: 3 lines, via Ajax.",
+    )
+    .await;
+    edit(&mut tester, "new", "The server created untitled.txt, via Ajax.").await;
+    tester.assert_text(DOCUMENT, "untitled.txt (empty)");
+    edit(&mut tester, "zoom-in", "The server set the zoom to 125 %, via Ajax.").await;
+    tester.assert_attribute(DOCUMENT, "class", "menus-demo__document menus-demo__document--zoom-3");
+    edit(&mut tester, "about", "You chose Help › About this demo, via Ajax.").await;
+
+    tester.click("cases:application_case:application:start-again").await;
+    tester
+        .assert_text(
+            APPLICATION_STATUS,
+            "You chose File › Start again: the page was loaded anew.",
+        )
+        .assert_text(DOCUMENT, "notes.txt Buy milk Call the bank Book the flights")
+        .assert_attribute(DOCUMENT, "class", "menus-demo__document menus-demo__document--zoom-2");
+
+    // Nothing to undo, redo nor paste after starting again: the server renders them disabled.
+    for item in ["undo", "redo", "paste"] {
+        let tag = item_tag(&tester, "cases:application_case:application", item).expect("the item");
+        assert!(tag.contains("aria-disabled=\"true\""), "{tag}");
+    }
+    let cut = item_tag(&tester, "cases:application_case:application", "cut").expect("Cut");
+    assert!(!cut.contains("aria-disabled"), "{cut}");
+}
+
+/// The tag of the item `key` of the menu at `path`.
+fn item_tag(tester: &Tester, path: &str, key: &str) -> Option<String> {
+    let element = tester.element(path)?;
+    let html = element.html();
+    let at = html.find(&format!("data-menu-item=\"{key}\""))?;
+    let start = html[..at].rfind('<')?;
+    Some(html[start..at + html[at..].find('>')?].to_owned())
 }
 
 #[tokio::test]
@@ -824,33 +987,6 @@ async fn the_menus_tell_the_item_chosen() {
     let mut tester = showcase();
     tester.start::<MenusPage>(Place::default()).await;
     tester.assert_status(StatusCode::OK);
-    tester
-        .assert_text(
-            "cases:application_case:application_status",
-            "Choose an item: those with an arrow open a submenu.",
-        )
-        .assert_contains(">Open recent<")
-        .assert_contains(">report.md<");
-
-    tester.click("cases:application_case:application:save").await;
-    tester
-        .assert_updated("cases:application_case:application_status")
-        .assert_text(
-            "cases:application_case:application_status",
-            "You chose File › Save, via Ajax.",
-        );
-
-    tester.click("cases:application_case:application:report").await;
-    tester.assert_text(
-        "cases:application_case:application_status",
-        "You chose File › Open recent › report.md, via Ajax.",
-    );
-
-    tester.click("cases:application_case:application:start-again").await;
-    tester.assert_text(
-        "cases:application_case:application_status",
-        "You chose File › Start again: the page was loaded anew.",
-    );
 
     tester.click("cases:settings_case:preview:settings:copy").await;
     tester.assert_text(
@@ -861,6 +997,29 @@ async fn the_menus_tell_the_item_chosen() {
         .fire_with("cases:settings_case:form:vertical", "change", &[])
         .await;
     tester.assert_updated("cases:settings_case:preview");
+
+    let gallery = "cases:gallery_case:top_designs:bar:menu";
+    assert_eq!(current_item(&tester, gallery).as_deref(), Some("dashboard"));
+    tester.click(&format!("{gallery}:inventory")).await;
+    tester
+        .assert_updated(gallery)
+        .assert_not_updated("cases:gallery_case:side_designs:bar:menu");
+    assert_eq!(current_item(&tester, gallery).as_deref(), Some("inventory"));
+    assert_eq!(
+        current_item(&tester, "cases:gallery_case:side_designs:bar:menu").as_deref(),
+        Some("dashboard")
+    );
+}
+
+/// The key of the item the menu at `path` marks as current.
+fn current_item(tester: &Tester, path: &str) -> Option<String> {
+    let element = tester.element(path)?;
+    let html = element.html();
+    let current = html.find("aria-current=\"page\"")?;
+    let start = html[..current].rfind('<')?;
+    let tag = &html[start..current + html[current..].find('>')?];
+    let key = tag.find("data-menu-item=\"")? + "data-menu-item=\"".len();
+    Some(tag[key..key + tag[key..].find('"')?].to_owned())
 }
 
 #[tokio::test]
@@ -1568,6 +1727,19 @@ async fn a_button_of_a_look_tells_its_click_and_each_column_opens_its_own_dialog
     tester.assert_updated("mixed:sample:dialog");
     assert!(open(&tester, "mixed:sample:dialog"));
     assert!(!open(&tester, "antilia:sample:dialog"));
+
+    tester.click("antilia:sample:menu:menu-phones").await;
+    tester
+        .assert_updated("antilia:sample:menu")
+        .assert_not_updated("framework:sample:menu");
+    assert_eq!(
+        current_item(&tester, "antilia:sample:menu").as_deref(),
+        Some("menu-phones")
+    );
+    assert_eq!(
+        current_item(&tester, "framework:sample:menu").as_deref(),
+        Some("menu-home")
+    );
 }
 
 async fn studio() -> Tester {

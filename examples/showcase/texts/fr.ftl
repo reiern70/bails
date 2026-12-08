@@ -45,8 +45,6 @@ open-demo = Ouvrir la démo
 open-issue = Voir le ticket #{ $issue }
 badge-coming = Bientôt
 badge-coming-title = Bientôt : son ticket dit où il en est
-badge-without-javascript = HTML
-badge-without-javascript-title = Fonctionne aussi sans JavaScript
 
 # Les catégories, dans l’ordre de la page d’accueil.
 category-examples = Exemples
@@ -286,6 +284,7 @@ options-size-small = Petite
 options-size-medium = Moyenne
 options-size-large = Grande
 options-width = Largeur propre
+options-summary = Le serveur garde pour le prochain dialogue : { $options }.
 options-open = Ouvrir une boîte de dialogue
 dialog-title = Boîte de dialogue { $level }
 dialog-text = Cette boîte de dialogue a les options choisies plus haut. Ouvrez-en une autre imbriquée : elle s’ouvre par-dessus celle-ci et prend Échap et le focus jusqu’à sa fermeture. Sans Échap ni le ×, Fermer dans le pied la ferme toujours.
@@ -315,14 +314,20 @@ gallery_case = Une galerie de designs
 welcome = Bienvenue
 notes = notes.txt
 todo = taches.txt
-welcome-text = Cet onglet et les documents gardent ce que vous y tapez pendant que vous passez de l’un à l’autre : les panneaux de tous les onglets sont dans la page. Enregistrez un document, et le serveur le dit.
+welcome-text = Cet onglet et les documents gardent ce que vous y tapez pendant que vous passez de l’un à l’autre : les panneaux de tous les onglets sont dans la page. Enregistrez un document : le serveur compte ses lignes et ses mots et redessine la ligne sous les onglets, par Ajax.
 panel-dialog = Ouvrir une boîte de dialogue depuis ce panneau
 panel-dialog-title = Une boîte de dialogue du panneau
 panel-dialog-body = Cette boîte de dialogue est rendue dans le panneau de l’onglet, dont la boîte dessinerait la rangée d’onglets par-dessus. Ouverte, elle s’affiche au-dessus de toute la page.
 panel-dialog-close = Fermer
 save = Enregistrer
 documents-start = Tapez dans un document et enregistrez-le ; l’onglet choisi est dans l’adresse de la page.
-documents-saved = { $name } enregistré.
+documents-saved = Le serveur a enregistré { $name } : { $lines ->
+    [one] une ligne
+   *[other] { $lines } lignes
+}, { $words ->
+    [one] un mot
+   *[other] { $words } mots
+}, par Ajax.
 vertical = Sur le côté
 design = Design
 design-tabs = Onglets
@@ -347,6 +352,7 @@ report = Rapport
 report-text = Le rapport, rendu par le serveur quand vous avez choisi cet onglet.
 live = En direct
 live-text = Des chiffres en direct, rendus à nouveau chaque fois que vous choisissez cet onglet : { $time }.
+refresh-clock = Redemander au serveur
 january = Janvier
 february = Février
 march = Mars
@@ -359,7 +365,15 @@ september = Septembre
 october = Octobre
 november = Novembre
 december = Décembre
-month-text = Les chiffres de { $month }. Plus d’onglets qu’il n’en tient : le bouton au bout des onglets ouvre un menu de tous.
+month-text = { $month } : { $sales ->
+    [one] une vente
+   *[other] { $sales } ventes
+}. Enregistrez-en une, et le serveur redessine seulement cette ligne et le total de l’année, par Ajax. Plus d’onglets qu’il n’en tient : le bouton au bout des onglets ouvre un menu de tous.
+record-sale = Enregistrer une vente
+year-sales = L’année : { $sales ->
+    [one] une vente
+   *[other] { $sales } ventes
+}.
 along-the-top = Faits pour des onglets en haut
 down-the-side = Faits pour des onglets sur le côté
 overview = Aperçu
