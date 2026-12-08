@@ -31,6 +31,7 @@ mod autocomplete;
 mod base_path;
 mod board;
 mod bundles;
+mod button;
 mod calls;
 mod chips;
 mod client_info;

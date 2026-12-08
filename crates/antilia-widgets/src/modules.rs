@@ -12,6 +12,13 @@ pub(crate) static AUTOCOMPLETE_JS: Asset = Asset::new(
     include_bytes!("../modules/autocomplete.js"),
 );
 
+/// `modules/button.js`: busy buttons ignore clicks, and one of `data-antilia-busy="call"` is busy while it calls.
+pub(crate) static BUTTON_JS: Asset = Asset::new(
+    "widgets/modules/button.js",
+    "text/javascript; charset=utf-8",
+    include_bytes!("../modules/button.js"),
+);
+
 /// `modules/clipboard.js`: the copy buttons' copying, on a click or a double click, their check mark and their word
 /// to screen readers: the module of `@antilia/rendered` with Bails' adapter.
 pub(crate) static CLIPBOARD_JS: Asset = Asset::new(
@@ -90,6 +97,7 @@ pub(crate) static UPLOADER_JS: Asset = Asset::new(
 /// All of them.
 pub(crate) static ALL: &[&Asset] = &[
     &AUTOCOMPLETE_JS,
+    &BUTTON_JS,
     &CLIPBOARD_JS,
     &DATA_TABLE_JS,
     &DATE_PICKER_JS,

@@ -1,0 +1,131 @@
+{
+	"widget": "button",
+	"parts": [
+		{
+			"name": "root",
+			"selector": ".ant-button",
+			"look": "button",
+			"classes": ["ant-button"],
+			"tags": ["button", "a"],
+			"attributes": {
+				"id": { "required": false, "server": "value" },
+				"type": { "required": false, "values": ["button", "submit", "reset"] },
+				"disabled": { "required": false, "values": ["disabled", ""] },
+				"aria-disabled": { "required": false, "values": ["true"] },
+				"title": { "required": false, "server": "value" },
+				"aria-label": { "required": false, "server": "value" },
+				"href": { "required": false, "server": "url" },
+				"aria-busy": { "required": false, "values": ["true"] },
+				"data-antilia-busy": { "required": false, "values": ["call"] }
+			}
+		},
+		{
+			"name": "icon",
+			"in": "root",
+			"selector": ":scope > .ant-button__icon",
+			"look": "button-icon",
+			"classes": ["ant-button__icon"],
+			"tags": ["span"],
+			"attributes": {
+				"aria-hidden": { "required": true, "values": ["true"] }
+			}
+		},
+		{
+			"name": "svg",
+			"in": "icon",
+			"selector": ":scope > svg",
+			"tags": ["svg"]
+		},
+		{
+			"name": "font",
+			"in": "icon",
+			"selector": ":scope > i",
+			"tags": ["i"],
+			"attributes": {
+				"aria-hidden": { "required": true, "values": ["true"] }
+			}
+		},
+		{
+			"name": "label",
+			"in": "root",
+			"selector": ":scope > .ant-button__label",
+			"look": "button-label",
+			"classes": ["ant-button__label"],
+			"tags": ["span"]
+		}
+	],
+	"states": {
+		"text": {
+			"fixtures": ["text.html"],
+			"parts": ["root", "label"],
+			"absent": ["icon"],
+			"lacks": { "root": ["ant-button--icon-only", "ant-button--busy"] },
+			"texts": { "label": "Save <&>" }
+		},
+		"icon-text": {
+			"fixtures": ["icon-text.html"],
+			"parts": ["root", "icon", "svg", "label"],
+			"absent": ["font"],
+			"lacks": { "root": ["ant-button--icon-only", "ant-button--busy"] }
+		},
+		"icon-only": {
+			"fixtures": ["icon-only.html"],
+			"parts": ["root", "icon", "svg"],
+			"absent": ["font", "label"],
+			"classes": { "root": ["ant-button--icon-only"] }
+		},
+		"font-icon": {
+			"fixtures": ["font-icon.html"],
+			"parts": ["root", "icon", "font", "label"],
+			"absent": ["svg"]
+		},
+		"disabled": {
+			"fixtures": ["disabled.html"],
+			"parts": ["root", "label"],
+			"absent": ["icon"],
+			"styles": [
+				{
+					"sheet": "button.css",
+					"selector": ".ant-button:disabled, .ant-button[aria-disabled=\"true\"]",
+					"declarations": { "cursor": "not-allowed" }
+				}
+			]
+		},
+		"link": {
+			"fixtures": ["link.html"],
+			"parts": ["root"],
+			"absent": ["icon", "label"],
+			"texts": { "root": "As a link" }
+		},
+		"disabled-link": {
+			"fixtures": ["disabled-link.html"],
+			"parts": ["root"],
+			"absent": ["icon", "label"],
+			"texts": { "root": "As a link" }
+		},
+		"calling": {
+			"fixtures": ["calling.html"],
+			"parts": ["root", "label"],
+			"lacks": { "root": ["ant-button--busy"] }
+		},
+		"busy": {
+			"fixtures": ["busy.html"],
+			"parts": ["root", "label"],
+			"classes": { "root": ["ant-button--busy"] },
+			"styles": [
+				{
+					"sheet": "button.css",
+					"selector": ".ant-button--busy",
+					"declarations": { "cursor": "progress" }
+				},
+				{
+					"sheet": "button.css",
+					"selector": ".ant-button--busy > .ant-button__icon",
+					"declarations": { "display": "none" }
+				}
+			]
+		}
+	},
+	"events": [],
+	"calls": [{ "name": "antilia.button.busy", "fields": ["id", "busy"] }]
+}

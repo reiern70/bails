@@ -246,12 +246,17 @@ macro_rules! assets {
 
 mod assets;
 pub mod autocomplete;
+mod button;
 mod calendar;
 pub mod chips;
 mod clipboard;
 pub mod date_picker;
 pub mod dialog;
 pub mod dropdown;
+#[cfg(feature = "font-awesome")]
+#[rustfmt::skip]
+pub mod font_awesome;
+mod icon;
 mod input;
 pub mod look;
 mod modules;
@@ -277,11 +282,13 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 pub use autocomplete::{Autocomplete, AutocompleteOptions, ChoiceItem, ChoiceProvider, MultiAutocomplete};
+pub use button::{Button, ButtonOptions, ButtonSize, ButtonVariant};
 pub use chips::{Chips, ChipsOptions, NoSuggestions};
 pub use clipboard::{Clipboard, ClipboardOptions, CopyOn};
 pub use date_picker::{DatePicker, DatePickerOptions};
 pub use dialog::{Dialog, DialogSize, DialogState};
 pub use dropdown::{ChoiceGroups, Dropdown, DropdownOptions, MultiDropdown, NoGroups};
+pub use icon::Icon;
 pub use look::{Aspect, Look, LookChoice, Part};
 pub use menu::{Menu, MenuIcon, MenuItem};
 pub use notifications::{Notification, Notifications, NotifyExt, Position};

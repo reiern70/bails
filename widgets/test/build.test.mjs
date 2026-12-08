@@ -171,6 +171,7 @@ function buildImporting(names, path, modules) {
 
 for (const [name, start] of [
 	['autocomplete', 'startAutocompletes'],
+	['button', 'startButtons'],
 	['clipboard', 'startClipboard'],
 	['data-table', 'startDataTable'],
 	['date-picker', 'startDatePickers'],
