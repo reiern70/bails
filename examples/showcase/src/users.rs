@@ -146,8 +146,13 @@ impl DataProvider for Users {
     }
 
     async fn row(&self, id: &u32, _cx: &PageContext<'_>) -> Result<Option<User>> {
-        Ok(USERS.iter().find(|user| user.id == *id).cloned().map(named))
+        Ok(user(*id))
     }
+}
+
+/// The user `id`, with the name of their country.
+pub fn user(id: u32) -> Option<User> {
+    USERS.iter().find(|user| user.id == id).cloned().map(named)
 }
 
 /// `user` with the name of its country, in the request's language.

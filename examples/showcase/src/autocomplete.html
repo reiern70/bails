@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head>
+<link rel="stylesheet" bails:asset="css/AutocompletePage.css">
+</bails:head>
+</head>
+<body>
+<bails:extend layout="demo.html">
+<div class="autocomplete-demo">
+<form bails:id="form" class="autocomplete-demo__form">
+<section>
+<h3><bails:message key="single">One value</bails:message></h3>
+<label class="autocomplete-demo__field"><bails:message key="owner">Owner (required)</bails:message> <input type="text" bails:id="owner"></label>
+</section>
+<section>
+<h3><bails:message key="multiple">Many values</bails:message></h3>
+<label class="autocomplete-demo__field"><bails:message key="team">Team</bails:message> <input type="text" bails:id="team"></label>
+<label class="autocomplete-demo__field"><bails:message key="countries">Countries</bails:message> <input type="text" bails:id="countries"></label>
+</section>
+<section>
+<h3><bails:message key="disabled-title">Disabled</bails:message></h3>
+<label class="autocomplete-demo__field"><bails:message key="reviewer">Reviewer</bails:message> <input type="text" bails:id="reviewer"></label>
+<label class="autocomplete-demo__field"><bails:message key="markets">Markets</bails:message> <input type="text" bails:id="markets"></label>
+</section>
+<p><button class="autocomplete-demo__send" bails:id="send"><bails:message key="send">Send</bails:message></button></p>
+</form>
+<p bails:id="choices" class="autocomplete-demo__choices">Owner: nobody; team: nobody; countries: nobody.</p>
+</div>
+</bails:extend>
+</body>
+</html>

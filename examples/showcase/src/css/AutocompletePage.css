@@ -1,0 +1,161 @@
+/*
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+.autocomplete-demo__form {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+	gap: 16px 24px;
+}
+
+.autocomplete-demo__form section {
+	padding: 16px;
+	border: 1px solid var(--border-color);
+	border-radius: var(--radius);
+	background: var(--surface);
+}
+
+.autocomplete-demo__form h3 {
+	margin: 0 0 12px;
+	font-size: 16px;
+}
+
+.autocomplete-demo__field {
+	display: grid;
+	gap: 4px;
+	margin-bottom: 12px;
+	font-size: 14px;
+}
+
+.autocomplete-demo__field .antilia-autocomplete {
+	width: 100%;
+}
+
+.autocomplete-demo__form > p {
+	grid-column: 1 / -1;
+	margin: 0;
+}
+
+.autocomplete-demo__send {
+	padding: 8px 18px;
+	border: 0;
+	border-radius: 999px;
+	background: var(--primary);
+	color: var(--on-primary, #fff);
+	font: inherit;
+	cursor: pointer;
+}
+
+.autocomplete-demo__choices,
+.autocomplete-demo__searched {
+	padding: 12px 16px;
+	border-left: 4px solid var(--accent, var(--primary));
+	background: var(--surface);
+}
+
+/* the countries found, below the find bar */
+.autocomplete-demo__list {
+	display: grid;
+	gap: 2px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.autocomplete-demo__list li {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 4px 4px 4px 8px;
+	border-radius: var(--radius);
+}
+
+.autocomplete-demo__list li:hover {
+	background: color-mix(in srgb, var(--primary) 8%, transparent);
+}
+
+.autocomplete-demo__remove {
+	width: 1.8em;
+	height: 1.8em;
+	border: 0;
+	border-radius: 50%;
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	line-height: 1;
+	cursor: pointer;
+	opacity: 0.6;
+}
+
+.autocomplete-demo__remove:hover,
+.autocomplete-demo__remove:focus-visible {
+	background: color-mix(in srgb, var(--primary) 15%, transparent);
+	opacity: 1;
+}
+
+.autocomplete-demo__none {
+	margin: 0;
+	font-size: 14px;
+	opacity: 0.7;
+}
+
+/* the rows of the suggestions, from the templates of the page */
+.ac-user {
+	display: grid;
+}
+
+.ac-user small {
+	opacity: 0.7;
+}
+
+.ac-country {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.5em;
+}
+
+.ac-flag {
+	font-size: 1.2em;
+}
+
+/* the tooltip of the (i) of a user */
+.ac-info {
+	display: grid;
+	gap: 2px;
+}
+
+.ac-info i {
+	width: 1.2em;
+	opacity: 0.7;
+	text-align: center;
+}
+
+/* whom the phone at the end of a row calls */
+.autocomplete-demo__calling {
+	padding: 8px 16px;
+	border-left: 4px solid var(--primary);
+	background: var(--surface);
+}
+
+.autocomplete-demo__calling[hidden] {
+	display: none;
+}
+
+/* the search box, in a form of its own below the others */
+.autocomplete-demo__search {
+	margin-top: 16px;
+}
+
+/* what the search box sent, once it sent something */
+.autocomplete-demo__searched:empty {
+	display: none;
+}

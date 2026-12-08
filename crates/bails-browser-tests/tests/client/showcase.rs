@@ -19,7 +19,8 @@ async fn page(path: &str) -> (Server, Browser, Tab) {
 async fn started(tab: &Tab) {
     tab.wait_for(
         "window.Bails !== undefined && document.readyState === 'complete' && \
-         [...document.querySelectorAll('select.antilia-dropdown-native, input.antilia-datepicker-native')]\
+         [...document.querySelectorAll('select.antilia-dropdown-native, input.antilia-datepicker-native, \
+         input.antilia-autocomplete-native')]\
          .every((field) => field.getAttribute('aria-hidden') === 'true')",
     )
     .await;
@@ -149,7 +150,10 @@ async fn the_dates_are_told_below_the_form_and_the_calendars_take_the_locale_cho
         "document.getElementById('bails-form:born-control-calendar').querySelector('th').getAttribute('abbr')";
     let before: String = tab.eval(first_day).await;
     assert_eq!(before, "Sunday");
+    // Marks the old form, to wait for the one drawn in the locale chosen.
+    tab.run("byPath('form').dataset.drawnBefore = ''").await;
     choose(&tab, "form:calendar_locale", "German").await;
+    tab.wait_for("byPath('form').dataset.drawnBefore === undefined").await;
     started(&tab).await;
     tab.click(&format!("{} .antilia-datepicker-toggle", by_id("bails-form:born")))
         .await;
@@ -456,5 +460,64 @@ async fn the_preview_takes_the_color_typed_and_its_grids_dialog_and_notification
         "getComputedStyle(byPath('preview')).getPropertyValue('--antilia-theme-primary').trim() === '#1f2a5c'",
     )
     .await;
+    assert!(browser.take_violations().is_empty());
+}
+
+/// The JavaScript expression of the texts of the suggestions the auto-complete at `path` shows, while it shows them.
+fn suggestions(path: &str) -> String {
+    format!(
+        "(() => {{ const text = document.getElementById('bails-{path}-control-text'); \
+         const menu = document.getElementById(text.getAttribute('aria-controls')).closest('.antilia-autocomplete-menu'); \
+         return text.getAttribute('aria-expanded') === 'true' \
+         ? [...menu.querySelectorAll('[role=\"option\"]')].map((option) => option.textContent) : []; }})()"
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_owner_and_the_countries_are_chosen_told_and_sent_and_the_owner_is_required() {
+    let (_server, browser, tab) = page("/autocomplete").await;
+
+    tab.type_into(&by_id("bails-form:owner-control-text"), "alb").await;
+    tab.wait_for(&format!(
+        "{0}.length === 10 && {0}[0] === 'Alba Schmidt'",
+        suggestions("form:owner")
+    ))
+    .await;
+    tab.press("Enter").await;
+    tab.wait_for("byPath('choices').textContent === 'Owner: Alba Schmidt; team: nobody; countries: nobody.'")
+        .await;
+
+    tab.type_into(&by_id("bails-form:countries-control-text"), "jap").await;
+    tab.wait_for(&format!(
+        "JSON.stringify({}) === '[\"Japan\"]' && \
+         document.querySelector('.antilia-autocomplete-menu:popover-open mark')?.textContent === 'Jap'",
+        suggestions("form:countries")
+    ))
+    .await;
+    tab.press("Enter").await;
+    tab.wait_for("byPath('choices').textContent === 'Owner: Alba Schmidt; team: nobody; countries: Japan.'")
+        .await;
+
+    tab.click(&by_path("form:send")).await;
+    notified(
+        &tab,
+        "info",
+        "Sent: Owner: Alba Schmidt; team: nobody; countries: Japan.",
+    )
+    .await;
+
+    tab.run("byPath('form:owner').querySelector('.antilia-chip-remove').click()")
+        .await;
+    notified(&tab, "error", "'Owner (required)' is required.").await;
+    tab.wait_for(
+        "byPath('choices').textContent === 'Owner: Alba Schmidt; team: nobody; countries: Japan.' && \
+         byPath('form:owner').querySelector('.antilia-chip-text') === null",
+    )
+    .await;
+    assert!(
+        tab.eval::<bool>("document.getElementById('bails-form:markets-control-text').disabled")
+            .await
+    );
     assert!(browser.take_violations().is_empty());
 }
