@@ -94,6 +94,14 @@ pub(crate) static UPLOADER_JS: Asset = Asset::new(
     include_bytes!("../modules/uploader.js"),
 );
 
+/// `modules/popover.js`: the popovers shown in the top layer at their trigger, placed, and closed by their cross,
+/// Escape, a press outside or their trigger.
+pub(crate) static POPOVER_JS: Asset = Asset::new(
+    "widgets/modules/popover.js",
+    "text/javascript; charset=utf-8",
+    include_bytes!("../modules/popover.js"),
+);
+
 /// All of them.
 pub(crate) static ALL: &[&Asset] = &[
     &AUTOCOMPLETE_JS,
@@ -105,6 +113,7 @@ pub(crate) static ALL: &[&Asset] = &[
     &DROPDOWN_JS,
     &MENU_JS,
     &NOTIFICATIONS_JS,
+    &POPOVER_JS,
     &TABS_JS,
     &UPLOADER_JS,
 ];

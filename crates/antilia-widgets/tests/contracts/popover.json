@@ -1,0 +1,148 @@
+{
+	"widget": "popover",
+	"parts": [
+		{
+			"name": "root",
+			"selector": "[data-antilia-popover]",
+			"attributes": {
+				"data-antilia-popover": { "required": true, "pattern": "^\\d{1,9}$" },
+				"data-placement": {
+					"required": false,
+					"values": ["top-left", "top-center", "top-right", "right-top", "right-center", "right-bottom", "bottom-right", "bottom-center", "bottom-left", "left-bottom", "left-center", "left-top", "auto"]
+				},
+				"data-max-width": { "required": false, "pattern": "^\\d{1,5}(?:\\.\\d{1,4})?(?:px|%|rem|em|vw|ch)$" }
+			}
+		},
+		{
+			"name": "bubble",
+			"in": "root",
+			"selector": ":scope > .antilia-popover",
+			"look": "popover",
+			"classes": ["antilia-popover"],
+			"attributes": {
+				"data-trigger": { "required": true, "pattern": "^[A-Za-z_][\\w:.-]{0,255}$", "server": "value" },
+				"role": { "required": true, "values": ["dialog"] },
+				"tabindex": { "required": true, "values": ["-1"] },
+				"popover": { "required": true, "values": ["manual"] },
+				"aria-labelledby": { "required": false },
+				"hidden": { "required": false, "values": [""] },
+				"data-side": { "required": false, "values": ["top", "bottom", "left", "right"] },
+				"data-align": { "required": false, "values": ["start", "center", "end"] },
+				"data-cramped": { "required": false, "values": [""] }
+			}
+		},
+		{
+			"name": "bubble-placed",
+			"in": "root",
+			"selector": ":scope > .antilia-popover[data-side][data-align]",
+			"attributes": {
+				"data-side": { "required": true, "values": ["top", "bottom", "left", "right"] },
+				"data-align": { "required": true, "values": ["start", "center", "end"] }
+			}
+		},
+		{
+			"name": "bubble-hidden",
+			"in": "root",
+			"selector": ":scope > .antilia-popover[hidden]",
+			"attributes": {
+				"hidden": { "required": true, "values": [""] }
+			}
+		},
+		{
+			"name": "arrow",
+			"in": "bubble",
+			"selector": ":scope > .antilia-popover-arrow",
+			"look": "popover-arrow",
+			"classes": ["antilia-popover-arrow"]
+		},
+		{
+			"name": "header",
+			"in": "bubble",
+			"selector": ":scope > .antilia-popover-header",
+			"look": "popover-header",
+			"classes": ["antilia-popover-header"]
+		},
+		{
+			"name": "title",
+			"in": "header",
+			"selector": ":scope > .antilia-popover-title",
+			"look": "popover-title",
+			"classes": ["antilia-popover-title"],
+			"attributes": {
+				"id": { "required": true }
+			}
+		},
+		{
+			"name": "close",
+			"in": "header",
+			"selector": ":scope > .antilia-popover-close",
+			"look": "popover-close",
+			"classes": ["antilia-popover-close"],
+			"tags": ["button"],
+			"attributes": {
+				"type": { "required": true, "values": ["button"] },
+				"title": { "required": true, "server": "value" },
+				"aria-label": { "required": true, "server": "value" }
+			}
+		},
+		{
+			"name": "close-icon",
+			"in": "close",
+			"selector": ":scope > svg",
+			"attributes": {
+				"aria-hidden": { "required": true, "values": ["true"] },
+				"focusable": { "required": true, "values": ["false"] }
+			}
+		},
+		{
+			"name": "body",
+			"in": "bubble",
+			"selector": ":scope > .antilia-popover-body",
+			"look": "popover-body",
+			"classes": ["antilia-popover-body"]
+		}
+	],
+	"states": {
+		"closed": { "fixtures": ["closed.html"], "parts": ["root"], "absent": ["bubble"] },
+		"open": {
+			"fixtures": ["open.html"],
+			"parts": ["root", "bubble", "arrow", "header", "title", "close", "close-icon", "body"],
+			"absent": ["bubble-hidden"],
+			"classes": { "bubble": ["antilia-popover-default", "antilia-popover-card"] },
+			"texts": { "title": "Server status", "body": "All systems run <&>" },
+			"styles": [
+				{
+					"sheet": "popover.css",
+					"selector": ".antilia-popover[popover]",
+					"declarations": { "overflow": "visible", "margin": "0px" }
+				},
+				{
+					"sheet": "server/popover.css",
+					"media": "(scripting: none)",
+					"selector": ".antilia-popover[popover]",
+					"declarations": { "display": "block", "position": "relative" }
+				}
+			]
+		},
+		"untitled": {
+			"fixtures": ["untitled.html"],
+			"parts": ["root", "bubble", "arrow", "header", "close", "close-icon", "body"],
+			"absent": ["title"]
+		},
+		"plain": { "fixtures": ["plain.html"], "parts": ["root", "bubble", "arrow", "body"], "absent": ["header"] },
+		"styled": {
+			"fixtures": ["styled.html"],
+			"parts": ["root", "bubble", "arrow", "header", "title", "close", "close-icon", "body"],
+			"classes": { "bubble": ["antilia-popover-info", "antilia-popover-callout"] },
+			"lacks": { "bubble": ["antilia-popover-default", "antilia-popover-card"] }
+		},
+		"placed": {
+			"fixtures": ["placed.html"],
+			"parts": ["root", "bubble", "bubble-placed", "arrow", "header", "title", "close", "close-icon", "body"]
+		},
+		"closing": { "fixtures": ["closing.html"], "parts": ["root", "bubble", "bubble-hidden", "body"] }
+	},
+	"events": [
+		{ "name": "close", "part": "root", "fields": [] }
+	]
+}

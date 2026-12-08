@@ -89,6 +89,7 @@ antilia-autocomplete-too-many = At most { $max } values.
 
 # The title of the button closing a dialog, unless its template gives one: Advanced Widgets' Modal.close.
 antilia-dialog-close = Close
+antilia-popover-close = Close
 
 ## The notifications (#63), Advanced Widgets' Notifications.*.
 

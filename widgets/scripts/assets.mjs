@@ -60,7 +60,7 @@ const CSS = 'package/dist/css/';
 const CONTRACT = 'package/contract/';
 
 /** The widgets whose style sheets and contracts come from @antilia/rendered, and whose modules are built from it. */
-export const FROM_RENDERED = new Set(['autocomplete', 'button', 'clipboard', 'data-table', 'date-picker', 'dialog', 'dropdown', 'menu', 'notifications', 'progress-bar', 'tabs', 'uploader', 'wizard']);
+export const FROM_RENDERED = new Set(['autocomplete', 'button', 'clipboard', 'data-table', 'date-picker', 'dialog', 'dropdown', 'menu', 'notifications', 'popover', 'progress-bar', 'tabs', 'uploader', 'wizard']);
 
 /** The widgets whose style sheets the crate leaves out: its chips are auto-completes, drawn by the auto-complete's. */
 export const LEFT_OUT = new Set(['chips']);
