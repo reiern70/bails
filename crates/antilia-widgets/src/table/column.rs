@@ -88,6 +88,11 @@ pub struct Column<R> {
     fields: Fields<R>,
     sort: Option<Cow<'static, str>>,
     header: Option<Cow<'static, str>>,
+    hideable: bool,
+    hidden: bool,
+    movable: bool,
+    resizable: bool,
+    proportion: Option<f64>,
 }
 
 impl<R> Column<R> {
@@ -99,7 +104,79 @@ impl<R> Column<R> {
             fields,
             sort: None,
             header: None,
+            hideable: false,
+            hidden: false,
+            movable: false,
+            resizable: true,
+            proportion: None,
         }
+    }
+
+    /// The same column, which the user may hide, and show again, in the table's column chooser
+    /// ([`AntiliaTable::column_chooser`](crate::table::AntiliaTable::column_chooser)) (#410).
+    pub fn hideable(mut self) -> Self {
+        self.hideable = true;
+        self
+    }
+
+    /// The same column, hidden until the user shows it in the table's column chooser: [`hideable`](Self::hideable).
+    pub fn hidden(mut self) -> Self {
+        self.hideable = true;
+        self.hidden = true;
+        self
+    }
+
+    /// The same column, which the user may move to another place among the columns that may move, by the handle of
+    /// its header, when the table moves its columns
+    /// ([`AntiliaTable::movable_columns`](crate::table::AntiliaTable::movable_columns)); the others keep their places.
+    pub fn movable(mut self) -> Self {
+        self.movable = true;
+        self
+    }
+
+    /// The same column, whose width the user may not change, when the table resizes its columns
+    /// ([`AntiliaTable::resizable_columns`](crate::table::AntiliaTable::resizable_columns)).
+    pub fn fixed_width(mut self) -> Self {
+        self.resizable = false;
+        self
+    }
+
+    /// The same column, whose share of the table's width is `share` against those of the other columns, 1 for those
+    /// that give none: `2.0` makes it twice as wide as those. A share that is not a positive number is none. The widths
+    /// the user resizes the columns to come first.
+    pub fn proportion(mut self, share: f64) -> Self {
+        self.proportion = (share.is_finite() && share > 0.0).then_some(share);
+        self
+    }
+
+    /// Whether the user may hide it.
+    pub fn is_hideable(&self) -> bool {
+        self.hideable
+    }
+
+    /// Whether it is hidden until the user shows it.
+    pub fn is_hidden(&self) -> bool {
+        self.hidden
+    }
+
+    /// Whether the user may move it.
+    pub fn is_movable(&self) -> bool {
+        self.movable
+    }
+
+    /// Whether the user may resize it.
+    pub fn is_resizable(&self) -> bool {
+        self.resizable
+    }
+
+    /// Its share of the table's width, if it has one.
+    pub fn share(&self) -> Option<f64> {
+        self.proportion
+    }
+
+    /// The key of the text of its header, whose `bails:id` is `id`.
+    pub(super) fn header_key<'a>(&'a self, id: &'a str) -> &'a str {
+        self.header.as_deref().unwrap_or(id)
     }
 
     /// The same column, whose header is its text `key` (#11).
@@ -133,6 +210,11 @@ impl<R> fmt::Debug for Column<R> {
             .field("fields", &self.fields)
             .field("sort", &self.sort)
             .field("header", &self.header)
+            .field("hideable", &self.hideable)
+            .field("hidden", &self.hidden)
+            .field("movable", &self.movable)
+            .field("resizable", &self.resizable)
+            .field("proportion", &self.proportion)
             .finish()
     }
 }
@@ -142,8 +224,27 @@ impl<R> fmt::Debug for Column<R> {
 pub struct Headers<R> {
     sort: Option<Sort>,
     links: Vec<(String, String)>,
+    tools: Tools,
     row: PhantomData<fn(&R)>,
 }
+
+/// What the header cells of the columns the user arranges carry: the handle that moves a column and the edge that
+/// resizes it, with their labels (#410).
+#[derive(Debug, Default)]
+pub(super) struct Tools {
+    /// Whether each header cell names its column, `data-dt-column-id`, which the table's module sends.
+    pub(super) named: bool,
+    /// The columns with a handle that moves them, and its label.
+    pub(super) movers: Vec<String>,
+    pub(super) move_label: String,
+    /// The columns with an edge that resizes them, and its label.
+    pub(super) resizers: Vec<String>,
+    pub(super) resize_label: String,
+}
+
+/// The handle that moves a column: six dots.
+const MOVER: &str = "<svg aria-hidden=\"true\" focusable=\"false\" viewBox=\"0 0 10 16\" width=\"8\" height=\"14\">\
+     <path fill=\"currentColor\" d=\"M2 2h2v2H2zM6 2h2v2H6zM2 7h2v2H2zM6 7h2v2H6zM2 12h2v2H2zM6 12h2v2H6z\"></path></svg>";
 
 impl<R> Headers<R> {
     /// The headers of rows in `sort`, whose links that sort them by a key follow the URL `links` gives for it.
@@ -151,8 +252,15 @@ impl<R> Headers<R> {
         Self {
             sort,
             links,
+            tools: Tools::default(),
             row: PhantomData,
         }
+    }
+
+    /// The same headers, whose cells carry `tools`.
+    pub(super) fn with_tools(mut self, tools: Tools) -> Self {
+        self.tools = tools;
+        self
     }
 
     /// The order of the rows; `None` for the provider's own.
@@ -199,10 +307,15 @@ impl<R> Component<Headers<R>> for Column<R> {
             Some(SortOrder::Descending) => "wicket_orderDown",
             None => "wicket_orderNone",
         }));
+        let id = markup.id();
+        let tools = &headers.tools;
         let out = cx.out();
         out.markup("<th");
         if !classes.is_empty() {
             out.attribute("class", &classes.join(" "));
+        }
+        if tools.named {
+            out.attribute("data-dt-column-id", id);
         }
         if let Some(order) = order {
             let aria = match order {
@@ -213,6 +326,14 @@ impl<R> Component<Headers<R>> for Column<R> {
             out.attribute("aria-sort", aria);
         }
         out.markup("><div class=\"ant-data-table-header\">");
+        if tools.movers.iter().any(|mover| mover == id) {
+            out.markup("<button type=\"button\" class=\"antilia-col-mover\"");
+            out.attribute("title", &tools.move_label);
+            out.attribute("aria-label", &tools.move_label);
+            out.markup(">");
+            out.markup(MOVER);
+            out.markup("</button>");
+        }
         match &self.sort {
             Some(key) => {
                 let action = format!("{SORT_ACTION_PREFIX}{key}");
@@ -241,7 +362,19 @@ impl<R> Component<Headers<R>> for Column<R> {
                 out.markup("</span>");
             }
         }
-        out.markup("</div></th>");
+        out.markup("</div>");
+        if tools.resizers.iter().any(|resizer| resizer == id) {
+            write_resizer(out, &tools.resize_label);
+        }
+        out.markup("</th>");
         Ok(())
     }
+}
+
+/// Writes the edge of a header cell that resizes its column, labelled `label`.
+pub(super) fn write_resizer(out: &mut bails::HtmlWriter, label: &str) {
+    out.markup("<span class=\"antilia-col-resizer\" role=\"separator\" aria-orientation=\"vertical\" tabindex=\"0\"");
+    out.attribute("aria-label", label);
+    out.attribute("title", label);
+    out.markup("></span>");
 }

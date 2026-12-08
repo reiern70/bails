@@ -28,6 +28,10 @@ antilia-table-clear-selection = Auswahl aufheben
 antilia-table-page-selected = Alle { $count } Zeilen dieser Seite sind ausgewählt.
 antilia-table-select-all = Alle { $total } Zeilen auswählen
 antilia-table-all-selected = Alle { $total } Zeilen sind ausgewählt.
+antilia-table-columns = Spalten
+antilia-table-apply = Anwenden
+antilia-table-move-column = Spalte verschieben: ziehen oder mit den Pfeiltasten
+antilia-table-resize-column = Spaltenbreite ändern
 
 ## The drop-down (#64).
 

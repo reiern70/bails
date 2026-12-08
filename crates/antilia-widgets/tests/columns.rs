@@ -1,0 +1,399 @@
+//! The columns of the data table as the user arranges them (#410): chosen, hidden at first, moved among those that
+//! move, resized, kept in a store for the session and reset.
+
+use std::sync::{Arc, LazyLock};
+
+use antilia_widgets::WidgetTextsExt;
+use antilia_widgets::fields;
+use antilia_widgets::table::{
+    ACTION_EVENT, AntiliaTable, Column, KeptColumns, MOVE_COLUMN_ACTION, RESIZE_COLUMNS_ACTION, Reading, Resizing,
+    SHOW_COLUMNS_ACTION, Selection, SessionColumnStore, TableData, TableState,
+};
+use bails::data::MemoryRecords;
+use bails::{App, Component, DataPage, InState, Keyed, Link, Loaded, Mode, PageContext, Result, Texts, lens, template};
+use bails_test::{StatusCode, Tester};
+use scraper::{Html, Selector};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct Person {
+    id: u64,
+    name: String,
+    city: String,
+    email: String,
+}
+
+impl Keyed for Person {
+    type Key = u64;
+
+    fn key(&self) -> u64 {
+        self.id
+    }
+}
+
+static PEOPLE: LazyLock<MemoryRecords<Person>> = LazyLock::new(|| {
+    let person = |name: &str, city: &str| Person {
+        name: name.into(),
+        city: city.into(),
+        email: format!("{}@example.org", name.to_lowercase()),
+        ..Person::default()
+    };
+    MemoryRecords::builder(|person: &mut Person, id| person.id = id)
+        .record(person("Ana", "Lima"))
+        .record(person("Ben", "Oslo"))
+        .build()
+});
+
+/// The columns of every page, kept in the session.
+static STORE: LazyLock<Arc<SessionColumnStore>> = LazyLock::new(|| Arc::new(SessionColumnStore::new()));
+
+fn kept() -> KeptColumns {
+    KeptColumns::new(STORE.clone(), "people")
+}
+
+#[template("templates/arranged.html")]
+struct ArrangedView;
+
+#[derive(Serialize, Deserialize)]
+struct Shown {
+    people: TableState<String>,
+}
+
+struct Data {
+    people: TableData<Person>,
+}
+
+type View = Loaded<Shown, Data>;
+
+/// A page of the people whose columns the user arranges: chosen, moved and stretching the table as they are resized
+/// for `FIT` false; keeping the table's width, as wide as the page, by the columns' shares for `FIT` true.
+struct ArrangedPage<const FIT: bool>;
+
+impl<const FIT: bool> DataPage for ArrangedPage<FIT> {
+    type Params = ();
+    type State = Shown;
+    type Data = Data;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shown> {
+        Ok(Shown {
+            people: TableState::default(),
+        })
+    }
+
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> Result<Data> {
+        Ok(Data {
+            people: Reading::new().load(&*PEOPLE, &shown.people, cx).await?,
+        })
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        let share = |share: f64| if FIT { share } else { 0.0 };
+        let table = AntiliaTable::new(InState(lens!(Shown => people)), |page: &View| &page.data().people)
+            .columns(arranged_view::People {
+                id: Column::new(fields!(Person: id))
+                    .header("number")
+                    .fixed_width()
+                    .proportion(share(1.0)),
+                name: Column::new(fields!(Person: name))
+                    .header("name")
+                    .hideable()
+                    .movable()
+                    .proportion(share(2.0)),
+                city: Column::new(fields!(Person: city))
+                    .header("city")
+                    .hidden()
+                    .movable()
+                    .proportion(share(1.0)),
+                email: Column::new(fields!(Person: email))
+                    .header("email")
+                    .hideable()
+                    .movable()
+                    .proportion(share(3.0)),
+            })
+            .selection(Selection::Many)
+            .column_chooser()
+            .movable_columns()
+            .resizable_columns(Some(if FIT { Resizing::Fit } else { Resizing::Stretch }))
+            .full_width(FIT)
+            .keep_columns(kept());
+        Box::new(ArrangedView {
+            people: table,
+            reset: Link::new(|page: &mut View, cx| {
+                kept().reset(&mut page.people, cx);
+                cx.add("people");
+            }),
+        })
+    }
+}
+
+const TEXTS: &str = "
+name = Name
+number = Number
+city = City
+email = Email
+";
+
+fn tester() -> Tester {
+    let texts = Texts::builder()
+        .add("en", TEXTS)
+        .widget_texts(&["en"])
+        .build()
+        .expect("the texts read");
+    let app = App::builder()
+        .mount::<ArrangedPage<false>>("/arranged")
+        .mount::<ArrangedPage<true>>("/fitted")
+        .texts(texts)
+        .mode(Mode::Development)
+        .build();
+    Tester::new(app)
+}
+
+fn select<'a>(html: &'a Html, selector: &str) -> Vec<scraper::ElementRef<'a>> {
+    html.select(&Selector::parse(selector).expect("a selector")).collect()
+}
+
+/// The ids of the table's header cells.
+fn headers(tester: &Tester) -> Vec<String> {
+    let html = Html::parse_document(tester.html());
+    select(&html, "#bails-people tr.ant-data-table-headers > th")
+        .iter()
+        .map(|th| th.attr("data-dt-column-id").unwrap_or("?").to_owned())
+        .collect()
+}
+
+/// The ids of the table's header cells that hold `inner`.
+fn holding(tester: &Tester, inner: &str) -> Vec<String> {
+    let html = Html::parse_document(tester.html());
+    let inner = Selector::parse(inner).expect("a selector");
+    select(&html, "#bails-people tr.ant-data-table-headers > th")
+        .iter()
+        .filter(|th| th.select(&inner).next().is_some())
+        .map(|th| th.attr("data-dt-column-id").unwrap_or("?").to_owned())
+        .collect()
+}
+
+/// The texts of the cells of the table's first row.
+fn first_row(tester: &Tester) -> Vec<String> {
+    let html = Html::parse_document(tester.html());
+    select(&html, "#bails-people tr[data-key] > td")
+        .iter()
+        .take(headers(tester).len())
+        .map(|td| td.text().collect::<String>().trim().to_owned())
+        .collect()
+}
+
+/// The widths of the columns of the table's own colgroup, none without one.
+fn widths(tester: &Tester) -> Vec<String> {
+    let html = Html::parse_document(tester.html());
+    select(&html, "#bails-people > colgroup.ant-data-table-colgroup > col")
+        .iter()
+        .map(|col| col.attr("data-dt-width").unwrap_or("").to_owned())
+        .collect()
+}
+
+/// The columns of the chooser, with whether each is shown.
+fn chooser(tester: &Tester) -> Vec<(String, bool)> {
+    let html = Html::parse_document(tester.html());
+    select(
+        &html,
+        "#bails-people details.ant-data-table-column-chooser [data-dt-column]",
+    )
+    .iter()
+    .map(|button| {
+        (
+            button.attr("data-dt-column").unwrap_or("").to_owned(),
+            button.attr("aria-pressed") == Some("true"),
+        )
+    })
+    .collect()
+}
+
+async fn act(tester: &mut Tester, action: &str, value: &str) -> StatusCode {
+    tester
+        .fire_with("people", ACTION_EVENT, &[("action", action), ("value", value)])
+        .await;
+    tester.status()
+}
+
+#[tokio::test]
+async fn the_headers_carry_the_handles_that_move_and_the_edges_that_resize_their_columns() {
+    let mut tester = tester();
+    tester.start::<ArrangedPage<false>>(()).await;
+
+    assert_eq!(headers(&tester), ["_selection", "id", "name", "email"]);
+    let html = Html::parse_document(tester.html());
+    let table = select(&html, "#bails-people")[0];
+    assert!(
+        table
+            .value()
+            .classes()
+            .any(|class| class == "antilia-resizable-columns")
+    );
+    assert_eq!(table.attr("data-dt-resize"), Some("stretch"));
+    assert_eq!(table.attr("data-dt-min-width"), Some("80"));
+    assert_eq!(table.attr("data-dt-fill"), None);
+    assert_eq!(
+        holding(&tester, ".ant-data-table-header > button.antilia-col-mover"),
+        ["name", "email"]
+    );
+    assert_eq!(
+        select(
+            &html,
+            "#bails-people th[data-dt-column-id=name] button.antilia-col-mover"
+        )[0]
+        .attr("aria-label"),
+        Some("Move the column: drag it, or use the arrow keys")
+    );
+    assert_eq!(
+        holding(&tester, ":scope > .antilia-col-resizer"),
+        ["name", "email"],
+        "the id has a fixed width"
+    );
+    let edge = select(&html, "#bails-people th > .antilia-col-resizer")[0];
+    assert_eq!(edge.attr("role"), Some("separator"));
+    assert_eq!(edge.attr("tabindex"), Some("0"));
+    assert_eq!(edge.attr("aria-label"), Some("Resize column"));
+    assert!(widths(&tester).is_empty(), "the columns are as wide as their content");
+    let head: Vec<String> = tester.head().iter().map(|item| format!("{item:?}")).collect();
+    for asset in ["/modules/columns-", "/movable-columns-", "/resizable-columns-"] {
+        assert!(head.iter().any(|item| item.contains(asset)), "{asset} in {head:?}");
+    }
+}
+
+#[tokio::test]
+async fn the_chooser_shows_the_columns_chosen_and_hides_the_others_it_offers() {
+    let mut tester = tester();
+    tester.start::<ArrangedPage<false>>(()).await;
+    assert_eq!(
+        chooser(&tester),
+        [("name".into(), true), ("city".into(), false), ("email".into(), true)],
+        "the id may not be hidden, the city is at first"
+    );
+    assert_eq!(first_row(&tester)[1..], ["1", "Ana", "ana@example.org"]);
+
+    assert_eq!(
+        act(&mut tester, SHOW_COLUMNS_ACTION, "city,name,nobody").await,
+        StatusCode::OK
+    );
+    tester.reload().await;
+
+    assert_eq!(headers(&tester), ["_selection", "id", "name", "city"]);
+    assert_eq!(first_row(&tester)[1..], ["1", "Ana", "Lima"]);
+    assert_eq!(
+        chooser(&tester),
+        [("name".into(), true), ("city".into(), true), ("email".into(), false)]
+    );
+
+    assert_eq!(
+        act(&mut tester, SHOW_COLUMNS_ACTION, &"x,".repeat(129)).await,
+        StatusCode::BAD_REQUEST
+    );
+}
+
+#[tokio::test]
+async fn a_column_moves_among_those_that_move_and_the_others_keep_their_places() {
+    let mut tester = tester();
+    tester.start::<ArrangedPage<false>>(()).await;
+
+    assert_eq!(act(&mut tester, MOVE_COLUMN_ACTION, "2,1").await, StatusCode::OK);
+    tester.reload().await;
+    assert_eq!(headers(&tester), ["_selection", "id", "email", "name"]);
+    assert_eq!(first_row(&tester)[1..], ["1", "ana@example.org", "Ana"]);
+
+    for refused in ["0,2", "1,0", "1,2", "2,9", "two,one", "2"] {
+        assert_eq!(
+            act(&mut tester, MOVE_COLUMN_ACTION, refused).await,
+            StatusCode::BAD_REQUEST,
+            "{refused}"
+        );
+        tester.start::<ArrangedPage<false>>(()).await;
+    }
+    assert_eq!(headers(&tester), ["_selection", "id", "email", "name"]);
+}
+
+#[tokio::test]
+async fn the_widths_the_columns_were_resized_to_size_them_stretching_the_table() {
+    let mut tester = tester();
+    tester.start::<ArrangedPage<false>>(()).await;
+
+    let value = "_selection:40,id:60,name:200.4,email:180";
+    assert_eq!(act(&mut tester, RESIZE_COLUMNS_ACTION, value).await, StatusCode::OK);
+    tester.reload().await;
+    assert_eq!(widths(&tester), ["40px", "60px", "200px", "180px"]);
+    let html = Html::parse_document(tester.html());
+    assert_eq!(select(&html, "#bails-people")[0].attr("data-dt-fill"), None);
+
+    for refused in ["name:0", "name:10000", "nobody:100", "name:wide", "name", "name:NaN"] {
+        assert_eq!(
+            act(&mut tester, RESIZE_COLUMNS_ACTION, refused).await,
+            StatusCode::BAD_REQUEST,
+            "{refused}"
+        );
+        tester.start::<ArrangedPage<false>>(()).await;
+    }
+    let long = format!("name:{}", "1".repeat(4096));
+    assert_eq!(
+        act(&mut tester, RESIZE_COLUMNS_ACTION, &long).await,
+        StatusCode::BAD_REQUEST
+    );
+    tester.start::<ArrangedPage<false>>(()).await;
+
+    assert_eq!(
+        act(&mut tester, SHOW_COLUMNS_ACTION, "name,city,email").await,
+        StatusCode::OK
+    );
+    tester.reload().await;
+    assert!(widths(&tester).is_empty(), "the city's width is not known");
+}
+
+#[tokio::test]
+async fn a_table_that_keeps_its_width_shares_it_by_the_shares_and_then_by_the_widths_resized() {
+    let mut tester = tester();
+    tester.start::<ArrangedPage<true>>(()).await;
+
+    let html = Html::parse_document(tester.html());
+    let table = select(&html, "#bails-people")[0];
+    assert_eq!(table.attr("data-dt-fill"), Some(""));
+    assert_eq!(table.attr("data-dt-resize"), Some("fit"));
+    assert_eq!(widths(&tester), ["6.2500%", "15.6250%", "31.2500%", "46.8750%"]);
+    assert_eq!(
+        holding(&tester, ":scope > .antilia-col-resizer"),
+        ["name"],
+        "the last column takes from none"
+    );
+
+    assert_eq!(
+        act(
+            &mut tester,
+            RESIZE_COLUMNS_ACTION,
+            "_selection:50,id:50,name:250,email:150"
+        )
+        .await,
+        StatusCode::OK
+    );
+    tester.reload().await;
+    assert_eq!(widths(&tester), ["10.0000%", "10.0000%", "50.0000%", "30.0000%"]);
+}
+
+#[tokio::test]
+async fn the_columns_come_back_in_the_same_session_never_in_another_and_are_reset() {
+    let mut tester = tester();
+    tester.start::<ArrangedPage<false>>(()).await;
+    assert_eq!(act(&mut tester, MOVE_COLUMN_ACTION, "2,1").await, StatusCode::OK);
+    assert_eq!(
+        act(&mut tester, SHOW_COLUMNS_ACTION, "email,city").await,
+        StatusCode::OK
+    );
+
+    tester.start::<ArrangedPage<false>>(()).await;
+    assert_eq!(headers(&tester), ["_selection", "id", "email", "city"]);
+
+    let mut other = self::tester();
+    other.start::<ArrangedPage<false>>(()).await;
+    assert_eq!(headers(&other), ["_selection", "id", "name", "email"]);
+
+    tester.click("reset").await;
+    assert_eq!(headers(&tester), ["_selection", "id", "name", "email"]);
+    tester.start::<ArrangedPage<false>>(()).await;
+    assert_eq!(headers(&tester), ["_selection", "id", "name", "email"]);
+}

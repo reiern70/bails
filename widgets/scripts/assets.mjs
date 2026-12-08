@@ -56,6 +56,12 @@ const BUILD = 'package/dist/bails/';
 /** The folder of the style sheets in the packed @antilia/rendered. */
 const CSS = 'package/dist/css/';
 
+/** The folder of the style sheets' sources in the packed @antilia/rendered. */
+const STYLES = 'package/styles/';
+
+/** The style sheets of the columns moved and resized, in styles/ alone until dist/css has them (Advanced Widgets #282). */
+const COLUMN_STYLES = ['movable-columns.css', 'resizable-columns.css'];
+
 /** The folder of the contracts in the packed @antilia/rendered. */
 const CONTRACT = 'package/contract/';
 
@@ -213,6 +219,9 @@ export function renderedFiles(name) {
 				out.set(path, content);
 			}
 		}
+	}
+	for (const sheet of COLUMN_STYLES) {
+		out.set(CSS + sheet, packed.get(CSS + sheet) ?? file(STYLES + sheet));
 	}
 	return out;
 }

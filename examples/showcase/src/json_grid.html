@@ -37,7 +37,26 @@
 <span class="ant-dataview-option-title"><label for="grid-option-body_height"><bails:message key="grid-option-height">Body height (negative: by the rows)</bails:message></label><span class="ant-dataview-help" tabindex="0"><span aria-hidden="true">i</span><span class="ant-dataview-tooltip" role="tooltip"><bails:message key="grid-option-height-help">The height of the rows between the headers and the footer, in the unit above. Only the rows scroll; a negative height lets the body take the height of its rows.</bails:message></span></span></span>
 <input type="number" bails:id="body_height" id="grid-option-body_height">
 </div>
+<div class="ant-dataview-option">
+<span class="ant-dataview-option-title"><label for="grid-option-resize"><bails:message key="grid-option-resize"></bails:message></label><span class="ant-dataview-help" tabindex="0"><span aria-hidden="true">i</span><span class="ant-dataview-tooltip" role="tooltip"><bails:message key="grid-option-resize-help"></bails:message></span></span></span>
+<select bails:id="resize" id="grid-option-resize"></select>
+</div>
+<div class="ant-dataview-option">
+<span class="ant-dataview-option-title"><label for="grid-option-width"><bails:message key="grid-option-width"></bails:message></label><span class="ant-dataview-help" tabindex="0"><span aria-hidden="true">i</span><span class="ant-dataview-tooltip" role="tooltip"><bails:message key="grid-option-width-help"></bails:message></span></span></span>
+<select bails:id="width" id="grid-option-width"></select>
+</div>
+<div class="ant-dataview-option">
+<span class="ant-dataview-option-title"><label for="grid-option-proportions"><bails:message key="grid-option-proportions"></bails:message></label><span class="ant-dataview-help" tabindex="0"><span aria-hidden="true">i</span><span class="ant-dataview-tooltip" role="tooltip"><bails:message key="grid-option-proportions-help"></bails:message></span></span></span>
+<select bails:id="proportions" id="grid-option-proportions"></select>
+</div>
+<div class="ant-dataview-option">
+<span class="ant-dataview-option-title"><label for="grid-option-state"><bails:message key="grid-option-state"></bails:message></label><span class="ant-dataview-help" tabindex="0"><span aria-hidden="true">i</span><span class="ant-dataview-tooltip" role="tooltip"><bails:message key="grid-option-state-help"></bails:message></span></span></span>
+<select bails:id="state" id="grid-option-state"></select>
+</div>
 </form>
+<div class="ant-button-bar ant-dataview-actions">
+<a class="ant-button ant-button--small" bails:id="reset_columns"><bails:message key="grid-reset-columns">Reset the columns</bails:message></a>
+</div>
 <div bails:id="users">
 <table bails:id="columns" class="ant-dataview" cellspacing="0">
 <td bails:id="number">{{@number}}</td>
@@ -47,6 +66,10 @@
 <td bails:id="born" data-footer="{{age}}">{{born}}</td>
 <td bails:id="address">{{address}}, {{city}}, {{country_name}}</td>
 <td bails:id="phones"><span class="user-phones"><b><bails:message key="grid-home">Home:</bails:message></b> <span data-antilia-copy="{{home_phone}}" data-antilia-copy-on="dblclick" data-antilia-host-class="antilia-clipboard-host">{{home_phone}}<template><span class="antilia-clipboard-copied" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 12l5 5L20 6" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path></svg></span><span class="antilia-clipboard-status" role="status"></span></template></span><b><bails:message key="grid-cell">Cell:</bails:message></b> <span data-antilia-copy="{{cell_phone}}" data-antilia-copy-on="dblclick" data-antilia-host-class="antilia-clipboard-host">{{cell_phone}}<template><span class="antilia-clipboard-copied" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 12l5 5L20 6" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path></svg></span><span class="antilia-clipboard-status" role="status"></span></template></span></span></td>
+<td bails:id="home_phone">{{home_phone}}</td>
+<td bails:id="cell_phone">{{cell_phone}}</td>
+<td bails:id="city">{{city}}</td>
+<td bails:id="country">{{country_name}}</td>
 </table>
 <div bails:id="form" class="user-edit">
 <label><bails:message key="grid-field-first-name">First name</bails:message> <input type="text" bails:id="first_name" autocomplete="given-name"></label>
