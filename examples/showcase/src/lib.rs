@@ -2,11 +2,14 @@
 
 pub mod catalog;
 mod date_picker;
+mod double_submit;
 mod dropdown;
 mod errors;
 mod frame;
 mod home;
+mod modal_dialog;
 mod names;
+mod notifications;
 mod style;
 mod units;
 
@@ -15,8 +18,11 @@ use bails::{App, AppBuilder, Mode, Texts};
 use frameworks::FrameworksExt;
 
 pub use date_picker::DatePickerPage;
+pub use double_submit::DoubleSubmitPage;
 pub use dropdown::DropdownPage;
 pub use home::HomePage;
+pub use modal_dialog::ModalDialogPage;
+pub use notifications::NotificationsPage;
 
 /// The languages.
 pub const LANGUAGES: [&str; 4] = ["en", "de", "es", "fr"];
@@ -37,6 +43,18 @@ pub fn texts() -> Texts {
         .add("de", include_str!("../texts/de/names.ftl"))
         .add("es", include_str!("../texts/es/names.ftl"))
         .add("fr", include_str!("../texts/fr/names.ftl"))
+        .add_template("double_submit", "en", include_str!("../texts/en/double_submit.ftl"))
+        .add_template("double_submit", "de", include_str!("../texts/de/double_submit.ftl"))
+        .add_template("double_submit", "es", include_str!("../texts/es/double_submit.ftl"))
+        .add_template("double_submit", "fr", include_str!("../texts/fr/double_submit.ftl"))
+        .add_template("modal_dialog", "en", include_str!("../texts/en/modal_dialog.ftl"))
+        .add_template("modal_dialog", "de", include_str!("../texts/de/modal_dialog.ftl"))
+        .add_template("modal_dialog", "es", include_str!("../texts/es/modal_dialog.ftl"))
+        .add_template("modal_dialog", "fr", include_str!("../texts/fr/modal_dialog.ftl"))
+        .add_template("notifications", "en", include_str!("../texts/en/notifications.ftl"))
+        .add_template("notifications", "de", include_str!("../texts/de/notifications.ftl"))
+        .add_template("notifications", "es", include_str!("../texts/es/notifications.ftl"))
+        .add_template("notifications", "fr", include_str!("../texts/fr/notifications.ftl"))
         .add_template("dropdown", "en", include_str!("../texts/en/dropdown.ftl"))
         .add_template("dropdown", "de", include_str!("../texts/de/dropdown.ftl"))
         .add_template("dropdown", "es", include_str!("../texts/es/dropdown.ftl"))
@@ -55,6 +73,9 @@ pub fn texts() -> Texts {
 pub fn builder(mode: Mode) -> AppBuilder {
     App::builder()
         .mount::<HomePage>("/")
+        .mount::<DoubleSubmitPage>("/double-submit")
+        .mount::<ModalDialogPage>("/modal-dialog")
+        .mount::<NotificationsPage>("/notifications")
         .mount::<DropdownPage>("/dropdown")
         .mount::<DatePickerPage>("/date-picker")
         .home::<HomePage>()

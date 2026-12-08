@@ -1,0 +1,385 @@
+//! The modal dialog, `/modal-dialog`.
+
+use antilia_widgets::{Dialog, DialogSize, DialogState, Dropdown};
+use bails::form::{Pattern, ValidationError};
+use bails::{
+    Args, Button, CheckBox, Component, ComponentExt, Container, EventContext, Form, Label, Link, ListView, Page,
+    PageContext, RadioChoice, Result, Text, TextField, template,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::catalog::Demo;
+use crate::frame::{Frame, Framed, demo, text, text_with};
+
+#[template("modal_dialog.html")]
+struct ModalDialogView;
+
+const ROLES: [&str; 4] = ["developer", "designer", "tester", "manager"];
+
+const MAX_LENGTH: usize = 80;
+
+const MAX_MEMBERS: usize = 50;
+
+const SIZES: [&str; 4] = ["fit", "small", "medium", "large"];
+
+const WIDTH: &str = r"\d+(\.\d+)?(em|rem|px|%|vw|ch)";
+
+const DEEPEST: u8 = 3;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Member {
+    pub id: u64,
+    pub name: String,
+    pub email: String,
+    pub role: String,
+}
+
+impl Member {
+    fn new(id: u64, name: &str, email: &str, role: &str) -> Self {
+        Self {
+            id,
+            name: name.to_owned(),
+            email: email.to_owned(),
+            role: role.to_owned(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Options {
+    pub close_on_escape: bool,
+    pub close_button: bool,
+    pub close_on_click: bool,
+    pub draggable: bool,
+    pub foldable: bool,
+    pub size: String,
+    pub width: Option<String>,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            close_on_escape: true,
+            close_button: true,
+            close_on_click: false,
+            draggable: true,
+            foldable: true,
+            size: SIZES[2].to_owned(),
+            width: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Staff {
+    pub frame: Frame,
+    pub members: Vec<Member>,
+    pub last_id: u64,
+    pub draft: Member,
+    pub member_dialog: DialogState,
+    pub deleting: u64,
+    pub delete_dialog: DialogState,
+    pub options: Options,
+    pub dialog_1: DialogState,
+    pub dialog_2: DialogState,
+    pub dialog_3: DialogState,
+}
+
+impl Framed for Staff {
+    fn frame(&self) -> &Frame {
+        &self.frame
+    }
+
+    fn frame_mut(&mut self) -> &mut Frame {
+        &mut self.frame
+    }
+}
+
+impl Staff {
+    fn member(&self, id: u64) -> Option<&Member> {
+        self.members.iter().find(|member| member.id == id)
+    }
+
+    fn name_of(&self, id: u64) -> String {
+        self.member(id).map(|member| member.name.clone()).unwrap_or_default()
+    }
+
+    fn role_of(&self, id: u64) -> String {
+        self.member(id)
+            .map(|member| text(&format!("role-{}", member.role)))
+            .unwrap_or_default()
+    }
+
+    fn gone(&self, cx: &mut EventContext<'_>) {
+        cx.warning(text("team-gone"));
+        cx.add("team");
+        cx.add("notifications");
+    }
+
+    fn save(&mut self, cx: &mut EventContext<'_>) {
+        let mut draft = self.draft.clone();
+        draft.name = draft.name.trim().to_owned();
+        draft.email = draft.email.trim().to_owned();
+        let key = if draft.id == 0 {
+            if self.members.len() >= MAX_MEMBERS {
+                cx.error(text_with("team-full", &Args::new().with("max", MAX_MEMBERS)));
+                cx.add("notifications");
+                return;
+            }
+            self.last_id += 1;
+            draft.id = self.last_id;
+            self.members.push(draft.clone());
+            "team-added"
+        } else if let Some(member) = self.members.iter_mut().find(|member| member.id == draft.id) {
+            *member = draft.clone();
+            "team-saved"
+        } else {
+            self.member_dialog.close(cx, "member_dialog");
+            self.gone(cx);
+            return;
+        };
+        self.member_dialog.close(cx, "member_dialog");
+        cx.info(text_with(key, &Args::new().with("name", draft.name)));
+        cx.add("team");
+        cx.add("notifications");
+    }
+
+    fn delete(&mut self, cx: &mut EventContext<'_>) {
+        self.delete_dialog.close(cx, "delete_dialog");
+        let name = self.name_of(self.deleting);
+        let before = self.members.len();
+        self.members.retain(|member| member.id != self.deleting);
+        if self.members.len() < before {
+            cx.info(text_with("team-deleted", &Args::new().with("name", name)));
+            cx.add("team");
+            cx.add("notifications");
+        } else {
+            self.gone(cx);
+        }
+    }
+}
+
+/// The modal dialog's page.
+pub struct ModalDialogPage;
+
+impl Page for ModalDialogPage {
+    type Params = ();
+    type State = Staff;
+
+    async fn init(_params: (), cx: &PageContext<'_>) -> Result<Staff> {
+        Ok(Staff {
+            frame: Frame::of(cx),
+            members: vec![
+                Member::new(1, "Ada Lovelace", "ada@example.com", "developer"),
+                Member::new(2, "Grace Hopper", "grace@example.com", "manager"),
+                Member::new(3, "Alan Turing", "alan@example.com", "tester"),
+                Member::new(4, "Hedy Lamarr", "hedy@example.com", "designer"),
+            ],
+            last_id: 4,
+            ..Staff::default()
+        })
+    }
+
+    fn build(staff: &Staff) -> Box<dyn Component<Staff>> {
+        let options = &staff.options;
+        Box::new(ModalDialogView {
+            layout: demo(staff.frame.notifications, Demo::shown_by("modal_dialog.rs")),
+            add: Link::new(|staff: &mut Staff, cx| {
+                staff.draft = Member {
+                    role: ROLES[0].to_owned(),
+                    ..Member::default()
+                };
+                staff.member_dialog.open(cx, "member_dialog");
+            }),
+            team: Container::new(modal_dialog_view::Team {
+                members: ListView::new(
+                    |staff: &Staff| staff.members.iter().map(|member| member.id).collect::<Vec<_>>(),
+                    |id: u64| modal_dialog_view::team::Members {
+                        name: Label::new(move |staff: &Staff| staff.name_of(id)),
+                        email: Label::new(move |staff: &Staff| {
+                            staff.member(id).map(|member| member.email.clone()).unwrap_or_default()
+                        }),
+                        role: Label::new(move |staff: &Staff| staff.role_of(id)),
+                        edit: Link::new(move |staff: &mut Staff, cx| match staff.member(id) {
+                            Some(member) => {
+                                staff.draft = member.clone();
+                                staff.member_dialog.open(cx, "member_dialog");
+                            }
+                            None => staff.gone(cx),
+                        })
+                        .set_attribute("aria-label", move |staff: &Staff| {
+                            format!("{} {}", text("team-edit"), staff.name_of(id))
+                        }),
+                        delete: Link::new(move |staff: &mut Staff, cx| {
+                            if staff.member(id).is_some() {
+                                staff.deleting = id;
+                                staff.delete_dialog.open(cx, "delete_dialog");
+                            } else {
+                                staff.gone(cx);
+                            }
+                        })
+                        .set_attribute("aria-label", move |staff: &Staff| {
+                            format!("{} {}", text("team-delete"), staff.name_of(id))
+                        }),
+                    },
+                ),
+                empty: Container::empty().visible_when(|staff: &Staff| staff.members.is_empty()),
+            })
+            .with_markup_id(),
+            options: Form::new(modal_dialog_view::Options {
+                close_on_escape: CheckBox::new(bails::lens!(Staff => options.close_on_escape))
+                    .on_update("change", kept),
+                close_button: CheckBox::new(bails::lens!(Staff => options.close_button)).on_update("change", kept),
+                close_on_click: CheckBox::new(bails::lens!(Staff => options.close_on_click)).on_update("change", kept),
+                draggable: CheckBox::new(bails::lens!(Staff => options.draggable)).on_update("change", kept),
+                foldable: CheckBox::new(bails::lens!(Staff => options.foldable)).on_update("change", kept),
+                size: RadioChoice::new(bails::lens!(Staff => options.size), |_: &Staff| {
+                    SIZES.map(str::to_owned).to_vec()
+                })
+                .renderer((
+                    |size: &String| size.clone(),
+                    |size: &String| text(&format!("options-size-{size}")),
+                ))
+                .required()
+                .on_update("change", kept),
+                width: TextField::new(bails::lens!(Staff => options.width))
+                    .max_length(20)
+                    .validator(Pattern::new(WIDTH).expect("the width's pattern is a regular expression"))
+                    .on_update("change", kept)
+                    .on_update_error(|_: &mut Staff, cx| {
+                        cx.add("options:width");
+                        cx.add("notifications");
+                    })
+                    .set_attribute("placeholder", |_: &Staff| text("options-width")),
+                open: Link::new(|staff: &mut Staff, cx| staff.dialog_1.open(cx, "dialog_1")),
+            }),
+            member_dialog: Dialog::new(bails::lens!(Staff => member_dialog))
+                .size(DialogSize::Medium)
+                .close_on_click(true)
+                .labelled_by("member-dialog-title")
+                .with_children(modal_dialog_view::MemberDialog {
+                    member_title: Label::new(|staff: &Staff| {
+                        if staff.draft.id == 0 {
+                            text("team-new")
+                        } else {
+                            text_with(
+                                "team-edit-title",
+                                &Args::new().with("name", staff.name_of(staff.draft.id)),
+                            )
+                        }
+                    }),
+                    member_form: Form::new(modal_dialog_view::member_dialog::MemberForm {
+                        name: TextField::new(bails::lens!(Staff => draft.name))
+                            .max_length(MAX_LENGTH)
+                            .required()
+                            .set_attribute("placeholder", |_: &Staff| text("team-name")),
+                        email: TextField::new(bails::lens!(Staff => draft.email))
+                            .max_length(MAX_LENGTH)
+                            .required()
+                            .validator(|email: &String| an_email(email))
+                            .set_attribute("placeholder", |_: &Staff| text("team-email")),
+                        role: Dropdown::new(bails::lens!(Staff => draft.role), |_: &Staff| {
+                            ROLES.map(str::to_owned).to_vec()
+                        })
+                        .renderer((
+                            |role: &String| role.clone(),
+                            |role: &String| text(&format!("role-{role}")),
+                        ))
+                        .required(),
+                        save: Button::new(|staff: &mut Staff, cx| staff.save(cx)),
+                    })
+                    .on_error(|_: &mut Staff, cx| {
+                        cx.add("member_dialog:member_form");
+                        cx.add("notifications");
+                    }),
+                }),
+            delete_dialog: Dialog::new(bails::lens!(Staff => delete_dialog))
+                .size(DialogSize::Small)
+                .labelled_by("delete-dialog-title")
+                .with_children(modal_dialog_view::DeleteDialog {
+                    question: Label::new(|staff: &Staff| {
+                        text_with(
+                            "team-delete-question",
+                            &Args::new().with("name", staff.name_of(staff.deleting)),
+                        )
+                    }),
+                    confirm: Link::new(|staff: &mut Staff, cx| staff.delete(cx)),
+                }),
+            dialog_1: chosen(Dialog::new(bails::lens!(Staff => dialog_1)), options, 1).with_children(
+                modal_dialog_view::Dialog1 {
+                    title: title(1),
+                    cross: cross(),
+                    text: Label::new(|_: &Staff| Text::new("dialog-text")),
+                    nested: Link::new(|staff: &mut Staff, cx| staff.dialog_2.open(cx, "dialog_1:dialog_2")),
+                    ok: Link::new(|staff: &mut Staff, cx| staff.dialog_1.close(cx, "dialog_1")),
+                    dialog_2: chosen(Dialog::new(bails::lens!(Staff => dialog_2)), options, 2).with_children(
+                        modal_dialog_view::dialog_1::Dialog2 {
+                            title: title(2),
+                            cross: cross(),
+                            text: Label::new(|_: &Staff| Text::new("dialog-text")),
+                            nested: Link::new(|staff: &mut Staff, cx| {
+                                staff.dialog_3.open(cx, "dialog_1:dialog_2:dialog_3");
+                            }),
+                            ok: Link::new(|staff: &mut Staff, cx| staff.dialog_2.close(cx, "dialog_1:dialog_2")),
+                            dialog_3: chosen(Dialog::new(bails::lens!(Staff => dialog_3)), options, DEEPEST)
+                                .with_children(modal_dialog_view::dialog_1::dialog_2::Dialog3 {
+                                    title: title(DEEPEST),
+                                    cross: cross(),
+                                    text: Label::new(|_: &Staff| Text::new("dialog-deepest")),
+                                    ok: Link::new(|staff: &mut Staff, cx| {
+                                        staff.dialog_3.close(cx, "dialog_1:dialog_2:dialog_3");
+                                    }),
+                                }),
+                        },
+                    ),
+                },
+            ),
+        })
+    }
+}
+
+fn kept(_staff: &mut Staff, _cx: &mut EventContext<'_>) {}
+
+fn an_email(email: &str) -> std::result::Result<(), ValidationError> {
+    let email = email.trim();
+    let valid = email.split_once('@').is_some_and(|(local, domain)| {
+        !local.is_empty()
+            && !domain.contains('@')
+            && domain
+                .split_once('.')
+                .is_some_and(|(host, top)| !host.is_empty() && !top.is_empty())
+            && !email.contains(char::is_whitespace)
+    });
+    if valid {
+        Ok(())
+    } else {
+        Err(ValidationError::new("not-an-email"))
+    }
+}
+
+fn chosen<S, L, C>(dialog: Dialog<S, L, C>, options: &Options, level: u8) -> Dialog<S, L, C> {
+    let dialog = dialog
+        .close_on_escape(options.close_on_escape)
+        .close_on_click(options.close_on_click)
+        .draggable(options.draggable)
+        .foldable(options.foldable)
+        .labelled_by(format!("dialog-{level}-title"));
+    let dialog = match options.size.as_str() {
+        "small" => dialog.size(DialogSize::Small),
+        "medium" => dialog.size(DialogSize::Medium),
+        "large" => dialog.size(DialogSize::Large),
+        _ => dialog,
+    };
+    match &options.width {
+        Some(width) => dialog.width(width.clone()),
+        None => dialog,
+    }
+}
+
+fn title(level: u8) -> impl Component<Staff> {
+    Label::new(move |_: &Staff| text_with("dialog-title", &Args::new().with("level", level)))
+}
+
+fn cross() -> impl Component<Staff> {
+    Container::empty().visible_when(|staff: &Staff| staff.options.close_button)
+}

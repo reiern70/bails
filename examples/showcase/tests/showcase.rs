@@ -4,7 +4,9 @@ use bails::Mode;
 use bails_test::{StatusCode, Tester};
 use http::header::ACCEPT_LANGUAGE;
 use showcase::catalog::{Category, DEMOS, Demo, Status};
-use showcase::{DatePickerPage, DropdownPage, HomePage, LANGUAGES, app, texts};
+use showcase::{
+    DatePickerPage, DoubleSubmitPage, DropdownPage, HomePage, LANGUAGES, ModalDialogPage, NotificationsPage, app, texts,
+};
 use site_bar::COOKIE;
 
 fn showcase() -> Tester {
@@ -30,6 +32,44 @@ async fn dates() -> Tester {
     tester.start::<DatePickerPage>(()).await;
     tester.assert_status(StatusCode::OK);
     tester
+}
+
+async fn toasts() -> Tester {
+    let mut tester = showcase();
+    tester.start::<NotificationsPage>(()).await;
+    tester.assert_status(StatusCode::OK);
+    tester
+}
+
+async fn team() -> Tester {
+    let mut tester = showcase();
+    tester.start::<ModalDialogPage>(()).await;
+    tester.assert_status(StatusCode::OK);
+    tester
+}
+
+/// The notifications the answer, or the page loaded, shows by its calls.
+fn shown(tester: &Tester) -> Vec<String> {
+    tester
+        .calls()
+        .into_iter()
+        .filter(|call| call.name == "antilia.notifications.show")
+        .map(|call| call.args[0].to_string())
+        .collect()
+}
+
+fn notifications(tester: &Tester) -> String {
+    tester
+        .element("notifications")
+        .expect("the notifications")
+        .html()
+        .to_owned()
+}
+
+fn open(tester: &Tester, path: &str) -> bool {
+    tester
+        .element(path)
+        .is_some_and(|dialog| dialog.html().contains("modal-dialog-overlay"))
 }
 
 #[test]
@@ -80,7 +120,16 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
     );
     assert!(DEMOS[33..].iter().all(|demo| demo.category == Category::Basics));
     let shown: Vec<&str> = Demo::shown().map(|demo| demo.id).collect();
-    assert_eq!(shown, ["dropdown", "date-picker"]);
+    assert_eq!(
+        shown,
+        [
+            "notifications",
+            "dropdown",
+            "date-picker",
+            "double-submit",
+            "modal-dialog"
+        ]
+    );
 }
 
 #[tokio::test]
@@ -111,7 +160,7 @@ async fn the_home_page_lists_every_demo_by_category() {
         }
     }
     tester
-        .assert_text("demo_count", "2")
+        .assert_text("demo_count", "5")
         .assert_text("look_count", "4")
         .assert_text("theme_count", "12")
         .assert_contains("<span class=\"index__name\">Dropdown</span>")
@@ -277,7 +326,8 @@ async fn a_demo_links_its_neighbours_and_its_code_and_tells_what_it_is_about() {
             "href",
             "https://github.com/reiern70/bails/blob/main/examples/showcase/src/dropdown.rs",
         )
-        .assert_not_contains("bails:path=\"previous\"");
+        .assert_attribute("previous", "href", "/notifications")
+        .assert_text("previous", "‹ Notifications");
 
     tester.click("about_open").await;
     tester
@@ -289,7 +339,13 @@ async fn a_demo_links_its_neighbours_and_its_code_and_tells_what_it_is_about() {
     tester
         .assert_attribute("previous", "href", "/dropdown")
         .assert_text("previous", "‹ Dropdown")
-        .assert_not_contains("bails:path=\"next\"");
+        .assert_attribute("next", "href", "/double-submit")
+        .assert_text("next", "Double submits ›");
+
+    let tester = toasts().await;
+    tester.assert_not_contains("bails:path=\"previous\"");
+    let tester = team().await;
+    tester.assert_not_contains("bails:path=\"next\"");
 }
 
 #[tokio::test]
@@ -372,4 +428,218 @@ async fn an_address_without_a_page_answers_not_found_in_the_language_asked() {
         assert!(html.contains(&format!("<h1>{title}</h1>")), "{html}");
         assert!(html.contains("href=\"/\""), "{html}");
     }
+}
+
+#[tokio::test]
+async fn a_notification_chosen_is_shown_via_ajax() {
+    let mut tester = toasts().await;
+    tester
+        .assert_value("show_form:title", "Saved")
+        .assert_value("show_form:message", "The changes were saved.")
+        .assert_attribute("notifications", "data-antilia-notifications", "top-right");
+
+    tester
+        .form("show_form")
+        .select("kind", "warning")
+        .fill("title", "Careful")
+        .fill("message", "Mind the <b>step</b>.")
+        .select("timeout", "0")
+        .submit_with("show")
+        .await;
+    let shown = shown(&tester);
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    for part in [
+        "\"type\":\"warning\"",
+        "\"title\":\"Careful\"",
+        "\"body\":\"Mind the <b>step</b>.\"",
+        "\"timeout\":0",
+    ] {
+        assert!(shown[0].contains(part), "{part} in {}", shown[0]);
+    }
+}
+
+#[tokio::test]
+async fn a_position_chosen_loads_the_page_with_the_notifications_there() {
+    let mut tester = toasts().await;
+    tester
+        .form("show_form")
+        .select("position", "bottom-left")
+        .submit_with("show")
+        .await;
+    tester.reload().await;
+    tester.assert_attribute("notifications", "data-antilia-notifications", "bottom-left");
+}
+
+#[tokio::test]
+async fn a_notification_comes_over_a_redirect() {
+    let mut tester = toasts().await;
+    tester
+        .form("show_form")
+        .fill("title", "Welcome back")
+        .submit_with("show_after_redirect")
+        .await;
+    let shown = shown(&tester);
+    assert!(shown.iter().any(|shown| shown.contains("Welcome back")), "{shown:?}");
+}
+
+#[tokio::test]
+async fn the_feedback_messages_are_notifications() {
+    let mut tester = toasts().await;
+    tester.form("save_form").submit_with("save").await;
+    assert!(
+        notifications(&tester).contains("Name&#39; is required.")
+            || notifications(&tester).contains("Name' is required."),
+        "{}",
+        notifications(&tester)
+    );
+
+    tester.form("save_form").fill("name", "Ada").submit_with("save").await;
+    assert!(
+        notifications(&tester).contains("Hello, Ada! Your name was saved."),
+        "{}",
+        notifications(&tester)
+    );
+}
+
+#[tokio::test]
+async fn a_member_is_added_edited_and_deleted_in_a_dialog() {
+    let mut tester = team().await;
+    tester
+        .assert_text("team:members:1:name", "Ada Lovelace")
+        .assert_text("team:members:1:role", "Development")
+        .assert_attribute("team:members:1:edit", "aria-label", "Edit Ada Lovelace")
+        .assert_invisible("team:empty");
+    assert!(!open(&tester, "member_dialog"));
+
+    tester.click("add").await;
+    assert!(open(&tester, "member_dialog"));
+    tester.assert_text("member_dialog:member_title", "New member");
+    tester
+        .form("member_dialog:member_form")
+        .fill("name", "Barbara Liskov")
+        .fill("email", "barbara@example.com")
+        .select("role", "tester")
+        .submit_with("save")
+        .await;
+    assert!(!open(&tester, "member_dialog"));
+    tester
+        .assert_updated("team")
+        .assert_text("team:members:5:name", "Barbara Liskov")
+        .assert_text("team:members:5:role", "Testing");
+    assert!(notifications(&tester).contains("Added Barbara Liskov."));
+
+    tester.click("team:members:5:edit").await;
+    tester
+        .assert_text("member_dialog:member_title", "Edit Barbara Liskov")
+        .assert_value("member_dialog:member_form:email", "barbara@example.com");
+    tester
+        .form("member_dialog:member_form")
+        .select("role", "manager")
+        .submit_with("save")
+        .await;
+    tester.assert_text("team:members:5:role", "Management");
+    assert!(notifications(&tester).contains("Saved Barbara Liskov."));
+
+    tester.click("team:members:1:delete").await;
+    assert!(open(&tester, "delete_dialog"));
+    tester.assert_text("delete_dialog:question", "Delete Ada Lovelace from the team?");
+    tester.click("delete_dialog:confirm").await;
+    assert!(!open(&tester, "delete_dialog"));
+    tester.assert_updated("team").assert_not_contains("Ada Lovelace</td>");
+    assert!(notifications(&tester).contains("Deleted Ada Lovelace."));
+}
+
+#[tokio::test]
+async fn a_member_refused_stays_in_the_open_dialog() {
+    let mut tester = team().await;
+    tester.click("add").await;
+    tester
+        .form("member_dialog:member_form")
+        .fill("email", "nope")
+        .submit_with("save")
+        .await;
+    assert!(open(&tester, "member_dialog"));
+    tester
+        .assert_updated("member_dialog:member_form")
+        .assert_not_updated("team")
+        .assert_attribute("member_dialog:member_form:name", "aria-invalid", "true")
+        .assert_attribute("member_dialog:member_form:email", "aria-invalid", "true");
+    let html = notifications(&tester);
+    assert!(
+        html.contains("Name&#39; is required.") || html.contains("Name' is required."),
+        "{html}"
+    );
+    assert!(
+        html.contains("nope&#39; is not a valid email address.")
+            || html.contains("nope' is not a valid email address."),
+        "{html}"
+    );
+}
+
+#[tokio::test]
+async fn the_options_shape_the_nested_dialogs() {
+    let mut tester = team().await;
+    tester.fire_with("options:close_on_escape", "change", &[]).await;
+    tester.fire_with("options:close_button", "change", &[]).await;
+    tester.fire_with("options:size", "change", &[("size", "large")]).await;
+    tester
+        .fire_with("options:width", "change", &[("width", "40 bananas")])
+        .await;
+    tester.assert_updated("options:width");
+    assert!(notifications(&tester).contains("Width of its own takes a number and a CSS unit"));
+    tester.fire_with("options:width", "change", &[("width", "40em")]).await;
+
+    tester.click("options:open").await;
+    assert!(open(&tester, "dialog_1"));
+    tester
+        .assert_text("dialog_1:title", "Dialog 1")
+        .assert_no_attribute("dialog_1", "data-close-on-escape")
+        .assert_attribute("dialog_1", "data-width", "40em")
+        .assert_invisible("dialog_1:cross");
+
+    tester.click("dialog_1:nested").await;
+    assert!(open(&tester, "dialog_1:dialog_2"));
+    tester.click("dialog_1:dialog_2:nested").await;
+    assert!(open(&tester, "dialog_1:dialog_2:dialog_3"));
+    tester
+        .assert_text("dialog_1:dialog_2:dialog_3:title", "Dialog 3")
+        .assert_text(
+            "dialog_1:dialog_2:dialog_3:text",
+            "Three dialogs deep, as deep as this demo goes. Close them one by one.",
+        );
+
+    tester.click("dialog_1:dialog_2:dialog_3:ok").await;
+    assert!(!open(&tester, "dialog_1:dialog_2:dialog_3"));
+    assert!(open(&tester, "dialog_1:dialog_2"));
+}
+
+#[tokio::test]
+async fn an_invoice_is_issued_once_however_it_is_sent() {
+    let mut tester = showcase();
+    tester.start::<DoubleSubmitPage>(()).await;
+    tester
+        .assert_value("form:customer", "Acme Ltd.")
+        .assert_value("form:amount", "120.00")
+        .assert_text("form:total", "145.20 with VAT")
+        .assert_visible("issued:none")
+        .assert_invisible("issued:table");
+
+    tester.fire_with("form:amount", "change", &[("amount", "200")]).await;
+    tester
+        .assert_updated("form:total")
+        .assert_text("form:total", "242.00 with VAT");
+
+    tester.form("form").fill("amount", "200").submit_with("issue").await;
+    tester
+        .assert_updated("issued")
+        .assert_text("issued:table:invoices:1:customer", "Acme Ltd.")
+        .assert_text("issued:table:invoices:1:amount", "200.00");
+
+    tester.form("form").fill("amount", "0").submit_with("issue").await;
+    tester.assert_attribute("form:amount", "aria-invalid", "true");
+    assert!(
+        notifications(&tester).contains("must be between"),
+        "{}",
+        notifications(&tester)
+    );
 }

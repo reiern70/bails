@@ -19,6 +19,7 @@ bails.workspace = true
 antilia-widgets.workspace = true
 chrono.workspace = true
 frameworks.workspace = true
+rust_decimal = { workspace = true, features = ["serde-with-str"] }
 serde.workspace = true
 site-bar.workspace = true
 

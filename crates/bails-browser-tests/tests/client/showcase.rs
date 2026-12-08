@@ -157,3 +157,81 @@ async fn the_dates_are_told_below_the_form_and_the_calendars_take_the_locale_cho
     assert_eq!(after, "Monday", "the first day of the week changes with the locale");
     assert!(browser.take_violations().is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_notification_chosen_shows_in_its_corner_and_the_feedback_messages_as_notifications() {
+    let (_server, browser, tab) = page("/notifications").await;
+
+    choose(&tab, "show_form:kind", "Warning").await;
+    tab.click(&by_path("show_form:show")).await;
+    tab.wait_for(
+        "[...document.querySelectorAll('.antilia-notification-warning .antilia-notification-body')]\
+         .some((body) => body.textContent === 'The changes were saved.')",
+    )
+    .await;
+
+    choose(&tab, "show_form:position", "Bottom left").await;
+    tab.click(&by_path("show_form:show")).await;
+    tab.wait_for("byPath('notifications')?.dataset.antiliaNotifications === 'bottom-left'")
+        .await;
+    started(&tab).await;
+    tab.wait_for("document.querySelector('.antilia-notifications-stack-bottom-left .antilia-notification') !== null")
+        .await;
+
+    tab.click(&by_path("save_form:save")).await;
+    tab.wait_for(
+        "[...document.querySelectorAll('.antilia-notification-error .antilia-notification-body')]\
+         .some((body) => body.textContent === \"'Name' is required.\")",
+    )
+    .await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_member_is_added_in_a_dialog_and_the_nested_dialogs_close_one_by_one() {
+    let (_server, browser, tab) = page("/modal-dialog").await;
+
+    tab.click(&by_path("add")).await;
+    tab.wait_for(&opened("member_dialog")).await;
+    tab.type_into(&by_path("member_dialog:member_form:name"), "Barbara Liskov")
+        .await;
+    tab.type_into(&by_path("member_dialog:member_form:email"), "barbara@example.com")
+        .await;
+    tab.click(&by_path("member_dialog:member_form:save")).await;
+    tab.wait_for("byPath('team').textContent.includes('Barbara Liskov')")
+        .await;
+    tab.wait_for(&format!("!({})", opened("member_dialog"))).await;
+
+    tab.click(&by_path("team:members:1:edit")).await;
+    tab.wait_for(&opened("member_dialog")).await;
+    tab.press("Escape").await;
+    tab.wait_for(&format!("!({})", opened("member_dialog"))).await;
+
+    tab.click(&by_path("options:open")).await;
+    tab.wait_for(&opened("dialog_1")).await;
+    tab.click(&by_path("dialog_1:nested")).await;
+    tab.wait_for(&opened("dialog_1:dialog_2")).await;
+    tab.press("Escape").await;
+    tab.wait_for(&format!("!({})", opened("dialog_1:dialog_2"))).await;
+    assert!(tab.eval::<bool>(&opened("dialog_1")).await, "the dialog below stays");
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_double_click_issues_one_invoice() {
+    let (_server, browser, tab) = page("/double-submit").await;
+
+    tab.double_click(&by_path("form:issue")).await;
+    tab.wait_for("byPath('issued').querySelectorAll('tbody tr').length === 1")
+        .await;
+    tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
+    assert_eq!(
+        tab.eval::<usize>("byPath('issued').querySelectorAll('tbody tr').length")
+            .await,
+        1
+    );
+    assert!(browser.take_violations().is_empty());
+}
