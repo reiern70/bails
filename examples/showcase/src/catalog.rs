@@ -167,8 +167,8 @@ pub const DEMOS: [Demo; 40] = [
     coming("breadcrumbs", Category::Layout, 117),
     shown("modal-dialog", Category::Layout, "/modal-dialog", "modal_dialog.rs"),
     coming("desktop", Category::Layout, 418),
-    coming("theme-editor", Category::Themes, SHOWCASE),
-    coming("looks", Category::Themes, SHOWCASE),
+    scripted("theme-editor", Category::Themes, "/theme-editor", "theme_editor.rs"),
+    shown("looks", Category::Themes, "/looks", "looks.rs"),
     coming("labels", Category::Basics, SHOWCASE),
     coming("links", Category::Basics, SHOWCASE),
     coming("forms", Category::Basics, SHOWCASE),
@@ -219,6 +219,8 @@ impl Demo {
             "downloads" => 4,
             "upload" => 3,
             "resumable-upload" => 5,
+            "looks" => 5,
+            "theme-editor" => 2,
             "dropdown" => 3,
             "date-picker" => 2,
             _ => 0,
@@ -311,12 +313,16 @@ mod tests {
         let dropdown = Demo::of("dropdown").unwrap();
         let date_picker = Demo::of("date-picker").unwrap();
         let modal_dialog = Demo::of("modal-dialog").unwrap();
+        let theme_editor = Demo::of("theme-editor").unwrap();
+        let looks = Demo::of("looks").unwrap();
         assert_eq!(notifications.previous(), None);
         assert_eq!(notifications.next(), Some(dropdown));
         assert_eq!(dropdown.previous(), Some(notifications));
         assert_eq!(dropdown.next(), Some(date_picker));
         assert_eq!(date_picker.previous(), Some(dropdown));
-        assert_eq!(modal_dialog.next(), None);
+        assert_eq!(modal_dialog.next(), Some(theme_editor));
+        assert_eq!(theme_editor.next(), Some(looks));
+        assert_eq!(looks.next(), None);
         assert_eq!(Demo::shown_by("date_picker.rs"), date_picker);
         assert_eq!(
             dropdown.source_url().as_deref(),

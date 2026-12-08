@@ -9,6 +9,7 @@ mod errors;
 mod frame;
 mod home;
 mod icons;
+mod looks;
 mod menus;
 mod modal_dialog;
 mod names;
@@ -17,8 +18,10 @@ mod report;
 mod resumable_upload;
 mod style;
 mod tabs;
+mod theme_editor;
 mod units;
 mod upload;
+mod users;
 mod wizard;
 
 use antilia_widgets::upload::UploadsExt;
@@ -32,11 +35,13 @@ pub use double_submit::DoubleSubmitPage;
 pub use downloads::DownloadsPage;
 pub use dropdown::DropdownPage;
 pub use home::HomePage;
+pub use looks::{LooksPage, LooksParams};
 pub use menus::{MenusPage, Place};
 pub use modal_dialog::ModalDialogPage;
 pub use notifications::NotificationsPage;
 pub use resumable_upload::ResumableUploadPage;
 pub use tabs::{Chosen, TabsPage};
+pub use theme_editor::ThemeEditorPage;
 pub use upload::UploadPage;
 pub use wizard::WizardPage;
 
@@ -72,6 +77,14 @@ pub fn texts() -> Texts {
         .add_template("downloads", "de", include_str!("../texts/de/downloads.ftl"))
         .add_template("downloads", "es", include_str!("../texts/es/downloads.ftl"))
         .add_template("downloads", "fr", include_str!("../texts/fr/downloads.ftl"))
+        .add_template("theme_editor", "en", include_str!("../texts/en/theme_editor.ftl"))
+        .add_template("theme_editor", "de", include_str!("../texts/de/theme_editor.ftl"))
+        .add_template("theme_editor", "es", include_str!("../texts/es/theme_editor.ftl"))
+        .add_template("theme_editor", "fr", include_str!("../texts/fr/theme_editor.ftl"))
+        .add_template("looks", "en", include_str!("../texts/en/looks.ftl"))
+        .add_template("looks", "de", include_str!("../texts/de/looks.ftl"))
+        .add_template("looks", "es", include_str!("../texts/es/looks.ftl"))
+        .add_template("looks", "fr", include_str!("../texts/fr/looks.ftl"))
         .add_template("upload", "en", include_str!("../texts/en/upload.ftl"))
         .add_template("upload", "de", include_str!("../texts/de/upload.ftl"))
         .add_template("upload", "es", include_str!("../texts/es/upload.ftl"))
@@ -145,6 +158,8 @@ pub fn builder(mode: Mode) -> AppBuilder {
             resumable_upload::uploads().expect("the folder of the showcase's uploads"),
         )
         .body_limit(usize::try_from(resumable_upload::CHUNK_SIZE).unwrap_or(usize::MAX) + 64 * 1024)
+        .mount::<ThemeEditorPage>("/theme-editor")
+        .mount::<LooksPage>("/looks")
         .mount::<DropdownPage>("/dropdown")
         .mount::<DatePickerPage>("/date-picker")
         .home::<HomePage>()

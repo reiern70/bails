@@ -45,6 +45,7 @@ pub struct Frame {
     pub runs_where: DialogState,
     pub about: DialogState,
     pub notifications: Position,
+    pub frameworks: Option<Frameworks>,
 }
 
 impl Frame {
@@ -325,7 +326,10 @@ impl<S: Framed> Component<S> for Appearance {
         for sheet in Theme::styles() {
             head.style(sheet.url());
         }
-        for sheet in Frameworks::styles(Some(&frame.theme), Some(&frame.look)) {
+        let frameworks = frame
+            .frameworks
+            .unwrap_or_else(|| Frameworks::of(Some(&frame.theme), Some(&frame.look)));
+        for sheet in frameworks.sheets() {
             head.style(sheet.url());
         }
         for sheet in frame.look.styles() {

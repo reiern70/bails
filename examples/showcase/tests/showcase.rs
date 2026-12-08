@@ -9,8 +9,9 @@ use http::{Method, Request};
 use http_body_util::BodyExt;
 use showcase::catalog::{Category, DEMOS, Demo, Status};
 use showcase::{
-    DatePickerPage, DoubleSubmitPage, DownloadsPage, DropdownPage, HomePage, LANGUAGES, MenusPage, ModalDialogPage,
-    NotificationsPage, Place, ResumableUploadPage, TabsPage, UploadPage, WizardPage, app, texts,
+    DatePickerPage, DoubleSubmitPage, DownloadsPage, DropdownPage, HomePage, LANGUAGES, LooksPage, LooksParams,
+    MenusPage, ModalDialogPage, NotificationsPage, Place, ResumableUploadPage, TabsPage, ThemeEditorPage, UploadPage,
+    WizardPage, app, texts,
 };
 use site_bar::COOKIE;
 use tower_service::Service;
@@ -139,7 +140,9 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
             "double-submit",
             "tabs",
             "menus",
-            "modal-dialog"
+            "modal-dialog",
+            "theme-editor",
+            "looks"
         ]
     );
 }
@@ -172,7 +175,7 @@ async fn the_home_page_lists_every_demo_by_category() {
         }
     }
     tester
-        .assert_text("demo_count", "11")
+        .assert_text("demo_count", "13")
         .assert_text("look_count", "4")
         .assert_text("theme_count", "12")
         .assert_contains("<span class=\"index__name\">Dropdown</span>")
@@ -357,7 +360,14 @@ async fn a_demo_links_its_neighbours_and_its_code_and_tells_what_it_is_about() {
     let tester = toasts().await;
     tester.assert_not_contains("bails:path=\"previous\"");
     let tester = team().await;
-    tester.assert_not_contains("bails:path=\"next\"");
+    tester
+        .assert_attribute("next", "href", "/theme-editor")
+        .assert_text("next", "Theme Editor ›");
+    let mut tester = showcase();
+    tester.start::<LooksPage>(LooksParams::default()).await;
+    tester
+        .assert_attribute("previous", "href", "/theme-editor")
+        .assert_not_contains("bails:path=\"next\"");
 }
 
 #[tokio::test]
@@ -1402,4 +1412,159 @@ fn base64(text: &str) -> String {
 
 fn id_of(url: &str) -> String {
     url.rsplit('/').next().unwrap_or_default().to_owned()
+}
+
+#[tokio::test]
+async fn the_looks_put_the_framework_chosen_in_the_columns_with_its_style_sheet_alone() {
+    let mut tester = showcase();
+    tester.start::<LooksPage>(LooksParams::default()).await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_attribute("bootstrap_link", "aria-current", "page")
+        .assert_no_attribute("daisyui_link", "aria-current")
+        .assert_attribute("antilia", "data-antilia-look", "antilia")
+        .assert_attribute("framework", "data-antilia-look", "bootstrap")
+        .assert_attribute("mixed", "data-antilia-look", "bootstrap color:antilia size:antilia")
+        .assert_attribute("native", "data-antilia-look", "bootstrap")
+        .assert_text("framework:title", "Bootstrap look")
+        .assert_contains("class=\"btn-group\"")
+        .assert_contains("/_bails/frameworks/bootstrap.min-")
+        .assert_not_contains("/_bails/frameworks/daisyui-");
+
+    let mut tester = showcase();
+    tester
+        .start::<LooksPage>(LooksParams {
+            framework: Some("daisyui".into()),
+        })
+        .await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_attribute("daisyui_link", "aria-current", "page")
+        .assert_no_attribute("bootstrap_link", "aria-current")
+        .assert_attribute("framework", "data-antilia-look", "daisyui")
+        .assert_attribute("mixed", "data-antilia-look", "daisyui color:antilia size:antilia")
+        .assert_text("mixed:title", "daisyUI, Antilia's colors and sizes")
+        .assert_contains("class=\"tabs tabs-lift\"")
+        .assert_contains("/_bails/frameworks/daisyui-")
+        .assert_not_contains("/_bails/frameworks/bootstrap.min-");
+}
+
+#[tokio::test]
+async fn a_button_of_a_look_tells_its_click_and_each_column_opens_its_own_dialog() {
+    let mut tester = showcase();
+    tester.start::<LooksPage>(LooksParams::default()).await;
+
+    tester.click("framework:sample:primary").await;
+    let told = shown(&tester);
+    assert!(told.iter().any(|shown| shown.contains("Clicked: Save")), "{told:?}");
+
+    tester.click("mixed:sample:open_dialog").await;
+    tester.assert_updated("mixed:sample:dialog");
+    assert!(open(&tester, "mixed:sample:dialog"));
+    assert!(!open(&tester, "antilia:sample:dialog"));
+}
+
+async fn studio() -> Tester {
+    let mut tester = showcase();
+    tester.start::<ThemeEditorPage>(()).await;
+    tester.assert_status(StatusCode::OK);
+    tester
+}
+
+/// The class of the theme the preview is drawn in.
+fn draft(tester: &Tester) -> String {
+    let preview = tester.element("preview").expect("the preview");
+    let class = preview.attribute("class").unwrap_or_default();
+    class
+        .split(' ')
+        .find(|class| class.starts_with("antilia-edit-"))
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// The URL of the style sheet of the theme edited.
+fn sheet(tester: &Tester) -> String {
+    let sheet = tester.element("editor:sheet").expect("the editor's style sheet");
+    sheet.attribute("href").unwrap_or_default().to_owned()
+}
+
+#[tokio::test]
+async fn a_color_edited_draws_the_preview_again_in_the_theme_edited() {
+    let mut tester = studio().await;
+    let class = draft(&tester);
+    let before = sheet(&tester);
+    assert!(!class.is_empty(), "{}", tester.html());
+
+    tester
+        .fire_with(
+            "editor:form:properties:primary:value",
+            "input",
+            &[("properties:primary:value", "#1F2A5C")],
+        )
+        .await;
+
+    tester.assert_updated("preview").assert_updated("editor:sheet");
+    assert_eq!(draft(&tester), class);
+    assert_ne!(sheet(&tester), before);
+    let css = tester.fetch_url(sheet(&tester)).await;
+    assert!(
+        css.text().contains("--antilia-theme-primary: #1f2a5c;"),
+        "{}",
+        css.text()
+    );
+    assert!(css.text().contains(&class), "{}", css.text());
+}
+
+#[tokio::test]
+async fn the_grids_are_filtered_by_name_and_sorted_by_a_header() {
+    let mut tester = studio().await;
+    tester
+        .assert_contains("Showing 1 to 10 of 1000")
+        .assert_contains(">Argentina<");
+
+    let filter = "preview:tabs:json_grid:filter";
+    tester.fire_with(filter, "input", &[(filter, "zimmer")]).await;
+    tester.assert_updated("preview:tabs:json_grid:users");
+    let grid = tester
+        .element("preview:tabs:json_grid:users")
+        .expect("the grid")
+        .text()
+        .to_owned();
+    assert!(grid.contains("Zimmermann"), "{grid}");
+    assert!(!grid.contains("Showing 1 to 10 of 1000"), "{grid}");
+    assert!(!grid.contains("Eriksen"), "{grid}");
+
+    let users = "preview:tabs:bean_grid:users";
+    tester
+        .fire_with(users, "action", &[("action", "_bails-sort:last_name"), ("key", "")])
+        .await;
+    tester.assert_updated(users);
+    tester
+        .fire_with(users, "action", &[("action", "_bails-sort:last_name"), ("key", "")])
+        .await;
+    let grid = tester.element(users).expect("the grid").text().to_owned();
+    assert!(grid.contains("Zimmermann"), "{grid}");
+    assert!(!grid.contains("Alvarez"), "{grid}");
+}
+
+#[tokio::test]
+async fn the_panels_open_a_dialog_and_the_notifications_come_in_each_level() {
+    let mut tester = studio().await;
+
+    tester.click("preview:tabs:panels:open_dialog").await;
+    tester.assert_updated("preview:tabs:panels:dialog");
+    assert!(open(&tester, "preview:tabs:panels:dialog"));
+
+    tester.click("preview:tabs:notifications_tab:again").await;
+    let told = shown(&tester);
+    let levels: Vec<&str> = told
+        .iter()
+        .filter_map(|shown| {
+            ["info", "warning", "error", "success"]
+                .into_iter()
+                .find(|level| shown.contains(&format!("--antilia-theme-{level} color")))
+        })
+        .collect();
+    assert_eq!(levels, ["info", "warning", "error", "success"], "{told:?}");
+    assert_eq!(told.len(), 4, "{told:?}");
 }
