@@ -45,8 +45,6 @@ open-demo = Open the demo
 open-issue = See issue #{ $issue }
 badge-coming = Coming
 badge-coming-title = Coming: its issue tells how far it is
-badge-without-javascript = HTML
-badge-without-javascript-title = Works without JavaScript too
 
 # The categories, in the order of the home page.
 category-examples = Examples
@@ -282,6 +280,7 @@ options-size-small = Small
 options-size-medium = Medium
 options-size-large = Large
 options-width = Width of its own
+options-summary = The server keeps for the next dialog: { $options }.
 options-open = Open a dialog
 dialog-title = Dialog { $level }
 dialog-text = This dialog has the options chosen above. Open another one nested in it: it opens over this one and takes Escape and the focus until it closes. Without Escape and the ×, Close in the footer still closes it.
@@ -311,14 +310,20 @@ gallery_case = A gallery of designs
 welcome = Welcome
 notes = notes.txt
 todo = todo.txt
-welcome-text = This tab and the documents keep what you type in them while you move between them: the panels of all tabs are in the page. Save a document, and the server says so.
+welcome-text = This tab and the documents keep what you type in them while you move between them: the panels of all tabs are in the page. Save a document: the server counts its lines and words and redraws the line below the tabs, via Ajax.
 panel-dialog = Open a dialog from this panel
 panel-dialog-title = A dialog of the panel
 panel-dialog-body = This dialog is rendered in the panel of the tab, whose box would draw the row of tabs over it. While open, it is shown above the whole page.
 panel-dialog-close = Close
 save = Save
 documents-start = Type in a document and save it; the tab chosen is in the page's address.
-documents-saved = Saved { $name }.
+documents-saved = The server saved { $name }: { $lines ->
+    [one] one line
+   *[other] { $lines } lines
+}, { $words ->
+    [one] one word
+   *[other] { $words } words
+}, via Ajax.
 vertical = Down the side
 design = Design
 design-tabs = Tabs
@@ -343,6 +348,7 @@ report = Report
 report-text = The report, rendered by the server when you chose this tab.
 live = Live
 live-text = Live figures, rendered anew each time you choose this tab: { $time }.
+refresh-clock = Ask the server again
 january = January
 february = February
 march = March
@@ -355,7 +361,15 @@ september = September
 october = October
 november = November
 december = December
-month-text = The figures of { $month }. More tabs than fit: the button at the end of the tabs opens a menu of them all.
+month-text = { $month }: { $sales ->
+    [one] one sale
+   *[other] { $sales } sales
+}. Record one, and the server redraws this line and the year's total alone, via Ajax. More tabs than fit: the button at the end of the tabs opens a menu of them all.
+record-sale = Record a sale
+year-sales = The year: { $sales ->
+    [one] one sale
+   *[other] { $sales } sales
+}.
 along-the-top = Made for tabs along the top
 down-the-side = Made for tabs down the side
 overview = Overview

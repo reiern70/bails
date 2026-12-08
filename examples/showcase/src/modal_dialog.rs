@@ -251,6 +251,7 @@ impl Page for ModalDialogPage {
                         cx.add("notifications");
                     })
                     .set_attribute("placeholder", |_: &Staff| text("options-width")),
+                summary: Label::new(summary).with_markup_id(),
                 open: Link::new(|staff: &mut Staff, cx| staff.dialog_1.open(cx, "dialog_1")),
             }),
             member_dialog: Dialog::new(bails::lens!(Staff => member_dialog))
@@ -338,7 +339,30 @@ impl Page for ModalDialogPage {
     }
 }
 
-fn kept(_staff: &mut Staff, _cx: &mut EventContext<'_>) {}
+fn kept(_staff: &mut Staff, cx: &mut EventContext<'_>) {
+    cx.add("options:summary");
+}
+
+/// The options the server keeps for the next dialog, as the line under them says.
+fn summary(staff: &Staff) -> String {
+    let options = &staff.options;
+    let mut chosen = vec![text(&format!("options-size-{}", options.size))];
+    if let Some(width) = &options.width {
+        chosen.push(format!("{} {width}", text("options-width")));
+    }
+    for (on, key) in [
+        (options.close_on_escape, "options-close-on-escape"),
+        (options.close_button, "options-close-button"),
+        (options.close_on_click, "options-close-on-click"),
+        (options.draggable, "options-draggable"),
+        (options.foldable, "options-foldable"),
+    ] {
+        if on {
+            chosen.push(text(key));
+        }
+    }
+    text_with("options-summary", &Args::new().with("options", chosen.join(" · ")))
+}
 
 fn an_email(email: &str) -> std::result::Result<(), ValidationError> {
     let email = email.trim();

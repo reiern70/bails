@@ -10,13 +10,39 @@ cases-sidebar_case-sidebar-antilia-menu-label = Vistas
 cases-settings_case-preview-settings-antilia-menu-label = Aplicación
 cases-gallery_case-top_designs-menu-antilia-menu-label = Vistas
 cases-gallery_case-side_designs-menu-antilia-menu-label = Vistas
-application-intro = La mayoría de los elementos llaman al servidor por Ajax y lo dicen abajo; Archivo › Empezar de nuevo carga la página de nuevo, y Ayuda › Página de inicio lleva a una página. Algunos elementos están desactivados.
-document-text =
-    notes.txt
-
+application-intro = Cada elemento pide al servidor por Ajax que edite el documento, y este lo vuelve a dibujar, con el menú y la línea de abajo: Deshacer, Rehacer, Cortar, Copiar, Pegar y el zoom solo están activos mientras pueden actuar. Archivo › Empezar de nuevo carga la página de nuevo, y Ayuda › Página de inicio lleva a una página.
+notes-lines =
     Comprar leche
     Llamar al banco
     Reservar los vuelos
+todo-lines =
+    - Escribir la demo de los menús
+    - Probarla en tres frameworks
+report-lines =
+    Ventas: 1 280 €
+    Pedidos: 32
+    Devoluciones: 2
+untitled = sin-titulo.txt
+document-empty = (vacío)
+created = El servidor creó { $name }, por Ajax.
+opened = El servidor abrió { $name }: { $lines ->
+    [one] una línea
+   *[other] { $lines } líneas
+}, por Ajax.
+saved = El servidor guardó { $name }: { $lines ->
+    [one] una línea
+   *[other] { $lines } líneas
+}, por Ajax.
+exported = El servidor exportó { $name } como { $format }: { $lines ->
+    [one] una línea
+   *[other] { $lines } líneas
+}, por Ajax.
+undone = El servidor deshizo el último cambio de { $name }, por Ajax: Rehacer está activo.
+redone = El servidor rehízo el cambio de { $name }, por Ajax.
+cut-line = El servidor cortó «{ $line }» a su portapapeles, por Ajax: Pegar está activo.
+copied = El servidor copió «{ $line }» a su portapapeles, por Ajax: Pegar está activo.
+pasted = El servidor pegó «{ $line }» al final, por Ajax.
+zoomed = El servidor puso el zoom al { $percent } %, por Ajax.
 application-start = Elija un elemento: los que tienen flecha abren un submenú.
 chose = Eligió { $path }, por Ajax.
 linked = Eligió { $path }: la página se cargó de nuevo.

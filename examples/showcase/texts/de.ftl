@@ -45,8 +45,6 @@ open-demo = Demo öffnen
 open-issue = Issue #{ $issue } ansehen
 badge-coming = Kommt
 badge-coming-title = Kommt: Sein Issue sagt, wie weit es ist
-badge-without-javascript = HTML
-badge-without-javascript-title = Funktioniert auch ohne JavaScript
 
 # Die Kategorien, in der Reihenfolge der Startseite.
 category-examples = Beispiele
@@ -282,6 +280,7 @@ options-size-small = Klein
 options-size-medium = Mittel
 options-size-large = Groß
 options-width = Eigene Breite
+options-summary = Der Server behält für den nächsten Dialog: { $options }.
 options-open = Dialog öffnen
 dialog-title = Dialog { $level }
 dialog-text = Dieser Dialog hat die oben gewählten Optionen. Öffnen Sie einen weiteren, darin verschachtelt: Er öffnet sich über diesem und nimmt Escape und den Fokus, bis er sich schließt. Ohne Escape und das × schließt ihn Schließen in der Fußzeile weiterhin.
@@ -311,14 +310,20 @@ gallery_case = Eine Galerie der Designs
 welcome = Willkommen
 notes = notizen.txt
 todo = aufgaben.txt
-welcome-text = Dieser Tab und die Dokumente behalten, was Sie hineinschreiben, während Sie zwischen ihnen wechseln: Die Panels aller Tabs sind in der Seite. Speichern Sie ein Dokument, und der Server sagt es.
+welcome-text = Dieser Tab und die Dokumente behalten, was Sie hineinschreiben, während Sie zwischen ihnen wechseln: Die Panels aller Tabs sind in der Seite. Speichern Sie ein Dokument: Der Server zählt seine Zeilen und Wörter und zeichnet die Zeile unter den Tabs neu, per Ajax.
 panel-dialog = Einen Dialog aus diesem Panel öffnen
 panel-dialog-title = Ein Dialog des Panels
 panel-dialog-body = Dieser Dialog wird im Panel des Tabs gerendert, dessen Kasten die Reihe der Tabs über ihn zeichnen würde. Solange er offen ist, wird er über der ganzen Seite gezeigt.
 panel-dialog-close = Schließen
 save = Speichern
 documents-start = Schreiben Sie in ein Dokument und speichern Sie es; der gewählte Tab steht in der Adresse der Seite.
-documents-saved = { $name } gespeichert.
+documents-saved = Der Server hat { $name } gespeichert: { $lines ->
+    [one] eine Zeile
+   *[other] { $lines } Zeilen
+}, { $words ->
+    [one] ein Wort
+   *[other] { $words } Wörter
+}, per Ajax.
 vertical = An der Seite
 design = Design
 design-tabs = Tabs
@@ -343,6 +348,7 @@ report = Bericht
 report-text = Der Bericht, vom Server gezeichnet, als Sie diesen Tab wählten.
 live = Live
 live-text = Aktuelle Zahlen, bei jeder Wahl dieses Tabs neu gezeichnet: { $time }.
+refresh-clock = Den Server erneut fragen
 january = Januar
 february = Februar
 march = März
@@ -355,7 +361,15 @@ september = September
 october = Oktober
 november = November
 december = Dezember
-month-text = Die Zahlen von { $month }. Mehr Tabs, als Platz haben: Der Knopf am Ende der Tabs öffnet ein Menü mit allen.
+month-text = { $month }: { $sales ->
+    [one] ein Verkauf
+   *[other] { $sales } Verkäufe
+}. Erfassen Sie einen, und der Server zeichnet nur diese Zeile und die Summe des Jahres neu, per Ajax. Mehr Tabs, als Platz haben: Der Knopf am Ende der Tabs öffnet ein Menü mit allen.
+record-sale = Einen Verkauf erfassen
+year-sales = Das Jahr: { $sales ->
+    [one] ein Verkauf
+   *[other] { $sales } Verkäufe
+}.
 along-the-top = Für Tabs oben gemacht
 down-the-side = Für Tabs an der Seite gemacht
 overview = Überblick

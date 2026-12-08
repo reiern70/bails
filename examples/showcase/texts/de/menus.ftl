@@ -10,13 +10,39 @@ cases-sidebar_case-sidebar-antilia-menu-label = Ansichten
 cases-settings_case-preview-settings-antilia-menu-label = Anwendung
 cases-gallery_case-top_designs-menu-antilia-menu-label = Ansichten
 cases-gallery_case-side_designs-menu-antilia-menu-label = Ansichten
-application-intro = Die meisten Einträge rufen den Server per Ajax auf und sagen es unten; Datei › Neu anfangen lädt die Seite neu, und Hilfe › Startseite führt zu einer Seite. Einige Einträge sind deaktiviert.
-document-text =
-    notes.txt
-
+application-intro = Jeder Eintrag fragt den Server per Ajax, der das Dokument bearbeitet und es, das Menü und die Zeile darunter neu zeichnet: Rückgängig, Wiederholen, Ausschneiden, Kopieren, Einfügen und das Zoomen sind nur aktiv, solange sie etwas tun können. Datei › Neu anfangen lädt die Seite neu, und Hilfe › Startseite führt zu einer Seite.
+notes-lines =
     Milch kaufen
     Die Bank anrufen
     Die Flüge buchen
+todo-lines =
+    - Die Menü-Demo schreiben
+    - Sie in drei Frameworks testen
+report-lines =
+    Umsatz: 1 280 €
+    Bestellungen: 32
+    Rücksendungen: 2
+untitled = unbenannt.txt
+document-empty = (leer)
+created = Der Server hat { $name } angelegt, per Ajax.
+opened = Der Server hat { $name } geöffnet: { $lines ->
+    [one] eine Zeile
+   *[other] { $lines } Zeilen
+}, per Ajax.
+saved = Der Server hat { $name } gespeichert: { $lines ->
+    [one] eine Zeile
+   *[other] { $lines } Zeilen
+}, per Ajax.
+exported = Der Server hat { $name } als { $format } exportiert: { $lines ->
+    [one] eine Zeile
+   *[other] { $lines } Zeilen
+}, per Ajax.
+undone = Der Server hat die letzte Änderung an { $name } rückgängig gemacht, per Ajax: Wiederholen ist aktiv.
+redone = Der Server hat die Änderung an { $name } wiederholt, per Ajax.
+cut-line = Der Server hat «{ $line }» in seine Zwischenablage ausgeschnitten, per Ajax: Einfügen ist aktiv.
+copied = Der Server hat «{ $line }» in seine Zwischenablage kopiert, per Ajax: Einfügen ist aktiv.
+pasted = Der Server hat «{ $line }» am Ende eingefügt, per Ajax.
+zoomed = Der Server hat den Zoom auf { $percent } % gesetzt, per Ajax.
 application-start = Wählen Sie einen Eintrag: die mit Pfeil öffnen ein Untermenü.
 chose = Sie haben { $path } gewählt, per Ajax.
 linked = Sie haben { $path } gewählt: die Seite wurde neu geladen.

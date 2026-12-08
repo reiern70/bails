@@ -138,6 +138,11 @@
 	margin-top: 0.4em;
 }
 
+.dialog-options__summary {
+	margin: 0 0 1em;
+	color: var(--muted);
+}
+
 .dialog-options__width input {
 	padding: 0.3em 0.5em;
 	border: 1px solid var(--antilia-theme-border, #bbb);

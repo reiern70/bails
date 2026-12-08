@@ -22,6 +22,14 @@ const TOP_DESIGNS: [&str; 3] = ["segmented", "folder", "lifted"];
 
 const SIDE_DESIGNS: [&str; 3] = ["sidebar", "steps", "cards"];
 
+const SALES: [u32; 12] = [12, 9, 15, 11, 14, 18, 21, 17, 13, 16, 19, 24];
+
+const MAX_SALES: u32 = 9_999;
+
+const STATUS: &str = "cases:documents_case:status";
+
+const YEAR: &str = "cases:months_case:year";
+
 /// The tabs chosen, kept in the page's address.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Chosen {
@@ -48,9 +56,19 @@ pub struct TabsDemo {
     pub gallery: Vec<String>,
     pub notes: String,
     pub todo: String,
+    pub saved: Option<Saved>,
+    pub sales: Vec<u32>,
     pub panel_dialog: DialogState,
     pub vertical: bool,
     pub design: Design,
+}
+
+/// A document the server saved: its key, and the lines and the words it counted.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Saved {
+    pub document: String,
+    pub lines: usize,
+    pub words: usize,
 }
 
 impl Framed for TabsDemo {
@@ -78,9 +96,24 @@ impl Lens<TabsDemo> for Gallery {
 }
 
 macro_rules! month {
-    ($panel:ident, $key:literal) => {
+    ($panel:ident, $index:literal, $key:literal) => {
         Container::new(tabs_view::cases::months_case::months::$panel {
-            text: Label::new(|_: &TabsDemo| text_with("month-text", &Args::new().with("month", text($key)))),
+            text: Label::new(|state: &TabsDemo| {
+                text_with(
+                    "month-text",
+                    &Args::new()
+                        .with("month", text($key))
+                        .with("sales", sales_of(state, $index)),
+                )
+            })
+            .with_markup_id(),
+            record: Link::new(|state: &mut TabsDemo, cx| {
+                if let Some(sales) = state.sales.get_mut($index) {
+                    *sales = (*sales + 1).min(MAX_SALES);
+                }
+                cx.add(concat!("cases:months_case:months:", $key, ":text"));
+                cx.add(YEAR);
+            }),
         })
     };
 }
@@ -110,6 +143,7 @@ impl Page for TabsPage {
             ],
             notes: "Buy milk\nCall the bank\nBook the flights".into(),
             todo: "- Write the tabs demo\n- Test it in three frameworks".into(),
+            sales: SALES.to_vec(),
             vertical: true,
             design: Design::Pills,
             ..TabsDemo::default()
@@ -153,18 +187,28 @@ impl Page for TabsPage {
                                 notes: Container::new(tabs_view::cases::documents_case::documents::Notes {
                                     form: Form::new(tabs_view::cases::documents_case::documents::notes::Form {
                                         text: TextArea::new(bails::lens!(TabsDemo => notes)).max_length(10_000),
-                                        save: Button::new(|_: &mut TabsDemo, cx| saved(cx, "notes")),
+                                        save: Button::new(|state: &mut TabsDemo, cx| saved(state, cx, "notes")),
                                     }),
                                 }),
                                 todo: Container::new(tabs_view::cases::documents_case::documents::Todo {
                                     form: Form::new(tabs_view::cases::documents_case::documents::todo::Form {
                                         text: TextArea::new(bails::lens!(TabsDemo => todo)).max_length(10_000),
-                                        save: Button::new(|_: &mut TabsDemo, cx| saved(cx, "todo")),
+                                        save: Button::new(|state: &mut TabsDemo, cx| saved(state, cx, "todo")),
                                     }),
                                 }),
                             },
                         ),
-                        status: Label::new(|_: &TabsDemo| text("documents-start")),
+                        status: Label::new(|state: &TabsDemo| match &state.saved {
+                            Some(saved) => text_with(
+                                "documents-saved",
+                                &Args::new()
+                                    .with("name", text(&saved.document))
+                                    .with("lines", saved.lines)
+                                    .with("words", saved.words),
+                            ),
+                            None => text("documents-start"),
+                        })
+                        .with_markup_id(),
                     }),
                     designs_case: Container::new(tabs_view::cases::DesignsCase {
                         form: Form::new(tabs_view::cases::designs_case::Form {
@@ -197,6 +241,10 @@ impl Page for TabsPage {
                                     clock: Label::new(|_: &TabsDemo| {
                                         let time = clock();
                                         text_with("live-text", &Args::new().with("time", time))
+                                    })
+                                    .with_markup_id(),
+                                    refresh: Link::new(|_: &mut TabsDemo, cx| {
+                                        cx.add("cases:lazy_case:reports:live:clock");
                                     }),
                                 }),
                             }),
@@ -204,20 +252,27 @@ impl Page for TabsPage {
                     months_case: Container::new(tabs_view::cases::MonthsCase {
                         months: Tabs::new("month", bails::lens!(TabsDemo => month)).with_children(
                             tabs_view::cases::months_case::Months {
-                                january: month!(January, "january"),
-                                february: month!(February, "february"),
-                                march: month!(March, "march"),
-                                april: month!(April, "april"),
-                                may: month!(May, "may"),
-                                june: month!(June, "june"),
-                                july: month!(July, "july"),
-                                august: month!(August, "august"),
-                                september: month!(September, "september"),
-                                october: month!(October, "october"),
-                                november: month!(November, "november"),
-                                december: month!(December, "december"),
+                                january: month!(January, 0, "january"),
+                                february: month!(February, 1, "february"),
+                                march: month!(March, 2, "march"),
+                                april: month!(April, 3, "april"),
+                                may: month!(May, 4, "may"),
+                                june: month!(June, 5, "june"),
+                                july: month!(July, 6, "july"),
+                                august: month!(August, 7, "august"),
+                                september: month!(September, 8, "september"),
+                                october: month!(October, 9, "october"),
+                                november: month!(November, 10, "november"),
+                                december: month!(December, 11, "december"),
                             },
                         ),
+                        year: Label::new(|state: &TabsDemo| {
+                            text_with(
+                                "year-sales",
+                                &Args::new().with("sales", state.sales.iter().sum::<u32>()),
+                            )
+                        })
+                        .with_markup_id(),
                     }),
                     gallery_case: Container::new(tabs_view::cases::GalleryCase {
                         top_designs: ListView::new(
@@ -271,10 +326,18 @@ fn clock() -> String {
     format!("{:02}:{:02}:{:02} UTC", seconds / 3600, seconds / 60 % 60, seconds % 60)
 }
 
-fn saved(cx: &mut EventContext<'_>, document: &str) {
-    let name = text(document);
-    cx.success(text_with("documents-saved", &Args::new().with("name", name)));
-    cx.add("notifications");
+fn saved(state: &mut TabsDemo, cx: &mut EventContext<'_>, document: &str) {
+    let content = if document == "notes" { &state.notes } else { &state.todo };
+    state.saved = Some(Saved {
+        document: document.to_owned(),
+        lines: content.lines().filter(|line| !line.trim().is_empty()).count(),
+        words: content.split_whitespace().count(),
+    });
+    cx.add(STATUS);
+}
+
+fn sales_of(state: &TabsDemo, month: usize) -> u32 {
+    state.sales.get(month).copied().unwrap_or_default()
 }
 
 fn redrawn(_state: &mut TabsDemo, cx: &mut EventContext<'_>) {
