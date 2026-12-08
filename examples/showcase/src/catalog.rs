@@ -143,7 +143,7 @@ pub const DEMOS: [Demo; 40] = [
     coming("popovers", Category::Feedback, 402),
     shown("dropdown", Category::Forms, "/dropdown", "dropdown.rs"),
     scripted("autocomplete", Category::Forms, "/autocomplete", "autocomplete.rs"),
-    coming("palette", Category::Forms, 403),
+    shown("palette", Category::Forms, "/palette", "palette.rs"),
     shown("date-picker", Category::Forms, "/date-picker", "date_picker.rs"),
     coming("buttons", Category::Forms, 404),
     shown("downloads", Category::Forms, "/downloads", "downloads.rs"),
@@ -223,6 +223,7 @@ impl Demo {
             "theme-editor" => 2,
             "dropdown" => 3,
             "autocomplete" => 3,
+            "palette" => 4,
             "date-picker" => 2,
             _ => 0,
         };
@@ -313,6 +314,7 @@ mod tests {
         let notifications = Demo::of("notifications").unwrap();
         let dropdown = Demo::of("dropdown").unwrap();
         let autocomplete = Demo::of("autocomplete").unwrap();
+        let palette = Demo::of("palette").unwrap();
         let date_picker = Demo::of("date-picker").unwrap();
         let modal_dialog = Demo::of("modal-dialog").unwrap();
         let theme_editor = Demo::of("theme-editor").unwrap();
@@ -321,8 +323,9 @@ mod tests {
         assert_eq!(notifications.next(), Some(dropdown));
         assert_eq!(dropdown.previous(), Some(notifications));
         assert_eq!(dropdown.next(), Some(autocomplete));
-        assert_eq!(autocomplete.next(), Some(date_picker));
-        assert_eq!(date_picker.previous(), Some(autocomplete));
+        assert_eq!(autocomplete.next(), Some(palette));
+        assert_eq!(palette.next(), Some(date_picker));
+        assert_eq!(date_picker.previous(), Some(palette));
         assert_eq!(modal_dialog.next(), Some(theme_editor));
         assert_eq!(theme_editor.next(), Some(looks));
         assert_eq!(looks.next(), None);

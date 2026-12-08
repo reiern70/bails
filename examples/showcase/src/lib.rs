@@ -15,6 +15,7 @@ mod menus;
 mod modal_dialog;
 mod names;
 mod notifications;
+mod palette;
 mod report;
 mod resumable_upload;
 mod style;
@@ -41,6 +42,7 @@ pub use looks::{LooksPage, LooksParams};
 pub use menus::{MenusPage, Place};
 pub use modal_dialog::ModalDialogPage;
 pub use notifications::NotificationsPage;
+pub use palette::PalettePage;
 pub use resumable_upload::ResumableUploadPage;
 pub use tabs::{Chosen, TabsPage};
 pub use theme_editor::ThemeEditorPage;
@@ -135,6 +137,10 @@ pub fn texts() -> Texts {
         .add_template("autocomplete", "de", include_str!("../texts/de/autocomplete.ftl"))
         .add_template("autocomplete", "es", include_str!("../texts/es/autocomplete.ftl"))
         .add_template("autocomplete", "fr", include_str!("../texts/fr/autocomplete.ftl"))
+        .add_template("palette", "en", include_str!("../texts/en/palette.ftl"))
+        .add_template("palette", "de", include_str!("../texts/de/palette.ftl"))
+        .add_template("palette", "es", include_str!("../texts/es/palette.ftl"))
+        .add_template("palette", "fr", include_str!("../texts/fr/palette.ftl"))
         .add_template("date_picker", "en", include_str!("../texts/en/date_picker.ftl"))
         .add_template("date_picker", "de", include_str!("../texts/de/date_picker.ftl"))
         .add_template("date_picker", "es", include_str!("../texts/es/date_picker.ftl"))
@@ -168,6 +174,7 @@ pub fn builder(mode: Mode) -> AppBuilder {
         .mount::<LooksPage>("/looks")
         .mount::<DropdownPage>("/dropdown")
         .mount::<AutocompletePage>("/autocomplete")
+        .mount::<PalettePage>("/palette")
         .mount::<DatePickerPage>("/date-picker")
         .home::<HomePage>()
         .texts(texts())

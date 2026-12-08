@@ -185,6 +185,10 @@ demo-autocomplete-explanation-2 = Die gewählten Werte sind Chips in den Farben 
 demo-autocomplete-explanation-3 = Deaktiviert zeigt eine Autovervollständigung ihre Werte ausgegraut, ohne das x der Chips, und man kann nicht in ihr tippen; ein Formular, das sie sendet, lässt ihre Werte, wie sie waren.
 demo-date-picker-explanation-1 = Der DatePicker von antilia-widgets nimmt ein Datum, oder ein Datum mit Uhrzeit, aus einem Kalender oder getippt in sein Feld. Das Feld schreibt das Datum, wie die Sprache der Seite es tut, und liest es so getippt zurück; der Kalender nennt Monate und Wochentage in dieser Sprache und beginnt die Woche mit dem ersten Tag der Region; die Uhrzeit hat die Uhr der Region, 24 Stunden oder 12 mit AM und PM. Das Eingabefeld hält den Wert als ISO-Text, den das Formular sendet und der Server in ein NaiveDate oder NaiveDateTime umwandelt, wobei er die Grenzen prüft, an die sich der Kalender hält.
 demo-date-picker-explanation-2 = Öffnen Sie den Kalender mit seiner Schaltfläche. Die Pfeiltasten bewegen um einen Tag oder eine Woche, Bild auf und Bild ab um einen Monat, mit Umschalt um ein Jahr, Enter wählt und Escape schließt; der Titel zeigt die Monate des Jahres und dann die Jahre. Wählen Sie unten ein anderes Gebietsschema, um bei den Kalendern den ersten Wochentag und die Uhr wechseln zu sehen: Die Sprache der Seite bleibt. Text, der kein Datum ist, meldet der Server, und der Text unter dem Formular folgt jeder Änderung per Ajax.
+demo-palette-explanation-1 = Die Palette von antilia-widgets wählt mehrere Werte aus vielen: links die verfügbaren, rechts die gewählten und dazwischen Pfeile, die die markierten oder alle von einer Seite auf die andere bringen. Ein Klick markiert einen Eintrag, mit Strg oder Umschalt mehrere; ein Doppelklick, Enter oder das Ziehen in die andere Liste verschiebt ihn ebenfalls. Die verfügbaren bekommen ab acht Einträgen einen Filter. Der Server zeichnet die Palette und Bails' eigenes Modul verschiebt die Einträge: Das <select multiple> bleibt verborgen in der Seite und hält die Auswahl, sodass ein Formular sie wie gewohnt sendet und ein Handler seines change-Ereignisses wie bei jedem Select per Ajax benachrichtigt wird; ohne JavaScript erscheint das Select.
+demo-palette-explanation-2 = Wenn die Reihenfolge zählt (ordered), behalten die gewählten die Reihenfolge, in der sie gewählt wurden, und werden mit den Schaltflächen daneben, mit Alt und den Pfeiltasten oder durch Ziehen an ihren Platz nach oben und unten verschoben; das Formular sendet sie in dieser Reihenfolge und der Vec behält sie. Ohne Häkchen erscheinen die Spalten wieder in der Reihenfolge der Auswahlmöglichkeiten. Ohne Häkchen bei den Kenntnissen haben sie keinen Filter: Er filtert im Browser über die Auswahlmöglichkeiten der Seite, ohne den Server zu fragen. Die Palette der Spalten hat eigene Titel, und das andere Kästchen nummeriert ihre Zeilen (numbered) oder nicht. Der Text unter dem Formular folgt jeder Änderung per Ajax.
+demo-palette-explanation-3 = Die Länder sind viele Auswahlmöglichkeiten, rund 250: Jede Liste zeichnet die ersten 30 Zeilen und 30 weitere, sooft sie bis zu ihrem Ende gescrollt wird, sodass eine Palette mit Tausenden Einträgen so schnell erscheint wie eine mit zehn. PaletteOptions::page_size ändert die Anzahl, 0 zeichnet alle. Der Filter durchsucht alle Länder, gezeichnet oder nicht, und zeichnet seine Treffer vom ersten an; auch die Pfeiltasten, Umschalt, Strg+A und „Alle hinzufügen“ erreichen die noch nicht gezeichneten Zeilen.
+demo-palette-explanation-4 = Der Filter sucht überall in den Namen, solange PaletteOptions::matches nichts anderes sagt: am Anfang, irgendwo, am Ende oder an den Wortanfängen, mit PaletteMatch. Der gefundene Teil eines Namens ist unterstrichen.
 
 # Die Meldungen der Prüfungen der Formulare.
 required = '{ $label }' ist ein Pflichtfeld.
@@ -510,3 +514,16 @@ autocomplete-team-placeholder = Benutzer nach Namen hinzufügen
 autocomplete-countries-placeholder = Land eingeben
 autocomplete-nobody = niemand
 autocomplete-choices = Verantwortlich: { $owner }; Team: { $team }; Länder: { $countries }.
+
+# Die Demo der Palette.
+palette-choices = Kenntnisse: { $skills }; Spalten: { $columns }.
+palette-countries-chosen = { $count } gewählt: { $countries }.
+palette-columns-available = Weggelassene Spalten
+palette-columns-selected = Im Bericht
+column-name = Name
+column-email = E-Mail
+column-phone = Telefon
+column-city = Stadt
+column-country = Land
+column-born = Geboren
+column-company = Firma

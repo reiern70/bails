@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head>
+<link rel="stylesheet" bails:asset="css/PalettePage.css">
+</bails:head>
+</head>
+<body>
+<bails:extend layout="demo.html">
+<div class="palette-demo">
+<form bails:id="form" class="palette-demo__form">
+<section>
+<h3><bails:message key="unordered">Any order</bails:message></h3>
+<label class="palette-demo__check"><input type="checkbox" bails:id="filterable"> <bails:message key="filterable">Show a filter</bails:message></label>
+<div class="palette-demo__field"><span><bails:message key="skills">Skills</bails:message></span> <select bails:id="skills"></select></div>
+</section>
+<section>
+<h3><bails:message key="ordered-title">The order matters</bails:message></h3>
+<div class="palette-demo__checks">
+<label class="palette-demo__check"><input type="checkbox" bails:id="ordered"> <bails:message key="ordered">Order matters</bails:message></label>
+<label class="palette-demo__check"><input type="checkbox" bails:id="numbered"> <bails:message key="numbered">Number the rows</bails:message></label>
+</div>
+<div class="palette-demo__field"><span><bails:message key="columns">Columns of the report</bails:message></span> <select bails:id="columns"></select></div>
+</section>
+<section>
+<h3><bails:message key="many-title">Many choices</bails:message></h3>
+<div class="palette-demo__field"><span><bails:message key="countries">Countries</bails:message></span> <select bails:id="countries"></select></div>
+<p bails:id="countries_chosen" class="palette-demo__count">3 chosen: Germany, Spain, Uruguay.</p>
+</section>
+<section>
+<h3><bails:message key="match-title">How the filter matches</bails:message></h3>
+<p class="palette-demo__hint"><bails:message key="match-hint">Type into the filters.</bails:message></p>
+<div class="palette-demo__matches">
+<div class="palette-demo__field"><span><bails:message key="match-start">Starts with</bails:message></span> <select bails:id="match_start"></select></div>
+<div class="palette-demo__field"><span><bails:message key="match-anywhere">Anywhere</bails:message></span> <select bails:id="match_anywhere"></select></div>
+<div class="palette-demo__field"><span><bails:message key="match-end">Ends with</bails:message></span> <select bails:id="match_end"></select></div>
+<div class="palette-demo__field"><span><bails:message key="match-words">Starts of words</bails:message></span> <select bails:id="match_words"></select></div>
+</div>
+</section>
+<section>
+<h3><bails:message key="disabled-title">Disabled</bails:message></h3>
+<div class="palette-demo__field"><span><bails:message key="skills">Skills</bails:message></span> <select bails:id="disabled"></select></div>
+</section>
+<p><button class="palette-demo__send" bails:id="send"><bails:message key="send">Send</bails:message></button></p>
+</form>
+<p bails:id="choices" class="palette-demo__choices">Skills: Rust, Bails; columns: Name, Country, Email.</p>
+</div>
+</bails:extend>
+</body>
+</html>
