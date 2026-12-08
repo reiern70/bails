@@ -11,6 +11,11 @@ readme = "README.md"
 keywords = ["antilia", "bails", "widgets", "components", "ui"]
 categories = ["web-programming"]
 
+[features]
+default = ["font-awesome"]
+# Font Awesome Free's solid icons as constants of `font_awesome`.
+font-awesome = []
+
 [dependencies]
 # The date picker's first day of the week and clock are the locale's, which bails tells with `formats` (#375).
 bails = { workspace = true, features = ["formats"] }

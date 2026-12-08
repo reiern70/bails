@@ -15,6 +15,7 @@
 	},
 	"devDependencies": {
 		"@antilia/rendered": "file:vendor/antilia-rendered-v11.0.0-RC26.tgz",
+		"@fortawesome/fontawesome-free": "7.3.1",
 		"typescript": "^7.0.2"
 	}
 }

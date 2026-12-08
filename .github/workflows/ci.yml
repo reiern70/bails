@@ -107,6 +107,7 @@ jobs:
       - run: node --disable-warning=ExperimentalWarning widgets/scripts/build.mjs --check
       - run: npm ci
         working-directory: widgets
+      - run: node widgets/scripts/icons.mjs --check
       - run: npm run check
         working-directory: widgets
       - run: npm test
