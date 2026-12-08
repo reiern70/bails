@@ -1,6 +1,7 @@
 <form bails:id="form" class="antilia-wizard">
+<button bails:id="default" type="submit" class="antilia-wizard-title-hidden" tabindex="-1" aria-hidden="true"></button>
 <div class="antilia-wizard-header"><div bails:id="title" class="antilia-wizard-title" role="heading" aria-level="2" tabindex="-1">Step</div></div>
 <div bails:id="feedback" class="antilia-wizard-feedback"></div>
 <div bails:id="body" class="antilia-wizard-body" role="group"></div>
-<div class="antilia-wizard-buttons antilia-wizard-buttons-bottom"><button bails:id="previous" type="submit" class="ant-button antilia-wizard-previous"><bails:message key="antilia-wizard-previous">Previous</bails:message></button><button bails:id="next" type="submit" class="ant-button ant-button--primary antilia-wizard-next"><bails:message key="antilia-wizard-next">Next</bails:message></button><button bails:id="finish" type="submit" class="ant-button ant-button--primary antilia-wizard-finish"><bails:message key="antilia-wizard-finish">Finish</bails:message></button></div>
+<div class="antilia-wizard-buttons antilia-wizard-buttons-bottom"><button bails:id="previous" type="submit" class="ant-button antilia-wizard-previous" formnovalidate><span class="ant-button__label"><bails:message key="antilia-wizard-previous">Previous</bails:message></span></button><button bails:id="next" type="submit" class="ant-button ant-button--primary antilia-wizard-next"><span class="ant-button__label"><bails:message key="antilia-wizard-next">Next</bails:message></span></button><button bails:id="finish" type="submit" class="ant-button ant-button--primary antilia-wizard-finish"><span class="ant-button__label"><bails:message key="antilia-wizard-finish">Finish</bails:message></span></button></div>
 </form>
