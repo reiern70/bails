@@ -1,0 +1,5 @@
+error: languages/directory.html: the form of `directory.html` in `es`, $DIR/tests/ui/languages/directory.es.html, is not a file
+ --> tests/ui/language_form_not_a_file.rs:1:19
+  |
+1 | #[bails::template("languages/directory.html")]
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^

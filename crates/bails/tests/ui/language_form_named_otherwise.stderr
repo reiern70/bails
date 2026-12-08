@@ -1,0 +1,5 @@
+error: languages/case.html: `case.es-pa.html` names the language `es-PA` otherwise than BCP 47 writes it: name it `case.es-PA.html`, the form of `case.html` in `es-PA`
+ --> tests/ui/language_form_named_otherwise.rs:1:19
+  |
+1 | #[bails::template("languages/case.html")]
+  |                   ^^^^^^^^^^^^^^^^^^^^^

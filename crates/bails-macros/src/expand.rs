@@ -9,7 +9,9 @@ use quote::{format_ident, quote};
 use syn::parse::{Parse, ParseStream};
 use syn::{Data, DeriveInput, Fields, Ident, LitStr, Token};
 
+use bails_template::forms;
 use bails_template::layouts::{self, Read};
+use bails_template::shape::{self, Shape};
 use bails_template::template::{
     self, AssetKind, Comments, Fragment, HeadPiece, Kind, Piece, Settings, Slot, Whitespace,
 };
@@ -107,7 +109,8 @@ pub fn template(attribute: TokenStream, item: TokenStream, source_file: Option<P
 
     let file = find(&path, source_file)?;
     let chain = chain(&path, file, settings)?;
-    generate(&input, chain, &path)
+    let forms = form_chains(&path, &chain, settings)?;
+    generate(&input, chain, forms, &path)
 }
 
 /// The template file: next to the source file, else relative to the crate's root.
@@ -161,6 +164,77 @@ fn chain(path: &LitStr, file: PathBuf, settings: Settings) -> syn::Result<Vec<Re
         |file, _| read_file(file),
     )
     .map_err(at)
+}
+
+/// The chains of the forms in other languages of the template `main` starts with, by language (#245).
+fn form_chains(path: &LitStr, main: &[Read], settings: Settings) -> syn::Result<Vec<(String, Vec<Read>)>> {
+    let at = |message: String| syn::Error::new(path.span(), message);
+    let mut found = Vec::with_capacity(main.len());
+    for read in main {
+        found.push(forms::forms_of(&read.file).map_err(|error| at(format!("{}: {error}", read.label)))?);
+    }
+    let mut tags: Vec<&str> = found.iter().flatten().map(|form| form.tag.as_str()).collect();
+    tags.sort_unstable();
+    tags.dedup();
+    let mut chains = Vec::with_capacity(tags.len());
+    for tag in tags {
+        // The file of the `k`-th place of the chain in `tag`, and its label.
+        let pick = |k: usize| match forms::best(tag, &found[k]) {
+            Some(form) => {
+                let label = match main[k].label.rsplit_once('/') {
+                    Some((folder, _)) => format!("{folder}/{}", form.name),
+                    None => form.name.clone(),
+                };
+                (form.file.clone(), label)
+            }
+            None => (main[k].file.clone(), main[k].label.clone()),
+        };
+        let (file, label) = pick(0);
+        let source = read_file(&file).map_err(at)?;
+        let first = Read::new(file, label, source, settings).map_err(at)?;
+        let chain = layouts::chain_with(
+            first,
+            |file, layout, next| {
+                let extended = &main[next - 1].label;
+                let Some(expected) = main.get(next) else {
+                    return Err(format!(
+                        "extends the layout `{layout}`, where `{extended}` extends none: a form in another language \
+                         extends the layouts its template's file does"
+                    ));
+                };
+                let found = file
+                    .parent()
+                    .map(|folder| folder.join(layout))
+                    .and_then(|candidate| candidate.canonicalize().ok());
+                if found.as_deref() != Some(expected.file.as_path()) {
+                    return Err(format!(
+                        "extends the layout `{layout}`, where `{extended}` extends `{}`: a form in another language \
+                         extends the layouts its template's file does",
+                        expected.label
+                    ));
+                }
+                let (file, label) = pick(next);
+                Ok(layouts::Located {
+                    file,
+                    label: Some(label),
+                })
+            },
+            |file, _| read_file(file),
+        )
+        .map_err(at)?;
+        if chain.len() < main.len() {
+            let last = chain.last().expect("the chain starts with the template");
+            return Err(at(format!(
+                "`{}` extends no layout, where `{}` extends `{}`: a form in another language extends the layouts its \
+                 template's file does",
+                last.label,
+                main[chain.len() - 1].label,
+                main[chain.len()].label
+            )));
+        }
+        chains.push((tag.to_owned(), chain));
+    }
+    Ok(chains)
 }
 
 /// What `file` holds.
@@ -222,7 +296,13 @@ struct LayoutField {
     key: u64,
 }
 
-fn generate(input: &DeriveInput, chain: Vec<Read>, path: &LitStr) -> syn::Result<TokenStream> {
+fn generate(
+    input: &DeriveInput,
+    chain: Vec<Read>,
+    forms: Vec<(String, Vec<Read>)>,
+    path: &LitStr,
+) -> syn::Result<TokenStream> {
+    let has_forms = !forms.is_empty();
     let ident = &input.ident;
     let vis = &input.vis;
     let attrs = &input.attrs;
@@ -261,6 +341,22 @@ fn generate(input: &DeriveInput, chain: Vec<Read>, path: &LitStr) -> syn::Result
         fragment: false,
         enclosure: None,
         fragment_roots: Vec::new(),
+        module: quote!(::core::module_path!()),
+        forms: has_forms,
+    };
+    // The components the forms in other languages must hold (#245).
+    let own = Own {
+        label: &label,
+        layouts: &layout_labels,
+        files: &files,
+        is_layout,
+        root: shape::of(&root),
+        fragments: fragments
+            .iter()
+            .map(|fragment| (fragment.name.clone(), shape::of(&fragment.root)))
+            .collect(),
+        keep_whitespace,
+        strip_comments,
     };
     let root_markup = statics.markup(&root);
     let head_items = statics
@@ -291,10 +387,10 @@ fn generate(input: &DeriveInput, chain: Vec<Read>, path: &LitStr) -> syn::Result
         }
         _ => None,
     };
-    let own: Vec<&Slot> = root.children().filter(|slot| own_ids.contains(&slot.id)).collect();
+    let own_slots: Vec<&Slot> = root.children().filter(|slot| own_ids.contains(&slot.id)).collect();
     let mut impls = Vec::new();
     let level = level(
-        &own,
+        &own_slots,
         &quote!(#ident),
         ident,
         std::slice::from_ref(&module),
@@ -304,7 +400,7 @@ fn generate(input: &DeriveInput, chain: Vec<Read>, path: &LitStr) -> syn::Result
     let fragment_items = fragment_structs(
         path,
         &fragments,
-        &own,
+        &own_slots,
         &module,
         &layout_labels,
         &mut statics,
@@ -332,7 +428,27 @@ fn generate(input: &DeriveInput, chain: Vec<Read>, path: &LitStr) -> syn::Result
             #strip_comments,
         );
     };
-    let markup_body = markup_body(&statics_module, &root_markup);
+    let markup_body = markup_body(&statics_module, &root_markup, has_forms);
+    // The forms in other languages (#245): a module of statics for each, and their table.
+    let form_items = if has_forms {
+        let mut modules = Vec::with_capacity(forms.len());
+        let mut entries = Vec::with_capacity(forms.len());
+        for (n, (tag, chain)) in forms.into_iter().enumerate() {
+            let (module, entry) = form_module(path, n + 1, &tag, chain, &own)?;
+            modules.push(module);
+            entries.push(entry);
+        }
+        let fragment_roots = statics.fragment_roots.iter().map(|(markup, _)| markup);
+        Some(quote! {
+            pub(super) const MODULE: &str = ::core::module_path!();
+            pub(super) static FORMS: ::bails::markup::Forms =
+                ::bails::markup::Forms::new(&[&#root_markup #(, &#fragment_roots)*], &[#(#entries),*]);
+            #(#modules)*
+        })
+    } else {
+        None
+    };
+    let with_forms = has_forms.then(|| quote!(.with_forms(&FORMS, 0)));
     let generics = level.generics();
     let fields = level.field_idents();
     // The generics as the struct and its impls declare them: the layout's bound to the layout's struct.
@@ -378,13 +494,14 @@ fn generate(input: &DeriveInput, chain: Vec<Read>, path: &LitStr) -> syn::Result
             #source
             #[cfg(debug_assertions)]
             pub(super) static TEMPLATE: ::bails::markup::TemplateInfo =
-                ::bails::markup::TemplateInfo::new(#label, &[#(#layout_labels),*], &HEAD).read_from(&SOURCE, 0);
+                ::bails::markup::TemplateInfo::new(#label, &[#(#layout_labels),*], &HEAD)#with_forms.read_from(&SOURCE, 0);
             #[cfg(not(debug_assertions))]
             pub(super) static TEMPLATE: ::bails::markup::TemplateInfo =
-                ::bails::markup::TemplateInfo::new(#label, &[#(#layout_labels),*], &HEAD);
+                ::bails::markup::TemplateInfo::new(#label, &[#(#layout_labels),*], &HEAD)#with_forms;
             pub(super) static HEAD: [::bails::markup::HeadPart; #head_count] = [#(#head_items),*];
             #(#statics_items)*
             #registration
+            #form_items
         }
 
         impl<#(#params),*> ::bails::Template for #ident<#(#generics),*> {
@@ -400,15 +517,189 @@ fn generate(input: &DeriveInput, chain: Vec<Read>, path: &LitStr) -> syn::Result
 }
 
 /// The body of a `Template::markup` that gives the root `markup` of `statics_module`: in a build with debug
-/// assertions, as development mode read it again, when it did (#255).
-fn markup_body(statics_module: &Ident, markup: &Ident) -> TokenStream {
+/// assertions, as development mode read it again, when it did (#255), or its form in another language (#245).
+fn markup_body(statics_module: &Ident, markup: &Ident, forms: bool) -> TokenStream {
+    let root = if forms {
+        quote!(::bails::markup::__private::chosen(&#statics_module::#markup))
+    } else {
+        quote!(&#statics_module::#markup)
+    };
     quote! {
         if ::core::cfg!(debug_assertions) {
-            ::bails::markup::__private::current(&#statics_module::#markup)
+            ::bails::markup::__private::current(#root)
         } else {
-            &#statics_module::#markup
+            #root
         }
     }
+}
+
+/// What the forms of a template in other languages are checked against (#245).
+struct Own<'a> {
+    label: &'a str,
+    layouts: &'a [&'a str],
+    files: &'a [String],
+    is_layout: bool,
+    root: Vec<Shape>,
+    fragments: Vec<(String, Vec<Shape>)>,
+    keep_whitespace: bool,
+    strip_comments: bool,
+}
+
+/// The module of the statics of the `n`-th form, in `tag`, and its entry in the table of the forms (#245).
+fn form_module(
+    path: &LitStr,
+    n: usize,
+    tag: &str,
+    chain: Vec<Read>,
+    own: &Own<'_>,
+) -> syn::Result<(TokenStream, TokenStream)> {
+    let at = |message: String| syn::Error::new(path.span(), message);
+    let label = own.label;
+    let forms: Vec<String> = chain
+        .iter()
+        .zip(own.files)
+        .filter(|(read, file)| read.file.to_string_lossy() != file.as_str())
+        .map(|(read, _)| format!("`{}`", read.label))
+        .collect();
+    let named = format!("{}, the form of `{label}` in `{tag}`,", forms.join(" and "));
+    if chain[0].template.child.is_some() != own.is_layout {
+        let (holds, own_holds) = if own.is_layout { ("no", "one") } else { ("a", "none") };
+        return Err(at(format!(
+            "{named} holds {holds} <bails:child/>, where `{label}` holds {own_holds}: a form in another language is a \
+             layout when its template's file is"
+        )));
+    }
+    let labels: Vec<String> = chain.iter().map(|read| read.label.clone()).collect();
+    let hashes: Vec<u64> = chain
+        .iter()
+        .map(|read| bails_template::content_hash(read.source.as_bytes()))
+        .collect();
+    let merged = layouts::merge(chain).map_err(at)?;
+    let files: Vec<String> = merged
+        .files
+        .iter()
+        .map(|file| file.to_string_lossy().into_owned())
+        .collect();
+    let names: Vec<&str> = merged.fragments.iter().map(|fragment| fragment.name.as_str()).collect();
+    let own_names: Vec<&str> = own.fragments.iter().map(|(name, _)| name.as_str()).collect();
+    if names != own_names {
+        let fragments = |names: &[&str]| match names {
+            [] => "no fragments".to_owned(),
+            [name] => format!("the fragment `{name}`"),
+            names => format!("the fragments {}", shape::listed(names)),
+        };
+        return Err(at(format!(
+            "{named} holds {}, where `{label}` holds {}: a form in another language holds its template's fragments, \
+             in the same order",
+            fragments(&names),
+            fragments(&own_names)
+        )));
+    }
+    let other = |place: String, change: String| {
+        at(format!(
+            "{named} has other components than `{label}`: {place}{change}. A form in another language holds the same \
+             bails:ids as its template's file, in the same order, of the same kinds, in the same enclosures, so the \
+             same struct renders both"
+        ))
+    };
+    shape::compare(&own.root, &shape::of(&merged.root), "").map_err(|change| other(String::new(), change))?;
+    for ((name, shapes), fragment) in own.fragments.iter().zip(&merged.fragments) {
+        shape::compare(shapes, &shape::of(&fragment.root), "")
+            .map_err(|change| other(format!("in the fragment `{name}`, "), change))?;
+    }
+
+    let mut statics = Statics {
+        items: Vec::new(),
+        next: 0,
+        template: format_ident!("TEMPLATE"),
+        fragment: false,
+        enclosure: None,
+        fragment_roots: Vec::new(),
+        module: quote!(super::MODULE),
+        forms: false,
+    };
+    let root_markup = statics.markup(&merged.root);
+    let head_items = statics.head(&merged.head).map_err(at)?;
+    let head_count = head_items.len();
+    let layout_labels = own.layouts;
+    for (k, fragment) in merged.fragments.iter().enumerate() {
+        let info = format_ident!("FRAGMENT_{k}");
+        let place = k + 1;
+        statics.items.push(quote! {
+            #[cfg(debug_assertions)]
+            pub(super) static #info: ::bails::markup::TemplateInfo =
+                ::bails::markup::TemplateInfo::new(#label, &[#(#layout_labels),*], &HEAD)
+                    .with_forms(&super::FORMS, #place)
+                    .read_from(&SOURCE, #place);
+            #[cfg(not(debug_assertions))]
+            pub(super) static #info: ::bails::markup::TemplateInfo =
+                ::bails::markup::TemplateInfo::new(#label, &[#(#layout_labels),*], &HEAD).with_forms(&super::FORMS, #place);
+        });
+        let template = std::mem::replace(&mut statics.template, info);
+        statics.fragment = true;
+        let markup = statics.markup(&fragment.root);
+        statics.fragment = false;
+        statics.template = template;
+        statics.fragment_roots.push((markup.clone(), fragment.name.clone()));
+        if fragment.root.has_messages() {
+            statics.items.push(quote! {
+                ::bails::text::__private::inventory::submit! {
+                    ::bails::text::__private::TemplateTexts::new(&#markup)
+                }
+            });
+        }
+    }
+    let has_messages = merged.root.has_messages()
+        || merged.head.iter().any(|piece| match piece {
+            HeadPiece::Markup { body, .. } => template::has_messages(body),
+            HeadPiece::Style(_) | HeadPiece::Script(_) | HeadPiece::Asset { .. } => false,
+        });
+    // Its texts are checked as the template's (`Texts::check`).
+    let registration = has_messages.then(|| {
+        quote! {
+            ::bails::text::__private::inventory::submit! {
+                ::bails::text::__private::TemplateTexts::new(&#root_markup)
+            }
+        }
+    });
+    let crate_dir = crate::asset::crate_dir();
+    let (keep_whitespace, strip_comments) = (own.keep_whitespace, own.strip_comments);
+    let fragment_roots: Vec<&Ident> = statics.fragment_roots.iter().map(|(markup, _)| markup).collect();
+    let fragment_names = statics.fragment_roots.iter().map(|(_, name)| name);
+    let own_files = own.files;
+    let items = &statics.items;
+    let module = format_ident!("form_{n}");
+    let doc = format!("The statics of the form of `{label}` in `{tag}` (#245).");
+    let tokens = quote! {
+        #[doc = #doc]
+        pub(super) mod #module {
+            #(const _: &[u8] = include_bytes!(#files);)*
+            #[cfg(debug_assertions)]
+            pub(super) static SOURCE: ::bails::markup::__private::Source = ::bails::markup::__private::Source::new(
+                &[#(#files),*],
+                &[#(#hashes),*],
+                #crate_dir,
+                &[&#root_markup #(, &#fragment_roots)*],
+                &[#(#fragment_names),*],
+                #keep_whitespace,
+                #strip_comments,
+            )
+            .of_form(&[#(#labels),*], &[#(#own_files),*]);
+            #[cfg(debug_assertions)]
+            pub(super) static TEMPLATE: ::bails::markup::TemplateInfo =
+                ::bails::markup::TemplateInfo::new(#label, &[#(#layout_labels),*], &HEAD)
+                    .with_forms(&super::FORMS, 0)
+                    .read_from(&SOURCE, 0);
+            #[cfg(not(debug_assertions))]
+            pub(super) static TEMPLATE: ::bails::markup::TemplateInfo =
+                ::bails::markup::TemplateInfo::new(#label, &[#(#layout_labels),*], &HEAD).with_forms(&super::FORMS, 0);
+            pub(super) static HEAD: [::bails::markup::HeadPart; #head_count] = [#(#head_items),*];
+            #(#items)*
+            #registration
+        }
+    };
+    let entry = quote!(::bails::markup::Form::new(#tag, &[&#module::#root_markup #(, &#module::#fragment_roots)*]));
+    Ok((tokens, entry))
 }
 
 /// The `MessageAttribute` of a `bails:message-…` attribute (#242).
@@ -436,6 +727,10 @@ struct Statics {
     enclosure: Option<Ident>,
     /// The `static`s of the roots of the fragments, in the order of the file, and their names (#157).
     fragment_roots: Vec<(Ident, String)>,
+    /// The path below which the `bails:asset`s are named (#245).
+    module: TokenStream,
+    /// Whether the template has forms in other languages, among whose roots its structs choose (#245).
+    forms: bool,
 }
 
 impl Statics {
@@ -595,7 +890,7 @@ impl Statics {
     ///
     /// # Errors
     ///
-    /// When an asset's minified form is not one it may take (#323): see [`crate::asset::minified_sibling`].
+    /// When an asset's minified form (#323) or form in another language (#245) is not one it may take.
     fn head(&mut self, head: &[HeadPiece]) -> Result<Vec<TokenStream>, String> {
         head.iter()
             .map(|piece| match piece {
@@ -607,38 +902,25 @@ impl Statics {
                     let n = self.next;
                     self.next += 1;
                     let name = format_ident!("ASSET_{n}");
-                    let source = format_ident!("ASSET_SOURCE_{n}");
                     let template = template.as_ref().expect("the merge sets the template's file");
                     let file = template.parent().unwrap_or(Path::new("")).join(path);
-                    let crate_dir = crate::asset::crate_dir();
-                    // Its minified form, next to it, `cart.min.css` (#323).
-                    let minified = match crate::asset::minified_sibling(&file, &crate_dir)? {
-                        Some(minified) => {
-                            let minified = minified.to_string_lossy().into_owned();
-                            quote!(.minified(::core::include_bytes!(#minified)))
-                        }
-                        None => quote!(),
-                    };
-                    let file = file.canonicalize().unwrap_or(file).to_string_lossy().into_owned();
                     let (content_type, part) = match kind {
                         AssetKind::Style => ("text/css; charset=utf-8", quote!(StyleAsset)),
                         AssetKind::Script => ("text/javascript; charset=utf-8", quote!(ScriptAsset)),
                     };
-                    // The file is recorded only with debug assertions, as by `asset!`; the asset is registered, so
-                    // every application serves it.
+                    // With its minified form, `cart.min.css` (#323), and its forms in other languages, `cart.es.css`
+                    // (#245); the file is recorded only with debug assertions, as by `asset!`. The asset is
+                    // registered, so every application serves it.
+                    let asset = crate::asset::with_forms(
+                        &quote!(::bails::asset::Asset::__in_template),
+                        &self.module,
+                        path,
+                        &file,
+                        content_type,
+                        &crate::asset::crate_dir(),
+                    )?;
                     self.items.push(quote! {
-                        #[cfg(debug_assertions)]
-                        pub(super) const #source: ::core::option::Option<&'static ::bails::asset::__private::File> = {
-                            static FILE: ::bails::asset::__private::File =
-                                ::bails::asset::__private::File::new(#file, #crate_dir);
-                            ::core::option::Option::Some(&FILE)
-                        };
-                        #[cfg(not(debug_assertions))]
-                        pub(super) const #source: ::core::option::Option<&'static ::bails::asset::__private::File> =
-                            ::core::option::Option::None;
-                        pub(super) static #name: ::bails::asset::Asset = ::bails::asset::Asset::__in_template(
-                            ::core::module_path!(), #path, #content_type, ::core::include_bytes!(#file), #source,
-                        )#minified;
+                        pub(super) static #name: ::bails::asset::Asset = #asset;
                         ::bails::asset::__private::inventory::submit! {
                             ::bails::asset::__private::TemplateAsset(&#name)
                         }
@@ -683,6 +965,7 @@ fn fragment_structs(
     statics: &mut Statics,
     impls: &mut Vec<TokenStream>,
 ) -> syn::Result<Vec<TokenStream>> {
+    let has_forms = statics.forms;
     let statics_module = format_ident!("__bails_template_{}", module);
     let mut items = Vec::new();
     for (k, fragment) in fragments.iter().enumerate() {
@@ -728,15 +1011,17 @@ fn fragment_structs(
         let info = format_ident!("FRAGMENT_{k}");
         let label = root.label.as_ref();
         let place = k + 1;
+        let with_forms = has_forms.then(|| quote!(.with_forms(&FORMS, #place)));
         // A `static`, never a `const`: its address tells the fragment's markup from the template's (`Scope::down`). In a
         // build with debug assertions it knows its files, which development mode reads again (#255).
         statics.items.push(quote! {
             #[cfg(debug_assertions)]
             pub(super) static #info: ::bails::markup::TemplateInfo =
-                ::bails::markup::TemplateInfo::new(#label, &[#(#layout_labels),*], &HEAD).read_from(&SOURCE, #place);
+                ::bails::markup::TemplateInfo::new(#label, &[#(#layout_labels),*], &HEAD)#with_forms
+                    .read_from(&SOURCE, #place);
             #[cfg(not(debug_assertions))]
             pub(super) static #info: ::bails::markup::TemplateInfo =
-                ::bails::markup::TemplateInfo::new(#label, &[#(#layout_labels),*], &HEAD);
+                ::bails::markup::TemplateInfo::new(#label, &[#(#layout_labels),*], &HEAD)#with_forms;
         });
         let template = std::mem::replace(&mut statics.template, info);
         statics.fragment = true;
@@ -772,7 +1057,7 @@ fn fragment_structs(
         )?;
         let generics = level.generics();
         let fields = level.field_idents();
-        let markup_body = markup_body(&statics_module, &markup);
+        let markup_body = markup_body(&statics_module, &markup, has_forms);
         let doc = format!(
             "The fragment `{}` of `{label}`, at line {}, column {} (#157): a component that renders it in the slot \
              it is put in.",

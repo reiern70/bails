@@ -90,6 +90,8 @@ pub struct Head<'r> {
     markup: Vec<HeadMarkup>,
     /// Where the application's resources are mounted; none outside an application.
     routes: Option<&'r Routes>,
+    /// The locale of the page or Ajax answer being rendered (#245).
+    locale: Option<crate::Language>,
 }
 
 /// Markup of a template's `<bails:head>` (#36).
@@ -111,6 +113,16 @@ impl<'r> Head<'r> {
     /// Knows from now on where the application's resources are mounted.
     pub(crate) fn set_routes(&mut self, routes: &'r Routes) {
         self.routes = Some(routes);
+    }
+
+    /// Sets the locale of the page or Ajax answer being rendered (#245).
+    pub(crate) fn set_locale(&mut self, locale: crate::Language) {
+        self.locale = Some(locale);
+    }
+
+    /// The locale of the page or Ajax answer the items are asked for (#245); `None` outside a render.
+    pub fn locale(&self) -> Option<&crate::Language> {
+        self.locale.as_ref()
     }
 
     /// Asks for the ES module at `url`: `<script type="module" src="<url>">`. Nothing changes when the head has an

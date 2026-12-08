@@ -1,0 +1,5 @@
+error: `logo.pt-br.svg` names the language `pt-BR` otherwise than BCP 47 writes it: name it `logo.pt-BR.svg`, the form of `logo.svg` in `pt-BR`
+ --> tests/ui/asset_language_named_otherwise.rs:1:50
+  |
+1 | static LOGO: bails::asset::Asset = bails::asset!("languages/logo.svg");
+  |                                                  ^^^^^^^^^^^^^^^^^^^^

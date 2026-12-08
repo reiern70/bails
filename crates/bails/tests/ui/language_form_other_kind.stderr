@@ -1,0 +1,5 @@
+error: `languages/kind.fr.html`, the form of `languages/kind.html` in `fr`, has other components than `languages/kind.html`: at its root, `name` became a <bails:container> where it was an element with a body. A form in another language holds the same bails:ids as its template's file, in the same order, of the same kinds, in the same enclosures, so the same struct renders both
+ --> tests/ui/language_form_other_kind.rs:1:19
+  |
+1 | #[bails::template("languages/kind.html")]
+  |                   ^^^^^^^^^^^^^^^^^^^^^

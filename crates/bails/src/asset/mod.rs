@@ -147,6 +147,8 @@ pub struct Asset {
     url: OnceLock<(String, String)>,
     /// The `integrity` of the asset's head items, made once.
     integrity: OnceLock<String>,
+    /// Its forms in other languages (#245), by their tags, sorted.
+    languages: &'static [(&'static str, &'static Asset)],
 }
 
 impl Asset {
@@ -170,6 +172,7 @@ impl Asset {
             hashed: false,
             url: OnceLock::new(),
             integrity: OnceLock::new(),
+            languages: &[],
         }
     }
 
@@ -191,6 +194,7 @@ impl Asset {
             hashed: true,
             url: OnceLock::new(),
             integrity: OnceLock::new(),
+            languages: &[],
         }
     }
 
@@ -217,6 +221,7 @@ impl Asset {
             hashed: false,
             url: OnceLock::new(),
             integrity: OnceLock::new(),
+            languages: &[],
         }
     }
 
@@ -254,6 +259,28 @@ impl Asset {
         );
         self.minified = Some(bytes);
         self
+    }
+
+    /// The asset with its forms in other languages, `("es", &LOGO_ES)`, sorted by tag (#245).
+    pub const fn with_languages(mut self, forms: &'static [(&'static str, &'static Asset)]) -> Self {
+        self.languages = forms;
+        self
+    }
+
+    /// Its forms in other languages (#245), by their tags.
+    pub fn languages(&self) -> impl Iterator<Item = (&'static str, &'static Asset)> + use<> {
+        self.languages.iter().copied()
+    }
+
+    /// The form of the asset a request in `language` takes (#245): `es-PA`, then `es`, else the asset itself.
+    pub fn in_language(&self, language: &crate::Language) -> &Asset {
+        if self.languages.is_empty() {
+            return self;
+        }
+        let tag = language.form_tag();
+        bails_template::forms::truncations(&tag)
+            .find_map(|tag| self.languages.iter().find(|(form, _)| *form == tag))
+            .map_or(self, |(_, form)| *form)
     }
 
     /// The asset written minified already, as Bails' client: the application's [`Minifier`] leaves it as it is.
@@ -456,6 +483,16 @@ impl Assets {
         let name = asset.name();
         if let Err(problem) = check_name(name) {
             panic!("the asset `{name}` cannot be served: {problem}");
+        }
+        // Its forms in other languages, assets of their own (#245).
+        for (tag, form) in asset.languages() {
+            if bails_template::forms::read_segment(tag) != bails_template::forms::Segment::Language {
+                panic!(
+                    "the asset `{name}` has a form in `{tag}`, which is not a language as BCP 47 writes it, with a code \
+                     of ISO 639: `es`, `es-PA`, `zh-Hant`"
+                );
+            }
+            self.add(form);
         }
         if asset.source.is_some() {
             let (stem, extension) = name.rsplit_once('.').unwrap_or((name, ""));

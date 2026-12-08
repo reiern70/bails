@@ -980,6 +980,20 @@ impl Language {
         text.parse().ok().map(Self)
     }
 
+    /// The tag forms in other languages are named with (#245): language, script and region, `es-PA`.
+    pub(crate) fn form_tag(&self) -> String {
+        let mut tag = self.0.language.as_str().to_owned();
+        if let Some(script) = self.0.script {
+            tag.push('-');
+            tag.push_str(script.as_str());
+        }
+        if let Some(region) = self.0.region {
+            tag.push('-');
+            tag.push_str(region.as_str());
+        }
+        tag
+    }
+
     /// Whether the language is written right to left: Arabic, Hebrew, Persian, Urdu, a language in the Arabic or the
     /// Hebrew script (`az-Arab`)… A page answered in it gets `dir="rtl"` on its `<html>` (#252).
     pub fn is_right_to_left(&self) -> bool {
@@ -1582,6 +1596,16 @@ mod tests {
         assert_eq!(Language::parse("es-pa").unwrap().to_string(), "es-PA");
         assert_eq!(Language::default().to_string(), "und");
         assert_eq!(Language::parse("not a language"), None);
+    }
+
+    #[test]
+    fn the_tag_of_the_forms_in_a_language_is_its_language_script_and_region() {
+        let tag = |text: &str| Language::parse(text).unwrap().form_tag();
+        assert_eq!(tag("es-pa"), "es-PA");
+        assert_eq!(tag("ZH-hant-tw"), "zh-Hant-TW");
+        assert_eq!(tag("ca-ES-valencia"), "ca-ES");
+        assert_eq!(tag("es-419"), "es-419");
+        assert_eq!(Language::default().form_tag(), "und");
     }
 
     // The bundles.

@@ -55,6 +55,51 @@ pub struct TemplateInfo {
     /// The files the template was read from, and which of its roots this is, the template's (0) or a fragment's, in a
     /// build with debug assertions: what development mode reads again when they change (#255).
     source: Option<(&'static Source, usize)>,
+    /// Its forms in other languages, and which of their roots this is (#245).
+    forms: Option<(&'static Forms, usize)>,
+}
+
+/// The roots of a template's forms in other languages, by language (#245).
+#[derive(Debug)]
+pub struct Forms {
+    own: &'static [&'static Markup],
+    forms: &'static [Form],
+}
+
+/// The roots of a template's form in one language (#245).
+#[derive(Debug)]
+pub struct Form {
+    tag: &'static str,
+    roots: &'static [&'static Markup],
+}
+
+impl Forms {
+    /// The forms of a template whose own roots are `own`, sorted by tag.
+    #[doc(hidden)]
+    pub const fn new(own: &'static [&'static Markup], forms: &'static [Form]) -> Self {
+        Self { own, forms }
+    }
+
+    /// The languages, as BCP 47 writes them: `es`, `es-PA`.
+    pub fn languages(&self) -> impl Iterator<Item = &'static str> + use<> {
+        self.forms.iter().map(|form| form.tag)
+    }
+
+    /// The `k`-th root a request in `tag` renders.
+    fn root(&self, k: usize, tag: Option<&str>) -> Option<&'static Markup> {
+        let form = tag.and_then(|tag| {
+            bails_template::forms::truncations(tag).find_map(|tag| self.forms.iter().find(|form| form.tag == tag))
+        });
+        form.map_or(self.own, |form| form.roots).get(k).copied()
+    }
+}
+
+impl Form {
+    /// The form in the language `tag`, whose roots are `roots`.
+    #[doc(hidden)]
+    pub const fn new(tag: &'static str, roots: &'static [&'static Markup]) -> Self {
+        Self { tag, roots }
+    }
 }
 
 /// A part of a template's `<bails:head>` (#36): what it adds to the page's `<head>` when the template renders.
@@ -317,6 +362,19 @@ impl Markup {
         self.enclosure
     }
 
+    /// The root of the same template or fragment that a request in `language` renders (#245).
+    pub fn in_language(&'static self, language: &crate::Language) -> &'static Markup {
+        self.in_form(|| Some(language.form_tag()))
+    }
+
+    /// [`Self::in_language`] for the tag `tag` gives, asked for only when the template has forms.
+    pub(crate) fn in_form(&'static self, tag: impl FnOnce() -> Option<String>) -> &'static Markup {
+        match self.template.and_then(TemplateInfo::forms_and_root) {
+            Some((forms, k)) if self.element.is_none() => forms.root(k, tag().as_deref()).unwrap_or(self),
+            _ => self,
+        }
+    }
+
     /// Whether the element has a body that components can write into: not a void element.
     pub fn has_body(&self) -> bool {
         self.element
@@ -432,7 +490,27 @@ impl TemplateInfo {
             layouts,
             head,
             source: None,
+            forms: None,
         }
+    }
+
+    /// The template, whose forms are `forms`, as their `root`-th root (#245).
+    #[doc(hidden)]
+    pub const fn with_forms(self, forms: &'static Forms, root: usize) -> Self {
+        Self {
+            forms: Some((forms, root)),
+            ..self
+        }
+    }
+
+    /// Its forms in other languages and which of their roots this is (#245).
+    pub(crate) fn forms_and_root(&self) -> Option<(&'static Forms, usize)> {
+        self.forms
+    }
+
+    /// Its forms in other languages (#245); `None` for a template without.
+    pub fn forms(&self) -> Option<&'static Forms> {
+        self.forms.map(|(forms, _)| forms)
     }
 
     /// The template, read from `source`, whose `root`-th root it is: the template's (0), then its fragments', in the
@@ -682,10 +760,52 @@ impl Attribute {
     }
 }
 
+thread_local! {
+    /// The tag of the locale of the render or Ajax answer made on this thread (#245).
+    static CHOSEN: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Has the templates' structs give their forms in `locale` on this thread until the guard drops (#245).
+pub(crate) fn choosing(locale: &crate::Language) -> Chosen {
+    let before = CHOSEN.with(|chosen| chosen.replace(Some(locale.form_tag())));
+    Chosen { before }
+}
+
+/// The guard of [`choosing`], which puts back the language chosen before.
+pub(crate) struct Chosen {
+    before: Option<String>,
+}
+
+impl Drop for Chosen {
+    fn drop(&mut self) {
+        let before = self.before.take();
+        let _ = CHOSEN.try_with(|chosen| chosen.replace(before));
+    }
+}
+
+/// The root a template's struct gives for `root` (#245).
+fn chosen(root: &'static Markup) -> &'static Markup {
+    if root.template.and_then(TemplateInfo::forms_and_root).is_none() {
+        return root;
+    }
+    root.in_form(|| {
+        CHOSEN
+            .try_with(|chosen| chosen.borrow().clone())
+            .ok()
+            .flatten()
+            .or_else(|| crate::current::locale().map(|locale| locale.form_tag()))
+    })
+}
+
 /// What the code the `#[template]` macro writes uses: not an interface of Bails.
 #[doc(hidden)]
 pub mod __private {
     pub use crate::reread::{Source, current, files_read, read_again, same};
+
+    /// The root a template's struct gives for `root` (#245).
+    pub fn chosen(root: &'static super::Markup) -> &'static super::Markup {
+        super::chosen(root)
+    }
 }
 
 #[cfg(test)]

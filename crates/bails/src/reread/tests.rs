@@ -52,6 +52,22 @@ impl Crate {
         self.template_with(label, files, fragments, Settings::default())
     }
 
+    /// The form in another language (#245) at `files[0]`, labelled `labels`, of the template whose files are `named`.
+    fn form(
+        &self,
+        labels: &[&'static str],
+        files: &[&str],
+        named: &[&str],
+        fragments: &[&'static str],
+    ) -> (&'static Source, Vec<&'static Markup>) {
+        let named: Vec<&'static str> = named
+            .iter()
+            .map(|file| leak_str(self.dir.join(file).canonicalize().unwrap().to_str().unwrap()))
+            .collect();
+        let form = (leak_slice(labels.to_vec()), leak_slice(named));
+        self.source(labels, files, fragments, Settings::default(), Some(form))
+    }
+
     /// [`Self::template`], its white space and its comments as `settings` say (#184, #322).
     fn template_with(
         &self,
@@ -59,6 +75,18 @@ impl Crate {
         files: &[&str],
         fragments: &[&'static str],
         settings: Settings,
+    ) -> (&'static Source, Vec<&'static Markup>) {
+        self.source(&[label], files, fragments, settings, None)
+    }
+
+    /// The source of the files `files`, labelled `labels`, as [`Self::template_with`] and [`Self::form`] make it.
+    fn source(
+        &self,
+        labels: &[&str],
+        files: &[&str],
+        fragments: &[&'static str],
+        settings: Settings,
+        form: Option<(&'static [&'static str], &'static [&'static str])>,
     ) -> (&'static Source, Vec<&'static Markup>) {
         let paths: Vec<&'static str> = files
             .iter()
@@ -81,9 +109,10 @@ impl Crate {
             fragments: leak_slice(fragments.to_vec()),
             keep_whitespace: settings.whitespace == Whitespace::Keep,
             strip_comments: settings.comments == Comments::Strip,
+            form,
             later: Some(later),
         }));
-        let roots = build(source, label, &contents).unwrap();
+        let roots = build(source, labels, &contents).unwrap();
         later.set(leak_slice(roots.clone())).unwrap();
         (source, roots)
     }
@@ -157,6 +186,76 @@ fn a_changed_text_is_read_on_the_next_render() {
     assert_eq!(
         checked(source, 0, Duration::ZERO).unwrap(),
         "<p class=\"greeting\">Good morning [namey]!</p>"
+    );
+}
+
+#[test]
+fn a_form_in_another_language_is_read_again_from_its_own_files_only() {
+    let dir = Crate::new();
+    dir.write("layout.html", "<nav bails:id=\"user\"></nav><bails:child/>");
+    dir.write(
+        "layout.es.html",
+        "<nav bails:id=\"user\"></nav><h1>Tienda</h1><bails:child/>",
+    );
+    dir.write(
+        "page.html",
+        "<bails:extend layout=\"layout.html\"><p>Hello <b bails:id=\"name\">x</b></p></bails:extend>",
+    );
+    dir.write(
+        "page.es.html",
+        "<bails:extend layout=\"layout.html\"><p>Hola <b bails:id=\"name\">x</b></p></bails:extend>",
+    );
+    // The form of page.html in Spanish, whose layout is the form of layout.html in Spanish.
+    let (source, _) = dir.form(
+        &["page.es.html", "layout.es.html"],
+        &["page.es.html", "layout.es.html"],
+        &["page.html", "layout.html"],
+        &[],
+    );
+    assert_eq!(
+        checked(source, 0, Duration::ZERO).unwrap(),
+        "[user]<h1>Tienda</h1><p>Hola [namex]</p>"
+    );
+
+    // Its own files are read again; the template's, which the <bails:extend>s name, are not.
+    dir.write(
+        "page.es.html",
+        "<bails:extend layout=\"layout.html\"><p>Buenos días <b bails:id=\"name\">x</b></p></bails:extend>",
+    );
+    dir.write(
+        "layout.es.html",
+        "<nav bails:id=\"user\"></nav><h1>La tienda</h1><bails:child/>",
+    );
+    dir.write("layout.html", "<p>broken</b>");
+    assert_eq!(
+        checked(source, 0, Duration::ZERO).unwrap(),
+        "[user]<h1>La tienda</h1><p>Buenos días [namex]</p>"
+    );
+    assert_eq!(source.files.len(), 2);
+    assert!(
+        source.files.iter().all(|file| file.contains(".es.")),
+        "{:?}",
+        source.files
+    );
+
+    // An error names the form's own file.
+    dir.write(
+        "page.es.html",
+        "<bails:extend layout=\"layout.html\"><p>Hola <b bails:id=\"nombre\">x</b></p></bails:extend>",
+    );
+    let error = checked(source, 0, Duration::ZERO).unwrap_err();
+    assert!(
+        error.contains("page.es.html changed its components: at its root, added `nombre` and removed `name`; rebuild"),
+        "{error}"
+    );
+    dir.write(
+        "page.es.html",
+        "<bails:extend layout=\"layout.es.html\"><p>Hola <b bails:id=\"name\">x</b></p></bails:extend>",
+    );
+    let error = checked(source, 0, Duration::ZERO).unwrap_err();
+    assert!(
+        error.contains("extends the layout `layout.es.html`, which it did not when the application was built"),
+        "{error}"
     );
 }
 

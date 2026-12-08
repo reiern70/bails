@@ -5,7 +5,7 @@
 
 use bails::markup::__private::{read_again, same};
 use bails::markup::TemplateInfo;
-use bails::template;
+use bails::{Template, template};
 
 /// Reads each template again and checks every root of it, its fragments' too, is the macro's.
 fn agree(templates: &[(&str, &'static TemplateInfo, usize)]) {
@@ -74,4 +74,40 @@ fn the_files_are_recorded_with_debug_assertions() {
     let pairs = read_again(&__bails_template_orders::TEMPLATE).unwrap();
     assert_eq!(pairs[0].0.template_file(), "templates/inheritance/orders.html");
     assert!(!pairs[0].0.template().unwrap().layouts().is_empty());
+}
+
+#[template("templates/languages/layout.html")]
+#[allow(dead_code)]
+struct LanguageLayout;
+
+#[template("templates/languages/shop.html")]
+#[allow(dead_code)]
+struct Shop;
+
+#[template("templates/languages/card.html")]
+#[allow(dead_code)]
+struct LanguageCard;
+
+#[test]
+fn the_reader_builds_the_forms_in_other_languages_the_macro_writes() {
+    // The root of each form, as a request in its language renders it: `es`, `es-PA` and `fr` for the shop, whose
+    // layout has a form in `fr` only.
+    let form = |markup: &'static bails::markup::Markup, tag: &str| {
+        markup
+            .in_language(&bails::Language::parse(tag).expect("a language"))
+            .template()
+            .expect("a template's root")
+    };
+    let shop = <Shop<LanguageLayout<()>, (), (), (), (), ()> as Template>::markup();
+    let card = <LanguageCard<()> as Template>::markup();
+    agree(&[
+        ("shop.es.html", form(shop, "es"), 2),
+        ("shop.es-PA.html", form(shop, "es-PA"), 2),
+        ("shop.html and layout.fr.html", form(shop, "fr"), 2),
+        ("card.es.html", form(card, "es"), 1),
+    ]);
+    // Each is read from its own files, and keeps the place of the template's own file.
+    let pairs = read_again(form(shop, "fr")).unwrap();
+    assert_eq!(pairs[0].0.template_file(), "templates/languages/shop.html");
+    assert!(!std::ptr::eq(form(shop, "es"), form(shop, "fr")));
 }

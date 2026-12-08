@@ -1,0 +1,5 @@
+error: `languages/fragment_shape.es.html`, the form of `languages/fragment_shape.html` in `es`, has other components than `languages/fragment_shape.html`: in the fragment `row`, at its root, added `title` and removed `name`. A form in another language holds the same bails:ids as its template's file, in the same order, of the same kinds, in the same enclosures, so the same struct renders both
+ --> tests/ui/language_form_fragment_components.rs:1:19
+  |
+1 | #[bails::template("languages/fragment_shape.html")]
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

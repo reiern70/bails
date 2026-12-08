@@ -1,0 +1,5 @@
+error: languages/framed.es.html:1:15: extends the layout `other_frame.html`, where `languages/framed.html` extends `languages/frame.html`: a form in another language extends the layouts its template's file does
+ --> tests/ui/language_form_other_layout.rs:1:19
+  |
+1 | #[bails::template("languages/framed.html")]
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^
