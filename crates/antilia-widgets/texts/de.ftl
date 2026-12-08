@@ -21,6 +21,13 @@ antilia-table-last = Gehe zur letzten Seite
 antilia-table-select-row = Zeile auswählen
 antilia-table-select-page = Alle Zeilen dieser Seite auswählen
 antilia-table-more = Mehr anzeigen
+antilia-table-page = Gehe zu Seite { $page }
+antilia-table-rows-per-page = Zeilen pro Seite
+antilia-table-selected-count = { $count } ausgewählt
+antilia-table-clear-selection = Auswahl aufheben
+antilia-table-page-selected = Alle { $count } Zeilen dieser Seite sind ausgewählt.
+antilia-table-select-all = Alle { $total } Zeilen auswählen
+antilia-table-all-selected = Alle { $total } Zeilen sind ausgewählt.
 
 ## The drop-down (#64).
 

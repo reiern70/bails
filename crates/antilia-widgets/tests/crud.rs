@@ -6,8 +6,8 @@
 //! get the same answer. Once it wrote a record the panel announces it to the page, and a field of its dialog hears
 //! what the page announces (#185).
 
-use antilia_widgets::crud::{Changed, Columns, Crud, CrudState, DELETE_ACTION, EDIT_ACTION};
-use antilia_widgets::table::{ACTION_EVENT, Column, TOP_CALL, TableData, link_event};
+use antilia_widgets::crud::{Changed, Columns, Crud, CrudState, DELETE_ACTION, EDIT_ACTION, NEW_ACTION};
+use antilia_widgets::table::{ACTION_EVENT, Column, ROWS_PER_PAGE_ACTION, Selection, TOP_CALL, TableData, link_event};
 use antilia_widgets::{Notifications, WidgetTextsExt, WidgetsExt, fields};
 use bails::data::{InRequest, MemoryRecords, Versioned};
 use bails::form::ValidationError;
@@ -88,7 +88,13 @@ type View = Loaded<Shop, Shown>;
 const PER_PAGE: u64 = 10;
 
 fn crud(per_page: u64) -> Box<dyn Component<View>> {
-    let shop = ShopView {
+    crud_shown(per_page, false)
+}
+
+/// The panel, its search and «New» in the table's navigation when `grid`, as Advanced Widgets' grids show them, with
+/// the rows a page shows chosen and the rows selected.
+fn crud_shown(per_page: u64, grid: bool) -> Box<dyn Component<View>> {
+    let mut shop = ShopView {
         notifications: Notifications::new(),
         changes: Label::new(|page: &View| page.changes.join("; ")).with_markup_id(),
         suggest: Link::new(|_: &mut View, cx| cx.announce(Suggest)),
@@ -117,6 +123,14 @@ fn crud(per_page: u64) -> Box<dyn Component<View>> {
             _ => Ok(()),
         }),
     };
+    if grid {
+        shop.products = shop.products.in_navigation().table(|table| {
+            table
+                .rows_per_page([PER_PAGE, 20])
+                .selection(Selection::Many)
+                .selection_count()
+        });
+    }
     Box::new(shop.on_announce(|changed: &Changed<Product>, page: &mut View, cx| {
         page.changes.push(match changed {
             Changed::Added { key, record } => format!("added {key} {}", record.name),
@@ -151,6 +165,28 @@ impl DataPage for ShopPage {
 }
 
 /// The page whose `load` reads more rows a page than its panel shows.
+struct GridShopPage;
+
+impl DataPage for GridShopPage {
+    type Params = ();
+    type State = Shop;
+    type Data = Shown;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shop> {
+        Ok(Shop::default())
+    }
+
+    async fn load(shop: &Shop, cx: &PageContext<'_>) -> Result<Shown> {
+        Ok(Shown {
+            products: shop.products.rows(&PRODUCTS, PER_PAGE, cx).await?,
+        })
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        crud_shown(PER_PAGE, true)
+    }
+}
+
 struct MismatchedPage;
 
 impl DataPage for MismatchedPage {
@@ -244,6 +280,7 @@ fn app() -> App {
         .expect("the texts read");
     App::builder()
         .mount::<ShopPage>("/shop")
+        .mount::<GridShopPage>("/grid")
         .mount::<MismatchedPage>("/mismatched")
         .mount::<ShopInFormPage>("/order")
         .texts(texts)
@@ -906,4 +943,50 @@ async fn a_page_that_loads_other_pages_than_the_panel_shows_is_an_error() {
 
     tester.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
     assert!(tester.html().contains("CrudState::rows"), "{}", tester.html());
+}
+
+#[tokio::test]
+async fn in_the_navigation_the_search_filters_new_opens_the_dialog_and_the_rows_a_page_are_chosen() {
+    let store = store();
+    let mut tester = Tester::new(app()).with_extension(store.clone());
+    tester.start::<GridShopPage>(()).await;
+    tester.assert_status(StatusCode::OK);
+    assert!(
+        !tester.html().contains("antilia-crud-toolbar"),
+        "no toolbar above the table"
+    );
+    tester
+        .assert_contains(
+            "<div class=\"ant-data-table-navigation-prefix\"><div bails:id=\"prefix\" class=\"antilia-crud-prefix\"",
+        )
+        .assert_contains("data-dt-action=\"antilia-crud-new\" title=\"New record\" aria-label=\"New record\"");
+
+    tester
+        .form("products:table:crud_search:search")
+        .fill("text", " 2 ")
+        .submit_with("find")
+        .await;
+    tester.assert_status(StatusCode::OK);
+    assert_eq!(keys(&tester), [2, 12, 20, 21, 22, 23, 24, 25]);
+    tester.reload().await;
+    tester.assert_value("products:table:crud_search:search:text", "2");
+
+    tester
+        .fire_with("products:table", ACTION_EVENT, &[("action", NEW_ACTION)])
+        .await;
+    tester.assert_status(StatusCode::OK);
+    assert!(is_open(&tester, "products:edit"));
+    tester.assert_text("products:edit:title", "New record");
+
+    let mut tester = Tester::new(app()).with_extension(store.clone());
+    tester.start::<GridShopPage>(()).await;
+    tester
+        .fire_with(
+            "products:table",
+            ACTION_EVENT,
+            &[("action", ROWS_PER_PAGE_ACTION), ("value", "20")],
+        )
+        .await;
+    tester.assert_status(StatusCode::OK);
+    assert_eq!(keys(&tester).len(), 20);
 }

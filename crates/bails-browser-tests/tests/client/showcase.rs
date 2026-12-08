@@ -32,10 +32,15 @@ fn opened(path: &str) -> String {
 
 /// Chooses the option starting with `text`.
 async fn choose(tab: &Tab, path: &str, text: &str) {
-    tab.click(&by_id(&format!("bails-{path}-control-toggle"))).await;
+    choose_in(tab, &format!("bails-{path}"), text).await;
+}
+
+/// Chooses the option starting with `text` of the drop-down whose `<select>` has the id `select`.
+async fn choose_in(tab: &Tab, select: &str, text: &str) {
+    tab.click(&by_id(&format!("{select}-control-toggle"))).await;
     let id: String = tab
         .eval(&format!(
-            "[...document.querySelectorAll('[id^=\"bails-{path}-control-option-\"]')]\
+            "[...document.querySelectorAll('[id^=\"{select}-control-option-\"]')]\
              .find((option) => option.textContent.trim().startsWith({text:?})).id"
         ))
         .await;
@@ -621,7 +626,7 @@ async fn the_json_grid_copies_a_phone_sorts_and_adds_a_user_in_its_dialog() {
     tab.wait_for("[...document.querySelectorAll('td b')].some((name) => name.textContent === 'Alvarez')")
         .await;
 
-    tab.click(&by_path("users:toolbar:new")).await;
+    tab.click("[data-dt-action='antilia-crud-new']").await;
     tab.wait_for(&opened("users:edit")).await;
     tab.type_into(&by_path("users:edit:form:fields:first_name"), "Wilma")
         .await;
@@ -635,6 +640,48 @@ async fn the_json_grid_copies_a_phone_sorts_and_adds_a_user_in_its_dialog() {
     tab.wait_for("document.body.textContent.includes('Wilma Browsergrid')")
         .await;
     tab.wait_for(&format!("!({})", opened("users:edit"))).await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_json_grid_chooses_its_rows_selects_every_user_and_lays_out_its_body_as_its_options_say() {
+    let (_server, browser, tab) = page("/dynamic-data-table").await;
+    let body = "document.querySelector('.ant-data-table-body')";
+    tab.wait_for(&format!(
+        "{body}.getBoundingClientRect().height === 800 && {body}.scrollHeight > {body}.clientHeight"
+    ))
+    .await;
+
+    choose_in(&tab, "bails-users:table-rows-top", "50").await;
+    tab.wait_for(
+        "document.body.textContent.includes('Showing 1 to 50 of') && \
+         document.querySelectorAll('tr[data-key]').length === 50",
+    )
+    .await;
+    tab.click(".ant-data-table-select-page").await;
+    tab.wait_for("document.querySelector('.ant-data-table-selection-toolbar a')?.textContent.startsWith('Select all')")
+        .await;
+    tab.click(".ant-data-table-selection-toolbar a").await;
+    tab.wait_for(
+        "document.body.textContent.includes('rows are selected.') && \
+         document.querySelector('.ant-data-table-selection-count')?.textContent.includes(' selected')",
+    )
+    .await;
+
+    choose_in(&tab, "grid-option-navigation", "both").await;
+    tab.wait_for("document.querySelectorAll('.ant-data-table-page-size').length === 2")
+        .await;
+    choose_in(&tab, "grid-option-unit", "percent of the parent").await;
+    tab.wait_for(&format!(
+        "{body}.getAttribute('data-dt-body-height') === '100%' && \
+         document.querySelector('#grid-option-body_height').value === '100' && \
+         document.querySelector('.ant-dataview-sized').getBoundingClientRect().height === 600"
+    ))
+    .await;
+    tab.click("[data-dt-action='slow']").await;
+    tab.wait_for("document.body.textContent.includes('The slow action is done.')")
+        .await;
     assert!(browser.take_violations().is_empty());
 }
 

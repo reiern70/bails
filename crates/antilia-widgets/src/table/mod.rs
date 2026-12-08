@@ -31,6 +31,7 @@
 //! sorting, by the key of one of its columns alone (#151).
 
 mod column;
+mod navigation;
 mod state;
 mod template;
 
@@ -53,8 +54,10 @@ use crate::look::{Look, Part, WidgetLook};
 use crate::{assets, modules};
 
 pub use column::{Column, Fields, Headers};
+pub use navigation::{BodyHeight, PLUS, Place, ToolbarAction};
 pub use state::{AsTableState, TableState};
 
+use navigation::{CLEAR, Navigating, pages_around};
 use template::{RowActionsOf, Template, fill};
 
 /// The table's event that a row's action sends, with the fields [`ACTION_FIELD`] and [`KEY_FIELD`]; and the start of
@@ -91,6 +94,21 @@ pub const NEXT_PAGE_ACTION: &str = "_bails-next";
 /// The action that shows the last page.
 pub const LAST_PAGE_ACTION: &str = "_bails-last";
 
+/// The start of the action that shows a page, counting from 0: `_antilia-page:<page>`.
+pub const PAGE_ACTION_PREFIX: &str = "_antilia-page:";
+
+/// The action of the choice of the rows a page shows, whose field [`VALUE_FIELD`] holds how many.
+pub const ROWS_PER_PAGE_ACTION: &str = "_antilia-rows-per-page";
+
+/// The action that selects every row the filter keeps.
+pub const SELECT_ALL_ACTION: &str = "_antilia-select-all";
+
+/// The action that leaves every row unselected.
+pub const CLEAR_SELECTION_ACTION: &str = "_antilia-clear-selection";
+
+/// The field of the [`ACTION_EVENT`] that holds the value of a choice.
+pub const VALUE_FIELD: &str = "value";
+
 /// The action of an infinite table that shows its next page below its rows.
 pub const MORE_ACTION: &str = "_antilia-more";
 
@@ -106,11 +124,20 @@ pub const TOP_CALL: &str = "antilia-table-top";
 /// The rows a page shows when the reading is not told otherwise.
 const ROWS_PER_PAGE: u64 = 20;
 
+/// The most rows a page shows that the user chose.
+const MOST_PER_PAGE: u64 = 1000;
+
+/// The longest value of a choice the table reads.
+const MOST_VALUE: usize = 20;
+
 /// The most rows an infinite table shows when the reading is not told otherwise.
 const MOST_ROWS: u64 = 500;
 
 /// The attribute of the table's element that the table's module finds its tables by.
 const TABLE_ATTRIBUTE: &str = "data-antilia-table";
+
+/// The CSS class of the table of the rows in a body of a height.
+const ROWS_CLASS: &str = "ant-data-table-rows";
 
 /// The CSS class of the row of an infinite table that holds its «Show more» link.
 const MORE_CLASS: &str = "ant-data-table-more";
@@ -128,12 +155,24 @@ type RowActionsFn<R> = dyn Fn(&R) -> RowActions + Send + Sync;
 type RowsFn<S, R> = dyn for<'s> Fn(&'s S) -> &'s TableData<R> + Send + Sync;
 
 /// What a component built on the table adds to it when it renders it: the CRUD panel its actions (#155).
-pub(crate) struct Extras {
+pub(crate) struct Extras<'a, S> {
     /// A CSS class of the table's element.
     pub(crate) class: &'static str,
     /// A column after those of the table's HTML: its CSS class, the text of its header and the template of its
     /// cells.
     pub(crate) column: (&'static str, String, String),
+    /// What the navigation shows before its paging, the table's child of that id, with its element.
+    pub(crate) prefix: Option<(&'a str, &'a dyn Component<S>, &'a Markup)>,
+}
+
+/// What the table shows that its navigation tells: the table's id, its rows, its state, how many cells wide it is
+/// and its look.
+struct Shown<'a, R, F: 'static> {
+    id: &'a str,
+    data: &'a TableData<R>,
+    kept: &'a Kept<F>,
+    width: &'a str,
+    look: &'a Look,
 }
 
 /// The data of a table's footer row, which the columns' footer templates are filled with (`data-footer`): the totals
@@ -204,7 +243,8 @@ impl Reading {
         }
     }
 
-    /// `rows` rows a page, at least one; and as many more at a time when the table is [infinite](Self::infinite).
+    /// `rows` rows a page, at least one, until the user chose how many ([`TableState::per_page`]); and as many more at
+    /// a time when the table is [infinite](Self::infinite).
     pub fn per_page(mut self, rows: u64) -> Self {
         self.per_page = rows.max(1);
         self
@@ -250,7 +290,11 @@ impl Reading {
         T: AsTableState<Filter = P::Filter> + ?Sized,
     {
         let table = state.table();
-        let per_page = self.per_page;
+        let per_page = state
+            .selection()
+            .and_then(TableState::per_page)
+            .filter(|rows| (1..=MOST_PER_PAGE).contains(rows))
+            .unwrap_or(self.per_page);
         let count = provider.count(table.filter(), cx).await?;
         let page = table.page_shown(count, per_page);
         let (first, length) = if self.infinite {
@@ -457,6 +501,21 @@ pub(crate) fn requested(event: &Event) -> Result<Option<(String, Option<String>)
     Ok(Some((action, key.filter(|key| !key.is_empty()))))
 }
 
+/// The value of a choice that `event`, the table's [`ACTION_EVENT`], holds in its field [`VALUE_FIELD`]; an error of
+/// kind [`BadRequest`](ErrorKind::BadRequest) for one longer than any the table offers.
+fn chosen(event: &Event) -> Result<Option<String>> {
+    if event.name() != ACTION_EVENT {
+        return Ok(None);
+    }
+    match event.form().get(VALUE_FIELD) {
+        Some(value) if value.len() > MOST_VALUE => Err(Error::new(
+            ErrorKind::BadRequest,
+            "the value of the table's event is longer than any it offers",
+        )),
+        value => Ok(value.map(str::to_owned)),
+    }
+}
+
 /// The text whose bytes `digits` writes in hexadecimal, two digits each; `None` when it does not.
 fn unhex(digits: &str) -> Option<String> {
     if !digits.len().is_multiple_of(2) || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -543,6 +602,7 @@ pub struct AntiliaTable<S, R, F, C = ()> {
     actions: Actions<S, R>,
     row_actions: Option<Box<RowActionsFn<R>>>,
     look: WidgetLook<S>,
+    navigating: Navigating<S>,
 }
 
 impl<S: 'static, R: 'static> AntiliaTable<S, R, ()> {
@@ -563,6 +623,7 @@ impl<S: 'static, R: 'static> AntiliaTable<S, R, ()> {
             actions: Vec::new(),
             row_actions: None,
             look: WidgetLook::default(),
+            navigating: Navigating::default(),
         }
     }
 }
@@ -595,6 +656,7 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
             actions: self.actions,
             row_actions: self.row_actions,
             look: self.look,
+            navigating: self.navigating,
         }
     }
 
@@ -639,6 +701,124 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
         A: Fn(&R) -> RowActions + Send + Sync + 'static,
     {
         self.row_actions = Some(Box::new(actions));
+        self
+    }
+
+    /// Lets the user choose how many rows a page shows among `choices`, in the navigation; the page's
+    /// [`Reading`] reads as many as the state keeps ([`TableState::per_page`]), its own until the user chose.
+    pub fn rows_per_page(mut self, choices: impl IntoIterator<Item = u64>) -> Self {
+        self.navigating.choices = choices
+            .into_iter()
+            .filter(|rows| (1..=MOST_PER_PAGE).contains(rows))
+            .collect();
+        self
+    }
+
+    /// Whether the user may choose `rows` rows a page.
+    pub fn offers(&self, rows: u64) -> bool {
+        self.navigating.choices.contains(&rows)
+    }
+
+    /// Shows the navigation at `place`: above the headers, the default, below the rows or both.
+    pub fn navigation(mut self, place: Place) -> Self {
+        self.navigating.place = place;
+        self
+    }
+
+    /// Shows the bar that offers to select every row, once a page's are, at `place`: above the headers, below the
+    /// rows or both; none by default.
+    pub fn selection_bar(mut self, place: Place) -> Self {
+        self.navigating.bar = Some(place);
+        self
+    }
+
+    /// Shows the links of the pages around the one shown, ten at most, between «previous» and «next».
+    pub fn page_numbers(mut self) -> Self {
+        self.navigating.numbers = true;
+        self
+    }
+
+    /// Says in the navigation how many rows are selected, with a button that leaves them unselected.
+    pub fn selection_count(mut self) -> Self {
+        self.navigating.count = true;
+        self
+    }
+
+    /// Whether the selection is cleared when the table shows another page: it is kept by default.
+    pub fn clear_selection_on_navigation(mut self, clear: bool) -> Self {
+        self.navigating.clear_on_turn = clear;
+        self
+    }
+
+    /// Runs `handler` with the state and the event's context once the selection changed.
+    pub fn on_selection<H>(mut self, handler: H) -> Self
+    where
+        H: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        self.navigating.on_selection = Some(Box::new(handler));
+        self
+    }
+
+    /// Shows the rows in a body of `height`, which scrolls under the headers; `None` for the height of the rows.
+    pub fn body_height(mut self, height: Option<BodyHeight>) -> Self {
+        self.navigating.height = height;
+        self
+    }
+
+    /// Adds `action` to the table's navigation, which runs `handler` with the state and the event's context.
+    ///
+    /// # Panics
+    ///
+    /// When the action's name is empty, or starts with [`RESERVED_ACTION_PREFIX`], the table's own: a mistake of the
+    /// code.
+    pub fn toolbar_action<H>(self, action: ToolbarAction, handler: H) -> Self
+    where
+        H: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        self.waiting_toolbar_action(action, move |state: &mut S, cx: &mut EventContext<'_>| {
+            handler(state, cx);
+            Box::pin(ready(()))
+        })
+    }
+
+    /// Adds `action` to the table's navigation, which runs `handler` with the state and the event's context and waits
+    /// for the future it gives: for an action that reads or writes a store, or takes a while.
+    ///
+    /// ```
+    /// # use bails::{EventContext, InState, Loaded, lens};
+    /// # use antilia_widgets::table::{AntiliaTable, PLUS, TableData, TableState, ToolbarAction};
+    /// # #[derive(Clone, serde::Serialize)] struct Order { id: u32 }
+    /// # impl bails::Keyed for Order { type Key = u32; fn key(&self) -> u32 { self.id } }
+    /// # struct Shown { orders: TableState }
+    /// # struct Data { orders: TableData<Order> }
+    /// # type View = Loaded<Shown, Data>;
+    /// # async fn archived() -> u64 { 3 }
+    /// let archive = ToolbarAction::new("archive", "orders-archive", PLUS);
+    /// let table = AntiliaTable::new(InState(lens!(Shown => orders)), |page: &View| &page.data().orders)
+    ///     .waiting_toolbar_action(archive, |_: &mut View, cx: &mut EventContext<'_>| {
+    ///         Box::pin(async move {
+    ///             let orders = archived().await;
+    ///             cx.info(format!("{orders} orders archived"));
+    ///         })
+    ///     });
+    /// # let _: &dyn bails::Component<View> = &table;
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// When the action's name is empty, or starts with [`RESERVED_ACTION_PREFIX`], the table's own: a mistake of the
+    /// code.
+    pub fn waiting_toolbar_action<H>(mut self, action: ToolbarAction, handler: H) -> Self
+    where
+        H: for<'a, 'c> Fn(&'a mut S, &'a mut EventContext<'c>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    {
+        let name = action.name();
+        assert!(
+            !name.is_empty() && !name.starts_with(RESERVED_ACTION_PREFIX),
+            "`{name}` cannot be the name of a table's action: it is empty, or the table's own"
+        );
+        self.navigating.toolbar.retain(|(other, _)| other.name() != name);
+        self.navigating.toolbar.push((action, Box::new(handler)));
         self
     }
 
@@ -744,7 +924,7 @@ where
         &self,
         markup: &Markup,
         state: &S,
-        extras: Option<&Extras>,
+        extras: Option<&Extras<'_, S>>,
         cx: &mut RenderContext<'_>,
     ) -> Result<()> {
         let id = cx.markup_id(markup).ok_or_else(|| {
@@ -771,11 +951,6 @@ where
         let data = (self.rows)(state);
         let cells = self.cells(markup, extras, cx)?;
         let look = self.look.get(state, cx);
-        // The content is written apart first, as it reads the texts and the links of the context.
-        let page = std::mem::take(cx.out());
-        let written = self.content(&id, &cells, data, kept, extras, &look, cx);
-        let content = std::mem::replace(cx.out(), page).into_string();
-        written?;
         cx.append_attribute("class", &look.classes(&[Part::TABLE]), " ");
         if let Some(extras) = extras {
             cx.append_attribute("class", extras.class, " ");
@@ -785,14 +960,22 @@ where
             let url = cx.event_url(ACTION_EVENT);
             cx.set_attribute(format!("{EVENT_ATTRIBUTE_PREFIX}{ACTION_EVENT}"), &url);
         }
+        // The table's element first, which an Ajax update finds by its id, then its content and the children in it.
         cx.open_tag(markup);
-        cx.out().trusted(&TrustedHtml::trust(content));
+        self.content(&id, &cells, data, kept, extras, &look, state, cx)?;
         cx.close_tag(markup);
         Ok(())
     }
 
     /// Handles the action `action` of the row with `key`, or of none: see the [module](self).
-    async fn act(&self, action: &str, key: Option<&str>, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
+    async fn act(
+        &self,
+        action: &str,
+        key: Option<&str>,
+        value: Option<&str>,
+        state: &mut S,
+        cx: &mut EventContext<'_>,
+    ) -> Result<()> {
         cx.keep_page();
         let path = cx.path().as_str().to_owned();
         let infinite = (self.rows)(state).is_infinite();
@@ -800,14 +983,60 @@ where
             SELECT_ACTION | DESELECT_ACTION => {
                 let key = key.ok_or_else(|| no_key(action))?;
                 self.select_row(action == SELECT_ACTION, key, state)?;
+                self.selection_changed(state, cx);
                 cx.add(path);
             }
             SELECT_PAGE_ACTION | DESELECT_PAGE_ACTION => {
                 self.select_page(action == SELECT_PAGE_ACTION, state)?;
+                self.selection_changed(state, cx);
+                cx.add(path);
+            }
+            SELECT_ALL_ACTION => {
+                if self.selection == Selection::Many {
+                    self.selection_mut(state)?.select_all();
+                    self.selection_changed(state, cx);
+                }
+                cx.add(path);
+            }
+            CLEAR_SELECTION_ACTION => {
+                if self.selection != Selection::None {
+                    self.selection_mut(state)?.clear_selection();
+                    self.selection_changed(state, cx);
+                }
                 cx.add(path);
             }
             FIRST_PAGE_ACTION | PREVIOUS_PAGE_ACTION | NEXT_PAGE_ACTION | LAST_PAGE_ACTION if !infinite => {
                 self.turn(action, state)?;
+                self.turned(state, cx)?;
+                reload(cx, &path);
+            }
+            _ if !infinite && action.starts_with(PAGE_ACTION_PREFIX) => {
+                let page = action[PAGE_ACTION_PREFIX.len()..]
+                    .parse::<u64>()
+                    .map_err(|_| Error::new(ErrorKind::BadRequest, format!("`{action}` names no page")))?;
+                let data = (self.rows)(state);
+                let page = page.min(last_page(data.count(), data.per_page()));
+                self.table_mut(state)?.table_mut().set_page(page);
+                self.turned(state, cx)?;
+                reload(cx, &path);
+            }
+            ROWS_PER_PAGE_ACTION if !infinite => {
+                let rows = value
+                    .and_then(|value| value.parse::<u64>().ok())
+                    .filter(|rows| self.offers(*rows))
+                    .ok_or_else(|| {
+                        Error::new(ErrorKind::BadRequest, "the table offers no such number of rows a page")
+                    })?;
+                let table = self.table_mut(state)?.selection_mut().ok_or_else(|| {
+                    Error::new(
+                        ErrorKind::Internal,
+                        "the table's rows a page may be chosen, but it keeps its state in the core's \
+                         `bails::table::TableState`, which keeps no choice: keep it in a \
+                         `antilia_widgets::table::TableState`",
+                    )
+                })?;
+                table.set_per_page(rows);
+                self.turned(state, cx)?;
                 reload(cx, &path);
             }
             MORE_ACTION if infinite => {
@@ -827,6 +1056,11 @@ where
                     ErrorKind::NotFound,
                     format!("the table has no action `{action}`"),
                 ));
+            }
+            _ if key.is_none() && self.navigating.toolbar.iter().any(|(own, _)| own.name() == action) => {
+                if let Some((_, handler)) = self.navigating.toolbar.iter().find(|(own, _)| own.name() == action) {
+                    handler(state, cx).await;
+                }
             }
             _ => {
                 let Some((_, handler)) = self.actions.iter().find(|(own, _)| own == action) else {
@@ -858,7 +1092,10 @@ where
             return Ok(());
         }
         if !select {
-            self.selection_mut(state)?.deselect(&key);
+            let shown = self.shown_keys(state);
+            let table = self.selection_mut(state)?;
+            table.keep_shown(shown);
+            table.deselect(&key);
             return Ok(());
         }
         let Some(key) = (self.rows)(state).find(key).map(Keyed::key) else {
@@ -878,7 +1115,11 @@ where
             return Ok(());
         }
         let keys: Vec<R::Key> = (self.rows)(state).rows().iter().map(Keyed::key).collect();
+        let shown = self.shown_keys(state);
         let table = self.selection_mut(state)?;
+        if !select {
+            table.keep_shown(shown);
+        }
         for key in &keys {
             if select {
                 table.select(key);
@@ -886,6 +1127,38 @@ where
                 table.deselect(key);
             }
         }
+        Ok(())
+    }
+
+    /// The keys of the rows shown, as the browser shows them.
+    fn shown_keys(&self, state: &S) -> Vec<String> {
+        (self.rows)(state)
+            .rows()
+            .iter()
+            .map(|row| row.key().to_string())
+            .collect()
+    }
+
+    /// Tells the handler of the selection that it changed.
+    fn selection_changed(&self, state: &mut S, cx: &mut EventContext<'_>) {
+        if let Some(handler) = &self.navigating.on_selection {
+            handler(state, cx);
+        }
+    }
+
+    /// Clears the selection once the table shows another page, when it is told to.
+    fn turned(&self, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
+        if !self.navigating.clear_on_turn || self.selection == Selection::None {
+            return Ok(());
+        }
+        let Some(table) = self.table_mut(state)?.selection_mut() else {
+            return Ok(());
+        };
+        if table.selected().is_empty() && !table.is_all_selected() {
+            return Ok(());
+        }
+        table.clear_selection();
+        self.selection_changed(state, cx);
         Ok(())
     }
 
@@ -955,7 +1228,7 @@ where
     fn cells<'m>(
         &'m self,
         markup: &'m Markup,
-        extras: Option<&Extras>,
+        extras: Option<&Extras<'_, S>>,
         cx: &RenderContext<'_>,
     ) -> Result<Vec<Cells<'m, R>>> {
         let mut cells = Vec::new();
@@ -1016,20 +1289,31 @@ where
         cells: &[Cells<'_, R>],
         data: &TableData<R>,
         kept: &Kept<F>,
-        extras: Option<&Extras>,
+        extras: Option<&Extras<'_, S>>,
         look: &Look,
+        state: &S,
         cx: &mut RenderContext<'_>,
     ) -> Result<()> {
         let enabled = cx.is_enabled();
         let selectable = self.selection != Selection::None;
         let width = (cells.len() + usize::from(selectable)).to_string();
-        let selected = |row: &R| {
-            kept.selection()
-                .is_some_and(|kept| kept.selected().contains(&row.key().to_string()))
-        };
+        let selected = |row: &R| kept.selection().is_some_and(|kept| kept.is_selected(&row.key()));
+        let paged = !data.is_infinite();
+        let place = self.navigating.place;
+        let mut prefix = extras.and_then(|extras| extras.prefix);
         cx.out().markup("<thead>");
-        if !data.is_infinite() {
-            self.navigation(data, &width, look, cx)?;
+        if paged && place.top() {
+            let shown = Shown {
+                id,
+                data,
+                kept,
+                width: &width,
+                look,
+            };
+            self.write_navigation(&shown, "top", prefix.take(), state, cx)?;
+        }
+        if self.navigating.bar.is_some_and(Place::top) {
+            self.write_selection_bar(data, kept, &width, cx)?;
         }
         let select_page = cx.text("antilia-table-select-page")?;
         let out = cx.out();
@@ -1082,6 +1366,21 @@ where
             out.markup("</span></div></th>");
         }
         cx.out().markup("</tr></thead><tbody>");
+        let height = self.navigating.height;
+        if let Some(height) = height {
+            let out = cx.out();
+            out.markup("<tr class=\"ant-data-table-body-row\"><td class=\"ant-data-table-body-cell\"");
+            out.attribute("colspan", &width);
+            out.markup("><div class=\"ant-data-table-body\"");
+            out.attribute("data-dt-body-height", &height.value());
+            out.markup("><table role=\"presentation\"");
+            out.attribute("class", &format!("{} {ROWS_CLASS}", look.classes(&[Part::TABLE])));
+            out.markup("><colgroup>");
+            for _ in 0..cells.len() + usize::from(selectable) {
+                out.markup("<col>");
+            }
+            out.markup("</colgroup><tbody>");
+        }
         self.rows(id, cells, data, &selected, look, cx)?;
         if data.has_more() {
             let more = cx.text("antilia-table-more")?;
@@ -1101,10 +1400,20 @@ where
             out.markup("</a></td></tr>");
         }
         let out = cx.out();
+        if height.is_some() {
+            out.markup("</tbody></table></div></td></tr>");
+        }
         out.markup("</tbody>");
-        if cells.iter().any(|cells| cells.footer.is_some()) {
+        let footed = cells.iter().any(|cells| cells.footer.is_some());
+        let bar = self.navigating.bar.is_some_and(Place::bottom) && self.selection == Selection::Many;
+        let below = paged && place.bottom();
+        if !(footed || bar || below) {
+            return Ok(());
+        }
+        out.markup("<tfoot>");
+        if footed {
             let footer = data.footer().cloned().unwrap_or(Value::Null);
-            out.markup("<tfoot><tr");
+            out.markup("<tr");
             out.attribute("class", &look.classes(&[Part::TABLE_FOOTER]));
             out.markup(">");
             if selectable {
@@ -1121,19 +1430,48 @@ where
                 }
                 out.markup("</td>");
             }
-            out.markup("</tr></tfoot>");
+            out.markup("</tr>");
         }
+        if bar {
+            self.write_selection_bar(data, kept, &width, cx)?;
+        }
+        if below {
+            let shown = Shown {
+                id,
+                data,
+                kept,
+                width: &width,
+                look,
+            };
+            self.write_navigation(&shown, "bottom", prefix, state, cx)?;
+        }
+        cx.out().markup("</tfoot>");
         Ok(())
     }
 
-    /// Writes the row of the navigation, `width` cells wide: what it shows of how many rows, and the links of the
-    /// pages, which have no URL where they lead nowhere, or in a table that is disabled.
-    fn navigation(&self, data: &TableData<R>, width: &str, look: &Look, cx: &mut RenderContext<'_>) -> Result<()> {
-        let shown = u64::try_from(data.rows().len()).unwrap_or(u64::MAX);
-        let label = if shown > 0 {
+    /// Writes a row of the navigation, at `place`, `top` or `bottom`: `prefix` before all; the choice of the rows a
+    /// page shows; what it shows of how many rows, and the links of the pages, which have no URL where they lead
+    /// nowhere, or in a table that is disabled; the table's actions and how many rows are selected.
+    fn write_navigation(
+        &self,
+        shown: &Shown<'_, R, F>,
+        place: &str,
+        prefix: Option<(&str, &dyn Component<S>, &Markup)>,
+        state: &S,
+        cx: &mut RenderContext<'_>,
+    ) -> Result<()> {
+        let Shown {
+            id,
+            data,
+            kept,
+            width,
+            look,
+        } = *shown;
+        let count = u64::try_from(data.rows().len()).unwrap_or(u64::MAX);
+        let label = if count > 0 {
             let args = Args::new()
                 .with("from", data.first().saturating_add(1))
-                .with("to", data.first().saturating_add(shown))
+                .with("to", data.first().saturating_add(count))
                 .with("of", data.count());
             cx.text_with("antilia-table-rows", &args)?
         } else {
@@ -1177,10 +1515,33 @@ where
             let url = (enabled && leads).then(|| cx.link_url(&link_event(action, None)));
             links.push((action, class, text, cx.text(title)?, leads, url));
         }
-        let out = cx.out();
+        let mut numbers = Vec::new();
+        let around = if self.navigating.numbers {
+            pages_around(data.page(), data.pages())
+        } else {
+            0..0
+        };
+        for page in around {
+            let action = format!("{PAGE_ACTION_PREFIX}{page}");
+            let current = page == data.page();
+            let url = (enabled && !current).then(|| cx.link_url(&link_event(&action, None)));
+            let number = page.saturating_add(1);
+            let title = cx.text_with("antilia-table-page", &Args::new().with("page", number))?;
+            numbers.push((action, number, title, current, url));
+        }
+        let mut out = std::mem::take(cx.out());
         out.markup("<tr class=\"navigation\"><td");
         out.attribute("colspan", width);
-        out.markup("><div class=\"ant-data-table-navigation\"><div class=\"ant-data-table-paging\"><div");
+        out.markup("><div class=\"ant-data-table-navigation\">");
+        *cx.out() = out;
+        if let Some((child, component, markup)) = prefix {
+            cx.out().markup("<div class=\"ant-data-table-navigation-prefix\">");
+            cx.render_child(child, component, markup, state)?;
+            cx.out().markup("</div>");
+        }
+        self.page_size(id, place, data, look, cx)?;
+        let out = cx.out();
+        out.markup("<div class=\"ant-data-table-paging\"><div");
         out.attribute("class", &look.classes(&[Part::TABLE_NAVIGATOR_LABEL]));
         out.markup("><div data-bails-navigation=\"label\" role=\"status\">");
         out.text(&label);
@@ -1191,7 +1552,27 @@ where
         }
         out.markup(">");
         let link = look.added_classes(&[Part::TABLE_PAGE_LINK]);
+        let mut numbers = numbers.into_iter();
         for (action, class, text, title, leads, url) in links {
+            if action == NEXT_PAGE_ACTION {
+                for (action, number, title, current, url) in numbers.by_ref() {
+                    out.markup("<span class=\"goto\"><a");
+                    if !link.is_empty() {
+                        out.attribute("class", &link);
+                    }
+                    out.attribute("data-dt-action", &action);
+                    out.attribute("title", &title);
+                    if current {
+                        out.markup(" aria-disabled=\"true\" aria-current=\"page\"");
+                    }
+                    if let Some(url) = url {
+                        out.attribute("href", &url);
+                    }
+                    out.markup("><span>");
+                    out.text(&number.to_string());
+                    out.markup("</span></a></span>");
+                }
+            }
             out.markup("<a");
             if link.is_empty() {
                 out.attribute("class", class);
@@ -1210,7 +1591,165 @@ where
             out.markup(text);
             out.markup("</a>");
         }
-        out.markup("</div></div></div></div></td></tr>");
+        out.markup("</div></div></div>");
+        self.toolbar(data, kept, cx)?;
+        cx.out().markup("</div></td></tr>");
+        Ok(())
+    }
+
+    /// Writes the choice of the rows a page shows, when the user may choose them, in the navigation at `place`.
+    fn page_size(
+        &self,
+        id: &str,
+        place: &str,
+        data: &TableData<R>,
+        look: &Look,
+        cx: &mut RenderContext<'_>,
+    ) -> Result<()> {
+        let choices = &self.navigating.choices;
+        if choices.is_empty() {
+            return Ok(());
+        }
+        let label = cx.text("antilia-table-rows-per-page")?;
+        let values: Vec<(String, String)> = choices
+            .iter()
+            .map(|rows| (rows.to_string(), rows.to_string()))
+            .collect();
+        let chosen = choices.iter().position(|rows| *rows == data.per_page()).unwrap_or(0);
+        let mut out = std::mem::take(cx.out());
+        out.markup("<label class=\"ant-data-table-page-size\"><span>");
+        out.text(&label);
+        out.markup("</span>");
+        crate::dropdown::write_choice(
+            &mut out,
+            cx,
+            look,
+            &format!("{id}-rows-{place}"),
+            &values,
+            chosen,
+            &[("data-dt-action", ROWS_PER_PAGE_ACTION)],
+        )?;
+        out.markup("</label>");
+        *cx.out() = out;
+        Ok(())
+    }
+
+    /// Writes the table's actions and how many rows are selected, when it has any.
+    fn toolbar(&self, data: &TableData<R>, kept: &Kept<F>, cx: &mut RenderContext<'_>) -> Result<()> {
+        let selected = match (self.selection, kept.selection()) {
+            (Selection::None, _) | (_, None) => 0,
+            (_, Some(selection)) => selection.selected_count(data.count()),
+        };
+        let counted = self.navigating.count && selected > 0;
+        if self.navigating.toolbar.is_empty() && !counted {
+            return Ok(());
+        }
+        let enabled = cx.is_enabled();
+        let mut labels = Vec::with_capacity(self.navigating.toolbar.len());
+        for (action, _) in &self.navigating.toolbar {
+            labels.push(cx.text(action.label())?);
+        }
+        let count = if counted {
+            let args = Args::new().with("count", selected);
+            Some((
+                cx.text_with("antilia-table-selected-count", &args)?,
+                cx.text("antilia-table-clear-selection")?,
+            ))
+        } else {
+            None
+        };
+        let out = cx.out();
+        out.markup("<div class=\"ant-data-table-actions\">");
+        for ((action, _), label) in self.navigating.toolbar.iter().zip(&labels) {
+            out.markup("<span><button type=\"button\" class=\"ant-data-table-action ant-data-table-icon-action\"");
+            out.attribute("data-dt-action", action.name());
+            out.attribute("title", label);
+            out.attribute("aria-label", label);
+            if !enabled {
+                out.markup(" aria-disabled=\"true\"");
+            }
+            out.markup(">");
+            action.icon().write(out);
+            out.markup("</button></span>");
+        }
+        if let Some((count, clear)) = count {
+            out.markup("<span class=\"ant-data-table-selection-count\"><span role=\"status\">");
+            out.text(&count);
+            out.markup("</span><button type=\"button\" class=\"ant-data-table-selection-clear\"");
+            out.attribute("data-dt-action", CLEAR_SELECTION_ACTION);
+            out.attribute("title", &clear);
+            out.attribute("aria-label", &clear);
+            if !enabled {
+                out.markup(" aria-disabled=\"true\"");
+            }
+            out.markup(">");
+            CLEAR.write(out);
+            out.markup("</button></span>");
+        }
+        out.markup("</div>");
+        Ok(())
+    }
+
+    /// Writes the bar of a table whose rows many may be selected, which offers to select every row the filter keeps
+    /// once those of its page are, and to clear them once they are; hidden otherwise.
+    fn write_selection_bar(
+        &self,
+        data: &TableData<R>,
+        kept: &Kept<F>,
+        width: &str,
+        cx: &mut RenderContext<'_>,
+    ) -> Result<()> {
+        if self.selection != Selection::Many {
+            return Ok(());
+        }
+        let Some(selection) = kept.selection() else {
+            return Ok(());
+        };
+        let rows = data.rows();
+        let shown = u64::try_from(rows.len()).unwrap_or(u64::MAX);
+        let page = !rows.is_empty() && rows.iter().all(|row| selection.is_selected(&row.key()));
+        let all = selection.is_all_selected() && data.count() > 0;
+        let total = Args::new().with("total", data.count());
+        let said = if all {
+            Some((
+                cx.text_with("antilia-table-all-selected", &total)?,
+                CLEAR_SELECTION_ACTION,
+                cx.text("antilia-table-clear-selection")?,
+            ))
+        } else if page && data.count() > shown {
+            Some((
+                cx.text_with("antilia-table-page-selected", &Args::new().with("count", shown))?,
+                SELECT_ALL_ACTION,
+                cx.text_with("antilia-table-select-all", &total)?,
+            ))
+        } else {
+            None
+        };
+        let url = match &said {
+            Some((_, action, _)) if cx.is_enabled() => Some(cx.link_url(&link_event(action, None))),
+            _ => None,
+        };
+        let out = cx.out();
+        out.markup("<tr class=\"ant-data-table-selection-toolbar\"");
+        if said.is_none() {
+            out.markup(" hidden");
+        }
+        out.markup("><td");
+        out.attribute("colspan", width);
+        out.markup(">");
+        if let Some((message, action, link)) = said {
+            out.markup("<span>");
+            out.text(&message);
+            out.markup("</span> <a");
+            if let Some(url) = url {
+                out.attribute("href", &url);
+            }
+            out.attribute("data-dt-action", action);
+            out.markup(">");
+            out.text(&link);
+            out.markup("</a>");
+        }
+        out.markup("</td></tr>");
         Ok(())
     }
 
@@ -1365,6 +1904,10 @@ where
         state: &'a mut S,
         cx: &'a mut EventContext<'_>,
     ) -> BoxFuture<'a, Result<()>> {
+        let value = match chosen(event) {
+            Ok(value) => value,
+            Err(error) => return Box::pin(ready(Err(error))),
+        };
         let (action, key) = match requested(event) {
             Ok(Some(requested)) => requested,
             Ok(None) => {
@@ -1376,7 +1919,7 @@ where
             }
             Err(error) => return Box::pin(ready(Err(error))),
         };
-        Box::pin(async move { self.act(&action, key.as_deref(), state, cx).await })
+        Box::pin(async move { self.act(&action, key.as_deref(), value.as_deref(), state, cx).await })
     }
 
     /// Gives the widgets inside it its own look, if it has one (#301).
@@ -1385,6 +1928,9 @@ where
     }
 
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
+        if !self.navigating.choices.is_empty() {
+            crate::dropdown::styles(head);
+        }
         head.script(modules::DATA_TABLE_JS.url());
         for style in styles() {
             head.style(style.url());

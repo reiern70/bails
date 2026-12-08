@@ -2,7 +2,7 @@
 
 use std::future::poll_fn;
 
-use antilia_widgets::crud::{DELETE_ACTION, EDIT_ACTION};
+use antilia_widgets::crud::{DELETE_ACTION, EDIT_ACTION, NEW_ACTION};
 use antilia_widgets::table::ACTION_EVENT;
 use bails::{App, Body, Mode};
 use bails_test::{StatusCode, Tester};
@@ -2189,7 +2189,7 @@ async fn the_json_grid_sorts_pages_and_finds_the_users_with_their_footer() {
     let mut tester = showcase();
     tester.start::<JsonGridPage>(()).await;
     tester
-        .form("users:toolbar:search")
+        .form("users:table:crud_search:search")
         .fill("text", "yusuf")
         .submit_with("find")
         .await;
@@ -2201,10 +2201,111 @@ async fn the_json_grid_sorts_pages_and_finds_the_users_with_their_footer() {
 }
 
 #[tokio::test]
+async fn the_json_grid_chooses_its_rows_a_page_and_selects_every_user_from_its_navigation() {
+    let mut tester = showcase();
+    tester.start::<JsonGridPage>(()).await;
+    tester
+        .assert_contains("<span>Rows per page</span>")
+        .assert_contains("data-dt-body-height=\"800px\"")
+        .assert_contains("class=\"ant-data-table-navigation-prefix\"")
+        .assert_contains("data-dt-action=\"antilia-crud-new\" title=\"New user\"");
+    tester
+        .fire_with(
+            "users:table",
+            ACTION_EVENT,
+            &[
+                ("action", antilia_widgets::table::ROWS_PER_PAGE_ACTION),
+                ("value", "50"),
+            ],
+        )
+        .await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_contains("Showing 1 to 50 of");
+    assert_eq!(row_keys(&tester, "users:table").len(), 50);
+
+    grid_act(&mut tester, "_antilia-select-page", "").await;
+    tester
+        .assert_contains("All 50 rows on this page are selected.")
+        .assert_contains("50 selected</span>");
+    grid_act(&mut tester, "_antilia-select-all", "").await;
+    tester.assert_contains("rows are selected.");
+    grid_act(&mut tester, "_antilia-clear-selection", "").await;
+    tester.assert_not_contains("ant-data-table-selection-count");
+}
+
+#[tokio::test]
+async fn the_json_grids_options_place_its_navigation_and_choose_its_selection_and_body() {
+    let mut tester = showcase();
+    tester.start::<JsonGridPage>(()).await;
+    tester
+        .assert_contains("<option value=\"top\" selected>top</option>")
+        .assert_contains("<option value=\"many\" selected>many rows</option>")
+        .assert_contains("<option value=\"pixels\" selected>pixels</option>")
+        .assert_contains("value=\"800\"")
+        .assert_contains("data-dt-action=\"slow\" title=\"A slow action, taking two seconds\"");
+    assert_eq!(tester.html().matches("ant-data-table-page-size").count(), 1);
+
+    tester
+        .fire_with("options:navigation", "change", &[("navigation", "both")])
+        .await;
+    tester.assert_status(StatusCode::OK).assert_updated("users");
+    assert_eq!(tester.html().matches("ant-data-table-page-size").count(), 2);
+
+    let first = row_keys(&tester, "users:table")[0].to_string();
+    grid_act(&mut tester, "_antilia-select", &first).await;
+    tester.assert_contains("1 selected</span>");
+    tester
+        .fire_with("options:count", "change", &[("count", "count-hidden")])
+        .await;
+    tester.assert_not_contains("ant-data-table-selection-count");
+    tester
+        .fire_with("options:selection", "change", &[("selection", "none")])
+        .await;
+    tester.assert_not_contains("ant-data-table-selection\"");
+    tester
+        .fire_with("options:selection", "change", &[("selection", "one")])
+        .await;
+    tester
+        .fire_with("options:count", "change", &[("count", "count-shown")])
+        .await;
+    tester.assert_not_contains("ant-data-table-selection-count");
+
+    tester.fire_with("options:unit", "change", &[("unit", "parent")]).await;
+    tester
+        .assert_updated("options:body_height")
+        .assert_contains("data-dt-body-height=\"100%\"")
+        .assert_contains("ant-dataview-sized");
+    tester
+        .fire_with("options:body_height", "change", &[("body_height", "-1")])
+        .await;
+    tester.assert_not_contains("data-dt-body-height");
+    tester.fire_with("options:unit", "change", &[("unit", "window")]).await;
+    tester
+        .assert_contains("data-dt-body-height=\"100vh\"")
+        .assert_not_contains("ant-dataview-sized");
+    tester
+        .fire_with("options:body_height", "change", &[("body_height", "100000")])
+        .await;
+    tester.assert_contains("data-dt-body-height=\"100vh\"");
+    tester.fire_with("options:unit", "change", &[("unit", "inches")]).await;
+    tester.assert_contains("data-dt-body-height=\"100vh\"");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_json_grids_slow_action_tells_it_is_done() {
+    let mut tester = showcase();
+    tester.start::<JsonGridPage>(()).await;
+    grid_act(&mut tester, "slow", "").await;
+    tester.assert_status(StatusCode::OK);
+    assert!(told(&tester, "The slow action is done."), "{:?}", shown(&tester));
+}
+
+#[tokio::test]
 async fn the_json_grid_adds_edits_and_deletes_a_user_in_its_dialogs() {
     let mut tester = showcase();
     tester.start::<JsonGridPage>(()).await;
-    tester.click("users:toolbar:new").await;
+    grid_act(&mut tester, NEW_ACTION, "").await;
     tester.assert_text("users:edit:title", "New user");
     tester
         .form("users:edit:form")
@@ -2222,7 +2323,7 @@ async fn the_json_grid_adds_edits_and_deletes_a_user_in_its_dialogs() {
     );
 
     tester
-        .form("users:toolbar:search")
+        .form("users:table:crud_search:search")
         .fill("text", "jsongrid")
         .submit_with("find")
         .await;

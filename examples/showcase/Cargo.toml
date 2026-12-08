@@ -26,6 +26,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 site-bar.workspace = true
+tokio = { workspace = true, features = ["time"] }
 
 [dev-dependencies]
 axum.workspace = true
@@ -33,7 +34,7 @@ bails-axum.workspace = true
 favicon.workspace = true
 bails-test.workspace = true
 http-body-util.workspace = true
-tokio = { workspace = true, features = ["net", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["net", "rt-multi-thread", "test-util"] }
 tower-service.workspace = true
 
 [lints]

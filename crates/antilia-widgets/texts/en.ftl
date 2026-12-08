@@ -22,6 +22,13 @@ antilia-table-select-row = Select row
 antilia-table-select-page = Select all rows on this page
 # The link of an infinite table that shows its next rows, in a browser without JavaScript.
 antilia-table-more = Show more
+antilia-table-page = Go to page { $page }
+antilia-table-rows-per-page = Rows per page
+antilia-table-selected-count = { $count } selected
+antilia-table-clear-selection = Clear selection
+antilia-table-page-selected = All { $count } rows on this page are selected.
+antilia-table-select-all = Select all { $total } rows
+antilia-table-all-selected = All { $total } rows are selected.
 
 ## The drop-down (#64).
 

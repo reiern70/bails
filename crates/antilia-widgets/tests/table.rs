@@ -13,16 +13,18 @@ mod markup_contract;
 use std::collections::BTreeSet;
 use std::future::poll_fn;
 use std::sync::{Arc, Mutex};
+use std::task::Poll;
 
 use antilia_widgets::table::{
-    ACTION_EVENT, AntiliaTable, Column, Footer, Reading, RowActions, Selection, TableData, TableState, link_event,
+    ACTION_EVENT, AntiliaTable, BodyHeight, Column, Footer, PLUS, Place, ROWS_PER_PAGE_ACTION, Reading, RowActions,
+    Selection, TableData, TableState, ToolbarAction, link_event,
 };
 use antilia_widgets::{WidgetTextsExt, fields};
 use bails::data::{DataProvider, Query, Sort, SortOrder};
 use bails::table::{DataTable, PropertyColumn, TableRows, TableTextsExt};
 use bails::{
-    App, Body, Component, ComponentExt, DataPage, Error, ErrorKind, InState, Keyed, Label, Link, Loaded, Mode,
-    PageContext, Result, Texts, lens, template,
+    App, Body, Component, ComponentExt, DataPage, Error, ErrorKind, EventContext, InState, Keyed, Label, Link, Loaded,
+    Mode, PageContext, Result, Texts, lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use http::Request;
@@ -388,6 +390,7 @@ impl DataPage for TwoPage {
 }
 
 const TEXTS: &str = "
+add = Add a person
 busy = Busy now
 name = Name
 number = Number
@@ -409,6 +412,8 @@ fn tester_with(db: &Db) -> Tester {
         .expect("the texts read");
     let app = App::builder()
         .mount::<PagedPage>("/people")
+        .mount::<GridPage<false>>("/grid")
+        .mount::<GridPage<true>>("/grid-clear")
         .mount::<OnePage>("/person")
         .mount::<InfinitePage>("/scroll")
         .mount::<StalePage>("/stale")
@@ -1580,4 +1585,264 @@ async fn markup_that_breaks_the_tables_contract_fails_its_check() {
         check(&html.replace("id=\"bails-people\"", "")),
         ["the page has no #bails-people"]
     );
+}
+
+// The table as Advanced Widgets' grids show it (#411): the rows a page shows chosen, the links of the pages, an action
+// of the table, how many rows are selected and the bar that selects them all, at the top and the bottom, and the rows
+// in a body of a height. `CLEAR` clears the selection when the table shows another page.
+
+struct GridPage<const CLEAR: bool>;
+
+impl<const CLEAR: bool> DataPage for GridPage<CLEAR> {
+    type Params = ();
+    type State = Shown;
+    type Data = Data;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shown> {
+        Ok(shown())
+    }
+
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> Result<Data> {
+        paged(shown, cx).await
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        view(
+            table()
+                .selection(Selection::Many)
+                .rows_per_page([20, 50, 2000])
+                .page_numbers()
+                .navigation(Place::Both)
+                .selection_count()
+                .selection_bar(Place::Both)
+                .clear_selection_on_navigation(CLEAR)
+                .body_height(Some(BodyHeight::Pixels(320)))
+                .toolbar_action(ToolbarAction::new("add", "add", PLUS), |page: &mut View, cx| {
+                    page.greeted = Some("a new one".to_owned());
+                    cx.add("greeted");
+                })
+                .waiting_toolbar_action(
+                    ToolbarAction::new("wait", "add", PLUS),
+                    |page: &mut View, cx: &mut EventContext<'_>| {
+                        Box::pin(async move {
+                            let mut waited = false;
+                            poll_fn(|context| {
+                                if waited {
+                                    return Poll::Ready(());
+                                }
+                                waited = true;
+                                context.waker().wake_by_ref();
+                                Poll::Pending
+                            })
+                            .await;
+                            page.greeted = Some("waited".to_owned());
+                            cx.add("greeted");
+                        })
+                    },
+                )
+                .on_selection(|page: &mut View, cx| {
+                    page.greeted = Some(format!("{} selected", page.people.selected_count(900)));
+                    cx.add("greeted");
+                }),
+        )
+    }
+}
+
+/// What in the tester's table breaks the contract's optional `parts`.
+fn parts_check(tester: &Tester, parts: &[&str]) -> Vec<String> {
+    let contract = markup_contract::contract("data-table");
+    markup_contract::parts(&contract, parts, &neutral(tester.html()), "#bails-people")
+}
+
+/// Sends the table the choice of `rows` rows a page.
+async fn choose_rows(tester: &mut Tester, rows: &str) {
+    tester
+        .fire_with(
+            "people",
+            ACTION_EVENT,
+            &[("action", ROWS_PER_PAGE_ACTION), ("value", rows)],
+        )
+        .await;
+}
+
+#[tokio::test]
+async fn the_grids_navigation_chooses_the_rows_a_page_shows_and_turns_to_a_page() {
+    let mut tester = tester();
+    tester.start::<GridPage<false>>(()).await;
+    assert_eq!(
+        parts_check(
+            &tester,
+            &[
+                "navigation-row",
+                "navigation",
+                "page-size",
+                "page-size-choice",
+                "paging",
+                "navigator",
+                "page-number",
+                "page",
+                "current-page",
+                "actions",
+                "action",
+                "selection-bar",
+                "body-row",
+                "body-cell",
+                "body",
+                "rows",
+                "rows-column",
+                "row",
+                "row-select",
+            ],
+        ),
+        Vec::<String>::new()
+    );
+    tester
+        .assert_contains("<span>Rows per page</span>")
+        .assert_contains("<option value=\"20\" selected>20</option><option value=\"50\">50</option></select>")
+        .assert_contains("data-dt-body-height=\"320px\"")
+        .assert_contains(">Showing 1 to 20 of 900</div>");
+    assert_eq!(
+        tester.html().matches("<tr class=\"navigation\">").count(),
+        2,
+        "at the top and the bottom"
+    );
+    assert_eq!(tester.html().matches("ant-data-table-page-size").count(), 2);
+    assert!(
+        !tester.html().contains("2000"),
+        "more rows a page than a page may show are no choice"
+    );
+
+    choose_rows(&mut tester, "50").await;
+    tester.assert_status(StatusCode::OK).assert_updated("people");
+    tester
+        .assert_contains(">Showing 1 to 50 of 900</div>")
+        .assert_contains("<option value=\"50\" selected>50</option>");
+
+    act(&mut tester, "_antilia-page:3", "").await;
+    tester.assert_status(StatusCode::OK).assert_updated("people");
+    tester.assert_contains(">Showing 151 to 200 of 900</div>");
+    assert_eq!(rows(&tester)[0].number, 151);
+    tester.assert_contains("title=\"Go to page 4\" aria-disabled=\"true\" aria-current=\"page\"><span>4</span>");
+
+    act(&mut tester, "_antilia-page:99", "").await;
+    tester.assert_contains(">Showing 851 to 900 of 900</div>");
+
+    // Without JavaScript, a page's link follows its URL.
+    let url = link(&tester, "people", "_antilia-page:9", None);
+    tester.get(&url).await;
+    tester.assert_contains(">Showing 451 to 500 of 900</div>");
+
+    for refused in ["7", "2000", "abc", "123456789012345678901"] {
+        let mut tester = tester_with(&Db::new());
+        tester.start::<GridPage<false>>(()).await;
+        choose_rows(&mut tester, refused).await;
+        tester.assert_status(StatusCode::BAD_REQUEST);
+    }
+}
+
+#[tokio::test]
+async fn every_row_the_filter_keeps_is_selected_from_the_bar_counted_and_cleared() {
+    let mut tester = tester();
+    tester.start::<GridPage<false>>(()).await;
+    tester.assert_contains("<tr class=\"ant-data-table-selection-toolbar\" hidden><td colspan=\"4\"></td></tr>");
+    assert!(!tester.html().contains("ant-data-table-selection-count"));
+
+    act(&mut tester, "_antilia-select-page", "").await;
+    tester.assert_status(StatusCode::OK).assert_updated("people");
+    tester
+        .assert_contains("<span>All 20 rows on this page are selected.</span>")
+        .assert_contains(">Select all 900 rows</a>")
+        .assert_contains("<span role=\"status\">20 selected</span>")
+        .assert_contains("id=\"bails-greeted\" bails:path=\"greeted\">20 selected</span>");
+    assert_eq!(
+        parts_check(
+            &tester,
+            &[
+                "selection-bar-shown",
+                "selection-bar-action",
+                "selection-count",
+                "selection-count-label",
+                "selection-clear",
+                "select-page-all",
+            ],
+        ),
+        Vec::<String>::new()
+    );
+
+    act(&mut tester, "_antilia-select-all", "").await;
+    tester
+        .assert_contains("<span>All 900 rows are selected.</span>")
+        .assert_contains(">Clear selection</a>")
+        .assert_contains("<span role=\"status\">900 selected</span>");
+
+    // A page the browser had not shown is selected too; leaving out one of its rows keeps those it shows.
+    act(&mut tester, "_bails-next", "").await;
+    tester.assert_contains("<span role=\"status\">900 selected</span>");
+    let first = rows(&tester)[0].key.to_string();
+    act(&mut tester, "_antilia-deselect", &first).await;
+    tester
+        .assert_contains("<span role=\"status\">19 selected</span>")
+        .assert_contains("id=\"bails-greeted\" bails:path=\"greeted\">19 selected</span>");
+
+    act(&mut tester, "_antilia-clear-selection", "").await;
+    assert!(!tester.html().contains("ant-data-table-selection-count"));
+    tester.assert_contains("id=\"bails-greeted\" bails:path=\"greeted\">0 selected</span>");
+
+    // Without JavaScript, the bar's link selects them all.
+    act(&mut tester, "_antilia-select-page", "").await;
+    let url = link(&tester, "people", "_antilia-select-all", None);
+    tester.get(&url).await;
+    tester.assert_contains("<span>All 900 rows are selected.</span>");
+}
+
+#[tokio::test]
+async fn the_selection_is_kept_or_cleared_when_the_grid_shows_another_page() {
+    for (clear, kept) in [
+        (false, "<span role=\"status\">1 selected</span>"),
+        (true, "id=\"bails-greeted\" bails:path=\"greeted\">0 selected</span>"),
+    ] {
+        let mut tester = tester();
+        if clear {
+            tester.start::<GridPage<true>>(()).await;
+        } else {
+            tester.start::<GridPage<false>>(()).await;
+        }
+        let first = rows(&tester)[0].key.to_string();
+        act(&mut tester, "_antilia-select", &first).await;
+        act(&mut tester, "_antilia-page:2", "").await;
+        tester.assert_contains(kept);
+        choose_rows(&mut tester, "50").await;
+        tester.assert_contains(">Showing 1 to 50 of 900</div>");
+    }
+}
+
+#[tokio::test]
+async fn an_action_of_the_grid_runs_its_handler_and_no_row_takes_it() {
+    let mut tester = tester();
+    tester.start::<GridPage<false>>(()).await;
+    tester.assert_contains(
+        "<span><button type=\"button\" class=\"ant-data-table-action ant-data-table-icon-action\" \
+         data-dt-action=\"add\" title=\"Add a person\" aria-label=\"Add a person\"><svg",
+    );
+    act(&mut tester, "add", "").await;
+    tester.assert_status(StatusCode::OK);
+    tester.assert_contains("id=\"bails-greeted\" bails:path=\"greeted\">a new one</span>");
+
+    let first = rows(&tester)[0].key.to_string();
+    act(&mut tester, "add", &first).await;
+    tester.assert_status(StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn an_action_of_the_grid_that_waits_answers_once_its_handler_is_done() {
+    let mut tester = tester();
+    tester.start::<GridPage<false>>(()).await;
+    tester.assert_contains("data-dt-action=\"wait\"");
+    act(&mut tester, "wait", "").await;
+    tester.assert_status(StatusCode::OK);
+    tester.assert_contains("id=\"bails-greeted\" bails:path=\"greeted\">waited</span>");
+
+    let first = rows(&tester)[0].key.to_string();
+    act(&mut tester, "wait", &first).await;
+    tester.assert_status(StatusCode::NOT_FOUND);
 }

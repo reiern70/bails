@@ -28,6 +28,12 @@ pub struct TableState<F = ()> {
     /// The page shown, the sort and the filter, as the core's table keeps them.
     pub table: bails::table::TableState<F>,
     selected: Vec<String>,
+    /// Whether every row the filter keeps is selected, which no list of keys holds.
+    #[serde(default)]
+    all: bool,
+    /// The rows a page shows, as the user chose them; `None` for the reading's own.
+    #[serde(default)]
+    per_page: Option<u64>,
 }
 
 impl<F> TableState<F> {
@@ -84,10 +90,52 @@ impl<F> TableState<F> {
         self.selected.iter().filter_map(|key| key.parse().ok()).collect()
     }
 
-    /// Whether the row with `key` is selected.
+    /// Whether the row with `key` is selected: one of [`selected`](Self::selected), or any row once
+    /// [all are](Self::is_all_selected).
     pub fn is_selected(&self, key: &impl Display) -> bool {
         let key = key.to_string();
-        self.selected.contains(&key)
+        self.all || self.selected.contains(&key)
+    }
+
+    /// Whether every row the filter keeps is selected, those of no page shown as well, whose keys
+    /// [`selected`](Self::selected) does not hold.
+    pub fn is_all_selected(&self) -> bool {
+        self.all
+    }
+
+    /// Selects every row the filter keeps.
+    pub fn select_all(&mut self) {
+        self.selected.clear();
+        self.all = true;
+    }
+
+    /// How many rows are selected of `count` the filter keeps.
+    pub fn selected_count(&self, count: u64) -> u64 {
+        if self.all {
+            count
+        } else {
+            u64::try_from(self.selected.len()).unwrap_or(u64::MAX)
+        }
+    }
+
+    /// Turns a selection of all rows into one of `shown`, the keys of the rows the page shows, so that one of them
+    /// can be left out.
+    pub fn keep_shown(&mut self, shown: impl IntoIterator<Item = String>) {
+        if self.all {
+            self.all = false;
+            self.selected = shown.into_iter().collect();
+        }
+    }
+
+    /// The rows a page shows, as the user chose them; `None` for those the page reads.
+    pub fn per_page(&self) -> Option<u64> {
+        self.per_page
+    }
+
+    /// Shows `rows` rows a page, from the first page.
+    pub fn set_per_page(&mut self, rows: u64) {
+        self.per_page = Some(rows.max(1));
+        self.table.set_page(0);
     }
 
     /// Selects the row with `key`, besides those selected.
@@ -98,7 +146,8 @@ impl<F> TableState<F> {
         }
     }
 
-    /// Leaves the row with `key` unselected.
+    /// Leaves the row with `key` unselected, among those [`selected`](Self::selected): a selection of all rows
+    /// first [keeps those shown](Self::keep_shown).
     pub fn deselect(&mut self, key: &impl Display) {
         let key = key.to_string();
         self.selected.retain(|selected| *selected != key);
@@ -107,6 +156,7 @@ impl<F> TableState<F> {
     /// Leaves every row unselected.
     pub fn clear_selection(&mut self) {
         self.selected.clear();
+        self.all = false;
     }
 }
 
@@ -117,6 +167,8 @@ impl<F> From<bails::table::TableState<F>> for TableState<F> {
         Self {
             table,
             selected: Vec::new(),
+            all: false,
+            per_page: None,
         }
     }
 }
