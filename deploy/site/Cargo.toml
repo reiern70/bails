@@ -43,6 +43,7 @@ crud = { path = "../../examples/crud" }
 guestbook = { path = "../../examples/guestbook" }
 notes = { path = "../../examples/notes" }
 people = { path = "../../examples/people" }
+showcase = { path = "../../examples/showcase" }
 tasks = { path = "../../examples/tasks" }
 themes = { path = "../../examples/themes" }
 

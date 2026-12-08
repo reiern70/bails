@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head>
+<link rel="stylesheet" bails:asset="css/DropdownExamplesPanel.css">
+</bails:head>
+</head>
+<body>
+<bails:extend layout="demo.html">
+<div class="dropdown-demo">
+<form bails:id="form" class="dropdown-demo__form">
+<section>
+<h3><bails:message key="single">One choice</bails:message></h3>
+<label class="dropdown-demo__field"><bails:message key="size">Size</bails:message> <select bails:id="size"></select></label>
+<label class="dropdown-demo__field"><bails:message key="country">Country</bails:message> <select bails:id="country"></select></label>
+</section>
+<section>
+<h3><bails:message key="multiple">Several choices</bails:message></h3>
+<label class="dropdown-demo__field"><bails:message key="skills">Skills</bails:message> <select bails:id="skills" multiple></select></label>
+<label class="dropdown-demo__field"><bails:message key="languages">Languages</bails:message> <select bails:id="languages" multiple></select></label>
+</section>
+<section>
+<h3><bails:message key="disabled-title">Disabled</bails:message></h3>
+<label class="dropdown-demo__field"><bails:message key="size">Size</bails:message> <select bails:id="disabled"></select></label>
+</section>
+<p><button class="dropdown-demo__send" bails:id="send"><bails:message key="send">Send</bails:message></button></p>
+</form>
+<p bails:id="choices" class="dropdown-demo__choices">Size M, country Germany; skills: Rust, Bails; languages: nothing.</p>
+<section class="dropdown-demo__dialog">
+<h3><bails:message key="units-title">In a dialog</bails:message></h3>
+<p bails:id="unit" class="dropdown-demo__unit">Unit of measure: Kilogram (kg)</p>
+<button type="button" class="ant-button" bails:id="choose_unit"><bails:message key="units-choose">Choose a unit</bails:message></button>
+</section>
+</div>
+<div bails:id="unit_dialog">
+<div class="modal-dialog-header">
+<h1 id="unit-dialog-title" class="modal-dialog-title"><bails:message key="units-dialog">Unit of measure</bails:message></h1>
+<button type="button" class="modal-dialog-close">×</button>
+</div>
+<form class="modal-dialog-form" bails:id="unit_form">
+<div class="antilia-scrollbar"><div class="modal-dialog-body">
+<div class="dropdown-demo__unit-form">
+<p><bails:message key="units-text">The unit the article is counted, weighed or measured in.</bails:message></p>
+<label><bails:message key="units-unit">Unit</bails:message> <select bails:id="unit_choice"></select></label>
+</div>
+</div></div>
+<div class="modal-dialog-footer">
+<button type="button" class="ant-button" data-modal-close><bails:message key="units-cancel">Cancel</bails:message></button>
+<button class="ant-button ant-button--primary" bails:id="choose"><bails:message key="units-ok">Choose</bails:message></button>
+</div>
+</form>
+</div>
+</bails:extend>
+</body>
+</html>

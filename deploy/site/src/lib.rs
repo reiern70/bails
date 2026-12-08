@@ -50,7 +50,18 @@ use site_bar::SiteIndex;
 use visitors::{Visitors, visit};
 
 /// Each example the site serves: its host's first label, its category on the index, and the widgets it shows (#397).
-pub const EXAMPLES: [(&str, Category, &[Feature]); 13] = [
+pub const EXAMPLES: [(&str, Category, &[Feature]); 14] = [
+    (
+        "showcase",
+        Category::Widgets,
+        &[
+            Feature::Dropdown,
+            Feature::DatePicker,
+            Feature::Dialog,
+            Feature::Notifications,
+            Feature::Themes,
+        ],
+    ),
     (
         "crud",
         Category::Data,
@@ -194,6 +205,8 @@ impl Feature {
 /// The categories of the examples on the index (#222).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Category {
+    /// The widgets, each on a page of its own (#449).
+    Widgets,
     /// Data from a store, in tables.
     Data,
     /// Forms that convert and check.
@@ -206,11 +219,18 @@ pub enum Category {
 
 impl Category {
     /// Every category, in the order the index shows them.
-    pub const ALL: [Category; 4] = [Category::Data, Category::Forms, Category::Layout, Category::Ajax];
+    pub const ALL: [Category; 5] = [
+        Category::Widgets,
+        Category::Data,
+        Category::Forms,
+        Category::Layout,
+        Category::Ajax,
+    ];
 
     /// The category's key: `data`; its text on the index is `category-data`.
     pub fn key(self) -> &'static str {
         match self {
+            Category::Widgets => "widgets",
             Category::Data => "data",
             Category::Forms => "forms",
             Category::Layout => "layout",
@@ -379,6 +399,10 @@ pub async fn site(settings: Settings) -> io::Result<Router> {
     };
 
     let mut hosts = HashMap::new();
+    hosts.insert(
+        "showcase",
+        example(Router::new().bails(bounded(showcase::builder(Mode::Production)))),
+    );
     hosts.insert(
         "counter",
         example(Router::new().bails(bounded(counter::builder(Mode::Production)))),

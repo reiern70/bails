@@ -72,6 +72,7 @@ mod push;
 mod queue;
 mod redirect_to_site;
 mod renders;
+mod showcase;
 mod socket;
 mod submit;
 mod table;

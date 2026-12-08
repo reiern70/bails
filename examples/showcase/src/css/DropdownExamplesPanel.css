@@ -1,0 +1,107 @@
+/*
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+.dropdown-demo__form {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+	gap: 16px 24px;
+}
+
+.dropdown-demo__form section {
+	padding: 16px;
+	border: 1px solid var(--border-color);
+	border-radius: var(--radius);
+	background: var(--surface);
+}
+
+.dropdown-demo__form h3 {
+	margin: 0 0 12px;
+	font-size: 16px;
+}
+
+.dropdown-demo__field {
+	display: grid;
+	gap: 4px;
+	margin-bottom: 12px;
+	font-size: 14px;
+}
+
+.dropdown-demo__field .antilia-dropdown {
+	width: 100%;
+}
+
+.dropdown-demo__form > p {
+	grid-column: 1 / -1;
+	margin: 0;
+}
+
+.dropdown-demo__send {
+	padding: 8px 18px;
+	border: 0;
+	border-radius: 999px;
+	background: var(--primary);
+	color: var(--on-primary, #fff);
+	font: inherit;
+	cursor: pointer;
+}
+
+.dropdown-demo__choices {
+	padding: 12px 16px;
+	border-left: 4px solid var(--accent, var(--primary));
+	background: var(--surface);
+}
+
+/* the unit of measure chosen in a dialog, below the form of the drop-down page */
+.dropdown-demo__dialog {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 16px;
+	margin-top: 16px;
+	padding: 16px;
+	border: 1px solid var(--border-color);
+	border-radius: var(--radius);
+	background: var(--surface);
+}
+
+.dropdown-demo__dialog h3 {
+	flex-basis: 100%;
+	margin: 0;
+	font-size: 16px;
+}
+
+.dropdown-demo__unit {
+	flex: 1 1 20em;
+	margin: 0;
+}
+
+/* the form of the dialog: a text, and the drop-down of the units last, next to the footer */
+.dropdown-demo__unit-form {
+	display: grid;
+	gap: 12px;
+}
+
+.dropdown-demo__unit-form p {
+	margin: 0;
+}
+
+.dropdown-demo__unit-form label {
+	display: grid;
+	gap: 4px;
+	font-weight: 600;
+}
+
+.dropdown-demo__unit-form .antilia-dropdown {
+	width: 100%;
+	font-weight: normal;
+}

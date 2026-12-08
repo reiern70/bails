@@ -1,0 +1,4 @@
+/* The showcase's additions to Advanced Widgets' demo styles. */
+a.demo__code { text-decoration: none; }
+
+.index__link--coming .index__name { color: var(--muted); }

@@ -292,6 +292,10 @@ html.antilia-theme-bootstrap-dark {
 	box-shadow: var(--antilia-theme-shadow);
 }
 
+.index-group-widgets {
+	--group-colour: #0d9488;
+}
+
 .index-group-data {
 	--group-colour: #2563eb;
 }

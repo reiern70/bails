@@ -27,6 +27,7 @@ privacy = Kein Konto, kein Tracking: Von Ihnen wird nichts gespeichert außer ei
 # The examples, by category.
 examples-title = Alle Beispiele, nach Kategorie
 examples-lead = Die Beispiele aus dem Repository von Bails, live, auf Englisch, Spanisch, Französisch und Deutsch. Jeder Besucher bekommt seine eigene Kopie der Daten, die ab und zu neu beginnt. Zeigen Sie auf eines, um es zu sehen.
+category-widgets = Widgets
 category-data = Daten
 category-forms = Formulare
 category-layout = Layout
@@ -34,6 +35,7 @@ category-ajax = Ajax
 preview = So sieht es aus
 
 # What each example shows.
+example-showcase = Jedes Widget von antilia-widgets auf einer eigenen Seite, wie in der Demo von Advanced Widgets, mit seinem Code, in jedem Farbschema und Aussehen.
 example-crud = Die Produkte eines Ladens in SQLite: aufgelistet, gesucht, sortiert, seitenweise, angelegt, bearbeitet und gelöscht.
 example-people = Tausend Personen in einer Datentabelle, als JSON geladen, und dieselbe Tabelle, vom Server gerendert.
 example-guestbook = Nachrichten seitenweise und ein Formular, das sie prüft, mit eigenen Links zur Wahl der Sprache.

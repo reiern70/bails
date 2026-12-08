@@ -1,0 +1,464 @@
+//! The frame of every page, as Advanced Widgets' demo has it.
+
+use std::marker::PhantomData;
+
+use antilia_widgets::look::LOOK_ATTRIBUTE;
+use antilia_widgets::theme::BOOTSTRAP_MODE_ATTRIBUTE;
+use antilia_widgets::{
+    Aspect, Dialog, DialogSize, DialogState, Dropdown, Look, Notifications, Theme, ThemeChoice, bootstrap_mode,
+};
+use bails::cookie::Cookie;
+use bails::head::{HeadContext, HeadItem, HeadItems};
+use bails::model::{Constant, Lens};
+use bails::{
+    Component, ComponentExt, Container, EventContext, Head, Label, Language, Link, ListView, Markup, PageContext,
+    RenderContext, Result, Text, WithChildren, current, template,
+};
+use frameworks::{BOOTSTRAP, DAISYUI, Frameworks};
+use serde::{Deserialize, Serialize};
+use site_bar::{COOKIE, MAX_AGE, SiteIndex};
+
+use crate::catalog::{DEMOS, Demo, Status};
+use crate::style;
+
+#[template("frame.html")]
+pub struct FrameView;
+
+#[template("demo.html")]
+pub struct DemoView;
+
+/// The languages, each by its own name.
+pub const LANGUAGES: [(&str, &str); 4] = [
+    ("en", "English"),
+    ("de", "Deutsch"),
+    ("es", "Español"),
+    ("fr", "Français"),
+];
+
+/// What the frame keeps of a page.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Frame {
+    pub theme: Theme,
+    pub look: Look,
+    pub language: String,
+    pub runs_where: DialogState,
+    pub about: DialogState,
+}
+
+impl Frame {
+    pub fn of(cx: &PageContext<'_>) -> Frame {
+        let chosen = Chosen::of(cx);
+        Frame {
+            theme: chosen.theme,
+            look: chosen.look,
+            language: language_of(cx.language()),
+            ..Frame::default()
+        }
+    }
+}
+
+/// A page's state with a [`Frame`].
+pub trait Framed: Send + Sync + 'static {
+    fn frame(&self) -> &Frame;
+    fn frame_mut(&mut self) -> &mut Frame;
+}
+
+/// A part of the [`Frame`], as a lens.
+pub struct Part<S, T: 'static> {
+    get: fn(&Frame) -> &T,
+    get_mut: fn(&mut Frame) -> &mut T,
+    state: PhantomData<fn(&S)>,
+}
+
+pub fn part<S, T>(get: fn(&Frame) -> &T, get_mut: fn(&mut Frame) -> &mut T) -> Part<S, T> {
+    Part {
+        get,
+        get_mut,
+        state: PhantomData,
+    }
+}
+
+impl<S: Framed, T: 'static> Lens<S> for Part<S, T> {
+    type Target = T;
+
+    fn get<'s>(&self, state: &'s S) -> Option<&'s T> {
+        Some((self.get)(state.frame()))
+    }
+
+    fn get_mut<'s>(&self, state: &'s mut S) -> Option<&'s mut T> {
+        Some((self.get_mut)(state.frame_mut()))
+    }
+}
+
+/// The demo's own Teal theme, from `DemoTheme.css`.
+pub fn teal() -> Theme {
+    Theme::custom("teal", "demo-theme-teal", false).expect("Teal is a theme of the showcase's own")
+}
+
+pub fn themes() -> Vec<Theme> {
+    let mut themes = Theme::all();
+    themes.push(teal());
+    themes
+}
+
+pub fn bootstrap_antilia() -> Look {
+    Look::BOOTSTRAP
+        .with(Aspect::Color, Look::ANTILIA)
+        .with(Aspect::Size, Look::ANTILIA)
+}
+
+pub fn looks() -> Vec<Look> {
+    vec![Look::ANTILIA, Look::BOOTSTRAP, bootstrap_antilia(), Look::DAISYUI]
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Chosen {
+    pub theme: Theme,
+    pub look: Look,
+}
+
+impl Default for Chosen {
+    fn default() -> Self {
+        Chosen {
+            theme: Theme::BROWSER,
+            look: Look::ANTILIA,
+        }
+    }
+}
+
+impl Chosen {
+    /// Parses `<theme>.<look>`, a compound look's spaces as `+`.
+    pub fn parse(value: &str) -> Option<Chosen> {
+        let (theme, look) = value.split_once('.')?;
+        let look = look.replace('+', " ");
+        Some(Chosen {
+            theme: themes().into_iter().find(|known| known.name() == theme)?,
+            look: looks().into_iter().find(|known| known.name() == look)?,
+        })
+    }
+
+    pub fn value(&self) -> String {
+        format!("{}.{}", self.theme.name(), self.look.name().replace(' ', "+"))
+    }
+
+    /// The visitor's choice, from the cookie.
+    pub fn of(page: &PageContext<'_>) -> Chosen {
+        page.cookie(COOKIE).and_then(Chosen::parse).unwrap_or_default()
+    }
+}
+
+/// The showcase's language for `language`, English by default.
+fn language_of(language: &Language) -> String {
+    let tag = language.to_string();
+    let primary = tag.split('-').next().unwrap_or_default();
+    LANGUAGES
+        .iter()
+        .find(|(code, _)| *code == primary)
+        .map_or("en", |(code, _)| code)
+        .to_owned()
+}
+
+pub fn text(key: &str) -> String {
+    current::request()
+        .and_then(|request| request.text(key).ok())
+        .unwrap_or_else(|| key.to_owned())
+}
+
+/// The frame's type: dialogs are told by the children they fill.
+macro_rules! frame_view {
+    ($state:ty) => {
+        FrameView<
+            impl Component<$state>,
+            impl Component<$state>,
+            impl Component<$state>,
+            impl Component<$state>,
+            impl Component<$state>,
+            impl Component<$state>,
+            impl Component<$state>,
+            impl Component<$state>
+                + WithChildren<
+                    Children = frame_view::RunsWhere<
+                        impl Component<$state>
+                            + WithChildren<
+                                Children = frame_view::runs_where::Support<
+                                    impl Component<$state>,
+                                    impl Component<$state>,
+                                    impl Component<$state>,
+                                    impl Component<$state>,
+                                    impl Component<$state>,
+                                >,
+                            >,
+                    >,
+                >,
+        >
+    };
+}
+
+pub fn frame<S: Framed>() -> frame_view!(S) {
+    FrameView {
+        appearance: Appearance,
+        theme: ThemeChoice::updating(
+            part(|frame| &frame.theme, |frame| &mut frame.theme),
+            themes(),
+            chosen::<S>,
+        ),
+        look: Dropdown::new(part(|frame| &frame.look, |frame| &mut frame.look), |_: &S| looks())
+            .renderer((|look: &Look| look.name(), look_label))
+            .required()
+            .on_update("change", chosen::<S>),
+        language: Dropdown::new(part(|frame| &frame.language, |frame| &mut frame.language), |_: &S| {
+            LANGUAGES.iter().map(|(code, _)| (*code).to_owned()).collect::<Vec<_>>()
+        })
+        .renderer((|code: &String| code.clone(), |code: &String| own_name(code).to_owned()))
+        .required()
+        .on_update("change", chose_language::<S>),
+        runs_where_link: Link::new(open_runs_where::<S>),
+        version: Label::new(|_: &S| env!("CARGO_PKG_VERSION")),
+        notifications: Notifications::new().feedback(),
+        runs_where: Dialog::new(part(|frame| &frame.runs_where, |frame| &mut frame.runs_where))
+            .labelled_by("what-runs-where-title")
+            .width("1400px")
+            .with_children(frame_view::RunsWhere {
+                support: ListView::new(
+                    |_: &S| DEMOS.iter().map(|demo| demo.id).collect::<Vec<_>>(),
+                    |id: &'static str| {
+                        let demo = Demo::of(id).expect("a demo of the list");
+                        frame_view::runs_where::Support {
+                            link: Label::new(move |_: &S| Text::new(demo.name_key()))
+                                .set_attribute("href", Constant(link_of(demo))),
+                            category: Label::new(move |_: &S| Text::new(format!("category-{}", demo.category.key()))),
+                            bails: support(demo.path().is_some(), "supported", "coming"),
+                            without_javascript: support(demo.without_javascript(), "supported", "not-supported"),
+                            themes: support(demo.path().is_some(), "supported", "not-supported"),
+                        }
+                    },
+                ),
+            }),
+    }
+}
+
+pub fn open_runs_where<S: Framed>(state: &mut S, cx: &mut EventContext<'_>) {
+    state.frame_mut().runs_where.open(cx, "runs_where");
+}
+
+/// A demo's page, or its issue.
+pub fn link_of(demo: &Demo) -> String {
+    match demo.status {
+        Status::Shown { path, .. } => path.to_owned(),
+        Status::Coming { .. } => demo.issue_url().unwrap_or_default(),
+    }
+}
+
+fn support<S: Send + Sync + 'static>(yes: bool, supported: &'static str, not: &'static str) -> impl Component<S> {
+    let class = if yes {
+        "support support--yes"
+    } else {
+        "support support--no"
+    };
+    Label::new(move |_: &S| Text::new(if yes { supported } else { not })).set_attribute("class", Constant(class))
+}
+
+/// `look-<name>`, its spaces and colons as `-`.
+fn look_label(look: &Look) -> String {
+    let key = format!("look-{}", look.name().replace([' ', ':'], "-"));
+    text(&key)
+}
+
+fn own_name(code: &str) -> &'static str {
+    LANGUAGES
+        .iter()
+        .find(|(known, _)| *known == code)
+        .map_or("English", |(_, name)| name)
+}
+
+/// Keeps the theme and look in the site's cookie and reloads.
+fn chosen<S: Framed>(state: &mut S, cx: &mut EventContext<'_>) {
+    let frame = state.frame();
+    let chosen = Chosen {
+        theme: frame.theme.clone(),
+        look: frame.look,
+    };
+    let cookie = Cookie::new(COOKIE, chosen.value()).max_age(MAX_AGE);
+    let cookie = match cx.extension::<SiteIndex>().and_then(SiteIndex::cookie_domain) {
+        Some(domain) => cookie.domain(domain),
+        None => cookie,
+    };
+    if let Err(error) = cx.set_cookie(cookie) {
+        return cx.fail(error);
+    }
+    cx.add("");
+}
+
+/// Keeps the language and reloads.
+fn chose_language<S: Framed>(state: &mut S, cx: &mut EventContext<'_>) {
+    let language = Language::parse(&state.frame().language);
+    cx.set_language(language);
+    cx.add("");
+}
+
+/// Puts the theme and look on `<html>` and their sheets in the head.
+pub struct Appearance;
+
+impl<S: Framed> Component<S> for Appearance {
+    fn render(&self, _markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        let frame = state.frame();
+        cx.append_html_attribute("class", &frame.theme.classes(), " ")?;
+        cx.append_html_attribute("class", &frame.look.element_classes(), " ")?;
+        cx.html_attribute(LOOK_ATTRIBUTE, &frame.look.name())?;
+        if let Some(mode) = bootstrap_mode(Some(&frame.theme), Some(&frame.look)) {
+            cx.html_attribute(BOOTSTRAP_MODE_ATTRIBUTE, mode)?;
+        }
+        Ok(())
+    }
+
+    fn head(&self, state: &S, head: &mut Head<'_>) -> Result<()> {
+        let frame = state.frame();
+        for sheet in Theme::styles() {
+            head.style(sheet.url());
+        }
+        for sheet in Frameworks::styles(Some(&frame.theme), Some(&frame.look)) {
+            head.style(sheet.url());
+        }
+        for sheet in frame.look.styles() {
+            head.style(sheet.url());
+        }
+        for sheet in style::ALL {
+            head.style(sheet.url());
+        }
+        Ok(())
+    }
+}
+
+/// Puts Bootstrap's and daisyUI's sheets first, so the others win.
+pub fn frameworks_first(_cx: &HeadContext<'_>, head: &mut HeadItems) {
+    for sheet in [&DAISYUI, &BOOTSTRAP] {
+        let key = HeadItem::style(sheet.url()).key().into_owned();
+        if let Some(item) = head.remove(&key) {
+            head.insert_first(item);
+        }
+    }
+}
+
+/// A demo page's header and its dialog about the demo.
+#[expect(
+    clippy::type_complexity,
+    reason = "the frame and the dialog are told by the children they fill"
+)]
+pub fn demo<S: Framed>(
+    demo: &'static Demo,
+) -> DemoView<
+    frame_view!(S),
+    impl Component<S>,
+    impl Component<S>,
+    impl Component<S>,
+    impl Component<S>,
+    impl Component<S>,
+    impl Component<S>
+    + WithChildren<
+        Children = demo_view::About<
+            impl Component<S>,
+            impl Component<S> + WithChildren<Children = demo_view::about::Explanation<impl Component<S>>>,
+        >,
+    >,
+> {
+    DemoView {
+        layout: frame(),
+        previous: Step::before(demo),
+        next: Step::after(demo),
+        demo_title: Label::new(move |_: &S| Text::new(demo.name_key())),
+        about_open: Link::new(|state: &mut S, cx| state.frame_mut().about.open(cx, "about")),
+        code: Container::empty().set_attribute("href", Constant(demo.source_url().unwrap_or_default())),
+        about: Dialog::new(part(|frame| &frame.about, |frame| &mut frame.about))
+            .labelled_by("about-title")
+            .size(DialogSize::Medium)
+            .width("52em")
+            .with_children(demo_view::About {
+                about_title: Label::new(move |_: &S| Text::new(demo.name_key())),
+                explanation: ListView::new(
+                    move |_: &S| demo.explanation_keys(),
+                    |key: String| demo_view::about::Explanation {
+                        paragraph: Label::new(move |_: &S| Text::new(key.clone())),
+                    },
+                ),
+            }),
+    }
+}
+
+/// The link to the previous or next demo shown.
+struct Step {
+    demo: Option<&'static Demo>,
+    after: bool,
+}
+
+impl Step {
+    fn before(demo: &Demo) -> Step {
+        Step {
+            demo: demo.previous(),
+            after: false,
+        }
+    }
+
+    fn after(demo: &Demo) -> Step {
+        Step {
+            demo: demo.next(),
+            after: true,
+        }
+    }
+}
+
+impl<S> Component<S> for Step {
+    fn render(&self, markup: &Markup, _state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        let Some(demo) = self.demo else {
+            return Ok(());
+        };
+        let name = cx.text(&demo.name_key())?;
+        cx.set_attribute("href", demo.path().unwrap_or("/"));
+        cx.open_tag(markup);
+        let out = cx.out();
+        if self.after {
+            out.text(&name);
+            out.markup(" &rsaquo;");
+        } else {
+            out.markup("&lsaquo; ");
+            out.text(&name);
+        }
+        cx.close_tag(markup);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_choice_is_kept_as_the_site_keeps_it_with_the_showcases_own() {
+        for theme in themes() {
+            for look in looks() {
+                let chosen = Chosen {
+                    theme: theme.clone(),
+                    look,
+                };
+                let value = chosen.value();
+                assert!(
+                    value
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b".-+:".contains(&byte)),
+                    "{value}"
+                );
+                assert_eq!(Chosen::parse(&value), Some(chosen));
+            }
+        }
+        assert_eq!(
+            Chosen {
+                theme: teal(),
+                look: bootstrap_antilia()
+            }
+            .value(),
+            "teal.bootstrap+color:antilia+size:antilia"
+        );
+        assert_eq!(Chosen::parse("dark.bootstrap").unwrap().theme, Theme::DARK);
+        assert_eq!(Chosen::parse("nothing.antilia"), None);
+        assert_eq!(Chosen::parse("dark"), None);
+    }
+}

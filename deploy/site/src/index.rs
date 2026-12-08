@@ -81,6 +81,7 @@ macro_rules! previews {
 
 /// The previews of the examples, by name: light, then dark.
 static PREVIEWS: [(&str, Asset, Asset); EXAMPLES.len()] = previews!(
+    "showcase",
     "crud",
     "people",
     "guestbook",
