@@ -140,17 +140,122 @@ demo-partial-updates = Actualizaciones parciales
 demo-partial-updates-description = Un manejador cambia el estado de la página, y los componentes que nombra se vuelven a generar por Ajax, sin tocar el resto de la página.
 
 # De qué tratan las demos mostradas.
+demo-notifications-explanation-1 = Las Notifications de antilia-widgets muestran mensajes cortos como toasts, apilados en una esquina de la ventana o en el centro de su borde superior o inferior. Cada uno tiene una cabecera, con el icono de su tipo, un título y un botón que lo cierra, y un texto. Se queda hasta que el usuario lo cierra, o se va tras un tiempo, que una barra en su borde inferior cuenta hacia atrás, 5 segundos por defecto, mientras que los errores se quedan hasta cerrarlos; la cuenta espera mientras el puntero está sobre la notificación o el foco en ella, y Escape cierra la que tiene el foco. Hay cuatro tipos, éxito, error, advertencia e información, en los colores del tema.
+demo-notifications-explanation-2 = Elija una notificación en el primer formulario y muéstrela vía Ajax: un manejador llama con ella a notify_with. Los mensajes de feedback de la página se vuelven notificaciones también: guarde el segundo formulario sin nombre, y el error del campo obligatorio sale como una; con un nombre, lo hace success del manejador. Cada página de esta demo muestra así sus mensajes de feedback, con las Notifications de su marco.
+demo-notifications-explanation-3 = «Mostrar tras una redirección» guarda la notificación a través de una redirección a la página, cuyas Notifications la muestran al cargarse, como tras iniciar sesión en otro sitio y volver.
+demo-modal-dialog-explanation-1 = El Dialog de antilia-widgets muestra un panel de la página sobre ella, en los colores del tema: «Añadir miembro» y «Editar» abren en él el formulario de un miembro, «Eliminar» pide confirmación. Cancelar y Guardar están en el pie, a la derecha. Guardar vuelve a pintar el equipo vía Ajax, y lo dice en una notificación. La × de la esquina superior derecha cierra el diálogo, como Escape y Cancelar; un clic en la página oscurecida a su alrededor también lo cierra, una opción activada en el diálogo de un miembro.
+demo-modal-dialog-explanation-2 = Arrastre el título para mover el diálogo; un doble clic en él lo pliega a su título, y otro lo despliega, solo en el navegador. Mientras está abierto el foco se queda en él, Tab y Mayús+Tab recorren sus campos y botones, y al cerrarse el foco vuelve al botón que lo abrió. El formulario se valida en el servidor: el nombre y el correo obligatorios, el correo una dirección. Pruebe a guardarlo vacío: el diálogo sigue abierto, con sus campos marcados.
+demo-modal-dialog-explanation-3 = Bajo el equipo, «Opciones de un diálogo» fija lo que hace un diálogo antes de abrirlo: si Escape, la × de la esquina o un clic fuera lo cierran, si su título lo arrastra y lo pliega, y su tamaño, ajustado al contenido, pequeño, mediano o grande, o un ancho propio como 40em. Desactive Escape y la ×: Cerrar en el pie lo sigue cerrando. Abra desde él un diálogo anidado, y otro desde ese: cada uno se abre sobre el de abajo, toma Escape y el foco, y los devuelve al cerrarse.
+demo-double-submit-explanation-1 = Un formulario que emite facturas, en el que el servidor tarda un segundo en cada una. Haga lo que haga el usuario mientras trabaja, un formulario renderizado emite una factura: un doble clic, Intro pulsado dos veces sobre el botón, un segundo clic mientras el primero espera su turno, un clic en el botón justo al dejar el importe, cuyo cambio comprueba el servidor.
+demo-double-submit-explanation-2 = El velo: el cliente de Bails cubre la página mientras corre una petición, tras un momento, así que un segundo clic cae sobre el velo; y sus peticiones van de una en una, en orden, así que un clic en cola tras el cambio del importe lo espera.
+demo-double-submit-explanation-3 = El render gastado: cada render de una página admite un evento. Un segundo envío del mismo render, si falla el velo, un script que no cargó, un dispositivo lento, no emite nada: se responde como el primero. Una página no puede apagar aún su velo (#462), así que esta no tiene interruptores.
 demo-dropdown-explanation-1 = Dropdown y MultiDropdown de antilia-widgets son listas desplegables que se ven igual en todos los navegadores y toman los colores del tema. El servidor las dibuja; en el navegador, la lista se abre, se filtra y se recorre con el teclado sin ninguna petición al servidor. El select nativo sigue en la página, oculto, y guarda la elección, de modo que un formulario la envía como siempre y un manejador de su evento change recibe el aviso como con un select nativo.
 demo-dropdown-explanation-2 = Use las teclas de flecha para recorrer las opciones, Intro o Espacio para elegir y Escape para cerrar; escriba en el filtro, que una lista tiene a partir de ocho opciones, o siempre si se le pide. Una lista múltiple sigue abierta mientras se marcan opciones y muestra las elegidas como chips con una x que las quita. El texto bajo el formulario sigue cada elección por Ajax.
 demo-dropdown-explanation-3 = Los países más elegidos van primero, en un grupo propio, y los demás debajo. El botón bajo el formulario abre un diálogo modal que elige una unidad de medida de una lista larga de opciones largas en grupos, las pocas más usadas primero y las demás según lo que miden: la lista abierta llega sobre el pie del diálogo en vez de quedar cortada por su cuerpo, una opción larga ocupa varias líneas y el filtro oculta un grupo en el que no coincide ninguna opción.
 demo-date-picker-explanation-1 = El DatePicker de antilia-widgets toma una fecha, o una fecha con hora, de un calendario o escrita en su campo. El campo escribe la fecha como lo hace el idioma de la página, y la lee escrita así; el calendario nombra los meses y los días en ese idioma y empieza la semana por el primer día de la región; la hora tiene el reloj de la región, de 24 horas o de 12 con a. m. y p. m. El campo guarda el valor como texto ISO, que el formulario envía y el servidor convierte en un NaiveDate o un NaiveDateTime, comprobando los límites que el calendario respeta.
 demo-date-picker-explanation-2 = Abra el calendario con su botón. Las flechas mueven un día o una semana, Re Pág y Av Pág un mes, con Mayús un año, Intro elige y Escape cierra; el título muestra los meses del año, y luego los años. Elija otra configuración regional abajo para ver cómo los calendarios cambian su primer día de la semana y su reloj: el idioma de la página se mantiene. El texto que no es una fecha lo indica el servidor, y el texto bajo el formulario sigue cada cambio por Ajax.
 
+# Los mensajes de las comprobaciones de los formularios.
+required = '{ $label }' es obligatorio.
+too-long = '{ $label }' puede tener como mucho { $max } caracteres.
+not-an-email = '{ $input }' no es una dirección de correo válida.
+not-a-number = '{ $label }' debe ser un número.
+out-of-range = '{ $label }' debe estar entre { $min } y { $max }.
+
 # Lo que dicen los formularios de ambas demos.
 send = Enviar
 nothing = nada
 sent = Enviado: { $choices }
 disabled-title = Desactivado
+
+# La demo de las notificaciones.
+notifications-show-title = Mostrar una notificación
+notifications-feedback-title = Mensajes de feedback como notificaciones
+notifications-type = Tipo
+notifications-title = Título
+notifications-message = Mensaje
+notifications-position = Posición
+notifications-timeout = Duración
+notifications-show = Mostrar
+notifications-show-after-redirect = Mostrar tras una redirección
+notifications-name = Nombre
+notifications-save = Guardar
+notifications-saved = ¡Hola, { $name }! Su nombre se guardó.
+notifications-default-title = Guardado
+notifications-default-message = Los cambios se guardaron.
+notifications-type-success = Éxito
+notifications-type-error = Error
+notifications-type-warning = Advertencia
+notifications-type-info = Información
+notifications-position-top-left = Arriba a la izquierda
+notifications-position-top-center = Arriba al centro
+notifications-position-top-right = Arriba a la derecha
+notifications-position-bottom-left = Abajo a la izquierda
+notifications-position-bottom-center = Abajo al centro
+notifications-position-bottom-right = Abajo a la derecha
+notifications-timeout--1 = Por defecto: 5 segundos, errores hasta cerrarlos
+notifications-timeout-3000 = 3 segundos
+notifications-timeout-5000 = 5 segundos
+notifications-timeout-10000 = 10 segundos
+notifications-timeout-0 = Hasta cerrarla
+
+# La demo del diálogo modal.
+team-title = Equipo
+team-add = Añadir miembro
+team-new = Nuevo miembro
+team-edit-title = Editar a { $name }
+team-edit = Editar
+team-delete = Eliminar
+team-delete-title = Eliminar miembro
+team-delete-question = ¿Eliminar a { $name } del equipo?
+team-save = Guardar
+team-cancel = Cancelar
+team-name = Nombre
+team-email = Correo electrónico
+team-role = Rol
+team-actions = Acciones
+team-added = Se añadió a { $name }.
+team-saved = Se guardó a { $name }.
+team-deleted = Se eliminó a { $name }.
+team-gone = Ese miembro ya no existe.
+team-empty = El equipo no tiene miembros.
+team-full = El equipo tiene como mucho { $max } miembros: borre uno primero.
+role-developer = Desarrollo
+role-designer = Diseño
+role-tester = Pruebas
+role-manager = Gestión
+options-title = Opciones de un diálogo
+options-behavior = Qué lo cierra y lo mueve
+options-close-on-escape = Escape lo cierra
+options-close-button = Una × en la esquina lo cierra
+options-close-on-click = Un clic fuera lo cierra
+options-draggable = Su título lo arrastra
+options-foldable = Un doble clic en su título lo pliega
+options-size = Tamaño
+options-size-fit = Se ajusta al contenido
+options-size-small = Pequeño
+options-size-medium = Mediano
+options-size-large = Grande
+options-width = Ancho propio
+options-open = Abrir un diálogo
+dialog-title = Diálogo { $level }
+dialog-text = Este diálogo tiene las opciones elegidas arriba. Abra otro anidado en él: se abre sobre este y toma Escape y el foco hasta que se cierra. Sin Escape ni la ×, Cerrar en el pie lo sigue cerrando.
+dialog-deepest = Tres diálogos de profundidad, hasta donde llega esta demo. Ciérrelos uno a uno.
+dialog-nested = Abrir un diálogo anidado
+dialog-ok = Aceptar
+dialog-close = Cerrar
+
+# La demo de los envíos dobles.
+double-hint = Emitir una factura le lleva al servidor un segundo, comprobar un importe algo menos. Haga doble clic en «Emitir factura», pulse Intro dos veces sobre él, o cambie el importe y pulse el botón enseguida: cada vez se emite una sola factura.
+double-customer = Cliente
+double-customer-sample = Acme S.L.
+double-amount = Importe
+double-total = { $total } con IVA
+double-money = { $amount }
+double-issue = Emitir factura
+double-issued = Facturas emitidas
+double-none = Aún no se ha emitido ninguna factura.
+double-number = Número
 
 # La demo de la lista desplegable.
 single = Una elección

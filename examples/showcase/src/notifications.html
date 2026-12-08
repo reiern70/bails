@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head>
+<link rel="stylesheet" bails:asset="css/NotificationsPage.css">
+</bails:head>
+</head>
+<body>
+<bails:extend layout="demo.html">
+<div class="notifications-demo">
+<section>
+<h3><bails:message key="notifications-show-title">Show a notification</bails:message></h3>
+<form bails:id="show_form" class="notifications-demo__form">
+<label><bails:message key="notifications-type">Type</bails:message> <select bails:id="kind"></select></label>
+<label><bails:message key="notifications-title">Title</bails:message> <input type="text" bails:id="title"></label>
+<label class="notifications-demo__wide"><bails:message key="notifications-message">Message</bails:message> <textarea bails:id="message" rows="2"></textarea></label>
+<label><bails:message key="notifications-position">Position</bails:message> <select bails:id="position"></select></label>
+<label><bails:message key="notifications-timeout">Timeout</bails:message> <select bails:id="timeout"></select></label>
+<div class="notifications-demo__buttons">
+<button bails:id="show" class="notifications-demo__show ant-button ant-button--primary ant-button--medium"><bails:message key="notifications-show">Show</bails:message></button>
+<button bails:id="show_after_redirect" class="notifications-demo__show-after-redirect ant-button"><bails:message key="notifications-show-after-redirect">Show after a redirect</bails:message></button>
+</div>
+</form>
+</section>
+<section>
+<h3><bails:message key="notifications-feedback-title">Feedback messages as notifications</bails:message></h3>
+<form bails:id="save_form" class="notifications-demo__form">
+<label><bails:message key="notifications-name">Name</bails:message> <input type="text" bails:id="name"></label>
+<div class="notifications-demo__buttons">
+<button bails:id="save" class="notifications-demo__save ant-button"><bails:message key="notifications-save">Save</bails:message></button>
+</div>
+</form>
+</section>
+</div>
+</bails:extend>
+</body>
+</html>

@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head>
+<link rel="stylesheet" bails:asset="css/ModalDialogPage.css">
+</bails:head>
+</head>
+<body>
+<bails:extend layout="demo.html">
+<div class="team-demo">
+<div class="team-demo__toolbar">
+<h2 class="team-demo__title"><bails:message key="team-title">Team</bails:message></h2>
+<button type="button" class="ant-button ant-button--primary ant-button--small" bails:id="add"><bails:message key="team-add">Add member</bails:message></button>
+</div>
+<div bails:id="team" class="team-demo__scroll">
+<table class="team-demo__table">
+<thead>
+<tr>
+<th scope="col"><bails:message key="team-name">Name</bails:message></th>
+<th scope="col"><bails:message key="team-email">Email</bails:message></th>
+<th scope="col"><bails:message key="team-role">Role</bails:message></th>
+<th scope="col"><bails:message key="team-actions">Actions</bails:message></th>
+</tr>
+</thead>
+<tbody>
+<tr bails:id="members">
+<td bails:id="name" class="team-demo__name">Ada Lovelace</td>
+<td bails:id="email">ada@example.com</td>
+<td bails:id="role">Development</td>
+<td>
+<div class="team-demo__actions">
+<button type="button" class="ant-button ant-button--small" bails:id="edit"><bails:message key="team-edit">Edit</bails:message></button>
+<button type="button" class="ant-button ant-button--small" bails:id="delete"><bails:message key="team-delete">Delete</bails:message></button>
+</div>
+</td>
+</tr>
+</tbody>
+</table>
+<p bails:id="empty" class="team-demo__empty"><bails:message key="team-empty">The team has no members.</bails:message></p>
+</div>
+<form bails:id="options" class="dialog-options">
+<h2 class="team-demo__title"><bails:message key="options-title">Options of a dialog</bails:message></h2>
+<div class="dialog-options__groups">
+<fieldset>
+<legend><bails:message key="options-behavior">What closes and moves it</bails:message></legend>
+<label><input type="checkbox" bails:id="close_on_escape"> <bails:message key="options-close-on-escape">Escape closes it</bails:message></label>
+<label><input type="checkbox" bails:id="close_button"> <bails:message key="options-close-button">An × in the corner closes it</bails:message></label>
+<label><input type="checkbox" bails:id="close_on_click"> <bails:message key="options-close-on-click">A click around it closes it</bails:message></label>
+<label><input type="checkbox" bails:id="draggable"> <bails:message key="options-draggable">Its title drags it</bails:message></label>
+<label><input type="checkbox" bails:id="foldable"> <bails:message key="options-foldable">A double click on its title folds it</bails:message></label>
+</fieldset>
+<fieldset>
+<legend><bails:message key="options-size">Size</bails:message></legend>
+<div bails:id="size" class="dialog-options__sizes"></div>
+<label class="dialog-options__width"><bails:message key="options-width">Width of its own</bails:message> <input type="text" bails:id="width" size="8"></label>
+</fieldset>
+</div>
+<button type="button" class="ant-button ant-button--primary" bails:id="open"><bails:message key="options-open">Open a dialog</bails:message></button>
+</form>
+</div>
+<div bails:id="member_dialog">
+<div class="modal-dialog-header">
+<h1 id="member-dialog-title" bails:id="member_title" class="modal-dialog-title">New member</h1>
+<button type="button" class="modal-dialog-close">×</button>
+</div>
+<form class="modal-dialog-form" bails:id="member_form">
+<div class="antilia-scrollbar"><div class="modal-dialog-body">
+<div class="member-form">
+<label><bails:message key="team-name">Name</bails:message> <input type="text" bails:id="name" autocomplete="name"></label>
+<label><bails:message key="team-email">Email</bails:message> <input type="email" bails:id="email" autocomplete="email"></label>
+<label><bails:message key="team-role">Role</bails:message> <select bails:id="role"></select></label>
+</div>
+</div></div>
+<div class="modal-dialog-footer">
+<button type="button" class="ant-button ant-button--small" data-modal-close><bails:message key="team-cancel">Cancel</bails:message></button>
+<button class="ant-button ant-button--primary ant-button--small" bails:id="save"><bails:message key="team-save">Save</bails:message></button>
+</div>
+</form>
+</div>
+<div bails:id="delete_dialog">
+<div class="modal-dialog-header">
+<h1 id="delete-dialog-title" class="modal-dialog-title"><bails:message key="team-delete-title">Delete member</bails:message></h1>
+<button type="button" class="modal-dialog-close">×</button>
+</div>
+<div class="modal-dialog-body">
+<p bails:id="question">Delete Ada Lovelace from the team?</p>
+</div>
+<div class="modal-dialog-footer">
+<button type="button" class="ant-button ant-button--small" data-modal-close><bails:message key="team-cancel">Cancel</bails:message></button>
+<button type="button" class="ant-button ant-button--danger ant-button--small" bails:id="confirm"><bails:message key="team-delete">Delete</bails:message></button>
+</div>
+</div>
+<div bails:id="dialog_1">
+<div class="modal-dialog-header">
+<h1 id="dialog-1-title" bails:id="title" class="modal-dialog-title">Dialog 1</h1>
+<button type="button" class="modal-dialog-close" bails:id="cross">×</button>
+</div>
+<div class="modal-dialog-body">
+<p bails:id="text" class="dialog-options__text">This dialog has the options chosen above.</p>
+</div>
+<div class="modal-dialog-footer">
+<button type="button" class="ant-button ant-button--small" data-modal-close><bails:message key="dialog-close">Close</bails:message></button>
+<button type="button" class="ant-button ant-button--small" bails:id="nested"><bails:message key="dialog-nested">Open a nested dialog</bails:message></button>
+<button type="button" class="ant-button ant-button--primary ant-button--small" bails:id="ok"><bails:message key="dialog-ok">OK</bails:message></button>
+</div>
+<div bails:id="dialog_2">
+<div class="modal-dialog-header">
+<h1 id="dialog-2-title" bails:id="title" class="modal-dialog-title">Dialog 2</h1>
+<button type="button" class="modal-dialog-close" bails:id="cross">×</button>
+</div>
+<div class="modal-dialog-body">
+<p bails:id="text" class="dialog-options__text">This dialog has the options chosen above.</p>
+</div>
+<div class="modal-dialog-footer">
+<button type="button" class="ant-button ant-button--small" data-modal-close><bails:message key="dialog-close">Close</bails:message></button>
+<button type="button" class="ant-button ant-button--small" bails:id="nested"><bails:message key="dialog-nested">Open a nested dialog</bails:message></button>
+<button type="button" class="ant-button ant-button--primary ant-button--small" bails:id="ok"><bails:message key="dialog-ok">OK</bails:message></button>
+</div>
+<div bails:id="dialog_3">
+<div class="modal-dialog-header">
+<h1 id="dialog-3-title" bails:id="title" class="modal-dialog-title">Dialog 3</h1>
+<button type="button" class="modal-dialog-close" bails:id="cross">×</button>
+</div>
+<div class="modal-dialog-body">
+<p bails:id="text" class="dialog-options__text">Three dialogs deep, as deep as this demo goes.</p>
+</div>
+<div class="modal-dialog-footer">
+<button type="button" class="ant-button ant-button--small" data-modal-close><bails:message key="dialog-close">Close</bails:message></button>
+<button type="button" class="ant-button ant-button--primary ant-button--small" bails:id="ok"><bails:message key="dialog-ok">OK</bails:message></button>
+</div>
+</div>
+</div>
+</div>
+</bails:extend>
+</body>
+</html>

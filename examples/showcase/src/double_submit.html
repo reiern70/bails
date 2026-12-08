@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head>
+<link rel="stylesheet" bails:asset="css/DoubleSubmitPage.css">
+</bails:head>
+</head>
+<body>
+<bails:extend layout="demo.html">
+<div class="double-submit-demo">
+<p class="double-submit-demo__hint"><bails:message key="double-hint">Issuing an invoice takes the server a second.</bails:message></p>
+<form bails:id="form" class="double-submit-demo__form">
+<div class="double-submit-demo__field"><label for="invoice-customer"><bails:message key="double-customer">Customer</bails:message></label> <input type="text" id="invoice-customer" bails:id="customer"></div>
+<div class="double-submit-demo__field"><label for="invoice-amount"><bails:message key="double-amount">Amount</bails:message></label> <input type="text" inputmode="decimal" id="invoice-amount" bails:id="amount"> <span bails:id="total" class="double-submit-demo__total">145.20 with VAT</span></div>
+<div class="ant-button-bar"><button class="ant-button ant-button--primary ant-button--medium" bails:id="issue"><bails:message key="double-issue">Issue invoice</bails:message></button></div>
+</form>
+<section bails:id="issued" class="double-submit-demo__issued">
+<h3><bails:message key="double-issued">Invoices issued</bails:message></h3>
+<p bails:id="none" class="double-submit-demo__none"><bails:message key="double-none">No invoice issued yet.</bails:message></p>
+<table bails:id="table" class="double-submit-demo__invoices">
+<thead>
+<tr>
+<th scope="col"><bails:message key="double-number">Number</bails:message></th>
+<th scope="col"><bails:message key="double-customer">Customer</bails:message></th>
+<th scope="col"><bails:message key="double-amount">Amount</bails:message></th>
+</tr>
+</thead>
+<tbody>
+<tr bails:id="invoices">
+<td bails:id="number">1</td>
+<td bails:id="customer">Acme Ltd.</td>
+<td bails:id="amount" class="double-submit-demo__money">120.00</td>
+</tr>
+</tbody>
+</table>
+</section>
+</div>
+</bails:extend>
+</body>
+</html>

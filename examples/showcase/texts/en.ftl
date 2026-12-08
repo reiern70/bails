@@ -140,17 +140,122 @@ demo-partial-updates = Partial updates
 demo-partial-updates-description = A handler changes the page's state, and the components it names are rendered again by Ajax, the rest of the page untouched.
 
 # What the shown demos are about.
+demo-notifications-explanation-1 = The Notifications of antilia-widgets show short messages as toasts, stacked in a corner of the window or in the middle of its top or bottom edge. Each has a header, with the icon of its type, a title and a button closing it, and a text. It stays until the user closes it, or goes after a timeout, which a bar along its bottom counts down, 5 seconds by default, while errors stay until closed; the countdown waits while the pointer is over the notification or the focus in it, and Escape closes the one that has the focus. There are four types, success, error, warning and information, in the colors of the theme.
+demo-notifications-explanation-2 = Choose a notification in the first form and show it via Ajax: a handler calls notify_with with it. The page's feedback messages become notifications too: save the second form without a name, and the required field's error shows as one; with a name, the handler's success does. Every page of this demo shows its feedback messages this way, with the Notifications of its frame.
+demo-notifications-explanation-3 = «Show after a redirect» keeps the notification over a redirect to the page, whose Notifications show it once it loads, as after signing in elsewhere and coming back.
+demo-modal-dialog-explanation-1 = The Dialog of antilia-widgets shows a panel of the page over it, in the colors of the theme: «Add member» and «Edit» open the form of a member in it, «Delete» asks to confirm. Cancel and Save are in the footer, on the right. Saving repaints the team via Ajax, and says so in a notification. The × in the top right corner closes the dialog, as Escape and Cancel do; a click on the dimmed page around it closes it too, an option on for the member's dialog.
+demo-modal-dialog-explanation-2 = Drag the title to move the dialog; double-click it to fold the dialog to its title, and again to unfold it, in the browser alone. While it is open the focus stays in it, Tab and Shift+Tab going round its fields and buttons, and when it closes the focus goes back to the button that opened it. The form is validated on the server: the name and the email required, the email an address. Try saving it empty: the dialog stays open, its fields marked.
+demo-modal-dialog-explanation-3 = Below the team, «Options of a dialog» sets what a dialog does before opening it: whether Escape, the × in the corner or a click around it close it, whether its title drags and folds it, and its size, fitting its content, small, medium or large, or a width of its own such as 40em. Turn off Escape and the ×: Close in the footer still closes it. Open a nested dialog from it, and another from that one: each opens over the one below, takes Escape and the focus, and gives them back when it closes.
+demo-double-submit-explanation-1 = A form that issues invoices, where the server takes a second for each. Whatever the user does while it works, one rendered form issues one invoice: a double click, Enter pressed twice on the button, a second click while the first one waits its turn, a click on the button just as the amount, whose change the server checks, is left.
+demo-double-submit-explanation-2 = The veil: Bails' client covers the page while a request runs, after a moment, so a second click falls on the veil; and its requests go one at a time, in order, so a click queued behind the amount's change waits for it.
+demo-double-submit-explanation-3 = The spent render: each render of a page takes one event. A second submit of the same render, should the veil be missed, a script that did not load, a slow device, issues nothing: it is answered as the first was. A page cannot turn its veil off yet (#462), so this page has no switches.
 demo-dropdown-explanation-1 = Dropdown and MultiDropdown of antilia-widgets are drop-downs that look the same in every browser and take the colors of the theme. The server draws them; in the browser, the list opens, filters and is navigated with the keyboard without a request to the server. The native select stays in the page, hidden, and holds the choice, so a form posts it as always, and a handler of its change event is told as with a native select.
 demo-dropdown-explanation-2 = Use the arrow keys to move through the options, Enter or Space to choose and Escape to close; type into the filter, which a list gets from eight options on, or always when asked to. A multiple drop-down stays open while options are toggled and shows the chosen ones as chips in the theme's colors, each with an x removing it. The text below the form follows every choice via Ajax.
 demo-dropdown-explanation-3 = The countries chosen most come first, in a group of their own, and the others under them. The button below the form opens a modal dialog choosing a unit of measure from a long list of long options in groups, the few used most first and the others by what they measure: the open list reaches over the footer of the dialog rather than being cut by its body, a long option wraps onto more lines, and the filter hides a group none of whose options match.
 demo-date-picker-explanation-1 = The DatePicker of antilia-widgets takes a date, or a date with a time, from a calendar or typed into its field. The field writes the date as the page's language does, and reads it back typed so; the calendar names the months and the days in that language and starts the week on the first day of the region; the time has the region's clock, 24 hours or 12 with AM and PM. The input holds the value as ISO text, which the form posts and the server converts into a NaiveDate or a NaiveDateTime, checking the bounds the calendar keeps to.
 demo-date-picker-explanation-2 = Open the calendar with its button. The arrow keys move by a day or a week, Page Up and Page Down by a month, with Shift by a year, Enter chooses and Escape closes; the title shows the months of the year, and then the years. Choose another locale below to see the calendars change their first day of the week and their clock: the language of the page stays. Text that is no date is reported by the server, and the text below the form follows every change via Ajax.
 
+# The messages of the forms' checks.
+required = '{ $label }' is required.
+too-long = '{ $label }' can be at most { $max } characters long.
+not-an-email = '{ $input }' is not a valid email address.
+not-a-number = '{ $label }' must be a number.
+out-of-range = '{ $label }' must be between { $min } and { $max }.
+
 # What both demos' forms say.
 send = Send
 nothing = nothing
 sent = Sent: { $choices }
 disabled-title = Disabled
+
+# The Notifications demo.
+notifications-show-title = Show a notification
+notifications-feedback-title = Feedback messages as notifications
+notifications-type = Type
+notifications-title = Title
+notifications-message = Message
+notifications-position = Position
+notifications-timeout = Timeout
+notifications-show = Show
+notifications-show-after-redirect = Show after a redirect
+notifications-name = Name
+notifications-save = Save
+notifications-saved = Hello, { $name }! Your name was saved.
+notifications-default-title = Saved
+notifications-default-message = The changes were saved.
+notifications-type-success = Success
+notifications-type-error = Error
+notifications-type-warning = Warning
+notifications-type-info = Information
+notifications-position-top-left = Top left
+notifications-position-top-center = Top center
+notifications-position-top-right = Top right
+notifications-position-bottom-left = Bottom left
+notifications-position-bottom-center = Bottom center
+notifications-position-bottom-right = Bottom right
+notifications-timeout--1 = Default: 5 seconds, errors until closed
+notifications-timeout-3000 = 3 seconds
+notifications-timeout-5000 = 5 seconds
+notifications-timeout-10000 = 10 seconds
+notifications-timeout-0 = Until closed
+
+# The Modal Dialog demo.
+team-title = Team
+team-add = Add member
+team-new = New member
+team-edit-title = Edit { $name }
+team-edit = Edit
+team-delete = Delete
+team-delete-title = Delete member
+team-delete-question = Delete { $name } from the team?
+team-save = Save
+team-cancel = Cancel
+team-name = Name
+team-email = Email
+team-role = Role
+team-actions = Actions
+team-added = Added { $name }.
+team-saved = Saved { $name }.
+team-deleted = Deleted { $name }.
+team-gone = That member no longer exists.
+team-empty = The team has no members.
+team-full = The team has at most { $max } members: delete one first.
+role-developer = Development
+role-designer = Design
+role-tester = Testing
+role-manager = Management
+options-title = Options of a dialog
+options-behavior = What closes and moves it
+options-close-on-escape = Escape closes it
+options-close-button = An × in the corner closes it
+options-close-on-click = A click around it closes it
+options-draggable = Its title drags it
+options-foldable = A double click on its title folds it
+options-size = Size
+options-size-fit = Fits its content
+options-size-small = Small
+options-size-medium = Medium
+options-size-large = Large
+options-width = Width of its own
+options-open = Open a dialog
+dialog-title = Dialog { $level }
+dialog-text = This dialog has the options chosen above. Open another one nested in it: it opens over this one and takes Escape and the focus until it closes. Without Escape and the ×, Close in the footer still closes it.
+dialog-deepest = Three dialogs deep, as deep as this demo goes. Close them one by one.
+dialog-nested = Open a nested dialog
+dialog-ok = OK
+dialog-close = Close
+
+# The Double submits demo.
+double-hint = Issuing an invoice takes the server a second, checking an amount a little less. Double-click «Issue invoice», press Enter twice on it, or change the amount and click the button at once: each issues one invoice.
+double-customer = Customer
+double-customer-sample = Acme Ltd.
+double-amount = Amount
+double-total = { $total } with VAT
+double-money = { $amount }
+double-issue = Issue invoice
+double-issued = Invoices issued
+double-none = No invoice issued yet.
+double-number = Number
 
 # The Dropdown demo.
 single = One choice

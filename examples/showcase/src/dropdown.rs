@@ -7,7 +7,7 @@ use bails::{
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
-use crate::frame::{Frame, Framed, demo, text};
+use crate::frame::{Frame, Framed, demo, text, text_with};
 use crate::names::{self, COUNTRIES, LANGUAGES};
 use crate::units;
 
@@ -89,12 +89,6 @@ impl Dropdowns {
     }
 }
 
-fn text_with(key: &str, args: &Args) -> String {
-    bails::current::request()
-        .and_then(|request| request.text_with(key, args).ok())
-        .unwrap_or_else(|| key.to_owned())
-}
-
 fn skill_name(skill: &str) -> String {
     text(&format!("skill-{skill}"))
 }
@@ -127,10 +121,10 @@ impl Page for DropdownPage {
         })
     }
 
-    fn build(_state: &Dropdowns) -> Box<dyn Component<Dropdowns>> {
+    fn build(state: &Dropdowns) -> Box<dyn Component<Dropdowns>> {
         let sizes = |_: &Dropdowns| SIZES.map(str::to_owned).to_vec();
         Box::new(DropdownView {
-            layout: demo(Demo::shown_by("dropdown.rs")),
+            layout: demo(state.frame.notifications, Demo::shown_by("dropdown.rs")),
             form: Form::new(dropdown_view::Form {
                 size: Dropdown::new(bails::lens!(Dropdowns => size), sizes)
                     .required()

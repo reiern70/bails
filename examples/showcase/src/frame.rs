@@ -5,13 +5,14 @@ use std::marker::PhantomData;
 use antilia_widgets::look::LOOK_ATTRIBUTE;
 use antilia_widgets::theme::BOOTSTRAP_MODE_ATTRIBUTE;
 use antilia_widgets::{
-    Aspect, Dialog, DialogSize, DialogState, Dropdown, Look, Notifications, Theme, ThemeChoice, bootstrap_mode,
+    Aspect, Dialog, DialogSize, DialogState, Dropdown, Look, Notifications, Position, Theme, ThemeChoice,
+    bootstrap_mode,
 };
 use bails::cookie::Cookie;
 use bails::head::{HeadContext, HeadItem, HeadItems};
 use bails::model::{Constant, Lens};
 use bails::{
-    Component, ComponentExt, Container, EventContext, Head, Label, Language, Link, ListView, Markup, PageContext,
+    Args, Component, ComponentExt, Container, EventContext, Head, Label, Language, Link, ListView, Markup, PageContext,
     RenderContext, Result, Text, WithChildren, current, template,
 };
 use frameworks::{BOOTSTRAP, DAISYUI, Frameworks};
@@ -43,6 +44,7 @@ pub struct Frame {
     pub language: String,
     pub runs_where: DialogState,
     pub about: DialogState,
+    pub notifications: Position,
 }
 
 impl Frame {
@@ -164,6 +166,13 @@ pub fn text(key: &str) -> String {
         .unwrap_or_else(|| key.to_owned())
 }
 
+/// The text `key` with `args`, in the request's language.
+pub fn text_with(key: &str, args: &Args) -> String {
+    current::request()
+        .and_then(|request| request.text_with(key, args).ok())
+        .unwrap_or_else(|| key.to_owned())
+}
+
 /// The frame's type: dialogs are told by the children they fill.
 macro_rules! frame_view {
     ($state:ty) => {
@@ -194,7 +203,7 @@ macro_rules! frame_view {
     };
 }
 
-pub fn frame<S: Framed>() -> frame_view!(S) {
+pub fn frame<S: Framed>(notifications: Position) -> frame_view!(S) {
     FrameView {
         appearance: Appearance,
         theme: ThemeChoice::updating(
@@ -214,7 +223,7 @@ pub fn frame<S: Framed>() -> frame_view!(S) {
         .on_update("change", chose_language::<S>),
         runs_where_link: Link::new(open_runs_where::<S>),
         version: Label::new(|_: &S| env!("CARGO_PKG_VERSION")),
-        notifications: Notifications::new().feedback(),
+        notifications: Notifications::new().position(notifications).feedback(),
         runs_where: Dialog::new(part(|frame| &frame.runs_where, |frame| &mut frame.runs_where))
             .labelled_by("what-runs-where-title")
             .width("1400px")
@@ -345,6 +354,7 @@ pub fn frameworks_first(_cx: &HeadContext<'_>, head: &mut HeadItems) {
     reason = "the frame and the dialog are told by the children they fill"
 )]
 pub fn demo<S: Framed>(
+    notifications: Position,
     demo: &'static Demo,
 ) -> DemoView<
     frame_view!(S),
@@ -362,7 +372,7 @@ pub fn demo<S: Framed>(
     >,
 > {
     DemoView {
-        layout: frame(),
+        layout: frame(notifications),
         previous: Step::before(demo),
         next: Step::after(demo),
         demo_title: Label::new(move |_: &S| Text::new(demo.name_key())),

@@ -2,3 +2,5 @@
 a.demo__code { text-decoration: none; }
 
 .index__link--coming .index__name { color: var(--muted); }
+
+.dialog-options__sizes .bails-choice { display: flex; align-items: center; gap: 0.45em; }

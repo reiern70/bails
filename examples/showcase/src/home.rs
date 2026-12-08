@@ -51,9 +51,9 @@ impl Page for HomePage {
         })
     }
 
-    fn build(_home: &Home) -> Box<dyn Component<Home>> {
+    fn build(home: &Home) -> Box<dyn Component<Home>> {
         Box::new(HomeView {
-            layout: frame(),
+            layout: frame(home.frame.notifications),
             runs_where_open: Link::new(open_runs_where::<Home>),
             demo_count: Label::new(|_: &Home| Demo::shown().count()),
             look_count: Label::new(|_: &Home| looks().len()),

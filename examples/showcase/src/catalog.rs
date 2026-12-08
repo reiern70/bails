@@ -91,6 +91,19 @@ pub const REPOSITORY: &str = "https://github.com/reiern70/bails";
 /// The issue of the showcase itself.
 const SHOWCASE: u32 = 449;
 
+/// A shown demo that needs JavaScript.
+const fn scripted(id: &'static str, category: Category, path: &'static str, source: &'static str) -> Demo {
+    Demo {
+        id,
+        category,
+        status: Status::Shown {
+            path,
+            source,
+            without_javascript: false,
+        },
+    }
+}
+
 const fn shown(id: &'static str, category: Category, path: &'static str, source: &'static str) -> Demo {
     Demo {
         id,
@@ -121,7 +134,12 @@ pub const DEMOS: [Demo; 40] = [
     coming("tree-grid", Category::Data, 416),
     coming("master-detail", Category::Data, SHOWCASE),
     coming("progress-bar", Category::Feedback, 401),
-    coming("notifications", Category::Feedback, SHOWCASE),
+    scripted(
+        "notifications",
+        Category::Feedback,
+        "/notifications",
+        "notifications.rs",
+    ),
     coming("popovers", Category::Feedback, 402),
     shown("dropdown", Category::Forms, "/dropdown", "dropdown.rs"),
     coming("autocomplete", Category::Forms, SHOWCASE),
@@ -135,14 +153,14 @@ pub const DEMOS: [Demo; 40] = [
     coming("rich-text-editor", Category::Forms, 422),
     coming("ckeditor", Category::Forms, 423),
     coming("wizard", Category::Forms, SHOWCASE),
-    coming("double-submit", Category::Forms, SHOWCASE),
+    shown("double-submit", Category::Forms, "/double-submit", "double_submit.rs"),
     coming("scrollbar", Category::Layout, 329),
     coming("split-panel", Category::Layout, 115),
     coming("resizable", Category::Layout, 417),
     coming("tabs", Category::Layout, SHOWCASE),
     coming("menus", Category::Layout, SHOWCASE),
     coming("breadcrumbs", Category::Layout, 117),
-    coming("modal-dialog", Category::Layout, SHOWCASE),
+    shown("modal-dialog", Category::Layout, "/modal-dialog", "modal_dialog.rs"),
     coming("desktop", Category::Layout, 418),
     coming("theme-editor", Category::Themes, SHOWCASE),
     coming("looks", Category::Themes, SHOWCASE),
@@ -187,6 +205,9 @@ impl Demo {
     /// The keys of the paragraphs of the demo's explanation.
     pub fn explanation_keys(&self) -> Vec<String> {
         let paragraphs = match self.id {
+            "notifications" => 3,
+            "modal-dialog" => 3,
+            "double-submit" => 3,
             "dropdown" => 3,
             "date-picker" => 2,
             _ => 0,
@@ -275,12 +296,16 @@ mod tests {
 
     #[test]
     fn the_shown_demos_link_each_other_in_their_order() {
+        let notifications = Demo::of("notifications").unwrap();
         let dropdown = Demo::of("dropdown").unwrap();
         let date_picker = Demo::of("date-picker").unwrap();
-        assert_eq!(dropdown.previous(), None);
+        let modal_dialog = Demo::of("modal-dialog").unwrap();
+        assert_eq!(notifications.previous(), None);
+        assert_eq!(notifications.next(), Some(dropdown));
+        assert_eq!(dropdown.previous(), Some(notifications));
         assert_eq!(dropdown.next(), Some(date_picker));
         assert_eq!(date_picker.previous(), Some(dropdown));
-        assert_eq!(date_picker.next(), None);
+        assert_eq!(modal_dialog.next(), None);
         assert_eq!(Demo::shown_by("date_picker.rs"), date_picker);
         assert_eq!(
             dropdown.source_url().as_deref(),

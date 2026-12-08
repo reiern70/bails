@@ -3946,6 +3946,7 @@ dependencies = [
  "favicon",
  "frameworks",
  "http",
+ "rust_decimal",
  "serde",
  "site-bar",
  "tokio",

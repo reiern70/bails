@@ -8,7 +8,7 @@ use chrono::{Days, Months, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta};
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
-use crate::frame::{Frame, Framed, demo, text};
+use crate::frame::{Frame, Framed, demo, text, text_with};
 
 #[template("date_picker.html")]
 pub struct DatePickerView;
@@ -96,12 +96,6 @@ impl Dates {
     }
 }
 
-fn text_with(key: &str, args: &Args) -> String {
-    bails::current::request()
-        .and_then(|request| request.text_with(key, args).ok())
-        .unwrap_or_else(|| key.to_owned())
-}
-
 /// The date and time pickers' page.
 pub struct DatePickerPage;
 
@@ -124,7 +118,7 @@ impl Page for DatePickerPage {
         let localized = move |options: &mut antilia_widgets::DatePickerOptions| options.locale.clone_from(&locale);
         let in_locale = || localized.clone();
         Box::new(DatePickerView {
-            layout: demo(Demo::shown_by("date_picker.rs")),
+            layout: demo(dates.frame.notifications, Demo::shown_by("date_picker.rs")),
             form: Form::new(date_picker_view::Form {
                 born: DatePicker::new(bails::lens!(Dates => born))
                     .max(today)
