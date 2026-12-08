@@ -33,6 +33,21 @@ antilia-dropdown-no-match = No matches
 antilia-dropdown-more = +{ $count } more
 antilia-dropdown-remove = Remove { $choice }
 
+
+## The palette (#403).
+
+# The titles of the lists, the labels of the buttons, the placeholder of the filter and the text of an empty list.
+antilia-palette-available-title = Available
+antilia-palette-selected-title = Selected
+antilia-palette-add = Add
+antilia-palette-add-all = Add all
+antilia-palette-remove = Remove
+antilia-palette-remove-all = Remove all
+antilia-palette-up = Move up
+antilia-palette-down = Move down
+antilia-palette-filter = Filter…
+antilia-palette-empty = Nothing here
+
 ## The date picker (#64).
 
 # The symbols of the day, month, year, hour and minute, apart by spaces, of which the empty field's text is made.
