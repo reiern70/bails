@@ -173,9 +173,14 @@ pub const DEMOS: [Demo; 40] = [
     shown("links", Category::Basics, "/links", "links.rs"),
     shown("forms", Category::Basics, "/forms", "forms.rs"),
     shown("validation", Category::Basics, "/validation", "validation.rs"),
-    coming("lists", Category::Basics, SHOWCASE),
-    coming("panels", Category::Basics, SHOWCASE),
-    coming("partial-updates", Category::Basics, SHOWCASE),
+    shown("lists", Category::Basics, "/lists", "lists.rs"),
+    shown("panels", Category::Basics, "/panels", "panels.rs"),
+    scripted(
+        "partial-updates",
+        Category::Basics,
+        "/partial-updates",
+        "partial_updates.rs",
+    ),
 ];
 
 impl Demo {
@@ -228,6 +233,9 @@ impl Demo {
             "links" => 2,
             "forms" => 2,
             "validation" => 2,
+            "lists" => 2,
+            "panels" => 2,
+            "partial-updates" => 2,
             _ => 0,
         };
         (1..=paragraphs)
@@ -333,7 +341,8 @@ mod tests {
         assert_eq!(theme_editor.next(), Some(looks));
         assert_eq!(looks.next(), Some(labels));
         assert_eq!(labels.previous(), Some(looks));
-        assert_eq!(validation.next(), None);
+        assert_eq!(validation.next(), Demo::of("lists"));
+        assert_eq!(Demo::of("partial-updates").unwrap().next(), None);
         assert_eq!(Demo::shown_by("date_picker.rs"), date_picker);
         assert_eq!(
             dropdown.source_url().as_deref(),
