@@ -27,6 +27,14 @@ pub struct Contract {
 pub struct Part {
     /// Its name.
     pub name: String,
+    /// What finds it in the element of the part it is in.
+    #[serde(default)]
+    #[allow(dead_code)]
+    pub selector: String,
+    /// The part it is in; the root's when `None`.
+    #[serde(default, rename = "in")]
+    #[allow(dead_code)]
+    pub within: Option<String>,
     /// Its attributes, by their names.
     #[serde(default)]
     pub attributes: BTreeMap<String, Attribute>,
@@ -117,6 +125,59 @@ pub fn check(contract: &Contract, state: &str, name: &str, html: &str, selector:
         }
     }
     problems
+}
+
+/// What in the element `selector` finds in the page `html` breaks the contract's parts `names`, which are optional
+/// parts no fixture of Bails' holds whole: each found in the part it is in, with the attributes its rules take.
+#[allow(dead_code)]
+pub fn parts(contract: &Contract, names: &[&str], html: &str, selector: &str) -> Vec<String> {
+    let page = Html::parse_document(html);
+    let Some(root) = page.select(&Selector::parse(selector).expect("a selector")).next() else {
+        return vec![format!("the page has no {selector}")];
+    };
+    let mut problems = Vec::new();
+    for name in names {
+        let Some(part) = contract.parts.iter().find(|part| part.name == *name) else {
+            problems.push(format!("{} has no part {name}", contract.widget));
+            continue;
+        };
+        let found = found(contract, part, root);
+        if found.is_empty() {
+            problems.push(format!("the page has no {name}"));
+        }
+        for element in found {
+            problems.extend(attributes(part, element));
+        }
+    }
+    problems.dedup();
+    problems
+}
+
+/// The elements of `part` in `root`, each in an element of the part it is in.
+#[allow(dead_code)]
+fn found<'a>(contract: &Contract, part: &Part, root: ElementRef<'a>) -> Vec<ElementRef<'a>> {
+    let selector = Selector::parse(&part.selector).unwrap_or_else(|_| panic!("{}: {}", part.name, part.selector));
+    let Some(within) = &part.within else {
+        return if selector.matches(&root) {
+            vec![root]
+        } else {
+            root.select(&selector).collect()
+        };
+    };
+    let parent = contract
+        .parts
+        .iter()
+        .find(|each| each.name == *within)
+        .unwrap_or_else(|| panic!("{} is in no part {within}", part.name));
+    let mut elements = Vec::new();
+    for each in found(contract, parent, root) {
+        for element in each.select(&selector) {
+            if !elements.contains(&element) {
+                elements.push(element);
+            }
+        }
+    }
+    elements
 }
 
 /// The name of an element in messages.

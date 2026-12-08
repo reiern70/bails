@@ -914,11 +914,6 @@ where
         let data = (self.rows)(state);
         let cells = self.cells(markup, extras, cx)?;
         let look = self.look.get(state, cx);
-        // The content is written apart first, as it reads the texts and the links of the context.
-        let page = std::mem::take(cx.out());
-        let written = self.content(&id, &cells, data, kept, extras, &look, state, cx);
-        let content = std::mem::replace(cx.out(), page).into_string();
-        written?;
         cx.append_attribute("class", &look.classes(&[Part::TABLE]), " ");
         if let Some(extras) = extras {
             cx.append_attribute("class", extras.class, " ");
@@ -928,8 +923,9 @@ where
             let url = cx.event_url(ACTION_EVENT);
             cx.set_attribute(format!("{EVENT_ATTRIBUTE_PREFIX}{ACTION_EVENT}"), &url);
         }
+        // The table's element first, which an Ajax update finds by its id, then its content and the children in it.
         cx.open_tag(markup);
-        cx.out().trusted(&TrustedHtml::trust(content));
+        self.content(&id, &cells, data, kept, extras, &look, state, cx)?;
         cx.close_tag(markup);
         Ok(())
     }
