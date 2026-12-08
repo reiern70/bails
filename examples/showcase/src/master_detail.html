@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head>
+<link rel="stylesheet" bails:asset="css/MasterDetailPage.css">
+</bails:head>
+</head>
+<body>
+<bails:extend layout="demo.html">
+<div class="master-detail">
+<form bails:id="options" class="master-detail__options">
+<label><bails:message key="master-detail-width">Width</bails:message> <select bails:id="width"></select></label>
+<label><bails:message key="master-detail-layout">Layout</bails:message> <select bails:id="layout"></select></label>
+</form>
+<div bails:id="table_styles"></div>
+<div bails:id="tables" class="master-detail__tables">
+<section class="master-detail__table">
+<h2 class="master-detail__title"><bails:message key="master-detail-countries">Countries</bails:message></h2>
+<table bails:id="countries" class="ant-dataview" cellspacing="0">
+<td bails:id="choose"><a role="button" class="ant-button ant-button--small" data-dt-action="choose" aria-pressed="{{chosen}}" aria-label="{{show}}"><bails:message key="master-detail-show">Users</bails:message></a></td>
+<td bails:id="name">{{name}}</td>
+<td bails:id="code">{{code}}</td>
+<td bails:id="users">{{users}}</td>
+</table>
+</section>
+<section class="master-detail__table">
+<h2 class="master-detail__title" bails:id="users_title">All users</h2>
+<table bails:id="users" class="ant-data-table ant-dataview"></table>
+</section>
+</div>
+</div>
+</bails:extend>
+</body>
+</html>

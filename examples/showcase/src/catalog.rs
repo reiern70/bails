@@ -88,9 +88,6 @@ pub struct Demo {
 /// The repository.
 pub const REPOSITORY: &str = "https://github.com/reiern70/bails";
 
-/// The issue of the showcase itself.
-const SHOWCASE: u32 = 449;
-
 /// A shown demo that needs JavaScript.
 const fn scripted(id: &'static str, category: Category, path: &'static str, source: &'static str) -> Demo {
     Demo {
@@ -132,7 +129,7 @@ pub const DEMOS: [Demo; 40] = [
     coming("json-infinite-list", Category::Data, 116),
     coming("tree", Category::Data, 114),
     coming("tree-grid", Category::Data, 416),
-    coming("master-detail", Category::Data, SHOWCASE),
+    scripted("master-detail", Category::Data, "/master-detail", "master_detail.rs"),
     coming("progress-bar", Category::Feedback, 401),
     scripted(
         "notifications",
@@ -217,6 +214,7 @@ impl Demo {
         let paragraphs = match self.id {
             "json-grid" => 3,
             "bean-grid" => 2,
+            "master-detail" => 2,
             "notifications" => 3,
             "modal-dialog" => 3,
             "double-submit" => 3,
@@ -337,8 +335,10 @@ mod tests {
         let bean_grid = Demo::of("bean-grid").unwrap();
         assert_eq!(json_grid.previous(), None);
         assert_eq!(json_grid.next(), Some(bean_grid));
-        assert_eq!(bean_grid.next(), Some(notifications));
-        assert_eq!(notifications.previous(), Some(bean_grid));
+        let master_detail = Demo::of("master-detail").unwrap();
+        assert_eq!(bean_grid.next(), Some(master_detail));
+        assert_eq!(master_detail.next(), Some(notifications));
+        assert_eq!(notifications.previous(), Some(master_detail));
         assert_eq!(notifications.next(), Some(dropdown));
         assert_eq!(dropdown.previous(), Some(notifications));
         assert_eq!(dropdown.next(), Some(autocomplete));
@@ -356,8 +356,8 @@ mod tests {
             Some("https://github.com/reiern70/bails/blob/main/examples/showcase/src/dropdown.rs")
         );
         assert_eq!(
-            Demo::of("master-detail").unwrap().issue_url().as_deref(),
-            Some("https://github.com/reiern70/bails/issues/449")
+            Demo::of("tree").unwrap().issue_url().as_deref(),
+            Some("https://github.com/reiern70/bails/issues/114")
         );
     }
 }

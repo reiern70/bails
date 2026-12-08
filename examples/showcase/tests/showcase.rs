@@ -12,9 +12,9 @@ use http_body_util::BodyExt;
 use showcase::catalog::{Category, DEMOS, Demo, Status};
 use showcase::{
     AutocompletePage, BeanGridPage, DatePickerPage, DoubleSubmitPage, DownloadsPage, DropdownPage, FormsPage, HomePage,
-    JsonGridPage, LANGUAGES, LabelsPage, LinksPage, ListsPage, LooksPage, LooksParams, MenusPage, ModalDialogPage,
-    NotificationsPage, PanelsPage, PartialUpdatesPage, Place, ResumableUploadPage, TabsPage, ThemeEditorPage,
-    UploadPage, ValidationPage, WizardPage, app, texts,
+    JsonGridPage, LANGUAGES, LabelsPage, LinksPage, ListsPage, LooksPage, LooksParams, MasterDetailPage, MenusPage,
+    ModalDialogPage, NotificationsPage, PanelsPage, PartialUpdatesPage, Place, ResumableUploadPage, TabsPage,
+    ThemeEditorPage, UploadPage, ValidationPage, WizardPage, app, texts,
 };
 use site_bar::COOKIE;
 use tower_service::Service;
@@ -135,6 +135,7 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
         [
             "json-grid",
             "bean-grid",
+            "master-detail",
             "notifications",
             "dropdown",
             "autocomplete",
@@ -188,7 +189,7 @@ async fn the_home_page_lists_every_demo_by_category() {
         }
     }
     tester
-        .assert_text("demo_count", "23")
+        .assert_text("demo_count", "24")
         .assert_text("look_count", "4")
         .assert_text("theme_count", "12")
         .assert_contains("<span class=\"index__name\">Dropdown</span>")
@@ -372,8 +373,8 @@ async fn a_demo_links_its_neighbours_and_its_code_and_tells_what_it_is_about() {
 
     let tester = toasts().await;
     tester
-        .assert_attribute("previous", "href", "/bean-dynamic-data-table")
-        .assert_text("previous", "‹ Bean Grid");
+        .assert_attribute("previous", "href", "/master-detail")
+        .assert_text("previous", "‹ Master and Detail");
     let tester = team().await;
     tester
         .assert_attribute("next", "href", "/theme-editor")
@@ -2320,4 +2321,73 @@ async fn the_bean_grid_renders_each_cell_as_a_component_and_edits_in_its_dialogs
     tester.click("delete_dialog:confirm").await;
     assert!(notifications(&tester).contains("Ottilie Beangrid was deleted."));
     assert!(bean_keys(&tester).is_empty());
+}
+
+/// The keys of the rows Bails' table of the master and detail page shows, in their order.
+fn resident_keys(tester: &Tester) -> Vec<u32> {
+    const ROW: &str = "bails:path=\"tables:users:rows:";
+    let html = tester.html();
+    html.match_indices(ROW)
+        .filter_map(|(at, _)| {
+            let rest = &html[at + ROW.len()..];
+            rest[..rest.find('"').expect("the path ends")].parse().ok()
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn the_master_shows_the_users_of_the_country_chosen_in_the_detail_and_all_again() {
+    let mut tester = showcase();
+    tester.start::<MasterDetailPage>(()).await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_text("tables:users_title", "All users")
+        .assert_contains("Showing 1 to 10 of 12")
+        .assert_contains("aria-label=\"Show the users in Canada\"");
+    assert_eq!(resident_keys(&tester).len(), 10);
+
+    tester
+        .fire_with("tables:countries", ACTION_EVENT, &[("action", "choose"), ("key", "CA")])
+        .await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_text("tables:users_title", "Users in Canada")
+        .assert_contains("aria-pressed=\"true\"");
+    let canadians = resident_keys(&tester);
+    assert_eq!(canadians.len(), 10);
+    tester.assert_text(&format!("tables:users:rows:{}:number", canadians[0]), "1");
+
+    tester
+        .fire_with("tables:countries", ACTION_EVENT, &[("action", "choose"), ("key", "CA")])
+        .await;
+    tester
+        .assert_text("tables:users_title", "All users")
+        .assert_not_contains("aria-pressed=\"true\"");
+
+    tester
+        .fire_with("tables:countries", ACTION_EVENT, &[("action", "choose"), ("key", "XX")])
+        .await;
+    tester.assert_status(StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn the_master_and_detail_take_the_width_and_the_layout_chosen() {
+    let mut tester = showcase();
+    tester.start::<MasterDetailPage>(()).await;
+    tester.assert_attribute(
+        "tables",
+        "class",
+        "master-detail__tables master-detail--stacked master-detail--parent",
+    );
+    tester
+        .form("options")
+        .select("layout", "sideBySide")
+        .select("width", "content")
+        .submit()
+        .await;
+    tester.assert_attribute(
+        "tables",
+        "class",
+        "master-detail__tables master-detail--sideBySide master-detail--content",
+    );
 }

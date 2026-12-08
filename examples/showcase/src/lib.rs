@@ -17,6 +17,7 @@ mod labels;
 mod links;
 mod lists;
 mod looks;
+mod master_detail;
 mod menus;
 mod modal_dialog;
 mod names;
@@ -54,6 +55,7 @@ pub use labels::LabelsPage;
 pub use links::LinksPage;
 pub use lists::ListsPage;
 pub use looks::{LooksPage, LooksParams};
+pub use master_detail::MasterDetailPage;
 pub use menus::{MenusPage, Place};
 pub use modal_dialog::ModalDialogPage;
 pub use notifications::NotificationsPage;
@@ -190,6 +192,10 @@ pub fn texts() -> Texts {
         .add_template("bean_grid", "de", include_str!("../texts/de/bean_grid.ftl"))
         .add_template("bean_grid", "es", include_str!("../texts/es/bean_grid.ftl"))
         .add_template("bean_grid", "fr", include_str!("../texts/fr/bean_grid.ftl"))
+        .add_template("master_detail", "en", include_str!("../texts/en/master_detail.ftl"))
+        .add_template("master_detail", "de", include_str!("../texts/de/master_detail.ftl"))
+        .add_template("master_detail", "es", include_str!("../texts/es/master_detail.ftl"))
+        .add_template("master_detail", "fr", include_str!("../texts/fr/master_detail.ftl"))
         .add_template("contact_card", "en", include_str!("../texts/en/contact_card.ftl"))
         .add_template("contact_card", "de", include_str!("../texts/de/contact_card.ftl"))
         .add_template("contact_card", "es", include_str!("../texts/es/contact_card.ftl"))
@@ -211,6 +217,7 @@ pub fn builder(mode: Mode) -> AppBuilder {
         .mount::<HomePage>("/")
         .mount::<JsonGridPage>("/dynamic-data-table")
         .mount::<BeanGridPage>("/bean-dynamic-data-table")
+        .mount::<MasterDetailPage>("/master-detail")
         .mount::<WizardPage>("/wizard")
         .mount::<DoubleSubmitPage>("/double-submit")
         .mount::<ModalDialogPage>("/modal-dialog")

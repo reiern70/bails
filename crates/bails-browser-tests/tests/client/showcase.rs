@@ -653,3 +653,20 @@ async fn the_bean_grid_edits_a_user_from_the_link_of_their_last_name() {
     .await;
     assert!(browser.take_violations().is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_master_shows_a_countrys_users_and_the_tables_go_side_by_side() {
+    let (_server, browser, tab) = page("/master-detail").await;
+    tab.click("[data-dt-action='choose'][aria-label='Show the users in Japan']")
+        .await;
+    tab.wait_for(
+        "document.querySelectorAll('.master-detail__title')[1].textContent === 'Users in Japan' && \
+         document.querySelector(\"[aria-label='Show the users in Japan']\").getAttribute('aria-pressed') === 'true'",
+    )
+    .await;
+    choose(&tab, "options:layout", "side by side").await;
+    tab.wait_for("document.getElementById('bails-tables').classList.contains('master-detail--sideBySide')")
+        .await;
+    assert!(browser.take_violations().is_empty());
+}
