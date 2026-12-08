@@ -10,8 +10,9 @@ use http_body_util::BodyExt;
 use showcase::catalog::{Category, DEMOS, Demo, Status};
 use showcase::{
     AutocompletePage, DatePickerPage, DoubleSubmitPage, DownloadsPage, DropdownPage, FormsPage, HomePage, LANGUAGES,
-    LabelsPage, LinksPage, LooksPage, LooksParams, MenusPage, ModalDialogPage, NotificationsPage, Place,
-    ResumableUploadPage, TabsPage, ThemeEditorPage, UploadPage, ValidationPage, WizardPage, app, texts,
+    LabelsPage, LinksPage, ListsPage, LooksPage, LooksParams, MenusPage, ModalDialogPage, NotificationsPage,
+    PanelsPage, PartialUpdatesPage, Place, ResumableUploadPage, TabsPage, ThemeEditorPage, UploadPage, ValidationPage,
+    WizardPage, app, texts,
 };
 use site_bar::COOKIE;
 use tower_service::Service;
@@ -147,7 +148,10 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
             "labels",
             "links",
             "forms",
-            "validation"
+            "validation",
+            "lists",
+            "panels",
+            "partial-updates"
         ]
     );
 }
@@ -180,7 +184,7 @@ async fn the_home_page_lists_every_demo_by_category() {
         }
     }
     tester
-        .assert_text("demo_count", "18")
+        .assert_text("demo_count", "21")
         .assert_text("look_count", "4")
         .assert_text("theme_count", "12")
         .assert_contains("<span class=\"index__name\">Dropdown</span>")
@@ -378,6 +382,11 @@ async fn a_demo_links_its_neighbours_and_its_code_and_tells_what_it_is_about() {
     tester.start::<ValidationPage>(()).await;
     tester
         .assert_attribute("previous", "href", "/forms")
+        .assert_attribute("next", "href", "/lists");
+    let mut tester = showcase();
+    tester.start::<PartialUpdatesPage>(()).await;
+    tester
+        .assert_attribute("previous", "href", "/panels")
         .assert_not_contains("bails:path=\"next\"");
 }
 
@@ -1955,4 +1964,162 @@ async fn a_field_is_checked_as_it_is_typed_and_the_form_by_its_own_rules() {
         "form:username_feedback",
         &["« Nom d'utilisateur » doit compter entre 3 et 20 caractères."],
     );
+}
+
+#[tokio::test]
+async fn a_row_keeps_its_path_as_the_items_move_and_the_table_reads_a_page_at_a_time() {
+    let mut tester = showcase();
+    tester.start::<ListsPage>(()).await;
+    tester
+        .assert_text("shopping:items:1:name", "Bread")
+        .assert_text("shopping:items:3:position", "3")
+        .assert_attribute("shopping:items:1:up", "aria-disabled", "true")
+        .assert_attribute("shopping:items:3:down", "aria-disabled", "true")
+        .assert_invisible("shopping:empty");
+
+    tester
+        .form("shopping:add")
+        .fill("new_item", "Milk")
+        .submit_with("add_item")
+        .await;
+    tester
+        .assert_updated("shopping")
+        .assert_text("shopping:items:4:name", "Milk")
+        .assert_value("shopping:add:new_item", "");
+    tester.click("shopping:items:4:up").await;
+    tester.assert_text("shopping:items:4:position", "3");
+    tester.click("shopping:items:1:remove").await;
+    tester
+        .assert_invisible("shopping:items:1")
+        .assert_text("shopping:items:2:position", "1")
+        .assert_text("shopping:items:4:position", "2");
+
+    tester
+        .form("shopping:add")
+        .fill("new_item", "")
+        .submit_with("add_item")
+        .await;
+    tester.assert_attribute("shopping:add:new_item", "aria-invalid", "true");
+
+    tester
+        .assert_text("days:monday", "Monday")
+        .assert_attribute("days:sunday", "class", "lists-demo__day lists-demo__day--weekend")
+        .assert_attribute("days:friday", "class", "lists-demo__day");
+
+    tester.assert_contains("Showing 1 to 8 of 1000");
+    let first = tester
+        .element("users:table")
+        .map(|rows| rows.text().to_owned())
+        .unwrap_or_default();
+    tester.click("users:table:top:headers:last_name").await;
+    tester.assert_updated("users:table");
+    let sorted = tester
+        .element("users:table")
+        .map(|rows| rows.text().to_owned())
+        .unwrap_or_default();
+    assert_ne!(first, sorted);
+    tester.click("users:table:bottom:navigation:next").await;
+    tester.assert_contains("Showing 9 to 16 of 1000");
+}
+
+#[tokio::test]
+async fn a_panel_shows_twice_with_its_own_texts_a_fragment_follows_the_state_and_an_enclosure_its_child() {
+    let mut tester = showcase();
+    tester.start::<PanelsPage>(()).await;
+    tester
+        .assert_text("ada:name", "Ada Lovelace")
+        .assert_text("grace:role", "Rear admiral")
+        .assert_text("ada:calls", "No calls yet")
+        .assert_attribute("grace:favourite", "aria-pressed", "false");
+
+    tester.click("ada:call").await;
+    tester.click("ada:call").await;
+    tester.click("grace:favourite").await;
+    tester
+        .assert_updated("grace")
+        .assert_not_updated("ada")
+        .assert_text("ada:calls", "Called 2 times")
+        .assert_text("grace:calls", "No calls yet")
+        .assert_attribute("grace:favourite", "aria-pressed", "true")
+        .assert_attribute("ada:favourite", "aria-pressed", "false");
+
+    tester
+        .assert_text("notes:note:shown", "Buy milk. Call Grace about the compiler.")
+        .assert_invisible("notes:note:edit_form");
+    tester.click("notes:note:edit").await;
+    tester.assert_updated("notes").assert_visible("notes:note:edit_form");
+    tester
+        .form("notes:note:edit_form")
+        .fill("text", "Order <b>tea</b>.")
+        .submit_with("done")
+        .await;
+    tester
+        .assert_text("notes:note:shown", "Order <b>tea</b>.")
+        .assert_not_contains("<b>tea</b>");
+
+    tester
+        .assert_not_contains("panels-demo__discount")
+        .assert_text("order:total", "Total: €100.00");
+    tester.click("order:apply").await;
+    tester
+        .assert_updated("order")
+        .assert_contains("panels-demo__discount")
+        .assert_text("order:discount", "10% off")
+        .assert_text("order:total", "Total: €90.00");
+
+    let mut tester = showcase();
+    tester.set_header(ACCEPT_LANGUAGE, "es");
+    tester.start::<PanelsPage>(()).await;
+    tester
+        .assert_text("ada:call", "Llamar")
+        .assert_text("ada:calls", "Sin llamadas aún");
+}
+
+#[tokio::test]
+async fn an_ajax_answer_brings_the_components_named_alone() {
+    let mut tester = showcase();
+    tester.start::<PartialUpdatesPage>(()).await;
+    tester.assert_text("price", "T-shirt, M: €20.00");
+
+    tester
+        .fire_with("choice:product", "change", &[("product", "shoes")])
+        .await;
+    tester
+        .assert_updated("choice:variant")
+        .assert_updated("price")
+        .assert_not_updated("echo")
+        .assert_value("choice:variant", "38")
+        .assert_text("price", "Shoes, 38: €60.00");
+    tester.fire_with("choice:variant", "change", &[("variant", "44")]).await;
+    tester.assert_text("price", "Shoes, 44: €60.00");
+
+    tester
+        .fire_with("echo_form:typed", "input", &[("typed", "hello")])
+        .await;
+    tester
+        .assert_updated("echo")
+        .assert_text("echo:shouted", "HELLO")
+        .assert_text("echo:letters", "5 characters");
+
+    tester.fire("clock", "timer").await;
+    tester.assert_updated("clock").assert_text("clock:ticks", "one tick");
+    tester.click("clock_switch").await;
+    tester
+        .assert_no_attribute("clock", "data-bails-timer")
+        .assert_text("clock_switch", "Start");
+
+    tester.click("shop:hat:add").await;
+    tester
+        .assert_updated("cart")
+        .assert_updated("last_added")
+        .assert_text("cart", "One product in the cart.")
+        .assert_text("last_added", "Last: Hat");
+
+    tester.assert_invisible("details");
+    tester.assert_contains("id=\"bails-details\"");
+    tester.click("details_switch").await;
+    tester
+        .assert_updated("details")
+        .assert_visible("details")
+        .assert_text("details_switch", "Hide the details");
 }

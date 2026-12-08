@@ -13,11 +13,14 @@ mod home;
 mod icons;
 mod labels;
 mod links;
+mod lists;
 mod looks;
 mod menus;
 mod modal_dialog;
 mod names;
 mod notifications;
+mod panels;
+mod partial_updates;
 mod report;
 mod resumable_upload;
 mod style;
@@ -32,6 +35,7 @@ mod wizard;
 use antilia_widgets::upload::UploadsExt;
 use antilia_widgets::{WidgetTextsExt, WidgetsExt};
 use bails::form::FileTextsExt;
+use bails::table::TableTextsExt;
 use bails::{App, AppBuilder, Mode, Texts};
 use frameworks::FrameworksExt;
 
@@ -44,10 +48,13 @@ pub use forms::FormsPage;
 pub use home::HomePage;
 pub use labels::LabelsPage;
 pub use links::LinksPage;
+pub use lists::ListsPage;
 pub use looks::{LooksPage, LooksParams};
 pub use menus::{MenusPage, Place};
 pub use modal_dialog::ModalDialogPage;
 pub use notifications::NotificationsPage;
+pub use panels::PanelsPage;
+pub use partial_updates::PartialUpdatesPage;
 pub use resumable_upload::ResumableUploadPage;
 pub use tabs::{Chosen, TabsPage};
 pub use theme_editor::ThemeEditorPage;
@@ -163,7 +170,24 @@ pub fn texts() -> Texts {
         .add_template("validation", "de", include_str!("../texts/de/validation.ftl"))
         .add_template("validation", "es", include_str!("../texts/es/validation.ftl"))
         .add_template("validation", "fr", include_str!("../texts/fr/validation.ftl"))
+        .add_template("lists", "en", include_str!("../texts/en/lists.ftl"))
+        .add_template("lists", "de", include_str!("../texts/de/lists.ftl"))
+        .add_template("lists", "es", include_str!("../texts/es/lists.ftl"))
+        .add_template("lists", "fr", include_str!("../texts/fr/lists.ftl"))
+        .add_template("panels", "en", include_str!("../texts/en/panels.ftl"))
+        .add_template("panels", "de", include_str!("../texts/de/panels.ftl"))
+        .add_template("panels", "es", include_str!("../texts/es/panels.ftl"))
+        .add_template("panels", "fr", include_str!("../texts/fr/panels.ftl"))
+        .add_template("contact_card", "en", include_str!("../texts/en/contact_card.ftl"))
+        .add_template("contact_card", "de", include_str!("../texts/de/contact_card.ftl"))
+        .add_template("contact_card", "es", include_str!("../texts/es/contact_card.ftl"))
+        .add_template("contact_card", "fr", include_str!("../texts/fr/contact_card.ftl"))
+        .add_template("partial_updates", "en", include_str!("../texts/en/partial_updates.ftl"))
+        .add_template("partial_updates", "de", include_str!("../texts/de/partial_updates.ftl"))
+        .add_template("partial_updates", "es", include_str!("../texts/es/partial_updates.ftl"))
+        .add_template("partial_updates", "fr", include_str!("../texts/fr/partial_updates.ftl"))
         .widget_texts(&LANGUAGES)
+        .table_texts(&LANGUAGES)
         .default_language("en")
         .build()
         .expect("the showcase's texts read")
@@ -197,6 +221,9 @@ pub fn builder(mode: Mode) -> AppBuilder {
         .mount::<LinksPage>("/links")
         .mount::<FormsPage>("/forms")
         .mount::<ValidationPage>("/validation")
+        .mount::<ListsPage>("/lists")
+        .mount::<PanelsPage>("/panels")
+        .mount::<PartialUpdatesPage>("/partial-updates")
         .redirect_origins([links::GITHUB])
         .home::<HomePage>()
         .texts(texts())

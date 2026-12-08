@@ -193,6 +193,12 @@ demo-forms-explanation-1 = Ein Form sendet seine Felder, mit JavaScript per Ajax
 demo-forms-explanation-2 = Eine Eingabe, die sich nicht umwandeln lässt, ein Alter von «abc», wird abgelehnt: Der Zustand bleibt, wie er war, das Feld zeigt das Getippte, als ungültig markiert, und die Meldung sagt warum, hier in einer Benachrichtigung. «Zurücksetzen» überspringt die Felder: Sein Handler läuft, ohne sie zu lesen. Das Formular sendet eine Datei als Multipart, und der Server behält sie, solange die Seite sie nutzt.
 demo-validation-explanation-1 = Ein Feld prüft seine Eingabe auf dem Server nach der Umwandlung: Pflicht, eine Length, eine Range, ein Pattern oder eine beliebige Funktion des Werts, wie hier die vergebenen Benutzernamen; die eigenen Validatoren eines Form prüfen den Zustand mit der Eingabe aller Felder darin, wie die beiden E-Mails, die gleich sein müssen. Ein Fehler ist ein Text der Bündel, zuerst der des Felds, form-username-no-match, dann der allgemeine, no-match, in der Sprache der Seite.
 demo-validation-explanation-2 = Das Formular prüft seine Felder beim Tippen, mit Form::validating: Jede Pause sendet sie, der Server wandelt sie um und prüft sie, ohne etwas zu behalten, und das Formular wird mit seinen Fehlern neu gezeichnet, jeder im FeedbackPanel seines Felds, die Felder als ungültig markiert. Abgesendet behält ein abgelehntes Formular das Getippte und zeigt seine Fehler; ein angenommenes meldet den Benutzer an. Ohne JavaScript wird das Formular beim Absenden geprüft.
+demo-lists-explanation-1 = Ein ListView wiederholt sein Element für jeden Eintrag einer Liste im Zustand der Seite, die Komponenten jeder Zeile von einer Funktion des Schlüssels des Eintrags gebaut. Der Schlüssel ist der Pfad der Zeile, items:3, also behält eine Zeile ihn, während Einträge hinzugefügt, entfernt und verschoben werden: Ein Klick auf einen Link einer Zeile findet ihren Eintrag, was sich auch inzwischen bewegt hat. Ohne JavaScript funktionieren alle Links und das Formular auch; mit ihm aktualisiert jeder nur die Liste.
+demo-lists-explanation-2 = Ein RepeatingView nimmt im Code gebaute Kinder, jedes mit eigenem Typ unter eigenem Schlüssel, und wiederholt sein Element für jedes: hier die Tage der Woche, die des Wochenendes mit eigener Klasse. Eine DataTable zeigt Zeilen seitenweise, bei jeder Anfrage aus einem DataProvider gelesen und nie behalten: Die Seite behält nur Seite, Sortierung und Filter der Tabelle. Ihre Überschriften sortieren die Benutzer, und ihre Navigation blättert durch ihre Seiten, per Ajax oder mit neu geladener Seite.
+demo-panels-explanation-1 = Ein Panel ist eine Komponente mit eigenem Template, <bails:panel>, und eigenen Texten: hier die Kontaktkarte, einmal geschrieben und zweimal gezeigt, jede Karte mit ihrem Teil des Zustands der Seite, ihren Anrufen und ob sie ein Favorit ist. Ihre Links aktualisieren nur die Karte per Ajax; ihre Texte, «Anrufen» und «2 Mal angerufen», kommen aus ihrem eigenen Bündel. Jede Seite dieser Demo erweitert ein Layout, demo.html, das das des Rahmens erweitert, wie Wickets Markup-Vererbung.
+demo-panels-explanation-2 = Ein Fragment ist ein Stück des Templates einer Seite, gerendert, wo der Code es hinsetzt: Die Notiz wird in einem Fragment gelesen und in einem anderen bearbeitet, der Zustand wählt welches, wie Wickets Fragment. Eine Enclosure zeigt das Markup um eine Komponente nur, solange die Komponente sichtbar ist: Die Zeile des Rabatts, samt Label, geht mit dem Rabatt, wie Wickets <wicket:enclosure>. Ohne JavaScript funktionieren alle Links und das Formular auch.
+demo-partial-updates-explanation-1 = Ein Ajax-Ereignis ändert den Zustand der Seite auf dem Server und nennt die neu zu zeichnenden Komponenten; die Antwort bringt nur sie, und der Rest der Seite bleibt, wie er ist, mit dem Fokus und dem Getippten. Die Änderung eines Felds, mit on_update, sendet zuerst seinen Wert: Die Wahl des Produkts bringt die Varianten und den Preis; mit on_change tut es jede Pause beim Tippen, und der Text kommt in Großbuchstaben mit seiner Länge zurück.
+demo-partial-updates-explanation-2 = Ein Timer, on_timer, sendet jede Sekunde ein Ereignis, solange der Zustand sagt, dass er läuft: Die Uhr wird neu gezeichnet, und Anhalten beendet ihn. Eine Ankündigung erreicht die Komponenten, die auf ihren Typ hören: Die Hinzufügen-Links nennen weder den Warenkorb noch das letzte Produkt, die das hinzugefügte Produkt hören und sich selbst zur Antwort hinzufügen, wie Wickets Events. Eine mit Platzhalter verborgene Komponente behält ihre Id in der Seite, damit eine Antwort sie dort zeigen kann.
 
 # Die Meldungen der Prüfungen der Formulare.
 required = '{ $label }' ist ein Pflichtfeld.
@@ -627,3 +633,92 @@ validation-emails-differ = Die beiden E-Mails unterscheiden sich.
 validation-welcome = Willkommen, { $name }!
 validation-members-title = Angemeldet
 validation-members-none = Noch niemand.
+
+# Die Listen und Wiederholer.
+lists-shopping-title = Eine Zeile pro Eintrag
+lists-shopping-hint = Ein ListView wiederholt seine Zeile für jeden Eintrag des Zustands, nach der Id des Eintrags: Eine Zeile behält ihren Pfad, während die anderen kommen, gehen und sich bewegen.
+lists-sample-bread = Brot
+lists-sample-cheese = Käse
+lists-sample-apples = Äpfel
+lists-up-title = Nach oben
+lists-down-title = Nach unten
+lists-remove = Entfernen
+lists-empty = Die Liste ist leer.
+lists-new-item = Neuer Eintrag
+lists-add = Hinzufügen
+lists-full = Die Liste nimmt höchstens 20 Einträge.
+lists-days-title = Im Code gebaute Kinder
+lists-days-hint = Ein RepeatingView wiederholt sein Element für jedes Kind, das der Code hinzufügt, jedes mit eigenem Typ und Schlüssel.
+lists-monday = Montag
+lists-tuesday = Dienstag
+lists-wednesday = Mittwoch
+lists-thursday = Donnerstag
+lists-friday = Freitag
+lists-saturday = Samstag
+lists-sunday = Sonntag
+lists-users-title = Eine Seite nach der anderen
+lists-users-hint = Eine DataTable liest bei jeder Anfrage die Seite der Zeilen, die sie zeigt, aus einem DataProvider, sortiert nach der angeklickten Überschrift; nur ihre Seite, Reihenfolge und ihr Filter werden behalten.
+lists-first-name = Vorname
+lists-last-name = Nachname
+lists-city = Stadt
+lists-country = Land
+
+# Die Panels.
+panels-cards-title = Ein Panel, zweimal
+panels-cards-hint = Ein Panel hat sein Template und seine Texte; die Seite zeigt es zweimal, jedes mit seinem Teil des Zustands.
+panels-role-analyst = Analytikerin
+panels-role-admiral = Konteradmiralin
+panels-note-title = Fragmente
+panels-note-hint = Zwei Fragmente des Templates der Seite, die Notiz gelesen oder bearbeitet, vom Zustand gewählt.
+panels-note-sample = Milch kaufen.
+    Grace wegen des Compilers anrufen.
+panels-note = Notiz
+panels-edit = Bearbeiten
+panels-done = Fertig
+panels-order-title = Eine Enclosure
+panels-order-hint = Die Zeile des Rabatts erscheint nur mit ihrem Label: verborgen, hinterlässt sie nichts.
+panels-total = Summe: { NUMBER($amount, style: "currency", currency: "EUR") }
+panels-discount-line = Rabatt:
+panels-discount = { $percent } % weniger
+panels-discount-apply = Rabatt gewähren
+panels-discount-remove = Rabatt entfernen
+
+# Die Teilaktualisierungen.
+updates-choice-title = Eine Auswahl, die eine andere aktualisiert
+updates-choice-hint = Die Änderung des Produkts wird mit seinem Wert gesendet; der Server antwortet nur mit den Varianten und dem Preis.
+updates-product = Produkt
+updates-variant = Variante
+updates-product-shirt = T-Shirt
+updates-product-shoes = Schuhe
+updates-product-hat = Hut
+updates-one-size = Einheitsgröße
+updates-price = { $product }, { $variant }: { NUMBER($price, style: "currency", currency: "EUR") }
+updates-typing-title = Beim Tippen
+updates-typing-hint = Jede Pause beim Tippen sendet den Text; der Server antwortet mit dem, was er daraus macht.
+updates-typed = Ein Text
+updates-letters = { $count ->
+    [one] ein Zeichen
+   *[other] { $count } Zeichen
+}
+updates-clock-title = Mit einem Timer
+updates-clock-hint = Die Uhr fragt den Server jede Sekunde, solange sie läuft, und wird allein neu gezeichnet.
+updates-ticks = { $count ->
+    [one] ein Tick
+   *[other] { $count } Ticks
+}
+updates-stop = Anhalten
+updates-start = Starten
+updates-announce-title = Ankündigungen
+updates-announce-hint = Ein Link kündigt das Produkt an, das er hinzufügt; der Warenkorb und das letzte Produkt, die es hören, aktualisieren sich selbst.
+updates-add = In den Warenkorb
+updates-cart = { $count ->
+    [0] Der Warenkorb ist leer.
+    [one] Ein Produkt im Warenkorb.
+   *[other] { $count } Produkte im Warenkorb.
+}
+updates-last-added = Zuletzt: { $product }
+updates-placeholder-title = Gezeigt und verborgen
+updates-placeholder-hint = Eine verborgene Komponente hinterlässt einen Platzhalter mit ihrer Id, damit eine Antwort sie an ihrer Stelle zeigen kann.
+updates-details = Der Versand dauert zwei Tage; Rücksendungen sind dreißig Tage lang kostenlos.
+updates-details-show = Details zeigen
+updates-details-hide = Details verbergen

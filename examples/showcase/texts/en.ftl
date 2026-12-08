@@ -193,6 +193,12 @@ demo-forms-explanation-1 = A Form posts its fields, with JavaScript via Ajax or 
 demo-forms-explanation-2 = Input that does not convert, an age of «abc», is refused: the state stays as it was, the field shows what was typed, marked invalid, and the message says why, in a notification here. «Reset» skips the fields: its handler runs without reading them. The form sends a file as multipart, and the server keeps it while the page uses it.
 demo-validation-explanation-1 = A field checks its input on the server once converted: required, a Length, a Range, a Pattern, or any function of the value, as the user names taken here; a Form's own validators check the state with every field's input written into it, as the two emails, which must be the same. An error is a text of the bundles, the field's own first, form-username-no-match, then the general one, no-match, in the page's language.
 demo-validation-explanation-2 = The form checks its fields as you type, with Form::validating: each pause sends them, the server converts and checks them without keeping anything, and the form is drawn again with its errors, each in the FeedbackPanel of its field, and the fields marked invalid. Sent, a refused form keeps what was typed and shows its errors; an accepted one signs the user up. Without JavaScript the form is checked when it is sent.
+demo-lists-explanation-1 = A ListView repeats its element for each item of a list in the page's state, the components of each row built by a function of the item's key. The key is the row's path, items:3, so a row keeps it as items are added, removed and moved: a click on a row's link finds its item, whatever moved since. Without JavaScript every link and the form work too; with it, each updates the list alone.
+demo-lists-explanation-2 = A RepeatingView takes children built in code, each of its own type under a key of its own, repeating its element for each: the days of the week here, the weekend's with a class of their own. A DataTable shows rows a page at a time, read from a DataProvider at each request and never kept: the page keeps the table's page, sort and filter alone. Its headers sort the users and its navigator turns their pages, via Ajax or loading the page.
+demo-panels-explanation-1 = A panel is a component with a template of its own, <bails:panel>, and texts of its own: the contact card here, written once and shown twice, each card with its part of the page's state, its calls and whether it is a favourite. Its links update the card alone via Ajax; its texts, «Call» and «Called 2 times», come from its own bundle. Every page of this demo extends a layout, demo.html, which extends the frame's, as Wicket's markup inheritance.
+demo-panels-explanation-2 = A fragment is a piece of a page's template rendered where the code puts it: the note is read in one fragment and edited in another, the state choosing which, as Wicket's Fragment. An enclosure shows the markup around a component only while the component is visible: the discount's line, its label and all, goes with the discount, as Wicket's <wicket:enclosure>. Without JavaScript every link and the form work too.
+demo-partial-updates-explanation-1 = An Ajax event changes the page's state on the server and names the components to draw again; the answer brings them alone, and the rest of the page stays as it is, with the focus and what was typed. A field's change, with on_update, sends its value first: the product's choice brings the variants and the price; with on_change each pause in the typing does, and the text comes back in capitals with its length.
+demo-partial-updates-explanation-2 = A timer, on_timer, sends an event every second while the state says it runs: the clock is drawn again, and Stop ends it. An announcement reaches the components that listen for its type: the add links name neither the cart nor the last product, which hear the product added and add themselves to the answer, as Wicket's events. A component hidden with a placeholder keeps its id in the page, so an answer can show it there.
 
 # The messages of the forms' checks.
 required = '{ $label }' is required.
@@ -627,3 +633,92 @@ validation-emails-differ = The two emails differ.
 validation-welcome = Welcome, { $name }!
 validation-members-title = Signed up
 validation-members-none = Nobody yet.
+
+# The Lists and repeaters demo.
+lists-shopping-title = A row for each item
+lists-shopping-hint = A ListView repeats its row for each item of the state, keyed by the item's id: a row keeps its path as the others come, go and move.
+lists-sample-bread = Bread
+lists-sample-cheese = Cheese
+lists-sample-apples = Apples
+lists-up-title = Up
+lists-down-title = Down
+lists-remove = Remove
+lists-empty = The list is empty.
+lists-new-item = New item
+lists-add = Add
+lists-full = The list takes 20 items at most.
+lists-days-title = Children built in code
+lists-days-hint = A RepeatingView repeats its element for each child the code adds, each of its own type and key.
+lists-monday = Monday
+lists-tuesday = Tuesday
+lists-wednesday = Wednesday
+lists-thursday = Thursday
+lists-friday = Friday
+lists-saturday = Saturday
+lists-sunday = Sunday
+lists-users-title = A page at a time
+lists-users-hint = A DataTable reads the page of rows it shows from a DataProvider at each request, sorted by the header clicked; only its page, order and filter are kept.
+lists-first-name = First name
+lists-last-name = Last name
+lists-city = City
+lists-country = Country
+
+# The Panels demo.
+panels-cards-title = A panel, twice
+panels-cards-hint = A panel has its template and its texts; the page shows it twice, each with its part of the state.
+panels-role-analyst = Analyst
+panels-role-admiral = Rear admiral
+panels-note-title = Fragments
+panels-note-hint = Two fragments of the page's template, the note read or edited, chosen by the state.
+panels-note-sample = Buy milk.
+    Call Grace about the compiler.
+panels-note = Note
+panels-edit = Edit
+panels-done = Done
+panels-order-title = An enclosure
+panels-order-hint = The line of the discount shows with its label only: hidden, it leaves nothing behind.
+panels-total = Total: { NUMBER($amount, style: "currency", currency: "EUR") }
+panels-discount-line = Discount:
+panels-discount = { $percent }% off
+panels-discount-apply = Apply a discount
+panels-discount-remove = Remove the discount
+
+# The Partial updates demo.
+updates-choice-title = A choice updating another
+updates-choice-hint = The product's change is sent with its value; the server answers with the variants and the price alone.
+updates-product = Product
+updates-variant = Variant
+updates-product-shirt = T-shirt
+updates-product-shoes = Shoes
+updates-product-hat = Hat
+updates-one-size = One size
+updates-price = { $product }, { $variant }: { NUMBER($price, style: "currency", currency: "EUR") }
+updates-typing-title = As it is typed
+updates-typing-hint = Each pause in the typing sends the text; the server answers with what it makes of it.
+updates-typed = Some text
+updates-letters = { $count ->
+    [one] one character
+   *[other] { $count } characters
+}
+updates-clock-title = On a timer
+updates-clock-hint = The clock asks the server every second while it runs, and is drawn again alone.
+updates-ticks = { $count ->
+    [one] one tick
+   *[other] { $count } ticks
+}
+updates-stop = Stop
+updates-start = Start
+updates-announce-title = Announcements
+updates-announce-hint = A link announces the product it adds; the cart and the last product, which hear it, update themselves.
+updates-add = Add to the cart
+updates-cart = { $count ->
+    [0] The cart is empty.
+    [one] One product in the cart.
+   *[other] { $count } products in the cart.
+}
+updates-last-added = Last: { $product }
+updates-placeholder-title = Shown and hidden
+updates-placeholder-hint = A hidden component leaves a placeholder with its id, so an answer can show it in its place.
+updates-details = Shipping takes two days; returns are free for thirty days.
+updates-details-show = Show the details
+updates-details-hide = Hide the details

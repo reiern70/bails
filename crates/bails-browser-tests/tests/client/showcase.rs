@@ -574,3 +574,32 @@ async fn a_field_is_checked_as_it_is_typed_keeping_the_focus_and_a_member_signs_
         .await;
     assert!(browser.take_violations().is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_answers_bring_the_variants_the_text_typed_the_clock_and_the_cart_alone() {
+    let (_server, browser, tab) = page("/partial-updates").await;
+
+    tab.run("const select = byPath('choice:product'); select.value = 'shoes'; select.dispatchEvent(new Event('change', { bubbles: true }));")
+        .await;
+    tab.wait_for(
+        "byPath('price')?.textContent === 'Shoes, 38: €60.00' && byPath('choice:variant').options.length === 8",
+    )
+    .await;
+    tab.type_into(&by_path("echo_form:typed"), "hello").await;
+    tab.wait_for("byPath('echo:shouted')?.textContent === 'HELLO'").await;
+    assert_eq!(
+        tab.eval::<String>("document.activeElement.getAttribute('bails:path')")
+            .await,
+        "echo_form:typed"
+    );
+    tab.wait_for("/^[2-9] ticks|^\\d\\d ticks/.test(byPath('clock:ticks')?.textContent ?? '')")
+        .await;
+    tab.click(&by_path("shop:hat:add")).await;
+    tab.wait_for("byPath('cart')?.textContent === 'One product in the cart.' && byPath('last_added')?.textContent === 'Last: Hat'")
+        .await;
+    tab.click(&by_path("details_switch")).await;
+    tab.wait_for("byPath('details')?.textContent.includes('Shipping') === true")
+        .await;
+    assert!(browser.take_violations().is_empty());
+}

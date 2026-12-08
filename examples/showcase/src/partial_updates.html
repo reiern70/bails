@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head>
+<link rel="stylesheet" bails:asset="css/BasicsPage.css">
+</bails:head>
+</head>
+<body>
+<bails:extend layout="demo.html">
+<div class="basics-demo">
+<section class="basics-demo__card">
+<h3><bails:message key="updates-choice-title">A choice updating another</bails:message></h3>
+<p class="basics-demo__hint"><bails:message key="updates-choice-hint">The product's change is sent with its value; the server answers with the variants and the price alone.</bails:message></p>
+<form bails:id="choice" class="basics-demo__row">
+<label class="basics-demo__field"><bails:message key="updates-product">Product</bails:message> <select bails:id="product"></select></label>
+<label class="basics-demo__field"><bails:message key="updates-variant">Variant</bails:message> <select bails:id="variant"></select></label>
+</form>
+<p class="basics-demo__output" bails:id="price">T-shirt, M: €20.00</p>
+</section>
+<section class="basics-demo__card">
+<h3><bails:message key="updates-typing-title">As it is typed</bails:message></h3>
+<p class="basics-demo__hint"><bails:message key="updates-typing-hint">Each pause in the typing sends the text; the server answers with what it makes of it.</bails:message></p>
+<form bails:id="echo_form" class="basics-demo__row">
+<label class="basics-demo__field"><bails:message key="updates-typed">Some text</bails:message> <input type="text" autocomplete="off" bails:id="typed"></label>
+</form>
+<div class="basics-demo__output" bails:id="echo"><strong bails:id="shouted">HELLO</strong> <span class="basics-demo__hint" bails:id="letters">5 letters</span></div>
+</section>
+<section class="basics-demo__card">
+<h3><bails:message key="updates-clock-title">On a timer</bails:message></h3>
+<p class="basics-demo__hint"><bails:message key="updates-clock-hint">The clock asks the server every second while it runs, and is drawn again alone.</bails:message></p>
+<p class="basics-demo__output" bails:id="clock"><strong class="updates-demo__time" bails:id="time">12:00:00</strong> UTC · <span bails:id="ticks">0 ticks</span></p>
+<p class="basics-demo__row"><a class="ant-button" bails:id="clock_switch"><span bails:id="clock_switch_text">Stop</span></a></p>
+</section>
+<section class="basics-demo__card">
+<h3><bails:message key="updates-announce-title">Announcements</bails:message></h3>
+<p class="basics-demo__hint"><bails:message key="updates-announce-hint">A link announces the product it adds; the cart and the last product, which hear it, update themselves.</bails:message></p>
+<ul class="updates-demo__shop">
+<li bails:id="shop"><span bails:id="shop_name">T-shirt</span> <a class="ant-button ant-button--small" bails:id="add"><bails:message key="updates-add">Add to the cart</bails:message></a></li>
+</ul>
+<p class="basics-demo__output"><span bails:id="cart">The cart is empty.</span> <span class="basics-demo__hint" bails:id="last_added"></span></p>
+</section>
+<section class="basics-demo__card">
+<h3><bails:message key="updates-placeholder-title">Shown and hidden</bails:message></h3>
+<p class="basics-demo__hint"><bails:message key="updates-placeholder-hint">A hidden component leaves a placeholder with its id, so an answer can show it in its place.</bails:message></p>
+<p class="basics-demo__row"><a class="ant-button" bails:id="details_switch"><span bails:id="details_switch_text">Show the details</span></a></p>
+<div class="basics-demo__output" bails:id="details"><bails:message key="updates-details">Shipping takes two days; returns are free for thirty days.</bails:message></div>
+</section>
+</div>
+</bails:extend>
+</body>
+</html>

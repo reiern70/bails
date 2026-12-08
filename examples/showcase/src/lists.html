@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head>
+<link rel="stylesheet" bails:asset="css/BasicsPage.css">
+</bails:head>
+</head>
+<body>
+<bails:extend layout="demo.html">
+<div class="basics-demo">
+<section class="basics-demo__card" bails:id="shopping">
+<h3><bails:message key="lists-shopping-title">A row for each item</bails:message></h3>
+<p class="basics-demo__hint"><bails:message key="lists-shopping-hint">A ListView repeats its row for each item of the state, keyed by the item's id: a row keeps its path as the others come, go and move.</bails:message></p>
+<ol class="lists-demo__items">
+<li bails:id="items" class="lists-demo__item">
+<span class="lists-demo__position" bails:id="position">1</span>
+<span class="lists-demo__name" bails:id="name">Bread</span>
+<a class="ant-button ant-button--small" bails:id="up" bails:message-title="lists-up-title">&uarr;</a>
+<a class="ant-button ant-button--small" bails:id="down" bails:message-title="lists-down-title">&darr;</a>
+<a class="ant-button ant-button--small" bails:id="remove"><bails:message key="lists-remove">Remove</bails:message></a>
+</li>
+</ol>
+<p class="basics-demo__hint" bails:id="empty"><bails:message key="lists-empty">The list is empty.</bails:message></p>
+<form bails:id="add" class="basics-demo__row">
+<label class="basics-demo__field"><bails:message key="lists-new-item">New item</bails:message> <input type="text" bails:id="new_item"></label>
+<button class="ant-button ant-button--primary" bails:id="add_item"><bails:message key="lists-add">Add</bails:message></button>
+</form>
+</section>
+<section class="basics-demo__card">
+<h3><bails:message key="lists-days-title">Children built in code</bails:message></h3>
+<p class="basics-demo__hint"><bails:message key="lists-days-hint">A RepeatingView repeats its element for each child the code adds, each of its own type and key.</bails:message></p>
+<p class="lists-demo__days"><span bails:id="days">Monday</span></p>
+</section>
+<section class="basics-demo__card basics-demo__card--wide">
+<h3><bails:message key="lists-users-title">A page at a time</bails:message></h3>
+<p class="basics-demo__hint"><bails:message key="lists-users-hint">A DataTable reads the page of rows it shows from a DataProvider at each request, sorted by the header clicked; only its page, order and filter are kept.</bails:message></p>
+<form bails:id="users" class="lists-demo__users"><table bails:id="table" class="ant-data-table"></table></form>
+<div bails:id="table_styles"></div>
+</section>
+</div>
+</bails:extend>
+</body>
+</html>
