@@ -235,19 +235,19 @@ async fn where_the_clipboard_cannot_write_a_hidden_textarea_copies_and_the_focus
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
-async fn without_scripts_the_buttons_are_hidden() {
+async fn without_scripts_the_buttons_are_hidden_and_a_cell_copied_by_a_double_click_shown() {
     let server = serve().await;
     let browser = Browser::launch().await;
     let tab = browser.open_without_scripts(&server.url("/copy")).await;
 
-    for path in ["copy", "cell", "other"] {
+    for (path, display) in [("copy", "none"), ("cell", "table-cell"), ("other", "none")] {
         assert_eq!(
             tab.eval::<String>(&format!(
                 "getComputedStyle(document.querySelector({:?})).display",
                 by_path(path)
             ))
             .await,
-            "none",
+            display,
             "{path}"
         );
     }

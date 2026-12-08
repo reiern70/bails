@@ -26,7 +26,7 @@
 //! # Without the client
 //!
 //! A browser that runs no script cannot copy: `@antilia/rendered`'s style sheet `server/clipboard.css` hides the
-//! element where `@media (scripting: none)` holds.
+//! element, but one copied by a double click, where `@media (scripting: none)` holds.
 
 use bails::component::{child_of, for_each_child_of};
 use bails::markup::ElementKind;
