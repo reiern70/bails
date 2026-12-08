@@ -320,7 +320,8 @@ type Handler<S> = Box<dyn Fn(&mut S, &mut EventContext<'_>) + Send + Sync>;
 ///     help: PopoverState,
 /// }
 ///
-/// let help = Popover::new(lens!(Page => help), |_: &Page| PopoverOptions::new().title("Help").text("Your name"));
+/// let help: Popover<Page, _, _> =
+///     Popover::new(lens!(Page => help), |_: &Page| PopoverOptions::new().title("Help").text("Your name"));
 /// # let _ = help;
 /// ```
 pub struct Popover<S, L, M, C = ()> {
