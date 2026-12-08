@@ -123,7 +123,7 @@ const fn coming(id: &'static str, category: Category, issue: u32) -> Demo {
 
 /// Every demo, in order.
 pub const DEMOS: [Demo; 40] = [
-    coming("address-book", Category::Examples, 115),
+    scripted("address-book", Category::Examples, "/address-book", "address_book.rs"),
     shown("json-grid", Category::Data, "/dynamic-data-table", "json_grid.rs"),
     shown("bean-grid", Category::Data, "/bean-dynamic-data-table", "bean_grid.rs"),
     coming("json-infinite-list", Category::Data, 116),
@@ -212,6 +212,7 @@ impl Demo {
     /// The keys of the paragraphs of the demo's explanation.
     pub fn explanation_keys(&self) -> Vec<String> {
         let paragraphs = match self.id {
+            "address-book" => 3,
             "json-grid" => 3,
             "bean-grid" => 2,
             "master-detail" => 2,
@@ -333,7 +334,10 @@ mod tests {
         let validation = Demo::of("validation").unwrap();
         let json_grid = Demo::of("json-grid").unwrap();
         let bean_grid = Demo::of("bean-grid").unwrap();
-        assert_eq!(json_grid.previous(), None);
+        let address_book = Demo::of("address-book").unwrap();
+        assert_eq!(address_book.previous(), None);
+        assert_eq!(address_book.next(), Some(json_grid));
+        assert_eq!(json_grid.previous(), Some(address_book));
         assert_eq!(json_grid.next(), Some(bean_grid));
         let master_detail = Demo::of("master-detail").unwrap();
         assert_eq!(bean_grid.next(), Some(master_detail));

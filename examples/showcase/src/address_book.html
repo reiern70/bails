@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head>
+<link rel="stylesheet" bails:asset="css/ContactsPage.css">
+</bails:head>
+</head>
+<body>
+<bails:extend layout="demo.html">
+<div class="contacts">
+<div class="contacts__split">
+<aside bails:id="filters" class="contacts__filters">
+<div class="contacts__filters-head">
+<h2 class="contacts__heading"><bails:message key="contacts-filters">Filters</bails:message></h2>
+<button type="button" bails:id="clear_all"></button>
+</div>
+<form bails:id="facets" class="contacts__facets">
+<div bails:id="country"></div>
+<div bails:id="birth_year"></div>
+<div bails:id="profession"></div>
+</form>
+</aside>
+<section class="contacts__results">
+<div bails:id="summary" class="contacts__summary">
+<strong bails:id="count" class="contacts__count">2,500 of 2,500 contacts</strong>
+<span bails:id="chips" class="antilia-chip contacts__chip"><span class="antilia-chip-text"><span bails:id="facet" class="contacts-muted">Country</span>: <span bails:id="value">Spain</span></span><button type="button" bails:id="remove" class="antilia-chip-remove">×</button></span>
+</div>
+<form bails:id="search" class="contacts__search" role="search">
+<label><bails:message key="contacts-search">Search</bails:message> <input type="search" bails:id="text" bails:message-placeholder="contacts-search-placeholder"></label>
+</form>
+<table bails:id="table" class="ant-dataview" cellspacing="0">
+<td bails:id="number">{{@number}}</td>
+<td bails:id="actions"><span class="ant-button-bar"><a role="button" class="ant-button ant-button--small ant-button--icon-only" data-dt-action="card" title="{{card}}" aria-label="{{card}}"><span class="ant-button__icon"><svg class="antilia-svg-icon" aria-hidden="true" focusable="false" viewBox="0 0 576 512" width="1.125em" height="1em" fill="currentColor"><path fill="currentColor" d="M64 32C28.7 32 0 60.7 0 96L0 416c0 35.3 28.7 64 64 64l448 0c35.3 0 64-28.7 64-64l0-320c0-35.3-28.7-64-64-64L64 32zm80 256l64 0c44.2 0 80 35.8 80 80 0 8.8-7.2 16-16 16L80 384c-8.8 0-16-7.2-16-16 0-44.2 35.8-80 80-80zm-24-96a56 56 0 1 1 112 0 56 56 0 1 1 -112 0zm240-48l112 0c13.3 0 24 10.7 24 24s-10.7 24-24 24l-112 0c-13.3 0-24-10.7-24-24s10.7-24 24-24zm0 96l112 0c13.3 0 24 10.7 24 24s-10.7 24-24 24l-112 0c-13.3 0-24-10.7-24-24s10.7-24 24-24z"/></svg></span></a><a role="button" class="ant-button ant-button--small ant-button--icon-only" data-dt-action="vcard" title="{{vcard}}" aria-label="{{vcard}}"><span class="ant-button__icon"><svg class="antilia-svg-icon" aria-hidden="true" focusable="false" viewBox="0 0 448 512" width="0.875em" height="1em" fill="currentColor"><path fill="currentColor" d="M256 32c0-17.7-14.3-32-32-32s-32 14.3-32 32l0 210.7-41.4-41.4c-12.5-12.5-32.8-12.5-45.3 0s-12.5 32.8 0 45.3l96 96c12.5 12.5 32.8 12.5 45.3 0l96-96c12.5-12.5 12.5-32.8 0-45.3s-32.8-12.5-45.3 0L256 242.7 256 32zM64 320c-35.3 0-64 28.7-64 64l0 32c0 35.3 28.7 64 64 64l320 0c35.3 0 64-28.7 64-64l0-32c0-35.3-28.7-64-64-64l-46.9 0-56.6 56.6c-31.2 31.2-81.9 31.2-113.1 0L110.9 320 64 320zm304 56a24 24 0 1 1 0 48 24 24 0 1 1 0-48z"/></svg></span></a></span></td>
+<td bails:id="name"><span class="contacts-nowrap"><span class="contacts-avatar" aria-hidden="true">{{initials}}</span>{{first_name}} {{last_name}}</span></td>
+<td bails:id="email"><a href="mailto:{{email}}">{{email}}</a></td>
+<td bails:id="phone"><a class="contacts-nowrap" href="tel:{{tel}}">{{phone}}</a></td>
+<td bails:id="profession">{{profession_name}}</td>
+<td bails:id="country">{{country_name}} <small class="contacts-muted">{{city}}</small></td>
+<td bails:id="born"><span class="contacts-nowrap">{{born}} <small class="contacts-muted">({{age}})</small></span></td>
+</table>
+</section>
+</div>
+</div>
+<div bails:id="card_dialog">
+<div class="modal-dialog-header">
+<h1 id="card-dialog-title" bails:id="card_title" class="modal-dialog-title">Ada Lovelace</h1>
+<button type="button" class="modal-dialog-close">×</button>
+</div>
+<div class="modal-dialog-body">
+<div class="contact-card">
+<div class="contact-card__head">
+<span bails:id="initials" class="contacts-avatar contacts-avatar--large" aria-hidden="true">AL</span>
+<div>
+<div bails:id="name" class="contact-card__name">Ada Lovelace</div>
+<div bails:id="profession" class="contacts-muted">Engineer</div>
+</div>
+</div>
+<dl class="contact-card__details">
+<dt><bails:message key="contacts-email">Email</bails:message></dt>
+<dd><a bails:id="email">ada@example.com</a></dd>
+<dt><bails:message key="contacts-phone">Phone</bails:message></dt>
+<dd><a bails:id="phone">+1 555 0100</a></dd>
+<dt><bails:message key="contacts-lives-in">Lives in</bails:message></dt>
+<dd bails:id="lives">London, United Kingdom</dd>
+<dt><bails:message key="contacts-born">Born</bails:message></dt>
+<dd><span bails:id="born">1815-12-10</span> (<bails:message key="contacts-age">age</bails:message> <span bails:id="age">36</span>)</dd>
+</dl>
+</div>
+</div>
+<div class="modal-dialog-footer">
+<button type="button" class="ant-button ant-button--small" data-modal-close><bails:message key="contacts-close">Close</bails:message></button>
+</div>
+</div>
+</bails:extend>
+</body>
+</html>

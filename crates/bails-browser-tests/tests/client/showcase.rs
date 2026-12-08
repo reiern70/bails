@@ -670,3 +670,33 @@ async fn the_master_shows_a_countrys_users_and_the_tables_go_side_by_side() {
         .await;
     assert!(browser.take_violations().is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_address_book_filters_by_a_box_ticked_and_a_value_found_and_shows_a_card() {
+    let (_server, browser, tab) = page("/address-book").await;
+    let count = "document.querySelector('.contacts__count').textContent";
+    tab.click(&by_id("bails-filters:facets:country:collapsible:values:DE:chosen"))
+        .await;
+    tab.wait_for(&format!("{count} === '285 of 2,500 contacts'")).await;
+
+    tab.type_into("input[placeholder='Find a profession…']", "pil").await;
+    tab.wait_for(
+        "[...document.querySelectorAll('[role=option]')].some((option) => option.textContent.trim() === 'Pilot')",
+    )
+    .await;
+    tab.run(
+        "[...document.querySelectorAll('[role=option]')].find((option) => option.textContent.trim() === 'Pilot').click()",
+    )
+    .await;
+    tab.wait_for(&format!(
+        "{count} !== '285 of 2,500 contacts' && document.querySelectorAll('.contacts__chip').length === 2"
+    ))
+    .await;
+
+    tab.click("[data-dt-action='card']").await;
+    tab.wait_for(&opened("card_dialog")).await;
+    tab.wait_for("document.getElementById('card-dialog-title').textContent.length > 0")
+        .await;
+    assert!(browser.take_violations().is_empty());
+}
