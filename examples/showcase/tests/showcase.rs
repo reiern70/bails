@@ -11,11 +11,11 @@ use http::{Method, Request};
 use http_body_util::BodyExt;
 use showcase::catalog::{Category, DEMOS, Demo, Status};
 use showcase::{
-    AddressBookPage, AutocompletePage, BeanGridPage, DatePickerPage, DoubleSubmitPage, DownloadsPage, DropdownPage,
-    FormsPage, HomePage, JsonGridPage, LANGUAGES, LabelsPage, LinksPage, ListsPage, LooksPage, LooksParams,
-    MasterDetailPage, MenusPage, ModalDialogPage, NotificationsPage, PalettePage, PanelsPage, PartialUpdatesPage,
-    Place, ResizablePage, ResumableUploadPage, TabsPage, ThemeEditorPage, TreeGridPage, UploadPage, ValidationPage,
-    WizardPage, app, texts,
+    AddressBookPage, AutocompletePage, BeanGridPage, DatePickerPage, DesktopPage, DoubleSubmitPage, DownloadsPage,
+    DropdownPage, FormsPage, HomePage, JsonGridPage, LANGUAGES, LabelsPage, LinksPage, ListsPage, LooksPage,
+    LooksParams, MasterDetailPage, MenusPage, ModalDialogPage, NotificationsPage, PalettePage, PanelsPage,
+    PartialUpdatesPage, Place, ResizablePage, ResumableUploadPage, TabsPage, ThemeEditorPage, TreeGridPage, UploadPage,
+    ValidationPage, WizardPage, app, texts,
 };
 use site_bar::COOKIE;
 use tower_service::Service;
@@ -153,6 +153,7 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
             "tabs",
             "menus",
             "modal-dialog",
+            "desktop",
             "theme-editor",
             "looks",
             "labels",
@@ -194,7 +195,7 @@ async fn the_home_page_lists_every_demo_by_category() {
         }
     }
     tester
-        .assert_text("demo_count", "28")
+        .assert_text("demo_count", "29")
         .assert_text("look_count", "4")
         .assert_text("theme_count", "12")
         .assert_contains("<span class=\"index__name\">Dropdown</span></a>")
@@ -383,8 +384,8 @@ async fn a_demo_links_its_neighbours_and_its_code_and_tells_what_it_is_about() {
         .assert_text("previous", "‹ Master and Detail");
     let tester = team().await;
     tester
-        .assert_attribute("next", "href", "/theme-editor")
-        .assert_text("next", "Theme Editor ›");
+        .assert_attribute("next", "href", "/desktop")
+        .assert_text("next", "Desktop ›");
     let mut tester = showcase();
     tester.start::<LooksPage>(LooksParams::default()).await;
     tester
@@ -3887,4 +3888,130 @@ async fn the_resizables_keep_their_sizes_in_the_session_and_the_card_its_own_whe
             .html()
             .contains(r#"data-antilia-width="260""#)
     );
+}
+
+#[tokio::test]
+async fn the_desktop_holds_the_grids_and_the_dropdowns_and_tells_what_the_server_knows_of_its_windows() {
+    let mut tester = showcase();
+    tester.start::<DesktopPage>(()).await;
+    tester.assert_status(StatusCode::OK).assert_text(
+        "states",
+        "The server knows: taskbar below; panes Grids, Dropdowns, showing Grids; JSON grid where the page puts it; \
+         Bean grid where the page puts it; Dropdowns where the page puts it; Keyboard where the page puts it.",
+    );
+    let html = tester.html().to_owned();
+    for part in [
+        r#"<section id="bails-desktop:json-window""#,
+        r#"data-x="16" data-y="16" data-width="900" data-height="460""#,
+        r#"<section id="bails-desktop:dropdowns-window""#,
+        r#"data-pane="1""#,
+        r#"<section id="bails-desktop:keyboard-window""#,
+        r#"data-x="560" data-y="16" data-width="640" data-height="620""#,
+        ">Grids</button>",
+        ">Dropdowns</button>",
+        r#"data-kind="notes""#,
+        r#"data-kind="people""#,
+        "<kbd>F11</kbd>",
+    ] {
+        assert!(html.contains(part), "{part} in {html}");
+    }
+    let users = tester
+        .element("desktop:json:users")
+        .expect("the JSON grid")
+        .html()
+        .to_owned();
+    assert!(users.contains("<td>Alba</td>"), "{users}");
+
+    tester
+        .fire_with(
+            "desktop",
+            "change",
+            &[
+                (
+                    "windows",
+                    r#"[{"key":"bean","x":40,"y":30,"width":800,"height":400,"pane":"0"},
+                        {"key":"keyboard","x":560,"y":16,"width":640,"height":620,"minimized":true,"pane":"0"},
+                        {"key":"json","x":16,"y":16,"width":900,"height":460,"folded":true,"pane":"0"},
+                        {"key":"dropdowns","x":16,"y":16,"width":700,"height":460,"pane":"1"}]"#,
+                ),
+                (
+                    "panes",
+                    r#"[{"id":"0","name":"Grids"},{"id":"1","name":"Dropdowns"},{"id":"2","name":"Mine"}]"#,
+                ),
+                ("pane", "2"),
+                ("front", "json"),
+                ("taskbar", "left"),
+                ("expanded", "true"),
+            ],
+        )
+        .await;
+    tester.assert_updated("states").assert_updated("options").assert_text(
+        "states",
+        "The server knows: taskbar on the left, filling the page; panes Grids, Dropdowns, Mine, showing Mine; \
+         Bean grid at 40, 30, 800 × 400 in Grids; Keyboard at 560, 16, 640 × 620 in Grids, minimized; \
+         JSON grid at 16, 16, 900 × 460 in Grids, folded; Dropdowns at 16, 16, 700 × 460 in Dropdowns.",
+    );
+    assert!(
+        tester
+            .element("options:taskbar")
+            .expect("the taskbar's side")
+            .html()
+            .contains(r#"<option value="left" selected="">On the left</option>"#)
+    );
+
+    tester
+        .fire_with("options:taskbar", "change", &[("taskbar", "top")])
+        .await;
+    tester.assert_updated("desktop").assert_updated("states");
+    assert!(tester.html().contains("antilia-desktop-taskbar-top"));
+
+    tester.click("options:open_keyboard").await;
+    let calls = tester.calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(calls[0].name, "antilia-desktop-activate");
+    tester.assert_text(
+        "states",
+        "The server knows: taskbar above, filling the page; panes Grids, Dropdowns, Mine, showing Grids; \
+         Bean grid at 40, 30, 800 × 400 in Grids; JSON grid at 16, 16, 900 × 460 in Grids, folded; \
+         Dropdowns at 16, 16, 700 × 460 in Dropdowns; Keyboard at 560, 16, 640 × 620 in Grids.",
+    );
+
+    tester
+        .fire_with("desktop", "launch", &[("kind", "notes"), ("pane", "0")])
+        .await;
+    tester
+        .fire_with("desktop", "launch", &[("kind", "people"), ("pane", "0")])
+        .await;
+    let opened = tester.ajax_answer().expect("an Ajax answer").updates.clone();
+    assert!(
+        opened.iter().any(|update| update.id == "bails-desktop:people-2-window"),
+        "{opened:?}"
+    );
+    let people = tester
+        .element("desktop:people-2")
+        .expect("the people")
+        .html()
+        .to_owned();
+    assert!(people.contains("<li"), "{people}");
+    assert!(!people.contains("<textarea"), "{people}");
+    tester.assert_text(
+        "states",
+        "The server knows: taskbar above, filling the page; panes Grids, Dropdowns, Mine, showing Grids; \
+         Bean grid at 40, 30, 800 × 400 in Grids; JSON grid at 16, 16, 900 × 460 in Grids, folded; \
+         Dropdowns at 16, 16, 700 × 460 in Dropdowns; Keyboard at 560, 16, 640 × 620 in Grids; \
+         Notes at 200, 40, 360 × 240 in Grids; People at 240, 80, 320 × 300 in Grids.",
+    );
+
+    tester
+        .form("desktop:dropdowns:form")
+        .select("size", "XL")
+        .select("country", "ES")
+        .submit_with("send")
+        .await;
+    let told = shown(&tester);
+    assert!(
+        told.len() == 1 && told[0].contains("Sent: size XL, country Spain, skills Rust, Bails."),
+        "{told:?}"
+    );
+    tester.assert_updated("desktop:dropdowns");
 }

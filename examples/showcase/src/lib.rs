@@ -6,6 +6,7 @@ mod bean_grid;
 pub mod catalog;
 mod contacts;
 mod date_picker;
+mod desktop;
 mod double_submit;
 mod downloads;
 mod dropdown;
@@ -53,6 +54,7 @@ pub use address_book::AddressBookPage;
 pub use autocomplete::AutocompletePage;
 pub use bean_grid::BeanGridPage;
 pub use date_picker::DatePickerPage;
+pub use desktop::{DesktopPage, Office};
 pub use double_submit::DoubleSubmitPage;
 pub use downloads::DownloadsPage;
 pub use dropdown::DropdownPage;
@@ -163,6 +165,10 @@ pub fn texts() -> Texts {
         .add_template("wizard", "de", include_str!("../texts/de/wizard.ftl"))
         .add_template("wizard", "es", include_str!("../texts/es/wizard.ftl"))
         .add_template("wizard", "fr", include_str!("../texts/fr/wizard.ftl"))
+        .add_template("desktop", "en", include_str!("../texts/en/desktop.ftl"))
+        .add_template("desktop", "de", include_str!("../texts/de/desktop.ftl"))
+        .add_template("desktop", "es", include_str!("../texts/es/desktop.ftl"))
+        .add_template("desktop", "fr", include_str!("../texts/fr/desktop.ftl"))
         .add_template("resizable", "en", include_str!("../texts/en/resizable.ftl"))
         .add_template("resizable", "de", include_str!("../texts/de/resizable.ftl"))
         .add_template("resizable", "es", include_str!("../texts/es/resizable.ftl"))
@@ -260,6 +266,7 @@ pub fn builder(mode: Mode) -> AppBuilder {
         .mount::<ModalDialogPage>("/modal-dialog")
         .mount::<NotificationsPage>("/notifications")
         .mount::<ResizablePage>("/resizable")
+        .mount::<DesktopPage>("/desktop")
         .mount::<TabsPage>("/tabs")
         .mount::<MenusPage>("/menus")
         .mount::<DownloadsPage>("/downloads")

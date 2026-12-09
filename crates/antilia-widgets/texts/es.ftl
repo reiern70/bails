@@ -322,3 +322,37 @@ antilia-theme-editor-property-muted = el texto secundario, como ayudas y etiquet
 antilia-theme-editor-property-accent-hover = los enlaces bajo el puntero
 antilia-theme-editor-property-shadow = la sombra del contenido elevado, como las tarjetas
 antilia-theme-editor-property-focus = el anillo alrededor de un control con el foco
+
+## The desktop (#418): its taskbar, its windows' buttons, its menus and its dialogs.
+
+antilia-desktop-taskbar = Barra de tareas
+antilia-desktop-move = Mover la barra de tareas
+antilia-desktop-menu = Ventanas
+antilia-desktop-new-window = Nueva ventana
+antilia-desktop-panes = Escritorios
+antilia-desktop-default-pane = Principal
+antilia-desktop-new-pane = Nuevo escritorio
+antilia-desktop-rename-pane = Renombrar el escritorio
+antilia-desktop-rename-pane-title = Renombrar el escritorio
+antilia-desktop-remove-pane = Quitar el escritorio
+antilia-desktop-pane-name = Nombre del escritorio
+antilia-desktop-move-to-pane = Mover a otro escritorio
+antilia-desktop-move-to-new-pane = Un escritorio nuevo…
+antilia-desktop-minimize = Minimizar
+antilia-desktop-maximize = Maximizar
+antilia-desktop-restore = Restaurar
+antilia-desktop-close = Cerrar
+antilia-desktop-grid = Mosaico en cuadrícula
+antilia-desktop-columns = Mosaico lado a lado
+antilia-desktop-rows = Mosaico uno sobre otro
+antilia-desktop-cascade = Cascada
+antilia-desktop-expand = Llenar la página
+antilia-desktop-collapse = Volver a la página
+antilia-desktop-open-windows = Abiertas
+antilia-desktop-closed-windows = Cerradas
+antilia-desktop-close-modified-title = ¿Cerrar la ventana?
+antilia-desktop-close-modified = { $window } tiene cambios sin guardar. Al cerrarla se pierden.
+antilia-desktop-discard = Cerrar igualmente
+antilia-desktop-keep = Dejarla abierta
+antilia-desktop-ok = Aceptar
+antilia-desktop-cancel = Cancelar

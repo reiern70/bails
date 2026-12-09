@@ -60,6 +60,14 @@ pub(crate) static DATE_PICKER_JS: Asset = Asset::new(
     include_bytes!("../modules/date-picker.js"),
 );
 
+/// `modules/desktop.js`: the windows of the desktops moved, resized, stacked, minimized, maximized, folded and closed,
+/// their taskbars, menus and panes, and what the user changed sent to the server (#418).
+pub(crate) static DESKTOP_JS: Asset = Asset::new(
+    "widgets/modules/desktop.js",
+    "text/javascript; charset=utf-8",
+    include_bytes!("../modules/desktop.js"),
+);
+
 /// `modules/dialog.js`: the dialogs' focus, kept in the one on top and given back as it closes, their closing by
 /// Escape, their cross and their backdrop, moved by their header and folded: the module of `@antilia/rendered` with
 /// Bails' adapter.
@@ -163,6 +171,7 @@ pub(crate) static ALL: &[&Asset] = &[
     &COLUMNS_JS,
     &DATA_TABLE_JS,
     &DATE_PICKER_JS,
+    &DESKTOP_JS,
     &DIALOG_JS,
     &DROPDOWN_JS,
     &FILE_PICKER_JS,

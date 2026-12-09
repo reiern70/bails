@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head>
+<link rel="stylesheet" bails:asset="css/DesktopPage.css">
+</bails:head>
+</head>
+<body>
+<bails:extend layout="demo.html">
+<div class="desktop-demo">
+<form bails:id="options" class="desktop-demo__options">
+<label class="desktop-demo__option"><bails:message key="taskbar">Taskbar</bails:message> <select bails:id="taskbar"></select></label>
+<button bails:id="open_keyboard"></button>
+</form>
+<div bails:id="desktop" class="desktop-demo__desktop">
+<div bails:id="json" class="desktop-demo__grid">
+<label class="user-filter"><bails:message key="filter">Filter</bails:message> <input type="search" bails:id="filter" bails:message-placeholder="filter-placeholder"></label>
+<table bails:id="users" class="ant-dataview">
+<td bails:id="first_name">{{first_name}}</td>
+<td bails:id="last_name">{{last_name}}</td>
+<td bails:id="city">{{city}}</td>
+<td bails:id="country">{{country_name}}</td>
+</table>
+</div>
+<div bails:id="bean" class="desktop-demo__grid">
+<label class="user-filter"><bails:message key="filter">Filter</bails:message> <input type="search" bails:id="filter" bails:message-placeholder="filter-placeholder"></label>
+<table bails:id="users" class="ant-dataview">
+<td bails:id="first_name">{{first_name}}</td>
+<td bails:id="last_name">{{last_name}}</td>
+<td bails:id="city">{{city}}</td>
+<td bails:id="country">{{country_name}}</td>
+</table>
+</div>
+<div bails:id="dropdowns">
+<form bails:id="form" class="desktop-demo__dropdowns">
+<label class="desktop-demo__field"><bails:message key="size">Size</bails:message> <select bails:id="size"></select></label>
+<label class="desktop-demo__field"><bails:message key="country">Country</bails:message> <select bails:id="country"></select></label>
+<label class="desktop-demo__field"><bails:message key="skills">Skills</bails:message> <select bails:id="skills" multiple></select></label>
+<p><button class="ant-button ant-button--small" bails:id="send"><bails:message key="send">Send</bails:message></button></p>
+</form>
+</div>
+<div bails:id="keyboard">
+<dl class="desktop-demo__keys">
+<dt><kbd>F11</kbd></dt><dd><bails:message key="key-f11">Maximizes the window the focus is in, and restores it.</bails:message></dd>
+<dt><kbd>Ctrl</kbd>+<kbd>F6</kbd></dt><dd><bails:message key="key-next">Brings the next window to the front.</bails:message></dd>
+<dt><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F6</kbd></dt><dd><bails:message key="key-previous">Brings the previous window to the front.</bails:message></dd>
+<dt><bails:message key="key-double-click">Double click on a title bar</bails:message></dt><dd><bails:message key="key-fold">Folds the window to its title bar, and unfolds it.</bails:message></dd>
+<dt><bails:message key="key-taskbar">A button of the taskbar</bails:message></dt><dd><bails:message key="key-taskbar-help">Brings its window to the front, or minimizes it when already there.</bails:message></dd>
+<dt><bails:message key="key-menu">The menu of the taskbar</bails:message></dt><dd><bails:message key="key-menu-help">Lists the windows open and closed: brings one to the front, or opens it again.</bails:message></dd>
+<dt><bails:message key="key-close">Closing a window with changes</bails:message></dt><dd><bails:message key="key-close-help">Asks first; closing it anyway loses the changes.</bails:message></dd>
+<dt><bails:message key="key-drag-taskbar">Dragging the taskbar</bails:message></dt><dd><bails:message key="key-drag-taskbar-help">Moves it to the side of the desktop it is dropped on; the arrow keys on its grip do too.</bails:message></dd>
+<dt><kbd>Esc</kbd></dt><dd><bails:message key="key-escape">Takes the desktop that fills the page back into it, from the taskbar.</bails:message></dd>
+<dt><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>←</kbd></dt><dd><bails:message key="key-previous-pane">Shows the pane before.</bails:message></dd>
+<dt><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>→</kbd></dt><dd><bails:message key="key-next-pane">Shows the pane after.</bails:message></dd>
+<dt><bails:message key="key-panes">The panes of the taskbar</bails:message></dt><dd><bails:message key="key-panes-help">Show a pane; + adds one, the pencil renames the one shown, F2 too, the bin removes it.</bails:message></dd>
+<dt><bails:message key="key-move-to-pane">Moving a window</bails:message></dt><dd><bails:message key="key-move-to-pane-help">The first button on the right of its title bar moves it to another pane, or to a new one.</bails:message></dd>
+<dt><bails:message key="key-launcher">The launcher of the taskbar</bails:message></dt><dd><bails:message key="key-launcher-help">Opens a new window of a kind in the pane shown; closed, it is gone.</bails:message></dd>
+</dl>
+</div>
+<div bails:id="opened" class="desktop-demo__opened">
+<textarea bails:id="notes" class="desktop-demo__notes" bails:message-aria-label="notes" bails:message-placeholder="notes-text"></textarea>
+<ul bails:id="people" class="desktop-demo__people"><li bails:id="person"><span bails:id="name"></span></li></ul>
+</div>
+</div>
+<p bails:id="states" class="desktop-demo__states" role="status"></p>
+</div>
+</bails:extend>
+</body>
+</html>

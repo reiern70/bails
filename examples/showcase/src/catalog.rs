@@ -163,7 +163,7 @@ pub const DEMOS: [Demo; 40] = [
     shown("menus", Category::Layout, "/menus", "menus.rs"),
     coming("breadcrumbs", Category::Layout, 117),
     shown("modal-dialog", Category::Layout, "/modal-dialog", "modal_dialog.rs"),
-    coming("desktop", Category::Layout, 418),
+    scripted("desktop", Category::Layout, "/desktop", "desktop.rs"),
     scripted("theme-editor", Category::Themes, "/theme-editor", "theme_editor.rs"),
     shown("looks", Category::Themes, "/looks", "looks.rs"),
     shown("labels", Category::Basics, "/labels", "labels.rs"),
@@ -221,6 +221,7 @@ impl Demo {
             "modal-dialog" => 3,
             "double-submit" => 3,
             "resizable" => 2,
+            "desktop" => 5,
             "tabs" => 3,
             "menus" => 3,
             "wizard" => 3,
@@ -356,7 +357,10 @@ mod tests {
         assert_eq!(autocomplete.next(), Some(palette));
         assert_eq!(palette.next(), Some(date_picker));
         assert_eq!(date_picker.previous(), Some(palette));
-        assert_eq!(modal_dialog.next(), Some(theme_editor));
+        let desktop = Demo::of("desktop").unwrap();
+        assert_eq!(modal_dialog.next(), Some(desktop));
+        assert_eq!(desktop.next(), Some(theme_editor));
+        assert_eq!(theme_editor.previous(), Some(desktop));
         assert_eq!(theme_editor.next(), Some(looks));
         assert_eq!(looks.next(), Some(labels));
         assert_eq!(labels.previous(), Some(looks));

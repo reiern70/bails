@@ -1482,3 +1482,125 @@ async fn the_resizables_are_dragged_keyed_reset_and_their_sizes_kept_by_the_serv
     tab.wait_for(&loaded(320)).await;
     assert!(browser.take_violations().is_empty());
 }
+
+/// The JavaScript expression of the window `key` of the desktop.
+fn desktop_window(key: &str) -> String {
+    format!("document.getElementById('bails-desktop:{key}-window')")
+}
+
+/// The CSS selector of what `inside` names in the window `key` of the desktop.
+fn in_window(key: &str, inside: &str) -> String {
+    format!("{} {inside}", by_id(&format!("bails-desktop:{key}-window")))
+}
+
+/// The JavaScript expression of whether what the server knows of the desktop says `text`.
+fn desktop_knows(text: &str) -> String {
+    format!("byPath('states')?.textContent.includes({text:?})")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_desktops_windows_move_minimize_tile_and_launch_in_panes_and_the_server_keeps_them() {
+    let (_server, browser, tab) = page("/desktop").await;
+    let json = desktop_window("json");
+    let bean = desktop_window("bean");
+    let dropdowns = desktop_window("dropdowns");
+    let keyboard = desktop_window("keyboard");
+    tab.wait_for(&format!(
+        "{bean}.style.getPropertyValue('--antilia-window-x') === '56px' && {bean}.hasAttribute('data-active') && \
+         {keyboard}.hidden && {dropdowns}.hidden"
+    ))
+    .await;
+
+    tab.drag(&in_window("bean", ".antilia-window-title"), 100.0, 50.0).await;
+    tab.wait_for(&format!(
+        "{bean}.style.getPropertyValue('--antilia-window-x') === '156px' && {}",
+        desktop_knows("Bean grid at 156, 106, 900 × 460 in Grids")
+    ))
+    .await;
+
+    tab.click(&in_window("json", "[data-action=minimize]")).await;
+    tab.wait_for(&format!(
+        "{json}.hidden && {}",
+        desktop_knows("JSON grid at 16, 16, 900 × 460 in Grids, minimized")
+    ))
+    .await;
+    tab.click(".antilia-desktop-task[data-window=json]").await;
+    tab.wait_for(&format!(
+        "!{json}.hidden && {json}.hasAttribute('data-active') && !{}",
+        desktop_knows("JSON grid at 16, 16, 900 × 460 in Grids, minimized")
+    ))
+    .await;
+
+    tab.click(".antilia-desktop-pane[data-pane='1']").await;
+    tab.wait_for(&format!(
+        "!{dropdowns}.hidden && {json}.hidden && {bean}.hidden && {}",
+        desktop_knows("showing Dropdowns")
+    ))
+    .await;
+
+    tab.click("[data-action=launcher]").await;
+    tab.click("[data-launcher] [data-kind=notes]").await;
+    let notes = desktop_window("notes-1");
+    tab.wait_for(&format!(
+        "{notes} !== null && !{notes}.hidden && {notes}.getAttribute('data-pane') === '1' && {}",
+        desktop_knows("Notes at 200, 40, 360 × 240 in Dropdowns")
+    ))
+    .await;
+    tab.click(&in_window("notes-1", "textarea")).await;
+    tab.type_text("A note").await;
+    tab.click(&in_window("notes-1", "[data-action=close]")).await;
+    tab.wait_for("!document.querySelector('[data-desktop-dialog=confirm]').hidden")
+        .await;
+    tab.click("[data-desktop-dialog=confirm] [data-confirm=discard]").await;
+    tab.wait_for(&format!("{notes} === null && !{}", desktop_knows("Notes")))
+        .await;
+
+    tab.click(".antilia-desktop-pane[data-pane='0']").await;
+    tab.wait_for(&format!("!{json}.hidden && !{bean}.hidden && {dropdowns}.hidden"))
+        .await;
+    tab.click("[data-action=tile][data-layout=columns]").await;
+    tab.wait_for(&format!(
+        "{json}.style.getPropertyValue('--antilia-window-y') === '0px' && \
+         {bean}.style.getPropertyValue('--antilia-window-y') === '0px' && \
+         Math.abs({bean}.getBoundingClientRect().left - {json}.getBoundingClientRect().left) > 100 && {}",
+        desktop_knows(" at 0, 0, ")
+    ))
+    .await;
+    let tiled: Vec<String> = tab
+        .eval(&format!(
+            "[{json}, {bean}].map((window) => ['x', 'y', 'width', 'height']\
+             .map((property) => window.style.getPropertyValue('--antilia-window-' + property)).join(' '))"
+        ))
+        .await;
+
+    tab.run("location.reload()").await;
+    tab.wait_for(&format!(
+        "document.readyState === 'complete' && {json}?.style.getPropertyValue('--antilia-window-height') !== '' && \
+         {bean}?.style.getPropertyValue('--antilia-window-height') !== ''"
+    ))
+    .await;
+    let kept: Vec<String> = tab
+        .eval(&format!(
+            "[{json}, {bean}].map((window) => ['x', 'y', 'width', 'height']\
+             .map((property) => window.style.getPropertyValue('--antilia-window-' + property)).join(' '))"
+        ))
+        .await;
+    assert_eq!(kept, tiled);
+    started(&tab).await;
+
+    choose_in(&tab, "bails-options:taskbar", "On the left").await;
+    tab.wait_for(&format!(
+        "byPath('desktop')?.classList.contains('antilia-desktop-taskbar-left') && {}",
+        desktop_knows("taskbar on the left")
+    ))
+    .await;
+
+    tab.click(&by_path("options:open_keyboard")).await;
+    tab.wait_for(&format!(
+        "!{keyboard}.hidden && {keyboard}.hasAttribute('data-active') && !{}",
+        desktop_knows("minimized")
+    ))
+    .await;
+    assert!(browser.take_violations().is_empty());
+}

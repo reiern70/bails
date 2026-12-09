@@ -89,12 +89,12 @@ impl Dropdowns {
     }
 }
 
-fn skill_name(skill: &str) -> String {
+pub(crate) fn skill_name(skill: &str) -> String {
     text(&format!("skill-{skill}"))
 }
 
 /// The common countries first, each part by name.
-fn countries() -> Vec<Option<String>> {
+pub(crate) fn countries() -> Vec<Option<String>> {
     let common = names::by_name(COMMON_COUNTRIES, names::country);
     let others = names::by_name(
         COUNTRIES.into_iter().filter(|code| !COMMON_COUNTRIES.contains(code)),

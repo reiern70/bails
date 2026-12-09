@@ -10,6 +10,7 @@ assets! {
     style COLLAPSIBLE_CSS "collapsible.css";
     style DATA_TABLE_CSS "data-table.css";
     style DATE_PICKER_CSS "date-picker.css";
+    style DESKTOP_CSS "desktop.css";
     style DIALOG_CSS "dialog.css";
     style DROPDOWN_CSS "dropdown.css";
     style FLOATING_PANEL_CSS "floating-panel.css";
