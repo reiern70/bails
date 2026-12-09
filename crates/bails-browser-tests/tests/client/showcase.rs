@@ -1298,3 +1298,110 @@ async fn the_tree_grid_shows_the_card_of_a_row_clicked_and_takes_its_options() {
     );
     assert!(browser.take_violations().is_empty());
 }
+
+/// The JavaScript expression of the size the element at `path` has, `[width, height]`.
+fn size_of(path: &str) -> String {
+    format!("[byPath({path:?}).offsetWidth, byPath({path:?}).offsetHeight]")
+}
+
+/// The JavaScript expression of whether the sizes the server knows say `text`.
+fn known(text: &str) -> String {
+    format!("byPath('sizes')?.textContent.includes({text:?})")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_resizables_are_dragged_keyed_reset_and_their_sizes_kept_by_the_server() {
+    let (_server, browser, tab) = page("/resizable").await;
+    let handle = |path: &str| format!("{} > .antilia-resizable-handle", by_path(path));
+    tab.wait_for("document.querySelectorAll('.antilia-resizable > .antilia-resizable-handle').length === 3")
+        .await;
+    assert_eq!(
+        tab.eval::<Vec<String>>(
+            "(() => { const handle = byPath('note').lastElementChild; return [handle.getAttribute('role'), \
+             handle.getAttribute('aria-orientation'), handle.getAttribute('aria-valuenow'), \
+             handle.getAttribute('aria-valuemin'), handle.getAttribute('aria-valuemax'), \
+             handle.getAttribute('aria-label'), String(handle.tabIndex)]; })()"
+        )
+        .await,
+        ["separator", "horizontal", "120", "80", "480", "Resize", "0"]
+    );
+    let note = size_of("note");
+
+    tab.drag(&handle("note"), 0.0, 100.0).await;
+    tab.wait_for(&format!("{note}[1] === 220 && {}", known("the note 220 px high")))
+        .await;
+
+    tab.run(&format!("document.querySelector({:?}).focus()", handle("note")))
+        .await;
+    tab.press("ArrowDown").await;
+    tab.press_shifted("ArrowDown").await;
+    tab.wait_for(&format!("{note}[1] === 280 && {}", known("the note 280 px high")))
+        .await;
+    tab.press("End").await;
+    tab.wait_for(&format!("{note}[1] === 480 && {}", known("the note 480 px high")))
+        .await;
+    tab.press("Home").await;
+    tab.wait_for(&format!("{note}[1] === 80 && {}", known("the note 80 px high")))
+        .await;
+
+    tab.run(&format!(
+        "(() => {{ const handle = document.querySelector({:?}); const at = handle.getBoundingClientRect(); \
+         const pointer = (type, y) => new PointerEvent(type, {{ bubbles: true, pointerId: 7, button: 0, buttons: 1, \
+         clientX: at.left + 5, clientY: y }}); handle.dispatchEvent(pointer('pointerdown', at.top)); \
+         document.dispatchEvent(pointer('pointermove', at.top + 150)); }})()",
+        handle("note")
+    ))
+    .await;
+    tab.wait_for(&format!("{note}[1] === 230")).await;
+    tab.press("Escape").await;
+    tab.wait_for(&format!("{note}[1] === 80")).await;
+
+    tab.double_click(&handle("note")).await;
+    tab.wait_for(&format!(
+        "{note}[1] === 120 && {}",
+        known("the note as the page makes it high")
+    ))
+    .await;
+
+    let side = size_of("side");
+    tab.drag(&handle("side"), 60.0, 0.0).await;
+    tab.wait_for(&format!("{side}[0] === 260 && {}", known("the side panel 260 px wide")))
+        .await;
+
+    let card = size_of("place:card");
+    tab.drag(&handle("place:card"), 80.0, 40.0).await;
+    tab.wait_for(&format!(
+        "{card}[0] === 400 && {card}[1] === 220 && {}",
+        known("the card 400 px × 220 px")
+    ))
+    .await;
+    tab.click(&by_path("toggle")).await;
+    tab.wait_for(&format!(
+        "byPath('place:card') === null && {}",
+        known("the card taken away")
+    ))
+    .await;
+    tab.click(&by_path("toggle")).await;
+    tab.wait_for(&format!(
+        "byPath('place:card') !== null && {card}[0] === 400 && {card}[1] === 220"
+    ))
+    .await;
+    tab.wait_for("byPath('place:card').lastElementChild?.classList.contains('antilia-resizable-handle')")
+        .await;
+
+    let loaded = |card: u32| {
+        format!(
+            "document.readyState === 'complete' && \
+             byPath('side')?.lastElementChild?.classList.contains('antilia-resizable-handle') && \
+             {side}[0] === 260 && {note}[1] === 120 && {card_size}[0] === {card} && {}",
+            known("the side panel 260 px wide"),
+            card_size = size_of("place:card"),
+        )
+    };
+    tab.run("location.reload()").await;
+    tab.wait_for(&loaded(400)).await;
+    tab.run("location.assign('/resizable')").await;
+    tab.wait_for(&loaded(320)).await;
+    assert!(browser.take_violations().is_empty());
+}

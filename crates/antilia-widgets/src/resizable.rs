@@ -1,0 +1,382 @@
+//! Advanced Widgets' resizable elements (#417): any component resized by its edge or its corner, its size kept in the
+//! page state through a lens.
+
+use std::borrow::Cow;
+use std::fmt;
+use std::sync::Arc;
+
+use bails::form::FormPart;
+use bails::markup::ElementKind;
+use bails::{
+    Announcement, Answer, BoxFuture, Child, Component, Error, ErrorKind, Event, EventContext, Head, Lens, Markup,
+    Params, RenderContext, ResourceContext, Result, WithChildren,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::{assets, modules};
+
+/// The event the module sends with the size the user gave, in the fields `width` and `height`.
+pub const RESIZE_EVENT: &str = "resize";
+
+/// The most pixels a size the browser sends holds.
+pub const MOST_PIXELS: u32 = 10_000;
+
+/// The attribute a resizable element's module finds it by, of its [`ResizeAxis`].
+const AXIS_ATTRIBUTE: &str = "data-antilia-resizable";
+
+/// What a resizable element's border box measures once the user resized it; `None` where the page's CSS sizes it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResizableSize {
+    /// The width in pixels.
+    pub width: Option<u32>,
+    /// The height in pixels.
+    pub height: Option<u32>,
+}
+
+impl ResizableSize {
+    /// A width and a height.
+    pub fn of(width: u32, height: u32) -> Self {
+        Self {
+            width: Some(width),
+            height: Some(height),
+        }
+    }
+
+    /// A height alone.
+    pub fn height(height: u32) -> Self {
+        Self {
+            width: None,
+            height: Some(height),
+        }
+    }
+
+    /// A width alone.
+    pub fn width(width: u32) -> Self {
+        Self {
+            width: Some(width),
+            height: None,
+        }
+    }
+}
+
+/// The edge, or the corner, the user drags.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ResizeAxis {
+    /// The bottom edge: the height.
+    #[default]
+    Vertical,
+    /// The right edge: the width.
+    Horizontal,
+    /// The bottom right corner: both.
+    Both,
+}
+
+impl ResizeAxis {
+    /// Its name in the markup.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Vertical => "vertical",
+            Self::Horizontal => "horizontal",
+            Self::Both => "both",
+        }
+    }
+
+    fn resizes_width(self) -> bool {
+        self != Self::Vertical
+    }
+
+    fn resizes_height(self) -> bool {
+        self != Self::Horizontal
+    }
+}
+
+/// The smallest and the largest size of a dimension, in pixels.
+#[derive(Clone, Copy, Debug, Default)]
+struct Bounds {
+    min: Option<u32>,
+    max: Option<u32>,
+}
+
+impl Bounds {
+    fn clamp(self, pixels: u32) -> u32 {
+        let pixels = self.max.map_or(pixels, |max| pixels.min(max));
+        self.min.map_or(pixels, |min| pixels.max(min))
+    }
+}
+
+type ResizeHandler<S> = Arc<dyn Fn(&mut S, ResizableSize, &mut EventContext<'_>) + Send + Sync>;
+
+/// A component whose element the user resizes, by its bottom edge, its right edge or its bottom right corner.
+///
+/// ```
+/// use antilia_widgets::{Resizable, ResizableSize, ResizeAxis};
+/// use bails::Container;
+///
+/// #[derive(Default)]
+/// struct Notes {
+///     note: ResizableSize,
+/// }
+///
+/// let note = Resizable::new(Container::empty(), ResizeAxis::Vertical, bails::lens!(Notes => note))
+///     .min_height(80)
+///     .max_height(480);
+/// # let _ = note;
+/// ```
+pub struct Resizable<S, C, L> {
+    inner: C,
+    size: L,
+    axis: ResizeAxis,
+    width: Bounds,
+    height: Bounds,
+    label: Cow<'static, str>,
+    on_resize: Option<ResizeHandler<S>>,
+}
+
+impl<S, C: Component<S>, L: Lens<S, Target = ResizableSize>> Resizable<S, C, L> {
+    /// `inner` resized along `axis`, its size in the page state where `size` reaches.
+    pub fn new(inner: C, axis: ResizeAxis, size: L) -> Self {
+        Self {
+            inner,
+            size,
+            axis,
+            width: Bounds::default(),
+            height: Bounds::default(),
+            label: Cow::Borrowed("antilia-resizable-handle"),
+            on_resize: None,
+        }
+    }
+}
+
+impl<S, C, L> Resizable<S, C, L> {
+    /// The smallest width.
+    pub fn min_width(mut self, pixels: u32) -> Self {
+        self.width.min = Some(pixels.min(MOST_PIXELS));
+        self
+    }
+
+    /// The largest width.
+    pub fn max_width(mut self, pixels: u32) -> Self {
+        self.width.max = Some(pixels.min(MOST_PIXELS));
+        self
+    }
+
+    /// The smallest height.
+    pub fn min_height(mut self, pixels: u32) -> Self {
+        self.height.min = Some(pixels.min(MOST_PIXELS));
+        self
+    }
+
+    /// The largest height.
+    pub fn max_height(mut self, pixels: u32) -> Self {
+        self.height.max = Some(pixels.min(MOST_PIXELS));
+        self
+    }
+
+    /// The key of the handle's label among the page's texts, `antilia-resizable-handle` by default.
+    pub fn label(mut self, key: impl Into<Cow<'static, str>>) -> Self {
+        self.label = key.into();
+        self
+    }
+
+    /// Runs `handler` once the size the user gave is in the page state.
+    pub fn on_resize(
+        mut self,
+        handler: impl Fn(&mut S, ResizableSize, &mut EventContext<'_>) + Send + Sync + 'static,
+    ) -> Self {
+        self.on_resize = Some(Arc::new(handler));
+        self
+    }
+
+    /// The size an event sends, within the bounds, `None` for a dimension the axis does not resize; an error of kind
+    /// [`BadRequest`](ErrorKind::BadRequest) for one that is no number of pixels.
+    fn sent(&self, cx: &EventContext<'_>) -> Result<ResizableSize> {
+        let pixels = |name: &str, resized: bool, bounds: Bounds| -> Result<Option<u32>> {
+            let value = cx.param::<String>(name)?.unwrap_or_default();
+            if !resized || value.is_empty() {
+                return Ok(None);
+            }
+            value
+                .parse::<u32>()
+                .ok()
+                .filter(|pixels| (1..=MOST_PIXELS).contains(pixels))
+                .map(|pixels| Some(bounds.clamp(pixels)))
+                .ok_or_else(|| {
+                    Error::new(
+                        ErrorKind::BadRequest,
+                        format!("a resizable element has no {name} `{value}`"),
+                    )
+                })
+        };
+        Ok(ResizableSize {
+            width: pixels("width", self.axis.resizes_width(), self.width)?,
+            height: pixels("height", self.axis.resizes_height(), self.height)?,
+        })
+    }
+
+    fn resize(&self, state: &mut S, cx: &mut EventContext<'_>) -> Result<()>
+    where
+        L: Lens<S, Target = ResizableSize>,
+    {
+        let size = self.sent(cx)?;
+        let kept = self
+            .size
+            .get_mut(state)
+            .ok_or_else(|| Error::new(ErrorKind::Internal, "the size of the resizable element is not there"))?;
+        *kept = size;
+        cx.keep_page();
+        if let Some(handler) = &self.on_resize {
+            handler(state, size, cx);
+        }
+        Ok(())
+    }
+}
+
+impl<S, C: WithChildren, L> WithChildren for Resizable<S, C, L> {
+    type Children = C::Children;
+}
+
+fn pixels(cx: &mut RenderContext<'_>, name: &'static str, value: Option<u32>) {
+    if let Some(value) = value {
+        cx.set_attribute(name, &value.to_string());
+    }
+}
+
+impl<S, C, L> Component<S> for Resizable<S, C, L>
+where
+    S: Send + Sync,
+    C: Component<S>,
+    L: Lens<S, Target = ResizableSize>,
+{
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        let own = markup
+            .element()
+            .is_some_and(|element| markup.has_tag() && element.kind() != ElementKind::Void);
+        if !own || cx.markup_id(markup).is_none() {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!(
+                    "{}: a Resizable needs an element of its own that holds its handle",
+                    markup.location()
+                ),
+            ));
+        }
+        let size = self.size.get(state).copied().unwrap_or_default();
+        let label = cx.text(&self.label)?;
+        let axis = self.axis;
+        cx.append_attribute(
+            "class",
+            &format!("antilia-resizable antilia-resizable-{}", axis.name()),
+            " ",
+        );
+        cx.set_attribute(AXIS_ATTRIBUTE, axis.name());
+        cx.set_attribute("data-antilia-handle-label", &label);
+        if axis.resizes_width() {
+            pixels(cx, "data-antilia-min-width", self.width.min);
+            pixels(cx, "data-antilia-max-width", self.width.max);
+            pixels(cx, "data-antilia-width", size.width);
+        }
+        if axis.resizes_height() {
+            pixels(cx, "data-antilia-min-height", self.height.min);
+            pixels(cx, "data-antilia-max-height", self.height.max);
+            pixels(cx, "data-antilia-height", size.height);
+        }
+        if cx.is_enabled() {
+            let url = cx.event_url(RESIZE_EVENT);
+            cx.set_attribute(format!("{}{RESIZE_EVENT}", bails::ajax::EVENT_ATTRIBUTE_PREFIX), &url);
+        } else {
+            cx.append_attribute("class", "antilia-resizable-disabled", " ");
+        }
+        self.inner.render(markup, state, cx)
+    }
+
+    fn is_visible(&self, state: &S) -> bool {
+        self.inner.is_visible(state)
+    }
+
+    fn is_enabled(&self, state: &S) -> bool {
+        self.inner.is_enabled(state)
+    }
+
+    fn placeholder(&self) -> bool {
+        self.inner.placeholder()
+    }
+
+    fn has_markup_id(&self) -> bool {
+        true
+    }
+
+    fn child<'a>(&'a self, markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {
+        self.inner.child(markup, state, id)
+    }
+
+    fn for_each_child(
+        &self,
+        markup: &Markup,
+        state: &S,
+        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
+    ) -> Result<()> {
+        self.inner.for_each_child(markup, state, visit)
+    }
+
+    fn on_event<'a>(
+        &'a self,
+        event: &'a Event,
+        state: &'a mut S,
+        cx: &'a mut EventContext<'_>,
+    ) -> BoxFuture<'a, Result<()>> {
+        if event.name() == RESIZE_EVENT {
+            return Box::pin(std::future::ready(self.resize(state, cx)));
+        }
+        self.inner.on_event(event, state, cx)
+    }
+
+    fn on_announcement(&self, announcement: &mut Announcement<'_, S>) {
+        self.inner.on_announcement(announcement);
+    }
+
+    fn on_resource<'a>(
+        &'a self,
+        name: &'a str,
+        params: &'a Params,
+        state: &'a mut S,
+        cx: &'a ResourceContext<'_>,
+    ) -> BoxFuture<'a, Result<Answer>> {
+        self.inner.on_resource(name, params, state, cx)
+    }
+
+    fn resource_body(&self, name: &str) -> bails::ResourceBody {
+        self.inner.resource_body(name)
+    }
+
+    fn head(&self, state: &S, head: &mut Head<'_>) -> Result<()> {
+        self.inner.head(state, head)?;
+        head.script(modules::RESIZABLE_JS.url());
+        for style in [&assets::THEMES_CSS, &assets::RESIZABLE_CSS] {
+            head.style(style.url());
+        }
+        Ok(())
+    }
+
+    fn form_part(&self) -> Option<FormPart<'_, S>> {
+        self.inner.form_part()
+    }
+
+    fn type_name(&self) -> &'static str {
+        self.inner.type_name()
+    }
+
+    fn provide(&self, state: &S, given: &mut bails::Given<'_>) {
+        self.inner.provide(state, given);
+    }
+}
+
+impl<S, C, L> fmt::Debug for Resizable<S, C, L> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Resizable")
+            .field("axis", &self.axis)
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("label", &self.label)
+            .finish_non_exhaustive()
+    }
+}

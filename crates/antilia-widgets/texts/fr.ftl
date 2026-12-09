@@ -183,6 +183,10 @@ antilia-tree-expand = Déplier
 antilia-tree-collapse = Replier
 antilia-tree-empty = Rien à afficher
 
+## The resizable elements (#417): the handle.
+
+antilia-resizable-handle = Redimensionner
+
 ## The menu (#113).
 
 # The accessible name of the menu bar, which a page names its own way for one menu.

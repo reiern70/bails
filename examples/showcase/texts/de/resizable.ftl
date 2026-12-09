@@ -1,0 +1,12 @@
+page-title = Größenänderung · Antilia Widgets
+resizable-note-title = Eine Notiz: ihre Höhe
+resizable-note-text = Ziehen Sie die Leiste am unteren Rand dieser Notiz, oder geben Sie ihr mit Tab den Fokus und drücken Sie die Pfeiltasten. Ein Doppelklick auf die Leiste bringt die Notiz auf die Höhe zurück, die die Seite ihr gibt. Der Server behält die Höhe in der Sitzung.
+resizable-side-title = Eine Seitenleiste: ihre Breite
+resizable-inbox = Posteingang
+resizable-drafts = Entwürfe
+resizable-sent = Gesendet
+resizable-archive = Archiv
+resizable-card-title = Eine Karte: beides
+resizable-card-text = Ändern Sie die Größe dieser Karte an ihrer rechten unteren Ecke. Nehmen Sie sie weg und legen Sie sie zurück: Der Zustand der Seite merkt sich ihre Größe.
+resizable-take-card-away = Karte wegnehmen
+resizable-put-card-back = Karte zurücklegen
