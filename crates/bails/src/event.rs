@@ -553,6 +553,16 @@ impl<'r> EventContext<'r> {
         self.session.lock().style().cloned()
     }
 
+    /// Keeps in the session how the server slows it down (#419): see [`slowdown`](crate::slowdown).
+    pub fn set_slowdown(&mut self, slowdown: crate::slowdown::Slowdown) {
+        self.session.lock().set_slowdown(slowdown);
+    }
+
+    /// How the server slows the session down (#419).
+    pub fn slowdown(&self) -> crate::slowdown::Slowdown {
+        self.session.lock().slowdown()
+    }
+
     /// Whether the handler changed the style of the session's pages.
     pub(crate) fn restyled(&self) -> bool {
         self.restyled

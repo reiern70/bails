@@ -220,6 +220,26 @@ antilia-tree-empty = Nothing to show
 
 antilia-resizable-handle = Resize
 
+## The throttle (#419): a session's slowdown, and the button that opens it.
+
+antilia-throttle-delay = Ajax delay
+antilia-throttle-upload = Upload speed
+antilia-throttle-hint = For this session only, the server waits before each Ajax request and reads the files sent at the speed chosen: the page as on a slow network.
+antilia-throttle-timerless = The server has no timer: nothing slows down.
+antilia-throttle-delay-none = None
+antilia-throttle-delay-half-second = 0.5 s
+antilia-throttle-delay-second = 1 s
+antilia-throttle-delay-two-seconds = 2 s
+antilia-throttle-delay-five-seconds = 5 s
+antilia-throttle-upload-full = Full speed
+antilia-throttle-upload-megabyte = 1 MB/s
+antilia-throttle-upload-quarter-megabyte = 256 kB/s
+antilia-throttle-upload-slow = 64 kB/s
+antilia-throttle-button = Slow down Ajax and uploads
+antilia-throttle-title = Slow down
+antilia-throttle-state-delay = Ajax +{ $delay }
+antilia-throttle-state-upload = Uploads { $speed }
+
 ## The desktop (#418): its taskbar, its windows' buttons, its menus and its dialogs.
 
 antilia-desktop-taskbar = Taskbar

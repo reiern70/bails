@@ -6,7 +6,7 @@ use antilia_widgets::look::LOOK_ATTRIBUTE;
 use antilia_widgets::theme::BOOTSTRAP_MODE_ATTRIBUTE;
 use antilia_widgets::{
     Aspect, Dialog, DialogSize, DialogState, Dropdown, Kind, Look, Notifications, Position, Theme, ThemeChoice,
-    bootstrap_mode,
+    ThrottleButton, ThrottleState, bootstrap_mode,
 };
 use bails::cookie::Cookie;
 use bails::head::{HeadContext, HeadItem, HeadItems};
@@ -46,6 +46,7 @@ pub struct Frame {
     pub about: DialogState,
     pub notifications: Position,
     pub frameworks: Option<Frameworks>,
+    pub throttle: ThrottleState,
 }
 
 impl Frame {
@@ -55,6 +56,7 @@ impl Frame {
             theme: chosen.theme,
             look: chosen.look,
             language: language_of(cx.language()),
+            throttle: ThrottleState::new(cx.slowdown()),
             ..Frame::default()
         }
     }
@@ -185,6 +187,7 @@ macro_rules! frame_view {
             impl Component<$state>,
             impl Component<$state>,
             impl Component<$state>,
+            impl Component<$state>,
             impl Component<$state>
                 + WithChildren<
                     Children = frame_view::RunsWhere<
@@ -210,6 +213,11 @@ const NOTE_ICON: &str = "M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19C8.1
                          .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.86-3.14-7-7-7z";
 
 pub fn frame<S: Framed>(notifications: Position) -> frame_view!(S) {
+    framed(notifications, false)
+}
+
+/// The frame, with the gauge that slows the session down on a demo's page, as Advanced Widgets' demo has it.
+fn framed<S: Framed>(notifications: Position, demo: bool) -> frame_view!(S) {
     FrameView {
         appearance: Appearance,
         theme: ThemeChoice::updating(
@@ -227,6 +235,8 @@ pub fn frame<S: Framed>(notifications: Position) -> frame_view!(S) {
         .renderer((|code: &String| code.clone(), |code: &String| own_name(code).to_owned()))
         .required()
         .on_update("change", chose_language::<S>),
+        throttle: ThrottleButton::new(part(|frame| &frame.throttle, |frame| &mut frame.throttle))
+            .visible_when(move |_: &S| demo),
         runs_where_link: Link::new(open_runs_where::<S>),
         version: Label::new(|_: &S| env!("CARGO_PKG_VERSION")),
         notifications: Notifications::new()
@@ -384,7 +394,7 @@ pub fn demo<S: Framed>(
     >,
 > {
     DemoView {
-        layout: frame(notifications),
+        layout: framed(notifications, true),
         previous: Step::before(demo),
         next: Step::after(demo),
         demo_title: Label::new(move |_: &S| Text::new(demo.name_key())),

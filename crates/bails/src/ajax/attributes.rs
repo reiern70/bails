@@ -145,6 +145,14 @@ impl AjaxAttributes {
         self
     }
 
+    /// The calls' events never wait for the session's [slowdown](crate::slowdown) (#419): they send Bails' own
+    /// [`EXEMPT_PARAM`](crate::slowdown::EXEMPT_PARAM), as the components that change the slowdown do.
+    pub fn unslowed(mut self) -> Self {
+        self.params
+            .push((crate::slowdown::EXEMPT_PARAM.to_owned(), "true".to_owned()));
+        self
+    }
+
     /// The calls send the parameter `name` with `value` after the event's own fields, as a row's id on a button that
     /// all rows share; several with the same name send each, in order. The handler reads it with
     /// [`EventContext::param`](crate::EventContext::param), as the user's input: it comes back from the browser, which
@@ -626,6 +634,15 @@ mod tests {
         for name in ["id", "row", "bails", "state", "topic", "ee"] {
             assert!(!super::super::is_reserved_param(name), "{name}");
         }
+    }
+
+    #[test]
+    fn unslowed_calls_send_bails_own_exempt_parameter() {
+        let attributes = AjaxAttributes::new().unslowed();
+        assert_eq!(
+            attributes.params,
+            [(crate::slowdown::EXEMPT_PARAM.to_owned(), "true".to_owned())]
+        );
     }
 
     #[test]

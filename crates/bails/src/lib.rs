@@ -161,6 +161,7 @@ pub mod request_body;
 mod reread;
 pub mod resource;
 pub mod session;
+pub mod slowdown;
 pub mod socket;
 pub mod state;
 pub mod stats;
