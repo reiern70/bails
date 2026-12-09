@@ -224,7 +224,7 @@ impl Demo {
             "menus" => 3,
             "wizard" => 3,
             "downloads" => 4,
-            "upload" => 3,
+            "upload" => 4,
             "resumable-upload" => 5,
             "looks" => 5,
             "theme-editor" => 2,

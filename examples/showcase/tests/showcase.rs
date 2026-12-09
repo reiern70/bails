@@ -1749,8 +1749,10 @@ async fn a_file_too_large_is_refused_and_one_file_is_taken_when_asked() {
     tester.assert_contains("Nothing yet: the files the server receives are listed here.");
 
     let multiple = |tester: &Tester| {
-        let files = tester.element("cases:form_case:form:files").expect("the file input");
-        files.attribute("multiple").is_some()
+        let picker = tester.element("cases:form_case:form:files").expect("the picker");
+        let html = picker.html();
+        let input = &html[html.find("<input").expect("the file input")..];
+        input[..input.find('>').expect("the end of its tag")].contains(" multiple")
     };
     assert!(multiple(&tester));
     tester.fire_with("cases:form_case:form:several", "change", &[]).await;
@@ -1781,32 +1783,206 @@ async fn a_form_posted_loads_the_page_with_its_files_listed() {
 async fn the_images_dropped_into_a_form_are_sent_with_it() {
     let mut tester = showcase();
     tester.start::<UploadPage>(()).await;
-    let mut uploader = Uploader::of(&tester, "cases:drop_case:drop_form:images");
-    let beach = uploader.upload("beach.png", PNG).await;
-    let notes = uploader.started(6, "notes.txt").await;
-    let refused = uploader.patch(&notes, 0, b"Sunny.").await;
-    assert_eq!(
-        refused.status,
-        StatusCode::UNSUPPORTED_MEDIA_TYPE,
-        "the field takes images only"
+    tester.assert_attribute(
+        "cases:drop_case:drop_form:images",
+        "data-antilia-file-picker",
+        "drop-zone",
     );
+    tester
+        .form("cases:drop_case:drop_form")
+        .attach("images", "notes.txt", "text/plain", b"Sunny.")
+        .submit_with("send")
+        .await;
+    tester.assert_contains("Nothing yet: the files the server receives are listed here.");
 
     tester
-        .fire_with(
-            "cases:drop_case:drop_form",
-            "submit",
-            &[("images", &beach), ("send", "")],
-        )
+        .form("cases:drop_case:drop_form")
+        .attach("images", "beach.png", "image/png", PNG)
+        .submit_with("send")
         .await;
     assert!(told(&tester, "Files received: 1."), "{:?}", shown(&tester));
     tester
         .assert_text("received:table:files:1:name", "beach.png")
         .assert_text("received:table:files:1:kind", "image/png")
         .assert_text("received:table:files:1:way", "Dropped into a form");
-    assert_eq!(
-        uploader.head(&format!("/resumable-uploads/{beach}")).await.status,
-        StatusCode::NOT_FOUND
+}
+
+#[tokio::test]
+async fn the_files_chosen_are_told_before_they_are_sent() {
+    let mut tester = showcase();
+    tester.start::<UploadPage>(()).await;
+    tester.assert_invisible("cases:form_case:form:selection");
+    tester
+        .fire_with(
+            "cases:form_case:form:files",
+            "chosen",
+            &[(
+                "files",
+                r#"[{"name":"notes.txt","size":2048,"type":"text/plain"},{"name":"beach.png","size":1024}]"#,
+            )],
+        )
+        .await;
+    tester.assert_text(
+        "cases:form_case:form:selection",
+        "Chosen: 2 · 3 kB, as the browser told the server before sending anything.",
     );
+    let eleven = serde_json::json!(vec![serde_json::json!({ "name": "a.txt", "size": 1024 }); 11]).to_string();
+    tester
+        .fire_with("cases:form_case:form:files", "chosen", &[("files", &eleven)])
+        .await;
+    tester.assert_text(
+        "cases:form_case:form:selection",
+        "Chosen: 11 · 11 kB, as the browser told the server before sending anything. That is more than the form \
+         takes: the page does not send it.",
+    );
+}
+
+/// The calls of the last answer logging the server's hooks.
+fn hooks(tester: &Tester) -> Vec<Vec<serde_json::Value>> {
+    tester
+        .calls()
+        .into_iter()
+        .filter(|call| call.name == "showcase.upload.hook")
+        .map(|call| call.args)
+        .collect()
+}
+
+#[tokio::test]
+async fn the_files_uploaded_to_the_resource_are_listed_and_its_hooks_logged() {
+    let mut tester = showcase();
+    tester.start::<UploadPage>(()).await;
+    tester
+        .assert_attribute("cases:resource_case:resource_files", "id", "upload-resource-files")
+        .assert_attribute(
+            "cases:resource_case:resource_progress",
+            "data-antilia-upload-progress",
+            "upload-resource-files",
+        )
+        .assert_attribute("cases:resource_case:buttons:cancel", "disabled", "disabled")
+        .assert_attribute("cases:resource_case:buttons:cancel", "data-antilia-upload-bypass", "");
+
+    tester.click("cases:resource_case:buttons:upload").await;
+    let calls = tester.calls();
+    let names: Vec<&str> = calls.iter().map(|call| call.name.as_str()).collect();
+    assert_eq!(names, ["showcase.upload.clear", "antilia.upload.start"]);
+    assert_eq!(
+        calls[1].args,
+        [serde_json::json!({ "id": "upload-resource-files", "leaving": true, "requests": false })]
+    );
+    tester
+        .assert_no_attribute("cases:resource_case:buttons:cancel", "disabled")
+        .assert_attribute("cases:resource_case:buttons:upload", "disabled", "disabled");
+
+    let answer = tester
+        .post_component_resource("cases:resource_case:resource_files", "upload")
+        .attach("files", "notes.txt", "text/plain", b"Sunny.")
+        .attach("files", "beach.png", "image/png", PNG)
+        .send()
+        .await;
+    assert_eq!(answer.status(), StatusCode::OK, "{}", answer.text());
+    let receipt: serde_json::Value = answer.json();
+    let receipt = receipt["receipt"].as_str().expect("a receipt").to_owned();
+    tester
+        .fire_with(
+            "cases:resource_case:resource_files",
+            "uploaded",
+            &[("outcome", "done"), ("receipt", &receipt)],
+        )
+        .await;
+    assert!(told(&tester, "Files received: 2."), "{:?}", shown(&tester));
+    assert_eq!(
+        hooks(&tester),
+        [vec![
+            serde_json::json!("Server"),
+            serde_json::json!("on_success(state, files, cx)"),
+            serde_json::json!("2 files received"),
+        ]]
+    );
+    tester
+        .assert_text("received:table:files:1:name", "notes.txt")
+        .assert_text("received:table:files:1:way", "Resource")
+        .assert_text("received:table:files:2:name", "beach.png")
+        .assert_text("received:table:files:2:kind", "image/png")
+        .assert_no_attribute("cases:resource_case:buttons:upload", "disabled");
+}
+
+#[tokio::test]
+async fn a_failed_or_canceled_upload_is_logged_and_the_guard_stops_requests_when_ticked() {
+    let mut tester = showcase();
+    tester.start::<UploadPage>(()).await;
+    tester
+        .fire_with(
+            "cases:resource_case:block_requests",
+            "change",
+            &[("cases:resource_case:block_requests", "on")],
+        )
+        .await;
+    tester
+        .fire_with("cases:resource_case:keep_on_page", "change", &[])
+        .await;
+    tester.click("cases:resource_case:buttons:upload").await;
+    assert_eq!(
+        tester.calls()[1].args,
+        [serde_json::json!({ "id": "upload-resource-files", "leaving": false, "requests": true })]
+    );
+    tester.click("cases:resource_case:buttons:cancel").await;
+    assert_eq!(tester.calls()[0].name, "antilia.upload.cancel");
+    tester
+        .fire_with(
+            "cases:resource_case:resource_files",
+            "uploaded",
+            &[("outcome", "canceled")],
+        )
+        .await;
+    assert!(told(&tester, "The upload was canceled."), "{:?}", shown(&tester));
+    assert_eq!(hooks(&tester)[0][1], "on_cancel(state, cx)");
+
+    tester
+        .fire_with(
+            "cases:resource_case:resource_files",
+            "uploaded",
+            &[("outcome", "failed"), ("status", "0")],
+        )
+        .await;
+    assert_eq!(
+        hooks(&tester)[0][2],
+        "the user is told: The connection to the server broke off"
+    );
+
+    tester.click("cases:resource_case:blocked").await;
+    tester.click("cases:resource_case:bypassing").await;
+    tester.click("cases:resource_case:bypassing").await;
+    tester
+        .assert_text("cases:resource_case:blocked_count", "Clicks: 1")
+        .assert_text("cases:resource_case:bypassing_count", "Clicks: 2")
+        .assert_no_attribute("cases:resource_case:blocked", "data-antilia-upload-bypass");
+}
+
+#[tokio::test]
+async fn the_files_dropped_on_the_zone_go_to_its_resource_at_once() {
+    let mut tester = showcase();
+    tester.start::<UploadPage>(()).await;
+    tester
+        .assert_attribute("cases:drop_case:drop_files", "data-antilia-upload-at-once", "")
+        .assert_attribute("cases:drop_case:drop_files", "data-antilia-file-picker", "drop-zone");
+    let answer = tester
+        .post_component_resource("cases:drop_case:drop_files", "upload")
+        .attach("files", "sea.png", "image/png", PNG)
+        .send()
+        .await;
+    let receipt: serde_json::Value = answer.json();
+    let receipt = receipt["receipt"].as_str().expect("a receipt").to_owned();
+    tester
+        .fire_with(
+            "cases:drop_case:drop_files",
+            "uploaded",
+            &[("outcome", "done"), ("receipt", &receipt)],
+        )
+        .await;
+    assert!(hooks(&tester).is_empty(), "the zone logs no hooks");
+    tester
+        .assert_text("received:table:files:1:name", "sea.png")
+        .assert_text("received:table:files:1:way", "Dropped, to a resource");
 }
 
 #[tokio::test]

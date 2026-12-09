@@ -239,8 +239,8 @@ function render(host: HTMLElement): void {
 		summary.textContent = said;
 	}
 	const fileMax = number(host, 'data-file-max-size');
-	const prototype = host.querySelector<HTMLTemplateElement>(':scope > template')?.content
-		.querySelector(':scope > li');
+	const prototype = Array.from(host.querySelector<HTMLTemplateElement>(':scope > template')?.content.children ?? [])
+		.find((child) => child.matches('li'));
 	if (list && prototype) {
 		list.replaceChildren(...(files.length > 1 ? files : []).map((file, index) => {
 			const item = prototype.cloneNode(true) as HTMLElement;
