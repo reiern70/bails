@@ -35,24 +35,31 @@ culex-note = Les moustiques communs des maisons, qui transmettent le virus du Ni
 route = Vos réponses : { $leads }
 identified = Identifié comme { $taxon }.
 card-title = Une carte d’image
-card-intro = Une image de la démo, puis décrite ou avec un texte dessus, et un aperçu.
-way = Que faire de l’image
+card-intro = Une image envoyée par Ajax, puis décrite ou avec un texte dessus, et un aperçu.
+upload =
+    { $uploaded ->
+        [0] Envoyer une image
+       *[other] Envoyer une image : { $file }
+    }
+upload-hint = Une image PNG, JPEG, GIF ou WebP de 2 Mo au plus, déposée ici ou choisie.
+upload-image-label = Image
+way = Que faire de { $file }
 way-label = Que faire de l’image
 way-describe = La décrire
 way-caption = Écrire un texte dessus
 way-choice-label = Que faire de l’image
-describe = Décrire l’image
+describe = Décrire { $file }
 description = Description, lue aussi par les lecteurs d’écran
 describe-description-label = Description, lue aussi par les lecteurs d’écran
-caption = Un texte sur l’image
+caption = Un texte sur { $file }
 caption-label = Texte sur l’image
 position = Où va le texte
 position-top = En haut
 position-bottom = En bas
 caption-text-label = Texte sur l’image
 caption-position-label = Où va le texte
-preview = Aperçu de la carte
-ready = La carte est prête.
+preview = Aperçu de { $file }
+ready = La carte de { $file } est prête.
 buttons-position = Boutons
 buttons-top = Au-dessus du contenu
 buttons-bottom = Sous le contenu
@@ -64,4 +71,5 @@ trail-below = Sous le titre
 key-cancelled = L'identification a été annulée.
 card-cancelled = La carte a été annulée.
 suggest = Suggérer un texte
-suggestion = Collines sous le soleil · 320 × 200 px
+suggestion = { $name } · { $width } × { $height } px · { DATETIME($day, dateStyle: "long") }
+suggestion-no-size = { $name } · { DATETIME($day, dateStyle: "long") }

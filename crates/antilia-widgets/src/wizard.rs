@@ -118,8 +118,8 @@ use std::collections::BTreeMap;
 
 use bails::form::{FeedbackPanel, FormHandler, FormPart, Submitter, ValidationError, Validator};
 use bails::{
-    Announcement, BoxFuture, Child, Children, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Form,
-    Head, Lens, Link, Markup, Model, RenderContext, Result, Template, WithChildren,
+    Announcement, Args, BoxFuture, Child, Children, Component, ComponentPath, Error, ErrorKind, Event, EventContext,
+    Form, Head, Lens, Link, Markup, Model, RenderContext, Result, Template, WithChildren,
 };
 use serde::{Deserialize, Serialize};
 
@@ -304,10 +304,16 @@ pub struct Wizard<S, C = ()> {
     position: ButtonsPosition,
     trail: TrailPosition,
     title_level: u8,
+    title_args: Option<TitleArgs<S>>,
+    last_when: Vec<(Cow<'static, str>, Condition<S>)>,
     own: Vec<(Cow<'static, str>, OwnButton<S>)>,
     look: WidgetLook<S>,
     children: C,
 }
+
+type TitleArgs<S> = Box<dyn Fn(&S) -> Args + Send + Sync>;
+
+type Condition<S> = Box<dyn Fn(&S) -> bool + Send + Sync>;
 
 impl<S> Wizard<S> {
     /// A wizard that keeps its step, and the input it keeps, where `state` points in the page state.
@@ -321,6 +327,8 @@ impl<S> Wizard<S> {
             position: ButtonsPosition::Bottom,
             trail: TrailPosition::None,
             title_level: 2,
+            title_args: None,
+            last_when: Vec::new(),
             own: Vec::new(),
             look: WidgetLook::default(),
             children: (),
@@ -340,6 +348,8 @@ impl<S, C> Wizard<S, C> {
             position: self.position,
             trail: self.trail,
             title_level: self.title_level,
+            title_args: self.title_args,
+            last_when: self.last_when,
             own: self.own,
             look: self.look,
             children,
@@ -398,6 +408,23 @@ impl<S, C> Wizard<S, C> {
     /// The same wizard, whose step title is a heading of level `level`, from 1 to 6; 2 by default.
     pub fn title_level(mut self, level: u8) -> Self {
         self.title_level = level.clamp(1, 6);
+        self
+    }
+
+    /// The same wizard, whose step titles take the arguments `args` gives of the state, as the name of a file.
+    pub fn title_args(mut self, args: impl Fn(&S) -> Args + Send + Sync + 'static) -> Self {
+        self.title_args = Some(Box::new(args));
+        self
+    }
+
+    /// The same wizard, whose Last is enabled on step `step` only while `enabled` says so of the state, as when the
+    /// steps after it depend on what is not chosen yet.
+    pub fn last_when(
+        mut self,
+        step: impl Into<Cow<'static, str>>,
+        enabled: impl Fn(&S) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.last_when.push((step.into(), Box::new(enabled)));
         self
     }
 
@@ -473,6 +500,18 @@ impl<S, C: Children<S>> Wizard<S, C> {
             .map(|(_, button)| button)
     }
 
+    /// Whether Last goes on from the step shown: it is not the last, and its conditions hold.
+    fn goes_last(&self, markup: &Markup, state: &S) -> bool {
+        self.shown(markup, state).is_some_and(|(step, last)| {
+            !last
+                && self
+                    .last_when
+                    .iter()
+                    .filter(|(at, _)| at == step.key)
+                    .all(|(_, enabled)| enabled(state))
+        })
+    }
+
     /// The own buttons of the step shown.
     fn own_shown(&self, markup: &Markup, state: &S) -> Vec<&OwnButton<S>> {
         match self.shown(markup, state) {
@@ -526,9 +565,13 @@ impl<S, C: Children<S>> Wizard<S, C> {
         let Some(current) = self.current(&steps, state) else {
             return Ok(Texts::default());
         };
+        let args = self.title_args.as_ref().map(|args| args(state));
         let titles = steps[..=current]
             .iter()
-            .map(|step| cx.text(step.key))
+            .map(|step| match &args {
+                Some(args) => cx.text_with(step.key, args),
+                None => cx.text(step.key),
+            })
             .collect::<Result<_>>()?;
         let own = self
             .own_of(steps[current].key)
@@ -1143,7 +1186,8 @@ impl<S, C: Children<S>> Component<S> for Button<'_, S, C> {
         };
         match self.kind {
             WizardButton::First | WizardButton::Previous => current > 0,
-            WizardButton::Next | WizardButton::Last => current + 1 < count,
+            WizardButton::Next => current + 1 < count,
+            WizardButton::Last => self.wizard.goes_last(self.steps, state),
             WizardButton::Cancel | WizardButton::Finish => true,
         }
     }

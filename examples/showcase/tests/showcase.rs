@@ -1134,16 +1134,49 @@ async fn the_key_of_mosquitoes_branches_on_the_answers() {
 }
 
 #[tokio::test]
-async fn the_image_card_is_described_or_given_a_text() {
+async fn the_image_card_takes_an_image_shows_it_and_is_described_or_given_a_text() {
     let mut tester = showcase();
     tester.start::<WizardPage>(()).await;
-    tester.assert_text("card:form:title", "What to do with the picture");
+    tester.assert_text("card:form:title", "Upload an image");
+    assert!(
+        tester.element("card:form:last").unwrap().html().contains("disabled"),
+        "Last waits for the way"
+    );
+    tester.form("card:form").submit_with("next").await;
+    tester
+        .assert_text("card:form:title", "Upload an image")
+        .assert_feedback("card:form:feedback", &["'Image' is required."]);
+
+    let mut uploader = Uploader::named(&tester, "body:upload:image");
+    let hills = uploader.upload("sunny_hills.png", PNG).await;
+    tester
+        .fire_with("card:form", "submit", &[("body:upload:image", &hills), ("next", "")])
+        .await;
+    tester.assert_text("card:form:title", "What to do with sunny_hills.png");
+    let thumbnail = tester.element("card:form:body:way:thumbnail").unwrap();
+    let image = tester
+        .fetch_url(thumbnail.attribute("src").unwrap().replace("&amp;", "&"))
+        .await;
+    assert_eq!(image.status(), StatusCode::OK);
+    assert_eq!(image.content_type(), Some("image/png"));
+    assert_eq!(image.bytes(), PNG);
+
     tester
         .form("card:form")
         .select("body:way:choice", "caption")
         .submit_with("next")
         .await;
-    tester.assert_text("card:form:title", "A text over the picture");
+    tester.assert_text("card:form:title", "A text over sunny_hills.png");
+    tester.form("card:form").submit_with("own:suggest").await;
+    let suggested = tester.element("card:form:body:caption:text").unwrap();
+    assert!(
+        suggested
+            .attribute("value")
+            .unwrap()
+            .starts_with("sunny hills · 1 × 1 px · "),
+        "{}",
+        suggested.html()
+    );
     tester
         .form("card:form")
         .fill("body:caption:text", "Hello hills")
@@ -1151,16 +1184,45 @@ async fn the_image_card_is_described_or_given_a_text() {
         .submit_with("next")
         .await;
     tester
-        .assert_text("card:form:title", "Preview of the card")
+        .assert_text("card:form:title", "Preview of sunny_hills.png")
         .assert_text("card:form:body:preview:text", "Hello hills")
+        .assert_attribute("card:form:body:preview:picture", "alt", "Hello hills")
         .assert_invisible("card:form:body:preview:description");
     tester.form("card:form").submit_with("finish").await;
     assert!(
-        notifications(&tester).contains("The card is ready."),
+        notifications(&tester).contains("The card of sunny_hills.png is ready."),
         "{}",
         notifications(&tester)
     );
-    tester.assert_text("card:form:title", "What to do with the picture");
+    tester.assert_text("card:form:title", "Upload an image");
+    assert_eq!(
+        uploader.head(&format!("/resumable-uploads/{hills}")).await.status,
+        StatusCode::NOT_FOUND,
+        "the image is deleted with the card"
+    );
+}
+
+#[tokio::test]
+async fn the_image_card_takes_its_image_whole_without_the_client_and_keeps_it_going_back() {
+    let mut tester = showcase();
+    tester.set_javascript(false);
+    tester.start::<WizardPage>(()).await;
+    tester
+        .form("card:form")
+        .attach("body:upload:image", "notes.txt", "text/plain", b"Sunny.")
+        .submit_with("next")
+        .await;
+    tester.assert_text("card:form:title", "Upload an image");
+    tester
+        .form("card:form")
+        .attach("body:upload:image", "hills.png", "image/png", PNG)
+        .submit_with("next")
+        .await;
+    tester.assert_text("card:form:title", "What to do with hills.png");
+    tester.form("card:form").submit_with("previous").await;
+    tester.assert_text("card:form:title", "Upload an image: hills.png");
+    tester.form("card:form").submit_with("next").await;
+    tester.assert_text("card:form:title", "What to do with hills.png");
 }
 
 #[tokio::test]
@@ -1169,6 +1231,11 @@ async fn the_wizards_take_the_settings_suggest_a_text_and_start_again_on_cancel(
     tester.start::<WizardPage>(()).await;
     tester.assert_contains("In place of the title");
     assert!(tester.element("card:form:own:suggest").is_none());
+    let mut uploader = Uploader::named(&tester, "body:upload:image");
+    let hills = uploader.upload("hills.png", PNG).await;
+    tester
+        .fire_with("card:form", "submit", &[("body:upload:image", &hills), ("next", "")])
+        .await;
     tester
         .form("card:form")
         .select("body:way:choice", "caption")
@@ -1180,16 +1247,16 @@ async fn the_wizards_take_the_settings_suggest_a_text_and_start_again_on_cancel(
         .submit_with("own:suggest")
         .await;
     tester
-        .assert_text("card:form:title", "A text over the picture")
-        .assert_value("card:form:body:caption:text", "Hills under the sun · 320 × 200 px")
-        .assert_text("card:form:before:crumb:way:link:label", "What to do with the picture");
+        .assert_text("card:form:title", "A text over hills.png")
+        .assert_text("card:form:before:crumb:upload:link:label", "Upload an image: hills.png")
+        .assert_text("card:form:before:crumb:way:link:label", "What to do with hills.png");
     tester.form("card:form").submit_with("cancel").await;
     assert!(
         notifications(&tester).contains("The card was cancelled."),
         "{}",
         notifications(&tester)
     );
-    tester.assert_text("card:form:title", "What to do with the picture");
+    tester.assert_text("card:form:title", "Upload an image");
 
     tester
         .fire_with("settings:buttons", "change", &[("buttons", "top")])
@@ -1648,13 +1715,17 @@ impl Answered {
 
 impl Uploader {
     fn of(tester: &Tester, path: &str) -> Self {
+        Self::named(tester, path.rsplit(':').next().expect("a path"))
+    }
+
+    /// The uploader of the field named `name`, as a field inside a form's component is.
+    fn named(tester: &Tester, name: &str) -> Self {
         let cookies = ["bails-session", "bails-session-data"]
             .iter()
             .filter_map(|name| tester.cookie(name).map(|value| format!("{name}={value}")))
             .collect::<Vec<_>>()
             .join("; ");
         let token = after(tester.html(), "<meta name=\"bails-token\" content=\"").replace("&amp;", "&");
-        let name = path.rsplit(':').next().expect("a path");
         let grant = after(
             tester.html(),
             &format!("<input type=\"hidden\" name=\"{name}.grant\" value=\""),
