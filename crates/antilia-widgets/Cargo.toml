@@ -15,12 +15,17 @@ categories = ["web-programming"]
 default = ["font-awesome"]
 # Font Awesome Free's solid icons as constants of `font_awesome`.
 font-awesome = []
+# The rich text cleaned by ammonia, in place of the crate's own sanitizer.
+ammonia = ["dep:ammonia"]
 
 [dependencies]
+ammonia = { workspace = true, optional = true }
 # The date picker's first day of the week and clock are the locale's, which bails tells with `formats` (#375).
 bails = { workspace = true, features = ["formats"] }
 base64.workspace = true
 rust_xlsxwriter.workspace = true
+# The rich text's HTML parsed as a browser parses it, to be cleaned by a policy (#422).
+scraper.workspace = true
 getrandom.workspace = true
 hmac.workspace = true
 http.workspace = true
@@ -35,8 +40,6 @@ bails-test.workspace = true
 chrono.workspace = true
 http-body-util.workspace = true
 postcard.workspace = true
-# The markup contracts of @antilia/rendered (#400): the fixtures read as a browser reads them.
-scraper.workspace = true
 tokio.workspace = true
 tower-service.workspace = true
 zip.workspace = true

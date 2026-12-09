@@ -1,0 +1,1707 @@
+/*
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/*
+ * The rich text editor of antilia-rich-text-editor.js, in the colors of the theme it is in, and
+ * in neutral colors outside one: its toolbar, the menus of the text style and the table, the
+ * forms of a link and an image, the bubble menu over a selection, the count of the characters,
+ * and the text. The custom properties below are made of the colors of the theme; a page or a
+ * theme of its own sets them to change them.
+ *
+ * The editor is as high as --antilia-rich-text-editor-height says, 20em by default, until the
+ * user resizes it by the bar along its bottom (see resizable.css): then the script sets its size.
+ * The text scrolls inside it, below the toolbar.
+ *
+ * Tiptap writes no style sheet into the page: its rules are here, those ProseMirror needs. The
+ * look of a tool, a menu or a field is in :where(), so that the classes of another look, such as
+ * Bootstrap's btn, draw them instead.
+ *
+ * The colors of the code blocks an editor highlights, the classes tok-keyword and so on, are those
+ * of the code editor, in code-editor.css, which a page highlighting loads too; the name of the
+ * language of a block shows in its corner here.
+ *
+ * The text as a page shows it, out of the editor, is .antilia-rich-text-view: the same headings,
+ * lists, quotes, code, tables, colors and alignment.
+ *
+ * The colors of the text and of its background are classes, antilia-color-red and
+ * antilia-background-yellow, of two palettes of mid tones, --antilia-rich-text-red and so on: a
+ * color of the text is its tone mixed with the color of the text of the theme, darker in a light
+ * theme and lighter in a dark one; a background is its tone mixed with the surface. Both read in
+ * any theme; a page sets the tones, or the colors mixed, --antilia-rich-text-color-red and
+ * --antilia-rich-text-background-red, to change them. A palette of the page's own has classes the
+ * page colors, in .antilia-rich-text-editor, whose menus and toolbar show them too, and in
+ * .antilia-rich-text-view.
+ */
+.antilia-rich-text-editor,
+.antilia-rich-text-view {
+	--antilia-rich-text-text: var(--antilia-theme-text, #1c2333);
+	--antilia-rich-text-background: var(--antilia-theme-surface, #ffffff);
+	--antilia-rich-text-border: var(--antilia-theme-border, #c9cfdb);
+	--antilia-rich-text-accent: var(--antilia-theme-accent, #2f6fde);
+	--antilia-rich-text-muted: color-mix(in srgb, var(--antilia-theme-text, #1c2333) 60%,
+		var(--antilia-theme-surface, #ffffff));
+	--antilia-rich-text-code-background: var(--antilia-theme-surface-alt, #f5f7fb);
+	--antilia-rich-text-selected: color-mix(in srgb, var(--antilia-theme-accent, #2f6fde) 22%,
+		transparent);
+	--antilia-rich-text-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas,
+		'Liberation Mono', monospace;
+
+	/* the palettes: mid tones, mixed below with the text and the surface of the theme */
+	--antilia-rich-text-gray: #868e96;
+	--antilia-rich-text-brown: #9c6644;
+	--antilia-rich-text-red: #e03131;
+	--antilia-rich-text-orange: #f76707;
+	--antilia-rich-text-yellow: #f2b705;
+	--antilia-rich-text-lime: #74b816;
+	--antilia-rich-text-green: #2f9e44;
+	--antilia-rich-text-teal: #0ca678;
+	--antilia-rich-text-cyan: #1098ad;
+	--antilia-rich-text-blue: #1c7ed6;
+	--antilia-rich-text-indigo: #4263eb;
+	--antilia-rich-text-purple: #9c36b5;
+	--antilia-rich-text-pink: #d6336c;
+	--antilia-rich-text-color-gray: color-mix(in oklab,
+		var(--antilia-rich-text-gray) 75%, var(--antilia-rich-text-text));
+	--antilia-rich-text-color-brown: color-mix(in oklab,
+		var(--antilia-rich-text-brown) 75%, var(--antilia-rich-text-text));
+	--antilia-rich-text-color-red: color-mix(in oklab,
+		var(--antilia-rich-text-red) 75%, var(--antilia-rich-text-text));
+	--antilia-rich-text-color-orange: color-mix(in oklab,
+		var(--antilia-rich-text-orange) 70%, var(--antilia-rich-text-text));
+	--antilia-rich-text-color-yellow: color-mix(in oklab,
+		var(--antilia-rich-text-yellow) 60%, var(--antilia-rich-text-text));
+	--antilia-rich-text-color-green: color-mix(in oklab,
+		var(--antilia-rich-text-green) 75%, var(--antilia-rich-text-text));
+	--antilia-rich-text-color-teal: color-mix(in oklab,
+		var(--antilia-rich-text-teal) 75%, var(--antilia-rich-text-text));
+	--antilia-rich-text-color-cyan: color-mix(in oklab,
+		var(--antilia-rich-text-cyan) 75%, var(--antilia-rich-text-text));
+	--antilia-rich-text-color-blue: color-mix(in oklab,
+		var(--antilia-rich-text-blue) 75%, var(--antilia-rich-text-text));
+	--antilia-rich-text-color-indigo: color-mix(in oklab,
+		var(--antilia-rich-text-indigo) 75%, var(--antilia-rich-text-text));
+	--antilia-rich-text-color-purple: color-mix(in oklab,
+		var(--antilia-rich-text-purple) 75%, var(--antilia-rich-text-text));
+	--antilia-rich-text-color-pink: color-mix(in oklab,
+		var(--antilia-rich-text-pink) 75%, var(--antilia-rich-text-text));
+	--antilia-rich-text-background-gray: color-mix(in oklab,
+		var(--antilia-rich-text-gray) 25%, var(--antilia-rich-text-background));
+	--antilia-rich-text-background-brown: color-mix(in oklab,
+		var(--antilia-rich-text-brown) 25%, var(--antilia-rich-text-background));
+	--antilia-rich-text-background-red: color-mix(in oklab,
+		var(--antilia-rich-text-red) 25%, var(--antilia-rich-text-background));
+	--antilia-rich-text-background-orange: color-mix(in oklab,
+		var(--antilia-rich-text-orange) 25%, var(--antilia-rich-text-background));
+	--antilia-rich-text-background-yellow: color-mix(in oklab,
+		var(--antilia-rich-text-yellow) 35%, var(--antilia-rich-text-background));
+	--antilia-rich-text-background-lime: color-mix(in oklab,
+		var(--antilia-rich-text-lime) 30%, var(--antilia-rich-text-background));
+	--antilia-rich-text-background-green: color-mix(in oklab,
+		var(--antilia-rich-text-green) 25%, var(--antilia-rich-text-background));
+	--antilia-rich-text-background-teal: color-mix(in oklab,
+		var(--antilia-rich-text-teal) 25%, var(--antilia-rich-text-background));
+	--antilia-rich-text-background-cyan: color-mix(in oklab,
+		var(--antilia-rich-text-cyan) 25%, var(--antilia-rich-text-background));
+	--antilia-rich-text-background-blue: color-mix(in oklab,
+		var(--antilia-rich-text-blue) 25%, var(--antilia-rich-text-background));
+	--antilia-rich-text-background-purple: color-mix(in oklab,
+		var(--antilia-rich-text-purple) 25%, var(--antilia-rich-text-background));
+	--antilia-rich-text-background-pink: color-mix(in oklab,
+		var(--antilia-rich-text-pink) 25%, var(--antilia-rich-text-background));
+}
+
+.antilia-rich-text-editor {
+	--antilia-rich-text-toolbar-background: var(--antilia-theme-toolbar,
+		var(--antilia-theme-surface-alt, #f5f7fb));
+	--antilia-rich-text-hover: var(--antilia-theme-hover, #e8eefc);
+	--antilia-rich-text-pressed: color-mix(in srgb, var(--antilia-theme-accent, #2f6fde) 16%,
+		transparent);
+
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	box-sizing: border-box;
+	height: var(--antilia-rich-text-editor-height, 20em);
+	min-height: 6em;
+	/* room for the bar resizing the editor, which resizable.css draws */
+	padding: 0 var(--antilia-rich-text-bar-right, 0) var(--antilia-rich-text-bar-bottom, 0) 0;
+	border: 1px solid var(--antilia-rich-text-border);
+	border-radius: var(--antilia-look-radius, 0.4em);
+	background: var(--antilia-rich-text-background);
+	color: var(--antilia-rich-text-text);
+	color-scheme: var(--antilia-theme-color-scheme, normal);
+	text-align: start;
+}
+
+.antilia-rich-text-editor:focus-within {
+	border-color: var(--antilia-rich-text-accent);
+	box-shadow: 0 0 0 3px color-mix(in srgb, var(--antilia-rich-text-accent) 22%, transparent);
+}
+
+/* the text area the editor keeps the text in, should a style sheet show hidden elements */
+.antilia-rich-text-editor > .antilia-rich-text-editor-field {
+	display: none;
+}
+
+/*
+ * the text area a server rendered, until the script makes the editor of it: hidden in the room
+ * the editor will take, so that a page arriving slowly shows no HTML and nothing moves once the
+ * editor is there. Without scripts the text area is shown, to type the text in.
+ */
+@media (scripting: enabled) {
+	textarea.antilia-rich-text-editor-loading {
+		display: block;
+		box-sizing: border-box;
+		width: 100%;
+		/* the font of the editor, which its height is measured in */
+		font: inherit;
+		height: var(--antilia-rich-text-editor-height, 20em);
+		min-height: 6em;
+		visibility: hidden;
+	}
+}
+
+/* rendered anew via Ajax inside the editor, which has its room already */
+.antilia-rich-text-editor > textarea.antilia-rich-text-editor-loading {
+	display: none;
+}
+
+/* the bar along the bottom, or the right edge, by which the user resizes the editor */
+.antilia-rich-text-editor.antilia-resizable-vertical,
+.antilia-rich-text-editor.antilia-resizable-both {
+	--antilia-rich-text-bar-bottom: 10px;
+}
+
+.antilia-rich-text-editor.antilia-resizable-horizontal {
+	--antilia-rich-text-bar-right: 10px;
+}
+
+.antilia-rich-text-editor.antilia-resizable-both > .antilia-resizable-handle {
+	width: 14px;
+	height: 10px;
+}
+
+.antilia-rich-text-editor-disabled {
+	opacity: 0.65;
+}
+
+.antilia-rich-text-editor-disabled:focus-within {
+	box-shadow: none;
+}
+
+/* the toolbar: its tools in groups, which wrap on a narrow editor */
+.antilia-rich-text-toolbar {
+	display: flex;
+	flex: none;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.25rem 0.375rem;
+	padding: 0.3rem 0.4rem;
+	border-bottom: 1px solid var(--antilia-rich-text-border);
+	border-radius: var(--antilia-look-radius, 0.4em) var(--antilia-look-radius, 0.4em) 0 0;
+	background: var(--antilia-rich-text-toolbar-background);
+}
+
+.antilia-rich-text-toolbar[hidden],
+.antilia-rich-text-bubble[hidden] {
+	display: none;
+}
+
+.antilia-rich-text-group {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+}
+
+:where(.antilia-rich-text-toolbar) > :where(.antilia-rich-text-group) + .antilia-rich-text-group {
+	padding-left: 0.375rem;
+	border-left: 1px solid color-mix(in srgb, var(--antilia-rich-text-border) 80%, transparent);
+}
+
+.antilia-rich-text-tool-box {
+	position: relative;
+	display: inline-flex;
+}
+
+:where(.antilia-rich-text-tool) {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.3em;
+	box-sizing: border-box;
+	min-width: 2rem;
+	height: 2rem;
+	margin: 0;
+	padding: 0 0.4rem;
+	border: 1px solid transparent;
+	border-radius: var(--antilia-look-radius-sm, 0.3em);
+	background: transparent;
+	color: var(--antilia-rich-text-text);
+	font: inherit;
+	font-size: 0.875rem;
+	line-height: 1;
+	cursor: pointer;
+	transition: background-color 0.12s, border-color 0.12s, color 0.12s;
+}
+
+.antilia-rich-text-tool > svg {
+	flex: none;
+	width: 1.125rem;
+	height: 1.125rem;
+}
+
+/* the icon of a tool of colors, over the bar of the color where the cursor is */
+.antilia-rich-text-tool > .antilia-rich-text-tool-icon {
+	position: relative;
+	display: inline-flex;
+	flex: none;
+	width: 1.125rem;
+	height: 1.125rem;
+}
+
+.antilia-rich-text-tool-icon > svg {
+	width: 100%;
+	height: 100%;
+}
+
+/* the arrow of a tool opening a menu */
+.antilia-rich-text-tool[aria-haspopup="menu"] > svg:last-child {
+	width: 0.875rem;
+	height: 0.875rem;
+	opacity: 0.7;
+}
+
+:where(.antilia-rich-text-tool):hover {
+	background: var(--antilia-rich-text-hover);
+}
+
+:where(.antilia-rich-text-tool):focus-visible {
+	outline: 2px solid var(--antilia-rich-text-accent);
+	outline-offset: -1px;
+}
+
+:where(.antilia-rich-text-tool):is([aria-pressed="true"], [aria-expanded="true"],
+	.antilia-rich-text-tool-active) {
+	border-color: color-mix(in srgb, var(--antilia-rich-text-accent) 40%, transparent);
+	background: var(--antilia-rich-text-pressed);
+	color: color-mix(in srgb, var(--antilia-rich-text-accent) 75%, var(--antilia-rich-text-text));
+}
+
+.antilia-rich-text-tool[aria-disabled="true"] {
+	opacity: 0.4;
+	cursor: default;
+}
+
+:where(.antilia-rich-text-tool)[aria-disabled="true"]:hover {
+	background: transparent;
+}
+
+/* the tool of the text style, showing its name */
+.antilia-rich-text-tool-wide {
+	justify-content: space-between;
+	min-width: 8.5em;
+}
+
+.antilia-rich-text-tool-label {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* the menus of the text style and of the table */
+.antilia-rich-text-menu {
+	position: absolute;
+	top: calc(100% + 4px);
+	left: 0;
+	z-index: 20;
+	box-sizing: border-box;
+	min-width: 13em;
+	max-height: 22em;
+	margin: 0;
+	padding: 0.25rem;
+	overflow-y: auto;
+	list-style: none;
+}
+
+.antilia-rich-text-menu[hidden] {
+	display: none;
+}
+
+:where(.antilia-rich-text-menu) {
+	border: 1px solid var(--antilia-rich-text-border);
+	border-radius: var(--antilia-look-radius, 0.4em);
+	background: var(--antilia-rich-text-background);
+	color: var(--antilia-rich-text-text);
+	box-shadow: var(--antilia-look-shadow, 0 8px 24px rgb(0 0 0 / 0.16));
+}
+
+:where(.antilia-rich-text-menu-item) {
+	display: block;
+	box-sizing: border-box;
+	width: 100%;
+	margin: 0;
+	padding: 0.4em 0.75em;
+	border: 0;
+	border-radius: var(--antilia-look-radius-sm, 0.3em);
+	background: none;
+	color: inherit;
+	font: inherit;
+	line-height: 1.3;
+	text-align: start;
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+:where(.antilia-rich-text-menu-item):is(:hover, :focus-visible) {
+	background: var(--antilia-rich-text-hover);
+	outline: none;
+}
+
+:where(.antilia-rich-text-menu-item):is([aria-checked="true"], .antilia-rich-text-menu-item-active) {
+	color: var(--antilia-rich-text-accent);
+	font-weight: 600;
+}
+
+.antilia-rich-text-menu-item[aria-disabled="true"] {
+	opacity: 0.45;
+	cursor: default;
+}
+
+/* the styles of the text, each in its size */
+.antilia-rich-text-menu-item[data-level="1"] {
+	font-size: 1.4em;
+	font-weight: 600;
+}
+
+.antilia-rich-text-menu-item[data-level="2"] {
+	font-size: 1.25em;
+	font-weight: 600;
+}
+
+.antilia-rich-text-menu-item[data-level="3"] {
+	font-size: 1.1em;
+	font-weight: 600;
+}
+
+.antilia-rich-text-menu-item:is([data-level="4"], [data-level="5"], [data-level="6"]) {
+	font-weight: 600;
+}
+
+:where(.antilia-rich-text-menu-separator) {
+	height: 1px;
+	margin: 0.25rem 0.25rem;
+	background: var(--antilia-rich-text-border);
+}
+
+/*
+ * the bubble menu over a selection, which the script places: absolute and as wide as its tools
+ * from the start, not a stretched item of the editor, which would measure it wrong
+ */
+.antilia-rich-text-bubble {
+	position: absolute;
+	top: 0;
+	left: 0;
+	z-index: 30;
+	width: max-content;
+	display: flex;
+	gap: 2px;
+	padding: 0.2rem;
+	border: 1px solid var(--antilia-rich-text-border);
+	border-radius: var(--antilia-look-radius, 0.4em);
+	background: var(--antilia-rich-text-background);
+	box-shadow: var(--antilia-look-shadow, 0 8px 24px rgb(0 0 0 / 0.16));
+}
+
+/*
+ * while a menu of the toolbar is open, the bubble menu does not cover it: hidden, keeping its
+ * place, over the visibility Tiptap writes in its style
+ */
+.antilia-rich-text-editor:has(.antilia-rich-text-toolbar [aria-expanded="true"])
+	.antilia-rich-text-bubble {
+	visibility: hidden !important;
+}
+
+.antilia-rich-text-bubble > .antilia-rich-text-group + .antilia-rich-text-group {
+	padding-left: 0;
+	border-left: 0;
+}
+
+/* the forms of a link and of an image, in a popover */
+.antilia-rich-text-form {
+	display: grid;
+	gap: 0.4rem;
+	min-width: min(17rem, 80vw);
+	margin: 0;
+}
+
+:where(.antilia-rich-text-form-label) {
+	font-size: 0.875em;
+	font-weight: 600;
+}
+
+:where(.antilia-rich-text-form-input) {
+	box-sizing: border-box;
+	width: 100%;
+	padding: 0.4em 0.6em;
+	border: 1px solid var(--antilia-theme-border, #c9cfdb);
+	border-radius: var(--antilia-look-radius-sm, 0.3em);
+	background: var(--antilia-theme-surface, #ffffff);
+	color: var(--antilia-theme-text, #1c2333);
+	font: inherit;
+}
+
+:where(.antilia-rich-text-form-input):focus {
+	border-color: var(--antilia-theme-accent, #2f6fde);
+	outline: none;
+	box-shadow: 0 0 0 3px color-mix(in srgb, var(--antilia-theme-accent, #2f6fde) 22%,
+		transparent);
+}
+
+:where(.antilia-rich-text-form-input)[aria-invalid="true"] {
+	border-color: var(--antilia-theme-error, #c53030);
+}
+
+:where(.antilia-rich-text-form-check) {
+	display: flex;
+	align-items: center;
+	gap: 0.4em;
+	font-size: 0.875em;
+}
+
+:where(.antilia-rich-text-form-checkbox) {
+	accent-color: var(--antilia-theme-accent, #2f6fde);
+}
+
+:where(.antilia-rich-text-form-error) {
+	margin: 0;
+	color: var(--antilia-theme-error, #c53030);
+	font-size: 0.85em;
+}
+
+.antilia-rich-text-form-error[hidden] {
+	display: none;
+}
+
+.antilia-rich-text-form-buttons {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+	margin-top: 0.25rem;
+}
+
+/*
+ * The issues a proofreader found in the text: a wavy line under their words, in the color of
+ * their kind, which a page or a theme sets by --antilia-rich-text-spelling, -grammar and -style.
+ * The popover of an issue points at an element of its own over its first line, which the text
+ * scrolls with.
+ */
+.antilia-rich-text-editor {
+	--antilia-rich-text-spelling: var(--antilia-theme-error, #e03131);
+	--antilia-rich-text-grammar: var(--antilia-theme-info, #1c7ed6);
+	--antilia-rich-text-style: var(--antilia-theme-warning, #e8590c);
+}
+
+.antilia-rich-text-issue {
+	text-decoration-line: underline;
+	text-decoration-style: wavy;
+	text-decoration-thickness: 1px;
+	text-decoration-skip-ink: none;
+	text-underline-offset: 0.2em;
+}
+
+.antilia-rich-text-issue-spelling {
+	text-decoration-color: var(--antilia-rich-text-spelling);
+}
+
+.antilia-rich-text-issue-grammar {
+	text-decoration-color: var(--antilia-rich-text-grammar);
+}
+
+.antilia-rich-text-issue-style {
+	text-decoration-color: var(--antilia-rich-text-style);
+}
+
+.antilia-rich-text-issue-anchor {
+	position: absolute;
+	pointer-events: none;
+}
+
+.antilia-rich-text-issue-body {
+	display: grid;
+	gap: 0.5rem;
+	min-width: min(14rem, 80vw);
+}
+
+.antilia-rich-text-issue-message,
+.antilia-rich-text-issue-none {
+	margin: 0;
+}
+
+.antilia-rich-text-issue-none {
+	font-style: italic;
+}
+
+.antilia-rich-text-issue-replacements {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.4rem;
+}
+
+/*
+ * The mentions, in the editor and in the view: the name of a user, or of what the page mentions,
+ * on a tint of the accent; and the list of the suggestions under the cursor, a menu of the editor.
+ */
+.antilia-mention {
+	padding: 0 0.2em;
+	border-radius: var(--antilia-look-radius-sm, 0.3em);
+	background: color-mix(in srgb, var(--antilia-theme-accent, #2f6fde) 14%, transparent);
+	color: var(--antilia-theme-accent, #2f6fde);
+	font-weight: 500;
+	white-space: nowrap;
+}
+
+.antilia-rich-text-suggestions {
+	min-width: 12em;
+	max-width: min(24em, 90vw);
+}
+
+.antilia-rich-text-suggestion-detail {
+	margin-left: 0.5em;
+	color: var(--antilia-rich-text-muted);
+	font-size: 0.875em;
+}
+
+/* the menu of the images of the text: a line for each, its thumbnail, its name and a button */
+.antilia-rich-text-images-item {
+	display: flex;
+	align-items: center;
+	gap: 0.15rem;
+}
+
+.antilia-rich-text-menu-item.antilia-rich-text-images-select {
+	display: flex;
+	flex: 1 1 auto;
+	align-items: center;
+	gap: 0.5em;
+	min-width: 0;
+	max-width: 18em;
+}
+
+.antilia-rich-text-images-thumbnail {
+	flex: none;
+	width: 2.5em;
+	height: 2.5em;
+	border-radius: var(--antilia-look-radius-sm, 0.3em);
+	background: var(--antilia-rich-text-hover);
+	object-fit: cover;
+}
+
+.antilia-rich-text-images-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.antilia-rich-text-menu-item.antilia-rich-text-images-delete {
+	display: inline-flex;
+	flex: none;
+	width: auto;
+	padding: 0.4em;
+	font-size: 1.1em;
+}
+
+.antilia-rich-text-menu-item.antilia-rich-text-images-delete:is(:hover, :focus-visible) {
+	color: var(--antilia-theme-error, #c53030);
+}
+
+.antilia-rich-text-images-none {
+	padding: 0.4em 0.75em;
+	color: var(--antilia-rich-text-muted);
+	font-style: italic;
+}
+
+/*
+ * the files attached: a link of its own, the badge of its kind before its name, from its class,
+ * and its size after, from data-size; in the text of the editor and in the view alike
+ */
+.antilia-attachment {
+	display: inline-flex;
+	align-items: baseline;
+	gap: 0.35em;
+	max-width: 100%;
+	padding: 0.05em 0.5em;
+	border: 1px solid var(--antilia-rich-text-border, currentColor);
+	border-radius: var(--antilia-look-radius-sm, 0.3em);
+	color: var(--antilia-rich-text-accent, inherit);
+	text-decoration: none;
+	overflow-wrap: anywhere;
+}
+
+.antilia-attachment:hover {
+	background: var(--antilia-rich-text-hover, transparent);
+}
+
+.antilia-attachment::before,
+.antilia-rich-text-attachments-kind::before {
+	content: "FILE";
+	flex: none;
+	padding: 0 0.3em;
+	border-radius: var(--antilia-look-radius-sm, 0.3em);
+	background: var(--antilia-rich-text-muted, #6b7280);
+	color: var(--antilia-rich-text-background, #fff);
+	font-size: 0.7em;
+	font-weight: 600;
+	letter-spacing: 0.03em;
+}
+
+.antilia-attachment-pdf::before {
+	content: "PDF";
+}
+
+.antilia-attachment-docx::before {
+	content: "DOCX";
+}
+
+.antilia-attachment-xlsx::before {
+	content: "XLSX";
+}
+
+.antilia-attachment-pptx::before {
+	content: "PPTX";
+}
+
+.antilia-attachment-odt::before {
+	content: "ODT";
+}
+
+.antilia-attachment-ods::before {
+	content: "ODS";
+}
+
+.antilia-attachment-zip::before {
+	content: "ZIP";
+}
+
+.antilia-attachment-txt::before {
+	content: "TXT";
+}
+
+.antilia-attachment-csv::before {
+	content: "CSV";
+}
+
+.antilia-attachment-md::before {
+	content: "MD";
+}
+
+.antilia-attachment[data-size]::after {
+	content: attr(data-size);
+	color: var(--antilia-rich-text-muted, inherit);
+	font-size: 0.85em;
+	white-space: nowrap;
+}
+
+.ProseMirror .antilia-attachment.ProseMirror-selectednode {
+	outline: 2px solid var(--antilia-rich-text-accent, currentColor);
+	outline-offset: 1px;
+}
+
+/* the menu of the files of the text, as that of the images */
+.antilia-rich-text-attachments-item {
+	display: flex;
+	align-items: center;
+	gap: 0.15rem;
+}
+
+.antilia-rich-text-menu-item.antilia-rich-text-attachments-select {
+	display: flex;
+	flex: 1 1 auto;
+	align-items: baseline;
+	gap: 0.5em;
+	min-width: 0;
+	max-width: 20em;
+}
+
+.antilia-rich-text-attachments-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.antilia-rich-text-attachments-size {
+	flex: none;
+	color: var(--antilia-rich-text-muted);
+	font-size: 0.85em;
+}
+
+.antilia-rich-text-menu-item.antilia-rich-text-attachments-delete {
+	display: inline-flex;
+	flex: none;
+	width: auto;
+	padding: 0.4em;
+	font-size: 1.1em;
+}
+
+.antilia-rich-text-menu-item.antilia-rich-text-attachments-delete:is(:hover, :focus-visible) {
+	color: var(--antilia-theme-error, #c53030);
+}
+
+.antilia-rich-text-attachments-none {
+	padding: 0.4em 0.75em;
+	color: var(--antilia-rich-text-muted);
+	font-style: italic;
+}
+
+.antilia-rich-text-suggestion-status {
+	padding: 0.4em 0.75em;
+	color: var(--antilia-rich-text-muted);
+	font-style: italic;
+}
+
+/*
+ * the zone of the uploads, or the button opening their dialog, below the address, and the line
+ * telling the upload
+ */
+.antilia-rich-text-form-upload {
+	display: grid;
+	justify-items: start;
+	gap: 0.3rem;
+}
+
+.antilia-rich-text-form-status {
+	margin: 0;
+	color: var(--antilia-theme-text, #1c2333);
+	font-size: 0.85em;
+}
+
+.antilia-rich-text-form-status[hidden] {
+	display: none;
+}
+
+/*
+ * the zone to drop images on, in the form of the image and in the dialog of the uploads: a dashed
+ * box, its line and the button choosing the images; tinted while files are dragged over it
+ */
+.antilia-rich-text-dropzone {
+	display: grid;
+	justify-items: center;
+	gap: 0.4rem;
+	box-sizing: border-box;
+	width: 100%;
+	padding: 0.75rem;
+	border: 2px dashed var(--antilia-theme-border, #c9cfdb);
+	border-radius: var(--antilia-look-radius, 0.4em);
+	text-align: center;
+}
+
+.antilia-rich-text-dropzone-over {
+	border-color: var(--antilia-theme-primary, #2f6fde);
+	background: color-mix(in srgb, var(--antilia-theme-primary, #2f6fde) 10%, transparent);
+}
+
+.antilia-rich-text-dropzone-text {
+	margin: 0;
+	color: color-mix(in srgb, var(--antilia-theme-text, #1c2333) 70%, transparent);
+	font-size: 0.875em;
+}
+
+/*
+ * the list of the files of the dialog of the uploads: the name, what became of it, the share sent
+ * while it uploads, the box storing it permanently and a button
+ */
+.antilia-rich-text-upload-list {
+	display: grid;
+	gap: 0.25rem;
+	margin: 0.75rem 0 0;
+	padding: 0;
+	list-style: none;
+}
+
+.antilia-rich-text-upload-file {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	padding: 0.25rem 0.5rem;
+	border: 1px solid var(--antilia-theme-border, #c9cfdb);
+	border-radius: var(--antilia-look-radius-sm, 0.3em);
+	font-size: 0.875em;
+}
+
+.antilia-rich-text-upload-name {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.antilia-rich-text-upload-status {
+	color: color-mix(in srgb, var(--antilia-theme-text, #1c2333) 70%, transparent);
+}
+
+.antilia-rich-text-upload-done .antilia-rich-text-upload-status {
+	color: var(--antilia-theme-success, #2f855a);
+}
+
+.antilia-rich-text-upload-refused .antilia-rich-text-upload-status {
+	color: var(--antilia-theme-error, #c53030);
+	white-space: normal;
+}
+
+/* a message refusing a file, without a name, takes the width of the line */
+.antilia-rich-text-upload-refused .antilia-rich-text-upload-name:empty {
+	display: none;
+}
+
+.antilia-rich-text-upload-refused:has(.antilia-rich-text-upload-name:empty)
+	.antilia-rich-text-upload-status {
+	flex: 1 1 auto;
+}
+
+.antilia-rich-text-upload-file .antilia-rich-text-progress {
+	flex: none;
+	width: 5em;
+}
+
+.antilia-rich-text-upload-permanent {
+	flex: none;
+	margin: 0;
+	white-space: nowrap;
+}
+
+.antilia-rich-text-upload-remove {
+	flex: none;
+}
+
+/* the box storing the images dropped on the form of the image permanently */
+.antilia-rich-text-form-permanent {
+	margin: 0;
+}
+
+/*
+ * the form of the image from the store: the field, the line telling the search and the list of the
+ * images found, a thumbnail and a name each, the one active tinted
+ */
+.antilia-rich-text-picker {
+	display: grid;
+	gap: 0.3rem;
+	min-width: min(18rem, 80vw);
+}
+
+.antilia-rich-text-picker-status {
+	margin: 0;
+	color: var(--antilia-rich-text-muted);
+	font-size: 0.875em;
+	font-style: italic;
+}
+
+.antilia-rich-text-picker-status[hidden],
+.antilia-rich-text-picker-list[hidden] {
+	display: none;
+}
+
+.antilia-rich-text-picker-list {
+	display: grid;
+	gap: 0.1rem;
+	max-height: 16rem;
+	margin: 0;
+	padding: 0;
+	overflow: auto;
+	list-style: none;
+}
+
+.antilia-rich-text-picker-option {
+	display: flex;
+	align-items: center;
+	gap: 0.5em;
+	min-width: 0;
+	padding: 0.25em 0.4em;
+	border-radius: var(--antilia-look-radius-sm, 0.3em);
+	cursor: pointer;
+}
+
+.antilia-rich-text-picker-active {
+	background: var(--antilia-rich-text-hover);
+}
+
+/* the pictures too large the dialog offers to scale down, each by a box to tick */
+.antilia-rich-text-scale-list {
+	display: grid;
+	gap: 0.35rem;
+	margin: 0.5rem 0 0;
+	padding: 0;
+	list-style: none;
+}
+
+.antilia-rich-text-scale-size {
+	color: color-mix(in srgb, var(--antilia-theme-text, #1c2333) 60%, transparent);
+	font-size: 0.875em;
+}
+
+/*
+ * the box of the scroll bars of the text, below the toolbar: the bars of scrollbar.css, in the
+ * colors of the theme, over the edges of the text, which scrolls natively below them
+ */
+.antilia-rich-text-scroller {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	min-height: 0;
+}
+
+/* the text, scrolling below the toolbar */
+.antilia-rich-text-content {
+	/* for the element over an issue, which scrolls with the text */
+	position: relative;
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow: auto;
+	cursor: text;
+}
+
+.antilia-rich-text-text {
+	box-sizing: border-box;
+	min-height: 100%;
+	padding: 0.75em 1em;
+	outline: none;
+}
+
+.antilia-rich-text-editor-readonly .antilia-rich-text-content {
+	cursor: default;
+}
+
+/* what went wrong with an upload, above the text, for a while */
+.antilia-rich-text-message {
+	flex: none;
+	padding: 0.35rem 0.75rem;
+	border-bottom: 1px solid color-mix(in srgb, var(--antilia-theme-error, #c53030) 40%,
+		transparent);
+	background: color-mix(in srgb, var(--antilia-theme-error, #c53030) 10%,
+		var(--antilia-rich-text-background));
+	color: var(--antilia-theme-error, #c53030);
+	font-size: 0.875em;
+}
+
+/*
+ * what a paste lost, under the toolbar, until the text changes: a polite line in the color of the
+ * text on a tint of the theme's information, light or dark. Empty, it takes no room, but stays a
+ * live region, which screen readers read once it has a text.
+ */
+.antilia-rich-text-notice {
+	flex: none;
+	padding: 0.35rem 0.75rem;
+	border-bottom: 1px solid color-mix(in srgb, var(--antilia-theme-info, #1c7ed6) 35%,
+		transparent);
+	background: color-mix(in srgb, var(--antilia-theme-info, #1c7ed6) 10%,
+		var(--antilia-rich-text-background));
+	color: var(--antilia-rich-text-text);
+	font-size: 0.875em;
+}
+
+.antilia-rich-text-notice:empty {
+	padding: 0;
+	border: 0;
+}
+
+/* the count of the characters and the words */
+.antilia-rich-text-status {
+	flex: none;
+	padding: 0.2rem 0.75rem;
+	border-top: 1px solid var(--antilia-rich-text-border);
+	color: var(--antilia-rich-text-muted);
+	font-size: 0.8125em;
+	text-align: end;
+}
+
+.antilia-rich-text-status.antilia-rich-text-status-full {
+	color: var(--antilia-theme-error, #c53030);
+}
+
+/* what ProseMirror needs, which Tiptap would write into the page */
+.antilia-rich-text-editor .ProseMirror {
+	position: relative;
+	word-wrap: break-word;
+	white-space: pre-wrap;
+	white-space: break-spaces;
+	font-variant-ligatures: none;
+	font-feature-settings: 'liga' 0;
+}
+
+.antilia-rich-text-editor .ProseMirror [contenteditable="false"] {
+	white-space: normal;
+}
+
+.antilia-rich-text-editor .ProseMirror [contenteditable="false"] [contenteditable="true"] {
+	white-space: pre-wrap;
+}
+
+.antilia-rich-text-editor .ProseMirror pre {
+	white-space: pre-wrap;
+}
+
+.antilia-rich-text-editor img.ProseMirror-separator {
+	display: inline !important;
+	width: 0 !important;
+	height: 0 !important;
+	margin: 0 !important;
+	border: none !important;
+}
+
+.antilia-rich-text-editor .ProseMirror-gapcursor {
+	position: absolute;
+	display: none;
+	margin: 0;
+	pointer-events: none;
+}
+
+.antilia-rich-text-editor .ProseMirror-gapcursor::after {
+	content: '';
+	position: absolute;
+	top: -2px;
+	display: block;
+	width: 20px;
+	border-top: 1px solid var(--antilia-rich-text-text);
+	animation: antilia-rich-text-blink 1.1s steps(2, start) infinite;
+}
+
+@keyframes antilia-rich-text-blink {
+	to {
+		visibility: hidden;
+	}
+}
+
+.antilia-rich-text-editor .ProseMirror-focused .ProseMirror-gapcursor {
+	display: block;
+}
+
+.antilia-rich-text-editor .ProseMirror-hideselection *::selection {
+	background: transparent;
+}
+
+.antilia-rich-text-editor .ProseMirror-hideselection * {
+	caret-color: transparent;
+}
+
+.antilia-rich-text-editor .ProseMirror ::selection {
+	background: color-mix(in srgb, var(--antilia-rich-text-accent) 28%, transparent);
+}
+
+.antilia-rich-text-editor .ProseMirror {
+	caret-color: var(--antilia-rich-text-accent);
+}
+
+.antilia-rich-text-drop-cursor {
+	background: var(--antilia-rich-text-accent);
+}
+
+/* where an image uploading goes, until it is there */
+.antilia-rich-text-uploading {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.4em;
+	margin: 0 0.25em;
+	padding: 0.1em 0.2em 0.1em 0.5em;
+	border: 1px dashed var(--antilia-rich-text-border);
+	border-radius: var(--antilia-look-radius-sm, 0.3em);
+	color: var(--antilia-rich-text-muted);
+	font-size: 0.875em;
+	user-select: none;
+	vertical-align: middle;
+}
+
+.antilia-rich-text-uploading .antilia-rich-text-progress {
+	width: 4em;
+}
+
+.antilia-rich-text-uploading-percent {
+	min-width: 2.6em;
+	font-variant-numeric: tabular-nums;
+	text-align: right;
+}
+
+.antilia-rich-text-uploading-percent:empty {
+	display: none;
+}
+
+/* the button canceling an upload, a cross */
+.antilia-rich-text-uploading-cancel {
+	display: inline-flex;
+	padding: 0.15em;
+	border: 0;
+	border-radius: var(--antilia-look-radius-sm, 0.3em);
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	cursor: pointer;
+}
+
+.antilia-rich-text-uploading-cancel:is(:hover, :focus-visible) {
+	background: var(--antilia-rich-text-hover);
+	color: var(--antilia-theme-error, #c53030);
+}
+
+/*
+ * a bar of the share of a file sent, in the mark of an upload and in the dialog of the uploads: a
+ * track and its fill, as long as the custom property the script sets, from 0 to 1; without it,
+ * before the upload tells its progress, the fill slides along
+ */
+.antilia-rich-text-progress {
+	position: relative;
+	display: inline-block;
+	overflow: hidden;
+	height: 0.35em;
+	border-radius: 999px;
+	background: color-mix(in srgb, var(--antilia-theme-text, #1c2333) 12%, transparent);
+}
+
+.antilia-rich-text-progress-fill {
+	position: absolute;
+	inset: 0 auto 0 0;
+	width: calc(var(--antilia-rich-text-progress, 0) * 100%);
+	border-radius: inherit;
+	background: var(--antilia-theme-primary, #2f6fde);
+	transition: width 0.2s ease-out;
+}
+
+.antilia-rich-text-progress:not([aria-valuenow]) .antilia-rich-text-progress-fill {
+	width: 30%;
+	animation: antilia-rich-text-progress-slide 1.2s ease-in-out infinite;
+}
+
+@keyframes antilia-rich-text-progress-slide {
+	from {
+		transform: translateX(-100%);
+	}
+
+	to {
+		transform: translateX(340%);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.antilia-rich-text-progress:not([aria-valuenow]) .antilia-rich-text-progress-fill {
+		animation: none;
+	}
+}
+
+/* the language of a code block, in its corner */
+.antilia-rich-text-text pre[data-antilia-language] {
+	position: relative;
+}
+
+.antilia-rich-text-text pre[data-antilia-language]::before {
+	content: attr(data-antilia-language);
+	position: absolute;
+	top: 0.2em;
+	right: 0.6em;
+	color: var(--antilia-rich-text-muted);
+	font-family: inherit;
+	font-size: 0.75em;
+	pointer-events: none;
+	user-select: none;
+}
+
+/* the text shown while the editor is empty */
+.antilia-rich-text-text .is-editor-empty:first-child::before {
+	content: attr(data-placeholder);
+	float: left;
+	height: 0;
+	color: var(--antilia-rich-text-muted);
+	pointer-events: none;
+}
+
+/* an image or a rule selected, the cells of a table selected */
+.antilia-rich-text-text :is(img, hr).ProseMirror-selectednode {
+	outline: 2px solid var(--antilia-rich-text-accent);
+	outline-offset: 2px;
+}
+
+.antilia-rich-text-text .selectedCell {
+	position: relative;
+}
+
+.antilia-rich-text-text .selectedCell::after {
+	content: '';
+	position: absolute;
+	inset: 0;
+	background: var(--antilia-rich-text-selected);
+	pointer-events: none;
+}
+
+/* the text, in the editor and as a page shows it */
+:is(.antilia-rich-text-text, .antilia-rich-text-view) {
+	line-height: 1.55;
+	overflow-wrap: break-word;
+}
+
+.antilia-rich-text-view {
+	color: var(--antilia-rich-text-text);
+}
+
+:is(.antilia-rich-text-text, .antilia-rich-text-view) > :first-child {
+	margin-top: 0;
+}
+
+:is(.antilia-rich-text-text, .antilia-rich-text-view) > :last-child {
+	margin-bottom: 0;
+}
+
+:is(.antilia-rich-text-text, .antilia-rich-text-view) :is(h1, h2, h3, h4, h5, h6) {
+	margin: 1.2em 0 0.5em;
+	color: inherit;
+	font-weight: 600;
+	line-height: 1.25;
+}
+
+:is(.antilia-rich-text-text, .antilia-rich-text-view) h1 {
+	font-size: 1.75em;
+}
+
+:is(.antilia-rich-text-text, .antilia-rich-text-view) h2 {
+	font-size: 1.4em;
+}
+
+:is(.antilia-rich-text-text, .antilia-rich-text-view) h3 {
+	font-size: 1.2em;
+}
+
+:is(.antilia-rich-text-text, .antilia-rich-text-view) h4 {
+	font-size: 1.05em;
+}
+
+:is(.antilia-rich-text-text, .antilia-rich-text-view) :is(h5, h6) {
+	font-size: 0.95em;
+}
+
+:is(.antilia-rich-text-text, .antilia-rich-text-view) :is(p, ul, ol, blockquote, pre, table) {
+	margin: 0 0 0.85em;
+}
+
+:is(.antilia-rich-text-text, .antilia-rich-text-view) :is(ul, ol) {
+	padding-left: 1.6em;
+}
+
+:is(.antilia-rich-text-text, .antilia-rich-text-view) li > :is(p, ul, ol) {
+	margin: 0.2em 0;
+}
+
+:is(.antilia-rich-text-text, .antilia-rich-text-view) a {
+	color: var(--antilia-rich-text-accent);
+	text-decoration: underline;
+}
+
+:is(.antilia-rich-text-text, .antilia-rich-text-view) blockquote {
+	padding: 0.1em 1em;
+	border-left: 0.25em solid var(--antilia-rich-text-border);
+	color: var(--antilia-rich-text-muted);
+}
+
+:is(.antilia-rich-text-text, .antilia-rich-text-view) code {
+	padding: 0.15em 0.35em;
+	border-radius: 0.3em;
+	background: var(--antilia-rich-text-code-background);
+	font-family: var(--antilia-rich-text-font-mono);
+	font-size: 0.875em;
+}
+
+:is(.antilia-rich-text-text, .antilia-rich-text-view) pre {
+	padding: 0.75em 1em;
+	overflow: auto;
+	border: 1px solid var(--antilia-rich-text-border);
+	border-radius: var(--antilia-look-radius, 0.4em);
+	background: var(--antilia-rich-text-code-background);
+	font-family: var(--antilia-rich-text-font-mono);
+	font-size: 0.875em;
+	line-height: 1.45;
+}
+
+:is(.antilia-rich-text-text, .antilia-rich-text-view) pre > code {
+	padding: 0;
+	border-radius: 0;
+	background: none;
+	font-size: inherit;
+}
+
+:is(.antilia-rich-text-text, .antilia-rich-text-view) hr {
+	height: 0;
+	margin: 1.25em 0;
+	border: 0;
+	border-top: 1px solid var(--antilia-rich-text-border);
+}
+
+:is(.antilia-rich-text-text, .antilia-rich-text-view) img {
+	max-width: 100%;
+	height: auto;
+}
+
+/* a wide table scrolls on its own */
+:is(.antilia-rich-text-text, .antilia-rich-text-view) table {
+	width: 100%;
+	border-collapse: collapse;
+	table-layout: fixed;
+}
+
+.antilia-rich-text-text .tableWrapper {
+	overflow-x: auto;
+}
+
+:is(.antilia-rich-text-text, .antilia-rich-text-view) :is(th, td) {
+	box-sizing: border-box;
+	min-width: 4em;
+	padding: 0.35em 0.6em;
+	border: 1px solid var(--antilia-rich-text-border);
+	vertical-align: top;
+}
+
+:is(.antilia-rich-text-text, .antilia-rich-text-view) th {
+	background: var(--antilia-rich-text-code-background);
+	font-weight: 600;
+	text-align: start;
+}
+
+:is(.antilia-rich-text-text, .antilia-rich-text-view) :is(th, td) > p {
+	margin: 0;
+}
+
+/* a task: its check box where the bullet would be */
+:is(.antilia-rich-text-text, .antilia-rich-text-view) ul[data-type="taskList"] {
+	padding-left: 0.25em;
+	list-style: none;
+}
+
+:is(.antilia-rich-text-text, .antilia-rich-text-view) li[data-type="taskItem"] {
+	display: flex;
+	align-items: flex-start;
+	gap: 0.5em;
+}
+
+:is(.antilia-rich-text-text, .antilia-rich-text-view) li[data-type="taskItem"] > label {
+	flex: none;
+	margin-top: 0.15em;
+	user-select: none;
+}
+
+:is(.antilia-rich-text-text, .antilia-rich-text-view) li[data-type="taskItem"] > label input {
+	margin: 0;
+	accent-color: var(--antilia-rich-text-accent);
+}
+
+:is(.antilia-rich-text-text, .antilia-rich-text-view) li[data-type="taskItem"] > div {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+:is(.antilia-rich-text-text, .antilia-rich-text-view) li[data-type="taskItem"][data-checked="true"] > div {
+	color: var(--antilia-rich-text-muted);
+	text-decoration: line-through;
+}
+
+/* the alignment of the text, by the classes the editor writes */
+:is(.antilia-rich-text-text, .antilia-rich-text-view) .antilia-text-center {
+	text-align: center;
+}
+
+:is(.antilia-rich-text-text, .antilia-rich-text-view) .antilia-text-right {
+	text-align: right;
+}
+
+:is(.antilia-rich-text-text, .antilia-rich-text-view) .antilia-text-justify {
+	text-align: justify;
+}
+
+/*
+ * the colors of the text and of its background, by the classes the editor writes; in the menus of
+ * the colors too, whose swatches show them
+ */
+:is(.antilia-rich-text-editor, .antilia-rich-text-view) .antilia-color-gray {
+	color: var(--antilia-rich-text-color-gray);
+}
+
+:is(.antilia-rich-text-editor, .antilia-rich-text-view) .antilia-color-brown {
+	color: var(--antilia-rich-text-color-brown);
+}
+
+:is(.antilia-rich-text-editor, .antilia-rich-text-view) .antilia-color-red {
+	color: var(--antilia-rich-text-color-red);
+}
+
+:is(.antilia-rich-text-editor, .antilia-rich-text-view) .antilia-color-orange {
+	color: var(--antilia-rich-text-color-orange);
+}
+
+:is(.antilia-rich-text-editor, .antilia-rich-text-view) .antilia-color-yellow {
+	color: var(--antilia-rich-text-color-yellow);
+}
+
+:is(.antilia-rich-text-editor, .antilia-rich-text-view) .antilia-color-green {
+	color: var(--antilia-rich-text-color-green);
+}
+
+:is(.antilia-rich-text-editor, .antilia-rich-text-view) .antilia-color-teal {
+	color: var(--antilia-rich-text-color-teal);
+}
+
+:is(.antilia-rich-text-editor, .antilia-rich-text-view) .antilia-color-cyan {
+	color: var(--antilia-rich-text-color-cyan);
+}
+
+:is(.antilia-rich-text-editor, .antilia-rich-text-view) .antilia-color-blue {
+	color: var(--antilia-rich-text-color-blue);
+}
+
+:is(.antilia-rich-text-editor, .antilia-rich-text-view) .antilia-color-indigo {
+	color: var(--antilia-rich-text-color-indigo);
+}
+
+:is(.antilia-rich-text-editor, .antilia-rich-text-view) .antilia-color-purple {
+	color: var(--antilia-rich-text-color-purple);
+}
+
+:is(.antilia-rich-text-editor, .antilia-rich-text-view) .antilia-color-pink {
+	color: var(--antilia-rich-text-color-pink);
+}
+
+/* a mark of no color of the palette, from elsewhere, is yellow, in the colors of the theme */
+:is(.antilia-rich-text-text, .antilia-rich-text-view) mark {
+	padding: 0 0.1em;
+	border-radius: 0.2em;
+	background-color: var(--antilia-rich-text-background-yellow);
+	color: inherit;
+	-webkit-box-decoration-break: clone;
+	box-decoration-break: clone;
+}
+
+:is(.antilia-rich-text-editor, .antilia-rich-text-view) .antilia-background-gray {
+	background-color: var(--antilia-rich-text-background-gray);
+}
+
+:is(.antilia-rich-text-editor, .antilia-rich-text-view) .antilia-background-brown {
+	background-color: var(--antilia-rich-text-background-brown);
+}
+
+:is(.antilia-rich-text-editor, .antilia-rich-text-view) .antilia-background-red {
+	background-color: var(--antilia-rich-text-background-red);
+}
+
+:is(.antilia-rich-text-editor, .antilia-rich-text-view) .antilia-background-orange {
+	background-color: var(--antilia-rich-text-background-orange);
+}
+
+:is(.antilia-rich-text-editor, .antilia-rich-text-view) .antilia-background-yellow {
+	background-color: var(--antilia-rich-text-background-yellow);
+}
+
+:is(.antilia-rich-text-editor, .antilia-rich-text-view) .antilia-background-lime {
+	background-color: var(--antilia-rich-text-background-lime);
+}
+
+:is(.antilia-rich-text-editor, .antilia-rich-text-view) .antilia-background-green {
+	background-color: var(--antilia-rich-text-background-green);
+}
+
+:is(.antilia-rich-text-editor, .antilia-rich-text-view) .antilia-background-teal {
+	background-color: var(--antilia-rich-text-background-teal);
+}
+
+:is(.antilia-rich-text-editor, .antilia-rich-text-view) .antilia-background-cyan {
+	background-color: var(--antilia-rich-text-background-cyan);
+}
+
+:is(.antilia-rich-text-editor, .antilia-rich-text-view) .antilia-background-blue {
+	background-color: var(--antilia-rich-text-background-blue);
+}
+
+:is(.antilia-rich-text-editor, .antilia-rich-text-view) .antilia-background-purple {
+	background-color: var(--antilia-rich-text-background-purple);
+}
+
+:is(.antilia-rich-text-editor, .antilia-rich-text-view) .antilia-background-pink {
+	background-color: var(--antilia-rich-text-background-pink);
+}
+
+/* the swatch before each item of a menu of colors: a letter in the color, or a background */
+.antilia-rich-text-swatch {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	box-sizing: border-box;
+	width: 1.5em;
+	height: 1.5em;
+	margin-inline-end: 0.6em;
+	border: 1px solid var(--antilia-rich-text-border);
+	border-radius: var(--antilia-look-radius-sm, 0.3em);
+	font-weight: 700;
+	line-height: 1;
+	vertical-align: middle;
+}
+
+.antilia-rich-text-swatch-text::before {
+	content: 'A';
+}
+
+.antilia-rich-text-swatch-default {
+	color: var(--antilia-rich-text-text);
+}
+
+/* no background: the swatch struck through */
+.antilia-rich-text-swatch-none {
+	background: linear-gradient(to top right, transparent calc(50% - 0.75px),
+		var(--antilia-rich-text-muted) calc(50% - 0.75px), var(--antilia-rich-text-muted)
+		calc(50% + 0.75px), transparent calc(50% + 0.75px));
+}
+
+/*
+ * the color picker of the color of the text and of its background: the default on a line of its
+ * own, the colors of the palette as squares in a grid, as many columns as the script says, and the
+ * last colors chosen below, under a label
+ */
+.antilia-rich-text-menu.antilia-rich-text-palette {
+	width: max-content;
+	min-width: 0;
+}
+
+.antilia-rich-text-menu-item.antilia-rich-text-palette-default {
+	display: flex;
+	align-items: center;
+}
+
+.antilia-rich-text-palette-name {
+	flex: 1 1 auto;
+}
+
+.antilia-rich-text-palette-grid {
+	display: grid;
+	grid-template-columns: repeat(var(--antilia-rich-text-palette-columns, 6), 1.75em);
+	gap: 0.375em;
+	padding: 0.375em 0.75em;
+}
+
+.antilia-rich-text-palette-label {
+	padding: 0.25em 0.75em 0;
+	font-size: 0.8em;
+	line-height: 1.3;
+}
+
+:where(.antilia-rich-text-palette-label) {
+	color: var(--antilia-rich-text-muted);
+}
+
+.antilia-rich-text-palette-color {
+	display: block;
+	box-sizing: border-box;
+	width: 1.75em;
+	height: 1.75em;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	cursor: pointer;
+}
+
+:where(.antilia-rich-text-palette-color) {
+	border-radius: var(--antilia-look-radius-sm, 0.3em);
+}
+
+:where(.antilia-rich-text-palette-color):hover {
+	outline: 2px solid var(--antilia-rich-text-border);
+	outline-offset: 1px;
+}
+
+:where(.antilia-rich-text-palette-color):focus-visible {
+	outline: 2px solid var(--antilia-rich-text-accent);
+	outline-offset: 2px;
+}
+
+.antilia-rich-text-palette-color[aria-disabled="true"] {
+	opacity: 0.45;
+	outline: none;
+	cursor: default;
+}
+
+/* the square: the swatch filling its button, a color of the text filling it too */
+.antilia-rich-text-palette-color > .antilia-rich-text-swatch {
+	display: flex;
+	width: 100%;
+	height: 100%;
+	margin: 0;
+	border-radius: inherit;
+}
+
+.antilia-rich-text-palette-color > .antilia-rich-text-swatch-text {
+	background-color: currentColor;
+}
+
+.antilia-rich-text-palette-color > .antilia-rich-text-swatch-text::before {
+	content: none;
+}
+
+/*
+ * the tick on the color where the cursor is: a light mark on a dark halo on a square, which reads
+ * on light and dark colors alike, the color of the item at the end of the line of the default
+ */
+.antilia-rich-text-palette-tick {
+	flex: none;
+	width: 1.1em;
+	height: 1.1em;
+	visibility: hidden;
+}
+
+[aria-checked="true"] .antilia-rich-text-palette-tick {
+	visibility: visible;
+}
+
+.antilia-rich-text-palette-tick-halo {
+	stroke: rgb(0 0 0 / 0.55);
+	stroke-width: 5.5;
+}
+
+.antilia-rich-text-palette-tick-mark {
+	stroke: #fff;
+	stroke-width: 2.75;
+}
+
+.antilia-rich-text-palette-default .antilia-rich-text-palette-tick {
+	margin-inline-start: 0.75em;
+}
+
+.antilia-rich-text-palette-default .antilia-rich-text-palette-tick-halo {
+	stroke: none;
+}
+
+.antilia-rich-text-palette-default .antilia-rich-text-palette-tick-mark {
+	stroke: currentColor;
+}
+
+/*
+ * the bar under the icon of a tool of colors: the color where the cursor is, by the class of the
+ * color, of the text or of the background, which the script gives the bar; none for no background
+ */
+.antilia-rich-text-tool .antilia-rich-text-tool-bar {
+	position: absolute;
+	right: 12.5%;
+	bottom: 8.5%;
+	left: 12.5%;
+	height: 14.5%;
+	box-sizing: border-box;
+	border-radius: 1px;
+}
+
+.antilia-rich-text-tool[data-tool="textColor"] .antilia-rich-text-tool-bar {
+	background-color: currentColor;
+}
+
+/* a background shows as its swatch does, bordered, light as it may be */
+.antilia-rich-text-tool[data-tool="textBackground"][data-color] .antilia-rich-text-tool-bar {
+	border: 1px solid var(--antilia-rich-text-border);
+}

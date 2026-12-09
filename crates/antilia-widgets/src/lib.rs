@@ -276,6 +276,7 @@ pub mod palette;
 pub mod popover;
 mod progress_bar;
 pub mod resizable;
+pub mod rich_text;
 pub mod style;
 mod tables;
 pub mod theme;
@@ -317,6 +318,7 @@ pub use palette::{DisabledChoices, NoneDisabled, Palette, PaletteMatch, PaletteO
 pub use popover::{Popover, PopoverDesign, PopoverOptions, PopoverPlacement, PopoverState, PopoverVariant};
 pub use progress_bar::{ProgressBar, ProgressOptions};
 pub use resizable::{Resizable, ResizableSize, ResizeAxis};
+pub use rich_text::{HtmlSanitizer, RichTextFeature, RichTextPolicy, RichTextView};
 pub use style::{LookExt, Styled, ThemeExt, bootstrap_mode};
 pub use tabs::Tabs;
 pub use theme::{Theme, ThemeChoice, ThemeError};
