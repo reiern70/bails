@@ -2,7 +2,9 @@
 //! link with JavaScript and without, their options, texts, look and assets.
 
 use antilia_widgets::{DialogState, FloatingPanel, Look, LookExt, Placement, WidgetTextsExt, WidgetsExt};
-use bails::{App, Component, ComponentExt, Form, Label, Link, Mode, Page, PageContext, Result, TextField, lens, template};
+use bails::{
+    App, Component, ComponentExt, Form, Label, Link, Mode, Page, PageContext, Result, TextField, lens, template,
+};
 use bails_test::Tester;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -43,7 +45,13 @@ impl Page for PanelsPage {
             }),
             closed: Label::new(|board: &Board| board.closed.to_string()).with_markup_id(),
             edit: FloatingPanel::new(lens!(Board => edit), |board: &Board| format!("Edit <{}>", board.name))
-                .placement(|board: &Board| if board.over_page { Placement::Page } else { Placement::Container })
+                .placement(|board: &Board| {
+                    if board.over_page {
+                        Placement::Page
+                    } else {
+                        Placement::Container
+                    }
+                })
                 .on_close(|board: &mut Board, cx| {
                     board.closed += 1;
                     cx.add("closed");
@@ -64,7 +72,11 @@ impl Page for PanelsPage {
 }
 
 fn app() -> App {
-    App::builder().mount::<PanelsPage>("/panels").widgets().mode(Mode::Development).build()
+    App::builder()
+        .mount::<PanelsPage>("/panels")
+        .widgets()
+        .mode(Mode::Development)
+        .build()
 }
 
 async fn page() -> Tester {
@@ -90,7 +102,10 @@ async fn a_closed_panel_is_its_element_hidden_and_a_link_opens_it_over_its_conta
     let closed = written(&tester, "edit");
     assert!(closed.contains(" hidden"), "{closed}");
     assert!(!closed.contains("antilia-floating-panel"), "{closed}");
-    assert!(tester.element("edit:form").is_none(), "nothing of a closed panel is written");
+    assert!(
+        tester.element("edit:form").is_none(),
+        "nothing of a closed panel is written"
+    );
 
     tester.click("open").await;
     tester.assert_updated("edit");
@@ -107,7 +122,10 @@ async fn a_closed_panel_is_its_element_hidden_and_a_link_opens_it_over_its_conta
     ] {
         assert!(open.contains(part), "{part} in {open}");
     }
-    assert!(!open.contains("antilia-floating-overlay-page") && !open.contains(" hidden"), "{open}");
+    assert!(
+        !open.contains("antilia-floating-overlay-page") && !open.contains(" hidden"),
+        "{open}"
+    );
     assert!(tester.element("edit:form:name").is_some());
 }
 
@@ -116,7 +134,10 @@ async fn a_panel_over_the_page_is_framed_so() {
     let mut tester = page().await;
     tester.click("over_page").await;
     let open = written(&tester, "edit");
-    assert!(open.contains(r#"class="antilia-floating-overlay antilia-floating-overlay-page""#), "{open}");
+    assert!(
+        open.contains(r#"class="antilia-floating-overlay antilia-floating-overlay-page""#),
+        "{open}"
+    );
 }
 
 #[tokio::test]
@@ -168,15 +189,24 @@ async fn a_panel_neither_closable_nor_draggable_has_no_close_link_and_takes_no_c
 async fn a_panel_in_a_look_takes_its_classes() {
     let tester = page().await;
     let bootstrap = written(&tester, "bootstrap");
-    assert!(!bootstrap.contains(r#"<div class="antilia-floating-panel">"#), "{bootstrap}");
-    assert!(bootstrap.contains(r#"<div class="antilia-floating-panel "#), "{bootstrap}");
+    assert!(
+        !bootstrap.contains(r#"<div class="antilia-floating-panel">"#),
+        "{bootstrap}"
+    );
+    assert!(
+        bootstrap.contains(r#"<div class="antilia-floating-panel "#),
+        "{bootstrap}"
+    );
 }
 
 #[tokio::test]
 async fn the_panel_asks_for_its_module_and_style_sheets() {
     let tester = page().await;
     let head = tester.head();
-    let asks = |start: &str, end: &str| head.iter().any(|item| item.url.starts_with(start) && item.url.ends_with(end));
+    let asks = |start: &str, end: &str| {
+        head.iter()
+            .any(|item| item.url.starts_with(start) && item.url.ends_with(end))
+    };
     assert!(asks("/_bails/widgets/modules/floating-panel-", ".js"), "{head:?}");
     assert!(asks("/_bails/widgets/floating-panel-", ".css"), "{head:?}");
     assert!(asks("/_bails/widgets/floating-frame-", ".css"), "{head:?}");
@@ -196,6 +226,9 @@ async fn the_panel_reads_its_texts_in_the_page_language() {
         tester.set_header(http::header::ACCEPT_LANGUAGE, language);
         tester.start::<PanelsPage>(()).await;
         let bootstrap = written(&tester, "bootstrap");
-        assert!(bootstrap.contains(&format!(r#"aria-label="{close}" title="{close}""#)), "{bootstrap}");
+        assert!(
+            bootstrap.contains(&format!(r#"aria-label="{close}" title="{close}""#)),
+            "{bootstrap}"
+        );
     }
 }

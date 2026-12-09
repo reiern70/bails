@@ -1,7 +1,8 @@
 //! The Bean grid, `/bean-dynamic-data-table`: the same users in Bails' own table, each cell a component the server
-//! renders, the last name a link that edits, the form in a dialog and a delete asked first.
+//! renders, the last name a link that edits, the form and the question before a delete in a floating panel over the
+//! table or over the page, as its option says.
 
-use antilia_widgets::{Clipboard, ClipboardOptions, CopyOn, Dialog, DialogSize, DialogState, Dropdown};
+use antilia_widgets::{Clipboard, ClipboardOptions, CopyOn, DialogState, Dropdown, FloatingPanel, Placement};
 use bails::data::Written;
 use bails::table::{DataTable, LinkColumn, PanelColumn, PropertyColumn, TableRows, TableState, Toolbar};
 use bails::{
@@ -35,6 +36,8 @@ pub struct BeanGrid {
     pub users: TableState<String>,
     pub search: String,
     pub draft: User,
+    /// Where the form and the question show.
+    pub placement: Placement,
     /// The user the dialog edits and the version it was read at; `None` for a new one.
     pub editing: Option<(u32, u64)>,
     pub user_dialog: DialogState,
@@ -152,6 +155,15 @@ impl BeanGrid {
         }
     }
 
+    fn cancel(&mut self, cx: &mut EventContext<'_>) {
+        self.user_dialog.close(cx, "user_dialog");
+    }
+
+    fn keep(&mut self, cx: &mut EventContext<'_>) {
+        self.deleting = None;
+        self.delete_dialog.close(cx, "delete_dialog");
+    }
+
     fn find(&mut self, cx: &mut EventContext<'_>) {
         let search: String = self.search.trim().chars().take(MAX_SEARCH).collect();
         self.users.set_filter(search);
@@ -174,6 +186,7 @@ impl DataPage for BeanGridPage {
         Ok(BeanGrid {
             frame: Frame::of(cx),
             users,
+            placement: Placement::Page,
             ..BeanGrid::default()
         })
     }
@@ -192,6 +205,20 @@ impl DataPage for BeanGridPage {
                 find: Button::new(|page: &mut View, cx| page.find(cx)),
             }),
             add: Link::new(|page: &mut View, cx| page.create(cx)),
+            options: Form::new(bean_grid_view::Options {
+                overlay: Dropdown::new(InState(lens!(BeanGrid => placement)), |_: &View| {
+                    vec![Placement::Container, Placement::Page]
+                })
+                .renderer((
+                    |placement: &Placement| placement_name(*placement).to_owned(),
+                    |placement: &Placement| text(&format!("grid-option-overlay-{}", placement_name(*placement))),
+                ))
+                .required()
+                .on_update("change", |_: &mut View, cx: &mut EventContext<'_>| {
+                    cx.add("user_dialog");
+                    cx.add("delete_dialog");
+                }),
+            }),
             table_styles: TableStyles,
             grid: Container::new(bean_grid_view::Grid {
                 table: DataTable::new(InState(lens!(BeanGrid => users)), |page: &View| &page.data().users)
@@ -226,55 +253,65 @@ impl DataPage for BeanGridPage {
                     .bottom_toolbars([Toolbar::NoRecords]),
             })
             .with_markup_id(),
-            user_dialog: Dialog::new(InState(lens!(BeanGrid => user_dialog)))
-                .size(DialogSize::Medium)
-                .labelled_by("user-dialog-title")
-                .with_children(bean_grid_view::UserDialog {
-                    user_title: Label::new(|page: &View| {
-                        text(if page.editing.is_some() {
-                            "grid-edit-title"
-                        } else {
-                            "grid-new-title"
-                        })
-                    }),
-                    user_form: Form::new(bean_grid_view::user_dialog::UserForm {
-                        first_name: TextField::new(InState(lens!(BeanGrid => draft.first_name)))
-                            .required()
-                            .max_length(MAX_LENGTH),
-                        last_name: TextField::new(InState(lens!(BeanGrid => draft.last_name)))
-                            .required()
-                            .max_length(MAX_LENGTH),
-                        country: Dropdown::new(InState(lens!(BeanGrid => draft.country)), |_: &View| countries())
-                            .renderer((|code: &String| code.clone(), |code: &String| names::country(code)))
-                            .required(),
-                        city: TextField::new(InState(lens!(BeanGrid => draft.city)))
-                            .required()
-                            .max_length(MAX_LENGTH),
-                        address: TextField::new(InState(lens!(BeanGrid => draft.address)))
-                            .required()
-                            .max_length(MAX_LENGTH),
-                        save: Button::new(|page: &mut View, cx| page.save(cx)),
-                    })
-                    .on_error(|_: &mut View, cx| {
-                        cx.add("user_dialog:user_form");
-                        cx.add("notifications");
-                    }),
+            user_dialog: FloatingPanel::new(InState(lens!(BeanGrid => user_dialog)), |page: &View| {
+                text(if page.editing.is_some() {
+                    "grid-edit-title"
+                } else {
+                    "grid-new-title"
+                })
+            })
+            .placement(|page: &View| page.placement)
+            .with_children(bean_grid_view::UserDialog {
+                user_form: Form::new(bean_grid_view::user_dialog::UserForm {
+                    first_name: TextField::new(InState(lens!(BeanGrid => draft.first_name)))
+                        .required()
+                        .max_length(MAX_LENGTH),
+                    last_name: TextField::new(InState(lens!(BeanGrid => draft.last_name)))
+                        .required()
+                        .max_length(MAX_LENGTH),
+                    country: Dropdown::new(InState(lens!(BeanGrid => draft.country)), |_: &View| countries())
+                        .renderer((|code: &String| code.clone(), |code: &String| names::country(code)))
+                        .required(),
+                    city: TextField::new(InState(lens!(BeanGrid => draft.city)))
+                        .required()
+                        .max_length(MAX_LENGTH),
+                    address: TextField::new(InState(lens!(BeanGrid => draft.address)))
+                        .required()
+                        .max_length(MAX_LENGTH),
+                    cancel: Link::new(|page: &mut View, cx| page.cancel(cx)),
+                    save: Button::new(|page: &mut View, cx| page.save(cx)),
+                })
+                .on_error(|_: &mut View, cx| {
+                    cx.add("user_dialog:user_form");
+                    cx.add("notifications");
                 }),
-            delete_dialog: Dialog::new(InState(lens!(BeanGrid => delete_dialog)))
-                .size(DialogSize::Small)
-                .labelled_by("delete-dialog-title")
-                .with_children(bean_grid_view::DeleteDialog {
-                    question: Label::new(|page: &View| {
-                        let name = page
-                            .deleting
-                            .as_ref()
-                            .map(|(_, _, name)| name.clone())
-                            .unwrap_or_default();
-                        text_with("grid-delete-question", &Args::new().with("name", name))
-                    }),
-                    confirm: Link::new(|page: &mut View, cx| page.delete(cx)),
+            }),
+            delete_dialog: FloatingPanel::new(InState(lens!(BeanGrid => delete_dialog)), |_: &View| {
+                text("grid-delete-title")
+            })
+            .placement(|page: &View| page.placement)
+            .on_close(|page: &mut View, _| page.deleting = None)
+            .with_children(bean_grid_view::DeleteDialog {
+                question: Label::new(|page: &View| {
+                    let name = page
+                        .deleting
+                        .as_ref()
+                        .map(|(_, _, name)| name.clone())
+                        .unwrap_or_default();
+                    text_with("grid-delete-question", &Args::new().with("name", name))
                 }),
+                cancel: Link::new(|page: &mut View, cx| page.keep(cx)),
+                confirm: Link::new(|page: &mut View, cx| page.delete(cx)),
+            }),
         })
+    }
+}
+
+/// The name of a place of the form and the question, as their option's texts end.
+fn placement_name(placement: Placement) -> &'static str {
+    match placement {
+        Placement::Container => "table",
+        Placement::Page => "page",
     }
 }
 

@@ -30,6 +30,11 @@ fn opened(path: &str) -> String {
     format!("byPath({path:?})?.querySelector(':scope > .modal-dialog-overlay')?.hidden === false")
 }
 
+/// The JavaScript expression of whether the floating panel at `path` is open.
+fn floating(path: &str) -> String {
+    format!("byPath({path:?})?.querySelector(':scope > .antilia-floating-overlay-window') != null")
+}
+
 /// Chooses the option starting with `text`.
 async fn choose(tab: &Tab, path: &str, text: &str) {
     choose_in(tab, &format!("bails-{path}"), text).await;
@@ -872,14 +877,62 @@ async fn the_json_grid_repaints_in_place_the_rows_the_server_pushes() {
 async fn the_bean_grid_edits_a_user_from_the_link_of_their_last_name() {
     let (_server, browser, tab) = page("/bean-dynamic-data-table").await;
     tab.click("[bails\\:path$=':last_name:link']").await;
-    tab.wait_for(&opened("user_dialog")).await;
+    tab.wait_for(&floating("user_dialog")).await;
     tab.type_into(&by_path("user_dialog:user_form:city"), " Nord").await;
     tab.click(&by_path("user_dialog:user_form:save")).await;
     tab.wait_for(&format!(
         "!({}) && document.body.textContent.includes(' Nord, ')",
-        opened("user_dialog")
+        floating("user_dialog")
     ))
     .await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_bean_grids_floating_panel_shows_over_the_page_or_the_table_takes_the_focus_moves_and_closes_on_escape() {
+    let (_server, browser, tab) = page("/bean-dynamic-data-table").await;
+    let window = "[bails\\:path='user_dialog'] > .antilia-floating-overlay-window";
+
+    // Over the page by default, fixed to the browser's window; the first field takes the focus; Escape closes it.
+    tab.click(&by_path("add")).await;
+    tab.wait_for(&floating("user_dialog")).await;
+    assert_eq!(
+        tab.eval::<String>("getComputedStyle(byPath('user_dialog')).position")
+            .await,
+        "fixed"
+    );
+    tab.wait_for("document.activeElement === byPath('user_dialog:user_form:first_name')")
+        .await;
+    tab.press("Escape").await;
+    tab.wait_for(&format!("!({})", floating("user_dialog"))).await;
+
+    // Over the table, the veil covers the grid only; the header moves the window.
+    choose_in(&tab, "grid-option-overlay", "over the table").await;
+    tab.click(&by_path("add")).await;
+    tab.wait_for(&floating("user_dialog")).await;
+    assert_eq!(
+        tab.eval::<String>("getComputedStyle(byPath('user_dialog')).position")
+            .await,
+        "absolute"
+    );
+    let veiled = tab
+        .eval::<bool>(
+            "(() => { const veil = byPath('user_dialog').getBoundingClientRect(); \
+             const grid = document.querySelector('.bean-grid-area').getBoundingClientRect(); \
+             return veil.top === grid.top && veil.height === grid.height; })()",
+        )
+        .await;
+    assert!(veiled);
+    let left = format!("document.querySelector({window:?}).getBoundingClientRect().left");
+    let before = tab.eval::<f64>(&left).await;
+    tab.drag(&format!("{window} .antilia-floating-panel-title"), 60.0, 20.0)
+        .await;
+    tab.wait_for(&format!("Math.abs({left} - {before} - 60) < 2")).await;
+
+    // The close link closes it, and the server follows.
+    tab.click(&format!("{window} a.antilia-floating-panel-close")).await;
+    tab.wait_for(&format!("!({})", floating("user_dialog"))).await;
     assert!(browser.take_violations().is_empty());
 }
 

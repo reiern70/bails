@@ -133,6 +133,11 @@ pub struct DialogState {
 }
 
 impl DialogState {
+    /// A state open from the start, for a dialog or a floating panel a page shows at once.
+    pub fn shown() -> Self {
+        Self { open: true, opened: 1 }
+    }
+
     /// Whether the dialog is open.
     pub fn is_open(&self) -> bool {
         self.open

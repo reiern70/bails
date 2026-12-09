@@ -492,7 +492,11 @@ pub fn assets() -> &'static [&'static Asset] {
             .iter()
             .chain(modules::ALL)
             .copied()
-            .chain([&crud::CRUD_CSS, &floating_panel::FRAME_CSS, &theme_editor::THEME_EDITOR_CSS])
+            .chain([
+                &crud::CRUD_CSS,
+                &floating_panel::FRAME_CSS,
+                &theme_editor::THEME_EDITOR_CSS,
+            ])
             .collect()
     });
     &ALL

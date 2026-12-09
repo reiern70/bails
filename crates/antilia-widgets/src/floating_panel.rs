@@ -262,7 +262,12 @@ where
 
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
         head.script(modules::FLOATING_PANEL_JS.url());
-        for style in [&assets::THEMES_CSS, &assets::LOOK_CSS, &assets::FLOATING_PANEL_CSS, &FRAME_CSS] {
+        for style in [
+            &assets::THEMES_CSS,
+            &assets::LOOK_CSS,
+            &assets::FLOATING_PANEL_CSS,
+            &FRAME_CSS,
+        ] {
             head.style(style.url());
         }
         Ok(())

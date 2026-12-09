@@ -81,6 +81,9 @@ function drag(event: PointerEvent): void {
 
 function focusIn(frame: Element): void {
 	const shown = frame.querySelector(WINDOW);
+	if (shown?.contains(document.activeElement)) {
+		return;
+	}
 	const first = shown?.querySelector<HTMLElement>(FIELD) ?? shown?.querySelector<HTMLElement>(CLOSE);
 	first?.focus();
 }
@@ -99,8 +102,11 @@ function start(): void {
 		}
 	});
 	window.Bails?.onNodeAdded((element) => {
-		if (element.matches(FRAME)) {
-			focusIn(element);
+		const frame = element.matches(WINDOW) ? element.closest(FRAME) : element.querySelector(FRAME);
+		const opened = element.matches(FRAME) ? element : frame;
+		// After the update, once the client gave the focus back to what had it.
+		if (opened) {
+			queueMicrotask(() => focusIn(opened));
 		}
 	});
 	document.querySelectorAll(FRAME).forEach(focusIn);
