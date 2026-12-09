@@ -177,7 +177,7 @@ async fn without_javascript_its_close_link_closes_it_and_the_page_loads_again() 
 
 #[tokio::test]
 async fn a_panel_neither_closable_nor_draggable_has_no_close_link_and_takes_no_close() {
-    let mut tester = page().await;
+    let tester = page().await;
     let fixed = written(&tester, "fixed");
     assert!(!fixed.contains("antilia-floating-panel-close"), "{fixed}");
     assert!(!fixed.contains("data-antilia-floating-draggable"), "{fixed}");
