@@ -1268,6 +1268,7 @@ async fn the_wizards_open_in_dialogs_of_their_own_which_close_on_finish_and_on_c
     tester
         .assert_text("card_dialog:wizard:form:title", "What to do with hills.png")
         .assert_attribute("card_dialog:wizard:form", "data-modified", "true");
+    // Closed at once past the first step: asking «Discard what was entered so far?» first is LATER #328.
     tester.fire("card_dialog", "close").await;
     assert!(
         notifications(&tester).contains("The card was cancelled."),
