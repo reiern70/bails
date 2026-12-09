@@ -3,17 +3,20 @@
 //! page; a notification closes after its time, unless the pointer is over it, and an error stays; its button and Escape
 //! close it, and the focus moves on to the next; a stack shows as many as its maximum and closes the oldest; an Ajax
 //! update, even of the whole body, keeps those shown; without JavaScript the page shows them, and their button loads
-//! its next version without them; and the page the module leaves is that of the states of the contract (#400).
+//! its next version without them; and the page the module leaves is that of the states of the contract (#400). A kind
+//! of the page's own shows from its template, a notification of markup comes written in the Ajax answer, and closing
+//! them all closes those shown before the answer's own (#405).
 
 use std::time::Duration;
 
-use antilia_widgets::{Notification, Notifications, NotifyExt, WidgetsExt};
+use antilia_widgets::{Kind, Notification, Notifications, NotifyExt, WidgetsExt};
 use axum::Router;
 use axum::extract::Request;
 use axum::http::HeaderValue;
 use axum::middleware::{Next, from_fn};
 use axum::response::Response;
 use bails::form::Level;
+use bails::html::TrustedHtml;
 use bails::{App, Component, ComponentExt, Container, Label, Link, Mode, Page, PageContext, Result, template};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id, by_path};
@@ -61,7 +64,10 @@ impl Page for NoticesPage {
         };
         Box::new(NoticesView {
             page: Container::new(notices_view::Page {
-                notifications: Notifications::new().feedback().timeout(timeout),
+                notifications: Notifications::new()
+                    .feedback()
+                    .timeout(timeout)
+                    .kind(Kind::new("note", "Note").icon("M9 21h6v-2H9v2z")),
                 count: Label::new(|notices: &Notices| notices.count).with_markup_id(),
                 feedback: Link::new(|notices: &mut Notices, cx| {
                     notices.count += 1;
@@ -83,6 +89,21 @@ impl Page for NoticesPage {
                         cx.notify(Level::Info, format!("Many {at}."));
                     }
                     cx.add("page:count");
+                }),
+                noted: Link::new(|notices: &mut Notices, cx| {
+                    notices.count += 1;
+                    cx.notify_with(Notification::new(Level::Info, format!("Noted {}.", notices.count)).kind("note"));
+                    cx.add("page:count");
+                }),
+                tip: Link::new(|notices: &mut Notices, cx| {
+                    notices.count += 1;
+                    let html = TrustedHtml::trust(format!("Tip <kbd>{}</kbd>.", notices.count));
+                    cx.notify_with(Notification::markup(Level::Info, html).kind("note"));
+                    cx.add("page:count");
+                }),
+                close_all: Link::new(|_: &mut Notices, cx| {
+                    cx.notify(Level::Info, "After.");
+                    cx.close_notifications();
                 }),
                 whole: Link::new(|notices: &mut Notices, cx| {
                     notices.count += 1;
@@ -347,6 +368,43 @@ async fn a_stack_shows_as_many_as_its_maximum_and_closes_the_oldest() {
 
     tab.click(&by_path("page:feedback")).await;
     showing(&tab, &["Feedback 2.", "Notice 1.", "Many 7.", "Many 6.", "Many 5."]).await;
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_kind_of_the_page_s_own_and_markup_show_and_closing_them_all_leaves_the_answer_s_own() {
+    let server = Server::start(notices()).await;
+    let browser = Browser::launch().await;
+    let tab = open(&browser, &server, "/notices").await;
+
+    // A call of the kind shows from its template: its class, its icon and its title.
+    tab.click(&by_path("page:noted")).await;
+    showing(&tab, &["Noted 1."]).await;
+    assert_eq!(
+        tab.eval::<Vec<String>>(&format!(
+            "[{SHOWN}[0].dataset.type, String({SHOWN}[0].classList.contains('antilia-notification-note')), \
+             {SHOWN}[0].querySelector('.antilia-notification-title').textContent, \
+             {SHOWN}[0].querySelector('path').getAttribute('d')]"
+        ))
+        .await,
+        ["note", "true", "Note", "M9 21h6v-2H9v2z"]
+    );
+
+    // A notification of markup comes in the stack of the Ajax answer's render, its markup as the server wrote it.
+    tab.click(&by_path("page:tip")).await;
+    showing(&tab, &["Tip 2.", "Noted 1."]).await;
+    assert_eq!(
+        tab.eval::<Vec<String>>(&format!(
+            "[{SHOWN}[0].dataset.type, {SHOWN}[0].querySelector('.antilia-notification-body kbd')?.textContent]"
+        ))
+        .await,
+        ["note", "2"]
+    );
+
+    // Closing them all closes those shown, and the answer's own shows.
+    tab.click(&by_path("page:close_all")).await;
+    showing(&tab, &["After."]).await;
     browser.close().await;
 }
 
