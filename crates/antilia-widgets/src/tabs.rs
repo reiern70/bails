@@ -85,13 +85,33 @@
 //! }
 //! ```
 //!
+//! # Tabs from the state
+//!
+//! A child of the tabs that is a list, a [`ListView`](bails::ListView) or a [`RepeatingView`](bails::RepeatingView),
+//! named by [`Tabs::listed`], is a tab for each of its rows, in their order, in its place: the row's key is the tab's
+//! key, and its path `tabs:<key>`, as a child of the tabs'. Its element in the template carries no `id`. A tab's
+//! [title](Tabs::title) can come from the state too, as a document's name, or a count: «Alerts (3)».
+//!
+//! A handler that adds a tab, or changes a title, tells the browser with [`TabsAt`]: [`insert`](TabsAt::insert) puts
+//! the tab's panel at its place and writes the list of tabs again, and [`update_list`](TabsAt::update_list) writes
+//! the list of tabs alone; the panels the browser has stay as they are, with what the user typed in them.
+//!
 //! # Lazy tabs
 //!
-//! [Lazy](Tabs::lazy) tabs render the panel of the tab chosen alone; the others' elements are there, empty, marked
-//! `data-load`. When another tab is chosen, the answer of the event `select` renders its panel, by Ajax (#10), and
-//! empties the one left, so the browser holds the panel of the tab chosen alone, as the server renders it: a form around
-//! the tabs gets the fields of that panel, and the events of its components alone reach the server. A panel with much
-//! to read, or rarely seen, is so read only when it is shown, each time it is.
+//! A tab is [loaded](Loading) with the page, or by Ajax (#10) when it is chosen: once, and kept, or anew each time it
+//! is chosen. [Lazy](Tabs::lazy) tabs are loaded each time, but those [`Tabs::loading`] says otherwise. Until then the
+//! panel's element is there, empty, marked `data-load`. When another tab is chosen, the answer of the event `select`
+//! renders its panel, and empties the one left if it is loaded each time. The tabs loaded once keep their keys in the
+//! state, where [`Tabs::loaded`] points. A form around the tabs gets the fields of the panels the browser has, and
+//! the events of their components alone reach the server.
+//!
+//! # Closing
+//!
+//! The tabs [`closing`](Tabs::closing) says have a button that closes them by asking the server: the event `closing`,
+//! with the fields `tab` and `modified`, whether the browser saw changes in its panel. Its handler decides: it closes
+//! the tab, by taking it out of the state, refuses, or asks a question of its own, and closes it later with
+//! [`TabsAt::remove`]. A tab the handler closed is taken out of the browser; the tab after it is chosen there if it was
+//! the one chosen.
 //!
 //! # In the browser
 //!
@@ -110,17 +130,20 @@
 //!   which comes into view.
 //!
 //! It writes no markup of its own: it sets the attributes and classes of the server's elements, and the position of
-//! the menu, and runs under the page's Content Security Policy (#183). Tabs that are disabled have no event: their
+//! the menu, makes the empty placeholder an inserted tab's panel takes, and runs under the page's Content Security
+//! Policy (#183). Tabs that are disabled have no event: their
 //! links are followed, as without JavaScript.
 //!
 //! The button's text, for screen readers and as its title, is the widget text `antilia-tabs-all`
-//! ([`WidgetTextsExt`](crate::WidgetTextsExt)); in English when the application has none.
+//! ([`WidgetTextsExt`](crate::WidgetTextsExt)); in English when the application has none. A button that closes a
+//! tab has the texts `antilia-tabs-close`, its title, and `antilia-tabs-close-tab`, with the tab's `$tab`.
 //!
 //! # Updates
 //!
 //! The tabs are updated as any component: an update of the tabs, or of a component around them, writes them as the
 //! state says, the tab chosen with them. A handler that changes what a panel shows adds the components inside it,
-//! `cx.add("tabs:billing:paid")`, or the panel, `cx.add("tabs:billing")`, which are updated as anywhere else.
+//! `cx.add("tabs:billing:paid")`, or the panel, `cx.add("tabs:billing")`, which are updated as anywhere else. The list
+//! of tabs, with the menu of all tabs, is the tabs' child `-list`, which [`TabsAt::update_list`] updates.
 //!
 //! # Looks
 //!
@@ -131,14 +154,16 @@
 use std::borrow::Cow;
 use std::future::ready;
 
-use bails::ajax::EVENT_ATTRIBUTE_PREFIX;
+use bails::ajax::{EVENT_ATTRIBUTE_PREFIX, WIDGET_ATTRIBUTE};
 use bails::form::FormPart;
 use bails::html::HtmlWriter;
+use bails::markup::{Element, ElementKind};
 use bails::{
-    Announcement, Answer, BoxFuture, Child, Children, Component, ComponentPath, Error, ErrorKind, Event, EventContext,
-    Given, Head, Lens, Markup, Model, Params, RenderContext, ResourceContext, Result, WithChildren,
+    Announcement, Answer, Args, BoxFuture, Child, Children, Component, ComponentPath, Error, ErrorKind, Event,
+    EventContext, Given, Head, Lens, Markup, Model, Params, RenderContext, ResourceContext, Result, WithChildren,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::assets;
 use crate::look::{Look, Part, WidgetLook};
@@ -147,18 +172,31 @@ use crate::modules;
 /// The tabs' event that chooses a tab, with the fields [`TAB_FIELD`] and [`FROM_FIELD`].
 pub const SELECT_EVENT: &str = "select";
 
-/// The field of the [`SELECT_EVENT`] that holds the key of the tab chosen.
+/// The tabs' event that asks the server to close a tab, with the fields [`TAB_FIELD`] and [`MODIFIED_FIELD`].
+pub const CLOSING_EVENT: &str = "closing";
+
+/// The field of the [`SELECT_EVENT`] and the [`CLOSING_EVENT`] that holds the key of the tab.
 pub const TAB_FIELD: &str = "tab";
 
 /// The field of the [`SELECT_EVENT`] that holds the key of the tab the browser showed before, whose panel lazy tabs
 /// empty when the state names no tab shown, as before the first choice of a page whose state names none.
 pub const FROM_FIELD: &str = "from";
 
+/// The field of the [`CLOSING_EVENT`] that says whether the browser saw changes in the tab's panel: `true` or `false`.
+pub const MODIFIED_FIELD: &str = "modified";
+
 /// The text of the button that opens the menu of all tabs.
 const ALL_TABS_TEXT: &str = "antilia-tabs-all";
 
+/// The title of a button that closes a tab, and its label, with the tab's title as `$tab`.
+const CLOSE_TEXT: &str = "antilia-tabs-close";
+const CLOSE_TAB_TEXT: &str = "antilia-tabs-close-tab";
+
 /// The attribute of the tabs' element, which the module starts.
 const HOST: &str = "data-antilia-tabs";
+
+/// The attribute of a tab the server closes, whose button sends the [`CLOSING_EVENT`].
+const CLOSE_ON_REQUEST: &str = "data-close-on-request";
 
 /// The attribute of the menu of all tabs, whose value is the classes its current entry has in the tabs' look, which
 /// the module moves to the entry of the tab chosen.
@@ -168,20 +206,61 @@ const CURRENT_CLASSES: &str = "data-current-classes";
 const OVERFLOW: &str = "antilia-tabs-overflow";
 const OVERFLOW_BUTTON: &str = "antilia-tabs-overflow-button";
 
+/// The child of the tabs that is their list of tabs, with the menu of all tabs: no template id begins with `-`.
+const LIST: &str = "-list";
+
+/// The function of the module that makes the placeholder of an inserted tab's panel.
+const INSERT_FUNCTION: &str = "antilia.tabs.insert";
+
+/// The element of the list of tabs.
+static LIST_MARKUP: Markup = Markup::new(
+    "",
+    Element::new("div", &[], ElementKind::Normal),
+    &[],
+    "the list of tabs of antilia-widgets' tabs",
+);
+
+/// The element of a tab's panel the tabs no longer show, of which an update writes the placeholder.
+static GONE_MARKUP: Markup = Markup::new(
+    "",
+    Element::new("div", &[], ElementKind::Normal),
+    &[],
+    "a panel of antilia-widgets' tabs no longer shown",
+);
+
 /// The chevron of the button that opens the menu of all tabs, as Advanced Widgets draws it.
 const CHEVRON: &str = "<svg viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" aria-hidden=\"true\" focusable=\"false\">\
     <path d=\"M6 9l6 6 6-6\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.5\" stroke-linecap=\"round\" \
     stroke-linejoin=\"round\"></path></svg>";
 
+/// The cross of the button that closes a tab, as Advanced Widgets draws it.
+const CROSS: &str = "<svg viewBox=\"0 0 24 24\" width=\"12\" height=\"12\" aria-hidden=\"true\" focusable=\"false\">\
+    <path d=\"M6 6l12 12 M18 6L6 18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.5\" \
+    stroke-linecap=\"round\"></path></svg>";
+
+/// The title of a tab, from the state, by its key.
+type Title<S> = Box<dyn Fn(&S, &str) -> Option<String> + Send + Sync>;
+
 /// The tabs of Advanced Widgets: see the [module](self).
 pub struct Tabs<S, C = ()> {
     param: Cow<'static, str>,
     chosen: Box<dyn Lens<S, Target = String>>,
-    lazy: bool,
+    loading: Loading,
+    each: Vec<(Cow<'static, str>, Loading)>,
+    loaded: Option<Box<dyn Lens<S, Target = Vec<String>>>>,
+    listed: Vec<&'static str>,
+    title: Option<Title<S>>,
+    closer: Option<Closer<S>>,
     orientation: Orientation,
     design: Design,
     look: WidgetLook<S>,
     children: C,
+}
+
+/// The tabs the server closes, and its handler.
+struct Closer<S> {
+    closable: Box<dyn Fn(&S, &str) -> bool + Send + Sync>,
+    closing: Box<dyn Fn(&mut S, &mut EventContext<'_>, Closing<'_>) + Send + Sync>,
 }
 
 impl<S> Tabs<S> {
@@ -191,7 +270,12 @@ impl<S> Tabs<S> {
         Self {
             param: param.into(),
             chosen: Box::new(chosen),
-            lazy: false,
+            loading: Loading::WithPage,
+            each: Vec::new(),
+            loaded: None,
+            listed: Vec::new(),
+            title: None,
+            closer: None,
             orientation: Orientation::Horizontal,
             design: Design::Tabs,
             look: WidgetLook::default(),
@@ -206,7 +290,12 @@ impl<S, C> Tabs<S, C> {
         Tabs {
             param: self.param,
             chosen: self.chosen,
-            lazy: self.lazy,
+            loading: self.loading,
+            each: self.each,
+            loaded: self.loaded,
+            listed: self.listed,
+            title: self.title,
+            closer: self.closer,
             orientation: self.orientation,
             design: self.design,
             look: self.look,
@@ -214,10 +303,53 @@ impl<S, C> Tabs<S, C> {
         }
     }
 
-    /// The same tabs, which render the panel of the tab chosen alone, and the others' by Ajax when they are chosen:
-    /// see [lazy tabs](self#lazy-tabs).
+    /// The same tabs, which render the panel of the tab chosen alone, and the others' by Ajax each time they are
+    /// chosen, but those [`loading`](Self::loading) says otherwise: see [lazy tabs](self#lazy-tabs).
     pub fn lazy(mut self) -> Self {
-        self.lazy = true;
+        self.loading = Loading::EachTime;
+        self
+    }
+
+    /// The same tabs, whose tab `key` is loaded as `loading` says.
+    pub fn loading(mut self, key: impl Into<Cow<'static, str>>, loading: Loading) -> Self {
+        let key = key.into();
+        self.each.retain(|(each, _)| *each != key);
+        self.each.push((key, loading));
+        self
+    }
+
+    /// The same tabs, which keep the keys of the tabs [loaded once](Loading::Once) where `loaded` points.
+    pub fn loaded(mut self, loaded: impl Lens<S, Target = Vec<String>> + 'static) -> Self {
+        self.loaded = Some(Box::new(loaded));
+        self
+    }
+
+    /// The same tabs, whose child `id`, a list, is a tab for each of its rows: see [tabs from the
+    /// state](self#tabs-from-the-state).
+    pub fn listed(mut self, id: &'static str) -> Self {
+        if !self.listed.contains(&id) {
+            self.listed.push(id);
+        }
+        self
+    }
+
+    /// The same tabs, whose tab's title is what `title` gives for its key, else the text of its key.
+    pub fn title(mut self, title: impl Fn(&S, &str) -> Option<String> + Send + Sync + 'static) -> Self {
+        self.title = Some(Box::new(title));
+        self
+    }
+
+    /// The same tabs, whose tabs `closable` says have a button that asks the server to close them, which `closing`
+    /// hears: see [closing](self#closing).
+    pub fn closing(
+        mut self,
+        closable: impl Fn(&S, &str) -> bool + Send + Sync + 'static,
+        closing: impl Fn(&mut S, &mut EventContext<'_>, Closing<'_>) + Send + Sync + 'static,
+    ) -> Self {
+        self.closer = Some(Closer {
+            closable: Box::new(closable),
+            closing: Box::new(closing),
+        });
         self
     }
 
@@ -245,6 +377,85 @@ impl<S, C> Tabs<S, C> {
 
 impl<S, C> WithChildren for Tabs<S, C> {
     type Children = C;
+}
+
+/// When a tab's panel is rendered: see [lazy tabs](self#lazy-tabs).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Loading {
+    /// With the page.
+    #[default]
+    WithPage,
+    /// When it is first chosen, by Ajax, and kept: the tabs need [`Tabs::loaded`].
+    Once,
+    /// Each time it is chosen, by Ajax, and emptied when another is.
+    EachTime,
+}
+
+/// A tab the user asks the server to close, as the handler of [`Tabs::closing`] hears it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Closing<'a> {
+    /// The tab's key.
+    pub tab: &'a str,
+    /// Whether the browser saw changes in the tab's panel that are not saved.
+    pub modified: bool,
+}
+
+/// The tabs at a path, which a handler tells the browser about when it adds, closes or renames their tabs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TabsAt<'a> {
+    path: &'a str,
+}
+
+impl<'a> TabsAt<'a> {
+    /// The tabs at `path`, `cases:documents`, whose element and panels carry no `id` of the template's.
+    pub const fn new(path: &'a str) -> Self {
+        Self { path }
+    }
+
+    /// Tells the browser of the new tab `key`, the `at`-th of those shown from 0: its panel goes there, and the list
+    /// of tabs is written again. The panels the browser has stay as they are.
+    pub fn insert(self, cx: &mut EventContext<'_>, key: &str, at: usize) {
+        let (list, panel) = match (self.part(LIST), self.part(key)) {
+            (Ok(list), Ok(panel)) => (list, panel),
+            (Err(error), _) | (_, Err(error)) => return cx.fail(error),
+        };
+        cx.prepend_call(
+            INSERT_FUNCTION,
+            vec![serde_json::json!({
+                "list": list.markup_id(),
+                "panel": panel.markup_id(),
+                "at": at,
+            })],
+        );
+        cx.add(panel.as_str());
+        cx.add(list.as_str());
+    }
+
+    /// Tells the browser that tab `key` is gone: its panel and its tab are taken out.
+    pub fn remove(self, cx: &mut EventContext<'_>, key: &str) {
+        match (self.part(LIST), self.part(key)) {
+            (Ok(list), Ok(panel)) => {
+                cx.add(panel.as_str());
+                cx.add(list.as_str());
+            }
+            (Err(error), _) | (_, Err(error)) => cx.fail(error),
+        }
+    }
+
+    /// Writes the list of tabs again, with the menu of all tabs, as the state says: their titles, the tab chosen.
+    pub fn update_list(self, cx: &mut EventContext<'_>) {
+        match self.part(LIST) {
+            Ok(list) => cx.add(list.as_str()),
+            Err(error) => cx.fail(error),
+        }
+    }
+
+    /// The path of the tabs' child `id`.
+    fn part(self, id: &str) -> Result<ComponentPath> {
+        ComponentPath::parse(self.path)
+            .and_then(|tabs| tabs.child(id))
+            .map_err(|error| Error::new(ErrorKind::Internal, error.to_string()))
+    }
 }
 
 /// Where the tabs are, by their panels.
@@ -291,9 +502,7 @@ impl Orientation {
             Orientation::Vertical => "vertical",
         }
     }
-}
 
-impl Orientation {
     /// The part of the tabs' element in this orientation.
     fn part(self) -> Part {
         match self {
@@ -338,53 +547,161 @@ impl Design {
     }
 }
 
-/// A tab the tabs show: its key, its component and its panel's markup.
+/// A tab the tabs show: its key, and its panel's component and markup.
 struct Tab<'a, S> {
-    key: &'static str,
-    component: &'a dyn Component<S>,
-    markup: &'static Markup,
+    key: String,
+    panel: Child<'a, S>,
 }
 
 impl<S, C: Children<S>> Tabs<S, C> {
-    /// The tabs shown, in the order of the markup.
-    fn shown<'a>(&'a self, markup: &Markup, state: &S) -> Vec<Tab<'a, S>> {
-        markup
-            .children()
-            .filter_map(|child| {
-                let component = self.children.get(child.id())?;
-                component.is_visible(state).then_some(Tab {
-                    key: child.id(),
-                    component,
-                    markup: child,
-                })
-            })
-            .collect()
+    /// The tabs shown, in the order of the markup, each list's rows in its place.
+    fn shown<'a>(&'a self, markup: &'a Markup, state: &S) -> Vec<Tab<'a, S>> {
+        let mut shown = Vec::new();
+        for child in markup.children() {
+            let Some(component) = self.children.get(child.id()) else {
+                continue;
+            };
+            if !component.is_visible(state) {
+                continue;
+            }
+            if !self.listed.contains(&child.id()) {
+                shown.push(Tab {
+                    key: child.id().to_owned(),
+                    panel: Child::borrowed(component, child),
+                });
+                continue;
+            }
+            let mut keys = Vec::new();
+            // A list is walked for its rows' keys alone.
+            let _ = component.for_each_child(child, state, &mut |key, _| {
+                keys.push(key.to_owned());
+                Ok(())
+            });
+            for key in keys {
+                if let Some(row) = component
+                    .child(child, state, &key)
+                    .filter(|row| row.component().is_visible(state))
+                {
+                    shown.push(Tab { key, panel: row });
+                }
+            }
+        }
+        shown
     }
 
     /// The key of the tab chosen among `shown`: the state's, or else the first one's.
-    fn chosen<'t>(&self, shown: &[Tab<'t, S>], state: &S) -> Option<&'static str> {
+    fn chosen<'t>(&self, shown: &'t [Tab<'_, S>], state: &S) -> Option<&'t str> {
         let kept = self.chosen.get(state);
         shown
             .iter()
-            .find(|tab| kept.is_some_and(|kept| kept.as_str() == tab.key))
+            .find(|tab| kept.is_some_and(|kept| *kept == tab.key))
             .or_else(|| shown.first())
-            .map(|tab| tab.key)
+            .map(|tab| tab.key.as_str())
     }
 
-    /// The panel of `id`, as the tabs render it.
-    fn panel<'a>(&'a self, tabs: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {
-        let shown = self.shown(tabs, state);
-        let chosen = self.chosen(&shown, state);
-        let tab = shown.into_iter().find(|tab| tab.key == id)?;
-        let selected = chosen == Some(tab.key);
+    /// How tab `key` is loaded.
+    fn loading_of(&self, key: &str) -> Loading {
+        self.each
+            .iter()
+            .find(|(each, _)| each == key)
+            .map_or(self.loading, |(_, loading)| *loading)
+    }
+
+    /// Whether the panel of tab `key` is rendered while another tab is chosen.
+    fn kept(&self, key: &str, state: &S) -> bool {
+        match self.loading_of(key) {
+            Loading::WithPage => true,
+            Loading::Once => self
+                .loaded
+                .as_ref()
+                .and_then(|loaded| loaded.get(state))
+                .is_some_and(|loaded| loaded.iter().any(|each| each == key)),
+            Loading::EachTime => false,
+        }
+    }
+
+    /// The panel of `tab`, as the tabs render it.
+    fn panel_of<'a>(&'a self, tab: Tab<'a, S>, tabs: &'a Markup, chosen: Option<&str>, state: &S) -> Child<'a, S> {
+        let selected = chosen == Some(tab.key.as_str());
+        let rendered = selected || self.kept(&tab.key, state);
+        let markup = tab.panel.markup();
         let panel = Panel {
-            inner: tab.component,
+            inner: tab.panel,
             key: tab.key,
             tabs,
             selected,
-            rendered: selected || !self.lazy,
+            rendered,
         };
-        Some(Child::owned(Box::new(panel), tab.markup))
+        Child::owned(Box::new(panel), markup)
+    }
+
+    /// The title of tab `key`: the one [`title`](Self::title) gives, else the text of its key.
+    fn title_of(&self, state: &S, cx: &RenderContext<'_>, key: &str) -> Result<String> {
+        match self.title.as_ref().and_then(|title| title(state, key)) {
+            Some(title) => Ok(title),
+            None => cx.text(key),
+        }
+    }
+
+    /// Fails for tabs `shown` the tabs cannot render: two of one key, a key of the tabs' own, a list's element with an
+    /// `id` its rows would share, or a tab loaded once without a place for the keys of those loaded.
+    fn check(&self, markup: &Markup, shown: &[Tab<'_, S>]) -> Result<()> {
+        let fail = |problem: String| {
+            Err(Error::new(
+                ErrorKind::Internal,
+                format!("{problem}, at {}", markup.location()),
+            ))
+        };
+        for (at, tab) in shown.iter().enumerate() {
+            if tab.key.starts_with('-') {
+                return fail(format!(
+                    "the tabs keep the keys that begin with `-`, as `{}`, for their own",
+                    tab.key
+                ));
+            }
+            if shown[..at].iter().any(|each| each.key == tab.key) {
+                return fail(format!("the tabs have two tabs `{}`", tab.key));
+            }
+            if self.loading_of(&tab.key) == Loading::Once && self.loaded.is_none() {
+                return fail(format!(
+                    "the tab `{}` is loaded once, but the tabs keep no keys of the tabs loaded: give them `loaded`",
+                    tab.key
+                ));
+            }
+        }
+        for list in &self.listed {
+            if markup
+                .find(list)
+                .and_then(Markup::element)
+                .is_some_and(|element| element.attribute("id").is_some())
+            {
+                return fail(format!(
+                    "the element of the tabs' list `{list}` has an `id`, which its rows would share"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the tabs show tab `key`: a child they have and is visible, or a visible row of a visible list.
+    fn shows(&self, key: &str, state: &S) -> bool {
+        let listed = |id: &str| self.listed.iter().any(|list| *list == id);
+        if !listed(key)
+            && self
+                .children
+                .get(key)
+                .is_some_and(|component| component.is_visible(state))
+        {
+            return true;
+        }
+        self.listed.iter().any(|list| {
+            self.children.get(list).is_some_and(|list| {
+                list.is_visible(state)
+                    && list
+                        .child(Markup::empty(), state, key)
+                        .is_some_and(|row| row.component().is_visible(state))
+            })
+        })
     }
 }
 
@@ -400,20 +717,9 @@ impl<S, C: Children<S>> Component<S> for Tabs<S, C> {
             ));
         }
         let look = self.look.get(state, cx);
-        let id = tabs_id(markup, cx.path());
         let shown = self.shown(markup, state);
-        let chosen = self.chosen(&shown, state);
-        let mut written = Vec::with_capacity(shown.len());
-        for tab in &shown {
-            written.push(Written {
-                key: tab.key,
-                title: cx.text(tab.key)?,
-                href: with_query(cx.page_url(), &self.param, tab.key),
-                panel: panel_id(tab.markup, cx.path(), tab.key)?,
-                selected: chosen == Some(tab.key),
-            });
-        }
-        let all = cx.text(ALL_TABS_TEXT)?;
+        self.check(markup, &shown)?;
+        let chosen = self.chosen(&shown, state).map(str::to_owned);
 
         cx.append_attribute(
             "class",
@@ -424,24 +730,21 @@ impl<S, C: Children<S>> Component<S> for Tabs<S, C> {
         if cx.is_enabled() {
             let url = cx.event_url(SELECT_EVENT);
             cx.set_attribute(format!("{EVENT_ATTRIBUTE_PREFIX}{SELECT_EVENT}"), &url);
+            if self.closer.is_some() {
+                let url = cx.event_url(CLOSING_EVENT);
+                cx.set_attribute(format!("{EVENT_ATTRIBUTE_PREFIX}{CLOSING_EVENT}"), &url);
+            }
         }
         cx.open_tag(markup);
-        let list = Tabbed {
-            id: &id,
-            look: &look,
-            orientation: self.orientation,
-            design: self.design,
-            tabs: &written,
-            all: &all,
-        };
-        list.write(cx.out());
+        cx.render_child(LIST, &List { tabs: self, markup }, markup, state)?;
         cx.out().markup("<div");
         cx.out().attribute("class", &look.classes(&[Part::TABS_PANELS]));
         cx.out().markup(">");
-        for tab in &shown {
-            if let Some(panel) = self.panel(markup, state, tab.key) {
-                cx.render_child(tab.key, panel.component(), tab.markup, state)?;
-            }
+        for tab in shown {
+            let key = tab.key.clone();
+            let at = tab.panel.markup();
+            let panel = self.panel_of(tab, markup, chosen.as_deref(), state);
+            cx.render_child(&key, panel.component(), at, state)?;
         }
         cx.out().markup("</div>");
         cx.close_tag(markup);
@@ -453,8 +756,21 @@ impl<S, C: Children<S>> Component<S> for Tabs<S, C> {
         true
     }
 
+    /// Its list of tabs, `-list`, a tab's panel, or the placeholder of a panel it no longer shows.
     fn child<'a>(&'a self, markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {
-        self.panel(markup, state, id)
+        if id == LIST {
+            return Some(Child::owned(Box::new(List { tabs: self, markup }), markup));
+        }
+        let shown = self.shown(markup, state);
+        let chosen = self.chosen(&shown, state).map(str::to_owned);
+        if let Some(tab) = shown.into_iter().find(|tab| tab.key == id) {
+            return Some(self.panel_of(tab, markup, chosen.as_deref(), state));
+        }
+        let gone = markup
+            .children()
+            .find(|child| child.id() == id && !self.listed.contains(&child.id()))
+            .unwrap_or(&GONE_MARKUP);
+        Some(Child::owned(Box::new(Gone), gone))
     }
 
     fn for_each_child(
@@ -463,10 +779,11 @@ impl<S, C: Children<S>> Component<S> for Tabs<S, C> {
         state: &S,
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
-        for tab in self.shown(markup, state) {
-            if let Some(panel) = self.panel(markup, state, tab.key) {
-                visit(tab.key, panel)?;
-            }
+        let shown = self.shown(markup, state);
+        let chosen = self.chosen(&shown, state).map(str::to_owned);
+        for tab in shown {
+            let key = tab.key.clone();
+            visit(&key, self.panel_of(tab, markup, chosen.as_deref(), state))?;
         }
         Ok(())
     }
@@ -477,7 +794,15 @@ impl<S, C: Children<S>> Component<S> for Tabs<S, C> {
         state: &'a mut S,
         cx: &'a mut EventContext<'_>,
     ) -> BoxFuture<'a, Result<()>> {
-        Box::pin(ready(self.select(event, state, cx)))
+        let result = match event.name() {
+            SELECT_EVENT => self.select(event, state, cx),
+            CLOSING_EVENT if self.closer.is_some() => self.close(event, state, cx),
+            name => Err(Error::new(
+                ErrorKind::NotFound,
+                format!("the tabs take no `{name}` events"),
+            )),
+        };
+        Box::pin(ready(result))
     }
 
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
@@ -494,48 +819,117 @@ impl<S, C: Children<S>> Component<S> for Tabs<S, C> {
     }
 }
 
+/// The list of tabs, with the menu of all tabs at its end: the tabs' child `-list`, rendered into the tabs' markup,
+/// whose texts are theirs.
+struct List<'a, S, C> {
+    tabs: &'a Tabs<S, C>,
+    /// The tabs' markup.
+    markup: &'a Markup,
+}
+
+impl<S, C: Children<S>> Component<S> for List<'_, S, C> {
+    fn render(&self, _markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        let tabs = self.tabs;
+        let path = cx.path().parent().unwrap_or_else(ComponentPath::root);
+        let id = tabs_id(self.markup, &path);
+        let look = tabs.look.get(state, cx);
+        let shown = tabs.shown(self.markup, state);
+        let chosen = tabs.chosen(&shown, state);
+        let mut written = Vec::with_capacity(shown.len());
+        for tab in &shown {
+            let title = tabs.title_of(state, cx, &tab.key)?;
+            let close = match &tabs.closer {
+                Some(closer) if (closer.closable)(state, &tab.key) => {
+                    Some(cx.text_with(CLOSE_TAB_TEXT, &Args::new().with("tab", title.clone()))?)
+                }
+                _ => None,
+            };
+            written.push(Written {
+                key: &tab.key,
+                href: with_query(cx.page_url(), &tabs.param, &tab.key),
+                panel: panel_id(tab.panel.markup(), &path, &tab.key)?,
+                selected: chosen == Some(tab.key.as_str()),
+                title,
+                close,
+            });
+        }
+        let all = cx.text(ALL_TABS_TEXT)?;
+        let close = if written.iter().any(|tab| tab.close.is_some()) {
+            cx.text(CLOSE_TEXT)?
+        } else {
+            String::new()
+        };
+        let list = Tabbed {
+            id: &id,
+            list: &cx.path().markup_id(),
+            look: &look,
+            orientation: tabs.orientation,
+            tabs: &written,
+            all: &all,
+            close: &close,
+        };
+        let mut parts = vec![Part::TABS_LIST];
+        parts.extend(tabs.design.list_part());
+        cx.append_attribute("class", &look.classes(&parts), " ");
+        cx.set_attribute("role", "tablist");
+        cx.set_attribute("aria-orientation", tabs.orientation.name());
+        cx.open_tag(&LIST_MARKUP);
+        list.write(cx.out());
+        cx.close_tag(&LIST_MARKUP);
+        Ok(())
+    }
+
+    /// The tabs' updates find it by its own (#140).
+    fn has_markup_id(&self) -> bool {
+        true
+    }
+}
+
 /// A tab as the list of tabs writes it.
-struct Written {
-    key: &'static str,
+struct Written<'a> {
+    key: &'a str,
     title: String,
     /// The link to the page at the tab.
     href: String,
     /// The `id` of its panel.
     panel: String,
     selected: bool,
+    /// The label of its button that closes it, for a tab the server closes.
+    close: Option<String>,
 }
 
-/// The list of tabs, with the menu of all tabs at its end.
+/// The tabs and the menu of all tabs of the list of tabs.
 struct Tabbed<'a> {
     /// The `id` of the tabs' element.
     id: &'a str,
+    /// The `id` of the list of tabs, of which each tab's is made.
+    list: &'a str,
     look: &'a Look,
     orientation: Orientation,
-    design: Design,
-    tabs: &'a [Written],
+    tabs: &'a [Written<'a>],
     /// The text of the button that opens the menu.
     all: &'a str,
+    /// The title of the buttons that close a tab.
+    close: &'a str,
 }
 
 impl Tabbed<'_> {
-    /// Writes the list of tabs in the markup Advanced Widgets' style sheets draw, its parts with the classes of the
-    /// look: those the look gives the tabs' list, menu and current entry, as Advanced Widgets' tabs give them.
+    /// Writes the tabs in the markup Advanced Widgets' style sheets draw, each with an `id` by which an update finds
+    /// it, then the menu of all tabs.
     fn write(&self, out: &mut HtmlWriter) {
         let antilia = Look::ANTILIA;
-        let mut list = vec![Part::TABS_LIST];
-        list.extend(self.design.list_part());
-        out.markup("<div");
-        out.attribute("class", &self.look.classes(&list));
-        out.markup(" role=\"tablist\"");
-        out.attribute("aria-orientation", self.orientation.name());
-        out.markup(">");
         for tab in self.tabs {
             out.markup("<div");
             out.attribute("class", &antilia.classes(&[Part::TAB]));
+            out.attribute("id", &format!("{}.{}", self.list, tab.key));
             out.markup(" role=\"presentation\"");
             out.attribute("data-tab", tab.key);
             if tab.selected {
                 out.markup(" data-selected");
+            }
+            if tab.close.is_some() {
+                out.markup(" ");
+                out.markup(CLOSE_ON_REQUEST);
             }
             out.markup("><a");
             out.attribute("class", &antilia.classes(&[Part::TAB_BUTTON]));
@@ -549,20 +943,31 @@ impl Tabbed<'_> {
             out.attribute("class", &antilia.classes(&[Part::TAB_TITLE]));
             out.markup(">");
             out.text(&tab.title);
-            out.markup("</span></a></div>");
+            out.markup("</span></a>");
+            if let Some(label) = &tab.close {
+                out.markup("<button type=\"button\"");
+                out.attribute("class", &antilia.classes(&[Part::TAB_CLOSE]));
+                out.attribute("title", self.close);
+                out.attribute("aria-label", label);
+                out.attribute("tabindex", if tab.selected { "0" } else { "-1" });
+                out.markup(">");
+                out.markup(CROSS);
+                out.markup("</button>");
+            }
+            out.markup("</div>");
         }
-        self.write_menu(out);
-        out.markup("</div>");
+        let mut entries = HtmlWriter::new();
+        self.write_menu(&mut entries);
+        let mut hash = Sha256::new();
+        hash.update(entries.as_str().as_bytes());
+        let version: String = hash.finalize()[..4].iter().map(|byte| format!("{byte:02x}")).collect();
+        self.write_menu_around(out, &version);
     }
 
-    /// Writes the menu of all tabs, hidden until the module shows it: a menu bar of one button, whose menu has an
-    /// entry for each tab, a link to the page at it as the tab's own.
-    fn write_menu(&self, out: &mut HtmlWriter) {
-        let antilia = Look::ANTILIA;
+    /// Writes the menu of all tabs, hidden until the module shows it, as a widget whose `version` is made of its
+    /// markup: an update leaves it as the module set it while it stays the same.
+    fn write_menu_around(&self, out: &mut HtmlWriter, version: &str) {
         let menu = format!("{}-all", self.id);
-        let button = format!("{menu}-button");
-        let entries = format!("{menu}-menu");
-        let current = self.look.classes(&[Part::MENU_CURRENT]);
         out.markup("<div");
         out.attribute(
             "class",
@@ -573,8 +978,22 @@ impl Tabbed<'_> {
             ),
         );
         out.attribute("id", &menu);
-        out.attribute(CURRENT_CLASSES, &current);
-        out.markup(" hidden><ul");
+        out.attribute(CURRENT_CLASSES, &self.look.classes(&[Part::MENU_CURRENT]));
+        out.attribute(WIDGET_ATTRIBUTE, version);
+        out.markup(" hidden>");
+        self.write_menu(out);
+        out.markup("</div>");
+    }
+
+    /// Writes the inside of the menu of all tabs: a menu bar of one button, whose menu has an entry for each tab, a
+    /// link to the page at it as the tab's own.
+    fn write_menu(&self, out: &mut HtmlWriter) {
+        let antilia = Look::ANTILIA;
+        let menu = format!("{}-all", self.id);
+        let button = format!("{menu}-button");
+        let entries = format!("{menu}-menu");
+        let current = self.look.classes(&[Part::MENU_CURRENT]);
+        out.markup("<ul");
         out.attribute("class", &self.look.classes(&[Part::MENU_LIST, Part::MENU_LIST_BAR]));
         out.markup(" role=\"menubar\"");
         out.attribute("aria-orientation", self.orientation.name());
@@ -624,26 +1043,13 @@ impl Tabbed<'_> {
             out.text(&tab.title);
             out.markup("</span></a></li>");
         }
-        out.markup("</ul></li></ul></div>");
+        out.markup("</ul></li></ul>");
     }
 }
 
 impl<S, C: Children<S>> Tabs<S, C> {
-    /// Whether the tabs show tab `key`: they have it, and it is visible.
-    fn shows(&self, key: &str, state: &S) -> bool {
-        self.children
-            .get(key)
-            .is_some_and(|component| component.is_visible(state))
-    }
-
     /// Handles the event `select`: see the [module](self).
     fn select(&self, event: &Event, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
-        if event.name() != SELECT_EVENT {
-            return Err(Error::new(
-                ErrorKind::NotFound,
-                format!("the tabs take no `{}` events", event.name()),
-            ));
-        }
         cx.keep_page();
         let fields = event.form();
         let key = fields
@@ -665,11 +1071,47 @@ impl<S, C: Children<S>> Tabs<S, C> {
             .get_mut(state)
             .ok_or_else(|| Error::new(ErrorKind::Internal, "the lens of the tab chosen points at nothing"))?;
         key.clone_into(chosen);
-        if self.lazy && before.as_deref() != Some(key) {
-            cx.add(format!("{}{}{key}", cx.path(), ComponentPath::SEPARATOR));
-            if let Some(before) = before {
-                cx.add(format!("{}{}{before}", cx.path(), ComponentPath::SEPARATOR));
+        if before.as_deref() == Some(key) {
+            return Ok(());
+        }
+        if !self.kept(key, state) {
+            if self.loading_of(key) == Loading::Once
+                && let Some(loaded) = self.loaded.as_ref().and_then(|loaded| loaded.get_mut(state))
+            {
+                loaded.push(key.to_owned());
             }
+            cx.add(format!("{}{}{key}", cx.path(), ComponentPath::SEPARATOR));
+        }
+        if let Some(before) = before
+            && self.loading_of(&before) == Loading::EachTime
+        {
+            cx.add(format!("{}{}{before}", cx.path(), ComponentPath::SEPARATOR));
+        }
+        Ok(())
+    }
+
+    /// Handles the event `closing`: see [closing](self#closing).
+    fn close(&self, event: &Event, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
+        let Some(closer) = &self.closer else {
+            return Err(Error::new(ErrorKind::NotFound, "the tabs close no tabs"));
+        };
+        cx.keep_page();
+        let fields = event.form();
+        let key = fields
+            .get(TAB_FIELD)
+            .ok_or_else(|| Error::new(ErrorKind::BadRequest, "the tabs' event names no tab"))?
+            .to_owned();
+        if !self.shows(&key, state) || !(closer.closable)(state, &key) {
+            return Err(Error::new(
+                ErrorKind::NotFound,
+                format!("the tabs close no tab `{key}`"),
+            ));
+        }
+        let modified = fields.get(MODIFIED_FIELD) == Some("true");
+        (closer.closing)(state, cx, Closing { tab: &key, modified });
+        if !self.shows(&key, state) {
+            let tabs = cx.path().as_str().to_owned();
+            TabsAt::new(&tabs).remove(cx, &key);
         }
         Ok(())
     }
@@ -678,8 +1120,8 @@ impl<S, C: Children<S>> Tabs<S, C> {
 /// A tab's panel: its component, whose element gets the panel's attributes, rendered unless it is a lazy tab not
 /// chosen, which renders its element alone.
 struct Panel<'a, S> {
-    inner: &'a dyn Component<S>,
-    key: &'static str,
+    inner: Child<'a, S>,
+    key: String,
     /// The tabs' markup, for their `id`.
     tabs: &'a Markup,
     selected: bool,
@@ -689,17 +1131,17 @@ struct Panel<'a, S> {
 impl<S> Component<S> for Panel<'_, S> {
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let tabs = cx.path().parent().unwrap_or_else(ComponentPath::root);
-        let button = button_id(&tabs_id(self.tabs, &tabs), self.key);
+        let button = button_id(&tabs_id(self.tabs, &tabs), &self.key);
         let classes = Look::around(cx).classes(&[Part::TABS_PANEL]);
         cx.append_attribute("class", &classes, " ");
-        cx.set_attribute("data-tab", self.key);
+        cx.set_attribute("data-tab", &self.key);
         cx.set_attribute("role", "tabpanel");
         cx.set_attribute("aria-labelledby", &button);
         if !self.selected {
             cx.set_flag("hidden");
         }
         if self.rendered {
-            return self.inner.render(markup, state, cx);
+            return self.inner.component().render(markup, state, cx);
         }
         cx.set_flag("data-load");
         cx.open_tag(markup);
@@ -708,15 +1150,15 @@ impl<S> Component<S> for Panel<'_, S> {
     }
 
     fn is_visible(&self, state: &S) -> bool {
-        self.inner.is_visible(state)
+        self.inner.component().is_visible(state)
     }
 
     fn is_enabled(&self, state: &S) -> bool {
-        self.inner.is_enabled(state)
+        self.inner.component().is_enabled(state)
     }
 
     fn placeholder(&self) -> bool {
-        self.inner.placeholder()
+        self.inner.component().placeholder()
     }
 
     /// Its tab's `aria-controls` points at it, and it loads by Ajax when its tab is first chosen (#140).
@@ -726,7 +1168,7 @@ impl<S> Component<S> for Panel<'_, S> {
 
     fn child<'a>(&'a self, markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {
         if self.rendered {
-            self.inner.child(markup, state, id)
+            self.inner.component().child(markup, state, id)
         } else {
             None
         }
@@ -739,7 +1181,7 @@ impl<S> Component<S> for Panel<'_, S> {
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
         if self.rendered {
-            self.inner.for_each_child(markup, state, visit)
+            self.inner.component().for_each_child(markup, state, visit)
         } else {
             Ok(())
         }
@@ -752,9 +1194,9 @@ impl<S> Component<S> for Panel<'_, S> {
         cx: &'a mut EventContext<'_>,
     ) -> BoxFuture<'a, Result<()>> {
         if self.rendered {
-            self.inner.on_event(event, state, cx)
+            self.inner.component().on_event(event, state, cx)
         } else {
-            Box::pin(ready(Err(not_rendered(self.key))))
+            Box::pin(ready(Err(not_rendered(&self.key))))
         }
     }
 
@@ -766,39 +1208,61 @@ impl<S> Component<S> for Panel<'_, S> {
         cx: &'a ResourceContext<'_>,
     ) -> BoxFuture<'a, Result<Answer>> {
         if self.rendered {
-            self.inner.on_resource(name, params, state, cx)
+            self.inner.component().on_resource(name, params, state, cx)
         } else {
-            Box::pin(ready(Err(not_rendered(self.key))))
+            Box::pin(ready(Err(not_rendered(&self.key))))
         }
     }
 
     fn resource_body(&self, name: &str) -> bails::ResourceBody {
-        self.inner.resource_body(name)
+        self.inner.component().resource_body(name)
     }
 
     fn head(&self, state: &S, head: &mut Head<'_>) -> Result<()> {
         if self.rendered {
-            self.inner.head(state, head)
+            self.inner.component().head(state, head)
         } else {
             Ok(())
         }
     }
 
     fn form_part(&self) -> Option<FormPart<'_, S>> {
-        if self.rendered { self.inner.form_part() } else { None }
+        if self.rendered {
+            self.inner.component().form_part()
+        } else {
+            None
+        }
     }
 
-    fn provide(&self, state: &S, given: &mut bails::Given<'_>) {
+    fn provide(&self, state: &S, given: &mut Given<'_>) {
         if self.rendered {
-            self.inner.provide(state, given);
+            self.inner.component().provide(state, given);
         }
     }
 
     /// The panel of a tab not chosen hears nothing (#185).
     fn on_announcement(&self, announcement: &mut Announcement<'_, S>) {
         if self.rendered {
-            self.inner.on_announcement(announcement);
+            self.inner.component().on_announcement(announcement);
         }
+    }
+}
+
+/// The panel of a tab the tabs no longer show: hidden, so an update writes its placeholder in its place.
+struct Gone;
+
+impl<S> Component<S> for Gone {
+    fn render(&self, _markup: &Markup, _state: &S, _cx: &mut RenderContext<'_>) -> Result<()> {
+        Ok(())
+    }
+
+    fn is_visible(&self, _state: &S) -> bool {
+        false
+    }
+
+    /// The page finds the panel it was by its `id` (#140).
+    fn has_markup_id(&self) -> bool {
+        true
     }
 }
 
