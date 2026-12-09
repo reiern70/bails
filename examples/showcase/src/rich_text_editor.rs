@@ -1,0 +1,664 @@
+//! Rich text editor, `/rich-text-editor`: an article in HTML, its text, cursor, selection, scroll and size kept by the
+//! server in the session and told below it, the editor's options chosen above it, the article as a page shows it and
+//! the HTML kept; HTML from anywhere cleaned, and what the editor tells of its cleaning; the texts as saved.
+
+use antilia_widgets::rich_text::{
+    CleaningReport, RichTextBackground, RichTextCleaning, RichTextColor, RichTextEditor, RichTextEditorOptions,
+    RichTextPolicy, RichTextState, RichTextTool, RichTextView,
+};
+use antilia_widgets::{Dropdown, MultiDropdown, NotifyExt, ResizableSize, Tabs};
+use bails::form::Level;
+use bails::{
+    Args, Button, CheckBox, CheckBoxMultipleChoice, Component, ComponentExt, Container, EventContext, FeedbackPanel,
+    Form, Label, Page, PageContext, RadioChoice, Result, TextArea, template,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::Kept;
+use crate::catalog::Demo;
+use crate::frame::{Frame, Framed, demo, text, text_with};
+use crate::rich_text_samples::{ARTICLE, UNSAFE};
+
+#[template("rich_text_editor.html")]
+struct RichTextEditorView;
+
+/// The form of the article's editor, which the options render again.
+const EDITOR_FORM: &str = "cases:article_case:editor_form";
+
+/// What the server heard last.
+const HEARD: &str = "cases:article_case:editor_form:heard";
+
+/// What the server knows of the article.
+const KNOWN: &str = "cases:article_case:known";
+
+/// The article as a page shows it, and the HTML kept.
+const SAVED: &str = "cases:article_case:saved";
+
+/// The Rust making the toolbar.
+const TOOLBAR_RUST: &str = "cases:article_case:toolbar_rust";
+
+/// The check boxes of the tools, shown for the toolbar chosen tool by tool.
+const CHOOSER: &str = "cases:article_case:controls:chooser";
+
+/// The texts as saved.
+const VIEWS: &str = "cases:view_case";
+
+/// The HTML from anywhere, cleaned.
+const CLEANED: &str = "cases:cleaning_case:cleaned";
+
+/// The form of the editor of the cleaning's modes.
+const MODES_FORM: &str = "cases:cleaning_case:modes_form";
+
+/// What the server kept of the text of that editor.
+const MODES_KEPT: &str = "cases:cleaning_case:kept";
+
+/// The most characters of HTML the article takes, so that it fits in the page's state.
+const MOST_CHARACTERS: usize = 20_000;
+
+/// The most characters of the HTML from anywhere.
+const MOST_UNSAFE: usize = 10_000;
+
+/// The toolbars of the drop-down, the last chosen tool by tool.
+const TOOLBARS: [&str; 4] = ["full", "compact", "none", "chosen"];
+
+/// The toolbar chosen tool by tool.
+const CHOSEN: &str = "chosen";
+
+/// The compact toolbar.
+const COMPACT: &[&[RichTextTool]] = &[
+    &[RichTextTool::Heading],
+    &[RichTextTool::Bold, RichTextTool::Italic, RichTextTool::Link],
+    &[RichTextTool::BulletList, RichTextTool::OrderedList],
+    &[RichTextTool::Undo, RichTextTool::Redo],
+];
+
+/// What the server does when its cleaning takes something away, in the order of the radio buttons.
+const CLEANINGS: [&str; 3] = ["silent", "report", "reject"];
+
+/// The article as the user left it, kept in the session.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptArticle {
+    /// Its text.
+    pub text: String,
+    /// The text it was last saved with.
+    pub saved: String,
+    /// What its editor showed.
+    pub state: RichTextState,
+}
+
+impl KeptArticle {
+    /// The article as the page starts it.
+    fn new() -> Self {
+        Self {
+            text: ARTICLE.to_owned(),
+            saved: ARTICLE.to_owned(),
+            state: RichTextState::default(),
+        }
+    }
+}
+
+/// What the server heard last.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Heard {
+    /// The editor took the focus.
+    Focus,
+    /// The focus left it, with the characters of its HTML as the focus came and as it left.
+    Blur(usize, usize),
+    /// The user saved the article.
+    Save,
+    /// The user gave the editor a size.
+    Resize(ResizableSize),
+}
+
+/// The page's state.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct RichTextDemo {
+    /// The frame's.
+    pub frame: Frame,
+    /// The case chosen.
+    pub case: String,
+    /// The toolbar: `full`, `compact`, `none` or `chosen`.
+    pub toolbar: String,
+    /// The names of the tools of the toolbar chosen tool by tool.
+    pub tools: Vec<String>,
+    /// The names of the colors of the text.
+    pub colors: Vec<String>,
+    /// The names of the colors behind the text.
+    pub backgrounds: Vec<String>,
+    /// Whether a menu shows over a selection.
+    pub bubble_menu: bool,
+    /// Whether the article is read only.
+    pub read_only: bool,
+    /// Whether the characters and the words are counted.
+    pub count: bool,
+    /// The article's text.
+    pub text: String,
+    /// What its editor shows.
+    pub state: RichTextState,
+    /// The text it was last saved with.
+    pub saved: String,
+    /// The characters of its HTML as the editor took the focus.
+    pub focused: usize,
+    /// What the server heard last.
+    pub heard: Option<Heard>,
+    /// The HTML from anywhere.
+    pub unsafe_html: String,
+    /// What the editor of the modes does when the cleaning takes something away: `silent`, `report` or `reject`.
+    pub cleaning: String,
+    /// The text of the editor of the modes.
+    pub sent: String,
+    /// What that editor shows.
+    pub sent_state: RichTextState,
+}
+
+impl Framed for RichTextDemo {
+    fn frame(&self) -> &Frame {
+        &self.frame
+    }
+
+    fn frame_mut(&mut self) -> &mut Frame {
+        &mut self.frame
+    }
+}
+
+/// Every tool, in the order of the default toolbar.
+fn every_tool() -> impl Iterator<Item = RichTextTool> {
+    RichTextTool::DEFAULT_TOOLBAR
+        .iter()
+        .flat_map(|group| group.iter().copied())
+}
+
+/// The name of a color, `red`, from its class.
+fn color_name(class: &'static str) -> &'static str {
+    class.rsplit('-').next().unwrap_or(class)
+}
+
+/// A color's name, `Red`, as the editor's menus say it.
+fn color_label(name: &str) -> String {
+    text(&format!("antilia-rich-text-editor-color-{name}"))
+}
+
+/// A tool's name, `Bold`, as the editor's tooltips say it.
+fn tool_label(name: &str) -> String {
+    let key: String = name
+        .chars()
+        .flat_map(|character| {
+            let dash = character.is_ascii_uppercase().then_some('-');
+            dash.into_iter().chain(std::iter::once(character.to_ascii_lowercase()))
+        })
+        .collect();
+    text(&format!("antilia-rich-text-editor-tool-{key}"))
+}
+
+/// The elements that end a word: those of blocks, a line break and a line.
+const BLOCKS: [&str; 20] = [
+    "p",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "li",
+    "ul",
+    "ol",
+    "td",
+    "th",
+    "tr",
+    "table",
+    "tbody",
+    "blockquote",
+    "pre",
+    "div",
+    "br",
+    "hr",
+];
+
+/// The words of `html`: what its text holds between blanks and blocks, the tags left out.
+fn words(html: &str) -> usize {
+    let mut words = 0;
+    let mut tag: Option<String> = None;
+    let mut in_word = false;
+    for character in html.chars() {
+        match (&mut tag, character) {
+            (None, '<') => tag = Some(String::new()),
+            (Some(name), '>') => {
+                let name = name.trim_start_matches('/');
+                let name = name
+                    .split(|c: char| c.is_whitespace() || c == '/')
+                    .next()
+                    .unwrap_or_default();
+                if BLOCKS.contains(&name.to_ascii_lowercase().as_str()) {
+                    in_word = false;
+                }
+                tag = None;
+            }
+            (Some(name), _) => name.push(character),
+            (None, _) if character.is_whitespace() => in_word = false,
+            (None, _) => {
+                if !in_word {
+                    words += 1;
+                }
+                in_word = true;
+            }
+        }
+    }
+    words
+}
+
+/// The Rust making `toolbar`.
+fn rust_of(toolbar: &[Vec<RichTextTool>]) -> String {
+    let default: Vec<Vec<RichTextTool>> = RichTextTool::DEFAULT_TOOLBAR
+        .iter()
+        .map(|group| group.to_vec())
+        .collect();
+    if toolbar == default.as_slice() {
+        return "// RichTextTool::DEFAULT_TOOLBAR\nRichTextEditorOptions::default()".to_owned();
+    }
+    if toolbar.is_empty() {
+        return "RichTextEditorOptions {\n    toolbar: vec![],\n    ..RichTextEditorOptions::default()\n}".to_owned();
+    }
+    let groups: Vec<String> = toolbar
+        .iter()
+        .map(|group| {
+            let tools: Vec<String> = group.iter().map(|tool| format!("{tool:?}")).collect();
+            format!("        vec![{}],", tools.join(", "))
+        })
+        .collect();
+    format!(
+        "use antilia_widgets::rich_text::RichTextTool::*;\n\nRichTextEditorOptions {{\n    toolbar: vec![\n{}\n    \
+         ],\n    ..RichTextEditorOptions::default()\n}}",
+        groups.join("\n")
+    )
+}
+
+impl RichTextDemo {
+    /// The toolbar, as the controls say.
+    fn toolbar(&self) -> Vec<Vec<RichTextTool>> {
+        let groups: &[&[RichTextTool]] = match self.toolbar.as_str() {
+            "compact" => COMPACT,
+            "none" => &[],
+            _ => RichTextTool::DEFAULT_TOOLBAR,
+        };
+        groups
+            .iter()
+            .map(|group| {
+                group
+                    .iter()
+                    .copied()
+                    .filter(|tool| self.toolbar != CHOSEN || self.tools.iter().any(|name| name == tool.name()))
+                    .collect::<Vec<_>>()
+            })
+            .filter(|group| !group.is_empty())
+            .collect()
+    }
+
+    /// The colors of the text chosen.
+    fn text_colors(&self) -> Vec<RichTextColor> {
+        RichTextColor::ALL
+            .into_iter()
+            .filter(|color| self.colors.iter().any(|name| name == color_name(color.class())))
+            .collect()
+    }
+
+    /// The colors behind the text chosen.
+    fn background_colors(&self) -> Vec<RichTextBackground> {
+        RichTextBackground::ALL
+            .into_iter()
+            .filter(|color| self.backgrounds.iter().any(|name| name == color_name(color.class())))
+            .collect()
+    }
+
+    /// The article's options, as the controls say.
+    fn options(&self) -> RichTextEditorOptions {
+        RichTextEditorOptions {
+            colors: self.text_colors(),
+            backgrounds: self.background_colors(),
+            toolbar: self.toolbar(),
+            bubble_menu: self.bubble_menu,
+            read_only: self.read_only,
+            count: self.count,
+            ..RichTextEditorOptions::default()
+        }
+    }
+
+    /// The options of the editor of the cleaning's modes.
+    fn modes_options(&self) -> RichTextEditorOptions {
+        RichTextEditorOptions {
+            cleaning: match self.cleaning.as_str() {
+                "silent" => RichTextCleaning::Silent,
+                "reject" => RichTextCleaning::Reject,
+                _ => RichTextCleaning::Report,
+            },
+            resize: None,
+            ..RichTextEditorOptions::default()
+        }
+    }
+
+    /// Whether the article has changes not saved.
+    fn modified(&self) -> bool {
+        self.text != self.saved
+    }
+
+    /// What the server heard last, in words.
+    fn heard(&self) -> String {
+        match &self.heard {
+            None => text("rich-text-start"),
+            Some(Heard::Focus) => text("rich-text-heard-focus"),
+            Some(Heard::Blur(before, now)) if before == now => text("rich-text-heard-blur"),
+            Some(Heard::Blur(before, now)) => text_with(
+                "rich-text-heard-blur-changed",
+                &Args::new().with("before", *before).with("now", *now),
+            ),
+            Some(Heard::Save) => text("rich-text-heard-save"),
+            Some(Heard::Resize(size)) => {
+                text_with("rich-text-heard-resize", &Args::new().with("size", size_given(*size)))
+            }
+        }
+    }
+
+    /// What the server knows of the article, in words: its characters and words, where the cursor is or what is
+    /// selected, the size of the editor and whether all is saved.
+    fn known(&self) -> String {
+        let state = &self.state;
+        let selection = if state.is_cursor() {
+            text_with("rich-text-cursor-at", &Args::new().with("position", state.head))
+        } else {
+            text_with(
+                "rich-text-selected",
+                &Args::new()
+                    .with("from", state.anchor.min(state.head))
+                    .with("to", state.anchor.max(state.head)),
+            )
+        };
+        let size = if state.size.width.is_none() && state.size.height.is_none() {
+            text("rich-text-size-of-page")
+        } else {
+            size_given(state.size)
+        };
+        let args = Args::new()
+            .with("characters", self.text.chars().count())
+            .with("words", words(&self.text))
+            .with("selection", selection)
+            .with("size", size)
+            .with(
+                "saved",
+                text(if self.modified() {
+                    "rich-text-unsaved"
+                } else {
+                    "rich-text-all-saved"
+                }),
+            );
+        text_with("rich-text-known", &args)
+    }
+}
+
+/// A size given, `640 × 320 px`.
+fn size_given(size: ResizableSize) -> String {
+    let pixels = |value: Option<u32>| value.map_or_else(|| "auto".to_owned(), |value| value.to_string());
+    text_with(
+        "rich-text-size-given",
+        &Args::new()
+            .with("width", pixels(size.width))
+            .with("height", pixels(size.height)),
+    )
+}
+
+/// Keeps the article in the session as the user left it.
+fn keep(state: &RichTextDemo, cx: &mut EventContext<'_>) {
+    if let Ok(mut kept) = cx.session::<Kept>() {
+        let article = kept.article.get_or_insert_with(KeptArticle::new);
+        article.text.clone_from(&state.text);
+        article.state = state.state.clone();
+    }
+}
+
+/// Keeps the article, says what the server heard and what it knows.
+fn hear(state: &mut RichTextDemo, heard: Heard, cx: &mut EventContext<'_>) {
+    keep(state, cx);
+    state.heard = Some(heard);
+    cx.add(HEARD);
+    cx.add(KNOWN);
+}
+
+/// Keeps the article as the user types, moves the cursor, scrolls or resizes it, saying a size given.
+fn changed(state: &mut RichTextDemo, cx: &mut EventContext<'_>) {
+    let before = cx
+        .session::<Kept>()
+        .ok()
+        .and_then(|kept| kept.article.as_ref().map(|article| article.state.size))
+        .unwrap_or_default();
+    if state.state.size == before {
+        keep(state, cx);
+        cx.add(KNOWN);
+    } else {
+        let size = state.state.size;
+        hear(state, Heard::Resize(size), cx);
+    }
+}
+
+/// Saves the article, saying so.
+fn save(state: &mut RichTextDemo, cx: &mut EventContext<'_>) {
+    state.saved.clone_from(&state.text);
+    if let Ok(mut kept) = cx.session::<Kept>() {
+        kept.article
+            .get_or_insert_with(KeptArticle::new)
+            .saved
+            .clone_from(&state.text);
+    }
+    hear(state, Heard::Save, cx);
+    cx.add(SAVED);
+    cx.add(VIEWS);
+}
+
+/// Renders the editor again with the options chosen, and what depends on them.
+fn chosen(_state: &mut RichTextDemo, cx: &mut EventContext<'_>) {
+    cx.add(EDITOR_FORM);
+    cx.add(KNOWN);
+    cx.add(TOOLBAR_RUST);
+    cx.add(CHOOSER);
+    cx.add(SAVED);
+    cx.add(VIEWS);
+}
+
+/// Tells what the server's cleaning took away from the text of the editor of the modes.
+fn removed(cx: &mut EventContext<'_>, report: &CleaningReport) {
+    cx.notify(
+        Level::Warning,
+        text_with(
+            "rich-text-server-removed",
+            &Args::new().with("names", report.to_string()),
+        ),
+    );
+}
+
+/// The page.
+pub struct RichTextEditorPage;
+
+impl Page for RichTextEditorPage {
+    type Params = ();
+    type State = RichTextDemo;
+
+    async fn init(_params: (), cx: &PageContext<'_>) -> Result<RichTextDemo> {
+        let article = cx
+            .session::<Kept>()
+            .ok()
+            .and_then(|kept| kept.article.clone())
+            .unwrap_or_else(KeptArticle::new);
+        Ok(RichTextDemo {
+            frame: Frame::of(cx),
+            toolbar: TOOLBARS[0].to_owned(),
+            tools: every_tool().map(|tool| tool.name().to_owned()).collect(),
+            colors: RichTextColor::ALL
+                .iter()
+                .map(|color| color_name(color.class()).to_owned())
+                .collect(),
+            backgrounds: RichTextBackground::ALL
+                .iter()
+                .map(|color| color_name(color.class()).to_owned())
+                .collect(),
+            bubble_menu: true,
+            count: true,
+            text: article.text,
+            state: article.state,
+            saved: article.saved,
+            unsafe_html: UNSAFE.to_owned(),
+            cleaning: CLEANINGS[1].to_owned(),
+            ..RichTextDemo::default()
+        })
+    }
+
+    fn build(state: &RichTextDemo) -> Box<dyn Component<RichTextDemo>> {
+        let policy = state.options().policy();
+        Box::new(RichTextEditorView {
+            layout: demo(state.frame.notifications, Demo::shown_by("rich_text_editor.rs")),
+            cases: Tabs::new("case", bails::lens!(RichTextDemo => case))
+                .design(antilia_widgets::tabs::Design::Pills)
+                .with_children(rich_text_editor_view::Cases {
+                    article_case: Container::new(rich_text_editor_view::cases::ArticleCase {
+                        controls: Form::new(rich_text_editor_view::cases::article_case::Controls {
+                            toolbar: Dropdown::new(bails::lens!(RichTextDemo => toolbar), |_: &RichTextDemo| {
+                                TOOLBARS.map(str::to_owned).to_vec()
+                            })
+                            .renderer((
+                                |key: &String| key.clone(),
+                                |key: &String| text(&format!("rich-text-toolbar-{key}")),
+                            ))
+                            .required()
+                            .on_update("change", chosen),
+                            colors: MultiDropdown::new(bails::lens!(RichTextDemo => colors), |_: &RichTextDemo| {
+                                RichTextColor::ALL
+                                    .iter()
+                                    .map(|color| color_name(color.class()).to_owned())
+                                    .collect()
+                            })
+                            .renderer((|name: &String| name.clone(), |name: &String| color_label(name)))
+                            .on_update("change", chosen),
+                            backgrounds: MultiDropdown::new(
+                                bails::lens!(RichTextDemo => backgrounds),
+                                |_: &RichTextDemo| {
+                                    RichTextBackground::ALL
+                                        .iter()
+                                        .map(|color| color_name(color.class()).to_owned())
+                                        .collect()
+                                },
+                            )
+                            .renderer((|name: &String| name.clone(), |name: &String| color_label(name)))
+                            .on_update("change", chosen),
+                            bubble_menu: CheckBox::new(bails::lens!(RichTextDemo => bubble_menu))
+                                .on_update("change", chosen),
+                            read_only: CheckBox::new(bails::lens!(RichTextDemo => read_only))
+                                .on_update("change", chosen),
+                            count: CheckBox::new(bails::lens!(RichTextDemo => count)).on_update("change", chosen),
+                            chooser: Container::new(rich_text_editor_view::cases::article_case::controls::Chooser {
+                                tools: CheckBoxMultipleChoice::new(
+                                    bails::lens!(RichTextDemo => tools),
+                                    |_: &RichTextDemo| every_tool().map(|tool| tool.name().to_owned()).collect(),
+                                )
+                                .renderer((|name: &String| name.clone(), |name: &String| tool_label(name)))
+                                .on_update("change", chosen),
+                            })
+                            .visible_when(|state: &RichTextDemo| state.toolbar == CHOSEN)
+                            .with_placeholder(),
+                        }),
+                        toolbar_rust: Container::new(rich_text_editor_view::cases::article_case::ToolbarRust {
+                            rust: Label::new(|state: &RichTextDemo| rust_of(&state.toolbar())),
+                        })
+                        .with_markup_id(),
+                        editor_form: Form::new(rich_text_editor_view::cases::article_case::EditorForm {
+                            editor: RichTextEditor::new(
+                                bails::lens!(RichTextDemo => text),
+                                bails::lens!(RichTextDemo => state),
+                            )
+                            .options_with(RichTextDemo::options)
+                            .max_length(MOST_CHARACTERS)
+                            .label("rich-text-article-label")
+                            .placeholder("rich-text-placeholder")
+                            .on_change(changed)
+                            .on_focus(|state: &mut RichTextDemo, cx: &mut EventContext<'_>| {
+                                state.focused = state.text.chars().count();
+                                hear(state, Heard::Focus, cx);
+                            })
+                            .on_blur(|state: &mut RichTextDemo, cx: &mut EventContext<'_>| {
+                                let now = state.text.chars().count();
+                                hear(state, Heard::Blur(state.focused, now), cx);
+                            })
+                            .on_save(save),
+                            save: Button::new(save),
+                            heard: Label::new(RichTextDemo::heard).with_markup_id(),
+                        })
+                        .with_markup_id(),
+                        known: Label::new(RichTextDemo::known).with_markup_id(),
+                        saved: Container::new(rich_text_editor_view::cases::article_case::Saved {
+                            view: RichTextView::new(|state: &RichTextDemo| state.saved.clone(), policy.clone()),
+                            html: Label::new(|state: &RichTextDemo| state.saved.clone()),
+                        })
+                        .with_markup_id(),
+                    }),
+                    cleaning_case: Container::new(rich_text_editor_view::cases::CleaningCase {
+                        cleaning_form: Form::new(rich_text_editor_view::cases::cleaning_case::CleaningForm {
+                            unsafe_html: TextArea::new(bails::lens!(RichTextDemo => unsafe_html))
+                                .max_length(MOST_UNSAFE),
+                            clean: Button::new(|_: &mut RichTextDemo, cx: &mut EventContext<'_>| cx.add(CLEANED)),
+                        }),
+                        cleaned: Container::new(rich_text_editor_view::cases::cleaning_case::Cleaned {
+                            html: Label::new(|state: &RichTextDemo| {
+                                RichTextPolicy::all().clean(&state.unsafe_html).html.to_string()
+                            }),
+                            view: RichTextView::new(
+                                |state: &RichTextDemo| state.unsafe_html.clone(),
+                                RichTextPolicy::all(),
+                            ),
+                        })
+                        .with_markup_id(),
+                        modes_form: Form::new(rich_text_editor_view::cases::cleaning_case::ModesForm {
+                            cleaning: RadioChoice::new(bails::lens!(RichTextDemo => cleaning), |_: &RichTextDemo| {
+                                CLEANINGS.map(str::to_owned).to_vec()
+                            })
+                            .renderer((
+                                |key: &String| key.clone(),
+                                |key: &String| text(&format!("rich-text-cleaning-{key}")),
+                            ))
+                            // the server alone: nothing to render
+                            .on_update("change", |_: &mut RichTextDemo, _: &mut EventContext<'_>| {}),
+                            editor: RichTextEditor::new(
+                                bails::lens!(RichTextDemo => sent),
+                                bails::lens!(RichTextDemo => sent_state),
+                            )
+                            .options_with(RichTextDemo::modes_options)
+                            .max_length(MOST_UNSAFE)
+                            .label("rich-text-paste-label")
+                            .on_cleaned(
+                                |_: &mut RichTextDemo, cx: &mut EventContext<'_>, report: &CleaningReport| {
+                                    removed(cx, report);
+                                },
+                            ),
+                            send: Button::new(sent),
+                            send_unsafe: Button::new(sent),
+                            feedback: FeedbackPanel::of("editor"),
+                        })
+                        .on_error(|_: &mut RichTextDemo, cx: &mut EventContext<'_>| cx.add(MODES_FORM))
+                        .with_markup_id(),
+                        kept: Container::new(rich_text_editor_view::cases::cleaning_case::Kept {
+                            html: Label::new(|state: &RichTextDemo| state.sent.clone()),
+                        })
+                        .with_markup_id(),
+                    }),
+                    view_case: Container::new(rich_text_editor_view::cases::ViewCase {
+                        article_view: RichTextView::new(|state: &RichTextDemo| state.saved.clone(), policy),
+                    })
+                    .with_markup_id(),
+                }),
+        })
+    }
+}
+
+/// Keeps the text of the editor of the modes, telling what the server's cleaning took away from it.
+fn sent(state: &mut RichTextDemo, cx: &mut EventContext<'_>) {
+    if !state.sent_state.cleaned.is_empty() {
+        let report = state.sent_state.cleaned.clone();
+        removed(cx, &report);
+    }
+    cx.add(MODES_FORM);
+    cx.add(MODES_KEPT);
+}

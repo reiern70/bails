@@ -34,6 +34,8 @@ pub mod progress;
 mod report;
 mod resizable;
 mod resumable_upload;
+mod rich_text_editor;
+mod rich_text_samples;
 mod style;
 mod tabs;
 mod theme_editor;
@@ -78,6 +80,7 @@ pub use panels::PanelsPage;
 pub use partial_updates::PartialUpdatesPage;
 pub use resizable::{KeptSizes, ResizablePage};
 pub use resumable_upload::ResumableUploadPage;
+pub use rich_text_editor::{KeptArticle, RichTextEditorPage};
 pub use tabs::{Chosen, TabsPage};
 pub use theme_editor::ThemeEditorPage;
 pub use tree_grid::TreeGridPage;
@@ -181,6 +184,26 @@ pub fn texts() -> Texts {
         .add_template("code_editor", "de", include_str!("../texts/de/code_editor.ftl"))
         .add_template("code_editor", "es", include_str!("../texts/es/code_editor.ftl"))
         .add_template("code_editor", "fr", include_str!("../texts/fr/code_editor.ftl"))
+        .add_template(
+            "rich_text_editor",
+            "en",
+            include_str!("../texts/en/rich_text_editor.ftl"),
+        )
+        .add_template(
+            "rich_text_editor",
+            "de",
+            include_str!("../texts/de/rich_text_editor.ftl"),
+        )
+        .add_template(
+            "rich_text_editor",
+            "es",
+            include_str!("../texts/es/rich_text_editor.ftl"),
+        )
+        .add_template(
+            "rich_text_editor",
+            "fr",
+            include_str!("../texts/fr/rich_text_editor.ftl"),
+        )
         .add_template("tabs", "en", include_str!("../texts/en/tabs.ftl"))
         .add_template("tabs", "de", include_str!("../texts/de/tabs.ftl"))
         .add_template("tabs", "es", include_str!("../texts/es/tabs.ftl"))
@@ -267,6 +290,8 @@ pub struct Kept {
     pub sizes: KeptSizes,
     /// The code editor page's samples, as the user left them.
     pub samples: KeptSamples,
+    /// The rich text editor page's article, as the user left it.
+    pub article: Option<KeptArticle>,
 }
 
 /// The application, to be built.
@@ -301,6 +326,7 @@ pub fn builder(mode: Mode) -> AppBuilder {
         .mount::<AutocompletePage>("/autocomplete")
         .mount::<PalettePage>("/palette")
         .mount::<CodeEditorPage>("/code-editor")
+        .mount::<RichTextEditorPage>("/rich-text-editor")
         .mount::<DatePickerPage>("/date-picker")
         .mount::<LabelsPage>("/labels")
         .mount::<LinksPage>("/links")

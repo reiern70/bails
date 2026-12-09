@@ -1757,3 +1757,178 @@ async fn the_code_editor_highlights_its_languages_and_the_pages_own_and_the_serv
     let violations = browser.take_violations();
     assert!(violations.is_empty(), "{violations:?}");
 }
+
+/// The JavaScript expression of the article's editor.
+const ARTICLE: &str = "byPath('cases:article_case:editor_form:editor')";
+
+/// The JavaScript expression of whether what the server knows of the article says `text`.
+fn article_known(text: &str) -> String {
+    format!("byPath('cases:article_case:known')?.textContent.includes({text:?})")
+}
+
+/// The JavaScript expression of whether what the server heard last of the article is `text`.
+fn article_heard(text: &str) -> String {
+    format!("byPath('cases:article_case:editor_form:heard')?.textContent === {text:?}")
+}
+
+/// The JavaScript expression of whether the article's editor is drawn and its text holds `html`.
+fn article_shown(html: &str) -> String {
+    format!(
+        "{ARTICLE}?.classList.contains('antilia-rich-text-editor') && \
+         {ARTICLE}.querySelector('.antilia-rich-text-content')?.innerHTML.includes({html:?})"
+    )
+}
+
+/// The JavaScript expression of the names of the tools of the article's toolbar.
+const ARTICLE_TOOLS: &str = "[...byPath('cases:article_case:editor_form:editor').querySelectorAll(':scope > .antilia-rich-text-toolbar \
+     [data-tool]')].map((tool) => tool.dataset.tool)";
+
+#[tokio::test]
+async fn the_rich_text_editor_formats_the_article_and_the_server_keeps_cleans_and_shows_it() {
+    let (_server, browser, tab) = page("/rich-text-editor").await;
+    tab.wait_for(&format!(
+        "{} && document.getElementById('rich-text-article-text').getAttribute('aria-hidden') === 'true'",
+        article_shown("<h2>Field notes from the coast</h2>")
+    ))
+    .await;
+
+    let content = format!(
+        "{} .antilia-rich-text-content",
+        by_path("cases:article_case:editor_form:editor")
+    );
+    tab.click(&content).await;
+    tab.wait_for(&article_heard("The server heard you entered the article."))
+        .await;
+    tab.press_ctrl("a").await;
+    tab.press("Backspace").await;
+    tab.type_text("Hello ").await;
+    tab.press_ctrl("b").await;
+    tab.type_text("sea").await;
+    tab.wait_for(&format!(
+        "{} && {}",
+        article_shown("<p>Hello <strong>sea</strong></p>"),
+        article_known(
+            "33 characters of HTML, 2 words; the cursor at 10; the size the page gives it; changes not saved."
+        )
+    ))
+    .await;
+    tab.press_ctrl("s").await;
+    tab.wait_for(&format!(
+        "{} && {} && byPath('cases:article_case:saved:html')?.textContent === '<p>Hello <strong>sea</strong></p>' \
+         && byPath('cases:article_case:saved:view')?.innerHTML === '<p>Hello <strong>sea</strong></p>'",
+        article_heard("Saved the article."),
+        article_known("all saved.")
+    ))
+    .await;
+    tab.run("document.activeElement.blur()").await;
+    tab.wait_for(&article_heard(
+        "The server heard you left the article, with its text changed: 1847 characters before, 33 now.",
+    ))
+    .await;
+
+    tab.drag(
+        &format!(
+            "{} > .antilia-resizable-handle",
+            by_path("cases:article_case:editor_form:editor")
+        ),
+        0.0,
+        60.0,
+    )
+    .await;
+    let sized =
+        format!("byPath('cases:article_case:known')?.textContent.includes(`auto × ${{{ARTICLE}.offsetHeight}} px`)");
+    tab.wait_for(&sized).await;
+    let height: u32 = tab.eval(&format!("{ARTICLE}.offsetHeight")).await;
+    tab.wait_for(&article_heard(&format!(
+        "The server heard you resized the article to auto × {height} px."
+    )))
+    .await;
+
+    tab.click(&content).await;
+    tab.press("End").await;
+    tab.type_text("!").await;
+    tab.run("document.activeElement.blur()").await;
+    tab.wait_for(&article_heard(
+        "The server heard you left the article, with its text changed: 33 characters before, 34 now.",
+    ))
+    .await;
+
+    choose(&tab, "cases:article_case:controls:toolbar", "Compact").await;
+    tab.wait_for(&format!(
+        "JSON.stringify({ARTICLE_TOOLS}) === JSON.stringify(['heading', 'bold', 'italic', 'link', 'bulletList', \
+         'orderedList', 'undo', 'redo']) && {}",
+        article_shown("<p>Hello <strong>sea!</strong></p>")
+    ))
+    .await;
+    choose(&tab, "cases:article_case:controls:toolbar", "Chosen tool by tool").await;
+    tab.wait_for("byPath('cases:article_case:controls:chooser:tools') !== null")
+        .await;
+    tab.click(&format!(
+        "{} input[value=\"bold\"]",
+        by_path("cases:article_case:controls:chooser:tools")
+    ))
+    .await;
+    tab.wait_for(&format!(
+        "!{ARTICLE_TOOLS}.includes('bold') && {ARTICLE_TOOLS}.includes('italic') && \
+         byPath('cases:article_case:toolbar_rust:rust')?.textContent.includes('vec![Heading],\\n        vec![Italic,')"
+    ))
+    .await;
+
+    tab.run("location.reload()").await;
+    started(&tab).await;
+    tab.wait_for(&format!(
+        "{} && {}",
+        article_shown("<p>Hello <strong>sea!</strong></p>"),
+        article_known(&format!("auto × {height} px; changes not saved."))
+    ))
+    .await;
+    assert_eq!(tab.eval::<u32>(&format!("{ARTICLE}.offsetHeight")).await, height);
+
+    tab.click("[data-tab=\"cleaning_case\"] > [role=\"tab\"]").await;
+    tab.wait_for("byPath('cases:cleaning_case:cleaned:html') !== null")
+        .await;
+    tab.click(&by_path("cases:cleaning_case:cleaning_form:clean")).await;
+    tab.wait_for(
+        "byPath('cases:cleaning_case:cleaned:view')?.querySelector('h2')?.textContent === 'A heading that runs a \
+         script when clicked' && !byPath('cases:cleaning_case:cleaned:view').innerHTML.includes('onclick')",
+    )
+    .await;
+    tab.wait_for("document.querySelector('#rich-text-paste.antilia-rich-text-editor') !== null")
+        .await;
+    tab.click(&by_path("cases:cleaning_case:modes_form:send_unsafe")).await;
+    tab.wait_for(
+        "byPath('cases:cleaning_case:kept:html')?.textContent.startsWith('<h2>A heading that runs a script when \
+         clicked</h2>') && [...document.querySelectorAll('.antilia-notification-body')].some((body) => \
+         body.textContent.startsWith('The server removed what the editor does not allow:'))",
+    )
+    .await;
+    // the notification closed, which may cover the radio buttons
+    tab.click(".antilia-notification .antilia-notification-close").await;
+    tab.wait_for("document.querySelector('.antilia-notification') === null")
+        .await;
+    let reject: String = tab
+        .eval(&format!(
+            "document.querySelector({:?}).id",
+            format!(
+                "{} input[value=\"reject\"]",
+                by_path("cases:cleaning_case:modes_form:cleaning")
+            )
+        ))
+        .await;
+    tab.click(&format!("label[for=\"{reject}\"]")).await;
+    tab.wait_for(&format!("document.getElementById({reject:?}).checked"))
+        .await;
+    tab.click(&by_path("cases:cleaning_case:modes_form:send_unsafe")).await;
+    tab.wait_for(
+        "byPath('cases:cleaning_case:modes_form:feedback')?.textContent.includes('The text holds what the editor \
+         does not take:')",
+    )
+    .await;
+
+    tab.click("[data-tab=\"view_case\"] > [role=\"tab\"]").await;
+    tab.wait_for("byPath('cases:view_case:article_view')?.innerHTML === '<p>Hello <strong>sea</strong></p>'")
+        .await;
+
+    let violations = browser.take_violations();
+    assert!(violations.is_empty(), "{violations:?}");
+}
