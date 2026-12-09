@@ -300,7 +300,7 @@ pub use floating_panel::{FloatingPanel, Placement};
 pub use icon::Icon;
 pub use look::{Aspect, Look, LookChoice, Part};
 pub use menu::{Menu, MenuIcon, MenuItem};
-pub use notifications::{Notification, Notifications, NotifyExt, Position};
+pub use notifications::{Kind, Notification, Notifications, NotifyExt, Position};
 pub use palette::{DisabledChoices, NoneDisabled, Palette, PaletteMatch, PaletteOptions};
 pub use popover::{Popover, PopoverDesign, PopoverOptions, PopoverPlacement, PopoverState, PopoverVariant};
 pub use progress_bar::{ProgressBar, ProgressOptions};

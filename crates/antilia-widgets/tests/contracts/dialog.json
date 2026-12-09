@@ -12,7 +12,8 @@
 				"data-close-on-click": { "required": false, "values": [""] },
 				"data-trap-focus": { "required": false, "values": [""] },
 				"data-width": { "required": false },
-				"data-close-label": { "required": false }
+				"data-close-label": { "required": false },
+				"data-close-on-request": { "required": false, "values": [""] }
 			}
 		},
 		{
@@ -20,7 +21,19 @@
 			"in": "root",
 			"selector": ":scope > .modal-dialog-overlay",
 			"look": "dialog-overlay",
-			"classes": ["modal-dialog-overlay"]
+			"classes": ["modal-dialog-overlay"],
+			"attributes": {
+				"popover": { "required": false, "values": ["manual"] }
+			}
+		},
+		{
+			"name": "overlay-popover",
+			"in": "root",
+			"selector": ":scope > .modal-dialog-overlay[popover]",
+			"required": false,
+			"attributes": {
+				"popover": { "required": true, "values": ["manual"] }
+			}
 		},
 		{
 			"name": "overlay-shown",
@@ -47,11 +60,27 @@
 			}
 		},
 		{
+			"name": "dialog-small",
+			"in": "overlay",
+			"selector": ":scope > .modal-dialog-small",
+			"look": "dialog-small",
+			"classes": ["modal-dialog-small"],
+			"required": false
+		},
+		{
 			"name": "dialog-medium",
 			"in": "overlay",
 			"selector": ":scope > .modal-dialog-medium",
 			"look": "dialog-medium",
 			"classes": ["modal-dialog-medium"]
+		},
+		{
+			"name": "dialog-large",
+			"in": "overlay",
+			"selector": ":scope > .modal-dialog-large",
+			"look": "dialog-large",
+			"classes": ["modal-dialog-large"],
+			"required": false
 		},
 		{
 			"name": "dialog-sized",
@@ -77,6 +106,15 @@
 			"selector": ":scope > .modal-dialog[aria-labelledby]",
 			"attributes": {
 				"aria-labelledby": { "required": true }
+			}
+		},
+		{
+			"name": "dialog-named",
+			"in": "overlay",
+			"selector": ":scope > .modal-dialog[aria-label]",
+			"required": false,
+			"attributes": {
+				"aria-label": { "required": true }
 			}
 		},
 		{
@@ -153,17 +191,61 @@
 			"name": "closer",
 			"in": "content",
 			"selector": "[data-modal-close]"
+		},
+		{
+			"name": "confirm",
+			"in": "root",
+			"selector": ":scope > [data-antilia-dialog]",
+			"required": false,
+			"attributes": {
+				"data-antilia-dialog": { "required": true }
+			}
+		},
+		{
+			"name": "form",
+			"in": "content",
+			"selector": ":scope > form.modal-dialog-form",
+			"classes": ["modal-dialog-form"],
+			"required": false,
+			"attributes": {
+				"method": { "required": false, "values": ["post", "get"] },
+				"action": { "required": false, "server": "url" }
+			}
+		},
+		{
+			"name": "form-header",
+			"in": "form",
+			"selector": ":scope > .modal-dialog-header",
+			"look": "dialog-header",
+			"classes": ["modal-dialog-header"],
+			"required": false
+		},
+		{
+			"name": "form-body",
+			"in": "form",
+			"selector": ":scope > .modal-dialog-body",
+			"look": "dialog-body",
+			"classes": ["modal-dialog-body"],
+			"required": false
+		},
+		{
+			"name": "form-footer",
+			"in": "form",
+			"selector": ":scope > .modal-dialog-footer",
+			"look": "dialog-footer",
+			"classes": ["modal-dialog-footer"],
+			"required": false
 		}
 	],
 	"states": {
 		"closed": { "fixtures": ["closed.html"], "parts": ["root"], "absent": ["overlay"] },
 		"open": {
-			"fixtures": ["open.html", "open-options.html"],
+			"fixtures": ["open.html", "open-options.html", "open-content.html"],
 			"parts": [
 				"root", "overlay", "dialog", "dialog-sized", "content", "title", "close", "overlay-shown",
 				"dialog-labelled"
 			],
-			"absent": ["overlay-hidden", "close-titled", "header-folded"],
+			"absent": ["overlay-hidden", "header-folded"],
 			"lacks": { "dialog": ["modal-dialog-trap", "modal-dialog-folded", "modal-dialog-dragging"] },
 			"styles": [
 				{
@@ -227,9 +309,49 @@
 			],
 			"absent": ["overlay-shown", "header-folded"],
 			"lacks": { "dialog": ["modal-dialog-trap", "modal-dialog-folded", "modal-dialog-dragging"] }
+		},
+		"untitled": {
+			"fixtures": ["untitled.html"],
+			"parts": [
+				"root", "overlay", "overlay-popover", "dialog", "dialog-small", "dialog-named", "content", "header", "close",
+				"close-titled", "body", "footer", "closer", "overlay-shown"
+			],
+			"absent": ["title", "dialog-labelled", "overlay-hidden", "form"],
+			"styles": [
+				{
+					"sheet": "modal.css",
+					"selector": ".dialog-theme-default .modal-dialog-overlay[popover]",
+					"declarations": { "border-style": "none", "max-width": "none", "max-height": "none" }
+				}
+			]
+		},
+		"uncrossed": {
+			"fixtures": ["uncrossed.html"],
+			"parts": [
+				"root", "overlay", "overlay-popover", "dialog", "dialog-large", "dialog-labelled", "content", "header", "title",
+				"body", "footer", "closer", "overlay-shown", "confirm"
+			],
+			"absent": ["close", "overlay-hidden", "form"]
+		},
+		"confirming": {
+			"fixtures": ["confirming.html"],
+			"parts": [
+				"root", "overlay", "overlay-popover", "dialog", "dialog-medium", "dialog-labelled", "content", "header", "title",
+				"close", "close-titled", "body", "overlay-shown", "confirm"
+			],
+			"absent": ["overlay-hidden", "form"]
+		},
+		"wizard": {
+			"fixtures": ["wizard.html"],
+			"parts": [
+				"root", "overlay", "overlay-popover", "dialog", "dialog-large", "dialog-draggable", "dialog-labelled", "content",
+				"form", "form-header", "form-body", "form-footer", "title", "close", "close-titled", "closer", "overlay-shown"
+			],
+			"absent": ["header", "body", "footer", "overlay-hidden"]
 		}
 	},
 	"events": [
-		{ "name": "close", "part": "root", "fields": [] }
+		{ "name": "close", "part": "root", "fields": [] },
+		{ "name": "closing", "part": "root", "fields": ["modified"] }
 	]
 }

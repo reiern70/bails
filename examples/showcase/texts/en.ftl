@@ -234,6 +234,11 @@ notifications-type-success = Success
 notifications-type-error = Error
 notifications-type-warning = Warning
 notifications-type-info = Information
+notifications-type-note = Note
+notifications-markup = Show the message in the page's own markup
+notifications-close-all = Close all
+# The title of the note, the page's own kind of notification.
+antilia-notifications-note = Note
 notifications-position-top-left = Top left
 notifications-position-top-center = Top center
 notifications-position-top-right = Top right

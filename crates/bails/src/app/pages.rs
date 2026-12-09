@@ -556,9 +556,10 @@ impl<P: DataPage> PageHandler for PageType<P> {
             // An event that left the page's state as it was and told nothing, on a page that shows no message, makes
             // no new version (#218): the store keeps the one it came from, as if it had just been saved, and the page
             // goes on with its token. A message, even one the page shows already, is new, and is saved with its
-            // version; and after a login, a logout or a change of the language, a new version is saved, under the
-            // session's id.
-            let unchanged = !anew && feedback.messages().is_empty() && sealed == stored.state;
+            // version, as is what the event left for its answer, which the answer's render names after the new
+            // version (#405); and after a login, a logout or a change of the language, a new version is saved, under
+            // the session's id.
+            let unchanged = !anew && feedback.tells_nothing() && sealed == stored.state;
             let mut made = (key.instance, version);
             if listening(app) && !unchanged {
                 let changed = changed(
@@ -1889,6 +1890,26 @@ mod tests {
             );
             assert_eq!(&written[..], kept, "format {format}: a change to it needs a new format");
         }
+    }
+
+    #[test]
+    fn what_an_event_left_for_its_answer_is_not_kept_with_the_version() {
+        let cart: Cart = (7, Vec::new());
+        let mut left = feedback();
+        left.leave("note".into(), serde_json::json!({"body": "<b>Saved</b>"}));
+        assert!(!left.tells_nothing() && left != feedback());
+        assert_eq!(
+            left.left_for_answer("note").collect::<Vec<_>>(),
+            [&serde_json::json!({"body": "<b>Saved</b>"})]
+        );
+        assert_eq!(left.left_for_answer("other").count(), 0);
+
+        let written = seal_state(PAGE_STATE_FORMAT, "/cart/{id}", &cart, (&left, None), 1024).unwrap();
+        let plain = seal_state(PAGE_STATE_FORMAT, "/cart/{id}", &cart, (&feedback(), None), 1024).unwrap();
+        assert_eq!(written, plain);
+        let (_, read, _) = unseal::<Cart>("/cart/{id}", &written).unwrap();
+        assert_eq!(read.left_for_answer("note").count(), 0);
+        assert_eq!(read, feedback());
     }
 
     #[test]

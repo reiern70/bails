@@ -5,7 +5,7 @@ use std::marker::PhantomData;
 use antilia_widgets::look::LOOK_ATTRIBUTE;
 use antilia_widgets::theme::BOOTSTRAP_MODE_ATTRIBUTE;
 use antilia_widgets::{
-    Aspect, Dialog, DialogSize, DialogState, Dropdown, Look, Notifications, Position, Theme, ThemeChoice,
+    Aspect, Dialog, DialogSize, DialogState, Dropdown, Kind, Look, Notifications, Position, Theme, ThemeChoice,
     bootstrap_mode,
 };
 use bails::cookie::Cookie;
@@ -204,6 +204,11 @@ macro_rules! frame_view {
     };
 }
 
+/// The icon of the notifications' page's own kind, the note: a light bulb, Material Design's `lightbulb`, under the
+/// Apache License, Version 2.0.
+const NOTE_ICON: &str = "M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19C8.14 2 5 5.14 5 9c0 2.38 1.19 4.47 3 5.74V17c0 \
+                         .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.86-3.14-7-7-7z";
+
 pub fn frame<S: Framed>(notifications: Position) -> frame_view!(S) {
     FrameView {
         appearance: Appearance,
@@ -224,7 +229,10 @@ pub fn frame<S: Framed>(notifications: Position) -> frame_view!(S) {
         .on_update("change", chose_language::<S>),
         runs_where_link: Link::new(open_runs_where::<S>),
         version: Label::new(|_: &S| env!("CARGO_PKG_VERSION")),
-        notifications: Notifications::new().position(notifications).feedback(),
+        notifications: Notifications::new()
+            .position(notifications)
+            .feedback()
+            .kind(Kind::new("note", "Note").icon(NOTE_ICON)),
         runs_where: Dialog::new(part(|frame| &frame.runs_where, |frame| &mut frame.runs_where))
             .labelled_by("what-runs-where-title")
             .width("1400px")

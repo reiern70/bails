@@ -600,6 +600,35 @@ async fn a_position_chosen_loads_the_page_with_the_notifications_there() {
 }
 
 #[tokio::test]
+async fn a_note_of_the_page_s_own_in_its_markup_is_written_by_the_server_and_close_all_closes_them() {
+    let mut tester = toasts().await;
+    tester
+        .form("show_form")
+        .select("kind", "note")
+        .fill("message", "Mind the <b>step</b>.")
+        .check("markup", true)
+        .submit_with("show")
+        .await;
+    assert!(shown(&tester).is_empty());
+    let html = notifications(&tester);
+    assert!(
+        html.contains(
+            "<div class=\"antilia-notification-body\"><strong>Mind the &lt;b&gt;step&lt;/b&gt;.</strong></div>"
+        ),
+        "the page's markup, the message as text: {html}"
+    );
+    assert!(
+        html.contains("antilia-notification antilia-notification-note"),
+        "{html}"
+    );
+    assert!(html.contains("<template data-antilia-notification=\"note\">"), "{html}");
+
+    tester.form("show_form").submit_with("close_all").await;
+    let prepended: Vec<_> = tester.prepended().into_iter().map(|call| call.name).collect();
+    assert_eq!(prepended, ["antilia.notifications.close-all"]);
+}
+
+#[tokio::test]
 async fn a_notification_comes_over_a_redirect() {
     let mut tester = toasts().await;
     tester

@@ -678,6 +678,15 @@ impl<'r> EventContext<'r> {
         self.message(Level::Error, text);
     }
 
+    /// Leaves `value` under `key` for the components the Ajax answer renders, which read it from their feedback with
+    /// [`Feedback::left_for_answer`] (#405): what one of them shows once, written on the server, as a notification
+    /// whose text is markup the application vouches for. Only that answer has it: not the page's next version, which
+    /// the browser loads when the event keeps no page or comes without the client, nor the page a
+    /// [`redirect`](Self::redirect) names, nor the version shown again.
+    pub fn leave_for_answer(&mut self, key: impl Into<String>, value: serde_json::Value) {
+        self.feedback.leave(key.into(), value);
+    }
+
     /// The messages added so far while handling the event, in order.
     pub fn messages(&self) -> &[Message] {
         self.feedback.messages()

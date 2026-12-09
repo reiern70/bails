@@ -1,4 +1,4 @@
-/* The browser side of the widgets of antilia-widgets, built from widgets/src/tabs.ts and the modules of @antilia/rendered in widgets/vendor/antilia-rendered-v11.0.0-RC29.tgz by widgets/scripts/build.mjs. Apache-2.0. */
+/* The browser side of the widgets of antilia-widgets, built from widgets/src/tabs.ts and the modules of @antilia/rendered in widgets/vendor/antilia-rendered-v11.0.0-RC30.tgz by widgets/scripts/build.mjs. Apache-2.0. */
 const{bailsAdapter}=(()=>{var CALL_NAME=/^[a-z][a-z0-9.-]*$/;var noServer=Object.freeze({name:"none",fire:()=>false,takes:()=>false,onNodeAdded:()=>()=>void 0,onNodeRemoving:()=>()=>void 0,onCall:()=>()=>void 0,register:(name)=>{checkCallName(name);return()=>void 0;},resourceUrl:()=>null,token:()=>null,headers:()=>Object.freeze({})});var EVENT=/^[a-z][a-z0-9-]*$/;function fieldsOf(fields={}){const list=[];for(const[name,value]of Object.entries(fields)){const values=Array.isArray(value)?value:[value];for(const each of values){if(each!==null&&each!==void 0){list.push({name,value:String(each)});}}}
 return list;}
 function routeOf(element,prefix,event){return EVENT.test(event)?element.closest(`[${prefix}${event}]`):null;}
@@ -21,7 +21,18 @@ function bailsAdapter(client=pageClient){return{name:"bails",fire(element,event,
 const stops=CALL_TOPICS.map(([phase,key,topic])=>events.subscribe(events.Topic?.[key]??topic,(_event,kept)=>{const call=callOf(kept,readCall);if(call){listener(call,phase);}}));return()=>stops.forEach((stop)=>stop());},register(name,fn){checkCallName(name);const bails=client();if(!bails?.register){return()=>void 0;}
 const names=registered.get(bails)??new Set();registered.set(bails,names);if(names.has(name)){throw new Error(`@antilia/rendered: a function is registered as "${name}" already`);}
 names.add(name);let live=true;bails.register(name,(args)=>{if(live){fn(args);}});return()=>{if(live){live=false;names.delete(name);}};},resourceUrl(url,fields={}){const own=sameOrigin(url,document);const state=meta(BAILS_STATE);return own===null?null:withQuery(own,state===null?fields:{...fields,[BAILS_STATE_PARAM]:state});},token(){return meta(BAILS_TOKEN);},headers(){const token=meta(BAILS_TOKEN);const headers=token===null?{}:{[BAILS_TOKEN_HEADER]:token};return Object.freeze(headers);}};}
-return{bailsAdapter};})();const{startTabs}=(()=>{var HOST="data-antilia-tabs";var SELECT="select";var CLOSE="close";var CLOSING="closing";var LIST="antilia-tabs-list";var TAB="antilia-tab";var BUTTON="antilia-tab-button";var PANELS="antilia-tabs-panels";var PANEL="antilia-tabs-panel";var OVERFLOW="antilia-tabs-overflow";var OVERFLOW_BUTTON="antilia-tabs-overflow-button";var SUBMENU="antilia-menu-submenu";var ENTRY="antilia-menu-submenu-link";var ACTIONS="antilia-tab-actions";var CLOSER="antilia-tab-close";var MARK="antilia-tab-mark";var ENTRY_MARK="antilia-tabs-overflow-mark";var MODIFIED="antilia-tab-modified";var MODIFIED_ATTRIBUTE="data-modified";var ON_REQUEST="data-close-on-request";var FIELDS="input, textarea, select";var CONTROLS=`:scope > .${ACTIONS} :is(button, a, input, select, textarea, [tabindex]), :scope > .${CLOSER}`;var CURRENT_CLASSES="data-current-classes";var LOAD="data-load";var MENU_X="--antilia-menu-x";var MENU_Y="--antilia-menu-y";var MENU_MAX_HEIGHT="--antilia-menu-max-height";var MARGIN=4;var choosing=new WeakMap();var taken=new WeakSet();var started=new WeakMap();function rootOf(node){return node instanceof Element?node.closest(`[${HOST}]`):null;}
+return{bailsAdapter};})();const{startTabs}=(()=>{var MODIFIED_ATTRIBUTE="data-modified";var FIELDS="input, textarea, select";function regionOf(node,part){for(let at=node;at;at=at.parentElement){const said=at.getAttribute(MODIFIED_ATTRIBUTE);if(said==="false"||said==="auto"){return said;}
+if(at===part){return null;}}
+return null;}
+function changed(field){const name=field.tagName;if(name==="INPUT"){const input=field;if(input.type==="checkbox"||input.type==="radio"){return input.checked!==input.defaultChecked;}
+const valued=!["button","submit","reset","image","hidden","file"].includes(input.type);return valued&&input.value!==input.defaultValue;}
+if(name==="TEXTAREA"){const area=field;return area.value!==area.defaultValue;}
+if(name==="SELECT"){const options=Array.from(field.options);if(!field.multiple&&!options.some((option)=>option.defaultSelected)){return field.selectedIndex>0;}
+return options.some((option)=>option.selected!==option.defaultSelected);}
+return false;}
+function modifiedIn(part){const marks=[part,...Array.from(part.querySelectorAll(`[${MODIFIED_ATTRIBUTE}]`))];if(marks.some((mark2)=>["","true"].includes(mark2.getAttribute(MODIFIED_ATTRIBUTE)??"false")&&regionOf(mark2===part?null:mark2.parentElement,part)!=="false")){return true;}
+const fields=Array.from(part.querySelectorAll(FIELDS));return fields.some((field)=>regionOf(field,part)!=="false"&&changed(field));}
+var HOST="data-antilia-tabs";var SELECT="select";var CLOSE="close";var CLOSING="closing";var LIST="antilia-tabs-list";var TAB="antilia-tab";var BUTTON="antilia-tab-button";var PANELS="antilia-tabs-panels";var PANEL="antilia-tabs-panel";var OVERFLOW="antilia-tabs-overflow";var OVERFLOW_BUTTON="antilia-tabs-overflow-button";var SUBMENU="antilia-menu-submenu";var ENTRY="antilia-menu-submenu-link";var ACTIONS="antilia-tab-actions";var CLOSER="antilia-tab-close";var MARK="antilia-tab-mark";var ENTRY_MARK="antilia-tabs-overflow-mark";var MODIFIED="antilia-tab-modified";var ON_REQUEST="data-close-on-request";var CONTROLS=`:scope > .${ACTIONS} :is(button, a, input, select, textarea, [tabindex]), :scope > .${CLOSER}`;var CURRENT_CLASSES="data-current-classes";var LOAD="data-load";var MENU_X="--antilia-menu-x";var MENU_Y="--antilia-menu-y";var MENU_MAX_HEIGHT="--antilia-menu-max-height";var MARGIN=4;var choosing=new WeakMap();var taken=new WeakSet();var started=new WeakMap();function rootOf(node){return node instanceof Element?node.closest(`[${HOST}]`):null;}
 function listOf(root){return root.querySelector(`:scope > .${LIST}`);}
 function linksOf(root){return Array.from(root.querySelectorAll(`:scope > .${LIST} > .${TAB} > a.${BUTTON}`));}
 function openLinksOf(root){return linksOf(root).filter((link)=>!link.parentElement?.hidden);}
@@ -56,19 +67,9 @@ return;}
 const root=callingOf(call,SELECT);const state=root?choosing.get(root):void 0;if(!root||!state){return;}
 if(phase==="success"){taken.add(call);const tab=call.fields.tab;state.back=tab===void 0||tab===null?"":String(tab);}else if(phase==="done"){state.pending=Math.max(0,state.pending-1);if(!taken.has(call)){state.refused=true;}
 settle(page,root,state);}}
-function regionOf(node,part){for(let at=node;at;at=at.parentElement){const said=at.getAttribute(MODIFIED_ATTRIBUTE);if(said==="false"||said==="auto"){return said;}
-if(at===part){return null;}}
-return null;}
-function changed(field){const name=field.tagName;if(name==="INPUT"){const input=field;if(input.type==="checkbox"||input.type==="radio"){return input.checked!==input.defaultChecked;}
-const valued=!["button","submit","reset","image","hidden","file"].includes(input.type);return valued&&input.value!==input.defaultValue;}
-if(name==="TEXTAREA"){const area=field;return area.value!==area.defaultValue;}
-if(name==="SELECT"){const options=Array.from(field.options);if(!field.multiple&&!options.some((option)=>option.defaultSelected)){return field.selectedIndex>0;}
-return options.some((option)=>option.selected!==option.defaultSelected);}
-return false;}
 function modifiedOf(link){const said=link.parentElement?.getAttribute(MODIFIED_ATTRIBUTE);if(said==="true"||said==="false"){return said==="true";}
 const panel=panelOf(link);if(!panel){return false;}
-const marks=[panel,...Array.from(panel.querySelectorAll(`[${MODIFIED_ATTRIBUTE}]`))];if(marks.some((mark2)=>["","true"].includes(mark2.getAttribute(MODIFIED_ATTRIBUTE)??"false")&&regionOf(mark2===panel?null:mark2.parentElement,panel)!=="false")){return true;}
-const fields=Array.from(panel.querySelectorAll(FIELDS));return fields.some((field)=>regionOf(field,panel)!=="false"&&changed(field));}
+return modifiedIn(panel);}
 function mark(link){const tab=link.parentElement;const shown=link.querySelector(`:scope > .${MARK}`);if(!tab||!shown){return;}
 const modified=modifiedOf(link);if(shown.hidden===modified){shown.hidden=!modified;}
 if(tab.classList.contains(MODIFIED)!==modified){tab.classList.toggle(MODIFIED,modified);}
