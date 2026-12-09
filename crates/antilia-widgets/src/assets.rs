@@ -12,6 +12,7 @@ assets! {
     style DATE_PICKER_CSS "date-picker.css";
     style DIALOG_CSS "dialog.css";
     style DROPDOWN_CSS "dropdown.css";
+    style FLOATING_PANEL_CSS "floating-panel.css";
     style LOOK_BOOTSTRAP_CSS "look-bootstrap.css";
     style LOOK_DAISYUI_CSS "look-daisyui.css";
     style LOOK_CSS "look.css";

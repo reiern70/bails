@@ -257,6 +257,7 @@ pub mod collapsible;
 pub mod date_picker;
 pub mod dialog;
 pub mod dropdown;
+pub mod floating_panel;
 #[cfg(feature = "font-awesome")]
 #[rustfmt::skip]
 pub mod font_awesome;
@@ -295,6 +296,7 @@ pub use collapsible::{CollapsibleActions, CollapsiblePanel};
 pub use date_picker::{DatePicker, DatePickerOptions};
 pub use dialog::{Dialog, DialogSize, DialogState};
 pub use dropdown::{ChoiceGroups, Dropdown, DropdownOptions, MultiDropdown, NoGroups};
+pub use floating_panel::{FloatingPanel, Placement};
 pub use icon::Icon;
 pub use look::{Aspect, Look, LookChoice, Part};
 pub use menu::{Menu, MenuIcon, MenuItem};
@@ -490,7 +492,7 @@ pub fn assets() -> &'static [&'static Asset] {
             .iter()
             .chain(modules::ALL)
             .copied()
-            .chain([&crud::CRUD_CSS, &theme_editor::THEME_EDITOR_CSS])
+            .chain([&crud::CRUD_CSS, &floating_panel::FRAME_CSS, &theme_editor::THEME_EDITOR_CSS])
             .collect()
     });
     &ALL

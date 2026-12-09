@@ -71,6 +71,13 @@ pub(crate) static DIALOG_JS: Asset = Asset::new(
 
 /// `modules/dropdown.js`: the drop-downs' lists, opened, placed, filtered and closed, their keys, and the choice written
 /// into their `<select>`s.
+/// `modules/floating-panel.js`: the floating panels moved by their headers, closed by Escape, and focused when opened.
+pub(crate) static FLOATING_PANEL_JS: Asset = Asset::new(
+    "widgets/modules/floating-panel.js",
+    "text/javascript; charset=utf-8",
+    include_bytes!("../modules/floating-panel.js"),
+);
+
 pub(crate) static DROPDOWN_JS: Asset = Asset::new(
     "widgets/modules/dropdown.js",
     "text/javascript; charset=utf-8",
@@ -131,6 +138,7 @@ pub(crate) static ALL: &[&Asset] = &[
     &BUTTON_JS,
     &CLIPBOARD_JS,
     &COLLAPSIBLE_JS,
+    &FLOATING_PANEL_JS,
     &COLUMNS_JS,
     &DATA_TABLE_JS,
     &DATE_PICKER_JS,

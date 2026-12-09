@@ -1,0 +1,39 @@
+/*
+ * The frame of a floating panel (#414), this crate's own: a veil over the panel's container, its nearest positioned
+ * ancestor, or over the page, and the window holding the panel, which Advanced Widgets' floating-panel.css draws.
+ */
+
+.antilia-floating-overlay {
+	position: absolute;
+	inset: 0;
+	z-index: 10;
+}
+
+.antilia-floating-overlay-page {
+	position: fixed;
+	z-index: 1000;
+}
+
+.antilia-floating-overlay-veil {
+	position: absolute;
+	inset: 0;
+	background: var(--antilia-theme-veil, rgba(31, 41, 51, 0.45));
+}
+
+.antilia-floating-overlay-window {
+	position: absolute;
+	top: 1em;
+	left: 50%;
+	transform: translate(-50%);
+	box-sizing: border-box;
+	width: max-content;
+	min-width: min(20em, calc(100% - 2em));
+	max-width: calc(100% - 2em);
+	max-height: calc(100% - 2em);
+	overflow: auto;
+}
+
+.antilia-floating-overlay-page > .antilia-floating-overlay-window {
+	top: 50%;
+	transform: translate(-50%, -50%);
+}
