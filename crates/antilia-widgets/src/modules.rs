@@ -71,6 +71,13 @@ pub(crate) static DIALOG_JS: Asset = Asset::new(
 
 /// `modules/dropdown.js`: the drop-downs' lists, opened, placed, filtered and closed, their keys, and the choice written
 /// into their `<select>`s.
+/// `modules/file-picker.js`: the file pickers' files chosen, dropped, listed, taken out and checked against their
+/// limits, the bars of the uploads, and the fields that upload to their resource with their guard (#407).
+pub(crate) static FILE_PICKER_JS: Asset = Asset::new(
+    "widgets/modules/file-picker.js",
+    "text/javascript; charset=utf-8",
+    include_bytes!("../modules/file-picker.js"),
+);
 /// `modules/floating-panel.js`: the floating panels moved by their headers, closed by Escape, and focused when opened.
 pub(crate) static FLOATING_PANEL_JS: Asset = Asset::new(
     "widgets/modules/floating-panel.js",
@@ -151,6 +158,7 @@ pub(crate) static ALL: &[&Asset] = &[
     &DATE_PICKER_JS,
     &DIALOG_JS,
     &DROPDOWN_JS,
+    &FILE_PICKER_JS,
     &MENU_JS,
     &NOTIFICATIONS_JS,
     &PALETTE_JS,

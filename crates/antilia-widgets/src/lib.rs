@@ -499,6 +499,7 @@ pub fn assets() -> &'static [&'static Asset] {
                 &floating_panel::FRAME_CSS,
                 &theme_editor::THEME_EDITOR_CSS,
                 &tree_grid::TREE_GRID_CSS,
+                &upload::PICKER_CSS,
             ])
             .collect()
     });

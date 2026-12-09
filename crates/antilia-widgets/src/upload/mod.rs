@@ -105,6 +105,9 @@
 mod field;
 mod grant;
 mod multipart;
+mod picker;
+mod progress;
+mod resource;
 mod store;
 mod tus;
 mod types;
@@ -121,9 +124,13 @@ use bails::{AppBuilder, SessionKey};
 use serde::{Deserialize, Serialize};
 
 pub use field::{GRANT_SUFFIX, UploadField};
+pub use picker::{CHOSEN_EVENT, ChosenFile, Design, FILES_FIELD, FilePicker, MOST_CHOSEN};
+pub use progress::UploadProgressBar;
+pub use resource::{ReceivedFile, UPLOADED_EVENT, UploadToResourceField, cancel_upload, start_upload};
 pub use store::{DiskStore, UploadId, UploadRecord, UploadStore};
 pub use types::FileType;
 
+pub(crate) use self::picker::PICKER_CSS;
 use self::grant::Grant;
 
 /// An upload finished, the value of an [`UploadField`]: what the browser said of the file, and the type its content
