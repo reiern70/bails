@@ -153,6 +153,14 @@ pub(crate) static CODE_EDITOR_JS: Asset = Asset::new(
     include_bytes!("../modules/code-editor.js"),
 );
 
+/// `modules/rich-text-editor.js`: the rich text editors drawn by Tiptap 3 on ProseMirror, their toolbars, and the
+/// text and the state they send.
+pub(crate) static RICH_TEXT_EDITOR_JS: Asset = Asset::new(
+    "widgets/modules/rich-text-editor.js",
+    "text/javascript; charset=utf-8",
+    include_bytes!("../modules/rich-text-editor.js"),
+);
+
 /// `modules/popover.js`: the popovers shown in the top layer at their trigger, placed, and closed by their cross,
 /// Escape, a press outside or their trigger.
 pub(crate) static POPOVER_JS: Asset = Asset::new(
@@ -196,6 +204,7 @@ pub(crate) static ALL: &[&Asset] = &[
     &PALETTE_JS,
     &POPOVER_JS,
     &RESIZABLE_JS,
+    &RICH_TEXT_EDITOR_JS,
     &TABS_JS,
     &TREE_GRID_JS,
     &UPLOADER_JS,

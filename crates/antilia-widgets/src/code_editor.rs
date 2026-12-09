@@ -741,7 +741,7 @@ where
 }
 
 /// The version of an editor's element, which changes with its options, so an update writes it anew then only.
-fn version(json: &str) -> String {
+pub(crate) fn version(json: &str) -> String {
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(json.as_bytes());
     digest[..4].iter().map(|byte| format!("{byte:02x}")).collect()

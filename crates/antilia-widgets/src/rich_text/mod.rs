@@ -1,9 +1,10 @@
-//! Advanced Widgets' rich text: its features, the cleaning of their HTML on the server, and the view of a saved text
-//! (#422).
+//! Advanced Widgets' rich text: its features, its editor, the cleaning of their HTML on the server, and the view of a
+//! saved text (#422).
 
 #[cfg(feature = "ammonia")]
 mod ammonia_sanitizer;
 mod clean;
+mod editor;
 mod view;
 
 use std::collections::BTreeSet;
@@ -13,6 +14,10 @@ use serde::{Deserialize, Serialize};
 #[cfg(feature = "ammonia")]
 pub use ammonia_sanitizer::AmmoniaSanitizer;
 pub use clean::{CleanHtml, Cleaned, CleaningReport, HtmlPolicy, HtmlSanitizer, Values, is_safe_url, is_site_url};
+pub use editor::{
+    BLUR_EVENT, CHANGE_EVENT, FOCUS_EVENT, MOST_POSITION, REJECTED_TEXT, RICH_TEXT_EDITOR_MAX_LENGTH, RichTextCleaning,
+    RichTextEditor, RichTextEditorOptions, RichTextState, RichTextTool, SAVE_EVENT,
+};
 pub use view::RichTextView;
 
 /// What a rich text holds, each feature with the HTML it writes.

@@ -438,3 +438,84 @@ antilia-code-editor-unfolded-lines = Unfolded lines
 antilia-code-editor-to = to
 antilia-code-editor-diagnostics = Diagnostics
 antilia-code-editor-no-diagnostics = No diagnostics
+
+## The rich text editor (#422): its toolbars, their menus and forms, its count and its errors.
+
+# The names of the tools, which their titles show and screen readers read.
+antilia-rich-text-editor-tool-heading = Text style
+antilia-rich-text-editor-tool-bold = Bold
+antilia-rich-text-editor-tool-italic = Italic
+antilia-rich-text-editor-tool-underline = Underline
+antilia-rich-text-editor-tool-strike = Strikethrough
+antilia-rich-text-editor-tool-code = Code
+antilia-rich-text-editor-tool-superscript = Superscript
+antilia-rich-text-editor-tool-subscript = Subscript
+antilia-rich-text-editor-tool-text-color = Text color
+antilia-rich-text-editor-tool-text-background = Highlight color
+antilia-rich-text-editor-tool-link = Link
+antilia-rich-text-editor-tool-bullet-list = Bulleted list
+antilia-rich-text-editor-tool-ordered-list = Numbered list
+antilia-rich-text-editor-tool-task-list = Task list
+antilia-rich-text-editor-tool-blockquote = Quote
+antilia-rich-text-editor-tool-code-block = Code block
+antilia-rich-text-editor-tool-horizontal-rule = Horizontal line
+antilia-rich-text-editor-tool-table = Table
+antilia-rich-text-editor-tool-image = Image
+antilia-rich-text-editor-tool-align-left = Align left
+antilia-rich-text-editor-tool-align-center = Center
+antilia-rich-text-editor-tool-align-right = Align right
+antilia-rich-text-editor-tool-align-justify = Justify
+antilia-rich-text-editor-tool-clear-formatting = Clear formatting
+antilia-rich-text-editor-tool-undo = Undo
+antilia-rich-text-editor-tool-redo = Redo
+# The menu of the text style.
+antilia-rich-text-editor-paragraph = Paragraph
+antilia-rich-text-editor-heading = Heading { $level }
+# The menus of the colors.
+antilia-rich-text-editor-default-color = Default color
+antilia-rich-text-editor-no-background = No highlight
+antilia-rich-text-editor-color-gray = Gray
+antilia-rich-text-editor-color-brown = Brown
+antilia-rich-text-editor-color-red = Red
+antilia-rich-text-editor-color-orange = Orange
+antilia-rich-text-editor-color-yellow = Yellow
+antilia-rich-text-editor-color-lime = Lime
+antilia-rich-text-editor-color-green = Green
+antilia-rich-text-editor-color-teal = Teal
+antilia-rich-text-editor-color-cyan = Cyan
+antilia-rich-text-editor-color-blue = Blue
+antilia-rich-text-editor-color-indigo = Indigo
+antilia-rich-text-editor-color-purple = Purple
+antilia-rich-text-editor-color-pink = Pink
+# The menu of the table.
+antilia-rich-text-editor-table-insert = Insert table
+antilia-rich-text-editor-table-row-before = Insert row above
+antilia-rich-text-editor-table-row-after = Insert row below
+antilia-rich-text-editor-table-row-delete = Delete row
+antilia-rich-text-editor-table-column-before = Insert column before
+antilia-rich-text-editor-table-column-after = Insert column after
+antilia-rich-text-editor-table-column-delete = Delete column
+antilia-rich-text-editor-table-header-row = Header row
+antilia-rich-text-editor-table-delete = Delete table
+# The forms of a link and of an image.
+antilia-rich-text-editor-link-address = Address
+antilia-rich-text-editor-link-new-tab = Open in a new tab
+antilia-rich-text-editor-link-invalid = Links go to web or mail addresses only.
+antilia-rich-text-editor-link-remove = Remove link
+antilia-rich-text-editor-image-address = Image address
+antilia-rich-text-editor-image-text = Text for screen readers
+antilia-rich-text-editor-image-invalid = This image address is not allowed.
+antilia-rich-text-editor-image-remove = Remove image
+antilia-rich-text-editor-apply = Apply
+antilia-rich-text-editor-cancel = Cancel
+# The names of the toolbar and of the menu over a selection.
+antilia-rich-text-editor-toolbar = Formatting
+antilia-rich-text-editor-bubble = Formatting of the selection
+# The count below the text, its numbers filled in by the browser.
+antilia-rich-text-editor-count = Characters: { $characters } · Words: { $words }
+antilia-rich-text-editor-count-limit = Characters: { $characters } of { $limit } · Words: { $words }
+# The name of the checkbox of a task, its text filled in by the browser.
+antilia-rich-text-editor-task = Task: { $task }
+antilia-rich-text-editor-resize = Drag, or use the arrow keys, to resize the editor
+# A text refused, naming what the cleaning would take away.
+antilia-rich-text-editor-rejected = The text holds what the editor does not take: { $names }
