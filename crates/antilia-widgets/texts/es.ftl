@@ -179,6 +179,10 @@ antilia-tabs-all = Todas las pestañas
 antilia-tabs-close = Cerrar
 antilia-tabs-close-tab = Cerrar { $tab }
 
+antilia-tree-expand = Expandir
+antilia-tree-collapse = Contraer
+antilia-tree-empty = Nada que mostrar
+
 ## The menu (#113).
 
 # The accessible name of the menu bar, which a page names its own way for one menu.

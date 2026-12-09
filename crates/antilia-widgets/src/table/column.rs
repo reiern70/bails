@@ -277,7 +277,7 @@ impl<R> Column<R> {
     }
 
     /// The key of the text of its header, whose `bails:id` is `id`.
-    pub(super) fn header_key<'a>(&'a self, id: &'a str) -> &'a str {
+    pub(crate) fn header_key<'a>(&'a self, id: &'a str) -> &'a str {
         self.header.as_deref().unwrap_or(id)
     }
 
@@ -478,7 +478,7 @@ impl<R> Component<Headers<R>> for Column<R> {
 }
 
 /// Writes the edge of a header cell that resizes its column, labelled `label`.
-pub(super) fn write_resizer(out: &mut bails::HtmlWriter, label: &str) {
+pub(crate) fn write_resizer(out: &mut bails::HtmlWriter, label: &str) {
     out.markup("<span class=\"antilia-col-resizer\" role=\"separator\" aria-orientation=\"vertical\" tabindex=\"0\"");
     out.attribute("aria-label", label);
     out.attribute("title", label);

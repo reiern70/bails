@@ -1,0 +1,316 @@
+/*
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * The trees and tree grids: those rendered in the browser from JSON (tree.ts) and the Wicket
+ * Tree and TreeGrid, which render the same rows, toggles and icons on the server.
+ */
+.antilia-tree,
+.antilia-tree-grid {
+	--antilia-tree-indent: 1.4em;
+	color: var(--antilia-theme-text, CanvasText);
+}
+
+.antilia-tree-group {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+
+/* a row: the toggle of a folder, the icon and the content */
+.antilia-tree-row {
+	display: flex;
+	align-items: center;
+	gap: 0.35em;
+	min-height: 2em;
+	padding: 0.1em 0.5em 0.1em calc(0.25em + (var(--antilia-tree-level, 1) - 1) * var(--antilia-tree-indent));
+	border-radius: var(--antilia-look-radius, 6px);
+	cursor: pointer;
+	user-select: none;
+}
+
+.antilia-tree .antilia-tree-row:hover {
+	background: var(--antilia-theme-hover, rgba(0, 0, 0, 0.06));
+}
+
+.antilia-tree-toggle,
+.antilia-tree-icon {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 1.1em;
+	height: 1.1em;
+}
+
+.antilia-tree-toggle > * {
+	transition: transform 0.15s ease;
+}
+
+.antilia-tree-item[aria-expanded="true"] > .antilia-tree-row > .antilia-tree-toggle > *,
+.antilia-tree-item[aria-expanded="true"] > td > .antilia-tree-row > .antilia-tree-toggle > *,
+.antilia-tree-toggle--expanded > * {
+	transform: rotate(90deg);
+}
+
+html[dir="rtl"] .antilia-tree-toggle > * {
+	transform: scaleX(-1);
+}
+
+html[dir="rtl"] .antilia-tree-item[aria-expanded="true"] .antilia-tree-toggle > *,
+html[dir="rtl"] .antilia-tree-toggle--expanded > * {
+	transform: rotate(90deg);
+}
+
+.antilia-tree-toggle--loading > * {
+	display: none;
+}
+
+.antilia-tree-toggle--loading::before,
+.antilia-tree-status--loading::before {
+	content: "";
+	width: 0.85em;
+	height: 0.85em;
+	border: 2px solid var(--antilia-theme-border, GrayText);
+	border-top-color: var(--antilia-theme-primary, Highlight);
+	border-radius: 50%;
+	animation: antilia-tree-spin 0.8s linear infinite;
+}
+
+.antilia-tree-icon {
+	color: var(--antilia-theme-primary, #b45309);
+}
+
+.antilia-tree-item--leaf > .antilia-tree-row .antilia-tree-icon,
+.antilia-tree-item--leaf > .antilia-tree-grid-tree-cell .antilia-tree-icon,
+.antilia-tree-node--leaf .antilia-tree-icon {
+	color: var(--antilia-theme-text, GrayText);
+	opacity: 0.75;
+}
+
+.antilia-tree-content {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* the item of a node: focus and selection */
+.antilia-tree-item {
+	outline: none;
+}
+
+.antilia-tree-item:focus-visible > .antilia-tree-row,
+.antilia-tree-grid-row:focus-visible > td,
+.antilia-tree-node-button:focus-visible,
+.antilia-tree-junction:focus-visible {
+	outline: 2px solid var(--antilia-theme-accent, Highlight);
+	outline-offset: -2px;
+}
+
+.antilia-tree .antilia-tree-item--selected > .antilia-tree-row,
+.antilia-tree .antilia-tree-node--selected .antilia-tree-row {
+	background: var(--antilia-theme-selected, rgba(37, 99, 235, 0.14));
+	font-weight: 600;
+}
+
+.antilia-tree-status {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.6em;
+	padding: 0.75em;
+	color: var(--antilia-theme-text, GrayText);
+	opacity: 0.8;
+}
+
+.antilia-tree-status[hidden] {
+	display: none;
+}
+
+/* a tree or a tree grid of a height scrolls itself, with the slim scroll bars of the core */
+.antilia-tree--scrolling {
+	overflow: auto;
+	overscroll-behavior: contain;
+}
+
+/*
+ * columns stretching the table widen a tree grid of a height, its scroll bars too, as they widen
+ * any table: it scrolls its rows, never sideways
+ */
+.antilia-tree--scrolling:has(> table.antilia-resizable-columns-stretch) {
+	overflow-x: hidden;
+	width: max-content;
+}
+
+.antilia-scrollbar:has(> .antilia-tree--scrolling > table.antilia-resizable-columns-stretch) {
+	width: max-content;
+}
+
+/*
+ * the table fills the width it is given while its columns are laid out, as the JSON grid does,
+ * then keeps the widths of its columns: a tree grid next to it widening the page does not widen it
+ */
+.antilia-tree--scrolling:has(> table.antilia-resizable-columns-stretch:not(.antilia-resizable-columns-laid-out)),
+.antilia-scrollbar:has(> .antilia-tree--scrolling > table.antilia-resizable-columns-stretch:not(.antilia-resizable-columns-laid-out)),
+.antilia-tree--scrolling > table.antilia-resizable-columns-stretch:not(.antilia-resizable-columns-laid-out) {
+	min-width: 100%;
+}
+
+/* tree grids */
+.antilia-tree-grid {
+	overflow-x: auto;
+}
+
+/* the head of a tree grid of a height stays in place above the rows scrolling */
+.antilia-tree-grid.antilia-tree--scrolling thead th {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	background: var(--antilia-theme-toolbar, Canvas);
+}
+
+.antilia-tree-grid table,
+table.antilia-tree-grid-grid {
+	width: 100%;
+	border-collapse: collapse;
+	border-spacing: 0;
+}
+
+.antilia-tree-grid th {
+	padding: 0.55em 0.75em;
+	border-bottom: 2px solid var(--antilia-theme-border, ButtonBorder);
+	background: var(--antilia-theme-toolbar, transparent);
+	text-align: start;
+	font-weight: 600;
+	white-space: nowrap;
+}
+
+.antilia-tree-grid td {
+	padding: 0.15em 0.75em;
+	border-bottom: 1px solid var(--antilia-theme-border, rgba(0, 0, 0, 0.12));
+	white-space: nowrap;
+}
+
+.antilia-tree-grid td.antilia-tree-grid-tree-cell,
+.antilia-tree-grid td.tree {
+	padding-inline-start: 0.25em;
+	width: 45%;
+}
+
+.antilia-tree-grid tbody tr {
+	cursor: pointer;
+}
+
+.antilia-tree-grid tbody tr:hover {
+	background: var(--antilia-theme-hover, rgba(0, 0, 0, 0.06));
+}
+
+.antilia-tree-grid .antilia-tree-row {
+	padding-inline-end: 0;
+	border-radius: 0;
+}
+
+.antilia-tree-grid tbody tr.antilia-tree-item--selected,
+.antilia-tree-grid tbody tr.antilia-tree-node--selected {
+	background: var(--antilia-theme-selected, rgba(37, 99, 235, 0.14));
+}
+
+.antilia-tree-grid tr.antilia-tree-item--selected > td > .antilia-tree-row,
+.antilia-tree-grid tr.antilia-tree-node--selected .antilia-tree-row {
+	background: transparent;
+}
+
+.antilia-tree-grid tr.antilia-tree-item--selected .antilia-tree-content,
+.antilia-tree-grid tr.antilia-tree-node--selected .antilia-tree-content {
+	font-weight: 600;
+}
+
+.antilia-tree-grid .antilia-tree-number {
+	text-align: end;
+	font-variant-numeric: tabular-nums;
+}
+
+/*
+ * The Wicket Tree and TreeGrid: the nested subtrees of wicket-extensions indent by the level
+ * of their rows, the junction and the label are buttons.
+ */
+.antilia-tree .tree-branch,
+.antilia-tree-grid .tree-branch {
+	margin: 0;
+	padding: 0;
+}
+
+.antilia-tree .tree-subtree,
+.antilia-tree-grid .tree-subtree {
+	margin: 0 0 0 var(--antilia-tree-indent);
+	padding: 0;
+}
+
+html[dir="rtl"] .antilia-tree .tree-subtree,
+html[dir="rtl"] .antilia-tree-grid .tree-subtree {
+	margin: 0 var(--antilia-tree-indent) 0 0;
+}
+
+.antilia-tree-junction,
+.antilia-tree-node-button {
+	display: inline-flex;
+	align-items: center;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	text-align: start;
+	cursor: pointer;
+}
+
+.antilia-tree-junction {
+	justify-content: center;
+	width: 1.1em;
+	height: 1.1em;
+	border-radius: var(--antilia-look-radius, 4px);
+}
+
+.antilia-tree-junction--none {
+	visibility: hidden;
+}
+
+.antilia-tree-node-button {
+	flex: 1 1 auto;
+	min-width: 0;
+	gap: 0.35em;
+	border-radius: var(--antilia-look-radius, 4px);
+}
+
+.antilia-tree-node-button .antilia-tree-content {
+	flex: 1 1 auto;
+}
+
+@keyframes antilia-tree-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.antilia-tree-toggle > * {
+		transition: none;
+	}
+
+	.antilia-tree-toggle--loading::before,
+	.antilia-tree-status--loading::before {
+		animation-duration: 2.4s;
+	}
+}

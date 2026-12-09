@@ -1,0 +1,895 @@
+//! The tree grid of Advanced Widgets (#416), rendered on the server (#229): a tree whose rows have columns, in the
+//! markup Advanced Widgets' `tree.css` draws.
+//!
+//! A [`TreeProvider`] gives the roots of the tree and the children of a node, read as the grid renders: the rows of
+//! a branch's children follow its own row once it is open, and only then are they read. A [`TreeGridState`], which
+//! the grid reaches through a lens, keeps the branches open, the row selected and the widths of the columns.
+//!
+//! # Columns
+//!
+//! The grid's columns are written in its HTML as an [`AntiliaTable`](crate::table::AntiliaTable)'s are, each an
+//! element with a `bails:id` of its own whose content is the template of its cells: `{{name}}` is the node's field
+//! `name`, escaped, `{{{html}}}` the field as it is, `{{@key}}` the node's key and `{{@level}}` its level, 1 for a
+//! root. The first column, or the one [`tree_column`](TreeGrid::tree_column) names, holds the tree: the toggle of a
+//! branch, the node's icon and its content.
+//!
+//! ```html
+//! <div bails:id="taxa">
+//!   <td bails:id="name">{{name}}</td>
+//!   <td bails:id="rank">{{rank}}</td>
+//! </div>
+//! ```
+//!
+//! # Events
+//!
+//! A branch's toggle sends the grid's event [`TOGGLE_EVENT`] and a row the event [`SELECT_EVENT`], each with the
+//! node's key in [`KEY_FIELD`]; without JavaScript, both are links. The grid finds the node among the rows it shows,
+//! never from the key alone, and refuses a node it does not show, a leaf's toggle, and the selection of a branch
+//! unless [`select_branches`](TreeGrid::select_branches) lets it. Its module moves the focus among the rows by the
+//! keys of a WAI-ARIA tree grid, and its columns are resized as a table's are.
+
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::fmt;
+use std::sync::Arc;
+
+use bails::asset::Asset;
+use bails::markup::Node;
+use bails::{
+    BoxFuture, Component, EachChild, Error, ErrorKind, Event, EventContext, Head, HtmlWriter, Lens, Markup,
+    RenderContext, Result, TrustedHtml, WithChildren,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::Icon;
+use crate::table::column::write_resizer;
+use crate::table::template::fill;
+use crate::table::{Column, MIN_WIDTH, MOST_WIDTH, RESIZE_COLUMNS_ACTION, Resizing};
+use crate::{assets, modules};
+
+/// The event a branch's toggle sends, with [`KEY_FIELD`].
+pub const TOGGLE_EVENT: &str = "toggle";
+
+/// The event a row sends when the user selects it, with [`KEY_FIELD`].
+pub const SELECT_EVENT: &str = "select";
+
+/// The field of a node's key.
+pub const KEY_FIELD: &str = "key";
+
+/// The event of the columns' widths, the table's ([`RESIZE_COLUMNS_ACTION`]).
+const ACTION_EVENT: &str = "action";
+
+/// The most bytes a node's key has.
+pub const MOST_KEY: usize = 200;
+
+/// The most branches a grid keeps open.
+pub const MOST_OPEN: usize = 1000;
+
+/// The most rows a grid shows.
+pub const MOST_ROWS: usize = 5000;
+
+/// The deepest level a grid shows.
+pub const MOST_LEVEL: usize = 64;
+
+/// The attribute of a grid's element, which its module finds it by.
+const GRID_ATTRIBUTE: &str = "data-antilia-tree-grid";
+
+/// The attribute of a grid's height in pixels, which its module sets.
+const HEIGHT_ATTRIBUTE: &str = "data-antilia-height";
+
+/// The attribute of a table whose columns the columns' module resizes.
+const COLUMNS_ATTRIBUTE: &str = "data-antilia-columns";
+
+/// The class of the cells of the column holding the tree.
+const TREE_CELL: &str = "antilia-tree-grid-tree-cell";
+
+/// The grid's style sheet, `tree_grid.css`, this crate's own: the indent of each level without JavaScript and its
+/// links, drawn as Advanced Widgets' tree draws its rows.
+pub(crate) static TREE_GRID_CSS: Asset = Asset::new(
+    "widgets/tree-grid.css",
+    "text/css; charset=utf-8",
+    include_bytes!("tree_grid.css"),
+);
+
+/// What a [`TreeGrid`] shows, read for the page's state `S` as the grid renders and as it handles an event.
+pub trait TreeProvider<S>: Send + Sync {
+    /// A node, whose fields its columns' templates write.
+    type Node: Serialize;
+
+    /// The roots of the tree.
+    fn roots(&self, state: &S) -> Result<Vec<Self::Node>>;
+
+    /// The children of a branch, read once it is open.
+    fn children(&self, state: &S, node: &Self::Node) -> Result<Vec<Self::Node>>;
+
+    /// Whether a node is a branch, which has children, or a leaf.
+    fn has_children(&self, state: &S, node: &Self::Node) -> bool;
+
+    /// The key of a node, unique in the tree, of at most [`MOST_KEY`] bytes.
+    fn key(&self, node: &Self::Node) -> String;
+}
+
+/// What a [`TreeGrid`] keeps in the page's state: the branches open, the row selected and the widths of the
+/// columns the user resized, by their ids.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TreeGridState {
+    #[serde(default)]
+    expanded: BTreeSet<String>,
+    #[serde(default)]
+    selected: Option<String>,
+    #[serde(default)]
+    widths: BTreeMap<String, u32>,
+}
+
+impl TreeGridState {
+    /// A state whose branches `keys` are open.
+    pub fn expanded<K: Into<String>>(keys: impl IntoIterator<Item = K>) -> Self {
+        Self {
+            expanded: keys.into_iter().map(Into::into).collect(),
+            ..Self::default()
+        }
+    }
+
+    /// Whether the branch `key` is open.
+    pub fn is_expanded(&self, key: &str) -> bool {
+        self.expanded.contains(key)
+    }
+
+    /// Opens the branch `key`.
+    pub fn expand(&mut self, key: impl Into<String>) {
+        self.expanded.insert(key.into());
+    }
+
+    /// Closes the branch `key`.
+    pub fn collapse(&mut self, key: &str) {
+        self.expanded.remove(key);
+    }
+
+    /// The key of the row selected.
+    pub fn selected(&self) -> Option<&str> {
+        self.selected.as_deref()
+    }
+
+    /// Selects the row `key`, or none.
+    pub fn select(&mut self, key: Option<String>) {
+        self.selected = key;
+    }
+
+    /// The widths the user gave the columns, in pixels, by their ids.
+    pub fn widths(&self) -> &BTreeMap<String, u32> {
+        &self.widths
+    }
+}
+
+/// The icons of a tree's rows: the toggle of a branch, which turns as it opens, a branch closed and open, and a leaf.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TreeIcons {
+    /// The toggle of a branch.
+    pub toggle: Icon,
+    /// A branch closed.
+    pub folder: Icon,
+    /// A branch open.
+    pub folder_open: Icon,
+    /// A leaf.
+    pub leaf: Icon,
+}
+
+macro_rules! tree_svg {
+    ($width:literal, $($path:literal),+) => {
+        Icon::svg(concat!(
+            r#"<svg viewBox="0 0 24 24" width="1em" height="1em" aria-hidden="true" focusable="false" fill="none" "#,
+            r#"stroke="currentColor" stroke-width=""#, $width, r#"" stroke-linecap="round" stroke-linejoin="round">"#,
+            $($path,)+
+            "</svg>"
+        ))
+    };
+}
+
+impl TreeIcons {
+    /// The icons Advanced Widgets' trees have of their own.
+    pub const BUILT_IN: Self = Self {
+        toggle: tree_svg!("2.5", r#"<path d="M9 6l6 6-6 6"/>"#),
+        folder: tree_svg!(
+            "2",
+            r#"<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v8.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/>"#
+        ),
+        folder_open: tree_svg!(
+            "2",
+            r#"<path d="M3 17.5v-11A1.5 1.5 0 0 1 4.5 5H9l2 2.5h7A1.5 1.5 0 0 1 19.5 9v1.5"/>"#,
+            r#"<path d="M3 17.5l2.6-6.1A1.5 1.5 0 0 1 7 10.5h13.2a1 1 0 0 1 .9 1.4l-2.6 6.2a1.5 1.5 0 0 1-1.4.9H4.5A1.5 1.5 0 0 1 3 17.5z"/>"#
+        ),
+        leaf: tree_svg!(
+            "2",
+            r#"<path d="M6 3h8l4 4v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/>"#,
+            r#"<path d="M14 3v4h4M8.5 12h7M8.5 16h7"/>"#
+        ),
+    };
+}
+
+impl Default for TreeIcons {
+    fn default() -> Self {
+        Self::BUILT_IN
+    }
+}
+
+type SelectHandler<S, N> = Arc<dyn Fn(&mut S, &N, &mut EventContext<'_>) + Send + Sync>;
+
+/// The tree grid: see the [module](self).
+pub struct TreeGrid<S, P: TreeProvider<S>, L, C = ()> {
+    state: L,
+    provider: P,
+    columns: C,
+    tree_column: Option<Cow<'static, str>>,
+    label: Option<Cow<'static, str>>,
+    select_branches: bool,
+    height: Option<u32>,
+    resizing: Option<Resizing>,
+    icons: Box<dyn Fn(&S) -> TreeIcons + Send + Sync>,
+    on_select: Option<SelectHandler<S, P::Node>>,
+}
+
+impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>> TreeGrid<S, P, L> {
+    /// A grid of the nodes `provider` gives, which keeps what it shows in the [`TreeGridState`] `state` reaches.
+    pub fn new(state: L, provider: P) -> Self {
+        Self {
+            state,
+            provider,
+            columns: (),
+            tree_column: None,
+            label: None,
+            select_branches: false,
+            height: None,
+            resizing: None,
+            icons: Box::new(|_| TreeIcons::BUILT_IN),
+            on_select: None,
+        }
+    }
+}
+
+impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Column<P::Node>>> TreeGrid<S, P, L, C> {
+    /// The same grid with the columns of its HTML, the struct the `#[template]` macro writes for its element, whose
+    /// fields are [`Column`]s of its nodes.
+    pub fn columns<D>(self, columns: D) -> TreeGrid<S, P, L, D> {
+        TreeGrid {
+            state: self.state,
+            provider: self.provider,
+            columns,
+            tree_column: self.tree_column,
+            label: self.label,
+            select_branches: self.select_branches,
+            height: self.height,
+            resizing: self.resizing,
+            icons: self.icons,
+            on_select: self.on_select,
+        }
+    }
+
+    /// The column at `id` in the grid's HTML.
+    fn column(&self, id: &str) -> Option<&Column<P::Node>> {
+        let mut found = None;
+        self.columns.each_child(&mut |own, column| {
+            if own == id {
+                found = Some(column);
+            }
+        });
+        found
+    }
+
+    /// The same grid, whose tree is in its column `id` rather than its first.
+    pub fn tree_column(mut self, id: impl Into<Cow<'static, str>>) -> Self {
+        self.tree_column = Some(id.into());
+        self
+    }
+
+    /// The same grid, labelled by its text `key` for assistive technologies.
+    pub fn label(mut self, key: impl Into<Cow<'static, str>>) -> Self {
+        self.label = Some(key.into());
+        self
+    }
+
+    /// The same grid, whose branches are selected too, not its leaves alone.
+    pub fn select_branches(mut self) -> Self {
+        self.select_branches = true;
+        self
+    }
+
+    /// The same grid, `pixels` high, whose rows scroll under its head.
+    pub fn height(mut self, pixels: u32) -> Self {
+        self.height = Some(pixels.min(MOST_WIDTH));
+        self
+    }
+
+    /// The same grid, whose columns the user resizes as `resizing` says, or not.
+    pub fn resizable(mut self, resizing: Option<Resizing>) -> Self {
+        self.resizing = resizing;
+        self
+    }
+
+    /// The same grid with the icons `icons` gives for the state.
+    pub fn icons(mut self, icons: impl Fn(&S) -> TreeIcons + Send + Sync + 'static) -> Self {
+        self.icons = Box::new(icons);
+        self
+    }
+
+    /// The same grid, which runs `handler` with the node the user selected, once the state keeps it.
+    pub fn on_select(
+        mut self,
+        handler: impl Fn(&mut S, &P::Node, &mut EventContext<'_>) + Send + Sync + 'static,
+    ) -> Self {
+        self.on_select = Some(Arc::new(handler));
+        self
+    }
+
+    fn grid<'s>(&self, state: &'s S) -> Result<&'s TreeGridState> {
+        self.state
+            .get(state)
+            .ok_or_else(|| Error::new(ErrorKind::Internal, "the state of the tree grid is not there"))
+    }
+
+    /// The rows the grid shows: each root and, after each branch open, its children's.
+    fn rows(&self, state: &S, grid: &TreeGridState) -> Result<Vec<Row<P::Node>>> {
+        let mut rows = Vec::new();
+        let mut seen = HashSet::new();
+        self.walk(state, grid, self.provider.roots(state)?, 1, &mut seen, &mut rows)?;
+        Ok(rows)
+    }
+
+    fn walk(
+        &self,
+        state: &S,
+        grid: &TreeGridState,
+        nodes: Vec<P::Node>,
+        level: usize,
+        seen: &mut HashSet<String>,
+        rows: &mut Vec<Row<P::Node>>,
+    ) -> Result<()> {
+        for node in nodes {
+            if rows.len() >= MOST_ROWS {
+                break;
+            }
+            let key = self.provider.key(&node);
+            if key.len() > MOST_KEY || !seen.insert(key.clone()) {
+                continue;
+            }
+            let branch = self.provider.has_children(state, &node);
+            let expanded = branch && level < MOST_LEVEL && grid.expanded.contains(&key);
+            let children = if expanded {
+                self.provider.children(state, &node)?
+            } else {
+                Vec::new()
+            };
+            rows.push(Row {
+                node,
+                key,
+                level,
+                branch,
+                expanded,
+            });
+            if expanded {
+                self.walk(state, grid, children, level + 1, seen, rows)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn is_selectable(&self, row: &Row<P::Node>) -> bool {
+        self.select_branches || !row.branch
+    }
+
+    /// The columns of the grid's HTML, in its order: their ids, templates and classes.
+    fn cells<'m>(&'m self, markup: &'m Markup, cx: &RenderContext<'_>) -> Result<Vec<Cell<'m, P::Node>>> {
+        let mut cells = Vec::new();
+        for node in markup.body() {
+            let child = match node {
+                Node::Child(child) => *child,
+                Node::Text(text) if text.trim().is_empty() => continue,
+                _ => {
+                    return Err(Error::new(
+                        ErrorKind::Internal,
+                        format!(
+                            "the HTML of the tree grid at {} holds something else than its columns, elements with a \
+                             `bails:id`",
+                            markup.location()
+                        ),
+                    ));
+                }
+            };
+            let column = self.column(child.id()).ok_or_else(|| {
+                Error::new(
+                    ErrorKind::Internal,
+                    format!(
+                        "the tree grid has no column `{}`, which its HTML has at {}",
+                        child.id(),
+                        child.location()
+                    ),
+                )
+            })?;
+            cells.push(Cell {
+                id: child.id(),
+                column,
+                template: crate::table::template(child, cx)?,
+                css_class: child.element().and_then(|element| element.attribute("class")),
+                tree: false,
+            });
+        }
+        let tree = match &self.tree_column {
+            Some(id) => cells.iter().position(|cell| cell.id == id).ok_or_else(|| {
+                Error::new(
+                    ErrorKind::Internal,
+                    format!(
+                        "the HTML of the tree grid at {} has no column `{id}` for its tree",
+                        markup.location()
+                    ),
+                )
+            })?,
+            None if cells.is_empty() => {
+                return Err(Error::new(
+                    ErrorKind::Internal,
+                    format!("the HTML of the tree grid at {} has no columns", markup.location()),
+                ));
+            }
+            None => 0,
+        };
+        cells[tree].tree = true;
+        Ok(cells)
+    }
+
+    fn write_head(&self, cells: &[Cell<'_, P::Node>], grid: &TreeGridState, cx: &mut RenderContext<'_>) -> Result<()> {
+        let resize = match self.resizing {
+            Some(_) => Some(cx.text("antilia-table-resize-column")?),
+            None => None,
+        };
+        let headers = cells
+            .iter()
+            .map(|cell| cx.text(cell.column.header_key(cell.id)))
+            .collect::<Result<Vec<_>>>()?;
+        let out = cx.out();
+        if self.resizing.is_some() && cells.iter().any(|cell| grid.widths.contains_key(cell.id)) {
+            out.markup("<colgroup class=\"ant-data-table-colgroup\">");
+            for cell in cells {
+                out.markup("<col");
+                if let Some(width) = grid.widths.get(cell.id) {
+                    out.attribute("data-dt-width", &width.to_string());
+                }
+                out.markup(">");
+            }
+            out.markup("</colgroup>");
+        }
+        out.markup("<thead><tr class=\"ant-data-table-headers\">");
+        let last = cells.len() - 1;
+        for (index, (cell, header)) in cells.iter().zip(headers).enumerate() {
+            out.markup("<th scope=\"col\"");
+            write_class(out, cell);
+            out.attribute("data-dt-column-id", cell.id);
+            out.markup(">");
+            out.text(&header);
+            if let Some(label) = &resize
+                && (self.resizing == Some(Resizing::Stretch) || index < last)
+                && cell.column.is_resizable()
+            {
+                write_resizer(out, label);
+            }
+            out.markup("</th>");
+        }
+        out.markup("</tr></thead>");
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn write_row(
+        &self,
+        row: &Row<P::Node>,
+        cells: &[Cell<'_, P::Node>],
+        grid: &TreeGridState,
+        icons: &TreeIcons,
+        texts: &Texts,
+        focused: bool,
+        cx: &mut RenderContext<'_>,
+    ) -> Result<()> {
+        let data = serde_json::to_value(&row.node)
+            .map_err(|error| Error::new(ErrorKind::Internal, format!("a node of the tree grid: {error}")))?;
+        let meta = json!({ "key": row.key, "level": row.level });
+        let enabled = cx.is_enabled();
+        let selectable = self.is_selectable(row);
+        let selected = selectable && grid.selected.as_deref() == Some(row.key.as_str());
+        let toggle = (enabled && row.branch).then(|| cx.link_url(&link_event(TOGGLE_EVENT, &row.key)));
+        let select = (enabled && selectable).then(|| cx.link_url(&link_event(SELECT_EVENT, &row.key)));
+        let out = cx.out();
+        let mut class = String::from("antilia-tree-item antilia-tree-grid-row");
+        if !row.branch {
+            class.push_str(" antilia-tree-item--leaf");
+        }
+        if selected {
+            class.push_str(" antilia-tree-item--selected");
+        }
+        out.markup("<tr");
+        out.attribute("class", &class);
+        out.markup(" role=\"row\"");
+        out.attribute("data-key", &row.key);
+        out.attribute("aria-level", &row.level.to_string());
+        if row.branch {
+            out.attribute("aria-expanded", if row.expanded { "true" } else { "false" });
+        }
+        if selectable {
+            out.attribute("aria-selected", if selected { "true" } else { "false" });
+        }
+        out.attribute("tabindex", if focused { "0" } else { "-1" });
+        out.markup(">");
+        for cell in cells {
+            out.markup("<td role=\"gridcell\"");
+            write_class(out, cell);
+            out.markup(">");
+            let content = TrustedHtml::trust(fill(&cell.template, &data, &meta));
+            if cell.tree {
+                write_tree_cell(out, row, icons, texts, toggle.as_deref(), select.as_deref(), &content);
+            } else {
+                out.trusted(&content);
+            }
+            out.markup("</td>");
+        }
+        out.markup("</tr>");
+        Ok(())
+    }
+
+    /// The row an event names by its key, among those the grid shows.
+    fn shown(&self, key: &str, state: &S) -> Result<Row<P::Node>> {
+        let refused = || Error::new(ErrorKind::BadRequest, "the tree grid shows no such node");
+        if key.is_empty() || key.len() > MOST_KEY {
+            return Err(refused());
+        }
+        let grid = self.grid(state)?;
+        self.rows(state, grid)?
+            .into_iter()
+            .find(|row| row.key == key)
+            .ok_or_else(refused)
+    }
+
+    fn handle(&self, event: &Event, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
+        let (name, key) = requested(event, cx)?;
+        if name == ACTION_EVENT {
+            return self.resize(state, cx);
+        }
+        let row = self.shown(&key, state)?;
+        let grid = self
+            .state
+            .get_mut(state)
+            .ok_or_else(|| Error::new(ErrorKind::Internal, "the state of the tree grid is not there"))?;
+        if name == TOGGLE_EVENT {
+            if !row.branch {
+                return Err(Error::new(
+                    ErrorKind::BadRequest,
+                    "a leaf of the tree grid has no toggle",
+                ));
+            }
+            if row.expanded {
+                grid.expanded.remove(&key);
+            } else if grid.expanded.len() >= MOST_OPEN {
+                return Err(Error::new(
+                    ErrorKind::BadRequest,
+                    "the tree grid has too many branches open",
+                ));
+            } else {
+                grid.expanded.insert(key);
+            }
+        } else {
+            if !self.is_selectable(&row) {
+                return Err(Error::new(
+                    ErrorKind::BadRequest,
+                    "the tree grid does not select its branches",
+                ));
+            }
+            grid.selected = Some(key);
+        }
+        cx.keep_page();
+        let path = cx.path().to_string();
+        cx.add(path);
+        if name == SELECT_EVENT
+            && let Some(handler) = &self.on_select
+        {
+            handler(state, &row.node, cx);
+        }
+        Ok(())
+    }
+
+    fn resize(&self, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
+        let refused = || Error::new(ErrorKind::BadRequest, "the tree grid has no such widths of columns");
+        if self.resizing.is_none() || cx.param::<String>("action")?.as_deref() != Some(RESIZE_COLUMNS_ACTION) {
+            return Err(refused());
+        }
+        let value = cx.param::<String>("value")?.unwrap_or_default();
+        let mut widths = BTreeMap::new();
+        for pair in value.split(',').filter(|pair| !pair.is_empty()) {
+            let (id, pixels) = pair.split_once(':').ok_or_else(refused)?;
+            if self.column(id).is_none() {
+                return Err(refused());
+            }
+            let pixels = pixels
+                .parse::<u32>()
+                .ok()
+                .filter(|pixels| (1..=MOST_WIDTH).contains(pixels))
+                .ok_or_else(refused)?;
+            widths.insert(id.to_owned(), pixels);
+        }
+        let grid = self
+            .state
+            .get_mut(state)
+            .ok_or_else(|| Error::new(ErrorKind::Internal, "the state of the tree grid is not there"))?;
+        grid.widths.extend(widths);
+        cx.keep_page();
+        Ok(())
+    }
+}
+
+/// A row the grid shows.
+struct Row<N> {
+    node: N,
+    key: String,
+    level: usize,
+    branch: bool,
+    expanded: bool,
+}
+
+/// A column of the grid's HTML.
+struct Cell<'m, N> {
+    id: &'m str,
+    column: &'m Column<N>,
+    template: String,
+    css_class: Option<&'static str>,
+    tree: bool,
+}
+
+/// The texts of a branch's toggle.
+struct Texts {
+    expand: String,
+    collapse: String,
+}
+
+fn write_class<N>(out: &mut HtmlWriter, cell: &Cell<'_, N>) {
+    let class = match (cell.tree, cell.css_class) {
+        (true, Some(class)) => Cow::Owned(format!("{TREE_CELL} {class}")),
+        (true, None) => Cow::Borrowed(TREE_CELL),
+        (false, Some(class)) => Cow::Borrowed(class),
+        (false, None) => return,
+    };
+    out.attribute("class", &class);
+}
+
+/// Writes the cell holding the tree: the toggle of a branch, a link without JavaScript, the node's icon and its
+/// content, a link that selects it.
+fn write_tree_cell<N>(
+    out: &mut HtmlWriter,
+    row: &Row<N>,
+    icons: &TreeIcons,
+    texts: &Texts,
+    toggle: Option<&str>,
+    select: Option<&str>,
+    content: &TrustedHtml,
+) {
+    out.markup("<div class=\"antilia-tree-row\">");
+    match toggle {
+        Some(url) => {
+            out.markup("<a class=\"antilia-tree-toggle\"");
+            out.attribute("href", url);
+            out.attribute("aria-label", if row.expanded { &texts.collapse } else { &texts.expand });
+            out.markup(">");
+            icons.toggle.write(out);
+            out.markup("</a>");
+        }
+        None if row.branch => {
+            out.markup("<span class=\"antilia-tree-toggle\" aria-hidden=\"true\">");
+            icons.toggle.write(out);
+            out.markup("</span>");
+        }
+        None => out.markup("<span class=\"antilia-tree-toggle\" aria-hidden=\"true\"></span>"),
+    }
+    out.markup("<span class=\"antilia-tree-icon\" aria-hidden=\"true\">");
+    match (row.branch, row.expanded) {
+        (false, _) => icons.leaf.write(out),
+        (true, false) => icons.folder.write(out),
+        (true, true) => icons.folder_open.write(out),
+    }
+    out.markup("</span>");
+    match select {
+        Some(url) => {
+            out.markup("<a class=\"antilia-tree-content\"");
+            out.attribute("href", url);
+            out.markup(">");
+            out.trusted(content);
+            out.markup("</a>");
+        }
+        None => {
+            out.markup("<span class=\"antilia-tree-content\">");
+            out.trusted(content);
+            out.markup("</span>");
+        }
+    }
+    out.markup("</div>");
+}
+
+/// The name of the event a link of the grid sends without JavaScript: `<event>-<key>`, the key in the hexadecimal
+/// digits of its bytes, as an event's name holds letters, digits and `-` alone.
+fn link_event(event: &str, key: &str) -> String {
+    let mut name = String::with_capacity(event.len() + 1 + 2 * key.len());
+    name.push_str(event);
+    name.push('-');
+    for byte in key.bytes() {
+        name.push_str(&format!("{byte:02x}"));
+    }
+    name
+}
+
+/// The event `event` is, toggle, select or the columns' widths, and the key it names; an error of kind
+/// [`BadRequest`](ErrorKind::BadRequest) for an event the grid does not take.
+fn requested(event: &Event, cx: &EventContext<'_>) -> Result<(&'static str, String)> {
+    let refused = || {
+        Error::new(
+            ErrorKind::BadRequest,
+            format!("the tree grid takes no `{}` events", event.name()),
+        )
+    };
+    let name = event.name();
+    for known in [TOGGLE_EVENT, SELECT_EVENT] {
+        if name == known {
+            let key = cx
+                .param::<String>(KEY_FIELD)?
+                .ok_or_else(|| Error::new(ErrorKind::BadRequest, format!("a {known} has no `{KEY_FIELD}`")))?;
+            return Ok((known, key));
+        }
+        if let Some(hex) = name.strip_prefix(known).and_then(|rest| rest.strip_prefix('-')) {
+            return Ok((known, decode(hex).ok_or_else(refused)?));
+        }
+    }
+    if name == ACTION_EVENT {
+        return Ok((ACTION_EVENT, String::new()));
+    }
+    Err(refused())
+}
+
+fn decode(hex: &str) -> Option<String> {
+    if hex.is_empty() || !hex.len().is_multiple_of(2) || hex.len() > 2 * MOST_KEY {
+        return None;
+    }
+    let bytes = (0..hex.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(hex.get(at..at + 2)?, 16).ok())
+        .collect::<Option<Vec<_>>>()?;
+    String::from_utf8(bytes).ok()
+}
+
+impl<S, P, L, C> Component<S> for TreeGrid<S, P, L, C>
+where
+    S: Send + Sync,
+    P: TreeProvider<S>,
+    L: Lens<S, Target = TreeGridState>,
+    C: EachChild<Column<P::Node>> + Send + Sync,
+{
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        if cx.markup_id(markup).is_none() || markup.element().is_none() {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!("a TreeGrid needs an element of its own, at {}", markup.location()),
+            ));
+        }
+        let grid = self.grid(state)?;
+        let cells = self.cells(markup, cx)?;
+        let rows = self.rows(state, grid)?;
+        let icons = (self.icons)(state);
+        let texts = Texts {
+            expand: cx.text("antilia-tree-expand")?,
+            collapse: cx.text("antilia-tree-collapse")?,
+        };
+        let label = self.label.as_deref().map(|key| cx.text(key)).transpose()?;
+        let empty = rows.is_empty().then(|| cx.text("antilia-tree-empty")).transpose()?;
+        cx.append_attribute("class", "antilia-tree-grid", " ");
+        cx.set_attribute(GRID_ATTRIBUTE, "");
+        if let Some(height) = self.height {
+            cx.append_attribute("class", "antilia-tree--scrolling", " ");
+            cx.set_attribute(HEIGHT_ATTRIBUTE, &height.to_string());
+        }
+        if cx.is_enabled() {
+            let mut events = vec![TOGGLE_EVENT, SELECT_EVENT];
+            if self.resizing.is_some() {
+                events.push(ACTION_EVENT);
+            }
+            for event in events {
+                let url = cx.event_url(event);
+                cx.set_attribute(format!("{}{event}", bails::ajax::EVENT_ATTRIBUTE_PREFIX), &url);
+            }
+        }
+        cx.open_tag(markup);
+        let out = cx.out();
+        out.markup("<table");
+        let mut class = String::from("antilia-tree-grid-grid");
+        if self.resizing.is_some() {
+            class.push_str(" antilia-resizable-columns");
+        }
+        out.attribute("class", &class);
+        out.markup(" role=\"treegrid\"");
+        if let Some(label) = &label {
+            out.attribute("aria-label", label);
+        }
+        if let Some(resizing) = self.resizing {
+            out.attribute(COLUMNS_ATTRIBUTE, "");
+            out.attribute("data-dt-resize", resizing.name());
+            out.attribute("data-dt-min-width", &MIN_WIDTH.to_string());
+        }
+        out.markup(">");
+        self.write_head(&cells, grid, cx)?;
+        cx.out().markup("<tbody>");
+        let focused = rows
+            .iter()
+            .position(|row| self.is_selectable(row) && grid.selected.as_deref() == Some(row.key.as_str()))
+            .unwrap_or(0);
+        for (index, row) in rows.iter().enumerate() {
+            self.write_row(row, &cells, grid, &icons, &texts, index == focused, cx)?;
+        }
+        if let Some(empty) = empty {
+            let out = cx.out();
+            out.markup("<tr class=\"antilia-tree-grid-empty\"><td");
+            out.attribute("colspan", &cells.len().to_string());
+            out.markup(">");
+            out.text(&empty);
+            out.markup("</td></tr>");
+        }
+        cx.out().markup("</tbody></table>");
+        cx.close_tag(markup);
+        Ok(())
+    }
+
+    fn has_markup_id(&self) -> bool {
+        true
+    }
+
+    fn on_event<'a>(
+        &'a self,
+        event: &'a Event,
+        state: &'a mut S,
+        cx: &'a mut EventContext<'_>,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(std::future::ready(self.handle(event, state, cx)))
+    }
+
+    fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
+        head.script(modules::TREE_GRID_JS.url());
+        let mut styles = vec![&assets::THEMES_CSS, &assets::TREE_CSS, &TREE_GRID_CSS];
+        if self.resizing.is_some() {
+            head.script(modules::COLUMNS_JS.url());
+            styles.push(&assets::RESIZABLE_COLUMNS_CSS);
+        }
+        for style in styles {
+            head.style(style.url());
+        }
+        Ok(())
+    }
+}
+
+impl<S, P: TreeProvider<S>, L, C> WithChildren for TreeGrid<S, P, L, C> {
+    type Children = C;
+}
+
+impl<S, P: TreeProvider<S>, L, C> fmt::Debug for TreeGrid<S, P, L, C> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TreeGrid")
+            .field("tree_column", &self.tree_column)
+            .field("select_branches", &self.select_branches)
+            .field("height", &self.height)
+            .field("resizing", &self.resizing)
+            .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_links_event_names_its_key_in_hexadecimal_and_back() {
+        assert_eq!(link_event(TOGGLE_EVENT, "a/b"), "toggle-612f62");
+        assert_eq!(decode("612f62").as_deref(), Some("a/b"));
+        assert_eq!(decode("6"), None);
+        assert_eq!(decode("zz"), None);
+        assert_eq!(decode(""), None);
+        assert_eq!(decode(&"61".repeat(MOST_KEY + 1)), None);
+    }
+}

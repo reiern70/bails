@@ -35,24 +35,31 @@ culex-note = Die gewöhnlichen Hausmücken, die das West-Nil-Virus übertragen.
 route = Deine Antworten: { $leads }
 identified = Bestimmt als { $taxon }.
 card-title = Eine Bildkarte
-card-intro = Ein Bild der Demo, dann beschrieben oder mit einem Text darüber, und eine Vorschau.
-way = Was mit dem Bild geschehen soll
+card-intro = Ein per Ajax hochgeladenes Bild, dann beschrieben oder mit einem Text darüber, und eine Vorschau.
+upload =
+    { $uploaded ->
+        [0] Lade ein Bild hoch
+       *[other] Lade ein Bild hoch: { $file }
+    }
+upload-hint = Ein PNG-, JPEG-, GIF- oder WebP-Bild von höchstens 2 MB, hier abgelegt oder ausgewählt.
+upload-image-label = Bild
+way = Was mit { $file } geschehen soll
 way-label = Was mit dem Bild geschehen soll
 way-describe = Es beschreiben
 way-caption = Einen Text darüber schreiben
 way-choice-label = Was mit dem Bild geschehen soll
-describe = Beschreibe das Bild
+describe = Beschreibe { $file }
 description = Beschreibung, die auch Screenreader vorlesen
 describe-description-label = Beschreibung, die auch Screenreader vorlesen
-caption = Ein Text über dem Bild
+caption = Ein Text über { $file }
 caption-label = Text über dem Bild
 position = Wo der Text steht
 position-top = Oben
 position-bottom = Unten
 caption-text-label = Text über dem Bild
 caption-position-label = Wo der Text steht
-preview = Vorschau der Karte
-ready = Die Karte ist fertig.
+preview = Vorschau von { $file }
+ready = Die Karte von { $file } ist fertig.
 buttons-position = Schaltflächen
 buttons-top = Über dem Inhalt
 buttons-bottom = Unter dem Inhalt
@@ -64,4 +71,5 @@ trail-below = Unter dem Titel
 key-cancelled = Die Bestimmung wurde abgebrochen.
 card-cancelled = Die Karte wurde abgebrochen.
 suggest = Text vorschlagen
-suggestion = Hügel unter der Sonne · 320 × 200 px
+suggestion = { $name } · { $width } × { $height } px · { DATETIME($day, dateStyle: "long") }
+suggestion-no-size = { $name } · { DATETIME($day, dateStyle: "long") }

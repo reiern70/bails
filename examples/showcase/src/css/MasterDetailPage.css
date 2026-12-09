@@ -72,3 +72,10 @@
 .master-detail--content .ant-dataview {
 	width: auto;
 }
+
+/* The country chosen by a link without JavaScript, and by the selection with it. */
+@media (scripting: enabled) {
+	.master-detail__choose {
+		display: none;
+	}
+}

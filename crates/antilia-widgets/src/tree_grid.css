@@ -1,0 +1,75 @@
+/*
+ * The tree grid (#416), this crate's own: the indent of each level of its rows without JavaScript, whose module sets
+ * it for any level, and its links, drawn as Advanced Widgets' tree draws its rows.
+ */
+
+.antilia-tree-grid a.antilia-tree-toggle,
+.antilia-tree-grid a.antilia-tree-content {
+	color: inherit;
+	text-decoration: none;
+}
+
+.antilia-tree-grid-empty > td {
+	color: var(--antilia-theme-muted, GrayText);
+	text-align: center;
+}
+
+.antilia-tree-grid-row[aria-level="2"] .antilia-tree-row {
+	--antilia-tree-level: 2;
+}
+
+.antilia-tree-grid-row[aria-level="3"] .antilia-tree-row {
+	--antilia-tree-level: 3;
+}
+
+.antilia-tree-grid-row[aria-level="4"] .antilia-tree-row {
+	--antilia-tree-level: 4;
+}
+
+.antilia-tree-grid-row[aria-level="5"] .antilia-tree-row {
+	--antilia-tree-level: 5;
+}
+
+.antilia-tree-grid-row[aria-level="6"] .antilia-tree-row {
+	--antilia-tree-level: 6;
+}
+
+.antilia-tree-grid-row[aria-level="7"] .antilia-tree-row {
+	--antilia-tree-level: 7;
+}
+
+.antilia-tree-grid-row[aria-level="8"] .antilia-tree-row {
+	--antilia-tree-level: 8;
+}
+
+.antilia-tree-grid-row[aria-level="9"] .antilia-tree-row {
+	--antilia-tree-level: 9;
+}
+
+.antilia-tree-grid-row[aria-level="10"] .antilia-tree-row {
+	--antilia-tree-level: 10;
+}
+
+.antilia-tree-grid-row[aria-level="11"] .antilia-tree-row {
+	--antilia-tree-level: 11;
+}
+
+.antilia-tree-grid-row[aria-level="12"] .antilia-tree-row {
+	--antilia-tree-level: 12;
+}
+
+.antilia-tree-grid-row[aria-level="13"] .antilia-tree-row {
+	--antilia-tree-level: 13;
+}
+
+.antilia-tree-grid-row[aria-level="14"] .antilia-tree-row {
+	--antilia-tree-level: 14;
+}
+
+.antilia-tree-grid-row[aria-level="15"] .antilia-tree-row {
+	--antilia-tree-level: 15;
+}
+
+.antilia-tree-grid-row[aria-level="16"] .antilia-tree-row {
+	--antilia-tree-level: 16;
+}

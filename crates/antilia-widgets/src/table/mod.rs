@@ -30,13 +30,13 @@
 //! out or disable. The actions whose names start with `_` are the table's own: selection, navigation, «Show more» and
 //! sorting, by the key of one of its columns alone (#151).
 
-mod column;
+pub(crate) mod column;
 mod columns;
 mod export;
 mod navigation;
 mod push;
 mod state;
-mod template;
+pub(crate) mod template;
 
 use std::borrow::Cow;
 use std::future::{Future, ready};

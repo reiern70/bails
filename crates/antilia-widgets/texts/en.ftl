@@ -201,6 +201,12 @@ antilia-tabs-all = All tabs
 antilia-tabs-close = Close
 antilia-tabs-close-tab = Close { $tab }
 
+## The tree grid (#416): a branch's toggle, and a grid of no rows.
+
+antilia-tree-expand = Expand
+antilia-tree-collapse = Collapse
+antilia-tree-empty = Nothing to show
+
 ## The menu (#113).
 
 # The accessible name of the menu bar, which a page names its own way for one menu.

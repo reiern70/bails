@@ -35,24 +35,31 @@ culex-note = Los mosquitos comunes de las casas, que transmiten el virus del Nil
 route = Tus respuestas: { $leads }
 identified = Identificado como { $taxon }.
 card-title = Una tarjeta de imagen
-card-intro = Una imagen de la demo, después descrita o con un texto encima, y una vista previa.
-way = Qué hacer con la imagen
+card-intro = Una imagen subida por Ajax, después descrita o con un texto encima, y una vista previa.
+upload =
+    { $uploaded ->
+        [0] Sube una imagen
+       *[other] Sube una imagen: { $file }
+    }
+upload-hint = Una imagen PNG, JPEG, GIF o WebP de 2 MB como mucho, soltada aquí o elegida.
+upload-image-label = Imagen
+way = Qué hacer con { $file }
 way-label = Qué hacer con la imagen
 way-describe = Describirla
 way-caption = Escribir un texto encima
 way-choice-label = Qué hacer con la imagen
-describe = Describe la imagen
+describe = Describe { $file }
 description = Descripción, que también leen los lectores de pantalla
 describe-description-label = Descripción, que también leen los lectores de pantalla
-caption = Un texto sobre la imagen
+caption = Un texto sobre { $file }
 caption-label = Texto sobre la imagen
 position = Dónde va el texto
 position-top = Arriba
 position-bottom = Abajo
 caption-text-label = Texto sobre la imagen
 caption-position-label = Dónde va el texto
-preview = Vista previa de la tarjeta
-ready = La tarjeta está lista.
+preview = Vista previa de { $file }
+ready = La tarjeta de { $file } está lista.
 buttons-position = Botones
 buttons-top = Encima del cuerpo
 buttons-bottom = Debajo del cuerpo
@@ -64,4 +71,5 @@ trail-below = Debajo del título
 key-cancelled = Se canceló la identificación.
 card-cancelled = Se canceló la tarjeta.
 suggest = Sugerir un texto
-suggestion = Colinas bajo el sol · 320 × 200 px
+suggestion = { $name } · { $width } × { $height } px · { DATETIME($day, dateStyle: "long") }
+suggestion-no-size = { $name } · { DATETIME($day, dateStyle: "long") }
