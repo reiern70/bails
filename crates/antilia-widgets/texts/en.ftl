@@ -209,6 +209,7 @@ antilia-upload-missing = An upload is not finished, or no longer there: choose i
 antilia-tabs-all = All tabs
 antilia-tabs-close = Close
 antilia-tabs-close-tab = Close { $tab }
+antilia-tabs-modified = Changes not saved
 
 ## The tree grid (#416): a branch's toggle, and a grid of no rows.
 
@@ -438,6 +439,18 @@ antilia-code-editor-unfolded-lines = Unfolded lines
 antilia-code-editor-to = to
 antilia-code-editor-diagnostics = Diagnostics
 antilia-code-editor-no-diagnostics = No diagnostics
+antilia-code-editor-errors = Errors in the text
+antilia-json-end = Line { $line }, column { $column }: the JSON ends too early.
+antilia-json-value = Line { $line }, column { $column }: a value was expected, not { $found }.
+antilia-json-name = Line { $line }, column { $column }: a name in double quotes was expected, not { $found }.
+antilia-json-colon = Line { $line }, column { $column }: ':' was expected, not { $found }.
+antilia-json-object-next = Line { $line }, column { $column }: ',' or '{"}"}' was expected, not { $found }.
+antilia-json-array-next = Line { $line }, column { $column }: ',' or ']' was expected, not { $found }.
+antilia-json-trailing = Line { $line }, column { $column }: nothing should follow the value, but { $found } does.
+antilia-json-string = Line { $line }, column { $column }: { $found } is not allowed here in a string.
+antilia-json-number = Line { $line }, column { $column }: the number is not valid at { $found }.
+antilia-markdown-preview-label = Preview
+antilia-markdown-preview-placeholder = Nothing to preview
 
 ## The rich text editor (#422): its toolbars, their menus and forms, its count and its errors.
 

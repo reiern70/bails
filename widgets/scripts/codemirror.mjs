@@ -14,6 +14,7 @@ export const PACKAGES = {
 	'@codemirror/lang-json': '6.0.2',
 	'@codemirror/lang-markdown': '6.5.3',
 	'@codemirror/language': '6.13.1',
+	'@codemirror/lint': '6.9.8',
 	'@codemirror/search': '6.7.3',
 	'@codemirror/state': '6.7.6',
 	'@codemirror/view': '6.44.2',
@@ -26,7 +27,7 @@ const ESBUILD = '0.28.2';
 const ENTRY = `
 export { EditorSelection, EditorState, Compartment } from '@codemirror/state';
 export { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars,
-	drawSelection, dropCursor, rectangularSelection, crosshairCursor, placeholder } from '@codemirror/view';
+	drawSelection, dropCursor, rectangularSelection, crosshairCursor, placeholder, showPanel } from '@codemirror/view';
 export { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 export { search, searchKeymap, highlightSelectionMatches } from '@codemirror/search';
 export { StreamLanguage, syntaxHighlighting, bracketMatching, foldGutter, foldKeymap, indentOnInput,
@@ -35,8 +36,9 @@ export { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
 export { java } from '@codemirror/lang-java';
 export { javascript } from '@codemirror/lang-javascript';
 export { json } from '@codemirror/lang-json';
-export { markdown } from '@codemirror/lang-markdown';
-export { classHighlighter } from '@lezer/highlight';
+export { markdown, markdownLanguage } from '@codemirror/lang-markdown';
+export { setDiagnostics } from '@codemirror/lint';
+export { classHighlighter, highlightTree } from '@lezer/highlight';
 `;
 
 /** Where the bundle and its licenses go. */

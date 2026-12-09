@@ -476,15 +476,37 @@ async fn tabs_the_server_closes_have_a_button_that_asks_it() {
     assert_eq!(
         markup_contract::parts(
             &contract,
-            &["tab-chosen", "tab-other", "close-chosen", "close-other"],
+            &[
+                "tab-chosen",
+                "tab-other",
+                "close-chosen",
+                "close-other",
+                "mark",
+                "entry-mark"
+            ],
             &drafts,
             "[data-antilia-tabs]"
         ),
         Vec::<String>::new()
     );
+    let mark = r#"role="img" title="Changes not saved" aria-label="Changes not saved" hidden=""></span>"#;
+    assert_eq!(
+        drafts
+            .matches(&format!(r#"<span class="antilia-tab-mark" {mark}</a>"#))
+            .count(),
+        2,
+        "a tab that closes has the mark the module shows while its panel has changes: {drafts}"
+    );
+    assert_eq!(
+        drafts
+            .matches(&format!(r#"<span class="antilia-tabs-overflow-mark" {mark}</a>"#))
+            .count(),
+        2,
+        "{drafts}"
+    );
     let docs = html(&tester, "docs");
     assert!(
-        !docs.contains("data-bails-on-closing") && !docs.contains("antilia-tab-close"),
+        !docs.contains("data-bails-on-closing") && !docs.contains("antilia-tab-close") && !docs.contains("-mark"),
         "{docs}"
     );
 }

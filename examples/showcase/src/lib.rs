@@ -59,7 +59,7 @@ use serde::{Deserialize, Serialize};
 pub use address_book::AddressBookPage;
 pub use autocomplete::AutocompletePage;
 pub use bean_grid::BeanGridPage;
-pub use code_editor::{CodeEditorPage, KeptSample, KeptSamples};
+pub use code_editor::{CodeEditorPage, KeptNotes, KeptSample, KeptSamples, KeptSettings};
 pub use date_picker::DatePickerPage;
 pub use desktop::{DesktopPage, Office};
 pub use double_submit::DoubleSubmitPage;
@@ -293,6 +293,10 @@ pub struct Kept {
     pub samples: KeptSamples,
     /// The rich text editor page's article, as the user left it.
     pub article: Option<KeptArticle>,
+    /// The code editor page's notes in Markdown, and how they show.
+    pub notes: Option<KeptNotes>,
+    /// The code editor page's settings in JSON, and how they are saved.
+    pub settings: Option<KeptSettings>,
 }
 
 /// The application, to be built.

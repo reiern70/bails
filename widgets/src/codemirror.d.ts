@@ -26,8 +26,45 @@ declare module 'codemirror' {
 		static phrases: Facet<Record<string, string>>;
 		static readOnly: Facet<boolean>;
 		static transactionFilter: Facet<(transaction: never) => unknown>;
-		readonly doc: { readonly length: number; toString(): string };
+		readonly doc: Text;
 		readonly selection: EditorSelection;
+	}
+
+	interface Text {
+		readonly length: number;
+		toString(): string;
+		lineAt(position: number): { readonly from: number; readonly number: number };
+	}
+
+	/** A node of a syntax tree of Lezer's. */
+	interface SyntaxNode {
+		readonly name: string;
+		readonly from: number;
+		readonly to: number;
+		readonly firstChild: SyntaxNode | null;
+		readonly nextSibling: SyntaxNode | null;
+		getChild(name: string): SyntaxNode | null;
+		getChildren(name: string): SyntaxNode[];
+	}
+
+	interface Tree {
+		readonly topNode: SyntaxNode;
+	}
+
+	interface Parser {
+		parse(text: string): Tree;
+	}
+
+	interface Panel {
+		dom: HTMLElement;
+		top?: boolean;
+	}
+
+	interface Diagnostic {
+		from: number;
+		to: number;
+		severity: 'error';
+		message: string;
 	}
 
 	class EditorView {
@@ -38,10 +75,14 @@ declare module 'codemirror' {
 		static updateListener: Facet<(update: never) => void>;
 		static editable: Facet<boolean>;
 		static lineWrapping: Extension;
+		static scrollIntoView(position: number, options?: { y?: 'nearest' | 'start' | 'end' | 'center' }): unknown;
 		readonly dom: HTMLElement;
 		readonly scrollDOM: HTMLElement;
 		readonly state: EditorState;
-		dispatch(spec: { effects?: unknown }): void;
+		readonly documentTop: number;
+		dispatch(spec: { effects?: unknown; selection?: { anchor: number; head?: number }; scrollIntoView?: boolean }): void;
+		lineBlockAtHeight(height: number): { readonly from: number; readonly top: number };
+		coordsAtPos(position: number): { readonly top: number; readonly bottom: number } | null;
 		focus(): void;
 		destroy(): void;
 	}
@@ -51,7 +92,9 @@ declare module 'codemirror' {
 		reconfigure(extension: Extension): unknown;
 	}
 
-	const StreamLanguage: { define(parser: unknown): Extension };
+	const StreamLanguage: { define(parser: unknown): { readonly parser: Parser } };
+	const markdownLanguage: { readonly parser: Parser };
+	const showPanel: Facet<((view: EditorView) => Panel) | null>;
 	const indentUnit: Facet<string>;
 	const keymap: Facet<readonly unknown[]>;
 	const defaultKeymap: readonly unknown[];
@@ -79,8 +122,14 @@ declare module 'codemirror' {
 	function rectangularSelection(): Extension;
 	function search(config?: { top?: boolean }): Extension;
 	function syntaxHighlighting(highlighter: unknown): Extension;
+	function highlightTree(
+		tree: Tree,
+		highlighter: unknown,
+		putStyle: (from: number, to: number, classes: string) => void
+	): void;
+	function setDiagnostics(state: EditorState, diagnostics: readonly Diagnostic[]): { effects?: unknown };
 	function java(): Extension;
 	function javascript(config?: { typescript?: boolean }): Extension;
 	function json(): Extension;
-	function markdown(config?: { codeLanguages?: (info: string) => unknown }): Extension;
+	function markdown(config?: { base?: unknown; codeLanguages?: (info: string) => unknown }): Extension;
 }

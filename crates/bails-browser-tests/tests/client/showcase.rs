@@ -1951,3 +1951,245 @@ async fn the_rich_text_editor_formats_the_article_and_the_server_keeps_cleans_an
     let violations = browser.take_violations();
     assert!(violations.is_empty(), "{violations:?}");
 }
+
+/// Shows the code editor page's case `key`, one of its tabs.
+async fn show_case(tab: &Tab, key: &str) {
+    tab.click(&format!(
+        "{} .antilia-tab[data-tab={key:?}] > [role=tab]",
+        by_path("cases")
+    ))
+    .await;
+    tab.wait_for(&format!(
+        "byPath('cases:{key}')?.offsetHeight > 0 && \
+         byPath('cases').querySelector('.antilia-tab[data-tab={key:?}] > [role=tab]').ariaSelected === 'true'"
+    ))
+    .await;
+}
+
+/// The JavaScript expressions of the code editor page's notes in Markdown and their preview.
+const NOTES: &str = "byPath('cases:notes_case:notes_form:split:editor')";
+const NOTES_PREVIEW: &str = "byPath('cases:notes_case:notes_form:split:preview_pane:preview')";
+
+/// The JavaScript expression of the code editor page's tab of file `key`.
+fn file_tab(key: &str) -> String {
+    format!("byPath('cases:files_case:files')?.querySelector('.antilia-tab[data-tab={key:?}]')")
+}
+
+/// The JavaScript expression of the code editor page's settings in JSON.
+const SETTINGS: &str = "document.getElementById('code-editor-settings')";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_notes_preview_follows_the_files_mark_their_changes_and_the_settings_are_checked_as_the_user_leaves_them() {
+    let (_server, browser, tab) = page("/code-editor").await;
+    show_case(&tab, "notes_case").await;
+    tab.wait_for(&format!(
+        "{NOTES_PREVIEW}?.querySelector(':scope > h1')?.textContent === 'What changed' && \
+         {NOTES_PREVIEW}.querySelectorAll('li.antilia-markdown-preview-task > p > input[type=checkbox][disabled]')\
+         .length === 3 && \
+         [...{NOTES_PREVIEW}.querySelectorAll('li.antilia-markdown-preview-task')]\
+         .map((task) => `${{task.querySelector('input').checked}} ${{task.textContent}}`).join('|') === \
+         'true  Orders total themselves as they are typed|true  A printed live preview of the notes|\
+         false  Discounts per customer, next time' && \
+         {NOTES_PREVIEW}.querySelector('td.antilia-markdown-preview-right')?.textContent === 'as you type' && \
+         {NOTES_PREVIEW}.querySelector('pre code .tok-typeName')?.textContent === 'BigDecimal' && \
+         {NOTES_PREVIEW}.querySelector('blockquote')?.textContent.includes('<em>this</em>') && \
+         {NOTES_PREVIEW}.querySelector('blockquote em') === null && \
+         {NOTES_PREVIEW}.querySelector('a[href=\"/\"]')?.rel === 'noopener noreferrer' && \
+         {NOTES}?.classList.contains('antilia-code-editor')"
+    ))
+    .await;
+
+    // Typed at the end, the notes show in the preview, which stays where it is while not in step.
+    tab.click(&format!(
+        "{} .cm-line",
+        by_path("cases:notes_case:notes_form:split:editor")
+    ))
+    .await;
+    tab.press_ctrl("End").await;
+    tab.press("Enter").await;
+    tab.type_text("## Added").await;
+    tab.wait_for(&format!(
+        "[...{NOTES_PREVIEW}.querySelectorAll('h2')].at(-1)?.textContent === 'Added' && \
+         {NOTES}.getAttribute('data-modified') === 'true'"
+    ))
+    .await;
+    assert_eq!(tab.eval::<f64>(&format!("{NOTES_PREVIEW}.scrollTop")).await, 0.0);
+
+    // In step, the preview brings the part being written into view.
+    tab.click(&by_path("cases:notes_case:notes_form:in_step")).await;
+    tab.wait_for(&format!(
+        "{NOTES_PREVIEW}.getAttribute('data-antilia-markdown-preview').includes('\"step\":true')"
+    ))
+    .await;
+    tab.run(&format!("{NOTES}.querySelector('.cm-content').focus()")).await;
+    tab.type_text("!").await;
+    tab.wait_for(&format!(
+        "(() => {{ const preview = {NOTES_PREVIEW}; const added = [...preview.querySelectorAll('h2')].at(-1); \
+         const box = preview.getBoundingClientRect(); const at = added.getBoundingClientRect(); \
+         return added.textContent === 'Added!' && preview.scrollTop > 0 && at.top >= box.top - 1 && \
+         at.bottom <= box.bottom + 1; }})()"
+    ))
+    .await;
+    tab.press_ctrl("s").await;
+    tab.wait_for(&format!(
+        "byPath('cases:notes_case:notes_status')?.textContent === 'Saved CHANGES.md.' && \
+         {NOTES}.getAttribute('data-modified') === 'false'"
+    ))
+    .await;
+
+    // Hidden, the preview leaves the editor all the room; shown again, it is as it was.
+    tab.click(&by_path("cases:notes_case:notes_form:toggle_preview")).await;
+    tab.wait_for(&format!(
+        "byPath('cases:notes_case:notes_form:split:preview_pane').hidden && \
+         {NOTES}.getBoundingClientRect().width > \
+         byPath('cases:notes_case:notes_form:split').clientWidth * 0.9"
+    ))
+    .await;
+    tab.click(&by_path("cases:notes_case:notes_form:toggle_preview")).await;
+    tab.wait_for(&format!(
+        "!byPath('cases:notes_case:notes_form:split:preview_pane').hidden && \
+         [...{NOTES_PREVIEW}.querySelectorAll('h2')].at(-1)?.textContent === 'Added!'"
+    ))
+    .await;
+
+    // A file's tab is marked while its changes are not saved.
+    show_case(&tab, "files_case").await;
+    let files = by_path("cases:files_case:files");
+    tab.click(&format!("{files} .antilia-tab[data-tab=\"json\"] > [role=tab]"))
+        .await;
+    let json_editor = "byPath('cases:files_case:files:json:form:editor')";
+    tab.wait_for(&format!(
+        "{json_editor}?.classList.contains('antilia-code-editor') && {json_editor}.offsetHeight > 0 && \
+         {}.querySelector('.antilia-tab-mark').hidden",
+        file_tab("json")
+    ))
+    .await;
+    tab.click(&format!(
+        "{} .cm-line",
+        by_path("cases:files_case:files:json:form:editor")
+    ))
+    .await;
+    tab.press_ctrl("End").await;
+    tab.press("Enter").await;
+    let marked = |key: &str, shown: bool| {
+        format!(
+            "{tab}.querySelector('.antilia-tab-mark').hidden === {hidden} && \
+             {tab}.classList.contains('antilia-tab-modified') === {shown}",
+            tab = file_tab(key),
+            hidden = !shown,
+        )
+    };
+    tab.wait_for(&marked("json", true)).await;
+    tab.press_ctrl("s").await;
+    tab.wait_for(&format!(
+        "{} && byPath('cases:files_case:files_status')?.textContent === 'Saved package.json.'",
+        marked("json", false)
+    ))
+    .await;
+
+    // A tab without changes closes at once; one with changes asks first.
+    tab.click(&format!(
+        "{files} .antilia-tab[data-tab=\"javascript\"] > .antilia-tab-close"
+    ))
+    .await;
+    tab.wait_for(&format!(
+        "byPath('cases:files_case:files_status')?.textContent === 'Closed words.js.' && \
+         ({0} === null || {0}.hidden)",
+        file_tab("javascript")
+    ))
+    .await;
+    assert!(!tab.eval::<bool>(&opened("cases:files_case:closing_dialog")).await);
+    tab.click(&format!(
+        "{} .cm-line",
+        by_path("cases:files_case:files:json:form:editor")
+    ))
+    .await;
+    tab.type_text("x").await;
+    tab.wait_for(&marked("json", true)).await;
+    tab.click(&format!("{files} .antilia-tab[data-tab=\"json\"] > .antilia-tab-close"))
+        .await;
+    tab.wait_for(&format!(
+        "{} && byPath('cases:files_case:closing_dialog:title')?.textContent === 'Close package.json?'",
+        opened("cases:files_case:closing_dialog")
+    ))
+    .await;
+    tab.click(&format!(
+        "{} [data-modal-close]",
+        by_path("cases:files_case:closing_dialog")
+    ))
+    .await;
+    tab.wait_for(&format!(
+        "!({}) && {}",
+        opened("cases:files_case:closing_dialog"),
+        marked("json", true)
+    ))
+    .await;
+    tab.click(&format!("{files} .antilia-tab[data-tab=\"json\"] > .antilia-tab-close"))
+        .await;
+    tab.wait_for(&opened("cases:files_case:closing_dialog")).await;
+    tab.click(&by_path("cases:files_case:closing_dialog:discard")).await;
+    tab.wait_for(&format!(
+        "!({}) && byPath('cases:files_case:files_status')?.textContent === 'Closed package.json.' && \
+         ({1} === null || {1}.hidden)",
+        opened("cases:files_case:closing_dialog"),
+        file_tab("json")
+    ))
+    .await;
+
+    // The settings are checked as the user leaves them: the error underlined and listed, then gone once mended.
+    show_case(&tab, "json_case").await;
+    tab.wait_for(&format!(
+        "{SETTINGS}?.classList.contains('antilia-code-editor') && {SETTINGS}.offsetHeight > 0"
+    ))
+    .await;
+    tab.click(&format!("{} .cm-line", by_id("code-editor-settings"))).await;
+    tab.press_ctrl("Home").await;
+    tab.press("End").await;
+    tab.type_text(",").await;
+    tab.run("document.activeElement.blur()").await;
+    let error = "Line 1, column 2: a name in double quotes was expected, not ','.";
+    tab.wait_for(&format!(
+        "{SETTINGS}.classList.contains('antilia-code-editor-invalid') && \
+         {SETTINGS}.querySelector('.cm-lintRange-error')?.textContent === ',' && \
+         {SETTINGS}.querySelector('.cm-content').getAttribute('aria-invalid') === 'true' && \
+         [...{SETTINGS}.querySelectorAll('.antilia-code-editor-errors .antilia-code-editor-error')]\
+         .map((entry) => entry.textContent).join('|') === {error:?} && \
+         byPath('cases:json_case:json_form:json_status')?.textContent === \
+         'settings.json is not saved: its JSON has an error.' && \
+         document.body.textContent.includes('settings.json is not saved. ' + {error:?}) && \
+         {SETTINGS}.getAttribute('data-modified') === 'true'"
+    ))
+    .await;
+    tab.click(&format!("{} .antilia-code-editor-error", by_id("code-editor-settings")))
+        .await;
+    tab.wait_for(&format!(
+        "document.activeElement === {SETTINGS}.querySelector('.cm-content') && \
+         getSelection().toString() === ','"
+    ))
+    .await;
+    // Deleted, not typed over: typing over a selection reports a style-src-attr violation in Chrome (#552).
+    tab.press("Backspace").await;
+    tab.run("document.activeElement.blur()").await;
+    tab.wait_for(&format!(
+        "!{SETTINGS}.classList.contains('antilia-code-editor-invalid') && \
+         {SETTINGS}.querySelector('.cm-lintRange-error, .antilia-code-editor-errors') === null && \
+         {SETTINGS}.querySelector('.cm-content').getAttribute('aria-invalid') !== 'true' && \
+         byPath('cases:json_case:json_form:json_status')?.textContent === \
+         'Saved settings.json: the JSON is well formed.' && \
+         {SETTINGS}.getAttribute('data-modified') === 'false'"
+    ))
+    .await;
+
+    tab.run("location.reload()").await;
+    started(&tab).await;
+    show_case(&tab, "notes_case").await;
+    tab.wait_for(&format!(
+        "[...{NOTES_PREVIEW}?.querySelectorAll('h2') ?? []].at(-1)?.textContent === 'Added!' && \
+         {NOTES}.getAttribute('data-modified') === 'false' && \
+         {NOTES_PREVIEW}.getAttribute('data-antilia-markdown-preview').includes('\"step\":true')"
+    ))
+    .await;
+    let violations = browser.take_violations();
+    assert!(violations.is_empty(), "{violations:?}");
+}

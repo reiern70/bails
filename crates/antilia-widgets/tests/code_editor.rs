@@ -149,7 +149,7 @@ async fn an_editor_writes_its_text_area_options_view_and_events() {
     let source = written(&tester, "form:source");
     for part in [
         r#"class="sources antilia-resizable antilia-resizable-vertical""#,
-        r#"data-antilia-code-editor="{&quot;language&quot;:&quot;java&quot;,&quot;lineNumbers&quot;:true,&quot;folding&quot;:true,&quot;readOnly&quot;:false,&quot;selectable&quot;:true,&quot;wrap&quot;:false,&quot;tabSize&quot;:2,&quot;disabled&quot;:false,&quot;placeholder&quot;:null,&quot;label&quot;:null,&quot;phrases&quot;:{"#,
+        r#"data-antilia-code-editor="{&quot;language&quot;:&quot;java&quot;,&quot;lineNumbers&quot;:true,&quot;folding&quot;:true,&quot;readOnly&quot;:false,&quot;selectable&quot;:true,&quot;wrap&quot;:false,&quot;tabSize&quot;:2,&quot;disabled&quot;:false,&quot;saveOnBlur&quot;:false,&quot;placeholder&quot;:null,&quot;label&quot;:null,&quot;phrases&quot;:{"#,
         r#"&quot;Find&quot;:&quot;Find&quot;"#,
         r#"&quot;replaced $ matches&quot;:&quot;replaced $ matches&quot;"#,
         r#"data-antilia-code-view="{&quot;ranges&quot;:[],&quot;main&quot;:0,&quot;top&quot;:0,&quot;left&quot;:0}""#,

@@ -187,6 +187,7 @@ antilia-upload-missing = Une importation n’est pas terminée ou n’est plus l
 antilia-tabs-all = Tous les onglets
 antilia-tabs-close = Fermer
 antilia-tabs-close-tab = Fermer { $tab }
+antilia-tabs-modified = Modifications non enregistrées
 
 antilia-tree-expand = Déplier
 antilia-tree-collapse = Replier
@@ -408,6 +409,18 @@ antilia-code-editor-unfolded-lines = Lignes dépliées
 antilia-code-editor-to = à
 antilia-code-editor-diagnostics = Diagnostics
 antilia-code-editor-no-diagnostics = Aucun diagnostic
+antilia-code-editor-errors = Erreurs dans le texte
+antilia-json-end = Ligne { $line }, colonne { $column } : le JSON se termine trop tôt.
+antilia-json-value = Ligne { $line }, colonne { $column } : une valeur était attendue, pas { $found }.
+antilia-json-name = Ligne { $line }, colonne { $column } : un nom entre guillemets doubles était attendu, pas { $found }.
+antilia-json-colon = Ligne { $line }, colonne { $column } : ':' était attendu, pas { $found }.
+antilia-json-object-next = Ligne { $line }, colonne { $column } : ',' ou '{"}"}' était attendu, pas { $found }.
+antilia-json-array-next = Ligne { $line }, colonne { $column } : ',' ou ']' était attendu, pas { $found }.
+antilia-json-trailing = Ligne { $line }, colonne { $column } : rien ne devrait suivre la valeur, mais { $found } la suit.
+antilia-json-string = Ligne { $line }, colonne { $column } : { $found } n’est pas permis ici dans une chaîne.
+antilia-json-number = Ligne { $line }, colonne { $column } : le nombre n’est pas valide à { $found }.
+antilia-markdown-preview-label = Aperçu
+antilia-markdown-preview-placeholder = Rien à prévisualiser
 
 ## The rich text editor (#422): its toolbars, their menus and forms, its count and its errors.
 

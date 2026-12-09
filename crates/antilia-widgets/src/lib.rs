@@ -269,6 +269,7 @@ pub mod font_awesome;
 mod icon;
 mod input;
 pub mod look;
+pub mod markdown_preview;
 mod modules;
 pub mod notifications;
 pub mod page_loading_veil;
@@ -302,7 +303,9 @@ pub use autocomplete::{Autocomplete, AutocompleteOptions, ChoiceItem, ChoiceProv
 pub use button::{Button, ButtonOptions, ButtonSize, ButtonVariant};
 pub use chips::{Chips, ChipsOptions, NoSuggestions};
 pub use clipboard::{Clipboard, ClipboardOptions, CopyOn, copying};
-pub use code_editor::{CodeEditor, CodeEditorOptions, CodeLanguage, CodeRange, CodeView};
+pub use code_editor::{
+    CodeEditor, CodeEditorAt, CodeEditorOptions, CodeLanguage, CodeProblem, CodeRange, CodeView, JsonProblem,
+};
 pub use collapsible::{CollapsibleActions, CollapsiblePanel};
 pub use date_picker::{DatePicker, DatePickerOptions};
 pub use desktop::{Desktop, DesktopState, DesktopWindow, TaskbarSide};
@@ -311,6 +314,7 @@ pub use dropdown::{ChoiceGroups, Dropdown, DropdownOptions, MultiDropdown, NoGro
 pub use floating_panel::{FloatingPanel, Placement};
 pub use icon::Icon;
 pub use look::{Aspect, Look, LookChoice, Part};
+pub use markdown_preview::MarkdownPreview;
 pub use menu::{Menu, MenuIcon, MenuItem};
 pub use notifications::{Kind, Notification, Notifications, NotifyExt, Position};
 pub use page_loading_veil::PageLoadingVeil;

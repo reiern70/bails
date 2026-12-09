@@ -187,6 +187,7 @@ antilia-upload-missing = Ein Upload ist nicht fertig oder nicht mehr da: wählen
 antilia-tabs-all = Alle Tabs
 antilia-tabs-close = Schließen
 antilia-tabs-close-tab = { $tab } schließen
+antilia-tabs-modified = Nicht gespeicherte Änderungen
 
 antilia-tree-expand = Aufklappen
 antilia-tree-collapse = Zuklappen
@@ -408,6 +409,18 @@ antilia-code-editor-unfolded-lines = Zeilen ausgeklappt
 antilia-code-editor-to = bis
 antilia-code-editor-diagnostics = Diagnosen
 antilia-code-editor-no-diagnostics = Keine Diagnosen
+antilia-code-editor-errors = Fehler im Text
+antilia-json-end = Zeile { $line }, Spalte { $column }: das JSON endet zu früh.
+antilia-json-value = Zeile { $line }, Spalte { $column }: ein Wert wurde erwartet, nicht { $found }.
+antilia-json-name = Zeile { $line }, Spalte { $column }: ein Name in doppelten Anführungszeichen wurde erwartet, nicht { $found }.
+antilia-json-colon = Zeile { $line }, Spalte { $column }: ':' wurde erwartet, nicht { $found }.
+antilia-json-object-next = Zeile { $line }, Spalte { $column }: ',' oder '{"}"}' wurde erwartet, nicht { $found }.
+antilia-json-array-next = Zeile { $line }, Spalte { $column }: ',' oder ']' wurde erwartet, nicht { $found }.
+antilia-json-trailing = Zeile { $line }, Spalte { $column }: nach dem Wert sollte nichts folgen, es folgt aber { $found }.
+antilia-json-string = Zeile { $line }, Spalte { $column }: { $found } ist hier in einer Zeichenkette nicht erlaubt.
+antilia-json-number = Zeile { $line }, Spalte { $column }: die Zahl ist bei { $found } ungültig.
+antilia-markdown-preview-label = Vorschau
+antilia-markdown-preview-placeholder = Nichts zur Vorschau
 
 ## The rich text editor (#422): its toolbars, their menus and forms, its count and its errors.
 
