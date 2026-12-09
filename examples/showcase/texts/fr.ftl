@@ -152,6 +152,33 @@ demo-resizable-explanation-2 = Le serveur entend chaque taille que vous donnez p
 resizable-sizes = Le serveur sait : la note fait { $note } de haut, le panneau latéral { $side } de large, la carte { $card }.
 resizable-page-size = ce que lui donne la page
 resizable-away = retirée
+demo-code-editor-explanation-1 = Le CodeEditor d’antilia-widgets est un champ de formulaire dont la valeur est son texte, dessiné en éditeur de code par CodeMirror 6 aux couleurs du thème. Choisissez un langage : Java, JavaScript, TypeScript, JSON et Markdown sont intégrés, le Markdown colorant ses blocs de code dans leurs propres langages, et le journal est une grammaire que cette page ajoute par un script à elle, via window.antiliaCodeLanguages. Ctrl+F cherche et remplace, Ctrl+Z annule, Ctrl+S enregistre, Alt et la souris sélectionnent un rectangle, et les flèches de la marge replient les blocs. Tab indente : Échap, puis Tab, quitte l’éditeur. Sans JavaScript, c’est une zone de texte.
+demo-code-editor-explanation-2 = Le serveur garde chaque exemple dans la session : son texte, qu’il suit pendant que vous tapez, et ce que montre son éditeur, où est le curseur, ce que vous avez sélectionné, jusqu’où vous avez défilé et la taille que vous lui avez donnée par son bord ou son coin. La phrase sous l’éditeur dit ce que le serveur sait, et celle à côté d’Enregistrer ce qu’il a entendu en dernier : que vous êtes entré dans l’éditeur, que vous l’avez quitté ou que vous avez enregistré. Changez de langage, ou quittez la page et revenez, et chaque exemple est là où vous l’avez laissé. Les listes déroulantes et les cases à cocher redessinent l’éditeur via Ajax, avec ses nouvelles options, et il continue comme il était. Tout fonctionne sous une Content Security Policy stricte.
+code-editor-start = Tapez, sélectionnez, faites défiler ou redimensionnez : le serveur garde tout.
+code-editor-heard-focus = Le serveur a entendu que vous êtes entré dans { $name }.
+code-editor-heard-blur = Le serveur a entendu que vous avez quitté { $name }, avec son texte.
+code-editor-heard-save = { $name } enregistré.
+code-editor-known = Le serveur sait : { $name }, { $lines ->
+    [one] { $lines } ligne
+   *[other] { $lines } lignes
+} ; le curseur ligne { $line }, colonne { $column } ; { $selected ->
+    [one] { $selected } caractère sélectionné
+   *[other] { $selected } caractères sélectionnés
+} ; { $size } ; { $saved }.
+code-editor-size-of-page = la taille que la page lui donne
+code-editor-size-given = { $width } × { $height } px
+code-editor-unsaved = modifications non enregistrées
+code-editor-all-saved = tout est enregistré
+code-editor-language-java = Java
+code-editor-language-javascript = JavaScript
+code-editor-language-typescript = TypeScript
+code-editor-language-json = JSON
+code-editor-language-markdown = Markdown
+code-editor-language-log = Journal (la grammaire propre à la page)
+code-editor-resize-vertical = Sa hauteur
+code-editor-resize-horizontal = Sa largeur
+code-editor-resize-both = Les deux
+code-editor-resize-none = Pas du tout
 demo-desktop-explanation-1 = Le Desktop d’antilia-widgets contient des fenêtres qui ne sont pas modales : plusieurs à la fois, comme sur le bureau d’un système d’exploitation. Un clic dans une fenêtre l’amène au premier plan ; les autres restent derrière comme elles étaient. Faites glisser une fenêtre par sa barre de titre, avec la souris, un stylet ou un doigt ; un double clic sur la barre de titre replie la fenêtre sur elle, et la déplie à nouveau. Les boutons de la barre de titre réduisent la fenêtre dans la barre des tâches et l’agrandissent à tout le bureau, selon ce que chaque fenêtre permet, et ses bords et ses coins changent sa taille. Tant que le focus est dans une fenêtre, F11 l’agrandit et la restaure, et Ctrl+F6 et Ctrl+Maj+F6 parcourent les fenêtres.
 demo-desktop-explanation-2 = La barre des tâches a un bouton par fenêtre : il amène la fenêtre au premier plan, en la restaurant si elle est réduite, et réduit celle qui est déjà au premier plan. Tant que la fenêtre au premier plan est agrandie, celle que vous amenez au premier plan est agrandie aussi et prend sa place. Les boutons au bout de la barre des tâches disposent les fenêtres en grille, côte à côte ou l’une au-dessus de l’autre, ou en cascade ; le dernier fait remplir toute la page au bureau, et le ramène dans la page (Échap sur la barre des tâches aussi). Faites glisser la barre des tâches, par sa poignée ou là où elle n’a pas de bouton, vers un autre côté du bureau, ou appuyez sur une flèche sur sa poignée : les fenêtres se déplacent et rétrécissent pour rester sur le bureau.
 demo-desktop-explanation-3 = Les fenêtres contiennent de vrais composants : les grilles des démos JSON Grid et Bean Grid, qui trient, filtrent, paginent et sélectionnent, et les listes déroulantes de la démo Dropdown, dans un formulaire. Le menu de la barre des tâches, son bouton après la poignée, liste les fenêtres ouvertes, pour en amener une au premier plan, et celles fermées, pour en rouvrir une ; le bouton au-dessus ouvre aussi la fenêtre du clavier. Fermer les listes déroulantes avec des changements non envoyés demande d’abord : les fermer quand même remet les champs comme ils étaient.

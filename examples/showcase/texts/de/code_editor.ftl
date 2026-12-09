@@ -1,0 +1,9 @@
+page-title = Code-Editor · Antilia Widgets
+editor_case = Jede Sprache, auf dem Server gehalten
+language = Sprache
+resize = Größe ändern
+line-numbers = Zeilennummern
+read-only = Schreibgeschützt
+selectable = Auswählbar
+wrap = Lange Zeilen umbrechen
+save = Speichern

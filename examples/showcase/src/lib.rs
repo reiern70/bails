@@ -4,6 +4,8 @@ mod address_book;
 mod autocomplete;
 mod bean_grid;
 pub mod catalog;
+mod code_editor;
+mod code_samples;
 mod contacts;
 mod date_picker;
 mod desktop;
@@ -49,10 +51,12 @@ use bails::form::FileTextsExt;
 use bails::table::TableTextsExt;
 use bails::{App, AppBuilder, Mode, Texts};
 use frameworks::FrameworksExt;
+use serde::{Deserialize, Serialize};
 
 pub use address_book::AddressBookPage;
 pub use autocomplete::AutocompletePage;
 pub use bean_grid::BeanGridPage;
+pub use code_editor::{CodeEditorPage, KeptSample, KeptSamples};
 pub use date_picker::DatePickerPage;
 pub use desktop::{DesktopPage, Office};
 pub use double_submit::DoubleSubmitPage;
@@ -173,6 +177,10 @@ pub fn texts() -> Texts {
         .add_template("resizable", "de", include_str!("../texts/de/resizable.ftl"))
         .add_template("resizable", "es", include_str!("../texts/es/resizable.ftl"))
         .add_template("resizable", "fr", include_str!("../texts/fr/resizable.ftl"))
+        .add_template("code_editor", "en", include_str!("../texts/en/code_editor.ftl"))
+        .add_template("code_editor", "de", include_str!("../texts/de/code_editor.ftl"))
+        .add_template("code_editor", "es", include_str!("../texts/es/code_editor.ftl"))
+        .add_template("code_editor", "fr", include_str!("../texts/fr/code_editor.ftl"))
         .add_template("tabs", "en", include_str!("../texts/en/tabs.ftl"))
         .add_template("tabs", "de", include_str!("../texts/de/tabs.ftl"))
         .add_template("tabs", "es", include_str!("../texts/es/tabs.ftl"))
@@ -252,6 +260,15 @@ pub fn texts() -> Texts {
         .expect("the showcase's texts read")
 }
 
+/// What the showcase keeps in each user's session.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Kept {
+    /// The sizes of the resizable page's note and side panel.
+    pub sizes: KeptSizes,
+    /// The code editor page's samples, as the user left them.
+    pub samples: KeptSamples,
+}
+
 /// The application, to be built.
 pub fn builder(mode: Mode) -> AppBuilder {
     App::builder()
@@ -283,6 +300,7 @@ pub fn builder(mode: Mode) -> AppBuilder {
         .mount::<DropdownPage>("/dropdown")
         .mount::<AutocompletePage>("/autocomplete")
         .mount::<PalettePage>("/palette")
+        .mount::<CodeEditorPage>("/code-editor")
         .mount::<DatePickerPage>("/date-picker")
         .mount::<LabelsPage>("/labels")
         .mount::<LinksPage>("/links")
@@ -295,7 +313,7 @@ pub fn builder(mode: Mode) -> AppBuilder {
         .home::<HomePage>()
         .websockets()
         .texts(texts())
-        .session::<KeptSizes>()
+        .session::<Kept>()
         .widgets()
         .default_look(|page| frame::Chosen::of(page).look)
         .frameworks()

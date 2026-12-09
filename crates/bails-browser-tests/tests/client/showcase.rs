@@ -1596,3 +1596,164 @@ async fn the_desktops_windows_move_minimize_tile_and_launch_in_panes_and_the_ser
     .await;
     assert!(browser.take_violations().is_empty());
 }
+
+/// The JavaScript expression of the code editor page's editor.
+const CODE_EDITOR: &str = "byPath('cases:editor_case:editor_form:editor')";
+
+/// The JavaScript expression of whether what the server knows of the code editor's sample says `text`.
+fn code_known(text: &str) -> String {
+    format!("byPath('cases:editor_case:known')?.textContent.includes({text:?})")
+}
+
+/// The JavaScript expression of whether what the server heard last of the code editor is `text`.
+fn code_heard(text: &str) -> String {
+    format!("byPath('cases:editor_case:editor_form:heard')?.textContent === {text:?}")
+}
+
+/// The JavaScript expression of whether the code editor shows `text`, its lines one after the other.
+fn code_shown(text: &str) -> String {
+    format!(
+        "{CODE_EDITOR}?.classList.contains('antilia-code-editor') && \
+         {CODE_EDITOR}.querySelector('.cm-content')?.textContent === {text:?}"
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_code_editor_highlights_its_languages_and_the_pages_own_and_the_server_keeps_what_the_user_did() {
+    let (_server, browser, tab) = page("/code-editor").await;
+    tab.wait_for(&format!(
+        "{CODE_EDITOR}?.classList.contains('antilia-code-editor') && \
+         {CODE_EDITOR}.querySelector('.cm-content .tok-keyword')?.textContent === 'package' && \
+         document.getElementById('code-editor-sample-text').getAttribute('aria-hidden') === 'true'"
+    ))
+    .await;
+
+    tab.click(&format!(
+        "{} .cm-content",
+        by_path("cases:editor_case:editor_form:editor")
+    ))
+    .await;
+    tab.wait_for(&code_heard("The server heard you entered Order.java."))
+        .await;
+    tab.press_ctrl("a").await;
+    // Typing over the selection would report a style-src-attr violation in Chrome (#552): deleted first.
+    tab.press("Backspace").await;
+    tab.type_text("class A {}").await;
+    tab.press("Enter").await;
+    tab.type_text("class B {}").await;
+    tab.wait_for(&format!(
+        "{} && {}",
+        code_shown("class A {}class B {}"),
+        code_known(
+            "Order.java, 2 lines; the cursor on line 2, column 11; 0 characters selected; the size the page gives \
+             it; changes not saved."
+        )
+    ))
+    .await;
+    tab.press_ctrl("s").await;
+    tab.wait_for(&format!(
+        "{} && {}",
+        code_heard("Saved Order.java."),
+        code_known("all saved.")
+    ))
+    .await;
+
+    tab.drag(
+        &format!(
+            "{} > .antilia-resizable-handle",
+            by_path("cases:editor_case:editor_form:editor")
+        ),
+        0.0,
+        60.0,
+    )
+    .await;
+    let sized =
+        format!("byPath('cases:editor_case:known')?.textContent.includes(`auto × ${{{CODE_EDITOR}.offsetHeight}} px`)");
+    tab.wait_for(&sized).await;
+    let height: u32 = tab.eval(&format!("{CODE_EDITOR}.offsetHeight")).await;
+
+    tab.run(&format!("{CODE_EDITOR}.querySelector('.cm-content').focus()"))
+        .await;
+    tab.run("document.activeElement.blur()").await;
+    tab.wait_for(&code_heard("The server heard you left Order.java, with its text."))
+        .await;
+
+    choose(&tab, "cases:editor_case:controls:language", "Log").await;
+    tab.wait_for(&format!(
+        "byPath('cases:editor_case:editor_form:name')?.textContent === 'server.log' && \
+         {}",
+        code_known("server.log, 10 lines; the cursor on line 1, column 1")
+    ))
+    .await;
+    let tokens = |kind: &str| {
+        format!("[...{CODE_EDITOR}.querySelectorAll('.cm-content .tok-{kind}')].map((token) => token.textContent)")
+    };
+    tab.wait_for(&format!("{}.includes('ERROR')", tokens("invalid"))).await;
+    assert!(
+        tab.eval::<Vec<String>>(&tokens("meta"))
+            .await
+            .contains(&"WARN".to_owned())
+    );
+    assert!(
+        tab.eval::<Vec<String>>(&tokens("number"))
+            .await
+            .contains(&"2026-12-09 09:14:02.118".to_owned())
+    );
+    assert!(
+        tab.eval::<Vec<String>>(&tokens("typeName"))
+            .await
+            .contains(&"IllegalStateException".to_owned())
+    );
+    assert!(
+        tab.eval::<Vec<String>>(&tokens("comment"))
+            .await
+            .contains(&"[main]".to_owned())
+    );
+
+    choose(&tab, "cases:editor_case:controls:language", "Java").await;
+    tab.wait_for(&format!(
+        "{} && {}",
+        code_shown("class A {}class B {}"),
+        code_known(&format!("Order.java, 2 lines; the cursor on line 2, column 11; 0 characters selected; auto × {height} px; all saved."))
+    ))
+    .await;
+    assert_eq!(tab.eval::<u32>(&format!("{CODE_EDITOR}.offsetHeight")).await, height);
+
+    tab.click(&by_path("cases:editor_case:controls:read_only")).await;
+    tab.wait_for(&format!(
+        "{CODE_EDITOR}?.classList.contains('antilia-code-editor-readonly') && \
+         {CODE_EDITOR}.querySelector('.cm-content')?.getAttribute('aria-readonly') === 'true'"
+    ))
+    .await;
+    tab.click(&format!(
+        "{} .cm-content",
+        by_path("cases:editor_case:editor_form:editor")
+    ))
+    .await;
+    tab.type_text("x").await;
+    tab.press_ctrl("s").await;
+    tab.wait_for(&format!(
+        "{} && {}",
+        code_heard("Saved Order.java."),
+        code_shown("class A {}class B {}")
+    ))
+    .await;
+    choose(&tab, "cases:editor_case:controls:resize", "Not at all").await;
+    tab.wait_for(&format!(
+        "{CODE_EDITOR}?.classList.contains('antilia-code-editor') && \
+         {CODE_EDITOR}.querySelector(':scope > .antilia-resizable-handle') === null"
+    ))
+    .await;
+
+    tab.run("location.reload()").await;
+    started(&tab).await;
+    tab.wait_for(&format!(
+        "{} && {}",
+        code_shown("class A {}class B {}"),
+        code_known(&format!("auto × {height} px; all saved."))
+    ))
+    .await;
+    let violations = browser.take_violations();
+    assert!(violations.is_empty(), "{violations:?}");
+}

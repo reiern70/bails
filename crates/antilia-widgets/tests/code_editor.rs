@@ -73,7 +73,11 @@ impl Page for EditorsPage {
                         folding: false,
                         wrap: true,
                         read_only: sources.heard.iter().any(|each| each == "save"),
-                        resize: Some(ResizeAxis::Both),
+                        resize: if sources.heard.iter().any(|each| each == "blur") {
+                            None
+                        } else {
+                            Some(ResizeAxis::Both)
+                        },
                         ..CodeEditorOptions::default()
                     })
                     .label("notes")
@@ -330,6 +334,28 @@ async fn a_view_reset_writes_the_editor_anew() {
     let mut kept = Sources::default();
     kept.java_view.reset();
     assert_eq!(kept.java_view.revision, 1);
+}
+
+#[tokio::test]
+async fn a_change_of_the_edge_it_resizes_by_writes_the_editor_anew() {
+    let mut tester = page().await;
+    let before = written(&tester, "form:notes");
+    tester.fire_with("form:source", BLUR_EVENT, &[("ranges", "0:0")]).await;
+    tester.reload().await;
+    let after = written(&tester, "form:notes");
+    assert!(!after.contains("antilia-resizable"), "{after}");
+    assert_ne!(widget_version(&before), widget_version(&after));
+}
+
+/// The version of the widget `html` writes.
+fn widget_version(html: &str) -> String {
+    html.split("data-bails-widget=\"")
+        .nth(1)
+        .unwrap_or("")
+        .split('"')
+        .next()
+        .unwrap_or("")
+        .to_owned()
 }
 
 #[tokio::test]

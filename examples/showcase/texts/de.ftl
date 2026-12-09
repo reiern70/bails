@@ -152,6 +152,30 @@ demo-resizable-explanation-2 = Der Server hört jede Größe, die Sie geben, üb
 resizable-sizes = Der Server weiß: die Notiz { $note } hoch, die Seitenleiste { $side } breit, die Karte { $card }.
 resizable-page-size = wie die Seite sie macht
 resizable-away = weggenommen
+demo-code-editor-explanation-1 = Der CodeEditor von antilia-widgets ist ein Formularfeld, dessen Wert sein Text ist, von CodeMirror 6 als Code-Editor in den Farben des Farbschemas gezeichnet. Wählen Sie eine Sprache: Java, JavaScript, TypeScript, JSON und Markdown sind eingebaut, wobei Markdown seine Codeblöcke in deren eigenen Sprachen hervorhebt, und das Log ist eine Grammatik, die diese Seite mit einem eigenen Skript über window.antiliaCodeLanguages hinzufügt. Strg+F sucht und ersetzt, Strg+Z macht rückgängig, Strg+S speichert, Alt und die Maus wählen ein Rechteck aus, und die Pfeile in der Leiste falten Blöcke ein. Tab rückt ein: Escape, dann Tab, verlässt den Editor. Ohne JavaScript ist er ein Textbereich.
+demo-code-editor-explanation-2 = Der Server hält jedes Beispiel in der Sitzung: seinen Text, dem er beim Tippen folgt, und was sein Editor zeigt, wo der Cursor steht, was Sie ausgewählt haben, wie weit Sie gescrollt haben und die Größe, die Sie ihm an seinem Rand oder seiner Ecke gegeben haben. Der Satz unter dem Editor sagt, was der Server weiß, und der neben Speichern, was er zuletzt gehört hat: dass Sie den Editor betreten, verlassen oder gespeichert haben. Wechseln Sie die Sprache, oder verlassen Sie die Seite und kommen Sie zurück, und jedes Beispiel ist, wo Sie es gelassen haben. Die Auswahllisten und die Kontrollkästchen zeichnen den Editor per Ajax mit seinen neuen Optionen neu, und er macht weiter, wie er war. Alles funktioniert unter einer strengen Content Security Policy.
+code-editor-start = Tippen, auswählen, scrollen oder die Größe ändern: Der Server behält alles.
+code-editor-heard-focus = Der Server hat gehört, dass Sie { $name } betreten haben.
+code-editor-heard-blur = Der Server hat gehört, dass Sie { $name } verlassen haben, mit seinem Text.
+code-editor-heard-save = { $name } gespeichert.
+code-editor-known = Der Server weiß: { $name }, { $lines ->
+    [one] { $lines } Zeile
+   *[other] { $lines } Zeilen
+}; der Cursor in Zeile { $line }, Spalte { $column }; { $selected } Zeichen ausgewählt; { $size }; { $saved }.
+code-editor-size-of-page = die Größe, die die Seite ihm gibt
+code-editor-size-given = { $width } × { $height } px
+code-editor-unsaved = ungespeicherte Änderungen
+code-editor-all-saved = alles gespeichert
+code-editor-language-java = Java
+code-editor-language-javascript = JavaScript
+code-editor-language-typescript = TypeScript
+code-editor-language-json = JSON
+code-editor-language-markdown = Markdown
+code-editor-language-log = Log (die eigene Grammatik der Seite)
+code-editor-resize-vertical = Seine Höhe
+code-editor-resize-horizontal = Seine Breite
+code-editor-resize-both = Beides
+code-editor-resize-none = Gar nicht
 demo-desktop-explanation-1 = Der Desktop von antilia-widgets hält Fenster, die nicht modal sind: viele zugleich, wie auf dem Desktop eines Betriebssystems. Ein Klick in ein Fenster bringt es nach vorn; die anderen bleiben dahinter, wie sie waren. Ziehen Sie ein Fenster an seiner Titelleiste, mit der Maus, einem Stift oder einem Finger; ein Doppelklick auf die Titelleiste klappt das Fenster auf sie ein und wieder aus. Die Schaltflächen der Titelleiste minimieren das Fenster in die Taskleiste und maximieren es auf den ganzen Desktop, soweit jedes Fenster es erlaubt, und seine Kanten und Ecken ändern seine Größe. Solange der Fokus in einem Fenster ist, maximiert F11 es und stellt es wieder her, und Strg+F6 und Strg+Umschalt+F6 gehen reihum durch die Fenster.
 demo-desktop-explanation-2 = Die Taskleiste hat eine Schaltfläche für jedes Fenster: sie bringt das Fenster nach vorn, minimiert stellt sie es wieder her, und das Fenster, das schon vorn ist, minimiert sie. Solange das vordere Fenster maximiert ist, wird auch das maximiert, das Sie nach vorn bringen, und nimmt seinen Platz ein. Die Schaltflächen am Ende der Taskleiste ordnen die Fenster in einem Raster, nebeneinander oder übereinander an, oder staffeln sie; die letzte lässt den Desktop die ganze Seite füllen und holt ihn wieder in die Seite zurück (Escape auf der Taskleiste auch). Ziehen Sie die Taskleiste an ihrem Griff oder dort, wo sie keine Schaltfläche hat, an eine andere Seite des Desktops, oder drücken Sie eine Pfeiltaste auf ihrem Griff: die Fenster rücken und schrumpfen, um auf dem Desktop zu bleiben.
 demo-desktop-explanation-3 = Die Fenster halten echte Komponenten: die Grids der Demos JSON Grid und Bean Grid, die sortieren, filtern, blättern und auswählen, und die Dropdowns der Dropdown-Demo, in einem Formular. Das Menü der Taskleiste, ihre Schaltfläche nach dem Griff, listet die offenen Fenster, um eines nach vorn zu bringen, und die geschlossenen, um eines wieder zu öffnen; die Schaltfläche oben öffnet auch das Tastaturfenster. Wer die Dropdowns mit nicht gesendeten Änderungen schließt, wird zuerst gefragt: sie trotzdem zu schließen setzt die Felder zurück, wie sie waren.

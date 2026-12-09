@@ -152,6 +152,33 @@ demo-resizable-explanation-2 = El servidor oye cada tamaño que usted da por el 
 resizable-sizes = El servidor sabe: la nota mide { $note } de alto, el panel lateral { $side } de ancho, la tarjeta { $card }.
 resizable-page-size = lo que le da la página
 resizable-away = quitada
+demo-code-editor-explanation-1 = El CodeEditor de antilia-widgets es un campo de formulario cuyo valor es su texto, dibujado como editor de código por CodeMirror 6 con los colores del tema. Elija un lenguaje: Java, JavaScript, TypeScript, JSON y Markdown vienen incluidos, y Markdown resalta sus bloques de código en sus propios lenguajes; el log es una gramática que esta página añade con un script propio, mediante window.antiliaCodeLanguages. Ctrl+F busca y reemplaza, Ctrl+Z deshace, Ctrl+S guarda, Alt y el ratón seleccionan un rectángulo, y las flechas del margen pliegan bloques. Tab sangra: Escape y luego Tab sale del editor. Sin JavaScript es un área de texto.
+demo-code-editor-explanation-2 = El servidor guarda cada ejemplo en la sesión: su texto, que sigue mientras escribe, y lo que muestra su editor, dónde está el cursor, qué seleccionó, cuánto se desplazó y el tamaño que le dio por su borde o su esquina. La frase bajo el editor dice lo que sabe el servidor, y la que está junto a Guardar lo último que oyó: que entró en el editor, que salió o que guardó. Cambie de lenguaje, o salga de la página y vuelva, y cada ejemplo está donde lo dejó. Las listas desplegables y las casillas vuelven a dibujar el editor por Ajax, con sus nuevas opciones, y sigue como estaba. Todo funciona bajo una Content Security Policy estricta.
+code-editor-start = Escriba, seleccione, desplace o cambie el tamaño: el servidor lo guarda todo.
+code-editor-heard-focus = El servidor oyó que entró en { $name }.
+code-editor-heard-blur = El servidor oyó que salió de { $name }, con su texto.
+code-editor-heard-save = { $name } guardado.
+code-editor-known = El servidor sabe: { $name }, { $lines ->
+    [one] { $lines } línea
+   *[other] { $lines } líneas
+}; el cursor en la línea { $line }, columna { $column }; { $selected ->
+    [one] { $selected } carácter seleccionado
+   *[other] { $selected } caracteres seleccionados
+}; { $size }; { $saved }.
+code-editor-size-of-page = el tamaño que le da la página
+code-editor-size-given = { $width } × { $height } px
+code-editor-unsaved = cambios sin guardar
+code-editor-all-saved = todo guardado
+code-editor-language-java = Java
+code-editor-language-javascript = JavaScript
+code-editor-language-typescript = TypeScript
+code-editor-language-json = JSON
+code-editor-language-markdown = Markdown
+code-editor-language-log = Log (la gramática propia de la página)
+code-editor-resize-vertical = Su altura
+code-editor-resize-horizontal = Su anchura
+code-editor-resize-both = Ambas
+code-editor-resize-none = De ninguna forma
 demo-desktop-explanation-1 = El Desktop de antilia-widgets tiene ventanas que no son modales: muchas a la vez, como en el escritorio de un sistema operativo. Un clic en una ventana la trae al frente; las demás quedan detrás como estaban. Arrastre una ventana por su barra de título, con el ratón, un lápiz o un dedo; un doble clic en la barra de título pliega la ventana a ella, y la despliega de nuevo. Los botones de la barra de título minimizan la ventana a la barra de tareas y la maximizan a todo el escritorio, según lo permita cada ventana, y sus bordes y esquinas cambian su tamaño. Mientras el foco está en una ventana, F11 la maximiza y la restaura, y Ctrl+F6 y Ctrl+Mayús+F6 recorren las ventanas.
 demo-desktop-explanation-2 = La barra de tareas tiene un botón por ventana: trae la ventana al frente, restaurándola si está minimizada, y minimiza la que ya está al frente. Mientras la ventana del frente está maximizada, la que usted trae al frente se maximiza también y toma su lugar. Los botones al final de la barra de tareas ordenan las ventanas en una cuadrícula, una al lado de otra o una encima de otra, o en cascada; el último hace que el escritorio llene toda la página, y lo devuelve a la página (Escape en la barra de tareas también). Arrastre la barra de tareas, por su asa o donde no tiene botones, a otro lado del escritorio, o pulse una flecha sobre su asa: las ventanas se mueven y se encogen para quedarse en el escritorio.
 demo-desktop-explanation-3 = Las ventanas tienen componentes reales: los grids de las demos JSON Grid y Bean Grid, que ordenan, filtran, paginan y seleccionan, y los desplegables de la demo Dropdown, en un formulario. El menú de la barra de tareas, su botón después del asa, lista las ventanas abiertas, para traer una al frente, y las cerradas, para abrir una de nuevo; el botón de arriba también abre la ventana del teclado. Cerrar los desplegables con cambios sin enviar pregunta primero: cerrarlos de todos modos devuelve los campos a como estaban.
