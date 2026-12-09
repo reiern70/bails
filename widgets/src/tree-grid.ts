@@ -3,7 +3,8 @@
  * and a click on a row its select, by Ajax in place of their links; the keys of a WAI-ARIA tree grid move the focus
  * among the rows, open and close a branch and select a row; the focus stays on its row while the server renders the
  * grid again. It writes no markup: it sets the indent of each row and the height of a grid by their styles, from
- * their aria-level and data-antilia-height, and leaves the rows the grid's single stop of the Tab key.
+ * their aria-level and data-antilia-height, again after each Ajax call, as an update that morphs a grid takes its
+ * styles away, and leaves the rows the grid's single stop of the Tab key.
  */
 
 /** A tree grid, the component's element. */
@@ -171,6 +172,7 @@ function start(): void {
 		}
 	});
 	bails?.onNodeAdded((element) => scan(element));
+	bails?.Event?.subscribe(bails.Event.Topic?.AJAX_CALL_DONE ?? '/ajax/call/done', () => scan(document));
 	scan(document);
 }
 

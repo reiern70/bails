@@ -1,0 +1,17 @@
+page-title = Grille arborescente · Antilia Widgets
+resize = Colonnes redimensionnables
+resize-none = non
+resize-fit = en gardant la largeur du tableau
+resize-stretch = en élargissant le tableau
+icons = Icônes
+icons-built-in = intégrées
+icons-svg = Font Awesome, SVG en ligne
+tree-of-life = Arbre du vivant
+name = Nom
+scientific = Nom scientifique
+rank = Rang
+period = Période
+lived = A vécu
+selected = Sélection
+none-selected = Sélectionnez un groupe ou une espèce dans l’arbre pour voir ici sa fiche.
+lineage = Lignée

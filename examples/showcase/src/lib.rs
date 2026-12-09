@@ -33,6 +33,8 @@ mod resumable_upload;
 mod style;
 mod tabs;
 mod theme_editor;
+mod tree_grid;
+mod tree_of_life;
 mod units;
 mod upload;
 mod users;
@@ -70,6 +72,7 @@ pub use partial_updates::PartialUpdatesPage;
 pub use resumable_upload::ResumableUploadPage;
 pub use tabs::{Chosen, TabsPage};
 pub use theme_editor::ThemeEditorPage;
+pub use tree_grid::TreeGridPage;
 pub use upload::UploadPage;
 pub use validation::ValidationPage;
 pub use wizard::WizardPage;
@@ -98,6 +101,14 @@ pub fn texts() -> Texts {
         .add("de", include_str!("../texts/de/site_examples.ftl"))
         .add("es", include_str!("../texts/es/site_examples.ftl"))
         .add("fr", include_str!("../texts/fr/site_examples.ftl"))
+        .add("en", include_str!("../texts/en/tree_of_life.ftl"))
+        .add("de", include_str!("../texts/de/tree_of_life.ftl"))
+        .add("es", include_str!("../texts/es/tree_of_life.ftl"))
+        .add("fr", include_str!("../texts/fr/tree_of_life.ftl"))
+        .add_template("tree_grid", "en", include_str!("../texts/en/tree_grid.ftl"))
+        .add_template("tree_grid", "de", include_str!("../texts/de/tree_grid.ftl"))
+        .add_template("tree_grid", "es", include_str!("../texts/es/tree_grid.ftl"))
+        .add_template("tree_grid", "fr", include_str!("../texts/fr/tree_grid.ftl"))
         .add_template("double_submit", "en", include_str!("../texts/en/double_submit.ftl"))
         .add_template("double_submit", "de", include_str!("../texts/de/double_submit.ftl"))
         .add_template("double_submit", "es", include_str!("../texts/es/double_submit.ftl"))
@@ -236,6 +247,7 @@ pub fn builder(mode: Mode) -> AppBuilder {
         .mount::<AddressBookPage>("/address-book")
         .mount::<JsonGridPage>("/dynamic-data-table")
         .mount::<BeanGridPage>("/bean-dynamic-data-table")
+        .mount::<TreeGridPage>("/tree-grid")
         .mount::<MasterDetailPage>("/master-detail")
         .mount::<WizardPage>("/wizard")
         .mount::<DoubleSubmitPage>("/double-submit")

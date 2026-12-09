@@ -14,7 +14,8 @@ use showcase::{
     AddressBookPage, AutocompletePage, BeanGridPage, DatePickerPage, DoubleSubmitPage, DownloadsPage, DropdownPage,
     FormsPage, HomePage, JsonGridPage, LANGUAGES, LabelsPage, LinksPage, ListsPage, LooksPage, LooksParams,
     MasterDetailPage, MenusPage, ModalDialogPage, NotificationsPage, PalettePage, PanelsPage, PartialUpdatesPage,
-    Place, ResumableUploadPage, TabsPage, ThemeEditorPage, UploadPage, ValidationPage, WizardPage, app, texts,
+    Place, ResumableUploadPage, TabsPage, ThemeEditorPage, TreeGridPage, UploadPage, ValidationPage, WizardPage, app,
+    texts,
 };
 use site_bar::COOKIE;
 use tower_service::Service;
@@ -136,6 +137,7 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
             "address-book",
             "json-grid",
             "bean-grid",
+            "tree-grid",
             "master-detail",
             "notifications",
             "dropdown",
@@ -191,7 +193,7 @@ async fn the_home_page_lists_every_demo_by_category() {
         }
     }
     tester
-        .assert_text("demo_count", "26")
+        .assert_text("demo_count", "27")
         .assert_text("look_count", "4")
         .assert_text("theme_count", "12")
         .assert_contains("<span class=\"index__name\">Dropdown</span></a>")
@@ -3200,4 +3202,162 @@ async fn the_json_grid_shows_the_progress_of_its_users_and_takes_their_rows_from
         reversed,
         "the rows in the order pushed"
     );
+}
+
+/// The keys of the rows the tree grid shows, in order.
+fn rows(tester: &Tester) -> Vec<String> {
+    let html = tester.element("taxa").expect("the tree grid").html().to_owned();
+    html.split("data-key=\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .map(str::to_owned)
+        .collect()
+}
+
+#[tokio::test]
+async fn the_tree_grid_shows_the_tree_of_life_open_to_the_dinosaurs_and_the_card_of_what_is_selected() {
+    let mut tester = showcase();
+    tester.start::<TreeGridPage>(()).await;
+    tester.assert_status(StatusCode::OK);
+    assert_eq!(
+        rows(&tester),
+        [
+            "fungi",
+            "animals",
+            "ediacaran",
+            "cambrian",
+            "arthropods",
+            "vertebrates",
+            "fish",
+            "amphibians",
+            "synapsids",
+            "reptiles",
+            "ichthyosaurus",
+            "plesiosaurus",
+            "pterosaurs",
+            "dinosaurs",
+            "theropods",
+            "sauropodomorphs",
+            "ornithischians",
+            "plants",
+        ]
+    );
+    tester
+        .assert_contains(
+            r#"<th scope="col" class="tree-demo-scientific" data-dt-column-id="scientific">Scientific name"#,
+        )
+        .assert_contains(r#"<td role="gridcell" class="tree-demo-scientific">Dinosauria</td>"#)
+        .assert_contains(r#"data-dt-resize="fit""#)
+        .assert_contains(r#"aria-label="Tree of life""#)
+        .assert_visible("details:none")
+        .assert_invisible("details:group")
+        .assert_invisible("details:species");
+
+    tester.fire_with("taxa", "toggle", &[("key", "theropods")]).await;
+    tester.assert_updated("taxa");
+    assert!(rows(&tester).contains(&"tyrannosaurus".to_owned()));
+
+    tester.fire_with("taxa", "select", &[("key", "tyrannosaurus")]).await;
+    tester
+        .assert_updated("details")
+        .assert_invisible("details:none")
+        .assert_text("details:group:name", "Theropods")
+        .assert_text("details:group:rank", "Clade")
+        .assert_text("details:species:name", "Tyrannosaurus rex")
+        .assert_text("details:species:scientific", "Tyrannosaurus rex")
+        .assert_text("details:species:period", "Cretaceous")
+        .assert_text("details:species:lived", "68–66 Ma")
+        .assert_attribute("details:lineage:taxa:tyrannosaurus:name", "aria-current", "true")
+        .assert_no_attribute("details:lineage:taxa:dinosaurs:name", "aria-current");
+    tester.assert_text(
+        "details:lineage",
+        "AnimalsVertebratesReptilesDinosaursTheropodsTyrannosaurus rex",
+    );
+
+    tester.fire_with("taxa", "select", &[("key", "pterosaurs")]).await;
+    tester
+        .assert_text("details:group:name", "Pterosaurs")
+        .assert_text("details:group:lived", "228–66 Ma")
+        .assert_text("details:group:period", "Triassic – Cretaceous")
+        .assert_invisible("details:species");
+    assert!(
+        rows(&tester).contains(&"pteranodon".to_owned()),
+        "a group selected opens"
+    );
+
+    tester.fire_with("taxa", "select", &[("key", "ediacaran")]).await;
+    tester.assert_invisible("details:group:scientific");
+}
+
+#[tokio::test]
+async fn the_tree_grids_columns_and_icons_change_with_the_options() {
+    let mut tester = showcase();
+    tester.start::<TreeGridPage>(()).await;
+    assert!(!tester.element("taxa").unwrap().html().contains("antilia-svg-icon"));
+
+    tester
+        .fire_with("options:resize", "change", &[("resize", "stretch")])
+        .await;
+    tester
+        .assert_updated("taxa")
+        .assert_contains(r#"data-dt-resize="stretch""#);
+    tester
+        .fire_with("options:resize", "change", &[("resize", "none")])
+        .await;
+    assert!(!tester.element("taxa").unwrap().html().contains("data-dt-resize"));
+
+    tester.fire_with("options:icons", "change", &[("icons", "svg")]).await;
+    tester.assert_updated("taxa");
+    assert!(tester.element("taxa").unwrap().html().contains("antilia-svg-icon"));
+}
+
+#[tokio::test]
+async fn the_tree_grid_speaks_the_language_asked() {
+    for (language, name, header, lived, until) in [
+        (
+            "en",
+            "Woolly mammoth",
+            "Scientific name",
+            "0.8 Ma – 4,000 years ago",
+            "until 340 years ago",
+        ),
+        (
+            "de",
+            "Wollhaarmammut",
+            "Wissenschaftlicher Name",
+            "0,8 Ma – vor 4.000 Jahren",
+            "bis vor 340 Jahren",
+        ),
+        (
+            "es",
+            "Mamut lanudo",
+            "Nombre científico",
+            "0,8 Ma – hace 4000 años",
+            "hasta hace 340 años",
+        ),
+        (
+            "fr",
+            "Mammouth laineux",
+            "Nom scientifique",
+            "0,8 Ma – il y a 4 000 ans",
+            "jusqu’à il y a 340 ans",
+        ),
+    ] {
+        let mut tester = showcase();
+        tester.set_header(ACCEPT_LANGUAGE, language);
+        tester.start::<TreeGridPage>(()).await;
+        tester.assert_contains(header);
+        for key in ["synapsids", "mammals"] {
+            tester.fire_with("taxa", "toggle", &[("key", key)]).await;
+        }
+        tester.fire_with("taxa", "select", &[("key", "mammoth")]).await;
+        tester
+            .assert_text("details:species:name", name)
+            .assert_text("details:species:lived", lived);
+        for key in ["theropods", "birds"] {
+            tester.fire_with("taxa", "toggle", &[("key", key)]).await;
+        }
+        tester.fire_with("taxa", "select", &[("key", "dodo")]).await;
+        tester.assert_text("details:species:lived", until);
+    }
 }
