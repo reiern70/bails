@@ -1567,26 +1567,17 @@ async fn the_desktops_windows_move_minimize_tile_and_launch_in_panes_and_the_ser
         desktop_knows(" at 0, 0, ")
     ))
     .await;
-    let tiled: Vec<String> = tab
-        .eval(&format!(
-            "[{json}, {bean}].map((window) => ['x', 'y', 'width', 'height']\
-             .map((property) => window.style.getPropertyValue('--antilia-window-' + property)).join(' '))"
-        ))
-        .await;
+    let places = format!(
+        "JSON.stringify([{json}, {bean}].map((window) => ['x', 'y', 'width', 'height']\
+         .map((property) => window?.style.getPropertyValue('--antilia-window-' + property)).join(' ')))"
+    );
+    let tiled: String = tab.eval(&places).await;
 
-    tab.run("location.reload()").await;
+    tab.run("window.reloaded = false; location.reload()").await;
     tab.wait_for(&format!(
-        "document.readyState === 'complete' && {json}?.style.getPropertyValue('--antilia-window-height') !== '' && \
-         {bean}?.style.getPropertyValue('--antilia-window-height') !== ''"
+        "window.reloaded === undefined && document.readyState === 'complete' && {places} === {tiled:?}"
     ))
     .await;
-    let kept: Vec<String> = tab
-        .eval(&format!(
-            "[{json}, {bean}].map((window) => ['x', 'y', 'width', 'height']\
-             .map((property) => window.style.getPropertyValue('--antilia-window-' + property)).join(' '))"
-        ))
-        .await;
-    assert_eq!(kept, tiled);
     started(&tab).await;
 
     choose_in(&tab, "bails-options:taskbar", "On the left").await;
