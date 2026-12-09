@@ -196,6 +196,26 @@ antilia-tree-empty = Rien à afficher
 
 antilia-resizable-handle = Redimensionner
 
+## The throttle (#419): a session's slowdown, and the button that opens it.
+
+antilia-throttle-delay = Délai Ajax
+antilia-throttle-upload = Vitesse d’importation
+antilia-throttle-hint = Pour cette session seulement, le serveur attend avant chaque requête Ajax et lit les fichiers envoyés à la vitesse choisie : la page comme sur un réseau lent.
+antilia-throttle-timerless = Le serveur n’a pas de minuterie : rien n’est ralenti.
+antilia-throttle-delay-none = Aucun
+antilia-throttle-delay-half-second = 0,5 s
+antilia-throttle-delay-second = 1 s
+antilia-throttle-delay-two-seconds = 2 s
+antilia-throttle-delay-five-seconds = 5 s
+antilia-throttle-upload-full = Pleine vitesse
+antilia-throttle-upload-megabyte = 1 Mo/s
+antilia-throttle-upload-quarter-megabyte = 256 ko/s
+antilia-throttle-upload-slow = 64 ko/s
+antilia-throttle-button = Ralentir Ajax et les importations
+antilia-throttle-title = Ralentir
+antilia-throttle-state-delay = Ajax +{ $delay }
+antilia-throttle-state-upload = Importations { $speed }
+
 ## The menu (#113).
 
 # The accessible name of the menu bar, which a page names its own way for one menu.

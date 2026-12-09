@@ -274,6 +274,7 @@ pub mod style;
 mod tables;
 pub mod theme;
 pub mod theme_editor;
+pub mod throttle;
 pub mod tree_grid;
 
 use std::fmt;
@@ -310,6 +311,7 @@ pub use resizable::{Resizable, ResizableSize, ResizeAxis};
 pub use style::{LookExt, Styled, ThemeExt, bootstrap_mode};
 pub use tabs::Tabs;
 pub use theme::{Theme, ThemeChoice, ThemeError};
+pub use throttle::{SlowdownChanged, ThrottleButton, ThrottlePanel, ThrottleState};
 pub use tree_grid::{TreeGrid, TreeGridState, TreeIcons, TreeProvider};
 pub use wizard::Wizard;
 
@@ -500,6 +502,7 @@ pub fn assets() -> &'static [&'static Asset] {
                 &crud::CRUD_CSS,
                 &floating_panel::FRAME_CSS,
                 &theme_editor::THEME_EDITOR_CSS,
+                &throttle::THROTTLE_CSS,
                 &tree_grid::TREE_GRID_CSS,
                 &upload::PICKER_CSS,
             ])

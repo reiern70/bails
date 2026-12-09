@@ -83,6 +83,7 @@ mod submit;
 mod table;
 mod tabs;
 mod theme_editor;
+mod throttle;
 mod timers;
 mod tree_grid;
 mod uploads;

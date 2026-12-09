@@ -3888,3 +3888,32 @@ async fn the_resizables_keep_their_sizes_in_the_session_and_the_card_its_own_whe
             .contains(r#"data-antilia-width="260""#)
     );
 }
+
+#[tokio::test]
+async fn the_gauge_of_the_demos_slows_the_session_down_as_the_upload_pages_show() {
+    let mut tester = home().await;
+    tester.assert_invisible("throttle");
+
+    tester.start::<UploadPage>(()).await;
+    tester
+        .assert_visible("throttle")
+        .assert_attribute("throttle:open", "title", "Slow down Ajax and uploads");
+    tester
+        .fire_with(
+            "speed:upload",
+            "change",
+            &[("speed:upload", "slow"), (bails::slowdown::EXEMPT_PARAM, "true")],
+        )
+        .await;
+    tester
+        .assert_updated("throttle:state")
+        .assert_text("throttle:state", "Uploads 64 kB/s");
+
+    tester.start::<ResumableUploadPage>(()).await;
+    tester.assert_text("throttle:state", "Uploads 64 kB/s");
+    let speed = tester.element("speed").expect("the speed is there").html().to_owned();
+    assert!(
+        speed.contains(r#"<option value="slow" selected="">64 kB/s</option>"#),
+        "{speed}"
+    );
+}

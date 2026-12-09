@@ -6,7 +6,7 @@ use antilia_widgets::upload::{
     start_upload,
 };
 use antilia_widgets::{
-    Button as WidgetButton, ButtonOptions, ButtonSize, ButtonVariant, Notification, NotifyExt, Tabs,
+    Button as WidgetButton, ButtonOptions, ButtonSize, ButtonVariant, Notification, NotifyExt, Tabs, ThrottlePanel,
 };
 use bails::form::Level;
 use bails::{
@@ -16,7 +16,7 @@ use bails::{
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
-use crate::frame::{Frame, Framed, demo, text, text_with};
+use crate::frame::{Frame, Framed, demo, part, text, text_with};
 
 #[template("upload.html")]
 struct UploadView;
@@ -213,6 +213,10 @@ impl Page for UploadPage {
         };
         Box::new(UploadView {
             layout: demo(state.frame.notifications, Demo::shown_by("upload.rs")),
+            speed: ThrottlePanel::new(part(
+                |frame| &frame.throttle.slowdown,
+                |frame| &mut frame.throttle.slowdown,
+            )),
             cases: Tabs::new("case", bails::lens!(UploadDemo => case))
                 .design(antilia_widgets::tabs::Design::Pills)
                 .with_children(upload_view::Cases {

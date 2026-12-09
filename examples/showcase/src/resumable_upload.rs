@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
+use antilia_widgets::ThrottlePanel;
 use antilia_widgets::upload::{DiskStore, Owner, Upload, UploadField, UploadId, UploadRecord, UploadStore, Uploads};
 use bails::{
     Args, CheckBox, Component, ComponentExt, Container, EventContext, Form, Label, Link, ListView, Page, PageContext,
@@ -16,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::catalog::Demo;
-use crate::frame::{Frame, Framed, demo, text_with};
+use crate::frame::{Frame, Framed, demo, part, text_with};
 use crate::upload::sized;
 
 #[template("resumable_upload.html")]
@@ -125,6 +126,10 @@ impl Page for ResumableUploadPage {
     fn build(state: &ResumableDemo) -> Box<dyn Component<ResumableDemo>> {
         Box::new(ResumableUploadView {
             layout: demo(state.frame.notifications, Demo::shown_by("resumable_upload.rs")),
+            speed: ThrottlePanel::new(part(
+                |frame| &frame.throttle.slowdown,
+                |frame| &mut frame.throttle.slowdown,
+            )),
             form: Form::new(resumable_upload_view::Form {
                 uploads: UploadField::new(bails::lens!(ResumableDemo => uploads))
                     .max_files(20)
