@@ -160,7 +160,7 @@
 //! Once it wrote a record, the panel announces it to the whole page (#185, [`bails::announce`]): a [`Changed`] of its
 //! records' type, the record added or saved with its key, or the key of the one deleted. The components next to it that show what
 //! the records hold, a count, a summary, another list, hear it with
-//! [`ComponentExt::on_announce`](bails::ComponentExt::on_announce) and update themselves, without the panel knowing
+//! [`ComponentExt::on_announce`] and update themselves, without the panel knowing
 //! them, nor they the panel; the page's [`load`](bails::DataPage::load) reads their data again before they render.
 //! A panel of `Product`s announces `Changed<Product>`, so the panels of other records are told apart. Nothing is
 //! announced when nothing was written: input refused, or a record changed or gone since it was read.
@@ -205,14 +205,15 @@ use std::future::ready;
 use std::str::FromStr;
 use std::sync::Arc;
 
+use bails::ajax::{AjaxAttributes, TYPING_DEBOUNCE};
 use bails::asset::Asset;
 use bails::data::{KeyOf, Records, Versioned, Written};
 use bails::form::{FeedbackPanel, Field, FormHandler, FormPart, Level, Submitter, ValidationError, Validator};
 
 use bails::{
-    Announcement, Answer, Args, BoxFuture, Button, Child, Component, ComponentPath, Container, EachChild, Error,
-    ErrorKind, Event, EventContext, Form, Head, HtmlWriter, Keyed, Lens, Link, Markup, Model, PageContext, Params,
-    RenderContext, ResourceContext, Result, Template, TextField, WithChildren,
+    Announcement, Answer, Args, BoxFuture, Button, Child, Component, ComponentExt, ComponentPath, Container, EachChild,
+    Error, ErrorKind, Event, EventContext, Form, Head, HtmlWriter, Keyed, Lens, Link, Markup, Model, PageContext,
+    Params, RenderContext, ResourceContext, Result, Template, TextField, WithChildren,
 };
 use serde::{Deserialize, Serialize};
 
@@ -237,6 +238,10 @@ const TOOLBAR: &str = "toolbar";
 /// The search in the table's navigation, the table's child ([`Crud::in_navigation`]), and its element.
 const SEARCH: &str = "crud_search";
 const PREFIX: &str = "prefix";
+/// The element the search's calls in the navigation show while they run, which veils the rows.
+const VEIL: &str = "veil";
+/// The longest search, in characters.
+const MAX_SEARCH: usize = 200;
 const MESSAGES: &str = "messages";
 const TABLE: &str = "table";
 const EDIT: &str = "edit";
@@ -897,33 +902,45 @@ where
         self
     }
 
-    /// The search in the table's navigation.
-    fn prefix(&self) -> impl Component<T> + '_ {
-        let search = Arc::clone(&self.state);
+    /// The search in the table's navigation, which filters as the user types, veiling the rows alone while its call
+    /// runs, the element of the id `veil`; its button only for a browser without JavaScript.
+    fn prefix(&self, veil: Option<&str>) -> impl Component<T> + '_ {
+        let submitted = Arc::clone(&self.state);
+        let typed = Arc::clone(&self.state);
+        let mut typing = AjaxAttributes::new().debounce(TYPING_DEBOUNCE);
+        let mut sending = AjaxAttributes::new();
+        if let Some(veil) = veil {
+            typing = typing.indicator(veil);
+            sending = sending.indicator(veil);
+        }
         Container::new(crud_view::Prefix {
             search: Form::new(crud_view::prefix::Search {
                 text: TextField::new(Within::new(
                     &self.state,
                     |crud| Some(&crud.search),
                     |crud| Some(&mut crud.search),
-                )),
+                ))
+                .max_length(MAX_SEARCH)
+                .on_change(move |state: &mut T, cx: &mut EventContext<'_>| {
+                    let crud = ancestor(cx.path(), 4);
+                    search(&*typed, state, cx, &crud);
+                })
+                .ajax_attributes("input", typing),
                 find: look::dressed(Button::new(|_: &mut T, _: &mut EventContext<'_>| {}), &[Part::BUTTON]),
             })
             .independent()
             .on_submit(move |state: &mut T, cx: &mut EventContext<'_>| {
-                if let Some(crud) = search.get_mut(state) {
-                    let text = crud.search.trim().to_owned();
-                    crud.table.set_filter(text);
-                }
                 let crud = ancestor(cx.path(), 3);
-                refresh(cx, &crud);
-            }),
+                search(&*submitted, state, cx, &crud);
+            })
+            .ajax_attributes("submit", sending),
+            veil: Container::new(()).with_markup_id(),
         })
     }
 
     /// The toolbar: the search and the button «New».
     fn toolbar(&self) -> impl Component<T> + '_ {
-        let search = Arc::clone(&self.state);
+        let searched = Arc::clone(&self.state);
         let new = Arc::clone(&self.state);
         Container::new(crud_view::Toolbar {
             search: Form::new(crud_view::toolbar::Search {
@@ -931,19 +948,15 @@ where
                     &self.state,
                     |crud| Some(&crud.search),
                     |crud| Some(&mut crud.search),
-                )),
+                ))
+                .max_length(MAX_SEARCH),
                 find: look::dressed(Button::new(|_: &mut T, _: &mut EventContext<'_>| {}), &[Part::BUTTON]),
             })
             // A form around the panel leaves the search alone (#163).
             .independent()
-            // The search keeps the records it finds, from the first page; the table loads them.
             .on_submit(move |state: &mut T, cx: &mut EventContext<'_>| {
-                if let Some(crud) = search.get_mut(state) {
-                    let text = crud.search.trim().to_owned();
-                    crud.table.set_filter(text);
-                }
                 let crud = ancestor(cx.path(), 2);
-                refresh(cx, &crud);
+                search(&*searched, state, cx, &crud);
             }),
             new: look::dressed(
                 Link::new(move |state: &mut T, cx: &mut EventContext<'_>| {
@@ -1155,6 +1168,20 @@ fn refresh(cx: &mut EventContext<'_>, crud: &ComponentPath) {
     }
 }
 
+/// The search keeps the records it finds, from the first page; the table of the panel at `crud` loads them.
+fn search<T, R>(
+    lens: &dyn Lens<T, Target = CrudState<R>>,
+    state: &mut T,
+    cx: &mut EventContext<'_>,
+    crud: &ComponentPath,
+) {
+    if let Some(crud) = lens.get_mut(state) {
+        let text = crud.search.trim().to_owned();
+        crud.table.set_filter(text);
+    }
+    refresh(cx, crud);
+}
+
 /// Opens the dialog of the panel at `crud` on a new record.
 fn open_new<T, R: Keyed + Default>(
     lens: &dyn Lens<T, Target = CrudState<R>>,
@@ -1212,7 +1239,8 @@ where
             buttons.text(&cx.text(action)?);
             buttons.markup("</a>");
         }
-        let search = self.0.prefix();
+        let veil = format!("{}:{SEARCH}:{VEIL}", cx.path().markup_id());
+        let search = self.0.prefix(Some(&veil));
         let extras = Extras {
             class: TABLE_CLASS,
             column: (ACTIONS, cx.text(ACTIONS)?, buttons.into_string()),
@@ -1231,7 +1259,7 @@ where
 
     fn child<'b>(&'b self, markup: &'b Markup, state: &T, id: &str) -> Option<Child<'b, T>> {
         if self.0.in_navigation && id == SEARCH {
-            return Some(Child::owned(Box::new(self.0.prefix()), part_markup(PREFIX)));
+            return Some(Child::owned(Box::new(self.0.prefix(None)), part_markup(PREFIX)));
         }
         self.0.table.child(markup, state, id)
     }
@@ -1243,7 +1271,7 @@ where
         visit: &mut dyn FnMut(&str, Child<'_, T>) -> Result<()>,
     ) -> Result<()> {
         if self.0.in_navigation {
-            visit(SEARCH, Child::owned(Box::new(self.0.prefix()), part_markup(PREFIX)))?;
+            visit(SEARCH, Child::owned(Box::new(self.0.prefix(None)), part_markup(PREFIX)))?;
         }
         self.0.table.for_each_child(markup, state, visit)
     }

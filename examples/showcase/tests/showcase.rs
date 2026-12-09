@@ -3,7 +3,7 @@
 use std::future::poll_fn;
 
 use antilia_widgets::crud::{DELETE_ACTION, EDIT_ACTION, NEW_ACTION};
-use antilia_widgets::table::ACTION_EVENT;
+use antilia_widgets::table::{ACTION_EVENT, DESELECT_ACTION, SELECT_ACTION};
 use bails::{App, Body, Mode};
 use bails_test::{StatusCode, Tester};
 use http::header::{ACCEPT_LANGUAGE, CONTENT_DISPOSITION};
@@ -3087,6 +3087,70 @@ async fn the_master_shows_the_users_of_the_country_chosen_in_the_detail_and_all_
         .fire_with("tables:countries", ACTION_EVENT, &[("action", "choose"), ("key", "XX")])
         .await;
     tester.assert_status(StatusCode::NOT_FOUND);
+}
+
+/// Whether the row of the country `code` is selected in the master.
+fn country_selected(tester: &Tester, code: &str) -> bool {
+    let html = tester.html();
+    let row = format!("id=\"bails-tables:countries-row-{code}\"");
+    let start = html.find(&row).unwrap_or_else(|| panic!("no row of {code}"));
+    let end = start + html[start..].find("</tr>").unwrap();
+    html[start..end].contains(" checked")
+}
+
+#[tokio::test]
+async fn the_master_shows_the_users_of_the_country_selected_and_all_once_none_is() {
+    let mut tester = showcase();
+    tester.start::<MasterDetailPage>(()).await;
+    tester.assert_contains("<th class=\"master-detail__choose\">");
+
+    tester
+        .fire_with(
+            "tables:countries",
+            ACTION_EVENT,
+            &[("action", SELECT_ACTION), ("key", "JP")],
+        )
+        .await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_text("tables:users_title", "Users in Japan");
+    assert!(country_selected(&tester, "JP"));
+    let japanese = resident_keys(&tester);
+    assert!(!japanese.is_empty());
+
+    tester
+        .fire_with(
+            "tables:countries",
+            ACTION_EVENT,
+            &[("action", SELECT_ACTION), ("key", "CA")],
+        )
+        .await;
+    tester.assert_text("tables:users_title", "Users in Canada");
+    assert!(
+        country_selected(&tester, "CA") && !country_selected(&tester, "JP"),
+        "one country at a time"
+    );
+    assert_ne!(resident_keys(&tester), japanese);
+
+    tester
+        .fire_with("tables:countries", ACTION_EVENT, &[("action", "choose"), ("key", "JP")])
+        .await;
+    tester.assert_text("tables:users_title", "Users in Japan");
+    assert!(
+        country_selected(&tester, "JP") && !country_selected(&tester, "CA"),
+        "the link selects too"
+    );
+
+    tester
+        .fire_with(
+            "tables:countries",
+            ACTION_EVENT,
+            &[("action", DESELECT_ACTION), ("key", "JP")],
+        )
+        .await;
+    tester.assert_text("tables:users_title", "All users");
+    assert!(!country_selected(&tester, "JP"));
+    assert_eq!(resident_keys(&tester).len(), 10);
 }
 
 #[tokio::test]
