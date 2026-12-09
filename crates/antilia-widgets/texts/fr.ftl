@@ -177,6 +177,10 @@ antilia-upload-missing = Une importation n’est pas terminée ou n’est plus l
 # The button that opens the menu of all tabs, when they do not fit: TabsOverflowMenuBehavior.
 antilia-tabs-all = Tous les onglets
 
+antilia-tree-expand = Déplier
+antilia-tree-collapse = Replier
+antilia-tree-empty = Rien à afficher
+
 ## The menu (#113).
 
 # The accessible name of the menu bar, which a page names its own way for one menu.

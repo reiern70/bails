@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html>
+<head><title>Tree grids</title></head>
+<body>
+<div bails:id="taxa">
+	<td bails:id="name">{{name}}</td>
+	<td bails:id="rank" class="rank">{{rank}}</td>
+</div>
+<div bails:id="leaves">
+	<td bails:id="rank">{{rank}}</td>
+	<td bails:id="name">{{name}} ({{@level}})</td>
+</div>
+<div bails:id="bare">
+	<td bails:id="name">{{name}}</td>
+</div>
+<span bails:id="chosen"></span>
+</body>
+</html>

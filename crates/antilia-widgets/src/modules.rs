@@ -132,6 +132,13 @@ pub(crate) static POPOVER_JS: Asset = Asset::new(
     include_bytes!("../modules/popover.js"),
 );
 
+/// `modules/tree-grid.js`: the tree grids' toggles and selection by Ajax, their keys, and the indent of their rows.
+pub(crate) static TREE_GRID_JS: Asset = Asset::new(
+    "widgets/modules/tree-grid.js",
+    "text/javascript; charset=utf-8",
+    include_bytes!("../modules/tree-grid.js"),
+);
+
 /// All of them.
 pub(crate) static ALL: &[&Asset] = &[
     &AUTOCOMPLETE_JS,
@@ -149,5 +156,6 @@ pub(crate) static ALL: &[&Asset] = &[
     &PALETTE_JS,
     &POPOVER_JS,
     &TABS_JS,
+    &TREE_GRID_JS,
     &UPLOADER_JS,
 ];
