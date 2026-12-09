@@ -273,6 +273,7 @@ pub mod style;
 mod tables;
 pub mod theme;
 pub mod theme_editor;
+pub mod tree_grid;
 
 use std::fmt;
 use std::marker::PhantomData;
@@ -307,6 +308,7 @@ pub use progress_bar::{ProgressBar, ProgressOptions};
 pub use style::{LookExt, Styled, ThemeExt, bootstrap_mode};
 pub use tabs::Tabs;
 pub use theme::{Theme, ThemeChoice, ThemeError};
+pub use tree_grid::{TreeGrid, TreeGridState, TreeIcons, TreeProvider};
 pub use wizard::Wizard;
 
 /// The attribute that names the widget the browser side starts on an element: `data-antilia="<name>"`.
@@ -496,6 +498,7 @@ pub fn assets() -> &'static [&'static Asset] {
                 &crud::CRUD_CSS,
                 &floating_panel::FRAME_CSS,
                 &theme_editor::THEME_EDITOR_CSS,
+                &tree_grid::TREE_GRID_CSS,
             ])
             .collect()
     });

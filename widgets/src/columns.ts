@@ -10,8 +10,8 @@
  * their places, and the widths of the columns.
  */
 
-/** The data tables. */
-const TABLE = 'table[data-antilia-table]';
+/** The data tables, and the tables of the tree grids (#416). */
+const TABLE = 'table[data-antilia-table], table[data-antilia-columns]';
 
 /** A table's row of header cells. */
 const HEADERS = 'tr.ant-data-table-headers';

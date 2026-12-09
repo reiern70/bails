@@ -177,6 +177,10 @@ antilia-upload-missing = Ein Upload ist nicht fertig oder nicht mehr da: wählen
 # The button that opens the menu of all tabs, when they do not fit: TabsOverflowMenuBehavior.
 antilia-tabs-all = Alle Tabs
 
+antilia-tree-expand = Aufklappen
+antilia-tree-collapse = Zuklappen
+antilia-tree-empty = Nichts anzuzeigen
+
 ## The menu (#113).
 
 # The accessible name of the menu bar, which a page names its own way for one menu.

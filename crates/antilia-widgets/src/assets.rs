@@ -33,6 +33,7 @@ assets! {
     style SERVER_UPLOADER_CSS "server/uploader.css";
     style TABS_CSS "tabs.css";
     style THEMES_CSS "themes.css";
+    style TREE_CSS "tree.css";
     style UPLOADER_CSS "uploader.css";
     style WIZARD_CSS "wizard.css";
 }
