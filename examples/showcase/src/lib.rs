@@ -35,6 +35,7 @@ mod report;
 mod resizable;
 mod resumable_upload;
 mod rich_text_editor;
+mod rich_text_files;
 mod rich_text_samples;
 mod style;
 mod tabs;
@@ -48,6 +49,7 @@ mod users_grid;
 mod validation;
 mod wizard;
 
+use antilia_widgets::rich_text::RichTextFilesExt;
 use antilia_widgets::upload::UploadsExt;
 use antilia_widgets::{WidgetTextsExt, WidgetsExt};
 use bails::form::FileTextsExt;
@@ -297,6 +299,9 @@ pub struct Kept {
     pub notes: Option<KeptNotes>,
     /// The code editor page's settings in JSON, and how they are saved.
     pub settings: Option<KeptSettings>,
+    /// The name of the visitor, whose images and files the rich text editor page keeps apart.
+    #[serde(default)]
+    pub visitor: String,
 }
 
 /// The application, to be built.
@@ -332,6 +337,7 @@ pub fn builder(mode: Mode) -> AppBuilder {
         .mount::<PalettePage>("/palette")
         .mount::<CodeEditorPage>("/code-editor")
         .mount::<RichTextEditorPage>("/rich-text-editor")
+        .rich_text_files(rich_text_files::files_of())
         .mount::<DatePickerPage>("/date-picker")
         .mount::<LabelsPage>("/labels")
         .mount::<LinksPage>("/links")

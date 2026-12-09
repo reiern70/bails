@@ -11,6 +11,8 @@ import {
 	CharacterCount,
 	Code,
 	CodeBlock,
+	Decoration,
+	DecorationSet,
 	DocumentNode,
 	Dropcursor,
 	Editor,
@@ -28,6 +30,8 @@ import {
 	mergeAttributes,
 	OrderedList,
 	Paragraph,
+	Plugin,
+	PluginKey,
 	Placeholder,
 	Strike,
 	Subscript,
@@ -44,8 +48,11 @@ import {
 	TrailingNode,
 	Underline,
 	UndoRedo,
-	type Chain
+	type Chain,
+	type EditorState,
+	type Transaction
 } from 'tiptap';
+import { imageSize, imageType } from './shared/image-headers.ts';
 
 /** An editor's element, its options as JSON. */
 const HOST = '[data-antilia-rich-text-editor]';
@@ -97,6 +104,32 @@ interface Options {
 	language: string | null;
 	placeholder: string | null;
 	label: string | null;
+	images: ImageLimits | null;
+	attachments: AttachmentLimits | null;
+}
+
+/** The limits of the images the user uploads, as the server gives them. */
+interface ImageLimits {
+	maxSize: number;
+	maxSizeText: string;
+	types: string[];
+	names: string;
+	maxWidth: number | null;
+	maxHeight: number | null;
+	maxCount: number | null;
+	dialog: boolean;
+	scaling: boolean;
+	permanent: boolean;
+}
+
+/** The limits of the files the user attaches. */
+interface AttachmentLimits {
+	maxSize: number;
+	maxSizeText: string;
+	formats: { extension: string; mime: string }[];
+	names: string;
+	maxCount: number | null;
+	dialog: boolean;
 }
 
 interface Shown {
@@ -123,6 +156,18 @@ interface RichEditor {
 	focused: boolean;
 	/** The tool whose menu or form is open. */
 	open: HTMLButtonElement | null;
+	/** The uploads running, to cancel as the page takes the editor away. */
+	uploads: Set<Upload>;
+	messageTimer: number;
+	/** The timer of the search of the images kept, and the number of the last search. */
+	finding: number;
+	found: number;
+	/** The dialog of the uploads open. */
+	dialog: UploadDialog | null;
+	/** Ends the dialog scaling pictures down, which the user answered. */
+	scaling: ((upload: boolean) => Promise<void>) | null;
+	/** Takes the files the user chooses in the browser's dialog. */
+	choosing: ((files: File[]) => void) | null;
 }
 
 const editors = new Map<HTMLElement, RichEditor>();
@@ -169,7 +214,57 @@ function optionsOf(host: HTMLElement): Options | null {
 		spellcheck: typeof raw.spellcheck === 'boolean' ? raw.spellcheck : null,
 		language: language !== null && LANGUAGE.test(language) ? language : null,
 		placeholder: text('placeholder'),
-		label: text('label')
+		label: text('label'),
+		images: imageLimits(raw.images),
+		attachments: attachmentLimits(raw.attachments)
+	};
+}
+
+function record(value: unknown): Record<string, unknown> | null {
+	return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+function positive(value: unknown): number | null {
+	return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : null;
+}
+
+function imageLimits(value: unknown): ImageLimits | null {
+	const raw = record(value);
+	const maxSize = positive(raw?.maxSize);
+	if (!raw || !maxSize) {
+		return null;
+	}
+	return {
+		maxSize,
+		maxSizeText: typeof raw.maxSizeText === 'string' ? raw.maxSizeText : '',
+		types: strings(raw.types, /^image\/[a-z0-9.+-]{1,40}$/),
+		names: typeof raw.names === 'string' ? raw.names : '',
+		maxWidth: positive(raw.maxWidth),
+		maxHeight: positive(raw.maxHeight),
+		maxCount: positive(raw.maxCount),
+		dialog: raw.dialog === true,
+		scaling: raw.scaling === true,
+		permanent: raw.permanent === true
+	};
+}
+
+function attachmentLimits(value: unknown): AttachmentLimits | null {
+	const raw = record(value);
+	const maxSize = positive(raw?.maxSize);
+	if (!raw || !maxSize) {
+		return null;
+	}
+	const formats = (Array.isArray(raw.formats) ? raw.formats : []).map(record)
+		.filter((format): format is Record<string, unknown> => format !== null)
+		.map((format) => ({ extension: String(format.extension ?? ''), mime: String(format.mime ?? '') }))
+		.filter((format) => /^[a-z0-9]{1,10}$/.test(format.extension) && /^[a-z]+\/[a-z0-9.+-]{1,80}$/.test(format.mime));
+	return {
+		maxSize,
+		maxSizeText: typeof raw.maxSizeText === 'string' ? raw.maxSizeText : '',
+		formats,
+		names: typeof raw.names === 'string' ? raw.names : '',
+		maxCount: positive(raw.maxCount),
+		dialog: raw.dialog === true
 	};
 }
 
@@ -460,6 +555,9 @@ function extensionsOf(options: Options): unknown[] {
 	if (options.count !== null || options.limit !== null) {
 		extensions.push(CharacterCount.configure({ limit: options.limit }));
 	}
+	if (options.images || options.attachments) {
+		extensions.push(uploadMarks());
+	}
 	return extensions;
 }
 
@@ -543,6 +641,9 @@ function align(editor: Editor, value: string | null, check: boolean): boolean {
 	const paragraphs = on('paragraph');
 	return on('heading') || paragraphs;
 }
+
+/** The tools opening a menu of their own, which no command of the editor disables. */
+const MENU_TOOLS = new Set(['table', 'images', 'storedImage', 'attachment', 'attachments']);
 
 /** Runs the command of a tool without a menu, or tells whether it can run with `check`. */
 function command(editor: Editor, tool: string, check: boolean): boolean {
@@ -657,7 +758,7 @@ function refresh(rich: RichEditor): void {
 			}
 		} else if (tool === 'link' || tool === 'image') {
 			button.classList.toggle('antilia-rich-text-tool-active', editor.isActive(tool));
-		} else if (tool !== 'table') {
+		} else if (!MENU_TOOLS.has(tool)) {
 			button.setAttribute('aria-disabled', String(!command(editor, tool, true)));
 		}
 	}
@@ -761,15 +862,38 @@ function openPopup(rich: RichEditor, button: HTMLButtonElement): void {
 	const tool = button.dataset.tool ?? '';
 	if (tool === 'link' || tool === 'image') {
 		fill(rich, tool, popup);
+	} else if (popup.dataset.list) {
+		fillList(rich, popup);
+	} else if (tool === 'storedImage') {
+		const query = popup.querySelector<HTMLInputElement>('input[data-field="query"]');
+		if (query) {
+			query.value = '';
+		}
+		findStored(rich, popup);
+	}
+	for (const status of popup.querySelectorAll<HTMLElement>('.antilia-rich-text-form-status')) {
+		status.hidden = true;
 	}
 	popup.hidden = false;
 	button.setAttribute('aria-expanded', 'true');
 	rich.open = button;
+	within(rich, popup);
 	const first =
 		popup.querySelector<HTMLElement>('input') ??
 		itemsOf(popup).find((item) => item.getAttribute('aria-checked') === 'true') ??
 		itemsOf(popup)[0];
 	first?.focus();
+}
+
+/** Moves a menu opened left as far as it passes the editor's right edge, never past its left one. */
+function within(rich: RichEditor, popup: HTMLElement): void {
+	popup.style.removeProperty('left');
+	const edge = rich.host.getBoundingClientRect();
+	const box = popup.getBoundingClientRect();
+	const shift = Math.min(Math.max(box.right - edge.right, 0), Math.max(box.left - edge.left, 0));
+	if (Number.isFinite(shift) && shift > 0) {
+		popup.style.setProperty('left', `${-Math.round(shift)}px`);
+	}
 }
 
 /** Applies the form of a link: the link at the cursor, or one inserted, to an address the server takes. */
@@ -814,6 +938,10 @@ function applyImage(rich: RichEditor, form: HTMLElement): boolean {
 /** A button of a form of a link or of an image, or Enter in one of its fields. */
 function formAction(rich: RichEditor, form: HTMLElement, action: string): void {
 	const tool = rich.open?.dataset.tool ?? '';
+	if (action === 'dialog') {
+		openUploads(rich, form.querySelector<HTMLElement>('[data-upload]')?.dataset.upload === 'attachment' ? 'attachment' : 'image');
+		return;
+	}
 	if (action === 'cancel') {
 		close(rich);
 		rich.editor.chain().focus().run();
@@ -954,8 +1082,11 @@ function popupKey(rich: RichEditor, popup: HTMLElement, event: KeyboardEvent): v
 		close(rich, true);
 		return;
 	}
+	if (popup.classList.contains('antilia-rich-text-picker') && storedKey(rich, popup, event)) {
+		return;
+	}
 	if (popup.classList.contains('antilia-rich-text-form')) {
-		if (event.key === 'Enter' && event.target instanceof HTMLInputElement) {
+		if (event.key === 'Enter' && event.target instanceof HTMLInputElement && event.target.type !== 'checkbox') {
 			event.preventDefault();
 			formAction(rich, popup, 'apply');
 		}
@@ -1003,7 +1134,16 @@ function wire(rich: RichEditor): void {
 				formAction(rich, form, action.dataset.action ?? '');
 				return;
 			}
+			const option = target?.closest<HTMLElement>('.antilia-rich-text-picker-option');
+			if (option) {
+				insertStored(rich, option);
+				return;
+			}
 			const item = target?.closest<HTMLElement>('.antilia-rich-text-menu-item, .antilia-rich-text-palette-color');
+			if (item?.closest('[data-list]')) {
+				chooseListed(rich, item);
+				return;
+			}
 			if (item) {
 				choose(rich, item);
 				return;
@@ -1011,6 +1151,13 @@ function wire(rich: RichEditor): void {
 			const button = target?.closest<HTMLButtonElement>('button.antilia-rich-text-tool');
 			if (button) {
 				useTool(rich, button);
+			}
+		});
+		bar.addEventListener('input', (event) => {
+			const form = event.target instanceof HTMLInputElement && event.target.dataset.field === 'query'
+				? event.target.closest<HTMLElement>('.antilia-rich-text-picker') : null;
+			if (form) {
+				findStored(rich, form);
 			}
 		});
 		bar.addEventListener('keydown', (event) => {
@@ -1079,6 +1226,25 @@ function draw(host: HTMLElement): void {
 					return true;
 				}
 				return false;
+			},
+			handleDrop: (_view: unknown, event: DragEvent, _slice: unknown, moved: boolean) => {
+				const files = filesOf(event.dataTransfer);
+				if (moved || !rich || !files.length || !(rich.options.images || rich.options.attachments)) {
+					return false;
+				}
+				event.preventDefault();
+				const at = rich.editor.view.posAtCoords({ left: event.clientX, top: event.clientY });
+				void intoText(rich, files, at?.pos ?? rich.editor.state.selection.from);
+				return true;
+			},
+			handlePaste: (_view: unknown, event: ClipboardEvent) => {
+				const files = filesOf(event.clipboardData);
+				if (!rich || !files.length || !(rich.options.images || rich.options.attachments)) {
+					return false;
+				}
+				event.preventDefault();
+				void intoText(rich, files, rich.editor.state.selection.from);
+				return true;
 			}
 		},
 		onUpdate: () => {
@@ -1117,7 +1283,14 @@ function draw(host: HTMLElement): void {
 		sent: '',
 		timer: 0,
 		focused: false,
-		open: null
+		open: null,
+		uploads: new Set(),
+		messageTimer: 0,
+		finding: 0,
+		found: 0,
+		dialog: null,
+		scaling: null,
+		choosing: null
 	};
 	editors.set(host, rich);
 	if (shown.anchor > 0 || shown.head > 0) {
@@ -1130,6 +1303,7 @@ function draw(host: HTMLElement): void {
 		editor.view.dispatch(editor.state.tr.setSelection(selection));
 	}
 	wire(rich);
+	wireUploads(rich);
 	refresh(rich);
 	const drawn = rich;
 	drawn.sent = fieldsOf(drawn).key;
@@ -1140,10 +1314,998 @@ function draw(host: HTMLElement): void {
 	});
 }
 
+/** Where an image or a file goes while it uploads: the marks drawn in the text, by the upload's id. */
+const UPLOADING = new PluginKey('antiliaUploading');
+
+/** How long a message of the uploads stays above the text, in milliseconds. */
+const MESSAGE_MILLIS = 8000;
+
+/** How long the search of the images kept waits for the user to stop typing, in milliseconds. */
+const FIND_WAIT = 250;
+
+/** How many of a picture's first bytes its type and its size are read from. */
+const HEAD_BYTES = 1024 * 1024;
+
+/** The types a picture scaled down is written in, else PNG. */
+const SCALED_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
+
+type Kind = 'image' | 'attachment';
+
+/** What the server answered for an upload it kept. */
+interface Answered {
+	url: string;
+	grant: string;
+	kind: string;
+	size: string;
+}
+
+/** An image or a file uploading, uploaded, or refused. */
+interface Upload {
+	id: number;
+	kind: Kind;
+	file: File;
+	xhr: XMLHttpRequest | null;
+	answered: Answered | null;
+	/** Why it was refused, or failed; null while it uploads or once uploaded. */
+	refused: string | null;
+	permanent: boolean;
+	/** Its line in the dialog of the uploads. */
+	row: HTMLElement | null;
+}
+
+/** A batch of uploads going into the text in their order, each where its mark stands. */
+interface Batch {
+	uploads: Upload[];
+}
+
+/** The dialog of the uploads open, and what it uploaded. */
+interface UploadDialog {
+	kind: Kind;
+	element: HTMLElement;
+	uploads: Upload[];
+}
+
+let uploadIds = 0;
+
+/** The text `name` of the editor's template of texts, `{0}`, `{1}` replaced by `values`. */
+function say(rich: RichEditor, name: string, ...values: unknown[]): string {
+	const template = rich.host.querySelector<HTMLTemplateElement>(':scope > template.antilia-rich-text-texts');
+	const item = template?.content.querySelector(`li[data-text="${name}"]`);
+	return (item?.textContent ?? '').replace(/\{(\d+)\}/g, (match, index: string) =>
+		Number(index) < values.length ? String(values[Number(index)]) : match);
+}
+
+function meta(name: string): string | null {
+	return document.querySelector(`meta[name="${name}"]`)?.getAttribute('content') || null;
+}
+
+function sameOrigin(url: string | null): URL | null {
+	if (!url) {
+		return null;
+	}
+	try {
+		const resolved = new URL(url, document.baseURI);
+		return resolved.origin === window.location.origin ? resolved : null;
+	} catch {
+		return null;
+	}
+}
+
+/** The URL of a resource of the editor, with the page's state. */
+function resourceOf(rich: RichEditor, name: string): URL | null {
+	const address = sameOrigin(rich.host.getAttribute(`data-antilia-rich-text-${name}`));
+	const state = meta('bails-state');
+	if (address && state) {
+		address.searchParams.set('s', state);
+	}
+	return address;
+}
+
+function element<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
+	const made = document.createElement(tag);
+	if (className) {
+		made.className = className;
+	}
+	if (text !== undefined) {
+		made.textContent = text;
+	}
+	return made;
+}
+
+/** A cross of 24 by 24, hidden from assistive technology. */
+function cross(): SVGSVGElement {
+	const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+	for (const [name, value] of Object.entries({ viewBox: '0 0 24 24', width: '1em', height: '1em', fill: 'none',
+		stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'aria-hidden': 'true', focusable: 'false' })) {
+		svg.setAttribute(name, value);
+	}
+	const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+	path.setAttribute('d', 'M6 6l12 12M18 6 6 18');
+	svg.append(path);
+	return svg;
+}
+
+/** A bar of the share of a file sent, and the function setting it, from 0 to 1. */
+function progressBar(): { bar: HTMLElement; set: (share: number) => void } {
+	const bar = element('span', 'antilia-rich-text-progress');
+	bar.setAttribute('role', 'progressbar');
+	bar.setAttribute('aria-valuemin', '0');
+	bar.setAttribute('aria-valuemax', '100');
+	bar.append(element('span', 'antilia-rich-text-progress-fill'));
+	return {
+		bar,
+		set: (share: number) => {
+			const clamped = Math.min(1, Math.max(0, Number.isFinite(share) ? share : 0));
+			bar.setAttribute('aria-valuenow', String(Math.round(clamped * 100)));
+			bar.style.setProperty('--antilia-rich-text-progress', clamped.toFixed(3));
+		}
+	};
+}
+
+/** Shows `lines` above the text for a while; none hides it. */
+function message(rich: RichEditor, lines: string[]): void {
+	const line = rich.host.querySelector<HTMLElement>(':scope > .antilia-rich-text-message');
+	if (!line) {
+		return;
+	}
+	window.clearTimeout(rich.messageTimer);
+	line.textContent = lines.join(' ');
+	line.hidden = lines.length === 0;
+	if (lines.length) {
+		rich.messageTimer = window.setTimeout(() => {
+			line.hidden = true;
+			line.textContent = '';
+		}, MESSAGE_MILLIS);
+	}
+}
+
+/** Tells the server of uploads, each by what its answer granted. */
+function tell(rich: RichEditor, told: { grant: string; permanent?: boolean; dropped?: boolean }[]): void {
+	if (told.length) {
+		window.Bails?.fire(rich.host, 'rich-text-uploaded', { uploads: JSON.stringify(told) });
+	}
+}
+
+/** Posts a file to the editor's resource of its kind, telling the share sent; resolves to what the server answered. */
+function post(rich: RichEditor, upload: Upload, progress: (share: number) => void): Promise<Answered> {
+	return new Promise((resolve, reject) => {
+		const address = resourceOf(rich, upload.kind);
+		if (!address) {
+			reject(new Error(''));
+			return;
+		}
+		const body = new FormData();
+		body.append('file', upload.file, upload.file.name);
+		const xhr = new XMLHttpRequest();
+		upload.xhr = xhr;
+		xhr.upload.addEventListener('progress', (event) => {
+			if (event.lengthComputable && event.total > 0) {
+				progress(event.loaded / event.total);
+			}
+		});
+		xhr.addEventListener('load', () => {
+			upload.xhr = null;
+			let answer: Record<string, unknown> = {};
+			try {
+				answer = JSON.parse(xhr.responseText) as Record<string, unknown>;
+			} catch {
+				answer = {};
+			}
+			const text = (name: string) => (typeof answer[name] === 'string' ? answer[name] as string : '');
+			if (xhr.status >= 200 && xhr.status < 300 && text('url') && text('grant')) {
+				resolve({ url: text('url'), grant: text('grant'), kind: text('kind'), size: text('size') });
+			} else {
+				reject(new Error(text('error')));
+			}
+		});
+		const lost = () => {
+			upload.xhr = null;
+			reject(new Error(''));
+		};
+		xhr.addEventListener('error', lost);
+		xhr.addEventListener('timeout', lost);
+		xhr.addEventListener('abort', () => {
+			upload.xhr = null;
+			reject(new DOMException('canceled', 'AbortError'));
+		});
+		xhr.open('POST', address.href);
+		xhr.setRequestHeader('Accept', 'application/json');
+		const token = meta('bails-token');
+		if (token) {
+			xhr.setRequestHeader('Bails-Token', token);
+		}
+		xhr.send(body);
+	});
+}
+
+function canceled(error: unknown): boolean {
+	return error instanceof DOMException && error.name === 'AbortError';
+}
+
+/** The files to upload, those too large to scale down, and why the others are left out. */
+interface Checked {
+	files: File[];
+	big: { file: File; type: string; width: number; height: number }[];
+	problems: string[];
+}
+
+/** Checks files against the limits of their kind, as the server checks them again. */
+async function check(rich: RichEditor, kind: Kind, files: File[]): Promise<Checked> {
+	const checked: Checked = { files: [], big: [], problems: [] };
+	const images = rich.options.images;
+	const attachments = rich.options.attachments;
+	const most = kind === 'image' ? images?.maxCount : attachments?.maxCount;
+	if (most && files.length > most) {
+		checked.problems.push(say(rich, kind === 'image' ? 'upload-too-many' : 'attach-too-many', most, files.length - most));
+		files = files.slice(0, most);
+	}
+	for (const file of files) {
+		const name = file.name || say(rich, kind === 'image' ? 'the-image' : 'the-file');
+		if (kind === 'attachment' && attachments) {
+			const extension = (/\.([^.]+)$/.exec(file.name)?.[1] ?? '').toLowerCase();
+			const known = attachments.formats.some((format) =>
+				format.extension === extension || (file.type !== '' && format.mime === file.type));
+			if (!known) {
+				checked.problems.push(say(rich, 'attachment-type', name, attachments.names));
+			} else if (file.size > attachments.maxSize) {
+				checked.problems.push(say(rich, 'upload-too-large', name, attachments.maxSizeText));
+			} else {
+				checked.files.push(file);
+			}
+			continue;
+		}
+		if (!images) {
+			continue;
+		}
+		const head = new Uint8Array(await file.slice(0, HEAD_BYTES).arrayBuffer());
+		const type = imageType(head);
+		if (!type || !images.types.includes(type)) {
+			checked.problems.push(say(rich, 'upload-type', name, images.names));
+			continue;
+		}
+		const size = images.maxWidth && images.maxHeight ? imageSize(head, type) : null;
+		const tooBig = size && images.maxWidth && images.maxHeight &&
+			(size.width > images.maxWidth || size.height > images.maxHeight);
+		if (size && tooBig && images.scaling) {
+			checked.big.push({ file, type, width: size.width, height: size.height });
+		} else if (images.maxWidth && images.maxHeight && (!size || tooBig)) {
+			checked.problems.push(say(rich, 'upload-too-big', name, size ? `${size.width} × ${size.height}` : '?',
+				`${images.maxWidth} × ${images.maxHeight}`));
+		} else if (file.size > images.maxSize) {
+			checked.problems.push(say(rich, 'upload-too-large', name, images.maxSizeText));
+		} else {
+			checked.files.push(file);
+		}
+	}
+	return checked;
+}
+
+/** The size a picture of `width` by `height` is scaled down to, within the limits. */
+function scaledSize(rich: RichEditor, width: number, height: number): { width: number; height: number } {
+	const images = rich.options.images;
+	const factor = Math.min(1, (images?.maxWidth ?? width) / width, (images?.maxHeight ?? height) / height);
+	return { width: Math.max(1, Math.floor(width * factor)), height: Math.max(1, Math.floor(height * factor)) };
+}
+
+/** A picture scaled down by the browser, in its type when the browser writes it, else in PNG; null when it fails. */
+async function scaleDown(rich: RichEditor, big: Checked['big'][number]): Promise<File | null> {
+	const size = scaledSize(rich, big.width, big.height);
+	try {
+		const bitmap = await createImageBitmap(big.file);
+		const canvas = document.createElement('canvas');
+		canvas.width = size.width;
+		canvas.height = size.height;
+		canvas.getContext('2d')?.drawImage(bitmap, 0, 0, size.width, size.height);
+		bitmap.close();
+		const wanted = SCALED_TYPES.includes(big.type) ? big.type : 'image/png';
+		const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, wanted, 0.92));
+		if (!blob) {
+			return null;
+		}
+		const extension = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }[blob.type] ?? 'png';
+		return new File([blob], big.file.name.replace(/\.[^.]*$/, '') + '.' + extension, { type: blob.type });
+	} catch {
+		return null;
+	}
+}
+
+function dialogOf(rich: RichEditor, name: string): HTMLElement | null {
+	return rich.host.querySelector<HTMLElement>(`:scope > [data-dialog="${name}"]`);
+}
+
+function openDialog(dialog: HTMLElement): void {
+	const overlay = dialog.querySelector<HTMLElement>('.modal-dialog-overlay');
+	if (overlay && !overlay.matches(':popover-open')) {
+		overlay.hidden = false;
+		overlay.showPopover();
+	}
+	(dialog.querySelector<HTMLElement>('[data-action="choose"], [data-action="upload"]') ??
+		dialog.querySelector<HTMLElement>('.modal-dialog'))?.focus();
+}
+
+function closeDialog(rich: RichEditor, dialog: HTMLElement): void {
+	const overlay = dialog.querySelector<HTMLElement>('.modal-dialog-overlay');
+	if (overlay?.matches(':popover-open')) {
+		overlay.hidePopover();
+	}
+	if (overlay) {
+		overlay.hidden = true;
+	}
+	rich.editor.chain().focus().run();
+}
+
+/** Asks which pictures too large to scale down: resolves to those scaled, none when the user cancels. */
+function askScale(rich: RichEditor, big: Checked['big']): Promise<File[]> {
+	const dialog = dialogOf(rich, 'scale');
+	const list = dialog?.querySelector<HTMLElement>('.antilia-rich-text-scale-list');
+	if (!dialog || !list) {
+		return Promise.resolve([]);
+	}
+	const boxes = big.map((each) => {
+		const item = element('li');
+		const label = element('label', 'antilia-rich-text-form-check');
+		const box = element('input', 'antilia-rich-text-form-checkbox');
+		box.type = 'checkbox';
+		box.checked = true;
+		const size = scaledSize(rich, each.width, each.height);
+		label.append(box, document.createTextNode(say(rich, 'scale-down', each.file.name, `${size.width} × ${size.height}`)),
+			document.createTextNode(' '), element('span', 'antilia-rich-text-scale-size', `${each.width} × ${each.height}`));
+		item.append(label);
+		return { item, box, each };
+	});
+	list.replaceChildren(...boxes.map((box) => box.item));
+	return new Promise((resolve) => {
+		rich.scaling = async (upload: boolean) => {
+			rich.scaling = null;
+			closeDialog(rich, dialog);
+			if (!upload) {
+				resolve([]);
+				return;
+			}
+			const files: File[] = [];
+			for (const { box, each } of boxes) {
+				const file = box.checked ? await scaleDown(rich, each) : null;
+				if (file) {
+					files.push(file);
+				}
+			}
+			resolve(files);
+		};
+		openDialog(dialog);
+	});
+}
+
+/** Checks files, has those too large scaled down as the user says, and answers those to upload and the problems. */
+async function checked(rich: RichEditor, kind: Kind, files: File[]): Promise<{ files: File[]; problems: string[] }> {
+	const found = await check(rich, kind, files);
+	if (found.big.length) {
+		found.files.push(...await askScale(rich, found.big));
+	}
+	return found;
+}
+
+/** The mark of an upload in the text: its bar, its share, and the button canceling it. */
+function markOf(rich: RichEditor, upload: Upload): { mark: HTMLElement; set: (share: number) => void } {
+	const mark = element('span', 'antilia-rich-text-uploading');
+	mark.contentEditable = 'false';
+	mark.setAttribute('role', 'status');
+	mark.setAttribute('aria-label', say(rich, upload.kind === 'image' ? 'uploading' : 'attaching', upload.file.name));
+	const { bar, set } = progressBar();
+	const percent = element('span', 'antilia-rich-text-uploading-percent');
+	const cancel = element('button', 'antilia-rich-text-uploading-cancel');
+	cancel.type = 'button';
+	cancel.setAttribute('aria-label', say(rich, 'cancel-upload', upload.file.name));
+	cancel.append(cross());
+	cancel.addEventListener('click', () => upload.xhr?.abort());
+	mark.append(bar, percent, cancel);
+	return {
+		mark,
+		set: (share: number) => {
+			set(share);
+			percent.textContent = `${Math.round(Math.min(1, Math.max(0, share)) * 100)} %`;
+		}
+	};
+}
+
+function marksOf(rich: RichEditor): DecorationSet {
+	return (UPLOADING.getState(rich.editor.state) as DecorationSet | undefined) ?? DecorationSet.empty;
+}
+
+/** Inserts the uploads of a batch done, in their order, each where its mark stands; takes the marks of the others away. */
+function flush(rich: RichEditor, batch: Batch): void {
+	let inserted = false;
+	while (batch.uploads.length) {
+		const upload = batch.uploads[0];
+		if (!upload.answered && !upload.refused) {
+			break;
+		}
+		batch.uploads.shift();
+		const found = marksOf(rich).find(undefined, undefined, (spec) => spec.id === upload.id)[0];
+		const view = rich.editor.view;
+		view.dispatch(view.state.tr.setMeta(UPLOADING, { remove: upload.id }));
+		if (!found || !upload.answered) {
+			continue;
+		}
+		const answered = upload.answered;
+		const chain = rich.editor.chain();
+		if (upload.kind === 'image') {
+			chain.insertContentAt(found.from, { type: 'image', attrs: { src: answered.url, alt: null } }).run();
+		} else {
+			const kind = /^[a-z0-9]{1,10}$/.test(answered.kind) ? ' antilia-attachment-' + answered.kind : '';
+			const size = ATTACHMENT_SIZE.test(answered.size) ? answered.size : null;
+			chain.insertContentAt(found.from, [{ type: 'text', text: upload.file.name || answered.url, marks: [{ type: 'link',
+				attrs: { href: answered.url, target: '_blank', class: 'antilia-attachment' + kind, 'data-size': size } }] },
+			{ type: 'text', text: ' ' }]).run();
+		}
+		inserted = true;
+	}
+	if (inserted) {
+		send(rich.host, 'rich-text-change');
+	}
+}
+
+/** Uploads files into the text at `position`, each marked there until it is in. */
+function uploadInto(rich: RichEditor, kind: Kind, files: File[], position: number, permanent: boolean): void {
+	const batch: Batch = { uploads: [] };
+	files.forEach((file, index) => {
+		const upload: Upload = { id: ++uploadIds, kind, file, xhr: null, answered: null, refused: null, permanent, row: null };
+		batch.uploads.push(upload);
+		const { mark, set } = markOf(rich, upload);
+		const view = rich.editor.view;
+		const at = Math.min(position, view.state.doc.content.size);
+		view.dispatch(view.state.tr.setMeta(UPLOADING, { add: { id: upload.id, position: at, element: mark, side: index } }));
+		rich.uploads.add(upload);
+		post(rich, upload, set).then((answered) => {
+			upload.answered = answered;
+			tell(rich, [{ grant: answered.grant, permanent: upload.permanent }]);
+		}, (error: unknown) => {
+			upload.refused = canceled(error) ? '' : (error as Error).message || say(rich, 'upload-failed', file.name);
+			if (upload.refused) {
+				message(rich, [upload.refused]);
+			}
+		}).finally(() => {
+			rich.uploads.delete(upload);
+			if (editors.get(rich.host) === rich) {
+				flush(rich, batch);
+			}
+		});
+	});
+}
+
+/** The plugin drawing the marks of the uploads, mapped through the changes of the text. */
+function uploadMarks() {
+	return Extension.create({
+		name: 'antiliaUploading',
+		addProseMirrorPlugins() {
+			return [new Plugin({
+				key: UPLOADING,
+				state: {
+					init: () => DecorationSet.empty,
+					apply: (tr: Transaction, set: DecorationSet) => {
+						let next = set.map(tr.mapping, tr.doc);
+						const told = tr.getMeta(UPLOADING) as
+							{ add?: { id: number; position: number; element: HTMLElement; side: number }; remove?: number } | undefined;
+						if (told?.add) {
+							const { id, position, element: mark, side } = told.add;
+							next = next.add(tr.doc, [Decoration.widget(position, mark, { id, side, ignoreSelection: true,
+								stopEvent: () => true })]);
+						}
+						if (told?.remove !== undefined) {
+							next = next.remove(next.find(undefined, undefined, (spec) => spec.id === told.remove));
+						}
+						return next;
+					}
+				},
+				props: {
+					decorations: (state: EditorState) => UPLOADING.getState(state)
+				}
+			})];
+		}
+	});
+}
+
+/** Takes files dropped or chosen into the form of a tool: refused, said in the form; else uploading into the text. */
+async function intoForm(rich: RichEditor, kind: Kind, form: HTMLElement, files: File[]): Promise<void> {
+	const status = form.querySelector<HTMLElement>('.antilia-rich-text-form-status');
+	const permanent = form.querySelector<HTMLInputElement>('input[data-field="permanent"]')?.checked === true;
+	const position = rich.editor.state.selection.from;
+	const { files: taken, problems } = await checked(rich, kind, files);
+	if (!taken.length) {
+		if (status) {
+			status.textContent = problems.join(' ');
+			status.hidden = problems.length === 0;
+		}
+		return;
+	}
+	if (status) {
+		status.hidden = true;
+	}
+	close(rich);
+	message(rich, problems);
+	uploadInto(rich, kind, taken, position, permanent);
+}
+
+/** Takes files dropped into the text or pasted: the images as images, the others as files attached. */
+async function intoText(rich: RichEditor, files: File[], position: number): Promise<void> {
+	const images = files.filter((file) => file.type.startsWith('image/'));
+	const others = files.filter((file) => !file.type.startsWith('image/'));
+	const problems: string[] = [];
+	const take = async (kind: Kind, these: File[]) => {
+		if (!these.length) {
+			return;
+		}
+		const found = await checked(rich, kind, these);
+		problems.push(...found.problems);
+		if (found.files.length) {
+			uploadInto(rich, kind, found.files, position, false);
+		}
+	};
+	if (rich.options.images) {
+		await take('image', images);
+	}
+	if (rich.options.attachments) {
+		await take('attachment', rich.options.images ? others : files);
+	}
+	message(rich, problems);
+}
+
+/** Opens the dialog of the uploads of a kind, empty. */
+function openUploads(rich: RichEditor, kind: Kind): void {
+	const dialog = dialogOf(rich, kind);
+	if (!dialog) {
+		return;
+	}
+	close(rich);
+	dialog.querySelector('.antilia-rich-text-upload-list')?.replaceChildren();
+	rich.dialog = { kind, element: dialog, uploads: [] };
+	refreshDialog(rich);
+	openDialog(dialog);
+}
+
+/** Enables the button inserting the uploads once some are uploaded and none uploads. */
+function refreshDialog(rich: RichEditor): void {
+	const open = rich.dialog;
+	const insert = open?.element.querySelector<HTMLButtonElement>('[data-action="insert"]');
+	if (open && insert) {
+		insert.disabled = !open.uploads.some((upload) => upload.answered) || open.uploads.some((upload) => upload.xhr);
+	}
+}
+
+/** The line of an upload in the dialog: its name, what became of it, its bar, its box and the button taking it out. */
+function rowOf(rich: RichEditor, upload: Upload): { row: HTMLElement; status: HTMLElement; set: (share: number) => void } {
+	const row = element('li', 'antilia-rich-text-upload-file');
+	const status = element('span', 'antilia-rich-text-upload-status', say(rich, upload.kind === 'image' ? 'uploading' : 'attaching', upload.file.name));
+	const { bar, set } = progressBar();
+	row.append(element('span', 'antilia-rich-text-upload-name', upload.file.name), status, bar);
+	if (upload.kind === 'image' && rich.options.images?.permanent) {
+		const label = element('label', 'antilia-rich-text-form-check antilia-rich-text-upload-permanent');
+		const box = element('input', 'antilia-rich-text-form-checkbox');
+		box.type = 'checkbox';
+		box.addEventListener('change', () => {
+			upload.permanent = box.checked;
+		});
+		label.append(box, document.createTextNode(say(rich, 'store-permanently')));
+		row.append(label);
+	}
+	const remove = element('button', 'ant-button ant-button--ghost ant-button--small ant-button--icon-only antilia-rich-text-upload-remove');
+	remove.type = 'button';
+	remove.setAttribute('aria-label', say(rich, 'remove-file', upload.file.name));
+	remove.append(cross());
+	remove.addEventListener('click', () => dropUpload(rich, upload));
+	row.append(remove);
+	return { row, status, set };
+}
+
+/** Takes an upload out of the dialog: cancels it, or tells the server the user dropped it. */
+function dropUpload(rich: RichEditor, upload: Upload): void {
+	const open = rich.dialog;
+	if (!open) {
+		return;
+	}
+	open.uploads = open.uploads.filter((each) => each !== upload);
+	upload.xhr?.abort();
+	if (upload.answered) {
+		tell(rich, [{ grant: upload.answered.grant, dropped: true }]);
+	}
+	upload.row?.remove();
+	refreshDialog(rich);
+}
+
+/** Uploads files into the dialog, each a line of its own. */
+async function intoDialog(rich: RichEditor, files: File[]): Promise<void> {
+	const open = rich.dialog;
+	const list = open?.element.querySelector<HTMLElement>('.antilia-rich-text-upload-list');
+	if (!open || !list) {
+		return;
+	}
+	const { files: taken, problems } = await checked(rich, open.kind, files);
+	if (open.kind === 'image') {
+		openDialog(open.element);
+	}
+	for (const problem of problems) {
+		const row = element('li', 'antilia-rich-text-upload-file antilia-rich-text-upload-refused');
+		row.append(element('span', 'antilia-rich-text-upload-name'), element('span', 'antilia-rich-text-upload-status', problem));
+		list.append(row);
+	}
+	for (const file of taken) {
+		const upload: Upload = { id: ++uploadIds, kind: open.kind, file, xhr: null, answered: null, refused: null, permanent: false, row: null };
+		const { row, status, set } = rowOf(rich, upload);
+		upload.row = row;
+		list.append(row);
+		open.uploads.push(upload);
+		rich.uploads.add(upload);
+		post(rich, upload, set).then((answered) => {
+			upload.answered = answered;
+			row.classList.add('antilia-rich-text-upload-done');
+			status.textContent = say(rich, 'upload-done');
+			set(1);
+			tell(rich, [{ grant: answered.grant }]);
+		}, (error: unknown) => {
+			if (canceled(error)) {
+				return;
+			}
+			upload.refused = (error as Error).message || say(rich, 'upload-failed', file.name);
+			row.classList.add('antilia-rich-text-upload-refused');
+			status.textContent = upload.refused;
+		}).finally(() => {
+			rich.uploads.delete(upload);
+			refreshDialog(rich);
+		});
+		refreshDialog(rich);
+	}
+}
+
+/** Ends the dialog of the uploads: inserts those uploaded, or drops them all. */
+function endUploads(rich: RichEditor, insert: boolean): void {
+	const open = rich.dialog;
+	if (!open) {
+		return;
+	}
+	rich.dialog = null;
+	for (const upload of open.uploads) {
+		upload.xhr?.abort();
+	}
+	const done = open.uploads.filter((upload) => upload.answered);
+	closeDialog(rich, open.element);
+	if (!insert) {
+		tell(rich, done.map((upload) => ({ grant: upload.answered?.grant ?? '', dropped: true })));
+		return;
+	}
+	tell(rich, done.filter((upload) => upload.permanent).map((upload) => ({ grant: upload.answered?.grant ?? '', permanent: true })));
+	const position = rich.editor.state.selection.from;
+	const batch: Batch = { uploads: [] };
+	const view = rich.editor.view;
+	done.forEach((upload, index) => {
+		view.dispatch(view.state.tr.setMeta(UPLOADING, { add: { id: upload.id, position, element: element('span'), side: index } }));
+		batch.uploads.push(upload);
+	});
+	flush(rich, batch);
+}
+
+/** The images of the text, each with its position. */
+function imagesOf(rich: RichEditor): { position: number; src: string; alt: string }[] {
+	const found: { position: number; src: string; alt: string }[] = [];
+	rich.editor.state.doc.descendants((node, position) => {
+		if (node.type.name === 'image') {
+			found.push({ position, src: String(node.attrs.src ?? ''), alt: String(node.attrs.alt ?? '') });
+		}
+	});
+	return found;
+}
+
+/** The files attached to the text, each with its range. */
+function attachmentsOf(rich: RichEditor): { from: number; to: number; href: string; name: string; size: string; kind: string }[] {
+	const found: { from: number; to: number; href: string; name: string; size: string; kind: string }[] = [];
+	rich.editor.state.doc.descendants((node, position) => {
+		const link = node.isText ? node.marks.find((mark) => mark.type.name === 'link' &&
+			ATTACHMENT_CLASS.test(String(mark.attrs.class ?? ''))) : undefined;
+		if (!link) {
+			return;
+		}
+		const href = String(link.attrs.href ?? '');
+		const last = found[found.length - 1];
+		if (last && last.href === href && last.to === position) {
+			last.to += node.nodeSize;
+			last.name += node.textContent;
+			return;
+		}
+		found.push({ from: position, to: position + node.nodeSize, href, name: node.textContent,
+			size: String(link.attrs['data-size'] ?? ''), kind: /antilia-attachment-([a-z0-9]+)/.exec(String(link.attrs.class))?.[1] ?? '' });
+	});
+	return found;
+}
+
+/** The name of an image, its text or the last part of its address. */
+function imageName(rich: RichEditor, image: { src: string; alt: string }): string {
+	const tail = image.src.split(/[?#]/)[0].split('/').pop() ?? '';
+	let decoded = tail;
+	try {
+		decoded = decodeURIComponent(tail);
+	} catch {
+		decoded = tail;
+	}
+	return image.alt || decoded || say(rich, 'the-image');
+}
+
+/** Fills the menu listing the images, or the files, of the text. */
+function fillList(rich: RichEditor, menu: HTMLElement): void {
+	const images = menu.dataset.list === 'images';
+	const items: HTMLElement[] = [];
+	if (images) {
+		for (const image of imagesOf(rich)) {
+			const name = imageName(rich, image);
+			const item = element('div', 'antilia-rich-text-images-item');
+			const select = element('button', 'antilia-rich-text-menu-item antilia-rich-text-images-select');
+			select.type = 'button';
+			select.setAttribute('role', 'menuitem');
+			select.tabIndex = -1;
+			select.dataset.position = String(image.position);
+			const thumbnail = element('img', 'antilia-rich-text-images-thumbnail');
+			thumbnail.alt = '';
+			if (rich.options.otherSites ? safeUrl(image.src) : siteUrl(image.src)) {
+				thumbnail.src = image.src;
+			}
+			select.append(thumbnail, element('span', 'antilia-rich-text-images-name', name));
+			const remove = element('button', 'antilia-rich-text-menu-item antilia-rich-text-images-delete');
+			remove.type = 'button';
+			remove.setAttribute('role', 'menuitem');
+			remove.tabIndex = -1;
+			remove.dataset.position = String(image.position);
+			remove.dataset.delete = '';
+			remove.setAttribute('aria-label', say(rich, 'delete-file', name));
+			remove.append(cross());
+			item.append(select, remove);
+			items.push(item);
+		}
+	} else {
+		for (const file of attachmentsOf(rich)) {
+			const item = element('div', 'antilia-rich-text-attachments-item');
+			const select = element('button', 'antilia-rich-text-menu-item antilia-rich-text-attachments-select');
+			select.type = 'button';
+			select.setAttribute('role', 'menuitem');
+			select.tabIndex = -1;
+			select.dataset.from = String(file.from);
+			select.dataset.to = String(file.to);
+			const kind = element('span', 'antilia-rich-text-attachments-kind' + (file.kind ? ' antilia-attachment-' + file.kind : ''));
+			kind.setAttribute('aria-hidden', 'true');
+			select.append(kind, element('span', 'antilia-rich-text-attachments-name', file.name),
+				element('span', 'antilia-rich-text-attachments-size', file.size));
+			const remove = element('button', 'antilia-rich-text-menu-item antilia-rich-text-attachments-delete');
+			remove.type = 'button';
+			remove.setAttribute('role', 'menuitem');
+			remove.tabIndex = -1;
+			remove.dataset.from = String(file.from);
+			remove.dataset.to = String(file.to);
+			remove.dataset.delete = '';
+			remove.setAttribute('aria-label', say(rich, 'delete-file', file.name));
+			remove.append(cross());
+			item.append(select, remove);
+			items.push(item);
+		}
+	}
+	if (!items.length) {
+		items.push(element('p', images ? 'antilia-rich-text-images-none' : 'antilia-rich-text-attachments-none',
+			say(rich, images ? 'no-images' : 'no-attachments')));
+	}
+	menu.replaceChildren(...items);
+}
+
+/** Selects, or deletes, the image or the file of an item of a list. */
+function chooseListed(rich: RichEditor, item: HTMLElement): void {
+	const position = Number(item.dataset.position);
+	const range = { from: Number(item.dataset.from), to: Number(item.dataset.to) };
+	const chain = rich.editor.chain().focus();
+	const remove = item.dataset.delete !== undefined;
+	if (Number.isInteger(position) && item.dataset.position !== undefined) {
+		chain.setNodeSelection(position);
+		(remove ? chain.deleteSelection() : chain.scrollIntoView()).run();
+	} else if (Number.isInteger(range.from) && Number.isInteger(range.to)) {
+		(remove ? chain.deleteRange(range) : chain.setTextSelection(range).scrollIntoView()).run();
+	}
+	if (remove && rich.open) {
+		const menu = popupOf(rich.open);
+		if (menu) {
+			fillList(rich, menu);
+			itemsOf(menu)[0]?.focus();
+		}
+		return;
+	}
+	close(rich);
+}
+
+/** Searches the images kept permanently whose names hold the field's text, and lists them. */
+function findStored(rich: RichEditor, form: HTMLElement): void {
+	window.clearTimeout(rich.finding);
+	rich.finding = window.setTimeout(async () => {
+		const input = form.querySelector<HTMLInputElement>('input[data-field="query"]');
+		const status = form.querySelector<HTMLElement>('.antilia-rich-text-picker-status');
+		const list = form.querySelector<HTMLElement>('.antilia-rich-text-picker-list');
+		const address = resourceOf(rich, 'stored');
+		if (!input || !status || !list || !address) {
+			return;
+		}
+		address.searchParams.set('q', input.value.trim().slice(0, 100));
+		status.textContent = say(rich, 'finding-images');
+		status.hidden = false;
+		const asked = ++rich.found;
+		let images: { url: string; name: string }[] = [];
+		try {
+			const response = await fetch(address.href, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+			const answer = await response.json() as { images?: unknown };
+			images = (Array.isArray(answer.images) ? answer.images : []).filter((image): image is { url: string; name: string } =>
+				typeof image?.url === 'string' && typeof image?.name === 'string' &&
+				(rich.options.otherSites ? safeUrl(image.url) : siteUrl(image.url)));
+		} catch {
+			images = [];
+		}
+		if (asked !== rich.found) {
+			return;
+		}
+		const options = images.map((image, index) => {
+			const option = element('li', 'antilia-rich-text-picker-option');
+			option.setAttribute('role', 'option');
+			option.id = `${rich.host.id}-stored-${index}`;
+			option.dataset.url = image.url;
+			const thumbnail = element('img', 'antilia-rich-text-images-thumbnail');
+			thumbnail.alt = '';
+			thumbnail.src = image.url;
+			option.append(thumbnail, element('span', 'antilia-rich-text-images-name', image.name));
+			return option;
+		});
+		list.replaceChildren(...options);
+		list.hidden = options.length === 0;
+		input.setAttribute('aria-expanded', String(options.length > 0));
+		status.textContent = options.length ? '' : say(rich, 'no-stored-images');
+		status.hidden = options.length > 0;
+		activate(form, options.length ? 0 : -1);
+	}, FIND_WAIT);
+}
+
+/** Makes the option at `index` of the list of the images kept the active one. */
+function activate(form: HTMLElement, index: number): void {
+	const options = Array.from(form.querySelectorAll<HTMLElement>('.antilia-rich-text-picker-option'));
+	options.forEach((option, at) => {
+		option.classList.toggle('antilia-rich-text-picker-active', at === index);
+		option.setAttribute('aria-selected', String(at === index));
+	});
+	const input = form.querySelector<HTMLInputElement>('input[data-field="query"]');
+	if (options[index]) {
+		input?.setAttribute('aria-activedescendant', options[index].id);
+		options[index].scrollIntoView({ block: 'nearest' });
+	} else {
+		input?.removeAttribute('aria-activedescendant');
+	}
+}
+
+/** Inserts the image kept of an option of the list. */
+function insertStored(rich: RichEditor, option: HTMLElement | null): void {
+	const src = option?.dataset.url ?? '';
+	if (!(rich.options.otherSites ? safeUrl(src) : siteUrl(src))) {
+		return;
+	}
+	close(rich);
+	rich.editor.chain().focus().setImage({ src, alt: null }).run();
+}
+
+/** The keys of the form of the images kept: the arrows move through the list, Enter inserts the one active. */
+function storedKey(rich: RichEditor, form: HTMLElement, event: KeyboardEvent): boolean {
+	const options = Array.from(form.querySelectorAll<HTMLElement>('.antilia-rich-text-picker-option'));
+	const at = options.findIndex((option) => option.classList.contains('antilia-rich-text-picker-active'));
+	if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+		event.preventDefault();
+		if (options.length) {
+			activate(form, (at + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length);
+		}
+		return true;
+	}
+	if (event.key === 'Enter') {
+		event.preventDefault();
+		insertStored(rich, options[at] ?? null);
+		return true;
+	}
+	return false;
+}
+
+/** The files of a drag or a paste. */
+function filesOf(transfer: DataTransfer | null): File[] {
+	return Array.from(transfer?.files ?? []);
+}
+
+/** Lets a zone take files dropped on it, tinted while they are dragged over it. */
+function dropzone(zone: HTMLElement, take: (files: File[]) => void): void {
+	zone.addEventListener('dragover', (event) => {
+		if (event.dataTransfer?.types.includes('Files')) {
+			event.preventDefault();
+			zone.classList.add('antilia-rich-text-dropzone-over');
+		}
+	});
+	zone.addEventListener('dragleave', () => zone.classList.remove('antilia-rich-text-dropzone-over'));
+	zone.addEventListener('drop', (event) => {
+		zone.classList.remove('antilia-rich-text-dropzone-over');
+		const files = filesOf(event.dataTransfer);
+		if (files.length) {
+			event.preventDefault();
+			take(files);
+		}
+	});
+}
+
+/** Wires the zones, the dialogs and the inputs of files of the uploads of an editor. */
+function wireUploads(rich: RichEditor): void {
+	const host = rich.host;
+	const into = (kind: Kind, zone: HTMLElement) => (files: File[]) => {
+		if (zone.closest('[data-dialog]')) {
+			void intoDialog(rich, files);
+		} else {
+			const form = zone.closest<HTMLElement>('.antilia-rich-text-form');
+			if (form) {
+				void intoForm(rich, kind, form, files);
+			}
+		}
+	};
+	for (const zone of host.querySelectorAll<HTMLElement>('[data-dropzone]')) {
+		const kind: Kind = zone.dataset.dropzone === 'attachment' ? 'attachment' : 'image';
+		const take = into(kind, zone);
+		dropzone(zone, take);
+		zone.querySelector('[data-action="choose"]')?.addEventListener('click', (event) => {
+			event.stopPropagation();
+			const input = host.querySelector<HTMLInputElement>(`:scope > input[data-files="${kind}"]`);
+			if (input) {
+				rich.choosing = take;
+				input.value = '';
+				input.click();
+			}
+		});
+	}
+	for (const input of host.querySelectorAll<HTMLInputElement>(':scope > input[data-files]')) {
+		input.addEventListener('change', () => {
+			const take = rich.choosing;
+			rich.choosing = null;
+			const files = Array.from(input.files ?? []);
+			if (take && files.length) {
+				take(files);
+			}
+		});
+	}
+	for (const dialog of host.querySelectorAll<HTMLElement>(':scope > [data-dialog]')) {
+		const name = dialog.dataset.dialog;
+		dialog.addEventListener('click', (event) => {
+			const action = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-action]')?.dataset.action : undefined;
+			if (name === 'scale' && (action === 'upload' || action === 'cancel')) {
+				void rich.scaling?.(action === 'upload');
+			} else if (action === 'insert' || action === 'cancel') {
+				endUploads(rich, action === 'insert');
+			}
+		});
+		dialog.addEventListener('keydown', (event) => {
+			if (event.key === 'Escape') {
+				event.preventDefault();
+				event.stopPropagation();
+				if (name === 'scale') {
+					void rich.scaling?.(false);
+				} else {
+					endUploads(rich, false);
+				}
+			}
+		});
+	}
+}
+
+/** Cancels the uploads of an editor the page takes away. */
+function cancelUploads(rich: RichEditor): void {
+	for (const upload of rich.uploads) {
+		upload.xhr?.abort();
+	}
+	rich.uploads.clear();
+	window.clearTimeout(rich.messageTimer);
+	window.clearTimeout(rich.finding);
+}
+
 function forget(host: HTMLElement): void {
 	const rich = editors.get(host);
 	if (rich) {
 		window.clearTimeout(rich.timer);
+		cancelUploads(rich);
 		rich.editor.destroy();
 		editors.delete(host);
 	}

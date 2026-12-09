@@ -1,0 +1,563 @@
+//! The uploads of the rich text editor (#422): the images and the files checked and kept by the stores, the grants
+//! the server opens again, what is deleted at once or once saved and never what the browser made up, the images kept
+//! permanently, and the resource that serves what the stores keep.
+
+use std::collections::BTreeSet;
+use std::io;
+use std::sync::{LazyLock, Mutex};
+
+use antilia_widgets::WidgetTextsExt;
+use antilia_widgets::rich_text::{
+    CHANGE_EVENT, RichTextAttachmentFormat, RichTextAttachmentStore, RichTextDeletion, RichTextEditor,
+    RichTextEditorOptions, RichTextFeature, RichTextFiles, RichTextFilesExt, RichTextImageDimensions,
+    RichTextImageStore, RichTextImageType, RichTextServedFile, RichTextState, RichTextStoredImage, RichTextTool,
+    RichTextUploadOptions, UPLOADED_EVENT,
+};
+use bails::form::FeedbackPanel;
+use bails::text::Texts;
+use bails::{App, Button, Component, Form, Mode, Page, PageContext, Result, UploadedFile, lens, template};
+use bails_test::{StatusCode, Tester};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[template("templates/rich_text_uploads.html")]
+struct UploadsView;
+
+/// What the stores of the tests did, by address.
+#[derive(Default)]
+struct Kept {
+    files: Vec<(String, Vec<u8>, bool)>,
+    deleted: BTreeSet<String>,
+    permanent: Vec<(String, String)>,
+}
+
+static KEPT: LazyLock<Mutex<Kept>> = LazyLock::new(Mutex::default);
+
+fn kept() -> std::sync::MutexGuard<'static, Kept> {
+    KEPT.lock().unwrap()
+}
+
+const PATH: &str = "/files";
+
+fn keep(file: &UploadedFile, extension: &str, image: bool) -> io::Result<String> {
+    let mut kept = kept();
+    let name = format!("f{}.{extension}", kept.files.len());
+    kept.files.push((name.clone(), file.bytes()?, image));
+    Ok(format!("{PATH}/{name}"))
+}
+
+struct Images;
+
+impl RichTextImageStore for Images {
+    fn store(&self, image: &UploadedFile, kind: RichTextImageType) -> io::Result<String> {
+        keep(image, kind.extension(), true)
+    }
+
+    fn delete(&self, url: &str) -> io::Result<()> {
+        kept().deleted.insert(url.to_owned());
+        Ok(())
+    }
+
+    fn store_permanently(&self, url: &str, name: &str) -> io::Result<()> {
+        kept().permanent.push((url.to_owned(), name.to_owned()));
+        Ok(())
+    }
+
+    fn is_permanent(&self, url: &str) -> bool {
+        kept().permanent.iter().any(|(kept, _)| kept == url)
+    }
+
+    fn find_permanent(&self, query: &str, max: usize) -> io::Result<Vec<RichTextStoredImage>> {
+        Ok(kept()
+            .permanent
+            .iter()
+            .filter(|(_, name)| name.contains(query))
+            .map(|(url, name)| RichTextStoredImage {
+                url: url.clone(),
+                name: name.clone(),
+            })
+            .take(max)
+            .collect())
+    }
+
+    fn open(&self, name: &str) -> io::Result<Option<RichTextServedFile>> {
+        Ok(kept()
+            .files
+            .iter()
+            .find(|(kept, _, image)| kept == name && *image)
+            .map(|(_, bytes, _)| RichTextServedFile::image(bytes.clone(), RichTextImageType::Png)))
+    }
+}
+
+struct Attachments;
+
+impl RichTextAttachmentStore for Attachments {
+    fn store(&self, file: &UploadedFile, format: RichTextAttachmentFormat) -> io::Result<String> {
+        keep(file, format.extension(), false)
+    }
+
+    fn delete(&self, url: &str) -> io::Result<()> {
+        kept().deleted.insert(url.to_owned());
+        Ok(())
+    }
+
+    fn open(&self, name: &str) -> io::Result<Option<RichTextServedFile>> {
+        Ok(kept()
+            .files
+            .iter()
+            .find(|(kept, _, image)| kept == name && !*image)
+            .map(|(_, bytes, _)| {
+                RichTextServedFile::attachment(bytes.clone(), RichTextAttachmentFormat::Zip, "a b.zip")
+            }))
+    }
+}
+
+fn files() -> RichTextFiles {
+    static FILES: LazyLock<RichTextFiles> =
+        LazyLock::new(|| RichTextFiles::new(PATH).images(Images).attachments(Attachments));
+    FILES.clone()
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Texts3 {
+    article: String,
+    article_state: RichTextState,
+    instant: String,
+    instant_state: RichTextState,
+    locked: String,
+    locked_state: RichTextState,
+}
+
+struct UploadsPage;
+
+fn options(deletion: RichTextDeletion, dialog: bool) -> RichTextEditorOptions {
+    RichTextEditorOptions {
+        features: RichTextEditorOptions::default()
+            .features
+            .into_iter()
+            .chain([RichTextFeature::Attachment])
+            .collect(),
+        uploads: RichTextUploadOptions {
+            image_max_size: 2000,
+            image_types: vec![RichTextImageType::Png, RichTextImageType::Jpeg],
+            image_max_dimensions: Some(RichTextImageDimensions::new(800, 600)),
+            image_max_count: Some(3),
+            image_dialog: dialog,
+            image_scaling: true,
+            permanent_images: true,
+            image_deletion: deletion,
+            attachment_max_size: 3000,
+            attachment_formats: vec![RichTextAttachmentFormat::Pdf, RichTextAttachmentFormat::Csv],
+            attachment_dialog: dialog,
+            ..RichTextUploadOptions::default()
+        },
+        ..RichTextEditorOptions::default()
+    }
+}
+
+impl Page for UploadsPage {
+    type Params = ();
+    type State = Texts3;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Texts3> {
+        Ok(Texts3 {
+            article: "<p>Shown <img src=\"/files/shown.png\"></p>".to_owned(),
+            instant: "<p>Instant <img src=\"/files/instant-shown.png\"></p>".to_owned(),
+            locked: "<p>Locked</p>".to_owned(),
+            ..Texts3::default()
+        })
+    }
+
+    fn build(_texts: &Texts3) -> Box<dyn Component<Texts3>> {
+        Box::new(UploadsView {
+            messages: FeedbackPanel::new(),
+            form: Form::new(uploads_view::Form {
+                article: RichTextEditor::new(lens!(Texts3 => article), lens!(Texts3 => article_state))
+                    .options(options(RichTextDeletion::OnSave, false))
+                    .files(files()),
+                instant: RichTextEditor::new(lens!(Texts3 => instant), lens!(Texts3 => instant_state))
+                    .options(options(RichTextDeletion::AtOnce, true))
+                    .files(files()),
+                locked: RichTextEditor::new(lens!(Texts3 => locked), lens!(Texts3 => locked_state))
+                    .options(RichTextEditorOptions {
+                        read_only: true,
+                        ..options(RichTextDeletion::OnSave, false)
+                    })
+                    .files(files()),
+                save: Button::new(|texts: &mut Texts3, _cx| {
+                    files().saved(&texts.article, &mut texts.article_state);
+                }),
+            }),
+        })
+    }
+}
+
+async fn page() -> Tester {
+    let texts = Texts::builder()
+        .add("en", "empty = Nothing")
+        .widget_texts(&["en"])
+        .default_language("en")
+        .build()
+        .expect("the texts read");
+    let app = App::builder()
+        .mount::<UploadsPage>("/uploads")
+        .rich_text_files(files())
+        .texts(texts)
+        .mode(Mode::Development)
+        .build();
+    let mut tester = Tester::new(app);
+    tester.start::<UploadsPage>(()).await;
+    tester.assert_status(StatusCode::OK);
+    tester
+}
+
+/// A PNG's first bytes, of `width` by `height`, then `rest` bytes.
+fn png(width: u32, height: u32, rest: usize) -> Vec<u8> {
+    let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+    bytes.extend(width.to_be_bytes());
+    bytes.extend(height.to_be_bytes());
+    bytes.extend(vec![0; rest]);
+    bytes
+}
+
+/// Uploads `bytes` named `name` to the resource `resource` of the editor at `path`: the answer's status and JSON.
+async fn upload(tester: &mut Tester, path: &str, resource: &str, name: &str, bytes: &[u8]) -> (StatusCode, Value) {
+    let fetched = tester
+        .post_component_resource(path, resource)
+        .attach("file", name, "application/octet-stream", bytes)
+        .send()
+        .await;
+    let json = serde_json::from_slice(fetched.bytes()).unwrap_or(Value::Null);
+    (fetched.status(), json)
+}
+
+fn told(grant: &str, permanent: bool, dropped: bool) -> String {
+    serde_json::json!([{ "grant": grant, "permanent": permanent, "dropped": dropped }]).to_string()
+}
+
+#[tokio::test]
+async fn an_editor_with_stores_writes_its_upload_tools_forms_dialogs_and_resources() {
+    let tester = page().await;
+    let article = tester.element("form:article").unwrap().html().to_owned();
+    for part in [
+        "data-tool=\"images\"",
+        "data-tool=\"storedImage\"",
+        "data-tool=\"attachment\"",
+        "data-tool=\"attachments\"",
+        "class=\"antilia-rich-text-dropzone\" data-dropzone=\"image\"",
+        "data-field=\"permanent\"",
+        "data-dropzone=\"attachment\"",
+        "<template class=\"antilia-rich-text-texts\">",
+        "data-text=\"upload-too-big\">{0} is {1} pixels, larger than {2}.</li>",
+        "data-dialog=\"scale\"><div class=\"modal-dialog-overlay\" popover=\"manual\" hidden=\"\">",
+        "data-files=\"image\"",
+        "accept=\"image/png,image/jpeg\"",
+        "accept=\".pdf,.csv\"",
+        "data-antilia-rich-text-image=\"/uploads?",
+        "data-antilia-rich-text-attachment=",
+        "data-antilia-rich-text-stored=",
+        "data-bails-on-rich-text-uploaded=",
+        "class=\"antilia-rich-text-message\"",
+    ] {
+        assert!(article.contains(part), "{part} in {article}");
+    }
+    assert!(
+        !article.contains("data-antilia-rich-text-image=\"/uploads?s="),
+        "the state goes at send"
+    );
+    let options: Value = serde_json::from_str(
+        tester
+            .element("form:article")
+            .unwrap()
+            .attribute("data-antilia-rich-text-editor")
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        options["images"],
+        serde_json::json!({
+            "maxSize": 2000, "maxSizeText": "2 KB", "types": ["image/png", "image/jpeg"], "names": "PNG, JPEG",
+            "maxWidth": 800, "maxHeight": 600, "maxCount": 3, "dialog": false, "scaling": true, "permanent": true,
+        })
+    );
+    assert_eq!(options["attachments"]["names"], "PDF, CSV");
+    // The editor of the dialog has a button in its form, and its dialogs.
+    let instant = tester.element("form:instant").unwrap().html().to_owned();
+    assert!(instant.contains("data-action=\"dialog\""));
+    assert!(instant.contains("data-dialog=\"image\"") && instant.contains("data-dialog=\"attachment\""));
+    // A read only editor uploads nothing.
+    let locked = tester.element("form:locked").unwrap().html().to_owned();
+    assert!(!locked.contains("data-antilia-rich-text-image") && !locked.contains("antilia-rich-text-texts"));
+}
+
+#[tokio::test]
+async fn an_image_is_checked_by_its_bytes_and_size_before_the_store_keeps_it() {
+    let mut tester = page().await;
+    let (status, json) = upload(&mut tester, "form:article", "image", "sea.png", &png(640, 480, 20)).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    let url = json["url"].as_str().unwrap().to_owned();
+    assert!(url.starts_with("/files/f") && url.ends_with(".png"));
+    assert!(json["grant"].as_str().is_some_and(|grant| grant.contains('.')));
+
+    for (name, bytes, status, said) in [
+        (
+            "big.png",
+            png(1600, 480, 20),
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "big.png is 1600 × 480 pixels, larger than 800 × 600.",
+        ),
+        (
+            "heavy.png",
+            png(10, 10, 3000),
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "heavy.png is larger than 2 KB.",
+        ),
+        (
+            "fake.png",
+            b"GIF89a\x01\0\x01\0".to_vec(),
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "fake.png is not an image of a type the editor takes: PNG, JPEG.",
+        ),
+        (
+            "text.png",
+            b"<svg onload=alert(1)>".to_vec(),
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "text.png is not an image of a type the editor takes: PNG, JPEG.",
+        ),
+    ] {
+        let (got, json) = upload(&mut tester, "form:article", "image", name, &bytes).await;
+        let error = json["error"]
+            .as_str()
+            .map(|error| error.replace(['\u{2068}', '\u{2069}'], ""));
+        assert_eq!((got, error.as_deref()), (status, Some(said)), "{name}");
+        assert!(json.get("url").is_none());
+    }
+
+    // A read only editor takes none, and a GET none.
+    let (status, _) = upload(&mut tester, "form:locked", "image", "sea.png", &png(10, 10, 0)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_file_attached_is_told_by_its_bytes_and_answered_with_its_format_and_size() {
+    let mut tester = page().await;
+    let pdf = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n1 0 obj\n<<>>\nendobj\n";
+    let (status, json) = upload(&mut tester, "form:article", "attachment", "Report.pdf", pdf).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(
+        (json["kind"].as_str(), json["size"].as_str()),
+        (Some("pdf"), Some("35 B"))
+    );
+    let (status, json) = upload(
+        &mut tester,
+        "form:article",
+        "attachment",
+        "tool.pdf",
+        b"MZ\x90\0\x03\0\0\0\x04\0\0\0\xff\xff\0\0",
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    assert_eq!(
+        json["error"]
+            .as_str()
+            .map(|error| error.replace(['\u{2068}', '\u{2069}'], ""))
+            .as_deref(),
+        Some("tool.pdf is not a file of a type the editor takes: PDF, CSV.")
+    );
+}
+
+#[tokio::test]
+async fn what_is_taken_out_goes_once_saved_and_never_what_the_browser_made_up() {
+    let mut tester = page().await;
+    let (_, json) = upload(&mut tester, "form:article", "image", "sea.png", &png(64, 48, 0)).await;
+    let (url, grant) = (
+        json["url"].as_str().unwrap().to_owned(),
+        json["grant"].as_str().unwrap().to_owned(),
+    );
+    let (_, json) = upload(&mut tester, "form:article", "image", "lost.png", &png(64, 48, 0)).await;
+    let (lost, lost_grant) = (
+        json["url"].as_str().unwrap().to_owned(),
+        json["grant"].as_str().unwrap().to_owned(),
+    );
+    tester
+        .fire_with(
+            "form:article",
+            UPLOADED_EVENT,
+            &[("uploads", &told(&grant, false, false))],
+        )
+        .await
+        .assert_status(StatusCode::OK);
+    tester
+        .fire_with(
+            "form:article",
+            UPLOADED_EVENT,
+            &[("uploads", &told(&lost_grant, false, false))],
+        )
+        .await
+        .assert_status(StatusCode::OK);
+    let with = format!("<p>Shown <img src=\"/files/shown.png\"><img src=\"{url}\"><img src=\"/files/other.png\"></p>");
+    tester.fire_with("form:article", CHANGE_EVENT, &[("text", &with)]).await;
+    tester
+        .fire_with("form:article", CHANGE_EVENT, &[("text", "<p>Nothing left</p>")])
+        .await
+        .assert_status(StatusCode::OK);
+    assert!(!kept().deleted.contains(&url), "not before it is saved");
+
+    // The form sends the text the browser has, as the module keeps it in the field.
+    tester
+        .form("form")
+        .fill("article", "<p>Nothing left</p>")
+        .submit_with("save")
+        .await
+        .assert_status(StatusCode::OK);
+    let deleted = kept().deleted.clone();
+    for gone in ["/files/shown.png", url.as_str(), lost.as_str()] {
+        assert!(deleted.contains(gone), "{gone} in {deleted:?}");
+    }
+    assert!(
+        !deleted.contains("/files/other.png"),
+        "an address the browser made up stays"
+    );
+}
+
+#[tokio::test]
+async fn at_once_what_is_taken_out_goes_as_the_server_hears_of_it_and_what_comes_back_stays() {
+    let mut tester = page().await;
+    tester
+        .fire_with("form:instant", CHANGE_EVENT, &[("text", "<p>Instant</p>")])
+        .await
+        .assert_status(StatusCode::OK);
+    assert!(kept().deleted.contains("/files/instant-shown.png"));
+
+    // An upload the user dropped before it went into the text goes too.
+    let (_, json) = upload(&mut tester, "form:instant", "image", "drop.png", &png(8, 8, 0)).await;
+    let (url, grant) = (
+        json["url"].as_str().unwrap().to_owned(),
+        json["grant"].as_str().unwrap().to_owned(),
+    );
+    tester
+        .fire_with(
+            "form:instant",
+            UPLOADED_EVENT,
+            &[("uploads", &told(&grant, false, true))],
+        )
+        .await
+        .assert_status(StatusCode::OK);
+    assert!(kept().deleted.contains(&url));
+}
+
+#[tokio::test]
+async fn a_grant_is_the_editors_own_and_an_image_kept_permanently_is_found_and_never_deleted() {
+    let mut tester = page().await;
+    let (_, json) = upload(
+        &mut tester,
+        "form:article",
+        "image",
+        "harbour-at-dawn.png",
+        &png(8, 8, 0),
+    )
+    .await;
+    let (url, grant) = (
+        json["url"].as_str().unwrap().to_owned(),
+        json["grant"].as_str().unwrap().to_owned(),
+    );
+
+    tester
+        .fire_with(
+            "form:article",
+            UPLOADED_EVENT,
+            &[("uploads", &told(&grant, true, false))],
+        )
+        .await
+        .assert_status(StatusCode::OK);
+    assert!(
+        kept()
+            .permanent
+            .contains(&(url.clone(), "harbour-at-dawn.png".to_owned()))
+    );
+
+    let found = tester
+        .fetch_url(format!("{}&q=harbour", resource(&tester, "stored")))
+        .await;
+    assert_eq!(found.status(), StatusCode::OK);
+    let json: Value = found.json();
+    assert_eq!(json["images"][0]["url"].as_str(), Some(url.as_str()));
+
+    let with = format!("<p><img src=\"{url}\"></p>");
+    tester.fire_with("form:article", CHANGE_EVENT, &[("text", &with)]).await;
+    tester
+        .fire_with("form:article", CHANGE_EVENT, &[("text", "<p></p>")])
+        .await;
+    tester.form("form").submit_with("save").await;
+    assert!(!kept().deleted.contains(&url), "kept permanently");
+
+    // Another editor's grant, or a forged one, is refused.
+    tester
+        .fire_with(
+            "form:instant",
+            UPLOADED_EVENT,
+            &[("uploads", &told(&grant, false, false))],
+        )
+        .await
+        .assert_status(StatusCode::BAD_REQUEST);
+    let mut tester = page().await;
+    tester
+        .fire_with(
+            "form:article",
+            UPLOADED_EVENT,
+            &[("uploads", &told("e30.AAAA", false, false))],
+        )
+        .await
+        .assert_status(StatusCode::BAD_REQUEST);
+}
+
+/// The URL of the resource `name` of the article, with the page's state.
+fn resource(tester: &Tester, name: &str) -> String {
+    let address = tester
+        .element("form:article")
+        .unwrap()
+        .attribute(&format!("data-antilia-rich-text-{name}"))
+        .unwrap()
+        .to_owned();
+    let start = "<meta name=\"bails-state\" content=\"";
+    let html = tester.html();
+    let at = html.find(start).expect("the page has its state") + start.len();
+    let state = html[at..].split('"').next().unwrap().to_owned();
+    format!("{address}&s={state}")
+}
+
+#[tokio::test]
+async fn the_resource_of_the_uploads_serves_what_the_stores_open() {
+    let mut tester = page().await;
+    let bytes = png(8, 8, 4);
+    let (_, json) = upload(&mut tester, "form:article", "image", "sea.png", &bytes).await;
+    let url = json["url"].as_str().unwrap().to_owned();
+    let served = tester.fetch_url(url).await;
+    assert_eq!(served.status(), StatusCode::OK);
+    assert_eq!(served.content_type(), Some("image/png"));
+    assert_eq!(served.bytes(), &bytes[..]);
+
+    let pdf = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n";
+    let (_, json) = upload(&mut tester, "form:article", "attachment", "r.pdf", pdf).await;
+    let served = tester.fetch_url(json["url"].as_str().unwrap().to_owned()).await;
+    assert_eq!(served.file_name().as_deref(), Some("a b.zip"));
+
+    for missing in ["/files/none.png", "/files/.hidden", "/files/a%2Fb"] {
+        assert_eq!(
+            tester.fetch_url(missing).await.status(),
+            StatusCode::NOT_FOUND,
+            "{missing}"
+        );
+    }
+}
+
+#[test]
+fn the_upload_tools_need_their_features() {
+    assert_eq!(RichTextTool::StoredImage.feature(), Some(RichTextFeature::Image));
+    assert_eq!(RichTextTool::Attachments.feature(), Some(RichTextFeature::Attachment));
+    assert_eq!(
+        RichTextFiles::new("/files").address_of("a-b_c.png").as_deref(),
+        Some("/files/a-b_c.png")
+    );
+    assert_eq!(RichTextFiles::new("/files").address_of("../x"), None);
+}

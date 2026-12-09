@@ -18,6 +18,8 @@
 <label class="rich-text-demo__control"><input type="checkbox" bails:id="bubble_menu"> <bails:message key="bubble-menu">Menu over the selection</bails:message></label>
 <label class="rich-text-demo__control"><input type="checkbox" bails:id="read_only"> <bails:message key="read-only">Read only</bails:message></label>
 <label class="rich-text-demo__control"><input type="checkbox" bails:id="count"> <bails:message key="count">Count the words</bails:message></label>
+<label class="rich-text-demo__control"><input type="checkbox" bails:id="upload_dialog"> <bails:message key="upload-dialog">Upload dialog</bails:message></label>
+<label class="rich-text-demo__control"><input type="checkbox" bails:id="delete_at_once"> <bails:message key="delete-at-once">Delete at once</bails:message></label>
 <fieldset bails:id="chooser" class="rich-text-demo__tools">
 <legend><bails:message key="tools">The tools of the toolbar</bails:message></legend>
 <div bails:id="tools" class="rich-text-demo__tool-list"></div>
@@ -27,6 +29,7 @@
 <h3 class="rich-text-demo__subtitle"><bails:message key="toolbar-rust">The toolbar in Rust</bails:message></h3>
 <pre><code bails:id="rust">RichTextEditorOptions::default()</code></pre>
 </div>
+<p class="rich-text-demo__status"><bails:message key="uploads-note">Images upload up to 2 MB and 2400 × 2400 pixels, five at a time, those larger scaled down if you say so, and may be stored permanently; files attach up to 5 MB, five at a time. They are kept a day, ten of each, and only you see them.</bails:message></p>
 <form bails:id="editor_form" class="rich-text-demo__editor">
 <label for="rich-text-article-text" class="rich-text-demo__name"><bails:message key="article-label">Article</bails:message></label>
 <div bails:id="editor" id="rich-text-article"></div>

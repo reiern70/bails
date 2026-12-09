@@ -1,0 +1,971 @@
+//! The images and the files users upload into a rich text editor (#422): the stores that keep them and tell the
+//! addresses they are served at, what an editor knows of them to delete those taken out of its text, and the resource
+//! that serves those the stores keep.
+
+use std::collections::BTreeSet;
+use std::fmt;
+use std::io::{self, Read};
+use std::sync::{Arc, OnceLock};
+
+use bails::form::FileType;
+use bails::{Answer, AppBuilder, Error, ErrorKind, Resource, ResourceContext, Result, UploadedFile};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use hmac::{Hmac, KeyInit, Mac};
+use scraper::{Html, Selector};
+use serde::{Deserialize, Serialize};
+use sha2::Sha256;
+
+use super::RichTextState;
+
+/// How many of an image's first bytes its type and its size are read from.
+pub(super) const HEAD_BYTES: u64 = 1024 * 1024;
+
+/// How many addresses of each kind an editor knows at most.
+const MOST_KNOWN: usize = 512;
+
+/// The longest address an editor knows.
+const MOST_ADDRESS: usize = 2048;
+
+/// The longest name of a file a store serves.
+const MOST_NAME: usize = 200;
+
+/// How long a grant of an upload holds, in seconds.
+const GRANT_EXPIRY: u64 = 60 * 60;
+
+/// The type of an image a user uploads, as its bytes tell it, whatever its name says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum RichTextImageType {
+    /// PNG.
+    Png,
+    /// JPEG.
+    Jpeg,
+    /// GIF, animated or not.
+    Gif,
+    /// WebP.
+    Webp,
+    /// AVIF.
+    Avif,
+}
+
+impl RichTextImageType {
+    /// Every type, in the order the messages name them.
+    pub const ALL: [Self; 5] = [Self::Png, Self::Jpeg, Self::Gif, Self::Webp, Self::Avif];
+
+    /// Its media type, `image/png`.
+    pub fn mime(self) -> &'static str {
+        match self {
+            Self::Png => "image/png",
+            Self::Jpeg => "image/jpeg",
+            Self::Gif => "image/gif",
+            Self::Webp => "image/webp",
+            Self::Avif => "image/avif",
+        }
+    }
+
+    /// The extension of its files, `png`.
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Jpeg => "jpg",
+            Self::Gif => "gif",
+            Self::Webp => "webp",
+            Self::Avif => "avif",
+        }
+    }
+
+    /// Its name in the messages, `PNG`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Png => "PNG",
+            Self::Jpeg => "JPEG",
+            Self::Gif => "GIF",
+            Self::Webp => "WebP",
+            Self::Avif => "AVIF",
+        }
+    }
+
+    /// The type `head`, an image's first bytes, shows; `None` for none of these.
+    pub fn detect(head: &[u8]) -> Option<Self> {
+        if head.starts_with(b"\x89PNG\r\n\x1a\n") {
+            Some(Self::Png)
+        } else if head.starts_with(&[0xff, 0xd8, 0xff]) {
+            Some(Self::Jpeg)
+        } else if head.starts_with(b"GIF87a") || head.starts_with(b"GIF89a") {
+            Some(Self::Gif)
+        } else if head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WEBP") {
+            Some(Self::Webp)
+        } else if head.get(4..8) == Some(b"ftyp") && matches!(head.get(8..12), Some(b"avif" | b"avis")) {
+            Some(Self::Avif)
+        } else {
+            None
+        }
+    }
+
+    /// The width and the height of the picture of this type whose first bytes are `head`, read from its header
+    /// without decoding it; `None` when the header is not there or broken.
+    pub fn dimensions(self, head: &[u8]) -> Option<RichTextImageDimensions> {
+        let (width, height) = match self {
+            Self::Png => (head.get(12..16) == Some(b"IHDR"))
+                .then(|| Some((be32(head, 16)?, be32(head, 20)?)))
+                .flatten()?,
+            Self::Gif => (u32::from(le16(head, 6)?), u32::from(le16(head, 8)?)),
+            Self::Jpeg => jpeg(head)?,
+            Self::Webp => webp(head)?,
+            Self::Avif => avif(head)?,
+        };
+        (width > 0 && height > 0).then_some(RichTextImageDimensions { width, height })
+    }
+}
+
+fn be16(bytes: &[u8], at: usize) -> Option<u16> {
+    Some(u16::from_be_bytes(bytes.get(at..at + 2)?.try_into().ok()?))
+}
+
+fn le16(bytes: &[u8], at: usize) -> Option<u16> {
+    Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?))
+}
+
+fn be32(bytes: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?))
+}
+
+fn le24(bytes: &[u8], at: usize) -> Option<u32> {
+    let three = bytes.get(at..at + 3)?;
+    Some(u32::from(three[0]) | u32::from(three[1]) << 8 | u32::from(three[2]) << 16)
+}
+
+/// The size of a JPEG, from its first frame's header.
+fn jpeg(head: &[u8]) -> Option<(u32, u32)> {
+    let mut at = 2;
+    loop {
+        if *head.get(at)? != 0xff {
+            return None;
+        }
+        while *head.get(at + 1)? == 0xff {
+            at += 1;
+        }
+        let marker = *head.get(at + 1)?;
+        at += 2;
+        match marker {
+            0x01 | 0xd0..=0xd8 => continue,
+            0xd9 | 0xda => return None,
+            _ => {}
+        }
+        let length = usize::from(be16(head, at)?);
+        if length < 2 {
+            return None;
+        }
+        if (0xc0..=0xcf).contains(&marker) && !matches!(marker, 0xc4 | 0xc8 | 0xcc) {
+            return Some((u32::from(be16(head, at + 5)?), u32::from(be16(head, at + 3)?)));
+        }
+        at += length;
+    }
+}
+
+/// The size of a WebP, from its first chunk: lossy, lossless or extended.
+fn webp(head: &[u8]) -> Option<(u32, u32)> {
+    match head.get(12..16)? {
+        b"VP8 " => {
+            (head.get(23..26)? == [0x9d, 0x01, 0x2a]).then_some(())?;
+            Some((u32::from(le16(head, 26)? & 0x3fff), u32::from(le16(head, 28)? & 0x3fff)))
+        }
+        b"VP8L" => {
+            (*head.get(20)? == 0x2f).then_some(())?;
+            let bits = u32::from_le_bytes(head.get(21..25)?.try_into().ok()?);
+            Some(((bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1))
+        }
+        b"VP8X" => Some((le24(head, 24)? + 1, le24(head, 27)? + 1)),
+        _ => None,
+    }
+}
+
+/// The size of an AVIF, the largest its spatial extents tell: that of the picture, not of a thumbnail.
+fn avif(head: &[u8]) -> Option<(u32, u32)> {
+    head.windows(4)
+        .enumerate()
+        .filter(|(_, window)| *window == b"ispe")
+        .filter_map(|(at, _)| Some((be32(head, at + 8)?, be32(head, at + 12)?)))
+        .max_by_key(|(width, height)| u64::from(*width) * u64::from(*height))
+}
+
+/// The width and the height of a picture, in pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct RichTextImageDimensions {
+    /// The width.
+    pub width: u32,
+    /// The height.
+    pub height: u32,
+}
+
+impl RichTextImageDimensions {
+    /// `width` by `height`.
+    pub const fn new(width: u32, height: u32) -> Self {
+        Self { width, height }
+    }
+
+    /// Whether a picture of these dimensions is no wider and no higher than `most`.
+    pub fn fits(self, most: Self) -> bool {
+        self.width <= most.width && self.height <= most.height
+    }
+}
+
+impl fmt::Display for RichTextImageDimensions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} × {}", self.width, self.height)
+    }
+}
+
+/// The format of a file a user attaches to a text, which goes into it as a link: told by its bytes, and within a
+/// family of the same bytes, a ZIP or a text, by the extension of its name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum RichTextAttachmentFormat {
+    /// PDF.
+    Pdf,
+    /// A document of Word.
+    Docx,
+    /// A sheet of Excel.
+    Xlsx,
+    /// A presentation of PowerPoint.
+    Pptx,
+    /// A text of OpenDocument.
+    Odt,
+    /// A sheet of OpenDocument.
+    Ods,
+    /// A ZIP archive.
+    Zip,
+    /// Plain text.
+    Txt,
+    /// Values separated by commas.
+    Csv,
+    /// Markdown.
+    Md,
+}
+
+impl RichTextAttachmentFormat {
+    /// Every format, in the order the messages name them.
+    pub const ALL: [Self; 10] = [
+        Self::Pdf,
+        Self::Docx,
+        Self::Xlsx,
+        Self::Pptx,
+        Self::Odt,
+        Self::Ods,
+        Self::Zip,
+        Self::Txt,
+        Self::Csv,
+        Self::Md,
+    ];
+
+    /// The extension of its files, `pdf`, which the class of its link in the text names.
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Pdf => "pdf",
+            Self::Docx => "docx",
+            Self::Xlsx => "xlsx",
+            Self::Pptx => "pptx",
+            Self::Odt => "odt",
+            Self::Ods => "ods",
+            Self::Zip => "zip",
+            Self::Txt => "txt",
+            Self::Csv => "csv",
+            Self::Md => "md",
+        }
+    }
+
+    /// Its media type.
+    pub fn mime(self) -> &'static str {
+        match self {
+            Self::Pdf => "application/pdf",
+            Self::Docx => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            Self::Xlsx => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            Self::Pptx => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            Self::Odt => "application/vnd.oasis.opendocument.text",
+            Self::Ods => "application/vnd.oasis.opendocument.spreadsheet",
+            Self::Zip => "application/zip",
+            Self::Txt => "text/plain",
+            Self::Csv => "text/csv",
+            Self::Md => "text/markdown",
+        }
+    }
+
+    /// Its name in the messages, `PDF`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Pdf => "PDF",
+            Self::Docx => "DOCX",
+            Self::Xlsx => "XLSX",
+            Self::Pptx => "PPTX",
+            Self::Odt => "ODT",
+            Self::Ods => "ODS",
+            Self::Zip => "ZIP",
+            Self::Txt => "TXT",
+            Self::Csv => "CSV",
+            Self::Md => "MD",
+        }
+    }
+
+    /// Whether a browser shows a file of the format rather than saving it: PDF and plain text.
+    pub fn is_inline(self) -> bool {
+        matches!(self, Self::Pdf | Self::Txt)
+    }
+
+    /// The format of a file whose bytes are of `kind`, named `name`; `None` for none of these.
+    pub fn detect(kind: Option<FileType>, name: &str) -> Option<Self> {
+        let extension = name
+            .rsplit_once('.')
+            .map(|(_, extension)| extension.to_ascii_lowercase())
+            .unwrap_or_default();
+        match kind? {
+            FileType::Pdf => Some(Self::Pdf),
+            FileType::Zip => Some(
+                [Self::Docx, Self::Xlsx, Self::Pptx, Self::Odt, Self::Ods]
+                    .into_iter()
+                    .find(|format| format.extension() == extension)
+                    .unwrap_or(Self::Zip),
+            ),
+            FileType::Text => Some(match extension.as_str() {
+                "csv" => Self::Csv,
+                "md" | "markdown" => Self::Md,
+                _ => Self::Txt,
+            }),
+            _ => None,
+        }
+    }
+
+    fn served_type(self) -> String {
+        if self.mime().starts_with("text/") {
+            format!(
+                "{}; charset=utf-8",
+                if self.is_inline() { "text/plain" } else { self.mime() }
+            )
+        } else {
+            self.mime().to_owned()
+        }
+    }
+}
+
+/// An image kept permanently, as the user finds it to insert: its address and its name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RichTextStoredImage {
+    /// The address it is served at.
+    pub url: String,
+    /// The name of the file uploaded, which the user finds it by.
+    pub name: String,
+}
+
+/// An image or a file a store opened for [the resource of the uploads](RichTextFilesExt::rich_text_files) to serve.
+#[derive(Clone, Debug)]
+pub struct RichTextServedFile {
+    bytes: Vec<u8>,
+    content_type: String,
+    download: Option<String>,
+}
+
+impl RichTextServedFile {
+    /// An image, served as the type it was found to be as it was uploaded.
+    pub fn image(bytes: Vec<u8>, kind: RichTextImageType) -> Self {
+        Self {
+            bytes,
+            content_type: kind.mime().to_owned(),
+            download: None,
+        }
+    }
+
+    /// A file attached, served as the format it was found to be as it was uploaded: shown by the browser when it is
+    /// [one it shows](RichTextAttachmentFormat::is_inline), saved as `name` otherwise.
+    pub fn attachment(bytes: Vec<u8>, format: RichTextAttachmentFormat, name: impl Into<String>) -> Self {
+        Self {
+            bytes,
+            content_type: format.served_type(),
+            download: (!format.is_inline()).then(|| name.into()),
+        }
+    }
+}
+
+/// Keeps the images users upload into rich text editors, and tells the address each is served at, which the image of
+/// the text takes: in a folder, a database or a store of files, served by [the resource of the
+/// uploads](RichTextFilesExt::rich_text_files) or by the application's own. It deletes those the users took out of
+/// their texts, if it wants to: the editor tells it which, at once or once the text is saved, as its
+/// [deletion](super::RichTextUploadOptions::image_deletion) says.
+///
+/// Who the user is, for a store that keeps the images of each apart, is the request's: [`bails::current`].
+pub trait RichTextImageStore: Send + Sync + 'static {
+    /// Keeps an image a user uploaded, checked already: of a type the editor takes as its bytes say, no larger and
+    /// no wider or higher than it takes. Its name and its type are the browser's, not to be trusted. Answers the
+    /// address it is served at, one the editor's cleaning takes, [safe](super::is_safe_url) and of the site unless
+    /// the editor takes images of other sites.
+    fn store(&self, image: &UploadedFile, kind: RichTextImageType) -> io::Result<String>;
+
+    /// Deletes an image a user took out of a text, if the store wants to: it may be in another text still. Only the
+    /// addresses the editor knows come here, those of the text it was first shown with and those this store answered
+    /// for the uploads of the page, never one the browser made up, and never one [kept
+    /// permanently](Self::is_permanent). Does nothing by default.
+    fn delete(&self, url: &str) -> io::Result<()> {
+        let _ = url;
+        Ok(())
+    }
+
+    /// Keeps an image uploaded on the page permanently, as the user ticked it, named as the file the browser sent:
+    /// among those [`find_permanent`](Self::find_permanent) finds, and never deleted. Not supported by default.
+    fn store_permanently(&self, url: &str, name: &str) -> io::Result<()> {
+        let _ = (url, name);
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "the store keeps no images permanently",
+        ))
+    }
+
+    /// Whether the store keeps the image of `url` permanently, which no editor deletes; no by default.
+    fn is_permanent(&self, url: &str) -> bool {
+        let _ = url;
+        false
+    }
+
+    /// The images kept permanently the user of the request may insert, whose names hold `query`, at most `max`, in
+    /// the order the list shows them; none by default.
+    fn find_permanent(&self, query: &str, max: usize) -> io::Result<Vec<RichTextStoredImage>> {
+        let _ = (query, max);
+        Ok(Vec::new())
+    }
+
+    /// Opens, for the resource of the uploads, the image whose address it answered ends with `name`, when the user of
+    /// the request may see it; none by default, for an application that serves its images itself.
+    fn open(&self, name: &str) -> io::Result<Option<RichTextServedFile>> {
+        let _ = name;
+        Ok(None)
+    }
+}
+
+/// Keeps the files users attach to the texts of rich text editors, which go into the texts as links, and tells the
+/// address each is served at, as [`RichTextImageStore`] does the images.
+pub trait RichTextAttachmentStore: Send + Sync + 'static {
+    /// Keeps a file a user attached, checked already: of a format the editor takes, no larger than it takes. Its
+    /// name and its type are the browser's, not to be trusted. Answers the address it is served at.
+    fn store(&self, file: &UploadedFile, format: RichTextAttachmentFormat) -> io::Result<String>;
+
+    /// Deletes a file a user took out of a text, if the store wants to; only those the editor knows come here.
+    fn delete(&self, url: &str) -> io::Result<()> {
+        let _ = url;
+        Ok(())
+    }
+
+    /// Opens, for the resource of the uploads, the file whose address it answered ends with `name`, when the user of
+    /// the request may see it; none by default.
+    fn open(&self, name: &str) -> io::Result<Option<RichTextServedFile>> {
+        let _ = name;
+        Ok(None)
+    }
+}
+
+/// The stores of the images and of the files of an application's rich text editors, which the editors upload into
+/// ([`RichTextEditor::files`](super::RichTextEditor::files)), and the path they are served at below, `<path>/<name>`,
+/// once [mounted](RichTextFilesExt::rich_text_files).
+#[derive(Clone)]
+pub struct RichTextFiles {
+    path: Arc<str>,
+    images: Option<Arc<dyn RichTextImageStore>>,
+    attachments: Option<Arc<dyn RichTextAttachmentStore>>,
+}
+
+impl RichTextFiles {
+    /// No stores yet, served below `path`, such as `/rich-text-files`.
+    ///
+    /// # Panics
+    ///
+    /// When `path` does not start with `/`, ends with one, or holds other than lowercase letters, digits, `-`, `_`
+    /// and `/`.
+    pub fn new(path: &str) -> Self {
+        assert!(
+            path.len() > 1
+                && path.starts_with('/')
+                && !path.ends_with('/')
+                && path
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"-_/".contains(&byte)),
+            "the files of rich text editors are served below a plain path, not `{path}`"
+        );
+        Self {
+            path: path.into(),
+            images: None,
+            attachments: None,
+        }
+    }
+
+    /// The same, keeping the images in `store`.
+    pub fn images(mut self, store: impl RichTextImageStore) -> Self {
+        self.images = Some(Arc::new(store));
+        self
+    }
+
+    /// The same, keeping the files attached in `store`.
+    pub fn attachments(mut self, store: impl RichTextAttachmentStore) -> Self {
+        self.attachments = Some(Arc::new(store));
+        self
+    }
+
+    /// The path the files are served below.
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    /// The store of the images, if any.
+    pub fn image_store(&self) -> Option<&dyn RichTextImageStore> {
+        self.images.as_deref()
+    }
+
+    /// The store of the files attached, if any.
+    pub fn attachment_store(&self) -> Option<&dyn RichTextAttachmentStore> {
+        self.attachments.as_deref()
+    }
+
+    /// The address the resource of the uploads serves the file named `name` at, `<path>/<name>`; `None` for a name
+    /// it does not take: empty, longer than 200 bytes, or of other than letters, digits, `-`, `_` and `.`, or one
+    /// starting with a dot.
+    pub fn address_of(&self, name: &str) -> Option<String> {
+        is_served_name(name).then(|| format!("{}/{name}", self.path))
+    }
+
+    /// Deletes, once `text` is saved, what the editor of `state` holds no longer: the images and the files the user
+    /// took out of it since it was last saved, and those uploaded since that it does not hold; but those kept
+    /// permanently. Call it once the text is saved, in the handler that saves it.
+    pub fn saved(&self, text: &str, state: &mut RichTextState) {
+        let held = Addresses::of(text);
+        let uploads = &mut state.uploads;
+        let images = uploads.images.saved(&held.images);
+        let attachments = uploads.attachments.saved(&held.attachments);
+        self.delete_images(&images);
+        self.delete_attachments(&attachments);
+    }
+
+    pub(super) fn delete_images(&self, urls: &[String]) {
+        let Some(store) = &self.images else {
+            return;
+        };
+        for url in urls.iter().filter(|url| !store.is_permanent(url)) {
+            if let Err(error) = store.delete(url) {
+                tracing::warn!("an image taken out of a rich text was not deleted: {error}");
+            }
+        }
+    }
+
+    pub(super) fn delete_attachments(&self, urls: &[String]) {
+        let Some(store) = &self.attachments else {
+            return;
+        };
+        for url in urls {
+            if let Err(error) = store.delete(url) {
+                tracing::warn!("a file taken out of a rich text was not deleted: {error}");
+            }
+        }
+    }
+
+    fn open(&self, name: &str) -> io::Result<Option<RichTextServedFile>> {
+        if let Some(store) = &self.images
+            && let Some(file) = store.open(name)?
+        {
+            return Ok(Some(file));
+        }
+        match &self.attachments {
+            Some(store) => store.open(name),
+            None => Ok(None),
+        }
+    }
+}
+
+impl fmt::Debug for RichTextFiles {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RichTextFiles")
+            .field("path", &self.path)
+            .field("images", &self.images.is_some())
+            .field("attachments", &self.attachments.is_some())
+            .finish()
+    }
+}
+
+fn is_served_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MOST_NAME
+        && !name.starts_with('.')
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
+}
+
+/// Mounts the resource of the uploads of rich text editors in an application.
+pub trait RichTextFilesExt {
+    /// Serves the images and the files the stores of `files` keep, by `GET` at `<path>/<name>`, as each store
+    /// [opens](RichTextImageStore::open) them for the user of the request; and puts `files` into every request's
+    /// extensions.
+    ///
+    /// # Panics
+    ///
+    /// As [`AppBuilder::mount_resource`]: when a page or a resource is mounted at the path, or the files are mounted
+    /// already.
+    fn rich_text_files(self, files: RichTextFiles) -> Self;
+}
+
+impl RichTextFilesExt for AppBuilder {
+    fn rich_text_files(self, files: RichTextFiles) -> Self {
+        let path = format!("{}/{{name}}", files.path());
+        self.extension(files).mount_resource::<Served>(&path)
+    }
+}
+
+/// The parameters of a file served: its name.
+#[derive(Serialize, Deserialize)]
+struct ServedName {
+    name: String,
+}
+
+/// The resource of the uploads.
+struct Served;
+
+impl Resource for Served {
+    type Params = ServedName;
+
+    async fn respond(params: ServedName, cx: &ResourceContext<'_>) -> Result<Answer> {
+        let files = cx
+            .extension::<RichTextFiles>()
+            .ok_or_else(|| Error::new(ErrorKind::Internal, "the files of rich text editors are not there"))?;
+        let missing = || Error::new(ErrorKind::NotFound, "no such file of a rich text");
+        if !is_served_name(&params.name) {
+            return Err(missing());
+        }
+        let file = files
+            .open(&params.name)
+            .map_err(|error| Error::internal("cannot open a file of a rich text", error))?
+            .ok_or_else(missing)?;
+        let answer = Answer::bytes(&file.content_type, file.bytes).cache_control("private, max-age=3600");
+        Ok(match &file.download {
+            Some(name) => answer.download(name),
+            None => answer,
+        })
+    }
+}
+
+/// Reads the first bytes of an upload, at most `most`.
+pub(super) fn head_of(file: &UploadedFile, most: u64) -> io::Result<Vec<u8>> {
+    let mut head = Vec::new();
+    file.reader()?.take(most).read_to_end(&mut head)?;
+    Ok(head)
+}
+
+/// The addresses of the images and of the files attached a text holds.
+#[derive(Debug, Default)]
+pub(super) struct Addresses {
+    pub(super) images: BTreeSet<String>,
+    pub(super) attachments: BTreeSet<String>,
+}
+
+impl Addresses {
+    pub(super) fn of(html: &str) -> Self {
+        static IMAGES: OnceLock<Selector> = OnceLock::new();
+        static ATTACHMENTS: OnceLock<Selector> = OnceLock::new();
+        let images = IMAGES.get_or_init(|| Selector::parse("img[src]").expect("a selector"));
+        let attachments =
+            ATTACHMENTS.get_or_init(|| Selector::parse("a.antilia-attachment[href]").expect("a selector"));
+        let document = Html::parse_fragment(html);
+        let collect = |selector: &Selector, attribute: &str| {
+            document
+                .select(selector)
+                .filter_map(|element| element.value().attr(attribute))
+                .filter(|url| url.len() <= MOST_ADDRESS)
+                .take(MOST_KNOWN)
+                .map(str::to_owned)
+                .collect()
+        };
+        Self {
+            images: collect(images, "src"),
+            attachments: collect(attachments, "href"),
+        }
+    }
+}
+
+/// The images or the files of an editor's text the server may delete, as its deletion says.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RichTextKnownFiles {
+    /// Those of the text the editor was first shown with, and those uploaded on the page: the only ones deleted.
+    pub known: BTreeSet<String>,
+    /// Those uploaded on the page since the text was last saved.
+    pub uploaded: BTreeSet<String>,
+    /// Those taken out of the text since it was last saved, which go once it is saved.
+    pub removed: BTreeSet<String>,
+}
+
+impl RichTextKnownFiles {
+    fn know(&mut self, url: &str) -> bool {
+        if self.known.contains(url) {
+            return true;
+        }
+        if self.known.len() >= MOST_KNOWN || url.len() > MOST_ADDRESS {
+            return false;
+        }
+        self.known.insert(url.to_owned())
+    }
+
+    /// Takes in a change of the text from `before` to `after`: answers those it took out the editor knows, which go
+    /// at once, or else keeps them to go once it is saved; those back in it stay.
+    pub(super) fn changed(
+        &mut self,
+        before: &BTreeSet<String>,
+        after: &BTreeSet<String>,
+        at_once: bool,
+    ) -> Vec<String> {
+        let gone: Vec<String> = before
+            .difference(after)
+            .filter(|url| self.known.contains(*url))
+            .cloned()
+            .collect();
+        self.removed.retain(|url| !after.contains(url));
+        if at_once {
+            for url in &gone {
+                self.uploaded.remove(url);
+                self.known.remove(url);
+            }
+            gone
+        } else {
+            for url in gone {
+                if self.removed.len() < MOST_KNOWN {
+                    self.removed.insert(url);
+                }
+            }
+            Vec::new()
+        }
+    }
+
+    /// Takes in an upload of the page; answers whether it is known.
+    pub(super) fn uploaded(&mut self, url: &str) -> bool {
+        if !self.know(url) {
+            return false;
+        }
+        if self.uploaded.len() < MOST_KNOWN {
+            self.uploaded.insert(url.to_owned());
+        }
+        true
+    }
+
+    /// Forgets an upload the user dropped before it went into the text.
+    pub(super) fn dropped(&mut self, url: &str) {
+        self.uploaded.remove(url);
+        self.known.remove(url);
+    }
+
+    /// Answers what goes once the text holding `held` is saved, and starts over.
+    fn saved(&mut self, held: &BTreeSet<String>) -> Vec<String> {
+        let gone: Vec<String> = self
+            .removed
+            .iter()
+            .chain(self.uploaded.iter())
+            .filter(|url| !held.contains(*url))
+            .cloned()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        for url in &gone {
+            self.known.remove(url);
+        }
+        self.removed.clear();
+        self.uploaded.clear();
+        gone
+    }
+}
+
+/// The images and the files of an editor's text the server may delete.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RichTextUploads {
+    /// The images.
+    pub images: RichTextKnownFiles,
+    /// The files attached.
+    pub attachments: RichTextKnownFiles,
+    /// Whether those of the text the editor was first shown with are known.
+    pub seen: bool,
+}
+
+impl RichTextUploads {
+    /// Knows those of the text `before` the first change, the text the editor was shown with.
+    pub(super) fn see(&mut self, before: &Addresses) {
+        if self.seen {
+            return;
+        }
+        for url in &before.images {
+            self.images.know(url);
+        }
+        for url in &before.attachments {
+            self.attachments.know(url);
+        }
+        self.seen = true;
+    }
+
+    /// Forgets those taken out of a text the page replaced, and those of the text it was shown with.
+    pub(super) fn forget(&mut self) {
+        self.images.removed.clear();
+        self.attachments.removed.clear();
+        self.seen = false;
+    }
+}
+
+/// What a grant of an upload holds: the editor's path, the address the store answered, the name of the file, whether
+/// it is a file attached, and when it expires.
+#[derive(Debug, Serialize, Deserialize)]
+pub(super) struct Grant {
+    pub(super) editor: String,
+    pub(super) url: String,
+    pub(super) name: String,
+    pub(super) attachment: bool,
+    pub(super) expires: u64,
+}
+
+type HmacSha256 = Hmac<Sha256>;
+
+/// The key grants are sealed with, this process's own.
+fn grant_key() -> &'static [u8; 32] {
+    static KEY: OnceLock<[u8; 32]> = OnceLock::new();
+    KEY.get_or_init(|| {
+        let mut key = [0; 32];
+        getrandom::fill(&mut key).expect("the system gives random bytes");
+        key
+    })
+}
+
+fn mac(session: &str, json: &[u8]) -> HmacSha256 {
+    let mut mac = HmacSha256::new_from_slice(grant_key()).expect("HMAC takes keys of any length");
+    mac.update(b"antilia rich text upload\0");
+    mac.update(session.as_bytes());
+    mac.update(b"\0");
+    mac.update(json);
+    mac
+}
+
+impl Grant {
+    pub(super) fn new(editor: String, url: String, name: &str, attachment: bool) -> Self {
+        Self {
+            editor,
+            url,
+            name: name.chars().take(MOST_NAME).collect(),
+            attachment,
+            expires: crate::upload::now().saturating_add(GRANT_EXPIRY),
+        }
+    }
+
+    pub(super) fn seal(&self, session: &str) -> String {
+        let json = serde_json::to_vec(self).expect("a grant is JSON");
+        let tag = mac(session, &json).finalize().into_bytes();
+        format!("{}.{}", URL_SAFE_NO_PAD.encode(&json), URL_SAFE_NO_PAD.encode(tag))
+    }
+
+    /// The grant `sealed` holds, when this process sealed it for `session` and `editor`, and it has not expired.
+    pub(super) fn open(sealed: &str, session: &str, editor: &str) -> Option<Self> {
+        let (json, tag) = sealed.split_once('.')?;
+        let json = URL_SAFE_NO_PAD.decode(json).ok()?;
+        let tag = URL_SAFE_NO_PAD.decode(tag).ok()?;
+        mac(session, &json).verify_slice(&tag).ok()?;
+        serde_json::from_slice::<Self>(&json)
+            .ok()
+            .filter(|grant| grant.editor == editor && grant.expires >= crate::upload::now())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_size_of_each_type() {
+        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+        png.extend(640u32.to_be_bytes());
+        png.extend(480u32.to_be_bytes());
+        assert_eq!(RichTextImageType::detect(&png), Some(RichTextImageType::Png));
+        assert_eq!(
+            RichTextImageType::Png.dimensions(&png),
+            Some(RichTextImageDimensions::new(640, 480))
+        );
+        let gif = b"GIF89a\x20\x03\x58\x02";
+        assert_eq!(
+            RichTextImageType::Gif.dimensions(gif),
+            Some(RichTextImageDimensions::new(800, 600))
+        );
+        let jpeg = [
+            0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x00, 0x00, 0xff, 0xff, 0xc2, 0x00, 0x0b, 0x08, 0x01, 0x2c, 0x01, 0x90,
+        ];
+        assert_eq!(RichTextImageType::detect(&jpeg), Some(RichTextImageType::Jpeg));
+        assert_eq!(
+            RichTextImageType::Jpeg.dimensions(&jpeg),
+            Some(RichTextImageDimensions::new(400, 300))
+        );
+        let mut webp = b"RIFF\0\0\0\0WEBPVP8X\0\0\0\0\0\0\0\0".to_vec();
+        webp.extend([0x1f, 0x03, 0x00, 0x57, 0x02, 0x00]);
+        assert_eq!(
+            RichTextImageType::Webp.dimensions(&webp),
+            Some(RichTextImageDimensions::new(800, 600))
+        );
+        let mut avif = b"\0\0\0\x1cftypavif".to_vec();
+        avif.extend(b"\0\0\0\x14ispe\0\0\0\0");
+        avif.extend(2000u32.to_be_bytes());
+        avif.extend(1000u32.to_be_bytes());
+        assert_eq!(RichTextImageType::detect(&avif), Some(RichTextImageType::Avif));
+        assert_eq!(
+            RichTextImageType::Avif.dimensions(&avif),
+            Some(RichTextImageDimensions::new(2000, 1000))
+        );
+        assert_eq!(RichTextImageType::detect(b"<svg"), None);
+    }
+
+    #[test]
+    fn tells_formats_within_their_families() {
+        assert_eq!(
+            RichTextAttachmentFormat::detect(Some(FileType::Zip), "Report.DOCX"),
+            Some(RichTextAttachmentFormat::Docx)
+        );
+        assert_eq!(
+            RichTextAttachmentFormat::detect(Some(FileType::Zip), "report.pdf"),
+            Some(RichTextAttachmentFormat::Zip)
+        );
+        assert_eq!(
+            RichTextAttachmentFormat::detect(Some(FileType::Text), "a.csv"),
+            Some(RichTextAttachmentFormat::Csv)
+        );
+        assert_eq!(RichTextAttachmentFormat::detect(Some(FileType::Png), "a.pdf"), None);
+    }
+
+    #[test]
+    fn grants_hold_for_their_session_and_editor() {
+        let grant = Grant::new("body".into(), "/files/a.png".into(), "a.png", false);
+        let sealed = grant.seal("session");
+        assert!(Grant::open(&sealed, "session", "body").is_some());
+        assert!(Grant::open(&sealed, "other", "body").is_none());
+        assert!(Grant::open(&sealed, "session", "other").is_none());
+        assert!(Grant::open(&sealed.replace('.', "x."), "session", "body").is_none());
+    }
+
+    #[test]
+    fn deletes_only_what_it_knows() {
+        let mut files = RichTextKnownFiles::default();
+        files.know("/shown.png");
+        files.uploaded("/new.png");
+        let before: BTreeSet<String> = ["/shown.png", "/new.png", "/made-up.png"].map(String::from).into();
+        let after = BTreeSet::new();
+        assert_eq!(files.changed(&before, &after, false), Vec::<String>::new());
+        assert_eq!(files.removed.len(), 2);
+        let back: BTreeSet<String> = ["/shown.png".to_owned()].into();
+        files.changed(&after, &back, false);
+        assert_eq!(files.saved(&back), vec!["/new.png".to_owned()]);
+        assert!(files.removed.is_empty() && files.uploaded.is_empty());
+        let gone = files.changed(&back, &BTreeSet::new(), true);
+        assert_eq!(gone, vec!["/shown.png".to_owned()]);
+    }
+
+    #[test]
+    fn finds_the_addresses_of_a_text() {
+        let found = Addresses::of(
+            "<p><img src=\"/a.png\"><a href=\"/b.pdf\" class=\"antilia-attachment antilia-attachment-pdf\">b</a>\
+             <a href=\"/c\">c</a></p>",
+        );
+        assert_eq!(found.images, ["/a.png".to_owned()].into());
+        assert_eq!(found.attachments, ["/b.pdf".to_owned()].into());
+    }
+}

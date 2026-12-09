@@ -21,10 +21,32 @@ declare module 'tiptap' {
 		readonly node?: PmNode;
 	}
 
+	/** How a change maps the positions of the text before it to those after it. */
+	interface Mapping {
+		map(position: number, assoc?: number): number;
+	}
+
+	interface Transaction {
+		readonly mapping: Mapping;
+		readonly docChanged: boolean;
+		readonly doc: unknown;
+		getMeta(key: unknown): unknown;
+		setMeta(key: unknown, value: unknown): Transaction;
+		setSelection(selection: unknown): Transaction;
+	}
+
 	interface EditorState {
-		readonly doc: PmNode;
+		readonly doc: PmNode & {
+			descendants(visit: (node: PmNode & { readonly isText: boolean; readonly marks: readonly PmMark[]; readonly nodeSize: number }, position: number) => boolean | void): void;
+		};
 		readonly selection: Selection;
-		readonly tr: { setSelection(selection: unknown): unknown };
+		readonly tr: Transaction;
+	}
+
+	/** A mark of ProseMirror, as the module reads it. */
+	interface PmMark {
+		readonly type: { readonly name: string };
+		readonly attrs: Attributes;
 	}
 
 	interface EditorView {
@@ -32,6 +54,7 @@ declare module 'tiptap' {
 		readonly state: EditorState;
 		dispatch(transaction: unknown): void;
 		coordsAtPos(position: number): { left: number; right: number; top: number; bottom: number };
+		posAtCoords(coords: { left: number; top: number }): { pos: number; inside: number } | null;
 		hasFocus(): boolean;
 	}
 
@@ -65,6 +88,11 @@ declare module 'tiptap' {
 		setLink(attributes: Attributes): Chain;
 		unsetLink(): Chain;
 		insertContent(content: unknown): Chain;
+		insertContentAt(position: number | { from: number; to: number }, content: unknown): Chain;
+		setNodeSelection(position: number): Chain;
+		setTextSelection(position: number | { from: number; to: number }): Chain;
+		deleteRange(range: { from: number; to: number }): Chain;
+		scrollIntoView(): Chain;
 		setImage(attributes: Attributes): Chain;
 		deleteSelection(): Chain;
 		insertTable(options: { rows: number; cols: number; withHeaderRow: boolean }): Chain;
@@ -123,6 +151,33 @@ declare module 'tiptap' {
 	function mergeAttributes(...attributes: Attributes[]): Attributes;
 
 	const TextSelection: { between(anchor: unknown, head: unknown): unknown };
+
+	/** A widget of ProseMirror's, drawn at a position of the text without being of it. */
+	interface Decoration {
+		readonly from: number;
+		readonly spec: Attributes;
+	}
+
+	interface DecorationSet {
+		map(mapping: Mapping, doc: unknown): DecorationSet;
+		add(doc: unknown, decorations: Decoration[]): DecorationSet;
+		remove(decorations: Decoration[]): DecorationSet;
+		find(start?: number, end?: number, predicate?: (spec: Attributes) => boolean): Decoration[];
+	}
+
+	const Decoration: {
+		widget(position: number, element: HTMLElement, spec?: Attributes): Decoration;
+	};
+	const DecorationSet: { readonly empty: DecorationSet; create(doc: unknown, decorations: Decoration[]): DecorationSet };
+
+	class PluginKey {
+		constructor(name: string);
+		getState(state: EditorState): unknown;
+	}
+
+	class Plugin {
+		constructor(spec: Record<string, unknown>);
+	}
 
 	const Blockquote: Configurable;
 	const Bold: Configurable;
