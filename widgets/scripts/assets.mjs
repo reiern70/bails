@@ -60,7 +60,7 @@ const CSS = 'package/dist/css/';
 const STYLES = 'package/styles/';
 
 /** The style sheets in styles/ alone until dist/css has them: the columns moved and resized (Advanced Widgets #282), the floating panel, the tree. */
-const STYLES_ONLY = ['floating-panel.css', 'movable-columns.css', 'resizable-columns.css', 'tree.css'];
+const STYLES_ONLY = ['floating-panel.css', 'movable-columns.css', 'resizable-columns.css', 'resizable.css', 'tree.css'];
 
 /** The folder of the contracts in the packed @antilia/rendered. */
 const CONTRACT = 'package/contract/';

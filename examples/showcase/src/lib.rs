@@ -29,6 +29,7 @@ mod panels;
 mod partial_updates;
 pub mod progress;
 mod report;
+mod resizable;
 mod resumable_upload;
 mod style;
 mod tabs;
@@ -69,6 +70,7 @@ pub use notifications::NotificationsPage;
 pub use palette::PalettePage;
 pub use panels::PanelsPage;
 pub use partial_updates::PartialUpdatesPage;
+pub use resizable::{KeptSizes, ResizablePage};
 pub use resumable_upload::ResumableUploadPage;
 pub use tabs::{Chosen, TabsPage};
 pub use theme_editor::ThemeEditorPage;
@@ -161,6 +163,10 @@ pub fn texts() -> Texts {
         .add_template("wizard", "de", include_str!("../texts/de/wizard.ftl"))
         .add_template("wizard", "es", include_str!("../texts/es/wizard.ftl"))
         .add_template("wizard", "fr", include_str!("../texts/fr/wizard.ftl"))
+        .add_template("resizable", "en", include_str!("../texts/en/resizable.ftl"))
+        .add_template("resizable", "de", include_str!("../texts/de/resizable.ftl"))
+        .add_template("resizable", "es", include_str!("../texts/es/resizable.ftl"))
+        .add_template("resizable", "fr", include_str!("../texts/fr/resizable.ftl"))
         .add_template("tabs", "en", include_str!("../texts/en/tabs.ftl"))
         .add_template("tabs", "de", include_str!("../texts/de/tabs.ftl"))
         .add_template("tabs", "es", include_str!("../texts/es/tabs.ftl"))
@@ -253,6 +259,7 @@ pub fn builder(mode: Mode) -> AppBuilder {
         .mount::<DoubleSubmitPage>("/double-submit")
         .mount::<ModalDialogPage>("/modal-dialog")
         .mount::<NotificationsPage>("/notifications")
+        .mount::<ResizablePage>("/resizable")
         .mount::<TabsPage>("/tabs")
         .mount::<MenusPage>("/menus")
         .mount::<DownloadsPage>("/downloads")
@@ -281,6 +288,7 @@ pub fn builder(mode: Mode) -> AppBuilder {
         .home::<HomePage>()
         .websockets()
         .texts(texts())
+        .session::<KeptSizes>()
         .widgets()
         .default_look(|page| frame::Chosen::of(page).look)
         .frameworks()

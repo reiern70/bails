@@ -1,0 +1,12 @@
+page-title = Redimensionnable · Antilia Widgets
+resizable-note-title = Une note : sa hauteur
+resizable-note-text = Faites glisser la barre au bas de cette note, ou donnez-lui le focus avec Tab et appuyez sur les flèches. Un double clic sur la barre rend à la note la hauteur que lui donne la page. Le serveur garde la hauteur dans la session.
+resizable-side-title = Un panneau latéral : sa largeur
+resizable-inbox = Boîte de réception
+resizable-drafts = Brouillons
+resizable-sent = Envoyés
+resizable-archive = Archives
+resizable-card-title = Une carte : les deux
+resizable-card-text = Redimensionnez cette carte par son coin inférieur droit. Retirez-la, puis remettez-la : l’état de la page retient sa taille.
+resizable-take-card-away = Retirer la carte
+resizable-put-card-back = Remettre la carte

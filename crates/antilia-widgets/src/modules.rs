@@ -132,6 +132,13 @@ pub(crate) static POPOVER_JS: Asset = Asset::new(
     include_bytes!("../modules/popover.js"),
 );
 
+/// `modules/resizable.js`: the handles of the resizable elements, their drags and keys, and the sizes they send.
+pub(crate) static RESIZABLE_JS: Asset = Asset::new(
+    "widgets/modules/resizable.js",
+    "text/javascript; charset=utf-8",
+    include_bytes!("../modules/resizable.js"),
+);
+
 /// `modules/tree-grid.js`: the tree grids' toggles and selection by Ajax, their keys, and the indent of their rows.
 pub(crate) static TREE_GRID_JS: Asset = Asset::new(
     "widgets/modules/tree-grid.js",
@@ -155,6 +162,7 @@ pub(crate) static ALL: &[&Asset] = &[
     &NOTIFICATIONS_JS,
     &PALETTE_JS,
     &POPOVER_JS,
+    &RESIZABLE_JS,
     &TABS_JS,
     &TREE_GRID_JS,
     &UPLOADER_JS,
