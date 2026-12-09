@@ -1,10 +1,10 @@
 //! The wizard, `/wizard`.
 
-use antilia_widgets::Wizard;
-use antilia_widgets::wizard::WizardState;
+use antilia_widgets::wizard::{ButtonsPosition, OwnButton, TrailPosition, WizardButton, WizardState};
+use antilia_widgets::{Dropdown, Wizard, font_awesome};
 use bails::form::ChoiceRenderer;
 use bails::{
-    Args, Component, ComponentExt, Container, EventContext, Label, Page, PageContext, RadioChoice, RenderContext,
+    Args, Component, ComponentExt, Container, EventContext, Form, Label, Page, PageContext, RadioChoice, RenderContext,
     Result, TextArea, TextField, template,
 };
 use serde::{Deserialize, Serialize};
@@ -20,6 +20,10 @@ const ANSWERS: [&str; 2] = ["a", "b"];
 const WAYS: [&str; 2] = ["describe", "caption"];
 
 const POSITIONS: [&str; 2] = ["top", "bottom"];
+
+const BUTTONS: [&str; 2] = ["top", "bottom"];
+
+const TRAILS: [&str; 4] = ["none", "above", "in", "below"];
 
 #[derive(Clone, Copy)]
 enum Lead {
@@ -37,6 +41,8 @@ const KEY: [[Lead; 2]; 4] = [
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct WizardDemo {
     pub frame: Frame,
+    pub buttons: String,
+    pub trail: String,
     pub key: WizardState,
     pub couplet_1: String,
     pub couplet_2: String,
@@ -144,6 +150,8 @@ impl Page for WizardPage {
     async fn init(_params: (), cx: &PageContext<'_>) -> Result<WizardDemo> {
         let mut state = WizardDemo {
             frame: Frame::of(cx),
+            buttons: "bottom".to_owned(),
+            trail: "above".to_owned(),
             ..WizardDemo::default()
         };
         state.start_card();
@@ -153,7 +161,26 @@ impl Page for WizardPage {
     fn build(state: &WizardDemo) -> Box<dyn Component<WizardDemo>> {
         Box::new(WizardView {
             layout: demo(state.frame.notifications, Demo::shown_by("wizard.rs")),
-            key: Wizard::new(bails::lens!(WizardDemo => key))
+            settings: Form::new(wizard_view::Settings {
+                buttons: Dropdown::new(bails::lens!(WizardDemo => buttons), |_: &WizardDemo| {
+                    BUTTONS.map(str::to_owned).to_vec()
+                })
+                .renderer(Labels("buttons-"))
+                .required()
+                .on_update("change", restyled),
+                trail: Dropdown::new(bails::lens!(WizardDemo => trail), |_: &WizardDemo| {
+                    TRAILS.map(str::to_owned).to_vec()
+                })
+                .renderer(Labels("trail-"))
+                .required()
+                .on_update("change", restyled),
+            }),
+            key: styled(Wizard::new(bails::lens!(WizardDemo => key)), state)
+                .on_cancel(|state: &mut WizardDemo, cx| {
+                    cx.info(cx.text("key-cancelled").unwrap_or_default());
+                    state.start_key();
+                    cx.add("notifications");
+                })
                 .on_finish(identified)
                 .with_children(wizard_view::Key {
                     couplet_1: couplet!(Couplet1, couplet_1, 1),
@@ -166,7 +193,19 @@ impl Page for WizardPage {
                     culiseta: taxon!(Culiseta, "culiseta"),
                     culex: taxon!(Culex, "culex"),
                 }),
-            card: Wizard::new(bails::lens!(WizardDemo => card))
+            card: styled(Wizard::new(bails::lens!(WizardDemo => card)), state)
+                .button(
+                    "caption",
+                    OwnButton::new("suggest", |state: &mut WizardDemo, cx| {
+                        state.caption = cx.text("suggestion").unwrap_or_default();
+                    })
+                    .icon(font_awesome::WAND_MAGIC_SPARKLES),
+                )
+                .on_cancel(|state: &mut WizardDemo, cx| {
+                    cx.info(cx.text("card-cancelled").unwrap_or_default());
+                    state.start_card();
+                    cx.add("notifications");
+                })
                 .on_finish(ready)
                 .with_children(wizard_view::Card {
                     way: Container::new(wizard_view::card::Way {
@@ -207,6 +246,29 @@ impl Page for WizardPage {
                 }),
         })
     }
+}
+
+/// A wizard of the page, with all its buttons, where the settings put them and the trail.
+fn styled(wizard: Wizard<WizardDemo>, state: &WizardDemo) -> Wizard<WizardDemo> {
+    wizard
+        .buttons(&WizardButton::ALL)
+        .title_level(4)
+        .buttons_position(if state.buttons == "top" {
+            ButtonsPosition::Top
+        } else {
+            ButtonsPosition::Bottom
+        })
+        .trail(match state.trail.as_str() {
+            "none" => TrailPosition::None,
+            "in" => TrailPosition::InTitle,
+            "below" => TrailPosition::BelowTitle,
+            _ => TrailPosition::AboveTitle,
+        })
+}
+
+fn restyled(_state: &mut WizardDemo, cx: &mut EventContext<'_>) {
+    cx.add("key");
+    cx.add("card");
 }
 
 fn route() -> impl Component<WizardDemo> {

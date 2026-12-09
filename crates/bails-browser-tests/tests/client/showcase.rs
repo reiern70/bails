@@ -372,6 +372,43 @@ async fn the_key_of_mosquitoes_leads_to_a_mosquito_by_the_answers() {
     assert!(browser.take_violations().is_empty());
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_wizards_go_back_by_their_trail_suggest_a_text_go_to_the_last_step_and_cancel() {
+    let (_server, browser, tab) = page("/wizard").await;
+    let title = |wizard: &str, text: &str| format!("byPath('{wizard}:form:title')?.textContent === {text:?}");
+
+    tab.click(&by_id("bails-card:form:body:way:choice.1")).await;
+    tab.click(&by_path("card:form:next")).await;
+    tab.wait_for(&title("card", "A text over the picture")).await;
+    tab.click(&by_path("card:form:own:suggest")).await;
+    tab.wait_for("byPath('card:form:body:caption:text')?.value === 'Hills under the sun · 320 × 200 px'")
+        .await;
+    tab.click(&by_path("card:form:before:crumb:way:link")).await;
+    tab.wait_for(&title("card", "What to do with the picture")).await;
+    tab.click(&by_path("card:form:last")).await;
+    tab.wait_for(&title("card", "Preview of the card")).await;
+    tab.click(&by_path("card:form:cancel")).await;
+    notified(&tab, "info", "The card was cancelled.").await;
+    tab.wait_for(&title("card", "What to do with the picture")).await;
+
+    choose(&tab, "settings:buttons", "Above the body").await;
+    tab.wait_for(
+        "byPath('key:form')?.querySelector(':scope > .antilia-wizard-buttons-top > .antilia-wizard-next') != null",
+    )
+    .await;
+    choose(&tab, "settings:trail", "In place of the title").await;
+    tab.click(&by_id("bails-key:form:body:couplet_1:answer.1")).await;
+    tab.click(&by_path("key:form:next")).await;
+    tab.wait_for(&title("key", "Couplet 2")).await;
+    tab.wait_for(
+        "byPath('key:form:before')?.classList.contains('antilia-wizard-breadcrumb-in-title') && \
+         byPath('key:form:title').classList.contains('antilia-wizard-title-hidden')",
+    )
+    .await;
+    assert!(browser.take_violations().is_empty());
+}
+
 /// Waits until a notification of `level` says `text`.
 async fn notified(tab: &Tab, level: &str, text: &str) {
     tab.wait_for(&format!(
