@@ -19,8 +19,8 @@
 //! to sign in and back to where they were going (#270), and the access rule that does it, and hides what a right taken
 //! away showed (#160), the links that write their event's URL once, in their `href` (#140), applications under base
 //! paths, two on one host (#199), the handlers that send the browser to another site the application allows (#372),
-//! and the size of a form's input: what a field's `maxlength` stops, and what a refused form keeps of longer input
-//! (#379).
+//! the size of a form's input: what a field's `maxlength` stops, and what a refused form keeps of longer input
+//! (#379), and the tree grid's keys, toggles, selection and widths of its columns (#416).
 //!
 //! Each test needs Chrome or Chromium, so the plain `cargo test` leaves them out; run them with
 //! `cargo test -p bails-browser-tests -- --ignored`.
@@ -84,6 +84,7 @@ mod table;
 mod tabs;
 mod theme_editor;
 mod timers;
+mod tree_grid;
 mod uploads;
 mod validating;
 mod veil;

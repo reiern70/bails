@@ -1,0 +1,179 @@
+/*
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+.tree-demo {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 19em;
+	gap: 1.5em;
+	align-items: start;
+}
+
+.tree-demo--single {
+	grid-template-columns: minmax(0, 1fr) 19em;
+}
+
+/* a tree grid whose columns stretch it widens its column, the details moving aside */
+.tree-demo--single:has([data-dt-resize="stretch"]) {
+	grid-template-columns: minmax(min-content, 1fr) 19em;
+}
+
+.tree-demo__stack {
+	display: grid;
+	gap: 1.5em;
+	/* one column as wide as the page, not as its widest content: a phone does not scroll sideways */
+	grid-template-columns: minmax(0, 1fr);
+	min-width: 0;
+}
+
+
+/* the drop-downs choosing the icons of the trees and how the columns of the tree grids are resized */
+.tree-demo__options {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.5em 0.75em;
+}
+
+.tree-demo__options > label {
+	font-weight: 600;
+}
+
+/* a tree: it has a height of its own, within which it scrolls with the slim scroll bars */
+.tree-demo__box {
+	box-sizing: border-box;
+	padding: 0.4em;
+	border: 1px solid var(--antilia-theme-border, #ddd);
+	border-radius: 0.6em;
+	background: var(--antilia-theme-surface, Canvas);
+}
+
+.tree-demo__box--table {
+	padding: 0;
+}
+
+.tree-demo__details {
+	position: sticky;
+	top: 1em;
+}
+
+/* the group or the species selected: its lineage, the card of its group and that of the species */
+.tree-demo-taxon {
+	display: grid;
+	gap: 0.75em;
+}
+
+.tree-demo-taxon__title {
+	margin: 0;
+	font-size: 1.05em;
+}
+
+.tree-demo-taxon__lineage {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.2em 0;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	font-size: 0.9em;
+}
+
+.tree-demo-taxon__lineage li + li::before {
+	content: "›";
+	margin: 0 0.4em;
+	opacity: 0.6;
+}
+
+.tree-demo-taxon__lineage [aria-current] {
+	font-weight: 600;
+}
+
+.tree-demo-taxon__none {
+	margin: 0;
+	padding: 1em;
+	border: 1px dashed var(--antilia-theme-border, #ddd);
+	border-radius: 0.6em;
+	opacity: 0.8;
+}
+
+.tree-demo-card {
+	padding: 1em;
+	border: 1px solid var(--antilia-theme-border, #ddd);
+	border-radius: 0.6em;
+	background: var(--antilia-theme-surface, Canvas);
+}
+
+/* the card of a species, below that of its group */
+.tree-demo-card--species {
+	border-left: 0.3em solid var(--antilia-theme-accent, #2f6fdf);
+}
+
+.tree-demo-card > p,
+.tree-demo-card > h3 {
+	margin: 0;
+}
+
+.tree-demo-card__rank {
+	font-size: 0.8em;
+	font-weight: 600;
+	letter-spacing: 0.05em;
+	text-transform: uppercase;
+	opacity: 0.7;
+}
+
+.tree-demo-card__name {
+	margin-top: 0.15em;
+	font-size: 1.2em;
+}
+
+/* the scientific names, in the cards and in the cells of the tree grids, not in their headers */
+.tree-demo-card__scientific,
+:not(th).tree-demo-scientific {
+	font-style: italic;
+}
+
+.tree-demo-card__scientific {
+	opacity: 0.8;
+}
+
+.tree-demo-card > .tree-demo-card__description {
+	margin: 0.6em 0 0.75em;
+	line-height: 1.45;
+}
+
+.tree-demo-card__facts {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	gap: 0.3em 1em;
+	margin: 0;
+	font-size: 0.9em;
+}
+
+.tree-demo-card__facts dt {
+	font-weight: 600;
+	opacity: 0.8;
+}
+
+.tree-demo-card__facts dd {
+	margin: 0;
+}
+
+@media (max-width: 64em) {
+	.tree-demo,
+	.tree-demo--single {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.tree-demo__details {
+		position: static;
+	}
+}

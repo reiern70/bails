@@ -326,7 +326,7 @@ async fn the_widths_of_the_columns_are_kept_and_others_refused() {
     let html = written(&tester, "taxa");
     assert!(
         html.contains(
-            r#"<colgroup class="ant-data-table-colgroup"><col data-dt-width="320"><col data-dt-width="140"></colgroup>"#
+            r#"<colgroup class="ant-data-table-colgroup"><col data-dt-width="320px"><col data-dt-width="140px"></colgroup>"#
         ),
         "{html}"
     );

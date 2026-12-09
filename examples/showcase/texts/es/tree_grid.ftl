@@ -1,0 +1,17 @@
+page-title = Cuadrícula en árbol · Antilia Widgets
+resize = Columnas redimensionables
+resize-none = no
+resize-fit = conservando el ancho de la tabla
+resize-stretch = ensanchando la tabla
+icons = Iconos
+icons-built-in = incorporados
+icons-svg = Font Awesome, SVG en línea
+tree-of-life = Árbol de la vida
+name = Nombre
+scientific = Nombre científico
+rank = Rango
+period = Periodo
+lived = Vivió
+selected = Selección
+none-selected = Seleccione un grupo o una especie en el árbol para ver aquí su ficha.
+lineage = Linaje

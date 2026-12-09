@@ -1,0 +1,321 @@
+//! The tree grid (#416) in a browser: the keys of a WAI-ARIA tree grid, a branch's toggle and a row's selection by
+//! Ajax, the focus kept on its row and the grid's height as the grid is written again, and the widths of its columns,
+//! kept by the server.
+
+use antilia_widgets::table::{Column, Resizing};
+use antilia_widgets::{TreeGrid, TreeGridState, TreeProvider, WidgetTextsExt, WidgetsExt, fields};
+use axum::Router;
+use bails::text::Texts;
+use bails::{App, Component, ComponentExt, Label, Mode, Page, PageContext, Result, lens, template};
+use bails_axum::RouterExt;
+use bails_browser_tests::{Browser, Server, Tab};
+use serde::{Deserialize, Serialize};
+
+#[template("tree_grid_page.html")]
+struct TreeGridView;
+
+#[derive(Clone, Serialize)]
+struct Taxon {
+    key: &'static str,
+    parent: Option<&'static str>,
+    name: &'static str,
+    rank: &'static str,
+}
+
+const TAXA: [Taxon; 6] = [
+    Taxon {
+        key: "plants",
+        parent: None,
+        name: "Plants",
+        rank: "kingdom",
+    },
+    Taxon {
+        key: "flowers",
+        parent: Some("plants"),
+        name: "Flowering plants",
+        rank: "clade",
+    },
+    Taxon {
+        key: "rose",
+        parent: Some("flowers"),
+        name: "Rose",
+        rank: "genus",
+    },
+    Taxon {
+        key: "ferns",
+        parent: Some("plants"),
+        name: "Ferns",
+        rank: "class",
+    },
+    Taxon {
+        key: "animals",
+        parent: None,
+        name: "Animals",
+        rank: "kingdom",
+    },
+    Taxon {
+        key: "cat",
+        parent: Some("animals"),
+        name: "Cat",
+        rank: "species",
+    },
+];
+
+struct Taxa;
+
+impl TreeProvider<Garden> for Taxa {
+    type Node = Taxon;
+
+    fn roots(&self, _state: &Garden) -> Result<Vec<Taxon>> {
+        Ok(children(None))
+    }
+
+    fn children(&self, _state: &Garden, node: &Taxon) -> Result<Vec<Taxon>> {
+        Ok(children(Some(node.key)))
+    }
+
+    fn has_children(&self, _state: &Garden, node: &Taxon) -> bool {
+        TAXA.iter().any(|taxon| taxon.parent == Some(node.key))
+    }
+
+    fn key(&self, node: &Taxon) -> String {
+        node.key.to_owned()
+    }
+}
+
+fn children(parent: Option<&str>) -> Vec<Taxon> {
+    TAXA.iter().filter(|taxon| taxon.parent == parent).cloned().collect()
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Garden {
+    taxa: TreeGridState,
+    chosen: String,
+}
+
+struct GardenPage;
+
+impl Page for GardenPage {
+    type Params = ();
+    type State = Garden;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Garden> {
+        Ok(Garden {
+            taxa: TreeGridState::expanded(["plants"]),
+            ..Garden::default()
+        })
+    }
+
+    fn build(_garden: &Garden) -> Box<dyn Component<Garden>> {
+        Box::new(TreeGridView {
+            taxa: TreeGrid::new(lens!(Garden => taxa), Taxa)
+                .columns(tree_grid_view::Taxa {
+                    name: Column::new(fields!(Taxon: name)).header("name"),
+                    rank: Column::new(fields!(Taxon: rank)).header("rank"),
+                })
+                .label("taxa")
+                .select_branches()
+                .height(HEIGHT)
+                .resizable(Some(Resizing::Fit))
+                .on_select(|garden: &mut Garden, taxon: &Taxon, cx| {
+                    garden.chosen = taxon.name.to_owned();
+                    cx.add("chosen");
+                }),
+            chosen: Label::new(|garden: &Garden| garden.chosen.clone()).with_markup_id(),
+        })
+    }
+}
+
+const HEIGHT: u32 = 120;
+
+const TEXTS: &str = "
+name = Name
+rank = Rank
+taxa = Taxa
+";
+
+async fn serve() -> Server {
+    let texts = Texts::builder()
+        .add("en", TEXTS)
+        .widget_texts(&["en"])
+        .build()
+        .expect("the texts read");
+    let app = App::builder()
+        .mount::<GardenPage>("/garden")
+        .texts(texts)
+        .widgets()
+        .mode(Mode::Development)
+        .build();
+    Server::start(Router::new().bails(app)).await
+}
+
+const ROWS: &str = "[...document.querySelectorAll('#bails-taxa tr[data-key]')].map((row) => row.dataset.key).join()";
+
+const FOCUSED: &str = "document.activeElement?.dataset?.key";
+
+async fn ready(tab: &Tab) {
+    tab.wait_for(
+        "window.Bails !== undefined && document.readyState === 'complete' && \
+         document.querySelector('#bails-taxa a.antilia-tree-content')?.tabIndex === -1",
+    )
+    .await;
+}
+
+async fn focused(tab: &Tab, key: &str) {
+    tab.wait_for(&format!("{FOCUSED} === '{key}'")).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_keys_move_the_focus_open_and_close_branches_and_select_keeping_the_focus_on_its_row() {
+    let server = serve().await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/garden")).await;
+    ready(&tab).await;
+    assert_eq!(tab.eval::<String>(ROWS).await, "plants,flowers,ferns,animals");
+    assert_eq!(
+        tab.eval::<String>(
+            "[...document.querySelectorAll('#bails-taxa tr[data-key]')].map((row) => row.tabIndex).join()"
+        )
+        .await,
+        "0,-1,-1,-1",
+        "the rows are a single stop of the Tab key"
+    );
+
+    tab.run("document.querySelector('#bails-taxa tr[data-key=plants]').focus()")
+        .await;
+    tab.press("ArrowDown").await;
+    focused(&tab, "flowers").await;
+    tab.press("ArrowRight").await;
+    tab.wait_for(&format!("{ROWS} === 'plants,flowers,rose,ferns,animals'"))
+        .await;
+    focused(&tab, "flowers").await;
+    let ajax = server.wait_for_answers(1).await;
+    assert_eq!(ajax[0].event().as_deref(), Some("taxa.toggle"));
+    assert_eq!(ajax[0].field("key"), Some("flowers"));
+
+    tab.press("ArrowRight").await;
+    focused(&tab, "rose").await;
+    tab.press("ArrowLeft").await;
+    focused(&tab, "flowers").await;
+    tab.press("ArrowLeft").await;
+    tab.wait_for(&format!("{ROWS} === 'plants,flowers,ferns,animals'"))
+        .await;
+    focused(&tab, "flowers").await;
+    tab.press("ArrowLeft").await;
+    focused(&tab, "plants").await;
+
+    tab.press("End").await;
+    focused(&tab, "animals").await;
+    tab.press("ArrowUp").await;
+    focused(&tab, "ferns").await;
+    tab.press("Home").await;
+    focused(&tab, "plants").await;
+
+    tab.press("Enter").await;
+    tab.wait_for("document.getElementById('bails-chosen').textContent === 'Plants'")
+        .await;
+    focused(&tab, "plants").await;
+    assert_eq!(
+        tab.eval::<String>("document.querySelector('#bails-taxa tr[data-key=plants]').getAttribute('aria-selected')")
+            .await,
+        "true"
+    );
+    tab.press("End").await;
+    tab.press(" ").await;
+    tab.wait_for("document.getElementById('bails-chosen').textContent === 'Animals'")
+        .await;
+    assert_eq!(server.wait_for_answers(4).await.len(), 4, "{:?}", server.ajax());
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_click_toggles_a_branch_by_its_arrow_and_selects_a_row() {
+    let server = serve().await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/garden")).await;
+    ready(&tab).await;
+
+    tab.run("window.kept = true").await;
+    tab.click("#bails-taxa tr[data-key=animals] a.antilia-tree-toggle")
+        .await;
+    tab.wait_for(&format!("{ROWS} === 'plants,flowers,ferns,animals,cat'"))
+        .await;
+    assert_eq!(
+        tab.eval::<String>("document.getElementById('bails-chosen').textContent")
+            .await,
+        "",
+        "the arrow selects nothing"
+    );
+    assert_eq!(
+        tab.eval::<String>("document.querySelector('#bails-taxa tr[data-key=animals]').getAttribute('aria-expanded')")
+            .await,
+        "true"
+    );
+    assert_eq!(
+        tab.eval::<String>("document.getElementById('bails-taxa').style.height")
+            .await,
+        format!("{HEIGHT}px"),
+        "the grid keeps its height once written again"
+    );
+
+    tab.click("#bails-taxa tr[data-key=cat] a.antilia-tree-content").await;
+    tab.wait_for("document.getElementById('bails-chosen').textContent === 'Cat'")
+        .await;
+    tab.wait_for("document.querySelector('#bails-taxa tr[data-key=cat]').getAttribute('aria-selected') === 'true'")
+        .await;
+    let ajax = server.wait_for_answers(2).await;
+    assert_eq!(ajax[1].event().as_deref(), Some("taxa.select"));
+    assert_eq!(ajax[1].field("key"), Some("cat"));
+    assert!(
+        tab.eval::<bool>("window.kept === true").await,
+        "the links were not followed"
+    );
+
+    tab.click("#bails-taxa tr[data-key=ferns] td:last-child").await;
+    tab.wait_for("document.getElementById('bails-chosen').textContent === 'Ferns'")
+        .await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_column_resized_keeps_its_width_on_the_server() {
+    let server = serve().await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/garden")).await;
+    ready(&tab).await;
+
+    let width = "document.querySelector(\"#bails-taxa th[data-dt-column-id='name']\").getBoundingClientRect().width";
+    let before: f64 = tab.eval(width).await;
+    tab.drag(
+        "#bails-taxa th[data-dt-column-id='name'] > .antilia-col-resizer",
+        60.0,
+        0.0,
+    )
+    .await;
+    tab.wait_for(&format!("Math.abs({width} - {before} - 60) < 3")).await;
+    let ajax = server.wait_for_answers(1).await;
+    assert_eq!(ajax[0].event().as_deref(), Some("taxa.action"));
+    let value = ajax[0].field("value").unwrap_or_default().to_owned();
+    assert!(value.starts_with("name:"), "{value}");
+    let resized: f64 = tab.eval(width).await;
+
+    tab.click("#bails-taxa tr[data-key=animals] a.antilia-tree-toggle")
+        .await;
+    tab.wait_for(&format!("{ROWS} === 'plants,flowers,ferns,animals,cat'"))
+        .await;
+    assert!(
+        tab.eval::<bool>("document.querySelector('#bails-taxa col[data-dt-width]') !== null")
+            .await,
+        "the server writes the widths it keeps"
+    );
+    tab.wait_for(&format!("Math.abs({width} - {resized}) < 3")).await;
+
+    tab.run("window.before = true; location.reload()").await;
+    tab.wait_for("window.before === undefined").await;
+    ready(&tab).await;
+    tab.wait_for(&format!("Math.abs({width} - {resized}) < 3")).await;
+    assert!(browser.take_violations().is_empty());
+}

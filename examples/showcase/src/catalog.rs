@@ -128,7 +128,7 @@ pub const DEMOS: [Demo; 40] = [
     shown("bean-grid", Category::Data, "/bean-dynamic-data-table", "bean_grid.rs"),
     coming("json-infinite-list", Category::Data, 116),
     coming("tree", Category::Data, 114),
-    coming("tree-grid", Category::Data, 416),
+    shown("tree-grid", Category::Data, "/tree-grid", "tree_grid.rs"),
     scripted("master-detail", Category::Data, "/master-detail", "master_detail.rs"),
     coming("progress-bar", Category::Feedback, 401),
     scripted(
@@ -215,6 +215,7 @@ impl Demo {
             "address-book" => 3,
             "json-grid" => 3,
             "bean-grid" => 2,
+            "tree-grid" => 3,
             "master-detail" => 2,
             "notifications" => 3,
             "modal-dialog" => 3,
@@ -341,8 +342,11 @@ mod tests {
         assert_eq!(address_book.next(), Some(json_grid));
         assert_eq!(json_grid.previous(), Some(address_book));
         assert_eq!(json_grid.next(), Some(bean_grid));
+        let tree_grid = Demo::of("tree-grid").unwrap();
         let master_detail = Demo::of("master-detail").unwrap();
-        assert_eq!(bean_grid.next(), Some(master_detail));
+        assert_eq!(bean_grid.next(), Some(tree_grid));
+        assert_eq!(tree_grid.previous(), Some(bean_grid));
+        assert_eq!(tree_grid.next(), Some(master_detail));
         assert_eq!(master_detail.next(), Some(notifications));
         assert_eq!(notifications.previous(), Some(master_detail));
         assert_eq!(notifications.next(), Some(dropdown));

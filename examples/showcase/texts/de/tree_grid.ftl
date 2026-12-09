@@ -1,0 +1,17 @@
+page-title = Baumraster · Antilia Widgets
+resize = Anpassbare Spalten
+resize-none = nicht
+resize-fit = Tabellenbreite bleibt
+resize-stretch = Tabelle wächst mit
+icons = Symbole
+icons-built-in = eingebaut
+icons-svg = Font Awesome, Inline-SVG
+tree-of-life = Stammbaum des Lebens
+name = Name
+scientific = Wissenschaftlicher Name
+rank = Rang
+period = Periode
+lived = Lebte
+selected = Auswahl
+none-selected = Wählen Sie im Baum eine Gruppe oder eine Art, um hier ihren Steckbrief zu sehen.
+lineage = Abstammung

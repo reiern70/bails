@@ -1,0 +1,17 @@
+page-title = Tree Grid · Antilia Widgets
+resize = Resizable columns
+resize-none = not
+resize-fit = keeping the table's width
+resize-stretch = stretching the table
+icons = Icons
+icons-built-in = built in
+icons-svg = Font Awesome, inline SVG
+tree-of-life = Tree of life
+name = Name
+scientific = Scientific name
+rank = Rank
+period = Period
+lived = Lived
+selected = Selected
+none-selected = Select a group or a species in the tree to see its card here.
+lineage = Lineage

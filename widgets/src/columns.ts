@@ -499,7 +499,10 @@ function scan(root: ParentNode): void {
 	for (const table of tables.filter((each) => each.hasAttribute(RESIZE))) {
 		const colgroup = Array.from(table.children).find((each) => each.matches(COLGROUP));
 		const widths = colgroup ? Array.from(colgroup.children).map((col) => col.getAttribute(WIDTH)?.match(WIDTH_PATTERN)) : [];
-		if (!table.hasAttribute(FILL) && widths.length > 0 && widths.every((width) => width)) {
+		if (colgroup && !table.hasAttribute(FILL) && widths.length > 0 && widths.every((width) => width)) {
+			Array.from(colgroup.children).forEach((col, index) => {
+				(col as HTMLElement).style.width = `${widths[index]![1]}px`;
+			});
 			table.style.tableLayout = 'fixed';
 			table.style.width = `${widths.reduce((sum, width) => sum + Number(width![1]), 0)}px`;
 		}

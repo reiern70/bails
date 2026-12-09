@@ -450,7 +450,7 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
             for cell in cells {
                 out.markup("<col");
                 if let Some(width) = grid.widths.get(cell.id) {
-                    out.attribute("data-dt-width", &width.to_string());
+                    out.attribute("data-dt-width", &format!("{width}px"));
                 }
                 out.markup(">");
             }

@@ -1264,3 +1264,37 @@ async fn the_address_book_filters_by_a_box_ticked_and_a_value_found_and_shows_a_
         .await;
     assert!(browser.take_violations().is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_tree_grid_shows_the_card_of_a_row_clicked_and_takes_its_options() {
+    let (_server, browser, tab) = page("/tree-grid").await;
+    tab.wait_for("byPath('details:none') !== null").await;
+
+    tab.click("#bails-taxa tr[data-key=theropods] a.antilia-tree-toggle")
+        .await;
+    tab.wait_for("document.querySelector('#bails-taxa tr[data-key=tyrannosaurus]') !== null")
+        .await;
+    tab.click("#bails-taxa tr[data-key=tyrannosaurus] a.antilia-tree-content")
+        .await;
+    tab.wait_for("byPath('details:species:name')?.textContent === 'Tyrannosaurus rex'")
+        .await;
+    assert_eq!(
+        tab.eval::<String>("byPath('details:group:name').textContent").await,
+        "Theropods"
+    );
+    assert!(tab.eval::<bool>("byPath('details:none') === null").await);
+
+    choose(&tab, "options:resize", "stretching").await;
+    tab.wait_for("document.querySelector('#bails-taxa table')?.dataset.dtResize === 'stretch'")
+        .await;
+    choose(&tab, "options:icons", "Font Awesome").await;
+    tab.wait_for("document.querySelector('#bails-taxa .antilia-tree-icon svg.antilia-svg-icon') !== null")
+        .await;
+    assert!(
+        tab.eval::<bool>("document.querySelector('#bails-taxa tr[data-key=tyrannosaurus]') !== null")
+            .await,
+        "the grid keeps its branches open"
+    );
+    assert!(browser.take_violations().is_empty());
+}
