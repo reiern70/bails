@@ -68,16 +68,20 @@ impl Message {
 /// which the fields show again in place of their values.
 ///
 /// It is kept with the version of the page's state the event made, so that version shows them again when it is
-/// reloaded, and dropped with the next event.
+/// reloaded, and dropped with the next event. What the event [left for its Ajax answer](Self::left_for_answer) is not
+/// kept: only that answer shows it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Feedback {
     messages: Vec<Message>,
     input: Vec<(ComponentPath, Vec<String>)>,
+    #[serde(skip)]
+    left: Vec<(String, serde_json::Value)>,
 }
 
 static NONE: Feedback = Feedback {
     messages: Vec::new(),
     input: Vec::new(),
+    left: Vec::new(),
 };
 
 impl Feedback {
@@ -124,6 +128,25 @@ impl Feedback {
     /// Keeps `input`, the values each field was sent, by the fields' paths, in place of the input kept before.
     pub fn set_input(&mut self, input: Vec<(ComponentPath, Vec<String>)>) {
         self.input = input;
+    }
+
+    /// The values the event left under `key` for the components its Ajax answer renders, in the order it left them:
+    /// see [`EventContext::leave_for_answer`](crate::EventContext::leave_for_answer).
+    pub fn left_for_answer<'a>(&'a self, key: &'a str) -> impl Iterator<Item = &'a serde_json::Value> {
+        self.left
+            .iter()
+            .filter(move |(left, _)| left == key)
+            .map(|(_, value)| value)
+    }
+
+    /// Whether there are neither messages nor values left for the Ajax answer.
+    pub(crate) fn tells_nothing(&self) -> bool {
+        self.messages.is_empty() && self.left.is_empty()
+    }
+
+    /// Leaves `value` under `key` for the components the Ajax answer renders.
+    pub(crate) fn leave(&mut self, key: String, value: serde_json::Value) {
+        self.left.push((key, value));
     }
 
     /// Drops the values of the input kept, so its fields show empty (#379); whether there were any.
