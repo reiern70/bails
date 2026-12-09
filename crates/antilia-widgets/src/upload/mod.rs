@@ -130,8 +130,8 @@ pub use resource::{ReceivedFile, UPLOADED_EVENT, UploadToResourceField, cancel_u
 pub use store::{DiskStore, UploadId, UploadRecord, UploadStore};
 pub use types::FileType;
 
-pub(crate) use self::picker::PICKER_CSS;
 use self::grant::Grant;
+pub(crate) use self::picker::PICKER_CSS;
 
 /// An upload finished, the value of an [`UploadField`]: what the browser said of the file, and the type its content
 /// shows. Its bytes stay in the [`Uploads`]' store until a handler takes them with [`Uploads::persist`], or they

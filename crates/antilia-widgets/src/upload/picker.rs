@@ -198,7 +198,11 @@ impl Drawn<'_> {
             self.open(&mut out, "div", &[Part::FILE_PICKER_ZONE]);
             out.attribute("aria-disabled", if self.enabled { "false" } else { "true" });
             out.markup(">");
-            svg(&mut out, Some(&self.look.classes(&[Part::FILE_PICKER_ICON])), CLOUD_ICON);
+            svg(
+                &mut out,
+                Some(&self.look.classes(&[Part::FILE_PICKER_ICON])),
+                CLOUD_ICON,
+            );
             self.open(&mut out, "span", &[Part::FILE_PICKER_PROMPT]);
             out.markup(">");
             out.text(&pick("antilia-picker-drop", "antilia-picker-drop-many")?);
@@ -209,10 +213,14 @@ impl Drawn<'_> {
                 self.size.unwrap_or(ButtonSize::Small).part(),
                 Part::FILE_PICKER_CHOOSE,
             ];
-            self.button(&mut out, &parts, None, &cx.text("antilia-picker-browse")?, true, &[
-                ("aria-label", &choose),
-                ("aria-describedby", &described),
-            ]);
+            self.button(
+                &mut out,
+                &parts,
+                None,
+                &cx.text("antilia-picker-browse")?,
+                true,
+                &[("aria-label", &choose), ("aria-describedby", &described)],
+            );
             out.markup("</span><span class=\"antilia-file-picker-status\">");
             self.summary(&mut out, cx)?;
             self.clear(&mut out, &clear);
@@ -224,10 +232,14 @@ impl Drawn<'_> {
                 self.size.unwrap_or(ButtonSize::Medium).part(),
                 Part::FILE_PICKER_CHOOSE,
             ];
-            self.button(&mut out, &parts, Some(UPLOAD_ICON), &choose, true, &[(
-                "aria-describedby",
-                &described,
-            )]);
+            self.button(
+                &mut out,
+                &parts,
+                Some(UPLOAD_ICON),
+                &choose,
+                true,
+                &[("aria-describedby", &described)],
+            );
             self.summary(&mut out, cx)?;
             self.clear(&mut out, &clear);
         }
@@ -326,7 +338,11 @@ impl Drawn<'_> {
 }
 
 /// Writes the texts of a module as `<li data-text="name">`, `{0}`, `{1}` standing for their values.
-pub(crate) fn write_texts(out: &mut HtmlWriter, cx: &RenderContext<'_>, texts: &[(&str, &str, &[&str])]) -> Result<()> {
+pub(crate) fn write_texts(
+    out: &mut HtmlWriter,
+    cx: &RenderContext<'_>,
+    texts: &[(&str, &str, &[&'static str])],
+) -> Result<()> {
     for (name, key, values) in texts {
         let args = values.iter().enumerate().fold(Args::new(), |args, (index, value)| {
             args.with(*value, format!("{{{index}}}"))
@@ -486,7 +502,12 @@ where
     fn head(&self, state: &S, head: &mut Head<'_>) -> Result<()> {
         self.field.head(state, head)?;
         head.script(modules::FILE_PICKER_JS.url());
-        for style in [&assets::THEMES_CSS, &assets::LOOK_CSS, &assets::UPLOADER_CSS, &PICKER_CSS] {
+        for style in [
+            &assets::THEMES_CSS,
+            &assets::LOOK_CSS,
+            &assets::UPLOADER_CSS,
+            &PICKER_CSS,
+        ] {
             head.style(style.url());
         }
         Ok(())

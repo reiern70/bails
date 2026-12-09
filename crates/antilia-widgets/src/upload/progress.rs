@@ -50,7 +50,10 @@ impl<S> Component<S> for UploadProgressBar {
     fn render(&self, markup: &Markup, _state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         crate::input::expect_element(markup, &["div"], "an UploadProgressBar")?;
         if cx.markup_id(markup).is_none() {
-            return Err(Error::new(ErrorKind::Internal, format!("{} writes no element", markup.location())));
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!("{} writes no element", markup.location()),
+            ));
         }
         let look = Look::around(cx);
         cx.append_attribute("class", &look.classes(&[Part::UPLOAD_PROGRESS]), " ");
@@ -64,7 +67,7 @@ impl<S> Component<S> for UploadProgressBar {
         }
         cx.set_flag("hidden");
         let mut out = HtmlWriter::new();
-        let open = |out: &mut HtmlWriter, name: &str, part: Part| {
+        let open = |out: &mut HtmlWriter, name: &'static str, part: Part| {
             out.markup("<");
             out.markup(name);
             out.attribute("class", &look.classes(&[part]));

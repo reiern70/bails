@@ -12,13 +12,13 @@ use std::fmt;
 use std::future::ready;
 use std::sync::OnceLock;
 
-use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use bails::multipart::{Files, MultipartLimits};
 use bails::{
     Answer, Args, BoxFuture, Component, Error, ErrorKind, Event, EventContext, Head, Markup, Params, RenderContext,
     ResourceBody, ResourceContext, Result, UploadedFile,
 };
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use hmac::{Hmac, KeyInit, Mac};
 use http::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
@@ -344,7 +344,11 @@ impl<S> UploadToResourceField<S> {
         {
             return refuse("too-much", StatusCode::PAYLOAD_TOO_LARGE);
         }
-        if !self.types.is_empty() && files.iter().any(|file| file.file_type().is_none_or(|kind| !self.types.contains(&kind))) {
+        if !self.types.is_empty()
+            && files
+                .iter()
+                .any(|file| file.file_type().is_none_or(|kind| !self.types.contains(&kind)))
+        {
             return refuse("wrong-type", StatusCode::UNSUPPORTED_MEDIA_TYPE);
         }
         if let Some(handler) = &self.on_receive {
@@ -381,7 +385,9 @@ impl<S> UploadToResourceField<S> {
                     .ok_or_else(|| Error::new(ErrorKind::Forbidden, "an upload comes with a session"))?;
                 let receipt = Receipt::open(&sealed, session.as_str())
                     .filter(|receipt| receipt.field == cx.path().to_string() && receipt.expires >= now())
-                    .ok_or_else(|| Error::new(ErrorKind::BadRequest, "the receipt of the upload is not the server's"))?;
+                    .ok_or_else(|| {
+                        Error::new(ErrorKind::BadRequest, "the receipt of the upload is not the server's")
+                    })?;
                 if let Some(handler) = &self.on_success {
                     handler(state, &receipt.files, cx);
                 }
@@ -399,7 +405,12 @@ impl<S> UploadToResourceField<S> {
                     handler(state, cx);
                 }
             }
-            _ => return Err(Error::new(ErrorKind::BadRequest, "an upload ends done, failed, refused or canceled")),
+            _ => {
+                return Err(Error::new(
+                    ErrorKind::BadRequest,
+                    "an upload ends done, failed, refused or canceled",
+                ));
+            }
         }
         Ok(())
     }
@@ -536,7 +547,12 @@ impl<S: Send + Sync> Component<S> for UploadToResourceField<S> {
 
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
         head.script(modules::FILE_PICKER_JS.url());
-        for style in [&assets::THEMES_CSS, &assets::LOOK_CSS, &assets::UPLOADER_CSS, &picker::PICKER_CSS] {
+        for style in [
+            &assets::THEMES_CSS,
+            &assets::LOOK_CSS,
+            &assets::UPLOADER_CSS,
+            &picker::PICKER_CSS,
+        ] {
             head.style(style.url());
         }
         Ok(())
