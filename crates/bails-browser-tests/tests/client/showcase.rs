@@ -374,23 +374,40 @@ async fn the_key_of_mosquitoes_leads_to_a_mosquito_by_the_answers() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
-async fn the_wizards_go_back_by_their_trail_suggest_a_text_go_to_the_last_step_and_cancel() {
+async fn the_wizards_take_an_image_go_back_by_their_trail_suggest_a_text_go_to_the_last_step_and_cancel() {
     let (_server, browser, tab) = page("/wizard").await;
     let title = |wizard: &str, text: &str| format!("byPath('{wizard}:form:title')?.textContent === {text:?}");
+    let shown = |path: &str, width: u32| {
+        format!("byPath('{path}')?.complete === true && byPath('{path}').naturalWidth === {width}")
+    };
 
+    let field = by_path("card:form:body:upload:image");
+    chosen(
+        &tab,
+        &format!("{field} input[type=file]"),
+        &[("sunny_hills.png", "image/png", HILLS.to_vec())],
+    )
+    .await;
+    let done = format!("{field} [data-state=\"done\"]");
+    tab.wait_for(&format!("document.querySelector({done:?}) !== null"))
+        .await;
+    tab.click(&by_path("card:form:next")).await;
+    tab.wait_for(&title("card", "What to do with sunny_hills.png")).await;
+    tab.wait_for(&shown("card:form:body:way:thumbnail", 3)).await;
     tab.click(&by_id("bails-card:form:body:way:choice.1")).await;
     tab.click(&by_path("card:form:next")).await;
-    tab.wait_for(&title("card", "A text over the picture")).await;
+    tab.wait_for(&title("card", "A text over sunny_hills.png")).await;
     tab.click(&by_path("card:form:own:suggest")).await;
-    tab.wait_for("byPath('card:form:body:caption:text')?.value === 'Hills under the sun · 320 × 200 px'")
+    tab.wait_for("byPath('card:form:body:caption:text')?.value.startsWith('sunny hills · 3 × 2 px · ')")
         .await;
     tab.click(&by_path("card:form:before:crumb:way:link")).await;
-    tab.wait_for(&title("card", "What to do with the picture")).await;
+    tab.wait_for(&title("card", "What to do with sunny_hills.png")).await;
     tab.click(&by_path("card:form:last")).await;
-    tab.wait_for(&title("card", "Preview of the card")).await;
+    tab.wait_for(&title("card", "Preview of sunny_hills.png")).await;
+    tab.wait_for(&shown("card:form:body:preview:picture", 3)).await;
     tab.click(&by_path("card:form:cancel")).await;
     notified(&tab, "info", "The card was cancelled.").await;
-    tab.wait_for(&title("card", "What to do with the picture")).await;
+    tab.wait_for(&title("card", "Upload an image")).await;
 
     choose(&tab, "settings:buttons", "Above the body").await;
     tab.wait_for(
@@ -408,6 +425,9 @@ async fn the_wizards_go_back_by_their_trail_suggest_a_text_go_to_the_last_step_a
     .await;
     assert!(browser.take_violations().is_empty());
 }
+
+/// An image of 3 × 2 pixels.
+const HILLS: &[u8] = b"\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x03\x00\x00\x00\x02\x08\x02\x00\x00\x00\x12\x16\xf1\x4d\x00\x00\x00\x10\x49\x44\x41\x54\x78\xda\x63\xb0\xea\xaf\x85\x20\x06\x38\x0b\x00\x4a\xea\x07\xa5\x9a\x05\xd6\x7e\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82";
 
 /// Waits until a notification of `level` says `text`.
 async fn notified(tab: &Tab, level: &str, text: &str) {
@@ -787,6 +807,37 @@ async fn the_json_grid_copies_a_phone_sorts_and_adds_a_user_in_its_dialog() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_json_grids_search_filters_as_the_user_types_veiling_its_rows_alone() {
+    let (_server, browser, tab) = page("/dynamic-data-table").await;
+    let text = by_path("users:table:crud_search:search:text");
+    tab.wait_for(&format!(
+        "getComputedStyle(document.querySelector({:?})).display === 'none'",
+        by_path("users:table:crud_search:search:find")
+    ))
+    .await;
+    tab.run(
+        "new MutationObserver(() => { \
+           if (document.querySelector('.antilia-crud-veil:not([hidden])')) window.veiled = true; \
+           if (document.querySelector('.bails-veil')) window.pageVeiled = true; \
+         }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden'] })",
+    )
+    .await;
+    tab.type_into(&text, "yusuf").await;
+    tab.wait_for(
+        "(() => { const rows = [...document.querySelectorAll('.antilia-crud-table tr[data-key]')]; \
+           return rows.length > 0 && rows.every((row) => [...row.cells].some((cell) => cell.textContent === 'Yusuf')); })()",
+    )
+    .await;
+    tab.wait_for(&format!(
+        "window.veiled === true && !window.pageVeiled && document.activeElement === document.querySelector({text:?}) \
+         && document.activeElement.value === 'yusuf' && document.querySelector('.antilia-crud-veil').hidden"
+    ))
+    .await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_json_grid_chooses_its_rows_selects_every_user_and_lays_out_its_body_as_its_options_say() {
     let (_server, browser, tab) = page("/dynamic-data-table").await;
     let body = "document.querySelector('.ant-data-table-body')";
@@ -1016,15 +1067,19 @@ async fn the_bean_grids_floating_panel_shows_over_the_page_or_the_table_takes_th
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
-async fn the_master_shows_a_countrys_users_and_the_tables_go_side_by_side() {
+async fn the_master_shows_the_users_of_the_country_selected_and_the_tables_go_side_by_side() {
     let (_server, browser, tab) = page("/master-detail").await;
-    tab.click("[data-dt-action='choose'][aria-label='Show the users in Japan']")
+    tab.wait_for("getComputedStyle(document.querySelector('.master-detail__choose')).display === 'none'")
         .await;
+    tab.click("tr[data-key='JP'] input.ant-data-table-select").await;
     tab.wait_for(
         "document.querySelectorAll('.master-detail__title')[1].textContent === 'Users in Japan' && \
-         document.querySelector(\"[aria-label='Show the users in Japan']\").getAttribute('aria-pressed') === 'true'",
+         document.querySelector(\"tr[data-key='JP'] input.ant-data-table-select\").checked",
     )
     .await;
+    tab.click("tr[data-key='JP'] input.ant-data-table-select").await;
+    tab.wait_for("document.querySelectorAll('.master-detail__title')[1].textContent === 'All users'")
+        .await;
     choose(&tab, "options:layout", "side by side").await;
     tab.wait_for("document.getElementById('bails-tables').classList.contains('master-detail--sideBySide')")
         .await;
