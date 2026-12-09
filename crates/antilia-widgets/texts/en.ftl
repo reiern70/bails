@@ -240,6 +240,40 @@ antilia-throttle-title = Slow down
 antilia-throttle-state-delay = Ajax +{ $delay }
 antilia-throttle-state-upload = Uploads { $speed }
 
+## The desktop (#418): its taskbar, its windows' buttons, its menus and its dialogs.
+
+antilia-desktop-taskbar = Taskbar
+antilia-desktop-move = Move the taskbar
+antilia-desktop-menu = Windows
+antilia-desktop-new-window = New window
+antilia-desktop-panes = Panes
+antilia-desktop-default-pane = Main
+antilia-desktop-new-pane = New pane
+antilia-desktop-rename-pane = Rename the pane
+antilia-desktop-rename-pane-title = Rename the pane
+antilia-desktop-remove-pane = Remove the pane
+antilia-desktop-pane-name = Name of the pane
+antilia-desktop-move-to-pane = Move to another pane
+antilia-desktop-move-to-new-pane = A new pane…
+antilia-desktop-minimize = Minimize
+antilia-desktop-maximize = Maximize
+antilia-desktop-restore = Restore
+antilia-desktop-close = Close
+antilia-desktop-grid = Tile in a grid
+antilia-desktop-columns = Tile side by side
+antilia-desktop-rows = Tile one above the other
+antilia-desktop-cascade = Cascade
+antilia-desktop-expand = Fill the page
+antilia-desktop-collapse = Back into the page
+antilia-desktop-open-windows = Open
+antilia-desktop-closed-windows = Closed
+antilia-desktop-close-modified-title = Close the window?
+antilia-desktop-close-modified = { $window } has changes that are not saved. Closing it loses them.
+antilia-desktop-discard = Close anyway
+antilia-desktop-keep = Keep it open
+antilia-desktop-ok = OK
+antilia-desktop-cancel = Cancel
+
 ## The menu (#113).
 
 # The accessible name of the menu bar, which a page names its own way for one menu.

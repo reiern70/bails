@@ -92,6 +92,9 @@
 //! - [`crud`]: the CRUD panel, [`Crud`](crud::Crud), the records of one type listed in the data table, searched,
 //!   sorted and paged, created and edited in a dialog with the application's own form, and deleted after a question,
 //!   each at the version it was read at; Bails' own table shows them without JavaScript (#155).
+//! - [`desktop`]: the desktop, [`Desktop`], windows of the template over the page, moved, resized, minimized,
+//!   maximized, folded and closed, a taskbar on any side, panes, and windows a launcher opens, their places kept in
+//!   the page state (#418): `Desktop::new(lens!(Office => desktop))`.
 //! - [`theme_editor`]: the theme editor, [`ThemeEditor`](theme_editor::ThemeEditor), a theme made from a built-in one
 //!   by changing its colors, each with a picker and its text read through a strict grammar of colors, its contrast
 //!   checked against WCAG, the application's own widgets previewed in it from a style sheet the editor serves, and
@@ -255,6 +258,7 @@ pub mod chips;
 mod clipboard;
 pub mod collapsible;
 pub mod date_picker;
+pub mod desktop;
 pub mod dialog;
 pub mod dropdown;
 pub mod floating_panel;
@@ -297,6 +301,7 @@ pub use chips::{Chips, ChipsOptions, NoSuggestions};
 pub use clipboard::{Clipboard, ClipboardOptions, CopyOn, copying};
 pub use collapsible::{CollapsibleActions, CollapsiblePanel};
 pub use date_picker::{DatePicker, DatePickerOptions};
+pub use desktop::{Desktop, DesktopState, DesktopWindow, TaskbarSide};
 pub use dialog::{Dialog, DialogSize, DialogState};
 pub use dropdown::{ChoiceGroups, Dropdown, DropdownOptions, MultiDropdown, NoGroups};
 pub use floating_panel::{FloatingPanel, Placement};
