@@ -1829,6 +1829,16 @@ async fn the_grids_are_filtered_by_name_and_sorted_by_a_header() {
 async fn the_panels_open_a_dialog_and_the_notifications_come_in_each_level() {
     let mut tester = studio().await;
 
+    let panel = "preview:tabs:panels:floating";
+    assert!(floating(&tester, panel));
+    assert!(!over_page(&tester, panel));
+    assert!(panel_html(&tester, panel).contains(">A floating panel</span>"));
+    tester.fire(panel, "close").await;
+    assert!(!floating(&tester, panel));
+    tester.click("preview:tabs:panels:open_floating").await;
+    tester.assert_updated(panel);
+    assert!(floating(&tester, panel));
+
     tester.click("preview:tabs:panels:open_dialog").await;
     tester.assert_updated("preview:tabs:panels:dialog");
     assert!(open(&tester, "preview:tabs:panels:dialog"));
@@ -2775,7 +2785,7 @@ async fn the_json_grid_adds_edits_and_deletes_a_user_in_its_dialogs() {
 }
 
 #[tokio::test]
-async fn the_bean_grid_renders_each_cell_as_a_component_and_edits_in_its_dialogs() {
+async fn the_bean_grid_renders_each_cell_as_a_component_and_edits_in_its_floating_panels() {
     let mut tester = showcase();
     tester.start::<BeanGridPage>(()).await;
     tester
@@ -2785,7 +2795,7 @@ async fn the_bean_grid_renders_each_cell_as_a_component_and_edits_in_its_dialogs
     tester
         .assert_attribute(&format!("{first}:phones:home"), "data-antilia-copy-on", "dblclick")
         .assert_contains("aria-label=\"Edit Alba ");
-    assert!(!open(&tester, "user_dialog"));
+    assert!(!floating(&tester, "user_dialog"));
 
     tester.click("grid:table:top:headers:last_name").await;
     tester.assert_updated("grid:table");
@@ -2793,8 +2803,20 @@ async fn the_bean_grid_renders_each_cell_as_a_component_and_edits_in_its_dialogs
     tester.assert_contains("Showing 26 to 50 of");
 
     tester.click("add").await;
-    assert!(open(&tester, "user_dialog"));
-    tester.assert_text("user_dialog:user_title", "New user");
+    assert!(floating(&tester, "user_dialog"));
+    assert!(over_page(&tester, "user_dialog"));
+    assert!(panel_html(&tester, "user_dialog").contains(">New user</span>"));
+    tester.click("user_dialog:user_form:cancel").await;
+    assert!(!floating(&tester, "user_dialog"));
+
+    tester.form("options").select("overlay", "table").submit().await;
+    tester.click("add").await;
+    assert!(floating(&tester, "user_dialog"));
+    assert!(!over_page(&tester, "user_dialog"));
+    tester.fire("user_dialog", "close").await;
+    assert!(!floating(&tester, "user_dialog"));
+
+    tester.click("add").await;
     tester
         .form("user_dialog:user_form")
         .fill("first_name", "Ottilie")
@@ -2804,7 +2826,7 @@ async fn the_bean_grid_renders_each_cell_as_a_component_and_edits_in_its_dialogs
         .fill("address", "<script>x</script>")
         .submit_with("save")
         .await;
-    assert!(!open(&tester, "user_dialog"));
+    assert!(!floating(&tester, "user_dialog"));
     assert!(notifications(&tester).contains("Ottilie Beangrid was added."));
 
     tester.form("search").fill("text", "beangrid").submit_with("find").await;
@@ -2815,10 +2837,9 @@ async fn the_bean_grid_renders_each_cell_as_a_component_and_edits_in_its_dialogs
     let row = format!("grid:table:rows:{}", keys[0]);
 
     tester.click(&format!("{row}:last_name:link")).await;
-    assert!(open(&tester, "user_dialog"));
-    tester
-        .assert_text("user_dialog:user_title", "Edit user")
-        .assert_value("user_dialog:user_form:city", "Nantes");
+    assert!(floating(&tester, "user_dialog"));
+    assert!(panel_html(&tester, "user_dialog").contains(">Edit user</span>"));
+    tester.assert_value("user_dialog:user_form:city", "Nantes");
     tester
         .form("user_dialog:user_form")
         .fill("address", "3 Garden Row")
@@ -2828,11 +2849,41 @@ async fn the_bean_grid_renders_each_cell_as_a_component_and_edits_in_its_dialogs
     tester.assert_contains("3 Garden Row, Nantes, France");
 
     tester.click(&format!("{row}:actions:delete")).await;
-    assert!(open(&tester, "delete_dialog"));
+    assert!(floating(&tester, "delete_dialog"));
+    tester.click("delete_dialog:cancel").await;
+    assert!(!floating(&tester, "delete_dialog"));
+    assert!(bean_keys(&tester).len() == 1);
+    tester.click(&format!("{row}:actions:delete")).await;
+    assert!(floating(&tester, "delete_dialog"));
     tester.assert_text("delete_dialog:question", "Delete Ottilie Beangrid?");
     tester.click("delete_dialog:confirm").await;
     assert!(notifications(&tester).contains("Ottilie Beangrid was deleted."));
     assert!(bean_keys(&tester).is_empty());
+}
+
+/// The markup of the floating panel at `path`, empty when it is not rendered.
+fn panel_html(tester: &Tester, path: &str) -> String {
+    tester
+        .element(path)
+        .map(|panel| panel.html().to_owned())
+        .unwrap_or_default()
+}
+
+/// Whether the floating panel at `path` is open.
+fn floating(tester: &Tester, path: &str) -> bool {
+    panel_html(tester, path).contains("antilia-floating-overlay-window")
+}
+
+/// Whether the floating panel at `path` is shown over the page rather than over the table.
+fn over_page(tester: &Tester, path: &str) -> bool {
+    tester
+        .element(path)
+        .and_then(|panel| {
+            panel
+                .attribute("class")
+                .map(|class| class.contains("antilia-floating-overlay-page"))
+        })
+        .unwrap_or(false)
 }
 
 /// The keys of the rows Bails' table of the master and detail page shows, in their order.

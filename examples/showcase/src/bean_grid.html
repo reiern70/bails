@@ -14,40 +14,34 @@
 </form>
 <a class="ant-button ant-button--primary ant-button--small" bails:id="add"><bails:message key="grid-new">New user</bails:message></a>
 </div>
+<form bails:id="options" class="ant-dataview-options">
+<div class="ant-dataview-option">
+<span class="ant-dataview-option-title"><label for="grid-option-overlay"><bails:message key="grid-option-overlay">Edit form and confirmation</bails:message></label><span class="ant-dataview-help" tabindex="0"><span aria-hidden="true">i</span><span class="ant-dataview-tooltip" role="tooltip"><bails:message key="grid-option-overlay-help">Where the edit form and the delete confirmation are shown: over the table only, or over the whole page.</bails:message></span></span></span>
+<select bails:id="overlay" id="grid-option-overlay"></select>
+</div>
+</form>
 <div bails:id="table_styles"></div>
+<div class="bean-grid-area">
 <div bails:id="grid"><table bails:id="table" class="ant-data-table ant-dataview"></table></div>
 <div bails:id="user_dialog">
-<div class="modal-dialog-header">
-<h1 id="user-dialog-title" bails:id="user_title" class="modal-dialog-title">Edit user</h1>
-<button type="button" class="modal-dialog-close">×</button>
-</div>
-<form class="modal-dialog-form" bails:id="user_form">
-<div class="antilia-scrollbar"><div class="modal-dialog-body">
-<div class="user-edit">
+<form class="user-edit" bails:id="user_form">
 <label><bails:message key="grid-field-first-name">First name</bails:message> <input type="text" bails:id="first_name" autocomplete="given-name"></label>
 <label><bails:message key="grid-field-last-name">Last name</bails:message> <input type="text" bails:id="last_name" autocomplete="family-name"></label>
 <label><bails:message key="grid-field-country">Country</bails:message> <select bails:id="country" autocomplete="country"></select></label>
 <label><bails:message key="grid-field-city">City</bails:message> <input type="text" bails:id="city" autocomplete="address-level2"></label>
 <label><bails:message key="grid-field-address">Address</bails:message> <input type="text" bails:id="address" autocomplete="street-address"></label>
-</div>
-</div></div>
-<div class="modal-dialog-footer">
-<button type="button" class="ant-button ant-button--small" data-modal-close><bails:message key="grid-cancel">Cancel</bails:message></button>
+<div class="ant-button-bar ant-data-table-overlay-buttons">
+<a class="ant-button ant-button--small" bails:id="cancel"><bails:message key="grid-cancel">Cancel</bails:message></a>
 <button class="ant-button ant-button--primary ant-button--small" bails:id="save"><bails:message key="grid-save">Save</bails:message></button>
 </div>
 </form>
 </div>
 <div bails:id="delete_dialog">
-<div class="modal-dialog-header">
-<h1 id="delete-dialog-title" class="modal-dialog-title"><bails:message key="grid-delete-title">Delete user</bails:message></h1>
-<button type="button" class="modal-dialog-close">×</button>
+<p class="ant-data-table-confirmation-question" bails:id="question">Delete Ada Lovelace?</p>
+<div class="ant-button-bar ant-data-table-overlay-buttons">
+<a class="ant-button ant-button--small" bails:id="cancel"><bails:message key="grid-cancel">Cancel</bails:message></a>
+<a class="ant-button ant-button--danger ant-button--small" bails:id="confirm"><bails:message key="grid-delete">Delete</bails:message></a>
 </div>
-<div class="modal-dialog-body">
-<p bails:id="question">Delete Ada Lovelace?</p>
-</div>
-<div class="modal-dialog-footer">
-<button type="button" class="ant-button ant-button--small" data-modal-close><bails:message key="grid-cancel">Cancel</bails:message></button>
-<button type="button" class="ant-button ant-button--danger ant-button--small" bails:id="confirm"><bails:message key="grid-delete">Delete</bails:message></button>
 </div>
 </div>
 </bails:extend>

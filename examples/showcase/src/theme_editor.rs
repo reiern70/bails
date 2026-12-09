@@ -6,8 +6,8 @@ use antilia_widgets::table::{self, AntiliaTable, Column, Reading, Selection, Tab
 use antilia_widgets::tabs::Design;
 use antilia_widgets::theme_editor::{EditedTheme, ThemeEditor, draft_theme};
 use antilia_widgets::{
-    Button as WidgetButton, ButtonOptions, Dialog, DialogSize, DialogState, Notification, Notifications, NotifyExt,
-    ProgressBar, Tabs, ThemeExt, fields,
+    Button as WidgetButton, ButtonOptions, Dialog, DialogSize, DialogState, FloatingPanel, Notification, Notifications,
+    NotifyExt, ProgressBar, Tabs, ThemeExt, fields,
 };
 use bails::form::Level;
 use bails::{
@@ -38,6 +38,7 @@ pub struct ThemeStudio {
     pub tab: String,
     pub pill: String,
     pub dialog: DialogState,
+    pub floating: DialogState,
     pub json_filter: String,
     pub json_users: TableState<String>,
     pub bean_filter: String,
@@ -75,6 +76,7 @@ impl DataPage for ThemeEditorPage {
         Ok(ThemeStudio {
             edited: EditedTheme::starting(&frame.theme).unwrap_or_default(),
             frame,
+            floating: DialogState::shown(),
             ..ThemeStudio::default()
         })
     }
@@ -156,6 +158,12 @@ impl DataPage for ThemeEditorPage {
                                     second: Container::empty(),
                                     third: Container::empty(),
                                 }),
+                            open_floating: Link::new(|page: &mut View, cx| {
+                                page.floating.open(cx, "preview:tabs:panels:floating");
+                            }),
+                            floating: FloatingPanel::new(InState(lens!(ThemeStudio => floating)), |_: &View| {
+                                text("theme-editor-floating-title")
+                            }),
                             open_dialog: Link::new(|page: &mut View, cx| {
                                 page.dialog.open(cx, "preview:tabs:panels:dialog");
                             }),
