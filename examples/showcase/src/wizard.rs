@@ -3,12 +3,12 @@
 use std::io::Read;
 
 use antilia_widgets::upload::{FileType, Upload, UploadField, Uploads};
-use antilia_widgets::wizard::{ButtonsPosition, OwnButton, TrailPosition, WizardButton, WizardState};
-use antilia_widgets::{Dropdown, Wizard, font_awesome};
+use antilia_widgets::wizard::{ButtonsPosition, OwnButton, TrailPosition, WizardButton, WizardState, title_id};
+use antilia_widgets::{Dialog, DialogSize, DialogState, Dropdown, Wizard, font_awesome};
 use bails::form::ChoiceRenderer;
 use bails::{
-    Answer, Args, Component, ComponentExt, Container, Error, ErrorKind, EventContext, Form, Label, Markup, Page,
-    PageContext, Params, RadioChoice, RenderContext, ResourceContext, Result, TextArea, TextField, template,
+    Answer, Args, Component, ComponentExt, Error, ErrorKind, EventContext, Form, Label, Link, Markup, Page,
+    PageContext, RadioChoice, RenderContext, ResourceContext, Result, TextArea, TextField, template,
 };
 use http::HeaderValue;
 use http::header::X_CONTENT_TYPE_OPTIONS;
@@ -58,17 +58,12 @@ pub struct WizardDemo {
     pub frame: Frame,
     pub buttons: String,
     pub trail: String,
-    pub key: WizardState,
-    pub couplet_1: String,
-    pub couplet_2: String,
-    pub couplet_3: String,
-    pub couplet_4: String,
-    pub card: WizardState,
-    pub image: Vec<Upload>,
-    pub way: String,
-    pub description: String,
-    pub caption: String,
-    pub position: String,
+    pub key: Key,
+    pub card: Card,
+    pub key_dialog: DialogState,
+    pub key_in_dialog: Key,
+    pub card_dialog: DialogState,
+    pub card_in_dialog: Card,
 }
 
 impl Framed for WizardDemo {
@@ -81,7 +76,73 @@ impl Framed for WizardDemo {
     }
 }
 
+/// Where a wizard of the page is: in the page, or in a dialog of its own.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Place {
+    Page,
+    Dialog,
+}
+
+impl Place {
+    /// The dialog of the key or of the card, in a dialog.
+    fn dialog(self, card: bool) -> Option<&'static str> {
+        match (self, card) {
+            (Place::Page, _) => None,
+            (Place::Dialog, false) => Some("key_dialog"),
+            (Place::Dialog, true) => Some("card_dialog"),
+        }
+    }
+}
+
 impl WizardDemo {
+    fn key(&self, place: Place) -> &Key {
+        match place {
+            Place::Page => &self.key,
+            Place::Dialog => &self.key_in_dialog,
+        }
+    }
+
+    fn key_mut(&mut self, place: Place) -> &mut Key {
+        match place {
+            Place::Page => &mut self.key,
+            Place::Dialog => &mut self.key_in_dialog,
+        }
+    }
+
+    fn card(&self, place: Place) -> &Card {
+        match place {
+            Place::Page => &self.card,
+            Place::Dialog => &self.card_in_dialog,
+        }
+    }
+
+    fn card_mut(&mut self, place: Place) -> &mut Card {
+        match place {
+            Place::Page => &mut self.card,
+            Place::Dialog => &mut self.card_in_dialog,
+        }
+    }
+
+    fn dialog_mut(&mut self, card: bool) -> &mut DialogState {
+        if card {
+            &mut self.card_dialog
+        } else {
+            &mut self.key_dialog
+        }
+    }
+}
+
+/// The answers to the key of mosquitoes.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Key {
+    pub wizard: WizardState,
+    pub couplet_1: String,
+    pub couplet_2: String,
+    pub couplet_3: String,
+    pub couplet_4: String,
+}
+
+impl Key {
     fn answers(&self) -> [&str; 4] {
         [&self.couplet_1, &self.couplet_2, &self.couplet_3, &self.couplet_4]
     }
@@ -104,22 +165,36 @@ impl WizardDemo {
             }
         }
     }
+}
 
-    fn start_key(&mut self) {
-        self.key = WizardState::new();
-        self.couplet_1.clear();
-        self.couplet_2.clear();
-        self.couplet_3.clear();
-        self.couplet_4.clear();
+/// The image card.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Card {
+    pub wizard: WizardState,
+    pub image: Vec<Upload>,
+    pub way: String,
+    pub description: String,
+    pub caption: String,
+    pub position: String,
+}
+
+impl Default for Card {
+    fn default() -> Self {
+        Self {
+            wizard: WizardState::new(),
+            image: Vec::new(),
+            way: String::new(),
+            description: String::new(),
+            caption: String::new(),
+            position: "top".to_owned(),
+        }
     }
+}
 
-    fn start_card(&mut self) {
-        self.card = WizardState::new();
-        self.image.clear();
-        self.way.clear();
-        self.description.clear();
-        self.caption.clear();
-        "top".clone_into(&mut self.position);
+impl Card {
+    /// The name of the card's image, empty before it has one.
+    fn file(&self) -> &str {
+        self.image.first().map(Upload::name).unwrap_or_default()
     }
 }
 
@@ -138,22 +213,118 @@ impl ChoiceRenderer<String> for Labels {
 }
 
 macro_rules! couplet {
-    ($step:ident, $field:ident, $number:literal) => {
-        Container::new(wizard_view::key::$step {
-            answer: RadioChoice::new(bails::lens!(WizardDemo => $field), |_: &WizardDemo| {
+    ($key:ident, $step:ident, $field:ident, $number:literal, $place:expr) => {
+        wizard_view::$step {
+            answer: RadioChoice::new(bails::lens!(WizardDemo => $key.$field), |_: &WizardDemo| {
                 ANSWERS.map(str::to_owned).to_vec()
             })
             .renderer(Labels(concat!("couplet-", $number)))
             .required(),
-        })
-        .visible_when(|state: &WizardDemo| state.walk().0.contains(&$number))
+        }
+        .visible_when(move |state: &WizardDemo| state.key($place).walk().0.contains(&$number))
     };
 }
 
 macro_rules! taxon {
-    ($step:ident, $taxon:literal) => {
-        Container::new(wizard_view::key::$step { route: route() })
-            .visible_when(|state: &WizardDemo| state.walk().2.unwrap_or("anopheles") == $taxon)
+    ($step:ident, $taxon:literal, $place:expr) => {
+        wizard_view::$step { route: route($place) }
+            .visible_when(move |state: &WizardDemo| state.key($place).walk().2.unwrap_or("anopheles") == $taxon)
+    };
+}
+
+/// The key of mosquitoes at `$place`, its answers in `$key`, its steps in `$steps`.
+macro_rules! key_wizard {
+    ($state:expr, $key:ident, $place:expr, $($steps:ident)::+) => {
+        placed(styled(Wizard::new(bails::lens!(WizardDemo => $key.wizard)), $state), $place)
+            .on_cancel(move |state: &mut WizardDemo, cx| cancelled(state, cx, $place, false))
+            .on_finish(move |state: &mut WizardDemo, cx| identified(state, cx, $place))
+            .with_children($($steps)::+ {
+                couplet_1: couplet!($key, Couplet1, couplet_1, 1, $place),
+                couplet_2: couplet!($key, Couplet2, couplet_2, 2, $place),
+                couplet_3: couplet!($key, Couplet3, couplet_3, 3, $place),
+                couplet_4: couplet!($key, Couplet4, couplet_4, 4, $place),
+                anopheles: taxon!(Anopheles, "anopheles", $place),
+                aedes_aegypti: taxon!(AedesAegypti, "aedes_aegypti", $place),
+                aedes_albopictus: taxon!(AedesAlbopictus, "aedes_albopictus", $place),
+                culiseta: taxon!(Culiseta, "culiseta", $place),
+                culex: taxon!(Culex, "culex", $place),
+            })
+    };
+}
+
+/// The image card at `$place`, filled in `$card`, its steps in `$steps`.
+macro_rules! card_wizard {
+    ($state:expr, $card:ident, $place:expr, $($steps:ident)::+) => {
+        placed(styled(Wizard::new(bails::lens!(WizardDemo => $card.wizard)), $state), $place)
+            .title_args(move |state: &WizardDemo| {
+                let file = state.card($place).file();
+                Args::new()
+                    .with("file", file.to_owned())
+                    .with("uploaded", u8::from(!file.is_empty()))
+            })
+            .last_when("upload", move |state: &WizardDemo| !state.card($place).way.is_empty())
+            .button(
+                "caption",
+                OwnButton::new("suggest", move |state: &mut WizardDemo, cx| {
+                    let caption = suggestion(state.card($place), cx);
+                    state.card_mut($place).caption = caption;
+                })
+                .icon(font_awesome::WAND_MAGIC_SPARKLES),
+            )
+            .on_cancel(move |state: &mut WizardDemo, cx| cancelled(state, cx, $place, true))
+            .on_finish(move |state: &mut WizardDemo, cx| ready(state, cx, $place))
+            .with_children($($steps)::+ {
+                upload: wizard_view::Upload {
+                    image: UploadField::new(bails::lens!(WizardDemo => $card.image))
+                        .required()
+                        .max_size(IMAGE_MAX_SIZE)
+                        .types(&IMAGES),
+                },
+                way: wizard_view::Way {
+                    thumbnail: picture($place),
+                    choice: RadioChoice::new(bails::lens!(WizardDemo => $card.way), |_: &WizardDemo| {
+                        WAYS.map(str::to_owned).to_vec()
+                    })
+                    .renderer(Labels("way-"))
+                    .required(),
+                },
+                describe: wizard_view::Describe {
+                    description: TextArea::new(bails::lens!(WizardDemo => $card.description))
+                        .required()
+                        .max_length(500),
+                }
+                .visible_when(move |state: &WizardDemo| state.card($place).way == "describe"),
+                caption: wizard_view::Caption {
+                    text: TextField::new(bails::lens!(WizardDemo => $card.caption))
+                        .required()
+                        .max_length(80),
+                    position: RadioChoice::new(bails::lens!(WizardDemo => $card.position), |_: &WizardDemo| {
+                        POSITIONS.map(str::to_owned).to_vec()
+                    })
+                    .renderer(Labels("position-"))
+                    .required(),
+                }
+                .visible_when(move |state: &WizardDemo| state.card($place).way == "caption"),
+                preview: wizard_view::Preview {
+                    picture: picture($place).set_attribute("alt", move |state: &WizardDemo| {
+                        let card = state.card($place);
+                        if card.way == "caption" {
+                            card.caption.clone()
+                        } else {
+                            card.description.clone()
+                        }
+                    }),
+                    text: Label::new(move |state: &WizardDemo| state.card($place).caption.clone())
+                        .append_attribute(
+                            "class",
+                            move |state: &WizardDemo| format!("wizard-demo__text--{}", state.card($place).position),
+                            " ",
+                        )
+                        .visible_when(move |state: &WizardDemo| state.card($place).way == "caption"),
+                    description: Label::new(move |state: &WizardDemo| state.card($place).description.clone())
+                        .visible_when(move |state: &WizardDemo| state.card($place).way == "describe"),
+                },
+            })
     };
 }
 
@@ -165,14 +336,12 @@ impl Page for WizardPage {
     type State = WizardDemo;
 
     async fn init(_params: (), cx: &PageContext<'_>) -> Result<WizardDemo> {
-        let mut state = WizardDemo {
+        Ok(WizardDemo {
             frame: Frame::of(cx),
             buttons: "bottom".to_owned(),
             trail: "above".to_owned(),
             ..WizardDemo::default()
-        };
-        state.start_card();
-        Ok(state)
+        })
     }
 
     fn build(state: &WizardDemo) -> Box<dyn Component<WizardDemo>> {
@@ -192,98 +361,20 @@ impl Page for WizardPage {
                 .required()
                 .on_update("change", restyled),
             }),
-            key: styled(Wizard::new(bails::lens!(WizardDemo => key)), state)
-                .on_cancel(|state: &mut WizardDemo, cx| {
-                    cx.info(cx.text("key-cancelled").unwrap_or_default());
-                    state.start_key();
-                    cx.add("notifications");
-                })
-                .on_finish(identified)
-                .with_children(wizard_view::Key {
-                    couplet_1: couplet!(Couplet1, couplet_1, 1),
-                    couplet_2: couplet!(Couplet2, couplet_2, 2),
-                    couplet_3: couplet!(Couplet3, couplet_3, 3),
-                    couplet_4: couplet!(Couplet4, couplet_4, 4),
-                    anopheles: taxon!(Anopheles, "anopheles"),
-                    aedes_aegypti: taxon!(AedesAegypti, "aedes_aegypti"),
-                    aedes_albopictus: taxon!(AedesAlbopictus, "aedes_albopictus"),
-                    culiseta: taxon!(Culiseta, "culiseta"),
-                    culex: taxon!(Culex, "culex"),
-                }),
-            card: styled(Wizard::new(bails::lens!(WizardDemo => card)), state)
-                .title_args(|state: &WizardDemo| {
-                    let file = state.image.first().map(Upload::name).unwrap_or_default();
-                    Args::new()
-                        .with("file", file.to_owned())
-                        .with("uploaded", u8::from(!file.is_empty()))
-                })
-                .last_when("upload", |state: &WizardDemo| !state.way.is_empty())
-                .button(
-                    "caption",
-                    OwnButton::new("suggest", |state: &mut WizardDemo, cx| {
-                        state.caption = suggestion(state, cx);
-                    })
-                    .icon(font_awesome::WAND_MAGIC_SPARKLES),
-                )
-                .on_cancel(|state: &mut WizardDemo, cx| {
-                    cx.info(cx.text("card-cancelled").unwrap_or_default());
-                    start_card_again(state, cx);
-                    cx.add("notifications");
-                })
-                .on_finish(ready)
-                .with_children(wizard_view::Card {
-                    upload: Container::new(wizard_view::card::Upload {
-                        image: UploadField::new(bails::lens!(WizardDemo => image))
-                            .required()
-                            .max_size(IMAGE_MAX_SIZE)
-                            .types(&IMAGES),
-                    }),
-                    way: Container::new(wizard_view::card::Way {
-                        thumbnail: Picture.with_resource(IMAGE, image),
-                        choice: RadioChoice::new(bails::lens!(WizardDemo => way), |_: &WizardDemo| {
-                            WAYS.map(str::to_owned).to_vec()
-                        })
-                        .renderer(Labels("way-"))
-                        .required(),
-                    }),
-                    describe: Container::new(wizard_view::card::Describe {
-                        description: TextArea::new(bails::lens!(WizardDemo => description))
-                            .required()
-                            .max_length(500),
-                    })
-                    .visible_when(|state: &WizardDemo| state.way == "describe"),
-                    caption: Container::new(wizard_view::card::Caption {
-                        text: TextField::new(bails::lens!(WizardDemo => caption))
-                            .required()
-                            .max_length(80),
-                        position: RadioChoice::new(bails::lens!(WizardDemo => position), |_: &WizardDemo| {
-                            POSITIONS.map(str::to_owned).to_vec()
-                        })
-                        .renderer(Labels("position-"))
-                        .required(),
-                    })
-                    .visible_when(|state: &WizardDemo| state.way == "caption"),
-                    preview: Container::new(wizard_view::card::Preview {
-                        picture: Picture
-                            .with_resource(IMAGE, image)
-                            .set_attribute("alt", |state: &WizardDemo| {
-                                if state.way == "caption" {
-                                    state.caption.clone()
-                                } else {
-                                    state.description.clone()
-                                }
-                            }),
-                        text: Label::new(|state: &WizardDemo| state.caption.clone())
-                            .append_attribute(
-                                "class",
-                                |state: &WizardDemo| format!("wizard-demo__text--{}", state.position),
-                                " ",
-                            )
-                            .visible_when(|state: &WizardDemo| state.way == "caption"),
-                        description: Label::new(|state: &WizardDemo| state.description.clone())
-                            .visible_when(|state: &WizardDemo| state.way == "describe"),
-                    }),
-                }),
+            key: key_wizard!(state, key, Place::Page, wizard_view::Key),
+            open_key: Link::new(|state: &mut WizardDemo, cx| open(state, cx, false)),
+            key_dialog: in_dialog(bails::lens!(WizardDemo => key_dialog), false).with_children(
+                wizard_view::KeyDialog {
+                    wizard: key_wizard!(state, key_in_dialog, Place::Dialog, wizard_view::key_dialog::Wizard),
+                },
+            ),
+            card: card_wizard!(state, card, Place::Page, wizard_view::Card),
+            open_card: Link::new(|state: &mut WizardDemo, cx| open(state, cx, true)),
+            card_dialog: in_dialog(bails::lens!(WizardDemo => card_dialog), true).with_children(
+                wizard_view::CardDialog {
+                    wizard: card_wizard!(state, card_in_dialog, Place::Dialog, wizard_view::card_dialog::Wizard),
+                },
+            ),
         })
     }
 }
@@ -292,7 +383,6 @@ impl Page for WizardPage {
 fn styled(wizard: Wizard<WizardDemo>, state: &WizardDemo) -> Wizard<WizardDemo> {
     wizard
         .buttons(&WizardButton::ALL)
-        .title_level(4)
         .buttons_position(if state.buttons == "top" {
             ButtonsPosition::Top
         } else {
@@ -306,50 +396,98 @@ fn styled(wizard: Wizard<WizardDemo>, state: &WizardDemo) -> Wizard<WizardDemo> 
         })
 }
 
+/// The wizard at `place`: a title of level 4 in the page, in the parts of its dialog in one.
+fn placed(wizard: Wizard<WizardDemo>, place: Place) -> Wizard<WizardDemo> {
+    match place {
+        Place::Page => wizard.title_level(4),
+        Place::Dialog => wizard.in_dialog(),
+    }
+}
+
+/// The dialog of the key or of the card, named by its wizard's title; closed by the user, it cancels it.
+fn in_dialog<L: bails::Lens<WizardDemo, Target = DialogState>>(state: L, card: bool) -> Dialog<WizardDemo, L> {
+    let dialog = Place::Dialog.dialog(card).unwrap_or_default();
+    Dialog::new(state)
+        .size(DialogSize::Large)
+        .labelled_by(title_id(&format!("{dialog}:wizard")))
+        .on_close(move |state: &mut WizardDemo, cx| cancelled(state, cx, Place::Dialog, card))
+}
+
+/// Opens the key or the card in its dialog, in a wizard of its own, where the settings put its buttons and trail.
+fn open(state: &mut WizardDemo, cx: &mut EventContext<'_>, card: bool) {
+    if card {
+        state.card_in_dialog = Card::default();
+    } else {
+        state.key_in_dialog = Key::default();
+    }
+    let dialog = Place::Dialog.dialog(card).unwrap_or_default();
+    state.dialog_mut(card).open(cx, dialog);
+}
+
 fn restyled(_state: &mut WizardDemo, cx: &mut EventContext<'_>) {
     cx.add("key");
     cx.add("card");
 }
 
-fn route() -> impl Component<WizardDemo> {
-    Label::text("route", |state: &WizardDemo| {
-        Args::new().with("leads", state.walk().1.join(" → "))
+fn route(place: Place) -> impl Component<WizardDemo> {
+    Label::text("route", move |state: &WizardDemo| {
+        Args::new().with("leads", state.key(place).walk().1.join(" → "))
     })
 }
 
-fn identified(state: &mut WizardDemo, cx: &mut EventContext<'_>) {
-    if let Some(taxon) = state.walk().2 {
+/// Tells the key or the card at `place` was cancelled, and starts it again; in a dialog, closes it.
+fn cancelled(state: &mut WizardDemo, cx: &mut EventContext<'_>, place: Place, card: bool) {
+    let said = cx.text(if card { "card-cancelled" } else { "key-cancelled" });
+    cx.info(said.unwrap_or_default());
+    if card {
+        start_card_again(state, cx, place);
+    } else {
+        *state.key_mut(place) = Key::default();
+    }
+    done(state, cx, place, card);
+}
+
+fn identified(state: &mut WizardDemo, cx: &mut EventContext<'_>, place: Place) {
+    if let Some(taxon) = state.key(place).walk().2 {
         let name = cx.text(taxon).unwrap_or_else(|_| taxon.to_owned());
         let said = cx.text_with("identified", &Args::new().with("taxon", name));
         cx.success(said.unwrap_or_default());
     }
-    state.start_key();
-    cx.add("key");
-    cx.add("notifications");
+    *state.key_mut(place) = Key::default();
+    done(state, cx, place, false);
 }
 
-fn ready(state: &mut WizardDemo, cx: &mut EventContext<'_>) {
-    let file = state.image.first().map(Upload::name).unwrap_or_default();
-    let said = cx.text_with("ready", &Args::new().with("file", file.to_owned()));
+fn ready(state: &mut WizardDemo, cx: &mut EventContext<'_>, place: Place) {
+    let file = state.card(place).file().to_owned();
+    let said = cx.text_with("ready", &Args::new().with("file", file));
     cx.success(said.unwrap_or_default());
-    start_card_again(state, cx);
-    cx.add("card");
+    start_card_again(state, cx, place);
+    done(state, cx, place, true);
+}
+
+/// Shows the key or the card at `place` started again, and the notifications: in its dialog, closed.
+fn done(state: &mut WizardDemo, cx: &mut EventContext<'_>, place: Place, card: bool) {
+    match place.dialog(card) {
+        Some(dialog) if state.dialog_mut(card).is_open() => state.dialog_mut(card).close(cx, dialog),
+        Some(_) => {}
+        None => cx.add(if card { "card" } else { "key" }),
+    }
     cx.add("notifications");
 }
 
-/// Starts the card again, its image deleted from the uploads.
-fn start_card_again(state: &mut WizardDemo, cx: &EventContext<'_>) {
+/// Starts the card at `place` again, its image deleted from the uploads.
+fn start_card_again(state: &mut WizardDemo, cx: &EventContext<'_>, place: Place) {
+    let card = std::mem::take(state.card_mut(place));
     if let Some(uploads) = cx.extension::<Uploads>() {
-        for image in &state.image {
+        for image in &card.image {
             let _ = uploads.delete(image);
         }
     }
-    state.start_card();
 }
 
 /// A text from what is known of the card's image: its name, its size in pixels and the day.
-fn suggestion(state: &WizardDemo, cx: &EventContext<'_>) -> String {
-    let Some(image) = state.image.first() else {
+fn suggestion(card: &Card, cx: &EventContext<'_>) -> String {
+    let Some(image) = card.image.first() else {
         return String::new();
     };
     let name = image.name();
@@ -436,10 +574,15 @@ impl Component<WizardDemo> for Picture {
     }
 }
 
+/// The image of the card at `place`, which its resource [`IMAGE`] gives.
+fn picture(place: Place) -> impl ComponentExt<WizardDemo> {
+    Picture.with_resource(IMAGE, move |_, state: &mut WizardDemo, cx| image(state.card(place), cx))
+}
+
 /// The card's image, from the uploads, of a type it takes.
-fn image(_params: &Params, state: &mut WizardDemo, cx: &ResourceContext<'_>) -> Result<Answer> {
+fn image(card: &Card, cx: &ResourceContext<'_>) -> Result<Answer> {
     let missing = || Error::new(ErrorKind::NotFound, "the card has no image");
-    let image = state.image.first().ok_or_else(missing)?;
+    let image = card.image.first().ok_or_else(missing)?;
     let kind = IMAGES
         .into_iter()
         .find(|kind| kind.mime() == image.content_type())

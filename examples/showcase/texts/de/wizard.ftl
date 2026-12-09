@@ -70,6 +70,7 @@ trail-in = Anstelle des Titels
 trail-below = Unter dem Titel
 key-cancelled = Die Bestimmung wurde abgebrochen.
 card-cancelled = Die Karte wurde abgebrochen.
+in-dialog = In einem Dialog öffnen
 suggest = Text vorschlagen
 suggestion = { $name } · { $width } × { $height } px · { DATETIME($day, dateStyle: "long") }
 suggestion-no-size = { $name } · { DATETIME($day, dateStyle: "long") }

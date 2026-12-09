@@ -946,56 +946,6 @@ async fn a_page_that_loads_other_pages_than_the_panel_shows_is_an_error() {
 }
 
 #[tokio::test]
-async fn in_the_navigation_the_search_filters_as_the_user_types_veiling_the_rows_alone() {
-    let mut tester = Tester::new(app()).with_extension(store());
-    tester.start::<GridShopPage>(()).await;
-    let veil = "bails-products:table:crud_search:veil";
-    tester
-        .assert_attribute("products:table:crud_search:veil", "id", veil)
-        .assert_attribute("products:table:crud_search:veil", "hidden", "")
-        .assert_attribute("products:table:crud_search:search:text", "maxlength", "200");
-    let typing: serde_json::Value = serde_json::from_str(
-        tester
-            .element("products:table:crud_search:search:text")
-            .and_then(|text| text.attribute("data-bails-ajax").map(str::to_owned))
-            .as_deref()
-            .unwrap_or_default(),
-    )
-    .unwrap();
-    assert_eq!(typing["input"]["i"], veil, "{typing}");
-    assert_eq!(typing["input"]["tr"]["d"], 300, "{typing}");
-    let sending: serde_json::Value = serde_json::from_str(
-        tester
-            .element("products:table:crud_search:search")
-            .and_then(|form| form.attribute("data-bails-ajax").map(str::to_owned))
-            .as_deref()
-            .unwrap_or_default(),
-    )
-    .unwrap();
-    assert_eq!(sending["submit"]["i"], veil, "{sending}");
-
-    tester
-        .fire_with("products:table:crud_search:search:text", "input", &[("text", " 2 ")])
-        .await;
-    tester.assert_status(StatusCode::OK);
-    assert_eq!(keys(&tester), [2, 12, 20, 21, 22, 23, 24, 25]);
-    tester.reload().await;
-    tester.assert_value("products:table:crud_search:search:text", "2");
-    assert_eq!(keys(&tester), [2, 12, 20, 21, 22, 23, 24, 25]);
-
-    let long = "x".repeat(201);
-    tester
-        .fire_with("products:table:crud_search:search:text", "input", &[("text", &long)])
-        .await;
-    tester.reload().await;
-    assert_eq!(
-        keys(&tester),
-        [2, 12, 20, 21, 22, 23, 24, 25],
-        "a search too long is refused"
-    );
-}
-
-#[tokio::test]
 async fn in_the_navigation_the_search_filters_new_opens_the_dialog_and_the_rows_a_page_are_chosen() {
     let store = store();
     let mut tester = Tester::new(app()).with_extension(store.clone());

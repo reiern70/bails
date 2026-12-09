@@ -149,15 +149,24 @@ const LINK: &str = "link";
 #[bails::template("wizard.html")]
 struct WizardView;
 
-/// The markup of the wizard's form, its buttons at `position`.
-fn form_markup(position: ButtonsPosition) -> &'static Markup {
-    let id = match position {
-        ButtonsPosition::Bottom => FORM,
-        ButtonsPosition::Top => "form_top",
+/// The markup of the wizard's form, its buttons at `position`, in the parts of a dialog or not.
+fn form_markup(position: ButtonsPosition, dialog: bool) -> &'static Markup {
+    let id = match (position, dialog) {
+        (ButtonsPosition::Bottom, false) => FORM,
+        (ButtonsPosition::Top, false) => "form_top",
+        (ButtonsPosition::Bottom, true) => "form_dialog",
+        (ButtonsPosition::Top, true) => "form_dialog_top",
     };
-    WizardView::<(), ()>::markup()
+    WizardView::<(), (), (), ()>::markup()
         .find(id)
         .expect("wizard.html has the form")
+}
+
+/// The `id` of the title of the wizard at path `wizard`, which names the [`Dialog`](crate::Dialog) it is in
+/// ([`Wizard::in_dialog`]): `Dialog::labelled_by(title_id("edit:wizard"))`.
+pub fn title_id(wizard: &str) -> String {
+    let sep = ComponentPath::SEPARATOR;
+    format!("{}{wizard}{sep}{FORM}{sep}{TITLE}", ComponentPath::MARKUP_ID_PREFIX)
 }
 
 /// What the wizard keeps in the page state: the step shown, and the input of the steps the user went back from.
@@ -304,6 +313,7 @@ pub struct Wizard<S, C = ()> {
     position: ButtonsPosition,
     trail: TrailPosition,
     title_level: u8,
+    dialog: bool,
     title_args: Option<TitleArgs<S>>,
     last_when: Vec<(Cow<'static, str>, Condition<S>)>,
     own: Vec<(Cow<'static, str>, OwnButton<S>)>,
@@ -327,6 +337,7 @@ impl<S> Wizard<S> {
             position: ButtonsPosition::Bottom,
             trail: TrailPosition::None,
             title_level: 2,
+            dialog: false,
             title_args: None,
             last_when: Vec::new(),
             own: Vec::new(),
@@ -348,6 +359,7 @@ impl<S, C> Wizard<S, C> {
             position: self.position,
             trail: self.trail,
             title_level: self.title_level,
+            dialog: self.dialog,
             title_args: self.title_args,
             last_when: self.last_when,
             own: self.own,
@@ -408,6 +420,18 @@ impl<S, C> Wizard<S, C> {
     /// The same wizard, whose step title is a heading of level `level`, from 1 to 6; 2 by default.
     pub fn title_level(mut self, level: u8) -> Self {
         self.title_level = level.clamp(1, 6);
+        self
+    }
+
+    /// The same wizard, laid out in the parts of the [`Dialog`](crate::Dialog) it is the content of, in a
+    /// `<bails:container>`, so that its form is the dialog's: the title, a heading of level 1 unless
+    /// [`title_level`](Self::title_level) says otherwise, and the trail in the dialog's header, which drags and folds it,
+    /// with its cross; the step in its body; the buttons in its footer, or between the header and the body. Cancel
+    /// closes the dialog as its cross does, and runs [`on_cancel`](Self::on_cancel) without the client; past the first
+    /// step the form says it holds what was entered (`data-modified`). [`title_id`] names the dialog.
+    pub fn in_dialog(mut self) -> Self {
+        self.dialog = true;
+        self.title_level = 1;
         self
     }
 
@@ -597,9 +621,10 @@ fn above(path: &ComponentPath, up: usize) -> Option<ComponentPath> {
     Some(path)
 }
 
-/// Updates the wizard whose form is at `form`, the focus on the title of its step.
-fn update(cx: &mut EventContext<'_>, form: &ComponentPath) {
-    if let Some(path) = form.parent() {
+/// Updates the wizard whose form is at `form`, the focus on the title of its step: in a dialog, where the wizard has no
+/// element of its own, the component around it, the dialog.
+fn update(cx: &mut EventContext<'_>, form: &ComponentPath, dialog: bool) {
+    if let Some(path) = above(form, if dialog { 2 } else { 1 }) {
         cx.add(&path);
     }
     if let Ok(title) = form.child(TITLE) {
@@ -609,13 +634,15 @@ fn update(cx: &mut EventContext<'_>, form: &ComponentPath) {
 
 impl<S: Send + Sync, C: Children<S>> Component<S> for Wizard<S, C> {
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
-        if !markup.has_body() || cx.markup_id(markup).is_none() {
+        if !markup.has_body() || markup.has_tag() == self.dialog || (!self.dialog && cx.markup_id(markup).is_none()) {
+            let needs = if self.dialog {
+                "a Wizard in a dialog needs a `<bails:container>` with a body"
+            } else {
+                "a Wizard needs an element of its own with a body"
+            };
             return Err(Error::new(
                 ErrorKind::Internal,
-                format!(
-                    "a Wizard needs an element of its own with a body, at {}",
-                    markup.location()
-                ),
+                format!("{needs}, at {}", markup.location()),
             ));
         }
         if let Some((_, button)) = self
@@ -633,24 +660,28 @@ impl<S: Send + Sync, C: Children<S>> Component<S> for Wizard<S, C> {
             ));
         }
         let texts = self.texts(markup, state, cx)?;
-        cx.append_attribute("class", "antilia-wizard-host", " ");
-        cx.open_tag(markup);
+        if !self.dialog {
+            cx.append_attribute("class", "antilia-wizard-host", " ");
+            cx.open_tag(markup);
+        }
         let form = WizardForm::new(self, markup, texts);
-        cx.render_child(FORM, &form, form_markup(self.position), state)?;
-        cx.close_tag(markup);
+        cx.render_child(FORM, &form, form_markup(self.position, self.dialog), state)?;
+        if !self.dialog {
+            cx.close_tag(markup);
+        }
         Ok(())
     }
 
-    /// Each step renders the wizard again (#140).
+    /// Each step renders the wizard again (#140), or the dialog around it.
     fn has_markup_id(&self) -> bool {
-        true
+        !self.dialog
     }
 
     fn child<'a>(&'a self, markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
         (id == FORM).then(|| {
             Child::owned(
                 Box::new(WizardForm::new(self, markup, Texts::default())),
-                form_markup(self.position),
+                form_markup(self.position, self.dialog),
             )
         })
     }
@@ -662,7 +693,7 @@ impl<S: Send + Sync, C: Children<S>> Component<S> for Wizard<S, C> {
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
         let form = WizardForm::new(self, markup, Texts::default());
-        visit(FORM, Child::borrowed(&form, form_markup(self.position)))
+        visit(FORM, Child::borrowed(&form, form_markup(self.position, self.dialog)))
     }
 
     /// Gives the widgets inside it its own look, if it has one (#301).
@@ -755,6 +786,14 @@ impl<'a, S, C: Children<S>> WizardForm<'a, S, C> {
 
 impl<S: Send + Sync, C: Children<S>> Component<S> for WizardForm<'_, S, C> {
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        if self.wizard.dialog
+            && self
+                .wizard
+                .place(self.steps, state)
+                .is_some_and(|(current, _)| current > 0)
+        {
+            cx.set_attribute("data-modified", "true");
+        }
         self.form.render(markup, state, cx)
     }
 
@@ -993,7 +1032,7 @@ impl<'a, S, C: Children<S>> Crumb<'a, S, C> {
             // The link's path is `<wizard>:form:<trail>:crumb:<key>:link`.
             Ok(()) => {
                 if let Some(form) = above(cx.path(), 4) {
-                    update(cx, &form);
+                    update(cx, &form, wizard.dialog);
                 }
             }
             Err(error) => cx.error(error.to_string()),
@@ -1278,7 +1317,7 @@ impl<S, C: Children<S>> Button<'_, S, C> {
                 return Ok(());
             }
         }
-        update(cx, &form);
+        update(cx, &form, self.wizard.dialog);
         Ok(())
     }
 }
@@ -1382,7 +1421,7 @@ impl<S, C: Children<S>> Submitter<S> for OwnButtonView<'_, S, C> {
         (self.button.handler)(state, cx);
         // The button's path is `<wizard>:form:own:<key>`.
         if let Some(form) = above(cx.path(), 2) {
-            update(cx, &form);
+            update(cx, &form, self.wizard.dialog);
         }
     }
 }
@@ -1431,12 +1470,15 @@ mod tests {
 
     #[test]
     fn the_wizard_s_forms_have_their_parts() {
-        let parts = |position| -> Vec<&str> { form_markup(position).children().map(Markup::id).collect() };
+        let parts =
+            |position, dialog| -> Vec<&str> { form_markup(position, dialog).children().map(Markup::id).collect() };
         let buttons = ["cancel", OWN, "first", "previous", "next", "last", "finish"];
         let head = ["default", "before", TITLE, "after"];
         let bottom: Vec<&str> = head.into_iter().chain(["feedback", BODY]).chain(buttons).collect();
         let top: Vec<&str> = head.into_iter().chain(buttons).chain(["feedback", BODY]).collect();
-        assert_eq!(parts(ButtonsPosition::Bottom), bottom);
-        assert_eq!(parts(ButtonsPosition::Top), top);
+        for dialog in [false, true] {
+            assert_eq!(parts(ButtonsPosition::Bottom, dialog), bottom);
+            assert_eq!(parts(ButtonsPosition::Top, dialog), top);
+        }
     }
 }

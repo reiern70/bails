@@ -1,9 +1,9 @@
 //! Master and Detail, `/master-detail`: the countries the users live in, on the data table of templates, and the users
-//! of the country selected there, or all of them, in Bails' own table.
+//! of the country chosen there, or all of them, in Bails' own table.
 
 use antilia_widgets::Dropdown;
 use antilia_widgets::fields;
-use antilia_widgets::table::{AntiliaTable, Column, Reading, Selection, TableData, TableState};
+use antilia_widgets::table::{AntiliaTable, Column, Reading, TableData, TableState};
 use bails::data::{DataProvider, Query};
 use bails::table::{DataTable, PropertyColumn, TableRows, Toolbar};
 use bails::{
@@ -181,21 +181,16 @@ impl DataProvider for Residents {
 }
 
 impl MasterDetail {
-    /// Shows the users of the country selected, or all of them when none is.
-    fn selected(&mut self, cx: &mut EventContext<'_>) {
-        let chosen = self.countries.selected().first().cloned().unwrap_or_default();
-        self.users.set_filter(chosen);
-        cx.add("tables");
-    }
-
-    /// Selects `country`, or none when it was the one selected: the choice of a browser without JavaScript, whose
-    /// table selects no row.
+    /// Shows the users of `country`, or all of them when it was the one chosen.
     fn choose(&mut self, country: &Country, cx: &mut EventContext<'_>) {
-        self.countries.clear_selection();
-        if !country.chosen {
-            self.countries.select(&country.code);
-        }
-        self.selected(cx);
+        let chosen = if country.chosen {
+            String::new()
+        } else {
+            country.code.clone()
+        };
+        self.users.set_filter(chosen);
+        self.users.set_page(0);
+        cx.add("tables");
     }
 }
 
@@ -263,8 +258,6 @@ impl DataPage for MasterDetailPage {
                     code: Column::new(fields!(Country: code)).header("master-detail-code"),
                     users: Column::new(fields!(Country: users)).header("master-detail-count"),
                 })
-                .selection(Selection::One)
-                .on_selection(|page: &mut View, cx| page.selected(cx))
                 .action("choose", |page: &mut View, country: &Country, cx| {
                     page.choose(country, cx)
                 }),
