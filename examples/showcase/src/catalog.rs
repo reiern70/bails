@@ -226,7 +226,7 @@ impl Demo {
             "modal-dialog" => 3,
             "double-submit" => 3,
             "resizable" => 2,
-            "code-editor" => 2,
+            "code-editor" => 5,
             "rich-text-editor" => 3,
             "desktop" => 5,
             "tabs" => 3,

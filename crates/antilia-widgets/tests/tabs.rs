@@ -775,7 +775,7 @@ const WRITTEN: [(&str, &str, &str, Option<&str>); 4] = [
 /// The states of the contract the module makes in the browser.
 const MODULE_STATES: [&str; 3] = ["loading", "overflowing", "menu-open"];
 
-/// The states Bails does not write yet: icons, marks of changes, actions and tabs closed (#286).
+/// The states Bails does not write yet: the icons and the actions of tabs (#286).
 const NOT_YET: [&str; 2] = ["editing", "closed"];
 
 /// The element of the tabs.

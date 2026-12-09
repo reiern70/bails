@@ -114,6 +114,10 @@
 //! [`TabsAt::remove`]. A tab the handler closed is taken out of the browser; the tab after it is chosen there if it was
 //! the one chosen.
 //!
+//! Such a tab has a mark of changes not saved, which the module shows while its panel has them: a field in it the user
+//! changed, or an element in it whose `data-modified` says so, as a [`CodeEditor`](crate::CodeEditor) with a text
+//! [saved](crate::CodeEditor::saved) does. Its name is the widget text `antilia-tabs-modified`.
+//!
 //! # In the browser
 //!
 //! Each tab is a link to the page at it, and so is each entry of the menu of all tabs, which the server writes after
@@ -192,6 +196,9 @@ const ALL_TABS_TEXT: &str = "antilia-tabs-all";
 const CLOSE_TEXT: &str = "antilia-tabs-close";
 const CLOSE_TAB_TEXT: &str = "antilia-tabs-close-tab";
 
+/// The name of the mark of a tab whose panel has changes not saved.
+const MODIFIED_TEXT: &str = "antilia-tabs-modified";
+
 /// The attribute of the tabs' element, which the module starts.
 const HOST: &str = "data-antilia-tabs";
 
@@ -205,6 +212,9 @@ const CURRENT_CLASSES: &str = "data-current-classes";
 /// The class of the menu of all tabs, and of its button, which no look changes.
 const OVERFLOW: &str = "antilia-tabs-overflow";
 const OVERFLOW_BUTTON: &str = "antilia-tabs-overflow-button";
+
+/// The class of the mark of changes not saved of an entry of the menu of all tabs.
+const OVERFLOW_MARK: &str = "antilia-tabs-overflow-mark";
 
 /// The child of the tabs that is their list of tabs, with the menu of all tabs: no template id begins with `-`.
 const LIST: &str = "-list";
@@ -867,6 +877,11 @@ impl<S, C: Children<S>> Component<S> for List<'_, S, C> {
         } else {
             String::new()
         };
+        let modified = if written.iter().any(|tab| tab.close.is_some()) {
+            cx.text(MODIFIED_TEXT)?
+        } else {
+            String::new()
+        };
         let list = Tabbed {
             id: &id,
             list: &cx.path().markup_id(),
@@ -875,6 +890,7 @@ impl<S, C: Children<S>> Component<S> for List<'_, S, C> {
             tabs: &written,
             all: &all,
             close: &close,
+            modified: &modified,
         };
         let mut parts = vec![Part::TABS_LIST];
         parts.extend(tabs.design.list_part());
@@ -919,6 +935,8 @@ struct Tabbed<'a> {
     all: &'a str,
     /// The title of the buttons that close a tab.
     close: &'a str,
+    /// The name of the mark of a tab whose panel has changes not saved.
+    modified: &'a str,
 }
 
 impl Tabbed<'_> {
@@ -951,7 +969,11 @@ impl Tabbed<'_> {
             out.attribute("class", &antilia.classes(&[Part::TAB_TITLE]));
             out.markup(">");
             out.text(&tab.title);
-            out.markup("</span></a>");
+            out.markup("</span>");
+            if tab.close.is_some() {
+                self.write_mark(out, &antilia.classes(&[Part::TAB_MARK]));
+            }
+            out.markup("</a>");
             if let Some(label) = &tab.close {
                 out.markup("<button type=\"button\"");
                 out.attribute("class", &antilia.classes(&[Part::TAB_CLOSE]));
@@ -1049,9 +1071,23 @@ impl Tabbed<'_> {
             out.attribute("class", &antilia.classes(&[Part::MENU_LABEL]));
             out.markup(">");
             out.text(&tab.title);
-            out.markup("</span></a></li>");
+            out.markup("</span>");
+            if tab.close.is_some() {
+                self.write_mark(out, OVERFLOW_MARK);
+            }
+            out.markup("</a></li>");
         }
         out.markup("</ul></li></ul>");
+    }
+
+    /// Writes the mark of changes not saved of a tab that closes, hidden until the module sees changes in its panel.
+    fn write_mark(&self, out: &mut HtmlWriter, class: &str) {
+        out.markup("<span");
+        out.attribute("class", class);
+        out.markup(" role=\"img\"");
+        out.attribute("title", self.modified);
+        out.attribute("aria-label", self.modified);
+        out.markup(" hidden></span>");
     }
 }
 

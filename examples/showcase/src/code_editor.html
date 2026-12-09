@@ -29,6 +29,54 @@
 </form>
 <p bails:id="known" class="code-editor-demo__status">The server knows: Order.java.</p>
 </section>
+<section bails:id="notes_case">
+<form bails:id="notes_form" class="code-editor-demo__notes">
+<div class="code-editor-demo__actions">
+<span bails:id="notes_name" class="code-editor-demo__name">CHANGES.md</span>
+<button type="submit" bails:id="save" class="ant-button ant-button--primary ant-button--small"><bails:message key="save">Save</bails:message></button>
+<button type="button" bails:id="toggle_preview" class="ant-button ant-button--secondary ant-button--small" aria-controls="code-editor-notes-preview">Hide the preview</button>
+<label class="code-editor-demo__control"><input type="checkbox" bails:id="in_step"> <bails:message key="in-step">Keep the preview in step</bails:message></label>
+</div>
+<div bails:id="split" class="code-editor-demo__split">
+<div bails:id="editor" class="code-editor-demo__pane"></div>
+<div bails:id="preview_pane" id="code-editor-notes-preview" class="code-editor-demo__pane"><div bails:id="preview"></div></div>
+</div>
+</form>
+<p bails:id="notes_status" class="code-editor-demo__status" role="status">Type on the left, and the preview follows; the server keeps the notes and how they show.</p>
+</section>
+<section bails:id="files_case">
+<div bails:id="files" class="code-editor-demo__files">
+<div bails:id="file">
+<form bails:id="form" class="code-editor-demo__file">
+<div bails:id="editor"></div>
+<div><button type="submit" bails:id="save" class="ant-button ant-button--primary ant-button--small"><bails:message key="save">Save</bails:message></button></div>
+</form>
+</div>
+</div>
+<p bails:id="files_status" class="code-editor-demo__status" role="status">Edit a file and its tab is marked; Ctrl+S or Save saves it; closing one with changes asks first.</p>
+<div bails:id="closing_dialog">
+<div class="modal-dialog-header">
+<h1 id="code-editor-closing-title" class="modal-dialog-title" bails:id="title">Close Order.java?</h1>
+<button type="button" class="modal-dialog-close">×</button>
+</div>
+<div class="modal-dialog-body"><p bails:id="question">The changes in Order.java are not saved. Close the tab and lose them?</p></div>
+<div class="modal-dialog-footer"><button type="button" class="ant-button ant-button--small" data-modal-close><bails:message key="keep">Keep it open</bails:message></button> <button type="button" class="ant-button ant-button--primary ant-button--small" bails:id="discard"><bails:message key="discard">Close and lose them</bails:message></button></div>
+</div>
+</section>
+<section bails:id="json_case">
+<form bails:id="json_controls" class="code-editor-demo__controls">
+<label class="code-editor-demo__control"><input type="checkbox" bails:id="save_on_blur"> <bails:message key="save-on-blur">Save as you leave the editor</bails:message></label>
+<label class="code-editor-demo__control"><input type="checkbox" bails:id="read_only"> <bails:message key="read-only">Read only</bails:message></label>
+</form>
+<form bails:id="json_form" class="code-editor-demo__editor">
+<label bails:id="name" for="code-editor-settings-text" class="code-editor-demo__name">settings.json</label>
+<div bails:id="editor" id="code-editor-settings"></div>
+<div class="code-editor-demo__actions">
+<button type="submit" bails:id="save" class="ant-button ant-button--primary ant-button--small"><bails:message key="save">Save</bails:message></button>
+<span bails:id="json_status" class="code-editor-demo__heard" role="status">Change the JSON and leave the editor: the server checks it and saves it when it is well formed.</span>
+</div>
+</form>
+</section>
 </div>
 </div>
 </bails:extend>

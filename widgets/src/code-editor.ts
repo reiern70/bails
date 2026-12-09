@@ -1,6 +1,8 @@
 /*
  * The code editors of antilia-widgets in the browser (#421): CodeMirror 6 in place of each editor's <textarea>, which
- * keeps the text for its form, and the text and the view sent to the server as the user works.
+ * keeps the text for its form, and the text and the view sent to the server as the user works; whether the text has
+ * changes not saved, as data-modified on the editor's element, and the errors the server found in it. And the previews
+ * of Markdown, the text of an editor or the server's as a page shows it, never parsing HTML.
  */
 
 import {
@@ -22,6 +24,7 @@ import {
 	highlightActiveLineGutter,
 	highlightSelectionMatches,
 	highlightSpecialChars,
+	highlightTree,
 	history,
 	historyKeymap,
 	indentOnInput,
@@ -33,13 +36,17 @@ import {
 	keymap,
 	lineNumbers,
 	markdown,
+	markdownLanguage,
 	placeholder,
 	rectangularSelection,
 	search,
 	searchKeymap,
+	setDiagnostics,
+	showPanel,
 	StreamLanguage,
 	syntaxHighlighting
 } from 'codemirror';
+import type { Diagnostic, Parser, SyntaxNode } from 'codemirror';
 
 declare global {
 	interface Window {
@@ -69,6 +76,36 @@ const MOST_RANGES = 100;
 /** The most pixels of a scroll the server takes. */
 const MOST_SCROLL = 10_000_000;
 
+/** The attribute of an editor's key, the markup id of its path, which the server's calls and the previews name. */
+const KEY_ATTRIBUTE = 'data-antilia-code-key';
+
+/** The attribute of the text last saved, which the server writes while the text differs from it. */
+const SAVED_ATTRIBUTE = 'data-antilia-code-saved';
+
+/** The attribute of whether the text has changes not saved, which the tabs read. */
+const MODIFIED_ATTRIBUTE = 'data-modified';
+
+/** The attribute of the errors the server found in the text, as JSON: `[[from, to, message], …]`. */
+const ERRORS_ATTRIBUTE = 'data-antilia-code-errors';
+
+/** The function the server calls once it saved an editor's text: `(id, text)`. */
+const SAVED_CALL = 'antilia-code-editor-saved';
+
+/** The function the server calls with the errors it found in an editor's text: `(id, [[from, to, message], …])`. */
+const ERRORS_CALL = 'antilia-code-editor-errors';
+
+/** The longest key of an editor. */
+const MOST_KEY = 256;
+
+/** The most errors an editor lists. */
+const MOST_ERRORS = 100;
+
+/** The most characters of an error's message. */
+const MOST_MESSAGE = 500;
+
+/** The class of an editor whose text has errors. */
+const INVALID = 'antilia-code-editor-invalid';
+
 interface Options {
 	language: string;
 	lineNumbers: boolean;
@@ -78,6 +115,7 @@ interface Options {
 	wrap: boolean;
 	tabSize: number;
 	disabled: boolean;
+	saveOnBlur: boolean;
 	placeholder: string | null;
 	label: string | null;
 	phrases: Record<string, string>;
@@ -90,15 +128,34 @@ interface Shown {
 	left: number;
 }
 
+interface Update {
+	docChanged: boolean;
+	selectionSet: boolean;
+	state: EditorState;
+	changes: { mapPos(position: number, assoc?: number): number };
+}
+
+interface Problem {
+	from: number;
+	to: number;
+	message: string;
+}
+
 interface Editor {
 	view: EditorView;
 	area: HTMLTextAreaElement;
 	language: Compartment;
+	/** The bar of the errors along the bottom, and the attributes of the text while it has errors. */
+	invalid: Compartment;
 	options: Options;
 	/** The text the server last heard. */
 	text: string;
 	/** The view the server last heard, as its fields. */
 	sent: string;
+	/** The text last saved, when the server tells it. */
+	saved: string | null;
+	/** The errors shown. */
+	errors: Problem[];
 	timer: number;
 	focused: boolean;
 }
@@ -137,18 +194,26 @@ const THEME = EditorView.theme({
 		backgroundColor: 'var(--antilia-code-editor-panel-button)',
 		border: 'none',
 		color: 'inherit'
-	}
+	},
+	'.cm-lintRange-error': {
+		backgroundImage: 'none',
+		textDecoration: 'underline wavy var(--antilia-code-editor-invalid)',
+		textDecorationSkipInk: 'none'
+	},
+	'.cm-lintPoint-error:after': { borderBottomColor: 'var(--antilia-code-editor-invalid)' }
 });
 
-function parsed(element: Element, attribute: string): Record<string, unknown> | null {
+function jsonOf(element: Element, attribute: string): unknown {
 	try {
-		const value: unknown = JSON.parse(element.getAttribute(attribute) ?? '');
-		return typeof value === 'object' && value !== null && !Array.isArray(value)
-			? (value as Record<string, unknown>)
-			: null;
+		return JSON.parse(element.getAttribute(attribute) ?? '');
 	} catch {
 		return null;
 	}
+}
+
+function parsed(element: Element, attribute: string): Record<string, unknown> | null {
+	const value = jsonOf(element, attribute);
+	return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 }
 
 function optionsOf(host: HTMLElement): Options | null {
@@ -179,6 +244,7 @@ function optionsOf(host: HTMLElement): Options | null {
 		wrap: flag('wrap', false),
 		tabSize: typeof tab === 'number' && Number.isInteger(tab) && tab >= 1 && tab <= 16 ? tab : 4,
 		disabled: flag('disabled', false),
+		saveOnBlur: flag('saveOnBlur', false),
 		placeholder: text('placeholder'),
 		label: text('label'),
 		phrases
@@ -216,7 +282,7 @@ function grammar(name: string): unknown {
 		case 'json':
 			return json();
 		case 'markdown':
-			return markdown({ codeLanguages: (info: string) => fenced(info) });
+			return markdown({ base: markdownLanguage, codeLanguages: (info: string) => fenced(info) });
 		default: {
 			const parser = window.antiliaCodeLanguages?.get(name);
 			return typeof parser === 'object' && parser !== null && typeof (parser as { token?: unknown }).token === 'function'
@@ -296,6 +362,104 @@ function nameOf(area: HTMLTextAreaElement, options: Options): string {
 		.join(' ');
 }
 
+/** The errors the server sent, within a text of `length`: at most MOST_ERRORS, their messages cut. */
+function problemsOf(raw: unknown, length: number): Problem[] {
+	if (!Array.isArray(raw)) {
+		return [];
+	}
+	const offset = (value: unknown): number =>
+		typeof value === 'number' && Number.isInteger(value) ? Math.min(Math.max(value, 0), length) : 0;
+	return raw
+		.slice(0, MOST_ERRORS)
+		.filter((each): each is unknown[] => Array.isArray(each) && each.length === 3 && typeof each[2] === 'string')
+		.map((each) => {
+			const from = offset(each[0]);
+			return { from, to: Math.max(from, offset(each[1])), message: (each[2] as string).slice(0, MOST_MESSAGE) };
+		});
+}
+
+/** The bar along the editor's bottom that lists its errors, each a button that selects where it is. */
+function errorsPanel(host: HTMLElement, editor: Editor): (view: EditorView) => { dom: HTMLElement; top: boolean } {
+	return (view) => {
+		const dom = document.createElement('div');
+		dom.className = 'antilia-code-editor-errors';
+		dom.id = `${host.id}-errors`;
+		dom.setAttribute('role', 'group');
+		dom.setAttribute('aria-label', editor.options.phrases['Errors in the text'] ?? 'Errors in the text');
+		for (const problem of editor.errors) {
+			const button = document.createElement('button');
+			button.type = 'button';
+			button.className = 'antilia-code-editor-error';
+			button.textContent = problem.message;
+			button.addEventListener('click', () => {
+				view.dispatch({ selection: { anchor: problem.from, head: problem.to }, scrollIntoView: true });
+				view.focus();
+			});
+			dom.append(button);
+		}
+		return { dom, top: false };
+	};
+}
+
+/** Shows `errors` in the editor: each underlined where it is and listed in a bar along its bottom; none, no bar. */
+function showErrors(host: HTMLElement, editor: Editor, errors: Problem[]): void {
+	const length = editor.view.state.doc.length;
+	editor.errors = errors.map((error) => ({
+		from: Math.min(error.from, length),
+		to: Math.min(error.to, length),
+		message: error.message
+	}));
+	const invalid = editor.errors.length > 0;
+	host.classList.toggle(INVALID, invalid);
+	const diagnostics: Diagnostic[] = editor.errors.map((error) => ({ ...error, severity: 'error' }));
+	const effects = [
+		editor.invalid.reconfigure(
+			invalid
+				? [
+						showPanel.of(errorsPanel(host, editor)),
+						EditorView.contentAttributes.of({ 'aria-invalid': 'true', 'aria-describedby': `${host.id}-errors` })
+					]
+				: []
+		),
+		setDiagnostics(editor.view.state, diagnostics).effects
+	].flat();
+	editor.view.dispatch({ effects });
+}
+
+/** Tells whether the text has changes not saved, as data-modified on the editor's element, when the server tracks it. */
+function showModified(host: HTMLElement, editor: Editor): void {
+	if (editor.saved !== null) {
+		host.setAttribute(MODIFIED_ATTRIBUTE, String(editor.view.state.doc.toString() !== editor.saved));
+	}
+}
+
+/** The element of the editor whose key is `key`, drawn or not yet. */
+function hostByKey(key: unknown): HTMLElement | null {
+	return typeof key === 'string' && key !== '' && key.length <= MOST_KEY
+		? document.querySelector<HTMLElement>(`${HOST}[${KEY_ATTRIBUTE}="${CSS.escape(key)}"]`)
+		: null;
+}
+
+/** The server saved the text of the editor `key`, which it gives. */
+function savedCall(key: unknown, text: unknown): void {
+	const host = hostByKey(key);
+	const editor = host && editors.get(host);
+	if (host && editor && typeof text === 'string') {
+		editor.saved = text;
+		showModified(host, editor);
+		editor.area.dispatchEvent(new Event('input', { bubbles: true }));
+	}
+}
+
+/** The server found `errors` in the text of the editor `key`; none takes the errors shown away. */
+function errorsCall(key: unknown, errors: unknown): void {
+	const host = hostByKey(key);
+	const editor = host && editors.get(host);
+	if (host && editor) {
+		showErrors(host, editor, problemsOf(errors, editor.view.state.doc.length));
+	}
+}
+
 function draw(host: HTMLElement): void {
 	if (editors.has(host)) {
 		return;
@@ -310,9 +474,11 @@ function draw(host: HTMLElement): void {
 	const writable = options.selectable && !options.readOnly && !options.disabled;
 	const most = area.maxLength > 0 ? area.maxLength : Number.MAX_SAFE_INTEGER;
 	const language = new Compartment();
+	const invalid = new Compartment();
 	const name = nameOf(area, options);
 	const extensions: unknown[] = [
 		language.of(grammar(options.language)),
+		invalid.of([]),
 		history(),
 		drawSelection(),
 		dropCursor(),
@@ -344,12 +510,23 @@ function draw(host: HTMLElement): void {
 			...foldKeymap,
 			indentWithTab
 		]),
-		EditorView.updateListener.of((update: { docChanged: boolean; selectionSet: boolean; state: EditorState }) => {
+		EditorView.updateListener.of((update: Update) => {
+			const editor = editors.get(host);
 			if (update.docChanged) {
 				area.value = update.state.doc.toString();
+				if (editor) {
+					editor.errors = editor.errors.map((error) => ({
+						from: update.changes.mapPos(error.from, 1),
+						to: update.changes.mapPos(error.to, -1),
+						message: error.message
+					}));
+					showModified(host, editor);
+				}
+				area.dispatchEvent(new Event('input', { bubbles: true }));
 			}
 			if (update.docChanged || update.selectionSet) {
 				later(host);
+				previewsFollow(host, update.docChanged);
 			}
 		})
 	];
@@ -386,15 +563,41 @@ function draw(host: HTMLElement): void {
 	area.tabIndex = -1;
 	area.setAttribute('aria-hidden', 'true');
 	host.classList.add(DRAWN);
-	const editor: Editor = { view, area, language, options, text, sent: '', timer: 0, focused: false };
+	const saved = host.getAttribute(SAVED_ATTRIBUTE) ?? (host.hasAttribute(MODIFIED_ATTRIBUTE) ? text : null);
+	const editor: Editor = {
+		view,
+		area,
+		language,
+		invalid,
+		options,
+		text,
+		sent: '',
+		saved,
+		errors: [],
+		timer: 0,
+		focused: false
+	};
 	editors.set(host, editor);
 	editor.sent = fieldsOf(editor).key;
+	showModified(host, editor);
+	const errors = problemsOf(jsonOf(host, ERRORS_ATTRIBUTE), text.length);
+	if (errors.length > 0) {
+		showErrors(host, editor, errors);
+	}
 	window.requestAnimationFrame(() => {
 		view.scrollDOM.scrollTop = shown.top;
 		view.scrollDOM.scrollLeft = shown.left;
 		editor.sent = fieldsOf(editor).key;
 	});
-	view.scrollDOM.addEventListener('scroll', () => later(host), { passive: true });
+	view.scrollDOM.addEventListener(
+		'scroll',
+		() => {
+			later(host);
+			previewsFollow(host, false, 'top');
+		},
+		{ passive: true }
+	);
+	previewsFollow(host, true);
 }
 
 function forget(host: HTMLElement): void {
@@ -404,6 +607,719 @@ function forget(host: HTMLElement): void {
 		editor.view.destroy();
 		editors.delete(host);
 	}
+}
+
+/** A preview's element, its options as JSON. */
+const PREVIEW = '[data-antilia-markdown-preview]';
+
+/** The class of a preview's parts. */
+const PREVIEW_CLASS = 'antilia-markdown-preview';
+
+
+/** The addresses of links: of the application, or web and mail ones. */
+const LINK_SCHEME = /^(?:https?|mailto):/i;
+
+/** A scheme at the start of an address. */
+const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+
+/** The pictures of data: addresses a preview shows. */
+const DATA_IMAGE = /^data:image\/(?:png|gif|jpeg|webp);base64,[a-z0-9+/=\s]*$/i;
+
+/** The characters of the named entities a preview writes as they are meant. */
+const ENTITIES: Record<string, string> = {
+	amp: '&',
+	lt: '<',
+	gt: '>',
+	quot: '"',
+	apos: "'",
+	nbsp: ' ',
+	copy: '©',
+	reg: '®',
+	trade: '™',
+	hellip: '…',
+	mdash: '—',
+	ndash: '–',
+	laquo: '«',
+	raquo: '»',
+	euro: '€',
+	middot: '·',
+	times: '×',
+	larr: '←',
+	rarr: '→'
+};
+
+/** The marks of Markdown's syntax, which a preview leaves out. */
+const MARKS = new Set([
+	'EmphasisMark',
+	'CodeMark',
+	'LinkMark',
+	'StrikethroughMark',
+	'HeaderMark',
+	'QuoteMark',
+	'ListMark',
+	'TaskMarker',
+	'SubscriptMark',
+	'SuperscriptMark',
+	'LinkLabel',
+	'LinkTitle',
+	'URL'
+]);
+
+/** The inline elements of Markdown, by the tag that shows them. */
+const INLINE_TAGS: Record<string, string> = {
+	Emphasis: 'em',
+	StrongEmphasis: 'strong',
+	Strikethrough: 'del',
+	Subscript: 'sub',
+	Superscript: 'sup'
+};
+
+/** `element` without the spaces its text starts or ends with, which Markdown's marks leave around a heading or a task. */
+function trimmed(element: HTMLElement): void {
+	const first = element.firstChild;
+	if (first instanceof Text) {
+		first.data = first.data.trimStart();
+	}
+	const last = element.lastChild;
+	if (last instanceof Text) {
+		last.data = last.data.trimEnd();
+	}
+}
+
+interface PreviewOptions {
+	/** The key of the editor whose text the preview shows; none for the text of the server. */
+	editor: string | null;
+	text: string;
+	step: boolean;
+	placeholder: string;
+}
+
+/** A part of the text, rendered as an element of a block. */
+interface Block {
+	from: number;
+	to: number;
+	element: HTMLElement;
+}
+
+interface Preview {
+	options: PreviewOptions;
+	/** The blocks rendered, in the order of the text. */
+	blocks: Block[];
+	frame: number;
+	/** Where the preview is to step to once rendered, if anywhere: 'cursor', or 'top' for what the editor scrolled to. */
+	step: 'cursor' | 'top' | null;
+}
+
+const previews = new Map<HTMLElement, Preview>();
+
+/** Where each preview was scrolled to, by its id, while an update writes it anew. */
+const previewScrolls = new Map<string, number>();
+
+function previewOptionsOf(element: HTMLElement): PreviewOptions | null {
+	const raw = parsed(element, 'data-antilia-markdown-preview');
+	if (!raw) {
+		return null;
+	}
+	const editor = typeof raw.editor === 'string' && raw.editor !== '' && raw.editor.length <= MOST_KEY ? raw.editor : null;
+	return {
+		editor,
+		text: typeof raw.text === 'string' ? raw.text : '',
+		step: raw.step === true,
+		placeholder: typeof raw.placeholder === 'string' ? raw.placeholder : ''
+	};
+}
+
+/** The editor a preview follows, drawn or not yet. */
+function followed(preview: Preview): HTMLElement | null {
+	return preview.options.editor === null ? null : hostByKey(preview.options.editor);
+}
+
+/** The text a preview shows: its editor's, as the user left it, or the server's. */
+function previewText(preview: Preview): string {
+	const host = followed(preview);
+	if (!host) {
+		return preview.options.text;
+	}
+	const editor = editors.get(host);
+	if (editor) {
+		return editor.view.state.doc.toString();
+	}
+	return host.querySelector<HTMLTextAreaElement>(':scope > textarea.antilia-code-editor-field')?.value ?? '';
+}
+
+/** The address of a link, or none for one the preview does not follow. */
+function linkAddress(raw: string): string | null {
+	const address = raw.replace(/[\u0000- \u007f]/g, '');
+	if (address === '' || address.startsWith('//')) {
+		return null;
+	}
+	return !SCHEME.test(address) || LINK_SCHEME.test(address) ? address : null;
+}
+
+/** The address of a picture, or none for one the preview does not show: of the application, or of data. */
+function imageAddress(raw: string): string | null {
+	const address = raw.trim();
+	if (DATA_IMAGE.test(address)) {
+		return address;
+	}
+	try {
+		const url = new URL(address, document.baseURI);
+		return url.origin === window.location.origin && /^https?:$/.test(url.protocol) ? url.href : null;
+	} catch {
+		return null;
+	}
+}
+
+/** The character an entity stands for, else the entity as it is written. */
+function entity(written: string): string {
+	const name = written.slice(1, -1);
+	if (name.startsWith('#')) {
+		const code = /^#x/i.test(name) ? Number.parseInt(name.slice(2), 16) : Number.parseInt(name.slice(1), 10);
+		return Number.isInteger(code) && code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff)
+			? String.fromCodePoint(code)
+			: '�';
+	}
+	return ENTITIES[name] ?? written;
+}
+
+/** The references of links, `[label]: address`, by their labels. */
+function referencesOf(node: SyntaxNode, text: string, found = new Map<string, { url: string; title: string }>()) {
+	for (let child = node.firstChild; child; child = child.nextSibling) {
+		if (child.name === 'LinkReference') {
+			const label = child.getChild('LinkLabel');
+			const url = child.getChild('URL');
+			const title = child.getChild('LinkTitle');
+			const key = label ? referenceKey(text.slice(label.from + 1, label.to - 1)) : '';
+			if (key !== '' && url && !found.has(key)) {
+				found.set(key, {
+					url: unbracket(text.slice(url.from, url.to)),
+					title: title ? unquote(text.slice(title.from, title.to)) : ''
+				});
+			}
+		} else if (['Blockquote', 'BulletList', 'OrderedList', 'ListItem'].includes(child.name)) {
+			referencesOf(child, text, found);
+		}
+	}
+	return found;
+}
+
+function referenceKey(label: string): string {
+	return label.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function unbracket(url: string): string {
+	return url.startsWith('<') && url.endsWith('>') ? url.slice(1, -1) : url;
+}
+
+function unquote(title: string): string {
+	return title.length >= 2 ? title.slice(1, -1) : title;
+}
+
+/** The parser of a fenced block's language, none for plain text. */
+function codeParser(info: string): Parser | null {
+	const found = fenced(info) as { parser?: Parser } | null;
+	return found && typeof found.parser?.parse === 'function' ? found.parser : null;
+}
+
+/** Writes `code` into `into`, highlighted by the grammar of `info` when it has one. */
+function highlighted(into: HTMLElement, code: string, info: string): void {
+	const parser = codeParser(info);
+	if (!parser) {
+		into.textContent = code;
+		return;
+	}
+	let at = 0;
+	highlightTree(parser.parse(code), classHighlighter, (from, to, classes) => {
+		if (from > at) {
+			into.append(code.slice(at, from));
+		}
+		const token = document.createElement('span');
+		token.className = classes;
+		token.textContent = code.slice(from, to);
+		into.append(token);
+		at = to;
+	});
+	if (at < code.length) {
+		into.append(code.slice(at));
+	}
+}
+
+/** Renders a text's Markdown into a preview, element by element. */
+class Renderer {
+	readonly blocks: Block[] = [];
+	private readonly text: string;
+	private readonly references: Map<string, { url: string; title: string }>;
+
+	constructor(text: string, root: SyntaxNode) {
+		this.text = text;
+		this.references = referencesOf(root, text);
+	}
+
+	/** Renders the blocks in `node` into `into`. */
+	renderBlocks(into: HTMLElement | DocumentFragment, node: SyntaxNode): void {
+		for (let child = node.firstChild; child; child = child.nextSibling) {
+			const element = this.block(child);
+			if (element) {
+				into.append(element);
+			}
+		}
+	}
+
+	private block(node: SyntaxNode): HTMLElement | null {
+		const heading = /^(?:ATX|Setext)Heading(\d)$/.exec(node.name);
+		let element: HTMLElement;
+		if (heading) {
+			element = document.createElement(`h${heading[1]}`);
+			this.mark(node, element);
+			this.inline(element, node, node.from, node.to);
+			trimmed(element);
+			return element;
+		}
+		switch (node.name) {
+			case 'Paragraph':
+				element = document.createElement('p');
+				this.mark(node, element);
+				this.inline(element, node, node.from, node.to);
+				return element;
+			case 'Blockquote':
+				element = document.createElement('blockquote');
+				this.mark(node, element);
+				this.renderBlocks(element, node);
+				return element;
+			case 'BulletList':
+			case 'OrderedList':
+				return this.list(node);
+			case 'FencedCode':
+			case 'CodeBlock':
+				return this.code(node);
+			case 'HorizontalRule':
+				element = document.createElement('hr');
+				this.mark(node, element);
+				return element;
+			case 'Table':
+				return this.table(node);
+			case 'HTMLBlock':
+			case 'CommentBlock':
+			case 'ProcessingInstructionBlock':
+				element = document.createElement('div');
+				element.className = `${PREVIEW_CLASS}-html`;
+				this.mark(node, element);
+				element.textContent = this.text.slice(node.from, node.to).replace(/\n+$/, '');
+				return element;
+			default:
+				return null;
+		}
+	}
+
+	private mark(node: SyntaxNode, element: HTMLElement): void {
+		this.blocks.push({ from: node.from, to: node.to, element });
+	}
+
+	private list(node: SyntaxNode): HTMLElement {
+		const ordered = node.name === 'OrderedList';
+		const list = document.createElement(ordered ? 'ol' : 'ul');
+		this.mark(node, list);
+		for (let item = node.firstChild; item; item = item.nextSibling) {
+			if (item.name !== 'ListItem') {
+				continue;
+			}
+			const li = document.createElement('li');
+			this.mark(item, li);
+			const mark = item.getChild('ListMark');
+			if (ordered && mark && list.childElementCount === 0) {
+				const start = Number.parseInt(this.text.slice(mark.from, mark.to), 10);
+				if (Number.isInteger(start) && start !== 1) {
+					(list as HTMLOListElement).start = start;
+				}
+			}
+			for (let child = item.firstChild; child; child = child.nextSibling) {
+				if (child.name === 'Task') {
+					li.className = `${PREVIEW_CLASS}-task`;
+					const box = document.createElement('input');
+					box.type = 'checkbox';
+					box.disabled = true;
+					const marker = child.getChild('TaskMarker');
+					box.checked = !!marker && /\[[xX]\]/.test(this.text.slice(marker.from, marker.to));
+					const paragraph = document.createElement('p');
+					this.inline(paragraph, child, marker ? marker.to : child.from, child.to);
+					trimmed(paragraph);
+					paragraph.prepend(box, ' ');
+					li.append(paragraph);
+				} else {
+					const element = this.block(child);
+					if (element) {
+						li.append(element);
+					}
+				}
+			}
+			list.append(li);
+		}
+		return list;
+	}
+
+	/** A block of code, its lines as written without the indentation and the marks of the blocks around it. */
+	private code(node: SyntaxNode): HTMLElement {
+		const pre = document.createElement('pre');
+		this.mark(node, pre);
+		const code = document.createElement('code');
+		const body = node.getChild('CodeText');
+		const info = node.getChild('CodeInfo');
+		const lineStart = this.text.lastIndexOf('\n', node.from - 1) + 1;
+		const indent = node.from - lineStart + (node.name === 'CodeBlock' ? 4 : 0);
+		let written = body ? this.withoutMarks(body, body.from, body.to) : '';
+		written = written
+			.split('\n')
+			.map((line, at) => (at === 0 ? line : line.replace(new RegExp(`^ {0,${indent}}`), '')))
+			.join('\n');
+		const language = info ? this.text.slice(info.from, info.to).trim().split(/\s+/)[0] ?? '' : '';
+		highlighted(code, written, language);
+		pre.append(code);
+		return pre;
+	}
+
+	/** The text from `from` to `to` in `node` without the marks of the quotes around it. */
+	private withoutMarks(node: SyntaxNode, from: number, to: number): string {
+		let written = '';
+		let at = from;
+		for (let child = node.firstChild; child; child = child.nextSibling) {
+			if (child.name === 'QuoteMark' && child.from >= at && child.to <= to) {
+				written += this.text.slice(at, child.from);
+				at = this.text[child.to] === ' ' ? child.to + 1 : child.to;
+			}
+		}
+		return written + this.text.slice(at, to);
+	}
+
+	private table(node: SyntaxNode): HTMLElement {
+		const table = document.createElement('table');
+		this.mark(node, table);
+		const aligns: string[] = [];
+		const delimiter = node.getChildren('TableDelimiter').find((each) => this.text.slice(each.from, each.to).includes('-'));
+		if (delimiter) {
+			const cells = this.text.slice(delimiter.from, delimiter.to).trim().replace(/^\|/, '').replace(/\|$/, '').split('|');
+			for (const cell of cells) {
+				const trimmed = cell.trim();
+				const left = trimmed.startsWith(':');
+				const right = trimmed.endsWith(':');
+				aligns.push(left && right ? 'center' : right ? 'right' : left ? 'left' : '');
+			}
+		}
+		const row = (from: SyntaxNode, tag: 'th' | 'td'): HTMLTableRowElement => {
+			const tr = document.createElement('tr');
+			const cells = from.getChildren('TableCell');
+			const count = Math.max(aligns.length, cells.length);
+			for (let at = 0; at < count; at++) {
+				const cell = document.createElement(tag);
+				if (aligns[at]) {
+					cell.className = `${PREVIEW_CLASS}-${aligns[at]}`;
+				}
+				const source = cells[at];
+				if (source) {
+					this.inline(cell, source, source.from, source.to);
+				}
+				tr.append(cell);
+			}
+			return tr;
+		};
+		const header = node.getChild('TableHeader');
+		if (header) {
+			const head = document.createElement('thead');
+			head.append(row(header, 'th'));
+			table.append(head);
+		}
+		const rows = node.getChildren('TableRow');
+		if (rows.length > 0) {
+			const body = document.createElement('tbody');
+			for (const each of rows) {
+				body.append(row(each, 'td'));
+			}
+			table.append(body);
+		}
+		return table;
+	}
+
+	/** Renders what is between `from` and `to` in `node`, its text and its inline elements, into `into`. */
+	private inline(into: HTMLElement, node: SyntaxNode, from: number, to: number): void {
+		let at = from;
+		for (let child = node.firstChild; child; child = child.nextSibling) {
+			if (child.to <= from || child.from >= to) {
+				continue;
+			}
+			if (child.from > at) {
+				into.append(this.text.slice(at, child.from));
+			}
+			at = this.inlineNode(into, child);
+		}
+		if (at < to) {
+			into.append(this.text.slice(at, to));
+		}
+	}
+
+	/** Renders an inline node into `into`, and says where the text goes on after it. */
+	private inlineNode(into: HTMLElement, node: SyntaxNode): number {
+		const tag = INLINE_TAGS[node.name];
+		if (tag) {
+			const element = document.createElement(tag);
+			this.inline(element, node, node.from, node.to);
+			into.append(element);
+			return node.to;
+		}
+		switch (node.name) {
+			case 'QuoteMark':
+				return this.text[node.to] === ' ' ? node.to + 1 : node.to;
+			case 'InlineCode': {
+				const code = document.createElement('code');
+				const marks = node.getChildren('CodeMark');
+				const inner = this.text.slice(marks[0]?.to ?? node.from, marks[1]?.from ?? node.to).replace(/\n/g, ' ');
+				code.textContent = /^ .*[^ ].* $/.test(inner) ? inner.slice(1, -1) : inner;
+				into.append(code);
+				return node.to;
+			}
+			case 'Link':
+			case 'Image':
+				this.link(into, node);
+				return node.to;
+			case 'Autolink':
+			case 'URL': {
+				const url = node.name === 'URL' ? node : node.getChild('URL');
+				const written = url ? this.text.slice(url.from, url.to) : '';
+				const mail = written.includes('@') && !SCHEME.test(written);
+				const address = /^www\./i.test(written) ? `https://${written}` : mail ? `mailto:${written}` : written;
+				this.anchor(into, linkAddress(address), '', (element) => element.append(written));
+				return node.to;
+			}
+			case 'HardBreak':
+				into.append(document.createElement('br'));
+				return node.to;
+			case 'Escape':
+				into.append(this.text.slice(node.from + 1, node.to));
+				return node.to;
+			case 'Entity':
+				into.append(entity(this.text.slice(node.from, node.to)));
+				return node.to;
+			case 'HTMLTag':
+			case 'Comment':
+			case 'ProcessingInstruction': {
+				const html = document.createElement('span');
+				html.className = `${PREVIEW_CLASS}-html`;
+				html.textContent = this.text.slice(node.from, node.to);
+				into.append(html);
+				return node.to;
+			}
+			default:
+				if (MARKS.has(node.name)) {
+					return node.to;
+				}
+				this.inline(into, node, node.from, node.to);
+				return node.to;
+		}
+	}
+
+	/** A link, or a picture: `[text](address "title")`, `[text][label]`, `[label]`. */
+	private link(into: HTMLElement, node: SyntaxNode): void {
+		const marks = node.getChildren('LinkMark');
+		const open = marks[0];
+		const close = marks.find((mark) => this.text[mark.from] === ']');
+		if (!open || !close) {
+			into.append(this.text.slice(node.from, node.to));
+			return;
+		}
+		const after = (child: SyntaxNode | null): SyntaxNode | null => (child && child.from >= close.to ? child : null);
+		const url = after(node.getChild('URL'));
+		const title = after(node.getChild('LinkTitle'));
+		const label = after(node.getChild('LinkLabel'));
+		let target: { url: string; title: string } | undefined;
+		if (url) {
+			target = {
+				url: unbracket(this.text.slice(url.from, url.to)),
+				title: title ? unquote(this.text.slice(title.from, title.to)) : ''
+			};
+		} else {
+			const written = referenceKey(this.text.slice(open.to, close.from));
+			const key = label ? referenceKey(this.text.slice(label.from + 1, label.to - 1)) : written;
+			target = this.references.get(key || written);
+		}
+		if (!target) {
+			into.append(this.text.slice(node.from, node.to));
+			return;
+		}
+		if (node.name === 'Image') {
+			const address = imageAddress(target.url);
+			const alt = this.text.slice(open.to, close.from);
+			if (address === null) {
+				into.append(alt);
+				return;
+			}
+			const image = document.createElement('img');
+			image.alt = alt;
+			if (target.title) {
+				image.title = target.title;
+			}
+			image.src = address;
+			into.append(image);
+			return;
+		}
+		this.anchor(into, linkAddress(target.url), target.title, (element) => this.inline(element, node, open.to, close.from));
+	}
+
+	/** A link to `address`, or its text alone for none. */
+	private anchor(into: HTMLElement, address: string | null, title: string, content: (element: HTMLElement) => void): void {
+		if (address === null) {
+			const span = document.createElement('span');
+			content(span);
+			into.append(...Array.from(span.childNodes));
+			return;
+		}
+		const link = document.createElement('a');
+		link.href = address;
+		if (title) {
+			link.title = title;
+		}
+		if (!address.startsWith('#')) {
+			link.target = '_blank';
+			link.rel = 'noopener noreferrer';
+		}
+		content(link);
+		into.append(link);
+	}
+}
+
+/** Renders a preview's text anew, and steps it with its editor when it is to. */
+function renderPreview(element: HTMLElement, preview: Preview): void {
+	const text = previewText(preview);
+	const content = document.createDocumentFragment();
+	if (text.trim() === '') {
+		preview.blocks = [];
+		if (preview.options.placeholder) {
+			const empty = document.createElement('p');
+			empty.className = `${PREVIEW_CLASS}-empty`;
+			empty.textContent = preview.options.placeholder;
+			content.append(empty);
+		}
+	} else {
+		const tree = markdownLanguage.parser.parse(text);
+		const renderer = new Renderer(text, tree.topNode);
+		renderer.renderBlocks(content, tree.topNode);
+		preview.blocks = renderer.blocks;
+	}
+	element.replaceChildren(content);
+}
+
+/** Scrolls a preview to the part matching the place in its editor: the cursor, or the top of what it shows. */
+function stepPreview(element: HTMLElement, preview: Preview, place: 'cursor' | 'top'): void {
+	const host = followed(preview);
+	const editor = host && editors.get(host);
+	if (!editor || element.getClientRects().length === 0 || editor.view.dom.getClientRects().length === 0) {
+		return;
+	}
+	const view = editor.view;
+	const scroller = view.scrollDOM.getBoundingClientRect();
+	let position: number;
+	let y: number;
+	if (place === 'cursor') {
+		position = view.state.selection.ranges[view.state.selection.mainIndex]?.head ?? 0;
+		const coords = view.coordsAtPos(position);
+		y = coords ? coords.top - scroller.top : 0;
+	} else {
+		const line = view.lineBlockAtHeight(scroller.top - view.documentTop);
+		position = line.from;
+		y = view.documentTop + line.top - scroller.top;
+	}
+	let block: Block | undefined;
+	for (const each of preview.blocks) {
+		if (each.from > position) {
+			break;
+		}
+		block = each;
+	}
+	if (!block) {
+		element.scrollTop = 0;
+		return;
+	}
+	const top = block.element.getBoundingClientRect().top - element.getBoundingClientRect().top + element.scrollTop;
+	const share = block.to > block.from ? Math.min(1, (position - block.from) / (block.to - block.from)) : 0;
+	element.scrollTop = Math.max(0, top + share * block.element.offsetHeight - Math.max(0, y));
+}
+
+/** Renders a preview, or steps it, a frame later, once the editor has drawn what changed. */
+function schedulePreview(element: HTMLElement, preview: Preview, render: boolean, step: 'cursor' | 'top' | null): void {
+	if (step && preview.options.step) {
+		preview.step = preview.step === 'cursor' || step === 'cursor' ? 'cursor' : 'top';
+	}
+	if (render && preview.frame === 0) {
+		preview.frame = -1;
+	}
+	if (preview.frame > 0 || (preview.frame === 0 && preview.step === null)) {
+		return;
+	}
+	const renderNow = preview.frame === -1;
+	preview.frame = window.requestAnimationFrame(() => {
+		preview.frame = 0;
+		if (!previews.has(element)) {
+			return;
+		}
+		if (renderNow) {
+			renderPreview(element, preview);
+		}
+		const place = preview.step;
+		preview.step = null;
+		if (place) {
+			stepPreview(element, preview, place);
+		}
+	});
+}
+
+/** The previews of the editor `host` follow what changed in it: its text, or where the user is. */
+function previewsFollow(host: HTMLElement, changed: boolean, place: 'cursor' | 'top' = 'cursor'): void {
+	const key = host.getAttribute(KEY_ATTRIBUTE);
+	if (!key) {
+		return;
+	}
+	for (const [element, preview] of previews) {
+		if (preview.options.editor === key) {
+			schedulePreview(element, preview, changed, place);
+		}
+	}
+}
+
+function drawPreview(element: HTMLElement): void {
+	if (previews.has(element)) {
+		return;
+	}
+	const options = previewOptionsOf(element);
+	if (!options) {
+		return;
+	}
+	const preview: Preview = { options, blocks: [], frame: 0, step: null };
+	previews.set(element, preview);
+	renderPreview(element, preview);
+	const scrolled = element.id ? previewScrolls.get(element.id) : undefined;
+	if (scrolled !== undefined) {
+		previewScrolls.delete(element.id);
+		element.scrollTop = scrolled;
+	}
+	schedulePreview(element, preview, false, 'cursor');
+}
+
+function forgetPreview(element: HTMLElement): void {
+	const preview = previews.get(element);
+	if (preview) {
+		if (preview.frame > 0) {
+			window.cancelAnimationFrame(preview.frame);
+		}
+		if (element.id) {
+			previewScrolls.set(element.id, element.scrollTop);
+		}
+		previews.delete(element);
+	}
+}
+
+function previewsIn(root: ParentNode | Element): HTMLElement[] {
+	const found = Array.from(root.querySelectorAll<HTMLElement>(PREVIEW));
+	if (root instanceof HTMLElement && root.matches(PREVIEW)) {
+		found.unshift(root);
+	}
+	return found;
 }
 
 function hostsIn(root: ParentNode | Element): HTMLElement[] {
@@ -418,9 +1334,17 @@ function scan(root: ParentNode | Element): void {
 	for (const host of hostsIn(root)) {
 		draw(host);
 	}
+	for (const element of previewsIn(root)) {
+		drawPreview(element);
+	}
 	for (const host of Array.from(editors.keys())) {
 		if (!host.isConnected) {
 			forget(host);
+		}
+	}
+	for (const element of Array.from(previews.keys())) {
+		if (!element.isConnected) {
+			forgetPreview(element);
 		}
 	}
 }
@@ -444,6 +1368,11 @@ function focusout(event: FocusEvent): void {
 	if (host && editor && !(event.relatedTarget instanceof Node && host.contains(event.relatedTarget))) {
 		editor.focused = false;
 		send(host, 'code-blur');
+		const writable = editor.options.selectable && !editor.options.readOnly && !editor.options.disabled;
+		const modified = editor.saved !== null && editor.view.state.doc.toString() !== editor.saved;
+		if (editor.options.saveOnBlur && writable && (modified || editor.errors.length > 0)) {
+			send(host, 'code-save');
+		}
 	}
 }
 
@@ -466,6 +1395,9 @@ function languagesAdded(): void {
 			editor.view.dispatch({ effects: editor.language.reconfigure(grammar(editor.options.language)) });
 		}
 	}
+	for (const [element, preview] of previews) {
+		schedulePreview(element, preview, true, null);
+	}
 }
 
 function start(): void {
@@ -475,9 +1407,14 @@ function start(): void {
 	document.addEventListener(LANGUAGES_ADDED, languagesAdded);
 	const bails = window.Bails;
 	bails?.onNodeAdded((element) => scan(element));
+	bails?.register(SAVED_CALL, savedCall as (...args: never[]) => unknown);
+	bails?.register(ERRORS_CALL, errorsCall as (...args: never[]) => unknown);
 	bails?.onNodeRemoving((element) => {
 		for (const host of hostsIn(element)) {
 			forget(host);
+		}
+		for (const preview of previewsIn(element)) {
+			forgetPreview(preview);
 		}
 	});
 	bails?.Event?.subscribe(bails.Event.Topic?.AJAX_CALL_DONE ?? '/ajax/call/done', () => scan(document));

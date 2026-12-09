@@ -4602,3 +4602,292 @@ async fn the_rich_text_editor_refuses_an_article_longer_than_its_most() {
         .await;
     tester.assert_status(StatusCode::BAD_REQUEST);
 }
+
+/// The paths of the code editor page's notes in Markdown.
+const NOTES_EDITOR: &str = "cases:notes_case:notes_form:split:editor";
+const NOTES_PREVIEW: &str = "cases:notes_case:notes_form:split:preview_pane:preview";
+const NOTES_STATUS: &str = "cases:notes_case:notes_status";
+
+/// The html of the element at `path`, its quotes as written.
+fn quoted(tester: &Tester, path: &str) -> String {
+    tester
+        .element(path)
+        .unwrap_or_else(|| panic!("the page shows {path}"))
+        .html()
+        .replace("&quot;", "\"")
+}
+
+#[tokio::test]
+async fn the_notes_show_beside_their_preview_which_hides_and_keeps_in_step_as_the_session_keeps() {
+    let mut tester = showcase();
+    tester.start::<CodeEditorPage>(()).await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_text("cases:notes_case:notes_form:notes_name", "CHANGES.md")
+        .assert_text(
+            NOTES_STATUS,
+            "Type on the left, and the preview follows; the server keeps the notes and how they show.",
+        )
+        .assert_text("cases:notes_case:notes_form:toggle_preview", "Hide the preview")
+        .assert_attribute("cases:notes_case:notes_form:toggle_preview", "aria-expanded", "true");
+    let editor = quoted(&tester, NOTES_EDITOR);
+    for part in [
+        r#""language":"markdown""#,
+        r#""wrap":true"#,
+        r#"data-modified="false""#,
+        r#"data-antilia-code-key="bails-cases:notes_case:notes_form:split:editor""#,
+        r#"aria-label="CHANGES.md""#,
+    ] {
+        assert!(editor.contains(part), "{part} in {editor}");
+    }
+    assert!(
+        !editor.contains("antilia-resizable"),
+        "the box around resizes, not the editor: {editor}"
+    );
+    let preview = quoted(&tester, NOTES_PREVIEW);
+    assert!(
+        preview.contains(r#"{"editor":"bails-cases:notes_case:notes_form:split:editor","step":false"#),
+        "{preview}"
+    );
+    assert!(quoted(&tester, "cases:notes_case:notes_form:split").contains("antilia-resizable-vertical"));
+
+    tester
+        .fire_with(
+            NOTES_EDITOR,
+            "code-change",
+            &[("text", "# Changed\n"), ("ranges", "2:2")],
+        )
+        .await;
+    tester.assert_status(StatusCode::OK);
+    tester.fire_with(NOTES_EDITOR, "code-save", &[("ranges", "2:2")]).await;
+    let calls = tester.calls();
+    assert_eq!(calls[0].name, "antilia-code-editor-saved", "{calls:?}");
+    assert_eq!(
+        calls[0].args,
+        vec![
+            serde_json::json!("bails-cases:notes_case:notes_form:split:editor"),
+            serde_json::json!("# Changed\n")
+        ]
+    );
+    tester.assert_text(NOTES_STATUS, "Saved CHANGES.md.");
+
+    tester.click("cases:notes_case:notes_form:toggle_preview").await;
+    tester
+        .assert_updated("cases:notes_case:notes_form:split:preview_pane")
+        .assert_text(NOTES_STATUS, "The preview is hidden: the editor has all the room.")
+        .assert_text("cases:notes_case:notes_form:toggle_preview", "Show the preview")
+        .assert_attribute("cases:notes_case:notes_form:toggle_preview", "aria-expanded", "false")
+        .assert_attribute("cases:notes_case:notes_form:split:preview_pane", "hidden", "");
+    tester
+        .fire_with("cases:notes_case:notes_form:in_step", "change", &[("in_step", "on")])
+        .await;
+    tester.assert_updated(NOTES_PREVIEW);
+    assert!(quoted(&tester, NOTES_PREVIEW).contains(r#""step":true"#));
+    tester
+        .fire_with(
+            NOTES_EDITOR,
+            "code-change",
+            &[("text", "# Changed again\n"), ("ranges", "0:0")],
+        )
+        .await;
+    tester
+        .fire_with("cases:notes_case:notes_form:split", "resize", &[("height", "500")])
+        .await;
+    tester.assert_status(StatusCode::OK);
+
+    tester.start::<CodeEditorPage>(()).await;
+    tester
+        .assert_text("cases:notes_case:notes_form:toggle_preview", "Show the preview")
+        .assert_attribute("cases:notes_case:notes_form:split:preview_pane", "hidden", "")
+        .assert_attribute("cases:notes_case:notes_form:split", "data-antilia-height", "500");
+    let editor = quoted(&tester, NOTES_EDITOR);
+    assert!(
+        editor.contains("# Changed again") && editor.contains(r#"data-modified="true""#),
+        "{editor}"
+    );
+    assert!(quoted(&tester, NOTES_PREVIEW).contains(r#""step":true"#));
+}
+
+/// The paths of the code editor page's files in tabs.
+const FILES: &str = "cases:files_case:files";
+const FILES_STATUS: &str = "cases:files_case:files_status";
+
+#[tokio::test]
+async fn the_files_open_in_tabs_that_ask_before_one_with_changes_closes() {
+    let mut tester = showcase();
+    tester.start::<CodeEditorPage>(()).await;
+    let files = tester.element(FILES).expect("the files").html().to_owned();
+    for name in ["Order.java", "words.js", "package.json", "README.md"] {
+        assert!(
+            files.contains(&format!("aria-label=\"Close {name}\"")),
+            "{name} in {files}"
+        );
+    }
+    assert_eq!(files.matches("class=\"antilia-tab-mark\"").count(), 4, "{files}");
+    let java = quoted(&tester, "cases:files_case:files:java:form:editor");
+    assert!(
+        java.contains(r#""language":"java""#) && java.contains(r#"data-modified="false""#),
+        "{java}"
+    );
+    tester.assert_text(
+        FILES_STATUS,
+        "Edit a file and its tab is marked; Ctrl+S or Save saves it; closing one with changes asks first.",
+    );
+
+    tester
+        .fire_with(
+            "cases:files_case:files:json:form:editor",
+            "code-change",
+            &[("text", "{}"), ("ranges", "0:0")],
+        )
+        .await;
+    tester
+        .fire_with(
+            "cases:files_case:files:json:form:editor",
+            "code-save",
+            &[("ranges", "0:0")],
+        )
+        .await;
+    assert_eq!(
+        tester.calls()[0].args,
+        vec![
+            serde_json::json!("bails-cases:files_case:files:json:form:editor"),
+            serde_json::json!("{}")
+        ]
+    );
+    tester.assert_text(FILES_STATUS, "Saved package.json.");
+
+    tester
+        .fire_with(FILES, "closing", &[("tab", "javascript"), ("modified", "false")])
+        .await;
+    tester.assert_text(FILES_STATUS, "Closed words.js.");
+    assert!(!open(&tester, "cases:files_case:closing_dialog"));
+
+    tester
+        .fire_with(
+            "cases:files_case:files:java:form:editor",
+            "code-change",
+            &[("text", "class A {}"), ("ranges", "0:0")],
+        )
+        .await;
+    tester
+        .fire_with(FILES, "closing", &[("tab", "java"), ("modified", "false")])
+        .await;
+    assert!(
+        open(&tester, "cases:files_case:closing_dialog"),
+        "the server knows of the changes the browser did not see"
+    );
+    tester
+        .assert_text("cases:files_case:closing_dialog:title", "Close Order.java?")
+        .assert_text(
+            "cases:files_case:closing_dialog:question",
+            "The changes in Order.java are not saved. Close the tab and lose them?",
+        );
+    tester.click("cases:files_case:closing_dialog:discard").await;
+    assert!(!open(&tester, "cases:files_case:closing_dialog"));
+    tester.assert_text(FILES_STATUS, "Closed Order.java.");
+
+    tester
+        .fire_with(FILES, "closing", &[("tab", "markdown"), ("modified", "true")])
+        .await;
+    assert!(
+        open(&tester, "cases:files_case:closing_dialog"),
+        "the browser saw changes"
+    );
+    tester.assert_text("cases:files_case:closing_dialog:title", "Close README.md?");
+}
+
+/// The paths of the code editor page's settings in JSON.
+const JSON_EDITOR: &str = "cases:json_case:json_form:editor";
+const JSON_STATUS: &str = "cases:json_case:json_form:json_status";
+
+#[tokio::test]
+async fn the_settings_are_checked_and_saved_as_the_user_leaves_them_once_well_formed() {
+    let mut tester = showcase();
+    tester.start::<CodeEditorPage>(()).await;
+    tester
+        .assert_text("cases:json_case:json_form:name", "settings.json")
+        .assert_contains(r#"for="code-editor-settings-text""#)
+        .assert_text(
+            JSON_STATUS,
+            "Change the JSON and leave the editor: the server checks it and saves it when it is well formed.",
+        );
+    let editor = quoted(&tester, JSON_EDITOR);
+    for part in [r#""language":"json""#, r#""saveOnBlur":true"#, r#""readOnly":false"#] {
+        assert!(editor.contains(part), "{part} in {editor}");
+    }
+
+    tester
+        .fire_with(
+            JSON_EDITOR,
+            "code-blur",
+            &[("text", "{ \"theme\": }"), ("ranges", "0:0")],
+        )
+        .await;
+    let calls = tester.calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(
+        calls[0].args[1],
+        serde_json::json!([[11, 12, "Line 1, column 12: a value was expected, not '}'."]])
+    );
+    tester.fire_with(JSON_EDITOR, "code-save", &[("ranges", "0:0")]).await;
+    tester.assert_text(JSON_STATUS, "settings.json is not saved: its JSON has an error.");
+    let told = serde_json::to_string(&tester.calls()).expect("the calls are JSON");
+    assert!(
+        told.contains(r#""type":"error""#)
+            && told.contains("settings.json is not saved. Line 1, column 12: a value was expected, not '}'."),
+        "a notification tells the error: {told}"
+    );
+    assert!(
+        tester
+            .calls()
+            .iter()
+            .all(|call| call.name != "antilia-code-editor-saved"),
+        "nothing is saved"
+    );
+
+    tester
+        .fire_with(
+            JSON_EDITOR,
+            "code-save",
+            &[("text", "{ \"theme\": \"dusk\" }"), ("ranges", "0:0")],
+        )
+        .await;
+    tester.assert_text(JSON_STATUS, "Saved settings.json: the JSON is well formed.");
+    let names: Vec<String> = tester.calls().into_iter().map(|call| call.name).collect();
+    assert_eq!(
+        names,
+        [
+            "antilia-code-editor-errors",
+            "antilia-code-editor-saved",
+            "antilia-code-editor-errors"
+        ]
+    );
+
+    tester
+        .fire_with(
+            "cases:json_case:json_controls:read_only",
+            "change",
+            &[("read_only", "on")],
+        )
+        .await;
+    tester
+        .fire_with("cases:json_case:json_controls:save_on_blur", "change", &[])
+        .await;
+    tester.assert_updated("cases:json_case:json_form");
+    let editor = quoted(&tester, JSON_EDITOR);
+    assert!(
+        editor.contains(r#""saveOnBlur":false"#) && editor.contains(r#""readOnly":true"#),
+        "{editor}"
+    );
+
+    tester.start::<CodeEditorPage>(()).await;
+    let editor = quoted(&tester, JSON_EDITOR);
+    assert!(
+        editor.contains(r#""saveOnBlur":false"#)
+            && editor.contains(r#""readOnly":true"#)
+            && editor.contains(r#"{ "theme": "dusk" }</textarea>"#)
+            && editor.contains(r#"data-modified="false""#),
+        "{editor}"
+    );
+}

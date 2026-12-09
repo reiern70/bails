@@ -76,3 +76,74 @@
 	margin: 12px 0 0;
 	line-height: 1.5;
 }
+
+/* the notes beside their preview, in a box whose height the bar along its bottom gives */
+.code-editor-demo__notes {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 8px;
+}
+
+.code-editor-demo__split {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+	box-sizing: border-box;
+	height: 26em;
+	padding-bottom: 10px;
+	border: 1px solid var(--border-color);
+	border-radius: var(--radius);
+	overflow: hidden;
+}
+
+.code-editor-demo__split:has(> .code-editor-demo__pane[hidden]) {
+	grid-template-columns: minmax(0, 1fr);
+}
+
+.code-editor-demo__split > .code-editor-demo__pane {
+	min-width: 0;
+	min-height: 0;
+}
+
+.code-editor-demo__split > .code-editor-demo__pane[hidden] {
+	display: none;
+}
+
+.code-editor-demo__split .antilia-code-editor {
+	--antilia-code-editor-height: 100%;
+	border: 0;
+	border-radius: 0;
+}
+
+.code-editor-demo__split .antilia-code-editor:focus-within {
+	box-shadow: inset 0 0 0 2px var(--antilia-theme-accent, #2f6fde);
+}
+
+.code-editor-demo__split .antilia-markdown-preview {
+	height: 100%;
+	border-left: 1px solid var(--border-color);
+}
+
+/* a narrow page shows the preview below the notes */
+@media (max-width: 760px) {
+	.code-editor-demo__split {
+		grid-template-columns: minmax(0, 1fr);
+		grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+	}
+
+	.code-editor-demo__split:has(> .code-editor-demo__pane[hidden]) {
+		grid-template-rows: minmax(0, 1fr);
+	}
+
+	.code-editor-demo__split .antilia-markdown-preview {
+		border-top: 1px solid var(--border-color);
+		border-left: 0;
+	}
+}
+
+/* the files in tabs, an editor in each */
+.code-editor-demo__file {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 8px;
+	padding-top: 12px;
+}
