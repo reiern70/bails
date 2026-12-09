@@ -3,14 +3,17 @@
 //! style sheets draw, with their texts as text, in the page's language and look; an Ajax update that brings those of a
 //! new render beside those shown; the notifications handlers send, as calls of the widgets' own module; a page
 //! without JavaScript, which shows them and loads its next version without them; and the markup of each state the
-//! server writes is that of the contract of `@antilia/rendered` (#400).
+//! server writes is that of the contract of `@antilia/rendered` (#400). A kind of the application's own, with its
+//! class, icon and title, a notification of markup the server writes in the Ajax answer alone, and closing them all
+//! (#405).
 
 mod markup_contract;
 
 use std::collections::BTreeSet;
 
-use antilia_widgets::{Look, Notifications, NotifyExt, Position, WidgetTextsExt, WidgetsExt};
+use antilia_widgets::{Kind, Look, Notification, Notifications, NotifyExt, Position, WidgetTextsExt, WidgetsExt};
 use bails::form::Level;
+use bails::html::TrustedHtml;
 use bails::{App, Button, Component, Form, Link, Mode, Page, PageContext, Result, TextField, lens, template};
 use bails_test::Tester;
 use http::StatusCode;
@@ -29,7 +32,15 @@ struct Setup {
     /// They take Bootstrap's look.
     #[serde(default)]
     bootstrap: bool,
+    /// They know the kind `note`; or one named `Note`, which is no name, when `bad`.
+    #[serde(default)]
+    kinds: bool,
+    #[serde(default)]
+    bad: bool,
 }
+
+/// The icon of the kind `note`.
+const BULB: &str = "M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1z";
 
 #[derive(Default, Serialize, Deserialize)]
 struct Notices {
@@ -57,17 +68,21 @@ impl Page for NoticesPage {
         } else {
             Position::TopRight
         };
+        let mut notifications = Notifications::new();
+        if notices.setup.kinds {
+            notifications = notifications.kind(Kind::new("note", "Note").icon(BULB));
+        }
+        if notices.setup.bad {
+            notifications = notifications.kind(Kind::new("Note", "Note"));
+        }
         Box::new(NoticesView {
-            notifications: Notifications::new()
-                .feedback()
-                .position(position)
-                .look(|notices: &Notices| {
-                    if notices.setup.bootstrap {
-                        Look::BOOTSTRAP
-                    } else {
-                        Look::ANTILIA
-                    }
-                }),
+            notifications: notifications.feedback().position(position).look(|notices: &Notices| {
+                if notices.setup.bootstrap {
+                    Look::BOOTSTRAP
+                } else {
+                    Look::ANTILIA
+                }
+            }),
             greet: Link::new(|_: &mut Notices, cx| {
                 cx.info("Hello <b>you</b>.");
                 cx.add("notifications");
@@ -81,6 +96,21 @@ impl Page for NoticesPage {
                 cx.add("notifications");
             }),
             notify: Link::new(|_: &mut Notices, cx| cx.notify(Level::Error, "No <b>way</b>.")),
+            noted: Link::new(|_: &mut Notices, cx| {
+                cx.notify_with(Notification::new(Level::Warning, "Mind <b>it</b>.").kind("note"));
+            }),
+            tip: Link::new(|_: &mut Notices, cx| {
+                cx.info("Hello.");
+                let html = TrustedHtml::trust("Press <kbd>Escape</kbd>.");
+                cx.notify_with(Notification::markup(Level::Info, html).kind("note"));
+                let html = TrustedHtml::trust("<b>Failed</b>.");
+                cx.notify_with(Notification::markup(Level::Error, html).title("<Oops>"));
+                cx.notify_with(Notification::markup(Level::Info, TrustedHtml::trust("<i>Gone</i>")).kind("gone"));
+            }),
+            close: Link::new(|_: &mut Notices, cx| {
+                cx.notify(Level::Info, "After.");
+                cx.close_notifications();
+            }),
             order: Form::new(notices_view::Order {
                 name: TextField::new(lens!(Notices => name)).required(),
                 inside: Notifications::new().feedback_within("save"),
@@ -446,6 +476,109 @@ async fn a_handler_s_notification_is_a_call_of_the_widgets_module_with_its_texts
 }
 
 #[tokio::test]
+async fn a_kind_of_the_application_s_own_has_a_template_with_its_class_icon_and_title_and_calls_name_it() {
+    let mut tester = notices(Setup {
+        kinds: true,
+        ..Setup::default()
+    })
+    .await;
+    let html = html(&tester, "notifications");
+    let template = between(&html, "<template data-antilia-notification=\"note\">", "</template>");
+    assert!(
+        template.starts_with(
+            "<div class=\"antilia-notification antilia-notification-note\" role=\"status\" aria-atomic=\"true\" \
+             data-type=\"note\" data-timeout=\"5000\">"
+        ),
+        "{html}"
+    );
+    assert!(template.contains(&format!("<path d=\"{BULB}\"></path>")), "{template}");
+    assert!(
+        template.contains("<span class=\"antilia-notification-title\">Note</span>"),
+        "{template}"
+    );
+    assert!(
+        html.find("data-antilia-notification=\"error\"") < html.find("data-antilia-notification=\"note\""),
+        "after the levels': {html}"
+    );
+
+    tester.click("noted").await;
+    assert_eq!(shown(&tester), [json!({"type": "note", "body": "Mind <b>it</b>."})]);
+}
+
+#[tokio::test]
+async fn a_kind_whose_name_is_no_name_fails_the_render() {
+    let mut tester = Tester::new(app());
+    tester
+        .start::<NoticesPage>(Setup {
+            bad: true,
+            ..Setup::default()
+        })
+        .await;
+    tester.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+}
+
+#[tokio::test]
+async fn a_notification_of_markup_is_written_by_the_server_in_the_ajax_answer_alone() {
+    let mut tester = notices(Setup {
+        kinds: true,
+        ..Setup::default()
+    })
+    .await;
+    let live = live_version(&tester, "notifications");
+    tester.click("tip").await;
+
+    let answer = tester.ajax_answer().expect("an Ajax answer");
+    assert!(answer.redirect.is_none() && !answer.reload);
+    assert!(shown(&tester).is_empty(), "no call: {:?}", tester.calls());
+    let written_now = incoming(&tester, "notifications");
+    assert_eq!(
+        written(&written_now),
+        [
+            ("info".to_owned(), "<i>Gone</i>".to_owned()),
+            ("error".to_owned(), "<b>Failed</b>.".to_owned()),
+            ("note".to_owned(), "Press <kbd>Escape</kbd>.".to_owned()),
+            ("info".to_owned(), "Hello.".to_owned()),
+        ],
+        "the newest first, a kind it does not know as its level: {written_now}"
+    );
+    assert!(
+        written_now.contains("class=\"antilia-notification antilia-notification-note\""),
+        "{written_now}"
+    );
+    assert!(
+        written_now.contains(&format!("<path d=\"{BULB}\"></path>")),
+        "{written_now}"
+    );
+    assert!(written_now.contains(">Note</span>"), "{written_now}");
+    assert!(written_now.contains(">&lt;Oops&gt;</span>"), "{written_now}");
+    assert!(written_now.contains("role=\"alert\""), "{written_now}");
+    assert_eq!(live_version(&tester, "notifications"), live);
+
+    // The version shown again shows the feedback message, not the notifications of markup, which were the answer's.
+    tester.reload().await;
+    assert_eq!(
+        written(&incoming(&tester, "notifications")),
+        [("info".to_owned(), "Hello.".to_owned())]
+    );
+}
+
+#[tokio::test]
+async fn closing_them_all_is_a_call_before_the_answer_s_updates_and_its_own_notifications() {
+    let mut tester = notices(Setup::default()).await;
+    tester.click("close").await;
+    let prepended: Vec<_> = tester
+        .prepended()
+        .into_iter()
+        .map(|call| (call.name, call.args))
+        .collect();
+    assert_eq!(
+        prepended,
+        [("antilia.notifications.close-all".to_owned(), Vec::<Value>::new())]
+    );
+    assert_eq!(shown(&tester), [json!({"type": "info", "body": "After."})]);
+}
+
+#[tokio::test]
 async fn without_javascript_the_page_shows_them_and_their_buttons_load_its_next_version_without_them() {
     let mut tester = notices(Setup::default()).await;
     tester.set_javascript(false);
@@ -514,6 +647,8 @@ const WRITTEN: [(&str, &str, Setup, Option<&str>); 3] = [
         Setup {
             bottom: false,
             bootstrap: false,
+            kinds: false,
+            bad: false,
         },
         None,
     ),
@@ -523,6 +658,8 @@ const WRITTEN: [(&str, &str, Setup, Option<&str>); 3] = [
         Setup {
             bottom: false,
             bootstrap: false,
+            kinds: false,
+            bad: false,
         },
         Some("greet"),
     ),
@@ -532,6 +669,8 @@ const WRITTEN: [(&str, &str, Setup, Option<&str>); 3] = [
         Setup {
             bottom: true,
             bootstrap: false,
+            kinds: false,
+            bad: false,
         },
         Some("many"),
     ),

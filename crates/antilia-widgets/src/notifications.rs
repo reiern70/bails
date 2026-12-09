@@ -57,10 +57,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bails::form::{Level, Message};
-use bails::html::HtmlWriter;
+use bails::html::{HtmlWriter, TrustedHtml};
 use bails::{
-    Child, Component, ComponentPath, Error, ErrorKind, EventContext, Form, Head, Markup, Model, RenderContext, Result,
-    Template,
+    Announcement, Child, Component, ComponentPath, Error, ErrorKind, EventContext, Form, Head, Markup, Model,
+    RenderContext, Result, Template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -110,43 +110,72 @@ impl Position {
     }
 }
 
-/// A notification to show: its level, its text, and optionally its title and how long it stays.
+/// A notification to show: its level, or a [`Kind`] of the application's own, its text, and optionally its title and
+/// how long it stays.
 ///
 /// ```
 /// use std::time::Duration;
 ///
 /// use bails::form::Level;
+/// use bails::html::TrustedHtml;
 /// use antilia_widgets::Notification;
 ///
 /// let saved = Notification::new(Level::Success, "The order was saved.")
 ///     .title("Saved")
 ///     .timeout(Duration::from_secs(10));
-/// # let _ = saved;
+/// let tip = Notification::markup(Level::Info, TrustedHtml::trust("Press <kbd>Escape</kbd> to close it."))
+///     .kind("note");
+/// # let _ = (saved, tip);
 /// ```
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Notification {
-    /// The level's name: `success`, `error`, `warning`, `info`.
-    #[serde(rename = "type")]
-    kind: String,
-    /// The title, in the header; the level's when there is none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    level: Level,
+    /// The name of the [`Kind`] it is of, in place of its level's look.
+    kind: Option<String>,
+    /// The title, in the header; its kind's or its level's when there is none.
     title: Option<String>,
-    /// The text, as text, never as markup.
-    body: String,
+    body: Body,
     /// How long it stays, in milliseconds; 0 until the user closes it. The [`Notifications`]' when there is none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     timeout: Option<u64>,
+}
+
+/// The text of a notification.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Body {
+    /// Text, written as text.
+    Text(String),
+    /// Markup the application vouches for, written as it is.
+    Markup(TrustedHtml),
 }
 
 impl Notification {
     /// A notification of `level` that says `text`.
     pub fn new(level: Level, text: impl Into<String>) -> Self {
         Self {
-            kind: level.name().to_owned(),
+            level,
+            kind: None,
             title: None,
-            body: text.into(),
+            body: Body::Text(text.into()),
             timeout: None,
         }
+    }
+
+    /// A notification of `level` whose text is `html`, markup the application vouches for, never what a user typed
+    /// (#405). The server writes it, so it shows in the Ajax answer alone: see [the module](self).
+    pub fn markup(level: Level, html: TrustedHtml) -> Self {
+        Self {
+            body: Body::Markup(html),
+            ..Self::new(level, "")
+        }
+    }
+
+    /// The same notification, of the kind named `kind`, which the page's [`Notifications`] know
+    /// ([`Notifications::kind`]): with its class, its icon and its title in place of its level's, which still tells
+    /// screen readers how urgent it is and how long it stays. Notifications that do not know the kind show it as
+    /// information.
+    pub fn kind(mut self, kind: impl Into<String>) -> Self {
+        self.kind = Some(kind.into());
+        self
     }
 
     /// The same notification, with `title` in its header in place of its level's.
@@ -168,8 +197,13 @@ pub trait NotifyExt {
     /// see [the module](self).
     fn notify(&mut self, level: Level, text: impl Into<String>);
 
-    /// Shows `notification` in the next page the browser shows.
+    /// Shows `notification` in the next page the browser shows; one of [markup](Notification::markup) in the Ajax
+    /// answer, which it keeps the page for, as [`EventContext::call`] does.
     fn notify_with(&mut self, notification: Notification);
+
+    /// Closes every notification the page shows, and those of calls not shown yet, before the Ajax answer shows its
+    /// own (#405), and keeps the page, as [`EventContext::prepend_call`] does.
+    fn close_notifications(&mut self);
 }
 
 impl NotifyExt for EventContext<'_> {
@@ -178,13 +212,86 @@ impl NotifyExt for EventContext<'_> {
     }
 
     fn notify_with(&mut self, notification: Notification) {
-        let notification = serde_json::to_value(notification).expect("a notification is JSON");
-        self.call_on_next_page(SHOW, vec![notification]);
+        let Notification {
+            level,
+            kind,
+            title,
+            body,
+            timeout,
+        } = notification;
+        match body {
+            Body::Text(body) => {
+                let call = Call {
+                    kind: kind.as_deref().unwrap_or(level.name()),
+                    title: title.as_deref(),
+                    body: &body,
+                    timeout,
+                };
+                let call = serde_json::to_value(call).expect("a notification is JSON");
+                self.call_on_next_page(SHOW, vec![call]);
+            }
+            Body::Markup(html) => {
+                let left = Left {
+                    level,
+                    kind,
+                    title,
+                    markup: html.as_str().to_owned(),
+                    timeout,
+                };
+                self.leave_for_answer(LEFT, serde_json::to_value(left).expect("a notification is JSON"));
+                self.keep_page();
+                self.announce(Sent);
+            }
+        }
+    }
+
+    fn close_notifications(&mut self) {
+        self.prepend_call(CLOSE_ALL, Vec::new());
     }
 }
 
+/// A notification as a call sends it to the module.
+#[derive(Serialize)]
+struct Call<'a> {
+    /// The name of its level or its kind.
+    #[serde(rename = "type")]
+    kind: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title: Option<&'a str>,
+    body: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    timeout: Option<u64>,
+}
+
+/// A notification of markup, as a handler leaves it for the Ajax answer's render.
+#[derive(Serialize, Deserialize)]
+struct Left {
+    level: Level,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    title: Option<String>,
+    /// The markup of a [`TrustedHtml`], which only the server leaves.
+    markup: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    timeout: Option<u64>,
+}
+
+/// What a handler announces when it leaves a notification of markup: the page's notifications hear it and render again
+/// in the Ajax answer.
+struct Sent;
+
 /// The function of the widgets' module that shows a notification a call sends.
 pub(crate) const SHOW: &str = "antilia.notifications.show";
+
+/// The function of the widgets' module that closes every notification shown.
+const CLOSE_ALL: &str = "antilia.notifications.close-all";
+
+/// The key of the notifications a handler leaves for the Ajax answer.
+const LEFT: &str = "antilia.notifications";
+
+/// The longest name of a [`Kind`], as the module reads it.
+const KIND_NAME: usize = 40;
 
 /// The attribute of the component's element, whose value is where its notifications stack, which the module starts.
 const HOST: &str = "data-antilia-notifications";
@@ -233,6 +340,61 @@ fn level_part(level: Level) -> Part {
     }
 }
 
+/// A kind of notification of the application's own, beside the four levels (#405), as the note of Advanced Widgets'
+/// page, violet, with a light bulb: its name gives its notifications the class `antilia-notification-<name>`, which
+/// the application's style sheet draws, and its title is the widget text `antilia-notifications-<name>`, else the one
+/// it is given.
+///
+/// ```
+/// use antilia_widgets::{Kind, Notifications};
+///
+/// const BULB: &str = "M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19C8.14 2 5 5.14 5 9c0 2.38 1.19 4.47 3 5.74V17c0 \
+///                     .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.86-3.14-7-7-7z";
+///
+/// let notifications = Notifications::<()>::new().kind(Kind::new("note", "Note").icon(BULB));
+/// # let _ = notifications;
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Kind {
+    name: String,
+    title: String,
+    /// An SVG path in a 24 by 24 box; the icon of information when there is none.
+    icon: Option<String>,
+}
+
+impl Kind {
+    /// The kind `name`, of lower case letters, digits and dashes, a letter first, 40 at most, and no level's, titled
+    /// `title` where the application has no text of its own for it, with the icon of information. Notifications with
+    /// a kind of another name fail to render.
+    pub fn new(name: impl Into<String>, title: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            title: title.into(),
+            icon: None,
+        }
+    }
+
+    /// The same, with the icon the SVG path `path` draws in a 24 by 24 box, as the levels' are drawn.
+    pub fn icon(mut self, path: impl Into<String>) -> Self {
+        self.icon = Some(path.into());
+        self
+    }
+
+    /// The kind's name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Whether its name is one the module reads and no level's.
+    fn is_named(&self) -> bool {
+        let mut chars = self.name.chars();
+        chars.next().is_some_and(|first| first.is_ascii_lowercase())
+            && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+            && self.name.len() <= KIND_NAME
+            && LEVELS.iter().all(|level| level.name() != self.name)
+    }
+}
+
 #[bails::template("notifications.html")]
 struct NotificationsView;
 
@@ -252,6 +414,7 @@ pub struct Notifications<S> {
     max: u32,
     pause_on_hover: bool,
     feedback: Option<Feedback>,
+    kinds: Vec<Kind>,
     look: Arc<WidgetLook<S>>,
 }
 
@@ -279,6 +442,7 @@ impl<S> Clone for Notifications<S> {
             max: self.max,
             pause_on_hover: self.pause_on_hover,
             feedback: self.feedback.clone(),
+            kinds: self.kinds.clone(),
             look: Arc::clone(&self.look),
         }
     }
@@ -293,6 +457,7 @@ impl<S> fmt::Debug for Notifications<S> {
             .field("max", &self.max)
             .field("pause_on_hover", &self.pause_on_hover)
             .field("feedback", &self.feedback)
+            .field("kinds", &self.kinds)
             .finish_non_exhaustive()
     }
 }
@@ -308,6 +473,7 @@ impl<S> Notifications<S> {
             max: 5,
             pause_on_hover: true,
             feedback: None,
+            kinds: Vec::new(),
             look: Arc::new(WidgetLook::default()),
         }
     }
@@ -357,6 +523,14 @@ impl<S> Notifications<S> {
     /// `feedback_within("form")`.
     pub fn feedback_within(mut self, path: impl Into<String>) -> Self {
         self.feedback = Some(Feedback::Within(path.into()));
+        self
+    }
+
+    /// The same, knowing `kind`, a kind of notification of the application's own, in place of one of the same name:
+    /// its notifications show with its class, its icon and its title (#405).
+    pub fn kind(mut self, kind: Kind) -> Self {
+        self.kinds.retain(|known| known.name != kind.name);
+        self.kinds.push(kind);
         self
     }
 
@@ -459,13 +633,31 @@ fn text(cx: &RenderContext<'_>, key: &str, english: &str) -> String {
         .unwrap_or_else(|_| english.to_owned())
 }
 
+/// The text of a notification as the server writes it.
+#[derive(Clone, Copy)]
+enum Text<'a> {
+    Plain(&'a str),
+    Markup(&'a TrustedHtml),
+}
+
+impl Text<'_> {
+    fn is_empty(self) -> bool {
+        match self {
+            Text::Plain(text) => text.is_empty(),
+            Text::Markup(html) => html.as_str().is_empty(),
+        }
+    }
+}
+
 /// A notification as the server writes it.
 struct Written<'a> {
     level: Level,
+    /// Its kind of the application's own, whose class and icon it takes in place of its level's.
+    kind: Option<&'a Kind>,
     /// Its id, and its title's, `<id>-title`; none in a template, whose copies the module names.
     id: Option<&'a str>,
     title: &'a str,
-    body: &'a str,
+    body: Text<'a>,
     /// How long it stays, in milliseconds; 0 until the user closes it.
     timeout: u64,
 }
@@ -484,7 +676,17 @@ enum Closing {
 fn write_notification(out: &mut HtmlWriter, look: &Look, texts: &Texts, closing: &Closing, notification: &Written<'_>) {
     let level = notification.level;
     out.markup("<div");
-    out.attribute("class", &look.classes(&[Part::NOTIFICATION, level_part(level)]));
+    match notification.kind {
+        Some(kind) => out.attribute(
+            "class",
+            &format!(
+                "{} antilia-notification-{}",
+                look.classes(&[Part::NOTIFICATION]),
+                kind.name
+            ),
+        ),
+        None => out.attribute("class", &look.classes(&[Part::NOTIFICATION, level_part(level)])),
+    }
     if let Some(id) = notification.id {
         out.attribute("id", id);
     }
@@ -499,14 +701,18 @@ fn write_notification(out: &mut HtmlWriter, look: &Look, texts: &Texts, closing:
     if let Some(id) = notification.id {
         out.attribute("aria-labelledby", &format!("{id}-title"));
     }
-    out.attribute("data-type", level.name());
+    out.attribute("data-type", notification.kind.map_or(level.name(), |kind| &kind.name));
     out.attribute("data-timeout", &notification.timeout.to_string());
     out.markup("><div");
     out.attribute("class", &look.classes(&[Part::NOTIFICATION_HEADER]));
     out.markup("><svg");
     out.attribute("class", &look.classes(&[Part::NOTIFICATION_ICON]));
     out.markup(" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path");
-    out.attribute("d", icon(level));
+    let icon = match notification.kind {
+        Some(kind) => kind.icon.as_deref().unwrap_or(icon(Level::Info)),
+        None => icon(level),
+    };
+    out.attribute("d", icon);
     out.markup("></path></svg><span");
     out.attribute("class", &look.classes(&[Part::NOTIFICATION_TITLE]));
     if let Some(id) = notification.id {
@@ -532,7 +738,10 @@ fn write_notification(out: &mut HtmlWriter, look: &Look, texts: &Texts, closing:
         out.markup("<div");
         out.attribute("class", &look.classes(&[Part::NOTIFICATION_BODY]));
         out.markup(">");
-        out.text(notification.body);
+        match notification.body {
+            Text::Plain(text) => out.text(text),
+            Text::Markup(html) => out.trusted(html),
+        }
         out.markup("</div>");
     }
     // The module shows it, for a notification that goes after a while, and sets how long its animation lasts.
@@ -550,6 +759,55 @@ fn stack_classes(look: &Look, position: Position) -> String {
     )
 }
 
+impl<S> Notifications<S> {
+    /// The title of `kind`: the application's text of it, else the one it was given.
+    fn kind_title(kind: &Kind, cx: &RenderContext<'_>) -> String {
+        text(cx, &kind.name, &kind.title)
+    }
+
+    /// The notifications of the render, oldest first: the feedback messages it shows, then those of markup a handler
+    /// left for the Ajax answer.
+    fn incoming(&self, cx: &RenderContext<'_>, markup: &Markup, texts: &Texts) -> Result<Vec<Shown>> {
+        let mut shown: Vec<Shown> = self
+            .messages(cx, markup)?
+            .into_iter()
+            .map(|message| Shown {
+                level: message.level(),
+                kind: None,
+                id: String::new(),
+                title: texts.title(message.level()).to_owned(),
+                body: Body::Text(message.text().to_owned()),
+                timeout: self.timeout_of(message.level()),
+            })
+            .collect();
+        let left = cx
+            .feedback()
+            .left_for_answer(LEFT)
+            .filter_map(|left| serde_json::from_value::<Left>(left.clone()).ok());
+        for left in left {
+            let kind = left
+                .kind
+                .as_deref()
+                .and_then(|name| self.kinds.iter().find(|kind| kind.name == name));
+            let title = match (&left.title, kind) {
+                (Some(title), _) => title.clone(),
+                (None, Some(kind)) => Self::kind_title(kind, cx),
+                (None, None) => texts.title(left.level).to_owned(),
+            };
+            shown.push(Shown {
+                level: left.level,
+                kind: kind.cloned(),
+                id: String::new(),
+                title,
+                // Only the server leaves it, from the TrustedHtml of a handler.
+                body: Body::Markup(TrustedHtml::trust(left.markup)),
+                timeout: left.timeout.unwrap_or_else(|| self.timeout_of(left.level)),
+            });
+        }
+        Ok(shown)
+    }
+}
+
 impl<S: Send + Sync + 'static> Component<S> for Notifications<S> {
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         if !markup.has_body() {
@@ -562,31 +820,36 @@ impl<S: Send + Sync + 'static> Component<S> for Notifications<S> {
                 ),
             ));
         }
+        if let Some(kind) = self.kinds.iter().find(|kind| !kind.is_named()) {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!(
+                    "the Notifications at {} have the kind `{}`, whose name is not of lower case letters, digits and \
+                     dashes, a letter first, {KIND_NAME} at most, or is a level's",
+                    markup.location(),
+                    kind.name
+                ),
+            ));
+        }
         let look = self.look.get(state, cx);
         let texts = Texts::read(cx);
-        let messages = self.messages(cx, markup)?;
+        let all = self.incoming(cx, markup, &texts)?;
         // The newest, as many as a stack shows, the newest first at the top and last at the bottom.
         let max = usize::try_from(self.max).unwrap_or(usize::MAX);
-        let mut shown: Vec<&Message> = messages.iter().rev().take(max).collect();
+        let mut shown: Vec<Shown> = all.into_iter().rev().take(max).collect();
         if self.position.at_bottom() {
             shown.reverse();
         }
         // Ids of their own in each render, so an update adds those of a new render beside those shown already.
         let host = cx.markup_id(markup).unwrap_or_else(|| cx.path().markup_id());
         let render = crate::version("notifications", cx.state_token().unwrap_or_default(), "");
+        for (at, notification) in shown.iter_mut().enumerate() {
+            notification.id = format!("{host}~{render}-{}", at + 1);
+        }
         let incoming = Incoming {
             look,
             position: self.position,
-            notifications: shown
-                .iter()
-                .enumerate()
-                .map(|(at, message)| Shown {
-                    level: message.level(),
-                    id: format!("{host}~{render}-{}", at + 1),
-                    body: message.text().to_owned(),
-                    timeout: self.timeout_of(message.level()),
-                })
-                .collect(),
+            notifications: shown,
         };
 
         cx.append_attribute("class", &look.classes(&[Part::NOTIFICATIONS]), " ");
@@ -611,16 +874,24 @@ impl<S: Send + Sync + 'static> Component<S> for Notifications<S> {
         );
         out.markup("></section>");
         cx.render_child(DISMISS, &self.dismiss(incoming), dismiss_markup(), state)?;
+        let titles: Vec<String> = self.kinds.iter().map(|kind| Self::kind_title(kind, cx)).collect();
         let out = cx.out();
-        for level in LEVELS {
+        let templates = LEVELS.iter().map(|&level| (level, None, texts.title(level))).chain(
+            self.kinds
+                .iter()
+                .zip(&titles)
+                .map(|(kind, title)| (Level::Info, Some(kind), title.as_str())),
+        );
+        for (level, kind, title) in templates {
             out.markup("<template");
-            out.attribute(TEMPLATE, level.name());
+            out.attribute(TEMPLATE, kind.map_or(level.name(), |kind| &kind.name));
             out.markup(">");
             let template = Written {
                 level,
+                kind,
                 id: None,
-                title: texts.title(level),
-                body: "",
+                title,
+                body: Text::Plain(""),
                 timeout: self.timeout_of(level),
             };
             write_notification(out, &look, &texts, &Closing::Button, &template);
@@ -649,6 +920,14 @@ impl<S: Send + Sync + 'static> Component<S> for Notifications<S> {
         visit(DISMISS, Child::borrowed(&form, dismiss_markup()))
     }
 
+    /// A handler that leaves a notification of markup has them render again in the Ajax answer (#405).
+    fn on_announcement(&self, announcement: &mut Announcement<'_, S>) {
+        announcement.hear(|_: &Sent, _: &mut S, cx: &mut EventContext<'_>| {
+            cx.add(cx.path().clone());
+            Ok(())
+        });
+    }
+
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
         head.script(modules::NOTIFICATIONS_JS.url());
         for style in [&assets::THEMES_CSS, &assets::LOOK_CSS, &assets::NOTIFICATIONS_CSS] {
@@ -661,8 +940,10 @@ impl<S: Send + Sync + 'static> Component<S> for Notifications<S> {
 /// A notification of the render, as the stack of the render writes it.
 struct Shown {
     level: Level,
+    kind: Option<Kind>,
     id: String,
-    body: String,
+    title: String,
+    body: Body,
     timeout: u64,
 }
 
@@ -689,9 +970,13 @@ impl<S> Component<S> for Incoming {
         for shown in &self.notifications {
             let notification = Written {
                 level: shown.level,
+                kind: shown.kind.as_ref(),
                 id: Some(&shown.id),
-                title: texts.title(shown.level),
-                body: &shown.body,
+                title: &shown.title,
+                body: match &shown.body {
+                    Body::Text(text) => Text::Plain(text),
+                    Body::Markup(html) => Text::Markup(html),
+                },
                 timeout: shown.timeout,
             };
             write_notification(cx.out(), &self.look, &texts, &closing, &notification);
@@ -711,19 +996,64 @@ mod tests {
 
     #[test]
     fn a_notification_is_written_as_the_module_reads_it() {
-        let saved = Notification::new(Level::Success, "Saved <b>.");
+        let call = |kind, title, body, timeout| {
+            serde_json::to_string(&Call {
+                kind,
+                title,
+                body,
+                timeout,
+            })
+            .unwrap()
+        };
         assert_eq!(
-            serde_json::to_string(&saved).unwrap(),
+            call("success", None, "Saved <b>.", None),
             r#"{"type":"success","body":"Saved <b>."}"#
+        );
+        assert_eq!(
+            call("note", Some("Oops"), "No.", Some(2000)),
+            r#"{"type":"note","title":"Oops","body":"No.","timeout":2000}"#
         );
 
         let failed = Notification::new(Level::Error, "No.")
             .title("Oops")
-            .timeout(Duration::from_secs(2));
+            .timeout(Duration::from_secs(2))
+            .kind("note");
         assert_eq!(
-            serde_json::to_string(&failed).unwrap(),
-            r#"{"type":"error","title":"Oops","body":"No.","timeout":2000}"#
+            (failed.level, failed.kind.as_deref(), failed.timeout),
+            (Level::Error, Some("note"), Some(2000))
         );
+        let tip = Notification::markup(Level::Info, TrustedHtml::trust("<b>Tip</b>"));
+        assert_eq!(tip.body, Body::Markup(TrustedHtml::trust("<b>Tip</b>")));
+    }
+
+    #[test]
+    fn a_kind_is_named_as_the_module_reads_it_and_no_level() {
+        for name in ["note", "a", "big-news-2", &"x".repeat(KIND_NAME)] {
+            assert!(Kind::new(name, "N").is_named(), "{name}");
+        }
+        for name in [
+            "",
+            "Note",
+            "2note",
+            "-note",
+            "no te",
+            "note\"",
+            &"x".repeat(KIND_NAME + 1),
+            "info",
+            "error",
+        ] {
+            assert!(!Kind::new(name, "N").is_named(), "{name}");
+        }
+        let notifications = Notifications::<()>::new()
+            .kind(Kind::new("note", "Note"))
+            .kind(Kind::new("tip", "Tip"))
+            .kind(Kind::new("note", "Note").icon("M0 0h24v24H0z"));
+        let names: Vec<_> = notifications
+            .kinds
+            .iter()
+            .map(|kind| (kind.name(), kind.icon.is_some()))
+            .collect();
+        assert_eq!(names, [("tip", false), ("note", true)]);
     }
 
     #[test]
@@ -760,9 +1090,10 @@ mod tests {
         let mut out = HtmlWriter::new();
         let notification = Written {
             level: Level::Error,
+            kind: None,
             id: Some("bails-n~1-1"),
             title: "<i>Error</i>",
-            body: "<script>alert(1)</script>",
+            body: Text::Plain("<script>alert(1)</script>"),
             timeout: 0,
         };
         write_notification(&mut out, &Look::ANTILIA, &texts, &Closing::Submit, &notification);
@@ -810,6 +1141,59 @@ mod tests {
         assert!(
             !html.contains(" id="),
             "a template's copies get their ids from the module: {html}"
+        );
+    }
+
+    #[test]
+    fn a_notification_of_a_kind_takes_its_class_and_icon_and_one_of_markup_its_markup() {
+        let texts = Texts {
+            close: "Close".into(),
+            label: "Notifications".into(),
+            titles: ["Success".into(), "Information".into(), "Warning".into(), "Error".into()],
+        };
+        let note = Kind::new("note", "Note").icon("M9 21h6");
+        let html = TrustedHtml::trust("Press <kbd>Escape</kbd>.");
+        let notification = Written {
+            level: Level::Warning,
+            kind: Some(&note),
+            id: Some("n~1-1"),
+            title: "Note <1>",
+            body: Text::Markup(&html),
+            timeout: 5000,
+        };
+        let mut out = HtmlWriter::new();
+        write_notification(&mut out, &Look::BOOTSTRAP, &texts, &Closing::Submit, &notification);
+        let html = out.into_string();
+        assert!(
+            html.starts_with(
+                "<div class=\"antilia-notification alert antilia-notification-note\" id=\"n~1-1\" role=\"alert\" \
+                 aria-atomic=\"true\" aria-labelledby=\"n~1-1-title\" data-type=\"note\" data-timeout=\"5000\">"
+            ),
+            "{html}"
+        );
+        assert!(html.contains("<path d=\"M9 21h6\"></path>"), "{html}");
+        assert!(html.contains(">Note &lt;1&gt;</span>"), "{html}");
+        assert!(html.contains(">Press <kbd>Escape</kbd>.</div>"), "{html}");
+
+        let plain = Kind::new("plain", "Plain");
+        let mut out = HtmlWriter::new();
+        let template = Written {
+            level: Level::Info,
+            kind: Some(&plain),
+            id: None,
+            title: "Plain",
+            body: Text::Plain(""),
+            timeout: 5000,
+        };
+        write_notification(&mut out, &Look::ANTILIA, &texts, &Closing::Button, &template);
+        let html = out.into_string();
+        assert!(
+            html.contains(&format!("<path d=\"{}\"></path>", icon(Level::Info))),
+            "{html}"
+        );
+        assert!(
+            html.contains("<div class=\"antilia-notification-body\"></div>"),
+            "{html}"
         );
     }
 }

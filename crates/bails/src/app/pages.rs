@@ -1898,7 +1898,10 @@ mod tests {
         let mut left = feedback();
         left.leave("note".into(), serde_json::json!({"body": "<b>Saved</b>"}));
         assert!(!left.tells_nothing() && left != feedback());
-        assert_eq!(left.left_for_answer("note").collect::<Vec<_>>(), [&serde_json::json!({"body": "<b>Saved</b>"})]);
+        assert_eq!(
+            left.left_for_answer("note").collect::<Vec<_>>(),
+            [&serde_json::json!({"body": "<b>Saved</b>"})]
+        );
         assert_eq!(left.left_for_answer("other").count(), 0);
 
         let written = seal_state(PAGE_STATE_FORMAT, "/cart/{id}", &cart, (&left, None), 1024).unwrap();
