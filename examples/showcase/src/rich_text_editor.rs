@@ -3,8 +3,8 @@
 //! the HTML kept; HTML from anywhere cleaned, and what the editor tells of its cleaning; the texts as saved.
 
 use antilia_widgets::rich_text::{
-    CleaningReport, RichTextBackground, RichTextCleaning, RichTextColor, RichTextEditor, RichTextEditorOptions,
-    RichTextPolicy, RichTextState, RichTextTool, RichTextView,
+    CleaningReport, RichTextBackground, RichTextCleaning, RichTextColor, RichTextDeletion, RichTextEditor,
+    RichTextEditorOptions, RichTextPolicy, RichTextState, RichTextTool, RichTextUploadOptions, RichTextView,
 };
 use antilia_widgets::{Dropdown, MultiDropdown, NotifyExt, ResizableSize, Tabs};
 use bails::form::Level;
@@ -17,6 +17,10 @@ use serde::{Deserialize, Serialize};
 use crate::Kept;
 use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo, text, text_with};
+use crate::rich_text_files::{
+    ATTACHMENT_MAX_COUNT, ATTACHMENT_MAX_SIZE, IMAGE_MAX_COUNT, IMAGE_MAX_DIMENSIONS, IMAGE_MAX_SIZE, files_of,
+    new_visitor,
+};
 use crate::rich_text_samples::{ARTICLE, UNSAFE};
 
 #[template("rich_text_editor.html")]
@@ -131,6 +135,10 @@ pub struct RichTextDemo {
     pub read_only: bool,
     /// Whether the characters and the words are counted.
     pub count: bool,
+    /// Whether the forms of the images and of the files open a dialog to upload them in.
+    pub upload_dialog: bool,
+    /// Whether the images and the files taken out of the article are deleted at once, not once it is saved.
+    pub delete_at_once: bool,
     /// The article's text.
     pub text: String,
     /// What its editor shows.
@@ -318,6 +326,28 @@ impl RichTextDemo {
             bubble_menu: self.bubble_menu,
             read_only: self.read_only,
             count: self.count,
+            uploads: RichTextUploadOptions {
+                image_max_size: IMAGE_MAX_SIZE,
+                image_max_dimensions: Some(IMAGE_MAX_DIMENSIONS),
+                image_max_count: Some(IMAGE_MAX_COUNT),
+                image_dialog: self.upload_dialog,
+                image_scaling: true,
+                permanent_images: true,
+                image_deletion: if self.delete_at_once {
+                    RichTextDeletion::AtOnce
+                } else {
+                    RichTextDeletion::OnSave
+                },
+                attachment_max_size: ATTACHMENT_MAX_SIZE,
+                attachment_max_count: Some(ATTACHMENT_MAX_COUNT),
+                attachment_dialog: self.upload_dialog,
+                ..RichTextUploadOptions::default()
+            },
+            features: RichTextEditorOptions::default()
+                .features
+                .into_iter()
+                .chain([antilia_widgets::rich_text::RichTextFeature::Attachment])
+                .collect(),
             ..RichTextEditorOptions::default()
         }
     }
@@ -440,6 +470,7 @@ fn changed(state: &mut RichTextDemo, cx: &mut EventContext<'_>) {
 /// Saves the article, saying so.
 fn save(state: &mut RichTextDemo, cx: &mut EventContext<'_>) {
     state.saved.clone_from(&state.text);
+    files_of().saved(&state.text, &mut state.state);
     if let Ok(mut kept) = cx.session::<Kept>() {
         kept.article
             .get_or_insert_with(KeptArticle::new)
@@ -480,6 +511,11 @@ impl Page for RichTextEditorPage {
     type State = RichTextDemo;
 
     async fn init(_params: (), cx: &PageContext<'_>) -> Result<RichTextDemo> {
+        if let Ok(mut kept) = cx.session::<Kept>()
+            && kept.visitor.is_empty()
+        {
+            kept.visitor = new_visitor();
+        }
         let article = cx
             .session::<Kept>()
             .ok()
@@ -550,6 +586,10 @@ impl Page for RichTextEditorPage {
                             read_only: CheckBox::new(bails::lens!(RichTextDemo => read_only))
                                 .on_update("change", chosen),
                             count: CheckBox::new(bails::lens!(RichTextDemo => count)).on_update("change", chosen),
+                            upload_dialog: CheckBox::new(bails::lens!(RichTextDemo => upload_dialog))
+                                .on_update("change", chosen),
+                            delete_at_once: CheckBox::new(bails::lens!(RichTextDemo => delete_at_once))
+                                .on_update("change", chosen),
                             chooser: Container::new(rich_text_editor_view::cases::article_case::controls::Chooser {
                                 tools: CheckBoxMultipleChoice::new(
                                     bails::lens!(RichTextDemo => tools),
@@ -571,6 +611,8 @@ impl Page for RichTextEditorPage {
                                 bails::lens!(RichTextDemo => state),
                             )
                             .options_with(RichTextDemo::options)
+                            .upload_limit(IMAGE_MAX_SIZE.max(ATTACHMENT_MAX_SIZE))
+                            .files(files_of())
                             .max_length(MOST_CHARACTERS)
                             .label("rich-text-article-label")
                             .placeholder("rich-text-placeholder")

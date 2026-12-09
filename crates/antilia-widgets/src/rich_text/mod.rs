@@ -5,6 +5,7 @@
 mod ammonia_sanitizer;
 mod clean;
 mod editor;
+mod files;
 mod view;
 
 use std::collections::BTreeSet;
@@ -16,7 +17,13 @@ pub use ammonia_sanitizer::AmmoniaSanitizer;
 pub use clean::{CleanHtml, Cleaned, CleaningReport, HtmlPolicy, HtmlSanitizer, Values, is_safe_url, is_site_url};
 pub use editor::{
     BLUR_EVENT, CHANGE_EVENT, FOCUS_EVENT, MOST_POSITION, REJECTED_TEXT, RICH_TEXT_EDITOR_MAX_LENGTH, RichTextCleaning,
-    RichTextEditor, RichTextEditorOptions, RichTextState, RichTextTool, SAVE_EVENT,
+    RichTextDeletion, RichTextEditor, RichTextEditorOptions, RichTextState, RichTextTool, RichTextUploadOptions,
+    SAVE_EVENT, UPLOADED_EVENT,
+};
+pub use files::{
+    RichTextAttachmentFormat, RichTextAttachmentStore, RichTextFiles, RichTextFilesExt, RichTextImageDimensions,
+    RichTextImageStore, RichTextImageType, RichTextKnownFiles, RichTextServedFile, RichTextStoredImage,
+    RichTextUploads,
 };
 pub use view::RichTextView;
 

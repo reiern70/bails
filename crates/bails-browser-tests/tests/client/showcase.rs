@@ -2193,3 +2193,106 @@ async fn the_notes_preview_follows_the_files_mark_their_changes_and_the_settings
     let violations = browser.take_violations();
     assert!(violations.is_empty(), "{violations:?}");
 }
+
+/// The JavaScript dropping on the element `selector` names a picture drawn of `width` × `height` named `name`, or a
+/// text file when `width` is 0.
+fn dropped(selector: &str, name: &str, width: u32, height: u32) -> String {
+    format!(
+        "(async () => {{
+            const canvas = document.createElement('canvas');
+            canvas.width = {width} || 1;
+            canvas.height = {height} || 1;
+            canvas.getContext('2d').fillRect(0, 0, canvas.width, canvas.height);
+            const file = {width} === 0
+                ? new File(['Notes from the coast.'], {name:?}, {{ type: 'text/plain' }})
+                : new File([await new Promise((done) => canvas.toBlob(done, 'image/png'))], {name:?}, {{ type: 'image/png' }});
+            const files = new DataTransfer();
+            files.items.add(file);
+            document.querySelector({selector:?}).dispatchEvent(
+                new DragEvent('drop', {{ dataTransfer: files, bubbles: true, cancelable: true }}));
+        }})()"
+    )
+}
+
+/// The JavaScript expression of whether the article's text shows the picture uploaded named `name`, `width` wide.
+fn picture_shown(name: &str, width: u32) -> String {
+    format!(
+        "[...{ARTICLE}.querySelectorAll('.antilia-rich-text-content img')].some((image) => \
+         image.getAttribute('src').startsWith('/rich-text-files/') && image.getAttribute('src').endsWith({name:?}) \
+         && image.complete && image.naturalWidth === {width})"
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_article_uploads_pictures_and_files_by_its_forms_and_its_dialog_scaling_down_those_too_large() {
+    let (_server, browser, tab) = page("/rich-text-editor").await;
+    tab.wait_for(&article_shown("<h2>Field notes from the coast</h2>"))
+        .await;
+    let editor = by_path("cases:article_case:editor_form:editor");
+
+    tab.click(&format!("{editor} > .antilia-rich-text-toolbar [data-tool=\"image\"]"))
+        .await;
+    let zone = format!("{editor} > .antilia-rich-text-toolbar [data-dropzone=\"image\"]");
+    tab.wait_for(&format!("document.querySelector({zone:?})?.checkVisibility() === true"))
+        .await;
+    tab.run(&dropped(&zone, "dot.png", 3, 2)).await;
+    tab.wait_for(&picture_shown(".png", 3)).await;
+
+    tab.click(&format!(
+        "{editor} > .antilia-rich-text-toolbar [data-tool=\"attachment\"]"
+    ))
+    .await;
+    let zone = format!("{editor} > .antilia-rich-text-toolbar [data-dropzone=\"attachment\"]");
+    tab.wait_for(&format!("document.querySelector({zone:?})?.checkVisibility() === true"))
+        .await;
+    tab.run(&dropped(&zone, "notes.txt", 0, 0)).await;
+    tab.wait_for(&format!(
+        "[...{ARTICLE}.querySelectorAll('.antilia-rich-text-content a.antilia-attachment')].some((link) => \
+         link.textContent === 'notes.txt' && link.getAttribute('href').startsWith('/rich-text-files/'))"
+    ))
+    .await;
+
+    tab.click(&by_path("cases:article_case:controls:upload_dialog")).await;
+    let button = format!("{editor} > .antilia-rich-text-toolbar [data-action=\"dialog\"]");
+    tab.wait_for(&format!("document.querySelector({button:?}) !== null"))
+        .await;
+    tab.click(&format!("{editor} > .antilia-rich-text-toolbar [data-tool=\"image\"]"))
+        .await;
+    tab.wait_for(&format!(
+        "document.querySelector({button:?})?.checkVisibility() === true"
+    ))
+    .await;
+    tab.click(&button).await;
+    let dialog = format!("{editor} > [data-dialog=\"image\"]");
+    tab.wait_for(&format!(
+        "document.querySelector({:?})?.matches(':popover-open') === true",
+        format!("{dialog} .modal-dialog-overlay")
+    ))
+    .await;
+    tab.run(&dropped(&format!("{dialog} [data-dropzone]"), "wide.png", 3000, 30))
+        .await;
+    let scale = format!("{editor} > [data-dialog=\"scale\"]");
+    tab.wait_for(&format!(
+        "document.querySelector({:?})?.textContent.includes('3000 × 30') === true",
+        format!("{scale} .antilia-rich-text-scale-list")
+    ))
+    .await;
+    tab.click(&format!("{scale} [data-action=\"upload\"]")).await;
+    let insert = format!("{dialog} [data-action=\"insert\"]");
+    tab.wait_for(&format!(
+        "document.querySelector({:?}) !== null && document.querySelector({insert:?}).disabled === false",
+        format!("{dialog} .antilia-rich-text-upload-done")
+    ))
+    .await;
+    tab.click(&insert).await;
+    tab.wait_for(&format!(
+        "{} && {}",
+        picture_shown(".png", 2400),
+        picture_shown(".png", 3)
+    ))
+    .await;
+
+    let violations = browser.take_violations();
+    assert!(violations.is_empty(), "{violations:?}");
+}

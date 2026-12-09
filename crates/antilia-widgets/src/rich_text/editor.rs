@@ -9,13 +9,19 @@ use std::sync::Arc;
 
 use bails::form::{Field, FormPart, ValidationError};
 use bails::markup::ElementKind;
+use bails::multipart::{Files, Multipart, MultipartLimits};
 use bails::{
-    Args, BoxFuture, Component, Error, ErrorKind, Event, EventContext, Head, HtmlWriter, Lens, Markup, Mode,
-    PageContext, RenderContext, Result, TrustedHtml,
+    Answer, Arg, Args, BoxFuture, Component, Error, ErrorKind, Event, EventContext, Head, HtmlWriter, Lens, Markup,
+    Mode, PageContext, Params, RenderContext, ResourceBody, ResourceContext, Result, TrustedHtml,
 };
+use http::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 
-use super::{CleaningReport, HtmlSanitizer, RichTextBackground, RichTextColor, RichTextFeature, RichTextPolicy};
+use super::files::{Addresses, Grant, HEAD_BYTES, head_of};
+use super::{
+    CleaningReport, HtmlSanitizer, RichTextAttachmentFormat, RichTextBackground, RichTextColor, RichTextFeature,
+    RichTextFiles, RichTextImageDimensions, RichTextImageType, RichTextPolicy, RichTextUploads,
+};
 use crate::resizable::{self, Bounds, RESIZE_EVENT};
 use crate::{ResizableSize, ResizeAxis, assets, modules};
 
@@ -40,6 +46,35 @@ pub const MOST_POSITION: u32 = 10_000_000;
 
 /// The text of the error of a text refused, with `names`, what the cleaning would take away.
 pub const REJECTED_TEXT: &str = "antilia-rich-text-editor-rejected";
+
+/// The event the module sends once images or files were uploaded, with `uploads`: a JSON array of what each upload's
+/// answer granted, `{"grant": "…", "permanent": true, "dropped": false}`, those the user dropped before they went into
+/// the text marked so, those to keep permanently too.
+pub const UPLOADED_EVENT: &str = "rich-text-uploaded";
+
+/// The resource the module posts an image to, as the file `file` of a `multipart/form-data` body.
+const IMAGE_RESOURCE: &str = "image";
+
+/// The resource the module posts a file to attach to.
+const ATTACHMENT_RESOURCE: &str = "attachment";
+
+/// The resource the module finds the images kept permanently at, by `GET` with the query `q`.
+const STORED_RESOURCE: &str = "stored";
+
+/// The name of the file in the body of an upload.
+const UPLOAD_FILE: &str = "file";
+
+/// How many uploads one event tells of at most.
+const MOST_UPLOADS: usize = 64;
+
+/// How many images kept permanently one search finds at most.
+const MOST_FOUND: usize = 24;
+
+/// The longest search of the images kept permanently.
+const MOST_QUERY: usize = 100;
+
+/// What a body holds besides the file.
+const HEADROOM: u64 = 16 * 1024;
 
 /// The attribute the module finds an editor by, its options as JSON.
 const OPTIONS_ATTRIBUTE: &str = "data-antilia-rich-text-editor";
@@ -90,8 +125,17 @@ pub enum RichTextTool {
     HorizontalRule,
     /// A menu that inserts a table and adds and deletes its rows and columns.
     Table,
-    /// The image selected, or one to insert, in a form: its address and its text.
+    /// The image selected, or one to insert, in a form: its address and its text, and with a
+    /// [store](RichTextEditor::files), the images to upload.
     Image,
+    /// The images of the text in a list, each selected or deleted from there.
+    Images,
+    /// An image kept permanently, found by its name, to insert.
+    StoredImage,
+    /// Files to attach, uploaded into the [store](RichTextEditor::files) and inserted as links.
+    Attachment,
+    /// The files attached to the text in a list, each selected or deleted from there.
+    Attachments,
     /// Aligned to the start.
     AlignLeft,
     /// Centered.
@@ -125,7 +169,14 @@ impl RichTextTool {
         &[Self::Link],
         &[Self::BulletList, Self::OrderedList, Self::TaskList],
         &[Self::Blockquote, Self::CodeBlock, Self::HorizontalRule],
-        &[Self::Table, Self::Image],
+        &[
+            Self::Table,
+            Self::Image,
+            Self::Images,
+            Self::StoredImage,
+            Self::Attachment,
+            Self::Attachments,
+        ],
         &[Self::AlignLeft, Self::AlignCenter, Self::AlignRight, Self::AlignJustify],
         &[Self::ClearFormatting],
         &[Self::Undo, Self::Redo],
@@ -163,6 +214,10 @@ impl RichTextTool {
             Self::HorizontalRule => "horizontalRule",
             Self::Table => "table",
             Self::Image => "image",
+            Self::Images => "images",
+            Self::StoredImage => "storedImage",
+            Self::Attachment => "attachment",
+            Self::Attachments => "attachments",
             Self::AlignLeft => "alignLeft",
             Self::AlignCenter => "alignCenter",
             Self::AlignRight => "alignRight",
@@ -194,7 +249,8 @@ impl RichTextTool {
             Self::CodeBlock => RichTextFeature::CodeBlock,
             Self::HorizontalRule => RichTextFeature::HorizontalRule,
             Self::Table => RichTextFeature::Table,
-            Self::Image => RichTextFeature::Image,
+            Self::Image | Self::Images | Self::StoredImage => RichTextFeature::Image,
+            Self::Attachment | Self::Attachments => RichTextFeature::Attachment,
             Self::AlignLeft | Self::AlignCenter | Self::AlignRight | Self::AlignJustify => RichTextFeature::TextAlign,
             Self::ClearFormatting | Self::Undo | Self::Redo => return None,
         })
@@ -222,6 +278,10 @@ impl RichTextTool {
             Self::HorizontalRule => "antilia-rich-text-editor-tool-horizontal-rule",
             Self::Table => "antilia-rich-text-editor-tool-table",
             Self::Image => "antilia-rich-text-editor-tool-image",
+            Self::Images => "antilia-rich-text-editor-tool-images",
+            Self::StoredImage => "antilia-rich-text-editor-tool-stored-image",
+            Self::Attachment => "antilia-rich-text-editor-tool-attachment",
+            Self::Attachments => "antilia-rich-text-editor-tool-attachments",
             Self::AlignLeft => "antilia-rich-text-editor-tool-align-left",
             Self::AlignCenter => "antilia-rich-text-editor-tool-align-center",
             Self::AlignRight => "antilia-rich-text-editor-tool-align-right",
@@ -268,6 +328,18 @@ impl RichTextTool {
             Self::Image => {
                 r#"<path d="M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM21 15l-5-5-9 10"/><circle cx="8.5" cy="9.5" r="1.8"/>"#
             }
+            Self::Images => {
+                r#"<path d="M8 3h11a2 2 0 0 1 2 2v9M4 7h11a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zM17 16l-4-4-8 8"/><circle cx="6.5" cy="11" r="1.4"/>"#
+            }
+            Self::StoredImage => {
+                r#"<path d="M3 6c0-1.7 4-3 9-3s9 1.3 9 3-4 3-9 3-9-1.3-9-3zM3 6v12c0 1.7 4 3 9 3M21 6v5M14 15h7v6h-7zM14 19l2-2 2 2 1.5-1.5L21 19"/>"#
+            }
+            Self::Attachment => {
+                r#"<path d="m20 11.5-8.2 8.2a5.3 5.3 0 0 1-7.5-7.5l8.5-8.5a3.5 3.5 0 0 1 5 5l-8.5 8.5a1.8 1.8 0 0 1-2.5-2.5L14.5 7"/>"#
+            }
+            Self::Attachments => {
+                r#"<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h6"/>"#
+            }
             Self::AlignLeft => r#"<path d="M4 6h16M4 10h10M4 14h16M4 18h10"/>"#,
             Self::AlignCenter => r#"<path d="M4 6h16M7 10h10M4 14h16M7 18h10"/>"#,
             Self::AlignRight => r#"<path d="M4 6h16M10 10h10M4 14h16M10 18h10"/>"#,
@@ -282,7 +354,16 @@ impl RichTextTool {
     fn has_popup(self) -> bool {
         matches!(
             self,
-            Self::Heading | Self::TextColor | Self::TextBackground | Self::Link | Self::Table | Self::Image
+            Self::Heading
+                | Self::TextColor
+                | Self::TextBackground
+                | Self::Link
+                | Self::Table
+                | Self::Image
+                | Self::Images
+                | Self::StoredImage
+                | Self::Attachment
+                | Self::Attachments
         )
     }
 }
@@ -338,6 +419,88 @@ pub struct RichTextEditorOptions {
     pub resize: Option<ResizeAxis>,
     /// What the editor does when the cleaning of the HTML sent takes something away.
     pub cleaning: RichTextCleaning,
+    /// What the user uploads, with a [store](RichTextEditor::files): its limits, and when what is taken out of the
+    /// text is deleted.
+    pub uploads: RichTextUploadOptions,
+}
+
+/// When the images and the files the user took out of a text are deleted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RichTextDeletion {
+    /// As soon as the server hears of the text without them.
+    AtOnce,
+    /// Once the text is saved, [`RichTextFiles::saved`]: those put back before stay.
+    #[default]
+    OnSave,
+}
+
+/// What the user of an editor uploads into its [store](RichTextEditor::files), each checked by the browser before it
+/// is sent and by the server again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RichTextUploadOptions {
+    /// The largest image, in bytes; 5 MB by default.
+    pub image_max_size: u64,
+    /// The types of the images, as their bytes say, in the order the messages name them; all by default.
+    pub image_types: Vec<RichTextImageType>,
+    /// The widest and the highest image, read from its header without decoding it, since a file of a few kilobytes
+    /// may hold a picture of many millions of pixels; none by default.
+    pub image_max_dimensions: Option<RichTextImageDimensions>,
+    /// How many images one drop, choice or paste takes, the first ones; no limit by default. The browser's alone:
+    /// each image is a request of its own, which the server checks as any other.
+    pub image_max_count: Option<u32>,
+    /// Whether the form of the image has a button opening a dialog to upload images in, which lists them as they
+    /// upload and lets the user take them out before they go into the text; else, by default, a zone in the form
+    /// itself, each image going into the text once uploaded.
+    pub image_dialog: bool,
+    /// Whether the browser offers to scale down the pictures larger than the dimensions, each by a box to tick,
+    /// rather than refusing them; no by default. An animated GIF loses its animation.
+    pub image_scaling: bool,
+    /// Whether the user keeps images permanently, by a box to tick, and inserts those kept with the tool
+    /// [`StoredImage`](RichTextTool::StoredImage); no by default. The store must keep them.
+    pub permanent_images: bool,
+    /// When the images taken out of the text are deleted.
+    pub image_deletion: RichTextDeletion,
+    /// The largest file attached, in bytes; 10 MB by default.
+    pub attachment_max_size: u64,
+    /// The formats of the files attached, in the order the messages name them; all by default.
+    pub attachment_formats: Vec<RichTextAttachmentFormat>,
+    /// How many files one drop or choice takes; no limit by default.
+    pub attachment_max_count: Option<u32>,
+    /// Whether the form of the files has a button opening a dialog to upload them in; no by default.
+    pub attachment_dialog: bool,
+    /// When the files taken out of the text are deleted; as the images by default.
+    pub attachment_deletion: Option<RichTextDeletion>,
+}
+
+impl Default for RichTextUploadOptions {
+    fn default() -> Self {
+        Self {
+            image_max_size: 5 * 1024 * 1024,
+            image_types: RichTextImageType::ALL.to_vec(),
+            image_max_dimensions: None,
+            image_max_count: None,
+            image_dialog: false,
+            image_scaling: false,
+            permanent_images: false,
+            image_deletion: RichTextDeletion::OnSave,
+            attachment_max_size: 10 * 1024 * 1024,
+            attachment_formats: RichTextAttachmentFormat::ALL.to_vec(),
+            attachment_max_count: None,
+            attachment_dialog: false,
+            attachment_deletion: None,
+        }
+    }
+}
+
+impl RichTextUploadOptions {
+    /// The largest image or file.
+    fn most(&self) -> u64 {
+        self.image_max_size.max(self.attachment_max_size)
+    }
+
+    fn attachments_deleted(&self) -> RichTextDeletion {
+        self.attachment_deletion.unwrap_or(self.image_deletion)
+    }
 }
 
 impl Default for RichTextEditorOptions {
@@ -363,6 +526,7 @@ impl Default for RichTextEditorOptions {
             language: None,
             resize: Some(ResizeAxis::Vertical),
             cleaning: RichTextCleaning::Silent,
+            uploads: RichTextUploadOptions::default(),
         }
     }
 }
@@ -439,6 +603,9 @@ pub struct RichTextState {
     pub cleaned: CleaningReport,
     /// Changed by [`reset`](Self::reset), so the browser takes the text and the state the server holds.
     pub revision: u32,
+    /// The images and the files of the text the server may delete.
+    #[serde(default)]
+    pub uploads: RichTextUploads,
 }
 
 impl RichTextState {
@@ -455,6 +622,7 @@ impl RichTextState {
         self.top = 0;
         self.left = 0;
         self.cleaned = CleaningReport::default();
+        self.uploads.forget();
         self.revision = self.revision.wrapping_add(1);
     }
 }
@@ -478,6 +646,45 @@ struct Sent<'a> {
     placeholder: Option<String>,
     label: Option<String>,
     revision: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    images: Option<SentImages>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    attachments: Option<SentAttachments>,
+}
+
+/// The limits of the images uploaded, as the module reads them.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SentImages {
+    max_size: u64,
+    max_size_text: String,
+    types: Vec<&'static str>,
+    names: String,
+    max_width: Option<u32>,
+    max_height: Option<u32>,
+    max_count: Option<u32>,
+    dialog: bool,
+    scaling: bool,
+    permanent: bool,
+}
+
+/// The limits of the files attached, as the module reads them.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SentAttachments {
+    max_size: u64,
+    max_size_text: String,
+    formats: Vec<SentFormat>,
+    names: String,
+    max_count: Option<u32>,
+    dialog: bool,
+}
+
+/// A format of the files attached, as the module tells it by a file's type or the extension of its name.
+#[derive(Serialize)]
+struct SentFormat {
+    extension: &'static str,
+    mime: &'static str,
 }
 
 /// The state as the module reads it.
@@ -540,6 +747,8 @@ pub struct RichTextEditor<S, T, V> {
     on_blur: Option<Handler<S>>,
     on_save: Option<Handler<S>>,
     on_cleaned: Option<CleanedHandler<S>>,
+    files: Option<RichTextFiles>,
+    upload_limit: u64,
 }
 
 impl<S, T, V> RichTextEditor<S, T, V>
@@ -570,6 +779,8 @@ where
             on_blur: None,
             on_save: None,
             on_cleaned: None,
+            files: None,
+            upload_limit: RichTextUploadOptions::default().most(),
         }
     }
 }
@@ -577,6 +788,7 @@ where
 impl<S, T, V> RichTextEditor<S, T, V> {
     /// The same editor, with `options`.
     pub fn options(mut self, options: RichTextEditorOptions) -> Self {
+        self.upload_limit = options.uploads.most();
         self.options = Arc::new(move |_| options.clone());
         self
     }
@@ -655,6 +867,26 @@ impl<S, T, V> RichTextEditor<S, T, V> {
     pub fn on_save(mut self, handler: impl Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static) -> Self {
         self.on_save = Some(Arc::new(handler));
         self
+    }
+
+    /// The same editor, whose user uploads images into the store of `files`, and attaches files into its store of
+    /// files, as its [options](RichTextUploadOptions) say: within their limits, and those taken out of the text deleted
+    /// at once or once [saved](RichTextFiles::saved). Without, an image is an address the user gives.
+    pub fn files(mut self, files: RichTextFiles) -> Self {
+        self.files = Some(files);
+        self
+    }
+
+    /// The same editor, whose uploads may be of up to `bytes`, the largest image or file its
+    /// [options](Self::options_with) take: a request larger is refused before they are read. As those of
+    /// [`options`](Self::options), of the default options otherwise.
+    pub fn upload_limit(mut self, bytes: u64) -> Self {
+        self.upload_limit = bytes;
+        self
+    }
+
+    fn most_upload(&self) -> u64 {
+        self.upload_limit
     }
 
     /// Runs `handler` with what the cleaning of the HTML an event sent took away, or would have, when it took
@@ -742,7 +974,16 @@ where
                 )));
             }
             if options.takes_text() {
+                let before = self
+                    .files
+                    .as_ref()
+                    .map(|_| Addresses::of(&self.text.get(state).cloned().unwrap_or_default()));
                 taken = self.clean_into(&options, &text, state);
+                if let Some(before) = before
+                    && !matches!(taken, Taken::Refused(_))
+                {
+                    self.changed(&options, &before, state);
+                }
             }
         }
         let anchor = number(cx, "anchor")?;
@@ -766,6 +1007,113 @@ where
                 cx.error(said);
                 self.cleaned(state, cx, &report);
             }
+        }
+        Ok(())
+    }
+
+    /// Takes in what a change of the text took out of it and put back: deletes at once what goes at once.
+    fn changed(&self, options: &RichTextEditorOptions, before: &Addresses, state: &mut S) {
+        let (Some(files), Some(text)) = (&self.files, self.text.get(state)) else {
+            return;
+        };
+        let after = Addresses::of(text);
+        let Some(editor) = self.state.get_mut(state) else {
+            return;
+        };
+        let uploads = &mut editor.uploads;
+        uploads.see(before);
+        let images = uploads.images.changed(
+            &before.images,
+            &after.images,
+            options.uploads.image_deletion == RichTextDeletion::AtOnce,
+        );
+        let attachments = uploads.attachments.changed(
+            &before.attachments,
+            &after.attachments,
+            options.uploads.attachments_deleted() == RichTextDeletion::AtOnce,
+        );
+        files.delete_images(&images);
+        files.delete_attachments(&attachments);
+    }
+
+    /// Takes in the uploads an event tells of, each by what its answer granted.
+    fn uploaded(&self, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
+        #[derive(Deserialize)]
+        struct Told {
+            grant: String,
+            #[serde(default)]
+            permanent: bool,
+            #[serde(default)]
+            dropped: bool,
+        }
+        cx.keep_page();
+        let files = self
+            .files
+            .as_ref()
+            .ok_or_else(|| bad("a rich text editor without a store took no uploads"))?;
+        let options = (self.options)(state);
+        let sent = cx.param::<String>("uploads")?.unwrap_or_default();
+        if sent.len() > MOST_UPLOADS * 4096 {
+            return Err(bad("a rich text editor hears of fewer uploads at once"));
+        }
+        let told: Vec<Told> =
+            serde_json::from_str(&sent).map_err(|_| bad("a rich text editor's uploads are a list"))?;
+        if told.len() > MOST_UPLOADS {
+            return Err(bad("a rich text editor hears of fewer uploads at once"));
+        }
+        let session = cx
+            .page_context()
+            .session_key()
+            .ok_or_else(|| Error::new(ErrorKind::Forbidden, "an upload comes with a session"))?;
+        let editor_path = cx.path().to_string();
+        let grants = told
+            .iter()
+            .map(|each| {
+                Grant::open(&each.grant, session.as_str(), &editor_path)
+                    .ok_or_else(|| bad("the grant of an upload is not the server's"))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let mut failed = Vec::new();
+        let editor = self
+            .state
+            .get_mut(state)
+            .ok_or_else(|| Error::new(ErrorKind::Internal, "the state of the rich text editor is not there"))?;
+        let (mut images, mut attachments) = (Vec::new(), Vec::new());
+        for (each, grant) in told.iter().zip(&grants) {
+            let known = if grant.attachment {
+                &mut editor.uploads.attachments
+            } else {
+                &mut editor.uploads.images
+            };
+            if each.dropped {
+                known.dropped(&grant.url);
+                if grant.attachment {
+                    &mut attachments
+                } else {
+                    &mut images
+                }
+                .push(grant.url.clone());
+                continue;
+            }
+            known.uploaded(&grant.url);
+            if each.permanent && !grant.attachment && options.uploads.permanent_images {
+                let kept = files
+                    .image_store()
+                    .map(|store| store.store_permanently(&grant.url, &grant.name));
+                if let Some(Err(error)) = kept {
+                    tracing::warn!("an image was not kept permanently: {error}");
+                    failed.push(grant.name.clone());
+                }
+            }
+        }
+        files.delete_images(&images);
+        files.delete_attachments(&attachments);
+        for name in failed {
+            let said = cx.text_with(
+                "antilia-rich-text-editor-permanent-failed",
+                &Args::new().with("name", name),
+            )?;
+            cx.error(said);
         }
         Ok(())
     }
@@ -809,12 +1157,217 @@ where
                 &self.on_change
             }
             FOCUS_EVENT => &self.on_focus,
+            UPLOADED_EVENT => {
+                self.uploaded(state, cx)?;
+                return Ok(true);
+            }
             _ => return Ok(false),
         };
         if let Some(handler) = handler {
             handler(state, cx);
         }
         Ok(true)
+    }
+}
+
+/// What an upload's resource answers a refusal with: its words, and its status.
+fn refused(said: String, status: StatusCode) -> Result<Answer> {
+    Answer::json(&serde_json::json!({ "error": said })).map(|answer| answer.with_status(status))
+}
+
+/// A size as the messages say it: 2 MB, 1.5 MB, 300 KB.
+pub(super) fn size_text(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    let rounded = (value * 10.0).round() / 10.0;
+    if unit == 0 || rounded.fract() == 0.0 {
+        format!("{rounded:.0} {}", UNITS[unit])
+    } else {
+        format!("{rounded:.1} {}", UNITS[unit])
+    }
+}
+
+impl<S, T, V> RichTextEditor<S, T, V>
+where
+    T: Lens<S, Target = String>,
+    V: Lens<S, Target = RichTextState>,
+{
+    /// The store of the images the user uploads into now, the editor writable with the feature image.
+    fn image_store(&self, options: &RichTextEditorOptions) -> Option<&dyn super::RichTextImageStore> {
+        let files = self.files.as_ref()?;
+        (options.takes_text() && options.features.contains(&RichTextFeature::Image))
+            .then(|| files.image_store())
+            .flatten()
+    }
+
+    /// The store of the files the user attaches into now, the editor writable with the feature attachment.
+    fn attachment_store(&self, options: &RichTextEditorOptions) -> Option<&dyn super::RichTextAttachmentStore> {
+        let files = self.files.as_ref()?;
+        (options.takes_text() && options.features.contains(&RichTextFeature::Attachment))
+            .then(|| files.attachment_store())
+            .flatten()
+    }
+
+    /// Whether the user keeps images permanently and finds them.
+    fn permanent(&self, options: &RichTextEditorOptions) -> bool {
+        options.uploads.permanent_images && self.image_store(options).is_some()
+    }
+
+    /// Takes an upload's body, its file within `most` bytes, and the session; else the answer refusing it. The file
+    /// lasts as long as the body.
+    async fn upload_of(
+        &self,
+        most: u64,
+        cx: &ResourceContext<'_>,
+    ) -> Result<std::result::Result<(Multipart, String), Answer>> {
+        if cx.method() != Method::POST {
+            return Err(bad("an upload is posted"));
+        }
+        let session = cx
+            .session_key()
+            .ok_or_else(|| Error::new(ErrorKind::Forbidden, "an upload comes with a session"))?;
+        let limits = MultipartLimits::new().files(1).file_size(most);
+        let body = cx.multipart(&limits, Files::Kept).await?;
+        if let Some((_, error)) = body.refused().first() {
+            let name = error
+                .args()
+                .iter()
+                .find(|(arg, _)| *arg == "file")
+                .map_or_else(|| Arg::from(""), |(_, name)| name.clone());
+            let said = cx.text_with(
+                "antilia-rich-text-editor-upload-too-large",
+                &Args::new().with("name", name).with("size", size_text(most)),
+            )?;
+            return Ok(Err(refused(said, StatusCode::PAYLOAD_TOO_LARGE)?));
+        }
+        if body.file(UPLOAD_FILE).is_none() {
+            return Err(bad("an upload holds a file"));
+        }
+        Ok(Ok((body, session.as_str().to_owned())))
+    }
+
+    /// Answers the address and the grant of an image uploaded, kept by the store once checked; or why it is refused.
+    async fn receive_image(&self, state: &S, cx: &ResourceContext<'_>) -> Result<Answer> {
+        let options = (self.options)(state);
+        let store = self
+            .image_store(&options)
+            .ok_or_else(|| Error::new(ErrorKind::NotFound, "the rich text editor takes no images"))?;
+        let limits = &options.uploads;
+        let (body, session) = match self.upload_of(limits.image_max_size, cx).await? {
+            Ok(upload) => upload,
+            Err(answer) => return Ok(answer),
+        };
+        let file = body.file(UPLOAD_FILE).ok_or_else(|| bad("an upload holds a file"))?;
+        let name = file.file_name().to_owned();
+        let head =
+            head_of(file, HEAD_BYTES).map_err(|error| Error::internal("cannot read an image uploaded", error))?;
+        let Some(kind) = RichTextImageType::detect(&head).filter(|kind| limits.image_types.contains(kind)) else {
+            let types: Vec<&str> = limits.image_types.iter().map(|kind| kind.name()).collect();
+            let said = cx.text_with(
+                "antilia-rich-text-editor-upload-type",
+                &Args::new().with("name", name).with("types", types.join(", ")),
+            )?;
+            return refused(said, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        };
+        if let Some(most) = limits.image_max_dimensions {
+            let found = kind.dimensions(&head);
+            if found.is_none_or(|found| !found.fits(most)) {
+                let size = found.map_or_else(|| "?".to_owned(), |found| found.to_string());
+                let said = cx.text_with(
+                    "antilia-rich-text-editor-upload-too-big",
+                    &Args::new()
+                        .with("name", name)
+                        .with("size", size)
+                        .with("most", most.to_string()),
+                )?;
+                return refused(said, StatusCode::PAYLOAD_TOO_LARGE);
+            }
+        }
+        let url = store
+            .store(file, kind)
+            .map_err(|error| Error::internal("the store did not keep an image", error))?;
+        if !super::is_safe_url(&url) || !(options.images_from_other_sites || super::is_site_url(&url)) {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                "the store of the images answered an address the editor does not take",
+            ));
+        }
+        let grant = Grant::new(cx.path().to_string(), url.clone(), &name, false).seal(&session);
+        Answer::json(&serde_json::json!({ "url": url, "grant": grant }))
+    }
+
+    /// Answers the address, the grant, the format and the size of a file attached, kept by the store once checked; or
+    /// why it is refused.
+    async fn receive_attachment(&self, state: &S, cx: &ResourceContext<'_>) -> Result<Answer> {
+        let options = (self.options)(state);
+        let store = self
+            .attachment_store(&options)
+            .ok_or_else(|| Error::new(ErrorKind::NotFound, "the rich text editor takes no files"))?;
+        let limits = &options.uploads;
+        let (body, session) = match self.upload_of(limits.attachment_max_size, cx).await? {
+            Ok(upload) => upload,
+            Err(answer) => return Ok(answer),
+        };
+        let file = body.file(UPLOAD_FILE).ok_or_else(|| bad("an upload holds a file"))?;
+        let name = file.file_name().to_owned();
+        let Some(format) = RichTextAttachmentFormat::detect(file.file_type(), &name)
+            .filter(|format| limits.attachment_formats.contains(format))
+        else {
+            let formats: Vec<&str> = limits.attachment_formats.iter().map(|format| format.name()).collect();
+            let said = cx.text_with(
+                "antilia-rich-text-editor-attachment-type",
+                &Args::new().with("name", name).with("types", formats.join(", ")),
+            )?;
+            return refused(said, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        };
+        let url = store
+            .store(file, format)
+            .map_err(|error| Error::internal("the store did not keep a file", error))?;
+        if !super::is_safe_url(&url) {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                "the store of the files answered an address the editor does not take",
+            ));
+        }
+        let grant = Grant::new(cx.path().to_string(), url.clone(), &name, true).seal(&session);
+        Answer::json(&serde_json::json!({
+            "url": url,
+            "grant": grant,
+            "kind": format.extension(),
+            "size": size_text(file.size()),
+        }))
+    }
+
+    /// Answers the images kept permanently whose names hold the query `q`.
+    fn find_stored(&self, state: &S, params: &Params) -> Result<Answer> {
+        let options = (self.options)(state);
+        let store = self
+            .image_store(&options)
+            .filter(|_| options.uploads.permanent_images)
+            .ok_or_else(|| Error::new(ErrorKind::NotFound, "the rich text editor keeps no images permanently"))?;
+        let query: String = params
+            .get("q")
+            .unwrap_or_default()
+            .trim()
+            .chars()
+            .take(MOST_QUERY)
+            .collect();
+        let found = store
+            .find_permanent(&query, MOST_FOUND)
+            .map_err(|error| Error::internal("cannot search the images kept permanently", error))?;
+        let images: Vec<_> = found
+            .into_iter()
+            .filter(|image| {
+                super::is_safe_url(&image.url) && (options.images_from_other_sites || super::is_site_url(&image.url))
+            })
+            .take(MOST_FOUND)
+            .collect();
+        Answer::json(&serde_json::json!({ "images": images }))
     }
 }
 
@@ -845,6 +1398,7 @@ fn tool(
     tool: RichTextTool,
     options: &RichTextEditorOptions,
     popups: bool,
+    uploading: &Uploading,
 ) -> Result<()> {
     let name = texts.text(tool.text())?;
     let popup = popups && tool.has_popup();
@@ -861,7 +1415,10 @@ fn tool(
     out.attribute("aria-label", &name);
     out.markup(" tabindex=\"-1\"");
     if popup {
-        let kind = if matches!(tool, RichTextTool::Link | RichTextTool::Image) {
+        let kind = if matches!(
+            tool,
+            RichTextTool::Link | RichTextTool::Image | RichTextTool::StoredImage | RichTextTool::Attachment
+        ) {
             "dialog"
         } else {
             "menu"
@@ -888,7 +1445,12 @@ fn tool(
         }
         _ => icon(out, tool.icon()),
     }
-    if popup && tool != RichTextTool::Link && tool != RichTextTool::Image {
+    if popup
+        && !matches!(
+            tool,
+            RichTextTool::Link | RichTextTool::Image | RichTextTool::StoredImage | RichTextTool::Attachment
+        )
+    {
         icon(out, ARROW);
     }
     out.markup("</button>");
@@ -917,7 +1479,11 @@ fn tool(
             )?,
             RichTextTool::Table => table_menu(out, texts)?,
             RichTextTool::Link => link_form(out, texts)?,
-            RichTextTool::Image => image_form(out, texts)?,
+            RichTextTool::Image => image_form(out, texts, uploading)?,
+            RichTextTool::Images => list_menu(out, texts, tool, "images")?,
+            RichTextTool::Attachments => list_menu(out, texts, tool, "attachments")?,
+            RichTextTool::StoredImage => stored_form(out, texts)?,
+            RichTextTool::Attachment => attachment_form(out, texts, uploading)?,
             _ => {}
         }
         out.markup("</span>");
@@ -1098,12 +1664,21 @@ fn link_form(out: &mut HtmlWriter, texts: &RenderContext<'_>) -> Result<()> {
     )
 }
 
-fn image_form(out: &mut HtmlWriter, texts: &RenderContext<'_>) -> Result<()> {
+fn image_form(out: &mut HtmlWriter, texts: &RenderContext<'_>, uploading: &Uploading) -> Result<()> {
     out.markup("<div class=\"antilia-rich-text-menu antilia-rich-text-form\" role=\"dialog\"");
     out.attribute("aria-label", &texts.text(RichTextTool::Image.text())?);
     out.markup(" hidden>");
     form_input(out, texts, "src", "antilia-rich-text-editor-image-address", "url")?;
     form_input(out, texts, "alt", "antilia-rich-text-editor-image-text", "text")?;
+    if let Some(images) = &uploading.images {
+        upload_zone(
+            out,
+            texts,
+            "image",
+            images.dialog,
+            uploading.permanent && !images.dialog,
+        )?;
+    }
     form_end(
         out,
         texts,
@@ -1112,7 +1687,296 @@ fn image_form(out: &mut HtmlWriter, texts: &RenderContext<'_>) -> Result<()> {
     )
 }
 
+/// What an editor's user uploads now: images, files, and how.
+#[derive(Clone, Debug, Default)]
+struct Uploading {
+    images: Option<UploadKind>,
+    attachments: Option<UploadKind>,
+    permanent: bool,
+    scaling: bool,
+}
+
+/// How the user uploads images, or files.
+#[derive(Clone, Debug)]
+struct UploadKind {
+    dialog: bool,
+    accept: String,
+}
+
+impl Uploading {
+    /// Whether the editor shows the tool: those of uploads only with their store.
+    fn shows(&self, tool: RichTextTool) -> bool {
+        match tool {
+            RichTextTool::StoredImage => self.permanent,
+            RichTextTool::Attachment => self.attachments.is_some(),
+            _ => true,
+        }
+    }
+}
+
+/// Writes the zone a form of uploads holds: of `kind`, `image` or `attachment`, a button opening their dialog, or the
+/// zone to drop them on with the box keeping images permanently; and the line telling the uploads.
+fn upload_zone(
+    out: &mut HtmlWriter,
+    texts: &RenderContext<'_>,
+    kind: &str,
+    dialog: bool,
+    permanent: bool,
+) -> Result<()> {
+    let image = kind == "image";
+    out.markup("<div class=\"antilia-rich-text-form-upload\"");
+    out.attribute("data-upload", kind);
+    out.markup(">");
+    if dialog {
+        out.markup("<button type=\"button\" class=\"ant-button ant-button--secondary ant-button--small\" data-action=\"dialog\">");
+        out.text(&texts.text(if image {
+            "antilia-rich-text-editor-upload-images"
+        } else {
+            "antilia-rich-text-editor-attach-files"
+        })?);
+        out.markup("</button>");
+    } else {
+        dropzone(out, texts, kind)?;
+        if permanent {
+            permanent_box(
+                out,
+                texts,
+                "antilia-rich-text-form-check antilia-rich-text-form-permanent",
+            )?;
+        }
+    }
+    out.markup("<p class=\"antilia-rich-text-form-status\" role=\"status\" hidden></p></div>");
+    Ok(())
+}
+
+/// Writes a zone to drop images or files on, with its button choosing them.
+fn dropzone(out: &mut HtmlWriter, texts: &RenderContext<'_>, kind: &str) -> Result<()> {
+    let image = kind == "image";
+    out.markup("<div class=\"antilia-rich-text-dropzone\"");
+    out.attribute("data-dropzone", kind);
+    out.markup("><p class=\"antilia-rich-text-dropzone-text\">");
+    out.text(&texts.text(if image {
+        "antilia-rich-text-editor-drop-images"
+    } else {
+        "antilia-rich-text-editor-drop-files"
+    })?);
+    out.markup("</p><button type=\"button\" class=\"ant-button ant-button--secondary ant-button--small\" data-action=\"choose\">");
+    out.text(&texts.text(if image {
+        "antilia-rich-text-editor-choose-images"
+    } else {
+        "antilia-rich-text-editor-choose-files"
+    })?);
+    out.markup("</button></div>");
+    Ok(())
+}
+
+/// Writes the box keeping images permanently.
+fn permanent_box(out: &mut HtmlWriter, texts: &RenderContext<'_>, class: &str) -> Result<()> {
+    out.markup("<label");
+    out.attribute("class", class);
+    out.markup("><input type=\"checkbox\" class=\"antilia-rich-text-form-checkbox\" data-field=\"permanent\">");
+    out.text(&texts.text("antilia-rich-text-editor-store-permanently")?);
+    out.markup("</label>");
+    Ok(())
+}
+
+/// Writes the form attaching files.
+fn attachment_form(out: &mut HtmlWriter, texts: &RenderContext<'_>, uploading: &Uploading) -> Result<()> {
+    out.markup("<div class=\"antilia-rich-text-menu antilia-rich-text-form\" role=\"dialog\"");
+    out.attribute("aria-label", &texts.text(RichTextTool::Attachment.text())?);
+    out.markup(" hidden>");
+    let dialog = uploading.attachments.as_ref().is_some_and(|kind| kind.dialog);
+    upload_zone(out, texts, "attachment", dialog, false)?;
+    cancel_buttons(out, texts)
+}
+
+/// Writes the form finding an image kept permanently: its field, the line telling the search, and the list.
+fn stored_form(out: &mut HtmlWriter, texts: &RenderContext<'_>) -> Result<()> {
+    out.markup("<div class=\"antilia-rich-text-menu antilia-rich-text-form antilia-rich-text-picker\" role=\"dialog\"");
+    out.attribute("aria-label", &texts.text(RichTextTool::StoredImage.text())?);
+    out.markup(" hidden><label class=\"antilia-rich-text-form-label\">");
+    out.text(&texts.text("antilia-rich-text-editor-find-images")?);
+    out.markup("<input class=\"antilia-rich-text-form-input\" type=\"search\" autocomplete=\"off\" maxlength=\"100\" data-field=\"query\" role=\"combobox\" aria-autocomplete=\"list\" aria-expanded=\"false\"></label>");
+    out.markup("<p class=\"antilia-rich-text-picker-status\" role=\"status\" hidden></p>");
+    out.markup("<ul class=\"antilia-rich-text-picker-list\" role=\"listbox\" hidden></ul>");
+    cancel_buttons(out, texts)
+}
+
+/// Writes the button closing a form, and closes it.
+fn cancel_buttons(out: &mut HtmlWriter, texts: &RenderContext<'_>) -> Result<()> {
+    out.markup("<div class=\"antilia-rich-text-form-buttons\"><button type=\"button\" class=\"ant-button ant-button--small ant-button--ghost\" data-action=\"cancel\">");
+    out.text(&texts.text("antilia-rich-text-editor-cancel")?);
+    out.markup("</button></div></div>");
+    Ok(())
+}
+
+/// Writes the menu listing the images, or the files, of the text, which the module fills as it opens.
+fn list_menu(out: &mut HtmlWriter, texts: &RenderContext<'_>, tool: RichTextTool, list: &str) -> Result<()> {
+    out.markup("<div class=\"antilia-rich-text-menu\" role=\"menu\"");
+    out.attribute("aria-label", &texts.text(tool.text())?);
+    out.attribute("data-list", list);
+    out.markup(" hidden></div>");
+    Ok(())
+}
+
+/// Writes a dialog of the editor, hidden: its title, its body, and its buttons, each `(action, key, primary)`.
+fn dialog(
+    out: &mut HtmlWriter,
+    texts: &RenderContext<'_>,
+    id: &str,
+    name: &str,
+    title: &str,
+    body: impl FnOnce(&mut HtmlWriter) -> Result<()>,
+    buttons: &[(&str, &str, bool)],
+) -> Result<()> {
+    let title_id = format!("{id}-{name}-title");
+    out.markup("<div class=\"dialog-theme-default antilia-rich-text-dialog\"");
+    out.attribute("data-dialog", name);
+    out.markup("><div class=\"modal-dialog-overlay\" popover=\"manual\" hidden><div class=\"modal-dialog modal-dialog-medium modal-dialog-sized\" role=\"dialog\" aria-modal=\"true\" tabindex=\"-1\"");
+    out.attribute("aria-labelledby", &title_id);
+    out.markup(
+        "><div class=\"modal-dialog-content\"><div class=\"modal-dialog-header\"><h2 class=\"modal-dialog-title\"",
+    );
+    out.attribute("id", &title_id);
+    out.markup(">");
+    out.text(&texts.text(title)?);
+    out.markup("</h2><button type=\"button\" class=\"modal-dialog-close\" data-action=\"cancel\"");
+    out.attribute("aria-label", &texts.text("antilia-rich-text-editor-close")?);
+    out.markup(">×</button></div><div class=\"modal-dialog-body\">");
+    body(out)?;
+    out.markup("</div><div class=\"modal-dialog-footer\">");
+    for (action, key, primary) in buttons {
+        out.markup("<button type=\"button\"");
+        out.attribute(
+            "class",
+            if *primary {
+                "ant-button ant-button--small ant-button--primary"
+            } else {
+                "ant-button ant-button--small"
+            },
+        );
+        out.attribute("data-action", action);
+        out.markup(">");
+        out.text(&texts.text(key)?);
+        out.markup("</button>");
+    }
+    out.markup("</div></div></div></div></div>");
+    Ok(())
+}
+
+/// Writes the dialogs of the uploads the editor has: of the images, of the files, and that scaling images down.
+fn upload_dialogs(
+    out: &mut HtmlWriter,
+    texts: &RenderContext<'_>,
+    id: &str,
+    uploading: &Uploading,
+    most: Option<RichTextImageDimensions>,
+) -> Result<()> {
+    let buttons = [
+        ("insert", "antilia-rich-text-editor-insert", true),
+        ("cancel", "antilia-rich-text-editor-cancel", false),
+    ];
+    if uploading.images.as_ref().is_some_and(|kind| kind.dialog) {
+        dialog(
+            out,
+            texts,
+            id,
+            "image",
+            "antilia-rich-text-editor-upload-images-title",
+            |out| {
+                dropzone(out, texts, "image")?;
+                out.markup("<ul class=\"antilia-rich-text-upload-list\"></ul>");
+                Ok(())
+            },
+            &buttons,
+        )?;
+    }
+    if uploading.attachments.as_ref().is_some_and(|kind| kind.dialog) {
+        dialog(
+            out,
+            texts,
+            id,
+            "attachment",
+            "antilia-rich-text-editor-attach-files-title",
+            |out| {
+                dropzone(out, texts, "attachment")?;
+                out.markup("<ul class=\"antilia-rich-text-upload-list\"></ul>");
+                Ok(())
+            },
+            &buttons,
+        )?;
+    }
+    if let (Some(most), true) = (most, uploading.scaling && uploading.images.is_some()) {
+        dialog(
+            out,
+            texts,
+            id,
+            "scale",
+            "antilia-rich-text-editor-scale-title",
+            |out| {
+                out.markup("<p>");
+                out.text(&texts.text_with(
+                    "antilia-rich-text-editor-scale-text",
+                    &Args::new().with("most", most.to_string()),
+                )?);
+                out.markup("</p><ul class=\"antilia-rich-text-scale-list\"></ul>");
+                Ok(())
+            },
+            &[
+                ("upload", "antilia-rich-text-editor-upload", true),
+                ("cancel", "antilia-rich-text-editor-cancel", false),
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+/// The texts the module writes the uploads with, each `{0}`, `{1}` where its values go: the key, and the names of
+/// its arguments in order.
+const UPLOAD_TEXTS: &[(&str, &[&str])] = &[
+    ("uploading", &["name"]),
+    ("attaching", &["name"]),
+    ("cancel-upload", &["name"]),
+    ("upload-done", &[]),
+    ("upload-failed", &["name"]),
+    ("upload-too-large", &["name", "size"]),
+    ("upload-type", &["name", "types"]),
+    ("upload-too-many", &["count", "left"]),
+    ("upload-too-big", &["name", "size", "most"]),
+    ("attachment-type", &["name", "types"]),
+    ("attach-too-many", &["count", "left"]),
+    ("remove-file", &["name"]),
+    ("delete-file", &["name"]),
+    ("no-images", &[]),
+    ("no-attachments", &[]),
+    ("the-image", &[]),
+    ("the-file", &[]),
+    ("finding-images", &[]),
+    ("no-stored-images", &[]),
+    ("scale-down", &["name", "size"]),
+    ("store-permanently", &[]),
+];
+
+/// Writes the template of the texts of the uploads.
+fn upload_texts(out: &mut HtmlWriter, texts: &RenderContext<'_>) -> Result<()> {
+    out.markup("<template class=\"antilia-rich-text-texts\"><ul>");
+    for (key, names) in UPLOAD_TEXTS {
+        let mut args = Args::new();
+        for (index, name) in names.iter().enumerate() {
+            args.set(*name, format!("{{{index}}}"));
+        }
+        out.markup("<li");
+        out.attribute("data-text", key);
+        out.markup(">");
+        out.text(&texts.text_with(&format!("antilia-rich-text-editor-{key}"), &args)?);
+        out.markup("</li>");
+    }
+    out.markup("</ul></template>");
+    Ok(())
+}
+
 /// Writes a bar of tools: the toolbar, or the bubble menu.
+#[allow(clippy::too_many_arguments)]
 fn bar(
     out: &mut HtmlWriter,
     texts: &RenderContext<'_>,
@@ -1121,6 +1985,7 @@ fn bar(
     groups: &[Vec<RichTextTool>],
     options: &RichTextEditorOptions,
     popups: bool,
+    uploading: &Uploading,
 ) -> Result<()> {
     out.markup("<div role=\"toolbar\"");
     out.attribute("class", class);
@@ -1129,7 +1994,7 @@ fn bar(
     for group in groups {
         out.markup("<div class=\"antilia-rich-text-group\" role=\"group\">");
         for each in group {
-            tool(out, texts, *each, options, popups)?;
+            tool(out, texts, *each, options, popups, uploading)?;
         }
         out.markup("</div>");
     }
@@ -1180,6 +2045,68 @@ where
         } else {
             None
         };
+        let writable = enabled && !options.read_only;
+        let limits = &options.uploads;
+        let images = writable
+            .then(|| self.image_store(&options))
+            .flatten()
+            .map(|_| SentImages {
+                max_size: limits.image_max_size,
+                max_size_text: size_text(limits.image_max_size),
+                types: limits.image_types.iter().map(|kind| kind.mime()).collect(),
+                names: limits
+                    .image_types
+                    .iter()
+                    .map(|kind| kind.name())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                max_width: limits.image_max_dimensions.map(|most| most.width),
+                max_height: limits.image_max_dimensions.map(|most| most.height),
+                max_count: limits.image_max_count,
+                dialog: limits.image_dialog,
+                scaling: limits.image_scaling && limits.image_max_dimensions.is_some(),
+                permanent: self.permanent(&options),
+            });
+        let attachments = writable
+            .then(|| self.attachment_store(&options))
+            .flatten()
+            .map(|_| SentAttachments {
+                max_size: limits.attachment_max_size,
+                max_size_text: size_text(limits.attachment_max_size),
+                formats: limits
+                    .attachment_formats
+                    .iter()
+                    .map(|format| SentFormat {
+                        extension: format.extension(),
+                        mime: format.mime(),
+                    })
+                    .collect(),
+                names: limits
+                    .attachment_formats
+                    .iter()
+                    .map(|format| format.name())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                max_count: limits.attachment_max_count,
+                dialog: limits.attachment_dialog,
+            });
+        let uploading = Uploading {
+            images: images.as_ref().map(|images| UploadKind {
+                dialog: images.dialog,
+                accept: images.types.join(","),
+            }),
+            attachments: attachments.as_ref().map(|attachments| UploadKind {
+                dialog: attachments.dialog,
+                accept: attachments
+                    .formats
+                    .iter()
+                    .map(|format| format!(".{}", format.extension))
+                    .collect::<Vec<_>>()
+                    .join(","),
+            }),
+            permanent: images.as_ref().is_some_and(|images| images.permanent),
+            scaling: images.as_ref().is_some_and(|images| images.scaling),
+        };
         let sent = Sent {
             features: options.features.iter().copied().collect(),
             colors: options.colors.iter().map(|color| color.class()).collect(),
@@ -1196,6 +2123,8 @@ where
             placeholder: self.placeholder.as_deref().map(|key| cx.text(key)).transpose()?,
             label: self.label.as_deref().map(|key| cx.text(key)).transpose()?,
             revision: editor.revision,
+            images,
+            attachments,
         };
         let json = serde_json::to_string(&sent)
             .map_err(|error| Error::internal("cannot write the options of a rich text editor", error))?;
@@ -1206,8 +2135,21 @@ where
             left: editor.left,
         })
         .map_err(|error| Error::internal("cannot write the state of a rich text editor", error))?;
-        let writable = enabled && !options.read_only;
-        let groups = if writable { options.groups() } else { Vec::new() };
+        let groups: Vec<Vec<RichTextTool>> = if writable {
+            options
+                .groups()
+                .into_iter()
+                .map(|group| {
+                    group
+                        .into_iter()
+                        .filter(|tool| uploading.shows(*tool))
+                        .collect::<Vec<_>>()
+                })
+                .filter(|group| !group.is_empty())
+                .collect()
+        } else {
+            Vec::new()
+        };
         let bubble: Vec<RichTextTool> = if writable && options.bubble_menu {
             RichTextTool::BUBBLE
                 .iter()
@@ -1231,6 +2173,7 @@ where
                     &groups,
                     &options,
                     true,
+                    &uploading,
                 )?;
             }
             if !bubble.is_empty() {
@@ -1242,7 +2185,26 @@ where
                     &[bubble],
                     &options,
                     false,
+                    &uploading,
                 )?;
+            }
+            if uploading.images.is_some() || uploading.attachments.is_some() {
+                upload_dialogs(
+                    &mut toolbars,
+                    texts,
+                    &id,
+                    &uploading,
+                    options.uploads.image_max_dimensions,
+                )?;
+                upload_texts(&mut toolbars, texts)?;
+                for (kind, accept) in [("image", &uploading.images), ("attachment", &uploading.attachments)] {
+                    if let Some(accept) = accept {
+                        toolbars.markup("<input type=\"file\" class=\"antilia-rich-text-form-file\" multiple hidden tabindex=\"-1\" aria-hidden=\"true\"");
+                        toolbars.attribute("accept", &accept.accept);
+                        toolbars.attribute("data-files", kind);
+                        toolbars.markup(">");
+                    }
+                }
             }
         }
         let resize_label = options
@@ -1266,12 +2228,29 @@ where
                 let url = cx.event_url(event);
                 cx.set_attribute(format!("{}{event}", bails::ajax::EVENT_ATTRIBUTE_PREFIX), &url);
             }
+            if uploading.images.is_some() || uploading.attachments.is_some() {
+                let url = cx.event_url(UPLOADED_EVENT);
+                cx.set_attribute(format!("{}{UPLOADED_EVENT}", bails::ajax::EVENT_ATTRIBUTE_PREFIX), &url);
+            }
+            for (on, resource) in [
+                (uploading.images.is_some(), IMAGE_RESOURCE),
+                (uploading.attachments.is_some(), ATTACHMENT_RESOURCE),
+                (uploading.permanent, STORED_RESOURCE),
+            ] {
+                if on {
+                    let url = crate::input::without_state(&cx.resource_url(resource));
+                    cx.set_attribute(format!("data-antilia-rich-text-{resource}"), &url);
+                }
+            }
         }
         let path = (cx.mode() == Mode::Development).then(|| cx.path().as_str().to_owned());
         cx.open_tag(markup);
         let out = cx.out();
         // Written by an HtmlWriter, which escaped every text and value.
         out.trusted(&TrustedHtml::trust(toolbars.into_string()));
+        if uploading.images.is_some() || uploading.attachments.is_some() {
+            out.markup("<p class=\"antilia-rich-text-message\" role=\"alert\" hidden></p>");
+        }
         out.markup("<div class=\"antilia-rich-text-scroller\"><div class=\"antilia-rich-text-content\"></div></div>");
         if sent.count.is_some() {
             out.markup("<div class=\"antilia-rich-text-status\" aria-live=\"polite\" hidden></div>");
@@ -1324,6 +2303,35 @@ where
         Box::pin(std::future::ready(handled.map(|_| ())))
     }
 
+    fn on_resource<'a>(
+        &'a self,
+        name: &'a str,
+        params: &'a Params,
+        state: &'a mut S,
+        cx: &'a ResourceContext<'_>,
+    ) -> BoxFuture<'a, Result<Answer>> {
+        Box::pin(async move {
+            match name {
+                IMAGE_RESOURCE => self.receive_image(state, cx).await,
+                ATTACHMENT_RESOURCE => self.receive_attachment(state, cx).await,
+                STORED_RESOURCE => self.find_stored(state, params),
+                _ => Err(Error::new(
+                    ErrorKind::NotFound,
+                    format!("a rich text editor has no resource `{name}`"),
+                )),
+            }
+        })
+    }
+
+    fn resource_body(&self, name: &str) -> ResourceBody {
+        match name {
+            IMAGE_RESOURCE | ATTACHMENT_RESOURCE => {
+                ResourceBody::streamed().limit(self.most_upload().saturating_add(HEADROOM))
+            }
+            _ => ResourceBody::whole(),
+        }
+    }
+
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
         head.script(modules::RESIZABLE_JS.url());
         head.script(modules::RICH_TEXT_EDITOR_JS.url());
@@ -1331,6 +2339,7 @@ where
             &assets::THEMES_CSS,
             &assets::BUTTON_CSS,
             &assets::RESIZABLE_CSS,
+            &assets::DIALOG_CSS,
             &assets::RICH_TEXT_EDITOR_CSS,
         ] {
             head.style(style.url());
@@ -1362,9 +2371,18 @@ where
         let options = (self.options)(state);
         let result = if options.takes_text() {
             let html = input.first().map(String::as_str).unwrap_or_default();
+            let before = self
+                .files
+                .as_ref()
+                .map(|_| Addresses::of(&self.text.get(state).cloned().unwrap_or_default()));
             match self.clean_into(&options, html, state) {
                 Taken::Refused(report) => Err(ValidationError::new(REJECTED_TEXT).with("names", report.to_string())),
-                _ => Ok(()),
+                _ => {
+                    if let Some(before) = before {
+                        self.changed(&options, &before, state);
+                    }
+                    Ok(())
+                }
             }
         } else {
             Ok(())
