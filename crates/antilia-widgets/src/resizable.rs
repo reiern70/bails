@@ -81,20 +81,20 @@ impl ResizeAxis {
         }
     }
 
-    fn resizes_width(self) -> bool {
+    pub(crate) fn resizes_width(self) -> bool {
         self != Self::Vertical
     }
 
-    fn resizes_height(self) -> bool {
+    pub(crate) fn resizes_height(self) -> bool {
         self != Self::Horizontal
     }
 }
 
 /// The smallest and the largest size of a dimension, in pixels.
 #[derive(Clone, Copy, Debug, Default)]
-struct Bounds {
-    min: Option<u32>,
-    max: Option<u32>,
+pub(crate) struct Bounds {
+    pub(crate) min: Option<u32>,
+    pub(crate) max: Option<u32>,
 }
 
 impl Bounds {
@@ -187,37 +187,11 @@ impl<S, C, L> Resizable<S, C, L> {
         self
     }
 
-    /// The size an event sends, within the bounds, `None` for a dimension the axis does not resize; an error of kind
-    /// [`BadRequest`](ErrorKind::BadRequest) for one that is no number of pixels.
-    fn sent(&self, cx: &EventContext<'_>) -> Result<ResizableSize> {
-        let pixels = |name: &str, resized: bool, bounds: Bounds| -> Result<Option<u32>> {
-            let value = cx.param::<String>(name)?.unwrap_or_default();
-            if !resized || value.is_empty() {
-                return Ok(None);
-            }
-            value
-                .parse::<u32>()
-                .ok()
-                .filter(|pixels| (1..=MOST_PIXELS).contains(pixels))
-                .map(|pixels| Some(bounds.clamp(pixels)))
-                .ok_or_else(|| {
-                    Error::new(
-                        ErrorKind::BadRequest,
-                        format!("a resizable element has no {name} `{value}`"),
-                    )
-                })
-        };
-        Ok(ResizableSize {
-            width: pixels("width", self.axis.resizes_width(), self.width)?,
-            height: pixels("height", self.axis.resizes_height(), self.height)?,
-        })
-    }
-
     fn resize(&self, state: &mut S, cx: &mut EventContext<'_>) -> Result<()>
     where
         L: Lens<S, Target = ResizableSize>,
     {
-        let size = self.sent(cx)?;
+        let size = sent(cx, self.axis, self.width, self.height)?;
         let kept = self
             .size
             .get_mut(state)
@@ -228,6 +202,67 @@ impl<S, C, L> Resizable<S, C, L> {
             handler(state, size, cx);
         }
         Ok(())
+    }
+}
+
+/// The size an event sends, within the bounds, `None` for a dimension `axis` does not resize; an error of kind
+/// [`BadRequest`](ErrorKind::BadRequest) for one that is no number of pixels.
+pub(crate) fn sent(cx: &EventContext<'_>, axis: ResizeAxis, width: Bounds, height: Bounds) -> Result<ResizableSize> {
+    let pixels = |name: &str, resized: bool, bounds: Bounds| -> Result<Option<u32>> {
+        let value = cx.param::<String>(name)?.unwrap_or_default();
+        if !resized || value.is_empty() {
+            return Ok(None);
+        }
+        value
+            .parse::<u32>()
+            .ok()
+            .filter(|pixels| (1..=MOST_PIXELS).contains(pixels))
+            .map(|pixels| Some(bounds.clamp(pixels)))
+            .ok_or_else(|| {
+                Error::new(
+                    ErrorKind::BadRequest,
+                    format!("a resizable element has no {name} `{value}`"),
+                )
+            })
+    };
+    Ok(ResizableSize {
+        width: pixels("width", axis.resizes_width(), width)?,
+        height: pixels("height", axis.resizes_height(), height)?,
+    })
+}
+
+/// Writes what makes the next element resizable along `axis`: its classes, its bounds, its size and its handle's
+/// label, and the URL its size goes to while `cx` is enabled.
+pub(crate) fn mark_resizable(
+    cx: &mut RenderContext<'_>,
+    axis: ResizeAxis,
+    width: Bounds,
+    height: Bounds,
+    size: ResizableSize,
+    label: &str,
+) {
+    cx.append_attribute(
+        "class",
+        &format!("antilia-resizable antilia-resizable-{}", axis.name()),
+        " ",
+    );
+    cx.set_attribute(AXIS_ATTRIBUTE, axis.name());
+    cx.set_attribute("data-antilia-handle-label", label);
+    if axis.resizes_width() {
+        pixels(cx, "data-antilia-min-width", width.min);
+        pixels(cx, "data-antilia-max-width", width.max);
+        pixels(cx, "data-antilia-width", size.width);
+    }
+    if axis.resizes_height() {
+        pixels(cx, "data-antilia-min-height", height.min);
+        pixels(cx, "data-antilia-max-height", height.max);
+        pixels(cx, "data-antilia-height", size.height);
+    }
+    if cx.is_enabled() {
+        let url = cx.event_url(RESIZE_EVENT);
+        cx.set_attribute(format!("{}{RESIZE_EVENT}", bails::ajax::EVENT_ATTRIBUTE_PREFIX), &url);
+    } else {
+        cx.append_attribute("class", "antilia-resizable-disabled", " ");
     }
 }
 
@@ -262,30 +297,7 @@ where
         }
         let size = self.size.get(state).copied().unwrap_or_default();
         let label = cx.text(&self.label)?;
-        let axis = self.axis;
-        cx.append_attribute(
-            "class",
-            &format!("antilia-resizable antilia-resizable-{}", axis.name()),
-            " ",
-        );
-        cx.set_attribute(AXIS_ATTRIBUTE, axis.name());
-        cx.set_attribute("data-antilia-handle-label", &label);
-        if axis.resizes_width() {
-            pixels(cx, "data-antilia-min-width", self.width.min);
-            pixels(cx, "data-antilia-max-width", self.width.max);
-            pixels(cx, "data-antilia-width", size.width);
-        }
-        if axis.resizes_height() {
-            pixels(cx, "data-antilia-min-height", self.height.min);
-            pixels(cx, "data-antilia-max-height", self.height.max);
-            pixels(cx, "data-antilia-height", size.height);
-        }
-        if cx.is_enabled() {
-            let url = cx.event_url(RESIZE_EVENT);
-            cx.set_attribute(format!("{}{RESIZE_EVENT}", bails::ajax::EVENT_ATTRIBUTE_PREFIX), &url);
-        } else {
-            cx.append_attribute("class", "antilia-resizable-disabled", " ");
-        }
+        mark_resizable(cx, self.axis, self.width, self.height, size, &label);
         self.inner.render(markup, state, cx)
     }
 

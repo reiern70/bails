@@ -146,6 +146,13 @@ pub(crate) static UPLOADER_JS: Asset = Asset::new(
     include_bytes!("../modules/uploader.js"),
 );
 
+/// `modules/code-editor.js`: the code editors drawn by CodeMirror 6, and the text and the view they send.
+pub(crate) static CODE_EDITOR_JS: Asset = Asset::new(
+    "widgets/modules/code-editor.js",
+    "text/javascript; charset=utf-8",
+    include_bytes!("../modules/code-editor.js"),
+);
+
 /// `modules/popover.js`: the popovers shown in the top layer at their trigger, placed, and closed by their cross,
 /// Escape, a press outside or their trigger.
 pub(crate) static POPOVER_JS: Asset = Asset::new(
@@ -173,6 +180,7 @@ pub(crate) static ALL: &[&Asset] = &[
     &AUTOCOMPLETE_JS,
     &BUTTON_JS,
     &CLIPBOARD_JS,
+    &CODE_EDITOR_JS,
     &COLLAPSIBLE_JS,
     &FLOATING_PANEL_JS,
     &COLUMNS_JS,

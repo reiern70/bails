@@ -26,7 +26,7 @@ import { minify } from '../../client/scripts/minify.mjs';
 import { tarball, untar, VENDOR } from './assets.mjs';
 
 /** The modules, each a file of widgets/src/ and of the output. */
-export const MODULES = ['autocomplete', 'button', 'clipboard', 'collapsible', 'columns', 'data-table', 'date-picker', 'desktop', 'dialog', 'dropdown', 'file-picker', 'floating-panel', 'menu', 'notifications', 'page-loading-veil', 'palette', 'popover', 'resizable', 'tabs', 'tree-grid', 'uploader'];
+export const MODULES = ['autocomplete', 'button', 'clipboard', 'code-editor', 'collapsible', 'columns', 'data-table', 'date-picker', 'desktop', 'dialog', 'dropdown', 'file-picker', 'floating-panel', 'menu', 'notifications', 'page-loading-veil', 'palette', 'popover', 'resizable', 'tabs', 'tree-grid', 'uploader'];
 
 /** Where the sources are. */
 export const SOURCES = join(import.meta.dirname, '../src');
@@ -39,6 +39,15 @@ const SHARED_IMPORT = /^[ \t]*import\s*\{([^}]*)\}\s*from\s*'\.\/shared\/([a-z][
 
 /** An import of a module of @antilia/rendered: its names, and the module's path in dist/modules/ without .js. */
 const PACKAGE_IMPORT = /^[ \t]*import\s*\{([^}]*)\}\s*from\s*'@antilia\/rendered\/([a-z][a-z0-9-]*(?:\/[a-z][a-z0-9-]*)*)';?[ \t]*$/m;
+
+/** An import of the vendored CodeMirror (#421), widgets/vendor/codemirror/codemirror.js: its names. */
+const CODEMIRROR_IMPORT = /^[ \t]*import\s*\{([^}]*)\}\s*from\s*'codemirror';?[ \t]*$/m;
+
+/** The vendored CodeMirror, bundled and minified by widgets/scripts/codemirror.mjs. */
+const CODEMIRROR = join(import.meta.dirname, '../vendor/codemirror/codemirror.js');
+
+/** The statement that holds CodeMirror's place in a module until it is minified, as CodeMirror is already. */
+const CODEMIRROR_PLACE = '__bails_codemirror__;';
 
 /** The one export at the end of a module of @antilia/rendered: its names, each `local` or `local as exported`. */
 const TRAILING_EXPORT = /^export\s*\{([^}]*)\};?\s*$/m;
@@ -81,6 +90,19 @@ function packageBlock(rendered, name, path, names) {
 	if (code === undefined) {
 		throw new Error(`${name}.ts: ${rendered.tarball} has no dist/modules/${path}.js`);
 	}
+	return standingAlone(code, where, name, names);
+}
+
+/**
+ * Code that ends with its one export, in a function that gives back the names a module imports from it.
+ *
+ * @param {string} code the code
+ * @param {string} where where the code is, for the errors
+ * @param {string} name the Bails module
+ * @param {string[]} names the names imported
+ * @returns {string} the block that takes the import's place
+ */
+function standingAlone(code, where, name, names) {
 	const imports = /^\s*import\b|\bimport\s*\(/m.exec(code);
 	if (imports) {
 		throw new Error(`${where} imports, so it does not stand alone: ${imports[0].trim()}`);
@@ -113,12 +135,23 @@ function packageBlock(rendered, name, path, names) {
  * @param {string} name the module
  * @param {string} code the module's code, its types stripped
  * @param {() => { tarball: string, modules: Map<string, string> }} rendered gives the modules of @antilia/rendered
- * @returns {{ code: string, rendered: string | null }} the module's code, standing alone, and the tarball of
- *   @antilia/rendered it took modules from, if any
+ * @returns {{ code: string, rendered: string | null, codemirror: string | null }} the module's code, standing alone
+ *   but for CodeMirror's place, the tarball of @antilia/rendered it took modules from, if any, and the block of
+ *   CodeMirror that takes its place once the module is minified, if it imports CodeMirror
  */
 function inline(sources, name, code, rendered) {
 	let out = code;
 	let from = null;
+	let codemirror = null;
+	const found = CODEMIRROR_IMPORT.exec(out);
+	if (found) {
+		const names = found[1]
+			.split(',')
+			.map((each) => each.trim())
+			.filter((each) => each !== '');
+		codemirror = standingAlone(readFileSync(CODEMIRROR, 'utf8'), 'widgets/vendor/codemirror/codemirror.js', name, names);
+		out = out.slice(0, found.index) + CODEMIRROR_PLACE + out.slice(found.index + found[0].length);
+	}
 	for (let found = PACKAGE_IMPORT.exec(out); found; found = PACKAGE_IMPORT.exec(out)) {
 		const [whole, list, path] = found;
 		const names = list
@@ -152,7 +185,7 @@ function inline(sources, name, code, rendered) {
 		const block = `const { ${given} } = (() => {\n${body}\nreturn { ${given} };\n})();`;
 		out = out.slice(0, found.index) + block + out.slice(found.index + whole.length);
 	}
-	return { code: out, rendered: from };
+	return { code: out, rendered: from, codemirror };
 }
 
 /** Where the built modules go. */
@@ -161,8 +194,12 @@ export const OUTPUT = join(import.meta.dirname, '../../crates/antilia-widgets/mo
 /**
  * @param {string} name the module
  * @param {string | null} rendered the tarball of @antilia/rendered it took modules from, if any
+ * @param {boolean} codemirror whether it holds the vendored CodeMirror
  */
-function banner(name, rendered) {
+function banner(name, rendered, codemirror) {
+	if (codemirror) {
+		return `/* Bails' own browser side of the widgets of antilia-widgets, built from widgets/src/${name}.ts, Apache-2.0, and CodeMirror 6 of widgets/vendor/codemirror/, MIT, its licenses in LICENSE there, by widgets/scripts/build.mjs. */`;
+	}
 	return rendered
 		? `/* The browser side of the widgets of antilia-widgets, built from widgets/src/${name}.ts and the modules of @antilia/rendered in widgets/vendor/${rendered} by widgets/scripts/build.mjs. Apache-2.0. */`
 		: `/* Bails' own browser side of the widgets of antilia-widgets, built from widgets/src/${name}.ts by widgets/scripts/build.mjs. Apache-2.0. */`;
@@ -188,7 +225,12 @@ export function build(sources = SOURCES, rendered = packaged) {
 		if (outside) {
 			throw new Error(`${name}.ts: a module of the widgets stands alone, with no import or export: ${outside[0]}`);
 		}
-		const built = `${banner(name, inlined.rendered)}\n${minify(code)}\n`;
+		let minified = minify(code);
+		if (inlined.codemirror) {
+			const at = minified.indexOf(CODEMIRROR_PLACE);
+			minified = `${minified.slice(0, at)}\n${inlined.codemirror}\n${minified.slice(at + CODEMIRROR_PLACE.length)}`;
+		}
+		const built = `${banner(name, inlined.rendered, inlined.codemirror !== null)}\n${minified}\n`;
 		// It must read as JavaScript; a module is strict, so its scope keeps its declarations to itself.
 		new Script(`"use strict";${built}`, { filename: `${name}.js` });
 		out.set(`${name}.js`, built);
