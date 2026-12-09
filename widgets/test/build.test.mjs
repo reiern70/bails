@@ -146,17 +146,44 @@ test('a built module has no import or export', () => {
 	}
 });
 
-/** A built module without the vendored CodeMirror (#421), which sets functions as the handlers of its own elements. */
-function withoutCodeMirror(code) {
-	const start = code.indexOf('/* CodeMirror 6, MIT, bundled by');
+/**
+ * A built module without the library it holds, vendored: CodeMirror 6 (#421) or Tiptap 3 on ProseMirror (#422), which
+ * set functions as the handlers of their own elements.
+ */
+function withoutVendored(code) {
+	const start = code.search(/\/\* (?:CodeMirror 6|Tiptap 3 on ProseMirror), MIT, bundled by/);
 	return start < 0 ? code : code.slice(0, start) + code.slice(code.indexOf('\nreturn {', start));
 }
 
+/** The vendored Tiptap of a built module, without the rest. */
+function vendoredTiptap(code) {
+	const start = code.indexOf('/* Tiptap 3 on ProseMirror, MIT, bundled by');
+	return start < 0 ? '' : code.slice(start, code.indexOf('\nreturn {', start));
+}
+
+/** Markup set from text. */
+const MARKUP_SET = /\.innerHTML\s*=(?!=)|\.outerHTML\s*=(?!=)|insertAdjacentHTML/g;
+
 test('a built module has no eval, no inline handler and no markup set from text', () => {
 	for (const [file, code] of build()) {
-		assert.doesNotMatch(code, /\beval\(|new Function\(|\.innerHTML\s*=|\.outerHTML\s*=|insertAdjacentHTML/, file);
-		assert.doesNotMatch(withoutCodeMirror(code), /\bon[a-z]+\s*=/, file);
+		assert.doesNotMatch(code, /\beval\(|new Function\(/, file);
+		assert.doesNotMatch(withoutVendored(code), MARKUP_SET, file);
+		assert.doesNotMatch(withoutVendored(code), /\bon[a-z]+\s*=/, file);
 	}
+});
+
+test('the vendored Tiptap sets markup in a document of its own alone, and in the style Tiptap writes, which the module turns off (#422)', () => {
+	const code = build().get('rich-text-editor.js');
+	const tiptap = vendoredTiptap(code);
+	const set = Array.from(tiptap.matchAll(MARKUP_SET), (found) => tiptap.slice(found.index - 300, found.index + 20));
+	assert.equal(set.length, 2, set.join('\n'));
+	// ProseMirror's paste, read into the body of a document made apart, which runs nothing and loads nothing.
+	const paste = /(\w+)=([\w$]+)\(\),(\w+)=\1\.body,.*\3\.innerHTML=/s.exec(set[0]);
+	assert.ok(paste, set[0]);
+	assert.ok(tiptap.includes(`function ${paste[2]}(){return document.implementation.createHTMLDocument("title")}`), paste[2]);
+	// The style tag Tiptap writes with injectCSS, which the module passes false.
+	assert.match(set[1], /setAttribute\(`data-tiptap-style/);
+	assert.match(readFileSync(join(SOURCES, 'rich-text-editor.ts'), 'utf8'), /\binjectCSS: false\b/);
 });
 
 /** Modules of @antilia/rendered as a test gives them, over the vendored tarball's. */
