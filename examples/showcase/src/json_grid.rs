@@ -6,10 +6,10 @@ use std::time::Duration;
 
 use antilia_widgets::crud::{Columns, Crud, CrudState};
 use antilia_widgets::table::{
-    BodyHeight, Column, Export, FileColumnStore, KeptColumns, Place, Reading, Resizing, RowsPush, Selection,
-    SessionColumnStore, TableData, ToolbarAction,
+    BodyHeight, Column, FileColumnStore, KeptColumns, Place, Reading, Resizing, RowsPush, Selection,
+    SessionColumnStore, TableData,
 };
-use antilia_widgets::{DialogSize, Dropdown, Icon, NotifyExt, fields};
+use antilia_widgets::{DialogSize, Dropdown, NotifyExt, fields};
 use bails::form::{Level, Range, ValidationError};
 use bails::{
     Component, ComponentExt, Container, DataPage, EventContext, Form, Head, InState, Link, Loaded, Markup, PageContext,
@@ -21,7 +21,8 @@ use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo, text};
 use crate::names;
 use crate::progress;
-use crate::users::{MAX_LENGTH, User, UserRecords, UsersFooter, countries, exported_day};
+use crate::users::{MAX_LENGTH, User, UserRecords, UsersFooter, countries};
+use crate::users_grid::{self, arranged};
 
 #[template("json_grid.html")]
 struct JsonGridView;
@@ -40,13 +41,6 @@ pub const MOST_HEIGHT: i32 = 9999;
 
 /// How long the slow action of the grid's navigation takes.
 pub const SLOW: Duration = Duration::from_secs(2);
-
-/// An hourglass, the icon of the slow action.
-const HOURGLASS: Icon = Icon::svg(
-    "<svg aria-hidden=\"true\" focusable=\"false\" viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" \
-     stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M6 3h12 \
-     M6 21h12 M7 3c0 5 10 6 10 9s-10 4-10 9 M17 3c0 5-10 6-10 9s10 4 10 9\"></path></svg>",
-);
 
 /// The key the grid's columns are kept under, in either store.
 pub const COLUMNS_KEY: &str = "json-grid-users";
@@ -111,9 +105,14 @@ pub enum KeptIn {
 impl KeptIn {
     /// The grid's columns kept there.
     pub fn columns(self) -> KeptColumns {
+        self.columns_under(COLUMNS_KEY)
+    }
+
+    /// The columns of a grid kept there under `key`.
+    pub fn columns_under(self, key: &'static str) -> KeptColumns {
         match self {
-            Self::Session => KeptColumns::new(IN_SESSION.clone(), COLUMNS_KEY),
-            Self::File => KeptColumns::new(IN_FILE.clone(), COLUMNS_KEY),
+            Self::Session => KeptColumns::new(IN_SESSION.clone(), key),
+            Self::File => KeptColumns::new(IN_FILE.clone(), key),
         }
     }
 }
@@ -343,48 +342,13 @@ impl DataPage for JsonGridPage {
             .dialog_size(DialogSize::Medium)
             .with_children(json_grid_view::Users {
                 columns: Columns::new(json_grid_view::users::Columns {
-                    number: shared(
-                        Column::new(fields!(User: id))
-                            .header("grid-number")
-                            .fixed_width()
-                            .not_exported(),
-                        share(0.4),
-                    ),
-                    id: shared(
-                        Column::new(fields!(User: id)).header("grid-id").fixed_width(),
-                        share(0.5),
-                    ),
-                    first_name: arranged(
-                        Column::new(fields!(User: first_name))
-                            .header("grid-first-name")
-                            .sortable("first_name")
-                            .footer_export("users"),
-                        share(1.1),
-                    ),
-                    last_name: arranged(
-                        Column::new(fields!(User: last_name))
-                            .header("grid-last-name")
-                            .sortable("last_name"),
-                        share(1.1),
-                    ),
-                    born: arranged(
-                        Column::new(fields!(User: born))
-                            .header("grid-born")
-                            .sortable("born")
-                            .export(|user: &User| user.born.map(exported_day))
-                            .footer_export("age"),
-                        share(0.9),
-                    ),
-                    address: arranged(
-                        Column::new(fields!(User: address, city, country_name)).header("grid-address"),
-                        share(2.0),
-                    ),
-                    phones: arranged(
-                        Column::new(fields!(User: home_phone, cell_phone))
-                            .header("grid-phones")
-                            .export(|user: &User| format!("{} / {}", user.home_phone, user.cell_phone)),
-                        share(2.4),
-                    ),
+                    number: users_grid::number(share(0.4)),
+                    id: users_grid::id(share(0.5)),
+                    first_name: users_grid::first_name(share(1.1)),
+                    last_name: users_grid::last_name(share(1.1)),
+                    born: users_grid::born(share(0.9)),
+                    address: users_grid::address(share(2.0)),
+                    phones: users_grid::phones(share(2.4)),
                     progress: arranged(
                         Column::new(fields!(User: progress))
                             .header("grid-progress")
@@ -392,22 +356,10 @@ impl DataPage for JsonGridPage {
                             .export_format("0\"%\""),
                         share(1.2),
                     ),
-                    home_phone: arranged(
-                        Column::new(fields!(User: home_phone)).header("grid-home-phone"),
-                        share(1.1),
-                    )
-                    .hidden(),
-                    cell_phone: arranged(
-                        Column::new(fields!(User: cell_phone)).header("grid-cell-phone"),
-                        share(1.1),
-                    )
-                    .hidden(),
-                    city: arranged(Column::new(fields!(User: city)).header("grid-city"), share(1.0)).hidden(),
-                    country: arranged(
-                        Column::new(fields!(User: country_name)).header("grid-country"),
-                        share(1.0),
-                    )
-                    .hidden(),
+                    home_phone: users_grid::home_phone(share(1.1)),
+                    cell_phone: users_grid::cell_phone(share(1.1)),
+                    city: users_grid::city(share(1.0)),
+                    country: users_grid::country(share(1.0)),
                 }),
                 form: Container::new(json_grid_view::users::Form {
                     first_name: TextField::new(lens!(User => first_name))
@@ -424,38 +376,7 @@ impl DataPage for JsonGridPage {
                 }),
             })
             .in_navigation()
-            .table(move |table| {
-                let table = table
-                    .rows_per_page(ROWS_PER_PAGE)
-                    .page_numbers()
-                    .navigation(options.navigation)
-                    .selection(options.selection)
-                    .clear_selection_on_navigation(options.clear)
-                    .selection_bar(options.bar)
-                    .body_height(options.body_height())
-                    .column_chooser()
-                    .movable_columns()
-                    .resizable_columns(options.resize)
-                    .full_width(options.full)
-                    .keep_columns(options.kept.columns())
-                    .pushed_rows(progress::TOPIC)
-                    .export(Export::csv(UserRecords::shared()).file_name("users.csv").with_footer())
-                    .export(
-                        Export::xlsx(UserRecords::shared())
-                            .file_name("users.xlsx")
-                            .with_footer(),
-                    )
-                    .waiting_toolbar_action(
-                        ToolbarAction::new("slow", "grid-slow", HOURGLASS),
-                        |_: &mut View, cx: &mut EventContext<'_>| {
-                            Box::pin(async move {
-                                tokio::time::sleep(SLOW).await;
-                                cx.notify(Level::Info, text("grid-slow-done"));
-                            })
-                        },
-                    );
-                if options.count { table.selection_count() } else { table }
-            })
+            .table(move |table| users_grid::grid(table, &options, options.kept.columns()).pushed_rows(progress::TOPIC))
             .describe(|user: &User| format!("{} {}", user.first_name, user.last_name))
             .validator(checked)
             .append_attribute(
@@ -494,16 +415,6 @@ where
             move |value: &T| text(&format!("grid-option-{}", name(value))),
         ))
         .required()
-}
-
-/// A column whose share of the grid's width is `share`, none when it is 0.
-fn shared(column: Column<User>, share: f64) -> Column<User> {
-    column.proportion(share)
-}
-
-/// A column the user hides, moves and resizes, whose share of the grid's width is `share`.
-fn arranged(column: Column<User>, share: f64) -> Column<User> {
-    shared(column.hideable().movable(), share)
 }
 
 /// Draws the grid again after the way its columns are sized changed, which forgets the widths they were resized to.

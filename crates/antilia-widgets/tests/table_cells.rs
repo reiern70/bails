@@ -1,0 +1,217 @@
+//! The data table's cells that are components (#541): rendered on the server from their rows, among the cells of the
+//! templates, each at `<table>:rows:<key>:<column>`, where an event finds its row among those the page loaded and
+//! never another; a column of them still hides and sorts as its `Column` says.
+
+use std::sync::{Arc, Mutex};
+
+use antilia_widgets::table::{ACTION_EVENT, AntiliaTable, Column, Reading, Selection, TableData, TableState};
+use antilia_widgets::{WidgetTextsExt, fields};
+use bails::data::{DataProvider, Query};
+use bails::table::TableTextsExt;
+use bails::{
+    App, Component, ComponentExt, DataPage, InState, Keyed, Label, Link, Loaded, Mode, PageContext, Result, Texts,
+    lens, template,
+};
+use bails_test::{StatusCode, Tester};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+struct Person {
+    id: u32,
+    name: String,
+}
+
+impl Keyed for Person {
+    type Key = u32;
+
+    fn key(&self) -> u32 {
+        self.id
+    }
+}
+
+/// The ids of the people gone, which the application puts into the requests' extensions.
+#[derive(Clone, Default)]
+struct Gone(Arc<Mutex<Vec<u32>>>);
+
+/// Thirty people, `Person <id>`, but those gone.
+struct People;
+
+fn people(cx: &PageContext<'_>) -> Vec<Person> {
+    let gone = cx
+        .extension::<Gone>()
+        .map(|gone| gone.0.lock().unwrap().clone())
+        .unwrap_or_default();
+    (1..=30)
+        .filter(|id| !gone.contains(id))
+        .map(|id| Person {
+            id,
+            name: format!("Person {id}"),
+        })
+        .collect()
+}
+
+impl DataProvider for People {
+    type Row = Person;
+    type Filter = String;
+
+    async fn count(&self, _filter: &String, cx: &PageContext<'_>) -> Result<u64> {
+        Ok(people(cx).len() as u64)
+    }
+
+    async fn rows(&self, query: &Query<'_, String>, cx: &PageContext<'_>) -> Result<Vec<Person>> {
+        Ok(query.slice(&people(cx)).to_vec())
+    }
+
+    async fn row(&self, id: &u32, cx: &PageContext<'_>) -> Result<Option<Person>> {
+        Ok(people(cx).into_iter().find(|person| person.id == *id))
+    }
+}
+
+#[template("templates/cell_people.html")]
+struct CellPeopleView;
+
+#[template("templates/cell_name.html")]
+struct CellName;
+
+#[derive(Default, Serialize, Deserialize)]
+struct Shown {
+    people: TableState<String>,
+    edited: Option<String>,
+}
+
+struct Data {
+    people: TableData<Person>,
+}
+
+type View = Loaded<Shown, Data>;
+
+/// The cell of a person's name: a link that edits them, and their name.
+fn name_cell(person: &Person) -> impl Component<View> + use<> {
+    let (id, name) = (person.id, person.name.clone());
+    CellName {
+        edit: Link::new(move |page: &mut View, cx| {
+            page.edited = Some(format!("{id}"));
+            cx.add("edited");
+        }),
+        name: Label::new(move |_: &View| name.clone()),
+    }
+}
+
+struct CellPage;
+
+impl DataPage for CellPage {
+    type Params = ();
+    type State = Shown;
+    type Data = Data;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shown> {
+        Ok(Shown::default())
+    }
+
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> Result<Data> {
+        Ok(Data {
+            people: Reading::new().per_page(10).load(&People, &shown.people, cx).await?,
+        })
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        Box::new(CellPeopleView {
+            people: AntiliaTable::new(InState(lens!(Shown => people)), |page: &View| &page.data().people)
+                .columns(cell_people_view::People {
+                    id: Column::new(fields!(Person: id)).header("number"),
+                    name: Column::new(fields!(Person: name)).header("name").hideable(),
+                })
+                .selection(Selection::Many)
+                .column_chooser()
+                .component_cells("name", name_cell),
+            edited: Label::new(InState(lens!(Shown => edited?))).with_markup_id(),
+        })
+    }
+}
+
+fn tester() -> Tester {
+    tester_with(&Gone::default())
+}
+
+/// The tester, whose application leaves out the people `gone`.
+fn tester_with(gone: &Gone) -> Tester {
+    let texts = Texts::builder()
+        .add("en", "name = Name\nnumber = Number\n")
+        .widget_texts(&["en"])
+        .table_texts(&["en"])
+        .build()
+        .expect("the texts read");
+    let app = App::builder()
+        .mount::<CellPage>("/people")
+        .texts(texts)
+        .mode(Mode::Development)
+        .build();
+    Tester::new(app).with_extension(gone.clone())
+}
+
+/// The `<tr>` of the row `key`, as the server wrote it.
+fn row(tester: &Tester, key: u32) -> String {
+    let html = tester.html();
+    let at = html
+        .find(&format!("<tr id=\"bails-people-row-{key}\""))
+        .unwrap_or_else(|| panic!("no row {key} in {html}"));
+    html[at..at + html[at..].find("</tr>").expect("the row ends")].to_owned()
+}
+
+#[tokio::test]
+async fn the_cells_of_a_column_are_the_components_built_from_their_rows() {
+    let mut tester = tester();
+    tester.start::<CellPage>(()).await;
+    tester.assert_status(StatusCode::OK);
+
+    let third = row(&tester, 3);
+    assert!(third.contains("<td class=\"id\">3</td>"), "{third}");
+    assert!(third.contains("<td class=\"name\"><span"), "{third}");
+    assert!(third.contains("bails:path=\"people:rows:3:name:edit\""), "{third}");
+    assert!(third.contains(">Person 3</b></span></td>"), "{third}");
+    assert!(tester.html().contains("bails-people-row-10"));
+    assert!(!tester.html().contains("bails-people-row-11"));
+}
+
+#[tokio::test]
+async fn a_cells_component_takes_its_events_with_its_own_row() {
+    let mut tester = tester();
+    tester.start::<CellPage>(()).await;
+
+    tester.click("people:rows:3:name:edit").await;
+    tester.assert_status(StatusCode::OK).assert_text("edited", "3");
+    tester.click("people:rows:10:name:edit").await;
+    tester.assert_text("edited", "10");
+}
+
+#[tokio::test]
+async fn an_event_of_a_cell_finds_its_row_among_those_the_page_loads_never_by_its_key_alone() {
+    let gone = Gone::default();
+    let mut tester = tester_with(&gone);
+    tester.start::<CellPage>(()).await;
+
+    gone.0.lock().unwrap().push(3);
+    tester.click("people:rows:3:name:edit").await;
+    tester.assert_status(StatusCode::NOT_FOUND);
+
+    tester.start::<CellPage>(()).await;
+    tester.click("people:rows:4:name:edit").await;
+    tester.assert_status(StatusCode::OK).assert_text("edited", "4");
+}
+
+#[tokio::test]
+async fn a_hidden_column_of_components_renders_none_of_them() {
+    let mut tester = tester();
+    tester.start::<CellPage>(()).await;
+
+    tester
+        .fire_with(
+            "people",
+            ACTION_EVENT,
+            &[("action", "_antilia-show-columns"), ("value", "id")],
+        )
+        .await;
+    tester.assert_status(StatusCode::OK);
+    let third = row(&tester, 3);
+    assert!(!third.contains("Person 3"), "{third}");
+}
