@@ -135,6 +135,31 @@ impl FileInput {
     }
 }
 
+/// What a file field takes, which a picker in the browser checks before its files go, so a user hears at once of a
+/// file the server would refuse (#407): [`FileField`] and [`FilesField`] tell it.
+pub trait FileControl {
+    /// Whether the field takes several files.
+    fn takes_several(&self) -> bool;
+
+    /// The most bytes a file may weigh, if limited.
+    fn file_max_size(&self) -> Option<u64>;
+
+    /// The most files sent at once, if limited.
+    fn file_count_max(&self) -> Option<usize>;
+
+    /// The most bytes the files may weigh together, if limited.
+    fn total_max_size(&self) -> Option<u64>;
+
+    /// The kinds of files the field takes, none for all.
+    fn file_types(&self) -> Vec<FileType>;
+}
+
+impl FileInput {
+    fn count_max(&self) -> Option<usize> {
+        self.limits.max_files.map(|count| count as usize)
+    }
+}
+
 /// A file field: an `<input type="file">` whose file is an `Option<`[`UploadedFile`]`>` in the state, through a lens,
 /// as Wicket's `FileUploadField`; `None` when no file was chosen.
 ///
@@ -364,6 +389,50 @@ where
             Ok(())
         });
         Box::pin(ready(result))
+    }
+}
+
+impl<L> FileControl for FileField<L> {
+    fn takes_several(&self) -> bool {
+        false
+    }
+
+    fn file_max_size(&self) -> Option<u64> {
+        self.input.limits.max_size
+    }
+
+    fn file_count_max(&self) -> Option<usize> {
+        Some(1)
+    }
+
+    fn total_max_size(&self) -> Option<u64> {
+        self.input.limits.max_size
+    }
+
+    fn file_types(&self) -> Vec<FileType> {
+        self.input.limits.types()
+    }
+}
+
+impl<L> FileControl for FilesField<L> {
+    fn takes_several(&self) -> bool {
+        true
+    }
+
+    fn file_max_size(&self) -> Option<u64> {
+        self.input.limits.max_size
+    }
+
+    fn file_count_max(&self) -> Option<usize> {
+        self.input.count_max()
+    }
+
+    fn total_max_size(&self) -> Option<u64> {
+        self.input.limits.max_total
+    }
+
+    fn file_types(&self) -> Vec<FileType> {
+        self.input.limits.types()
     }
 }
 

@@ -652,13 +652,17 @@ async fn the_files_chosen_and_the_images_dropped_are_received() {
 
     chosen(
         &tab,
-        &format!("{} input[type=file]", by_path("cases:form_case")),
+        "#upload-files-control",
         &[
             ("notes.txt", "text/plain", b"Sunny.".to_vec()),
             ("beach.png", "image/png", PNG.to_vec()),
         ],
     )
     .await;
+    tab.wait_for("byPath('cases:form_case:form:selection')?.textContent.startsWith('Chosen: 2 · ')")
+        .await;
+    tab.wait_for("document.querySelectorAll('#upload-files .antilia-file-picker-file').length === 2")
+        .await;
     tab.click(&by_path("cases:form_case:form:ajax_submit")).await;
     notified(&tab, "info", "Files received: 2.").await;
     tab.wait_for("byPath('received').querySelectorAll('tbody tr').length === 2")
@@ -671,15 +675,88 @@ async fn the_files_chosen_and_the_images_dropped_are_received() {
         &[("sea.png", "image/png", PNG.to_vec())],
     )
     .await;
-    let done = format!("{} [data-state=\"done\"]", by_path("cases:drop_case:drop_form:images"));
-    tab.wait_for(&format!("document.querySelector({done:?}) !== null"))
-        .await;
     tab.click(&by_path("cases:drop_case:drop_form:send")).await;
     notified(&tab, "info", "Files received: 1.").await;
     tab.wait_for(
         "[...byPath('received').querySelectorAll('tbody tr')].some((row) => row.textContent.includes('Dropped into a form'))",
     )
     .await;
+    assert!(browser.take_violations().is_empty());
+}
+
+/// The JavaScript expression of the hooks the log shows, by their names.
+const HOOKS: &str = "[...document.querySelectorAll('#upload-hook-log li code')].map((hook) => hook.textContent).join()";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_files_uploaded_to_the_resource_are_listed_and_its_hooks_logged() {
+    let (_server, browser, tab) = page("/upload").await;
+    tab.click("[data-tab=\"resource_case\"] > [role=\"tab\"]").await;
+    chosen(
+        &tab,
+        "#upload-resource-files-control",
+        &[("notes.txt", "text/plain", b"Sunny.".to_vec())],
+    )
+    .await;
+    tab.click(&by_path("cases:resource_case:buttons:upload")).await;
+    notified(&tab, "info", "Files received: 1.").await;
+    tab.wait_for(&format!(
+        "{HOOKS} === 'antilia-upload:before-send,antilia-upload:success,on_success(state, files, cx)'"
+    ))
+    .await;
+    tab.wait_for("byPath('cases:resource_case:resource_progress').getAttribute('data-state') === 'done'")
+        .await;
+    tab.wait_for(
+        "[...byPath('received').querySelectorAll('tbody tr')].some((row) => row.textContent.includes('Resource'))",
+    )
+    .await;
+    tab.wait_for("byPath('cases:resource_case:buttons:upload').disabled === false")
+        .await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn while_uploading_the_guard_stops_a_request_lets_the_bypassing_one_go_and_the_upload_cancels() {
+    let (_server, browser, tab) = page("/upload").await;
+    tab.click("[data-tab=\"resource_case\"] > [role=\"tab\"]").await;
+    tab.click(&by_path("cases:resource_case:block_requests")).await;
+    crate::uploads::throttle(&tab, Some(20_000.0)).await;
+    chosen(
+        &tab,
+        "#upload-resource-files-control",
+        &[("large.bin", "application/octet-stream", vec![0; 400_000])],
+    )
+    .await;
+    tab.click(&by_path("cases:resource_case:buttons:upload")).await;
+    tab.wait_for("byPath('cases:resource_case:resource_progress').getAttribute('data-state') === 'running'")
+        .await;
+    tab.wait_for("byPath('cases:resource_case:buttons:cancel').disabled === false")
+        .await;
+
+    tab.click(&by_path("cases:resource_case:blocked")).await;
+    tab.wait_for("byPath('cases:resource_case:resource_progress').textContent.includes('Wait for the upload to end')")
+        .await;
+    tab.click(&by_path("cases:resource_case:bypassing")).await;
+    tab.wait_for("byPath('cases:resource_case:bypassing_count').textContent === 'Clicks: 1'")
+        .await;
+    assert_eq!(
+        tab.text(&by_path("cases:resource_case:blocked_count")).await,
+        "Clicks: 0"
+    );
+
+    tab.click(&by_path("cases:resource_case:buttons:cancel")).await;
+    notified(&tab, "info", "The upload was canceled.").await;
+    tab.wait_for(&format!(
+        "{HOOKS} === 'antilia-upload:before-send,antilia-upload:cancel,on_cancel(state, cx)'"
+    ))
+    .await;
+    tab.wait_for("byPath('cases:resource_case:resource_progress').getAttribute('data-state') === 'canceled'")
+        .await;
+    crate::uploads::throttle(&tab, None).await;
+    tab.click(&by_path("cases:resource_case:blocked")).await;
+    tab.wait_for("byPath('cases:resource_case:blocked_count').textContent === 'Clicks: 1'")
+        .await;
     assert!(browser.take_violations().is_empty());
 }
 

@@ -168,7 +168,7 @@ pub enum ButtonVariant {
 }
 
 impl ButtonVariant {
-    fn part(self) -> Part {
+    pub(crate) fn part(self) -> Part {
         match self {
             Self::Primary => Part::BUTTON_PRIMARY,
             Self::Secondary => Part::BUTTON_SECONDARY,
@@ -191,7 +191,7 @@ pub enum ButtonSize {
 }
 
 impl ButtonSize {
-    fn part(self) -> Part {
+    pub(crate) fn part(self) -> Part {
         match self {
             Self::Small => Part::BUTTON_SMALL,
             Self::Medium => Part::BUTTON_MEDIUM,

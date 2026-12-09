@@ -3,6 +3,7 @@
 <head>
 <bails:head>
 <link rel="stylesheet" bails:asset="css/UploadPage.css">
+<script type="module" bails:asset="upload.js"></script>
 </bails:head>
 </head>
 <body>
@@ -11,19 +12,20 @@
 <div bails:id="cases">
 <section bails:id="form_case">
 <section class="upload-demo__case">
-<p class="upload-demo__hint"><bails:message key="form-hint">A form with a text and files, sent via Ajax with a bar of what went.</bails:message></p>
+<p class="upload-demo__hint"><bails:message key="form-hint">A form with a text and files, posted the usual way or via Ajax.</bails:message></p>
 <form bails:id="form" class="upload-demo__form">
 <div class="upload-demo__field">
 <label for="upload-description"><bails:message key="description">Description</bails:message></label>
 <input type="text" id="upload-description" bails:id="description" class="upload-demo__text">
 </div>
 <div class="upload-demo__field">
-<label for="upload-files"><bails:message key="files">Files</bails:message></label>
+<label for="upload-files-control"><bails:message key="files">Files</bails:message></label>
 <input type="file" id="upload-files" bails:id="files">
+<p bails:id="selection" class="upload-demo__selection">Chosen: 2 · 3 kB, as the browser told the server before sending anything.</p>
 <p bails:id="limits" class="upload-demo__hint">Up to 10 files of 10 MB each, 20 MB in all.</p>
 <label class="upload-demo__check"><input type="checkbox" bails:id="several"> <bails:message key="several">Several files</bails:message></label>
 </div>
-<progress bails:id="progress" bails:message-aria-label="sending"></progress>
+<div bails:id="progress"></div>
 <div class="ant-button-bar">
 <button bails:id="submit" class="ant-button ant-button--primary ant-button--medium"><bails:message key="form-submit">Post</bails:message></button>
 <button bails:id="ajax_submit" class="ant-button ant-button--secondary ant-button--medium"><bails:message key="form-ajax-submit">Send via Ajax</bails:message></button>
@@ -31,14 +33,65 @@
 </form>
 </section>
 </section>
+<section bails:id="resource_case">
+<section class="upload-demo__case">
+<p class="upload-demo__hint"><bails:message key="resource-hint">The files go to the field's own resource, without a form, while the page goes on.</bails:message></p>
+<div class="upload-demo__field">
+<label for="upload-resource-files-control"><bails:message key="files">Files</bails:message></label>
+<input type="file" id="upload-resource-files" bails:id="resource_files">
+<p bails:id="resource_limits" class="upload-demo__hint">Up to 10 files of 10 MB each, 20 MB in all.</p>
+</div>
+<div class="upload-demo__checks">
+<label class="upload-demo__check"><input type="checkbox" bails:id="several"> <bails:message key="several">Several files</bails:message></label>
+<label class="upload-demo__check"><input type="checkbox" bails:id="keep_on_page"> <bails:message key="keep-on-page">Ask before leaving the page while uploading</bails:message></label>
+<label class="upload-demo__check"><input type="checkbox" bails:id="block_requests"> <bails:message key="block-requests">Stop the other Ajax requests while uploading</bails:message></label>
+</div>
+<div bails:id="resource_progress"></div>
+<div bails:id="buttons" class="ant-button-bar">
+<button bails:id="upload">Upload</button>
+<button bails:id="cancel" data-antilia-upload-bypass>Cancel</button>
+</div>
+<div class="upload-demo__hooks">
+<h4><bails:message key="hooks">Hooks of the field</bails:message></h4>
+<p class="upload-demo__hint"><bails:message key="hooks-hint">The hooks of the field as they are called, in the browser, then on the server.</bails:message></p>
+<ol id="upload-hook-log" class="upload-demo__hook-log" aria-live="polite"></ol>
+<ul id="upload-hook-texts" hidden>
+<li data-text="browser"><bails:message key="hook-browser">Browser</bails:message></li>
+<li data-text="before-send"><bails:message key="hook-before-send">the request is about to send the files</bails:message></li>
+<li data-text="success"><bails:message key="hook-success">the resource took the files</bails:message></li>
+<li data-text="error"><bails:message key="hook-error">the upload failed:</bails:message></li>
+<li data-text="cancel"><bails:message key="hook-cancel">the upload was canceled, before the server heard of it</bails:message></li>
+</ul>
+</div>
+<div class="upload-demo__requests">
+<p class="upload-demo__hint"><bails:message key="requests-hint">Two Ajax buttons to click while an upload runs: its guard stops the first one and lets the second one go.</bails:message></p>
+<div class="upload-demo__request">
+<button bails:id="blocked">Stopped while uploading</button>
+<span bails:id="blocked_count">Clicks: 0</span>
+</div>
+<div class="upload-demo__request" data-antilia-upload-bypass>
+<button bails:id="bypassing">Goes on while uploading</button>
+<span bails:id="bypassing_count">Clicks: 0</span>
+</div>
+</div>
+</section>
+</section>
 <section bails:id="drop_case">
 <div class="upload-demo__columns">
+<section class="upload-demo__case">
+<h3><bails:message key="drop-resource">Sent as soon as dropped</bails:message></h3>
+<p class="upload-demo__hint"><bails:message key="drop-resource-hint">Drop files on the zone, or click it: they go to a resource at once.</bails:message></p>
+<label class="upload-demo__check"><input type="checkbox" bails:id="several_dropped"> <bails:message key="several">Several files</bails:message></label>
+<input type="file" id="upload-drop-files" bails:id="drop_files">
+<div bails:id="drop_progress"></div>
+</section>
 <section class="upload-demo__case">
 <h3><bails:message key="drop-form">Dropped into a form</bails:message></h3>
 <p class="upload-demo__hint"><bails:message key="drop-form-hint">Drop images on the zone, then send the form via Ajax. Other files stay out.</bails:message></p>
 <label class="upload-demo__check"><input type="checkbox" bails:id="several_images"> <bails:message key="several">Several files</bails:message></label>
 <form bails:id="drop_form" class="upload-demo__form">
-<div bails:id="images"></div>
+<input type="file" bails:id="images">
+<div bails:id="drop_form_progress"></div>
 <div class="ant-button-bar">
 <button bails:id="send" class="ant-button ant-button--primary ant-button--medium"><bails:message key="drop-send">Send</bails:message></button>
 </div>
