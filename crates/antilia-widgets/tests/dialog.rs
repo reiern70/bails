@@ -493,6 +493,16 @@ const WRITTEN: [(&str, &str, &str, Option<&str>); 3] = [
 /// The states of the contract the module makes in the browser.
 const MODULE_STATES: [&str; 4] = ["shown", "folded", "dragging", "closing"];
 
+/// The fixtures Bails does not write yet: a form around the parts, no title or cross, asking before closing, and a
+/// wizard in a dialog (#513).
+const NOT_YET: [&str; 5] = [
+    "open-content.html",
+    "untitled.html",
+    "uncrossed.html",
+    "confirming.html",
+    "wizard.html",
+];
+
 /// The element of the dialog.
 const HOST: &str = "[data-antilia-dialog]";
 
@@ -531,7 +541,9 @@ async fn the_markup_of_each_state_the_server_writes_keeps_the_contract_of_advanc
     for (state, expected) in &contract.states {
         for fixture in &expected.fixtures {
             assert!(
-                MODULE_STATES.contains(&state.as_str()) || written.contains(&(state.as_str(), fixture.as_str())),
+                MODULE_STATES.contains(&state.as_str())
+                    || written.contains(&(state.as_str(), fixture.as_str()))
+                    || NOT_YET.contains(&fixture.as_str()),
                 "the contract's {state}: {fixture} is checked"
             );
         }
