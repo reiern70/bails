@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head>
+<link rel="stylesheet" bails:asset="css/ResizablePage.css">
+</bails:head>
+</head>
+<body>
+<bails:extend layout="demo.html">
+<div class="resizable-demo">
+<section>
+<h3><bails:message key="resizable-note-title">A note: its height</bails:message></h3>
+<div bails:id="note" class="resizable-demo__note"><p><bails:message key="resizable-note-text">Drag the bar along the bottom of this note.</bails:message></p></div>
+</section>
+<section>
+<h3><bails:message key="resizable-side-title">A side panel: its width</bails:message></h3>
+<div class="resizable-demo__layout">
+<nav bails:id="side" class="resizable-demo__side">
+<ul>
+<li><bails:message key="resizable-inbox">Inbox</bails:message></li>
+<li><bails:message key="resizable-drafts">Drafts</bails:message></li>
+<li><bails:message key="resizable-sent">Sent</bails:message></li>
+<li><bails:message key="resizable-archive">Archive</bails:message></li>
+</ul>
+</nav>
+<div class="resizable-demo__main"></div>
+</div>
+</section>
+<section>
+<h3><bails:message key="resizable-card-title">A card: both</bails:message></h3>
+<div class="resizable-demo__heading"><a bails:id="toggle" class="ant-button ant-button--small"><span bails:id="away"><bails:message key="resizable-take-card-away">Take the card away</bails:message></span><span bails:id="back"><bails:message key="resizable-put-card-back">Put the card back</bails:message></span></a></div>
+<div bails:id="place" class="resizable-demo__place">
+<div bails:id="card" class="resizable-demo__card"><p><bails:message key="resizable-card-text">Resize this card by its bottom right corner.</bails:message></p></div>
+</div>
+</section>
+<p bails:id="sizes" class="resizable-demo__sizes" role="status"></p>
+</div>
+</bails:extend>
+</body>
+</html>

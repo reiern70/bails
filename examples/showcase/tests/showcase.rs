@@ -14,8 +14,8 @@ use showcase::{
     AddressBookPage, AutocompletePage, BeanGridPage, DatePickerPage, DoubleSubmitPage, DownloadsPage, DropdownPage,
     FormsPage, HomePage, JsonGridPage, LANGUAGES, LabelsPage, LinksPage, ListsPage, LooksPage, LooksParams,
     MasterDetailPage, MenusPage, ModalDialogPage, NotificationsPage, PalettePage, PanelsPage, PartialUpdatesPage,
-    Place, ResumableUploadPage, TabsPage, ThemeEditorPage, TreeGridPage, UploadPage, ValidationPage, WizardPage, app,
-    texts,
+    Place, ResizablePage, ResumableUploadPage, TabsPage, ThemeEditorPage, TreeGridPage, UploadPage, ValidationPage,
+    WizardPage, app, texts,
 };
 use site_bar::COOKIE;
 use tower_service::Service;
@@ -149,6 +149,7 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
             "resumable-upload",
             "wizard",
             "double-submit",
+            "resizable",
             "tabs",
             "menus",
             "modal-dialog",
@@ -193,7 +194,7 @@ async fn the_home_page_lists_every_demo_by_category() {
         }
     }
     tester
-        .assert_text("demo_count", "27")
+        .assert_text("demo_count", "28")
         .assert_text("look_count", "4")
         .assert_text("theme_count", "12")
         .assert_contains("<span class=\"index__name\">Dropdown</span></a>")
@@ -3831,4 +3832,59 @@ async fn the_tree_grid_speaks_the_language_asked() {
         tester.fire_with("taxa", "select", &[("key", "dodo")]).await;
         tester.assert_text("details:species:lived", until);
     }
+}
+
+#[tokio::test]
+async fn the_resizables_keep_their_sizes_in_the_session_and_the_card_its_own_when_taken_away() {
+    let mut tester = showcase();
+    tester.start::<ResizablePage>(()).await;
+    tester.assert_status(StatusCode::OK).assert_text(
+        "sizes",
+        "The server knows: the note as the page makes it high, the side panel as the page makes it wide, the card 320 px × 180 px.",
+    );
+    let note = tester.element("note").expect("the note").html().to_owned();
+    assert!(
+        note.contains(r#"class="resizable-demo__note antilia-resizable antilia-resizable-vertical""#)
+            && note.contains(r#"data-antilia-min-height="80""#)
+            && note.contains(r#"data-antilia-max-height="480""#),
+        "{note}"
+    );
+    tester.fire_with("note", "resize", &[("height", "220")]).await;
+    tester.fire_with("side", "resize", &[("width", "260")]).await;
+    tester
+        .fire_with("place:card", "resize", &[("width", "400"), ("height", "200")])
+        .await;
+    tester.assert_updated("sizes").assert_text(
+        "sizes",
+        "The server knows: the note 220 px high, the side panel 260 px wide, the card 400 px × 200 px.",
+    );
+    tester.click("toggle").await;
+    tester.assert_updated("place").assert_text(
+        "sizes",
+        "The server knows: the note 220 px high, the side panel 260 px wide, the card taken away.",
+    );
+    assert!(tester.element("place:card").is_none());
+    tester.assert_text("toggle", "Put the card back");
+    tester.click("toggle").await;
+    let card = tester
+        .element("place:card")
+        .expect("the card is back")
+        .html()
+        .to_owned();
+    assert!(
+        card.contains(r#"data-antilia-width="400""#) && card.contains(r#"data-antilia-height="200""#),
+        "{card}"
+    );
+    tester.start::<ResizablePage>(()).await;
+    tester.assert_text(
+        "sizes",
+        "The server knows: the note 220 px high, the side panel 260 px wide, the card 320 px × 180 px.",
+    );
+    assert!(
+        tester
+            .element("side")
+            .expect("the side panel")
+            .html()
+            .contains(r#"data-antilia-width="260""#)
+    );
 }

@@ -1,0 +1,240 @@
+//! The resizable elements (#417): what the server writes for the module, the sizes the browser sends kept in the
+//! page state within their bounds, and what it refuses.
+
+use antilia_widgets::{Resizable, ResizableSize, ResizeAxis, WidgetTextsExt};
+use bails::text::Texts;
+use bails::{App, Component, ComponentExt, Container, Label, Mode, Page, PageContext, Result, lens, template};
+use bails_test::{StatusCode, Tester};
+use serde::{Deserialize, Serialize};
+
+#[template("templates/resizable.html")]
+struct ResizablesView;
+
+#[derive(Default, Serialize, Deserialize)]
+struct Desk {
+    note: ResizableSize,
+    side: ResizableSize,
+    card: ResizableSize,
+    locked: ResizableSize,
+    hidden: bool,
+    heard: u32,
+}
+
+struct ResizablesPage;
+
+impl Page for ResizablesPage {
+    type Params = ();
+    type State = Desk;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Desk> {
+        Ok(Desk {
+            card: ResizableSize::of(320, 180),
+            ..Desk::default()
+        })
+    }
+
+    fn build(_desk: &Desk) -> Box<dyn Component<Desk>> {
+        Box::new(ResizablesView {
+            note: Resizable::new(Container::empty(), ResizeAxis::Vertical, lens!(Desk => note))
+                .min_height(80)
+                .max_height(480)
+                .on_resize(|desk: &mut Desk, _size, cx| {
+                    desk.heard += 1;
+                    cx.add("sizes");
+                }),
+            side: Resizable::new(
+                Container::new(resizables_view::Side {
+                    count: Label::new(|desk: &Desk| desk.heard.to_string()),
+                }),
+                ResizeAxis::Horizontal,
+                lens!(Desk => side),
+            )
+            .min_width(140)
+            .max_width(520)
+            .label("grip"),
+            place: Container::new(resizables_view::Place {
+                card: Resizable::new(
+                    Container::empty().visible_when(|desk: &Desk| !desk.hidden),
+                    ResizeAxis::Both,
+                    lens!(Desk => card),
+                )
+                .min_width(180)
+                .min_height(100),
+            })
+            .with_markup_id(),
+            locked: Resizable::new(
+                Container::empty().enabled_when(|_: &Desk| false),
+                ResizeAxis::Vertical,
+                lens!(Desk => locked),
+            ),
+            toggle: Container::empty().on("click", |desk: &mut Desk, cx| {
+                desk.hidden = !desk.hidden;
+                cx.add("place");
+            }),
+            sizes: Label::new(|desk: &Desk| {
+                let pixels = |value: Option<u32>| value.map_or_else(|| "-".to_owned(), |value| value.to_string());
+                format!(
+                    "note {} side {} card {}x{} heard {}",
+                    pixels(desk.note.height),
+                    pixels(desk.side.width),
+                    pixels(desk.card.width),
+                    pixels(desk.card.height),
+                    desk.heard
+                )
+            })
+            .with_markup_id(),
+        })
+    }
+}
+
+fn tester() -> Tester {
+    let texts = Texts::builder()
+        .add("en", "grip = Width of the side panel")
+        .widget_texts(&["en"])
+        .build()
+        .expect("the texts read");
+    let app = App::builder()
+        .mount::<ResizablesPage>("/resizables")
+        .texts(texts)
+        .mode(Mode::Development)
+        .build();
+    Tester::new(app)
+}
+
+async fn page() -> Tester {
+    let mut tester = tester();
+    tester.start::<ResizablesPage>(()).await;
+    tester.assert_status(StatusCode::OK);
+    tester
+}
+
+fn written(tester: &Tester, path: &str) -> String {
+    tester.element(path).expect("the element is there").html().to_owned()
+}
+
+fn sizes(tester: &Tester) -> String {
+    tester.element("sizes").expect("the sizes are there").text().to_owned()
+}
+
+#[tokio::test]
+async fn each_element_tells_the_module_its_axis_bounds_size_and_event() {
+    let tester = page().await;
+    let note = written(&tester, "note");
+    for part in [
+        r#"class="note antilia-resizable antilia-resizable-vertical""#,
+        r#"data-antilia-resizable="vertical""#,
+        r#"data-antilia-handle-label="Resize""#,
+        r#"data-antilia-min-height="80""#,
+        r#"data-antilia-max-height="480""#,
+        r#"data-bails-on-resize="/resizables?e=note.resize""#,
+        r#" id=""#,
+        "<p>A note</p>",
+    ] {
+        assert!(note.contains(part), "{part} in {note}");
+    }
+    assert!(
+        !note.contains("data-antilia-height=") && !note.contains("width"),
+        "{note}"
+    );
+    let side = written(&tester, "side");
+    for part in [
+        r#"class="antilia-resizable antilia-resizable-horizontal""#,
+        r#"data-antilia-handle-label="Width of the side panel""#,
+        r#"data-antilia-min-width="140""#,
+        r#"data-antilia-max-width="520""#,
+        ">0</span></nav>",
+    ] {
+        assert!(side.contains(part), "{part} in {side}");
+    }
+    assert!(!side.contains("height"), "{side}");
+    let card = written(&tester, "place:card");
+    for part in [
+        r#"data-antilia-resizable="both""#,
+        r#"data-antilia-min-width="180""#,
+        r#"data-antilia-width="320""#,
+        r#"data-antilia-min-height="100""#,
+        r#"data-antilia-height="180""#,
+    ] {
+        assert!(card.contains(part), "{part} in {card}");
+    }
+    let locked = written(&tester, "locked");
+    assert!(locked.contains("antilia-resizable-disabled"), "{locked}");
+    assert!(!locked.contains("data-bails-on-resize"), "{locked}");
+    let html = tester.html();
+    assert!(
+        html.contains("/_bails/widgets/modules/resizable-"),
+        "the module is in the head"
+    );
+    assert!(
+        html.contains("/_bails/widgets/resizable-"),
+        "the style sheet is in the head"
+    );
+}
+
+#[tokio::test]
+async fn a_size_sent_is_kept_within_its_bounds_and_heard() {
+    let mut tester = page().await;
+    tester
+        .fire_with("note", "resize", &[("width", "300"), ("height", "220")])
+        .await;
+    tester.assert_status(StatusCode::OK);
+    tester.assert_updated("sizes");
+    tester.assert_not_updated("note");
+    assert_eq!(sizes(&tester), "note 220 side - card 320x180 heard 1");
+    tester.fire_with("note", "resize", &[("height", "9000")]).await;
+    assert_eq!(sizes(&tester), "note 480 side - card 320x180 heard 2");
+    tester.fire_with("note", "resize", &[("height", "3")]).await;
+    assert_eq!(sizes(&tester), "note 80 side - card 320x180 heard 3");
+    tester
+        .fire_with("side", "resize", &[("width", "1000"), ("height", "50")])
+        .await;
+    tester
+        .fire_with("place:card", "resize", &[("width", "100"), ("height", "260")])
+        .await;
+    tester.reload().await;
+    assert_eq!(sizes(&tester), "note 80 side 520 card 180x260 heard 3");
+    assert!(written(&tester, "note").contains(r#"data-antilia-height="80""#));
+    assert!(written(&tester, "side").contains(r#"data-antilia-width="520""#));
+}
+
+#[tokio::test]
+async fn an_empty_size_gives_the_element_back_to_the_page() {
+    let mut tester = page().await;
+    tester
+        .fire_with("place:card", "resize", &[("width", ""), ("height", "")])
+        .await;
+    tester.assert_status(StatusCode::OK);
+    tester.reload().await;
+    let card = written(&tester, "place:card");
+    assert!(
+        !card.contains("data-antilia-width") && !card.contains("data-antilia-height="),
+        "{card}"
+    );
+    assert_eq!(sizes(&tester), "note - side - card -x- heard 0");
+}
+
+#[tokio::test]
+async fn an_element_taken_away_comes_back_in_its_size() {
+    let mut tester = page().await;
+    tester
+        .fire_with("place:card", "resize", &[("width", "400"), ("height", "200")])
+        .await;
+    tester.fire("toggle", "click").await;
+    tester.assert_updated("place");
+    assert!(tester.element("place:card").is_none());
+    tester.fire("toggle", "click").await;
+    let card = written(&tester, "place:card");
+    assert!(
+        card.contains(r#"data-antilia-width="400""#) && card.contains(r#"data-antilia-height="200""#),
+        "{card}"
+    );
+}
+
+#[tokio::test]
+async fn sizes_that_are_no_pixels_are_refused() {
+    for value in ["abc", "0", "-5", "10001", "1.5", "99999999999"] {
+        let mut tester = page().await;
+        tester.fire_with("note", "resize", &[("height", value)]).await;
+        tester.assert_status(StatusCode::BAD_REQUEST);
+    }
+}

@@ -23,6 +23,7 @@ assets! {
     style POPOVER_CSS "popover.css";
     style PROGRESS_BAR_CSS "progress-bar.css";
     style RESIZABLE_COLUMNS_CSS "resizable-columns.css";
+    style RESIZABLE_CSS "resizable.css";
     style SERVER_AUTOCOMPLETE_CSS "server/autocomplete.css";
     style SERVER_CLIPBOARD_CSS "server/clipboard.css";
     style SERVER_DATA_TABLE_CSS "server/data-table.css";
