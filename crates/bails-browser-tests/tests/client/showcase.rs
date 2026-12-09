@@ -1783,7 +1783,8 @@ fn article_shown(html: &str) -> String {
 const ARTICLE_TOOLS: &str = "[...byPath('cases:article_case:editor_form:editor').querySelectorAll(':scope > .antilia-rich-text-toolbar \
      [data-tool]')].map((tool) => tool.dataset.tool)";
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_rich_text_editor_formats_the_article_and_the_server_keeps_cleans_and_shows_it() {
     let (_server, browser, tab) = page("/rich-text-editor").await;
     tab.wait_for(&format!(
@@ -1796,9 +1797,25 @@ async fn the_rich_text_editor_formats_the_article_and_the_server_keeps_cleans_an
         "{} .antilia-rich-text-content",
         by_path("cases:article_case:editor_form:editor")
     );
-    tab.click(&content).await;
+    let cell = |kind: &str| format!("{ARTICLE}.querySelector('.antilia-rich-text-content {kind}')");
+    tab.wait_for(&format!("{}?.textContent === 'Count'", cell("th.antilia-text-right")))
+        .await;
+    tab.click(&format!("{content} tr:nth-child(3) > td:first-child")).await;
     tab.wait_for(&article_heard("The server heard you entered the article."))
         .await;
+    tab.click(&format!(
+        "{} > .antilia-rich-text-toolbar [data-tool=\"alignCenter\"]",
+        by_path("cases:article_case:editor_form:editor")
+    ))
+    .await;
+    tab.wait_for(&format!(
+        "{}?.textContent === 'Curlew' && \
+         {ARTICLE}.querySelectorAll('.antilia-rich-text-content .antilia-text-center').length === 2 && {}",
+        cell("td.antilia-text-center"),
+        article_known("1882 characters of HTML")
+    ))
+    .await;
+    tab.click(&content).await;
     tab.press_ctrl("a").await;
     tab.press("Backspace").await;
     tab.type_text("Hello ").await;
@@ -1822,7 +1839,7 @@ async fn the_rich_text_editor_formats_the_article_and_the_server_keeps_cleans_an
     .await;
     tab.run("document.activeElement.blur()").await;
     tab.wait_for(&article_heard(
-        "The server heard you left the article, with its text changed: 1847 characters before, 33 now.",
+        "The server heard you left the article, with its text changed: 1854 characters before, 33 now.",
     ))
     .await;
 
@@ -1899,7 +1916,9 @@ async fn the_rich_text_editor_formats_the_article_and_the_server_keeps_cleans_an
     tab.wait_for(
         "byPath('cases:cleaning_case:kept:html')?.textContent.startsWith('<h2>A heading that runs a script when \
          clicked</h2>') && [...document.querySelectorAll('.antilia-notification-body')].some((body) => \
-         body.textContent.startsWith('The server removed what the editor does not allow:'))",
+         body.textContent.startsWith('The server removed what the editor does not allow:')) && \
+         document.querySelector('#rich-text-paste .antilia-rich-text-content h2')?.textContent === 'A heading that \
+         runs a script when clicked'",
     )
     .await;
     // the notification closed, which may cover the radio buttons

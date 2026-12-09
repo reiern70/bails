@@ -1,7 +1,7 @@
 //! The texts the rich text editor page starts with: Advanced Widgets' article, and HTML from anywhere to clean.
 
 /// The article, as the editor writes it: headings, marks, a link, the palettes, a table, a task list, a quote, an
-/// alignment and a code block.
+/// alignment and a code block, as Tiptap writes them.
 pub const ARTICLE: &str = concat!(
     "<h2>Field notes from the coast</h2>",
     "<p>The tide came in <strong>early</strong> this morning, and with it a crowd of ",
@@ -12,8 +12,8 @@ pub const ARTICLE: &str = concat!(
     "<p>Their bills are <span class=\"antilia-color-orange\">bright orange</span>, the sea was ",
     "<span class=\"antilia-color-blue\">calm</span>, and the ",
     "<mark class=\"antilia-background-yellow\">best spot</mark> is past the ",
-    "<mark class=\"antilia-background-green\"><span class=\"antilia-color-gray\">old pier",
-    "</span></mark>.</p>",
+    "<span class=\"antilia-color-gray\"><mark class=\"antilia-background-green\">old pier",
+    "</mark></span>.</p>",
     "<h3>What we counted</h3>",
     "<table><tbody><tr><th><p>Bird</p></th><th class=\"antilia-text-right\"><p>Count</p></th></tr>",
     "<tr><td><p>Oystercatcher</p></td><td class=\"antilia-text-right\"><p>42</p></td></tr>",
@@ -21,9 +21,9 @@ pub const ARTICLE: &str = concat!(
     "<tr><td><p>Little egret</p></td><td class=\"antilia-text-right\"><p>3</p></td></tr>",
     "</tbody></table>",
     "<h3>To do</h3>",
-    "<ul data-type=\"taskList\"><li data-checked=\"true\" data-type=\"taskItem\"><label>",
+    "<ul data-type=\"taskList\"><li data-type=\"taskItem\" data-checked=\"true\"><label>",
     "<input type=\"checkbox\" checked=\"checked\"><span></span></label><div><p>Check the nets</p>",
-    "</div></li><li data-checked=\"false\" data-type=\"taskItem\"><label><input type=\"checkbox\">",
+    "</div></li><li data-type=\"taskItem\" data-checked=\"false\"><label><input type=\"checkbox\">",
     "<span></span></label><div><p>Send the counts to the society</p></div></li></ul>",
     "<blockquote><p>The sea, once it casts its spell, holds one in its net of wonder forever.",
     "</p></blockquote>",
@@ -34,7 +34,7 @@ pub const ARTICLE: &str = concat!(
     "    static int total(List&lt;Sighting&gt; all) {\n",
     "        return all.stream().mapToInt(Sighting::count).sum(); // 52\n",
     "    }\n",
-    "}</code></pre>",
+    "}</code></pre><p></p>",
 );
 
 /// HTML from anywhere: a script, handlers, a link to `javascript:`, a style covering the page, a frame, a class of

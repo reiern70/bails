@@ -653,12 +653,14 @@ impl Page for RichTextEditorPage {
     }
 }
 
-/// Keeps the text of the editor of the modes, telling what the server's cleaning took away from it.
+/// Keeps the text of the editor of the modes, telling what the server's cleaning took away from it, and has the editor
+/// show the text kept.
 fn sent(state: &mut RichTextDemo, cx: &mut EventContext<'_>) {
     if !state.sent_state.cleaned.is_empty() {
         let report = state.sent_state.cleaned.clone();
         removed(cx, &report);
     }
+    state.sent_state.reset();
     cx.add(MODES_FORM);
     cx.add(MODES_KEPT);
 }
