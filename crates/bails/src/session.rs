@@ -680,13 +680,14 @@ impl<S: SessionData> AnyData for S {
 /// - 2: what the browser told of itself (#186), besides.
 /// - 3: the destination remembered for the browser to go on to (#270), besides.
 /// - 4: the style of the session's pages (#245), besides.
+/// - 5: how the server slows the session down (#419), besides.
 ///
 /// A release that brings a new format is deployed in two steps on several servers (see
 /// [rolling deploys](self#rolling-deploys)): with [`AppBuilder::session_format`](crate::AppBuilder::session_format)
 /// pinned to 2 until every server runs the version that reads 3, then without the pin. While it is pinned to 2, no
 /// destination is remembered: [`EventContext::intercept`](crate::EventContext::intercept) and its kin send the browser
 /// to their page, and the page it was going to is forgotten.
-pub const SESSION_FORMAT: u8 = 4;
+pub const SESSION_FORMAT: u8 = 5;
 
 /// A session as its store keeps it: its fields, each with the format it came in, are written and read by
 /// [`encode`](Self::encode) and [`decode`](Self::decode), in the order they came.
@@ -712,6 +713,8 @@ struct Record {
     destination: Option<String>,
     /// The style of the session's pages (#245).
     style: Option<String>,
+    /// How the server slows the session down (#419); `None` when nothing does.
+    slowdown: Option<crate::slowdown::Slowdown>,
 }
 
 impl Record {
@@ -732,6 +735,7 @@ impl Record {
         fields.write(2, &self.client)?;
         fields.write(3, &self.destination)?;
         fields.write(4, &self.style)?;
+        fields.write(5, &self.slowdown)?;
         Ok(Bytes::from(fields.bytes))
     }
 
@@ -763,6 +767,7 @@ impl Record {
             client: fields.read(2)?,
             destination: fields.read(3)?,
             style: fields.read(4)?,
+            slowdown: fields.read(5)?,
         })
     }
 }
@@ -846,6 +851,8 @@ pub(crate) struct RequestSession {
     language: Option<Language>,
     /// The style of the session's pages (#245).
     style: Option<crate::Style>,
+    /// How the server slows the session down (#419).
+    slowdown: crate::slowdown::Slowdown,
     /// Whether a login renewed the session, or a logout ended it, so it has a new id.
     moved: bool,
     /// Whether the request found a record of the session that lives, under the id it adopted.
@@ -887,6 +894,7 @@ impl RequestSession {
             data: None,
             language: None,
             style: None,
+            slowdown: crate::slowdown::Slowdown::default(),
             moved: false,
             found: false,
             logged_out: false,
@@ -948,6 +956,15 @@ impl RequestSession {
         self.style = style;
     }
 
+    /// How the server slows the session down (#419).
+    pub(crate) fn slowdown(&self) -> crate::slowdown::Slowdown {
+        self.slowdown
+    }
+
+    pub(crate) fn set_slowdown(&mut self, slowdown: crate::slowdown::Slowdown) {
+        self.slowdown = slowdown;
+    }
+
     /// A new id, with the same data.
     pub(crate) fn renew(&mut self) {
         self.id = SessionId::generate();
@@ -962,6 +979,7 @@ impl RequestSession {
         self.data = None;
         self.language = None;
         self.style = None;
+        self.slowdown = crate::slowdown::Slowdown::default();
         self.calls.clear();
         self.client = None;
         self.destination = None;
@@ -1432,6 +1450,7 @@ impl Sessions {
         session.found = true;
         session.language = record.language.as_deref().and_then(Language::parse);
         session.style = record.style.as_deref().and_then(|name| crate::Style::new(name).ok());
+        session.slowdown = record.slowdown.unwrap_or_default();
         session.calls = record
             .calls
             .as_deref()
@@ -1492,13 +1511,14 @@ impl Sessions {
             return Ok(closing);
         }
         let stored = session.stored.as_ref();
-        let (data, language, style, calls, client, destination) = if kept {
+        let (data, language, style, slowdown, calls, client, destination) = if kept {
             let data = match &session.data {
                 Some(data) => data.kept()?,
                 None => stored.and_then(|record| record.data.clone()),
             };
             let language = session.language.as_ref().map(ToString::to_string);
             let style = session.style.as_ref().map(ToString::to_string);
+            let slowdown = Some(session.slowdown).filter(crate::slowdown::Slowdown::is_slowing);
             let calls = if session.calls.is_empty() {
                 None
             } else {
@@ -1511,6 +1531,7 @@ impl Sessions {
                 data,
                 language,
                 style,
+                slowdown,
                 calls,
                 session.client.clone(),
                 session.destination.clone(),
@@ -1526,6 +1547,7 @@ impl Sessions {
                 stored.and_then(|record| record.data.clone()),
                 stored.and_then(|record| record.language.clone()),
                 stored.and_then(|record| record.style.clone()),
+                stored.and_then(|record| record.slowdown),
                 stored.and_then(|record| record.calls.clone()),
                 stored.and_then(|record| record.client.clone()),
                 destination,
@@ -1535,6 +1557,8 @@ impl Sessions {
         let destination = destination.filter(|_| self.format >= 3);
         // Nor before 4 a style (#245).
         let style = style.filter(|_| self.format >= 4);
+        // Nor before 5 a slowdown (#419).
+        let slowdown = slowdown.filter(|_| self.format >= 5);
         let spent: Vec<(u64, [u8; 16])> = session
             .spent
             .iter()
@@ -1547,6 +1571,7 @@ impl Sessions {
         let nothing = data.is_none()
             && language.is_none()
             && style.is_none()
+            && slowdown.is_none()
             && calls.is_none()
             && spent.is_empty()
             && client.is_none()
@@ -1564,6 +1589,7 @@ impl Sessions {
                 seen: now,
                 language,
                 style,
+                slowdown,
                 data,
                 calls,
                 spent,
@@ -1574,6 +1600,7 @@ impl Sessions {
                 kept.data != record.data
                     || kept.language != record.language
                     || kept.style.as_ref().filter(|_| self.format >= 4) != record.style.as_ref()
+                    || kept.slowdown.filter(|_| self.format >= 5) != record.slowdown
                     || kept.calls != record.calls
                     || kept.spent != record.spent
                     || kept.client != record.client
@@ -1990,6 +2017,7 @@ mod tests {
             client: None,
             destination: None,
             style: None,
+            slowdown: None,
         };
         let mut session = brought(sessions.ty, true);
         session.language = Language::parse("es");
@@ -2022,6 +2050,7 @@ mod tests {
             client: None,
             destination: None,
             style: None,
+            slowdown: None,
         };
 
         assert!(!sessions.expired(&record(now - 1000, now - 1000), now));
@@ -2073,6 +2102,7 @@ mod tests {
             client: None,
             destination: None,
             style: None,
+            slowdown: None,
         });
         assert!(matches!(
             sessions.closing_at(&session, false, 1_000).unwrap().write,
@@ -2119,6 +2149,7 @@ mod tests {
             client: None,
             destination: destination.map(str::to_owned),
             style: None,
+            slowdown: None,
         }
     }
 
@@ -2323,6 +2354,7 @@ mod tests {
             client: None,
             destination: None,
             style: None,
+            slowdown: None,
         };
         let (expired, unreadable) = (SessionId::generate(), SessionId::generate());
         store
@@ -2365,6 +2397,7 @@ mod tests {
             client: None,
             destination: None,
             style: None,
+            slowdown: None,
         };
         store
             .save(&kept, record.encode(SESSION_FORMAT).unwrap(), HOUR)
@@ -2433,6 +2466,10 @@ mod tests {
             client: (format >= 2).then_some(client),
             destination: (format >= 3).then(|| "/orders/7?tab=lines".to_owned()),
             style: (format >= 4).then(|| "dark".to_owned()),
+            slowdown: (format >= 5).then_some(crate::slowdown::Slowdown {
+                delay: crate::slowdown::AnswerDelay::Second,
+                upload: crate::slowdown::UploadSpeed::Slow,
+            }),
         }
     }
 

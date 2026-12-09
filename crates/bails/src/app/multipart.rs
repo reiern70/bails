@@ -116,7 +116,7 @@ impl Inner {
         let whole = (self.body_limit as u64)
             .saturating_add(self.file_limit)
             .saturating_add(HEADROOM);
-        let stream = self.unread(&exchange.parts, body).stream(whole)?;
+        let stream = self.unread_slowed(exchange, body).stream(whole)?;
         let declared = stream.declared();
         let bounds = Bounds {
             parts: MAX_PARTS,

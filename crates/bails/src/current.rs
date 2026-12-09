@@ -230,6 +230,12 @@ pub fn style() -> Option<crate::Style> {
     with(|scope| scope.style.clone())
 }
 
+/// How the server slows the request's session down (#419), as it is now; `None` outside a request, and while a handler
+/// holds the session's guard.
+pub fn slowdown() -> Option<crate::slowdown::Slowdown> {
+    with(|scope| scope.exchange.session.borrow().ok().map(|session| session.slowdown()))
+}
+
 /// How the application runs; `None` outside a request.
 pub fn mode() -> Option<Mode> {
     with(|scope| Some(scope.app.mode))

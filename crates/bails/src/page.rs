@@ -681,6 +681,14 @@ impl<'r> PageContext<'r> {
         self.session.borrow().ok().and_then(|session| session.style().cloned())
     }
 
+    /// How the server slows the session down (#419); none while a handler holds the session's guard.
+    pub fn slowdown(&self) -> crate::slowdown::Slowdown {
+        self.session
+            .borrow()
+            .map(|session| session.slowdown())
+            .unwrap_or_default()
+    }
+
     /// The context of the request of `parts`, with its `session`, `language` and `locale`.
     pub(crate) fn of(
         parts: &'r Parts,

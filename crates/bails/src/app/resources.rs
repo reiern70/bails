@@ -149,9 +149,9 @@ impl Inner {
             }
         } else if taken.is_streamed() {
             check_encoding(&parts.headers, taken)?;
-            Taken::streamed(self.unread(parts, body).stream(limit)?)
+            Taken::streamed(self.unread_slowed(exchange, body).stream(limit)?)
         } else {
-            let bytes = self.unread(parts, body).whole(limit).await?;
+            let bytes = self.unread_slowed(exchange, body).whole(limit).await?;
             if guarded && !header {
                 self.check_request_token(exchange, &bytes)?;
             }
@@ -208,7 +208,7 @@ impl Inner {
             (Arrived::Nothing, Vec::new())
         } else if early {
             self.check_header_token(exchange)?;
-            (Arrived::Unread(self.unread(parts, body)), Vec::new())
+            (Arrived::Unread(self.unread_slowed(exchange, body)), Vec::new())
         } else {
             let bytes = self.read_body(parts, body).await?;
             self.check_request_token(exchange, &bytes)?;

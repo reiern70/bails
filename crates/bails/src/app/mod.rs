@@ -1754,6 +1754,7 @@ impl AppBuilder {
                 detached: Arc::new(AtomicUsize::new(0)),
                 body_limit: self.body_limit,
                 body_idle_timeout: self.body_idle_timeout,
+                slowed: Arc::default(),
                 origins: self.origins,
                 cookie_domains: self.cookie_domains.into(),
                 language_cookie: self.language_cookie.map(Arc::new),
@@ -1894,6 +1895,8 @@ pub(crate) struct Inner {
     body_limit: usize,
     /// How long a request's body may stop coming (#178).
     body_idle_timeout: Duration,
+    /// The requests of each session its slowdown slows down now (#419).
+    slowed: Arc<crate::slowdown::Slowed>,
     origins: Vec<String>,
     /// The domains the application's cookies may name (#239).
     pub(crate) cookie_domains: Arc<[String]>,
@@ -2969,6 +2972,9 @@ impl Inner {
             if !field(TOKEN_FIELD).is_some_and(|token| security::is_request_token(&self.secret, &session, token)) {
                 return Err(Error::new(ErrorKind::Forbidden, "the request token is missing or wrong").into());
             }
+            if exchange.ajax && field(crate::slowdown::EXEMPT_PARAM).is_none() {
+                self.slow_down(exchange).await;
+            }
             let (stored, render) = match spent {
                 Some(spent) => (spent.stored, pages::EventRender::Spent(spent.spent, spent.token)),
                 None => {
@@ -3026,6 +3032,40 @@ impl Inner {
         B::Error: Into<BoxError>,
     {
         request_body::Unread::new(parts, body, self.body_idle_timeout)
+    }
+
+    /// The body of the request, read at the speed of its session's slowdown when it sends files (#419).
+    fn unread_slowed<B>(&self, exchange: &Exchange, body: B) -> request_body::Unread
+    where
+        B: http_body::Body<Data = Bytes> + Send + 'static,
+        B::Error: Into<BoxError>,
+    {
+        let pace = || {
+            if !crate::slowdown::is_upload(&exchange.parts) {
+                return None;
+            }
+            let speed = exchange.session.lock().slowdown().upload.bytes_per_second()?;
+            let timer = exchange.parts.extensions.get::<crate::push::Timer>()?.clone();
+            let permit = self.slowed.permit(&exchange.session_id())?;
+            Some(crate::slowdown::Pace::new(speed, timer, permit))
+        };
+        self.unread(&exchange.parts, body).paced(pace())
+    }
+
+    /// Waits as the slowdown of the request's session says before its Ajax event is answered (#419), unless as many of
+    /// its requests as it slows down at once wait already.
+    async fn slow_down(&self, exchange: &Exchange) {
+        let delay = exchange.session.lock().slowdown().delay.duration();
+        if delay.is_zero() {
+            return;
+        }
+        let Some(timer) = exchange.parts.extensions.get::<crate::push::Timer>() else {
+            return;
+        };
+        let Some(_permit) = self.slowed.permit(&exchange.session_id()) else {
+            return;
+        };
+        timer.sleep(delay).await;
     }
 
     /// The version of the page's state that `token` names; the token of a render's events names its version too

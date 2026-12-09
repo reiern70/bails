@@ -97,6 +97,7 @@ use http_body_util::combinators::UnsyncBoxBody;
 
 use crate::form::{FileSink, ValidationError};
 use crate::push::Timer;
+use crate::slowdown::Pace;
 use crate::{BoxError, BoxFuture, Error, ErrorKind, Result};
 
 /// How a resource takes the body of a request (#178): whole, by default, or streamed, each with its limit. See the
@@ -199,6 +200,10 @@ pub struct BodyStream {
     idle: Option<Idle>,
     /// The wait for the next piece, once the client keeps it waiting.
     waiting: Option<BoxFuture<'static, ()>>,
+    /// The speed the session's slowdown reads it at (#419).
+    pace: Option<Pace>,
+    /// The wait before the next piece is read, at that speed.
+    pausing: Option<BoxFuture<'static, ()>>,
     state: Flow,
 }
 
@@ -280,6 +285,8 @@ impl BodyStream {
             read: 0,
             idle: None,
             waiting: None,
+            pace: None,
+            pausing: None,
             state: Flow::Open,
         }
     }
@@ -295,6 +302,8 @@ impl BodyStream {
             declared: Some(0),
             idle: None,
             waiting: None,
+            pace: None,
+            pausing: None,
             state: Flow::Ended,
         }
     }
@@ -304,6 +313,19 @@ impl BodyStream {
             Flow::Open => {}
             Flow::Ended => return Poll::Ready(None),
             Flow::Failed(kind, why) => return Poll::Ready(Some(Err(Error::new(kind, why)))),
+        }
+        if let Some(pace) = &mut self.pace {
+            let read = self.read;
+            let pausing = match self.pausing.take() {
+                Some(pausing) => Some(pausing),
+                None => pace.wait(read).map(|wait| pace.sleep(wait)),
+            };
+            if let Some(mut pausing) = pausing
+                && pausing.as_mut().poll(cx).is_pending()
+            {
+                self.pausing = Some(pausing);
+                return Poll::Pending;
+            }
         }
         loop {
             match Pin::new(&mut self.body).poll_frame(cx) {
@@ -394,6 +416,7 @@ pub(crate) struct Unread {
     /// The size the request's `Content-Length` says, or the least its body says it has.
     declared: Option<u64>,
     idle: Option<Idle>,
+    pace: Option<Pace>,
 }
 
 impl Unread {
@@ -426,7 +449,14 @@ impl Unread {
             body: body.map_err(Into::into).boxed_unsync(),
             declared,
             idle,
+            pace: None,
         }
+    }
+
+    /// The body read at `pace`, the speed of the session's slowdown (#419); as it comes with none.
+    pub(crate) fn paced(mut self, pace: Option<Pace>) -> Self {
+        self.pace = pace;
+        self
     }
 
     /// The body as a stream of at most `limit` bytes; an error of kind [`TooLarge`](ErrorKind::TooLarge), before any
@@ -445,6 +475,8 @@ impl Unread {
             declared: self.declared,
             idle: self.idle,
             waiting: None,
+            pace: self.pace,
+            pausing: None,
             state: Flow::Open,
         })
     }
