@@ -27,6 +27,7 @@ mod notifications;
 mod palette;
 mod panels;
 mod partial_updates;
+pub mod progress;
 mod report;
 mod resumable_upload;
 mod style;
@@ -266,6 +267,7 @@ pub fn builder(mode: Mode) -> AppBuilder {
         .mount::<PartialUpdatesPage>("/partial-updates")
         .redirect_origins([links::GITHUB])
         .home::<HomePage>()
+        .websockets()
         .texts(texts())
         .widgets()
         .default_look(|page| frame::Chosen::of(page).look)

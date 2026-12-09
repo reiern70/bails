@@ -78,6 +78,11 @@ pub const PUSH_PATH: &str = "/_bails/push";
 /// the page and its session. A page with such elements opens a connection to [`PUSH_PATH`].
 pub const PUSH_ATTRIBUTE: &str = "data-bails-push";
 
+/// The attribute of the page's root element while its connection of pushes is open (#413), by server-sent events or a
+/// WebSocket, which the JavaScript client sets: what a page shows only without a connection, such as a note that
+/// nothing comes, a style sheet hides with `[data-bails-connected]`. Without JavaScript the page has none.
+pub const CONNECTED_ATTRIBUTE: &str = "data-bails-connected";
+
 /// The event an element subscribed to a topic with [`on_push`](crate::ComponentExt::on_push) sends to its component
 /// when a push fires the topic: `data-bails-on-push="<url>"`, with the fields [`TOPIC_FIELD`] and [`DATA_FIELD`].
 pub const PUSH_EVENT: &str = "push";

@@ -56,6 +56,8 @@
 </form>
 <div class="ant-button-bar ant-dataview-actions">
 <a class="ant-button ant-button--small" bails:id="reset_columns"><bails:message key="grid-reset-columns">Reset the columns</bails:message></a>
+<a class="ant-button ant-button--small" bails:id="push_rows"><bails:message key="grid-push-rows">Push the rows of this page in reverse order</bails:message></a>
+<span class="grid-no-connection" role="status"><bails:message key="grid-no-connection">The page has no open connection for pushes.</bails:message></span>
 </div>
 <div bails:id="users">
 <table bails:id="columns" class="ant-dataview" cellspacing="0">
@@ -66,6 +68,7 @@
 <td bails:id="born" data-footer="{{age}}">{{born}}</td>
 <td bails:id="address">{{address}}, {{city}}, {{country_name}}</td>
 <td bails:id="phones"><span class="user-phones"><b><bails:message key="grid-home">Home:</bails:message></b> <span data-antilia-copy="{{home_phone}}" data-antilia-copy-on="dblclick" data-antilia-host-class="antilia-clipboard-host">{{home_phone}}<template><span class="antilia-clipboard-copied" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 12l5 5L20 6" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path></svg></span><span class="antilia-clipboard-status" role="status"></span></template></span><b><bails:message key="grid-cell">Cell:</bails:message></b> <span data-antilia-copy="{{cell_phone}}" data-antilia-copy-on="dblclick" data-antilia-host-class="antilia-clipboard-host">{{cell_phone}}<template><span class="antilia-clipboard-copied" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 12l5 5L20 6" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path></svg></span><span class="antilia-clipboard-status" role="status"></span></template></span></span></td>
+<td bails:id="progress"></td>
 <td bails:id="home_phone">{{home_phone}}</td>
 <td bails:id="cell_phone">{{cell_phone}}</td>
 <td bails:id="city">{{city}}</td>

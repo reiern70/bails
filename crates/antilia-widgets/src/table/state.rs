@@ -39,6 +39,9 @@ pub struct TableState<F = ()> {
     /// The columns as the user arranged them; `None` until the table reads them from its store, or the user does.
     #[serde(default)]
     columns: Option<ColumnsState>,
+    /// The keys of the rows shown, in the order a push gave them (#413); empty for the rows' own order.
+    #[serde(default)]
+    order: Vec<String>,
 }
 
 impl<F> TableState<F> {
@@ -132,6 +135,18 @@ impl<F> TableState<F> {
         }
     }
 
+    /// The keys of the rows shown in the order a push gave them (#413), as the browser shows them; empty for the order of
+    /// the rows the provider reads. The table keeps to it while it shows those rows and no others, and leaves it at its
+    /// own actions: a page turned, a sort or a selection.
+    pub fn order(&self) -> &[String] {
+        &self.order
+    }
+
+    /// Shows the rows of `keys` in their order (#413), as [`order`](Self::order) says.
+    pub fn set_order(&mut self, keys: Vec<String>) {
+        self.order = keys;
+    }
+
     /// The rows a page shows, as the user chose them; `None` for those the page reads.
     pub fn per_page(&self) -> Option<u64> {
         self.per_page
@@ -194,6 +209,7 @@ impl<F> From<bails::table::TableState<F>> for TableState<F> {
             all: false,
             per_page: None,
             columns: None,
+            order: Vec::new(),
         }
     }
 }

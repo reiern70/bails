@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use antilia_widgets::crud::{Columns, Crud, CrudState};
 use antilia_widgets::table::{
-    BodyHeight, Column, Export, FileColumnStore, KeptColumns, Place, Reading, Resizing, Selection, SessionColumnStore,
-    TableData, ToolbarAction,
+    BodyHeight, Column, Export, FileColumnStore, KeptColumns, Place, Reading, Resizing, RowsPush, Selection,
+    SessionColumnStore, TableData, ToolbarAction,
 };
 use antilia_widgets::{DialogSize, Dropdown, Icon, NotifyExt, fields};
 use bails::form::{Level, Range, ValidationError};
@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo, text};
 use crate::names;
+use crate::progress;
 use crate::users::{MAX_LENGTH, User, UserRecords, UsersFooter, countries, exported_day};
 
 #[template("json_grid.html")]
@@ -227,6 +228,7 @@ impl DataPage for JsonGridPage {
                 .load_with_footer(&UserRecords::shared(), grid.users.table(), &UsersFooter, cx)
                 .await?,
         })
+        .inspect(|shown| progress::shown(shown.users.rows().iter().map(|user| user.id), cx))
     }
 
     fn build(page: &View) -> Box<dyn Component<View>> {
@@ -326,6 +328,12 @@ impl DataPage for JsonGridPage {
                 page.options.kept.columns().reset(page.users.table_mut(), cx);
                 cx.add("users");
             }),
+            push_rows: Link::new(|page: &mut View, cx: &mut EventContext<'_>| {
+                cx.keep_page();
+                let reversed = page.data().users.rows().iter().rev().map(|user| user.id);
+                cx.push(cx.page_key(), RowsPush::order(reversed).fire(progress::TOPIC));
+                cx.notify(Level::Info, text("grid-pushed"));
+            }),
             users: Crud::new(
                 UserRecords::shared(),
                 InState(lens!(JsonGrid => users)),
@@ -377,6 +385,13 @@ impl DataPage for JsonGridPage {
                             .export(|user: &User| format!("{} / {}", user.home_phone, user.cell_phone)),
                         share(2.4),
                     ),
+                    progress: arranged(
+                        Column::new(fields!(User: progress))
+                            .header("grid-progress")
+                            .progress_bar()
+                            .export_format("0\"%\""),
+                        share(1.2),
+                    ),
                     home_phone: arranged(
                         Column::new(fields!(User: home_phone)).header("grid-home-phone"),
                         share(1.1),
@@ -423,6 +438,7 @@ impl DataPage for JsonGridPage {
                     .resizable_columns(options.resize)
                     .full_width(options.full)
                     .keep_columns(options.kept.columns())
+                    .pushed_rows(progress::TOPIC)
                     .export(Export::csv(UserRecords::shared()).file_name("users.csv").with_footer())
                     .export(
                         Export::xlsx(UserRecords::shared())

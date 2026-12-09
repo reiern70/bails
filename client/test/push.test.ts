@@ -607,4 +607,22 @@ describe('the topics of the connection (#152)', () => {
 
 		expect(heard).toEqual(['/push/open']);
 	});
+
+	test('mark the root element of the page while the connection is open (#413)', async () => {
+		page(BOARD);
+		await settle();
+		const root = document.documentElement;
+		expect(root.hasAttribute('data-bails-connected')).toBe(false);
+
+		events().open();
+		expect(root.hasAttribute('data-bails-connected')).toBe(true);
+		events().break();
+		expect(root.hasAttribute('data-bails-connected')).toBe(false);
+		await vi.advanceTimersByTimeAsync(FIRST_WAIT);
+		events().open();
+		expect(root.hasAttribute('data-bails-connected')).toBe(true);
+		events().push({ v: 1, end: true }, 'a1');
+		await settle();
+		expect(root.hasAttribute('data-bails-connected')).toBe(false);
+	});
 });
