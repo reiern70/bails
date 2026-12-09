@@ -1509,6 +1509,21 @@ async fn a_file_sent_in_chunks_is_received_with_its_sha256() {
 }
 
 #[tokio::test]
+async fn two_files_go_at_once_and_a_sessions_unfinished_uploads_hold_300_mb_at_most() {
+    let mut tester = showcase();
+    tester.start::<ResumableUploadPage>(()).await;
+    tester.assert_attribute("form:uploads", "data-at-once", "2");
+    let mut uploader = Uploader::of(&tester, "form:uploads");
+    let mib = 1024 * 1024;
+    for name in ["a.bin", "b.bin", "c.bin"] {
+        uploader.started(100 * mib, name).await;
+    }
+    let refused = uploader.start(1, "d.bin").await;
+    assert_eq!(refused.status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(refused.header("antilia-upload-error"), Some("antilia-upload-no-room"));
+}
+
+#[tokio::test]
 async fn an_upload_left_unfinished_is_listed_until_discarded() {
     let mut tester = showcase();
     tester.start::<ResumableUploadPage>(()).await;

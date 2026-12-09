@@ -24,6 +24,9 @@ pub(crate) struct Grant {
     pub(crate) types: Vec<FileType>,
     /// When the grant expires, in seconds since 1970.
     pub(crate) expires: u64,
+    /// The owner the field names; `None` for the session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) owner: Option<String>,
 }
 
 impl Grant {
@@ -68,6 +71,7 @@ mod tests {
             max_files: 2,
             types: vec![FileType::Png],
             expires: 2_000_000_000,
+            owner: None,
         };
         let sealed = grant.seal(&[1; 32], "ana");
         assert!(!sealed.contains("ana"), "the session is not in the page");

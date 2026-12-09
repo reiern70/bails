@@ -7,10 +7,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
-use antilia_widgets::upload::{DiskStore, Upload, UploadField, UploadId, UploadRecord, UploadStore, Uploads};
+use antilia_widgets::upload::{DiskStore, Owner, Upload, UploadField, UploadId, UploadRecord, UploadStore, Uploads};
 use bails::{
     Args, CheckBox, Component, ComponentExt, Container, EventContext, Form, Label, Link, ListView, Page, PageContext,
-    Result, template,
+    Result, SessionKey, template,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -32,6 +32,15 @@ pub const CHUNK_SIZE: u64 = 8 * MIB;
 
 /// How many uploads a session may have unfinished.
 pub const MAX_UNFINISHED: usize = 5;
+
+/// The bytes a session's unfinished uploads may hold.
+pub const MAX_UNFINISHED_BYTES: u64 = 300 * MIB;
+
+/// The bytes all uploads may hold.
+pub const MAX_TOTAL_BYTES: u64 = 1024 * MIB;
+
+/// How many files go at once.
+pub const AT_ONCE: usize = 2;
 
 /// How long the server keeps an upload after its last chunk.
 pub const EXPIRY: Duration = Duration::from_secs(30 * 60);
@@ -104,11 +113,11 @@ impl Page for ResumableUploadPage {
     type State = ResumableDemo;
 
     async fn init(_params: (), cx: &PageContext<'_>) -> Result<ResumableDemo> {
-        let session = cx.session_key().map(|key| key.to_string());
+        let session = cx.session_key();
         Ok(ResumableDemo {
             frame: Frame::of(cx),
-            breaking: session.as_deref().is_some_and(breaks),
-            unfinished: unfinished(cx.extension::<Uploads>(), session.as_deref()),
+            breaking: session.as_ref().is_some_and(|key| breaks(key.as_str())),
+            unfinished: unfinished(cx.extension::<Uploads>(), session),
             ..ResumableDemo::default()
         })
     }
@@ -120,6 +129,7 @@ impl Page for ResumableUploadPage {
                 uploads: UploadField::new(bails::lens!(ResumableDemo => uploads))
                     .max_files(20)
                     .max_size(MAX_SIZE)
+                    .at_once(AT_ONCE)
                     .on("uploaded", received),
             }),
             limits: Label::new(|_: &ResumableDemo| {
@@ -179,16 +189,16 @@ impl Page for ResumableUploadPage {
                                     .unwrap_or_default()
                             }),
                             discard: Link::new(move |state: &mut ResumableDemo, cx: &mut EventContext<'_>| {
-                                let session = cx.page_context().session_key().map(|key| key.to_string());
+                                let session = cx.page_context().session_key();
                                 let uploads = cx.extension::<Uploads>();
-                                if let (Some(uploads), Some(session), Some(id)) =
-                                    (uploads, session.as_deref(), UploadId::parse(&discarded))
-                                    && let Ok(Some(record)) = uploads.store().record(&id)
-                                    && record.session == session
+                                if let (Some(uploads), Some(key), Some(id)) =
+                                    (uploads, session.clone(), UploadId::parse(&discarded))
+                                    && let Err(error) = uploads.discard(&Owner::Session(key), &id)
                                 {
-                                    let _ = uploads.store().delete(&id);
+                                    cx.error(error.to_string());
+                                    cx.add("notifications");
                                 }
-                                state.unfinished = unfinished(uploads, session.as_deref());
+                                state.unfinished = unfinished(uploads, session);
                                 cx.add("tracked");
                             }),
                         }
@@ -266,7 +276,7 @@ fn received(state: &mut ResumableDemo, cx: &mut EventContext<'_>) {
         cx.add("received");
         cx.add("notifications");
     }
-    state.unfinished = unfinished(uploads, session.as_deref());
+    state.unfinished = unfinished(uploads, cx.page_context().session_key());
     cx.add("tracked");
 }
 
@@ -285,20 +295,15 @@ fn digest(store: &dyn UploadStore, id: &UploadId) -> io::Result<String> {
 }
 
 /// The uploads of `session` the field did not finish.
-fn unfinished(uploads: Option<&Uploads>, session: Option<&str>) -> Vec<Unfinished> {
+fn unfinished(uploads: Option<&Uploads>, session: Option<SessionKey>) -> Vec<Unfinished> {
     let (Some(uploads), Some(session)) = (uploads, session) else {
         return Vec::new();
     };
-    let mut records: Vec<UploadRecord> = uploads
-        .store()
-        .records()
+    uploads
+        .unfinished(&Owner::Session(session))
         .unwrap_or_default()
         .into_iter()
-        .filter(|record| record.session == session && record.field == FIELD && !record.is_finished())
-        .collect();
-    records.sort_by_key(|record| record.created);
-    records
-        .into_iter()
+        .filter(|record| record.field == FIELD)
         .map(|record| Unfinished {
             id: record.id.to_string(),
             name: record.name,
@@ -327,6 +332,8 @@ pub fn uploads() -> io::Result<Uploads> {
     .chunk_size(CHUNK_SIZE)
     .expiry(EXPIRY)
     .max_unfinished(MAX_UNFINISHED)
+    .max_unfinished_bytes(MAX_UNFINISHED_BYTES)
+    .max_total_bytes(MAX_TOTAL_BYTES)
     .build())
 }
 

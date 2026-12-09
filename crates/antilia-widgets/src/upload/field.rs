@@ -45,6 +45,8 @@ pub struct UploadField<L> {
     max_files: usize,
     max_size: u64,
     types: Vec<FileType>,
+    at_once: Option<usize>,
+    owner: Option<String>,
 }
 
 impl<L> UploadField<L> {
@@ -56,6 +58,8 @@ impl<L> UploadField<L> {
             max_files: 1,
             max_size: 100 * 1024 * 1024,
             types: Vec::new(),
+            at_once: None,
+            owner: None,
         }
     }
 
@@ -80,6 +84,18 @@ impl<L> UploadField<L> {
     /// The same field, whose files must be of one of `types`, told by their content.
     pub fn types(mut self, types: &[FileType]) -> Self {
         self.types = types.to_vec();
+        self
+    }
+
+    /// The same field, which sends up to `uploads` files at once; else as many as the page's other fields.
+    pub fn at_once(mut self, uploads: usize) -> Self {
+        self.at_once = Some(uploads.max(1));
+        self
+    }
+
+    /// The same field, whose uploads belong to `owner`, written signed into the page; else to the session.
+    pub fn owner(mut self, owner: impl Into<String>) -> Self {
+        self.owner = Some(owner.into());
         self
     }
 
@@ -655,6 +671,7 @@ where
             max_files: self.max_files,
             types: self.types.clone(),
             expires: now().saturating_add(uploads.grant_expiry().as_secs()),
+            owner: self.owner.clone(),
         };
         let kept: Vec<Upload> = match cx.input() {
             Some(input) => {
@@ -724,6 +741,9 @@ where
         cx.set_attribute("data-max-files", &self.max_files.to_string());
         cx.set_attribute("data-max-size", &self.max_size.to_string());
         cx.set_attribute("data-chunk-size", &uploads.chunk_size().to_string());
+        if let Some(at_once) = self.at_once {
+            cx.set_attribute("data-at-once", &at_once.to_string());
+        }
         cx.set_attribute("data-place", &path);
         cx.set_attribute("data-locale", &cx.language().to_string());
         for (name, part) in [

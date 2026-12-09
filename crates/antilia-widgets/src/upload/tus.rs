@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use super::grant::Grant;
 use super::types::{SIGNATURE_LEN, detect, is_text};
-use super::{FileType, UploadId, UploadRecord, Uploads, now};
+use super::{FileType, Refusal, UploadId, UploadRecord, Uploads, now};
 
 /// The version of tus spoken, in `Tus-Resumable`.
 const VERSION: &str = "1.0.0";
@@ -32,7 +32,7 @@ pub(crate) mod keys {
     pub(crate) const TOO_LARGE: &str = "antilia-upload-too-large";
     /// A file more than the field takes.
     pub(crate) const TOO_MANY: &str = "antilia-upload-too-many";
-    /// More uploads unfinished at once than a session may have.
+    /// More uploads unfinished at once than an owner may have.
     pub(crate) const TOO_MANY_AT_ONCE: &str = "antilia-upload-too-many-at-once";
     /// A file of a type the field does not take.
     pub(crate) const WRONG_TYPE: &str = "antilia-upload-wrong-type";
@@ -207,11 +207,19 @@ fn start(uploads: &Uploads, params: StartParams, cx: &ResourceContext<'_>) -> An
         return Err(Box::new(with(refused, "tus-max-size", grant.max_size)));
     }
 
-    if let Some((key, _)) = uploads.admit(&session, &grant, now).map_err(|error| failed(&error))? {
+    if let Err(refused) = uploads
+        .admit(&session, &grant, Some(length), now)
+        .map_err(|error| failed(&error))?
+    {
+        let status = match refused {
+            Refusal::TooMuch => StatusCode::PAYLOAD_TOO_LARGE,
+            Refusal::NoRoom => StatusCode::INSUFFICIENT_STORAGE,
+            _ => StatusCode::FORBIDDEN,
+        };
         return Err(Box::new(refusal(
-            StatusCode::FORBIDDEN,
-            key,
-            "the field takes no more files, or the session no more uploads at once",
+            status,
+            refused.key(),
+            "the field takes no more files, or the owner no more uploads or bytes, or the server no more bytes",
         )));
     }
 
@@ -224,6 +232,7 @@ fn start(uploads: &Uploads, params: StartParams, cx: &ResourceContext<'_>) -> An
     let mut record = UploadRecord {
         id: UploadId::generate(),
         session,
+        owner: grant.owner,
         field: grant.field,
         name: file_name(named("filename").unwrap_or_default()),
         content_type: content_type(named("filetype").unwrap_or_default()),

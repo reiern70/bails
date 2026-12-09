@@ -117,7 +117,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
-use bails::AppBuilder;
+use bails::{AppBuilder, SessionKey};
 use serde::{Deserialize, Serialize};
 
 pub use field::{GRANT_SUFFIX, UploadField};
@@ -187,6 +187,8 @@ struct Inner {
     grant_expiry: Duration,
     chunk_size: u64,
     max_unfinished: usize,
+    max_unfinished_bytes: u64,
+    max_total_bytes: u64,
     /// The uploads a request is writing or deleting now: another one waits.
     busy: Mutex<HashSet<UploadId>>,
     /// When the expired uploads were last looked for, in seconds since 1970.
@@ -220,6 +222,8 @@ impl Uploads {
             grant_expiry: Duration::from_secs(12 * 60 * 60),
             chunk_size: 1024 * 1024,
             max_unfinished: 10,
+            max_unfinished_bytes: 1024 * 1024 * 1024,
+            max_total_bytes: 10 * 1024 * 1024 * 1024,
         }
     }
 
@@ -240,6 +244,32 @@ impl Uploads {
         self.finished(upload)?;
         let _busy = self.lock(&upload.id).ok_or_else(|| busy(&upload.id))?;
         self.inner.store.persist(&upload.id, to)
+    }
+
+    /// The uploads of `owner` not finished and not expired, the oldest first.
+    pub fn unfinished(&self, owner: &Owner) -> io::Result<Vec<UploadRecord>> {
+        let now = now();
+        let mut records: Vec<UploadRecord> = self
+            .inner
+            .store
+            .records()?
+            .into_iter()
+            .filter(|record| owner.owns(record) && !record.is_finished() && !self.expired(record, now))
+            .collect();
+        records.sort_by(|one, other| (one.created, &one.id).cmp(&(other.created, &other.id)));
+        Ok(records)
+    }
+
+    /// Deletes the unfinished upload `id` of `owner`; `false` when there is none, an error while a request writes it.
+    pub fn discard(&self, owner: &Owner, id: &UploadId) -> io::Result<bool> {
+        let _busy = self.lock(id).ok_or_else(|| busy(id))?;
+        match self.inner.store.record(id)? {
+            Some(record) if owner.owns(&record) && !record.is_finished() => {
+                self.inner.store.delete(id)?;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
     }
 
     /// Forgets `upload` and its bytes, as a handler does with one it does not keep.
@@ -290,22 +320,51 @@ impl Uploads {
         })
     }
 
-    /// Whether the session `session` may start one more upload with `grant` at `now`: `None` when it may; else the
-    /// key of the refusal's text, the field's files at most or the session's uploads unfinished at once at most, and
-    /// that number.
-    pub(crate) fn admit(&self, session: &str, grant: &Grant, now: u64) -> io::Result<Option<(&'static str, usize)>> {
-        let records = self.store().records()?;
-        let mine: Vec<&UploadRecord> = records
-            .iter()
-            .filter(|record| record.session == session && !self.expired(record, now))
+    /// The room an upload of `length` bytes, unknown for a file sent whole, has as `session` starts it with `grant`.
+    pub(crate) fn admit(
+        &self,
+        session: &str,
+        grant: &Grant,
+        length: Option<u64>,
+        now: u64,
+    ) -> io::Result<Result<Room, Refusal>> {
+        let records: Vec<UploadRecord> = self
+            .store()
+            .records()?
+            .into_iter()
+            .filter(|record| !self.expired(record, now))
             .collect();
-        if mine.iter().filter(|record| record.field == grant.field).count() >= grant.max_files {
-            return Ok(Some((tus::keys::TOO_MANY, grant.max_files)));
+        let fields = records
+            .iter()
+            .filter(|record| record.session == session && record.field == grant.field)
+            .count();
+        if fields >= grant.max_files {
+            return Ok(Err(Refusal::TooMany(grant.max_files)));
         }
-        if mine.iter().filter(|record| !record.is_finished()).count() >= self.max_unfinished() {
-            return Ok(Some((tus::keys::TOO_MANY_AT_ONCE, self.max_unfinished())));
+        let unfinished: Vec<&UploadRecord> = records
+            .iter()
+            .filter(|record| belongs(record, session, grant.owner.as_deref()) && !record.is_finished())
+            .collect();
+        if unfinished.len() >= self.max_unfinished() {
+            return Ok(Err(Refusal::TooManyAtOnce(self.max_unfinished())));
         }
-        Ok(None)
+        let held: u64 = unfinished
+            .iter()
+            .map(|record| record.reserved())
+            .fold(0, u64::saturating_add);
+        let filled: u64 = records.iter().map(UploadRecord::reserved).fold(0, u64::saturating_add);
+        let room = Room {
+            owner: self.inner.max_unfinished_bytes.saturating_sub(held),
+            total: self.inner.max_total_bytes.saturating_sub(filled),
+        };
+        let length = length.unwrap_or(1);
+        if length > room.owner {
+            return Ok(Err(Refusal::TooMuch));
+        }
+        if length > room.total {
+            return Ok(Err(Refusal::NoRoom));
+        }
+        Ok(Ok(room))
     }
 
     pub(crate) fn key(&self) -> &[u8; 32] {
@@ -339,6 +398,64 @@ impl Uploads {
     }
 }
 
+/// Whom uploads belong to, for their limits and lists (#406); an upload goes on only in the session that made it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Owner {
+    /// The session that made the uploads, for fields that name no owner.
+    Session(SessionKey),
+    /// The owner a field names with [`UploadField::owner`].
+    Named(String),
+}
+
+impl Owner {
+    /// Whether `record` is one of the owner's uploads.
+    pub fn owns(&self, record: &UploadRecord) -> bool {
+        match self {
+            Self::Session(key) => belongs(record, key.as_str(), None),
+            Self::Named(name) => belongs(record, "", Some(name)),
+        }
+    }
+}
+
+/// Whether `record` belongs to the owner `named`, or to the session `session` when none is named.
+fn belongs(record: &UploadRecord, session: &str, named: Option<&str>) -> bool {
+    match named {
+        Some(name) => record.owner.as_deref() == Some(name),
+        None => record.owner.is_none() && record.session == session,
+    }
+}
+
+/// The bytes an upload may hold as it starts, within its owner's and all owners' limits.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Room {
+    pub(crate) owner: u64,
+    pub(crate) total: u64,
+}
+
+/// Why an upload may not start.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Refusal {
+    /// The field holds as many files as it takes.
+    TooMany(usize),
+    /// The owner has as many uploads unfinished as it may.
+    TooManyAtOnce(usize),
+    /// The owner's unfinished uploads would hold too many bytes.
+    TooMuch,
+    /// All uploads would hold too many bytes.
+    NoRoom,
+}
+
+impl Refusal {
+    /// The key of its text.
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Self::TooMany(_) => tus::keys::TOO_MANY,
+            Self::TooManyAtOnce(_) => tus::keys::TOO_MANY_AT_ONCE,
+            Self::TooMuch | Self::NoRoom => tus::keys::NO_ROOM,
+        }
+    }
+}
+
 /// Builds [`Uploads`].
 pub struct UploadsBuilder {
     store: Box<dyn UploadStore>,
@@ -347,6 +464,8 @@ pub struct UploadsBuilder {
     grant_expiry: Duration,
     chunk_size: u64,
     max_unfinished: usize,
+    max_unfinished_bytes: u64,
+    max_total_bytes: u64,
 }
 
 impl fmt::Debug for UploadsBuilder {
@@ -383,9 +502,21 @@ impl UploadsBuilder {
         self
     }
 
-    /// How many uploads a session may have unfinished at once, whatever its fields: 10 by default.
+    /// How many uploads an [`Owner`] may have unfinished at once, whatever their fields: 10 by default.
     pub fn max_unfinished(mut self, uploads: usize) -> Self {
         self.max_unfinished = uploads;
+        self
+    }
+
+    /// The bytes an [`Owner`]'s unfinished uploads may hold together, by their told sizes: 1 GiB by default.
+    pub fn max_unfinished_bytes(mut self, bytes: u64) -> Self {
+        self.max_unfinished_bytes = bytes;
+        self
+    }
+
+    /// The bytes all uploads kept may hold together, by their told sizes: 10 GiB by default.
+    pub fn max_total_bytes(mut self, bytes: u64) -> Self {
+        self.max_total_bytes = bytes;
         self
     }
 
@@ -404,6 +535,8 @@ impl UploadsBuilder {
                 grant_expiry: self.grant_expiry,
                 chunk_size: self.chunk_size,
                 max_unfinished: self.max_unfinished,
+                max_unfinished_bytes: self.max_unfinished_bytes,
+                max_total_bytes: self.max_total_bytes,
                 busy: Mutex::new(HashSet::new()),
                 swept: AtomicU64::new(0),
             }),
