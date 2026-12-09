@@ -29,19 +29,6 @@
 	font: inherit;
 }
 
-/* The rows while the search in the navigation filters them; the navigation and its field stay usable. */
-table:has(.antilia-crud-veil:not([hidden])) > tbody {
-	opacity: 0.5;
-	cursor: wait;
-}
-
-/* The search in the navigation filters as the user types; its button is for a browser without JavaScript. */
-@media (scripting: enabled) {
-	.antilia-crud-prefix .antilia-crud-search > button {
-		display: none;
-	}
-}
-
 .antilia-crud-hidden {
 	position: absolute;
 	width: 1px;

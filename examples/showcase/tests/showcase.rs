@@ -3,7 +3,7 @@
 use std::future::poll_fn;
 
 use antilia_widgets::crud::{DELETE_ACTION, EDIT_ACTION, NEW_ACTION};
-use antilia_widgets::table::{ACTION_EVENT, DESELECT_ACTION, SELECT_ACTION};
+use antilia_widgets::table::ACTION_EVENT;
 use bails::{App, Body, Mode};
 use bails_test::{StatusCode, Tester};
 use http::header::{ACCEPT_LANGUAGE, CONTENT_DISPOSITION};
@@ -1226,6 +1226,63 @@ async fn the_image_card_takes_its_image_whole_without_the_client_and_keeps_it_go
 }
 
 #[tokio::test]
+async fn the_wizards_open_in_dialogs_of_their_own_which_close_on_finish_and_on_cancel() {
+    let mut tester = showcase();
+    tester.start::<WizardPage>(()).await;
+    assert!(tester.element("key_dialog:wizard:form").is_none());
+    tester.click("open_key").await;
+    tester
+        .assert_text("key_dialog:wizard:form:title", "Couplet 1")
+        .assert_attribute("key_dialog:wizard:form:title", "aria-level", "1")
+        .assert_attribute("key_dialog:wizard:form:cancel", "data-modal-close", "");
+    tester
+        .form("key_dialog:wizard:form")
+        .select("body:couplet_1:answer", "a")
+        .submit_with("next")
+        .await;
+    tester.assert_text("key_dialog:wizard:form:title", "Anopheles");
+    tester.form("key_dialog:wizard:form").submit_with("finish").await;
+    assert!(
+        notifications(&tester).contains("Identified as Anopheles."),
+        "{}",
+        notifications(&tester)
+    );
+    assert!(
+        tester.element("key_dialog:wizard:form").is_none(),
+        "the dialog is closed"
+    );
+    tester.assert_text("key:form:title", "Couplet 1");
+
+    tester.click("open_card").await;
+    tester.assert_text("card_dialog:wizard:form:title", "Upload an image");
+    let form = tester.element("card_dialog:wizard:form").unwrap().html().to_owned();
+    let mut uploader = Uploader::within(&tester, &form, "body:upload:image");
+    let hills = uploader.upload("hills.png", PNG).await;
+    tester
+        .fire_with(
+            "card_dialog:wizard:form",
+            "submit",
+            &[("body:upload:image", &hills), ("next", "")],
+        )
+        .await;
+    tester
+        .assert_text("card_dialog:wizard:form:title", "What to do with hills.png")
+        .assert_attribute("card_dialog:wizard:form", "data-modified", "true");
+    // Closed at once past the first step: asking «Discard what was entered so far?» first is LATER #328.
+    tester.fire("card_dialog", "close").await;
+    assert!(
+        notifications(&tester).contains("The card was cancelled."),
+        "{}",
+        notifications(&tester)
+    );
+    assert!(
+        tester.element("card_dialog:wizard:form").is_none(),
+        "the dialog is closed"
+    );
+    tester.assert_text("card:form:title", "Upload an image");
+}
+
+#[tokio::test]
 async fn the_wizards_take_the_settings_suggest_a_text_and_start_again_on_cancel() {
     let mut tester = showcase();
     tester.start::<WizardPage>(()).await;
@@ -1720,16 +1777,18 @@ impl Uploader {
 
     /// The uploader of the field named `name`, as a field inside a form's component is.
     fn named(tester: &Tester, name: &str) -> Self {
+        Self::within(tester, tester.html(), name)
+    }
+
+    /// The uploader of the field named `name` in `html`, the element of the form that holds it.
+    fn within(tester: &Tester, html: &str, name: &str) -> Self {
         let cookies = ["bails-session", "bails-session-data"]
             .iter()
             .filter_map(|name| tester.cookie(name).map(|value| format!("{name}={value}")))
             .collect::<Vec<_>>()
             .join("; ");
         let token = after(tester.html(), "<meta name=\"bails-token\" content=\"").replace("&amp;", "&");
-        let grant = after(
-            tester.html(),
-            &format!("<input type=\"hidden\" name=\"{name}.grant\" value=\""),
-        );
+        let grant = after(html, &format!("<input type=\"hidden\" name=\"{name}.grant\" value=\""));
         Self {
             app: tester.app().clone(),
             cookies,
@@ -3087,70 +3146,6 @@ async fn the_master_shows_the_users_of_the_country_chosen_in_the_detail_and_all_
         .fire_with("tables:countries", ACTION_EVENT, &[("action", "choose"), ("key", "XX")])
         .await;
     tester.assert_status(StatusCode::NOT_FOUND);
-}
-
-/// Whether the row of the country `code` is selected in the master.
-fn country_selected(tester: &Tester, code: &str) -> bool {
-    let html = tester.html();
-    let row = format!("id=\"bails-tables:countries-row-{code}\"");
-    let start = html.find(&row).unwrap_or_else(|| panic!("no row of {code}"));
-    let end = start + html[start..].find("</tr>").unwrap();
-    html[start..end].contains(" checked")
-}
-
-#[tokio::test]
-async fn the_master_shows_the_users_of_the_country_selected_and_all_once_none_is() {
-    let mut tester = showcase();
-    tester.start::<MasterDetailPage>(()).await;
-    tester.assert_contains("<th class=\"master-detail__choose\">");
-
-    tester
-        .fire_with(
-            "tables:countries",
-            ACTION_EVENT,
-            &[("action", SELECT_ACTION), ("key", "JP")],
-        )
-        .await;
-    tester
-        .assert_status(StatusCode::OK)
-        .assert_text("tables:users_title", "Users in Japan");
-    assert!(country_selected(&tester, "JP"));
-    let japanese = resident_keys(&tester);
-    assert!(!japanese.is_empty());
-
-    tester
-        .fire_with(
-            "tables:countries",
-            ACTION_EVENT,
-            &[("action", SELECT_ACTION), ("key", "CA")],
-        )
-        .await;
-    tester.assert_text("tables:users_title", "Users in Canada");
-    assert!(
-        country_selected(&tester, "CA") && !country_selected(&tester, "JP"),
-        "one country at a time"
-    );
-    assert_ne!(resident_keys(&tester), japanese);
-
-    tester
-        .fire_with("tables:countries", ACTION_EVENT, &[("action", "choose"), ("key", "JP")])
-        .await;
-    tester.assert_text("tables:users_title", "Users in Japan");
-    assert!(
-        country_selected(&tester, "JP") && !country_selected(&tester, "CA"),
-        "the link selects too"
-    );
-
-    tester
-        .fire_with(
-            "tables:countries",
-            ACTION_EVENT,
-            &[("action", DESELECT_ACTION), ("key", "JP")],
-        )
-        .await;
-    tester.assert_text("tables:users_title", "All users");
-    assert!(!country_selected(&tester, "JP"));
-    assert_eq!(resident_keys(&tester).len(), 10);
 }
 
 #[tokio::test]

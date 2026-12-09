@@ -5,12 +5,12 @@
 //! contract of Advanced Widgets' @antilia/rendered (#400). Driven with the tester (#8), with and without the client.
 
 use antilia_widgets::font_awesome;
-use antilia_widgets::wizard::{ButtonsPosition, OwnButton, TrailPosition, WizardButton, WizardState};
-use antilia_widgets::{WidgetTextsExt, WidgetsExt, Wizard};
+use antilia_widgets::wizard::{ButtonsPosition, OwnButton, TrailPosition, WizardButton, WizardState, title_id};
+use antilia_widgets::{Dialog, DialogSize, DialogState, WidgetTextsExt, WidgetsExt, Wizard};
 use bails::form::ValidationError;
 use bails::{
-    App, Args, Button, CheckBox, Component, ComponentExt, Container, Form, Label, Mode, Page, PageContext, Result,
-    TextArea, TextField, Texts, lens, template,
+    App, Args, Button, CheckBox, Component, ComponentExt, Container, Form, Label, Link, Mode, Page, PageContext,
+    Result, TextArea, TextField, Texts, lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
@@ -954,4 +954,184 @@ async fn a_step_s_own_button_runs_its_handler_without_reading_the_step() {
     tester.assert_value("wizard:form:body:where:city", "Cusco");
     tester.form("wizard:form").submit_with("own:suggest").await;
     tester.assert_value("wizard:form:body:where:city", "Lima");
+}
+
+// The wizard in a dialog (#408).
+
+#[template("templates/wizard_in_dialog.html")]
+struct InDialogView;
+
+#[derive(Default, Serialize, Deserialize)]
+struct InDialog {
+    dialog: DialogState,
+    wizard: WizardState,
+    name: String,
+    city: String,
+    said: String,
+}
+
+impl InDialog {
+    fn done(&mut self, said: &str, cx: &mut bails::EventContext<'_>) {
+        said.clone_into(&mut self.said);
+        self.wizard = WizardState::new();
+        self.dialog.close(cx, "dialog");
+        cx.add("said");
+    }
+}
+
+struct InDialogPage;
+
+impl Page for InDialogPage {
+    type Params = ();
+    type State = InDialog;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<InDialog> {
+        Ok(InDialog::default())
+    }
+
+    fn build(_state: &InDialog) -> Box<dyn Component<InDialog>> {
+        Box::new(InDialogView {
+            open: Link::new(|state: &mut InDialog, cx| state.dialog.open(cx, "dialog")),
+            dialog: Dialog::new(lens!(InDialog => dialog))
+                .size(DialogSize::Large)
+                .labelled_by(title_id("dialog:wizard"))
+                .on_close(|state: &mut InDialog, cx| {
+                    "Closed.".clone_into(&mut state.said);
+                    state.wizard = WizardState::new();
+                    cx.add("said");
+                })
+                .with_children(in_dialog_view::Dialog {
+                    wizard: Wizard::new(lens!(InDialog => wizard))
+                        .buttons(&WizardButton::ALL)
+                        .in_dialog()
+                        .on_cancel(|state: &mut InDialog, cx| state.done("Cancelled.", cx))
+                        .on_finish(|state: &mut InDialog, cx| {
+                            let said = format!("{} goes to {}.", state.name, state.city);
+                            state.done(&said, cx);
+                        })
+                        .with_children(in_dialog_view::dialog::Wizard {
+                            who: Container::new(in_dialog_view::dialog::wizard::Who {
+                                name: TextField::new(lens!(InDialog => name)).required(),
+                            }),
+                            r#where: Container::new(in_dialog_view::dialog::wizard::Where {
+                                city: TextField::new(lens!(InDialog => city)).required(),
+                            }),
+                        }),
+                }),
+            said: Label::new(|state: &InDialog| state.said.clone()).with_markup_id(),
+        })
+    }
+}
+
+async fn in_dialog(javascript: bool) -> Tester {
+    let texts = Texts::builder()
+        .add("en", "who = Who\nwhere = Where\n")
+        .widget_texts(&["en"])
+        .build()
+        .expect("the texts read");
+    let app = App::builder()
+        .mount::<InDialogPage>("/trip")
+        .widgets()
+        .texts(texts)
+        .mode(Mode::Development)
+        .build();
+    let mut tester = Tester::new(app);
+    tester.set_javascript(javascript);
+    tester.start::<InDialogPage>(()).await;
+    tester.click("open").await;
+    tester
+}
+
+#[tokio::test]
+async fn a_wizard_in_a_dialog_is_laid_out_in_its_parts_as_advanced_widgets_dialog_contract_says() {
+    let tester = in_dialog(true).await;
+    let contract = markup_contract::contract("dialog");
+    let html = tester.element("dialog").expect("the dialog").html().to_owned();
+    // The state's parts but the overlay in the top layer, which Bails' dialog does not write yet (#513).
+    let parts = [
+        "root",
+        "overlay",
+        "dialog",
+        "dialog-large",
+        "dialog-draggable",
+        "dialog-labelled",
+        "content",
+        "form",
+        "form-header",
+        "form-body",
+        "form-footer",
+        "title",
+        "close",
+        "close-titled",
+        "closer",
+        "overlay-shown",
+    ];
+    let host = "[data-antilia-dialog]";
+    assert_eq!(
+        markup_contract::parts(&contract, &parts, &html, host),
+        Vec::<String>::new(),
+        "{html}"
+    );
+    assert_eq!(
+        markup_contract::parts(&contract, &["header", "body", "footer", "overlay-hidden"], &html, host),
+        [
+            "the page has no header",
+            "the page has no body",
+            "the page has no footer",
+            "the page has no overlay-hidden"
+        ],
+        "{html}"
+    );
+}
+
+#[tokio::test]
+async fn a_wizard_in_a_dialog_updates_its_form_and_closes_it_on_finish_and_on_cancel() {
+    let mut tester = in_dialog(true).await;
+    tester
+        .assert_text("dialog:wizard:form:title", "Who")
+        .assert_attribute("dialog:wizard:form:title", "aria-level", "1")
+        .assert_attribute("dialog:wizard:form:title", "id", &title_id("dialog:wizard"))
+        .assert_attribute("dialog:wizard:form:cancel", "data-modal-close", "");
+    assert!(
+        !tester
+            .element("dialog:wizard:form")
+            .unwrap()
+            .html()
+            .contains("data-modified")
+    );
+    tester
+        .form("dialog:wizard:form")
+        .fill("body:who:name", "Ana")
+        .submit_with("next")
+        .await;
+    tester
+        .assert_updated("dialog")
+        .assert_text("dialog:wizard:form:title", "Where")
+        .assert_attribute("dialog:wizard:form", "data-modified", "true");
+    tester
+        .form("dialog:wizard:form")
+        .fill("body:where:city", "Lima")
+        .submit_with("finish")
+        .await;
+    tester.assert_text("said", "Ana goes to Lima.");
+    assert!(tester.element("dialog:wizard:form").is_none(), "the dialog is closed");
+
+    tester.click("open").await;
+    tester.assert_text("dialog:wizard:form:title", "Who");
+    tester.fire("dialog", "close").await;
+    tester.assert_text("said", "Closed.");
+    assert!(tester.element("dialog:wizard:form").is_none(), "the dialog is closed");
+}
+
+#[tokio::test]
+async fn cancel_closes_a_wizard_s_dialog_without_the_client() {
+    let mut tester = in_dialog(false).await;
+    tester
+        .form("dialog:wizard:form")
+        .fill("body:who:name", "Ana")
+        .submit_with("next")
+        .await;
+    tester.form("dialog:wizard:form").submit_with("cancel").await;
+    tester.assert_text("said", "Cancelled.");
+    assert!(tester.element("dialog:wizard:form").is_none(), "the dialog is closed");
 }

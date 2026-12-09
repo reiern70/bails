@@ -17,67 +17,105 @@
 <h3 class="wizard-demo__heading"><bails:message key="key-title">A key of mosquitoes</bails:message></h3>
 <p class="wizard-demo__intro"><bails:message key="key-intro">The steps branch.</bails:message></p>
 <div bails:id="key">
-<div bails:id="couplet_1">
-<fieldset class="wizard-demo__couplet">
-<legend class="wizard-demo__question"><bails:message key="couplet-1">Question 1</bails:message></legend>
-<div bails:id="answer" class="wizard-demo__answers"></div>
-</fieldset>
-</div>
-<div bails:id="couplet_2">
-<fieldset class="wizard-demo__couplet">
-<legend class="wizard-demo__question"><bails:message key="couplet-2">Question 2</bails:message></legend>
-<div bails:id="answer" class="wizard-demo__answers"></div>
-</fieldset>
-</div>
-<div bails:id="couplet_3">
-<fieldset class="wizard-demo__couplet">
-<legend class="wizard-demo__question"><bails:message key="couplet-3">Question 3</bails:message></legend>
-<div bails:id="answer" class="wizard-demo__answers"></div>
-</fieldset>
-</div>
-<div bails:id="couplet_4">
-<fieldset class="wizard-demo__couplet">
-<legend class="wizard-demo__question"><bails:message key="couplet-4">Question 4</bails:message></legend>
-<div bails:id="answer" class="wizard-demo__answers"></div>
-</fieldset>
-</div>
-<div bails:id="anopheles">
-<p class="wizard-demo__taxon"><em><bails:message key="anopheles">anopheles</bails:message></em></p>
-<p><bails:message key="anopheles-note">anopheles</bails:message></p>
-<p bails:id="route" class="wizard-demo__route">Your answers</p>
-</div>
-<div bails:id="aedes_aegypti">
-<p class="wizard-demo__taxon"><em><bails:message key="aedes_aegypti">aedes_aegypti</bails:message></em></p>
-<p><bails:message key="aedes_aegypti-note">aedes_aegypti</bails:message></p>
-<p bails:id="route" class="wizard-demo__route">Your answers</p>
-</div>
-<div bails:id="aedes_albopictus">
-<p class="wizard-demo__taxon"><em><bails:message key="aedes_albopictus">aedes_albopictus</bails:message></em></p>
-<p><bails:message key="aedes_albopictus-note">aedes_albopictus</bails:message></p>
-<p bails:id="route" class="wizard-demo__route">Your answers</p>
-</div>
-<div bails:id="culiseta">
-<p class="wizard-demo__taxon"><em><bails:message key="culiseta">culiseta</bails:message></em></p>
-<p><bails:message key="culiseta-note">culiseta</bails:message></p>
-<p bails:id="route" class="wizard-demo__route">Your answers</p>
-</div>
-<div bails:id="culex">
-<p class="wizard-demo__taxon"><em><bails:message key="culex">culex</bails:message></em></p>
-<p><bails:message key="culex-note">culex</bails:message></p>
-<p bails:id="route" class="wizard-demo__route">Your answers</p>
-</div>
+<div bails:id="couplet_1"></div>
+<div bails:id="couplet_2"></div>
+<div bails:id="couplet_3"></div>
+<div bails:id="couplet_4"></div>
+<div bails:id="anopheles"></div>
+<div bails:id="aedes_aegypti"></div>
+<div bails:id="aedes_albopictus"></div>
+<div bails:id="culiseta"></div>
+<div bails:id="culex"></div>
 </div>
 <p class="wizard-demo__note"><bails:message key="disclaimer">Not for identifying mosquitoes.</bails:message></p>
+<p class="wizard-demo__open"><a bails:id="open_key" class="ant-button"><bails:message key="in-dialog">Open in a dialog</bails:message></a></p>
+<div bails:id="key_dialog"><bails:container bails:id="wizard">
+<div bails:id="couplet_1"></div>
+<div bails:id="couplet_2"></div>
+<div bails:id="couplet_3"></div>
+<div bails:id="couplet_4"></div>
+<div bails:id="anopheles"></div>
+<div bails:id="aedes_aegypti"></div>
+<div bails:id="aedes_albopictus"></div>
+<div bails:id="culiseta"></div>
+<div bails:id="culex"></div>
+</bails:container></div>
 </section>
 <section class="wizard-demo__case">
 <h3 class="wizard-demo__heading"><bails:message key="card-title">An image card</bails:message></h3>
 <p class="wizard-demo__intro"><bails:message key="card-intro">A picture described or given a text over it.</bails:message></p>
 <div bails:id="card">
-<div bails:id="upload">
+<div bails:id="upload"></div>
+<div bails:id="way"></div>
+<div bails:id="describe"></div>
+<div bails:id="caption"></div>
+<div bails:id="preview"></div>
+</div>
+<p class="wizard-demo__open"><a bails:id="open_card" class="ant-button"><bails:message key="in-dialog">Open in a dialog</bails:message></a></p>
+<div bails:id="card_dialog"><bails:container bails:id="wizard">
+<div bails:id="upload"></div>
+<div bails:id="way"></div>
+<div bails:id="describe"></div>
+<div bails:id="caption"></div>
+<div bails:id="preview"></div>
+</bails:container></div>
+</section>
+</div>
+</div>
+<bails:fragment name="couplet_1">
+<fieldset class="wizard-demo__couplet">
+<legend class="wizard-demo__question"><bails:message key="couplet-1">Question 1</bails:message></legend>
+<div bails:id="answer" class="wizard-demo__answers"></div>
+</fieldset>
+</bails:fragment>
+<bails:fragment name="couplet_2">
+<fieldset class="wizard-demo__couplet">
+<legend class="wizard-demo__question"><bails:message key="couplet-2">Question 2</bails:message></legend>
+<div bails:id="answer" class="wizard-demo__answers"></div>
+</fieldset>
+</bails:fragment>
+<bails:fragment name="couplet_3">
+<fieldset class="wizard-demo__couplet">
+<legend class="wizard-demo__question"><bails:message key="couplet-3">Question 3</bails:message></legend>
+<div bails:id="answer" class="wizard-demo__answers"></div>
+</fieldset>
+</bails:fragment>
+<bails:fragment name="couplet_4">
+<fieldset class="wizard-demo__couplet">
+<legend class="wizard-demo__question"><bails:message key="couplet-4">Question 4</bails:message></legend>
+<div bails:id="answer" class="wizard-demo__answers"></div>
+</fieldset>
+</bails:fragment>
+<bails:fragment name="anopheles">
+<p class="wizard-demo__taxon"><em><bails:message key="anopheles">anopheles</bails:message></em></p>
+<p><bails:message key="anopheles-note">anopheles</bails:message></p>
+<p bails:id="route" class="wizard-demo__route">Your answers</p>
+</bails:fragment>
+<bails:fragment name="aedes_aegypti">
+<p class="wizard-demo__taxon"><em><bails:message key="aedes_aegypti">aedes_aegypti</bails:message></em></p>
+<p><bails:message key="aedes_aegypti-note">aedes_aegypti</bails:message></p>
+<p bails:id="route" class="wizard-demo__route">Your answers</p>
+</bails:fragment>
+<bails:fragment name="aedes_albopictus">
+<p class="wizard-demo__taxon"><em><bails:message key="aedes_albopictus">aedes_albopictus</bails:message></em></p>
+<p><bails:message key="aedes_albopictus-note">aedes_albopictus</bails:message></p>
+<p bails:id="route" class="wizard-demo__route">Your answers</p>
+</bails:fragment>
+<bails:fragment name="culiseta">
+<p class="wizard-demo__taxon"><em><bails:message key="culiseta">culiseta</bails:message></em></p>
+<p><bails:message key="culiseta-note">culiseta</bails:message></p>
+<p bails:id="route" class="wizard-demo__route">Your answers</p>
+</bails:fragment>
+<bails:fragment name="culex">
+<p class="wizard-demo__taxon"><em><bails:message key="culex">culex</bails:message></em></p>
+<p><bails:message key="culex-note">culex</bails:message></p>
+<p bails:id="route" class="wizard-demo__route">Your answers</p>
+</bails:fragment>
+<bails:fragment name="upload">
 <p class="wizard-demo__hint"><bails:message key="upload-hint">A PNG, JPEG, GIF or WebP image of 2 MB at most, dropped here or chosen.</bails:message></p>
 <div bails:id="image"></div>
-</div>
-<div bails:id="way">
+</bails:fragment>
+<bails:fragment name="way">
 <div class="wizard-demo__way">
 <img bails:id="thumbnail" class="wizard-demo__thumbnail" alt="">
 <fieldset class="wizard-demo__couplet">
@@ -85,20 +123,20 @@
 <div bails:id="choice" class="wizard-demo__answers"></div>
 </fieldset>
 </div>
-</div>
-<div bails:id="describe">
+</bails:fragment>
+<bails:fragment name="describe">
 <label class="wizard-demo__field"><bails:message key="description">Description</bails:message>
 <textarea bails:id="description" rows="4"></textarea></label>
-</div>
-<div bails:id="caption">
+</bails:fragment>
+<bails:fragment name="caption">
 <label class="wizard-demo__field"><bails:message key="caption-label">Text over the image</bails:message>
 <input type="text" bails:id="text"></label>
 <fieldset class="wizard-demo__couplet">
 <legend class="wizard-demo__question"><bails:message key="position">Where the text goes</bails:message></legend>
 <div bails:id="position" class="wizard-demo__answers"></div>
 </fieldset>
-</div>
-<div bails:id="preview">
+</bails:fragment>
+<bails:fragment name="preview">
 <figure class="wizard-demo__card">
 <div class="wizard-demo__frame">
 <img bails:id="picture" class="wizard-demo__image" alt="">
@@ -106,11 +144,7 @@
 </div>
 <figcaption bails:id="description" class="wizard-demo__description">Description</figcaption>
 </figure>
-</div>
-</div>
-</section>
-</div>
-</div>
+</bails:fragment>
 </bails:extend>
 </body>
 </html>
