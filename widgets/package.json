@@ -14,7 +14,7 @@
 		"test": "node --disable-warning=ExperimentalWarning --test test/*.test.mjs"
 	},
 	"devDependencies": {
-		"@antilia/rendered": "file:vendor/antilia-rendered-v11.0.0-RC30.tgz",
+		"@antilia/rendered": "file:vendor/antilia-rendered-v11.0.0-RC31.tgz",
 		"@fortawesome/fontawesome-free": "7.3.1",
 		"typescript": "^7.0.2"
 	}

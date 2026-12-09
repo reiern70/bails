@@ -4,7 +4,8 @@
 //! checks every step and runs the handler; the step kept in the page state; and the markup of each step, against the
 //! contract of Advanced Widgets' @antilia/rendered (#400). Driven with the tester (#8), with and without the client.
 
-use antilia_widgets::wizard::WizardState;
+use antilia_widgets::font_awesome;
+use antilia_widgets::wizard::{ButtonsPosition, OwnButton, TrailPosition, WizardButton, WizardState};
 use antilia_widgets::{WidgetTextsExt, WidgetsExt, Wizard};
 use bails::form::ValidationError;
 use bails::{
@@ -548,9 +549,11 @@ struct Signup {
     wizard: WizardState,
 }
 
-struct SignupPage;
+/// The wizard of the contract's fixtures: as it is (0), with all its buttons and the trail above the title (1), with
+/// its buttons on top (2), with the trail in place of the title (3) or below it (4).
+struct SignupPage<const LOOK: u8>;
 
-impl Page for SignupPage {
+impl<const LOOK: u8> Page for SignupPage<LOOK> {
     type Params = ();
     type State = Signup;
 
@@ -559,8 +562,16 @@ impl Page for SignupPage {
     }
 
     fn build(_state: &Signup) -> Box<dyn Component<Signup>> {
+        let wizard = Wizard::new(lens!(Signup => wizard));
+        let wizard = match LOOK {
+            1 => wizard.buttons(&WizardButton::ALL).trail(TrailPosition::AboveTitle),
+            2 => wizard.buttons_position(ButtonsPosition::Top),
+            3 => wizard.trail(TrailPosition::InTitle),
+            4 => wizard.trail(TrailPosition::BelowTitle),
+            _ => wizard,
+        };
         Box::new(SignupView {
-            wizard: Wizard::new(lens!(Signup => wizard)).with_children(signup_view::Wizard {
+            wizard: wizard.with_children(signup_view::Wizard {
                 account: Container::new(signup_view::wizard::Account {
                     text: Label::new(|_: &Signup| "Who you are."),
                 }),
@@ -576,20 +587,20 @@ impl Page for SignupPage {
 }
 
 /// The wizard of the contract's fixtures, on its first step: Account, Plan and Review, each with a line of text.
-async fn signup() -> Tester {
+async fn signup<const LOOK: u8>() -> Tester {
     let texts = Texts::builder()
         .add("en", "account = Account\nplan = Plan\nreview = Review\n")
         .widget_texts(&["en"])
         .build()
         .expect("the texts read");
     let app = App::builder()
-        .mount::<SignupPage>("/signup")
+        .mount::<SignupPage<LOOK>>("/signup")
         .widgets()
         .texts(texts)
         .mode(Mode::Development)
         .build();
     let mut tester = Tester::new(app);
-    tester.start::<SignupPage>(()).await;
+    tester.start::<SignupPage<LOOK>>(()).await;
     tester.assert_status(StatusCode::OK);
     tester
 }
@@ -617,7 +628,7 @@ fn form(tester: &Tester) -> String {
 
 #[tokio::test]
 async fn the_markup_of_each_step_keeps_the_contract_of_advanced_widgets() {
-    let mut tester = signup().await;
+    let mut tester = signup::<0>().await;
     let states = ["first", "middle", "last"];
     for (step, state) in states.iter().enumerate() {
         if step > 0 {
@@ -625,23 +636,40 @@ async fn the_markup_of_each_step_keeps_the_contract_of_advanced_widgets() {
         }
         assert_eq!(contract_check(&form(&tester), state), Vec::<String>::new(), "{state}");
     }
-    // Bails lacks the optional states' Cancel, First and Last, buttons above and trail of steps (#408), and the
-    // nested one names its buttons from the outer form (#142, #483).
+    let mut checked = states.to_vec();
+    let mut tester = signup::<1>().await;
+    for (step, state) in ["full-first", "full-middle", "full-last"].into_iter().enumerate() {
+        if step > 0 {
+            tester.form("wizard:form").submit_with("next").await;
+        }
+        assert_eq!(contract_check(&form(&tester), state), Vec::<String>::new(), "{state}");
+        checked.push(state);
+    }
+    for (mut tester, state) in [
+        (signup::<2>().await, "top"),
+        (signup::<3>().await, "trail-in-title"),
+        (signup::<4>().await, "trail-below"),
+    ] {
+        tester.form("wizard:form").submit_with("next").await;
+        assert_eq!(contract_check(&form(&tester), state), Vec::<String>::new(), "{state}");
+        checked.push(state);
+    }
+    // The nested one names its buttons from the outer form (#142, #483).
     let contract = markup_contract::contract("wizard");
-    let required: Vec<&String> = contract
+    let mut all: Vec<&str> = contract
         .states
-        .iter()
-        .filter(|(_, state)| state.required)
-        .map(|(name, _)| name)
+        .keys()
+        .map(String::as_str)
+        .filter(|state| *state != "nested")
         .collect();
-    let mut all = states;
     all.sort_unstable();
-    assert!(required.into_iter().eq(all), "the contract has a state no step checks");
+    checked.sort_unstable();
+    assert_eq!(checked, all, "the contract has a state no step checks");
 }
 
 #[tokio::test]
 async fn markup_that_breaks_the_wizards_contract_fails_its_check() {
-    let tester = signup().await;
+    let tester = signup::<0>().await;
     let html = form(&tester);
     assert_eq!(contract_check(&html, "first"), Vec::<String>::new());
     // A title no heading, a default button that finishes on the first step, and a body labelled by no title.
@@ -668,4 +696,244 @@ async fn markup_that_breaks_the_wizards_contract_fails_its_check() {
         contract_check(&html.replace("id=\"bails-wizard:form\"", ""), "first"),
         ["the page has no [id=\"bails-wizard:form\"]"]
     );
+}
+
+// Cancel, First, Last, the trail and a step's own button (#408).
+
+#[template("templates/wizard_trip.html")]
+struct TripView;
+
+#[derive(Default, Serialize, Deserialize)]
+struct Trip {
+    wizard: WizardState,
+    name: String,
+    city: String,
+    date: String,
+    said: String,
+}
+
+struct TripPage;
+
+impl Page for TripPage {
+    type Params = ();
+    type State = Trip;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Trip> {
+        Ok(Trip::default())
+    }
+
+    fn build(_trip: &Trip) -> Box<dyn Component<Trip>> {
+        Box::new(TripView {
+            wizard: Wizard::new(lens!(Trip => wizard))
+                .buttons(&WizardButton::ALL)
+                .trail(TrailPosition::AboveTitle)
+                .title_level(4)
+                .button(
+                    "where",
+                    OwnButton::new("suggest", |trip: &mut Trip, _| "Lima".clone_into(&mut trip.city))
+                        .icon(font_awesome::WAND_MAGIC_SPARKLES),
+                )
+                .on_cancel(|trip: &mut Trip, cx| {
+                    trip.name.clear();
+                    "Cancelled.".clone_into(&mut trip.said);
+                    cx.add("said");
+                })
+                .on_finish(|trip: &mut Trip, cx| {
+                    trip.said = format!("{} goes to {}.", trip.name, trip.city);
+                    cx.add("said");
+                })
+                .with_children(trip_view::Wizard {
+                    who: Container::new(trip_view::wizard::Who {
+                        name: TextField::new(lens!(Trip => name)).required(),
+                    }),
+                    r#where: Container::new(trip_view::wizard::Where {
+                        city: TextField::new(lens!(Trip => city)).required(),
+                    }),
+                    when: Container::new(trip_view::wizard::When {
+                        date: TextField::new(lens!(Trip => date)),
+                    }),
+                    check: Container::new(trip_view::wizard::Check {
+                        summary: Label::new(|trip: &Trip| format!("{}, {}", trip.name, trip.city)),
+                    }),
+                }),
+            said: Label::new(|trip: &Trip| trip.said.clone()).with_markup_id(),
+        })
+    }
+}
+
+async fn trip(javascript: bool) -> Tester {
+    let texts = Texts::builder()
+        .add(
+            "en",
+            "who = Who\nwhere = Where\nwhen = When\ncheck = Check\nsuggest = Suggest a city\n",
+        )
+        .widget_texts(&["en"])
+        .build()
+        .expect("the texts read");
+    let app = App::builder()
+        .mount::<TripPage>("/trip")
+        .widgets()
+        .texts(texts)
+        .mode(Mode::Development)
+        .build();
+    let mut tester = Tester::new(app);
+    tester.set_javascript(javascript);
+    tester.start::<TripPage>(()).await;
+    tester.assert_status(StatusCode::OK);
+    tester
+}
+
+/// The step the trip's wizard shows.
+fn trip_step(tester: &Tester) -> &'static str {
+    ["who", "where", "when", "check"]
+        .into_iter()
+        .find(|key| tester.element(&format!("wizard:form:body:{key}")).is_some())
+        .expect("the wizard shows a step")
+}
+
+/// Whether the wizard's button `kind` is shown disabled.
+fn disabled(tester: &Tester, kind: &str) -> bool {
+    tester
+        .element(&format!("wizard:form:{kind}"))
+        .unwrap_or_else(|| panic!("the wizard shows {kind}"))
+        .html()
+        .split('>')
+        .next()
+        .is_some_and(|tag| tag.contains(" disabled"))
+}
+
+#[tokio::test]
+async fn each_button_shows_disabled_where_it_has_nothing_to_do_and_finish_on_the_last_step() {
+    let mut tester = trip(true).await;
+    tester.assert_attribute("wizard:form:title", "aria-level", "4");
+    assert!(!disabled(&tester, "cancel"));
+    assert!(disabled(&tester, "first") && disabled(&tester, "previous"));
+    assert!(!disabled(&tester, "next") && !disabled(&tester, "last"));
+    assert!(!has_button(&tester, "finish"));
+    assert!(
+        tester.element("wizard:form:before").is_none(),
+        "no trail on the first step"
+    );
+    assert!(tester.html().contains("ant-button__icon"));
+    tester
+        .form("wizard:form")
+        .fill("body:who:name", "Ana")
+        .submit_with("last")
+        .await;
+    assert_eq!(trip_step(&tester), "check");
+    assert!(!disabled(&tester, "first") && !disabled(&tester, "previous"));
+    assert!(disabled(&tester, "next") && disabled(&tester, "last"));
+    assert!(has_button(&tester, "finish"));
+    tester.assert_text("wizard:form:before:crumb:who:link:label", "Who");
+    tester.assert_text("wizard:form:before:crumb:when:link:label", "When");
+    tester.assert_text("wizard:form:before:current", "Check");
+}
+
+#[tokio::test]
+async fn last_checks_the_step_shown_alone_and_goes_to_the_last_step() {
+    let mut tester = trip(true).await;
+    tester.form("wizard:form").submit_with("last").await;
+    assert_eq!(trip_step(&tester), "who");
+    tester.assert_feedback("wizard:form:feedback", &["name is required."]);
+    tester
+        .form("wizard:form")
+        .fill("body:who:name", "Ana")
+        .submit_with("last")
+        .await;
+    assert_eq!(trip_step(&tester), "check");
+    tester.assert_focus("wizard:form:title");
+    tester.form("wizard:form").submit_with("previous").await;
+    assert_eq!(trip_step(&tester), "when");
+}
+
+#[tokio::test]
+async fn first_goes_back_to_the_first_step_keeping_what_was_typed() {
+    let mut tester = trip(true).await;
+    tester
+        .form("wizard:form")
+        .fill("body:who:name", "Ana")
+        .submit_with("next")
+        .await;
+    tester
+        .form("wizard:form")
+        .fill("body:where:city", "Quito")
+        .submit_with("first")
+        .await;
+    assert_eq!(trip_step(&tester), "who");
+    tester.assert_value("wizard:form:body:who:name", "Ana");
+    tester.form("wizard:form").submit_with("next").await;
+    tester.assert_value("wizard:form:body:where:city", "Quito");
+}
+
+#[tokio::test]
+async fn cancel_starts_again_and_runs_its_handler() {
+    let mut tester = trip(true).await;
+    tester
+        .form("wizard:form")
+        .fill("body:who:name", "Ana")
+        .submit_with("next")
+        .await;
+    tester.form("wizard:form").submit_with("cancel").await;
+    assert_eq!(trip_step(&tester), "who");
+    tester
+        .assert_text("said", "Cancelled.")
+        .assert_value("wizard:form:body:who:name", "");
+}
+
+#[tokio::test]
+async fn a_crumb_goes_back_to_its_step_with_and_without_the_client() {
+    for javascript in [true, false] {
+        let mut tester = trip(javascript).await;
+        tester
+            .form("wizard:form")
+            .fill("body:who:name", "Ana")
+            .submit_with("next")
+            .await;
+        tester
+            .form("wizard:form")
+            .fill("body:where:city", "Quito")
+            .submit_with("next")
+            .await;
+        assert_eq!(trip_step(&tester), "when");
+        assert!(tester.element("wizard:form:after").is_none());
+        tester.click("wizard:form:before:crumb:where:link").await;
+        assert_eq!(trip_step(&tester), "where", "javascript: {javascript}");
+        tester.assert_value("wizard:form:body:where:city", "Quito");
+        assert!(tester.element("wizard:form:before:crumb:where").is_none());
+    }
+}
+
+#[tokio::test]
+async fn a_step_s_own_button_runs_its_handler_without_reading_the_step() {
+    let mut tester = trip(true).await;
+    assert!(tester.element("wizard:form:own:suggest").is_none());
+    tester
+        .form("wizard:form")
+        .fill("body:who:name", "Ana")
+        .submit_with("next")
+        .await;
+    tester.assert_text("wizard:form:own:suggest", "Suggest a city");
+    tester
+        .form("wizard:form")
+        .fill("body:where:city", "Quito")
+        .submit_with("own:suggest")
+        .await;
+    assert_eq!(trip_step(&tester), "where");
+    tester.assert_value("wizard:form:body:where:city", "Lima");
+    // Back from the next step, what was typed shows again; the button shows the step anew from the state.
+    tester.form("wizard:form").submit_with("next").await;
+    tester
+        .form("wizard:form")
+        .fill("body:when:date", "May")
+        .submit_with("previous")
+        .await;
+    tester
+        .form("wizard:form")
+        .fill("body:where:city", "Cusco")
+        .submit_with("previous")
+        .await;
+    tester.form("wizard:form").submit_with("next").await;
+    tester.assert_value("wizard:form:body:where:city", "Cusco");
+    tester.form("wizard:form").submit_with("own:suggest").await;
+    tester.assert_value("wizard:form:body:where:city", "Lima");
 }

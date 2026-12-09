@@ -188,6 +188,10 @@ antilia-menu-label = Menü
 antilia-wizard-previous = Zurück
 antilia-wizard-next = Weiter
 antilia-wizard-finish = Fertigstellen
+antilia-wizard-cancel = Abbrechen
+antilia-wizard-first = Zum Anfang
+antilia-wizard-last = Zum Ende
+antilia-wizard-steps = Schritte
 
 ## The CRUD panel (#155).
 
