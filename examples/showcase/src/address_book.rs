@@ -2,7 +2,7 @@
 //! a collapsible panel, the contacts on the data table of templates.
 
 use antilia_widgets::font_awesome::{ERASER, FILTER_CIRCLE_XMARK};
-use antilia_widgets::table::{AntiliaTable, Column, Reading, Selection, TableData, TableState};
+use antilia_widgets::table::{AntiliaTable, Column, Export, Reading, Selection, TableData, TableState};
 use antilia_widgets::{
     Autocomplete, Button, ButtonOptions, ButtonSize, ButtonVariant, ChoiceProvider, CollapsibleActions,
     CollapsiblePanel, Dialog, DialogSize, DialogState, fields,
@@ -17,6 +17,7 @@ use crate::catalog::Demo;
 use crate::contacts::{self, ContactFilter, ContactRow, Contacts, Facet, FacetValue, MAX_SEARCH, SIZE, SORTABLE};
 use crate::frame::{Frame, Framed, demo, text, text_with};
 use crate::names;
+use crate::users::exported_day;
 
 #[template("address_book.html")]
 struct AddressBookView;
@@ -278,15 +279,22 @@ impl DataPage for AddressBookPage {
             })
             .selection(Selection::Many)
             .columns(address_book_view::Table {
-                number: Column::new(fields!(ContactRow: id)).header("grid-number"),
-                actions: Column::new(fields!(ContactRow: card, vcard)).header("contacts-actions"),
+                number: Column::new(fields!(ContactRow: id))
+                    .header("grid-number")
+                    .not_exported(),
+                actions: Column::new(fields!(ContactRow: card, vcard))
+                    .header("contacts-actions")
+                    .not_exported(),
                 name: Column::new(fields!(ContactRow: initials, first_name, last_name))
                     .header("contacts-name")
-                    .sortable("name"),
+                    .sortable("name")
+                    .export(|contact: &ContactRow| format!("{} {}", contact.first_name, contact.last_name)),
                 email: Column::new(fields!(ContactRow: email))
                     .header("contacts-email")
                     .sortable("email"),
-                phone: Column::new(fields!(ContactRow: phone, tel)).header("contacts-phone"),
+                phone: Column::new(fields!(ContactRow: phone, tel))
+                    .header("contacts-phone")
+                    .export(|contact: &ContactRow| contact.phone.clone()),
                 profession: Column::new(fields!(ContactRow: profession_name))
                     .header("contacts-profession")
                     .sortable("profession"),
@@ -295,8 +303,10 @@ impl DataPage for AddressBookPage {
                     .sortable("country"),
                 born: Column::new(fields!(ContactRow: born, age))
                     .header("contacts-born")
-                    .sortable("born"),
+                    .sortable("born")
+                    .export(|contact: &ContactRow| exported_day(contact.born_on)),
             })
+            .export(Export::csv(Contacts).file_name("contacts.csv"))
             .action("card", |page: &mut View, contact: &ContactRow, cx| {
                 page.show_card(contact, cx)
             })

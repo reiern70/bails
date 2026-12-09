@@ -30,6 +30,8 @@ antilia-table-select-all = Seleccionar las { $total } filas
 antilia-table-all-selected = Las { $total } filas están seleccionadas.
 antilia-table-columns = Columnas
 antilia-table-apply = Aplicar
+antilia-table-export-csv = Exportar como CSV
+antilia-table-export-xlsx = Exportar a Excel
 antilia-table-move-column = Mover la columna: arrástrela o use las teclas de flecha
 antilia-table-resize-column = Cambiar el ancho de la columna
 

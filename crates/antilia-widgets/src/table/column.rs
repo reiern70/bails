@@ -7,8 +7,23 @@ use std::marker::PhantomData;
 
 use bails::data::{Sort, SortOrder};
 use bails::{Component, Markup, RenderContext, Result};
+use serde_json::Value;
 
 use super::SORT_ACTION_PREFIX;
+use super::export::{ExportValue, joined};
+
+/// What gives a column's value of a row in an export.
+type ExportFn<R> = dyn Fn(&R) -> ExportValue + Send + Sync;
+
+/// How a column is exported (#412).
+enum Exported<R> {
+    /// As its fields of the row's JSON.
+    Fields,
+    /// As a function of the row gives it.
+    With(Box<ExportFn<R>>),
+    /// Not.
+    Not,
+}
 
 /// The fields of the row `R` that a column's cells use: written by [`fields!`](crate::fields), which fails the build
 /// when `R` has no such field.
@@ -93,6 +108,9 @@ pub struct Column<R> {
     movable: bool,
     resizable: bool,
     proportion: Option<f64>,
+    exported: Exported<R>,
+    export_format: Option<Cow<'static, str>>,
+    footer_field: Option<Cow<'static, str>>,
 }
 
 impl<R> Column<R> {
@@ -109,7 +127,62 @@ impl<R> Column<R> {
             movable: false,
             resizable: true,
             proportion: None,
+            exported: Exported::Fields,
+            export_format: None,
+            footer_field: None,
         }
+    }
+
+    /// The same column, whose value of a row in the table's exports `value` gives, in place of its fields (#412).
+    pub fn export<V: Into<ExportValue>>(mut self, value: impl Fn(&R) -> V + Send + Sync + 'static) -> Self {
+        self.exported = Exported::With(Box::new(move |row: &R| value(row).into()));
+        self
+    }
+
+    /// The same column, left out of the table's exports.
+    pub fn not_exported(mut self) -> Self {
+        self.exported = Exported::Not;
+        self
+    }
+
+    /// The same column, whose numbers and dates an Excel export shows in the format `code`: `#,##0.00`, `0"%"`.
+    pub fn export_format(mut self, code: impl Into<Cow<'static, str>>) -> Self {
+        self.export_format = Some(code.into());
+        self
+    }
+
+    /// The same column, whose cell in an export's footer is the field `field` of the table's footer data.
+    pub fn footer_export(mut self, field: impl Into<Cow<'static, str>>) -> Self {
+        self.footer_field = Some(field.into());
+        self
+    }
+
+    /// Whether the table's exports hold it.
+    pub fn is_exported(&self) -> bool {
+        !matches!(self.exported, Exported::Not)
+    }
+
+    /// Its value of `row`, whose JSON is `json`, in an export: one field typed as JSON has it, several as their texts.
+    pub(super) fn export_value(&self, row: &R, json: &Value) -> ExportValue {
+        match &self.exported {
+            Exported::With(value) => value(row),
+            Exported::Fields | Exported::Not => match self.fields.names() {
+                [field] => ExportValue::from(&json[*field]),
+                fields => ExportValue::Text(joined(fields.iter().map(|field| ExportValue::from(&json[*field])))),
+            },
+        }
+    }
+
+    /// Its cell of an export's footer, of the table's footer data `footer`.
+    pub(super) fn footer_value(&self, footer: &Value) -> ExportValue {
+        self.footer_field
+            .as_deref()
+            .map_or(ExportValue::Empty, |field| ExportValue::from(&footer[field]))
+    }
+
+    /// The number format of its cells in an Excel export.
+    pub(super) fn format(&self) -> Option<&str> {
+        self.export_format.as_deref()
     }
 
     /// The same column, which the user may hide, and show again, in the table's column chooser
@@ -215,6 +288,9 @@ impl<R> fmt::Debug for Column<R> {
             .field("movable", &self.movable)
             .field("resizable", &self.resizable)
             .field("proportion", &self.proportion)
+            .field("exported", &self.is_exported())
+            .field("export_format", &self.export_format)
+            .field("footer_field", &self.footer_field)
             .finish()
     }
 }

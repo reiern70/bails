@@ -30,6 +30,8 @@ antilia-table-select-all = Sélectionner les { $total } lignes
 antilia-table-all-selected = Les { $total } lignes sont sélectionnées.
 antilia-table-columns = Colonnes
 antilia-table-apply = Appliquer
+antilia-table-export-csv = Exporter en CSV
+antilia-table-export-xlsx = Exporter vers Excel
 antilia-table-move-column = Déplacer la colonne : faites-la glisser ou utilisez les touches fléchées
 antilia-table-resize-column = Redimensionner la colonne
 

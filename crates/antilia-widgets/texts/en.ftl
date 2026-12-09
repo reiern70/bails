@@ -31,6 +31,8 @@ antilia-table-select-all = Select all { $total } rows
 antilia-table-all-selected = All { $total } rows are selected.
 antilia-table-columns = Columns
 antilia-table-apply = Apply
+antilia-table-export-csv = Export as CSV
+antilia-table-export-xlsx = Export to Excel
 antilia-table-move-column = Move the column: drag it, or use the arrow keys
 antilia-table-resize-column = Resize column
 

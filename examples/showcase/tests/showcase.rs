@@ -2641,6 +2641,75 @@ async fn the_json_grids_slow_action_tells_it_is_done() {
     assert!(told(&tester, "The slow action is done."), "{:?}", shown(&tester));
 }
 
+/// The file the grid's export of `format`, `csv` or `xlsx`, downloads by Ajax, with its name.
+async fn grid_export(tester: &mut Tester, path: &str, format: &str) -> (Option<String>, Vec<u8>) {
+    tester
+        .fire_with(path, ACTION_EVENT, &[("action", &format!("_antilia-export-{format}"))])
+        .await;
+    tester.assert_status(StatusCode::OK);
+    let file = tester.downloaded().expect("the export downloads its file");
+    assert_eq!(file.status(), StatusCode::OK);
+    (file.file_name(), file.bytes().to_vec())
+}
+
+#[tokio::test]
+async fn the_json_grid_exports_the_users_found_or_selected_as_csv_and_excel() {
+    let mut tester = showcase();
+    tester.start::<JsonGridPage>(()).await;
+    tester
+        .form("users:table:crud_search:search")
+        .fill("text", "yusuf")
+        .submit_with("find")
+        .await;
+    let found = row_keys(&tester, "users:table");
+
+    let (name, bytes) = grid_export(&mut tester, "users:table", "csv").await;
+    assert_eq!(name.as_deref(), Some("users.csv"));
+    let text = String::from_utf8(bytes).expect("UTF-8");
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(
+        lines[0],
+        "\"ID\",\"First Name\",\"Last Name\",\"Born\",\"Address\",\"Phones\""
+    );
+    let rows = &lines[1..lines.len() - 1];
+    assert!(
+        rows.len() > found.len(),
+        "every user found, not those of the page: {text}"
+    );
+    assert!(rows.iter().all(|line| line.contains(",\"Yusuf\",")), "{text}");
+    let footer = lines[lines.len() - 1];
+    assert!(
+        footer.starts_with(&format!("\"\",\"{} users\"", rows.len())),
+        "{footer}"
+    );
+    assert!(footer.contains("Average age "), "{footer}");
+    assert!(
+        lines[1]
+            .split("\",\"")
+            .nth(3)
+            .is_some_and(|born| born.len() == 10 && born.as_bytes()[4] == b'-')
+    );
+
+    let (name, bytes) = grid_export(&mut tester, "users:table", "xlsx").await;
+    assert_eq!(name.as_deref(), Some("users.xlsx"));
+    assert!(bytes.starts_with(b"PK"));
+
+    let first = found[0].to_string();
+    grid_act(&mut tester, "_antilia-select", &first).await;
+    let (_, bytes) = grid_export(&mut tester, "users:table", "csv").await;
+    let text = String::from_utf8(bytes).expect("UTF-8");
+    assert_eq!(
+        text.lines().count(),
+        2,
+        "the user selected alone, without the footer: {text}"
+    );
+    assert!(
+        text.lines()
+            .nth(1)
+            .is_some_and(|line| line.starts_with(&format!("\"{first}\",")))
+    );
+}
+
 #[tokio::test]
 async fn the_json_grid_adds_edits_and_deletes_a_user_in_its_dialogs() {
     let mut tester = showcase();
@@ -2935,4 +3004,20 @@ async fn the_address_book_searches_sorts_shows_a_card_and_saves_a_vcard() {
     tester
         .assert_contains(", 1955 <small")
         .assert_contains("Showing 1 to 25 of 2500");
+}
+
+#[tokio::test]
+async fn the_address_book_exports_the_contacts_found_as_csv() {
+    let mut tester = showcase();
+    tester.start::<AddressBookPage>(()).await;
+    tester
+        .fire_with("search:text", "input", &[("text", "dario.alvarez102")])
+        .await;
+    let (name, bytes) = grid_export(&mut tester, "table", "csv").await;
+    assert_eq!(name.as_deref(), Some("contacts.csv"));
+    assert_eq!(
+        String::from_utf8(bytes).expect("UTF-8"),
+        "\"Name\",\"Email\",\"Phone\",\"Profession\",\"Country\",\"Born\"\r\n\
+         \"Dario Alvarez\",\"dario.alvarez102@example.com\",\"'+89 525 5681\",\"Pharmacist\",\"Germany, Leipzig\",\"2001-06-30\"\r\n"
+    );
 }

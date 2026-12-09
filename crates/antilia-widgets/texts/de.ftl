@@ -30,6 +30,8 @@ antilia-table-select-all = Alle { $total } Zeilen auswählen
 antilia-table-all-selected = Alle { $total } Zeilen sind ausgewählt.
 antilia-table-columns = Spalten
 antilia-table-apply = Anwenden
+antilia-table-export-csv = Als CSV exportieren
+antilia-table-export-xlsx = Nach Excel exportieren
 antilia-table-move-column = Spalte verschieben: ziehen oder mit den Pfeiltasten
 antilia-table-resize-column = Spaltenbreite ändern
 

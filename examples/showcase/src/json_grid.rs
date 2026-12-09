@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use antilia_widgets::crud::{Columns, Crud, CrudState};
 use antilia_widgets::table::{
-    BodyHeight, Column, FileColumnStore, KeptColumns, Place, Reading, Resizing, Selection, SessionColumnStore,
+    BodyHeight, Column, Export, FileColumnStore, KeptColumns, Place, Reading, Resizing, Selection, SessionColumnStore,
     TableData, ToolbarAction,
 };
 use antilia_widgets::{DialogSize, Dropdown, Icon, NotifyExt, fields};
@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo, text};
 use crate::names;
-use crate::users::{MAX_LENGTH, User, UserRecords, UsersFooter, countries};
+use crate::users::{MAX_LENGTH, User, UserRecords, UsersFooter, countries, exported_day};
 
 #[template("json_grid.html")]
 struct JsonGridView;
@@ -336,7 +336,10 @@ impl DataPage for JsonGridPage {
             .with_children(json_grid_view::Users {
                 columns: Columns::new(json_grid_view::users::Columns {
                     number: shared(
-                        Column::new(fields!(User: id)).header("grid-number").fixed_width(),
+                        Column::new(fields!(User: id))
+                            .header("grid-number")
+                            .fixed_width()
+                            .not_exported(),
                         share(0.4),
                     ),
                     id: shared(
@@ -346,7 +349,8 @@ impl DataPage for JsonGridPage {
                     first_name: arranged(
                         Column::new(fields!(User: first_name))
                             .header("grid-first-name")
-                            .sortable("first_name"),
+                            .sortable("first_name")
+                            .footer_export("users"),
                         share(1.1),
                     ),
                     last_name: arranged(
@@ -356,7 +360,11 @@ impl DataPage for JsonGridPage {
                         share(1.1),
                     ),
                     born: arranged(
-                        Column::new(fields!(User: born)).header("grid-born").sortable("born"),
+                        Column::new(fields!(User: born))
+                            .header("grid-born")
+                            .sortable("born")
+                            .export(|user: &User| user.born.map(exported_day))
+                            .footer_export("age"),
                         share(0.9),
                     ),
                     address: arranged(
@@ -364,7 +372,9 @@ impl DataPage for JsonGridPage {
                         share(2.0),
                     ),
                     phones: arranged(
-                        Column::new(fields!(User: home_phone, cell_phone)).header("grid-phones"),
+                        Column::new(fields!(User: home_phone, cell_phone))
+                            .header("grid-phones")
+                            .export(|user: &User| format!("{} / {}", user.home_phone, user.cell_phone)),
                         share(2.4),
                     ),
                     home_phone: arranged(
@@ -413,6 +423,12 @@ impl DataPage for JsonGridPage {
                     .resizable_columns(options.resize)
                     .full_width(options.full)
                     .keep_columns(options.kept.columns())
+                    .export(Export::csv(UserRecords::shared()).file_name("users.csv").with_footer())
+                    .export(
+                        Export::xlsx(UserRecords::shared())
+                            .file_name("users.xlsx")
+                            .with_footer(),
+                    )
                     .waiting_toolbar_action(
                         ToolbarAction::new("slow", "grid-slow", HOURGLASS),
                         |_: &mut View, cx: &mut EventContext<'_>| {

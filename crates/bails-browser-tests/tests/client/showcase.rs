@@ -804,6 +804,28 @@ async fn the_json_grids_columns_are_moved_resized_chosen_kept_and_reset() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_json_grid_exports_its_users_as_csv_and_excel_without_leaving_the_page() {
+    let (_server, browser, tab) = page("/dynamic-data-table").await;
+    let folder = browser.allow_downloads().await;
+    tab.run("window.kept = true").await;
+
+    tab.click("a.ant-data-table-export-csv").await;
+    let csv = String::from_utf8(saved(&folder, "users.csv").await).expect("a CSV file in UTF-8");
+    assert!(
+        csv.starts_with("\"ID\",\"First Name\",\"Last Name\",\"Born\",\"Address\",\"Phones\"\r\n"),
+        "{csv}"
+    );
+    let footer = csv.lines().last().unwrap_or_default();
+    assert!(footer.contains(" users\",\"\",\"Average age "), "{footer}");
+
+    tab.click("a.ant-data-table-export-xlsx").await;
+    assert!(saved(&folder, "users.xlsx").await.starts_with(b"PK"));
+    assert!(tab.eval::<bool>("window.kept === true").await, "the page stayed");
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_bean_grid_edits_a_user_from_the_link_of_their_last_name() {
     let (_server, browser, tab) = page("/bean-dynamic-data-table").await;
     tab.click("[bails\\:path$=':last_name:link']").await;

@@ -71,6 +71,10 @@ quote = "1"
 # Patterns for form fields (#9), behind the `regex` feature of `bails`.
 regex = { version = "1", default-features = false, features = ["std", "unicode"] }
 # Decimal amounts for form fields (#9), behind the `decimal` feature of `bails`.
+# The Excel exports of the data table (#412).
+rust_xlsxwriter = { version = "0.105", default-features = false }
+# Reads the Excel exports back in the tests of antilia-widgets (#412).
+zip = { version = "9", default-features = false, features = ["deflate"] }
 rust_decimal = { version = "1", default-features = false, features = ["serde", "std"] }
 # The tester (#8) reads pages as a browser does, with html5ever, keeping the attributes in their order.
 scraper = { version = "0.29", default-features = false, features = ["deterministic"] }
