@@ -3,7 +3,7 @@
 use std::future::poll_fn;
 
 use antilia_widgets::crud::{DELETE_ACTION, EDIT_ACTION, NEW_ACTION};
-use antilia_widgets::table::ACTION_EVENT;
+use antilia_widgets::table::{ACTION_EVENT, ROWS_PER_PAGE_ACTION};
 use bails::{App, Body, Mode};
 use bails_test::{StatusCode, Tester};
 use http::header::{ACCEPT_LANGUAGE, CONTENT_DISPOSITION};
@@ -2994,16 +2994,17 @@ fn row_keys(tester: &Tester, table: &str) -> Vec<u32> {
         .collect()
 }
 
-/// The keys of the rows Bails' table of the Bean grid shows, in their order.
+/// The keys of the rows the Bean grid shows, in their order.
 fn bean_keys(tester: &Tester) -> Vec<u32> {
-    const ROW: &str = "bails:path=\"grid:table:rows:";
-    let html = tester.html();
-    html.match_indices(ROW)
-        .filter_map(|(at, _)| {
-            let rest = &html[at + ROW.len()..];
-            rest[..rest.find('"').expect("the path ends")].parse().ok()
-        })
-        .collect()
+    row_keys(tester, "grid:table")
+}
+
+/// Sends the Bean grid's action `action` with `fields`, as its module does.
+async fn bean_act(tester: &mut Tester, action: &str, fields: &[(&str, &str)]) {
+    let mut sent = vec![("action", action)];
+    sent.extend_from_slice(fields);
+    tester.fire_with("grid:table", ACTION_EVENT, &sent).await;
+    tester.assert_status(StatusCode::OK);
 }
 
 async fn grid_act(tester: &mut Tester, action: &str, key: &str) {
@@ -3385,9 +3386,9 @@ async fn the_bean_grid_renders_each_cell_as_a_component_and_edits_in_its_floatin
         .assert_contains("aria-label=\"Edit Alba ");
     assert!(!floating(&tester, "user_dialog"));
 
-    tester.click("grid:table:top:headers:last_name").await;
+    bean_act(&mut tester, "_bails-sort:last_name", &[("key", "")]).await;
     tester.assert_updated("grid:table");
-    tester.click("grid:table:top:navigation:next").await;
+    bean_act(&mut tester, "_bails-next", &[("key", "")]).await;
     tester.assert_contains("Showing 26 to 50 of");
 
     tester.click("add").await;
@@ -3424,7 +3425,7 @@ async fn the_bean_grid_renders_each_cell_as_a_component_and_edits_in_its_floatin
     tester.assert_contains("&lt;script&gt;x&lt;/script&gt;, Nantes, France");
     let row = format!("grid:table:rows:{}", keys[0]);
 
-    tester.click(&format!("{row}:last_name:link")).await;
+    tester.click(&format!("{row}:last_name:edit")).await;
     assert!(floating(&tester, "user_dialog"));
     assert!(panel_html(&tester, "user_dialog").contains(">Edit user</span>"));
     tester.assert_value("user_dialog:user_form:city", "Nantes");
@@ -3447,6 +3448,71 @@ async fn the_bean_grid_renders_each_cell_as_a_component_and_edits_in_its_floatin
     tester.click("delete_dialog:confirm").await;
     assert!(notifications(&tester).contains("Ottilie Beangrid was deleted."));
     assert!(bean_keys(&tester).is_empty());
+}
+
+#[tokio::test]
+async fn the_bean_grid_pages_selects_and_arranges_its_columns_as_the_json_grid() {
+    let mut tester = showcase();
+    tester.start::<BeanGridPage>(()).await;
+    tester
+        .assert_contains("<span>Rows per page</span>")
+        .assert_contains("data-dt-body-height=\"800px\"")
+        .assert_contains("data-dt-resize=\"stretch\"")
+        .assert_contains("data-dt-column=\"city\" aria-pressed=\"false\"")
+        .assert_contains("Average age ");
+    let first = [
+        "_selection",
+        "number",
+        "id",
+        "first_name",
+        "last_name",
+        "born",
+        "address",
+        "phones",
+        "actions",
+    ];
+    assert_eq!(grid_headers(&tester), first);
+
+    bean_act(&mut tester, ROWS_PER_PAGE_ACTION, &[("value", "50")]).await;
+    tester.assert_contains("Showing 1 to 50 of");
+    assert_eq!(bean_keys(&tester).len(), 50);
+    bean_act(&mut tester, "_antilia-select-page", &[("key", "")]).await;
+    tester
+        .assert_contains("All 50 rows on this page are selected.")
+        .assert_contains("50 selected</span>");
+    bean_act(&mut tester, "_antilia-select-all", &[("key", "")]).await;
+    tester.assert_contains("rows are selected.");
+    bean_act(&mut tester, "_antilia-clear-selection", &[("key", "")]).await;
+    tester.assert_not_contains("ant-data-table-selection-count");
+
+    bean_act(
+        &mut tester,
+        "_antilia-show-columns",
+        &[("value", "first_name,last_name,born,address,city")],
+    )
+    .await;
+    bean_act(&mut tester, "_antilia-move-column", &[("value", "6,2")]).await;
+    bean_act(&mut tester, "_antilia-resize-columns", &[("value", "first_name:240")]).await;
+    let arranged = [
+        "_selection",
+        "number",
+        "id",
+        "city",
+        "first_name",
+        "last_name",
+        "born",
+        "address",
+        "actions",
+    ];
+    assert_eq!(grid_headers(&tester), arranged);
+    let first_row = format!("grid:table:rows:{}", bean_keys(&tester)[0]);
+    assert!(tester.element(&format!("{first_row}:last_name:edit")).is_some());
+    assert!(tester.element(&format!("{first_row}:phones:home")).is_none());
+
+    tester.start::<BeanGridPage>(()).await;
+    assert_eq!(grid_headers(&tester), arranged, "kept in the session");
+    tester.click("reset_columns").await;
+    assert_eq!(grid_headers(&tester), first);
 }
 
 /// The markup of the floating panel at `path`, empty when it is not rendered.

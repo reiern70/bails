@@ -1,10 +1,10 @@
-//! The Bean grid, `/bean-dynamic-data-table`: the same users in Bails' own table, each cell a component the server
-//! renders, the last name a link that edits, the form and the question before a delete in a floating panel over the
-//! table or over the page, as its option says.
+//! The Bean grid, `/bean-dynamic-data-table`: the same users in the same grid as the JSON grid's (#541), whose last
+//! name, phones and actions are components the server renders for each row, the last name a link that edits, the form
+//! and the question before a delete in a floating panel over the table or over the page, as its option says.
 
-use antilia_widgets::{Clipboard, ClipboardOptions, CopyOn, DialogState, Dropdown, FloatingPanel, Placement};
+use antilia_widgets::table::{AntiliaTable, Column, Reading, TableData, TableState};
+use antilia_widgets::{Clipboard, ClipboardOptions, CopyOn, DialogState, Dropdown, FloatingPanel, Placement, fields};
 use bails::data::Written;
-use bails::table::{DataTable, LinkColumn, PanelColumn, PropertyColumn, TableRows, TableState, Toolbar};
 use bails::{
     Args, Button, Component, ComponentExt, Container, DataPage, EventContext, Form, InState, Label, Link, Loaded,
     PageContext, Result, TextField, lens, template,
@@ -13,10 +13,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo, text, text_with};
-use crate::json_grid::{PER_PAGE, checked};
-use crate::lists::TableStyles;
+use crate::json_grid::{GridOptions, KeptIn, PER_PAGE, SORTABLE, checked};
 use crate::names;
-use crate::users::{MAX_LENGTH, User, UserRecords, countries};
+use crate::users::{MAX_LENGTH, User, UserRecords, UsersFooter, countries};
+use crate::users_grid;
 
 #[template("bean_grid.html")]
 struct BeanGridView;
@@ -26,6 +26,12 @@ struct BeanActions;
 
 #[template("bean_phones.html")]
 struct BeanPhones;
+
+#[template("bean_name.html")]
+struct BeanName;
+
+/// The key the grid's columns are kept under, in the session.
+pub const COLUMNS_KEY: &str = "bean-grid-users";
 
 /// The longest search.
 const MAX_SEARCH: usize = 60;
@@ -47,7 +53,7 @@ pub struct BeanGrid {
 }
 
 pub struct Shown {
-    pub users: TableRows<User>,
+    pub users: TableData<User>,
 }
 
 type View = Loaded<BeanGrid, Shown>;
@@ -193,7 +199,11 @@ impl DataPage for BeanGridPage {
 
     async fn load(grid: &BeanGrid, cx: &PageContext<'_>) -> Result<Shown> {
         Ok(Shown {
-            users: TableRows::load(&UserRecords::shared(), &grid.users, PER_PAGE, cx).await?,
+            users: Reading::new()
+                .per_page(PER_PAGE)
+                .sortable(SORTABLE)
+                .load_with_footer(&UserRecords::shared(), &grid.users, &UsersFooter, cx)
+                .await?,
         })
     }
 
@@ -205,6 +215,10 @@ impl DataPage for BeanGridPage {
                 find: Button::new(|page: &mut View, cx| page.find(cx)),
             }),
             add: Link::new(|page: &mut View, cx| page.create(cx)),
+            reset_columns: Link::new(|page: &mut View, cx: &mut EventContext<'_>| {
+                KeptIn::Session.columns_under(COLUMNS_KEY).reset(&mut page.users, cx);
+                cx.add("grid");
+            }),
             options: Form::new(bean_grid_view::Options {
                 overlay: Dropdown::new(InState(lens!(BeanGrid => placement)), |_: &View| {
                     vec![Placement::Container, Placement::Page]
@@ -219,38 +233,29 @@ impl DataPage for BeanGridPage {
                     cx.add("delete_dialog");
                 }),
             }),
-            table_styles: TableStyles,
             grid: Container::new(bean_grid_view::Grid {
-                table: DataTable::new(InState(lens!(BeanGrid => users)), |page: &View| &page.data().users)
-                    .column(PropertyColumn::new("id", |user: &User| user.id.to_string()).header("grid-id"))
-                    .column(
-                        PropertyColumn::new("first_name", |user: &User| user.first_name.clone())
-                            .header("grid-first-name")
-                            .sortable("first_name"),
-                    )
-                    .column(
-                        LinkColumn::new("last_name", |page: &mut View, user: &User, cx| page.edit(user.id, cx))
-                            .label(|user: &User| user.last_name.clone())
-                            .header("grid-last-name")
-                            .sortable("last_name"),
-                    )
-                    .column(
-                        PropertyColumn::new("born", |user: &User| {
-                            user.born.map(|born| born.to_string()).unwrap_or_default()
+                table: users_grid::grid(
+                    AntiliaTable::new(InState(lens!(BeanGrid => users)), |page: &View| &page.data().users)
+                        .columns(bean_grid_view::grid::Table {
+                            number: users_grid::number(0.0),
+                            id: users_grid::id(0.0),
+                            first_name: users_grid::first_name(0.0),
+                            last_name: users_grid::last_name(0.0),
+                            born: users_grid::born(0.0),
+                            address: users_grid::address(0.0),
+                            phones: users_grid::phones(0.0),
+                            actions: Column::new(fields!(User: id)).header("grid-actions").not_exported(),
+                            home_phone: users_grid::home_phone(0.0),
+                            cell_phone: users_grid::cell_phone(0.0),
+                            city: users_grid::city(0.0),
+                            country: users_grid::country(0.0),
                         })
-                        .header("grid-born")
-                        .sortable("born"),
-                    )
-                    .column(
-                        PropertyColumn::new("address", |user: &User| {
-                            format!("{}, {}, {}", user.address, user.city, user.country_name)
-                        })
-                        .header("grid-address"),
-                    )
-                    .column(PanelColumn::new("phones", phones).header("grid-phones"))
-                    .column(PanelColumn::new("actions", actions).header("grid-actions"))
-                    .top_toolbars([Toolbar::Navigation, Toolbar::Headers])
-                    .bottom_toolbars([Toolbar::NoRecords]),
+                        .component_cells("last_name", last_name)
+                        .component_cells("phones", phones)
+                        .component_cells("actions", actions),
+                    &GridOptions::default(),
+                    KeptIn::Session.columns_under(COLUMNS_KEY),
+                ),
             })
             .with_markup_id(),
             user_dialog: FloatingPanel::new(InState(lens!(BeanGrid => user_dialog)), |page: &View| {
@@ -312,6 +317,17 @@ fn placement_name(placement: Placement) -> &'static str {
     match placement {
         Placement::Container => "table",
         Placement::Page => "page",
+    }
+}
+
+/// A row's last name, a link that edits the user.
+fn last_name(user: &User) -> impl Component<View> + use<> {
+    let id = user.id;
+    let name = user.last_name.clone();
+    BeanName {
+        edit: Link::new(move |page: &mut View, cx| page.edit(id, cx)).with_children(bean_name::Edit {
+            name: Label::new(move |_: &View| name.clone()),
+        }),
     }
 }
 

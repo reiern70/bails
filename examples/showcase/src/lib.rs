@@ -42,6 +42,7 @@ mod tree_of_life;
 mod units;
 mod upload;
 mod users;
+mod users_grid;
 mod validation;
 mod wizard;
 

@@ -13,6 +13,7 @@
 <button class="ant-button ant-button--small" bails:id="find"><bails:message key="grid-search">Search</bails:message></button>
 </form>
 <a class="ant-button ant-button--primary ant-button--small" bails:id="add"><bails:message key="grid-new">New user</bails:message></a>
+<a class="ant-button ant-button--small" bails:id="reset_columns"><bails:message key="grid-reset-columns">Reset the columns</bails:message></a>
 </div>
 <form bails:id="options" class="ant-dataview-options">
 <div class="ant-dataview-option">
@@ -20,9 +21,23 @@
 <select bails:id="overlay" id="grid-option-overlay"></select>
 </div>
 </form>
-<div bails:id="table_styles"></div>
 <div class="bean-grid-area">
-<div bails:id="grid"><table bails:id="table" class="ant-data-table ant-dataview"></table></div>
+<div bails:id="grid">
+<table bails:id="table" class="ant-dataview" cellspacing="0">
+<td bails:id="number">{{@number}}</td>
+<td bails:id="id">{{id}}</td>
+<td bails:id="first_name" data-footer="{{users}}">{{first_name}}</td>
+<td bails:id="last_name"></td>
+<td bails:id="born" data-footer="{{age}}">{{born}}</td>
+<td bails:id="address">{{address}}, {{city}}, {{country_name}}</td>
+<td bails:id="phones"></td>
+<td bails:id="home_phone">{{home_phone}}</td>
+<td bails:id="cell_phone">{{cell_phone}}</td>
+<td bails:id="city">{{city}}</td>
+<td bails:id="country">{{country_name}}</td>
+<td bails:id="actions"></td>
+</table>
+</div>
 <div bails:id="user_dialog">
 <form class="user-edit" bails:id="user_form">
 <label><bails:message key="grid-field-first-name">First name</bails:message> <input type="text" bails:id="first_name" autocomplete="given-name"></label>

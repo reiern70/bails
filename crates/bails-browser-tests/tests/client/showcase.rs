@@ -1236,7 +1236,7 @@ async fn the_json_grid_repaints_in_place_the_rows_the_server_pushes() {
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_bean_grid_edits_a_user_from_the_link_of_their_last_name() {
     let (_server, browser, tab) = page("/bean-dynamic-data-table").await;
-    tab.click("[bails\\:path$=':last_name:link']").await;
+    tab.click("[bails\\:path$=':last_name:edit']").await;
     tab.wait_for(&floating("user_dialog")).await;
     tab.type_into(&by_path("user_dialog:user_form:city"), " Nord").await;
     tab.click(&by_path("user_dialog:user_form:save")).await;
