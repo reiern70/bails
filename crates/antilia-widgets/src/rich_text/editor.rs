@@ -718,13 +718,13 @@ where
         if !matches!(taken, Taken::Refused(_)) {
             self.text.set(state, cleaned.html.into_string());
         }
-        if options.cleaning != RichTextCleaning::Silent {
-            if !report.is_empty() {
-                tracing::warn!("the cleaning of a rich text took away {report}");
-            }
-            if let Some(editor) = self.state.get_mut(state) {
-                editor.cleaned = report;
-            }
+        let silent = options.cleaning == RichTextCleaning::Silent;
+        if !silent && !report.is_empty() {
+            tracing::warn!("the cleaning of a rich text took away {report}");
+        }
+        if let Some(editor) = self.state.get_mut(state) {
+            // a report of a mode left before stays no longer
+            editor.cleaned = if silent { CleaningReport::default() } else { report };
         }
         taken
     }
@@ -1217,6 +1217,8 @@ where
         } else {
             Vec::new()
         };
+        // The toolbars and the edge it resizes by, which the options sent leave out, write the editor anew too.
+        let drawn = format!("{json}{groups:?}{bubble:?}{:?}", options.resize);
         let mut toolbars = HtmlWriter::new();
         {
             let texts: &RenderContext<'_> = cx;
@@ -1249,7 +1251,7 @@ where
             .transpose()?;
         cx.set_attribute(OPTIONS_ATTRIBUTE, &json);
         cx.set_attribute(STATE_ATTRIBUTE, &state_json);
-        cx.set_attribute(bails::ajax::WIDGET_ATTRIBUTE, &crate::code_editor::version(&json));
+        cx.set_attribute(bails::ajax::WIDGET_ATTRIBUTE, &crate::code_editor::version(&drawn));
         if options.read_only {
             cx.append_attribute("class", "antilia-rich-text-editor-readonly", " ");
         }

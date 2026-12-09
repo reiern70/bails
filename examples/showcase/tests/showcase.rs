@@ -14,8 +14,8 @@ use showcase::{
     AddressBookPage, AutocompletePage, BeanGridPage, CodeEditorPage, DatePickerPage, DesktopPage, DoubleSubmitPage,
     DownloadsPage, DropdownPage, FormsPage, HomePage, JsonGridPage, LANGUAGES, LabelsPage, LinksPage, ListsPage,
     LooksPage, LooksParams, MasterDetailPage, MenusPage, ModalDialogPage, NotificationsPage, PalettePage, PanelsPage,
-    PartialUpdatesPage, Place, ResizablePage, ResumableUploadPage, TabsPage, ThemeEditorPage, TreeGridPage, UploadPage,
-    ValidationPage, WizardPage, app, texts,
+    PartialUpdatesPage, Place, ResizablePage, ResumableUploadPage, RichTextEditorPage, TabsPage, ThemeEditorPage,
+    TreeGridPage, UploadPage, ValidationPage, WizardPage, app, texts,
 };
 use site_bar::COOKIE;
 use tower_service::Service;
@@ -148,6 +148,7 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
             "upload",
             "resumable-upload",
             "code-editor",
+            "rich-text-editor",
             "wizard",
             "double-submit",
             "resizable",
@@ -196,7 +197,7 @@ async fn the_home_page_lists_every_demo_by_category() {
         }
     }
     tester
-        .assert_text("demo_count", "30")
+        .assert_text("demo_count", "31")
         .assert_text("look_count", "4")
         .assert_text("theme_count", "12")
         .assert_contains("<span class=\"index__name\">Dropdown</span></a>")
@@ -4234,6 +4235,370 @@ async fn the_code_editor_refuses_a_text_longer_than_its_most() {
             "code-change",
             &[("text", long.as_str()), ("ranges", "0:0")],
         )
+        .await;
+    tester.assert_status(StatusCode::BAD_REQUEST);
+}
+
+/// The path of the article's editor.
+const ARTICLE_EDITOR: &str = "cases:article_case:editor_form:editor";
+
+/// The path of what the server knows of the article.
+const ARTICLE_KNOWN: &str = "cases:article_case:known";
+
+/// The path of what the server heard last of the article.
+const ARTICLE_HEARD: &str = "cases:article_case:editor_form:heard";
+
+/// The editor at `path`, its options as the module reads them.
+fn editor_html(tester: &Tester, path: &str) -> String {
+    tester.element(path).expect("the editor").html().replace("&quot;", "\"")
+}
+
+#[tokio::test]
+async fn the_rich_text_editor_keeps_the_article_in_the_session_and_says_what_the_server_knows_and_heard() {
+    let mut tester = showcase();
+    tester.start::<RichTextEditorPage>(()).await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_text(
+            ARTICLE_KNOWN,
+            "The server knows: 1854 characters of HTML, 132 words; the cursor at 0; the size the page gives it; all \
+             saved.",
+        )
+        .assert_text(
+            ARTICLE_HEARD,
+            "Type, select, scroll or resize: the server keeps it all.",
+        )
+        .assert_contains(r#"for="rich-text-article-text""#)
+        .assert_contains(r#"id="rich-text-article-text""#);
+    let editor = editor_html(&tester, ARTICLE_EDITOR);
+    assert!(
+        editor.contains(r#""count":"#)
+            && editor.contains("antilia-rich-text-bubble")
+            && editor.contains("antilia-resizable-vertical")
+            && editor.contains(r#"maxlength="20000""#)
+            && editor.contains("Write the article…"),
+        "{editor}"
+    );
+    let saved = tester
+        .element("cases:article_case:saved")
+        .expect("the article saved")
+        .html()
+        .to_owned();
+    assert!(
+        saved.contains(r#"antilia-rich-text-view" bails:path="cases:article_case:saved:view"><h2>Field notes"#)
+            && saved.contains("&lt;h2&gt;Field notes from the coast&lt;/h2&gt;"),
+        "{saved}"
+    );
+
+    tester.fire(ARTICLE_EDITOR, "rich-text-focus").await;
+    tester
+        .assert_updated(ARTICLE_HEARD)
+        .assert_text(ARTICLE_HEARD, "The server heard you entered the article.");
+    tester
+        .fire_with(
+            ARTICLE_EDITOR,
+            "rich-text-change",
+            &[
+                ("text", "<p>Hello <strong>sea</strong><script>alert(1)</script></p>"),
+                ("anchor", "1"),
+                ("head", "6"),
+            ],
+        )
+        .await;
+    tester.assert_updated(ARTICLE_KNOWN).assert_text(
+        ARTICLE_KNOWN,
+        "The server knows: 33 characters of HTML, 2 words; selected from 1 to 6; the size the page gives it; changes \
+         not saved.",
+    );
+    tester.fire_with(ARTICLE_EDITOR, "resize", &[("height", "300")]).await;
+    tester
+        .assert_text(
+            ARTICLE_HEARD,
+            "The server heard you resized the article to auto × 300 px.",
+        )
+        .assert_text(
+            ARTICLE_KNOWN,
+            "The server knows: 33 characters of HTML, 2 words; selected from 1 to 6; auto × 300 px; changes not \
+             saved.",
+        );
+    tester
+        .fire_with(
+            ARTICLE_EDITOR,
+            "rich-text-blur",
+            &[("text", "<p>Hello sea</p>"), ("anchor", "3"), ("head", "3")],
+        )
+        .await;
+    tester.assert_text(
+        ARTICLE_HEARD,
+        "The server heard you left the article, with its text changed: 1854 characters before, 16 now.",
+    );
+    tester
+        .fire_with(ARTICLE_EDITOR, "rich-text-save", &[("anchor", "3"), ("head", "3")])
+        .await;
+    tester
+        .assert_text(ARTICLE_HEARD, "Saved the article.")
+        .assert_updated("cases:article_case:saved")
+        .assert_text("cases:article_case:saved:html", "<p>Hello sea</p>")
+        .assert_text(
+            ARTICLE_KNOWN,
+            "The server knows: 16 characters of HTML, 2 words; the cursor at 3; auto × 300 px; all saved.",
+        );
+
+    tester.start::<RichTextEditorPage>(()).await;
+    tester
+        .assert_text(
+            ARTICLE_KNOWN,
+            "The server knows: 16 characters of HTML, 2 words; the cursor at 3; auto × 300 px; all saved.",
+        )
+        .assert_text("cases:article_case:saved:html", "<p>Hello sea</p>");
+}
+
+#[tokio::test]
+async fn the_rich_text_editors_options_are_chosen_above_it() {
+    let mut tester = showcase();
+    tester.start::<RichTextEditorPage>(()).await;
+    assert!(tester.element("cases:article_case:controls:chooser").is_none());
+    tester.assert_text(
+        "cases:article_case:toolbar_rust:rust",
+        "// RichTextTool::DEFAULT_TOOLBAR RichTextEditorOptions::default()",
+    );
+    let editor = editor_html(&tester, ARTICLE_EDITOR);
+    assert!(
+        editor.contains(r#"data-tool="textColor""#) && editor.contains(r#"data-tool="table""#),
+        "{editor}"
+    );
+
+    let version = |html: &str| {
+        html.split("data-bails-widget=\"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .map(str::to_owned)
+    };
+    let before = version(&editor);
+    tester
+        .fire_with(
+            "cases:article_case:controls:toolbar",
+            "change",
+            &[("toolbar", "compact")],
+        )
+        .await;
+    tester.assert_updated("cases:article_case:editor_form");
+    let editor = editor_html(&tester, ARTICLE_EDITOR);
+    assert_ne!(before, version(&editor), "another toolbar writes the editor anew");
+    assert!(
+        editor.contains(r#"data-tool="heading""#)
+            && editor.contains(r#"data-tool="link""#)
+            && editor.contains(r#"data-tool="redo""#)
+            && !editor.contains(r#"data-tool="table""#),
+        "{editor}"
+    );
+    tester.assert_text(
+        "cases:article_case:toolbar_rust:rust",
+        "use antilia_widgets::rich_text::RichTextTool::*; RichTextEditorOptions { toolbar: vec![ vec![Heading], \
+         vec![Bold, Italic, Link], vec![BulletList, OrderedList], vec![Undo, Redo], ], \
+         ..RichTextEditorOptions::default() }",
+    );
+
+    tester
+        .fire_with(
+            "cases:article_case:controls:toolbar",
+            "change",
+            &[("toolbar", "chosen")],
+        )
+        .await;
+    tester.assert_updated("cases:article_case:controls:chooser");
+    tester
+        .fire_with(
+            "cases:article_case:controls:chooser:tools",
+            "change",
+            &[
+                ("chooser:tools", "bold"),
+                ("chooser:tools", "italic"),
+                ("chooser:tools", "undo"),
+            ],
+        )
+        .await;
+    let editor = editor_html(&tester, ARTICLE_EDITOR);
+    assert!(
+        editor.contains(r#"data-tool="bold""#) && !editor.contains(r#"data-tool="heading""#),
+        "{editor}"
+    );
+    tester.assert_text(
+        "cases:article_case:toolbar_rust:rust",
+        "use antilia_widgets::rich_text::RichTextTool::*; RichTextEditorOptions { toolbar: vec![ vec![Bold, Italic], \
+         vec![Undo], ], ..RichTextEditorOptions::default() }",
+    );
+
+    tester
+        .fire_with("cases:article_case:controls:toolbar", "change", &[("toolbar", "full")])
+        .await;
+    tester
+        .fire_with("cases:article_case:controls:colors", "change", &[])
+        .await;
+    tester
+        .fire_with("cases:article_case:controls:bubble_menu", "change", &[])
+        .await;
+    tester
+        .fire_with("cases:article_case:controls:count", "change", &[])
+        .await;
+    let editor = editor_html(&tester, ARTICLE_EDITOR);
+    assert!(
+        !editor.contains(r#"data-tool="textColor""#)
+            && editor.contains(r#"data-tool="textBackground""#)
+            && !editor.contains("antilia-rich-text-bubble")
+            && editor.contains(r#""count":null"#),
+        "{editor}"
+    );
+    tester
+        .fire_with(
+            "cases:article_case:controls:read_only",
+            "change",
+            &[("read_only", "on")],
+        )
+        .await;
+    let editor = editor_html(&tester, ARTICLE_EDITOR);
+    assert!(editor.contains(r#""readOnly":true"#), "{editor}");
+    tester
+        .fire_with(
+            ARTICLE_EDITOR,
+            "rich-text-change",
+            &[("text", "<p>changed while read only</p>")],
+        )
+        .await;
+    tester.assert_text(
+        ARTICLE_KNOWN,
+        "The server knows: 1854 characters of HTML, 132 words; the cursor at 0; the size the page gives it; all saved.",
+    );
+}
+
+#[tokio::test]
+async fn the_rich_text_editor_page_cleans_html_from_anywhere_silently_telling_or_refusing() {
+    let mut tester = showcase();
+    tester.start::<RichTextEditorPage>(()).await;
+    let cleaned = tester
+        .element("cases:cleaning_case:cleaned")
+        .expect("the HTML cleaned")
+        .html()
+        .to_owned();
+    assert!(
+        cleaned.contains("A heading that runs a script when clicked")
+            && !cleaned.contains("onclick")
+            && !cleaned.contains("&lt;script")
+            && !cleaned.contains("<script")
+            && !cleaned.contains("javascript:")
+            && !cleaned.contains("iframe")
+            && !cleaned.contains("style=")
+            && !cleaned.contains("evil"),
+        "{cleaned}"
+    );
+    tester
+        .form("cases:cleaning_case:cleaning_form")
+        .fill("unsafe_html", "<p onclick=\"x()\">Mine<script>y()</script></p>")
+        .submit_with("clean")
+        .await;
+    tester
+        .assert_updated("cases:cleaning_case:cleaned")
+        .assert_text("cases:cleaning_case:cleaned:html", "<p>Mine</p>");
+
+    let unsafe_html = "<p>Sent <b>by hand</b><script>alert(1)</script></p>";
+    tester
+        .form("cases:cleaning_case:modes_form")
+        .fill("editor", unsafe_html)
+        .submit_with("send_unsafe")
+        .await;
+    tester
+        .assert_updated("cases:cleaning_case:kept")
+        .assert_text("cases:cleaning_case:kept:html", "<p>Sent <b>by hand</b></p>");
+    assert!(
+        shown(&tester)
+            .iter()
+            .any(|shown| shown.contains("The server removed what the editor does not allow: <script>")),
+        "{:?}",
+        shown(&tester)
+    );
+
+    tester
+        .fire_with(
+            "cases:cleaning_case:modes_form:cleaning",
+            "change",
+            &[("cleaning", "reject")],
+        )
+        .await;
+    tester
+        .form("cases:cleaning_case:modes_form")
+        .select("cleaning", "reject")
+        .fill("editor", "<p>Refused<script>alert(2)</script></p>")
+        .submit_with("send")
+        .await;
+    tester
+        .assert_feedback(
+            "cases:cleaning_case:modes_form:feedback",
+            &["The text holds what the editor does not take: <script>"],
+        )
+        .assert_text("cases:cleaning_case:kept:html", "<p>Sent <b>by hand</b></p>");
+
+    tester
+        .fire_with(
+            "cases:cleaning_case:modes_form:cleaning",
+            "change",
+            &[("cleaning", "silent")],
+        )
+        .await;
+    tester
+        .form("cases:cleaning_case:modes_form")
+        .select("cleaning", "silent")
+        .fill("editor", "<p>Quiet<script>alert(3)</script></p>")
+        .submit_with("send")
+        .await;
+    tester.assert_text("cases:cleaning_case:kept:html", "<p>Quiet</p>");
+    assert!(shown(&tester).is_empty(), "{:?}", shown(&tester));
+}
+
+#[tokio::test]
+async fn the_rich_text_editor_page_speaks_the_language_asked() {
+    for (language, title, case, known) in [
+        (
+            "en",
+            "Rich Text Editor · Antilia Widgets",
+            "An article in HTML, cleaned on the server",
+            "The server knows: 1854 characters of HTML, 132 words",
+        ),
+        (
+            "de",
+            "Rich-Text-Editor · Antilia Widgets",
+            "Ein Artikel in HTML, auf dem Server bereinigt",
+            "Der Server weiß: 1854 Zeichen HTML, 132 Wörter",
+        ),
+        (
+            "es",
+            "Editor de texto enriquecido · Antilia Widgets",
+            "Un artículo en HTML, limpiado en el servidor",
+            "El servidor sabe: 1854 caracteres de HTML, 132 palabras",
+        ),
+        (
+            "fr",
+            "Éditeur de texte riche · Antilia Widgets",
+            "Un article en HTML, nettoyé sur le serveur",
+            "Le serveur sait : 1854 caractères de HTML, 132 mots",
+        ),
+    ] {
+        let mut tester = showcase();
+        tester.set_header(ACCEPT_LANGUAGE, language);
+        tester.start::<RichTextEditorPage>(()).await;
+        tester
+            .assert_contains(&format!("<title>{title}</title>"))
+            .assert_contains(case)
+            .assert_contains(known);
+    }
+}
+
+#[tokio::test]
+async fn the_rich_text_editor_refuses_an_article_longer_than_its_most() {
+    let mut tester = showcase();
+    tester.start::<RichTextEditorPage>(()).await;
+    let long = "x".repeat(20_001);
+    tester
+        .fire_with(ARTICLE_EDITOR, "rich-text-change", &[("text", long.as_str())])
         .await;
     tester.assert_status(StatusCode::BAD_REQUEST);
 }

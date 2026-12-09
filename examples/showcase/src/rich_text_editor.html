@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head>
+<link rel="stylesheet" bails:asset="css/RichTextEditorPage.css">
+<script type="module" bails:asset="rich_text_editor.js"></script>
+</bails:head>
+</head>
+<body>
+<bails:extend layout="demo.html">
+<div class="rich-text-demo">
+<div bails:id="cases">
+<section bails:id="article_case">
+<form bails:id="controls" class="rich-text-demo__controls">
+<label class="rich-text-demo__control"><bails:message key="toolbar">Toolbar</bails:message> <select bails:id="toolbar"></select></label>
+<label class="rich-text-demo__control"><bails:message key="colors">Text colors</bails:message> <select bails:id="colors"></select></label>
+<label class="rich-text-demo__control"><bails:message key="backgrounds">Background colors</bails:message> <select bails:id="backgrounds"></select></label>
+<label class="rich-text-demo__control"><input type="checkbox" bails:id="bubble_menu"> <bails:message key="bubble-menu">Menu over the selection</bails:message></label>
+<label class="rich-text-demo__control"><input type="checkbox" bails:id="read_only"> <bails:message key="read-only">Read only</bails:message></label>
+<label class="rich-text-demo__control"><input type="checkbox" bails:id="count"> <bails:message key="count">Count the words</bails:message></label>
+<fieldset bails:id="chooser" class="rich-text-demo__tools">
+<legend><bails:message key="tools">The tools of the toolbar</bails:message></legend>
+<div bails:id="tools" class="rich-text-demo__tool-list"></div>
+</fieldset>
+</form>
+<div bails:id="toolbar_rust" class="rich-text-demo__rust">
+<h3 class="rich-text-demo__subtitle"><bails:message key="toolbar-rust">The toolbar in Rust</bails:message></h3>
+<pre><code bails:id="rust">RichTextEditorOptions::default()</code></pre>
+</div>
+<form bails:id="editor_form" class="rich-text-demo__editor">
+<label for="rich-text-article-text" class="rich-text-demo__name"><bails:message key="article-label">Article</bails:message></label>
+<div bails:id="editor" id="rich-text-article"></div>
+<div class="rich-text-demo__actions">
+<button type="submit" bails:id="save" class="ant-button ant-button--primary ant-button--small"><bails:message key="save">Save</bails:message></button>
+<span bails:id="heard" class="rich-text-demo__heard" role="status">Type, select, scroll or resize: the server keeps it all.</span>
+</div>
+</form>
+<p bails:id="known" class="rich-text-demo__status">The server knows the article.</p>
+<div bails:id="saved" class="rich-text-demo__saved">
+<h3 class="rich-text-demo__subtitle"><bails:message key="as-shown">As a page shows it</bails:message></h3>
+<div bails:id="view" class="rich-text-demo__view"></div>
+<details class="rich-text-demo__source">
+<summary><bails:message key="html-kept">The HTML the server keeps</bails:message></summary>
+<pre><code bails:id="html">The HTML the server keeps.</code></pre>
+</details>
+</div>
+</section>
+<section bails:id="cleaning_case">
+<p class="rich-text-demo__status"><bails:message key="cleaning-explanation">HTML from anywhere, cleaned.</bails:message></p>
+<form bails:id="cleaning_form" class="rich-text-demo__editor">
+<label for="rich-text-demo-unsafe" class="rich-text-demo__name"><bails:message key="unsafe-label">HTML from anywhere</bails:message></label>
+<textarea bails:id="unsafe_html" id="rich-text-demo-unsafe" class="rich-text-demo__unsafe" rows="12" spellcheck="false"></textarea>
+<div class="rich-text-demo__actions">
+<button type="submit" bails:id="clean" class="ant-button ant-button--primary ant-button--small"><bails:message key="clean">Clean</bails:message></button>
+</div>
+</form>
+<div bails:id="cleaned" class="rich-text-demo__saved">
+<h3 class="rich-text-demo__subtitle"><bails:message key="cleaned-html">What the cleaning leaves</bails:message></h3>
+<pre><code bails:id="html">The HTML cleaned.</code></pre>
+<h3 class="rich-text-demo__subtitle"><bails:message key="as-shown">As a page shows it</bails:message></h3>
+<div bails:id="view" class="rich-text-demo__view"></div>
+</div>
+<div class="rich-text-demo__modes">
+<h3 class="rich-text-demo__subtitle"><bails:message key="modes-title">What the editor tells of its cleaning</bails:message></h3>
+<p class="rich-text-demo__status"><bails:message key="modes-explanation">Send HTML from anywhere as the text of the editor.</bails:message></p>
+<form bails:id="modes_form" class="rich-text-demo__editor">
+<div class="rich-text-demo__controls">
+<fieldset class="rich-text-demo__control">
+<legend><bails:message key="cleaning-legend">When the server removes something</bails:message></legend>
+<span bails:id="cleaning"></span>
+</fieldset>
+</div>
+<label for="rich-text-paste-text" class="rich-text-demo__name"><bails:message key="paste-label">Paste here</bails:message></label>
+<div bails:id="editor" id="rich-text-paste"></div>
+<div class="rich-text-demo__actions">
+<button type="submit" bails:id="send" class="ant-button ant-button--primary ant-button--small"><bails:message key="send">Send</bails:message></button>
+<button type="submit" bails:id="send_unsafe" class="ant-button ant-button--secondary ant-button--small" data-rich-text-demo-unsafe="rich-text-demo-unsafe"><bails:message key="send-unsafe">Send the HTML from anywhere as its text</bails:message></button>
+</div>
+<div bails:id="feedback"></div>
+</form>
+<div bails:id="kept" class="rich-text-demo__saved">
+<h3 class="rich-text-demo__subtitle"><bails:message key="kept">What the server kept</bails:message></h3>
+<pre><code bails:id="html">The HTML the server kept.</code></pre>
+</div>
+</div>
+</section>
+<section bails:id="view_case" class="rich-text-demo__views">
+<p class="rich-text-demo__status"><bails:message key="view-explanation">The texts of the cases as last saved.</bails:message></p>
+<h3 class="rich-text-demo__subtitle"><bails:message key="article_case">An article in HTML</bails:message></h3>
+<div bails:id="article_view" class="rich-text-demo__view"></div>
+</section>
+</div>
+</div>
+</bails:extend>
+</body>
+</html>

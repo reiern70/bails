@@ -339,7 +339,7 @@ function link(attachments: boolean) {
 	});
 }
 
-/** The cells of a table, without the alignment Tiptap writes as a style. */
+/** The cells of a table, without the alignment Tiptap writes as a style: the text's alignment gives them a class. */
 function cell(base: typeof TableCell) {
 	return base.extend({
 		addAttributes(this: { parent?: () => Attributes }) {
@@ -347,6 +347,15 @@ function cell(base: typeof TableCell) {
 			return rest;
 		}
 	});
+}
+
+/** The types of the nodes the text's alignment aligns, those of the features of `has`. */
+function alignedTypes(has: (feature: string) => boolean): string[] {
+	return [
+		'paragraph',
+		...(has('heading') ? ['heading'] : []),
+		...(has('table') ? ['tableCell', 'tableHeader'] : [])
+	];
 }
 
 /** The extensions of an editor of `options`. */
@@ -443,7 +452,7 @@ function extensionsOf(options: Options): unknown[] {
 		extensions.push(ImageNode.configure({ inline: false, allowBase64: false }));
 	}
 	if (has('textAlign')) {
-		extensions.push(textAlign(has('heading') ? ['paragraph', 'heading'] : ['paragraph']));
+		extensions.push(textAlign(alignedTypes(has)));
 	}
 	if (options.placeholder) {
 		extensions.push(Placeholder.configure({ placeholder: options.placeholder, emptyEditorClass: 'is-editor-empty' }));
@@ -520,10 +529,17 @@ function alignment(editor: Editor): string {
 	return ALIGNMENTS.find((each) => editor.isActive({ align: each })) ?? 'left';
 }
 
-/** Aligns the paragraphs and the headings selected, or tells whether it can with `check`: either may be none. */
+/**
+ * Aligns the paragraphs and the headings selected, or the cells of a table the selection is in, or tells whether it can
+ * with `check`: any may be none.
+ */
 function align(editor: Editor, value: string | null, check: boolean): boolean {
 	const on = (type: string): boolean =>
 		(check ? editor.can().chain() : editor.chain().focus()).updateAttributes(type, { align: value }).run();
+	if (editor.isActive('tableCell') || editor.isActive('tableHeader')) {
+		const headers = on('tableHeader');
+		return on('tableCell') || headers;
+	}
 	const paragraphs = on('paragraph');
 	return on('heading') || paragraphs;
 }
