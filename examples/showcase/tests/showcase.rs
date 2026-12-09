@@ -268,12 +268,14 @@ fn name(demo: &Demo) -> String {
 #[tokio::test]
 async fn a_theme_or_a_look_chosen_is_kept_in_the_sites_cookie_and_the_page_loads_in_it() {
     let mut tester = home().await;
-    tester.assert_contains("<html lang=\"en\" class=\"antilia-theme antilia-theme-browser antilia-look-antilia\"");
+    tester.assert_contains(
+        "<html lang=\"en\" class=\"antilia-theme antilia-theme-browser antilia-look-antilia antilia-page-loading\"",
+    );
 
     tester.take_set_cookies();
     tester.fire_with("theme", "change", &[("theme", "dark")]).await;
     assert_eq!(tester.cookie(COOKIE), Some("dark.antilia"));
-    tester.assert_contains("class=\"antilia-theme antilia-theme-dark antilia-look-antilia\"");
+    tester.assert_contains("class=\"antilia-theme antilia-theme-dark antilia-look-antilia antilia-page-loading\"");
 
     tester.fire_with("look", "change", &[("look", "daisyui")]).await;
     assert_eq!(tester.cookie(COOKIE), Some("dark.daisyui"));
@@ -288,11 +290,35 @@ async fn a_theme_or_a_look_chosen_is_kept_in_the_sites_cookie_and_the_page_loads
     for page in ["/", "/dropdown", "/date-picker"] {
         tester.get(page).await;
         tester
-            .assert_contains("class=\"antilia-theme demo-theme-teal antilia-look-bootstrap antilia-look-antilia\"")
+            .assert_contains("class=\"antilia-theme demo-theme-teal antilia-look-bootstrap antilia-look-antilia antilia-page-loading\"")
             .assert_contains("data-antilia-look=\"bootstrap color:antilia size:antilia\"")
             .assert_contains("<option value=\"teal\" selected")
             .assert_contains("<option value=\"bootstrap color:antilia size:antilia\" selected");
     }
+}
+
+#[tokio::test]
+async fn every_page_is_veiled_until_its_modules_have_started_as_advanced_widgets_demo() {
+    let mut tester = home().await;
+    for page in ["/", "/dropdown", "/resizable"] {
+        tester.get(page).await;
+        tester.assert_status(StatusCode::OK);
+        let html = tester.html();
+        let tag = &html[html.find("<html").expect("an <html>")..];
+        let tag = &tag[..tag.find('>').expect("its start tag ends")];
+        assert!(tag.contains(" antilia-page-loading\""), "{page}: {tag}");
+        for asset in [
+            "/page-loading-veil-",
+            "/page-loading-veil-noscript-",
+            "/widgets/modules/page-loading-veil-",
+        ] {
+            assert!(html.contains(asset), "{page}: {asset}");
+        }
+    }
+    tester.fire_with("theme", "change", &[("theme", "dark")]).await;
+    let answer = tester.ajax_answer().expect("an Ajax answer");
+    let updates = serde_json::to_string(&answer.updates).expect("the updates are JSON");
+    assert!(!updates.contains("antilia-page-loading"), "{updates}");
 }
 
 #[tokio::test]
@@ -301,7 +327,8 @@ async fn a_cookie_the_showcase_does_not_know_leaves_the_default() {
     for value in ["x.y", "", "teal", "navy.bootstrap+x", "teal.bootstrap+color:x"] {
         tester.set_cookie(COOKIE, value);
         tester.start::<HomePage>(()).await;
-        tester.assert_contains("class=\"antilia-theme antilia-theme-browser antilia-look-antilia\"");
+        tester
+            .assert_contains("class=\"antilia-theme antilia-theme-browser antilia-look-antilia antilia-page-loading\"");
     }
 }
 
