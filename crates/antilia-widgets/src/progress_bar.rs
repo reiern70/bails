@@ -1,4 +1,4 @@
-use bails::{Component, Error, ErrorKind, Head, Markup, Model, RenderContext, Result};
+use bails::{Component, Error, ErrorKind, Head, HtmlWriter, Markup, Model, RenderContext, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::assets;
@@ -50,39 +50,9 @@ where
         }
         let options = self.options.get(state);
         let look = Look::around(cx);
-        let parts: &[Part] = if options.still {
-            &[Part::PROGRESS, Part::PROGRESS_STILL]
-        } else {
-            &[Part::PROGRESS]
-        };
-        cx.append_attribute("class", &look.classes(parts), " ");
+        cx.append_attribute("class", &bar_classes(&look, options.still), " ");
         cx.open_tag(markup);
-        let out = cx.out();
-        out.markup("<progress");
-        out.attribute("class", &look.classes(&[Part::PROGRESS_VALUE]));
-        out.markup(r#" max="100""#);
-        match options.percentage() {
-            None => {
-                if let Some(name) = &options.accessible_name {
-                    out.attribute("aria-label", name);
-                }
-                out.markup("></progress>");
-            }
-            Some(percentage) => {
-                let shown = format!("{percentage}%");
-                out.attribute("value", &percentage.to_string());
-                if let Some(name) = &options.accessible_name {
-                    out.attribute("aria-label", name);
-                }
-                out.markup(">");
-                out.text(&shown);
-                out.markup("</progress><span");
-                out.attribute("class", &look.classes(&[Part::PROGRESS_LABEL]));
-                out.markup(r#" aria-hidden="true">"#);
-                out.text(options.label.as_deref().unwrap_or(&shown));
-                out.markup("</span>");
-            }
-        }
+        write_bar(cx.out(), &look, &options);
         cx.close_tag(markup);
         Ok(())
     }
@@ -92,6 +62,45 @@ where
             head.style(style.url());
         }
         Ok(())
+    }
+}
+
+/// The classes of the element around a bar in `look`: of a still bar with `still`.
+pub(crate) fn bar_classes(look: &Look, still: bool) -> String {
+    let parts: &[Part] = if still {
+        &[Part::PROGRESS, Part::PROGRESS_STILL]
+    } else {
+        &[Part::PROGRESS]
+    };
+    look.classes(parts)
+}
+
+/// Writes what is inside the element around a bar of `options` in `look`: the `<progress>`, and its percentage on it.
+pub(crate) fn write_bar(out: &mut HtmlWriter, look: &Look, options: &ProgressOptions) {
+    out.markup("<progress");
+    out.attribute("class", &look.classes(&[Part::PROGRESS_VALUE]));
+    out.markup(r#" max="100""#);
+    match options.percentage() {
+        None => {
+            if let Some(name) = &options.accessible_name {
+                out.attribute("aria-label", name);
+            }
+            out.markup("></progress>");
+        }
+        Some(percentage) => {
+            let shown = format!("{percentage}%");
+            out.attribute("value", &percentage.to_string());
+            if let Some(name) = &options.accessible_name {
+                out.attribute("aria-label", name);
+            }
+            out.markup(">");
+            out.text(&shown);
+            out.markup("</progress><span");
+            out.attribute("class", &look.classes(&[Part::PROGRESS_LABEL]));
+            out.markup(r#" aria-hidden="true">"#);
+            out.text(options.label.as_deref().unwrap_or(&shown));
+            out.markup("</span>");
+        }
     }
 }
 

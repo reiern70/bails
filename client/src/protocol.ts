@@ -281,6 +281,12 @@ export const PUSH_PATH = '/_bails/push';
 /** The attribute of an element subscribed to topics: `data-bails-push="<token> <token>"`, a token per topic. */
 export const PUSH_ATTRIBUTE = 'data-bails-push';
 
+/**
+ * The attribute of the page's root element while its connection of pushes is open (#413), by server-sent events or a
+ * WebSocket: what the page shows only without one, a style sheet hides with `[data-bails-connected]`.
+ */
+export const CONNECTED_ATTRIBUTE = 'data-bails-connected';
+
 /** The event an element subscribed with a handler sends when a push fires one of its topics. */
 export const PUSH_EVENT = 'push';
 

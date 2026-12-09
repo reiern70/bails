@@ -108,6 +108,9 @@ pub struct User {
     pub home_phone: String,
     #[serde(default)]
     pub cell_phone: String,
+    /// How far the user got, from 0 to 100, which the JSON grid shows as a bar and advances as it pushes (#413).
+    #[serde(default)]
+    pub progress: u8,
 }
 
 impl User {
@@ -145,6 +148,7 @@ impl User {
             address: format!("{} {street}", 1 + spread(613, 180)),
             home_phone: format!("555-{:04}", spread(9973, 10_000)),
             cell_phone: format!("655-{:04}", spread(7907, 10_000)),
+            progress: u8::try_from(spread(37, 101)).unwrap_or_default(),
             ..self
         }
     }
@@ -338,10 +342,23 @@ impl UserRecords {
         held.record = User {
             id,
             country_name: String::new(),
+            progress: held.record.progress,
             ..user.clone()
         };
         held.version += 1;
         Written::Done
+    }
+
+    /// Advances the progress of the user `id` by `by`, back to 0 past 100, as Advanced Widgets' demo does, without a new
+    /// version: an edit under way is no conflict with it. `false` when the user is gone.
+    pub fn advance(&self, id: u32, by: u8) -> bool {
+        let mut store = self.store();
+        let Some(held) = store.held.iter_mut().find(|versioned| versioned.record.id == id) else {
+            return false;
+        };
+        let progress = held.record.progress.saturating_add(by);
+        held.record.progress = if progress > 100 { 0 } else { progress };
+        true
     }
 
     /// Deletes the user `id` at `version`.

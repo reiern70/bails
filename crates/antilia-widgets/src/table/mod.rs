@@ -34,6 +34,7 @@ mod column;
 mod columns;
 mod export;
 mod navigation;
+mod push;
 mod state;
 mod template;
 
@@ -44,6 +45,7 @@ use std::marker::PhantomData;
 use bails::ajax::EVENT_ATTRIBUTE_PREFIX;
 use bails::data::{DataProvider, Query, Sort};
 use bails::markup::Node;
+use bails::push::{PUSH_ATTRIBUTE, PUSH_EVENT, Topic};
 use bails::table::last_page;
 use bails::{
     Answer, Args, BoxFuture, Component, ComponentPath, Download, EachChild, Error, ErrorKind, Event, EventContext,
@@ -53,7 +55,9 @@ use bails::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::ProgressOptions;
 use crate::look::{Look, Part, WidgetLook};
+use crate::progress_bar::{bar_classes, write_bar};
 use crate::{assets, modules};
 
 pub use column::{Column, Fields, Headers};
@@ -63,6 +67,7 @@ pub use columns::{
 };
 pub use export::{Export, ExportFormat, ExportValue};
 pub use navigation::{BodyHeight, PLUS, Place, ToolbarAction};
+pub use push::{MOST_PUSHED_KEYS, RowsPush};
 pub use state::{AsTableState, TableState};
 
 use column::Tools;
@@ -667,6 +672,7 @@ pub struct AntiliaTable<S, R, F, C = ()> {
     navigating: Navigating<S>,
     arranging: Arranging,
     exports: Vec<Exporting<R, F>>,
+    pushed: Option<Topic>,
 }
 
 impl<S: 'static, R: 'static> AntiliaTable<S, R, ()> {
@@ -690,6 +696,7 @@ impl<S: 'static, R: 'static> AntiliaTable<S, R, ()> {
             navigating: Navigating::default(),
             arranging: Arranging::default(),
             exports: Vec::new(),
+            pushed: None,
         }
     }
 }
@@ -725,6 +732,7 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
             navigating: self.navigating,
             arranging: self.arranging,
             exports: self.exports,
+            pushed: self.pushed,
         }
     }
 
@@ -970,6 +978,36 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
         self
     }
 
+    /// The same table, whose rows pushes to `topic` update (#413), as Advanced Widgets' grids that take rows over a
+    /// web socket: the page subscribes to the topic while the table is on it, and a push that fires it with a
+    /// [`RowsPush`] makes the table render again, in the page's own request, from its state and the rows the page
+    /// loads, so the browser repaints in place the rows that changed. The topic may be the page's own, as a push to a
+    /// [`PageKey`](bails::push::PageKey), a session's or everyone's.
+    ///
+    /// ```
+    /// # use antilia_widgets::table::{AntiliaTable, RowsPush, TableData, TableState};
+    /// # use bails::{InState, Loaded, lens};
+    /// # #[derive(Clone, serde::Serialize)] struct Order { id: u32 }
+    /// # impl bails::Keyed for Order { type Key = u32; fn key(&self) -> u32 { self.id } }
+    /// # struct Shown { orders: TableState }
+    /// # struct Rows { orders: TableData<Order> }
+    /// # type View = Loaded<Shown, Rows>;
+    /// let table = AntiliaTable::new(InState(lens!(Shown => orders)), |page: &View| &page.data().orders)
+    ///     .pushed_rows("orders");
+    /// // Elsewhere, once the orders 4 and 9 changed: `pusher.send(Audience::topic("orders"), …)`.
+    /// let push = RowsPush::changed([4, 9]).fire("orders");
+    /// # let _: &dyn bails::Component<View> = &table;
+    /// # let _ = push;
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// As [`Topic::new`], when `topic` is no topic's name: a mistake of the code.
+    pub fn pushed_rows(mut self, topic: impl Into<Cow<'static, str>>) -> Self {
+        self.pushed = Some(Topic::new(topic));
+        self
+    }
+
     /// The table's state in `state`; an internal error when the lens points at nothing.
     fn table<'s>(&self, state: &'s S) -> Result<&'s Kept<F>> {
         self.state.get(state).ok_or_else(missing_state)
@@ -1129,6 +1167,13 @@ where
         if cx.is_enabled() {
             let url = cx.event_url(ACTION_EVENT);
             cx.set_attribute(format!("{EVENT_ATTRIBUTE_PREFIX}{ACTION_EVENT}"), &url);
+        }
+        if let Some(token) = self.pushed.as_ref().and_then(|topic| cx.push_token(topic)) {
+            cx.append_attribute(PUSH_ATTRIBUTE, &token, " ");
+            if cx.is_enabled() {
+                let url = cx.event_url(PUSH_EVENT);
+                cx.set_attribute(format!("{EVENT_ATTRIBUTE_PREFIX}{PUSH_EVENT}"), &url);
+            }
         }
         // The table's element first, which an Ajax update finds by its id, then its content and the children in it.
         cx.open_tag(markup);
@@ -1350,6 +1395,9 @@ where
         cx: &mut EventContext<'_>,
     ) -> Result<()> {
         cx.keep_page();
+        if let Some(kept) = self.table_mut(state)?.selection_mut() {
+            kept.set_order(Vec::new());
+        }
         let path = cx.path().as_str().to_owned();
         let infinite = (self.rows)(state).is_infinite();
         match action {
@@ -1519,6 +1567,39 @@ where
     }
 
     /// The keys of the rows shown, as the browser shows them.
+    /// Answers a push that fired the table's topic (#413): renders again for the rows it shows.
+    fn pushed(&self, event: &Event, topic: &Topic, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
+        cx.keep_page();
+        let Some(push) = RowsPush::of(event, topic)? else {
+            return Err(Error::new(
+                ErrorKind::NotFound,
+                format!("the table at `{}` takes no pushes to another topic", cx.path()),
+            ));
+        };
+        let shown = self.shown_keys(state);
+        let again = match push {
+            RowsPush::Changed(keys) => keys.iter().any(|key| shown.contains(key)),
+            RowsPush::Order(keys) => {
+                let mut named = keys.clone();
+                named.sort_unstable();
+                named.dedup();
+                let mut own = shown.clone();
+                own.sort_unstable();
+                let same = named.len() == keys.len() && named == own;
+                if same && let Some(kept) = self.table_mut(state)?.selection_mut() {
+                    kept.set_order(keys);
+                }
+                same
+            }
+            RowsPush::Refresh => true,
+        };
+        if again {
+            let path = cx.path().as_str().to_owned();
+            cx.add(path);
+        }
+        Ok(())
+    }
+
     fn shown_keys(&self, state: &S) -> Vec<String> {
         (self.rows)(state)
             .rows()
@@ -1893,7 +1974,8 @@ where
             }
             out.markup("</colgroup><tbody>");
         }
-        self.rows(id, cells, data, &selected, look, cx)?;
+        let order = kept.selection().map_or(&[][..], TableState::order);
+        self.rows(id, cells, data, order, &selected, look, cx)?;
         if data.has_more() {
             let more = cx.text("antilia-table-more")?;
             let url = enabled.then(|| cx.link_url(&link_event(MORE_ACTION, None)));
@@ -2303,11 +2385,13 @@ where
     }
 
     /// Writes the rows shown, each with its id, its key, its number and its cells, its templates filled with its data.
+    #[allow(clippy::too_many_arguments)]
     fn rows(
         &self,
         id: &str,
         cells: &[Cells<'_, R>],
         data: &TableData<R>,
+        order: &[String],
         selected: &dyn Fn(&R) -> bool,
         look: &Look,
         cx: &mut RenderContext<'_>,
@@ -2315,7 +2399,7 @@ where
         let select_row = cx.text("antilia-table-select-row")?;
         let enabled = cx.is_enabled();
         let mut body = HtmlWriter::new();
-        for (index, row) in data.rows().iter().enumerate() {
+        for (index, row) in ordered(data.rows(), order).into_iter().enumerate() {
             let key = row.key().to_string();
             let number = data
                 .first()
@@ -2379,8 +2463,24 @@ where
                     body.attribute("class", class);
                 }
                 body.markup(">");
-                let template = cells.template.write(&shown);
-                body.trusted(&TrustedHtml::trust(fill(&template, &values, &meta)));
+                match cells.header.and_then(|(_, column)| Some((column.bar()?, column))) {
+                    Some((bar, column)) => {
+                        let value = column
+                            .fields()
+                            .names()
+                            .first()
+                            .and_then(|field| values[*field].as_f64());
+                        body.markup("<div");
+                        body.attribute("class", &bar_classes(look, bar.still));
+                        body.markup(">");
+                        write_bar(&mut body, look, &ProgressOptions::new(value));
+                        body.markup("</div>");
+                    }
+                    None => {
+                        let template = cells.template.write(&shown);
+                        body.trusted(&TrustedHtml::trust(fill(&template, &values, &meta)));
+                    }
+                }
                 body.markup("</td>");
             }
             body.markup("</tr>");
@@ -2388,6 +2488,26 @@ where
         cx.out().trusted(&TrustedHtml::trust(body.into_string()));
         Ok(())
     }
+}
+
+/// The rows in the order a push gave them (#413): `order` when it names each of them once, else as they are.
+fn ordered<'r, R: Keyed>(rows: &'r [R], order: &[String]) -> Vec<&'r R> {
+    if order.is_empty() || order.len() != rows.len() {
+        return rows.iter().collect();
+    }
+    let mut keyed: Vec<Option<(String, &R)>> = rows.iter().map(|row| Some((row.key().to_string(), row))).collect();
+    let mut placed = Vec::with_capacity(rows.len());
+    for key in order {
+        let found = keyed
+            .iter_mut()
+            .find(|row| row.as_ref().is_some_and(|(own, _)| own == key))
+            .and_then(Option::take);
+        match found {
+            Some((_, row)) => placed.push(row),
+            None => return rows.iter().collect(),
+        }
+    }
+    placed
 }
 
 /// A column of the table's HTML, of rows `R`, or the one a component built on the table adds.
@@ -2492,6 +2612,11 @@ where
         state: &'a mut S,
         cx: &'a mut EventContext<'_>,
     ) -> BoxFuture<'a, Result<()>> {
+        if event.name() == PUSH_EVENT
+            && let Some(topic) = &self.pushed
+        {
+            return Box::pin(ready(self.pushed(event, topic, state, cx)));
+        }
         let most = match event.form().get(ACTION_FIELD) {
             Some(SHOW_COLUMNS_ACTION) => MOST_CHOSEN,
             Some(RESIZE_COLUMNS_ACTION) => MOST_WIDTHS,
@@ -2538,6 +2663,11 @@ where
         head.script(modules::DATA_TABLE_JS.url());
         for style in styles() {
             head.style(style.url());
+        }
+        let mut bars = false;
+        self.columns.each_child(&mut |_, column| bars |= column.bar().is_some());
+        if bars {
+            head.style(assets::PROGRESS_BAR_CSS.url());
         }
         if self.arranging.moving || self.arranging.resizing.is_some() {
             head.script(modules::COLUMNS_JS.url());

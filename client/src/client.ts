@@ -15,6 +15,7 @@ import {
 	CALLS_META,
 	CLIENT_INFO_EVENT,
 	CLIENT_INFO_LANGUAGES,
+	CONNECTED_ATTRIBUTE,
 	ClientInfoField,
 	COOKIE_FIELD,
 	COOKIE_PATH,
@@ -418,7 +419,7 @@ export class Client {
 					(push, socket) => this.#pushed(push, socket),
 					environment.socket,
 					(url) => void this.#refused(url),
-					(topic) => this.#publish(topic)
+					(topic) => this.#connection(topic)
 				)
 			: null;
 	}
@@ -1150,6 +1151,17 @@ export class Client {
 	}
 
 	/** Publishes `topic` with `args`, unless the client stopped. */
+	/** Marks the page's root element while its connection is open (#413), and tells the topic. */
+	#connection(topic: string): void {
+		const root = this.#document.documentElement;
+		if (topic === Topic.PUSH_OPEN || topic === Topic.WEBSOCKET_OPEN) {
+			root.setAttribute(CONNECTED_ATTRIBUTE, '');
+		} else if (topic === Topic.PUSH_CLOSED || topic === Topic.WEBSOCKET_CLOSED) {
+			root.removeAttribute(CONNECTED_ATTRIBUTE);
+		}
+		this.#publish(topic);
+	}
+
 	#publish(topic: string, ...args: unknown[]): void {
 		if (!this.#stopped) {
 			this.topics.publish(topic, ...args);

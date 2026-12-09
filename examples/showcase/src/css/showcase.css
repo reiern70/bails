@@ -6,3 +6,5 @@ a.demo__code { text-decoration: none; }
 .dialog-options__sizes .bails-choice { display: flex; align-items: center; gap: 0.45em; }
 .wizard-demo__answers .bails-choice { display: flex; align-items: baseline; gap: 8px; }
 .theme-editor-preview .ant-data-table { width: 100%; }
+.grid-no-connection { align-self: center; color: var(--muted); }
+[data-bails-connected] .grid-no-connection { display: none; }

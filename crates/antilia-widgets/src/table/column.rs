@@ -111,6 +111,14 @@ pub struct Column<R> {
     exported: Exported<R>,
     export_format: Option<Cow<'static, str>>,
     footer_field: Option<Cow<'static, str>>,
+    bar: Option<Bar>,
+}
+
+/// How a column draws its cells as bars of progress.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Bar {
+    /// Whether the bars are solid, without moving stripes.
+    pub(crate) still: bool,
 }
 
 impl<R> Column<R> {
@@ -130,7 +138,28 @@ impl<R> Column<R> {
             exported: Exported::Fields,
             export_format: None,
             footer_field: None,
+            bar: None,
         }
+    }
+
+    /// The same column, whose cells are bars of progress (#413), in the table's look, as Advanced Widgets' progress
+    /// column: each the bar of the column's first field of the row, a number from 0 to 100, rounded, or an empty bar
+    /// while the field holds none. Its template in the table's HTML is left out.
+    pub fn progress_bar(mut self) -> Self {
+        self.bar = Some(Bar { still: false });
+        self
+    }
+
+    /// The same column, whose cells are still bars of progress, without moving stripes: for a figure rather than
+    /// something under way, as [`progress_bar`](Self::progress_bar) otherwise.
+    pub fn still_progress_bar(mut self) -> Self {
+        self.bar = Some(Bar { still: true });
+        self
+    }
+
+    /// How it draws its cells as bars of progress, if it does.
+    pub(crate) fn bar(&self) -> Option<Bar> {
+        self.bar
     }
 
     /// The same column, whose value of a row in the table's exports `value` gives, in place of its fields (#412).
@@ -291,6 +320,7 @@ impl<R> fmt::Debug for Column<R> {
             .field("exported", &self.is_exported())
             .field("export_format", &self.export_format)
             .field("footer_field", &self.footer_field)
+            .field("bar", &self.bar)
             .finish()
     }
 }

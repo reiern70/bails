@@ -752,14 +752,14 @@ const GRID_COLUMNS: &str = "[...document.querySelectorAll('tr.ant-data-table-hea
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_json_grids_columns_are_moved_resized_chosen_kept_and_reset() {
     let (_server, browser, tab) = page("/dynamic-data-table").await;
-    let first = "_selection,number,id,first_name,last_name,born,address,phones,_actions";
+    let first = "_selection,number,id,first_name,last_name,born,address,phones,progress,_actions";
     tab.wait_for(&format!("{GRID_COLUMNS} === '{first}'")).await;
 
     tab.run("document.querySelector(\"th[data-dt-column-id='first_name'] .antilia-col-mover\").focus()")
         .await;
     tab.press("ArrowRight").await;
     tab.wait_for(&format!(
-        "{GRID_COLUMNS} === '_selection,number,id,last_name,first_name,born,address,phones,_actions' && \
+        "{GRID_COLUMNS} === '_selection,number,id,last_name,first_name,born,address,phones,progress,_actions' && \
          document.activeElement.closest('th')?.getAttribute('data-dt-column-id') === 'first_name'"
     ))
     .await;
@@ -774,7 +774,7 @@ async fn the_json_grids_columns_are_moved_resized_chosen_kept_and_reset() {
         .await;
     tab.drag(born, distance, 0.0).await;
     tab.wait_for(&format!(
-        "{GRID_COLUMNS} === '_selection,number,id,born,last_name,first_name,address,phones,_actions' && \
+        "{GRID_COLUMNS} === '_selection,number,id,born,last_name,first_name,address,phones,progress,_actions' && \
          !document.querySelector('.antilia-col-drop-marker, .antilia-col-move-ghost')"
     ))
     .await;
@@ -788,7 +788,7 @@ async fn the_json_grids_columns_are_moved_resized_chosen_kept_and_reset() {
     tab.click("details.ant-data-table-column-chooser > summary").await;
     tab.click("[data-dt-column='city']").await;
     tab.click("[data-dt-apply]").await;
-    let arranged = "_selection,number,id,born,last_name,first_name,address,phones,city,_actions";
+    let arranged = "_selection,number,id,born,last_name,first_name,address,phones,progress,city,_actions";
     tab.wait_for(&format!("{GRID_COLUMNS} === '{arranged}'")).await;
 
     tab.run("location.reload()").await;
@@ -812,7 +812,7 @@ async fn the_json_grid_exports_its_users_as_csv_and_excel_without_leaving_the_pa
     tab.click("a.ant-data-table-export-csv").await;
     let csv = String::from_utf8(saved(&folder, "users.csv").await).expect("a CSV file in UTF-8");
     assert!(
-        csv.starts_with("\"ID\",\"First Name\",\"Last Name\",\"Born\",\"Address\",\"Phones\"\r\n"),
+        csv.starts_with("\"ID\",\"First Name\",\"Last Name\",\"Born\",\"Address\",\"Phones\",\"Progress\"\r\n"),
         "{csv}"
     );
     let footer = csv.lines().last().unwrap_or_default();
@@ -821,6 +821,49 @@ async fn the_json_grid_exports_its_users_as_csv_and_excel_without_leaving_the_pa
     tab.click("a.ant-data-table-export-xlsx").await;
     assert!(saved(&folder, "users.xlsx").await.starts_with(b"PK"));
     assert!(tab.eval::<bool>("window.kept === true").await, "the page stayed");
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_json_grid_repaints_in_place_the_rows_the_server_pushes() {
+    let (_server, browser, tab) = page("/dynamic-data-table").await;
+    tab.wait_for("document.documentElement.hasAttribute('data-bails-connected')")
+        .await;
+    assert!(
+        tab.eval::<bool>("getComputedStyle(document.querySelector('.grid-no-connection')).display === 'none'")
+            .await,
+        "no word of a missing connection while it is open"
+    );
+    assert_eq!(
+        tab.eval::<u32>("document.querySelectorAll('tr[data-key] progress').length")
+            .await,
+        25
+    );
+    tab.run(
+        "window.rows = [...document.querySelectorAll('tr[data-key]')]; \
+         window.progress = window.rows.map((row) => row.querySelector('progress').value).join()",
+    )
+    .await;
+
+    // Users shown make progress, which comes within a few seconds, and their rows are the same elements.
+    tab.wait_for(
+        "[...document.querySelectorAll('tr[data-key] progress')].map((bar) => bar.value).join() !== window.progress",
+    )
+    .await;
+    assert!(
+        tab.eval::<bool>("window.rows.every((row) => row.isConnected)").await,
+        "repainted in place"
+    );
+
+    let keys = "[...document.querySelectorAll('tr[data-key]')].map((row) => row.dataset.key).join()";
+    let shown: String = tab.eval(keys).await;
+    tab.click("a[href*='e=push_rows.click']").await;
+    let mut reversed: Vec<&str> = shown.split(',').collect();
+    reversed.reverse();
+    tab.wait_for(&format!("{keys} === '{}'", reversed.join(","))).await;
+    tab.wait_for("document.body.innerText.includes('Pushed the rows of this page in reverse order.')")
+        .await;
     assert!(browser.take_violations().is_empty());
 }
 
