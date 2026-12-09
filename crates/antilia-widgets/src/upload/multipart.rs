@@ -9,7 +9,7 @@ use bails::form::{FilePart, FileParts, FileSink, ValidationError};
 use super::field::{GRANT_SUFFIX, human_size};
 use super::tus::{content_type, file_name, keys, show_type, wrong_type};
 use super::types::{SIGNATURE_LEN, detect, is_text};
-use super::{Busy, FileType, Grant, UploadId, UploadRecord, Uploads, now};
+use super::{Busy, FileType, Grant, Refusal, Room, UploadId, UploadRecord, Uploads, now};
 
 /// The bytes of a text kept from one write to the next, so a character cut between two writes is whole.
 const TAIL: usize = 3;
@@ -28,15 +28,16 @@ impl FileParts for Uploads {
             .and_then(|sealed| Grant::open(sealed, self.key(), session))
             .filter(|grant| grant.expires > now)
             .ok_or_else(|| ValidationError::new(keys::GRANT))?;
-        match self.admit(session, &grant, now) {
-            Ok(None) => {}
-            Ok(Some((key, most))) => return Err(ValidationError::new(key).with("count", most)),
+        let room = match self.admit(session, &grant, None, now) {
+            Ok(Ok(room)) => room,
+            Ok(Err(refused)) => return Err(refused.error()),
             Err(error) => return broken(error),
-        }
+        };
 
         let record = UploadRecord {
             id: UploadId::generate(),
             session: session.to_owned(),
+            owner: grant.owner,
             field: grant.field,
             name: file_name(part.file_name()),
             content_type: content_type(part.content_type().unwrap_or_default()),
@@ -60,6 +61,7 @@ impl FileParts for Uploads {
             uploads: self.clone(),
             record,
             _busy: busy,
+            room,
             buffer: Vec::new(),
             size: 0,
             head: Vec::new(),
@@ -67,6 +69,17 @@ impl FileParts for Uploads {
             failed: None,
             kept: false,
         }))
+    }
+}
+
+impl Refusal {
+    /// The field's error for a file refused.
+    fn error(self) -> ValidationError {
+        let error = ValidationError::new(self.key());
+        match self {
+            Self::TooMany(most) | Self::TooManyAtOnce(most) => error.with("count", most),
+            Self::TooMuch | Self::NoRoom => error,
+        }
     }
 }
 
@@ -100,6 +113,8 @@ struct Whole {
     record: UploadRecord,
     /// Keeps the sweep off the upload while it comes.
     _busy: Busy,
+    /// The bytes it may hold, as it started.
+    room: Room,
     /// The bytes not written into the store yet.
     buffer: Vec<u8>,
     /// The bytes that came.
@@ -182,6 +197,9 @@ impl FileSink for Whole {
         if self.size > self.record.max_size {
             return Err(ValidationError::new(keys::TOO_LARGE).with("size", human_size(self.record.max_size)));
         }
+        if self.size > self.room.owner.min(self.room.total) {
+            return Err(Refusal::NoRoom.error());
+        }
         self.check(bytes, false)?;
         self.buffer.extend_from_slice(bytes);
         if self.buffer.len() as u64 >= self.uploads.chunk_size() {
@@ -235,6 +253,7 @@ mod tests {
         let record = UploadRecord {
             id: UploadId::generate(),
             session: "ana".into(),
+            owner: None,
             field: "form:file".into(),
             name: "file".into(),
             content_type: "application/octet-stream".into(),
@@ -253,6 +272,10 @@ mod tests {
             uploads,
             record,
             _busy: busy,
+            room: Room {
+                owner: u64::MAX,
+                total: u64::MAX,
+            },
             buffer: Vec::new(),
             size: 0,
             head: Vec::new(),

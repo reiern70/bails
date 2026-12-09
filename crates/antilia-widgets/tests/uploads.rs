@@ -3,7 +3,8 @@
 //! session; the upload field, which writes the uploader with its grant, and whose value on a submit is the uploads
 //! finished, which the handler takes, and nothing else; and the files a form sends whole when the uploader did not
 //! start, which go into the store within the same limits; and the markup of each state the server writes is that of
-//! the contract of `@antilia/rendered` (#400).
+//! the contract of `@antilia/rendered` (#400). The limits of each owner, a session or one the application names, and
+//! of all owners together, and the uploads unfinished a handler lists and discards (#406).
 
 mod markup_contract;
 
@@ -14,11 +15,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use antilia_widgets::upload::{DiskStore, UploadsExt};
-use antilia_widgets::upload::{FileType, GRANT_SUFFIX, Upload, UploadField, UploadId, Uploads};
+use antilia_widgets::upload::{FileType, GRANT_SUFFIX, Owner, Upload, UploadField, UploadId, UploadRecord, Uploads};
 use antilia_widgets::{WidgetTextsExt, WidgetsExt};
 use bails::{
-    App, Body, Button, Component, ComponentExt, FeedbackPanel, Form, Label, Link, Mode, Page, PageContext, Result,
-    TextField,
+    App, Body, Button, Component, ComponentExt, Container, FeedbackPanel, Form, Label, Link, ListView, Mode, Page,
+    PageContext, Result, TextField,
 };
 use bails::{Texts, lens, template};
 use bails_test::Tester;
@@ -111,6 +112,104 @@ impl Page for LockedPage {
     }
 }
 
+/// The album of Ana, whose uploads are hers in any session.
+struct SharedPage;
+
+impl Page for SharedPage {
+    type Params = ();
+    type State = Album;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Album> {
+        Ok(Album::default())
+    }
+
+    fn build(_album: &Album) -> Box<dyn Component<Album>> {
+        Box::new(AlbumView {
+            saved: Label::new(|album: &Album| album.saved.join(", ")),
+            logout: Link::new(|_: &mut Album, cx| cx.end_session()),
+            messages: FeedbackPanel::new(),
+            form: Form::new(album_view::Form {
+                title: TextField::new(lens!(Album => title)),
+                photos: UploadField::new(lens!(Album => photos))
+                    .max_files(5)
+                    .owner("ana")
+                    .at_once(2),
+                notes: UploadField::new(lens!(Album => notes)).owner("ana"),
+                save: Button::new(|_: &mut Album, _| {}),
+            }),
+        })
+    }
+}
+
+/// The session's unfinished uploads, as a handler lists them.
+#[derive(Default, Serialize, Deserialize)]
+struct Tray {
+    unfinished: Vec<UploadRecord>,
+}
+
+impl Tray {
+    fn find(&self, id: &str) -> Option<&UploadRecord> {
+        self.unfinished.iter().find(|record| record.id.as_str() == id)
+    }
+}
+
+#[template("templates/unfinished.html")]
+struct TrayView;
+
+struct TrayPage;
+
+impl Page for TrayPage {
+    type Params = ();
+    type State = Tray;
+
+    async fn init(_params: (), cx: &PageContext<'_>) -> Result<Tray> {
+        let uploads = cx.extension::<Uploads>().expect("the application has its uploads");
+        let owner = Owner::Session(cx.session_key().expect("a page has its session"));
+        Ok(Tray {
+            unfinished: uploads.unfinished(&owner).expect("the store lists them"),
+        })
+    }
+
+    fn build(_tray: &Tray) -> Box<dyn Component<Tray>> {
+        Box::new(TrayView {
+            tray: Container::new(tray_view::Tray {
+                uploads: ListView::new(
+                    |tray: &Tray| {
+                        tray.unfinished
+                            .iter()
+                            .map(|record| record.id.to_string())
+                            .collect::<Vec<_>>()
+                    },
+                    |id: String| {
+                        let (named, came) = (id.clone(), id.clone());
+                        tray_view::tray::Uploads {
+                            name: Label::new(move |tray: &Tray| {
+                                tray.find(&named).map(|record| record.name.clone()).unwrap_or_default()
+                            }),
+                            came: Label::new(move |tray: &Tray| {
+                                tray.find(&came)
+                                    .map(|record| format!("{} of {}", record.offset, record.length))
+                                    .unwrap_or_default()
+                            }),
+                            discard: Link::new(move |tray: &mut Tray, cx| {
+                                let uploads = cx.extension::<Uploads>().expect("the application has its uploads");
+                                let key = cx.page_context().session_key().expect("a page has its session");
+                                let owner = Owner::Session(key);
+                                let id = UploadId::parse(&id).expect("the list holds ids");
+                                assert!(uploads.discard(&owner, &id).expect("the store deletes it"));
+                                tray.unfinished = uploads.unfinished(&owner).expect("the store lists them");
+                                cx.add("tray");
+                            }),
+                        }
+                    },
+                ),
+                none: Container::empty().visible_when(|tray: &Tray| tray.unfinished.is_empty()),
+            })
+            .with_markup_id(),
+        })
+    }
+}
+
 /// A new, empty folder for a test's files.
 fn folder(name: &str) -> PathBuf {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -143,6 +242,8 @@ fn setup(name: &str, uploads: impl FnOnce(DiskStore) -> Uploads) -> Setup {
     let app = App::builder()
         .mount::<AlbumPage>("/album")
         .mount::<LockedPage>("/locked")
+        .mount::<SharedPage>("/shared")
+        .mount::<TrayPage>("/tray")
         .texts(texts)
         .widgets()
         .uploads("/uploads", uploads.clone())
@@ -354,6 +455,7 @@ async fn the_field_writes_the_uploader_with_its_limits_texts_and_grant() {
         .assert_attribute("form:photos", "data-antilia-upload", "/uploads")
         .assert_attribute("form:photos", "data-max-files", "2")
         .assert_attribute("form:photos", "data-max-size", "1000")
+        .assert_no_attribute("form:photos", "data-at-once")
         .assert_attribute("form:photos", "data-place", "form:photos")
         .assert_attribute("form:photos", "data-locale", "en")
         .assert_attribute("form:photos", "aria-required", "true")
@@ -593,6 +695,143 @@ async fn the_field_takes_no_more_files_than_it_holds_nor_a_session_too_many_at_o
     let refused = notes.start(10, "b.txt").await;
     assert_eq!(refused.header("antilia-upload-error"), Some("antilia-upload-too-many"));
     assert_eq!(setup.uploads.store().records().unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn an_owners_uploads_unfinished_hold_so_many_bytes_and_all_uploads_so_many() {
+    let setup = setup("bytes", |store| {
+        Uploads::builder(store)
+            .max_unfinished_bytes(100)
+            .max_total_bytes(150)
+            .build()
+    });
+    let ana = visit(&setup).await;
+    let mut photos = Uploader::of(&ana, "form:photos");
+    let mut notes = Uploader::of(&ana, "form:notes");
+    let mut luis = visit(&setup).await;
+    let mut theirs = Uploader::of(&luis, "form:photos");
+
+    let first = photos.started(60, "1.png").await;
+    let refused = photos.start(50, "2.png").await;
+    assert_eq!(refused.status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(refused.header("antilia-upload-error"), Some("antilia-upload-no-room"));
+    photos.started(40, "2.png").await;
+
+    let refused = theirs.start(60, "3.png").await;
+    assert_eq!(refused.status, StatusCode::INSUFFICIENT_STORAGE);
+    assert_eq!(refused.header("antilia-upload-error"), Some("antilia-upload-no-room"));
+    let third = theirs.started(50, "3.png").await;
+
+    let png = [PNG, &[0; 27]].concat();
+    assert_eq!(photos.patch(&first, 0, &png).await.status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        notes.start(50, "a.txt").await.header("antilia-upload-error"),
+        Some("antilia-upload-no-room")
+    );
+    let taken = UploadId::parse(&id_of(&first)).unwrap();
+    setup.uploads.store().delete(&taken).unwrap();
+    notes.started(50, "a.txt").await;
+
+    luis.form("form")
+        .fill("title", "Summer")
+        .attach("photos", "big.png", "image/png", &png)
+        .submit_with("save")
+        .await;
+    luis.assert_feedback(
+        "messages",
+        &["The server has no room for the file now: try again later."],
+    );
+    for record in setup.uploads.store().records().unwrap() {
+        if record.id.as_str() != id_of(&third) {
+            setup.uploads.store().delete(&record.id).unwrap();
+        }
+    }
+    luis.form("form")
+        .fill("title", "Summer")
+        .attach("photos", "big.png", "image/png", &png)
+        .submit_with("save")
+        .await;
+    luis.assert_feedback(
+        "messages",
+        &["The server has no room for the file now: try again later."],
+    );
+    assert_eq!(setup.uploads.store().records().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn uploads_of_an_owner_the_application_names_count_together_whatever_their_session() {
+    let setup = setup("named", |store| Uploads::builder(store).max_unfinished(2).build());
+    let mut ana = Tester::new(setup.app.clone());
+    ana.start::<SharedPage>(()).await;
+    let mut laptop = Tester::new(setup.app.clone());
+    laptop.start::<SharedPage>(()).await;
+    let mut photos = Uploader::of(&ana, "form:photos");
+    let mut elsewhere = Uploader::of(&laptop, "form:photos");
+
+    let first = photos.started(10, "1.png").await;
+    let second = elsewhere.started(10, "2.png").await;
+    let refused = photos.start(10, "3.png").await;
+    assert_eq!(
+        refused.header("antilia-upload-error"),
+        Some("antilia-upload-too-many-at-once")
+    );
+    let mut own = Uploader::of(&visit(&setup).await, "form:photos");
+    let apart = own.started(10, "own.png").await;
+
+    let named = Owner::Named("ana".into());
+    let mut older = record(&setup, &second).unwrap();
+    older.created -= 60;
+    setup.uploads.store().update(&older).unwrap();
+    let listed: Vec<String> = setup
+        .uploads
+        .unfinished(&named)
+        .unwrap()
+        .into_iter()
+        .map(|record| record.name)
+        .collect();
+    assert_eq!(listed, ["2.png", "1.png"]);
+    assert_eq!(photos.patch(&second, 0, PNG).await.status, StatusCode::NOT_FOUND);
+
+    let id = UploadId::parse(&id_of(&first)).unwrap();
+    assert!(!setup.uploads.discard(&Owner::Named("luis".into()), &id).unwrap());
+    let theirs = UploadId::parse(&id_of(&apart)).unwrap();
+    assert!(!setup.uploads.discard(&named, &theirs).unwrap(), "another owner's");
+    assert!(setup.uploads.discard(&named, &id).unwrap());
+    assert!(!setup.uploads.discard(&named, &id).unwrap());
+    assert_eq!(photos.head(&first).await.status, StatusCode::NOT_FOUND);
+    photos.started(10, "3.png").await;
+}
+
+#[tokio::test]
+async fn a_handler_lists_the_sessions_uploads_unfinished_and_discards_one() {
+    let setup = setup("tray", Uploads::new);
+    let mut tester = visit(&setup).await;
+    let mut photos = Uploader::of(&tester, "form:photos");
+    let mut notes = Uploader::of(&tester, "form:notes");
+    let beach = photos.started(PNG.len() as u64, "beach.png").await;
+    assert_eq!(photos.patch(&beach, 0, &PNG[..10]).await.status, StatusCode::NO_CONTENT);
+    let days = notes.started(11, "days.txt").await;
+    photos.upload("done.png", PNG).await;
+    let other = visit(&setup).await;
+    Uploader::of(&other, "form:notes").started(5, "theirs.txt").await;
+
+    tester.start::<TrayPage>(()).await;
+    let (beach_id, days_id) = (id_of(&beach), id_of(&days));
+    tester
+        .assert_text(&format!("tray:uploads:{beach_id}:name"), "beach.png")
+        .assert_text(&format!("tray:uploads:{beach_id}:came"), "10 of 33")
+        .assert_text(&format!("tray:uploads:{days_id}:name"), "days.txt")
+        .assert_text(&format!("tray:uploads:{days_id}:came"), "0 of 11")
+        .assert_invisible("tray:none");
+    assert!(!tester.html().contains("done.png") && !tester.html().contains("theirs.txt"));
+
+    tester.click(&format!("tray:uploads:{beach_id}:discard")).await;
+    tester.assert_not_contains("beach.png");
+    assert!(record(&setup, &beach).is_none());
+    assert_eq!(photos.head(&beach).await.status, StatusCode::NOT_FOUND);
+    tester.click(&format!("tray:uploads:{days_id}:discard")).await;
+    tester.assert_visible("tray:none");
+    assert_eq!(setup.uploads.store().records().unwrap().len(), 2);
 }
 
 #[tokio::test]

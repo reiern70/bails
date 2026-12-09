@@ -48,6 +48,9 @@ pub struct UploadRecord {
     /// The key of the session that made it ([`SessionKey`](bails::SessionKey)), the only one that may go on with it,
     /// read it, or give it to a form.
     pub session: String,
+    /// The owner its field named ([`UploadField::owner`](super::UploadField::owner)); `None` for its session.
+    #[serde(default)]
+    pub owner: Option<String>,
     /// The path of the upload field it was made for, which alone takes it on a submit.
     pub field: String,
     /// The file's name, as the browser told it, without its folders.
@@ -77,6 +80,11 @@ impl UploadRecord {
     /// Whether all its bytes came.
     pub fn is_finished(&self) -> bool {
         self.offset == self.length
+    }
+
+    /// Its size, or its largest while a form sends it whole.
+    pub(crate) fn reserved(&self) -> u64 {
+        self.length.min(self.max_size)
     }
 }
 

@@ -404,6 +404,7 @@ mod tests {
         UploadRecord {
             id: id.clone(),
             session: "s".into(),
+            owner: None,
             field: "page:form:photos".into(),
             name: "a.png".into(),
             content_type: "image/png".into(),

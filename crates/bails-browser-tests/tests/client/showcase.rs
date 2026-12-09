@@ -468,6 +468,47 @@ async fn a_file_sent_in_chunks_is_received_with_its_sha256() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn two_files_go_at_once_and_those_unfinished_are_listed_after_a_reload_and_discarded() {
+    let (_server, browser, tab) = page("/resumable-upload").await;
+    crate::uploads::throttle(&tab, Some(100_000.0)).await;
+
+    tab.run(&format!(
+        "(() => {{
+            const chosen = new DataTransfer();
+            for (const name of ['a.txt', 'b.txt', 'c.txt']) {{
+                chosen.items.add(new File([new Uint8Array(3000000).fill(97)], name, {{ type: 'text/plain' }}));
+            }}
+            const input = document.querySelector({:?});
+            input.files = chosen.files;
+            input.dispatchEvent(new Event('change', {{ bubbles: true }}));
+        }})()",
+        format!("{} input[type=file]", by_path("form:uploads"))
+    ))
+    .await;
+    let states = format!(
+        "[...document.querySelectorAll({:?})].map((item) => item.dataset.state).sort().join()",
+        format!("{} li.antilia-resumable-upload-item", by_path("form:uploads"))
+    );
+    tab.wait_for(&format!("{states} === 'queued,uploading,uploading'"))
+        .await;
+
+    tab.run("location.reload()").await;
+    started(&tab).await;
+    tab.wait_for("byPath('tracked').querySelectorAll('li').length === 2")
+        .await;
+    let listed = tab.text(&by_path("tracked")).await;
+    assert!(
+        listed.contains("a.txt") && listed.contains("b.txt") && !listed.contains("c.txt"),
+        "{listed}"
+    );
+    tab.run("byPath('tracked').querySelector('li button').click()").await;
+    tab.wait_for("byPath('tracked').querySelectorAll('li').length === 1")
+        .await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_looks_change_framework_and_a_column_tells_its_button_and_opens_its_dialog() {
     let (_server, browser, tab) = page("/looks").await;
 
