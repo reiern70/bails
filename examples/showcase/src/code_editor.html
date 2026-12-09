@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head>
+<link rel="stylesheet" bails:asset="css/CodeEditorPage.css">
+<script type="module" bails:asset="code_editor.js"></script>
+</bails:head>
+</head>
+<body>
+<bails:extend layout="demo.html">
+<div class="code-editor-demo">
+<div bails:id="cases">
+<section bails:id="editor_case">
+<form bails:id="controls" class="code-editor-demo__controls">
+<label class="code-editor-demo__control"><bails:message key="language">Language</bails:message> <select bails:id="language"></select></label>
+<label class="code-editor-demo__control"><bails:message key="resize">Resize</bails:message> <select bails:id="resize"></select></label>
+<label class="code-editor-demo__control"><input type="checkbox" bails:id="line_numbers"> <bails:message key="line-numbers">Line numbers</bails:message></label>
+<label class="code-editor-demo__control"><input type="checkbox" bails:id="read_only"> <bails:message key="read-only">Read only</bails:message></label>
+<label class="code-editor-demo__control"><input type="checkbox" bails:id="selectable"> <bails:message key="selectable">Selectable</bails:message></label>
+<label class="code-editor-demo__control"><input type="checkbox" bails:id="wrap"> <bails:message key="wrap">Wrap long lines</bails:message></label>
+</form>
+<form bails:id="editor_form" class="code-editor-demo__editor">
+<label bails:id="name" for="code-editor-sample-text" class="code-editor-demo__name">Order.java</label>
+<div bails:id="editor" id="code-editor-sample"></div>
+<div class="code-editor-demo__actions">
+<button type="submit" bails:id="save" class="ant-button ant-button--primary ant-button--small"><bails:message key="save">Save</bails:message></button>
+<span bails:id="heard" class="code-editor-demo__heard" role="status">Type, select, scroll or resize: the server keeps it all.</span>
+</div>
+</form>
+<p bails:id="known" class="code-editor-demo__status">The server knows: Order.java.</p>
+</section>
+</div>
+</div>
+</bails:extend>
+</body>
+</html>

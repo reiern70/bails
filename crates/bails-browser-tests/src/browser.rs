@@ -550,6 +550,15 @@ impl Tab {
         self.press_with(key, 1).await;
     }
 
+    /// Presses and lets go of `key` with Ctrl held, as Ctrl+S, where the focus is.
+    ///
+    /// # Panics
+    ///
+    /// When there is no such key.
+    pub async fn press_ctrl(&self, key: &str) {
+        self.press_with(key, 2).await;
+    }
+
     async fn press_with(&self, key: &str, modifiers: i64) {
         let definition = USKEYBOARD_LAYOUT
             .iter()

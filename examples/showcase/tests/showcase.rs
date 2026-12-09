@@ -11,9 +11,9 @@ use http::{Method, Request};
 use http_body_util::BodyExt;
 use showcase::catalog::{Category, DEMOS, Demo, Status};
 use showcase::{
-    AddressBookPage, AutocompletePage, BeanGridPage, DatePickerPage, DesktopPage, DoubleSubmitPage, DownloadsPage,
-    DropdownPage, FormsPage, HomePage, JsonGridPage, LANGUAGES, LabelsPage, LinksPage, ListsPage, LooksPage,
-    LooksParams, MasterDetailPage, MenusPage, ModalDialogPage, NotificationsPage, PalettePage, PanelsPage,
+    AddressBookPage, AutocompletePage, BeanGridPage, CodeEditorPage, DatePickerPage, DesktopPage, DoubleSubmitPage,
+    DownloadsPage, DropdownPage, FormsPage, HomePage, JsonGridPage, LANGUAGES, LabelsPage, LinksPage, ListsPage,
+    LooksPage, LooksParams, MasterDetailPage, MenusPage, ModalDialogPage, NotificationsPage, PalettePage, PanelsPage,
     PartialUpdatesPage, Place, ResizablePage, ResumableUploadPage, TabsPage, ThemeEditorPage, TreeGridPage, UploadPage,
     ValidationPage, WizardPage, app, texts,
 };
@@ -147,6 +147,7 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
             "downloads",
             "upload",
             "resumable-upload",
+            "code-editor",
             "wizard",
             "double-submit",
             "resizable",
@@ -195,7 +196,7 @@ async fn the_home_page_lists_every_demo_by_category() {
         }
     }
     tester
-        .assert_text("demo_count", "29")
+        .assert_text("demo_count", "30")
         .assert_text("look_count", "4")
         .assert_text("theme_count", "12")
         .assert_contains("<span class=\"index__name\">Dropdown</span></a>")
@@ -4070,4 +4071,169 @@ async fn the_desktop_holds_the_grids_and_the_dropdowns_and_tells_what_the_server
         "{told:?}"
     );
     tester.assert_updated("desktop:dropdowns");
+}
+
+/// The path of the code editor page's editor.
+const CODE_EDITOR: &str = "cases:editor_case:editor_form:editor";
+
+/// The path of what the server knows of the sample shown.
+const CODE_KNOWN: &str = "cases:editor_case:known";
+
+/// The path of what the server heard last.
+const CODE_HEARD: &str = "cases:editor_case:editor_form:heard";
+
+#[tokio::test]
+async fn the_code_editor_keeps_each_sample_in_the_session_and_says_what_the_server_knows_and_heard() {
+    let mut tester = showcase();
+    tester.start::<CodeEditorPage>(()).await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_text(
+            CODE_KNOWN,
+            "The server knows: Order.java, 38 lines; the cursor on line 1, column 1; 0 characters selected; the size \
+             the page gives it; all saved.",
+        )
+        .assert_text(CODE_HEARD, "Type, select, scroll or resize: the server keeps it all.")
+        .assert_text("cases:editor_case:editor_form:name", "Order.java")
+        .assert_contains(r#"for="code-editor-sample-text""#)
+        .assert_contains(r#"id="code-editor-sample-text""#);
+    let editor = tester
+        .element(CODE_EDITOR)
+        .expect("the editor")
+        .html()
+        .replace("&quot;", "\"");
+    assert!(
+        editor.contains(r#""language":"java""#)
+            && editor.contains(r#""lineNumbers":true"#)
+            && editor.contains("antilia-resizable-vertical")
+            && editor.contains(r#"maxlength="10000""#),
+        "{editor}"
+    );
+
+    tester.fire_with(CODE_EDITOR, "code-focus", &[("ranges", "0:0")]).await;
+    tester
+        .assert_updated(CODE_HEARD)
+        .assert_text(CODE_HEARD, "The server heard you entered Order.java.");
+    tester
+        .fire_with(
+            CODE_EDITOR,
+            "code-change",
+            &[("text", "class A {}\nclass B {}\n"), ("ranges", "14:19"), ("top", "0")],
+        )
+        .await;
+    tester.assert_updated(CODE_KNOWN).assert_text(
+        CODE_KNOWN,
+        "The server knows: Order.java, 3 lines; the cursor on line 2, column 9; 5 characters selected; the size the \
+         page gives it; changes not saved.",
+    );
+    tester.fire_with(CODE_EDITOR, "resize", &[("height", "300")]).await;
+    tester.assert_text(
+        CODE_KNOWN,
+        "The server knows: Order.java, 3 lines; the cursor on line 2, column 9; 5 characters selected; auto × 300 \
+         px; changes not saved.",
+    );
+    tester.fire_with(CODE_EDITOR, "code-save", &[("ranges", "0:0")]).await;
+    tester.assert_text(CODE_HEARD, "Saved Order.java.").assert_text(
+        CODE_KNOWN,
+        "The server knows: Order.java, 3 lines; the cursor on line 1, column 1; 0 characters selected; auto × \
+             300 px; all saved.",
+    );
+    tester
+        .fire_with(CODE_EDITOR, "code-blur", &[("text", "class C {}\n"), ("ranges", "0:0")])
+        .await;
+    tester
+        .assert_text(CODE_HEARD, "The server heard you left Order.java, with its text.")
+        .assert_text(
+            CODE_KNOWN,
+            "The server knows: Order.java, 2 lines; the cursor on line 1, column 1; 0 characters selected; auto × \
+             300 px; changes not saved.",
+        );
+
+    tester
+        .fire_with("cases:editor_case:controls:language", "change", &[("language", "log")])
+        .await;
+    tester
+        .assert_updated("cases:editor_case:editor_form")
+        .assert_text("cases:editor_case:editor_form:name", "server.log")
+        .assert_text(
+            CODE_KNOWN,
+            "The server knows: server.log, 10 lines; the cursor on line 1, column 1; 0 characters selected; the size \
+             the page gives it; all saved.",
+        );
+    let editor = tester
+        .element(CODE_EDITOR)
+        .expect("the editor")
+        .html()
+        .replace("&quot;", "\"");
+    assert!(editor.contains(r#""language":"log""#), "{editor}");
+
+    tester
+        .fire_with("cases:editor_case:controls:resize", "change", &[("resize", "both")])
+        .await;
+    tester
+        .fire_with("cases:editor_case:controls:read_only", "change", &[("read_only", "on")])
+        .await;
+    tester
+        .fire_with("cases:editor_case:controls:line_numbers", "change", &[])
+        .await;
+    tester
+        .fire_with("cases:editor_case:controls:wrap", "change", &[("wrap", "on")])
+        .await;
+    let editor = tester
+        .element(CODE_EDITOR)
+        .expect("the editor")
+        .html()
+        .replace("&quot;", "\"");
+    assert!(
+        editor.contains(r#""lineNumbers":false"#)
+            && editor.contains(r#""readOnly":true"#)
+            && editor.contains(r#""wrap":true"#)
+            && editor.contains("antilia-resizable-both")
+            && editor.contains("antilia-code-editor-readonly")
+            && editor.contains(" readonly"),
+        "{editor}"
+    );
+    tester
+        .fire_with(
+            CODE_EDITOR,
+            "code-change",
+            &[("text", "changed while read only"), ("ranges", "0:0")],
+        )
+        .await;
+    tester.assert_text(
+        CODE_KNOWN,
+        "The server knows: server.log, 10 lines; the cursor on line 1, column 1; 0 characters selected; the size the \
+         page gives it; all saved.",
+    );
+
+    tester
+        .fire_with("cases:editor_case:controls:language", "change", &[("language", "java")])
+        .await;
+    tester.assert_text(
+        CODE_KNOWN,
+        "The server knows: Order.java, 2 lines; the cursor on line 1, column 1; 0 characters selected; auto × 300 px; \
+         changes not saved.",
+    );
+    tester.start::<CodeEditorPage>(()).await;
+    tester.assert_text(
+        CODE_KNOWN,
+        "The server knows: Order.java, 2 lines; the cursor on line 1, column 1; 0 characters selected; auto × 300 px; \
+         changes not saved.",
+    );
+    assert!(tester.html().contains("class C {}"));
+}
+
+#[tokio::test]
+async fn the_code_editor_refuses_a_text_longer_than_its_most() {
+    let mut tester = showcase();
+    tester.start::<CodeEditorPage>(()).await;
+    let long = "x".repeat(10_001);
+    tester
+        .fire_with(
+            CODE_EDITOR,
+            "code-change",
+            &[("text", long.as_str()), ("ranges", "0:0")],
+        )
+        .await;
+    tester.assert_status(StatusCode::BAD_REQUEST);
 }

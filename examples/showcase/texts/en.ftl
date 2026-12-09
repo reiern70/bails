@@ -152,6 +152,33 @@ demo-resizable-explanation-2 = The server hears each size you give through the r
 resizable-sizes = The server knows: the note { $note } high, the side panel { $side } wide, the card { $card }.
 resizable-page-size = as the page makes it
 resizable-away = taken away
+demo-code-editor-explanation-1 = The CodeEditor of antilia-widgets is a form field whose value is its text, drawn as a code editor by CodeMirror 6 in the colors of the theme. Choose a language: Java, JavaScript, TypeScript, JSON and Markdown are built in, Markdown highlighting its fenced code blocks in their own languages, and the log is a grammar this page adds with a script of its own, through window.antiliaCodeLanguages. Ctrl+F searches and replaces, Ctrl+Z undoes, Ctrl+S saves, Alt and the mouse select a rectangle, and the arrows in the gutter fold blocks. Tab indents: Escape, then Tab, leaves the editor. Without JavaScript, it is a text area.
+demo-code-editor-explanation-2 = The server keeps each sample in the session: its text, which it follows as you type, and what its editor shows, where the cursor is, what you selected, how far you scrolled and the size you gave it by its edge or its corner. The sentence below the editor says what the server knows, and the one beside Save what it heard last: you entering the editor, leaving it, saving. Switch languages, or leave the page and come back, and each sample is where you left it. The drop-downs and the check boxes render the editor again via Ajax, with its new options, and it goes on as it was. Everything works under a strict Content Security Policy.
+code-editor-start = Type, select, scroll or resize: the server keeps it all.
+code-editor-heard-focus = The server heard you entered { $name }.
+code-editor-heard-blur = The server heard you left { $name }, with its text.
+code-editor-heard-save = Saved { $name }.
+code-editor-known = The server knows: { $name }, { $lines ->
+    [one] { $lines } line
+   *[other] { $lines } lines
+}; the cursor on line { $line }, column { $column }; { $selected ->
+    [one] { $selected } character selected
+   *[other] { $selected } characters selected
+}; { $size }; { $saved }.
+code-editor-size-of-page = the size the page gives it
+code-editor-size-given = { $width } × { $height } px
+code-editor-unsaved = changes not saved
+code-editor-all-saved = all saved
+code-editor-language-java = Java
+code-editor-language-javascript = JavaScript
+code-editor-language-typescript = TypeScript
+code-editor-language-json = JSON
+code-editor-language-markdown = Markdown
+code-editor-language-log = Log (the page's own grammar)
+code-editor-resize-vertical = Its height
+code-editor-resize-horizontal = Its width
+code-editor-resize-both = Both
+code-editor-resize-none = Not at all
 demo-desktop-explanation-1 = The Desktop of antilia-widgets holds windows that are not modal: many at once, as on the desktop of an operating system. A click in a window brings it to the front; the others stay behind as they were. Drag a window by its title bar, with the mouse, a pen or a finger; a double click on the title bar folds the window to it, and unfolds it again. The buttons of the title bar minimize the window to the taskbar and maximize it to the whole desktop, as each window allows, and its edges and corners resize it. While the focus is in a window, F11 maximizes it and restores it, and Ctrl+F6 and Ctrl+Shift+F6 go round the windows.
 demo-desktop-explanation-2 = The taskbar has a button for each window: it brings the window to the front, restoring it when minimized, and minimizes the one already in front. While the window in front is maximized, the one you bring to the front is maximized too and takes its place. The buttons at the end of the taskbar tile the windows in a grid, side by side or one above the other, or cascade them; the last one lets the desktop fill the whole page, and takes it back into the page (Escape on the taskbar does too). Drag the taskbar, by its grip or where it has no button, to another side of the desktop, or press an arrow key on its grip: the windows move and shrink to stay on the desktop.
 demo-desktop-explanation-3 = The windows hold real components: the grids of the JSON Grid and Bean Grid demos, which sort, filter, page and select, and the drop-downs of the Dropdown demo, in a form. The menu of the taskbar, its button after the grip, lists the windows open, to bring one to the front, and those closed, to open one again; the button above opens the keyboard window too. Closing the drop-downs with changes not sent asks first: closing them anyway puts the fields back as they were.

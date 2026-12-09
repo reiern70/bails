@@ -633,7 +633,9 @@ where
         .map_err(|error| Error::internal("cannot write the view of a code editor", error))?;
         cx.set_attribute(OPTIONS_ATTRIBUTE, &json);
         cx.set_attribute(VIEW_ATTRIBUTE, &view_json);
-        cx.set_attribute(bails::ajax::WIDGET_ATTRIBUTE, &version(&json));
+        // The edge it resizes by is no option the module reads, yet a change of it writes the editor anew too.
+        let resize = options.resize.map_or("", ResizeAxis::name);
+        cx.set_attribute(bails::ajax::WIDGET_ATTRIBUTE, &version(&format!("{json}{resize}")));
         if options.read_only || !options.selectable {
             cx.append_attribute("class", "antilia-code-editor-readonly", " ");
         }

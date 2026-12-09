@@ -1,0 +1,9 @@
+page-title = Editor de código · Antilia Widgets
+editor_case = Cualquier lenguaje, guardado en el servidor
+language = Lenguaje
+resize = Cambiar el tamaño
+line-numbers = Números de línea
+read-only = Solo lectura
+selectable = Seleccionable
+wrap = Ajustar las líneas largas
+save = Guardar

@@ -5,6 +5,7 @@ use antilia_widgets::{Resizable, ResizableSize, ResizeAxis};
 use bails::{Args, Component, ComponentExt, Container, EventContext, Label, Link, Page, PageContext, Result, template};
 use serde::{Deserialize, Serialize};
 
+use crate::Kept;
 use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo, text, text_with};
 
@@ -72,9 +73,9 @@ fn pixels(value: Option<u32>) -> String {
 
 /// Keeps the note's and the side panel's sizes in the session, and tells the sizes again.
 fn kept(resizables: &mut Resizables, _size: ResizableSize, cx: &mut EventContext<'_>) {
-    if let Ok(mut kept) = cx.session::<KeptSizes>() {
-        kept.note = resizables.note;
-        kept.side = resizables.side;
+    if let Ok(mut kept) = cx.session::<Kept>() {
+        kept.sizes.note = resizables.note;
+        kept.sizes.side = resizables.side;
     }
     cx.add("sizes");
 }
@@ -87,7 +88,7 @@ impl Page for ResizablePage {
     type State = Resizables;
 
     async fn init(_params: (), cx: &PageContext<'_>) -> Result<Resizables> {
-        let kept = cx.session::<KeptSizes>().map(|kept| *kept).unwrap_or_default();
+        let kept = cx.session::<Kept>().map(|kept| kept.sizes).unwrap_or_default();
         Ok(Resizables {
             frame: Frame::of(cx),
             note: kept.note,
