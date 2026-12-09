@@ -198,6 +198,8 @@ antilia-upload-missing = An upload is not finished, or no longer there: choose i
 
 # The button that opens the menu of all tabs, when they do not fit: TabsOverflowMenuBehavior.
 antilia-tabs-all = All tabs
+antilia-tabs-close = Close
+antilia-tabs-close-tab = Close { $tab }
 
 ## The tree grid (#416): a branch's toggle, and a grid of no rows.
 

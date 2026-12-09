@@ -36,7 +36,8 @@ fn an_answer_with_updates_focus_and_calls() {
         answer.updates[0],
         Update {
             id: "bails-count".into(),
-            html: r#"<span id="bails-count">5</span>"#.into()
+            html: r#"<span id="bails-count">5</span>"#.into(),
+            place: None,
         }
     );
     assert_eq!(answer.updates.len(), 2);

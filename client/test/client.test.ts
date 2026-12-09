@@ -654,6 +654,32 @@ describe('answers', () => {
 		expect(document.getElementById('bails-count')!.textContent).toBe('5');
 	});
 
+	test('an update the page lacks goes where its place says: before a child of the element it goes into, or at its end (#409)', async () => {
+		page(`${COUNTER}<div id="bails-list"><p id="bails-list:a">a</p><p id="bails-list:c">c</p></div><p id="bails-other">o</p>`);
+		const added: Element[] = [];
+		client.api().onNodeAdded((element) => added.push(element));
+
+		click('#bails-increment');
+		server.requests[0].answer(
+			json({
+				v: 1,
+				updates: [
+					{ id: 'bails-list:b', html: '<p id="bails-list:b">b</p>', place: { into: 'bails-list', before: 'bails-list:c' } },
+					{ id: 'bails-list:d', html: '<p id="bails-list:d">d</p>', place: { into: 'bails-list' } },
+					{ id: 'bails-list:e', html: '<p id="bails-list:e">e</p>', place: { into: 'bails-list', before: 'bails-other' } },
+					{ id: 'bails-list:a', html: '<p id="bails-list:a">A</p>', place: { into: 'bails-other' } },
+					{ id: 'bails-nowhere', html: '<p id="bails-nowhere">n</p>', place: { into: 'bails-missing' } }
+				]
+			})
+		);
+		await settle();
+
+		const list = document.getElementById('bails-list')!;
+		expect(Array.from(list.children, (child) => child.textContent)).toEqual(['A', 'b', 'c', 'd', 'e']);
+		expect(document.getElementById('bails-nowhere')).toBeNull();
+		expect(added.map((element) => element.id)).toEqual(['bails-list:b', 'bails-list:d', 'bails-list:e']);
+	});
+
 	test("an enclosure's id, its child's markup id with `:` and `~`, which a CSS selector would read as combinators, is found (#158)", async () => {
 		const id = 'bails-card:note~enclosure';
 		page(`${COUNTER}<template id="${id}" data-bails-placeholder></template>`);

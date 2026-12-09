@@ -9,7 +9,7 @@
 use bails::ajax::{AJAX_HEADER, Call, Update};
 use bails::{
     AjaxResponse, Answer, App, Children, Component, ComponentExt, Constant, Container, Label, Link, ListView, Markup,
-    Mode, Page, PageContext, RenderContext, Resource, ResourceContext, Result, template,
+    Mode, Page, PageContext, RenderContext, RepeatingView, Resource, ResourceContext, Result, template,
 };
 use bails_test::{StatusCode, Tester, without_answer_bytes, without_renders};
 use bytes::Bytes;
@@ -38,6 +38,7 @@ struct Board {
     panel: bool,
     items: Vec<String>,
     query: String,
+    books: Vec<String>,
     broken: String,
 }
 
@@ -81,11 +82,12 @@ impl Page for BoardPage {
             panel: true,
             items: vec!["apple".into(), "pear".into()],
             query: String::new(),
+            books: vec!["alpha".into(), "gamma".into()],
             broken: params.broken.unwrap_or_default(),
         })
     }
 
-    fn build(_state: &Board) -> Box<dyn Component<Board>> {
+    fn build(state: &Board) -> Box<dyn Component<Board>> {
         Box::new(AjaxView {
             title: Label::new(|board: &Board| format!("Clicked the title {} times", board.clicks))
                 .on("click", |board: &mut Board, _| board.clicks += 1),
@@ -140,6 +142,20 @@ impl Page for BoardPage {
                 ),
             })
             .with_markup_id(),
+            shelf: Container::new(ajax_view::Shelf {
+                books: state.books.iter().fold(RepeatingView::new(), |books, book| {
+                    books.child(book.clone(), Label::new(Constant(book.clone())).with_markup_id())
+                }),
+            })
+            .with_markup_id(),
+            shelve: Link::new(|board: &mut Board, cx| {
+                board.books.insert(1, "beta".into());
+                cx.insert("shelf:books:beta", "shelf", Some("shelf:books:gamma"));
+            }),
+            append: Link::new(|board: &mut Board, cx| {
+                board.books.push("omega".into());
+                cx.insert("shelf:books:omega", "shelf", None);
+            }),
             search: Container::empty().on("input", |board: &mut Board, cx| {
                 board.query = cx.params().get("q").unwrap_or_default().to_owned();
                 cx.add("found");
@@ -378,6 +394,49 @@ async fn a_list_is_updated_through_a_component_around_it() {
 }
 
 #[tokio::test]
+async fn a_component_the_page_lacks_goes_where_its_handler_places_it() {
+    let mut tester = board(None).await;
+
+    tester.click("shelve").await;
+
+    let answer = tester.ajax_answer().expect("an Ajax answer");
+    let place = answer.updates[0].place.as_ref().expect("a place");
+    assert_eq!(answer.updates[0].id, "bails-shelf:books:beta");
+    assert_eq!(place.into, "bails-shelf");
+    assert_eq!(place.before.as_deref(), Some("bails-shelf:books:gamma"));
+    assert!(
+        serde_json::to_string(answer)
+            .expect("JSON")
+            .contains(r#""place":{"into":"bails-shelf","before":"bails-shelf:books:gamma"}"#)
+    );
+    tester.assert_text("shelf:books:beta", "beta");
+    let body = tester.html();
+    let order = ["alpha", "beta", "gamma"].map(|book| body.find(&format!(">{book}</li>")).expect(book));
+    assert!(order.is_sorted(), "{body}");
+
+    tester.click("append").await;
+
+    let answer = tester.ajax_answer().expect("an Ajax answer");
+    let place = answer.updates[0].place.as_ref().expect("a place");
+    assert_eq!((place.into.as_str(), place.before.as_deref()), ("bails-shelf", None));
+    let body = tester.html();
+    let order = ["gamma", "omega", "</ol>"].map(|end| body.find(end).expect(end));
+    assert!(order.is_sorted(), "{body}");
+
+    tester.click("increment").await;
+
+    assert!(
+        tester
+            .ajax_answer()
+            .expect("an Ajax answer")
+            .updates
+            .iter()
+            .all(|update| update.place.is_none()),
+        "an update the page has goes in place"
+    );
+}
+
+#[tokio::test]
 async fn what_cannot_be_updated_is_an_error_that_names_it() {
     let cases = [
         (
@@ -498,6 +557,7 @@ async fn an_input_brings_the_controls_value_and_its_answer_is_json() {
             id: "bails-found".into(),
             html: "<p bails:id=\"found\" id=\"bails-found\" bails:path=\"found\">Looking for &quot;pears &amp; plums&quot;</p>"
                 .into(),
+            place: None,
         }]
     );
 }
@@ -519,6 +579,7 @@ async fn in_production_the_updates_have_no_bails_attributes() {
         Update {
             id: "bails-count".into(),
             html: "<span class=\"count\" id=\"bails-count\">1</span>".into(),
+            place: None,
         }
     );
     assert_eq!(

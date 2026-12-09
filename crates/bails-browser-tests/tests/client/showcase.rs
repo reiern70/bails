@@ -314,6 +314,145 @@ async fn a_tab_chosen_is_kept_in_the_address_and_a_lazy_panel_loads_when_chosen(
     assert!(browser.take_violations().is_empty());
 }
 
+/// The selector of the head of tab `key` of the tabs at `path`.
+fn head(path: &str, key: &str) -> String {
+    format!("{} [data-tab={key:?}]", by_id(&format!("bails-{path}")))
+}
+
+/// The JavaScript expression of whether the tabs at `path` show tab `key`: its head chosen, titled `title`, and its
+/// panel shown.
+fn shown(path: &str, key: &str, title: &str) -> String {
+    format!(
+        "(() => {{ const head = document.querySelector({head:?}); \
+         const panel = byPath({panel:?}); \
+         return head !== null && head.querySelector('[role=\"tab\"]').getAttribute('aria-selected') === 'true' \
+         && head.textContent.trim() === {title:?} && panel !== null && !panel.hidden; }})()",
+        head = head(path, key),
+        panel = format!("{path}:{key}"),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_server_adds_inserts_renames_and_closes_tabs_and_what_was_typed_stays() {
+    let (_server, browser, tab) = page("/tabs").await;
+    let documents = "cases:documents_case:documents";
+    let notes = &by_path(&format!("{documents}:notes:form:text"));
+
+    tab.click(&format!("{} > [role=\"tab\"]", head(documents, "notes")))
+        .await;
+    tab.wait_for(&shown(documents, "notes", "notes.txt")).await;
+    tab.type_into(notes, " and bread").await;
+    tab.click(&by_path("cases:documents_case:new_document")).await;
+    tab.wait_for(&shown(documents, "untitled-1", "untitled-1.txt")).await;
+    tab.wait_for("location.search.includes('document=untitled-1')").await;
+    assert!(
+        tab.eval::<bool>(&format!(
+            "document.querySelector({notes:?}).value.endsWith(' and bread')"
+        ))
+        .await,
+        "what was typed in the other documents stays"
+    );
+    tab.type_into(&by_path(&format!("{documents}:untitled-1:form:text")), "A new idea")
+        .await;
+    tab.click(&by_path(&format!("{documents}:untitled-1:form:save"))).await;
+    tab.wait_for("byPath('cases:documents_case:status').textContent.startsWith('The server saved untitled-1.txt')")
+        .await;
+
+    let drafts = "cases:documents_case:drafts";
+    let closing = "byPath('cases:documents_case:closing').textContent";
+    tab.click(&format!("{} > [role=\"tab\"]", head(drafts, "export"))).await;
+    tab.click(&by_path(&format!("{drafts}:export:toggle"))).await;
+    tab.wait_for(&format!(
+        "byPath('{drafts}:export:toggle').textContent === 'Stop the export'"
+    ))
+    .await;
+    tab.click(&format!("{} .antilia-tab-close", head(drafts, "export")))
+        .await;
+    tab.wait_for(&format!("{closing}.startsWith('The export is running')"))
+        .await;
+    assert!(tab.has(&head(drafts, "export")).await, "the export stays");
+    tab.click(&by_path(&format!("{drafts}:export:toggle"))).await;
+    tab.wait_for(&format!(
+        "byPath('{drafts}:export:toggle').textContent === 'Start the export'"
+    ))
+    .await;
+    tab.click(&format!("{} .antilia-tab-close", head(drafts, "export")))
+        .await;
+    tab.wait_for(&format!("{closing} === 'The server closed Export.'"))
+        .await;
+    tab.wait_for(&format!(
+        "document.querySelector({:?}) === null",
+        head(drafts, "export")
+    ))
+    .await;
+    tab.wait_for(&shown(drafts, "notes", "Notes")).await;
+    tab.click(&format!("{} > [role=\"tab\"]", head(drafts, "letter"))).await;
+    tab.wait_for(&shown(drafts, "letter", "Letter")).await;
+
+    tab.type_into(&by_path(&format!("{drafts}:letter:form:text")), " Bring the plans.")
+        .await;
+    tab.click(&format!("{} .antilia-tab-close", head(drafts, "letter")))
+        .await;
+    tab.wait_for(&opened("cases:documents_case:closing_dialog")).await;
+    tab.click(&by_path("cases:documents_case:closing_dialog:discard")).await;
+    tab.wait_for(&format!("{closing} === 'The server closed Letter.'"))
+        .await;
+    tab.wait_for(&format!(
+        "document.querySelector({:?}) === null",
+        head(drafts, "letter")
+    ))
+    .await;
+    tab.wait_for(&shown(drafts, "notes", "Notes")).await;
+    assert!(!tab.has(&format!("{} .antilia-tab-close", head(drafts, "notes"))).await);
+
+    let settings = "cases:designs_case:settings";
+    tab.click("[data-tab=\"designs_case\"] > [role=\"tab\"]").await;
+    tab.click(&by_path("cases:designs_case:new_alert")).await;
+    tab.click(&by_path("cases:designs_case:new_alert")).await;
+    tab.wait_for(&format!(
+        "document.querySelector({:?})?.textContent.trim() === 'Alerts (2)'",
+        head(settings, "alerts")
+    ))
+    .await;
+    tab.click(&by_path("cases:designs_case:add_section")).await;
+    tab.wait_for(&shown(settings, "security", "Security")).await;
+    tab.wait_for(
+        "[...document.querySelectorAll('[id=\"bails-cases:designs_case:settings\"] .antilia-tab')]\
+         .map((head) => head.dataset.tab).join() === 'profile,security,alerts,privacy'",
+    )
+    .await;
+    tab.wait_for("byPath('cases:designs_case:add_section')?.tagName !== 'BUTTON'")
+        .await;
+
+    let reports = "cases:lazy_case:reports";
+    tab.click("[data-tab=\"lazy_case\"] > [role=\"tab\"]").await;
+    tab.click(&format!("{} > [role=\"tab\"]", head(reports, "report")))
+        .await;
+    tab.wait_for(&format!(
+        "byPath('{reports}:report:text')?.textContent.startsWith('The report') === true"
+    ))
+    .await;
+    let report: String = tab.eval(&format!("byPath('{reports}:report:text').textContent")).await;
+    tab.click(&format!("{} > [role=\"tab\"]", head(reports, "live"))).await;
+    tab.wait_for(&format!(
+        "byPath('{reports}:live:clock')?.textContent.includes('UTC') === true"
+    ))
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    tab.click(&format!("{} > [role=\"tab\"]", head(reports, "report")))
+        .await;
+    tab.wait_for(&shown(reports, "report", "Report")).await;
+    tab.wait_for(&format!("byPath('{reports}:live:clock') === null")).await;
+    assert_eq!(
+        tab.eval::<String>(&format!("byPath('{reports}:report:text').textContent"))
+            .await,
+        report,
+        "the report is kept"
+    );
+    assert!(browser.take_violations().is_empty());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn an_item_of_a_submenu_is_told_and_the_side_bar_marks_the_view_chosen() {

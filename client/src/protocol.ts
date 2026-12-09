@@ -206,6 +206,14 @@ export interface HeadItem {
 export interface Update {
 	id: string;
 	html: string;
+	/** Where the element goes when the page has none with its id (#409). */
+	place?: Place;
+}
+
+/** Where an update puts an element the page lacks: into the element `into`, before its child `before`, or at its end. */
+export interface Place {
+	into: string;
+	before?: string;
 }
 
 /** A call of a function the page's scripts registered. */

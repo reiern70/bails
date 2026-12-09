@@ -824,7 +824,7 @@ async fn the_tabs_keep_the_tab_chosen_in_the_address_and_redraw_in_the_design_ch
     tester
         .assert_text(
             "cases:documents_case:status",
-            "Type in a document and save it; the tab chosen is in the page's address.",
+            "Type in a document and save it, or open a new one; the tab chosen is in the page's address.",
         )
         .assert_contains(">notes.txt<")
         .assert_contains(">January<")
@@ -897,6 +897,171 @@ async fn a_lazy_panel_asks_the_server_again_for_its_clock_alone() {
     tester
         .assert_updated("cases:lazy_case:reports:live:clock")
         .assert_not_updated("cases:lazy_case:reports");
+}
+
+/// The titles of the tabs at `path`, in order.
+fn titles(tester: &Tester, path: &str) -> Vec<String> {
+    let list = tester
+        .element(&format!("{path}:-list"))
+        .unwrap_or_else(|| panic!("the tabs at {path}"));
+    let html = list.html();
+    html.split("<span class=\"antilia-tab-title\">")
+        .skip(1)
+        .filter_map(|rest| rest.split('<').next())
+        .map(str::to_owned)
+        .collect()
+}
+
+#[tokio::test]
+async fn the_server_opens_a_document_and_adds_a_section_each_tab_alone() {
+    let documents = "cases:documents_case:documents";
+    let settings = "cases:designs_case:settings";
+    let mut tester = showcase();
+    tester.start::<TabsPage>(showcase::Chosen::default()).await;
+    assert_eq!(titles(&tester, documents), ["Welcome", "notes.txt", "todo.txt"]);
+
+    tester.click("cases:documents_case:new_document").await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_updated(&format!("{documents}:untitled-1"))
+        .assert_updated(&format!("{documents}:-list"))
+        .assert_not_updated(&format!("{documents}:notes"))
+        .assert_not_updated(documents)
+        .assert_text(
+            "cases:documents_case:status",
+            "The server opened untitled-1.txt in a tab of its own, added alone via Ajax: what you typed in the \
+             other documents stays.",
+        );
+    assert_eq!(
+        titles(&tester, documents),
+        ["Welcome", "notes.txt", "todo.txt", "untitled-1.txt"]
+    );
+    assert_eq!(tester.params::<TabsPage>().document.as_deref(), Some("untitled-1"));
+    tester
+        .form(&format!("{documents}:untitled-1:form"))
+        .fill("text", "A new idea")
+        .submit_with("save")
+        .await;
+    tester.assert_text(
+        "cases:documents_case:status",
+        "The server saved untitled-1.txt: one line, 3 words, via Ajax.",
+    );
+
+    tester.click("cases:designs_case:new_alert").await;
+    tester.click("cases:designs_case:new_alert").await;
+    tester
+        .assert_updated(&format!("{settings}:-list"))
+        .assert_not_updated(settings)
+        .assert_not_updated(&format!("{settings}:alerts"));
+    assert_eq!(titles(&tester, settings), ["Profile", "Alerts (2)", "Privacy"]);
+
+    tester.click("cases:designs_case:add_section").await;
+    tester
+        .assert_updated(&format!("{settings}:security"))
+        .assert_updated(&format!("{settings}:-list"))
+        .assert_not_updated(settings)
+        .assert_invisible("cases:designs_case:add_section");
+    assert_eq!(
+        titles(&tester, settings),
+        ["Profile", "Security", "Alerts (2)", "Privacy"]
+    );
+    assert_eq!(tester.params::<TabsPage>().setting.as_deref(), Some("security"));
+    tester.reload().await;
+    assert_eq!(
+        titles(&tester, settings),
+        ["Profile", "Security", "Alerts (2)", "Privacy"]
+    );
+}
+
+#[tokio::test]
+async fn a_draft_closes_when_the_server_says_so() {
+    let drafts = "cases:documents_case:drafts";
+    let closing = "cases:documents_case:closing";
+    let dialog = "cases:documents_case:closing_dialog";
+    let mut tester = showcase();
+    tester.start::<TabsPage>(showcase::Chosen::default()).await;
+    assert_eq!(titles(&tester, drafts), ["Letter", "Export", "Notes"]);
+    tester
+        .assert_contains("aria-label=\"Close Letter\"")
+        .assert_contains("aria-label=\"Close Export\"");
+    assert!(!tester.html().contains("aria-label=\"Close Notes\""));
+
+    tester.click(&format!("{drafts}:export:toggle")).await;
+    tester
+        .assert_text(&format!("{drafts}:export:state"), "Exporting the reports…")
+        .assert_text(&format!("{drafts}:export:toggle"), "Stop the export");
+    tester.fire_with(drafts, "closing", &[("tab", "export")]).await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_text(closing, "The export is running: stop it before you close Export.")
+        .assert_not_updated(&format!("{drafts}:-list"));
+    assert_eq!(titles(&tester, drafts), ["Letter", "Export", "Notes"]);
+
+    tester.click(&format!("{drafts}:export:toggle")).await;
+    tester.fire_with(drafts, "closing", &[("tab", "export")]).await;
+    tester
+        .assert_text(closing, "The server closed Export.")
+        .assert_updated(&format!("{drafts}:-list"));
+    assert_eq!(titles(&tester, drafts), ["Letter", "Notes"]);
+
+    tester
+        .fire_with(
+            &format!("{drafts}:letter:form:text"),
+            "change",
+            &[("text", "Dear Ana, see you on Friday.")],
+        )
+        .await;
+    tester.fire_with(drafts, "closing", &[("tab", "letter")]).await;
+    assert!(open(&tester, dialog), "the dialog asks");
+    tester
+        .assert_text(&format!("{dialog}:title"), "Close Letter?")
+        .assert_text(&format!("{dialog}:question"), "Letter has changes not saved.");
+    assert_eq!(titles(&tester, drafts), ["Letter", "Notes"]);
+
+    tester.click(&format!("{dialog}:discard")).await;
+    assert!(!open(&tester, dialog));
+    tester.assert_text(closing, "The server closed Letter.");
+    assert_eq!(titles(&tester, drafts), ["Notes"]);
+
+    tester.fire_with(drafts, "closing", &[("tab", "notes")]).await;
+    tester.assert_status(StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn the_report_is_rendered_once_the_live_figures_each_time() {
+    let reports = "cases:lazy_case:reports";
+    let mut tester = showcase();
+    tester
+        .start::<TabsPage>(showcase::Chosen {
+            case: Some("lazy_case".into()),
+            ..showcase::Chosen::default()
+        })
+        .await;
+    tester.assert_text(
+        &format!("{reports}:summary"),
+        "Rendered with the page, as the panel of every tab is unless it is lazy.",
+    );
+    assert!(tester.element(&format!("{reports}:report:text")).is_none());
+
+    tester.fire_with(reports, "select", &[("tab", "report")]).await;
+    tester.assert_updated(&format!("{reports}:report"));
+    assert!(
+        tester
+            .element(&format!("{reports}:report:text"))
+            .expect("the report")
+            .text()
+            .starts_with("The report, rendered by the server when you first chose this tab")
+    );
+
+    tester.fire_with(reports, "select", &[("tab", "live")]).await;
+    tester.assert_updated(&format!("{reports}:live"));
+    tester.fire_with(reports, "select", &[("tab", "report")]).await;
+    tester
+        .assert_not_updated(&format!("{reports}:report"))
+        .assert_updated(&format!("{reports}:live"));
+    assert!(tester.element(&format!("{reports}:live:clock")).is_none());
+    tester.reload().await;
+    assert!(tester.element(&format!("{reports}:report:text")).is_some());
 }
 
 const DOCUMENT: &str = "cases:application_case:document";

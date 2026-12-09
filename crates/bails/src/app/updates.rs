@@ -13,7 +13,7 @@
 
 use std::sync::Mutex;
 
-use crate::ajax::{AjaxResponse, Call, Update};
+use crate::ajax::{AjaxResponse, Call, Place, Update};
 use crate::app::routes::Routes;
 use crate::component::{OwnId, shows, unescape, warn_once};
 use crate::event::Requested;
@@ -55,6 +55,8 @@ pub(crate) struct Wanted {
     focus: Option<Target>,
     prepended: Vec<Call>,
     calls: Vec<Call>,
+    /// Where the elements of the components rendered go when the page lacks them, by the components' paths (#409).
+    places: Vec<(ComponentPath, Place)>,
 }
 
 /// A component the answer renders or focuses.
@@ -80,9 +82,27 @@ impl Wanted {
             return Ok(None);
         }
         let focus = requested.focus.as_deref().map(read).transpose()?;
+        let places = requested
+            .places
+            .iter()
+            .map(|(path, into, before)| {
+                Ok((
+                    read(path)?,
+                    Place {
+                        into: read(into)?.markup_id(),
+                        before: before
+                            .as_deref()
+                            .map(read)
+                            .transpose()?
+                            .map(|before| before.markup_id()),
+                    },
+                ))
+            })
+            .collect::<Result<Vec<_>>>()?;
         let mut wanted = Self {
             prepended: requested.prepended,
             calls: requested.calls,
+            places,
             ..Self::default()
         };
         for path in updates {
@@ -151,7 +171,12 @@ impl Wanted {
         let mut head = Head::new();
         for target in &self.updates {
             match update(root, state, target, rendering)? {
-                Updated::Shown(found, items) => {
+                Updated::Shown(mut found, items) => {
+                    found.place = self
+                        .places
+                        .iter()
+                        .find(|(path, _)| *path == target.path)
+                        .map(|(_, place)| place.clone());
                     updates.push(found);
                     for item in items {
                         head.add(item);
@@ -224,7 +249,7 @@ fn update<S>(root: &dyn Component<S>, state: &S, target: &Target, rendering: &Re
                     .with_given(leaf.given);
                 let (html, id, head) = cx.render_update(leaf.id, leaf.component, leaf.markup, state)?;
                 match id {
-                    OwnId::Id(id) => found = Updated::Shown(Update { id, html }, head),
+                    OwnId::Id(id) => found = Updated::Shown(Update { id, html, place: None }, head),
                     OwnId::None => {
                         no_id = Some(format!(
                             "the Ajax answer updates `{path}`, a {} at {}, whose element carries no id, so the page \
@@ -252,7 +277,7 @@ fn update<S>(root: &dyn Component<S>, state: &S, target: &Target, rendering: &Re
                     .in_form(leaf.form, leaf.inner_form)
                     .with_given(leaf.given);
                 let (html, id, head) = cx.render_enclosure_update(leaf.enclosure, leaf.holder, leaf.markup, state)?;
-                found = Updated::Shown(Update { id, html }, head);
+                found = Updated::Shown(Update { id, html, place: None }, head);
             }
             Reached::Holder { at, enclosure } => holder = Some((at, enclosure)),
         }
@@ -603,6 +628,7 @@ mod tests {
     fn the_root_asks_for_the_whole_page() {
         let requested = Requested {
             updates: vec!["count".into(), String::new()],
+            places: Vec::new(),
             focus: None,
             prepended: Vec::new(),
             calls: Vec::new(),
@@ -615,6 +641,7 @@ mod tests {
     fn a_malformed_path_is_an_internal_error() {
         let requested = Requested {
             updates: vec!["form::name".into()],
+            places: Vec::new(),
             focus: None,
             prepended: Vec::new(),
             calls: Vec::new(),

@@ -303,7 +303,21 @@ fn menu(tester: &Tester, path: &str) -> String {
         .expect("the tabs have their menu of all tabs");
     let end =
         start + html[start..].find("</ul></li></ul></div>").expect("the menu ends") + "</ul></li></ul></div>".len();
-    html[start..end].to_owned()
+    // The menu's version, made of its markup, which an update leaves alone while it stays the same (#409).
+    let version = html[start..end]
+        .find(" data-bails-widget=\"")
+        .map(|at| start + at)
+        .expect("the menu has a version");
+    let value = &html[version + " data-bails-widget=\"".len()..version + " data-bails-widget=\"".len() + 9];
+    assert!(
+        value.ends_with('"') && value[..8].bytes().all(|byte| byte.is_ascii_hexdigit()),
+        "{value}"
+    );
+    format!(
+        "{}{}",
+        &html[start..version],
+        &html[version + " data-bails-widget=\"\"".len() + 8..end]
+    )
 }
 
 /// The attribute `name` of the element of the component at `path`.
@@ -351,7 +365,10 @@ async fn the_tabs_list_their_tabs_with_their_titles_before_their_panels() {
         )
         .assert_text("tabs:profile:name", "Ana")
         .assert_text("tabs:billing:plan", "Free")
-        .assert_contains("<div class=\"antilia-tabs-list\" role=\"tablist\" aria-orientation=\"horizontal\">")
+        .assert_contains(
+            "<div class=\"antilia-tabs-list\" role=\"tablist\" aria-orientation=\"horizontal\" id=\"bails-tabs:-list\" \
+             bails:path=\"tabs:-list\">",
+        )
         .assert_contains("<span class=\"antilia-tab-title\">Your profile</span>")
         .assert_contains("<span class=\"antilia-tab-title\">Billing</span>")
         .assert_not_contains("History");

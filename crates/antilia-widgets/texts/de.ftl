@@ -176,6 +176,8 @@ antilia-upload-missing = Ein Upload ist nicht fertig oder nicht mehr da: wählen
 
 # The button that opens the menu of all tabs, when they do not fit: TabsOverflowMenuBehavior.
 antilia-tabs-all = Alle Tabs
+antilia-tabs-close = Schließen
+antilia-tabs-close-tab = { $tab } schließen
 
 antilia-tree-expand = Aufklappen
 antilia-tree-collapse = Zuklappen
