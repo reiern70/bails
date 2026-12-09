@@ -406,3 +406,35 @@ antilia-theme-editor-property-muted = secondary text, such as hints and labels
 antilia-theme-editor-property-accent-hover = links under the pointer
 antilia-theme-editor-property-shadow = the shadow of raised content, such as cards
 antilia-theme-editor-property-focus = the ring around a focused control
+
+## The code editor (#421): its handle, and CodeMirror's phrases.
+
+antilia-code-editor-resize = Drag, or use the arrow keys, to resize the editor
+antilia-code-editor-find = Find
+antilia-code-editor-replace = Replace
+antilia-code-editor-next = next
+antilia-code-editor-previous = previous
+antilia-code-editor-all = all
+antilia-code-editor-match-case = match case
+antilia-code-editor-regexp = regexp
+antilia-code-editor-by-word = by word
+antilia-code-editor-replace-one = replace
+antilia-code-editor-replace-all = replace all
+antilia-code-editor-close = close
+antilia-code-editor-current-match = current match
+antilia-code-editor-on-line = on line
+antilia-code-editor-replaced-matches = replaced $ matches
+antilia-code-editor-replaced-match = replaced match on line $
+antilia-code-editor-go-to-line = Go to line
+antilia-code-editor-go = go
+antilia-code-editor-control-character = Control character
+antilia-code-editor-selection-deleted = Selection deleted
+antilia-code-editor-folded-code = folded code
+antilia-code-editor-unfold = unfold
+antilia-code-editor-fold-line = Fold line
+antilia-code-editor-unfold-line = Unfold line
+antilia-code-editor-folded-lines = Folded lines
+antilia-code-editor-unfolded-lines = Unfolded lines
+antilia-code-editor-to = to
+antilia-code-editor-diagnostics = Diagnostics
+antilia-code-editor-no-diagnostics = No diagnostics

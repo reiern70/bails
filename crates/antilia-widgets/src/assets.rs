@@ -7,6 +7,7 @@ assets! {
     style AUTOCOMPLETE_CSS "autocomplete.css";
     style BUTTON_CSS "button.css";
     style CLIPBOARD_CSS "clipboard.css";
+    style CODE_EDITOR_CSS "code-editor.css";
     style COLLAPSIBLE_CSS "collapsible.css";
     style DATA_TABLE_CSS "data-table.css";
     style DATE_PICKER_CSS "date-picker.css";

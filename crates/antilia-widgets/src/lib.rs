@@ -256,6 +256,7 @@ mod button;
 mod calendar;
 pub mod chips;
 mod clipboard;
+pub mod code_editor;
 pub mod collapsible;
 pub mod date_picker;
 pub mod desktop;
@@ -300,6 +301,7 @@ pub use autocomplete::{Autocomplete, AutocompleteOptions, ChoiceItem, ChoiceProv
 pub use button::{Button, ButtonOptions, ButtonSize, ButtonVariant};
 pub use chips::{Chips, ChipsOptions, NoSuggestions};
 pub use clipboard::{Clipboard, ClipboardOptions, CopyOn, copying};
+pub use code_editor::{CodeEditor, CodeEditorOptions, CodeLanguage, CodeRange, CodeView};
 pub use collapsible::{CollapsibleActions, CollapsiblePanel};
 pub use date_picker::{DatePicker, DatePickerOptions};
 pub use desktop::{Desktop, DesktopState, DesktopWindow, TaskbarSide};

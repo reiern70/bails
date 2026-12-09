@@ -146,9 +146,16 @@ test('a built module has no import or export', () => {
 	}
 });
 
+/** A built module without the vendored CodeMirror (#421), which sets functions as the handlers of its own elements. */
+function withoutCodeMirror(code) {
+	const start = code.indexOf('/* CodeMirror 6, MIT, bundled by');
+	return start < 0 ? code : code.slice(0, start) + code.slice(code.indexOf('\nreturn {', start));
+}
+
 test('a built module has no eval, no inline handler and no markup set from text', () => {
 	for (const [file, code] of build()) {
-		assert.doesNotMatch(code, /\beval\(|new Function\(|\.innerHTML\s*=|\.outerHTML\s*=|insertAdjacentHTML|\bon[a-z]+\s*=/, file);
+		assert.doesNotMatch(code, /\beval\(|new Function\(|\.innerHTML\s*=|\.outerHTML\s*=|insertAdjacentHTML/, file);
+		assert.doesNotMatch(withoutCodeMirror(code), /\bon[a-z]+\s*=/, file);
 	}
 });
 

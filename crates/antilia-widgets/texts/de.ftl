@@ -376,3 +376,35 @@ antilia-desktop-discard = Trotzdem schließen
 antilia-desktop-keep = Geöffnet lassen
 antilia-desktop-ok = OK
 antilia-desktop-cancel = Abbrechen
+
+## The code editor (#421): its handle, and CodeMirror's phrases.
+
+antilia-code-editor-resize = Ziehen oder die Pfeiltasten nutzen, um die Größe des Editors zu ändern
+antilia-code-editor-find = Suchen
+antilia-code-editor-replace = Ersetzen
+antilia-code-editor-next = weiter
+antilia-code-editor-previous = zurück
+antilia-code-editor-all = alle
+antilia-code-editor-match-case = Groß-/Kleinschreibung
+antilia-code-editor-regexp = regulärer Ausdruck
+antilia-code-editor-by-word = ganzes Wort
+antilia-code-editor-replace-one = ersetzen
+antilia-code-editor-replace-all = alle ersetzen
+antilia-code-editor-close = schließen
+antilia-code-editor-current-match = aktueller Treffer
+antilia-code-editor-on-line = in Zeile
+antilia-code-editor-replaced-matches = $ Treffer ersetzt
+antilia-code-editor-replaced-match = Treffer in Zeile $ ersetzt
+antilia-code-editor-go-to-line = Gehe zu Zeile
+antilia-code-editor-go = los
+antilia-code-editor-control-character = Steuerzeichen
+antilia-code-editor-selection-deleted = Auswahl gelöscht
+antilia-code-editor-folded-code = eingeklappter Code
+antilia-code-editor-unfold = ausklappen
+antilia-code-editor-fold-line = Zeile einklappen
+antilia-code-editor-unfold-line = Zeile ausklappen
+antilia-code-editor-folded-lines = Zeilen eingeklappt
+antilia-code-editor-unfolded-lines = Zeilen ausgeklappt
+antilia-code-editor-to = bis
+antilia-code-editor-diagnostics = Diagnosen
+antilia-code-editor-no-diagnostics = Keine Diagnosen

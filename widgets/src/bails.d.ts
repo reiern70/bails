@@ -23,6 +23,9 @@ interface BailsClient {
 	 */
 	fire(element: Element, event: string, fields?: Record<string, unknown>): boolean;
 
+	/** The nonce of the page's Content Security Policy, for a style sheet of the application's own code. */
+	readonly nonce?: string;
+
 	/** The topics the client publishes. */
 	Event: BailsEvents;
 }
