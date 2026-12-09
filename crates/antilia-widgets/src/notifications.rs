@@ -16,6 +16,12 @@
 //!   until then. It needs the client: the browser shows it from the component's templates. Rendering those on the
 //!   server too, without JavaScript, waits for messages that follow the browser (#278).
 //! - A push (#13) whose handler calls `cx.notify` shows one in the pages it reaches.
+//! - A handler sends one whose text is markup the application vouches for with [`Notification::markup`] (#405): the
+//!   server writes it, in the Ajax answer alone, which keeps the page and renders the page's notifications again; a
+//!   redirect, or the page's next version, does not show it (#278).
+//!
+//! A notification may be of a [`Kind`] of the application's own, which the component knows, with its class and icon,
+//! and a handler closes them all with [`NotifyExt::close_notifications`] (#405).
 //!
 //! # In the browser
 //!

@@ -161,12 +161,14 @@ impl Page for NotificationsPage {
     }
 }
 
-/// Shows the notification by Ajax; the page loads anew in its position when that changed (#461).
+/// Shows the notification by Ajax, beside those shown; the page loads anew in its position when that changed (#461).
 fn show(toasts: &mut Toasts, cx: &mut EventContext<'_>) {
     let moved = toasts.frame.notifications != toasts.position;
     cx.notify_with(toasts.notification(!moved));
     if moved {
         toasts.frame.notifications = toasts.position;
         cx.add("");
+    } else {
+        cx.keep_page();
     }
 }
