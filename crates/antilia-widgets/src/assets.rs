@@ -28,6 +28,7 @@ assets! {
     style PROGRESS_BAR_CSS "progress-bar.css";
     style RESIZABLE_COLUMNS_CSS "resizable-columns.css";
     style RESIZABLE_CSS "resizable.css";
+    style RICH_TEXT_EDITOR_CSS "rich-text-editor.css";
     style SERVER_AUTOCOMPLETE_CSS "server/autocomplete.css";
     style SERVER_CLIPBOARD_CSS "server/clipboard.css";
     style SERVER_DATA_TABLE_CSS "server/data-table.css";
