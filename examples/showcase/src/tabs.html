@@ -10,6 +10,7 @@
 <div class="tabs-demo">
 <div bails:id="cases">
 <section bails:id="documents_case">
+<div class="tabs-demo__heading"><button type="button" class="ant-button ant-button--secondary ant-button--small" bails:id="new_document"><bails:message key="new-document">New document</bails:message></button></div>
 <div bails:id="documents" class="tabs-demo__documents">
 <div bails:id="welcome">
 <p class="tabs-demo__text"><bails:message key="welcome-text">This tab and the documents keep what you type in them.</bails:message></p>
@@ -23,13 +24,7 @@
 <div class="modal-dialog-footer"><button type="button" class="ant-button ant-button--small" data-modal-close><bails:message key="panel-dialog-close">Close</bails:message></button></div>
 </div>
 </div>
-<div bails:id="notes">
-<form bails:id="form" class="tabs-demo__document">
-<textarea bails:id="text" class="tabs-demo__editor" rows="6"></textarea>
-<div><button class="ant-button" bails:id="save"><bails:message key="save">Save</bails:message></button></div>
-</form>
-</div>
-<div bails:id="todo">
+<div bails:id="document">
 <form bails:id="form" class="tabs-demo__document">
 <textarea bails:id="text" class="tabs-demo__editor" rows="6"></textarea>
 <div><button class="ant-button" bails:id="save"><bails:message key="save">Save</bails:message></button></div>
@@ -37,14 +32,35 @@
 </div>
 </div>
 <p bails:id="status" class="tabs-demo__status" role="status">Type in a document and save it.</p>
+<h4 class="tabs-demo__group"><bails:message key="closing-title">The server decides whether a tab closes</bails:message></h4>
+<div bails:id="drafts" class="tabs-demo__drafts">
+<div bails:id="letter">
+<form bails:id="form" class="tabs-demo__document">
+<textarea bails:id="text" class="tabs-demo__editor" rows="4"></textarea>
+</form>
+</div>
+<div bails:id="export"><p class="tabs-demo__text"><span bails:id="state" class="tabs-demo__export">Nothing is being exported.</span> <button type="button" class="ant-button ant-button--secondary ant-button--small" bails:id="toggle">Start the export</button></p></div>
+<div bails:id="notes"><p class="tabs-demo__text"><bails:message key="draft-notes-text">The server keeps these notes open.</bails:message></p></div>
+</div>
+<p bails:id="closing" class="tabs-demo__closing" role="status">Letter and Export ask the server before they close.</p>
+<div bails:id="closing_dialog">
+<div class="modal-dialog-header">
+<h1 id="closing-dialog-title" class="modal-dialog-title" bails:id="title">Close the letter?</h1>
+<button type="button" class="modal-dialog-close">×</button>
+</div>
+<div class="modal-dialog-body"><p bails:id="question">The letter has changes not saved.</p></div>
+<div class="modal-dialog-footer"><button type="button" class="ant-button ant-button--small" data-modal-close><bails:message key="keep">Keep</bails:message></button> <button type="button" class="ant-button ant-button--primary ant-button--small" bails:id="discard"><bails:message key="discard">Discard</bails:message></button></div>
+</div>
 </section>
 <section bails:id="designs_case">
+<div class="tabs-demo__heading"><button type="button" class="ant-button ant-button--secondary ant-button--small" bails:id="new_alert"><bails:message key="new-alert">New alert</bails:message></button> <button type="button" class="ant-button ant-button--secondary ant-button--small" bails:id="add_section"><bails:message key="add-section">Add Security after Profile</bails:message></button></div>
 <form bails:id="form" class="tabs-demo__controls">
 <label class="tabs-demo__control"><input type="checkbox" bails:id="vertical"> <bails:message key="vertical">Down the side</bails:message></label>
 <label class="tabs-demo__control"><bails:message key="design">Design</bails:message> <select bails:id="design"></select></label>
 </form>
 <div bails:id="settings" class="tabs-demo__settings">
 <div bails:id="profile"><p class="tabs-demo__text"><bails:message key="profile-text">Your name, your picture and how others see you.</bails:message></p></div>
+<div bails:id="security"><p class="tabs-demo__text"><bails:message key="security-text">Your password and the devices you are signed in on.</bails:message></p></div>
 <div bails:id="alerts"><p class="tabs-demo__text"><bails:message key="alerts-text">What we tell you about.</bails:message></p></div>
 <div bails:id="privacy"><p class="tabs-demo__text"><bails:message key="privacy-text">Who sees your activity.</bails:message></p></div>
 </div>
@@ -52,7 +68,7 @@
 <section bails:id="lazy_case">
 <div bails:id="reports" class="tabs-demo__reports">
 <div bails:id="summary"><p class="tabs-demo__text"><bails:message key="summary-text">Rendered with the page.</bails:message></p></div>
-<div bails:id="report"><p class="tabs-demo__text"><bails:message key="report-text">The report.</bails:message></p></div>
+<div bails:id="report"><p class="tabs-demo__text" bails:id="text">The report.</p></div>
 <div bails:id="live"><p class="tabs-demo__text" bails:id="clock">Live figures.</p>
 <p class="tabs-demo__text"><button type="button" class="ant-button ant-button--secondary ant-button--small" bails:id="refresh"><bails:message key="refresh-clock">Ask the server again</bails:message></button></p></div>
 </div>
