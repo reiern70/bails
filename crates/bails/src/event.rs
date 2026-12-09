@@ -270,6 +270,8 @@ pub struct EventContext<'r> {
     destination: Option<String>,
     keep: bool,
     updates: Vec<String>,
+    /// Where the components added the page lacks go (#409): their paths, the paths they go into and before.
+    places: Vec<(String, String, Option<String>)>,
     focus: Option<String>,
     /// The calls asked for, in order, each with whether it follows the browser to the next page it shows (#63).
     calls: Vec<(Call, bool)>,
@@ -319,6 +321,8 @@ pub(crate) struct Entered {
 /// as the handler gave them, the component to focus and the functions to call, before the updates and after.
 pub(crate) struct Requested {
     pub(crate) updates: Vec<String>,
+    /// Where the components the page lacks go, by their paths: into a path's element, before another's (#409).
+    pub(crate) places: Vec<(String, String, Option<String>)>,
     pub(crate) focus: Option<String>,
     pub(crate) prepended: Vec<Call>,
     pub(crate) calls: Vec<Call>,
@@ -352,6 +356,7 @@ impl<'r> EventContext<'r> {
             destination: None,
             keep: false,
             updates: Vec::new(),
+            places: Vec::new(),
             focus: None,
             calls: Vec::new(),
             prepended: Vec::new(),
@@ -714,6 +719,21 @@ impl<'r> EventContext<'r> {
     pub fn add(&mut self, path: impl AsRef<str>) {
         self.keep = true;
         self.updates.push(path.as_ref().to_owned());
+    }
+
+    /// [Adds](Self::add) the component at `path`, whose element the page may not have yet, as a component the
+    /// handler just made (#409): the browser puts it into the element of the component at `into`, before that of the
+    /// one at `before`, or at its end; one it has is replaced. `into` and `before` name elements whose ids are the
+    /// markup ids of their paths ([`ComponentPath::markup_id`]), which their components write, or the components
+    /// around them write for them. A malformed path is an error of kind [`Internal`](crate::ErrorKind::Internal)
+    /// when the answer is written.
+    pub fn insert(&mut self, path: impl AsRef<str>, into: impl AsRef<str>, before: Option<&str>) {
+        self.add(path.as_ref());
+        self.places.push((
+            path.as_ref().to_owned(),
+            into.as_ref().to_owned(),
+            before.map(str::to_owned),
+        ));
     }
 
     /// Moves the focus to the element of the component at `path` once an Ajax answer is applied, and
@@ -1156,6 +1176,7 @@ impl<'r> EventContext<'r> {
     pub(crate) fn take_requested(&mut self) -> Option<Requested> {
         self.keep.then(|| Requested {
             updates: std::mem::take(&mut self.updates),
+            places: std::mem::take(&mut self.places),
             focus: self.focus.take(),
             prepended: std::mem::take(&mut self.prepended),
             calls: std::mem::take(&mut self.calls)

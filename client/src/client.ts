@@ -1802,8 +1802,12 @@ export class Client {
 			return;
 		}
 		const target = this.#document.getElementById(update.id);
-		const next = target && parse(update.html, update.id, this.#document);
-		if (!target || !next) {
+		if (!target) {
+			this.#place(update);
+			return;
+		}
+		const next = parse(update.html, update.id, this.#document);
+		if (!next) {
 			return;
 		}
 		const added: Element[] = [];
@@ -1817,6 +1821,19 @@ export class Client {
 				this.#publish(Topic.DOM_NODE_ADDED, element);
 			}
 		}
+	}
+
+	/** Puts the element of an update that the page lacks where the update says, if it says (#409). */
+	#place(update: Update): void {
+		const place = update.place;
+		const into = typeof place?.into === 'string' ? this.#document.getElementById(place.into) : null;
+		const next = into && parse(update.html, update.id, this.#document);
+		if (!into || !next) {
+			return;
+		}
+		const before = typeof place?.before === 'string' ? this.#document.getElementById(place.before) : null;
+		into.insertBefore(next, before?.parentElement === into ? before : null);
+		this.#publish(Topic.DOM_NODE_ADDED, next);
 	}
 
 	/** A control keeps its value while the user types into it, or when they changed it after the request went. */

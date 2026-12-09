@@ -372,8 +372,11 @@ if(loading.length===0){return;}
 const timeout=this.options.timeout;let timer;const late=new Promise((resolve)=>{signal.addEventListener('abort',()=>{clearTimeout(timer);resolve();},{once:true});if(timeout>0){timer=setTimeout(()=>{console.error('Bails: the scripts and style sheets of the answer did not load in time');resolve();},timeout);}});await Promise.race([Promise.all(loading),late]);clearTimeout(timer);}
 #leave(){this.#leaving=true;this.#release();this.#stopTimers();this.#push?.close();const dropped=this.#queue;this.#queue=[];this.#busy.showVeil();this.#drop(dropped);}
 #update(update,since){if(typeof update?.id!=='string'||typeof update.html!=='string'){return;}
-const target=this.#document.getElementById(update.id);const next=target&&parse(update.html,update.id,this.#document);if(!target||!next){return;}
+const target=this.#document.getElementById(update.id);if(!target){this.#place(update);return;}
+const next=parse(update.html,update.id,this.#document);if(!next){return;}
 const added=[];morph(target,next,{removing:(element)=>this.#publish(Topic.DOM_NODE_REMOVING,element),added:(element)=>added.push(element),keeps:(control)=>this.#keeps(control,since)});for(const element of added){if(element.isConnected){this.#publish(Topic.DOM_NODE_ADDED,element);}}}
+#place(update){const place=update.place;const into=typeof place?.into==='string'?this.#document.getElementById(place.into):null;const next=into&&parse(update.html,update.id,this.#document);if(!into||!next){return;}
+const before=typeof place?.before==='string'?this.#document.getElementById(place.before):null;into.insertBefore(next,before?.parentElement===into?before:null);this.#publish(Topic.DOM_NODE_ADDED,next);}
 #keeps(control,since){const typing=control===this.#document.activeElement&&isTyped(control);return typing||(this.#edits.get(control)??0)>since;}
 #pageCalls(){const content=meta(this.#document,CALLS_META);if(content===''){return;}
 let calls;try{calls=JSON.parse(content);}catch(error){console.error('Bails: the calls of the page are not JSON',error);return;}

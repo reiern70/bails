@@ -310,6 +310,20 @@ pub struct Update {
     pub id: String,
     /// The element's new outer HTML, with the same id.
     pub html: String,
+    /// Where the element goes when the page has none with its id yet (#409); without it, such an update is dropped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<Place>,
+}
+
+/// Where an update puts an element the page lacks (#409): into the element `into`, before its child `before`, or at
+/// its end when `before` is absent or is not its child.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Place {
+    /// The markup id of the element it goes into.
+    pub into: String,
+    /// The markup id of the element it goes before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
 }
 
 /// A call of a function the application registered with the JavaScript client.

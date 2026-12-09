@@ -1617,6 +1617,9 @@ impl Tester {
                 .check_update(&update.html, &format!("the update of `{}`", update.id));
             if let Some(at) = markup::element(&page.body, &update.id) {
                 page.body.replace_range(at, &update.html);
+            } else if let Some(at) = update.place.as_ref().and_then(|place| placed(&page.body, place)) {
+                // An element the page lacks goes where the answer says (#409), as the client puts it.
+                page.body.insert_str(at, &update.html);
             } else {
                 self.unmatched.push(update.id.clone());
             }
@@ -2560,6 +2563,19 @@ fn with_state(href: &str, state: &str) -> Option<String> {
     let mut pairs: Vec<String> = pairs.into_iter().map(str::to_owned).collect();
     pairs[at] = format!("s={}", utf8_percent_encode(state, QUERY_VALUE));
     Some(format!("{}?{}{}", &href[..query_at], pairs.join("&"), &href[end..]))
+}
+
+/// Where in `html` an element goes that an update puts at `place` (#409): before the element `before` inside the
+/// element `into`, or before the end tag of `into`; `None` when the page has no element `into`.
+fn placed(html: &str, place: &bails::ajax::Place) -> Option<usize> {
+    let into = markup::element(html, &place.into)?;
+    if let Some(before) = place.before.as_deref().and_then(|before| markup::element(html, before))
+        && before.start > into.start
+        && before.end <= into.end
+    {
+        return Some(before.start);
+    }
+    html[..into.end].rfind("</").filter(|end| *end > into.start)
 }
 
 /// Where a redirect from `from` to `location` goes: a path with its query. The tester follows only the

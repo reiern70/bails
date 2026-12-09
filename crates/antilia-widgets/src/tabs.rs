@@ -93,8 +93,9 @@
 //! [title](Tabs::title) can come from the state too, as a document's name, or a count: «Alerts (3)».
 //!
 //! A handler that adds a tab, or changes a title, tells the browser with [`TabsAt`]: [`insert`](TabsAt::insert) puts
-//! the tab's panel at its place and writes the list of tabs again, and [`update_list`](TabsAt::update_list) writes
-//! the list of tabs alone; the panels the browser has stay as they are, with what the user typed in them.
+//! the tab's panel at its place ([`EventContext::insert`](bails::EventContext::insert)) and writes the list of tabs
+//! again, and [`update_list`](TabsAt::update_list) writes the list of tabs alone; the panels the browser has stay as
+//! they are, with what the user typed in them.
 //!
 //! # Lazy tabs
 //!
@@ -130,8 +131,7 @@
 //!   which comes into view.
 //!
 //! It writes no markup of its own: it sets the attributes and classes of the server's elements, and the position of
-//! the menu, makes the empty placeholder an inserted tab's panel takes, and runs under the page's Content Security
-//! Policy (#183). Tabs that are disabled have no event: their
+//! the menu, and runs under the page's Content Security Policy (#183). Tabs that are disabled have no event: their
 //! links are followed, as without JavaScript.
 //!
 //! The button's text, for screen readers and as its title, is the widget text `antilia-tabs-all`
@@ -209,8 +209,8 @@ const OVERFLOW_BUTTON: &str = "antilia-tabs-overflow-button";
 /// The child of the tabs that is their list of tabs, with the menu of all tabs: no template id begins with `-`.
 const LIST: &str = "-list";
 
-/// The function of the module that makes the placeholder of an inserted tab's panel.
-const INSERT_FUNCTION: &str = "antilia.tabs.insert";
+/// What names the element of the tabs' panels, `<tabs' path>:-panels`, into which an inserted tab's panel goes.
+const PANELS: &str = "-panels";
 
 /// The element of the list of tabs.
 static LIST_MARKUP: Markup = Markup::new(
@@ -259,9 +259,13 @@ pub struct Tabs<S, C = ()> {
 
 /// The tabs the server closes, and its handler.
 struct Closer<S> {
-    closable: Box<dyn Fn(&S, &str) -> bool + Send + Sync>,
-    closing: Box<dyn Fn(&mut S, &mut EventContext<'_>, Closing<'_>) + Send + Sync>,
+    closable: Box<Closable<S>>,
+    closing: Box<OnClosing<S>>,
 }
+
+type Closable<S> = dyn Fn(&S, &str) -> bool + Send + Sync;
+
+type OnClosing<S> = dyn Fn(&mut S, &mut EventContext<'_>, Closing<'_>) + Send + Sync;
 
 impl<S> Tabs<S> {
     /// Tabs that keep the key of the tab chosen where `chosen` points in the page state, and in the query parameter
@@ -412,23 +416,21 @@ impl<'a> TabsAt<'a> {
         Self { path }
     }
 
-    /// Tells the browser of the new tab `key`, the `at`-th of those shown from 0: its panel goes there, and the list
-    /// of tabs is written again. The panels the browser has stay as they are.
-    pub fn insert(self, cx: &mut EventContext<'_>, key: &str, at: usize) {
-        let (list, panel) = match (self.part(LIST), self.part(key)) {
-            (Ok(list), Ok(panel)) => (list, panel),
-            (Err(error), _) | (_, Err(error)) => return cx.fail(error),
-        };
-        cx.prepend_call(
-            INSERT_FUNCTION,
-            vec![serde_json::json!({
-                "list": list.markup_id(),
-                "panel": panel.markup_id(),
-                "at": at,
-            })],
-        );
-        cx.add(panel.as_str());
-        cx.add(list.as_str());
+    /// Tells the browser of the new tab `key`, before the tab `before`, or after the others: its panel goes there,
+    /// and the list of tabs is written again. The panels the browser has stay as they are.
+    pub fn insert(self, cx: &mut EventContext<'_>, key: &str, before: Option<&str>) {
+        let before = before.map(|before| self.part(before)).transpose();
+        match (self.part(LIST), self.part(PANELS), self.part(key), before) {
+            (Ok(list), Ok(panels), Ok(panel), Ok(before)) => {
+                cx.insert(
+                    panel.as_str(),
+                    panels.as_str(),
+                    before.as_ref().map(ComponentPath::as_str),
+                );
+                cx.add(list.as_str());
+            }
+            (Err(error), ..) | (_, Err(error), ..) | (.., Err(error), _) | (.., Err(error)) => cx.fail(error),
+        }
     }
 
     /// Tells the browser that tab `key` is gone: its panel and its tab are taken out.
@@ -685,7 +687,7 @@ impl<S, C: Children<S>> Tabs<S, C> {
 
     /// Whether the tabs show tab `key`: a child they have and is visible, or a visible row of a visible list.
     fn shows(&self, key: &str, state: &S) -> bool {
-        let listed = |id: &str| self.listed.iter().any(|list| *list == id);
+        let listed = |id: &str| self.listed.contains(&id);
         if !listed(key)
             && self
                 .children
@@ -737,8 +739,14 @@ impl<S, C: Children<S>> Component<S> for Tabs<S, C> {
         }
         cx.open_tag(markup);
         cx.render_child(LIST, &List { tabs: self, markup }, markup, state)?;
+        let panels = cx
+            .path()
+            .child(PANELS)
+            .map_err(|error| Error::new(ErrorKind::Internal, error.to_string()))?
+            .markup_id();
         cx.out().markup("<div");
         cx.out().attribute("class", &look.classes(&[Part::TABS_PANELS]));
+        cx.out().attribute("id", &panels);
         cx.out().markup(">");
         for tab in shown {
             let key = tab.key.clone();

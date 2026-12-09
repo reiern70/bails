@@ -169,7 +169,7 @@ function buildImporting(names, path, modules) {
 	}
 }
 
-for (const [name, start, end = `${start}\\(bailsAdapter\\(\\)\\);`] of [
+for (const [name, start] of [
 	['autocomplete', 'startAutocompletes'],
 	['button', 'startButtons'],
 	['clipboard', 'startClipboard'],
@@ -182,7 +182,7 @@ for (const [name, start, end = `${start}\\(bailsAdapter\\(\\)\\);`] of [
 	['notifications', 'startNotifications'],
 	['palette', 'startPalettes'],
 	['popover', 'startPopovers'],
-	['tabs', 'startTabs', 'startTabs\\(adapter\\);adapter\\.register\\(INSERT,insert\\);'],
+	['tabs', 'startTabs'],
 	['uploader', 'startUploader']
 ]) {
 	test(`the ${name} module is the module of the vendored @antilia/rendered with Bails' adapter, standing alone`, () => {
@@ -190,7 +190,7 @@ for (const [name, start, end = `${start}\\(bailsAdapter\\(\\)\\);`] of [
 		assert.match(built, new RegExp(`^/\\* The browser side of the widgets of antilia-widgets, built from widgets/src/${name}\\.ts and the modules of @antilia/rendered in widgets/vendor/antilia-rendered-v[^ ]+\\.tgz by widgets/scripts/build\\.mjs\\. Apache-2\\.0\\. \\*/\n`));
 		assert.match(built, /const\{bailsAdapter\}=\(\(\)=>\{/);
 		assert.match(built, new RegExp(`const\\{${start}\\}=\\(\\(\\)=>\\{`));
-		assert.match(built, new RegExp(`${end}\n$`));
+		assert.match(built, new RegExp(`${start}\\(bailsAdapter\\(\\)\\);\n$`));
 		assert.doesNotMatch(built, /window\.Bails\?\./);
 	});
 }
