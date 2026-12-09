@@ -1163,6 +1163,47 @@ async fn the_image_card_is_described_or_given_a_text() {
     tester.assert_text("card:form:title", "What to do with the picture");
 }
 
+#[tokio::test]
+async fn the_wizards_take_the_settings_suggest_a_text_and_start_again_on_cancel() {
+    let mut tester = showcase();
+    tester.start::<WizardPage>(()).await;
+    tester.assert_contains("In place of the title");
+    assert!(tester.element("card:form:own:suggest").is_none());
+    tester
+        .form("card:form")
+        .select("body:way:choice", "caption")
+        .submit_with("next")
+        .await;
+    tester
+        .form("card:form")
+        .fill("body:caption:text", "Hello")
+        .submit_with("own:suggest")
+        .await;
+    tester
+        .assert_text("card:form:title", "A text over the picture")
+        .assert_value("card:form:body:caption:text", "Hills under the sun · 320 × 200 px")
+        .assert_text("card:form:before:crumb:way:link:label", "What to do with the picture");
+    tester.form("card:form").submit_with("cancel").await;
+    assert!(
+        notifications(&tester).contains("The card was cancelled."),
+        "{}",
+        notifications(&tester)
+    );
+    tester.assert_text("card:form:title", "What to do with the picture");
+
+    tester
+        .fire_with("settings:buttons", "change", &[("buttons", "top")])
+        .await;
+    tester.assert_updated("key").assert_updated("card");
+    assert!(
+        tester
+            .element("key")
+            .unwrap()
+            .html()
+            .contains("antilia-wizard-buttons-top")
+    );
+}
+
 /// Whether a notification shown by the last step says `text`.
 fn told(tester: &Tester, text: &str) -> bool {
     shown(tester).iter().any(|shown| shown.contains(text))

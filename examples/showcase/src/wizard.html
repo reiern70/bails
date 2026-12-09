@@ -8,6 +8,10 @@
 <body>
 <bails:extend layout="demo.html">
 <div class="wizard-demo">
+<form bails:id="settings" class="wizard-demo__controls">
+<label class="wizard-demo__control"><bails:message key="buttons-position">Buttons</bails:message> <select bails:id="buttons"></select></label>
+<label class="wizard-demo__control"><bails:message key="trail-position">Steps visited</bails:message> <select bails:id="trail"></select></label>
+</form>
 <div class="wizard-demo__cases">
 <section class="wizard-demo__case">
 <h3 class="wizard-demo__heading"><bails:message key="key-title">A key of mosquitoes</bails:message></h3>
