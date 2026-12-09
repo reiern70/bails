@@ -3050,9 +3050,15 @@ async fn the_json_grid_shows_the_progress_of_its_users_and_takes_their_rows_from
     tester.click("push_rows").await;
     tester.assert_status(StatusCode::OK);
     assert!(told(&tester, "Pushed the rows of this page in reverse order."));
-    tester.receive().await;
     let mut reversed = keys.clone();
     reversed.reverse();
+    // The pushes of the users' progress may come first.
+    for _ in 0..5 {
+        tester.receive().await;
+        if row_keys(&tester, "users:table") == reversed {
+            break;
+        }
+    }
     assert_eq!(
         row_keys(&tester, "users:table"),
         reversed,
