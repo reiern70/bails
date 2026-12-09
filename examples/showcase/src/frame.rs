@@ -5,8 +5,8 @@ use std::marker::PhantomData;
 use antilia_widgets::look::LOOK_ATTRIBUTE;
 use antilia_widgets::theme::BOOTSTRAP_MODE_ATTRIBUTE;
 use antilia_widgets::{
-    Aspect, Dialog, DialogSize, DialogState, Dropdown, Kind, Look, Notifications, Position, Theme, ThemeChoice,
-    ThrottleButton, ThrottleState, bootstrap_mode,
+    Aspect, Dialog, DialogSize, DialogState, Dropdown, Kind, Look, Notifications, PageLoadingVeil, Position, Theme,
+    ThemeChoice, ThrottleButton, ThrottleState, bootstrap_mode,
 };
 use bails::cookie::Cookie;
 use bails::head::{HeadContext, HeadItem, HeadItems};
@@ -188,6 +188,7 @@ macro_rules! frame_view {
             impl Component<$state>,
             impl Component<$state>,
             impl Component<$state>,
+            impl Component<$state>,
             impl Component<$state>
                 + WithChildren<
                     Children = frame_view::RunsWhere<
@@ -220,6 +221,8 @@ pub fn frame<S: Framed>(notifications: Position) -> frame_view!(S) {
 fn framed<S: Framed>(notifications: Position, demo: bool) -> frame_view!(S) {
     FrameView {
         appearance: Appearance,
+        // no click reaches a widget before the modules of the page have started
+        veil: PageLoadingVeil,
         theme: ThemeChoice::updating(
             part(|frame| &frame.theme, |frame| &mut frame.theme),
             themes(),

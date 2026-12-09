@@ -115,6 +115,13 @@ pub(crate) static NOTIFICATIONS_JS: Asset = Asset::new(
     include_bytes!("../modules/notifications.js"),
 );
 
+/// `modules/page-loading-veil.js`: lifts the page's veil once its modules have started (#420).
+pub(crate) static PAGE_LOADING_VEIL_JS: Asset = Asset::new(
+    "widgets/modules/page-loading-veil.js",
+    "text/javascript; charset=utf-8",
+    include_bytes!("../modules/page-loading-veil.js"),
+);
+
 /// `modules/palette.js`: the palettes' choices moved by their buttons, keys and drags, their filter, their pages and the
 /// choice written into their `<select>`s: the module of `@antilia/rendered` with Bails' adapter.
 pub(crate) static PALETTE_JS: Asset = Asset::new(
@@ -177,6 +184,7 @@ pub(crate) static ALL: &[&Asset] = &[
     &FILE_PICKER_JS,
     &MENU_JS,
     &NOTIFICATIONS_JS,
+    &PAGE_LOADING_VEIL_JS,
     &PALETTE_JS,
     &POPOVER_JS,
     &RESIZABLE_JS,

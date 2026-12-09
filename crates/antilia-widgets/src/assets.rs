@@ -20,6 +20,8 @@ assets! {
     style MENU_CSS "menu.css";
     style MOVABLE_COLUMNS_CSS "movable-columns.css";
     style NOTIFICATIONS_CSS "notifications.css";
+    style PAGE_LOADING_VEIL_NOSCRIPT_CSS "page-loading-veil-noscript.css";
+    style PAGE_LOADING_VEIL_CSS "page-loading-veil.css";
     style PALETTE_CSS "palette.css";
     style POPOVER_CSS "popover.css";
     style PROGRESS_BAR_CSS "progress-bar.css";

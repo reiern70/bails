@@ -15,10 +15,11 @@ async fn page(path: &str) -> (Server, Browser, Tab) {
     (server, browser, tab)
 }
 
-/// Waits until the widgets started.
+/// Waits until the widgets started and the veil over the page loading is lifted (#420).
 async fn started(tab: &Tab) {
     tab.wait_for(
         "window.Bails !== undefined && document.readyState === 'complete' && \
+         !document.documentElement.classList.contains('antilia-page-loading') && \
          [...document.querySelectorAll('select.antilia-dropdown-native, input.antilia-datepicker-native, \
          input.antilia-autocomplete-native')]\
          .every((field) => field.getAttribute('aria-hidden') === 'true')",
