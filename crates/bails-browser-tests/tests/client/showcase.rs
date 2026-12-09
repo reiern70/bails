@@ -787,6 +787,37 @@ async fn the_json_grid_copies_a_phone_sorts_and_adds_a_user_in_its_dialog() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_json_grids_search_filters_as_the_user_types_veiling_its_rows_alone() {
+    let (_server, browser, tab) = page("/dynamic-data-table").await;
+    let text = by_path("users:table:crud_search:search:text");
+    tab.wait_for(&format!(
+        "getComputedStyle(document.querySelector({:?})).display === 'none'",
+        by_path("users:table:crud_search:search:find")
+    ))
+    .await;
+    tab.run(
+        "new MutationObserver(() => { \
+           if (document.querySelector('.antilia-crud-veil:not([hidden])')) window.veiled = true; \
+           if (document.querySelector('.bails-veil')) window.pageVeiled = true; \
+         }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden'] })",
+    )
+    .await;
+    tab.type_into(&text, "yusuf").await;
+    tab.wait_for(
+        "(() => { const rows = [...document.querySelectorAll('.antilia-crud-table tr[data-key]')]; \
+           return rows.length > 0 && rows.every((row) => [...row.cells].some((cell) => cell.textContent === 'Yusuf')); })()",
+    )
+    .await;
+    tab.wait_for(&format!(
+        "window.veiled === true && !window.pageVeiled && document.activeElement === document.querySelector({text:?}) \
+         && document.activeElement.value === 'yusuf' && document.querySelector('.antilia-crud-veil').hidden"
+    ))
+    .await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_json_grid_chooses_its_rows_selects_every_user_and_lays_out_its_body_as_its_options_say() {
     let (_server, browser, tab) = page("/dynamic-data-table").await;
     let body = "document.querySelector('.ant-data-table-body')";
@@ -1016,15 +1047,19 @@ async fn the_bean_grids_floating_panel_shows_over_the_page_or_the_table_takes_th
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
-async fn the_master_shows_a_countrys_users_and_the_tables_go_side_by_side() {
+async fn the_master_shows_the_users_of_the_country_selected_and_the_tables_go_side_by_side() {
     let (_server, browser, tab) = page("/master-detail").await;
-    tab.click("[data-dt-action='choose'][aria-label='Show the users in Japan']")
+    tab.wait_for("getComputedStyle(document.querySelector('.master-detail__choose')).display === 'none'")
         .await;
+    tab.click("tr[data-key='JP'] input.ant-data-table-select").await;
     tab.wait_for(
         "document.querySelectorAll('.master-detail__title')[1].textContent === 'Users in Japan' && \
-         document.querySelector(\"[aria-label='Show the users in Japan']\").getAttribute('aria-pressed') === 'true'",
+         document.querySelector(\"tr[data-key='JP'] input.ant-data-table-select\").checked",
     )
     .await;
+    tab.click("tr[data-key='JP'] input.ant-data-table-select").await;
+    tab.wait_for("document.querySelectorAll('.master-detail__title')[1].textContent === 'All users'")
+        .await;
     choose(&tab, "options:layout", "side by side").await;
     tab.wait_for("document.getElementById('bails-tables').classList.contains('master-detail--sideBySide')")
         .await;
