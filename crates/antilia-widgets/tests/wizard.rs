@@ -9,8 +9,8 @@ use antilia_widgets::wizard::{ButtonsPosition, OwnButton, TrailPosition, WizardB
 use antilia_widgets::{WidgetTextsExt, WidgetsExt, Wizard};
 use bails::form::ValidationError;
 use bails::{
-    App, Button, CheckBox, Component, ComponentExt, Container, Form, Label, Mode, Page, PageContext, Result, TextArea,
-    TextField, Texts, lens, template,
+    App, Args, Button, CheckBox, Component, ComponentExt, Container, Form, Label, Mode, Page, PageContext, Result,
+    TextArea, TextField, Texts, lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
@@ -728,6 +728,8 @@ impl Page for TripPage {
                 .buttons(&WizardButton::ALL)
                 .trail(TrailPosition::AboveTitle)
                 .title_level(4)
+                .title_args(|trip: &Trip| Args::new().with("name", trip.name.clone()))
+                .last_when("where", |trip: &Trip| !trip.city.is_empty())
                 .button(
                     "where",
                     OwnButton::new("suggest", |trip: &mut Trip, _| "Lima".clone_into(&mut trip.city))
@@ -765,7 +767,7 @@ async fn trip(javascript: bool) -> Tester {
     let texts = Texts::builder()
         .add(
             "en",
-            "who = Who\nwhere = Where\nwhen = When\ncheck = Check\nsuggest = Suggest a city\n",
+            "who = Who\nwhere = Where { $name } goes\nwhen = When\ncheck = Check\nsuggest = Suggest a city\n",
         )
         .widget_texts(&["en"])
         .build()
@@ -825,6 +827,7 @@ async fn each_button_shows_disabled_where_it_has_nothing_to_do_and_finish_on_the
     assert!(disabled(&tester, "next") && disabled(&tester, "last"));
     assert!(has_button(&tester, "finish"));
     tester.assert_text("wizard:form:before:crumb:who:link:label", "Who");
+    tester.assert_text("wizard:form:before:crumb:where:link:label", "Where Ana goes");
     tester.assert_text("wizard:form:before:crumb:when:link:label", "When");
     tester.assert_text("wizard:form:before:current", "Check");
 }
@@ -844,6 +847,21 @@ async fn last_checks_the_step_shown_alone_and_goes_to_the_last_step() {
     tester.assert_focus("wizard:form:title");
     tester.form("wizard:form").submit_with("previous").await;
     assert_eq!(trip_step(&tester), "when");
+}
+
+#[tokio::test]
+async fn last_waits_on_a_step_for_what_its_condition_asks() {
+    let mut tester = trip(true).await;
+    tester
+        .form("wizard:form")
+        .fill("body:who:name", "Ana")
+        .submit_with("next")
+        .await;
+    assert!(!disabled(&tester, "next") && disabled(&tester, "last"));
+    tester.form("wizard:form").submit_with("own:suggest").await;
+    assert!(!disabled(&tester, "last"));
+    tester.form("wizard:form").submit_with("last").await;
+    assert_eq!(trip_step(&tester), "check");
 }
 
 #[tokio::test]
