@@ -39,6 +39,7 @@ mod state;
 pub(crate) mod template;
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::future::{Future, ready};
 use std::marker::PhantomData;
 
@@ -48,9 +49,9 @@ use bails::markup::Node;
 use bails::push::{PUSH_ATTRIBUTE, PUSH_EVENT, Topic};
 use bails::table::last_page;
 use bails::{
-    Answer, Args, BoxFuture, Component, ComponentPath, Download, EachChild, Error, ErrorKind, Event, EventContext,
-    Head, HtmlWriter, Keyed, Lens, Markup, Model, PageContext, Params, RenderContext, ResourceContext, Result,
-    TrustedHtml, WithChildren,
+    Answer, Args, BoxFuture, Child, Component, ComponentPath, Download, EachChild, Error, ErrorKind, Event,
+    EventContext, Head, HtmlWriter, Keyed, Lens, Markup, Model, PageContext, Params, RenderContext, ResourceContext,
+    Result, TrustedHtml, WithChildren,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -193,6 +194,25 @@ type RowActionsFn<R> = dyn Fn(&R) -> RowActions + Send + Sync;
 
 /// The function that gives the rows the page loaded.
 type RowsFn<S, R> = dyn for<'s> Fn(&'s S) -> &'s TableData<R> + Send + Sync;
+
+/// What builds the component of a cell from its row ([`AntiliaTable::component_cells`]).
+type CellFn<S, R> = dyn Fn(&R) -> Box<dyn Component<S>> + Send + Sync;
+
+/// The columns whose cells are components, with what builds them.
+type CellComponents<S, R> = Vec<(Cow<'static, str>, Box<CellFn<S, R>>)>;
+
+/// The segment of the paths of the components of the cells, `<table>:rows:<key>:<column>`.
+const ROWS_SEGMENT: &str = "rows";
+
+#[bails::template("cells.html")]
+struct CellsView;
+
+/// The element the component of a cell renders in.
+fn cell_markup() -> &'static Markup {
+    <CellsView<()> as bails::Template>::markup()
+        .find("cell")
+        .unwrap_or_else(|| panic!("cells.html has no `cell`"))
+}
 
 /// What a component built on the table adds to it when it renders it: the CRUD panel its actions (#155).
 pub(crate) struct Extras<'a, S> {
@@ -673,6 +693,7 @@ pub struct AntiliaTable<S, R, F, C = ()> {
     arranging: Arranging,
     exports: Vec<Exporting<R, F>>,
     pushed: Option<Topic>,
+    components: CellComponents<S, R>,
 }
 
 impl<S: 'static, R: 'static> AntiliaTable<S, R, ()> {
@@ -697,6 +718,7 @@ impl<S: 'static, R: 'static> AntiliaTable<S, R, ()> {
             arranging: Arranging::default(),
             exports: Vec::new(),
             pushed: None,
+            components: Vec::new(),
         }
     }
 }
@@ -733,6 +755,7 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
             arranging: self.arranging,
             exports: self.exports,
             pushed: self.pushed,
+            components: self.components,
         }
     }
 
@@ -1008,6 +1031,33 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
         self
     }
 
+    /// The same table, whose cells of the column `column` of its HTML are the components `build` builds from their
+    /// rows, rendered on the server, instead of the column's template: a panel with links and buttons, say, which edit
+    /// their row (#541). Each is at `<table>:rows:<row's key>:<column>`, and an event finds its row among those the
+    /// page loaded, as the table's actions do; the rows' keys must be path segments, ASCII letters, digits, `_` and
+    /// `-`. The column still sorts, hides, moves, resizes and exports as its [`Column`] says.
+    pub fn component_cells<B, K>(mut self, column: impl Into<Cow<'static, str>>, build: B) -> Self
+    where
+        B: Fn(&R) -> K + Send + Sync + 'static,
+        K: Component<S> + 'static,
+    {
+        let column = column.into();
+        self.components.retain(|(id, _)| *id != column);
+        self.components.push((
+            column,
+            Box::new(move |row: &R| -> Box<dyn Component<S>> { Box::new(build(row)) }),
+        ));
+        self
+    }
+
+    /// What builds the components of the cells of the column `column`, if they are components.
+    fn component_of(&self, column: &str) -> Option<&CellFn<S, R>> {
+        self.components
+            .iter()
+            .find(|(id, _)| id == column)
+            .map(|(_, build)| build.as_ref())
+    }
+
     /// The table's state in `state`; an internal error when the lens points at nothing.
     fn table<'s>(&self, state: &'s S) -> Result<&'s Kept<F>> {
         self.state.get(state).ok_or_else(missing_state)
@@ -1084,8 +1134,8 @@ impl<S, R, F, C> WithChildren for AntiliaTable<S, R, F, C> {
 /// What a row of a table tells its templates' actions: those left out of it and disabled on it, with their reasons in
 /// the page's language, and the URLs of its links.
 struct RowShown<'a, 'r> {
-    actions: RowActions,
-    reasons: Vec<String>,
+    actions: &'a RowActions,
+    reasons: &'a [String],
     key: &'a str,
     cx: Option<&'a RenderContext<'r>>,
 }
@@ -1975,7 +2025,7 @@ where
             out.markup("</colgroup><tbody>");
         }
         let order = kept.selection().map_or(&[][..], TableState::order);
-        self.rows(id, cells, data, order, &selected, look, cx)?;
+        self.rows(id, cells, data, order, &selected, look, state, cx)?;
         if data.has_more() {
             let more = cx.text("antilia-table-more")?;
             let url = enabled.then(|| cx.link_url(&link_event(MORE_ACTION, None)));
@@ -2394,13 +2444,18 @@ where
         order: &[String],
         selected: &dyn Fn(&R) -> bool,
         look: &Look,
+        state: &S,
         cx: &mut RenderContext<'_>,
     ) -> Result<()> {
         let select_row = cx.text("antilia-table-select-row")?;
         let enabled = cx.is_enabled();
         let mut body = HtmlWriter::new();
+        let mut keys = HashSet::new();
         for (index, row) in ordered(data.rows(), order).into_iter().enumerate() {
             let key = row.key().to_string();
+            if !self.components.is_empty() {
+                checked_key(&key, &mut keys)?;
+            }
             let number = data
                 .first()
                 .saturating_add(u64::try_from(index).unwrap_or(u64::MAX))
@@ -2415,12 +2470,6 @@ where
                     cx.text(reason)?
                 });
             }
-            let shown = RowShown {
-                actions,
-                reasons,
-                key: &key,
-                cx: enabled.then_some(&*cx),
-            };
             let values = serde_json::to_value(row).map_err(|error| {
                 Error::new(
                     ErrorKind::Internal,
@@ -2476,16 +2525,151 @@ where
                         write_bar(&mut body, look, &ProgressOptions::new(value));
                         body.markup("</div>");
                     }
-                    None => {
-                        let template = cells.template.write(&shown);
-                        body.trusted(&TrustedHtml::trust(fill(&template, &values, &meta)));
-                    }
+                    None => match cells
+                        .header
+                        .and_then(|(markup, _)| Some((markup.id(), self.component_of(markup.id())?)))
+                    {
+                        Some((column, build)) => {
+                            cx.out()
+                                .trusted(&TrustedHtml::trust(std::mem::take(&mut body).into_string()));
+                            let cell = build(row);
+                            let row_cell = Via {
+                                id: column,
+                                inner: cell.as_ref(),
+                            };
+                            let row = Via {
+                                id: &key,
+                                inner: &row_cell,
+                            };
+                            cx.render_child(ROWS_SEGMENT, &row, cell_markup(), state)?;
+                        }
+                        None => {
+                            let shown = RowShown {
+                                actions: &actions,
+                                reasons: &reasons,
+                                key: &key,
+                                cx: enabled.then_some(&*cx),
+                            };
+                            let template = cells.template.write(&shown);
+                            body.trusted(&TrustedHtml::trust(fill(&template, &values, &meta)));
+                        }
+                    },
                 }
                 body.markup("</td>");
             }
             body.markup("</tr>");
         }
         cx.out().trusted(&TrustedHtml::trust(body.into_string()));
+        Ok(())
+    }
+}
+
+/// Refuses the key of a row whose cells are components that is no path segment, or that the page shows twice.
+fn checked_key(key: &str, seen: &mut HashSet<String>) -> Result<()> {
+    let problem = if !ComponentPath::is_valid_segment(key) {
+        "is no path segment (ASCII letters, digits, `_` and `-`)"
+    } else if !seen.insert(key.to_owned()) {
+        "comes twice on the page"
+    } else {
+        return Ok(());
+    };
+    Err(Error::new(
+        ErrorKind::Internal,
+        format!("the key `{key}` of a row of a table whose cells are components {problem}"),
+    ))
+}
+
+/// A step of the path of a cell's component, `rows` or the row's key, which renders the next as its child `id` and
+/// writes nothing of its own.
+struct Via<'a, S> {
+    id: &'a str,
+    inner: &'a dyn Component<S>,
+}
+
+impl<S> Component<S> for Via<'_, S> {
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        cx.render_child(self.id, self.inner, markup, state)
+    }
+}
+
+/// The rows of a table whose cells are components, each at its key, where an event finds them among those the page
+/// loaded.
+struct CellRows<'a, S, R, F, C>(&'a AntiliaTable<S, R, F, C>);
+
+impl<S, R, F, C> CellRows<'_, S, R, F, C> {
+    fn row(&self, row: &R) -> Box<CellRow<'_, S, R, F, C>>
+    where
+        R: Clone,
+    {
+        Box::new(CellRow {
+            table: self.0,
+            row: row.clone(),
+        })
+    }
+}
+
+impl<S, R, F, C> Component<S> for CellRows<'_, S, R, F, C>
+where
+    S: Send + Sync,
+    R: Keyed + Serialize + Clone + Send + Sync,
+    F: 'static,
+    C: EachChild<Column<R>> + Send + Sync,
+{
+    /// The table renders the cells.
+    fn render(&self, _markup: &Markup, _state: &S, _cx: &mut RenderContext<'_>) -> Result<()> {
+        Ok(())
+    }
+
+    fn child<'b>(&'b self, _markup: &'b Markup, state: &S, id: &str) -> Option<Child<'b, S>> {
+        let row = (self.0.rows)(state).find(id)?;
+        Some(Child::owned(self.row(row), cell_markup()))
+    }
+
+    fn for_each_child(
+        &self,
+        _markup: &Markup,
+        state: &S,
+        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
+    ) -> Result<()> {
+        for row in (self.0.rows)(state).rows() {
+            visit(&row.key().to_string(), Child::owned(self.row(row), cell_markup()))?;
+        }
+        Ok(())
+    }
+}
+
+/// A row of a table whose cells are components, with the component of each of those cells.
+struct CellRow<'a, S, R, F, C> {
+    table: &'a AntiliaTable<S, R, F, C>,
+    row: R,
+}
+
+impl<S, R, F, C> Component<S> for CellRow<'_, S, R, F, C>
+where
+    S: Send + Sync,
+    R: Keyed + Serialize + Clone + Send + Sync,
+    F: 'static,
+    C: EachChild<Column<R>> + Send + Sync,
+{
+    /// The table renders the cells.
+    fn render(&self, _markup: &Markup, _state: &S, _cx: &mut RenderContext<'_>) -> Result<()> {
+        Ok(())
+    }
+
+    fn child<'b>(&'b self, _markup: &'b Markup, _state: &S, id: &str) -> Option<Child<'b, S>> {
+        let build = self.table.component_of(id)?;
+        Some(Child::owned(build(&self.row), cell_markup()))
+    }
+
+    fn for_each_child(
+        &self,
+        _markup: &Markup,
+        _state: &S,
+        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
+    ) -> Result<()> {
+        for (id, build) in &self.table.components {
+            visit(id, Child::owned(build(&self.row), cell_markup()))?;
+        }
         Ok(())
     }
 }
@@ -2604,6 +2788,24 @@ where
     /// The table renders itself again when its rows sort or turn (#140).
     fn has_markup_id(&self) -> bool {
         true
+    }
+
+    /// The components of the cells, at `rows:<key>:<column>` ([`component_cells`](Self::component_cells)).
+    fn child<'a>(&'a self, _markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
+        (id == ROWS_SEGMENT && !self.components.is_empty())
+            .then(|| Child::owned(Box::new(CellRows(self)), cell_markup()))
+    }
+
+    fn for_each_child(
+        &self,
+        _markup: &Markup,
+        _state: &S,
+        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
+    ) -> Result<()> {
+        if self.components.is_empty() {
+            return Ok(());
+        }
+        visit(ROWS_SEGMENT, Child::owned(Box::new(CellRows(self)), cell_markup()))
     }
 
     fn on_event<'a>(
