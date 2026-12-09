@@ -1,10 +1,11 @@
 use bails::markup::ElementKind;
 use bails::{Component, Error, ErrorKind, Head, Markup, Model, RenderContext, Result};
 
-use super::RichTextPolicy;
+use super::{HtmlSanitizer, RichTextPolicy};
 use crate::assets;
 
-/// A saved rich text shown as a page shows it, cleaned by its policy each time, drawn by Advanced Widgets' style sheet.
+/// A saved rich text shown as a page shows it, cleaned by its sanitizer each time, drawn by Advanced Widgets' style
+/// sheet.
 ///
 /// ```
 /// use antilia_widgets::rich_text::{RichTextPolicy, RichTextView};
@@ -16,21 +17,22 @@ use crate::assets;
 /// let view = RichTextView::new(|article: &Article| article.body.clone(), RichTextPolicy::all());
 /// # let _ = view;
 /// ```
-pub struct RichTextView<M> {
+pub struct RichTextView<M, Z = RichTextPolicy> {
     html: M,
-    policy: RichTextPolicy,
+    sanitizer: Z,
 }
 
-impl<M> RichTextView<M> {
-    /// A view of the HTML `html` reads from the page state, cleaned by `policy`.
-    pub fn new(html: M, policy: RichTextPolicy) -> Self {
-        Self { html, policy }
+impl<M, Z> RichTextView<M, Z> {
+    /// A view of the HTML `html` reads from the page state, cleaned by `sanitizer`.
+    pub fn new(html: M, sanitizer: Z) -> Self {
+        Self { html, sanitizer }
     }
 }
 
-impl<S, M> Component<S> for RichTextView<M>
+impl<S, M, Z> Component<S> for RichTextView<M, Z>
 where
     M: Model<S, Value = String>,
+    Z: HtmlSanitizer,
 {
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let holds = markup
@@ -45,7 +47,7 @@ where
                 ),
             ));
         }
-        let cleaned = self.policy.clean(&self.html.get(state));
+        let cleaned = self.sanitizer.clean(&self.html.get(state));
         cx.append_attribute("class", "antilia-rich-text-view", " ");
         cx.open_tag(markup);
         cx.out().trusted(&cleaned.html.trusted());
@@ -60,10 +62,8 @@ where
     }
 }
 
-impl<M> std::fmt::Debug for RichTextView<M> {
+impl<M, Z> std::fmt::Debug for RichTextView<M, Z> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RichTextView")
-            .field("policy", &self.policy)
-            .finish_non_exhaustive()
+        f.debug_struct("RichTextView").finish_non_exhaustive()
     }
 }

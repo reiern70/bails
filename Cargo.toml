@@ -25,6 +25,8 @@ frameworks = { path = "examples/frameworks" }
 # The bar on top of every example the site serves, and the look a visitor chose for all of them (#222).
 site-bar = { path = "examples/site-bar" }
 axum = "0.8"
+# A sanitizer of the rich text on another library, chosen by a feature of antilia-widgets (#422).
+ammonia = "4"
 base64 = "0.23"
 bytes = "1"
 chacha20poly1305 = "0.11"

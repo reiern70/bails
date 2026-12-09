@@ -1,6 +1,8 @@
 //! Advanced Widgets' rich text: its features, the cleaning of their HTML on the server, and the view of a saved text
 //! (#422).
 
+#[cfg(feature = "ammonia")]
+mod ammonia_sanitizer;
 mod clean;
 mod view;
 
@@ -8,7 +10,9 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-pub use clean::{CleanHtml, Cleaned, CleaningReport, HtmlPolicy, Values, is_safe_url, is_site_url};
+#[cfg(feature = "ammonia")]
+pub use ammonia_sanitizer::AmmoniaSanitizer;
+pub use clean::{CleanHtml, Cleaned, CleaningReport, HtmlPolicy, HtmlSanitizer, Values, is_safe_url, is_site_url};
 pub use view::RichTextView;
 
 /// What a rich text holds, each feature with the HTML it writes.
@@ -446,6 +450,12 @@ impl RichTextPolicy {
     /// Cleans `html` by its policy.
     pub fn clean(&self, html: &str) -> Cleaned {
         self.html().clean(html)
+    }
+}
+
+impl HtmlSanitizer for RichTextPolicy {
+    fn clean(&self, html: &str) -> Cleaned {
+        RichTextPolicy::clean(self, html)
     }
 }
 

@@ -36,6 +36,10 @@ jobs:
       - run: scripts/check-layers.sh
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+      # The rich text's sanitizer on ammonia, a feature off by default (#422).
+      - run: cargo clippy -p antilia-widgets --all-targets --features ammonia --locked -- -D warnings
+      - run: cargo test -p antilia-widgets --features ammonia --locked --test rich_text
+      - run: cargo test -p antilia-widgets --features ammonia --locked --doc rich_text
       - run: cargo doc --workspace --no-deps --locked
         env:
           RUSTDOCFLAGS: -D warnings

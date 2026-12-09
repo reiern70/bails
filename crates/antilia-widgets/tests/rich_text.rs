@@ -1,9 +1,13 @@
 //! The rich text's HTML cleaned on the server by a policy of its features (#422): what the editor writes kept as it is,
 //! anything else taken away and told, links and images only to safe addresses, and a saved text shown by its view.
 
-use antilia_widgets::rich_text::{HtmlPolicy, RichTextBackground, RichTextColor, Values, is_safe_url, is_site_url};
-use antilia_widgets::{RichTextFeature, RichTextPolicy, RichTextView, WidgetsExt};
-use bails::{App, Component, Mode, Page, PageContext, Result, template};
+use std::sync::Arc;
+
+use antilia_widgets::rich_text::{
+    CleanHtml, Cleaned, CleaningReport, HtmlPolicy, RichTextBackground, RichTextColor, Values, is_safe_url, is_site_url,
+};
+use antilia_widgets::{HtmlSanitizer, RichTextFeature, RichTextPolicy, RichTextView, WidgetsExt};
+use bails::{App, Component, HtmlWriter, Mode, Page, PageContext, Result, template};
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
 
@@ -284,6 +288,35 @@ fn features_tell_whether_markdown_writes_them() {
     );
 }
 
+/// A sanitizer of the application's own, as an adapter of another library would be: it keeps text alone.
+struct TextOnly;
+
+impl HtmlSanitizer for TextOnly {
+    fn clean(&self, html: &str) -> Cleaned {
+        let mut out = HtmlWriter::new();
+        out.text(html);
+        let mut report = CleaningReport::default();
+        if html.contains('<') {
+            report.add_element("any");
+        }
+        Cleaned {
+            html: CleanHtml::trust(out.into_string()),
+            report,
+        }
+    }
+}
+
+#[test]
+fn a_sanitizer_of_its_own_stands_where_the_policy_does() {
+    let sanitizers: [Arc<dyn HtmlSanitizer>; 2] = [Arc::new(TextOnly), Arc::new(RichTextPolicy::of([]))];
+    let cleaned: Vec<Cleaned> = sanitizers.iter().map(|sanitizer| sanitizer.clean("<b>x</b>")).collect();
+    assert_eq!(cleaned[0].html.as_str(), "&lt;b&gt;x&lt;/b&gt;");
+    assert_eq!(cleaned[0].report.names(), ["<any>"]);
+    assert_eq!(cleaned[1].html.as_str(), "x");
+    assert_eq!(cleaned[1].report.names(), ["<b>"]);
+    assert_eq!(Box::new(HtmlPolicy::new()).clean("<p>y</p>").html.as_str(), "y");
+}
+
 #[template("templates/rich_text.html")]
 struct ArticleView;
 
@@ -313,6 +346,10 @@ impl Page for ArticlePage {
                 |article: &Article| article.notes.clone(),
                 RichTextPolicy::of([RichTextFeature::Italic]),
             ),
+            plain: RichTextView::new(
+                |article: &Article| article.notes.clone(),
+                Arc::new(TextOnly) as Arc<dyn HtmlSanitizer>,
+            ),
         })
     }
 }
@@ -337,7 +374,92 @@ async fn the_view_shows_the_saved_text_cleaned_with_the_style_sheet() {
         html.contains(r#"class="antilia-rich-text-view" bails:path="notes">Notes<p>a <i>b</i></p></div>"#),
         "{html}"
     );
+    assert!(
+        html.contains(
+            r#"bails:path="plain">&lt;h1&gt;Notes&lt;/h1&gt;&lt;p&gt;a &lt;i&gt;b&lt;/i&gt;&lt;/p&gt;</section>"#
+        ),
+        "{html}"
+    );
     for asset in ["rich-text-editor", "themes"] {
         assert!(html.contains(&format!("/_bails/widgets/{asset}-")), "{asset} in {html}");
+    }
+}
+
+/// The same policy on ammonia, with the feature `ammonia`.
+#[cfg(feature = "ammonia")]
+mod on_ammonia {
+    use antilia_widgets::rich_text::AmmoniaSanitizer;
+
+    use super::*;
+
+    #[test]
+    fn what_the_editor_writes_passes_as_ours_would_write_it() {
+        let cleaned = AmmoniaSanitizer::from(&RichTextPolicy::all()).clean(ARTICLE);
+        assert!(cleaned.report.is_empty(), "{}", cleaned.report);
+        let ours = RichTextPolicy::all().clean(cleaned.html.as_str());
+        // ammonia writes the type it sets last.
+        let ours = ours.html.as_str().replace(
+            r#"<input checked="checked" type="checkbox">"#,
+            r#"<input type="checkbox" checked="checked">"#,
+        );
+        assert_eq!(ours, ARTICLE);
+    }
+
+    #[test]
+    fn what_runs_goes_and_is_told() {
+        let cleaned = AmmoniaSanitizer::from(&RichTextPolicy::all()).clean(concat!(
+            r#"<p onclick="steal()">Hi<script>alert(1)</script><style>p{}</style></p>"#,
+            r#"<iframe src="https://evil.example"><p>inside</p></iframe><template><p>later</p></template>"#,
+            r#"<form action="/steal"><p>kept <font color="red">text</font></p></form><!-- a comment -->"#,
+            r#"<a href="javascript:alert(1)">a</a><a href=" JAVASCRIPT:alert(1)">b</a><a href="/x" rel="opener">c</a>"#,
+            r#"<img src="https://tracker.example/p.gif"><img src="/a.png"><input type="text" value="x">"#,
+            r#"<span class="evil antilia-color-red">d</span><span class="antilia-color-red">e</span>"#,
+        ));
+        assert_eq!(
+            cleaned.html.as_str(),
+            concat!(
+                r#"<p>Hi</p><p>kept text</p><a rel="noopener noreferrer nofollow">a</a>"#,
+                r#"<a rel="noopener noreferrer nofollow">b</a><a href="/x" rel="noopener noreferrer nofollow">c</a>"#,
+                r#"<img><img src="/a.png"><input type="checkbox"><span>d</span>"#,
+                r#"<span class="antilia-color-red">e</span>"#,
+            )
+        );
+        for element in ["script", "style", "iframe", "template", "form", "font"] {
+            assert!(
+                cleaned.report.elements().contains_key(element),
+                "{element} in {}",
+                cleaned.report
+            );
+        }
+        for attribute in ["onclick", "href", "src", "class", "value", "action", "color"] {
+            assert!(
+                cleaned.report.attributes().contains_key(attribute),
+                "{attribute} in {}",
+                cleaned.report
+            );
+        }
+        assert!(!cleaned.report.attributes().contains_key("rel"));
+    }
+
+    #[test]
+    fn a_builder_of_the_application_s_own_cleans_its_way() {
+        let mut builder = ammonia::Builder::default();
+        builder.rm_tags(["b"]);
+        let cleaned = AmmoniaSanitizer::new(builder).clean("<p><b>x</b><i>y</i></p>");
+        assert_eq!(cleaned.html.as_str(), "<p>x<i>y</i></p>");
+        assert_eq!(cleaned.report.names(), ["<b>"]);
+    }
+
+    #[test]
+    fn a_text_nested_too_deep_keeps_its_words() {
+        let depth = 2_000;
+        let html = format!("{}deep{}", "<blockquote>".repeat(depth), "</blockquote>".repeat(depth));
+        assert!(
+            AmmoniaSanitizer::from(&RichTextPolicy::all())
+                .clean(&html)
+                .html
+                .as_str()
+                .contains("deep")
+        );
     }
 }

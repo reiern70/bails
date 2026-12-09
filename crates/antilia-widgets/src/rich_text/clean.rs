@@ -2,13 +2,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::sync::Arc;
 
 use bails::{HtmlWriter, TrustedHtml};
 use scraper::{ElementRef, Html, Node};
 use serde::{Deserialize, Serialize};
 
 /// Elements whose content goes with them: what runs, styles, embeds or is no text of the page.
-const DROPPED_WITH_CONTENT: &[&str] = &[
+pub(super) const DROPPED_WITH_CONTENT: &[&str] = &[
     "applet",
     "audio",
     "base",
@@ -47,6 +48,31 @@ const MAX_DEPTH: usize = 128;
 const MAX_NAMES: usize = 32;
 const MAX_NAME: usize = 40;
 
+/// What cleans HTML a user wrote before a page shows it: [`HtmlPolicy`], [`RichTextPolicy`](super::RichTextPolicy), or
+/// a sanitizer of the application's own on another library.
+pub trait HtmlSanitizer: Send + Sync {
+    /// Cleans `html`, a fragment of a body, telling what it took away.
+    fn clean(&self, html: &str) -> Cleaned;
+}
+
+impl<T: HtmlSanitizer + ?Sized> HtmlSanitizer for Arc<T> {
+    fn clean(&self, html: &str) -> Cleaned {
+        (**self).clean(html)
+    }
+}
+
+impl<T: HtmlSanitizer + ?Sized> HtmlSanitizer for Box<T> {
+    fn clean(&self, html: &str) -> Cleaned {
+        (**self).clean(html)
+    }
+}
+
+impl HtmlSanitizer for HtmlPolicy {
+    fn clean(&self, html: &str) -> Cleaned {
+        HtmlPolicy::clean(self, html)
+    }
+}
+
 /// The values an attribute of an allowed element may take; a value passes when one rule of its attribute allows it.
 #[derive(Clone, Debug)]
 pub enum Values {
@@ -65,10 +91,10 @@ pub enum Values {
 /// What a cleaning keeps: elements, each with the attributes and values it keeps.
 #[derive(Clone, Debug, Default)]
 pub struct HtmlPolicy {
-    elements: BTreeSet<&'static str>,
-    attributes: BTreeMap<&'static str, Vec<(&'static str, Values)>>,
-    required: BTreeMap<&'static str, &'static str>,
-    link_rel: Option<&'static str>,
+    pub(super) elements: BTreeSet<&'static str>,
+    pub(super) attributes: BTreeMap<&'static str, Vec<(&'static str, Values)>>,
+    pub(super) required: BTreeMap<&'static str, &'static str>,
+    pub(super) link_rel: Option<&'static str>,
     other_sites: bool,
 }
 
@@ -134,7 +160,7 @@ impl HtmlPolicy {
     }
 
     /// The name of `attribute` of `element` when `value` passes, as the policy spells it.
-    fn passes(&self, element: &str, attribute: &str, value: &str) -> Option<&'static str> {
+    pub(super) fn passes(&self, element: &str, attribute: &str, value: &str) -> Option<&'static str> {
         self.attributes
             .get(element)?
             .iter()
@@ -178,21 +204,21 @@ impl Cleaning<'_> {
     fn element(&mut self, element: ElementRef<'_>, depth: usize) {
         let name = element.value().name();
         if DROPPED_WITH_CONTENT.contains(&name) {
-            self.report.element(name);
+            self.report.add_element(name);
             return;
         }
         if depth > MAX_DEPTH {
             for node in element.descendants() {
                 match node.value() {
                     Node::Text(text) => self.out.text(text),
-                    Node::Element(inner) => self.report.element(inner.name()),
+                    Node::Element(inner) => self.report.add_element(inner.name()),
                     _ => {}
                 }
             }
             return;
         }
         let Some(&tag) = self.policy.elements.get(name) else {
-            self.report.element(name);
+            self.report.add_element(name);
             self.children(element, depth);
             return;
         };
@@ -204,13 +230,13 @@ impl Cleaning<'_> {
             }
             match self.policy.passes(tag, attribute, value) {
                 Some(attribute) => kept.push((attribute, value)),
-                None => self.report.attribute(attribute),
+                None => self.report.add_attribute(attribute),
             }
         }
         if let Some(required) = self.policy.required.get(tag)
             && !kept.iter().any(|(attribute, _)| attribute == required)
         {
-            self.report.element(name);
+            self.report.add_element(name);
             self.children(element, depth);
             return;
         }
@@ -241,11 +267,16 @@ impl Cleaning<'_> {
     }
 }
 
-/// HTML a policy cleaned, which a page shows as it is.
+/// HTML a sanitizer cleaned, which a page shows as it is.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CleanHtml(String);
 
 impl CleanHtml {
+    /// Marks `html` as cleaned. A sanitizer of its own answers for it holding nothing that runs or loads unasked.
+    pub fn trust(html: impl Into<String>) -> Self {
+        Self(html.into())
+    }
+
     /// The HTML.
     pub fn as_str(&self) -> &str {
         &self.0
@@ -256,8 +287,7 @@ impl CleanHtml {
         self.0
     }
 
-    /// The HTML to write into a page: the cleaning wrote every element and attribute from its policy, and escaped
-    /// every text and value.
+    /// The HTML to write into a page, as its sanitizer vouches for it.
     pub fn trusted(&self) -> TrustedHtml {
         TrustedHtml::trust(self.0.as_str())
     }
@@ -310,11 +340,13 @@ impl CleaningReport {
             .collect()
     }
 
-    fn element(&mut self, name: &str) {
+    /// Tells an element `name` taken away.
+    pub fn add_element(&mut self, name: &str) {
         Self::count(&mut self.elements, name);
     }
 
-    fn attribute(&mut self, name: &str) {
+    /// Tells an attribute `name` taken away.
+    pub fn add_attribute(&mut self, name: &str) {
         Self::count(&mut self.attributes, name);
     }
 
