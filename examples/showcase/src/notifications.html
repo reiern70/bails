@@ -14,11 +14,13 @@
 <label><bails:message key="notifications-type">Type</bails:message> <select bails:id="kind"></select></label>
 <label><bails:message key="notifications-title">Title</bails:message> <input type="text" bails:id="title"></label>
 <label class="notifications-demo__wide"><bails:message key="notifications-message">Message</bails:message> <textarea bails:id="message" rows="2"></textarea></label>
+<label class="notifications-demo__check"><input type="checkbox" bails:id="markup"> <bails:message key="notifications-markup">Show the message in the page's own markup</bails:message></label>
 <label><bails:message key="notifications-position">Position</bails:message> <select bails:id="position"></select></label>
 <label><bails:message key="notifications-timeout">Timeout</bails:message> <select bails:id="timeout"></select></label>
 <div class="notifications-demo__buttons">
 <button bails:id="show" class="notifications-demo__show ant-button ant-button--primary ant-button--medium"><bails:message key="notifications-show">Show</bails:message></button>
 <button bails:id="show_after_redirect" class="notifications-demo__show-after-redirect ant-button"><bails:message key="notifications-show-after-redirect">Show after a redirect</bails:message></button>
+<button bails:id="close_all" class="notifications-demo__close-all ant-button"><bails:message key="notifications-close-all">Close all</bails:message></button>
 </div>
 </form>
 </section>

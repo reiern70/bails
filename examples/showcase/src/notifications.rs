@@ -4,8 +4,10 @@ use std::time::Duration;
 
 use antilia_widgets::{Dropdown, Notification, NotifyExt, Position};
 use bails::form::Level;
+use bails::html::{HtmlWriter, TrustedHtml};
 use bails::{
-    Args, Button, Component, ComponentExt, EventContext, Form, Page, PageContext, Result, TextArea, TextField, template,
+    Args, Button, CheckBox, Component, ComponentExt, EventContext, Form, Page, PageContext, Result, TextArea,
+    TextField, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -15,7 +17,8 @@ use crate::frame::{Frame, Framed, demo, text, text_with};
 #[template("notifications.html")]
 struct NotificationsView;
 
-const KINDS: [&str; 4] = ["success", "error", "warning", "info"];
+/// The levels, and the page's own kind, the note of the frame's notifications.
+const KINDS: [&str; 5] = ["success", "error", "warning", "info", "note"];
 
 const POSITIONS: [Position; 6] = [
     Position::TopLeft,
@@ -34,6 +37,8 @@ pub struct Toasts {
     pub kind: String,
     pub title: String,
     pub message: String,
+    /// The message is shown in the page's own markup.
+    pub markup: bool,
     pub position: Position,
     pub timeout: i64,
     pub name: String,
@@ -50,14 +55,31 @@ impl Framed for Toasts {
 }
 
 impl Toasts {
-    fn notification(&self) -> Notification {
+    /// The notification the form says; of the message in the page's own markup when `markup`, which only the Ajax
+    /// answer that keeps the page shows: a redirect, or a page loaded anew, shows it as text (#278).
+    fn notification(&self, markup: bool) -> Notification {
         let level = match self.kind.as_str() {
             "error" => Level::Error,
             "warning" => Level::Warning,
-            "info" => Level::Info,
+            "info" | "note" => Level::Info,
             _ => Level::Success,
         };
-        let notification = Notification::new(level, self.message.clone()).title(self.title.clone());
+        let notification = if markup && self.markup {
+            // The page's markup, the message in it as text: what a user typed is never markup.
+            let mut html = HtmlWriter::new();
+            html.markup("<strong>");
+            html.text(&self.message);
+            html.markup("</strong>");
+            Notification::markup(level, TrustedHtml::trust(html.into_string()))
+        } else {
+            Notification::new(level, self.message.clone())
+        };
+        let notification = notification.title(self.title.clone());
+        let notification = if self.kind == "note" {
+            notification.kind("note")
+        } else {
+            notification
+        };
         match u64::try_from(self.timeout) {
             Ok(millis) => notification.timeout(Duration::from_millis(millis)),
             Err(_) => notification,
@@ -97,6 +119,7 @@ impl Page for NotificationsPage {
                 .required(),
                 title: TextField::new(bails::lens!(Toasts => title)).max_length(100),
                 message: TextArea::new(bails::lens!(Toasts => message)).max_length(1000),
+                markup: CheckBox::new(bails::lens!(Toasts => markup)),
                 position: Dropdown::new(bails::lens!(Toasts => position), |_: &Toasts| POSITIONS.to_vec())
                     .renderer((
                         |position: &Position| position.name().to_owned(),
@@ -111,11 +134,12 @@ impl Page for NotificationsPage {
                     .required(),
                 show: Button::new(show),
                 show_after_redirect: Button::new(|toasts: &mut Toasts, cx: &mut EventContext<'_>| {
-                    cx.notify_with(toasts.notification());
+                    cx.notify_with(toasts.notification(false));
                     if let Err(error) = cx.redirect::<NotificationsPage>(()) {
                         cx.fail(error);
                     }
                 }),
+                close_all: Button::new(|_: &mut Toasts, cx: &mut EventContext<'_>| cx.close_notifications()),
             })
             .with_markup_id(),
             save_form: Form::new(notifications_view::SaveForm {
@@ -139,8 +163,9 @@ impl Page for NotificationsPage {
 
 /// Shows the notification by Ajax; the page loads anew in its position when that changed (#461).
 fn show(toasts: &mut Toasts, cx: &mut EventContext<'_>) {
-    cx.notify_with(toasts.notification());
-    if toasts.frame.notifications != toasts.position {
+    let moved = toasts.frame.notifications != toasts.position;
+    cx.notify_with(toasts.notification(!moved));
+    if moved {
         toasts.frame.notifications = toasts.position;
         cx.add("");
     }
