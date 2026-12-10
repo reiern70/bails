@@ -3085,15 +3085,27 @@ async fn the_json_grids_columns_are_chosen_moved_resized_kept_in_the_session_and
     assert_eq!(grid_headers(&tester), arranged, "kept in the session");
 
     tester
-        .fire_with("options:proportions", "change", &[("proportions", "proportions-set")])
+        .fire_with(
+            "options:settings:proportions",
+            "change",
+            &[("settings:proportions", "proportions-set")],
+        )
         .await;
     tester.assert_contains("data-dt-width=\"4.7059%\"");
     tester
-        .fire_with("options:resize", "change", &[("resize", "resize-fit")])
+        .fire_with(
+            "options:settings:resize",
+            "change",
+            &[("settings:resize", "resize-fit")],
+        )
         .await;
     tester.assert_contains("data-dt-resize=\"fit\"");
     tester
-        .fire_with("options:resize", "change", &[("resize", "resize-none")])
+        .fire_with(
+            "options:settings:resize",
+            "change",
+            &[("settings:resize", "resize-none")],
+        )
         .await;
     tester
         .assert_not_contains("data-dt-resize")
@@ -3188,7 +3200,11 @@ async fn the_json_grids_options_place_its_navigation_and_choose_its_selection_an
     assert_eq!(tester.html().matches("ant-data-table-page-size").count(), 1);
 
     tester
-        .fire_with("options:navigation", "change", &[("navigation", "both")])
+        .fire_with(
+            "options:settings:navigation",
+            "change",
+            &[("settings:navigation", "both")],
+        )
         .await;
     tester.assert_status(StatusCode::OK).assert_updated("users");
     assert_eq!(tester.html().matches("ant-data-table-page-size").count(), 2);
@@ -3197,39 +3213,61 @@ async fn the_json_grids_options_place_its_navigation_and_choose_its_selection_an
     grid_act(&mut tester, "_antilia-select", &first).await;
     tester.assert_contains("1 selected</span>");
     tester
-        .fire_with("options:count", "change", &[("count", "count-hidden")])
+        .fire_with(
+            "options:settings:count",
+            "change",
+            &[("settings:count", "count-hidden")],
+        )
         .await;
     tester.assert_not_contains("ant-data-table-selection-count");
     tester
-        .fire_with("options:selection", "change", &[("selection", "none")])
+        .fire_with(
+            "options:settings:selection",
+            "change",
+            &[("settings:selection", "none")],
+        )
         .await;
     tester.assert_not_contains("ant-data-table-selection\"");
     tester
-        .fire_with("options:selection", "change", &[("selection", "one")])
+        .fire_with("options:settings:selection", "change", &[("settings:selection", "one")])
         .await;
     tester
-        .fire_with("options:count", "change", &[("count", "count-shown")])
+        .fire_with("options:settings:count", "change", &[("settings:count", "count-shown")])
         .await;
     tester.assert_not_contains("ant-data-table-selection-count");
 
-    tester.fire_with("options:unit", "change", &[("unit", "parent")]).await;
     tester
-        .assert_updated("options:body_height")
+        .fire_with("options:settings:unit", "change", &[("settings:unit", "parent")])
+        .await;
+    tester
+        .assert_updated("options:settings:body_height")
         .assert_contains("data-dt-body-height=\"100%\"")
         .assert_contains("ant-dataview-sized");
     tester
-        .fire_with("options:body_height", "change", &[("body_height", "-1")])
+        .fire_with(
+            "options:settings:body_height",
+            "change",
+            &[("settings:body_height", "-1")],
+        )
         .await;
     tester.assert_not_contains("data-dt-body-height");
-    tester.fire_with("options:unit", "change", &[("unit", "window")]).await;
+    tester
+        .fire_with("options:settings:unit", "change", &[("settings:unit", "window")])
+        .await;
     tester
         .assert_contains("data-dt-body-height=\"100vh\"")
         .assert_not_contains("ant-dataview-sized");
     tester
-        .fire_with("options:body_height", "change", &[("body_height", "100000")])
+        .fire_with(
+            "options:settings:body_height",
+            "change",
+            &[("settings:body_height", "100000")],
+        )
         .await;
     tester.assert_contains("data-dt-body-height=\"100vh\"");
-    tester.fire_with("options:unit", "change", &[("unit", "inches")]).await;
+    tester
+        .fire_with("options:settings:unit", "change", &[("settings:unit", "inches")])
+        .await;
     tester.assert_contains("data-dt-body-height=\"100vh\"");
 }
 
@@ -3518,6 +3556,48 @@ async fn the_bean_grid_pages_selects_and_arranges_its_columns_as_the_json_grid()
     assert_eq!(grid_headers(&tester), arranged, "kept in the session");
     tester.click("reset_columns").await;
     assert_eq!(grid_headers(&tester), first);
+}
+
+#[tokio::test]
+async fn the_bean_grid_is_set_by_the_settings_panel_of_the_json_grid() {
+    let mut tester = showcase();
+    tester.start::<BeanGridPage>(()).await;
+    for (id, value) in [
+        ("navigation", "both"),
+        ("selection", "one"),
+        ("count", "count-hidden"),
+        ("clear", "clear-on"),
+        ("bar", "both"),
+        ("resize", "resize-fit"),
+        ("width", "width-content"),
+        ("proportions", "proportions-set"),
+        ("state", "state-session"),
+    ] {
+        let field = format!("options:settings:{id}");
+        tester
+            .fire_with(&field, "change", &[(format!("settings:{id}").as_str(), value)])
+            .await;
+        tester.assert_updated("grid");
+    }
+    tester
+        .assert_contains("data-dt-resize=\"fit\"")
+        .assert_not_contains("ant-data-table-select-page");
+
+    tester
+        .fire_with("options:settings:unit", "change", &[("settings:unit", "parent")])
+        .await;
+    tester.assert_updated("options:settings:body_height");
+    tester
+        .assert_contains("data-dt-body-height=\"100%\"")
+        .assert_contains("ant-dataview-sized");
+    tester
+        .fire_with(
+            "options:settings:body_height",
+            "change",
+            &[("settings:body_height", "-1")],
+        )
+        .await;
+    tester.assert_not_contains("data-dt-body-height");
 }
 
 #[tokio::test]
