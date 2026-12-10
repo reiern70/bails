@@ -216,6 +216,7 @@ for (const [name, start] of [
 	['notifications', 'startNotifications'],
 	['palette', 'startPalettes'],
 	['popover', 'startPopovers'],
+	['scrollbar', 'startScrollbars'],
 	['tabs', 'startTabs'],
 	['uploader', 'startUploader']
 ]) {

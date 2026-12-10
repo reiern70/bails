@@ -278,6 +278,7 @@ pub mod popover;
 mod progress_bar;
 pub mod resizable;
 pub mod rich_text;
+pub mod scrollbar;
 pub mod style;
 mod tables;
 pub mod theme;
@@ -326,6 +327,7 @@ pub use rich_text::{
     HtmlSanitizer, MarkdownPolicy, MarkdownSanitizer, RichTextCleaning, RichTextEditor, RichTextEditorOptions,
     RichTextFeature, RichTextFormat, RichTextPolicy, RichTextState, RichTextTool, RichTextView,
 };
+pub use scrollbar::{ScrollTo, Scrollbar, ScrollbarAxis, scroll};
 pub use style::{LookExt, Styled, ThemeExt, bootstrap_mode};
 pub use tabs::Tabs;
 pub use theme::{Theme, ThemeChoice, ThemeError};

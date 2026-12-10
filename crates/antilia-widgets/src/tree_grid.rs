@@ -78,6 +78,9 @@ const GRID_ATTRIBUTE: &str = "data-antilia-tree-grid";
 /// The attribute of a grid's height in pixels, which its module sets.
 const HEIGHT_ATTRIBUTE: &str = "data-antilia-height";
 
+/// The head of a grid of a height, which its vertical scroll bar runs below.
+const HEAD_SELECTOR: &str = ":scope > table > thead";
+
 /// The attribute of a table whose columns the columns' module resizes.
 const COLUMNS_ATTRIBUTE: &str = "data-antilia-columns";
 
@@ -294,7 +297,7 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
         self
     }
 
-    /// The same grid, `pixels` high, whose rows scroll under its head.
+    /// The same grid, `pixels` high, whose rows scroll under its head, in Advanced Widgets' scroll bars.
     pub fn height(mut self, pixels: u32) -> Self {
         self.height = Some(pixels.min(MOST_WIDTH));
         self
@@ -786,6 +789,8 @@ where
         if let Some(height) = self.height {
             cx.append_attribute("class", "antilia-tree--scrolling", " ");
             cx.set_attribute(HEIGHT_ATTRIBUTE, &height.to_string());
+            cx.set_attribute(crate::scrollbar::SCROLLBAR_ATTRIBUTE, "");
+            cx.set_attribute(crate::scrollbar::HEADER_ATTRIBUTE, HEAD_SELECTOR);
         }
         if cx.is_enabled() {
             let mut events = vec![TOGGLE_EVENT, SELECT_EVENT];
@@ -852,6 +857,9 @@ where
 
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
         head.script(modules::TREE_GRID_JS.url());
+        if self.height.is_some() {
+            crate::scrollbar::styles(head);
+        }
         let mut styles = vec![&assets::THEMES_CSS, &assets::TREE_CSS, &TREE_GRID_CSS];
         if self.resizing.is_some() {
             head.script(modules::COLUMNS_JS.url());

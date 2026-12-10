@@ -909,7 +909,8 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
         self
     }
 
-    /// Shows the rows in a body of `height`, which scrolls under the headers; `None` for the height of the rows.
+    /// Shows the rows in a body of `height`, which scrolls under the headers in Advanced Widgets' scroll bars; `None`
+    /// for the height of the rows.
     pub fn body_height(mut self, height: Option<BodyHeight>) -> Self {
         self.navigating.height = height;
         self
@@ -2085,7 +2086,7 @@ where
             let out = cx.out();
             out.markup("<tr class=\"ant-data-table-body-row\"><td class=\"ant-data-table-body-cell\"");
             out.attribute("colspan", &width);
-            out.markup("><div class=\"ant-data-table-body\"");
+            out.markup("><div class=\"antilia-scrollbar\"><div class=\"ant-data-table-body\"");
             out.attribute("data-dt-body-height", &height.value());
             out.markup("><table role=\"presentation\"");
             out.attribute("class", &format!("{} {ROWS_CLASS}", look.classes(&[Part::TABLE])));
@@ -2116,7 +2117,7 @@ where
         }
         let out = cx.out();
         if height.is_some() {
-            out.markup("</tbody></table></div></td></tr>");
+            out.markup("</tbody></table></div></div></td></tr>");
         }
         out.markup("</tbody>");
         let footed = cells.iter().any(|cells| cells.footer.is_some());
@@ -2949,6 +2950,9 @@ where
         head.script(modules::DATA_TABLE_JS.url());
         for style in styles() {
             head.style(style.url());
+        }
+        if self.navigating.height.is_some() {
+            crate::scrollbar::styles(head);
         }
         if self.search.is_some() {
             head.style(crud::navigation_search_style().url());
