@@ -201,6 +201,7 @@ async fn the_grid_writes_its_rows_a_branch_open_followed_by_its_children() {
     for part in [
         r#"class="antilia-tree-grid antilia-tree--scrolling""#,
         r#"data-antilia-height="240""#,
+        r#"data-antilia-scrollbar="" data-antilia-scrollbar-header=":scope &gt; table &gt; thead""#,
         r#"data-bails-on-toggle="/trees?e=taxa.toggle""#,
         r#"<table class="antilia-tree-grid-grid antilia-resizable-columns" role="treegrid" aria-label="The taxa""#,
         r#"data-dt-resize="fit""#,
@@ -215,7 +216,12 @@ async fn the_grid_writes_its_rows_a_branch_open_followed_by_its_children() {
     ] {
         assert!(html.contains(part), "{part} in {html}");
     }
+    assert!(
+        tester.html().contains("/widgets/modules/scrollbar-"),
+        "the scroll bars' module"
+    );
     let leaves = written(&tester, "leaves");
+    assert!(!leaves.contains("data-antilia-scrollbar"), "{leaves}");
     assert_eq!(keys(&tester, "leaves"), ["plants", "animals", "cat"]);
     assert!(
         leaves.contains(r#"<td role="gridcell">species</td><td role="gridcell" class="antilia-tree-grid-tree-cell">"#),

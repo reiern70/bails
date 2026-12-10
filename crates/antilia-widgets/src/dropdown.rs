@@ -161,9 +161,11 @@ struct Choices<M, R, G> {
     configure: Configure<DropdownOptions>,
 }
 
-/// Asks for the drop-down's module and style sheets: Advanced Widgets', the server's among them.
+/// Asks for the drop-down's module, that of the scroll bars of its list, and its style sheets: Advanced Widgets', the
+/// server's among them.
 pub(crate) fn styles(head: &mut Head<'_>) {
     head.script(modules::DROPDOWN_JS.url());
+    head.script(modules::SCROLLBAR_JS.url());
     for style in [
         &assets::THEMES_CSS,
         &assets::LOOK_CSS,

@@ -100,10 +100,11 @@ const DISABLED_CLASS: &str = "antilia-autocomplete-disabled";
 /// The class of the mark around a part of a label that matches what was typed, as Advanced Widgets' has it.
 const MATCH_CLASS: &str = "antilia-autocomplete-match";
 
-/// Asks for the auto-complete's module and style sheets: Advanced Widgets', the server's among them, which keeps the
-/// `<input>` out of sight, and shows it in a browser without script.
+/// Asks for the auto-complete's module, that of the scroll bars of its list, and its style sheets: Advanced Widgets',
+/// the server's among them, which keeps the `<input>` out of sight, and shows it in a browser without script.
 pub(crate) fn styles(head: &mut Head<'_>) {
     head.script(modules::AUTOCOMPLETE_JS.url());
+    head.script(modules::SCROLLBAR_JS.url());
     for style in [
         &assets::THEMES_CSS,
         &assets::LOOK_CSS,

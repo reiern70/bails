@@ -94,8 +94,8 @@
 //! closes it closes it. Its cross, Escape and its backdrop need the module (#327), as do its width, moving and
 //! folding.
 //!
-//! Advanced Widgets' `canClose`, which refuses a close, is #328, and its own scrollbar on a body inside
-//! `.antilia-scrollbar` is #329.
+//! A body its template puts into a `div.antilia-scrollbar` scrolls in Advanced Widgets' scroll bars
+//! ([`Scrollbar`](crate::Scrollbar)). Advanced Widgets' `canClose`, which refuses a close, is #328.
 
 use std::fmt;
 use std::sync::OnceLock;
@@ -515,6 +515,7 @@ where
         for style in [&assets::THEMES_CSS, &assets::LOOK_CSS, &assets::DIALOG_CSS] {
             head.style(style.url());
         }
+        crate::scrollbar::styles(head);
         Ok(())
     }
 }

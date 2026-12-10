@@ -130,6 +130,15 @@ pub(crate) static PALETTE_JS: Asset = Asset::new(
     include_bytes!("../modules/palette.js"),
 );
 
+/// `modules/scrollbar.js`: the scroll bars of the elements of `data-antilia-scrollbar`, of the first element of a
+/// `div.antilia-scrollbar` and of the data tables' bodies of a height, drawn, dragged and paged, and the call that
+/// scrolls one: the module of `@antilia/rendered` with Bails' adapter (#329).
+pub(crate) static SCROLLBAR_JS: Asset = Asset::new(
+    "widgets/modules/scrollbar.js",
+    "text/javascript; charset=utf-8",
+    include_bytes!("../modules/scrollbar.js"),
+);
+
 /// `modules/tabs.js`: the tabs' choice in place, their keys, and the menu of all tabs: the module of
 /// `@antilia/rendered` with Bails' adapter.
 pub(crate) static TABS_JS: Asset = Asset::new(
@@ -205,6 +214,7 @@ pub(crate) static ALL: &[&Asset] = &[
     &POPOVER_JS,
     &RESIZABLE_JS,
     &RICH_TEXT_EDITOR_JS,
+    &SCROLLBAR_JS,
     &TABS_JS,
     &TREE_GRID_JS,
     &UPLOADER_JS,
