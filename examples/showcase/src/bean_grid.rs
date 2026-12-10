@@ -2,7 +2,7 @@
 //! name, phones and actions are components the server renders for each row, the last name a link that edits, the form
 //! and the question before a delete in a floating panel over the table or over the page, as its option says.
 
-use antilia_widgets::table::{AntiliaTable, Column, Reading, TableData, TableState};
+use antilia_widgets::table::{AntiliaTable, Column, PLUS, Reading, TableData, TableState, ToolbarAction};
 use antilia_widgets::{Clipboard, ClipboardOptions, CopyOn, DialogState, Dropdown, FloatingPanel, Placement, fields};
 use bails::data::Written;
 use bails::{
@@ -33,14 +33,16 @@ struct BeanName;
 /// The key the grid's columns are kept under, in the session.
 pub const COLUMNS_KEY: &str = "bean-grid-users";
 
-/// The longest search.
+/// The longest search, in characters; the server refuses a longer one.
 const MAX_SEARCH: usize = 60;
+
+/// The action of the table's navigation that opens the form on a new user.
+const NEW_ACTION: &str = "new";
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct BeanGrid {
     pub frame: Frame,
     pub users: TableState<String>,
-    pub search: String,
     pub draft: User,
     /// Where the form and the question show.
     pub placement: Placement,
@@ -169,13 +171,6 @@ impl BeanGrid {
         self.deleting = None;
         self.delete_dialog.close(cx, "delete_dialog");
     }
-
-    fn find(&mut self, cx: &mut EventContext<'_>) {
-        let search: String = self.search.trim().chars().take(MAX_SEARCH).collect();
-        self.users.set_filter(search);
-        self.users.set_page(0);
-        cx.add("grid");
-    }
 }
 
 /// The Bean grid's page.
@@ -210,11 +205,6 @@ impl DataPage for BeanGridPage {
     fn build(page: &View) -> Box<dyn Component<View>> {
         Box::new(BeanGridView {
             layout: demo(page.frame.notifications, Demo::shown_by("bean_grid.rs")),
-            search: Form::new(bean_grid_view::Search {
-                text: TextField::new(InState(lens!(BeanGrid => search))).max_length(MAX_SEARCH),
-                find: Button::new(|page: &mut View, cx| page.find(cx)),
-            }),
-            add: Link::new(|page: &mut View, cx| page.create(cx)),
             reset_columns: Link::new(|page: &mut View, cx: &mut EventContext<'_>| {
                 KeptIn::Session.columns_under(COLUMNS_KEY).reset(&mut page.users, cx);
                 cx.add("grid");
@@ -252,7 +242,12 @@ impl DataPage for BeanGridPage {
                         })
                         .component_cells("last_name", last_name)
                         .component_cells("phones", phones)
-                        .component_cells("actions", actions),
+                        .component_cells("actions", actions)
+                        .search(MAX_SEARCH)
+                        .toolbar_action(
+                            ToolbarAction::new(NEW_ACTION, "grid-new", PLUS),
+                            |page: &mut View, cx: &mut EventContext<'_>| page.create(cx),
+                        ),
                     &GridOptions::default(),
                     KeptIn::Session.columns_under(COLUMNS_KEY),
                 ),

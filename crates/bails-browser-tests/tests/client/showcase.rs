@@ -1255,7 +1255,7 @@ async fn the_bean_grids_floating_panel_shows_over_the_page_or_the_table_takes_th
     let window = "[bails\\:path='user_dialog'] > .antilia-floating-overlay-window";
 
     // Over the page by default, fixed to the browser's window; the first field takes the focus; Escape closes it.
-    tab.click(&by_path("add")).await;
+    tab.click("[data-dt-action='new']").await;
     tab.wait_for(&floating("user_dialog")).await;
     assert_eq!(
         tab.eval::<String>("getComputedStyle(byPath('user_dialog')).position")
@@ -1269,7 +1269,7 @@ async fn the_bean_grids_floating_panel_shows_over_the_page_or_the_table_takes_th
 
     // Over the table, the veil covers the grid only; the header moves the window.
     choose_in(&tab, "grid-option-overlay", "over the table").await;
-    tab.click(&by_path("add")).await;
+    tab.click("[data-dt-action='new']").await;
     tab.wait_for(&floating("user_dialog")).await;
     assert_eq!(
         tab.eval::<String>("getComputedStyle(byPath('user_dialog')).position")
