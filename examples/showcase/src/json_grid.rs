@@ -7,10 +7,10 @@ use std::time::Duration;
 use antilia_widgets::crud::{Columns, Crud, CrudState};
 use antilia_widgets::table::{
     BodyHeight, Column, FileColumnStore, KeptColumns, Place, Reading, Resizing, RowsPush, Selection,
-    SessionColumnStore, TableData,
+    SessionColumnStore, TableData, TableState,
 };
 use antilia_widgets::{DialogSize, Dropdown, NotifyExt, fields};
-use bails::form::{Level, Range, ValidationError};
+use bails::form::{Level, ValidationError};
 use bails::{
     Component, ComponentExt, Container, DataPage, EventContext, Form, Head, InState, Link, Loaded, Markup, PageContext,
     RenderContext, Result, TextField, lens, template,
@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo, text};
+use crate::grid_options::{self, Settings};
 use crate::names;
 use crate::progress;
 use crate::users::{MAX_LENGTH, User, UserRecords, UsersFooter, countries};
@@ -144,6 +145,11 @@ impl Default for GridOptions {
 }
 
 impl GridOptions {
+    /// A column's share of the grid's width: `value` when the columns share it by proportions, else none.
+    pub fn share(&self, value: f64) -> f64 {
+        if self.proportions { value } else { 0.0 }
+    }
+
     /// The body's height, if it has one of its own.
     pub fn body_height(&self) -> Option<BodyHeight> {
         let height = u16::try_from(self.height.clamp(0, MOST_HEIGHT))
@@ -169,9 +175,9 @@ pub enum HeightUnit {
 }
 
 impl HeightUnit {
-    const ALL: [Self; 3] = [Self::Pixels, Self::Parent, Self::Window];
+    pub const ALL: [Self; 3] = [Self::Pixels, Self::Parent, Self::Window];
 
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::Pixels => "pixels",
             Self::Parent => "parent",
@@ -180,7 +186,7 @@ impl HeightUnit {
     }
 
     /// The height the body takes when the unit is chosen: 800 pixels, or all of the parent's or the window's.
-    fn first_height(self) -> i32 {
+    pub fn first_height(self) -> i32 {
         if self == Self::Pixels { BODY_HEIGHT } else { 100 }
     }
 }
@@ -190,6 +196,23 @@ pub struct Shown {
 }
 
 type View = Loaded<JsonGrid, Shown>;
+
+impl Settings for JsonGrid {
+    const GRID: &'static str = "users";
+    const COLUMNS_KEY: &'static str = COLUMNS_KEY;
+
+    fn options(&self) -> &GridOptions {
+        &self.options
+    }
+
+    fn options_mut(&mut self) -> &mut GridOptions {
+        &mut self.options
+    }
+
+    fn table_mut(&mut self) -> &mut TableState<String> {
+        self.users.table_mut()
+    }
+}
 
 impl Framed for View {
     fn frame(&self) -> &Frame {
@@ -232,96 +255,12 @@ impl DataPage for JsonGridPage {
 
     fn build(page: &View) -> Box<dyn Component<View>> {
         let options = page.options;
-        let share = move |value: f64| if options.proportions { value } else { 0.0 };
+        let share = move |value: f64| options.share(value);
         Box::new(JsonGridView {
             layout: demo(page.frame.notifications, Demo::shown_by("json_grid.rs")),
             copying: Copying,
             options: Form::new(json_grid_view::Options {
-                navigation: choice(InState(lens!(JsonGrid => options.navigation)), PLACES.to_vec(), place)
-                    .on_update("change", redrawn),
-                selection: choice(
-                    InState(lens!(JsonGrid => options.selection)),
-                    SELECTIONS.to_vec(),
-                    |selection: &Selection| match selection {
-                        Selection::None => "none",
-                        Selection::One => "one",
-                        Selection::Many => "many",
-                    },
-                )
-                .on_update("change", |page: &mut View, cx: &mut EventContext<'_>| {
-                    page.users.table_mut().clear_selection();
-                    cx.add("users");
-                }),
-                count: choice(
-                    InState(lens!(JsonGrid => options.count)),
-                    vec![true, false],
-                    |shown: &bool| {
-                        if *shown { "count-shown" } else { "count-hidden" }
-                    },
-                )
-                .on_update("change", redrawn),
-                clear: choice(
-                    InState(lens!(JsonGrid => options.clear)),
-                    vec![false, true],
-                    |clear: &bool| {
-                        if *clear { "clear-on" } else { "clear-off" }
-                    },
-                )
-                .on_update("change", redrawn),
-                bar: choice(InState(lens!(JsonGrid => options.bar)), PLACES.to_vec(), place)
-                    .on_update("change", redrawn),
-                unit: choice(
-                    InState(lens!(JsonGrid => options.unit)),
-                    HeightUnit::ALL.to_vec(),
-                    |unit: &HeightUnit| unit.name(),
-                )
-                .on_update("change", |page: &mut View, cx: &mut EventContext<'_>| {
-                    page.options.height = page.options.unit.first_height();
-                    cx.add("options:body_height");
-                    cx.add("users");
-                }),
-                body_height: TextField::new(InState(lens!(JsonGrid => options.height)))
-                    .required()
-                    .validator(Range::between(-MOST_HEIGHT, MOST_HEIGHT))
-                    .on_update("change", redrawn),
-                resize: choice(
-                    InState(lens!(JsonGrid => options.resize)),
-                    vec![None, Some(Resizing::Fit), Some(Resizing::Stretch)],
-                    |resize: &Option<Resizing>| match resize {
-                        None => "resize-none",
-                        Some(Resizing::Fit) => "resize-fit",
-                        Some(Resizing::Stretch) => "resize-stretch",
-                    },
-                )
-                .on_update("change", resized),
-                width: choice(
-                    InState(lens!(JsonGrid => options.full)),
-                    vec![false, true],
-                    |full: &bool| {
-                        if *full { "width-parent" } else { "width-content" }
-                    },
-                )
-                .on_update("change", resized),
-                proportions: choice(
-                    InState(lens!(JsonGrid => options.proportions)),
-                    vec![false, true],
-                    |set: &bool| {
-                        if *set { "proportions-set" } else { "proportions-content" }
-                    },
-                )
-                .on_update("change", resized),
-                state: choice(
-                    InState(lens!(JsonGrid => options.kept)),
-                    vec![KeptIn::Session, KeptIn::File],
-                    |kept: &KeptIn| match kept {
-                        KeptIn::Session => "state-session",
-                        KeptIn::File => "state-file",
-                    },
-                )
-                .on_update("change", |page: &mut View, cx: &mut EventContext<'_>| {
-                    page.users.table_mut().set_columns(None);
-                    cx.add("users");
-                }),
+                settings: grid_options::panel(),
             }),
             reset_columns: Link::new(|page: &mut View, cx: &mut EventContext<'_>| {
                 page.options.kept.columns().reset(page.users.table_mut(), cx);
@@ -386,58 +325,6 @@ impl DataPage for JsonGridPage {
             ),
         })
     }
-}
-
-/// The places of the navigation and of the bar of the selection.
-const PLACES: [Place; 3] = [Place::Top, Place::Bottom, Place::Both];
-
-/// The ways users may be selected.
-const SELECTIONS: [Selection; 3] = [Selection::None, Selection::One, Selection::Many];
-
-fn place(place: &Place) -> &'static str {
-    match place {
-        Place::Top => "top",
-        Place::Bottom => "bottom",
-        Place::Both => "both",
-    }
-}
-
-/// A drop-down of an option of the grid among `choices`, each named by `name` and labelled by the text
-/// `grid-option-<name>`.
-fn choice<L, T>(lens: L, choices: Vec<T>, name: fn(&T) -> &'static str) -> impl Component<View>
-where
-    L: bails::Lens<View, Target = T> + Send + Sync + 'static,
-    T: Clone + Send + Sync + 'static,
-{
-    Dropdown::new(lens, move |_: &View| choices.clone())
-        .renderer((
-            move |value: &T| name(value).to_owned(),
-            move |value: &T| text(&format!("grid-option-{}", name(value))),
-        ))
-        .required()
-}
-
-/// Draws the grid again after the way its columns are sized changed, which forgets the widths they were resized to.
-fn resized(page: &mut View, cx: &mut EventContext<'_>) {
-    let kept = page.options.kept.columns();
-    let session = cx.page_context().session_key();
-    let columns = page
-        .users
-        .table()
-        .columns()
-        .cloned()
-        .or_else(|| kept.load(session.as_ref()));
-    if let Some(mut columns) = columns {
-        columns.widths.clear();
-        kept.save(session.as_ref(), &columns);
-        page.users.table_mut().set_columns(Some(columns));
-    }
-    cx.add("users");
-}
-
-/// Draws the grid again after one of its options changed.
-fn redrawn(_page: &mut View, cx: &mut EventContext<'_>) {
-    cx.add("users");
 }
 
 /// Refuses a new user once the grids hold as many as they may, and a text too long.

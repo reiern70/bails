@@ -1289,6 +1289,11 @@ async fn the_bean_grids_floating_panel_shows_over_the_page_or_the_table_takes_th
     tab.wait_for(&format!("!({})", floating("user_dialog"))).await;
 
     // Over the table, the veil covers the grid only; the header moves the window.
+    choose_in(&tab, "grid-option-unit", "percent of the parent").await;
+    tab.wait_for("document.querySelector('.ant-dataview-sized')?.getBoundingClientRect().height === 600")
+        .await;
+    choose_in(&tab, "grid-option-unit", "pixels").await;
+    tab.wait_for("!document.querySelector('.ant-dataview-sized')").await;
     choose_in(&tab, "grid-option-overlay", "over the table").await;
     tab.click("[data-dt-action='new']").await;
     tab.wait_for(&floating("user_dialog")).await;
