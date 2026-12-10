@@ -167,6 +167,7 @@ pub(crate) mod resources;
 pub(crate) mod routes;
 mod running;
 pub(crate) mod security;
+mod session_end;
 pub(crate) mod sites;
 pub(crate) mod socket;
 mod tabs;
@@ -220,7 +221,9 @@ use crate::lifecycle::{
 use crate::listener::AjaxRequestListener;
 use crate::push::{Audience, MemoryPushBus, PUSH_PATH, Push, PushBus, Pusher};
 use crate::request_body;
-use crate::session::{RequestSession, SESSION_FORMAT, SessionCell, SessionCookies, SessionType, Sessions};
+use crate::session::{
+    RequestSession, SESSION_FORMAT, SESSION_PATH, SessionCell, SessionCookies, SessionType, Sessions,
+};
 use crate::socket::{COOKIE_PATH, SOCKET_PATH};
 use crate::state::PAGE_STATE_FORMAT;
 use crate::text::Shelf;
@@ -232,6 +235,7 @@ use crate::{
 use base::BasePath;
 use csp_reports::CspReports;
 use live_reload::LiveReload;
+use session_end::{SessionEndPage, SessionEndPush};
 
 use crate::stats::{Counting, RequestStats, StatsSnapshot};
 use push::Hub;
@@ -469,6 +473,8 @@ pub struct AppBuilder {
     page_listeners: Vec<Named<dyn PageListener>>,
     component_listeners: Vec<Named<dyn ComponentListener>>,
     session_sweep: Duration,
+    /// The page the browsers of a session that ended on its own go to (#577).
+    session_end_page: Option<String>,
     stop_timeout: Duration,
     forward_panics: bool,
     security_headers: SecurityHeaders,
@@ -576,6 +582,7 @@ impl Default for AppBuilder {
             page_listeners: Vec::new(),
             component_listeners: Vec::new(),
             session_sweep: Duration::from_secs(60),
+            session_end_page: None,
             stop_timeout: Duration::from_secs(30),
             forward_panics: false,
             security_headers: SecurityHeaders::default(),
@@ -1434,8 +1441,8 @@ impl AppBuilder {
     }
 
     /// How often the sessions that ended on their own are swept (#181), so the session listeners hear of their end:
-    /// every minute by default. The sweep runs only when the application has session listeners
-    /// ([`App::sweep_sessions`]).
+    /// every minute by default. The sweep runs only when the application has session listeners, or a
+    /// [`session_end_page`](Self::session_end_page) ([`App::sweep_sessions`]).
     ///
     /// # Panics
     ///
@@ -1443,6 +1450,26 @@ impl AppBuilder {
     pub fn session_sweep(mut self, every: Duration) -> Self {
         assert!(!every.is_zero(), "the sessions cannot be swept every 0 seconds");
         self.session_sweep = every;
+        self
+    }
+
+    /// Sends the browsers showing a session's pages to `page`, a path of the application's such as `/logged-out`,
+    /// once the session ends on its own, its time ran out or the store let it go (#577). The sweep of the sessions
+    /// pushes it to the pages with a connection on every server; every page asks [`SESSION_PATH`] once the idle
+    /// timeout passed since its last request. Neither renews the session.
+    ///
+    /// # Panics
+    ///
+    /// When `page` is not a path of the application's.
+    pub fn session_end_page(mut self, page: impl Into<String>) -> Self {
+        let page = page.into();
+        if let Some(problem) = session_end::unfit(&page) {
+            panic!(
+                "`{}` cannot be the page of a session that ended: {problem}",
+                page.escape_debug()
+            );
+        }
+        self.session_end_page = Some(page);
         self
     }
 
@@ -1731,8 +1758,19 @@ impl AppBuilder {
                 hub.deliver(pushed);
             }
         }));
+        // The page of a session that ended on its own is pushed by a session listener of its own (#577).
+        let session_end = self.session_end_page.map(|page| {
+            let page = SessionEndPage::new(&page, base.as_ref(), self.session_idle);
+            self.session_listeners
+                .push(Named::new::<SessionEndPush>(Box::new(SessionEndPush {
+                    pusher: Pusher::new(bus.clone()),
+                    url: Arc::clone(&page.url),
+                })));
+            page
+        });
         let app = App {
             inner: Arc::new(Inner {
+                session_end,
                 pusher: Pusher::new(bus),
                 hub,
                 push: self.push,
@@ -1929,6 +1967,8 @@ pub(crate) struct Inner {
     file_count_limit: usize,
     /// Where Bails' file fields keep their files while their requests are handled (#177).
     uploads: TempStore,
+    /// The page the browsers of a session that ended on its own go to (#577).
+    session_end: Option<SessionEndPage>,
     /// What sends pushes to the pages, through the application's bus (#13).
     pusher: Pusher,
     /// This server's connections of the pages (#13).
@@ -2341,16 +2381,16 @@ impl Inner {
         }
     }
 
-    /// Answers `request`, whatever it asks for: Bails' own paths of the pushes, the sockets and their cookies, and
-    /// otherwise as [`answer`](Self::answer) does. Every answer of the application comes from here, and gets its
-    /// security headers (#188).
+    /// Answers `request`, whatever it asks for: Bails' own paths of the pushes, the sockets and their cookies, and the
+    /// session's check (#577), and otherwise as [`answer`](Self::answer) does. Every answer of the application comes
+    /// from here, and gets its security headers (#188).
     async fn respond<B>(self: &Arc<Self>, request: Request<B>) -> Response<Body>
     where
         B: http_body::Body<Data = Bytes> + Send + 'static,
         B::Error: Into<BoxError>,
     {
         let path = request.uri().path();
-        if path != PUSH_PATH && path != SOCKET_PATH && path != COOKIE_PATH {
+        if path != PUSH_PATH && path != SOCKET_PATH && path != COOKIE_PATH && path != SESSION_PATH {
             return self.answer(request).await;
         }
         let asks = Asks::of(&request);
@@ -2369,6 +2409,7 @@ impl Inner {
         let resolved = match parts.uri.path() {
             PUSH_PATH => Resolved::Push,
             SOCKET_PATH => Resolved::Socket,
+            SESSION_PATH => Resolved::SessionCheck,
             _ => Resolved::SocketCookies,
         };
         let (tracked, begun) = Begun::new(started, false, begun).tracked(resolved);
@@ -2405,6 +2446,7 @@ impl Inner {
                 match parts.uri.path() {
                     PUSH_PATH => self.push(&parts).await,
                     SOCKET_PATH => self.socket(parts).await,
+                    SESSION_PATH => self.session_check(&parts).await,
                     _ => self.cookies(&parts, body).await,
                 }
             },

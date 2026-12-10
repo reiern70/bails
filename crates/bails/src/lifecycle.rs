@@ -544,6 +544,8 @@ pub enum Resolved {
     Socket,
     /// The cookies a socket's answer set, as the page sets them (#14).
     SocketCookies,
+    /// A page's check of how long its session has left (#577).
+    SessionCheck,
     /// A report of the Content Security Policy (#183).
     CspReport,
     /// Nothing is mounted at the request's path, and the application's [fallback](crate::AppBuilder::fallback) is

@@ -38,7 +38,7 @@ use crate::lifecycle::{EventInfo, PageInfo, PageListener, PageStart, Rendered, a
 use crate::push::{MARK_META, PUSH_ATTRIBUTE, Topic};
 use crate::request_body::Taken;
 use crate::resource::{Arrived, STATE_HEADER};
-use crate::session::SessionCell;
+use crate::session::{EXPIRY_META, SessionCell};
 use crate::socket::{SOCKET_META, SOCKET_PATH};
 use crate::state::{PAGE_STATE_FORMAT, encode_after, encoded_len, try_random_bytes};
 use crate::{
@@ -1454,6 +1454,7 @@ fn render<P: DataPage>(
     let calls = exchange.session.lock().take_calls();
     let socket = app.push.sockets.then(|| exchange.based(SOCKET_PATH));
     let mark = signed_mark(app, exchange, &urls, mark);
+    let expiry = app.session_end.as_ref().map(|page| page.meta.as_str());
     let tab = tab_metas::<P>(app, exchange, at.0, &base);
     let mut html = with_html_attributes(cx.finish(), &html_attributes);
     tell::<P>(app, route, exchange, at, &page.state, |listener, info| {
@@ -1472,6 +1473,7 @@ fn render<P: DataPage>(
         &urls.request,
         socket.as_deref(),
         mark.as_deref(),
+        expiry,
         &calls,
         tab.as_ref().map(|(page, away)| (page.as_str(), away.as_str())),
         (&head, debug.as_deref()),
@@ -1530,7 +1532,8 @@ fn debug_sizes(exchange: &Exchange, size: usize, version: u32) -> DebugSizes {
 }
 
 /// Puts the page's state token, with its render's id (#176), the session's request token, the path of its WebSocket when the application takes
-/// them (#14), its push mark when it subscribes to topics (#139), the calls the page makes once loaded (#63), its public
+/// them (#14), its push mark when it subscribes to topics (#139), the session's idle timeout when the application has a
+/// page for the sessions that end on their own (#577), the calls the page makes once loaded (#63), its public
 /// id and where a second tab that shows it goes (#180), the
 /// JavaScript client's `<script>`, and the `head` items of the application (#182) and of its components (#60) with the
 /// markup of its templates' `<bails:head>`s (#36), written, into the page's `<head>`: before `</head>`; without one,
@@ -1545,6 +1548,7 @@ fn with_meta(
     request_token: &str,
     socket: Option<&str>,
     mark: Option<&str>,
+    expiry: Option<&str>,
     calls: &[Call],
     tab: Option<(&str, &str)>,
     (head, debug): (&WrittenHead, Option<&str>),
@@ -1559,6 +1563,7 @@ fn with_meta(
         (SOCKET_META, socket),
         (BASE_META, base.map(BasePath::as_str)),
         (MARK_META, mark),
+        (EXPIRY_META, expiry),
         (CALLS_META, calls.as_deref()),
         (PAGE_META, tab.map(|(page, _)| page)),
         (AWAY_META, tab.map(|(_, away)| away)),
@@ -1975,6 +1980,7 @@ mod tests {
             "t&k",
             None,
             None,
+            None,
             &[],
             None,
             (&WrittenHead::default(), None),
@@ -2000,6 +2006,7 @@ mod tests {
             "t",
             Some(SOCKET_PATH),
             Some("1f.2a.~mac"),
+            None,
             &[],
             None,
             (&WrittenHead::default(), None),
@@ -2037,6 +2044,7 @@ mod tests {
             "t",
             None,
             None,
+            None,
             &calls,
             None,
             (&WrittenHead::default(), None),
@@ -2066,6 +2074,7 @@ mod tests {
             "<html><head></head></html>".to_owned(),
             "1",
             "t",
+            None,
             None,
             None,
             &[],
@@ -2103,6 +2112,7 @@ mod tests {
                 "t",
                 None,
                 None,
+                None,
                 &[],
                 None,
                 (&head, None),
@@ -2119,6 +2129,7 @@ mod tests {
                 "<p>x</p>".to_owned(),
                 "1",
                 "t",
+                None,
                 None,
                 None,
                 &[],
@@ -2170,6 +2181,7 @@ mod tests {
                 "t",
                 None,
                 None,
+                None,
                 &[],
                 None,
                 (&head, None),
@@ -2183,6 +2195,7 @@ mod tests {
                     page.to_owned(),
                     "1",
                     "t",
+                    None,
                     None,
                     None,
                     &[],
@@ -2206,6 +2219,7 @@ mod tests {
                 "t",
                 None,
                 None,
+                None,
                 &[],
                 None,
                 (&WrittenHead::default(), None),
@@ -2222,6 +2236,7 @@ mod tests {
                 "<p>x</p>".to_owned(),
                 "1",
                 "t",
+                None,
                 None,
                 None,
                 &[],
