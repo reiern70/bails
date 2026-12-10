@@ -28,6 +28,9 @@ async fn started(tab: &Tab) {
     .await;
 }
 
+/// The JavaScript expression of whether no request waits or is on its way: until then the veil may take a click.
+const IDLE: &str = "!document.documentElement.classList.contains('bails-busy')";
+
 fn opened(path: &str) -> String {
     format!("byPath({path:?})?.querySelector(':scope > .modal-dialog-overlay')?.hidden === false")
 }
@@ -863,20 +866,26 @@ async fn the_preview_takes_the_color_typed_and_its_grids_dialog_and_notification
          !byPath('preview:tabs:json_grid:users').textContent.includes('of 1000')",
     )
     .await;
+    tab.wait_for(IDLE).await;
 
     tab.click("[data-tab=\"panels\"] > [role=\"tab\"]").await;
-    tab.wait_for("byPath('preview:tabs:panels')?.checkVisibility() === true")
-        .await;
+    tab.wait_for(&format!(
+        "byPath('preview:tabs:panels')?.checkVisibility() === true && {IDLE}"
+    ))
+    .await;
     tab.click(&by_path("preview:tabs:panels:open_dialog")).await;
-    tab.wait_for(&opened("preview:tabs:panels:dialog")).await;
+    tab.wait_for(&format!("{} && {IDLE}", opened("preview:tabs:panels:dialog")))
+        .await;
     tab.run("byPath('preview:tabs:panels:dialog').querySelector('[data-modal-close]').click()")
         .await;
-    tab.wait_for(&format!("!({})", opened("preview:tabs:panels:dialog")))
+    tab.wait_for(&format!("!({}) && {IDLE}", opened("preview:tabs:panels:dialog")))
         .await;
 
     tab.click("[data-tab=\"notifications_tab\"] > [role=\"tab\"]").await;
-    tab.wait_for("byPath('preview:tabs:notifications_tab')?.checkVisibility() === true")
-        .await;
+    tab.wait_for(&format!(
+        "byPath('preview:tabs:notifications_tab')?.checkVisibility() === true && {IDLE}"
+    ))
+    .await;
     tab.click(&by_path("preview:tabs:notifications_tab:again")).await;
     for level in ["info", "warning", "error", "success"] {
         notified(&tab, level, &format!("--antilia-theme-{level} color")).await;
@@ -1130,7 +1139,8 @@ async fn the_json_grids_columns_are_moved_resized_chosen_kept_and_reset() {
     tab.press("ArrowRight").await;
     tab.wait_for(&format!(
         "{GRID_COLUMNS} === '_selection,number,id,last_name,first_name,born,address,phones,progress,_actions' && \
-         document.activeElement.closest('th')?.getAttribute('data-dt-column-id') === 'first_name'"
+         document.activeElement.closest('th')?.getAttribute('data-dt-column-id') === 'first_name' && \
+         window.answered === 1 && {IDLE}"
     ))
     .await;
 
@@ -1145,7 +1155,8 @@ async fn the_json_grids_columns_are_moved_resized_chosen_kept_and_reset() {
     tab.drag(born, distance, 0.0).await;
     tab.wait_for(&format!(
         "{GRID_COLUMNS} === '_selection,number,id,born,last_name,first_name,address,phones,progress,_actions' && \
-         !document.querySelector('.antilia-col-drop-marker, .antilia-col-move-ghost')"
+         !document.querySelector('.antilia-col-drop-marker, .antilia-col-move-ghost') && \
+         window.answered === 2 && {IDLE}"
     ))
     .await;
 
@@ -1155,7 +1166,7 @@ async fn the_json_grids_columns_are_moved_resized_chosen_kept_and_reset() {
         .await;
     // The answer to the resize, the third, renders the column chooser again, so the chooser waits for it.
     tab.wait_for(&format!(
-        "window.answered === 3 && Math.abs({address} - {before} - 60) < 3"
+        "window.answered === 3 && {IDLE} && Math.abs({address} - {before} - 60) < 3"
     ))
     .await;
 
@@ -1163,7 +1174,8 @@ async fn the_json_grids_columns_are_moved_resized_chosen_kept_and_reset() {
     tab.click("[data-dt-column='city']").await;
     tab.click("[data-dt-apply]").await;
     let arranged = "_selection,number,id,born,last_name,first_name,address,phones,progress,city,_actions";
-    tab.wait_for(&format!("{GRID_COLUMNS} === '{arranged}'")).await;
+    tab.wait_for(&format!("{GRID_COLUMNS} === '{arranged}' && {IDLE}"))
+        .await;
 
     // The old document shows the same columns, so its mark has to be gone before the new one is read.
     tab.run("window.reloaded = false; location.reload()").await;
@@ -1677,7 +1689,7 @@ fn size_of(path: &str) -> String {
 
 /// The JavaScript expression of whether the sizes the server knows say `text`.
 fn known(text: &str) -> String {
-    format!("byPath('sizes')?.textContent.includes({text:?})")
+    format!("byPath('sizes')?.textContent.includes({text:?}) && {IDLE}")
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1728,6 +1740,18 @@ async fn the_resizables_are_dragged_keyed_reset_and_their_sizes_kept_by_the_serv
     tab.press("Escape").await;
     tab.wait_for(&format!("{note}[1] === 80")).await;
 
+    // An answer that arrives while a key is held leaves the size the key gave, which goes when the key is let go.
+    tab.run(&format!(
+        "(() => {{ const handle = document.querySelector({:?}); \
+         const key = (type) => new KeyboardEvent(type, {{ bubbles: true, key: 'ArrowDown' }}); \
+         handle.dispatchEvent(key('keydown')); Bails.Event.publish(Bails.Event.Topic.AJAX_CALL_DONE); \
+         handle.dispatchEvent(key('keyup')); }})()",
+        handle("note")
+    ))
+    .await;
+    tab.wait_for(&format!("{note}[1] === 90 && {}", known("the note 90 px high")))
+        .await;
+
     tab.double_click(&handle("note")).await;
     tab.wait_for(&format!(
         "{note}[1] === 120 && {}",
@@ -1770,7 +1794,10 @@ async fn the_resizables_are_dragged_keyed_reset_and_their_sizes_kept_by_the_serv
             card_size = size_of("place:card"),
         )
     };
-    tab.run("location.reload()").await;
+    // The old document satisfies the wait, so its mark has to be gone before the new one is read.
+    tab.run("window.reloaded = false; location.reload()").await;
+    tab.wait_for("window.reloaded === undefined").await;
+    started(&tab).await;
     tab.wait_for(&loaded(400)).await;
     tab.run("location.assign('/resizable')").await;
     tab.wait_for(&loaded(320)).await;
