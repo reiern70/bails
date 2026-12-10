@@ -98,6 +98,15 @@ pub trait Sql: Database {
         sql: &'a str,
         values: Vec<Value>,
     ) -> BoxFuture<'a, Result<Vec<String>, sqlx::Error>>;
+
+    /// The two integers and the bytes of the first three columns of every row a query gives.
+    #[doc(hidden)]
+    #[allow(clippy::type_complexity)]
+    fn fetch_int_int_bytes<'a>(
+        pool: &'a Pool<Self>,
+        sql: &'a str,
+        values: Vec<Value>,
+    ) -> BoxFuture<'a, Result<Vec<(i64, i64, Vec<u8>)>, sqlx::Error>>;
 }
 
 impl<DB> Sql for DB
@@ -174,6 +183,19 @@ where
         Box::pin(async move {
             let rows = busy_retried(|| bind(sqlx::query(sql), &values).fetch_all(pool)).await?;
             rows.iter().map(|row| row.try_get(0)).collect()
+        })
+    }
+
+    fn fetch_int_int_bytes<'a>(
+        pool: &'a Pool<Self>,
+        sql: &'a str,
+        values: Vec<Value>,
+    ) -> BoxFuture<'a, Result<Vec<(i64, i64, Vec<u8>)>, sqlx::Error>> {
+        Box::pin(async move {
+            let rows = busy_retried(|| bind(sqlx::query(sql), &values).fetch_all(pool)).await?;
+            rows.iter()
+                .map(|row| Ok((row.try_get(0)?, row.try_get(1)?, row.try_get(2)?)))
+                .collect()
         })
     }
 }

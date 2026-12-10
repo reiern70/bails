@@ -6,11 +6,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bails::ErrorKind;
 use bails::session::{Forgotten, SessionStore};
+use bails::state::{Backing, BackingLimits, Found, Record, Spending};
 use bails::state::{
     CachedStore, InstanceId, RENDER_SLOTS, RenderKey, SessionId, Spend, SpentId, SpentSet, StateKey, StateStore,
     StateToken, render_id,
 };
-use bails_redis::{RedisStore, RedisStoreLimits};
+use bails_redis::{RedisBacking, RedisStore, RedisStoreLimits};
+use bails_test::backings::{BackingSuite, backed_store_suite, restart};
 use bails_test::stores::{SessionIdSuite, SessionStoreSuite, SpentSetSuite, StoreSuite};
 use bytes::Bytes;
 use redis::AsyncCommands;
@@ -63,6 +65,14 @@ impl Server {
             .prefix(&prefix)
     }
 
+    async fn backing(&self) -> RedisBacking {
+        let prefix = format!("test-{}", SessionId::generate().as_str());
+        RedisBacking::connect(self.url.as_str())
+            .await
+            .expect("Redis answers")
+            .prefix(&prefix)
+    }
+
     async fn keys(&self, pattern: &str) -> Vec<String> {
         let client = redis::Client::open(self.url.as_str()).unwrap();
         let mut connection = ConnectionManager::new(client).await.unwrap();
@@ -78,6 +88,115 @@ fn key(session: &SessionId, instance: u64, version: u32) -> StateKey {
         instance: InstanceId(instance),
         version,
     }
+}
+
+#[tokio::test]
+#[cfg_attr(
+    not(feature = "containers"),
+    ignore = "needs BAILS_REDIS_URL, or the feature containers"
+)]
+async fn the_redis_backing_passes_the_backing_suite() {
+    let server = Server::start().await;
+    let limits = BackingLimits {
+        pages_per_session: 3,
+        versions_per_page: 3,
+    };
+
+    BackingSuite::new(&server.backing().await.limits(limits))
+        .versions_per_page(limits.versions_per_page)
+        .pages_per_session(limits.pages_per_session)
+        .run()
+        .await;
+}
+
+#[tokio::test]
+#[cfg_attr(
+    not(feature = "containers"),
+    ignore = "needs BAILS_REDIS_URL, or the feature containers"
+)]
+async fn the_store_backed_on_redis_passes_the_store_suite_and_survives_a_restart() {
+    let server = Server::start().await;
+    let backing = server.backing().await;
+
+    backed_store_suite(backing.clone()).await;
+    restart(backing.clone(), backing).await;
+}
+
+#[tokio::test]
+#[cfg_attr(
+    not(feature = "containers"),
+    ignore = "needs BAILS_REDIS_URL, or the feature containers"
+)]
+async fn the_redis_backing_keeps_its_keys_within_its_limits_and_removes_a_session_whole() {
+    let server = Server::start().await;
+    let prefix = format!("test-{}", SessionId::generate().as_str());
+    let backing = server.backing().await.prefix(&prefix).limits(BackingLimits {
+        pages_per_session: 2,
+        versions_per_page: 2,
+    });
+    let session = SessionId::generate();
+    let record = |instance: u64, version: u32| Record {
+        key: key(&session, instance, version),
+        state: Bytes::from_static(b"state"),
+        expires: now_millis() + 3_600_000 + instance,
+        spending: Spending {
+            stamp: u64::from(version),
+            ..Spending::default()
+        },
+    };
+    for version in 1..=3 {
+        backing.write(record(1, version)).await.unwrap();
+    }
+    for instance in 2..=3 {
+        backing.write(record(instance, 1)).await.unwrap();
+    }
+    let keys = |suffixes: &[&str]| -> Vec<String> {
+        let mut keys: Vec<String> = suffixes
+            .iter()
+            .map(|suffix| format!("{prefix}:{{{}}}:{suffix}", session.as_str()))
+            .collect();
+        keys.sort();
+        keys
+    };
+    assert_eq!(
+        server.keys(&format!("{prefix}:*")).await,
+        keys(&["2:1", "2:spent", "2:versions", "3:1", "3:spent", "3:versions", "pages"])
+    );
+
+    let other = SessionId::generate();
+    backing
+        .write(Record {
+            key: key(&other, 1, 1),
+            ..record(1, 1)
+        })
+        .await
+        .unwrap();
+    backing.remove_session(&session).await.unwrap();
+    assert_eq!(
+        server.keys(&format!("{prefix}:{{{}}}:*", session.as_str())).await,
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        server.keys(&format!("{prefix}:{{{}}}:*", other.as_str())).await.len(),
+        4
+    );
+
+    let braces = SessionId::new("a{b}c".to_owned());
+    assert!(
+        backing
+            .write(Record {
+                key: key(&braces, 1, 1),
+                ..record(1, 1)
+            })
+            .await
+            .is_err()
+    );
+    assert_eq!(backing.read(&key(&braces, 1, 1)).await.unwrap(), Found::default());
+    backing.remove_session(&braces).await.unwrap();
+}
+
+fn now_millis() -> u64 {
+    u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis()).unwrap()
 }
 
 #[tokio::test]
