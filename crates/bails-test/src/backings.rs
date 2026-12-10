@@ -63,6 +63,7 @@ impl<'b, B: Backing + ?Sized> BackingSuite<'b, B> {
     pub async fn run(&self) {
         self.round_trips().await;
         self.spendings().await;
+        self.forgetting().await;
         self.removal().await;
         self.limits().await;
         self.expiry().await;
@@ -143,6 +144,48 @@ impl<'b, B: Backing + ?Sized> BackingSuite<'b, B> {
             self.read(CHECK, &key(&session, 1, 1)).await.spending,
             Some(spending(3)),
             "{CHECK}: a newer spending did not replace an older one"
+        );
+    }
+
+    /// A version forgotten is no longer found, its page's spending still is, and the page's other versions and
+    /// another session's are; written again, it is found again. Forgetting one never written does nothing.
+    pub async fn forgetting(&self) {
+        const CHECK: &str = "forgetting";
+        let (session, other) = (SessionId::generate(), SessionId::generate());
+        for written in [&session, &other] {
+            for version in 1..=2 {
+                self.write(
+                    CHECK,
+                    record(written, 1, version, Bytes::from_static(b"x"), u64::from(version)),
+                )
+                .await;
+            }
+        }
+        self.forget(CHECK, &key(&session, 1, 1)).await;
+        let found = self.read(CHECK, &key(&session, 1, 1)).await;
+        assert_eq!(found.version, None, "{CHECK}: a version forgotten was found");
+        assert_eq!(
+            found.spending,
+            Some(spending(2)),
+            "{CHECK}: forgetting a version lost its page's spending"
+        );
+        assert!(
+            self.state(CHECK, &session, 1, 2).await.is_some(),
+            "{CHECK}: forgetting a version forgot another of its page"
+        );
+        assert!(
+            self.state(CHECK, &other, 1, 1).await.is_some(),
+            "{CHECK}: forgetting a version forgot another session's"
+        );
+        self.forget(CHECK, &key(&session, 1, 9)).await;
+        self.forget(CHECK, &key(&session, 7, 1)).await;
+        self.forget(CHECK, &key(&SessionId::generate(), 1, 1)).await;
+        self.write(CHECK, record(&session, 1, 1, Bytes::from_static(b"again"), 3))
+            .await;
+        assert_eq!(
+            self.state(CHECK, &session, 1, 1).await.as_deref(),
+            Some(&b"again"[..]),
+            "{CHECK}: a version forgotten then written again was not found"
         );
     }
 
@@ -289,6 +332,13 @@ impl<'b, B: Backing + ?Sized> BackingSuite<'b, B> {
             .write(record)
             .await
             .unwrap_or_else(|error| panic!("{check}: writing a version failed: {error}"));
+    }
+
+    async fn forget(&self, check: &str, key: &StateKey) {
+        self.backing
+            .forget(key)
+            .await
+            .unwrap_or_else(|error| panic!("{check}: forgetting a version failed: {error}"));
     }
 
     async fn read(&self, check: &str, key: &StateKey) -> Found {

@@ -311,6 +311,23 @@ impl<D: Dialect> Backing for DatabaseBacking<D> {
         Box::pin(self.read_now(key))
     }
 
+    fn forget<'a>(&'a self, key: &'a StateKey) -> BoxFuture<'a, bails::Result<()>> {
+        Box::pin(async move {
+            D::Database::execute(
+                &self.pool,
+                &self.statements.forget,
+                vec![
+                    Value::Text(key.session.as_str().to_owned()),
+                    Value::Int(instance(key.instance)),
+                    Value::Int(i64::from(key.version)),
+                ],
+            )
+            .await
+            .map(drop)
+            .map_err(|error| Error::internal("the database backing cannot remove a page's version", error))
+        })
+    }
+
     fn remove_session<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, bails::Result<()>> {
         Box::pin(async move {
             D::Database::execute(
@@ -342,6 +359,7 @@ struct Statements {
     trim_versions: String,
     pages: String,
     remove_page: String,
+    forget: String,
     read: String,
     remove_session: String,
     delete_expired: String,
@@ -370,6 +388,9 @@ impl Statements {
                  ORDER BY expires_at DESC"
             )),
             remove_page: numbered::<D>(&format!("DELETE FROM {table} WHERE session_id = ? AND instance = ?")),
+            forget: numbered::<D>(&format!(
+                "DELETE FROM {table} WHERE session_id = ? AND instance = ? AND version = ?"
+            )),
             read: numbered::<D>(&format!(
                 "SELECT version, expires_at, state FROM {table} WHERE session_id = ? AND instance = ? \
                  AND (version = {SPENDING} OR version = ?) AND expires_at > ?"

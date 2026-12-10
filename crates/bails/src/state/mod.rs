@@ -370,6 +370,15 @@ pub trait StateStore: Send + Sync {
         Box::pin(std::future::ready(Ok(())))
     }
 
+    /// Lets go of the version `key`, whose page an Ajax event's answer moved on to the version it saved, in the address
+    /// bar too (#591): the back button no longer reaches it.
+    ///
+    /// By default it keeps it until its limits or its `ttl` let it go. A [`BackedStore`] removes it from its backing.
+    fn replaced<'a>(&'a self, key: &'a StateKey) -> BoxFuture<'a, Result<()>> {
+        let _ = key;
+        Box::pin(std::future::ready(Ok(())))
+    }
+
     /// Whether the store spends the renders of its pages itself, with [`spend`](Self::spend) (#176).
     ///
     /// By default it does not, and the application keeps the spent renders, and the numbers of the versions, in its own

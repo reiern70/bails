@@ -3179,6 +3179,14 @@ impl Inner {
         self.store.save(key, state, self.state_ttl).await
     }
 
+    /// Lets the store go of `key`, the version an Ajax answer replaced in the address bar (#591); the answer goes on
+    /// should the store fail.
+    pub(crate) async fn replaced(&self, key: &StateKey) {
+        if let Err(error) = self.store.replaced(key).await {
+            tracing::warn!(error = %error, "the version an Ajax answer replaced could not be let go of");
+        }
+    }
+
     /// Sends what a handler pushed, once its event is handled (#13).
     pub(crate) fn push_all(&self, pushes: Vec<(Audience, Push)>) {
         for (to, push) in pushes {

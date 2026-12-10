@@ -62,6 +62,7 @@ struct Queue {
 #[derive(Clone)]
 enum Op {
     Write(Record),
+    Forget(StateKey),
     Remove(SessionId),
 }
 
@@ -69,6 +70,7 @@ impl Op {
     fn session(&self) -> &SessionId {
         match self {
             Op::Write(record) => &record.key.session,
+            Op::Forget(key) => &key.session,
             Op::Remove(session) => session,
         }
     }
@@ -181,6 +183,7 @@ impl<B: Backing> Shared<B> {
         };
         let written = match &op {
             Op::Write(record) => self.backing.write(record.clone()).await,
+            Op::Forget(key) => self.backing.forget(key).await,
             Op::Remove(session) => self.backing.remove_session(session).await,
         };
         if let Err(error) = written {
@@ -205,6 +208,7 @@ impl<B: Backing> Shared<B> {
                 Turn::Done => {
                     return match op {
                         Op::Write(record) => self.backing.write(record).await,
+                        Op::Forget(key) => self.backing.forget(&key).await,
                         Op::Remove(session) => self.backing.remove_session(&session).await,
                     };
                 }
@@ -246,6 +250,7 @@ impl<B: Backing + 'static> Backing for Queued<B> {
         Box::pin(async move {
             let mut pending = Found::default();
             let mut removed = false;
+            let mut forgotten = false;
             {
                 let queue = self.shared.queue();
                 for op in queue.ops.iter().rev() {
@@ -254,10 +259,17 @@ impl<B: Backing + 'static> Backing for Queued<B> {
                             removed = true;
                             break;
                         }
+                        Op::Forget(forgot)
+                            if pending.version.is_none()
+                                && (&forgot.session, forgot.instance, forgot.version)
+                                    == (&key.session, key.instance, key.version) =>
+                        {
+                            forgotten = true;
+                        }
                         Op::Write(record)
                             if record.key.session == key.session && record.key.instance == key.instance =>
                         {
-                            if pending.version.is_none() && record.key.version == key.version {
+                            if pending.version.is_none() && !forgotten && record.key.version == key.version {
                                 pending.version = Some(BackedVersion {
                                     state: record.state.clone(),
                                     expires: record.expires,
@@ -281,13 +293,17 @@ impl<B: Backing + 'static> Backing for Queued<B> {
             }
             let found = self.shared.backing.read(key).await?;
             Ok(Found {
-                version: pending.version.or(found.version),
+                version: pending.version.or(found.version.filter(|_| !forgotten)),
                 spending: match (pending.spending, found.spending) {
                     (Some(pending), Some(found)) if found.stamp > pending.stamp => Some(found),
                     (pending, found) => pending.or(found),
                 },
             })
         })
+    }
+
+    fn forget<'a>(&'a self, key: &'a StateKey) -> BoxFuture<'a, Result<()>> {
+        Box::pin(self.shared.push(Op::Forget(key.clone())))
     }
 
     fn remove_session<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, Result<()>> {

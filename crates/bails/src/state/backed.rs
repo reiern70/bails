@@ -25,6 +25,10 @@ pub trait Backing: Send + Sync {
     /// The version `key` names, unless it expired, and the spending of its page.
     fn read<'a>(&'a self, key: &'a StateKey) -> BoxFuture<'a, Result<Found>>;
 
+    /// Removes the version `key` names, which the back button no longer reaches (#591), and keeps its page's spending;
+    /// one it does not keep is no error.
+    fn forget<'a>(&'a self, key: &'a StateKey) -> BoxFuture<'a, Result<()>>;
+
     /// Removes every page of `session`.
     fn remove_session<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, Result<()>>;
 
@@ -39,6 +43,10 @@ impl<B: Backing + ?Sized> Backing for Arc<B> {
 
     fn read<'a>(&'a self, key: &'a StateKey) -> BoxFuture<'a, Result<Found>> {
         (**self).read(key)
+    }
+
+    fn forget<'a>(&'a self, key: &'a StateKey) -> BoxFuture<'a, Result<()>> {
+        (**self).forget(key)
     }
 
     fn remove_session<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, Result<()>> {
@@ -155,9 +163,10 @@ pub struct SpentRender {
 /// to the backing, which finds them again once memory let them go, or after a restart.
 ///
 /// Renders are spent in memory; each version is written with its page's spending, so a restart never runs an event
-/// twice. Where the write happens is the backing's: in the request, as [`FileBacking`](super::FileBacking) does, or
-/// from a background task, behind [`Queued`](super::Queued). For one server, or several with sticky sessions; several
-/// without use a store they share.
+/// twice. The version an Ajax event's answer replaced in the address bar, which the back button no longer reaches, the
+/// backing [forgets](Backing::forget) (#591). Where the write happens is the backing's: in the request, as
+/// [`FileBacking`](super::FileBacking) does, or from a background task, behind [`Queued`](super::Queued). For one
+/// server, or several with sticky sessions; several without use a store they share.
 #[derive(Debug)]
 pub struct BackedStore<B> {
     memory: MemoryStore,
@@ -275,6 +284,11 @@ impl<B: Backing> StateStore for BackedStore<B> {
                 .await?
                 .map(|state| StoredState { key, state }))
         })
+    }
+
+    /// Removes it from the backing alone: memory keeps the page's last versions, for a tab still on this one.
+    fn replaced<'a>(&'a self, key: &'a StateKey) -> BoxFuture<'a, Result<()>> {
+        self.backing.forget(key)
     }
 
     fn remove_session<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, Result<()>> {

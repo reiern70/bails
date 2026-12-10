@@ -674,3 +674,78 @@ async fn a_page_memory_let_go_while_its_write_is_queued_is_found_in_the_queue() 
         Some(&b"two"[..])
     );
 }
+
+#[tokio::test]
+async fn a_version_forgotten_gives_back_its_place_among_its_pages_versions_and_its_bytes() {
+    let folder = Folder::new();
+    let backing = FileBacking::with_limits(
+        folder.path(),
+        FileLimits {
+            versions_per_page: 3,
+            ..FileLimits::default()
+        },
+    )
+    .unwrap();
+    let session = SessionId::generate();
+    for version in 1..=3 {
+        backing.write(record(&session, 1, version, "kept")).await.unwrap();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let before = backing.bytes();
+    backing.forget(&key(&session, 1, 3)).await.unwrap();
+    assert!(backing.bytes() < before, "{} bytes, {before} before", backing.bytes());
+    backing.write(record(&session, 1, 4, "kept")).await.unwrap();
+
+    for (version, kept) in [(1, true), (2, true), (3, false), (4, true)] {
+        let found = backing.read(&key(&session, 1, version)).await.unwrap();
+        assert_eq!(found.version.is_some(), kept, "version {version}");
+        assert!(found.spending.is_some(), "version {version}");
+    }
+}
+
+#[tokio::test]
+async fn a_version_forgotten_while_queued_is_not_found_unless_written_again() {
+    let folder = Folder::new();
+    let queued = Queued::new(FileBacking::open(folder.path()).unwrap(), 8);
+    let session = SessionId::generate();
+    queued.backing().write(record(&session, 1, 1, "written")).await.unwrap();
+
+    queued.write(record(&session, 1, 2, "queued")).await.unwrap();
+    queued.forget(&key(&session, 1, 1)).await.unwrap();
+    queued.forget(&key(&session, 1, 2)).await.unwrap();
+    queued.write(record(&session, 1, 3, "queued")).await.unwrap();
+    queued.forget(&key(&session, 1, 3)).await.unwrap();
+    queued.write(record(&session, 1, 3, "again")).await.unwrap();
+
+    let read = async |backing: &dyn Backing, version| {
+        backing
+            .read(&key(&session, 1, version))
+            .await
+            .unwrap()
+            .version
+            .map(|version| version.state)
+    };
+    let again = Some(Bytes::from_static(b"again"));
+    assert_eq!(
+        read(&queued, 1).await,
+        None,
+        "a version forgotten in the queue was found"
+    );
+    assert_eq!(
+        read(&queued, 2).await,
+        None,
+        "a version written then forgotten in the queue was found"
+    );
+    assert_eq!(
+        read(&queued, 3).await,
+        again,
+        "a version forgotten then written again in the queue was not found"
+    );
+
+    queued.flush().await;
+    assert_eq!(queued.pending(), 0);
+    let backing = queued.backing();
+    assert_eq!((read(backing, 1).await, read(backing, 2).await), (None, None));
+    assert_eq!(read(backing, 3).await, again);
+}

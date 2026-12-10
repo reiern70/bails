@@ -405,6 +405,23 @@ impl FileBacking {
         })
     }
 
+    fn forget_now(&self, key: &StateKey) -> io::Result<()> {
+        let session = folder(&key.session);
+        let page = self.page(&session, key.instance);
+        let path = page.join(format!("v{}", key.version));
+        let freed = {
+            let _lock = self.lock(&page);
+            match fs::metadata(&path) {
+                Ok(metadata) if remove(&path)? => metadata.len(),
+                Ok(_) => 0,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => 0,
+                Err(error) => return Err(error),
+            }
+        };
+        self.usage().forgot(&session, &name(&page), freed);
+        Ok(())
+    }
+
     fn remove_now(&self, session: &SessionId) -> io::Result<()> {
         let session = folder(session);
         self.usage().forget(&session);
@@ -516,6 +533,17 @@ impl Usage {
     /// Counts `freed` bytes of `session` gone.
     fn shrink(&mut self, session: &str, freed: u64) {
         if let Some(found) = self.sessions.get_mut(session) {
+            found.bytes = found.bytes.saturating_sub(freed);
+            self.total = self.total.saturating_sub(freed);
+        }
+    }
+
+    /// Counts `freed` bytes of `page` of `session` gone.
+    fn forgot(&mut self, session: &str, page: &str, freed: u64) {
+        if let Some(found) = self.sessions.get_mut(session) {
+            if let Some(page) = found.pages.get_mut(page) {
+                page.bytes = page.bytes.saturating_sub(freed);
+            }
             found.bytes = found.bytes.saturating_sub(freed);
             self.total = self.total.saturating_sub(freed);
         }
@@ -790,6 +818,13 @@ impl Backing for FileBacking {
         Box::pin(ready(
             self.read_now(key)
                 .map_err(failed("cannot read a page's version from disk")),
+        ))
+    }
+
+    fn forget<'a>(&'a self, key: &'a StateKey) -> BoxFuture<'a, Result<()>> {
+        Box::pin(ready(
+            self.forget_now(key)
+                .map_err(failed("cannot remove a page's version from disk")),
         ))
     }
 
