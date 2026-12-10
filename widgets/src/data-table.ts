@@ -7,8 +7,6 @@
 import { bailsAdapter } from '@antilia/rendered/adapters/bails';
 import { startDataTable } from '@antilia/rendered/data-table';
 
-startDataTable(bailsAdapter());
-
 const CANCEL = 'caption.ant-data-table-overlay [data-dt-action="_antilia-cancel"]';
 
 function focusQuestion(element: Element | Document): void {
@@ -19,5 +17,6 @@ function focusQuestion(element: Element | Document): void {
 	}
 }
 
-window.Bails?.onNodeAdded(focusQuestion);
+bailsAdapter().onNodeAdded(focusQuestion);
 focusQuestion(document);
+startDataTable(bailsAdapter());
