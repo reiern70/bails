@@ -155,27 +155,33 @@ fn select<'a>(html: &'a Html, selector: &str) -> Vec<scraper::ElementRef<'a>> {
 /// The ids of the table's header cells.
 fn headers(tester: &Tester) -> Vec<String> {
     let html = Html::parse_document(tester.html());
-    select(&html, "#bails-people tr.ant-data-table-headers > th")
-        .iter()
-        .map(|th| th.attr("data-dt-column-id").unwrap_or("?").to_owned())
-        .collect()
+    select(
+        &html,
+        "#bails-people tr.ant-data-table-headers > th:not(.ant-data-table-filler)",
+    )
+    .iter()
+    .map(|th| th.attr("data-dt-column-id").unwrap_or("?").to_owned())
+    .collect()
 }
 
 /// The ids of the table's header cells that hold `inner`.
 fn holding(tester: &Tester, inner: &str) -> Vec<String> {
     let html = Html::parse_document(tester.html());
     let inner = Selector::parse(inner).expect("a selector");
-    select(&html, "#bails-people tr.ant-data-table-headers > th")
-        .iter()
-        .filter(|th| th.select(&inner).next().is_some())
-        .map(|th| th.attr("data-dt-column-id").unwrap_or("?").to_owned())
-        .collect()
+    select(
+        &html,
+        "#bails-people tr.ant-data-table-headers > th:not(.ant-data-table-filler)",
+    )
+    .iter()
+    .filter(|th| th.select(&inner).next().is_some())
+    .map(|th| th.attr("data-dt-column-id").unwrap_or("?").to_owned())
+    .collect()
 }
 
 /// The texts of the cells of the table's first row.
 fn first_row(tester: &Tester) -> Vec<String> {
     let html = Html::parse_document(tester.html());
-    select(&html, "#bails-people tr[data-key] > td")
+    select(&html, "#bails-people tr[data-key] > td:not(.ant-data-table-filler)")
         .iter()
         .take(headers(tester).len())
         .map(|td| td.text().collect::<String>().trim().to_owned())
@@ -220,6 +226,11 @@ async fn the_headers_carry_the_handles_that_move_and_the_edges_that_resize_their
     let mut tester = tester();
     tester.start::<ArrangedPage<false>>(()).await;
 
+    let html = Html::parse_document(tester.html());
+    let filler = "#bails-people tr.ant-data-table-headers > th.ant-data-table-filler:last-child[aria-hidden=true]";
+    assert_eq!(select(&html, filler).len(), 1);
+    let filler = "#bails-people tr[data-key] > td.ant-data-table-filler:last-child[aria-hidden=true]";
+    assert_eq!(select(&html, filler).len(), 2, "one a row");
     assert_eq!(headers(&tester), ["_selection", "id", "name", "email"]);
     let html = Html::parse_document(tester.html());
     let table = select(&html, "#bails-people")[0];
@@ -319,7 +330,7 @@ async fn the_widths_the_columns_were_resized_to_size_them_stretching_the_table()
     let value = "_selection:40,id:60,name:200.4,email:180";
     assert_eq!(act(&mut tester, RESIZE_COLUMNS_ACTION, value).await, StatusCode::OK);
     tester.reload().await;
-    assert_eq!(widths(&tester), ["40px", "60px", "200px", "180px"]);
+    assert_eq!(widths(&tester), ["40px", "60px", "200px", "180px", "48px"]);
     let html = Html::parse_document(tester.html());
     assert_eq!(select(&html, "#bails-people")[0].attr("data-dt-fill"), None);
 
@@ -355,7 +366,7 @@ async fn a_table_that_keeps_its_width_shares_it_by_the_shares_and_then_by_the_wi
     let table = select(&html, "#bails-people")[0];
     assert_eq!(table.attr("data-dt-fill"), Some(""));
     assert_eq!(table.attr("data-dt-resize"), Some("fit"));
-    assert_eq!(widths(&tester), ["6.2500%", "15.6250%", "31.2500%", "46.8750%"]);
+    assert_eq!(widths(&tester), ["6.2500%", "15.6250%", "31.2500%", "46.8750%", "3em"]);
     assert_eq!(
         holding(&tester, ":scope > .antilia-col-resizer"),
         ["name"],
@@ -372,7 +383,7 @@ async fn a_table_that_keeps_its_width_shares_it_by_the_shares_and_then_by_the_wi
         StatusCode::OK
     );
     tester.reload().await;
-    assert_eq!(widths(&tester), ["10.0000%", "10.0000%", "50.0000%", "30.0000%"]);
+    assert_eq!(widths(&tester), ["10.0000%", "10.0000%", "50.0000%", "30.0000%", "3em"]);
 }
 
 #[tokio::test]
