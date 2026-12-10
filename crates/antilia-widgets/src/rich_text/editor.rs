@@ -18,10 +18,12 @@ use http::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 
 use super::files::{Addresses, Grant, HEAD_BYTES, head_of};
+use super::writing::{SentIssue, SentSuggestion};
 use super::{
-    CleaningReport, HtmlSanitizer, MarkdownPolicy, MarkdownSanitizer, RichTextAttachmentFormat, RichTextBackground,
-    RichTextColor, RichTextFeature, RichTextFiles, RichTextFormat, RichTextImageDimensions, RichTextImageType,
-    RichTextPolicy, RichTextUploads,
+    CleaningReport, HtmlSanitizer, MOST_PROOFREAD_CHARACTERS, MOST_PROOFREAD_TEXTS, MOST_SUGGEST_QUERY,
+    MOST_SUGGESTIONS, MarkdownPolicy, MarkdownSanitizer, RichTextAttachmentFormat, RichTextBackground, RichTextColor,
+    RichTextFeature, RichTextFiles, RichTextFormat, RichTextImageDimensions, RichTextImageType, RichTextPolicy,
+    RichTextProofreader, RichTextSuggester, RichTextSuggestionInsert, RichTextUploads,
 };
 use crate::resizable::{self, Bounds, RESIZE_EVENT};
 use crate::{ResizableSize, ResizeAxis, assets, modules};
@@ -58,6 +60,14 @@ const IMAGE_RESOURCE: &str = "image";
 
 /// The resource the module posts a file to attach to.
 const ATTACHMENT_RESOURCE: &str = "attachment";
+/// The resource the module posts the texts to check to, `{"texts": ["…"], "language": "en"}`.
+const PROOFREAD_RESOURCE: &str = "proofread";
+/// The resource the module posts a query of a suggester to, `{"name": "people", "query": "ad"}`.
+const SUGGEST_RESOURCE: &str = "suggest";
+/// The most bytes of the body of a request of texts to check: every character of the most escaped in JSON.
+const PROOFREAD_BODY: u64 = (MOST_PROOFREAD_CHARACTERS as u64 + MOST_PROOFREAD_TEXTS as u64 * 4) * 12 + 1024;
+/// The most bytes of the body of a query of a suggester.
+const SUGGEST_BODY: u64 = 4096;
 
 /// The resource the module finds the images kept permanently at, by `GET` with the query `q`.
 const STORED_RESOURCE: &str = "stored";
@@ -666,6 +676,19 @@ struct Sent<'a> {
     images: Option<SentImages>,
     #[serde(skip_serializing_if = "Option::is_none")]
     attachments: Option<SentAttachments>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    proofread: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    suggesters: Vec<SentSuggester<'a>>,
+}
+
+/// A suggester as the module reads it.
+#[derive(Serialize)]
+struct SentSuggester<'a> {
+    name: &'a str,
+    #[serde(rename = "char", skip_serializing_if = "Option::is_none")]
+    trigger: Option<char>,
+    insert: RichTextSuggestionInsert,
 }
 
 fn is_html(format: &RichTextFormat) -> bool {
@@ -719,6 +742,7 @@ struct SentState {
 type Handler<S> = Arc<dyn Fn(&mut S, &mut EventContext<'_>) + Send + Sync>;
 type CleanedHandler<S> = Arc<dyn Fn(&mut S, &mut EventContext<'_>, &CleaningReport) + Send + Sync>;
 type Options<S> = Arc<dyn Fn(&S) -> RichTextEditorOptions + Send + Sync>;
+type Proofreader<S> = Arc<dyn Fn(&S) -> Option<Arc<dyn RichTextProofreader>> + Send + Sync>;
 
 /// A rich text editor: a form field whose value is the HTML where `text` reaches, the selection, the scroll and the
 /// size the user gave it where `state` reaches, drawn by Tiptap 3 in the browser, which tells the server of them as
@@ -770,6 +794,8 @@ pub struct RichTextEditor<S, T, V> {
     on_cleaned: Option<CleanedHandler<S>>,
     files: Option<RichTextFiles>,
     upload_limit: u64,
+    proofreader: Option<Proofreader<S>>,
+    suggesters: Vec<RichTextSuggester>,
 }
 
 impl<S, T, V> RichTextEditor<S, T, V>
@@ -803,6 +829,8 @@ where
             on_cleaned: None,
             files: None,
             upload_limit: RichTextUploadOptions::default().most(),
+            proofreader: None,
+            suggesters: Vec::new(),
         }
     }
 }
@@ -925,6 +953,41 @@ impl<S, T, V> RichTextEditor<S, T, V> {
         handler: impl Fn(&mut S, &mut EventContext<'_>, &CleaningReport) + Send + Sync + 'static,
     ) -> Self {
         self.on_cleaned = Some(Arc::new(handler));
+        self
+    }
+
+    /// The same editor, whose text `proofreader` checks as the user writes, the issues it finds underlined, offering
+    /// their replacements: the browser posts the blocks that changed to the editor's resource, at most
+    /// [`MOST_PROOFREAD_TEXTS`] of [`MOST_PROOFREAD_CHARACTERS`] in all, with the text's language. Not while the
+    /// editor is read only or disabled.
+    pub fn proofreader(self, proofreader: impl RichTextProofreader) -> Self {
+        let proofreader: Arc<dyn RichTextProofreader> = Arc::new(proofreader);
+        self.proofreader_with(move |_| Some(Arc::clone(&proofreader)))
+    }
+
+    /// The same editor, whose text the proofreader `proofreader` gives for the page's state checks, if any.
+    pub fn proofreader_with(
+        mut self,
+        proofreader: impl Fn(&S) -> Option<Arc<dyn RichTextProofreader>> + Send + Sync + 'static,
+    ) -> Self {
+        self.proofreader = Some(Arc::new(proofreader));
+        self
+    }
+
+    /// The same editor, offering the items of `suggester` as the user types its character, or on Ctrl+Space for a
+    /// suggester of completions: the browser posts the query, at most [`MOST_SUGGEST_QUERY`] characters, and shows at most
+    /// [`MOST_SUGGESTIONS`] items. Not while the editor is read only or disabled.
+    ///
+    /// # Panics
+    ///
+    /// For a suggester named as one the editor has already.
+    pub fn suggester(mut self, suggester: RichTextSuggester) -> Self {
+        assert!(
+            self.suggesters.iter().all(|each| each.name() != suggester.name()),
+            "a rich text editor has a suggester named `{}` already",
+            suggester.name()
+        );
+        self.suggesters.push(suggester);
         self
     }
 }
@@ -1414,6 +1477,126 @@ where
             .collect();
         Answer::json(&serde_json::json!({ "images": images }))
     }
+
+    /// The proofreader checking the text now, if any: not while it is read only.
+    fn proofreader_of(&self, state: &S, options: &RichTextEditorOptions) -> Option<Arc<dyn RichTextProofreader>> {
+        self.proofreader
+            .as_ref()
+            .filter(|_| !options.read_only)
+            .and_then(|proofreader| proofreader(state))
+    }
+
+    /// Answers the issues the proofreader finds in the texts posted, those on their characters, in the code units the
+    /// browser counts; or why they are not checked.
+    async fn proofread(&self, state: &S, cx: &ResourceContext<'_>) -> Result<Answer> {
+        if cx.method() != Method::POST {
+            return Err(bad("the texts to check are posted"));
+        }
+        let options = (self.options)(state);
+        let proofreader = self
+            .proofreader_of(state, &options)
+            .ok_or_else(|| Error::new(ErrorKind::NotFound, "the rich text editor checks no texts"))?;
+        let asked: Proofread = serde_json::from_slice(cx.body()).map_err(|_| bad("the texts to check are JSON"))?;
+        if asked.texts.len() > MOST_PROOFREAD_TEXTS {
+            return Err(bad(format!("at most {MOST_PROOFREAD_TEXTS} texts are checked at once")));
+        }
+        let characters: usize = asked.texts.iter().map(|text| text.chars().count()).sum();
+        if characters > MOST_PROOFREAD_CHARACTERS {
+            return Err(bad(format!(
+                "at most {MOST_PROOFREAD_CHARACTERS} characters are checked at once"
+            )));
+        }
+        let language = options
+            .language
+            .as_deref()
+            .or_else(|| asked.language.as_deref().filter(|tag| checked_language(tag).is_ok()));
+        if asked.texts.is_empty() {
+            return Answer::json(&serde_json::json!({ "issues": [] }));
+        }
+        let found = match proofreader.check(&asked.texts, language).await {
+            Ok(found) if found.len() == asked.texts.len() => found,
+            Ok(found) => {
+                tracing::warn!(
+                    texts = asked.texts.len(),
+                    answered = found.len(),
+                    "a rich text editor's proofreader answered issues for other texts"
+                );
+                return refused(
+                    cx.text("antilia-rich-text-editor-proofread-failed")?,
+                    StatusCode::BAD_GATEWAY,
+                );
+            }
+            Err(error) => {
+                tracing::warn!(%error, "a rich text editor's proofreader failed");
+                return refused(
+                    cx.text("antilia-rich-text-editor-proofread-failed")?,
+                    StatusCode::BAD_GATEWAY,
+                );
+            }
+        };
+        let issues: Vec<Vec<SentIssue>> = asked
+            .texts
+            .iter()
+            .zip(&found)
+            .map(|(text, issues)| issues.iter().filter_map(|issue| issue.sent(text)).collect())
+            .collect();
+        Answer::json(&serde_json::json!({ "issues": issues }))
+    }
+
+    /// The suggesters offering items now: none while the editor is read only.
+    fn suggesters_of<'a>(&'a self, options: &RichTextEditorOptions) -> &'a [RichTextSuggester] {
+        if options.read_only { &[] } else { &self.suggesters }
+    }
+
+    /// Answers the items the suggester named finds for the query posted, those of an id the cleaning keeps; or why
+    /// there are none.
+    async fn suggest(&self, state: &S, cx: &ResourceContext<'_>) -> Result<Answer> {
+        if cx.method() != Method::POST {
+            return Err(bad("a query is posted"));
+        }
+        let options = (self.options)(state);
+        let asked: Suggest = serde_json::from_slice(cx.body()).map_err(|_| bad("a query is JSON"))?;
+        let suggester = self
+            .suggesters_of(&options)
+            .iter()
+            .find(|suggester| suggester.name() == asked.name)
+            .ok_or_else(|| Error::new(ErrorKind::NotFound, "the rich text editor has no such suggester"))?;
+        if asked.query.chars().count() > MOST_SUGGEST_QUERY {
+            return Err(bad(format!("a query is of at most {MOST_SUGGEST_QUERY} characters")));
+        }
+        let items = match suggester.suggest(&asked.query, MOST_SUGGESTIONS).await {
+            Ok(items) => items,
+            Err(error) => {
+                tracing::warn!(%error, suggester = suggester.name(), "a rich text editor's suggester failed");
+                return refused(
+                    cx.text("antilia-rich-text-editor-suggest-failed")?,
+                    StatusCode::BAD_GATEWAY,
+                );
+            }
+        };
+        let items: Vec<SentSuggestion> = items
+            .iter()
+            .filter_map(super::RichTextSuggestion::sent)
+            .take(MOST_SUGGESTIONS)
+            .collect();
+        Answer::json(&serde_json::json!({ "items": items }))
+    }
+}
+
+/// The texts the module asks the proofreader about.
+#[derive(Deserialize)]
+struct Proofread {
+    texts: Vec<String>,
+    #[serde(default)]
+    language: Option<String>,
+}
+
+/// A query of a suggester.
+#[derive(Deserialize)]
+struct Suggest {
+    name: String,
+    #[serde(default)]
+    query: String,
 }
 
 /// An SVG icon of 24 by 24 of `paths`, hidden from assistive technology.
@@ -2002,10 +2185,29 @@ const UPLOAD_TEXTS: &[(&str, &[&str])] = &[
     ("store-permanently", &[]),
 ];
 
-/// Writes the template of the texts of the uploads.
-fn upload_texts(out: &mut HtmlWriter, texts: &RenderContext<'_>) -> Result<()> {
+/// The texts the module writes the writing aids with.
+const WRITING_TEXTS: &[(&str, &[&str])] = &[
+    ("issue-spelling", &[]),
+    ("issue-grammar", &[]),
+    ("issue-style", &[]),
+    ("issue-replacements", &[]),
+    ("issue-replace", &["text"]),
+    ("issue-none", &[]),
+    ("issue-ignore", &[]),
+    ("issue-close", &[]),
+    ("suggestions", &[]),
+    ("suggestions-none", &[]),
+    ("suggestions-finding", &[]),
+];
+
+/// Writes the template of the texts the module writes the uploads or the writing aids with.
+fn module_texts(
+    out: &mut HtmlWriter,
+    texts: &RenderContext<'_>,
+    lists: &[&[(&'static str, &'static [&'static str])]],
+) -> Result<()> {
     out.markup("<template class=\"antilia-rich-text-texts\"><ul>");
-    for (key, names) in UPLOAD_TEXTS {
+    for (key, names) in lists.iter().flat_map(|list| list.iter().copied()) {
         let mut args = Args::new();
         for (index, name) in names.iter().enumerate() {
             args.set(*name, format!("{{{index}}}"));
@@ -2152,6 +2354,25 @@ where
             permanent: images.as_ref().is_some_and(|images| images.permanent),
             scaling: images.as_ref().is_some_and(|images| images.scaling),
         };
+        let proofread = writable && self.proofreader_of(state, &options).is_some();
+        let mentions = options.format == RichTextFormat::Html && options.holds(RichTextFeature::Mention);
+        let suggesters: Vec<SentSuggester> = if writable {
+            self.suggesters_of(&options)
+                .iter()
+                .map(|suggester| SentSuggester {
+                    name: suggester.name(),
+                    trigger: suggester.trigger(),
+                    insert: if mentions {
+                        suggester.inserts()
+                    } else {
+                        RichTextSuggestionInsert::Text
+                    },
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let aids = proofread || !suggesters.is_empty();
         let sent = Sent {
             format: options.format,
             features: options
@@ -2176,6 +2397,8 @@ where
             revision: editor.revision,
             images,
             attachments,
+            proofread,
+            suggesters,
         };
         let json = serde_json::to_string(&sent)
             .map_err(|error| Error::internal("cannot write the options of a rich text editor", error))?;
@@ -2247,7 +2470,6 @@ where
                     &uploading,
                     options.uploads.image_max_dimensions,
                 )?;
-                upload_texts(&mut toolbars, texts)?;
                 for (kind, accept) in [("image", &uploading.images), ("attachment", &uploading.attachments)] {
                     if let Some(accept) = accept {
                         toolbars.markup("<input type=\"file\" class=\"antilia-rich-text-form-file\" multiple hidden tabindex=\"-1\" aria-hidden=\"true\"");
@@ -2256,6 +2478,15 @@ where
                         toolbars.markup(">");
                     }
                 }
+            }
+            let uploads = uploading.images.is_some() || uploading.attachments.is_some();
+            if uploads || aids {
+                let lists: &[&[(&str, &[&str])]] = match (uploads, aids) {
+                    (true, true) => &[UPLOAD_TEXTS, WRITING_TEXTS],
+                    (true, false) => &[UPLOAD_TEXTS],
+                    _ => &[WRITING_TEXTS],
+                };
+                module_texts(&mut toolbars, texts, lists)?;
             }
         }
         let resize_label = options
@@ -2287,6 +2518,8 @@ where
                 (uploading.images.is_some(), IMAGE_RESOURCE),
                 (uploading.attachments.is_some(), ATTACHMENT_RESOURCE),
                 (uploading.permanent, STORED_RESOURCE),
+                (sent.proofread, PROOFREAD_RESOURCE),
+                (!sent.suggesters.is_empty(), SUGGEST_RESOURCE),
             ] {
                 if on {
                     let url = crate::input::without_state(&cx.resource_url(resource));
@@ -2366,6 +2599,8 @@ where
                 IMAGE_RESOURCE => self.receive_image(state, cx).await,
                 ATTACHMENT_RESOURCE => self.receive_attachment(state, cx).await,
                 STORED_RESOURCE => self.find_stored(state, params),
+                PROOFREAD_RESOURCE => self.proofread(state, cx).await,
+                SUGGEST_RESOURCE => self.suggest(state, cx).await,
                 _ => Err(Error::new(
                     ErrorKind::NotFound,
                     format!("a rich text editor has no resource `{name}`"),
@@ -2379,6 +2614,8 @@ where
             IMAGE_RESOURCE | ATTACHMENT_RESOURCE => {
                 ResourceBody::streamed().limit(self.most_upload().saturating_add(HEADROOM))
             }
+            PROOFREAD_RESOURCE => ResourceBody::whole().limit(PROOFREAD_BODY),
+            SUGGEST_RESOURCE => ResourceBody::whole().limit(SUGGEST_BODY),
             _ => ResourceBody::whole(),
         }
     }
@@ -2394,6 +2631,9 @@ where
             &assets::RICH_TEXT_EDITOR_CSS,
         ] {
             head.style(style.url());
+        }
+        if self.proofreader.is_some() {
+            head.style(assets::POPOVER_CSS.url());
         }
         Ok(())
     }

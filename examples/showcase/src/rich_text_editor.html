@@ -101,6 +101,27 @@
 </div>
 </div>
 </section>
+<section bails:id="writing_case">
+<form bails:id="writing_controls" class="rich-text-demo__controls">
+<label class="rich-text-demo__control"><bails:message key="spellcheck">Spell check of the browser</bails:message> <select bails:id="spellcheck"></select></label>
+<label class="rich-text-demo__control"><bails:message key="text-language">Language of the text</bails:message> <select bails:id="text_language"></select></label>
+<label class="rich-text-demo__control"><bails:message key="proofreading">Proofreader</bails:message> <select bails:id="proofreading"></select></label>
+</form>
+<p class="rich-text-demo__status"><bails:message key="writing-explanation">The proofreader underlines what it finds; @, # and Ctrl+Space offer what to write.</bails:message></p>
+<form bails:id="writing_form" class="rich-text-demo__editor">
+<label for="rich-text-writing-text" class="rich-text-demo__name"><bails:message key="writing-label">Text</bails:message></label>
+<div bails:id="editor" id="rich-text-writing"></div>
+<div class="rich-text-demo__actions">
+<button type="submit" bails:id="save" class="ant-button ant-button--primary ant-button--small"><bails:message key="save">Save</bails:message></button>
+<span bails:id="status" class="rich-text-demo__heard" role="status">Not saved yet.</span>
+</div>
+</form>
+<div bails:id="kept" class="rich-text-demo__saved">
+<h3 class="rich-text-demo__subtitle"><bails:message key="as-typed">The text as a page shows it</bails:message></h3>
+<div bails:id="view" class="rich-text-demo__view"></div>
+<p bails:id="mentions" class="rich-text-demo__status">The mentions the server reads.</p>
+</div>
+</section>
 <section bails:id="view_case" class="rich-text-demo__views">
 <p class="rich-text-demo__status"><bails:message key="view-explanation">The texts of the cases as last saved.</bails:message></p>
 <h3 class="rich-text-demo__subtitle"><bails:message key="article_case">An article in HTML</bails:message></h3>

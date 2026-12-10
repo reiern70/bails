@@ -8,6 +8,7 @@ mod editor;
 mod files;
 mod markdown;
 mod view;
+mod writing;
 
 use std::collections::BTreeSet;
 
@@ -28,6 +29,11 @@ pub use files::{
 };
 pub use markdown::{CleanedMarkdown, MarkdownPolicy, MarkdownSanitizer};
 pub use view::RichTextView;
+pub use writing::{
+    MOST_PROOFREAD_CHARACTERS, MOST_PROOFREAD_TEXTS, MOST_SUGGEST_QUERY, MOST_SUGGESTIONS, RichTextIssue,
+    RichTextIssueKind, RichTextMention, RichTextProofreader, RichTextSuggester, RichTextSuggestion,
+    RichTextSuggestionInsert, RichTextSuggestions,
+};
 
 /// How an editor keeps its text.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]

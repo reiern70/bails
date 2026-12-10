@@ -9,7 +9,21 @@ declare module 'tiptap' {
 		readonly attrs: Attributes;
 		readonly textContent: string;
 		readonly content: { readonly size: number };
+		readonly isTextblock: boolean;
+		readonly isText: boolean;
+		readonly text?: string;
+		readonly nodeSize: number;
+		readonly marks: readonly PmMark[];
 		resolve(position: number): unknown;
+		forEach(visit: (child: PmNode, offset: number) => void): void;
+		textBetween(from: number, to: number, blockSeparator?: string, leafText?: string): string;
+	}
+
+	interface ResolvedPos {
+		readonly pos: number;
+		readonly parent: PmNode;
+		readonly parentOffset: number;
+		marks(): readonly PmMark[];
 	}
 
 	interface Selection {
@@ -19,6 +33,7 @@ declare module 'tiptap' {
 		readonly head: number;
 		readonly empty: boolean;
 		readonly node?: PmNode;
+		readonly $from: ResolvedPos;
 	}
 
 	/** How a change maps the positions of the text before it to those after it. */
@@ -33,6 +48,7 @@ declare module 'tiptap' {
 		getMeta(key: unknown): unknown;
 		setMeta(key: unknown, value: unknown): Transaction;
 		setSelection(selection: unknown): Transaction;
+		insertText(text: string, from?: number, to?: number): Transaction;
 	}
 
 	interface EditorState {
@@ -56,6 +72,7 @@ declare module 'tiptap' {
 		coordsAtPos(position: number): { left: number; right: number; top: number; bottom: number };
 		posAtCoords(coords: { left: number; top: number }): { pos: number; inside: number } | null;
 		hasFocus(): boolean;
+		focus(): void;
 	}
 
 	/** A chain of the commands the module runs, then run(). */
@@ -157,6 +174,7 @@ declare module 'tiptap' {
 	/** A widget of ProseMirror's, drawn at a position of the text without being of it. */
 	interface Decoration {
 		readonly from: number;
+		readonly to: number;
 		readonly spec: Attributes;
 	}
 
@@ -169,6 +187,7 @@ declare module 'tiptap' {
 
 	const Decoration: {
 		widget(position: number, element: HTMLElement, spec?: Attributes): Decoration;
+		inline(from: number, to: number, attributes: Record<string, string>, spec?: Attributes): Decoration;
 	};
 	const DecorationSet: { readonly empty: DecorationSet; create(doc: unknown, decorations: Decoration[]): DecorationSet };
 
