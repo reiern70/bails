@@ -173,6 +173,12 @@ export const PAGE_META = 'bails-page';
 /** The meta element of where the page goes when a second tab shows it (#180): a URL of the page's own origin. */
 export const AWAY_META = 'bails-away';
 
+/** The meta element, with the content `1`, of a page whose events bring the tab's id, in {@link TAB_FIELD} (#576). */
+export const TAB_STATE_META = 'bails-tab-state';
+
+/** The field of an event that holds the id of the tab it comes from (#576), the one the tab's storage keeps (#180). */
+export const TAB_FIELD = 'bails-tab';
+
 /** The attribute of an element whose content a component draws itself: `data-bails-widget="<version>"`. */
 export const WIDGET_ATTRIBUTE = 'data-bails-widget';
 

@@ -508,6 +508,7 @@ impl<C: ConnectionLike + Clone + Send + Sync + 'static> RedisStore<C> {
                 session: session.clone(),
                 instance,
                 version,
+                tab: None,
             },
             state: Bytes::from(state),
         }))

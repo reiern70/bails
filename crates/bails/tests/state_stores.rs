@@ -25,6 +25,7 @@ async fn the_memory_store_passes_the_store_suite_with_tight_limits() {
         pages: 1000,
         pages_per_session: 2,
         versions_per_page: 2,
+        pages_per_tab: usize::MAX,
     });
 
     StoreSuite::new(&store)

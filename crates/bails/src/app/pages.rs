@@ -27,7 +27,7 @@ use super::{Exchange, Inner, html_response, json_response, security};
 use crate::access::{Access, AccessContext, Requested, Target};
 use crate::ajax::{
     AWAY_META, AjaxResponse, BASE_META, CALLS_META, Call, DebugSizes, LINK_KEY_SEPARATOR, PAGE_META, STATE_FIELD,
-    TOKEN_FIELD, VALIDATE_EVENT, client_url,
+    TAB_STATE_META, TOKEN_FIELD, VALIDATE_EVENT, client_url,
 };
 use crate::component::shown;
 use crate::form::{Feedback, FormPart, Level, Message};
@@ -255,6 +255,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 session: exchange.session_id(),
                 instance: InstanceId::generate(),
                 version: 0,
+                tab: exchange.tab(),
             };
             tell::<P>(
                 app,
@@ -512,6 +513,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                     session: exchange.session_id(),
                     instance: stored.key.instance,
                     version,
+                    tab: exchange.tab(),
                 };
                 let went = Outcome::Went(url.clone());
                 let sealed = seal::<P>(app, route, &page.state, &mut feedback, Some(&went))?;
@@ -550,6 +552,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 session: exchange.session_id(),
                 instance: stored.key.instance,
                 version,
+                tab: exchange.tab(),
             };
             let sealed = seal::<P>(app, route, &page.state, &mut feedback, None)?;
             let size = sealed.len();
@@ -760,6 +763,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                     session: exchange.session_id(),
                     instance: stored.key.instance,
                     version: app.next_version(&stored.key).await?,
+                    tab: exchange.tab(),
                 };
                 let token = app
                     .save(&key, seal::<P>(app, route, &page.state, &mut feedback, None)?)
@@ -971,6 +975,7 @@ async fn stale<P: DataPage>(
                 session: exchange.session_id(),
                 instance: stored.key.instance,
                 version: app.next_version(&stored.key).await?,
+                tab: exchange.tab(),
             };
             let token = app
                 .save(&key, seal::<P>(app, route, &state, &mut feedback, None)?)
@@ -1475,7 +1480,10 @@ fn render<P: DataPage>(
         mark.as_deref(),
         expiry,
         &calls,
-        tab.as_ref().map(|(page, away)| (page.as_str(), away.as_str())),
+        (
+            tab.as_ref().map(|(page, away)| (page.as_str(), away.as_str())),
+            app.state_per_tab,
+        ),
         (&head, debug.as_deref()),
         exchange.nonce(),
         app.base.as_ref(),
@@ -1534,7 +1542,7 @@ fn debug_sizes(exchange: &Exchange, size: usize, version: u32) -> DebugSizes {
 /// Puts the page's state token, with its render's id (#176), the session's request token, the path of its WebSocket when the application takes
 /// them (#14), its push mark when it subscribes to topics (#139), the session's idle timeout when the application has a
 /// page for the sessions that end on their own (#577), the calls the page makes once loaded (#63), its public
-/// id and where a second tab that shows it goes (#180), the
+/// id and where a second tab that shows it goes (#180), whether its events bring the tab's id (#576), the
 /// JavaScript client's `<script>`, and the `head` items of the application (#182) and of its components (#60) with the
 /// markup of its templates' `<bails:head>`s (#36), written, into the page's `<head>`: before `</head>`; without one,
 /// after the doctype, where the browser puts them into the head it makes. The items moved to the end of the `<body>`
@@ -1550,7 +1558,7 @@ fn with_meta(
     mark: Option<&str>,
     expiry: Option<&str>,
     calls: &[Call],
-    tab: Option<(&str, &str)>,
+    (tab, per_tab): (Option<(&str, &str)>, bool),
     (head, debug): (&WrittenHead, Option<&str>),
     nonce: Option<&str>,
     base: Option<&BasePath>,
@@ -1567,6 +1575,7 @@ fn with_meta(
         (CALLS_META, calls.as_deref()),
         (PAGE_META, tab.map(|(page, _)| page)),
         (AWAY_META, tab.map(|(_, away)| away)),
+        (TAB_STATE_META, per_tab.then_some("1")),
     ];
     for (name, content) in metas {
         let Some(content) = content else {
@@ -1982,7 +1991,7 @@ mod tests {
             None,
             None,
             &[],
-            None,
+            (None, false),
             (&WrittenHead::default(), None),
             None,
             None,
@@ -2008,7 +2017,7 @@ mod tests {
             Some("1f.2a.~mac"),
             None,
             &[],
-            None,
+            (None, false),
             (&WrittenHead::default(), None),
             None,
             None,
@@ -2046,7 +2055,7 @@ mod tests {
             None,
             None,
             &calls,
-            None,
+            (None, false),
             (&WrittenHead::default(), None),
             None,
             None,
@@ -2078,7 +2087,7 @@ mod tests {
             None,
             None,
             &[],
-            None,
+            (None, false),
             (&head, None),
             None,
             None,
@@ -2114,7 +2123,7 @@ mod tests {
                 None,
                 None,
                 &[],
-                None,
+                (None, false),
                 (&head, None),
                 None,
                 None
@@ -2133,7 +2142,7 @@ mod tests {
                 None,
                 None,
                 &[],
-                None,
+                (None, false),
                 (&head, None),
                 None,
                 None
@@ -2183,7 +2192,7 @@ mod tests {
                 None,
                 None,
                 &[],
-                None,
+                (None, false),
                 (&head, None),
                 None,
                 None,
@@ -2199,7 +2208,7 @@ mod tests {
                     None,
                     None,
                     &[],
-                    None,
+                    (None, false),
                     (&head, None),
                     None,
                     None
@@ -2221,7 +2230,7 @@ mod tests {
                 None,
                 None,
                 &[],
-                None,
+                (None, false),
                 (&WrittenHead::default(), None),
                 None,
                 None
@@ -2240,7 +2249,7 @@ mod tests {
                 None,
                 None,
                 &[],
-                None,
+                (None, false),
                 (&WrittenHead::default(), None),
                 None,
                 None

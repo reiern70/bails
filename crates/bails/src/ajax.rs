@@ -81,6 +81,14 @@ pub const PAGE_META: &str = "bails-page";
 /// [`PAGE_META`], and only with it.
 pub const AWAY_META: &str = "bails-away";
 
+/// The name of the `<meta>` element, with the content `1`, of a page whose events bring the browser tab's id (#576), in
+/// [`TAB_FIELD`]: the application keeps state [per tab](crate::AppBuilder::state_per_tab). Other pages have none.
+pub const TAB_STATE_META: &str = "bails-tab-state";
+
+/// The field of an event that holds the id of the browser tab it comes from (#576), the one the client keeps in the
+/// tab's `sessionStorage` (#180), on a page with [`TAB_STATE_META`].
+pub const TAB_FIELD: &str = "bails-tab";
+
 /// The attribute of an element whose content a component draws itself in the browser (#23):
 /// `data-bails-widget="<version>"`. An update leaves the element alone while the version stays the same, and replaces it
 /// whole when the version changes; it never morphs it.

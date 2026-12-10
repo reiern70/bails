@@ -667,6 +667,7 @@ impl SealedSessionStore {
             session: id.clone(),
             instance: InstanceId(0),
             version: 0,
+            tab: None,
         }
     }
 }
@@ -2765,6 +2766,7 @@ mod tests {
             session: id.clone(),
             instance: InstanceId(1),
             version: 0,
+            tab: None,
         };
         let token = states.save(&key, bytes("page"), HOUR).await.unwrap();
 

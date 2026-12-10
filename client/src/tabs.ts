@@ -284,27 +284,12 @@ export class TabGuard {
 		}
 	}
 
-	/** The tab's record; a new one, with a new id, when the storage holds none, or one it cannot read. */
 	#read(): Record {
-		let record: Record | null = null;
-		try {
-			record = parseRecord(this.#environment.storage.getItem(TAB_KEY));
-		} catch {
-			// Unreadable: a new one.
-		}
-		if (!record) {
-			record = { id: this.#environment.random(), pages: [] };
-			this.#write(record);
-		}
-		return record;
+		return readRecord(this.#environment);
 	}
 
 	#write(record: Record): void {
-		try {
-			this.#environment.storage.setItem(TAB_KEY, JSON.stringify(record));
-		} catch (error) {
-			console.error('Bails: the tab could not keep its pages', error);
-		}
+		writeRecord(this.#environment, record);
 	}
 
 	#stopTimer(): void {
@@ -312,6 +297,37 @@ export class TabGuard {
 			clearTimeout(this.#timer);
 			this.#timer = null;
 		}
+	}
+}
+
+/**
+ * The tab's id (#576), which its events bring when the application keeps their state per tab: the one its storage
+ * keeps, and the guard changes for a copy of the tab.
+ */
+export function tabId(environment: Pick<TabEnvironment, 'storage' | 'random'>): string {
+	return readRecord(environment).id;
+}
+
+/** The tab's record; a new one, with a new id, when the storage holds none, or one it cannot read. */
+function readRecord(environment: Pick<TabEnvironment, 'storage' | 'random'>): Record {
+	let record: Record | null = null;
+	try {
+		record = parseRecord(environment.storage.getItem(TAB_KEY));
+	} catch {
+		// Unreadable: a new one.
+	}
+	if (!record) {
+		record = { id: environment.random(), pages: [] };
+		writeRecord(environment, record);
+	}
+	return record;
+}
+
+function writeRecord(environment: Pick<TabEnvironment, 'storage'>, record: Record): void {
+	try {
+		environment.storage.setItem(TAB_KEY, JSON.stringify(record));
+	} catch (error) {
+		console.error('Bails: the tab could not keep its pages', error);
 	}
 }
 

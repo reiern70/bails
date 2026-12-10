@@ -798,6 +798,7 @@ impl<D: Dialect> DatabaseStore<D> {
                 session: session.clone(),
                 instance,
                 version,
+                tab: None,
             },
             state: Bytes::from(state),
         }))

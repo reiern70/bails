@@ -249,6 +249,7 @@ impl SealedStore {
                     session: session.clone(),
                     instance,
                     version,
+                    tab: None,
                 },
                 state: Bytes::copy_from_slice(state),
             },
@@ -316,6 +317,7 @@ mod tests {
             session: session.clone(),
             instance: InstanceId(77),
             version: 4,
+            tab: None,
         }
     }
 

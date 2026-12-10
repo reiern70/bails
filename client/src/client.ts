@@ -41,6 +41,8 @@ import {
 	STATE_FIELD,
 	STATE_PARAM,
 	STATUS_FIELD,
+	TAB_FIELD,
+	TAB_STATE_META,
 	TEXT_FIELD,
 	TIMER_ATTRIBUTE,
 	TIMER_EVENT,
@@ -61,7 +63,7 @@ import {
 	type Update
 } from './protocol.ts';
 import { PushConnection, type OpenEvents, type OpenSocket } from './push.ts';
-import { TabGuard, tabEnvironment, type TabEnvironment, type Verdict } from './tabs.ts';
+import { TabGuard, tabEnvironment, tabId, type TabEnvironment, type Verdict } from './tabs.ts';
 import { Topic, Topics, type Subscriber, type Unsubscribe } from './topics.ts';
 import { Busy, Indicators } from './veil.ts';
 
@@ -563,6 +565,19 @@ export class Client {
 		this.#checking = !fresh;
 		this.#tabs = new TabGuard(environment, page, fresh, (verdict) => this.#judged(verdict, away));
 		this.#tabs.start();
+	}
+
+	/**
+	 * The id of the tab, which the page's events bring when it has {@link TAB_STATE_META} (#576); empty for another
+	 * page, or in a frame, or without the tab's storage.
+	 */
+	#tabId(): string {
+		if (meta(this.#document, TAB_STATE_META) !== '1') {
+			return '';
+		}
+		const environment =
+			this.#environment.tabs === undefined ? tabEnvironment(this.#environment.window) : this.#environment.tabs;
+		return environment ? tabId(environment) : '';
 	}
 
 	/** Runs `action` now, or once the page knows it is the tab's own (#180). */
@@ -1227,6 +1242,7 @@ export class Client {
 		}
 		const state = meta(this.#document, STATE_FIELD);
 		const token = meta(this.#document, TOKEN_FIELD);
+		const tab = this.#tabId();
 		const fields = sentFields(request.attrs.ep);
 		// A submit whose form holds a file goes as multipart/form-data (#66), the tokens first, so the server knows
 		// where it comes from before the files' bytes; the browser writes its Content-Type, with the boundary.
@@ -1237,6 +1253,9 @@ export class Client {
 			body = window ? new window.FormData() : new FormData();
 			body.append(STATE_FIELD, state);
 			body.append(TOKEN_FIELD, token);
+			if (tab !== '') {
+				body.append(TAB_FIELD, tab);
+			}
 			for (const [name, value] of fields) {
 				body.append(name, value);
 			}
@@ -1244,6 +1263,9 @@ export class Client {
 			body = new URLSearchParams();
 			body.append(STATE_FIELD, state);
 			body.append(TOKEN_FIELD, token);
+			if (tab !== '') {
+				body.append(TAB_FIELD, tab);
+			}
 			for (const [name, value] of fields) {
 				body.append(name, value as string);
 			}

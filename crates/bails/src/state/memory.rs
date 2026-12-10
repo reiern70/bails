@@ -9,7 +9,7 @@ use bytes::Bytes;
 
 use super::{
     InstanceId, RENDER_RANDOM_BITS, RenderKey, SessionId, Spend, Spending, SpentRender, StateKey, StateStore,
-    StateToken, StoredState, now_millis,
+    StateToken, StoredState, TabId, now_millis,
 };
 use crate::{BoxFuture, Error, ErrorKind, Result};
 
@@ -25,15 +25,22 @@ pub struct MemoryStoreLimits {
     pub pages_per_session: usize,
     /// Versions of one page instance; the oldest go first.
     pub versions_per_page: usize,
+    /// Page instances of one browser tab of a session (#576), with
+    /// [`AppBuilder::state_per_tab`](crate::AppBuilder::state_per_tab): a page is the tab's whose event saved it last,
+    /// and the pages no tab's event saved yet are one tab more; the tab's least recently used go first, before the
+    /// session's. Unbounded by default, so the session's limit alone holds; set it below `pages_per_session`, so a tab
+    /// that opens many pages pushes out its own.
+    pub pages_per_tab: usize,
 }
 
 impl Default for MemoryStoreLimits {
-    /// 10 000 pages, 20 per session, 10 versions each.
+    /// 10 000 pages, 20 per session, 10 versions each, and no limit per tab.
     fn default() -> Self {
         Self {
             pages: 10_000,
             pages_per_session: 20,
             versions_per_page: 10,
+            pages_per_tab: usize::MAX,
         }
     }
 }
@@ -83,6 +90,8 @@ struct Page {
     stamp: u64,
     /// Whether its spending is whole: always, unless a backing keeps it and it was not read yet (#568).
     known: bool,
+    /// The browser tab whose event saved it last (#576).
+    tab: Option<TabId>,
 }
 
 #[derive(Debug)]
@@ -121,6 +130,7 @@ impl MemoryStore {
             pages: limits.pages.max(1),
             pages_per_session: limits.pages_per_session.max(1),
             versions_per_page: limits.versions_per_page.max(1),
+            pages_per_tab: limits.pages_per_tab.max(1),
         };
         Self {
             limits,
@@ -157,7 +167,7 @@ impl MemoryStore {
     }
 
     fn save_in(&self, inner: &mut Inner, key: &StateKey, state: Bytes, ttl: Duration) -> StateToken {
-        let page = self.used_page(inner, &(key.session.clone(), key.instance));
+        let page = self.used_page_of(inner, &(key.session.clone(), key.instance), key.tab.as_ref());
         page.next = page.next.max(key.version);
         page.versions.retain(|version| version.number != key.version);
         page.versions.push_back(Version {
@@ -241,11 +251,23 @@ impl MemoryStore {
     /// The page `page_key`, made when it is not kept yet, now the most recently used. A page made passes the limits
     /// by one at most: the least recently used page of its session, or of all, goes, which is never this one.
     fn used_page<'i>(&self, inner: &'i mut Inner, page_key: &PageKey) -> &'i mut Page {
+        self.used_page_of(inner, page_key, None)
+    }
+
+    /// The page `page_key`, as [`used_page`](Self::used_page) gives it, now of the browser tab `tab` when it is one
+    /// (#576): a page made, or moved into the tab, passes the tab's limit by one at most, and the tab's least recently
+    /// used page goes, which is never this one.
+    fn used_page_of<'i>(&self, inner: &'i mut Inner, page_key: &PageKey, tab: Option<&TabId>) -> &'i mut Page {
         let used = inner.tick();
+        let mut moved = false;
         let is_new = match inner.pages.get_mut(page_key) {
             Some(page) => {
                 let previous = std::mem::replace(&mut page.used, used);
                 inner.used.remove(&previous);
+                if let Some(tab) = tab.filter(|tab| page.tab.as_ref() != Some(*tab)) {
+                    page.tab = Some(tab.clone());
+                    moved = true;
+                }
                 false
             }
             None => {
@@ -259,6 +281,7 @@ impl MemoryStore {
                         forgotten: None,
                         stamp: 0,
                         known: !self.backed,
+                        tab: tab.cloned(),
                     },
                 );
                 *inner.sessions.entry(page_key.0.clone()).or_default() += 1;
@@ -266,6 +289,9 @@ impl MemoryStore {
             }
         };
         inner.used.insert(used, page_key.clone());
+        if (is_new || moved) && self.limits.pages_per_tab < usize::MAX {
+            inner.limit_tab(page_key, self.limits.pages_per_tab);
+        }
         if is_new {
             let session = &page_key.0;
             if inner.sessions[session] > self.limits.pages_per_session {
@@ -313,6 +339,7 @@ impl MemoryStore {
                 session: session.clone(),
                 instance,
                 version,
+                tab: None,
             },
             state,
         })
@@ -494,6 +521,21 @@ impl Inner {
         self.clock
     }
 
+    /// Removes the least recently used pages of the session and the tab of `page_key`'s page, the most recently used,
+    /// until the tab holds `limit` (#576).
+    fn limit_tab(&mut self, page_key: &PageKey, limit: usize) {
+        let (session, tab) = (&page_key.0, self.pages[page_key].tab.clone());
+        let in_tab: Vec<PageKey> = self
+            .used
+            .values()
+            .filter(|key| key.0 == *session && self.pages[*key].tab == tab)
+            .cloned()
+            .collect();
+        for oldest in &in_tab[..in_tab.len().saturating_sub(limit)] {
+            self.remove(oldest);
+        }
+    }
+
     fn remove(&mut self, key: &PageKey) {
         if let Some(page) = self.pages.remove(key) {
             self.used.remove(&page.used);
@@ -557,6 +599,7 @@ mod tests {
             session: session.clone(),
             instance: InstanceId(instance),
             version,
+            tab: None,
         }
     }
 
@@ -633,6 +676,87 @@ mod tests {
         assert_eq!(load(&store, &session, &tokens[1]).await.unwrap(), "two", "back works");
         assert_eq!(load(&store, &session, &tokens[2]).await.unwrap(), "three");
         assert_eq!(store.len(), 1);
+    }
+
+    fn in_tab(session: &SessionId, instance: u64, version: u32, tab: &str) -> StateKey {
+        StateKey {
+            tab: Some(TabId::parse(tab).unwrap()),
+            ..key(session, instance, version)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_tab_that_opens_many_pages_pushes_out_its_own_and_not_another_tabs() {
+        let store = MemoryStore::with_limits(MemoryStoreLimits {
+            pages_per_session: 10,
+            pages_per_tab: 2,
+            ..MemoryStoreLimits::default()
+        });
+        let session = SessionId::generate();
+        let quiet = store
+            .save(&in_tab(&session, 1, 1, "a"), state("a"), HOUR)
+            .await
+            .unwrap();
+
+        let mut busy = Vec::new();
+        for instance in 2..6 {
+            busy.push(
+                store
+                    .save(&in_tab(&session, instance, 1, "b"), state("b"), HOUR)
+                    .await
+                    .unwrap(),
+            );
+        }
+
+        assert_eq!(
+            load(&store, &session, &quiet).await.unwrap(),
+            "a",
+            "the other tab's page stays"
+        );
+        assert_eq!(
+            load(&store, &session, &busy[0]).await,
+            None,
+            "the busy tab's oldest went"
+        );
+        assert_eq!(load(&store, &session, &busy[1]).await, None);
+        assert_eq!(load(&store, &session, &busy[3]).await.unwrap(), "b");
+        assert_eq!(store.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_page_is_the_tab_whose_event_saved_it_last_and_one_without_stays_in_its_tab() {
+        let store = MemoryStore::with_limits(MemoryStoreLimits {
+            pages_per_tab: 1,
+            ..MemoryStoreLimits::default()
+        });
+        let session = SessionId::generate();
+        let opened = store.save(&key(&session, 1, 1), state("opened"), HOUR).await.unwrap();
+        store
+            .save(&in_tab(&session, 1, 2, "a"), state("a"), HOUR)
+            .await
+            .unwrap();
+        let kept = store.save(&key(&session, 1, 3), state("kept"), HOUR).await.unwrap();
+
+        let other = store.save(&key(&session, 2, 1), state("other"), HOUR).await.unwrap();
+
+        assert_eq!(load(&store, &session, &opened).await.unwrap(), "opened");
+        assert_eq!(
+            load(&store, &session, &kept).await.unwrap(),
+            "kept",
+            "tab a holds it, not the pages of no tab"
+        );
+        assert_eq!(load(&store, &session, &other).await.unwrap(), "other");
+
+        store
+            .save(&in_tab(&session, 2, 2, "a"), state("moved"), HOUR)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            load(&store, &session, &kept).await,
+            None,
+            "moved into tab a, it pushed out the tab's other"
+        );
     }
 
     #[tokio::test]

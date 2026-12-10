@@ -268,6 +268,7 @@ impl<B: Backing> StateStore for BackedStore<B> {
                 session: session.clone(),
                 instance,
                 version,
+                tab: None,
             };
             Ok(self
                 .restore_found_only(&key)
@@ -328,5 +329,6 @@ fn rendered(render: &RenderKey) -> StateKey {
         session: render.session.clone(),
         instance: render.instance,
         version: render.version,
+        tab: None,
     }
 }

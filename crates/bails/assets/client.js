@@ -7,7 +7,7 @@ kept=pair.slice(0,key);events+=1;}
 url+=(first?'?':'&')+kept;first=false;}
 return events===1?url:null;}
 const CALL_LISTENERS_ATTRIBUTE='data-bails-call-listeners';const AJAX_ATTRIBUTE='data-bails-ajax';const CHILD_FIELD='bails-child';const TIMER_EVENT='timer';const TIMER_ATTRIBUTE='data-bails-timer';const CLIENT_INFO_EVENT='client-info';const ClientInfoField={timeZone:'time-zone',utcOffset:'utc-offset',language:'language',screenWidth:'screen-width',screenHeight:'screen-height',windowWidth:'window-width',windowHeight:'window-height',pixelRatio:'pixel-ratio',dark:'dark',reducedMotion:'reduced-motion',touch:'touch',};const CLIENT_INFO_LANGUAGES=8;const SHORTEST_TIMER_INTERVAL=100;const PARAM_VALUE_LIMIT=4096;const DYNAMIC_PARAMS_LIMIT=32;function isReservedParam(name){return name.startsWith('bails-')||['e','s','k','r','t','c'].includes(name)||name.includes(LINK_KEY_SEPARATOR);}
-const UPLOAD_PROGRESS_ATTRIBUTE='data-bails-upload-progress';const CALLS_META='bails-calls';const PAGE_META='bails-page';const AWAY_META='bails-away';const WIDGET_ATTRIBUTE='data-bails-widget';const HEAD_ATTRIBUTE='data-bails-head';const DOWNLOAD_PATH='/_bails/download';const DOWNLOAD_COOKIE_PREFIX='bails-download-';const DOWNLOADED_EVENT='downloaded';const DOWNLOAD_FAILED_EVENT='download-failed';const STATUS_FIELD='status';const TEXT_FIELD='text';const FAILURE_TEXT_LIMIT=1024;const PUSH_PATH='/_bails/push';const PUSH_ATTRIBUTE='data-bails-push';const CONNECTED_ATTRIBUTE='data-bails-connected';const PUSH_EVENT='push';const TOPIC_FIELD='topic';const DATA_FIELD='data';const TOKEN_PARAM='t';const LAST_PARAM='last';const MARK_PARAM='mark';const MARK_META='bails-push-mark';const EXPIRY_META='bails-session-expiry';const SESSION_PATH='/_bails/session';const MAX_PUSH_TOKENS=64;const SOCKET_META='bails-socket';const COOKIE_PATH='/_bails/cookie';const COOKIE_FIELD='c';const BASE_META='bails-base';const MAX_BASE_LENGTH=256;function basePath(content){if(content===''){return'';}
+const UPLOAD_PROGRESS_ATTRIBUTE='data-bails-upload-progress';const CALLS_META='bails-calls';const PAGE_META='bails-page';const AWAY_META='bails-away';const TAB_STATE_META='bails-tab-state';const TAB_FIELD='bails-tab';const WIDGET_ATTRIBUTE='data-bails-widget';const HEAD_ATTRIBUTE='data-bails-head';const DOWNLOAD_PATH='/_bails/download';const DOWNLOAD_COOKIE_PREFIX='bails-download-';const DOWNLOADED_EVENT='downloaded';const DOWNLOAD_FAILED_EVENT='download-failed';const STATUS_FIELD='status';const TEXT_FIELD='text';const FAILURE_TEXT_LIMIT=1024;const PUSH_PATH='/_bails/push';const PUSH_ATTRIBUTE='data-bails-push';const CONNECTED_ATTRIBUTE='data-bails-connected';const PUSH_EVENT='push';const TOPIC_FIELD='topic';const DATA_FIELD='data';const TOKEN_PARAM='t';const LAST_PARAM='last';const MARK_PARAM='mark';const MARK_META='bails-push-mark';const EXPIRY_META='bails-session-expiry';const SESSION_PATH='/_bails/session';const MAX_PUSH_TOKENS=64;const SOCKET_META='bails-socket';const COOKIE_PATH='/_bails/cookie';const COOKIE_FIELD='c';const BASE_META='bails-base';const MAX_BASE_LENGTH=256;function basePath(content){if(content===''){return'';}
 if(content.length>MAX_BASE_LENGTH||!/^(?:\/[A-Za-z0-9_-]+)+$/.test(content)){return null;}
 return content==='/_bails'||content.startsWith('/_bails/')?null:content;}
 function basePathOf(document){return basePath(document.querySelector(`meta[name="${BASE_META}"]`)?.getAttribute('content')??'');}
@@ -163,11 +163,14 @@ this.#stopTimer();this.#checking=false;this.#say('duplicate');}
 #say(verdict){if(this.#said===verdict||this.#said==='duplicate'){return;}
 this.#said=verdict;this.#verdict(verdict);}
 #post(message){try{this.#line?.post({v:1,tab:this.#read().id,doc:this.#doc,born:this.#environment.born,...message});}catch(error){console.error('Bails: the other tabs could not be told',error);}}
-#read(){let record=null;try{record=parseRecord(this.#environment.storage.getItem(TAB_KEY));}catch{}
-if(!record){record={id:this.#environment.random(),pages:[]};this.#write(record);}
-return record;}
-#write(record){try{this.#environment.storage.setItem(TAB_KEY,JSON.stringify(record));}catch(error){console.error('Bails: the tab could not keep its pages',error);}}
+#read(){return readRecord(this.#environment);}
+#write(record){writeRecord(this.#environment,record);}
 #stopTimer(){if(this.#timer!==null){clearTimeout(this.#timer);this.#timer=null;}}}
+function tabId(environment){return readRecord(environment).id;}
+function readRecord(environment){let record=null;try{record=parseRecord(environment.storage.getItem(TAB_KEY));}catch{}
+if(!record){record={id:environment.random(),pages:[]};writeRecord(environment,record);}
+return record;}
+function writeRecord(environment,record){try{environment.storage.setItem(TAB_KEY,JSON.stringify(record));}catch(error){console.error('Bails: the tab could not keep its pages',error);}}
 function older(born,doc,message){return born<message.born||(born===message.born&&doc<message.doc);}
 function isMessage(data){if(typeof data!=='object'||data===null){return false;}
 const message=data;return(message.v===1&&(message.t==='hello'||message.t==='here')&&typeof message.tab==='string'&&ID.test(message.tab)&&typeof message.doc==='string'&&ID.test(message.doc)&&typeof message.born==='number'&&Number.isFinite(message.born)&&(message.page===undefined||(typeof message.page==='string'&&ID.test(message.page)))&&(message.to===undefined||(typeof message.to==='string'&&ID.test(message.to))));}
@@ -210,6 +213,8 @@ this.#document.removeEventListener('DOMContentLoaded',load);window.removeEventLi
 const window=this.#environment.window;const environment=this.#environment.tabs===undefined?tabEnvironment(window):this.#environment.tabs;if(!environment){return;}
 let fresh=true;try{fresh=!new URL(window.location.href).searchParams.has(STATE_PARAM);}catch{}
 this.#checking=!fresh;this.#tabs=new TabGuard(environment,page,fresh,(verdict)=>this.#judged(verdict,away));this.#tabs.start();}
+#tabId(){if(meta(this.#document,TAB_STATE_META)!=='1'){return'';}
+const environment=this.#environment.tabs===undefined?tabEnvironment(this.#environment.window):this.#environment.tabs;return environment?tabId(environment):'';}
 #whenChecked(action){if(this.#checking){this.#afterCheck.push(action);}else{action();}}
 #judged(verdict,away){if(verdict==='duplicate'){this.#duplicate(away);return;}
 if(!this.#checking){return;}
@@ -303,7 +308,9 @@ this.#moment('before',request);if(this.#current!==request){return;}
 if(!this.#moment('precondition',request)){this.#moment('done',request);if(this.#current===request){this.#current=null;this.#next();}
 return;}
 if(this.#current!==request){return;}
-const state=meta(this.#document,STATE_FIELD);const token=meta(this.#document,TOKEN_FIELD);const fields=sentFields(request.attrs.ep);const files=fields.some(([,value])=>typeof value!=='string');let body;if(files){const window=this.#document.defaultView;body=window?new window.FormData():new FormData();body.append(STATE_FIELD,state);body.append(TOKEN_FIELD,token);for(const[name,value]of fields){body.append(name,value);}}else{body=new URLSearchParams();body.append(STATE_FIELD,state);body.append(TOKEN_FIELD,token);for(const[name,value]of fields){body.append(name,value);}}
+const state=meta(this.#document,STATE_FIELD);const token=meta(this.#document,TOKEN_FIELD);const tab=this.#tabId();const fields=sentFields(request.attrs.ep);const files=fields.some(([,value])=>typeof value!=='string');let body;if(files){const window=this.#document.defaultView;body=window?new window.FormData():new FormData();body.append(STATE_FIELD,state);body.append(TOKEN_FIELD,token);if(tab!==''){body.append(TAB_FIELD,tab);}
+for(const[name,value]of fields){body.append(name,value);}}else{body=new URLSearchParams();body.append(STATE_FIELD,state);body.append(TOKEN_FIELD,token);if(tab!==''){body.append(TAB_FIELD,tab);}
+for(const[name,value]of fields){body.append(name,value);}}
 const push=this.#push;const socket=push?.events===true&&!files;request.attrs.socket=socket;this.#moment('beforeSend',request);if(this.#current!==request){return;}
 const since=this.#editCount;const controller=new AbortController();this.#controller=controller;const timeout=this.#timeout(request);const timer=timeout>0?setTimeout(()=>controller.abort(),timeout):undefined;controller.signal.addEventListener('abort',()=>clearTimeout(timer),{once:true});let status=0;let answer;if(socket&&push){const sending=push.send(request.url,body.toString(),controller.signal);this.#moment('after',request);try{const reply=await sending;if(typeof reply.cookie==='string'){await this.#setCookies(reply.cookie,token,controller.signal);}
 if(typeof reply.error==='number'){status=reply.error;throw new Error(`the answer is ${status}: ${String(reply.text ?? '')}`);}

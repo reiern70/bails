@@ -111,6 +111,32 @@ impl InstanceId {
     }
 }
 
+/// The browser tab an event came from (#576), with [`AppBuilder::state_per_tab`](crate::AppBuilder::state_per_tab):
+/// the random id the client keeps in the tab's `sessionStorage` (#180), which it sends with each event.
+///
+/// It names no secret, and a client may send any: a store counts a session's pages by tab, within the session's
+/// limits, and never finds a page by it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TabId(String);
+
+impl TabId {
+    /// The most characters of a tab's id.
+    pub const MAX_LEN: usize = 64;
+
+    /// The tab of id `id`: 1 to [`MAX_LEN`](Self::MAX_LEN) characters of URL-safe base64, as the client makes them;
+    /// `None` for anything else.
+    pub fn parse(id: &str) -> Option<Self> {
+        let valid = (1..=Self::MAX_LEN).contains(&id.len())
+            && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+        valid.then(|| Self(id.to_owned()))
+    }
+
+    /// The id.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// Where a version of a page's state is kept: the session, the page instance and the version.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct StateKey {
@@ -120,6 +146,11 @@ pub struct StateKey {
     pub instance: InstanceId,
     /// The version: each handled event makes a new one.
     pub version: u32,
+    /// The browser tab whose event made the version (#576), with
+    /// [`AppBuilder::state_per_tab`](crate::AppBuilder::state_per_tab): a store with limits per tab counts the page
+    /// in it from then on. `None` leaves the page in the tab it is counted in, or in none for a new page; a loaded
+    /// version's key has none.
+    pub tab: Option<TabId>,
 }
 
 /// What a page carries to find its state again: in its URL (`?s=`), its forms and its Ajax requests. Opaque to all but
