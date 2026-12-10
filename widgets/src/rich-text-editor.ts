@@ -27,6 +27,7 @@ import {
 	ListItem,
 	ListKeymap,
 	Mark,
+	Markdown,
 	mergeAttributes,
 	OrderedList,
 	Paragraph,
@@ -90,6 +91,7 @@ const IGNORED = /[\u0000-\u0020\u007f-\u00a0\u1680\u180e\u2000-\u2029\u205f\u300
 type Attributes = Record<string, unknown>;
 
 interface Options {
+	format: 'html' | 'markdown';
 	features: Set<string>;
 	colors: string[];
 	backgrounds: string[];
@@ -199,6 +201,7 @@ function optionsOf(host: HTMLElement): Options | null {
 	const limit = raw.limit;
 	const language = text('language');
 	return {
+		format: raw.format === 'markdown' ? 'markdown' : 'html',
 		features: new Set(strings(raw.features, /^[a-zA-Z]{1,32}$/)),
 		colors: strings(raw.colors, PALETTE_CLASS),
 		backgrounds: strings(raw.backgrounds, PALETTE_CLASS),
@@ -558,12 +561,18 @@ function extensionsOf(options: Options): unknown[] {
 	if (options.images || options.attachments) {
 		extensions.push(uploadMarks());
 	}
+	if (options.format === 'markdown') {
+		extensions.push(Markdown);
+	}
 	return extensions;
 }
 
-/** The HTML of the text, empty for none. */
-function htmlOf(editor: Editor): string {
-	return editor.isEmpty ? '' : editor.getHTML();
+/** The text in its format, HTML or Markdown, empty for none. */
+function textOf(editor: Editor, options: Options): string {
+	if (editor.isEmpty) {
+		return '';
+	}
+	return options.format === 'markdown' ? editor.getMarkdown() : editor.getHTML();
 }
 
 /** The fields of what the editor shows, the text among them when the server has not heard it. */
@@ -576,7 +585,7 @@ function fieldsOf(rich: RichEditor): { fields: Record<string, string | number>; 
 		left: Math.min(Math.round(rich.content.scrollLeft), MOST_POSITION)
 	};
 	const key = JSON.stringify(fields);
-	const text = htmlOf(rich.editor);
+	const text = textOf(rich.editor, rich.options);
 	if (text !== rich.text) {
 		fields.text = text;
 	}
@@ -1215,6 +1224,7 @@ function draw(host: HTMLElement): void {
 		element: content,
 		extensions: extensionsOf(options) as never[],
 		content: text,
+		contentType: options.format === 'markdown' ? 'markdown' : 'html',
 		editable: writable,
 		injectCSS: false,
 		editorProps: {
@@ -1249,7 +1259,7 @@ function draw(host: HTMLElement): void {
 		},
 		onUpdate: () => {
 			if (rich) {
-				area.value = htmlOf(rich.editor);
+				area.value = textOf(rich.editor, rich.options);
 				later(host);
 			}
 		},
@@ -1279,7 +1289,7 @@ function draw(host: HTMLElement): void {
 		bubble,
 		status: host.querySelector<HTMLElement>(':scope > .antilia-rich-text-status'),
 		options,
-		text: htmlOf(editor),
+		text: textOf(editor, options),
 		sent: '',
 		timer: 0,
 		focused: false,

@@ -2296,3 +2296,59 @@ async fn the_article_uploads_pictures_and_files_by_its_forms_and_its_dialog_scal
     let violations = browser.take_violations();
     assert!(violations.is_empty(), "{violations:?}");
 }
+
+/// The JavaScript expression of the notes' editor.
+const MARKDOWN_NOTES: &str = "byPath('cases:notes_case:notes_form:editor')";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_rich_text_editor_writes_the_notes_in_markdown_which_the_server_keeps_and_shows() {
+    let (_server, browser, tab) = page("/rich-text-editor").await;
+    tab.click("[data-tab=\"notes_case\"] > [role=\"tab\"]").await;
+    let content = format!("{MARKDOWN_NOTES}?.querySelector('.antilia-rich-text-content')");
+    tab.wait_for(&format!(
+        "{MARKDOWN_NOTES}?.classList.contains('antilia-rich-text-editor') && \
+         {content}?.querySelector('h1')?.textContent === 'Packing list' && \
+         {content}.querySelectorAll('ul > li').length === 3 && \
+         {content}.querySelector('ol > li')?.textContent === 'Leave at six' && \
+         {content}.querySelector('a')?.getAttribute('href') === 'https://en.wikipedia.org/wiki/Tide_table' && \
+         {content}.querySelector('blockquote')?.textContent === 'Check the forecast the night before.'"
+    ))
+    .await;
+    let tools: Vec<String> = tab
+        .eval(&format!(
+            "[...{MARKDOWN_NOTES}.querySelectorAll(':scope > .antilia-rich-text-toolbar [data-tool]')].map((tool) => \
+             tool.dataset.tool)"
+        ))
+        .await;
+    assert!(tools.iter().any(|tool| tool == "bold"), "{tools:?}");
+    for absent in ["underline", "textColor", "alignCenter"] {
+        assert!(!tools.iter().any(|tool| tool == absent), "{absent} in {tools:?}");
+    }
+
+    tab.click(&format!(
+        "{} .antilia-rich-text-content",
+        by_path("cases:notes_case:notes_form:editor")
+    ))
+    .await;
+    tab.press_ctrl("a").await;
+    tab.press("Backspace").await;
+    tab.type_text("Hello ").await;
+    tab.press_ctrl("b").await;
+    tab.type_text("sea").await;
+    tab.wait_for("byPath('cases:notes_case:kept:markdown')?.textContent === 'Hello **sea**'")
+        .await;
+    tab.press_ctrl("s").await;
+    tab.wait_for("byPath('cases:notes_case:notes_form:status')?.textContent === 'Saved the notes.'")
+        .await;
+
+    tab.click("[data-tab=\"view_case\"] > [role=\"tab\"]").await;
+    tab.wait_for(
+        "byPath('cases:view_case:notes_view')?.querySelector('strong')?.textContent === 'sea' && \
+         byPath('cases:view_case:notes_view').textContent.includes('Hello')",
+    )
+    .await;
+
+    let violations = browser.take_violations();
+    assert!(violations.is_empty(), "{violations:?}");
+}

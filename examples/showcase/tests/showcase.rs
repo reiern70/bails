@@ -4419,6 +4419,80 @@ async fn the_rich_text_editor_keeps_the_article_in_the_session_and_says_what_the
         .assert_text("cases:article_case:saved:html", "<p>Hello sea</p>");
 }
 
+const MARKDOWN_NOTES_EDITOR: &str = "cases:notes_case:notes_form:editor";
+
+const MARKDOWN_NOTES_STATUS: &str = "cases:notes_case:notes_form:status";
+
+#[tokio::test]
+async fn the_rich_text_editor_keeps_the_notes_in_markdown_as_the_user_types_and_shows_them_saved() {
+    let mut tester = showcase();
+    tester.start::<RichTextEditorPage>(()).await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_text(
+            MARKDOWN_NOTES_STATUS,
+            "Format the notes as you like: the server keeps them as Markdown.",
+        )
+        .assert_contains(r#"for="rich-text-notes-text""#)
+        .assert_contains(r#"id="rich-text-notes-text""#);
+    let editor = editor_html(&tester, MARKDOWN_NOTES_EDITOR);
+    assert!(
+        editor.contains(r#"{"format":"markdown","features":["heading","bold","italic","strike","code","link","#)
+            && editor.contains("antilia-rich-text-bubble")
+            && editor.contains(r#""images":{"#)
+            && !editor.contains(r#"data-tool="underline""#)
+            && editor.contains("Write the notes…")
+            && editor.contains("# Packing list\n\nFor the **weekend** on the coast:"),
+        "{editor}"
+    );
+    let kept = tester
+        .element("cases:notes_case:kept:markdown")
+        .expect("the Markdown kept")
+        .text()
+        .to_owned();
+    assert!(kept.starts_with("# Packing list For the **weekend**"), "{kept:?}");
+    let view = editor_html(&tester, "cases:view_case:notes_view");
+    assert!(
+        view.contains("antilia-markdown-preview") && view.contains(r##""text":"# Packing list"##),
+        "{view}"
+    );
+
+    tester
+        .fire_with(
+            MARKDOWN_NOTES_EDITOR,
+            "rich-text-change",
+            &[(
+                "text",
+                "# Today\n\n- [x] ~~Tea~~ [run](javascript:steal()) ![far](https://far.org/a.png)",
+            )],
+        )
+        .await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_updated("cases:notes_case:kept")
+        .assert_text(
+            "cases:notes_case:kept:markdown",
+            "# Today - [x] ~~Tea~~ [run](#) ![far](#)",
+        )
+        .assert_not_updated("cases:view_case");
+    tester.fire(MARKDOWN_NOTES_EDITOR, "rich-text-save").await;
+    tester
+        .assert_text(MARKDOWN_NOTES_STATUS, "Saved the notes.")
+        .assert_updated("cases:view_case");
+    let view = editor_html(&tester, "cases:view_case:notes_view");
+    assert!(
+        view.contains(r##""text":"# Today\n\n- [x] ~~Tea~~ [run](#) ![far](#)""##),
+        "{view}"
+    );
+
+    tester.start::<RichTextEditorPage>(()).await;
+    tester.assert_text(
+        "cases:notes_case:kept:markdown",
+        "# Today - [x] ~~Tea~~ [run](#) ![far](#)",
+    );
+    assert!(editor_html(&tester, "cases:view_case:notes_view").contains(r##""text":"# Today"##));
+}
+
 #[tokio::test]
 async fn the_rich_text_editors_options_are_chosen_above_it() {
     let mut tester = showcase();

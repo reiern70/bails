@@ -28,7 +28,8 @@ export const PACKAGES = {
 	'@tiptap/extension-table': '3.35.2',
 	'@tiptap/extension-text': '3.35.2',
 	'@tiptap/extension-underline': '3.35.2',
-	'@tiptap/extensions': '3.35.2'
+	'@tiptap/extensions': '3.35.2',
+	'@tiptap/markdown': '3.35.2'
 };
 
 const ESBUILD = '0.28.2';
@@ -58,6 +59,7 @@ export { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table
 export { Text as TextNode } from '@tiptap/extension-text';
 export { Underline } from '@tiptap/extension-underline';
 export { CharacterCount, Dropcursor, Gapcursor, Placeholder, TrailingNode, UndoRedo } from '@tiptap/extensions';
+export { Markdown } from '@tiptap/markdown';
 `;
 
 /** Where the bundle and its licenses go. */

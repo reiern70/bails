@@ -1,4 +1,5 @@
-//! The texts the rich text editor page starts with: Advanced Widgets' article, and HTML from anywhere to clean.
+//! The texts the rich text editor page starts with: Advanced Widgets' article and notes, and HTML from anywhere to
+//! clean.
 
 /// The article, as the editor writes it: headings, marks, a link, the palettes, a table, a task list, a quote, an
 /// alignment and a code block, as Tiptap writes them.
@@ -35,6 +36,22 @@ pub const ARTICLE: &str = concat!(
     "        return all.stream().mapToInt(Sighting::count).sum(); // 52\n",
     "    }\n",
     "}</code></pre><p></p>",
+);
+
+/// The notes, in Markdown: a heading, marks, a link, the lists and a quote.
+pub const NOTES: &str = concat!(
+    "# Packing list\n",
+    "\n",
+    "For the **weekend** on the coast:\n",
+    "\n",
+    "- Binoculars\n",
+    "- A *warm* jacket\n",
+    "- The [tide tables](https://en.wikipedia.org/wiki/Tide_table)\n",
+    "\n",
+    "1. Leave at six\n",
+    "2. Coffee at the harbour\n",
+    "\n",
+    "> Check the forecast the night before.\n",
 );
 
 /// HTML from anywhere: a script, handlers, a link to `javascript:`, a style covering the page, a frame, a class of

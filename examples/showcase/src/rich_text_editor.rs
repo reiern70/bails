@@ -1,12 +1,14 @@
 //! Rich text editor, `/rich-text-editor`: an article in HTML, its text, cursor, selection, scroll and size kept by the
 //! server in the session and told below it, the editor's options chosen above it, the article as a page shows it and
-//! the HTML kept; HTML from anywhere cleaned, and what the editor tells of its cleaning; the texts as saved.
+//! the HTML kept; notes in Markdown, kept as the user types; HTML from anywhere cleaned, and what the editor tells of
+//! its cleaning; the texts as saved.
 
 use antilia_widgets::rich_text::{
     CleaningReport, RichTextBackground, RichTextCleaning, RichTextColor, RichTextDeletion, RichTextEditor,
-    RichTextEditorOptions, RichTextPolicy, RichTextState, RichTextTool, RichTextUploadOptions, RichTextView,
+    RichTextEditorOptions, RichTextFormat, RichTextPolicy, RichTextState, RichTextTool, RichTextUploadOptions,
+    RichTextView,
 };
-use antilia_widgets::{Dropdown, MultiDropdown, NotifyExt, ResizableSize, Tabs};
+use antilia_widgets::{Dropdown, MarkdownPreview, MultiDropdown, NotifyExt, ResizableSize, Tabs};
 use bails::form::Level;
 use bails::{
     Args, Button, CheckBox, CheckBoxMultipleChoice, Component, ComponentExt, Container, EventContext, FeedbackPanel,
@@ -21,7 +23,7 @@ use crate::rich_text_files::{
     ATTACHMENT_MAX_COUNT, ATTACHMENT_MAX_SIZE, IMAGE_MAX_COUNT, IMAGE_MAX_DIMENSIONS, IMAGE_MAX_SIZE, files_of,
     new_visitor,
 };
-use crate::rich_text_samples::{ARTICLE, UNSAFE};
+use crate::rich_text_samples::{ARTICLE, NOTES, UNSAFE};
 
 #[template("rich_text_editor.html")]
 struct RichTextEditorView;
@@ -46,6 +48,12 @@ const CHOOSER: &str = "cases:article_case:controls:chooser";
 
 /// The texts as saved.
 const VIEWS: &str = "cases:view_case";
+
+/// What the notes' status says.
+const NOTES_STATUS: &str = "cases:notes_case:notes_form:status";
+
+/// The Markdown of the notes the server keeps.
+const NOTES_KEPT: &str = "cases:notes_case:kept";
 
 /// The HTML from anywhere, cleaned.
 const CLEANED: &str = "cases:cleaning_case:cleaned";
@@ -93,9 +101,18 @@ pub struct KeptArticle {
 impl KeptArticle {
     /// The article as the page starts it.
     fn new() -> Self {
+        Self::of(ARTICLE)
+    }
+
+    /// The notes as the page starts them.
+    fn notes() -> Self {
+        Self::of(NOTES)
+    }
+
+    fn of(text: &str) -> Self {
         Self {
-            text: ARTICLE.to_owned(),
-            saved: ARTICLE.to_owned(),
+            text: text.to_owned(),
+            saved: text.to_owned(),
             state: RichTextState::default(),
         }
     }
@@ -151,6 +168,14 @@ pub struct RichTextDemo {
     pub heard: Option<Heard>,
     /// The HTML from anywhere.
     pub unsafe_html: String,
+    /// The notes' Markdown.
+    pub notes: String,
+    /// What their editor shows.
+    pub notes_state: RichTextState,
+    /// The Markdown they were last saved with.
+    pub notes_saved: String,
+    /// Whether the user saved them on the page.
+    pub notes_saved_here: bool,
     /// What the editor of the modes does when the cleaning takes something away: `silent`, `report` or `reject`.
     pub cleaning: String,
     /// The text of the editor of the modes.
@@ -352,6 +377,22 @@ impl RichTextDemo {
         }
     }
 
+    /// The options of the notes' editor: Markdown, the menu over a selection, the characters and words counted, images
+    /// uploaded as into the article.
+    fn notes_options(&self) -> RichTextEditorOptions {
+        RichTextEditorOptions {
+            format: RichTextFormat::Markdown,
+            bubble_menu: true,
+            count: true,
+            uploads: RichTextUploadOptions {
+                image_dialog: false,
+                image_deletion: RichTextDeletion::OnSave,
+                ..self.options().uploads
+            },
+            ..RichTextEditorOptions::default()
+        }
+    }
+
     /// The options of the editor of the cleaning's modes.
     fn modes_options(&self) -> RichTextEditorOptions {
         RichTextEditorOptions {
@@ -482,6 +523,38 @@ fn save(state: &mut RichTextDemo, cx: &mut EventContext<'_>) {
     cx.add(VIEWS);
 }
 
+/// Keeps the notes in the session as the user left them.
+fn keep_notes(state: &RichTextDemo, cx: &mut EventContext<'_>) {
+    if let Ok(mut kept) = cx.session::<Kept>() {
+        let notes = kept.markdown_notes.get_or_insert_with(KeptArticle::notes);
+        notes.text.clone_from(&state.notes);
+        notes.state = state.notes_state.clone();
+    }
+}
+
+/// Keeps the notes as the user types, showing the Markdown the server keeps.
+fn notes_changed(state: &mut RichTextDemo, cx: &mut EventContext<'_>) {
+    keep_notes(state, cx);
+    cx.add(NOTES_KEPT);
+}
+
+/// Saves the notes, saying so.
+fn save_notes(state: &mut RichTextDemo, cx: &mut EventContext<'_>) {
+    state.notes_saved.clone_from(&state.notes);
+    state.notes_saved_here = true;
+    files_of().saved(&state.notes, &mut state.notes_state);
+    keep_notes(state, cx);
+    if let Ok(mut kept) = cx.session::<Kept>() {
+        kept.markdown_notes
+            .get_or_insert_with(KeptArticle::notes)
+            .saved
+            .clone_from(&state.notes);
+    }
+    cx.add(NOTES_STATUS);
+    cx.add(NOTES_KEPT);
+    cx.add(VIEWS);
+}
+
 /// Renders the editor again with the options chosen, and what depends on them.
 fn chosen(_state: &mut RichTextDemo, cx: &mut EventContext<'_>) {
     cx.add(EDITOR_FORM);
@@ -521,6 +594,11 @@ impl Page for RichTextEditorPage {
             .ok()
             .and_then(|kept| kept.article.clone())
             .unwrap_or_else(KeptArticle::new);
+        let notes = cx
+            .session::<Kept>()
+            .ok()
+            .and_then(|kept| kept.markdown_notes.clone())
+            .unwrap_or_else(KeptArticle::notes);
         Ok(RichTextDemo {
             frame: Frame::of(cx),
             toolbar: TOOLBARS[0].to_owned(),
@@ -538,6 +616,9 @@ impl Page for RichTextEditorPage {
             text: article.text,
             state: article.state,
             saved: article.saved,
+            notes: notes.text,
+            notes_state: notes.state,
+            notes_saved: notes.saved,
             unsafe_html: UNSAFE.to_owned(),
             cleaning: CLEANINGS[1].to_owned(),
             ..RichTextDemo::default()
@@ -637,6 +718,35 @@ impl Page for RichTextEditorPage {
                         })
                         .with_markup_id(),
                     }),
+                    notes_case: Container::new(rich_text_editor_view::cases::NotesCase {
+                        notes_form: Form::new(rich_text_editor_view::cases::notes_case::NotesForm {
+                            editor: RichTextEditor::new(
+                                bails::lens!(RichTextDemo => notes),
+                                bails::lens!(RichTextDemo => notes_state),
+                            )
+                            .options_with(RichTextDemo::notes_options)
+                            .upload_limit(IMAGE_MAX_SIZE)
+                            .files(files_of())
+                            .max_length(MOST_CHARACTERS)
+                            .label("rich-text-notes-label")
+                            .placeholder("rich-text-notes-placeholder")
+                            .on_change(notes_changed)
+                            .on_save(save_notes),
+                            save: Button::new(save_notes),
+                            status: Label::new(|state: &RichTextDemo| {
+                                text(if state.notes_saved_here {
+                                    "rich-text-notes-saved"
+                                } else {
+                                    "rich-text-notes-start"
+                                })
+                            })
+                            .with_markup_id(),
+                        }),
+                        kept: Container::new(rich_text_editor_view::cases::notes_case::Kept {
+                            markdown: Label::new(|state: &RichTextDemo| state.notes.clone()),
+                        })
+                        .with_markup_id(),
+                    }),
                     cleaning_case: Container::new(rich_text_editor_view::cases::CleaningCase {
                         cleaning_form: Form::new(rich_text_editor_view::cases::cleaning_case::CleaningForm {
                             unsafe_html: TextArea::new(bails::lens!(RichTextDemo => unsafe_html))
@@ -688,6 +798,8 @@ impl Page for RichTextEditorPage {
                     }),
                     view_case: Container::new(rich_text_editor_view::cases::ViewCase {
                         article_view: RichTextView::new(|state: &RichTextDemo| state.saved.clone(), policy),
+                        notes_view: MarkdownPreview::of(|state: &RichTextDemo| state.notes_saved.clone())
+                            .label("rich-text-notes-label"),
                     })
                     .with_markup_id(),
                 }),
