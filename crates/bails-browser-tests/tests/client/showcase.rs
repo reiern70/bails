@@ -1120,6 +1120,10 @@ async fn the_json_grids_columns_are_moved_resized_chosen_kept_and_reset() {
     let (_server, browser, tab) = page("/dynamic-data-table").await;
     let first = "_selection,number,id,first_name,last_name,born,address,phones,progress,_actions";
     tab.wait_for(&format!("{GRID_COLUMNS} === '{first}'")).await;
+    tab.run(
+        "window.answered = 0; Bails.Event.subscribe(Bails.Event.Topic.AJAX_CALL_DONE, () => { window.answered += 1; })",
+    )
+    .await;
 
     tab.run("document.querySelector(\"th[data-dt-column-id='first_name'] .antilia-col-mover\").focus()")
         .await;
@@ -1149,7 +1153,11 @@ async fn the_json_grids_columns_are_moved_resized_chosen_kept_and_reset() {
     let before: f64 = tab.eval(address).await;
     tab.drag("th[data-dt-column-id='address'] > .antilia-col-resizer", 60.0, 0.0)
         .await;
-    tab.wait_for(&format!("Math.abs({address} - {before} - 60) < 3")).await;
+    // The answer to the resize, the third, renders the column chooser again, so the chooser waits for it.
+    tab.wait_for(&format!(
+        "window.answered === 3 && Math.abs({address} - {before} - 60) < 3"
+    ))
+    .await;
 
     tab.click("details.ant-data-table-column-chooser > summary").await;
     tab.click("[data-dt-column='city']").await;
@@ -1157,11 +1165,11 @@ async fn the_json_grids_columns_are_moved_resized_chosen_kept_and_reset() {
     let arranged = "_selection,number,id,born,last_name,first_name,address,phones,progress,city,_actions";
     tab.wait_for(&format!("{GRID_COLUMNS} === '{arranged}'")).await;
 
-    tab.run("location.reload()").await;
-    tab.wait_for(&format!(
-        "document.readyState === 'complete' && {GRID_COLUMNS} === '{arranged}'"
-    ))
-    .await;
+    // The old document shows the same columns, so its mark has to be gone before the new one is read.
+    tab.run("window.reloaded = false; location.reload()").await;
+    tab.wait_for("window.reloaded === undefined").await;
+    started(&tab).await;
+    tab.wait_for(&format!("{GRID_COLUMNS} === '{arranged}'")).await;
 
     tab.click(&by_path("reset_columns")).await;
     tab.wait_for(&format!("{GRID_COLUMNS} === '{first}'")).await;
