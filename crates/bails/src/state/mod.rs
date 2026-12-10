@@ -50,7 +50,7 @@ use http::header::COOKIE;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-pub use backed::{BackedStore, BackedVersion, Backing, Found, Record, Spending, SpentRender};
+pub use backed::{BackedStore, BackedVersion, Backing, BackingLimits, Found, Record, Spending, SpentRender};
 pub use cached::CachedStore;
 pub use file::{FileBacking, FileLimits};
 pub use memory::{MemoryStore, MemoryStoreLimits};

@@ -11,13 +11,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bails::session::{Forgotten, SessionStore};
-use bails::state::{InstanceId, RenderKey, SessionId, Spend, SpentId, SpentSet, StateKey, StateStore};
+use bails::state::{BackingLimits, InstanceId, RenderKey, SessionId, Spend, SpentId, SpentSet, StateKey, StateStore};
 use bails_sqlx::records::{SqlRecords, Table, TableRecord, Values};
 use bails_sqlx::sqlx::mysql::MySqlPoolOptions;
 use bails_sqlx::sqlx::postgres::PgPoolOptions;
 use bails_sqlx::sqlx::postgres::PgRow;
 use bails_sqlx::sqlx::{self, FromRow, Row};
-use bails_sqlx::{DatabaseStore, DatabaseStoreLimits, Dialect, MySqlStore, PostgresStore};
+use bails_sqlx::{
+    DatabaseBacking, DatabaseStore, DatabaseStoreLimits, Dialect, MySqlBacking, MySqlStore, PostgresBacking,
+    PostgresStore,
+};
+use bails_test::backings::{BackingSuite, backed_store_suite, restart};
 use bails_test::stores::{SessionIdSuite, SessionStoreSuite, SpentSetSuite, StoreSuite};
 use bytes::Bytes;
 use testcontainers_modules::mariadb::Mariadb;
@@ -93,6 +97,69 @@ async fn the_mysql_store_passes_the_store_suite_on_mariadb() {
     let old = pool().await;
     upgrade(&old, ", INDEX old_render_expires_at (expires_at)").await;
     takes_an_old_render(MySqlStore::new(old).render_table("old_render")).await;
+}
+
+#[tokio::test]
+async fn the_postgres_backing_passes_the_backing_suite() {
+    let container = Postgres::default()
+        .with_tag("17-alpine")
+        .start()
+        .await
+        .expect("PostgreSQL starts");
+    let port = container.get_host_port_ipv4(5432).await.unwrap();
+    let url = format!("postgres://postgres:postgres@127.0.0.1:{port}/postgres");
+
+    check_backing(
+        PostgresBacking::connect(&url).await.unwrap(),
+        PostgresBacking::connect(&url).await.unwrap(),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn the_mysql_backing_passes_the_backing_suite() {
+    let container = Mysql::default().with_tag("8.4").start().await.expect("MySQL starts");
+    let port = container.get_host_port_ipv4(3306).await.unwrap();
+    let url = format!("mysql://root@127.0.0.1:{port}/test");
+
+    check_backing(
+        MySqlBacking::connect(&url).await.unwrap(),
+        MySqlBacking::connect(&url).await.unwrap(),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn the_mysql_backing_passes_the_backing_suite_on_mariadb() {
+    let container = Mariadb::default()
+        .with_tag("11.4")
+        .start()
+        .await
+        .expect("MariaDB starts");
+    let port = container.get_host_port_ipv4(3306).await.unwrap();
+    let url = format!("mysql://root@127.0.0.1:{port}/test");
+
+    check_backing(
+        MySqlBacking::connect(&url).await.unwrap(),
+        MySqlBacking::connect(&url).await.unwrap(),
+    )
+    .await;
+}
+
+/// The backing suite, the store suite on the memory store it backs, and a restart onto `other_server`.
+async fn check_backing<D: Dialect>(backing: DatabaseBacking<D>, other_server: DatabaseBacking<D>) {
+    backing.create_table().await.unwrap();
+    let limits = BackingLimits {
+        pages_per_session: 3,
+        versions_per_page: 3,
+    };
+    BackingSuite::new(&backing.clone().limits(limits))
+        .versions_per_page(limits.versions_per_page)
+        .pages_per_session(limits.pages_per_session)
+        .run()
+        .await;
+    backed_store_suite(backing.clone()).await;
+    restart(backing, other_server).await;
 }
 
 /// The session of the render an older Bails spent in [`upgrade`].

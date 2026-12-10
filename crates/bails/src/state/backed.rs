@@ -95,6 +95,49 @@ pub struct Spending {
     pub forgotten: Option<u64>,
 }
 
+/// The format of a spending's bytes, their first byte.
+const SPENDING_FORMAT: u8 = 1;
+
+impl Spending {
+    /// Its bytes, as a backing keeps them: a byte of their format, then the spending.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        postcard::to_extend(self, vec![SPENDING_FORMAT]).expect("a spending is written to memory")
+    }
+
+    /// The spending `bytes` hold, as [`to_bytes`](Self::to_bytes) writes them.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        match bytes.split_first() {
+            Some((&SPENDING_FORMAT, rest)) => {
+                postcard::from_bytes(rest).map_err(|error| Error::internal("a page's spending cannot be read", error))
+            }
+            _ => Err(Error::new(
+                ErrorKind::Internal,
+                "a page's spending is of no known format",
+            )),
+        }
+    }
+}
+
+/// How much a backing that counts pages and versions keeps, as the SQL and Redis ones do (#568).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BackingLimits {
+    /// Page instances of one session; those written longest ago go first.
+    pub pages_per_session: usize,
+    /// Versions of one page instance; those written longest ago go first.
+    pub versions_per_page: usize,
+}
+
+impl Default for BackingLimits {
+    /// 50 pages per session, 20 versions each: more than the memory in front keeps by default, so the back button
+    /// finds the versions it let go.
+    fn default() -> Self {
+        Self {
+            pages_per_session: 50,
+            versions_per_page: 20,
+        }
+    }
+}
+
 /// A render a page spent (#176).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpentRender {

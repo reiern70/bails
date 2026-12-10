@@ -7,6 +7,7 @@ use bails::state::{
     BackedStore, Backing, FileBacking, FileLimits, InstanceId, MemoryStoreLimits, Queued, Record, RenderKey, SessionId,
     Spend, Spending, StateKey, StateStore, StateToken, render_id,
 };
+use bails_test::backings::BackingSuite;
 use bails_test::stores::StoreSuite;
 use bytes::Bytes;
 
@@ -72,6 +73,26 @@ fn record(session: &SessionId, instance: u64, version: u32, state: &'static str)
 
 async fn state<S: StateStore>(store: &S, session: &SessionId, token: &StateToken) -> Option<Bytes> {
     store.load(session, token).await.unwrap().map(|stored| stored.state)
+}
+
+#[tokio::test]
+async fn the_disk_passes_the_backing_suite() {
+    let folder = Folder::new();
+    let backing = FileBacking::open(folder.path()).unwrap();
+
+    BackingSuite::new(&backing).run().await;
+}
+
+#[tokio::test]
+async fn the_disk_through_a_queue_passes_the_backing_suite() {
+    let folder = Folder::new();
+    let queued = Queued::new(FileBacking::open(folder.path()).unwrap(), 4);
+    let writer = tokio::spawn(queued.writer().unwrap());
+
+    BackingSuite::new(&queued).run().await;
+
+    queued.close().await;
+    writer.await.unwrap();
 }
 
 #[tokio::test]

@@ -97,8 +97,10 @@ use redis::{AsyncCommands, IntoConnectionInfo, Script};
 #[cfg(feature = "containers")]
 use testcontainers_modules as _;
 
+mod backing;
 mod push;
 
+pub use backing::{DEFAULT_BACKING_PREFIX, RedisBacking};
 pub use push::{DEFAULT_CHANNEL, RedisPushBus};
 
 /// The keys' prefix, unless the application names another.
@@ -419,11 +421,7 @@ impl<C: ConnectionLike + Clone + Send + Sync + 'static> RedisStore<C> {
     ///
     /// When `prefix` is empty or holds `{`, `}` or whitespace: the braces would change the keys' hash tag.
     pub fn prefix(mut self, prefix: &str) -> Self {
-        assert!(
-            !prefix.is_empty() && !prefix.contains(['{', '}']) && !prefix.contains(char::is_whitespace),
-            "a prefix of the keys is not empty and holds no braces and no whitespace: {prefix:?}"
-        );
-        self.prefix = Arc::from(prefix);
+        self.prefix = Arc::from(checked_prefix(prefix));
         self
     }
 
@@ -933,6 +931,15 @@ impl<C: ConnectionLike + Clone + Send + Sync + 'static> RedisSessionStore<C> {
         }
         Ok(taken)
     }
+}
+
+/// `prefix`, when it is not empty and holds no braces and no whitespace.
+fn checked_prefix(prefix: &str) -> &str {
+    assert!(
+        !prefix.is_empty() && !prefix.contains(['{', '}']) && !prefix.contains(char::is_whitespace),
+        "a prefix of the keys is not empty and holds no braces and no whitespace: {prefix:?}"
+    );
+    prefix
 }
 
 fn cannot_connect(error: redis::RedisError) -> Error {

@@ -240,6 +240,7 @@
 //!   session's row if it expired: one statement more per save, and a save may write over a row that expired in the
 //!   moment between the two.
 
+mod backing;
 mod dialect;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 pub mod records;
@@ -263,6 +264,13 @@ use sqlx::Pool;
 use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
 
+#[cfg(feature = "mysql")]
+pub use backing::MySqlBacking;
+#[cfg(feature = "postgres")]
+pub use backing::PostgresBacking;
+#[cfg(feature = "sqlite")]
+pub use backing::SqliteBacking;
+pub use backing::{DEFAULT_BACKING_TABLE, DatabaseBacking};
 #[cfg(feature = "mysql")]
 pub use dialect::MySql;
 #[cfg(feature = "postgres")]

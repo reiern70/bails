@@ -145,9 +145,7 @@ impl FileBacking {
             let spending = page.join(SPENDING);
             let written = read_spending(&spending)?;
             if written.is_none_or(|written| written.stamp <= record.spending.stamp) {
-                let mut bytes = vec![FILE_FORMAT];
-                bytes = postcard::to_extend(&record.spending, bytes).map_err(io::Error::other)?;
-                grown += replace(&page, &spending, &bytes)?;
+                grown += replace(&page, &spending, &record.spending.to_bytes())?;
             }
         }
         let (over_session, over_all) = {
@@ -404,13 +402,9 @@ fn expires(path: &Path) -> io::Result<Option<u64>> {
 
 fn read_spending(path: &Path) -> io::Result<Option<Spending>> {
     match fs::read(path) {
-        Ok(bytes) => match bytes.split_first() {
-            Some((&FILE_FORMAT, rest)) => postcard::from_bytes(rest).map(Some).map_err(io::Error::other),
-            _ => Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "a page's spending is of no known format",
-            )),
-        },
+        Ok(bytes) => Spending::from_bytes(&bytes)
+            .map(Some)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
     }
