@@ -7,20 +7,15 @@
 </head>
 <body>
 <bails:extend layout="demo.html">
-<div class="ant-button-bar ant-dataview-actions">
-<form bails:id="search" class="user-filter" role="search">
-<input type="search" bails:id="text" bails:message-placeholder="grid-search-placeholder" bails:message-aria-label="grid-search">
-<button class="ant-button ant-button--small" bails:id="find"><bails:message key="grid-search">Search</bails:message></button>
-</form>
-<a class="ant-button ant-button--primary ant-button--small" bails:id="add"><bails:message key="grid-new">New user</bails:message></a>
-<a class="ant-button ant-button--small" bails:id="reset_columns"><bails:message key="grid-reset-columns">Reset the columns</bails:message></a>
-</div>
 <form bails:id="options" class="ant-dataview-options">
 <div class="ant-dataview-option">
 <span class="ant-dataview-option-title"><label for="grid-option-overlay"><bails:message key="grid-option-overlay">Edit form and confirmation</bails:message></label><span class="ant-dataview-help" tabindex="0"><span aria-hidden="true">i</span><span class="ant-dataview-tooltip" role="tooltip"><bails:message key="grid-option-overlay-help">Where the edit form and the delete confirmation are shown: over the table only, or over the whole page.</bails:message></span></span></span>
 <select bails:id="overlay" id="grid-option-overlay"></select>
 </div>
 </form>
+<div class="ant-button-bar ant-dataview-actions">
+<a class="ant-button ant-button--small" bails:id="reset_columns"><bails:message key="grid-reset-columns">Reset the columns</bails:message></a>
+</div>
 <div class="bean-grid-area">
 <div bails:id="grid">
 <table bails:id="table" class="ant-dataview" cellspacing="0">

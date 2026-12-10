@@ -3392,7 +3392,7 @@ async fn the_bean_grid_renders_each_cell_as_a_component_and_edits_in_its_floatin
     bean_act(&mut tester, "_bails-next", &[("key", "")]).await;
     tester.assert_contains("Showing 26 to 50 of");
 
-    tester.click("add").await;
+    bean_act(&mut tester, "new", &[("key", "")]).await;
     assert!(floating(&tester, "user_dialog"));
     assert!(over_page(&tester, "user_dialog"));
     assert!(panel_html(&tester, "user_dialog").contains(">New user</span>"));
@@ -3400,13 +3400,13 @@ async fn the_bean_grid_renders_each_cell_as_a_component_and_edits_in_its_floatin
     assert!(!floating(&tester, "user_dialog"));
 
     tester.form("options").select("overlay", "table").submit().await;
-    tester.click("add").await;
+    bean_act(&mut tester, "new", &[("key", "")]).await;
     assert!(floating(&tester, "user_dialog"));
     assert!(!over_page(&tester, "user_dialog"));
     tester.fire("user_dialog", "close").await;
     assert!(!floating(&tester, "user_dialog"));
 
-    tester.click("add").await;
+    bean_act(&mut tester, "new", &[("key", "")]).await;
     tester
         .form("user_dialog:user_form")
         .fill("first_name", "Ottilie")
@@ -3419,8 +3419,12 @@ async fn the_bean_grid_renders_each_cell_as_a_component_and_edits_in_its_floatin
     assert!(!floating(&tester, "user_dialog"));
     assert!(notifications(&tester).contains("Ottilie Beangrid was added."));
 
-    tester.form("search").fill("text", "beangrid").submit_with("find").await;
-    tester.assert_updated("grid");
+    tester
+        .form("grid:table:search:search")
+        .fill("text", "beangrid")
+        .submit_with("find")
+        .await;
+    tester.assert_updated("grid:table");
     let keys = bean_keys(&tester);
     assert_eq!(keys.len(), 1);
     tester.assert_contains("&lt;script&gt;x&lt;/script&gt;, Nantes, France");
@@ -3514,6 +3518,88 @@ async fn the_bean_grid_pages_selects_and_arranges_its_columns_as_the_json_grid()
     assert_eq!(grid_headers(&tester), arranged, "kept in the session");
     tester.click("reset_columns").await;
     assert_eq!(grid_headers(&tester), first);
+}
+
+#[tokio::test]
+async fn the_bean_grid_reads_each_page_sort_and_search_from_the_server_which_checks_them_and_keeps_its_selection() {
+    let mut tester = showcase();
+    tester.start::<BeanGridPage>(()).await;
+    let count = shown_count(&tester);
+    assert!(count > 50, "{count}");
+
+    for (action, value, status) in [
+        (ROWS_PER_PAGE_ACTION, "30", StatusCode::BAD_REQUEST),
+        ("_bails-sort:address", "", StatusCode::NOT_FOUND),
+        ("_bails-sort:phones", "", StatusCode::NOT_FOUND),
+        ("_antilia-page:x", "", StatusCode::BAD_REQUEST),
+    ] {
+        tester
+            .fire_with(
+                "grid:table",
+                ACTION_EVENT,
+                &[("action", action), ("value", value), ("key", "")],
+            )
+            .await;
+        tester.assert_status(status);
+        tester.start::<BeanGridPage>(()).await;
+    }
+    tester.assert_contains("Showing 1 to 25 of");
+
+    bean_act(&mut tester, "_antilia-page:99999", &[("key", "")]).await;
+    tester.assert_contains(&format!(" to {count} of {count}"));
+    bean_act(&mut tester, "_bails-first", &[("key", "")]).await;
+    bean_act(&mut tester, "_bails-sort:born", &[("key", "")]).await;
+    tester.assert_contains("aria-sort=\"ascending\"");
+    bean_act(&mut tester, "_bails-sort:born", &[("key", "")]).await;
+    tester.assert_contains("aria-sort=\"descending\"");
+
+    bean_act(&mut tester, "_antilia-select-page", &[("key", "")]).await;
+    tester.assert_contains("All 25 rows on this page are selected.");
+    let first = bean_keys(&tester);
+    bean_act(&mut tester, "_bails-next", &[("key", "")]).await;
+    tester
+        .assert_contains("Showing 26 to 50 of")
+        .assert_contains("25 selected</span>")
+        .assert_not_contains("All 25 rows on this page are selected.");
+    let second = bean_keys(&tester);
+    bean_act(&mut tester, "_bails-previous", &[("key", "")]).await;
+    assert_eq!(bean_keys(&tester), first);
+    tester.assert_contains("All 25 rows on this page are selected.");
+    bean_act(&mut tester, "_antilia-select", &[("key", &second[0].to_string())]).await;
+    tester.assert_contains("25 selected</span>");
+
+    bean_act(&mut tester, "_bails-next", &[("key", "")]).await;
+    let long = "a".repeat(61);
+    tester
+        .form("grid:table:search:search")
+        .fill("text", &long)
+        .submit_with("find")
+        .await;
+    tester.assert_contains("Showing 26 to 50 of");
+    tester
+        .form("grid:table:search:search")
+        .fill("text", "  yusuf ")
+        .submit_with("find")
+        .await;
+    tester.assert_updated("grid:table");
+    tester.assert_value("grid:table:search:search:text", "yusuf");
+    assert!(!bean_keys(&tester).is_empty());
+    assert!(shown_count(&tester) < count);
+    tester.assert_contains("Showing 1 to ").assert_contains("Yusuf");
+}
+
+/// How many users the Bean grid's filter keeps, as its navigation tells.
+fn shown_count(tester: &Tester) -> u64 {
+    let html = tester.html();
+    let start = html.find("Showing ").expect("the navigation tells the rows shown");
+    let rest = &html[start..];
+    let of = rest.find(" of ").expect("of how many") + " of ".len();
+    rest[of..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect::<String>()
+        .parse()
+        .expect("a count")
 }
 
 /// The markup of the floating panel at `path`, empty when it is not rendered.

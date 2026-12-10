@@ -207,7 +207,9 @@ use std::sync::Arc;
 
 use bails::asset::Asset;
 use bails::data::{KeyOf, Records, Versioned, Written};
-use bails::form::{FeedbackPanel, Field, FormHandler, FormPart, Level, Submitter, ValidationError, Validator};
+use bails::form::{
+    FeedbackPanel, Field, FormHandler, FormPart, Level, Submitter, TEXT_FIELD_MAX_LENGTH, ValidationError, Validator,
+};
 
 use bails::{
     Announcement, Answer, Args, BoxFuture, Button, Child, Component, ComponentPath, Container, EachChild, Error,
@@ -282,6 +284,34 @@ fn part_markup(id: &str) -> &'static Markup {
     <CrudView<(), (), (), (), ()> as Template>::markup()
         .find(id)
         .unwrap_or_else(|| panic!("crud.html has no `{id}`"))
+}
+
+/// A search in a table's navigation, before its paging: the field of `text`, which takes at most `max_chars`
+/// characters, and its button, whose form `submitted` handles. The panel's, and a table's of its own (#542).
+pub(crate) fn navigation_search<T, L, H>(text: L, max_chars: usize, submitted: H) -> impl Component<T>
+where
+    T: 'static,
+    L: Lens<T, Target = String> + 'static,
+    H: Fn(&mut T, &mut EventContext<'_>) + Send + Sync + 'static,
+{
+    Container::new(crud_view::Prefix {
+        search: Form::new(crud_view::prefix::Search {
+            text: TextField::new(text).max_length(max_chars),
+            find: look::dressed(Button::new(|_: &mut T, _: &mut EventContext<'_>| {}), &[Part::BUTTON]),
+        })
+        .independent()
+        .on_submit(submitted),
+    })
+}
+
+/// The element of [`navigation_search`].
+pub(crate) fn navigation_search_markup() -> &'static Markup {
+    part_markup(PREFIX)
+}
+
+/// The style sheet of [`navigation_search`].
+pub(crate) fn navigation_search_style() -> &'static Asset {
+    &CRUD_CSS
 }
 
 /// What the panel announces to the whole page once it wrote a record (#185): see
@@ -900,25 +930,19 @@ where
     /// The search in the table's navigation.
     fn prefix(&self) -> impl Component<T> + '_ {
         let search = Arc::clone(&self.state);
-        Container::new(crud_view::Prefix {
-            search: Form::new(crud_view::prefix::Search {
-                text: TextField::new(Within::new(
-                    &self.state,
-                    |crud| Some(&crud.search),
-                    |crud| Some(&mut crud.search),
-                )),
-                find: look::dressed(Button::new(|_: &mut T, _: &mut EventContext<'_>| {}), &[Part::BUTTON]),
-            })
-            .independent()
-            .on_submit(move |state: &mut T, cx: &mut EventContext<'_>| {
+        let text = Within::new(&self.state, |crud| Some(&crud.search), |crud| Some(&mut crud.search));
+        navigation_search(
+            text,
+            TEXT_FIELD_MAX_LENGTH,
+            move |state: &mut T, cx: &mut EventContext<'_>| {
                 if let Some(crud) = search.get_mut(state) {
                     let text = crud.search.trim().to_owned();
                     crud.table.set_filter(text);
                 }
                 let crud = ancestor(cx.path(), 3);
                 refresh(cx, &crud);
-            }),
-        })
+            },
+        )
     }
 
     /// The toolbar: the search and the button «New».

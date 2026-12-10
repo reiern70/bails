@@ -42,6 +42,7 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 use std::future::{Future, ready};
 use std::marker::PhantomData;
+use std::sync::Arc;
 
 use bails::ajax::EVENT_ATTRIBUTE_PREFIX;
 use bails::data::{DataProvider, Query, Sort};
@@ -59,7 +60,7 @@ use serde_json::{Value, json};
 use crate::ProgressOptions;
 use crate::look::{Look, Part, WidgetLook};
 use crate::progress_bar::{bar_classes, write_bar};
-use crate::{assets, modules};
+use crate::{assets, crud, modules};
 
 pub use column::{Column, Fields, Headers};
 pub use columns::{
@@ -203,6 +204,9 @@ type CellComponents<S, R> = Vec<(Cow<'static, str>, Box<CellFn<S, R>>)>;
 
 /// The segment of the paths of the components of the cells, `<table>:rows:<key>:<column>`.
 const ROWS_SEGMENT: &str = "rows";
+
+/// The id of the table's search ([`AntiliaTable::search`]), its child.
+const SEARCH_SEGMENT: &str = "search";
 
 #[bails::template("cells.html")]
 struct CellsView;
@@ -682,7 +686,7 @@ fn unhex(digits: &str) -> Option<String> {
 /// # let _: &dyn bails::Component<View> = &table;
 /// ```
 pub struct AntiliaTable<S, R, F, C = ()> {
-    state: Box<dyn Lens<S, Target = Kept<F>>>,
+    state: Arc<dyn Lens<S, Target = Kept<F>>>,
     rows: Box<RowsFn<S, R>>,
     columns: C,
     selection: Selection,
@@ -694,6 +698,7 @@ pub struct AntiliaTable<S, R, F, C = ()> {
     exports: Vec<Exporting<R, F>>,
     pushed: Option<Topic>,
     components: CellComponents<S, R>,
+    search: Option<Box<dyn Component<S>>>,
 }
 
 impl<S: 'static, R: 'static> AntiliaTable<S, R, ()> {
@@ -707,7 +712,7 @@ impl<S: 'static, R: 'static> AntiliaTable<S, R, ()> {
         G: for<'s> Fn(&'s S) -> &'s TableData<R> + Send + Sync + 'static,
     {
         AntiliaTable {
-            state: Box::new(KeptIn(state, PhantomData)),
+            state: Arc::new(KeptIn(state, PhantomData)),
             rows: Box::new(rows),
             columns: (),
             selection: Selection::None,
@@ -719,6 +724,7 @@ impl<S: 'static, R: 'static> AntiliaTable<S, R, ()> {
             exports: Vec::new(),
             pushed: None,
             components: Vec::new(),
+            search: None,
         }
     }
 }
@@ -756,6 +762,7 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
             exports: self.exports,
             pushed: self.pushed,
             components: self.components,
+            search: self.search,
         }
     }
 
@@ -1107,6 +1114,62 @@ fn no_selection() -> Error {
 
 /// What an [`AntiliaTable`] keeps its state in, whichever it is.
 type Kept<F> = dyn AsTableState<Filter = F> + 'static;
+
+impl<S: 'static, R, C> AntiliaTable<S, R, String, C> {
+    /// The same table, with a search in its navigation, before its paging, as the CRUD panel's in its
+    /// [navigation](crate::crud::Crud::in_navigation) (#542): the text typed, trimmed, becomes the table's filter, and
+    /// the table shows its first page of the rows it keeps. A text longer than `max_chars` characters is refused on the
+    /// server, and leaves the filter as it was.
+    pub fn search(mut self, max_chars: usize) -> Self {
+        let state = Arc::clone(&self.state);
+        let filter = Searched(Arc::clone(&self.state));
+        self.search = Some(Box::new(crud::navigation_search(
+            filter,
+            max_chars,
+            move |page: &mut S, cx: &mut EventContext<'_>| {
+                if let Some(kept) = state.get_mut(page) {
+                    kept.table_mut().set_page(0);
+                }
+                if cx.is_ajax() {
+                    let table = cx
+                        .path()
+                        .parent()
+                        .and_then(|search| search.parent())
+                        .unwrap_or_default();
+                    reload(cx, table.as_str());
+                }
+            },
+        )));
+        self
+    }
+}
+
+/// The filter of a table's state, as its search shows and writes it: written whole, it shows the first page of the
+/// rows it keeps.
+struct Searched<S>(Arc<dyn Lens<S, Target = Kept<String>>>);
+
+impl<S> Lens<S> for Searched<S> {
+    type Target = String;
+
+    fn get<'s>(&self, state: &'s S) -> Option<&'s String> {
+        self.0.get(state).map(|kept| kept.table().filter())
+    }
+
+    /// Nothing: the filter is only [`set`](Self::set).
+    fn get_mut<'s>(&self, _state: &'s mut S) -> Option<&'s mut String> {
+        None
+    }
+
+    fn set(&self, state: &mut S, value: String) -> bool {
+        match self.0.get_mut(state) {
+            Some(kept) => {
+                kept.table_mut().set_filter(value);
+                true
+            }
+            None => false,
+        }
+    }
+}
 
 /// The lens of an [`AntiliaTable`]'s state, `L`, to what it keeps the state in, `T`, whichever it is.
 struct KeptIn<L, T>(L, PhantomData<fn() -> T>);
@@ -1918,7 +1981,15 @@ where
         let selected = |row: &R| kept.selection().is_some_and(|kept| kept.is_selected(&row.key()));
         let paged = !data.is_infinite();
         let place = self.navigating.place;
-        let mut prefix = extras.and_then(|extras| extras.prefix);
+        let mut prefix = extras.and_then(|extras| extras.prefix).or_else(|| {
+            self.search.as_deref().map(|search| {
+                (
+                    SEARCH_SEGMENT,
+                    search as &dyn Component<S>,
+                    crud::navigation_search_markup(),
+                )
+            })
+        });
         if let Some(widths) = &layout.widths {
             let out = cx.out();
             out.markup("<colgroup class=\"ant-data-table-colgroup\">");
@@ -2790,10 +2861,17 @@ where
         true
     }
 
-    /// The components of the cells, at `rows:<key>:<column>` ([`component_cells`](Self::component_cells)).
+    /// The components of the cells, at `rows:<key>:<column>` ([`component_cells`](Self::component_cells)), and the
+    /// search, at `search` ([`search`](AntiliaTable::search)).
     fn child<'a>(&'a self, _markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
-        (id == ROWS_SEGMENT && !self.components.is_empty())
-            .then(|| Child::owned(Box::new(CellRows(self)), cell_markup()))
+        match id {
+            ROWS_SEGMENT if !self.components.is_empty() => Some(Child::owned(Box::new(CellRows(self)), cell_markup())),
+            SEARCH_SEGMENT => self
+                .search
+                .as_deref()
+                .map(|search| Child::borrowed(search, crud::navigation_search_markup())),
+            _ => None,
+        }
     }
 
     fn for_each_child(
@@ -2802,6 +2880,12 @@ where
         _state: &S,
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
+        if let Some(search) = self.search.as_deref() {
+            visit(
+                SEARCH_SEGMENT,
+                Child::borrowed(search, crud::navigation_search_markup()),
+            )?;
+        }
         if self.components.is_empty() {
             return Ok(());
         }
@@ -2865,6 +2949,9 @@ where
         head.script(modules::DATA_TABLE_JS.url());
         for style in styles() {
             head.style(style.url());
+        }
+        if self.search.is_some() {
+            head.style(crud::navigation_search_style().url());
         }
         let mut bars = false;
         self.columns.each_child(&mut |_, column| bars |= column.bar().is_some());
