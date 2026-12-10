@@ -12,12 +12,19 @@ use bytes::Bytes;
 use sha2::{Digest, Sha256};
 
 use super::{
-    BackedVersion, Backing, Found, InstanceId, Record, SessionId, Spending, StateKey, hex, now_millis, random_bytes,
+    BackedVersion, Backing, BackingLimits, Found, InstanceId, Record, SessionId, Spending, StateKey, hex, now_millis,
+    random_bytes,
 };
 use crate::{BoxFuture, Error, Result};
 
-/// The format of the files a [`FileBacking`] writes, their first byte.
-const FILE_FORMAT: u8 = 1;
+/// The format of the files a [`FileBacking`] writes, their first byte: with the stamp of the version's write (#576).
+const FILE_FORMAT: u8 = 2;
+
+/// The format of the files written before #576, still read: without the stamp.
+const FIRST_FORMAT: u8 = 1;
+
+/// The bytes of a version's file before its state.
+const HEAD: usize = 17;
 
 /// The name of a page's spending in its folder.
 const SPENDING: &str = "spent";
@@ -31,18 +38,26 @@ const LEFT: Duration = Duration::from_secs(60);
 /// How much a [`FileBacking`] keeps on disk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FileLimits {
-    /// Bytes of one session; its versions written longest ago go first.
+    /// Bytes of one session (#576): the versions written longest ago go first but each page's last, then the pages
+    /// written longest ago.
     pub bytes_per_session: u64,
     /// Bytes of all sessions; the sessions written longest ago go first.
     pub bytes: u64,
+    /// Page instances of one session; those written longest ago go first.
+    pub pages_per_session: usize,
+    /// Versions of one page instance; those written longest ago go first.
+    pub versions_per_page: usize,
 }
 
 impl Default for FileLimits {
-    /// 10 MiB a session, 1 GiB in all.
+    /// 10 MiB a session, 1 GiB in all, and the pages and versions of [`BackingLimits::default`].
     fn default() -> Self {
+        let pages = BackingLimits::default();
         Self {
             bytes_per_session: 10 * 1024 * 1024,
             bytes: 1024 * 1024 * 1024,
+            pages_per_session: pages.pages_per_session,
+            versions_per_page: pages.versions_per_page,
         }
     }
 }
@@ -51,7 +66,8 @@ impl Default for FileLimits {
 /// by a hash of its id, a folder for each page instance in it, a file for each version and one for the page's
 /// spending. Each file is written whole, then renamed into place.
 ///
-/// Bounded in bytes, a session's and all of them; [`clean_up`](Backing::clean_up) removes what expired, and runs when
+/// Bounded in versions per page, pages per session and bytes, a session's and all of them (#576), so the events of
+/// one page never push out the last version of another; [`clean_up`](Backing::clean_up) removes what expired, and runs when
 /// it opens. Its writes and reads are blocking, in the thread that calls them: in the request's, or in
 /// [`Queued`](super::Queued)'s writer. For one server: the folder is its own.
 #[derive(Debug)]
@@ -72,10 +88,20 @@ struct Usage {
     clock: u64,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct Use {
     bytes: u64,
     used: u64,
+    /// When each of its pages, by the name of its folder, was last written.
+    pages: HashMap<String, u64>,
+}
+
+/// What the head of a version's file holds.
+#[derive(Clone, Copy, Debug)]
+struct Head {
+    expires: u64,
+    /// The stamp of its write: higher for a later write of its page.
+    stamp: u64,
 }
 
 impl FileBacking {
@@ -85,7 +111,8 @@ impl FileBacking {
         Self::with_limits(root, FileLimits::default())
     }
 
-    /// The backing in the folder `root`, with `limits`; a session's at most all's.
+    /// The backing in the folder `root`, with `limits`: a session's bytes at most all's, at least a page and a
+    /// version.
     pub fn with_limits(root: impl Into<PathBuf>, limits: FileLimits) -> io::Result<Self> {
         let root = root.into();
         fs::create_dir_all(&root)?;
@@ -94,6 +121,8 @@ impl FileBacking {
             limits: FileLimits {
                 bytes_per_session: limits.bytes_per_session.min(limits.bytes),
                 bytes: limits.bytes,
+                pages_per_session: limits.pages_per_session.max(1),
+                versions_per_page: limits.versions_per_page.max(1),
             },
             usage: Mutex::default(),
             locks: (0..LOCKS).map(|_| Mutex::new(())).collect(),
@@ -137,9 +166,10 @@ impl FileBacking {
             // Never the root again: a backing whose folder went writes nothing.
             make_folder(page.parent().expect("a page is in its session's folder"))?;
             make_folder(&page)?;
-            let mut bytes = Vec::with_capacity(9 + record.state.len());
+            let mut bytes = Vec::with_capacity(HEAD + record.state.len());
             bytes.push(FILE_FORMAT);
             bytes.extend_from_slice(&record.expires.to_le_bytes());
+            bytes.extend_from_slice(&record.spending.stamp.to_le_bytes());
             bytes.extend_from_slice(&record.state);
             grown += replace(&page, &version, &bytes)?;
             let spending = page.join(SPENDING);
@@ -147,33 +177,22 @@ impl FileBacking {
             if written.is_none_or(|written| written.stamp <= record.spending.stamp) {
                 grown += replace(&page, &spending, &record.spending.to_bytes())?;
             }
+            grown -= i64::try_from(self.trim_page(&page, &version)?).unwrap_or(i64::MAX);
+        }
+        let stale = self
+            .usage()
+            .wrote(&session, &name(&page), grown, self.limits.pages_per_session);
+        for stale in stale {
+            let freed = self.remove_page(&page.with_file_name(stale))?;
+            self.usage().shrink(&session, freed);
         }
         let (over_session, over_all) = {
-            let mut usage = self.usage();
-            let used = usage.tick();
-            let previous = match usage.sessions.get_mut(&session) {
-                Some(found) => {
-                    found.bytes = found.bytes.saturating_add_signed(grown);
-                    Some(std::mem::replace(&mut found.used, used))
-                }
-                None => {
-                    usage.sessions.insert(
-                        session.clone(),
-                        Use {
-                            bytes: u64::try_from(grown).unwrap_or(0),
-                            used,
-                        },
-                    );
-                    None
-                }
-            };
-            if let Some(previous) = previous {
-                usage.used.remove(&previous);
-            }
-            usage.used.insert(used, session.clone());
-            usage.total = usage.total.saturating_add_signed(grown);
+            let usage = self.usage();
             (
-                usage.sessions[&session].bytes > self.limits.bytes_per_session,
+                usage
+                    .sessions
+                    .get(&session)
+                    .is_some_and(|found| found.bytes > self.limits.bytes_per_session),
                 usage.total > self.limits.bytes,
             )
         };
@@ -186,37 +205,88 @@ impl FileBacking {
         Ok(())
     }
 
-    /// Removes the versions of `session` written longest ago, but `newest`, until it is within its limit.
+    /// Removes the versions of the page in `folder` written longest ago, but `newest`, past its limit: gives the bytes
+    /// they took. Called with the page's lock.
+    fn trim_page(&self, folder: &Path, newest: &Path) -> io::Result<u64> {
+        let others: Vec<_> = files(folder)?
+            .into_iter()
+            .filter(|(path, file, _)| file.starts_with('v') && path != newest)
+            .collect();
+        let past = (others.len() + 1).saturating_sub(self.limits.versions_per_page);
+        if past == 0 {
+            return Ok(0);
+        }
+        let mut versions = Vec::with_capacity(others.len());
+        for (path, _, metadata) in others {
+            versions.push((written(&path, &metadata)?, path, metadata.len()));
+        }
+        versions.sort();
+        let mut freed = 0;
+        for (_, path, len) in versions.into_iter().take(past) {
+            if remove(&path)? {
+                freed += len;
+            }
+        }
+        Ok(freed)
+    }
+
+    /// Removes versions of `session` until it is within its limit: those written longest ago but each page's last and
+    /// `newest`, then the pages written longest ago but `newest`'s.
     fn trim_session(&self, session: &str, newest: &Path) -> io::Result<()> {
-        let mut versions = Vec::new();
+        let written_pages = self
+            .usage()
+            .sessions
+            .get(session)
+            .map(|found| found.pages.clone())
+            .unwrap_or_default();
         let mut bytes = 0;
+        let mut older = Vec::new();
+        let mut pages = Vec::new();
         for page in folders(&self.root.join(session))? {
-            for (path, name, metadata) in files(&page)? {
+            let lock = self.lock(&page);
+            let mut versions = Vec::new();
+            for (path, file, metadata) in files(&page)? {
                 bytes += metadata.len();
-                if name.starts_with('v') && path != newest {
+                if file.starts_with('v') {
                     versions.push((metadata.modified()?, path, metadata.len()));
                 }
             }
+            if let Some(last) = last(&versions, newest)? {
+                versions.swap_remove(last);
+            }
+            drop(lock);
+            older.extend(versions);
+            if Some(page.as_path()) != newest.parent() {
+                let used = written_pages.get(&name(&page)).copied().unwrap_or(0);
+                pages.push((used, page));
+            }
         }
-        versions.sort();
-        let mut emptied = Vec::new();
-        for (_, path, len) in versions {
+        older.sort();
+        for (_, path, len) in older {
             if bytes <= self.limits.bytes_per_session {
                 break;
             }
             if remove(&path)? {
                 bytes -= len;
-                emptied.extend(path.parent().map(Path::to_path_buf));
             }
         }
-        emptied.dedup();
-        for page in emptied {
-            bytes -= self.remove_if_empty(&page)?;
+        pages.sort();
+        let mut removed = Vec::new();
+        for (_, page) in pages {
+            if bytes <= self.limits.bytes_per_session {
+                break;
+            }
+            bytes = bytes.saturating_sub(self.remove_page(&page)?);
+            removed.push(name(&page));
         }
         let mut usage = self.usage();
+        let usage = &mut *usage;
         if let Some(found) = usage.sessions.get_mut(session) {
             let before = std::mem::replace(&mut found.bytes, bytes);
             usage.total = usage.total.saturating_sub(before).saturating_add(bytes);
+            for page in removed {
+                found.pages.remove(&page);
+            }
         }
         Ok(())
     }
@@ -241,19 +311,12 @@ impl FileBacking {
         }
     }
 
-    /// Removes the page in `folder` when it keeps no version: gives the bytes it took.
-    fn remove_if_empty(&self, folder: &Path) -> io::Result<u64> {
+    /// Removes the page in `folder`: gives the bytes it took.
+    fn remove_page(&self, folder: &Path) -> io::Result<u64> {
         let _lock = self.lock(folder);
-        let files = match files(folder) {
-            Ok(files) => files,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
-            Err(error) => return Err(error),
-        };
-        if files.iter().any(|(_, name, _)| name.starts_with('v')) {
-            return Ok(0);
-        }
+        let bytes = files(folder)?.iter().map(|(_, _, metadata)| metadata.len()).sum();
         remove_folder(folder)?;
-        Ok(files.iter().map(|(_, _, metadata)| metadata.len()).sum())
+        Ok(bytes)
     }
 
     fn read_now(&self, key: &StateKey) -> io::Result<Found> {
@@ -261,10 +324,10 @@ impl FileBacking {
         let _lock = self.lock(&page);
         let version = match fs::read(page.join(format!("v{}", key.version))) {
             Ok(bytes) => {
-                let (expires, state) = version(&bytes)?;
-                (expires > now_millis()).then(|| BackedVersion {
+                let (head, state) = version(&bytes)?;
+                (head.expires > now_millis()).then(|| BackedVersion {
                     state: Bytes::copy_from_slice(state),
-                    expires,
+                    expires: head.expires,
                 })
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
@@ -286,21 +349,21 @@ impl FileBacking {
     /// written older than `left`; counts what stays.
     fn scan(&self, left: Duration) -> io::Result<()> {
         let now = now_millis();
-        let mut sessions = Vec::new();
+        let mut pages = Vec::new();
         for session in folders(&self.root)? {
             let mut bytes = 0;
-            let mut newest = SystemTime::UNIX_EPOCH;
             for page in folders(&session)? {
                 let _lock = self.lock(&page);
                 let mut kept = 0;
                 let mut versions = 0;
-                for (path, name, metadata) in files(&page)? {
-                    if name.starts_with('t') {
+                let mut newest = SystemTime::UNIX_EPOCH;
+                for (path, file, metadata) in files(&page)? {
+                    if file.starts_with('t') {
                         if metadata.modified()?.elapsed().unwrap_or_default() >= left {
                             remove(&path)?;
                         }
-                    } else if name.starts_with('v') {
-                        if expires(&path)?.is_none_or(|expires| expires <= now) {
+                    } else if file.starts_with('v') {
+                        if head(&path)?.is_none_or(|head| head.expires <= now) {
                             remove(&path)?;
                         } else {
                             versions += 1;
@@ -315,25 +378,18 @@ impl FileBacking {
                     remove_folder(&page)?;
                 } else {
                     bytes += kept;
+                    pages.push((newest, name(&session), name(&page), kept));
                 }
             }
-            let Some(name) = session.file_name().and_then(|name| name.to_str()).map(str::to_owned) else {
-                continue;
-            };
             if bytes == 0 {
                 // A write that just made it keeps it.
                 let _ = fs::remove_dir(&session);
-            } else {
-                sessions.push((newest, name, bytes));
             }
         }
-        sessions.sort();
+        pages.sort();
         let mut usage = Usage::default();
-        for (_, name, bytes) in sessions {
-            let used = usage.tick();
-            usage.used.insert(used, name.clone());
-            usage.sessions.insert(name, Use { bytes, used });
-            usage.total += bytes;
+        for (_, session, page, bytes) in pages {
+            usage.wrote(&session, &page, i64::try_from(bytes).unwrap_or(i64::MAX), usize::MAX);
         }
         *self.usage() = usage;
         Ok(())
@@ -346,12 +402,56 @@ impl Usage {
         self.clock
     }
 
+    /// Counts a write of `grown` bytes to `page` of `session`: gives the pages of the session written longest ago past
+    /// `pages`, forgotten.
+    fn wrote(&mut self, session: &str, page: &str, grown: i64, pages: usize) -> Vec<String> {
+        let used = self.tick();
+        let found = self.sessions.entry(session.to_owned()).or_default();
+        found.bytes = found.bytes.saturating_add_signed(grown);
+        let previous = std::mem::replace(&mut found.used, used);
+        found.pages.insert(page.to_owned(), used);
+        let mut stale = Vec::new();
+        if found.pages.len() > pages {
+            let mut written: Vec<(u64, String)> = found
+                .pages
+                .iter()
+                .filter(|(name, _)| *name != page)
+                .map(|(name, used)| (*used, name.clone()))
+                .collect();
+            written.sort();
+            written.truncate(found.pages.len() - pages);
+            for (_, name) in written {
+                found.pages.remove(&name);
+                stale.push(name);
+            }
+        }
+        self.used.remove(&previous);
+        self.used.insert(used, session.to_owned());
+        self.total = self.total.saturating_add_signed(grown);
+        stale
+    }
+
+    /// Counts `freed` bytes of `session` gone.
+    fn shrink(&mut self, session: &str, freed: u64) {
+        if let Some(found) = self.sessions.get_mut(session) {
+            found.bytes = found.bytes.saturating_sub(freed);
+            self.total = self.total.saturating_sub(freed);
+        }
+    }
+
     fn forget(&mut self, session: &str) {
         if let Some(found) = self.sessions.remove(session) {
             self.used.remove(&found.used);
             self.total = self.total.saturating_sub(found.bytes);
         }
     }
+}
+
+/// The name of the file or folder at `path`.
+fn name(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 /// The name of the folder of `session`: a hash of its id, so no id is ever a path.
@@ -376,12 +476,30 @@ fn replace(folder: &Path, path: &Path, bytes: &[u8]) -> io::Result<i64> {
     Ok(i64::try_from(after).unwrap_or(i64::MAX) - i64::try_from(before).unwrap_or(i64::MAX))
 }
 
-/// When the version a file keeps expires, and its state.
-fn version(bytes: &[u8]) -> io::Result<(u64, &[u8])> {
+/// What the head of a version's file holds, and its state.
+fn version(bytes: &[u8]) -> io::Result<(Head, &[u8])> {
+    let number = |bytes: &[u8]| u64::from_le_bytes(bytes.try_into().expect("eight bytes"));
     match bytes {
-        [FILE_FORMAT, rest @ ..] if rest.len() >= 8 => {
+        [FILE_FORMAT, rest @ ..] if rest.len() >= HEAD - 1 => {
+            let (expires, rest) = rest.split_at(8);
+            let (stamp, state) = rest.split_at(8);
+            Ok((
+                Head {
+                    expires: number(expires),
+                    stamp: number(stamp),
+                },
+                state,
+            ))
+        }
+        [FIRST_FORMAT, rest @ ..] if rest.len() >= 8 => {
             let (expires, state) = rest.split_at(8);
-            Ok((u64::from_le_bytes(expires.try_into().expect("eight bytes")), state))
+            Ok((
+                Head {
+                    expires: number(expires),
+                    stamp: 0,
+                },
+                state,
+            ))
         }
         _ => Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -390,14 +508,43 @@ fn version(bytes: &[u8]) -> io::Result<(u64, &[u8])> {
     }
 }
 
-/// When the version of the file at `path` expires: `None` when its format is unknown.
-fn expires(path: &Path) -> io::Result<Option<u64>> {
-    let mut head = [0; 9];
-    match fs::File::open(path)?.read_exact(&mut head) {
-        Ok(()) => Ok(version(&head).ok().map(|(expires, _)| expires)),
-        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Ok(None),
-        Err(error) => Err(error),
+/// The head of the version's file at `path`: `None` when its format is unknown or it is gone.
+fn head(path: &Path) -> io::Result<Option<Head>> {
+    let mut head = Vec::with_capacity(HEAD);
+    match fs::File::open(path) {
+        Ok(file) => file.take(HEAD as u64).read_to_end(&mut head)?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    Ok(version(&head).ok().map(|(head, _)| head))
+}
+
+/// Which of a page's `versions`, by when each was written, is its last: `newest`, else the one written last, by time,
+/// then by the stamp of its write.
+fn last(versions: &[(SystemTime, PathBuf, u64)], newest: &Path) -> io::Result<Option<usize>> {
+    if let Some(at) = versions.iter().position(|(_, path, _)| path == newest) {
+        return Ok(Some(at));
     }
+    let Some(latest) = versions.iter().map(|(modified, _, _)| *modified).max() else {
+        return Ok(None);
+    };
+    let tied: Vec<usize> = (0..versions.len()).filter(|at| versions[*at].0 == latest).collect();
+    if let [only] = tied[..] {
+        return Ok(Some(only));
+    }
+    let mut last = None;
+    for at in tied {
+        let stamp = head(&versions[at].1)?.map_or(0, |head| head.stamp);
+        if last.is_none_or(|(_, highest)| stamp >= highest) {
+            last = Some((at, stamp));
+        }
+    }
+    Ok(last.map(|(at, _)| at))
+}
+
+/// When the version's file at `path` was written: the stamp of its write, then its time.
+fn written(path: &Path, metadata: &fs::Metadata) -> io::Result<(u64, SystemTime)> {
+    Ok((head(path)?.map_or(0, |head| head.stamp), metadata.modified()?))
 }
 
 fn read_spending(path: &Path) -> io::Result<Option<Spending>> {

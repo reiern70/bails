@@ -84,6 +84,26 @@ async fn the_disk_passes_the_backing_suite() {
 }
 
 #[tokio::test]
+async fn the_disk_bounded_in_pages_and_versions_passes_the_backing_suite() {
+    let folder = Folder::new();
+    let backing = FileBacking::with_limits(
+        folder.path(),
+        FileLimits {
+            pages_per_session: 3,
+            versions_per_page: 3,
+            ..FileLimits::default()
+        },
+    )
+    .unwrap();
+
+    BackingSuite::new(&backing)
+        .versions_per_page(3)
+        .pages_per_session(3)
+        .run()
+        .await;
+}
+
+#[tokio::test]
 async fn the_disk_through_a_queue_passes_the_backing_suite() {
     let folder = Folder::new();
     let queued = Queued::new(FileBacking::open(folder.path()).unwrap(), 4);
@@ -338,6 +358,7 @@ async fn a_session_past_its_bytes_loses_its_oldest_versions() {
         FileLimits {
             bytes_per_session: 1000,
             bytes: 1_000_000,
+            ..FileLimits::default()
         },
     )
     .unwrap();
@@ -359,6 +380,67 @@ async fn a_session_past_its_bytes_loses_its_oldest_versions() {
 }
 
 #[tokio::test]
+async fn the_events_of_one_page_never_push_out_the_last_version_of_another() {
+    let folder = Folder::new();
+    let backing = FileBacking::with_limits(
+        folder.path(),
+        FileLimits {
+            bytes_per_session: 1000,
+            bytes: 1_000_000,
+            ..FileLimits::default()
+        },
+    )
+    .unwrap();
+    let session = SessionId::generate();
+    let big = |instance, version| Record {
+        state: Bytes::from(vec![b'x'; 300]),
+        spending: Spending {
+            stamp: u64::from(version),
+            ..Spending::default()
+        },
+        ..record(&session, instance, version, "")
+    };
+
+    backing.write(big(1, 1)).await.unwrap();
+    for version in 1..=10 {
+        backing.write(big(2, version)).await.unwrap();
+    }
+
+    assert!(backing.bytes() <= 1000, "{} bytes", backing.bytes());
+    assert!(backing.read(&key(&session, 1, 1)).await.unwrap().version.is_some());
+    assert!(backing.read(&key(&session, 2, 10)).await.unwrap().version.is_some());
+    assert!(backing.read(&key(&session, 2, 1)).await.unwrap().version.is_none());
+}
+
+#[tokio::test]
+async fn a_version_written_before_the_stamps_is_still_read() {
+    let folder = Folder::new();
+    let session = SessionId::generate();
+    {
+        let backing = FileBacking::open(folder.path()).unwrap();
+        backing.write(record(&session, 1, 1, "old")).await.unwrap();
+    }
+    let only = |folder: &Path| std::fs::read_dir(folder).unwrap().next().unwrap().unwrap().path();
+    let page = only(&only(folder.path()));
+    let mut first = vec![1];
+    first.extend_from_slice(&(bails_now() + 3_600_000).to_le_bytes());
+    first.extend_from_slice(b"old");
+    std::fs::write(page.join("v1"), first).unwrap();
+
+    let backing = FileBacking::open(folder.path()).unwrap();
+
+    assert_eq!(
+        backing
+            .read(&key(&session, 1, 1))
+            .await
+            .unwrap()
+            .version
+            .map(|version| version.state),
+        Some(Bytes::from_static(b"old"))
+    );
+}
+
+#[tokio::test]
 async fn past_all_their_bytes_the_sessions_written_longest_ago_go() {
     let folder = Folder::new();
     let backing = FileBacking::with_limits(
@@ -366,6 +448,7 @@ async fn past_all_their_bytes_the_sessions_written_longest_ago_go() {
         FileLimits {
             bytes_per_session: 1000,
             bytes: 1000,
+            ..FileLimits::default()
         },
     )
     .unwrap();
