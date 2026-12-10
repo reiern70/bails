@@ -41,6 +41,8 @@ interface Drag {
 }
 
 let drag: Drag | null = null;
+/** The element a key held resizes: its size is not sent yet, so no scan puts the kept one back. */
+let held: HTMLElement | null = null;
 
 function dimensions(element: HTMLElement): Dimension[] {
 	switch (element.getAttribute('data-antilia-resizable')) {
@@ -176,7 +178,7 @@ function setUp(element: HTMLElement): void {
 		handle.setAttribute('tabindex', '0');
 		handle.removeAttribute('aria-disabled');
 	}
-	if (drag?.element !== element) {
+	if (drag?.element !== element && held !== element) {
 		apply(element, kept(element));
 	}
 }
@@ -295,6 +297,7 @@ function keydown(event: KeyboardEvent): void {
 	const size = element && !event.altKey && !event.ctrlKey && !event.metaKey ? keyed(element, event) : null;
 	if (element && size) {
 		event.preventDefault();
+		held = element;
 		apply(element, size);
 	}
 }
@@ -303,7 +306,19 @@ function keydown(event: KeyboardEvent): void {
 function keyup(event: KeyboardEvent): void {
 	const element = ownerOf(event.target);
 	if (element && ['ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) {
+		held = null;
 		send(element);
+	}
+}
+
+/** A key held when the focus leaves is let go elsewhere, so its size goes now. */
+function focusout(event: FocusEvent): void {
+	if (held && ownerOf(event.target) === held) {
+		const element = held;
+		held = null;
+		if (element.isConnected) {
+			send(element);
+		}
 	}
 }
 
@@ -323,6 +338,7 @@ function start(): void {
 	document.addEventListener('pointercancel', pointerup);
 	document.addEventListener('keydown', keydown);
 	document.addEventListener('keyup', keyup);
+	document.addEventListener('focusout', focusout);
 	document.addEventListener('dblclick', dblclick);
 	const bails = window.Bails;
 	bails?.onNodeAdded((element) => scan(element));

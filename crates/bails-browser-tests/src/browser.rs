@@ -97,6 +97,8 @@ impl Browser {
             .no_sandbox()
             .user_data_dir(&profile)
             .window_size(1024, 768)
+            // A key or click sent before a page's first frame is painted is otherwise dropped, as on a busy machine.
+            .arg("allow-pre-commit-input")
             // The launcher writes the dashes of each switch itself.
             .args(args.iter().map(|arg| arg.trim_start_matches('-')))
             .build()

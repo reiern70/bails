@@ -1,5 +1,5 @@
 /* Bails' own browser side of the widgets of antilia-widgets, built from widgets/src/resizable.ts by widgets/scripts/build.mjs. Apache-2.0. */
-const RESIZABLE='[data-antilia-resizable]';const HANDLE='antilia-resizable-handle';const RESIZING='antilia-resizable-resizing';const DISABLED='antilia-resizable-disabled';const PIXELS_PATTERN=/^\d{1,5}$/;const SMALLEST=20;const STEP=10;const BIG_STEP=50;let drag=null;function dimensions(element){switch(element.getAttribute('data-antilia-resizable')){case'horizontal':return['width'];case'both':return['width','height'];default:return['height'];}}
+const RESIZABLE='[data-antilia-resizable]';const HANDLE='antilia-resizable-handle';const RESIZING='antilia-resizable-resizing';const DISABLED='antilia-resizable-disabled';const PIXELS_PATTERN=/^\d{1,5}$/;const SMALLEST=20;const STEP=10;const BIG_STEP=50;let drag=null;let held=null;function dimensions(element){switch(element.getAttribute('data-antilia-resizable')){case'horizontal':return['width'];case'both':return['width','height'];default:return['height'];}}
 function pixels(element,name){const value=element.getAttribute(name)??'';return PIXELS_PATTERN.test(value)?Number(value):null;}
 function bounds(element,dimension){return{min:pixels(element,`data-antilia-min-${dimension}`)??SMALLEST,max:pixels(element,`data-antilia-max-${dimension}`),};}
 function clamp(element,dimension,value){const{min,max}=bounds(element,dimension);return Math.round(Math.max(min,max===null?value:Math.min(max,value)));}
@@ -23,7 +23,7 @@ function setUp(element){let handle=handleOf(element);if(!handle){handle=document
 const disabled=element.classList.contains(DISABLED);handle.setAttribute('role','separator');if(element.id){handle.setAttribute('aria-controls',element.id);}
 handle.setAttribute('aria-label',element.getAttribute('data-antilia-handle-label')??'Resize');const own=dimensions(element);if(own.length===2){handle.removeAttribute('aria-orientation');}else{handle.setAttribute('aria-orientation',own[0]==='height'?'horizontal':'vertical');}
 if(disabled){handle.removeAttribute('tabindex');handle.setAttribute('aria-disabled','true');}else{handle.setAttribute('tabindex','0');handle.removeAttribute('aria-disabled');}
-if(drag?.element!==element){apply(element,kept(element));}}
+if(drag?.element!==element&&held!==element){apply(element,kept(element));}}
 function scan(root){if(root instanceof HTMLElement&&root.matches(RESIZABLE)){setUp(root);}
 root.querySelectorAll(RESIZABLE).forEach(setUp);}
 function ownerOf(target){if(!(target instanceof HTMLElement)||!target.classList.contains(HANDLE)){return null;}
@@ -41,8 +41,9 @@ function keyed(element,event){const own=dimensions(element);const size=given(ele
 break;default:return null;}
 return size;}
 function keydown(event){if(drag&&event.key==='Escape'){event.preventDefault();end(true);return;}
-const element=ownerOf(event.target);const size=element&&!event.altKey&&!event.ctrlKey&&!event.metaKey?keyed(element,event):null;if(element&&size){event.preventDefault();apply(element,size);}}
-function keyup(event){const element=ownerOf(event.target);if(element&&['ArrowDown','ArrowUp','ArrowRight','ArrowLeft','Home','End'].includes(event.key)){send(element);}}
+const element=ownerOf(event.target);const size=element&&!event.altKey&&!event.ctrlKey&&!event.metaKey?keyed(element,event):null;if(element&&size){event.preventDefault();held=element;apply(element,size);}}
+function keyup(event){const element=ownerOf(event.target);if(element&&['ArrowDown','ArrowUp','ArrowRight','ArrowLeft','Home','End'].includes(event.key)){held=null;send(element);}}
+function focusout(event){if(held&&ownerOf(event.target)===held){const element=held;held=null;if(element.isConnected){send(element);}}}
 function dblclick(event){const element=ownerOf(event.target);if(element){event.preventDefault();apply(element,{width:null,height:null});send(element);}}
-function start(){document.addEventListener('pointerdown',pointerdown);document.addEventListener('pointermove',pointermove);document.addEventListener('pointerup',pointerup);document.addEventListener('pointercancel',pointerup);document.addEventListener('keydown',keydown);document.addEventListener('keyup',keyup);document.addEventListener('dblclick',dblclick);const bails=window.Bails;bails?.onNodeAdded((element)=>scan(element));bails?.Event?.subscribe(bails.Event.Topic?.AJAX_CALL_DONE??'/ajax/call/done',()=>scan(document));scan(document);}
+function start(){document.addEventListener('pointerdown',pointerdown);document.addEventListener('pointermove',pointermove);document.addEventListener('pointerup',pointerup);document.addEventListener('pointercancel',pointerup);document.addEventListener('keydown',keydown);document.addEventListener('keyup',keyup);document.addEventListener('focusout',focusout);document.addEventListener('dblclick',dblclick);const bails=window.Bails;bails?.onNodeAdded((element)=>scan(element));bails?.Event?.subscribe(bails.Event.Topic?.AJAX_CALL_DONE??'/ajax/call/done',()=>scan(document));scan(document);}
 if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',start,{once:true});}else{start();}
