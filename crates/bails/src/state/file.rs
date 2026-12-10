@@ -1,9 +1,9 @@
 //! A backing on disk (#568), as Wicket keeps its pages.
 
 use std::collections::{BTreeMap, HashMap};
-use std::fs;
+use std::fs::{self, DirBuilder, OpenOptions};
 use std::future::ready;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
@@ -139,7 +139,7 @@ impl FileBacking {
     /// version.
     pub fn with_limits(root: impl Into<PathBuf>, limits: FileLimits) -> io::Result<Self> {
         let root = root.into();
-        fs::create_dir_all(&root)?;
+        make_root(&root)?;
         let backing = Self {
             root,
             limits: FileLimits {
@@ -575,7 +575,7 @@ fn name(path: &Path) -> String {
 }
 
 /// The name of the folder of `session`: a hash of its id, so no id is ever a path.
-fn folder(session: &SessionId) -> String {
+pub(super) fn folder(session: &SessionId) -> String {
     hex(&Sha256::digest(session.as_str().as_bytes())[..16])
 }
 
@@ -587,8 +587,13 @@ fn replace(folder: &Path, path: &Path, bytes: &[u8]) -> io::Result<i64> {
         Err(error) => return Err(error),
     };
     let temporary = folder.join(format!("t{}", hex(&random_bytes::<8>())));
-    fs::write(&temporary, bytes)?;
-    if let Err(error) = fs::rename(&temporary, path) {
+    let written = private_file()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)
+        .and_then(|mut file| file.write_all(bytes))
+        .and_then(|()| fs::rename(&temporary, path));
+    if let Err(error) = written {
         let _ = fs::remove_file(&temporary);
         return Err(error);
     }
@@ -736,10 +741,30 @@ fn remove(path: &Path) -> io::Result<bool> {
 }
 
 fn make_folder(path: &Path) -> io::Result<()> {
-    match fs::create_dir(path) {
+    match private_folder().create(path) {
         Err(error) if error.kind() != io::ErrorKind::AlreadyExists => Err(error),
         _ => Ok(()),
     }
+}
+
+/// Makes the folder `path`, and those it is in, for its owner alone.
+pub(super) fn make_root(path: &Path) -> io::Result<()> {
+    private_folder().recursive(true).create(path)
+}
+
+fn private_folder() -> DirBuilder {
+    let mut folder = DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+    folder
+}
+
+/// Options that make a file for its owner alone.
+pub(super) fn private_file() -> OpenOptions {
+    let mut options = OpenOptions::new();
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options
 }
 
 fn remove_folder(path: &Path) -> io::Result<()> {
@@ -749,7 +774,7 @@ fn remove_folder(path: &Path) -> io::Result<()> {
     }
 }
 
-fn failed(doing: &'static str) -> impl FnOnce(io::Error) -> Error {
+pub(super) fn failed(doing: &'static str) -> impl FnOnce(io::Error) -> Error {
     move |error| Error::internal(doing, error)
 }
 
