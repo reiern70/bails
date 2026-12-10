@@ -43,7 +43,8 @@
 //!
 //! # Where it is kept
 //!
-//! In a [`SessionStore`]: in memory ([`MemorySessionStore`], the default), sealed into a cookie of its own
+//! In a [`SessionStore`]: in memory ([`MemorySessionStore`], the default, which may
+//! [spill](MemorySessionStore::spill) to disk when full), sealed into a cookie of its own
 //! ([`SealedSessionStore`]), in a SQL database (`bails_sqlx::DatabaseStore::sessions`) or in Redis
 //! (`bails_redis::RedisStore::sessions`). A session is kept only when there is something to keep, data other than its
 //! default, a language the user chose, or calls kept for the next page the browser shows
@@ -158,8 +159,10 @@ use std::any::{Any, TypeId, type_name};
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::future::ready;
+use std::io;
 use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -178,6 +181,11 @@ use crate::state::{HOST_SESSION_COOKIE, SESSION_COOKIE, SealedStore, cookie};
 use crate::{
     BoxFuture, Error, ErrorKind, InstanceId, Language, Result, SealingKey, SessionId, StateKey, StateStore, StateToken,
 };
+
+mod spill;
+
+use spill::Disk;
+pub use spill::SpillLimits;
 
 /// The name of the cookie that keeps the session in the browser, for a [`SealedSessionStore`], in
 /// [`Mode::Development`](crate::Mode::Development).
@@ -287,14 +295,14 @@ impl<T: SessionStore + ?Sized> SessionStore for Arc<T> {
 }
 
 /// Keeps the sessions in the server's memory, bounded: when it holds more than its limit, the expired ones go, and
-/// then those that would expire first.
+/// then those that would expire first, or move to disk when it [spills](Self::spill) (#569).
 ///
 /// It is the default store, and suits one server; with several behind a load balancer, use a store they share or
 /// [`SealedSessionStore`].
 ///
 /// It tells which sessions it forgot ([`SessionStore::take_expired`], #181): those it finds expired, at a request, at a
 /// save, at a [`take`](SessionStore::take) or when it looks for them, and those it lets go when it is full. It keeps the ids of those not taken yet up to
-/// its limit of sessions, and forgets the oldest past it.
+/// the number of sessions it keeps, on disk too, and forgets the oldest past it.
 pub struct MemorySessionStore {
     limit: usize,
     kept: Mutex<MemorySessions>,
@@ -306,6 +314,10 @@ struct MemorySessions {
     sessions: HashMap<SessionId, Kept>,
     /// The sessions it forgot without being asked, not taken yet, the oldest first.
     forgotten: VecDeque<(SessionId, Forgotten)>,
+    /// Where the sessions past its limit go, when it spills.
+    disk: Option<Disk>,
+    /// How many of the sessions it forgot it keeps: as many as it keeps sessions.
+    told: usize,
 }
 
 struct Kept {
@@ -314,12 +326,46 @@ struct Kept {
 }
 
 impl MemorySessions {
-    /// Notes that `id` was forgotten, `why`, keeping the newest `limit`.
-    fn forgot(&mut self, id: SessionId, why: Forgotten, limit: usize) {
-        if self.forgotten.len() >= limit {
+    /// Notes that `id` was forgotten, `why`, keeping the newest it may.
+    fn forgot(&mut self, id: SessionId, why: Forgotten) {
+        if self.forgotten.len() >= self.told {
             self.forgotten.pop_front();
         }
         self.forgotten.push_back((id, why));
+    }
+
+    /// Keeps `session` for `id` in memory, and makes room for it.
+    fn keep(&mut self, id: &SessionId, session: Kept, now: Instant, limit: usize) {
+        self.sessions.insert(id.clone(), session);
+        if self.sessions.len() > limit {
+            let expired: Vec<SessionId> = self
+                .sessions
+                .iter()
+                .filter(|(_, kept)| kept.expires <= now)
+                .map(|(id, _)| id.clone())
+                .collect();
+            for id in expired {
+                self.sessions.remove(&id);
+                self.forgot(id, Forgotten::Expired);
+            }
+        }
+        while self.sessions.len() > limit {
+            let first = self
+                .sessions
+                .iter()
+                .filter(|(other, _)| *other != id)
+                .min_by_key(|(_, kept)| kept.expires)
+                .map(|(first, _)| first.clone())
+                .expect("there are other sessions");
+            let session = self.sessions.remove(&first).expect("it is kept");
+            let forgotten = match &mut self.disk {
+                Some(disk) => disk.spill(first, session, now),
+                None => vec![(first, Forgotten::Evicted)],
+            };
+            for (id, why) in forgotten {
+                self.forgot(id, why);
+            }
+        }
     }
 }
 
@@ -331,10 +377,15 @@ impl Default for MemorySessionStore {
 
 impl fmt::Debug for MemorySessionStore {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("MemorySessionStore")
+        let kept = self.lock();
+        let mut debug = f.debug_struct("MemorySessionStore");
+        debug
             .field("limit", &self.limit)
-            .field("sessions", &self.lock().sessions.len())
-            .finish()
+            .field("sessions", &kept.sessions.len());
+        if let Some(disk) = &kept.disk {
+            debug.field("spilled", &disk.len(Instant::now()));
+        }
+        debug.finish()
     }
 }
 
@@ -348,14 +399,52 @@ impl MemorySessionStore {
     pub fn with_limit(sessions: usize) -> Self {
         Self {
             limit: sessions.max(1),
-            kept: Mutex::default(),
+            kept: Mutex::new(MemorySessions {
+                told: sessions.max(1),
+                ..MemorySessions::default()
+            }),
         }
     }
 
-    /// The number of sessions it keeps that have not expired.
+    /// The store, moving the sessions past its limit to files in the folder `root` (#569), made when it is not there,
+    /// instead of forgetting them, within the [default limits](SpillLimits::default): see
+    /// [`spill_with_limits`](Self::spill_with_limits).
+    pub fn spill(self, root: impl Into<PathBuf>) -> io::Result<Self> {
+        self.spill_with_limits(root, SpillLimits::default())
+    }
+
+    /// The store, moving the sessions past its limit to files in the folder `root`, made when it is not there,
+    /// instead of forgetting them: those that would expire first go, each to a file of its own named by a hash of its
+    /// id. A request for one of them moves it back to memory, and another to disk in its place.
+    ///
+    /// Within `limits`, at least a session: past them, the sessions that expired go from the disk, then those that
+    /// would expire first, as the store forgets them when it does not spill. The files of those that expired are
+    /// removed when it finds them so, at a request, a save or when it looks for them
+    /// ([`take_expired`](SessionStore::take_expired)), and when it opens: the sessions the folder holds outlive a
+    /// restart. The folder is its own, for one server; its other files stay.
+    ///
+    /// Its writes and reads are blocking, in the thread that calls them, and keep the store for themselves while they
+    /// run. A session is written as the application encoded it, as a database keeps it: on Unix, its files, and the
+    /// folder when it makes it, are for their owner alone.
+    pub fn spill_with_limits(self, root: impl Into<PathBuf>, limits: SpillLimits) -> io::Result<Self> {
+        let (disk, forgotten) = Disk::open(root.into(), limits)?;
+        {
+            let mut kept = self.lock();
+            kept.disk = Some(disk);
+            kept.told = self.limit.saturating_add(limits.sessions.max(1));
+            for (id, why) in forgotten {
+                kept.forgot(id, why);
+            }
+        }
+        Ok(self)
+    }
+
+    /// The number of sessions it keeps that have not expired, in memory and on disk.
     pub fn len(&self) -> usize {
         let now = Instant::now();
-        self.lock().sessions.values().filter(|kept| kept.expires > now).count()
+        let kept = self.lock();
+        let spilled = kept.disk.as_ref().map_or(0, |disk| disk.len(now));
+        kept.sessions.values().filter(|kept| kept.expires > now).count() + spilled
     }
 
     /// Whether it keeps no session that has not expired.
@@ -363,83 +452,119 @@ impl MemorySessionStore {
         self.len() == 0
     }
 
+    /// The number of sessions it keeps on disk that have not expired.
+    pub fn spilled(&self) -> usize {
+        let kept = self.lock();
+        kept.disk.as_ref().map_or(0, |disk| disk.len(Instant::now()))
+    }
+
     fn lock(&self) -> MutexGuard<'_, MemorySessions> {
         // Every change completes before anything can panic, so a poisoned map is still whole.
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn save_now(&self, id: &SessionId, session: Bytes, ttl: Duration) -> io::Result<()> {
+        let now = Instant::now();
+        let mut kept = self.lock();
+        let replaced = match kept.sessions.remove(id) {
+            Some(replaced) => Some(replaced.expires),
+            None => match &mut kept.disk {
+                Some(disk) => disk.take(id)?,
+                None => None,
+            },
+        };
+        // A session whose time ran out ended, though its id goes on with a new one.
+        if replaced.is_some_and(|expires| expires <= now) {
+            kept.forgot(id.clone(), Forgotten::Expired);
+        }
+        kept.keep(
+            id,
+            Kept {
+                session,
+                expires: now + ttl,
+            },
+            now,
+            self.limit,
+        );
+        Ok(())
+    }
+
+    fn load_now(&self, id: &SessionId) -> io::Result<Option<Bytes>> {
+        let now = Instant::now();
+        let mut kept = self.lock();
+        match kept.sessions.get(id) {
+            Some(session) if session.expires > now => return Ok(Some(session.session.clone())),
+            Some(_) => {
+                kept.sessions.remove(id);
+                kept.forgot(id.clone(), Forgotten::Expired);
+                return Ok(None);
+            }
+            None => {}
+        }
+        let Some(disk) = &mut kept.disk else {
+            return Ok(None);
+        };
+        match disk.load(id, now)? {
+            Some(Ok(session)) => {
+                let found = session.session.clone();
+                kept.keep(id, session, now, self.limit);
+                Ok(Some(found))
+            }
+            Some(Err(why)) => {
+                kept.forgot(id.clone(), why);
+                Ok(None)
+            }
+            None => Ok(None),
+        }
+    }
+
+    /// Removes the session of `id`: gives when it expires, `None` when it keeps none.
+    fn remove_now(&self, id: &SessionId) -> io::Result<Option<Instant>> {
+        let mut kept = self.lock();
+        if let Some(session) = kept.sessions.remove(id) {
+            return Ok(Some(session.expires));
+        }
+        match &mut kept.disk {
+            Some(disk) => disk.take(id),
+            None => Ok(None),
+        }
     }
 }
 
 impl SessionStore for MemorySessionStore {
     fn save<'a>(&'a self, id: &'a SessionId, session: Bytes, ttl: Duration) -> BoxFuture<'a, Result<Option<String>>> {
-        let now = Instant::now();
-        let mut kept = self.lock();
-        let replaced = kept.sessions.insert(
-            id.clone(),
-            Kept {
-                session,
-                expires: now + ttl,
-            },
-        );
-        // A session whose time ran out ended, though its id goes on with a new one.
-        if replaced.is_some_and(|replaced| replaced.expires <= now) {
-            kept.forgot(id.clone(), Forgotten::Expired, self.limit);
-        }
-        if kept.sessions.len() > self.limit {
-            let expired: Vec<SessionId> = kept
-                .sessions
-                .iter()
-                .filter(|(_, kept)| kept.expires <= now)
-                .map(|(id, _)| id.clone())
-                .collect();
-            for id in expired {
-                kept.sessions.remove(&id);
-                kept.forgot(id, Forgotten::Expired, self.limit);
-            }
-        }
-        while kept.sessions.len() > self.limit {
-            let first = kept
-                .sessions
-                .iter()
-                .filter(|(other, _)| *other != id)
-                .min_by_key(|(_, kept)| kept.expires)
-                .map(|(first, _)| first.clone())
-                .expect("there are other sessions");
-            kept.sessions.remove(&first);
-            kept.forgot(first, Forgotten::Evicted, self.limit);
-        }
-        Box::pin(ready(Ok(None)))
+        Box::pin(ready(
+            self.save_now(id, session, ttl)
+                .map(|()| None)
+                .map_err(spill_failed("cannot write a session to disk")),
+        ))
     }
 
     fn load<'a>(&'a self, id: &'a SessionId, _carried: Option<&'a str>) -> BoxFuture<'a, Result<Option<Bytes>>> {
-        let mut kept = self.lock();
-        let found = match kept.sessions.get(id) {
-            Some(session) if session.expires > Instant::now() => Some(session.session.clone()),
-            Some(_) => {
-                kept.sessions.remove(id);
-                kept.forgot(id.clone(), Forgotten::Expired, self.limit);
-                None
-            }
-            None => None,
-        };
-        Box::pin(ready(Ok(found)))
+        Box::pin(ready(
+            self.load_now(id)
+                .map_err(spill_failed("cannot read a session from disk")),
+        ))
     }
 
     fn remove<'a>(&'a self, id: &'a SessionId) -> BoxFuture<'a, Result<()>> {
-        self.lock().sessions.remove(id);
-        Box::pin(ready(Ok(())))
+        Box::pin(ready(
+            self.remove_now(id)
+                .map(drop)
+                .map_err(spill_failed("cannot remove a session from disk")),
+        ))
     }
 
     fn take<'a>(&'a self, id: &'a SessionId) -> BoxFuture<'a, Result<bool>> {
-        let mut kept = self.lock();
-        let taken = match kept.sessions.remove(id) {
-            Some(session) if session.expires > Instant::now() => true,
+        let taken = self.remove_now(id).map(|expires| match expires {
+            Some(expires) if expires > Instant::now() => true,
             Some(_) => {
-                kept.forgot(id.clone(), Forgotten::Expired, self.limit);
+                self.lock().forgot(id.clone(), Forgotten::Expired);
                 false
             }
             None => false,
-        };
-        Box::pin(ready(Ok(taken)))
+        });
+        Box::pin(ready(taken.map_err(spill_failed("cannot remove a session from disk"))))
     }
 
     fn take_expired<'a>(&'a self, limit: usize) -> BoxFuture<'a, Result<Vec<(SessionId, Forgotten)>>> {
@@ -451,8 +576,8 @@ impl SessionStore for MemorySessionStore {
                 None => break,
             }
         }
+        let now = Instant::now();
         if taken.len() < limit {
-            let now = Instant::now();
             let expired: Vec<SessionId> = kept
                 .sessions
                 .iter()
@@ -465,8 +590,19 @@ impl SessionStore for MemorySessionStore {
                 taken.push((id, Forgotten::Expired));
             }
         }
+        if taken.len() < limit
+            && let Some(disk) = &mut kept.disk
+        {
+            for id in disk.take_expired(limit - taken.len(), now) {
+                taken.push((id, Forgotten::Expired));
+            }
+        }
         Box::pin(ready(Ok(taken)))
     }
+}
+
+fn spill_failed(doing: &'static str) -> impl FnOnce(io::Error) -> Error {
+    move |error| Error::internal(doing, error)
 }
 
 /// Keeps the session in the browser, in the cookie [`SESSION_DATA_COOKIE`]: signed with HMAC-SHA256 or encrypted with

@@ -203,7 +203,7 @@ pub use path::{ComponentPath, PathError};
 pub use request_body::{BodyStream, ResourceBody};
 pub use resource::{Answer, Callers, Resource, ResourceContext};
 pub use session::{
-    Forgotten, MemorySessionStore, SealedSessionStore, SessionData, SessionGuard, SessionKey, SessionStore,
+    Forgotten, MemorySessionStore, SealedSessionStore, SessionData, SessionGuard, SessionKey, SessionStore, SpillLimits,
 };
 pub use state::{
     InstanceId, MemoryStore, RenderKey, SealedStore, SealingKey, SessionId, Spend, SpentId, SpentSet, StateKey,
