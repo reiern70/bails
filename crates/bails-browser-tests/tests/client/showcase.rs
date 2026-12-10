@@ -1668,6 +1668,7 @@ async fn the_tree_grid_shows_the_card_of_a_row_clicked_and_takes_its_options() {
     );
     assert!(tab.eval::<bool>("byPath('details:none') === null").await);
 
+    guide_ends_with_the_rows_shown(&tab).await;
     choose(&tab, "options:resize", "stretching").await;
     tab.wait_for("document.querySelector('#bails-taxa table')?.dataset.dtResize === 'stretch'")
         .await;
@@ -1679,7 +1680,28 @@ async fn the_tree_grid_shows_the_card_of_a_row_clicked_and_takes_its_options() {
             .await,
         "the grid keeps its branches open"
     );
+    guide_ends_with_the_rows_shown(&tab).await;
     assert!(browser.take_violations().is_empty());
+}
+
+/// Holds the Name column of the tree grid by its edge and expects the guide and the shading to end where the rows
+/// stop showing.
+async fn guide_ends_with_the_rows_shown(tab: &Tab) {
+    assert!(
+        tab.eval::<bool>(
+            "(() => { const resizer = document.querySelector(\"#bails-taxa th[data-dt-column-id='name'] > \
+             .antilia-col-resizer\"); const at = resizer.getBoundingClientRect(); \
+             const pointer = (type) => new PointerEvent(type, { bubbles: true, pointerId: 1, button: 0, buttons: 1, \
+             clientX: at.left, clientY: at.top }); resizer.dispatchEvent(pointer('pointerdown')); \
+             const table = resizer.closest('table'); const shown = table.closest('.antilia-tree--scrolling'); \
+             const end = shown.getBoundingClientRect().top + shown.clientTop + shown.clientHeight; \
+             const ends = ['.antilia-col-resize-guide', '.antilia-col-resize-band'] \
+             .map((each) => document.querySelector(each).getBoundingClientRect().bottom); \
+             resizer.dispatchEvent(pointer('pointercancel')); \
+             return table.getBoundingClientRect().bottom > end + 1 && ends.every((each) => Math.abs(each - end) < 1); })()"
+        )
+        .await
+    );
 }
 
 /// The JavaScript expression of the size the element at `path` has, `[width, height]`.

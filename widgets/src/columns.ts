@@ -133,11 +133,21 @@ function headerCells(table: HTMLTableElement): HTMLTableCellElement[] {
 	return row ? Array.from(row.cells) : [];
 }
 
-/** Where a marker, guide or band stands: from the header row down to the table's end, in page pixels. */
+/** Where a marker, guide or band stands: from the header row down to the table's end, as far as it shows, in page pixels. */
 function spanOf(table: HTMLTableElement, view: Window): { top: number; height: number } {
 	const box = table.getBoundingClientRect();
-	const top = headerCells(table)[0]?.getBoundingClientRect().top ?? box.top;
-	return { top: top + view.scrollY, height: box.bottom - top };
+	let top = headerCells(table)[0]?.getBoundingClientRect().top ?? box.top;
+	let bottom = box.bottom;
+	const { body, documentElement } = table.ownerDocument;
+	for (let around = table.parentElement; around && around !== body && around !== documentElement;
+		around = around.parentElement) {
+		if (view.getComputedStyle(around).overflowY !== 'visible') {
+			const start = around.getBoundingClientRect().top + around.clientTop;
+			top = Math.max(top, start);
+			bottom = Math.min(bottom, start + around.clientHeight);
+		}
+	}
+	return { top: top + view.scrollY, height: Math.max(0, bottom - top) };
 }
 
 /** The header cells of the table's own columns, which move: not the selection's, nor a component's. */
