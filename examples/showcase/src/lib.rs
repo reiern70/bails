@@ -37,7 +37,6 @@ mod resumable_upload;
 mod rich_text_editor;
 mod rich_text_files;
 mod rich_text_samples;
-mod rich_text_writing;
 mod style;
 mod tabs;
 mod theme_editor;
@@ -298,8 +297,6 @@ pub struct Kept {
     pub article: Option<KeptArticle>,
     /// The rich text editor page's notes in Markdown, as the user left them.
     pub markdown_notes: Option<KeptArticle>,
-    /// The rich text editor page's writing, as the user left it.
-    pub writing: Option<KeptArticle>,
     /// The code editor page's notes in Markdown, and how they show.
     pub notes: Option<KeptNotes>,
     /// The code editor page's settings in JSON, and how they are saved.

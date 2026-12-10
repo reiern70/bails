@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 
 use super::{
-    InstanceId, RENDER_RANDOM_BITS, RenderKey, SessionId, Spend, StateKey, StateStore, StateToken, StoredState,
+    InstanceId, RENDER_RANDOM_BITS, RenderKey, SessionId, Spend, Spending, SpentRender, StateKey, StateStore,
+    StateToken, StoredState, now_millis,
 };
 use crate::{BoxFuture, Error, ErrorKind, Result};
 
@@ -52,6 +53,8 @@ impl Default for MemoryStoreLimits {
 #[derive(Debug, Default)]
 pub struct MemoryStore {
     limits: MemoryStoreLimits,
+    /// Whether a backing keeps the pages too (#568): a page made here is then not known whole until restored.
+    backed: bool,
     inner: Mutex<Inner>,
 }
 
@@ -76,6 +79,10 @@ struct Page {
     renders: VecDeque<Spent>,
     /// When the newest render forgotten past [`RENDERS_PER_PAGE`] was made (#218).
     forgotten: Option<u64>,
+    /// How many times its spending was written (#568).
+    stamp: u64,
+    /// Whether its spending is whole: always, unless a backing keeps it and it was not read yet (#568).
+    known: bool,
 }
 
 #[derive(Debug)]
@@ -117,7 +124,16 @@ impl MemoryStore {
         };
         Self {
             limits,
+            backed: false,
             inner: Mutex::default(),
+        }
+    }
+
+    /// A store in front of a backing (#568), whose pages are not known whole until restored from it.
+    pub(super) fn backed(limits: MemoryStoreLimits) -> Self {
+        Self {
+            backed: true,
+            ..Self::with_limits(limits)
         }
     }
 
@@ -137,8 +153,11 @@ impl MemoryStore {
     }
 
     pub(super) fn save_now(&self, key: &StateKey, state: Bytes, ttl: Duration) -> StateToken {
-        let mut inner = self.lock();
-        let page = self.used_page(&mut inner, &(key.session.clone(), key.instance));
+        self.save_in(&mut self.lock(), key, state, ttl)
+    }
+
+    fn save_in(&self, inner: &mut Inner, key: &StateKey, state: Bytes, ttl: Duration) -> StateToken {
+        let page = self.used_page(inner, &(key.session.clone(), key.instance));
         page.next = page.next.max(key.version);
         page.versions.retain(|version| version.number != key.version);
         page.versions.push_back(Version {
@@ -154,8 +173,11 @@ impl MemoryStore {
 
     /// Spends `render` (#176), in one step under the store's lock.
     pub(super) fn spend_now(&self, render: &RenderKey, ttl: Duration) -> Result<Spend> {
-        let mut inner = self.lock();
-        let page = self.used_page(&mut inner, &(render.session.clone(), render.instance));
+        self.spend_in(&mut self.lock(), render, ttl)
+    }
+
+    fn spend_in(&self, inner: &mut Inner, render: &RenderKey, ttl: Duration) -> Result<Spend> {
+        let page = self.used_page(inner, &(render.session.clone(), render.instance));
         let now = Instant::now();
         page.renders.retain(|spent| spent.expires > now);
         if let Some(spent) = page.renders.iter().find(|spent| spent.is(render)) {
@@ -195,8 +217,11 @@ impl MemoryStore {
     /// the most recently used; the render, while it is remembered, names it from now on. `None` when the version is
     /// gone.
     pub(super) fn keep_now(&self, render: &RenderKey, ttl: Duration) -> Option<StateToken> {
+        self.keep_in(&mut self.lock(), render, ttl)
+    }
+
+    fn keep_in(&self, inner: &mut Inner, render: &RenderKey, ttl: Duration) -> Option<StateToken> {
         let page_key = (render.session.clone(), render.instance);
-        let mut inner = self.lock();
         let page = inner.pages.get_mut(&page_key)?;
         let now = Instant::now();
         let at = page
@@ -209,7 +234,7 @@ impl MemoryStore {
         if let Some(spent) = page.renders.iter_mut().find(|spent| spent.is(render)) {
             spent.version = render.version;
         }
-        self.used_page(&mut inner, &page_key);
+        self.used_page(inner, &page_key);
         Some(token(render.instance, render.version))
     }
 
@@ -232,6 +257,8 @@ impl MemoryStore {
                         next: 0,
                         renders: VecDeque::new(),
                         forgotten: None,
+                        stamp: 0,
+                        known: !self.backed,
                     },
                 );
                 *inner.sessions.entry(page_key.0.clone()).or_default() += 1;
@@ -259,9 +286,7 @@ impl MemoryStore {
     }
 
     pub(super) fn load_now(&self, session: &SessionId, token: &StateToken) -> Option<StoredState> {
-        let (instance, version) = token.as_str().split_once('.')?;
-        let instance = InstanceId(instance.parse().ok()?);
-        let version: u32 = version.parse().ok()?;
+        let (instance, version) = parse(token)?;
         let page_key = (session.clone(), instance);
 
         let mut inner = self.lock();
@@ -309,9 +334,158 @@ impl MemoryStore {
     }
 }
 
+/// A version kept in memory, with its page's spending, for its backing to write (#568).
+pub(super) struct Written {
+    pub(super) token: StateToken,
+    pub(super) state: Bytes,
+    /// When it expires, in milliseconds since the Unix epoch.
+    pub(super) expires: u64,
+    pub(super) spending: Spending,
+}
+
+/// The operations of a [`BackedStore`](super::BackedStore) (#568): each is `None` when the page is not known whole.
+impl MemoryStore {
+    /// Merges `spending`, what the backing keeps of the page's, into the page, now known whole; a page known whole
+    /// already keeps its own, which is newer.
+    pub(super) fn restore(&self, session: &SessionId, instance: InstanceId, spending: &Spending) {
+        let mut inner = self.lock();
+        let page = self.used_page(&mut inner, &(session.clone(), instance));
+        if page.known {
+            return;
+        }
+        let (now, now_ms) = (Instant::now(), now_millis());
+        let mut renders: VecDeque<Spent> = spending
+            .renders
+            .iter()
+            .filter(|spent| spent.expires > now_ms)
+            .map(|spent| Spent {
+                render: spent.render,
+                of: spent.of,
+                version: spent.version,
+                expires: now + Duration::from_millis(spent.expires - now_ms),
+            })
+            .collect();
+        for spent in page.renders.drain(..) {
+            if !renders
+                .iter()
+                .any(|known| known.render == spent.render && known.of == spent.of)
+            {
+                renders.push_back(spent);
+            }
+        }
+        let mut forgotten = page.forgotten.max(spending.forgotten);
+        while renders.len() > RENDERS_PER_PAGE {
+            let gone = renders.pop_front().expect("there are renders");
+            forgotten = forgotten.max(Some(gone.render >> RENDER_RANDOM_BITS));
+        }
+        page.renders = renders;
+        page.forgotten = forgotten;
+        page.next = page.next.max(spending.next);
+        page.stamp = page.stamp.max(spending.stamp);
+        page.known = true;
+    }
+
+    /// Puts a version the backing kept into memory, unless one of its number is there.
+    pub(super) fn put(&self, key: &StateKey, state: Bytes, expires: Instant) {
+        let mut inner = self.lock();
+        let page = self.used_page(&mut inner, &(key.session.clone(), key.instance));
+        if page.versions.iter().any(|version| version.number == key.version) {
+            return;
+        }
+        page.next = page.next.max(key.version);
+        page.versions.push_back(Version {
+            number: key.version,
+            state,
+            expires,
+        });
+        while page.versions.len() > self.limits.versions_per_page {
+            page.versions.pop_front();
+        }
+    }
+
+    pub(super) fn save_known(&self, key: &StateKey, state: Bytes, ttl: Duration) -> Option<Written> {
+        let mut inner = self.lock();
+        let page_key = (key.session.clone(), key.instance);
+        inner.pages.get(&page_key).filter(|page| page.known)?;
+        let token = self.save_in(&mut inner, key, state.clone(), ttl);
+        let page = inner.pages.get_mut(&page_key)?;
+        Some(Written {
+            token,
+            state,
+            expires: now_millis().saturating_add(millis(ttl)),
+            spending: page.written(),
+        })
+    }
+
+    pub(super) fn spend_known(&self, render: &RenderKey, ttl: Duration) -> Option<Result<Spend>> {
+        let mut inner = self.lock();
+        inner
+            .pages
+            .get(&(render.session.clone(), render.instance))
+            .filter(|page| page.known)?;
+        Some(self.spend_in(&mut inner, render, ttl))
+    }
+
+    /// `Some(None)` when the page is known whole but the version is not in memory.
+    pub(super) fn keep_known(&self, render: &RenderKey, ttl: Duration) -> Option<Option<Written>> {
+        let mut inner = self.lock();
+        let page_key = (render.session.clone(), render.instance);
+        inner.pages.get(&page_key).filter(|page| page.known)?;
+        let Some(token) = self.keep_in(&mut inner, render, ttl) else {
+            return Some(None);
+        };
+        let page = inner.pages.get_mut(&page_key)?;
+        let version = page.versions.back()?;
+        let (state, left) = (
+            version.state.clone(),
+            version.expires.saturating_duration_since(Instant::now()),
+        );
+        Some(Some(Written {
+            token,
+            state,
+            expires: now_millis().saturating_add(millis(left)),
+            spending: page.written(),
+        }))
+    }
+}
+
+impl Page {
+    /// Its spending, as it is written now: with a stamp higher than any written before.
+    fn written(&mut self) -> Spending {
+        self.stamp += 1;
+        let (now, now_ms) = (Instant::now(), now_millis());
+        Spending {
+            stamp: self.stamp,
+            next: self.next,
+            renders: self
+                .renders
+                .iter()
+                .filter(|spent| spent.expires > now)
+                .map(|spent| SpentRender {
+                    render: spent.render,
+                    of: spent.of,
+                    version: spent.version,
+                    expires: now_ms.saturating_add(millis(spent.expires - now)),
+                })
+                .collect(),
+            forgotten: self.forgotten,
+        }
+    }
+}
+
+fn millis(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
 /// The token of a version: `<instance>.<version>`.
 fn token(instance: InstanceId, version: u32) -> StateToken {
     StateToken::new(format!("{}.{version}", instance.0))
+}
+
+/// The page instance and the version a token of [`token`] names.
+pub(super) fn parse(token: &StateToken) -> Option<(InstanceId, u32)> {
+    let (instance, version) = token.as_str().split_once('.')?;
+    Some((InstanceId(instance.parse().ok()?), version.parse().ok()?))
 }
 
 impl Inner {

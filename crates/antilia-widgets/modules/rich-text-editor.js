@@ -259,7 +259,7 @@ function strings(value,pattern){return Array.isArray(value)
 function optionsOf(host){const raw=parsed(host,'data-antilia-rich-text-editor');if(!raw){return null;}
 const flag=(name)=>raw[name]===true;const text=(name)=>(typeof raw[name]==='string'?(raw[name]):null);const limit=raw.limit;const language=text('language');return{format:raw.format==='markdown'?'markdown':'html',features:new Set(strings(raw.features,/^[a-zA-Z]{1,32}$/)),colors:strings(raw.colors,PALETTE_CLASS),backgrounds:strings(raw.backgrounds,PALETTE_CLASS),otherSites:flag('otherSites'),headingLevels:Array.isArray(raw.headingLevels)
 ?raw.headingLevels.filter((level)=>Number.isInteger(level)&&level>=1&&level<=6)
-:[],limit:typeof limit==='number'&&Number.isInteger(limit)&&limit>0?limit:null,count:text('count'),task:text('task'),readOnly:flag('readOnly'),disabled:flag('disabled'),spellcheck:typeof raw.spellcheck==='boolean'?raw.spellcheck:null,language:language!==null&&LANGUAGE.test(language)?language:null,placeholder:text('placeholder'),label:text('label'),images:imageLimits(raw.images),attachments:attachmentLimits(raw.attachments),proofread:flag('proofread'),suggesters:suggestersOf(raw.suggesters)};}
+:[],limit:typeof limit==='number'&&Number.isInteger(limit)&&limit>0?limit:null,count:text('count'),task:text('task'),readOnly:flag('readOnly'),disabled:flag('disabled'),spellcheck:typeof raw.spellcheck==='boolean'?raw.spellcheck:null,language:language!==null&&LANGUAGE.test(language)?language:null,placeholder:text('placeholder'),label:text('label'),images:imageLimits(raw.images),attachments:attachmentLimits(raw.attachments)};}
 function record(value){return typeof value==='object'&&value!==null&&!Array.isArray(value)?(value):null;}
 function positive(value){return typeof value==='number'&&Number.isInteger(value)&&value>0?value:null;}
 function imageLimits(value){const raw=record(value);const maxSize=positive(raw?.maxSize);if(!raw||!maxSize){return null;}
@@ -388,15 +388,11 @@ const text=area.value;const shown=shownOf(host);const writable=!options.readOnly
 if(!writable){attributes['aria-readonly']='true';}
 if(options.spellcheck!==null){attributes.spellcheck=String(options.spellcheck);}
 if(options.language){attributes.lang=options.language;}
-let rich=null;const editor=new Editor({element:content,extensions:(writable&&aidsOf(options)
-?[...extensionsOf(options),writingAids(()=>rich)]
-:extensionsOf(options)),content:text,contentType:options.format==='markdown'?'markdown':'html',editable:writable,injectCSS:false,editorProps:{attributes,handleKeyDown:(_view,event)=>{if((event.ctrlKey||event.metaKey)&&!event.altKey&&event.key.toLowerCase()==='s'){event.preventDefault();send(host,'rich-text-save');return true;}
+let rich=null;const editor=new Editor({element:content,extensions:extensionsOf(options),content:text,contentType:options.format==='markdown'?'markdown':'html',editable:writable,injectCSS:false,editorProps:{attributes,handleKeyDown:(_view,event)=>{if((event.ctrlKey||event.metaKey)&&!event.altKey&&event.key.toLowerCase()==='s'){event.preventDefault();send(host,'rich-text-save');return true;}
 return false;},handleDrop:(_view,event,_slice,moved)=>{const files=filesOf(event.dataTransfer);if(moved||!rich||!files.length||!(rich.options.images||rich.options.attachments)){return false;}
 event.preventDefault();const at=rich.editor.view.posAtCoords({left:event.clientX,top:event.clientY});void intoText(rich,files,at?.pos??rich.editor.state.selection.from);return true;},handlePaste:(_view,event)=>{const files=filesOf(event.clipboardData);if(!rich||!files.length||!(rich.options.images||rich.options.attachments)){return false;}
 event.preventDefault();void intoText(rich,files,rich.editor.state.selection.from);return true;}},onUpdate:()=>{if(rich){area.value=textOf(rich.editor,rich.options);later(host);}},onSelectionUpdate:()=>later(host),onTransaction:()=>{if(rich){refresh(rich);placeBubble(rich);}}});area.classList.replace('antilia-rich-text-editor-loading','antilia-rich-text-editor-field');area.tabIndex=-1;area.setAttribute('aria-hidden','true');host.classList.add(DRAWN);const toolbar=host.querySelector(':scope > .antilia-rich-text-toolbar');const bubble=host.querySelector(':scope > .antilia-rich-text-bubble');if(toolbar){toolbar.hidden=false;}
-rich={editor,host,area,content,toolbar,bubble,status:host.querySelector(':scope > .antilia-rich-text-status'),options,text:textOf(editor,options),sent:'',timer:0,focused:false,open:null,uploads:new Set(),messageTimer:0,finding:0,found:0,dialog:null,scaling:null,choosing:null,aids:writable&&aidsOf(options)
-?{checked:new Map(),ignored:new Set(),timer:0,asking:false,again:false,popover:null,suggesting:null,dismissed:-1,listId:`${host.id || 'antilia-rich-text'}-suggestions`}
-:null};editors.set(host,rich);scheduleCheck(rich,0);if(shown.anchor>0||shown.head>0){const doc=editor.state.doc;const size=doc.content.size;const selection=TextSelection.between(doc.resolve(Math.min(shown.anchor,size)),doc.resolve(Math.min(shown.head,size)));editor.view.dispatch(editor.state.tr.setSelection(selection));}
+rich={editor,host,area,content,toolbar,bubble,status:host.querySelector(':scope > .antilia-rich-text-status'),options,text:textOf(editor,options),sent:'',timer:0,focused:false,open:null,uploads:new Set(),messageTimer:0,finding:0,found:0,dialog:null,scaling:null,choosing:null};editors.set(host,rich);if(shown.anchor>0||shown.head>0){const doc=editor.state.doc;const size=doc.content.size;const selection=TextSelection.between(doc.resolve(Math.min(shown.anchor,size)),doc.resolve(Math.min(shown.head,size)));editor.view.dispatch(editor.state.tr.setSelection(selection));}
 wire(rich);wireUploads(rich);refresh(rich);const drawn=rich;drawn.sent=fieldsOf(drawn).key;window.requestAnimationFrame(()=>{content.scrollTop=shown.top;content.scrollLeft=shown.left;drawn.sent=fieldsOf(drawn).key;});}
 const UPLOADING=new PluginKey('antiliaUploading');const MESSAGE_MILLIS=8000;const FIND_WAIT=250;const HEAD_BYTES=1024*1024;const SCALED_TYPES=['image/png','image/jpeg','image/webp'];let uploadIds=0;function say(rich,name,...values){const template=rich.host.querySelector(':scope > template.antilia-rich-text-texts');const item=template?.content.querySelector(`li[data-text="${name}"]`);return(item?.textContent??'').replace(/\{(\d+)\}/g,(match,index)=>Number(index)<values.length?String(values[Number(index)]):match);}
 function meta(name){return document.querySelector(`meta[name="${name}"]`)?.getAttribute('content')||null;}
@@ -508,121 +504,14 @@ for(const input of host.querySelectorAll(':scope > input[data-files]')){input.ad
 for(const dialog of host.querySelectorAll(':scope > [data-dialog]')){const name=dialog.dataset.dialog;dialog.addEventListener('click',(event)=>{const action=event.target instanceof Element?event.target.closest('[data-action]')?.dataset.action:undefined;if(name==='scale'&&(action==='upload'||action==='cancel')){void rich.scaling?.(action==='upload');}else if(action==='insert'||action==='cancel'){endUploads(rich,action==='insert');}});dialog.addEventListener('keydown',(event)=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();if(name==='scale'){void rich.scaling?.(false);}else{endUploads(rich,false);}}});}}
 function cancelUploads(rich){for(const upload of rich.uploads){upload.xhr?.abort();}
 rich.uploads.clear();window.clearTimeout(rich.messageTimer);window.clearTimeout(rich.finding);}
-const AIDS=new PluginKey('antiliaWritingAids');const LEAF='￼';const CHECKED=500;const BATCH=6000;const PROOFREAD_DELAY=700;const SUGGEST_DELAY=150;const ISSUE_KINDS=['spelling','grammar','style'];const NAME=/^[A-Za-z0-9_-]{1,40}$/;function suggestersOf(value){if(!Array.isArray(value)){return[];}
-return value.flatMap((each)=>{const raw=record(each);const name=raw?.name;const char=raw?.char;if(!raw||typeof name!=='string'||!NAME.test(name)){return[];}
-const trigger=typeof char==='string'&&Array.from(char).length===1&&!/[\p{L}\p{N}\s]/u.test(char)
-?char
-:null;return[{name,char:trigger,insert:raw.insert==='mention'&&trigger?'mention':'text'}];});}
-function aidsOf(options){return options.proofread||options.suggesters.length>0;}
-function writingAids(richOf){return Extension.create({name:'antiliaWritingAids',addProseMirrorPlugins(){return[new Plugin({key:AIDS,state:{init:()=>DecorationSet.empty,apply:(tr,set)=>{const drawn=tr.getMeta(AIDS);if(drawn){return drawn;}
-if(!tr.docChanged){return set;}
-const doc=tr.doc;const mapped=set.map(tr.mapping,doc);return mapped.remove(mapped.find().filter((each)=>each.to<=each.from||doc.textBetween(each.from,each.to,LEAF,LEAF)!==each.spec.text));}},props:{decorations:(state)=>AIDS.getState(state),handleKeyDown:(_view,event)=>{const rich=richOf();return rich?aidsKey(rich,event):false;},handleClick:(view,position)=>{const rich=richOf();const found=issuesAt(view.state,position,position);if(rich&&found.length){openIssue(rich,found[0],false);}
-return false;}},view:()=>({update:(view,previous)=>{const rich=richOf();if(rich){followAids(rich,view.state.doc!==previous.doc);}}})})];}});}
-function issuesAt(state,from,to){const set=AIDS.getState(state);return set?set.find(from,to):[];}
-function blocksOf(doc){const blocks=[];doc.descendants((node,position)=>{if(!node.isTextblock){return true;}
-if(node.type.name!=='codeBlock'){let text='';const code=[];node.forEach((child)=>{const piece=child.isText?child.text??'':LEAF.repeat(child.nodeSize);if(child.isText&&child.marks.some((mark)=>mark.type.name==='code')){code.push([text.length,text.length+piece.length]);}
-text+=piece;});blocks.push({start:position+1,text,code});}
-return false;});return blocks;}
-function issuesOf(found,length){if(!Array.isArray(found)){return[];}
-return found.flatMap((each)=>{const raw=record(each);const from=raw?.from;const to=raw?.to;const kind=raw?.kind;if(!raw||!Number.isInteger(from)||!Number.isInteger(to)||(from)<0
-||(to)<=(from)||(to)>length
-||!ISSUE_KINDS.includes(kind)){return[];}
-const said=(value)=>(typeof value==='string'?value.slice(0,500):'');return[{from:from,to:to,kind:kind,message:said(raw.message),replacements:Array.isArray(raw.replacements)
-?raw.replacements.filter((each)=>typeof each==='string'&&each.length>0).slice(0,6).map(said)
-:[],rule:said(raw.rule)}];}).sort((one,other)=>one.from-other.from);}
-function ignoredKey(rule,text){return`${rule}\u0000${text}`;}
-async function postJson(rich,name,body){const address=resourceOf(rich,name);if(!address){throw new Error('');}
-const headers={'Content-Type':'application/json',Accept:'application/json'};const token=meta('bails-token');if(token){headers['Bails-Token']=token;}
-const response=await fetch(address.href,{method:'POST',credentials:'same-origin',headers,body:JSON.stringify(body)});const answer=record(await response.json().catch(()=>null));if(!response.ok||!answer){throw new Error(typeof answer?.error==='string'?answer.error:'');}
-return answer;}
-function languageOf(rich){const tag=rich.options.language??rich.host.closest('[lang]')?.getAttribute('lang')??'';return LANGUAGE.test(tag)?tag:null;}
-function scheduleCheck(rich,delay){const aids=rich.aids;if(!aids||!rich.options.proofread){return;}
-window.clearTimeout(aids.timer);aids.timer=window.setTimeout(()=>void proofread(rich),delay);}
-async function proofread(rich){const aids=rich.aids;if(!aids){return;}
-if(aids.asking){aids.again=true;return;}
-const blocks=blocksOf(rich.editor.state.doc);drawIssues(rich,blocks);const pending=Array.from(new Set(blocks.map((block)=>block.text))).filter((text)=>text.trim()!==''&&!aids.checked.has(text));if(!pending.length){return;}
-const batch=[];let size=0;for(const text of pending){if(batch.length&&size+text.length>BATCH){break;}
-batch.push(text);size+=text.length;}
-aids.asking=true;try{const answer=await postJson(rich,'proofread',{texts:batch,language:languageOf(rich)});const issues=answer.issues;if(!Array.isArray(issues)||issues.length!==batch.length){return;}
-batch.forEach((text,index)=>{if(aids.checked.size>=Math.max(CHECKED,blocks.length*2)){const oldest=aids.checked.keys().next();if(!oldest.done){aids.checked.delete(oldest.value);}}
-aids.checked.set(text,issuesOf(issues[index],text.length));});}catch{return;}finally{aids.asking=false;}
-if(editors.get(rich.host)!==rich){return;}
-drawIssues(rich,blocksOf(rich.editor.state.doc));if(aids.again||pending.length>batch.length){aids.again=false;scheduleCheck(rich,0);}}
-function drawIssues(rich,blocks){const aids=rich.aids;if(!aids){return;}
-const state=rich.editor.state;const decorations=[];for(const block of blocks){const issues=aids.checked.get(block.text);if(!issues){decorations.push(...issuesAt(state,block.start,block.start+block.text.length));continue;}
-for(const issue of issues){const text=block.text.slice(issue.from,issue.to);if(aids.ignored.has(ignoredKey(issue.rule,text))
-||block.code.some(([from,to])=>issue.from<to&&issue.to>from)){continue;}
-decorations.push(Decoration.inline(block.start+issue.from,block.start+issue.to,{class:`antilia-rich-text-issue antilia-rich-text-issue-${issue.kind}`},{issue,text}));}}
-rich.editor.view.dispatch(state.tr.setMeta(AIDS,DecorationSet.create(state.doc,decorations)).setMeta('addToHistory',false));}
-function followAids(rich,changed){const aids=rich.aids;if(!aids){return;}
-if(changed){aids.popover?.close(false);scheduleCheck(rich,PROOFREAD_DELAY);}
-followSuggestions(rich);}
-function aidsKey(rich,event){const aids=rich.aids;if(!aids){return false;}
-const mod=event.ctrlKey||event.metaKey;const suggesting=aids.suggesting;if(suggesting){const count=suggesting.items.length;if(event.key==='Escape'){aids.dismissed=suggesting.from;closeSuggestions(rich);return true;}
-if(count&&(event.key==='ArrowDown'||event.key==='ArrowUp')){suggesting.active=(suggesting.active+(event.key==='ArrowDown'?1:count-1))%count;showSuggestions(rich);return true;}
-if(count&&(event.key==='Enter'||event.key==='Tab')&&!mod&&!event.shiftKey&&!event.altKey){chooseSuggestion(rich,suggesting.items[suggesting.active]);return true;}}
-if(event.key==='Escape'&&aids.popover){aids.popover.close(true);return true;}
-if(mod&&!event.altKey&&!event.shiftKey&&event.key==='.'&&rich.options.proofread){const state=rich.editor.state;const all=issuesAt(state,0,state.doc.content.size).sort((one,other)=>one.from-other.from);const at=state.selection.from;const found=all.find((each)=>each.from<=at&&at<=each.to)??all.find((each)=>each.from>at)??all[0];if(found){openIssue(rich,found,true);}
-return true;}
-if(event.ctrlKey&&!event.metaKey&&!event.altKey&&(event.code==='Space'||event.key===' ')){const completions=rich.options.suggesters.filter((suggester)=>!suggester.char);if(!completions.length){return false;}
-const word=wordBefore(rich);if(word){suggest(rich,completions,true,word.from,word.to,word.query);}
-return true;}
-return false;}
-function openIssue(rich,decoration,byKey){const aids=rich.aids;if(!aids){return;}
-aids.popover?.close(false);const issue=decoration.spec.issue;const text=decoration.spec.text;const view=rich.editor.view;const titleId=`${rich.host.id}-issue-title`;const popover=element('div','antilia-popover antilia-rich-text-popover antilia-rich-text-issue-popover');popover.setAttribute('popover','manual');popover.setAttribute('role','dialog');popover.setAttribute('aria-labelledby',titleId);const header=element('div','antilia-popover-header');const title=element('span','antilia-popover-title',say(rich,`issue-${issue.kind}`));title.id=titleId;const close=element('button','antilia-popover-close','×');close.type='button';close.setAttribute('aria-label',say(rich,'issue-close'));header.append(title,close);const body=element('div','antilia-popover-body');const content=element('div','antilia-rich-text-issue-body');if(issue.message){content.append(element('p','antilia-rich-text-issue-message',issue.message));}
-const replace=(replacement)=>{const now=issuesAt(view.state,0,view.state.doc.content.size).find((each)=>each.spec.issue===issue);shut(false);if(now){view.dispatch(view.state.tr.insertText(replacement,now.from,now.to));}
-view.focus();};if(issue.replacements.length){const group=element('div','antilia-rich-text-issue-replacements');group.setAttribute('role','group');group.setAttribute('aria-label',say(rich,'issue-replacements'));for(const replacement of issue.replacements){const button=element('button','ant-button ant-button--small',replacement.trim()===''?'␣':replacement);button.type='button';button.setAttribute('aria-label',say(rich,'issue-replace',replacement));button.addEventListener('click',()=>replace(replacement));group.append(button);}
-content.append(group);}else{content.append(element('p','antilia-rich-text-issue-none',say(rich,'issue-none')));}
-const buttons=element('div','antilia-rich-text-form-buttons');const ignore=element('button','ant-button ant-button--small ant-button--ghost',say(rich,'issue-ignore'));ignore.type='button';ignore.addEventListener('click',()=>{aids.ignored.add(ignoredKey(issue.rule,text));shut(true);drawIssues(rich,blocksOf(view.state.doc));});buttons.append(ignore);content.append(buttons);body.append(content);popover.append(header,body);const outside=(event)=>{if(!(event.target instanceof Node)||!popover.contains(event.target)){shut(false);}};function shut(refocus){document.removeEventListener('pointerdown',outside,true);popover.remove();if(aids?.popover?.element===popover){aids.popover=null;}
-if(refocus){view.focus();}}
-close.addEventListener('click',()=>shut(true));popover.addEventListener('keydown',(event)=>{if(event.key==='Escape'){event.preventDefault();shut(true);}});rich.host.append(popover);popover.showPopover?.();aids.popover={element:popover,close:shut};document.addEventListener('pointerdown',outside,true);placePopover(view,popover,decoration);if(byKey){popover.querySelector('button:not(.antilia-popover-close)')?.focus();}}
-function placePopover(view,popover,decoration){const start=view.coordsAtPos(decoration.from);const end=view.coordsAtPos(decoration.to);const width=popover.offsetWidth;const height=popover.offsetHeight;const left=Math.min(Math.max(start.left,8),Math.max(window.innerWidth-width-8,8));let top=Math.max(start.bottom,end.bottom)+6;if(top+height>window.innerHeight-8){top=Math.max(Math.min(start.top,end.top)-height-6,8);}
-popover.style.setProperty('--antilia-popover-x',`${Math.round(left)}px`);popover.style.setProperty('--antilia-popover-y',`${Math.round(top)}px`);}
-function wordBefore(rich){const before=textBefore(rich);if(before===null){return null;}
-const query=/[\p{L}\p{N}_-]*$/u.exec(before)?.[0]??'';const to=rich.editor.state.selection.from;return query.length<=50?{from:to-query.length,to,query}:null;}
-function textBefore(rich){const selection=rich.editor.state.selection;if(!selection.empty||!rich.editor.isFocused){return null;}
-const $from=selection.$from;const parent=$from.parent;if(!parent.isTextblock||parent.type.name==='codeBlock'||$from.marks().some((mark)=>mark.type.name==='code')){return null;}
-return parent.textBetween(0,$from.parentOffset,undefined,LEAF);}
-function followSuggestions(rich){const aids=rich.aids;if(!aids||!rich.options.suggesters.length){return;}
-const before=textBefore(rich);if(before===null){closeSuggestions(rich);return;}
-const cursor=rich.editor.state.selection.from;let found=null;for(const suggester of rich.options.suggesters){const char=suggester.char;if(!char){continue;}
-const at=before.lastIndexOf(char);if(at<0||(at>0&&!/[\s([{"'«“]/u.test(before[at-1]))){continue;}
-const query=before.slice(at+char.length);if(query.length>50||/[\s￼]/u.test(query)||(found&&found.at>at)){continue;}
-found={suggester,at};}
-if(found){const from=cursor-before.length+found.at;if(aids.dismissed===from){closeSuggestions(rich);return;}
-aids.dismissed=-1;suggest(rich,[found.suggester],false,from,cursor,before.slice(found.at+(found.suggester.char??'').length));return;}
-aids.dismissed=-1;const suggesting=aids.suggesting;const word=suggesting?.completing?wordBefore(rich):null;if(suggesting&&word&&word.from===suggesting.from){suggest(rich,suggesting.suggesters,true,word.from,word.to,word.query);}else{closeSuggestions(rich);}}
-function suggest(rich,suggesters,completing,from,to,query){const aids=rich.aids;if(!aids){return;}
-let suggesting=aids.suggesting;if(suggesting&&(suggesting.from!==from||suggesting.suggesters.join()!==suggesters.join())){closeSuggestions(rich);suggesting=null;}
-if(!suggesting){const list=element('ul','antilia-rich-text-menu antilia-rich-text-suggestions');list.id=aids.listId;list.setAttribute('role','listbox');list.setAttribute('aria-label',say(rich,'suggestions'));list.addEventListener('mousedown',(event)=>{event.preventDefault();const option=event.target instanceof Element?event.target.closest('[data-index]'):null;const item=option&&aids.suggesting?aids.suggesting.items[Number(option.dataset.index)]:undefined;if(item){chooseSuggestion(rich,item);}});rich.host.append(list);suggesting={suggesters,completing,from,to,query:null,items:[],active:0,finding:true,list,timer:0,asked:0};aids.suggesting=suggesting;const dom=rich.editor.view.dom;dom.setAttribute('aria-autocomplete','list');dom.setAttribute('aria-controls',list.id);dom.setAttribute('aria-expanded','true');}
-suggesting.to=to;if(suggesting.query===query){placeSuggestions(rich);return;}
-suggesting.query=query;suggesting.finding=true;showSuggestions(rich);const current=suggesting;window.clearTimeout(current.timer);current.timer=window.setTimeout(async()=>{const asked=++current.asked;const answers=await Promise.all(current.suggesters.map((suggester)=>postJson(rich,'suggest',{name:suggester.name,query}).then((answer)=>suggestionsOf(answer.items,suggester)).catch(()=>[])));if(aids.suggesting!==current||current.asked!==asked){return;}
-current.items=answers.flat().slice(0,10);current.active=0;current.finding=false;showSuggestions(rich);},SUGGEST_DELAY);}
-function suggestionsOf(value,suggester){if(!Array.isArray(value)){return[];}
-const text=(raw,name)=>(typeof raw[name]==='string'?(raw[name]).slice(0,500):'');return value.flatMap((each)=>{const raw=record(each);if(!raw||!/^[\p{L}\p{N}_.@:+-]{1,200}$/u.test(text(raw,'id'))||!text(raw,'label').trim()){return[];}
-return[{id:text(raw,'id'),label:text(raw,'label'),detail:text(raw,'detail'),text:text(raw,'text'),suggester}];});}
-function showSuggestions(rich){const suggesting=rich.aids?.suggesting;if(!suggesting){return;}
-const{list,items,active}=suggesting;const options=items.map((item,index)=>{const option=element('li',`antilia-rich-text-menu-item${index === active ? ' antilia-rich-text-menu-item-active' : ''}`);option.id=`${list.id}-${index}`;option.dataset.index=String(index);option.setAttribute('role','option');option.setAttribute('aria-selected',String(index===active));option.append(document.createTextNode(item.suggester.insert==='mention'?`${item.suggester.char ?? ''}${item.label}`:item.label));if(item.detail){option.append(element('span','antilia-rich-text-suggestion-detail',item.detail));}
-return option;});if(!options.length){const status=element('li','antilia-rich-text-suggestion-status',say(rich,suggesting.finding?'suggestions-finding':'suggestions-none'));status.setAttribute('role','option');status.setAttribute('aria-disabled','true');options.push(status);}
-list.replaceChildren(...options);const dom=rich.editor.view.dom;if(items.length){dom.setAttribute('aria-activedescendant',`${list.id}-${active}`);list.children[active]?.scrollIntoView({block:'nearest'});}else{dom.removeAttribute('aria-activedescendant');}
-placeSuggestions(rich);}
-function placeSuggestions(rich){const suggesting=rich.aids?.suggesting;if(!suggesting){return;}
-const list=suggesting.list;const at=rich.editor.view.coordsAtPos(Math.min(suggesting.from,rich.editor.state.doc.content.size));const box=rich.host.getBoundingClientRect();const width=list.offsetWidth;const height=list.offsetHeight;const left=Math.min(Math.max(at.left-box.left,4),Math.max(box.width-width-4,4));let top=at.bottom-box.top+4;if(at.bottom+height+4>window.innerHeight&&at.top-height-4>0){top=at.top-box.top-height-4;}
-list.style.left=`${Math.round(left)}px`;list.style.top=`${Math.round(top)}px`;}
-function closeSuggestions(rich){const aids=rich.aids;const suggesting=aids?.suggesting;if(!aids||!suggesting){return;}
-window.clearTimeout(suggesting.timer);suggesting.list.remove();aids.suggesting=null;const dom=rich.editor.view.dom;for(const name of['aria-autocomplete','aria-controls','aria-expanded','aria-activedescendant']){dom.removeAttribute(name);}}
-function chooseSuggestion(rich,item){const suggesting=rich.aids?.suggesting;if(!suggesting){return;}
-const{from,to}=suggesting;closeSuggestions(rich);const suggester=item.suggester;if(suggester.insert==='mention'&&rich.options.features.has('mention')){rich.editor.chain().focus().insertContentAt({from,to},[{type:'mention',attrs:{mention:suggester.name,id:item.id,label:`${suggester.char ?? ''}${item.label}`}},{type:'text',text:' '}]).run();return;}
-const text=suggester.char?`${suggester.char}${item.text || item.label}`:item.text||item.label;const view=rich.editor.view;view.dispatch(view.state.tr.insertText(text,from,to));view.focus();}
-function endAids(rich){const aids=rich.aids;if(aids){window.clearTimeout(aids.timer);aids.popover?.close(false);closeSuggestions(rich);}}
-function forget(host){const rich=editors.get(host);if(rich){window.clearTimeout(rich.timer);cancelUploads(rich);endAids(rich);rich.editor.destroy();editors.delete(host);}}
+function forget(host){const rich=editors.get(host);if(rich){window.clearTimeout(rich.timer);cancelUploads(rich);rich.editor.destroy();editors.delete(host);}}
 function hostsIn(root){const found=Array.from(root.querySelectorAll(HOST));if(root instanceof HTMLElement&&root.matches(HOST)){found.unshift(root);}
 return found;}
 function scan(root){for(const host of hostsIn(root)){draw(host);}
 for(const host of Array.from(editors.keys())){if(!host.isConnected){forget(host);}}}
 function hostOf(target){return target instanceof Element?target.closest(HOST):null;}
 function focusin(event){const host=hostOf(event.target);const rich=host&&editors.get(host);if(host&&rich){placeBubble(rich);if(!rich.focused){rich.focused=true;if(!rich.options.disabled){window.Bails?.fire(host,'rich-text-focus');}}}}
-function focusout(event){const host=hostOf(event.target);const rich=host&&editors.get(host);if(host&&rich&&!(event.relatedTarget instanceof window.Node&&host.contains(event.relatedTarget))){rich.focused=false;close(rich);closeSuggestions(rich);if(rich.bubble){rich.bubble.hidden=true;}
+function focusout(event){const host=hostOf(event.target);const rich=host&&editors.get(host);if(host&&rich&&!(event.relatedTarget instanceof window.Node&&host.contains(event.relatedTarget))){rich.focused=false;close(rich);if(rich.bubble){rich.bubble.hidden=true;}
 send(host,'rich-text-blur');}}
 function pointerdown(event){for(const rich of editors.values()){const popup=rich.open&&popupOf(rich.open);if(popup&&event.target instanceof window.Node&&!popup.contains(event.target)&&!rich.open?.contains(event.target)){close(rich);}}}
 function click(event){const label=event.target instanceof Element?event.target.closest('label'):null;const area=label?.control;const host=area instanceof HTMLTextAreaElement?hostOf(area):null;const rich=host&&editors.get(host);if(rich){event.preventDefault();rich.editor.chain().focus().run();}}
