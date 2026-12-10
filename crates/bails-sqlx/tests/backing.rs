@@ -27,6 +27,7 @@ fn record(session: &SessionId, instance: u64, version: u32, more: i64) -> Record
             session: session.clone(),
             instance: InstanceId(instance),
             version,
+            tab: None,
         },
         state: Bytes::from_static(b"state"),
         expires: u64::try_from(now + HOUR_MS + more).unwrap(),

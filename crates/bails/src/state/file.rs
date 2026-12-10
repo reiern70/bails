@@ -29,6 +29,9 @@ const HEAD: usize = 17;
 /// The name of a page's spending in its folder.
 const SPENDING: &str = "spent";
 
+/// The name of the file in a page's folder that holds the id of the browser tab whose event wrote it last (#576).
+const TAB: &str = "browser-tab";
+
 /// How many locks the pages share, each page always the same one.
 const LOCKS: usize = 64;
 
@@ -47,10 +50,19 @@ pub struct FileLimits {
     pub pages_per_session: usize,
     /// Versions of one page instance; those written longest ago go first.
     pub versions_per_page: usize,
+    /// Bytes of one browser tab of a session (#576), with
+    /// [`AppBuilder::state_per_tab`](crate::AppBuilder::state_per_tab): as for the session's, but of the tab's pages
+    /// alone, before the session's. A page is the tab's whose event wrote it last, and the pages no tab's event wrote
+    /// yet are one tab more. Unbounded by default; set it below `bytes_per_session`, so a tab's events push out its own
+    /// versions.
+    pub bytes_per_tab: u64,
+    /// Page instances of one browser tab of a session (#576), as for `bytes_per_tab`; those written longest ago go
+    /// first. Unbounded by default; set it below `pages_per_session`, so a tab that opens many pages pushes out its own.
+    pub pages_per_tab: usize,
 }
 
 impl Default for FileLimits {
-    /// 10 MiB a session, 1 GiB in all, and the pages and versions of [`BackingLimits::default`].
+    /// 10 MiB a session, 1 GiB in all, the pages and versions of [`BackingLimits::default`], and no limits per tab.
     fn default() -> Self {
         let pages = BackingLimits::default();
         Self {
@@ -58,16 +70,19 @@ impl Default for FileLimits {
             bytes: 1024 * 1024 * 1024,
             pages_per_session: pages.pages_per_session,
             versions_per_page: pages.versions_per_page,
+            bytes_per_tab: u64::MAX,
+            pages_per_tab: usize::MAX,
         }
     }
 }
 
 /// Keeps the versions of the pages in files (#568), in a folder of the application's: a folder for each session, named
-/// by a hash of its id, a folder for each page instance in it, a file for each version and one for the page's
-/// spending. Each file is written whole, then renamed into place.
+/// by a hash of its id, a folder for each page instance in it, a file for each version, one for the page's spending,
+/// and one for its browser tab, once an event of a tab wrote it. Each file is written whole, then renamed into place.
 ///
 /// Bounded in versions per page, pages per session and bytes, a session's and all of them (#576), so the events of
-/// one page never push out the last version of another; [`clean_up`](Backing::clean_up) removes what expired, and runs when
+/// one page never push out the last version of another; and, when set, in pages and bytes per browser tab, so neither
+/// do those of one tab push out another's pages; [`clean_up`](Backing::clean_up) removes what expired, and runs when
 /// it opens. Its writes and reads are blocking, in the thread that calls them: in the request's, or in
 /// [`Queued`](super::Queued)'s writer. For one server: the folder is its own.
 #[derive(Debug)]
@@ -92,8 +107,17 @@ struct Usage {
 struct Use {
     bytes: u64,
     used: u64,
-    /// When each of its pages, by the name of its folder, was last written.
-    pages: HashMap<String, u64>,
+    /// Its pages, by the name of their folder.
+    pages: HashMap<String, PageUse>,
+}
+
+/// What a page takes, and when it was last written.
+#[derive(Clone, Debug, Default)]
+struct PageUse {
+    used: u64,
+    bytes: u64,
+    /// The browser tab whose event wrote it last (#576).
+    tab: Option<String>,
 }
 
 /// What the head of a version's file holds.
@@ -123,6 +147,8 @@ impl FileBacking {
                 bytes: limits.bytes,
                 pages_per_session: limits.pages_per_session.max(1),
                 versions_per_page: limits.versions_per_page.max(1),
+                bytes_per_tab: limits.bytes_per_tab,
+                pages_per_tab: limits.pages_per_tab.max(1),
             },
             usage: Mutex::default(),
             locks: (0..LOCKS).map(|_| Mutex::new(())).collect(),
@@ -177,27 +203,35 @@ impl FileBacking {
             if written.is_none_or(|written| written.stamp <= record.spending.stamp) {
                 grown += replace(&page, &spending, &record.spending.to_bytes())?;
             }
+            if let Some(tab) = &record.key.tab {
+                let path = page.join(TAB);
+                if read_tab(&path)?.as_deref() != Some(tab.as_str()) {
+                    grown += replace(&page, &path, tab.as_str().as_bytes())?;
+                }
+            }
             grown -= i64::try_from(self.trim_page(&page, &version)?).unwrap_or(i64::MAX);
         }
-        let stale = self
-            .usage()
-            .wrote(&session, &name(&page), grown, self.limits.pages_per_session);
+        let tab = record.key.tab.as_ref().map(|tab| tab.as_str().to_owned());
+        let (stale, tab) = self.usage().wrote(&session, &name(&page), grown, tab, &self.limits);
         for stale in stale {
             let freed = self.remove_page(&page.with_file_name(stale))?;
             self.usage().shrink(&session, freed);
         }
-        let (over_session, over_all) = {
+        let (over_tab, over_session, over_all) = {
             let usage = self.usage();
+            let found = usage.sessions.get(&session);
             (
-                usage
-                    .sessions
-                    .get(&session)
-                    .is_some_and(|found| found.bytes > self.limits.bytes_per_session),
+                self.limits.bytes_per_tab < self.limits.bytes_per_session
+                    && found.is_some_and(|found| found.tab_bytes(&tab) > self.limits.bytes_per_tab),
+                found.is_some_and(|found| found.bytes > self.limits.bytes_per_session),
                 usage.total > self.limits.bytes,
             )
         };
+        if over_tab {
+            self.trim_session(&session, Some(&tab), &version)?;
+        }
         if over_session {
-            self.trim_session(&session, &version)?;
+            self.trim_session(&session, None, &version)?;
         }
         if over_all {
             self.trim_all(&session);
@@ -230,9 +264,14 @@ impl FileBacking {
         Ok(freed)
     }
 
-    /// Removes versions of `session` until it is within its limit: those written longest ago but each page's last and
-    /// `newest`, then the pages written longest ago but `newest`'s.
-    fn trim_session(&self, session: &str, newest: &Path) -> io::Result<()> {
+    /// Removes versions of `session`, or of its pages of browser tab `tab` alone (#576), until they are within their
+    /// limit: those written longest ago but each page's last and `newest`, then the pages written longest ago but
+    /// `newest`'s.
+    fn trim_session(&self, session: &str, tab: Option<&Option<String>>, newest: &Path) -> io::Result<()> {
+        let limit = match tab {
+            Some(_) => self.limits.bytes_per_tab,
+            None => self.limits.bytes_per_session,
+        };
         let written_pages = self
             .usage()
             .sessions
@@ -240,13 +279,20 @@ impl FileBacking {
             .map(|found| found.pages.clone())
             .unwrap_or_default();
         let mut bytes = 0;
+        let mut sizes = HashMap::new();
         let mut older = Vec::new();
         let mut pages = Vec::new();
         for page in folders(&self.root.join(session))? {
+            let page_name = name(&page);
+            let known = written_pages.get(&page_name);
+            if tab.is_some_and(|tab| known.is_none_or(|known| known.tab != *tab)) {
+                continue;
+            }
             let lock = self.lock(&page);
+            let mut size = 0;
             let mut versions = Vec::new();
             for (path, file, metadata) in files(&page)? {
-                bytes += metadata.len();
+                size += metadata.len();
                 if file.starts_with('v') {
                     versions.push((metadata.modified()?, path, metadata.len()));
                 }
@@ -255,38 +301,58 @@ impl FileBacking {
                 versions.swap_remove(last);
             }
             drop(lock);
-            older.extend(versions);
+            bytes += size;
+            older.extend(
+                versions
+                    .into_iter()
+                    .map(|(at, path, len)| (at, path, len, page_name.clone())),
+            );
             if Some(page.as_path()) != newest.parent() {
-                let used = written_pages.get(&name(&page)).copied().unwrap_or(0);
-                pages.push((used, page));
+                pages.push((known.map_or(0, |known| known.used), page));
             }
+            sizes.insert(page_name, size);
         }
         older.sort();
-        for (_, path, len) in older {
-            if bytes <= self.limits.bytes_per_session {
+        for (_, path, len, page) in older {
+            if bytes <= limit {
                 break;
             }
             if remove(&path)? {
                 bytes -= len;
+                sizes.entry(page).and_modify(|size| *size = size.saturating_sub(len));
             }
         }
         pages.sort();
-        let mut removed = Vec::new();
         for (_, page) in pages {
-            if bytes <= self.limits.bytes_per_session {
+            if bytes <= limit {
                 break;
             }
             bytes = bytes.saturating_sub(self.remove_page(&page)?);
-            removed.push(name(&page));
+            sizes.remove(&name(&page));
         }
         let mut usage = self.usage();
         let usage = &mut *usage;
         if let Some(found) = usage.sessions.get_mut(session) {
-            let before = std::mem::replace(&mut found.bytes, bytes);
-            usage.total = usage.total.saturating_sub(before).saturating_add(bytes);
-            for page in removed {
-                found.pages.remove(&page);
+            let before = found.bytes;
+            let mut after = before;
+            if tab.is_none() {
+                after = bytes;
             }
+            found.pages.retain(|page, known| {
+                if tab.is_some_and(|tab| known.tab != *tab) {
+                    return true;
+                }
+                let size = sizes.get(page).copied();
+                if tab.is_some() {
+                    after = after.saturating_sub(known.bytes).saturating_add(size.unwrap_or(0));
+                }
+                if let Some(size) = size {
+                    known.bytes = size;
+                }
+                size.is_some()
+            });
+            found.bytes = after;
+            usage.total = usage.total.saturating_sub(before).saturating_add(after);
         }
         Ok(())
     }
@@ -357,6 +423,7 @@ impl FileBacking {
                 let mut kept = 0;
                 let mut versions = 0;
                 let mut newest = SystemTime::UNIX_EPOCH;
+                let mut tab = None;
                 for (path, file, metadata) in files(&page)? {
                     if file.starts_with('t') {
                         if metadata.modified()?.elapsed().unwrap_or_default() >= left {
@@ -371,6 +438,9 @@ impl FileBacking {
                             newest = newest.max(metadata.modified()?);
                         }
                     } else {
+                        if file == TAB {
+                            tab = read_tab(&path)?;
+                        }
                         kept += metadata.len();
                     }
                 }
@@ -378,7 +448,7 @@ impl FileBacking {
                     remove_folder(&page)?;
                 } else {
                     bytes += kept;
-                    pages.push((newest, name(&session), name(&page), kept));
+                    pages.push((newest, name(&session), name(&page), kept, tab));
                 }
             }
             if bytes == 0 {
@@ -388,8 +458,19 @@ impl FileBacking {
         }
         pages.sort();
         let mut usage = Usage::default();
-        for (_, session, page, bytes) in pages {
-            usage.wrote(&session, &page, i64::try_from(bytes).unwrap_or(i64::MAX), usize::MAX);
+        let unbounded = FileLimits {
+            pages_per_session: usize::MAX,
+            pages_per_tab: usize::MAX,
+            ..self.limits
+        };
+        for (_, session, page, bytes, tab) in pages {
+            usage.wrote(
+                &session,
+                &page,
+                i64::try_from(bytes).unwrap_or(i64::MAX),
+                tab,
+                &unbounded,
+            );
         }
         *self.usage() = usage;
         Ok(())
@@ -402,33 +483,34 @@ impl Usage {
         self.clock
     }
 
-    /// Counts a write of `grown` bytes to `page` of `session`: gives the pages of the session written longest ago past
-    /// `pages`, forgotten.
-    fn wrote(&mut self, session: &str, page: &str, grown: i64, pages: usize) -> Vec<String> {
+    /// Counts a write of `grown` bytes to `page` of `session`, by browser tab `tab`, or by none, which leaves the page
+    /// in its tab (#576): gives the pages written longest ago past the `limits` of the page's tab, then of the session,
+    /// forgotten, and the page's tab.
+    fn wrote(
+        &mut self,
+        session: &str,
+        page: &str,
+        grown: i64,
+        tab: Option<String>,
+        limits: &FileLimits,
+    ) -> (Vec<String>, Option<String>) {
         let used = self.tick();
         let found = self.sessions.entry(session.to_owned()).or_default();
         found.bytes = found.bytes.saturating_add_signed(grown);
         let previous = std::mem::replace(&mut found.used, used);
-        found.pages.insert(page.to_owned(), used);
-        let mut stale = Vec::new();
-        if found.pages.len() > pages {
-            let mut written: Vec<(u64, String)> = found
-                .pages
-                .iter()
-                .filter(|(name, _)| *name != page)
-                .map(|(name, used)| (*used, name.clone()))
-                .collect();
-            written.sort();
-            written.truncate(found.pages.len() - pages);
-            for (_, name) in written {
-                found.pages.remove(&name);
-                stale.push(name);
-            }
+        let written = found.pages.entry(page.to_owned()).or_default();
+        written.used = used;
+        written.bytes = written.bytes.saturating_add_signed(grown);
+        if tab.is_some() {
+            written.tab = tab;
         }
+        let tab = written.tab.clone();
+        let mut stale = found.stale(page, Some(&tab), limits.pages_per_tab);
+        stale.extend(found.stale(page, None, limits.pages_per_session));
         self.used.remove(&previous);
         self.used.insert(used, session.to_owned());
         self.total = self.total.saturating_add_signed(grown);
-        stale
+        (stale, tab)
     }
 
     /// Counts `freed` bytes of `session` gone.
@@ -444,6 +526,44 @@ impl Usage {
             self.used.remove(&found.used);
             self.total = self.total.saturating_sub(found.bytes);
         }
+    }
+}
+
+impl Use {
+    /// Forgets the pages of browser tab `tab`, or of all, written longest ago but `page`, past `limit`: gives them.
+    fn stale(&mut self, page: &str, tab: Option<&Option<String>>, limit: usize) -> Vec<String> {
+        if self.pages.len() <= limit {
+            return Vec::new();
+        }
+        let mut written: Vec<(u64, String)> = self
+            .pages
+            .iter()
+            .filter(|(_, known)| tab.is_none_or(|tab| known.tab == *tab))
+            .map(|(name, known)| (known.used, name.clone()))
+            .collect();
+        if written.len() <= limit {
+            return Vec::new();
+        }
+        let past = written.len() - limit;
+        written.retain(|(_, name)| name != page);
+        written.sort();
+        written.truncate(past);
+        written
+            .into_iter()
+            .map(|(_, name)| {
+                self.pages.remove(&name);
+                name
+            })
+            .collect()
+    }
+
+    /// The bytes of its pages of browser tab `tab`.
+    fn tab_bytes(&self, tab: &Option<String>) -> u64 {
+        self.pages
+            .values()
+            .filter(|known| known.tab == *tab)
+            .map(|known| known.bytes)
+            .sum()
     }
 }
 
@@ -552,6 +672,17 @@ fn read_spending(path: &Path) -> io::Result<Option<Spending>> {
         Ok(bytes) => Spending::from_bytes(&bytes)
             .map(Some)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// The browser tab the file at `path` names (#576); none when it is not there, or names none.
+fn read_tab(path: &Path) -> io::Result<Option<String>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(String::from_utf8(bytes)
+            .ok()
+            .filter(|tab| super::TabId::parse(tab).is_some())),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
     }

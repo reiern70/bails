@@ -530,6 +530,47 @@ describe('the client', () => {
 		expect(fetch).toHaveBeenCalledTimes(1);
 	});
 
+	test('a page whose state is kept per tab sends the tab\'s id with each event (#576)', async () => {
+		page('/counter', '/', '<meta name="bails-tab-state" content="1">');
+		const environment = tab();
+		start(environment);
+
+		click('#more');
+		await vi.advanceTimersByTimeAsync(0);
+
+		const id = JSON.parse(environment.storage.getItem(TAB_KEY)!).id;
+		const body = new URLSearchParams(fetch.mock.calls[0][1].body as string);
+		expect(body.getAll('bails-tab')).toEqual([id]);
+	});
+
+	test('a copy of a tab sends the id of its own once it took one (#576)', async () => {
+		const owner = tab();
+		guard(owner, 'P0', true);
+		const ownerId = JSON.parse(owner.storage.getItem(TAB_KEY)!).id;
+		page('/counter?s=7f3a.3', '/', '<meta name="bails-tab-state" content="1">');
+		const copy = tab(owner.storage.copy());
+		start(copy);
+
+		click('#more');
+		await vi.advanceTimersByTimeAsync(TAB_CHECK_WAIT);
+
+		const body = new URLSearchParams(fetch.mock.calls[0][1].body as string);
+		const id = JSON.parse(copy.storage.getItem(TAB_KEY)!).id;
+		expect(id).not.toBe(ownerId);
+		expect(body.getAll('bails-tab')).toEqual([id]);
+	});
+
+	test('a page whose state is not kept per tab sends no tab', async () => {
+		page('/counter');
+		start(tab());
+
+		click('#more');
+		await vi.advanceTimersByTimeAsync(0);
+
+		const body = new URLSearchParams(fetch.mock.calls[0][1].body as string);
+		expect(body.has('bails-tab')).toBe(false);
+	});
+
 	test('a duplicate sends nothing, publishes /tab/duplicate, and goes to the URL the server named in its place', async () => {
 		const owner = tab();
 		guard(owner, 'P1', true);

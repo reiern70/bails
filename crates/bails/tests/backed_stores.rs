@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use bails::state::{
     BackedStore, Backing, FileBacking, FileLimits, InstanceId, MemoryStoreLimits, Queued, Record, RenderKey, SessionId,
-    Spend, Spending, StateKey, StateStore, StateToken, render_id,
+    Spend, Spending, StateKey, StateStore, StateToken, TabId, render_id,
 };
 use bails_test::backings::BackingSuite;
 use bails_test::stores::StoreSuite;
@@ -40,6 +40,7 @@ fn key(session: &SessionId, instance: u64, version: u32) -> StateKey {
         session: session.clone(),
         instance: InstanceId(instance),
         version,
+        tab: None,
     }
 }
 
@@ -130,6 +131,7 @@ async fn the_store_backed_on_disk_passes_the_store_suite_with_little_memory() {
         pages: 2,
         pages_per_session: 1,
         versions_per_page: 1,
+        pages_per_tab: usize::MAX,
     });
 
     StoreSuite::new(&store).keeps_versions().run().await;
@@ -144,6 +146,7 @@ async fn the_store_backed_through_a_queue_passes_the_store_suite() {
         pages: 4,
         pages_per_session: 2,
         versions_per_page: 2,
+        pages_per_tab: usize::MAX,
     });
 
     StoreSuite::new(&store).keeps_versions().run().await;
@@ -213,6 +216,7 @@ async fn a_page_memory_let_go_is_read_again_with_its_spent_renders() {
         pages: 1,
         pages_per_session: 1,
         versions_per_page: 1,
+        pages_per_tab: usize::MAX,
     });
     let session = SessionId::generate();
     let first = render(&session, 1, 1, 1);
@@ -412,6 +416,92 @@ async fn the_events_of_one_page_never_push_out_the_last_version_of_another() {
     assert!(backing.read(&key(&session, 2, 1)).await.unwrap().version.is_none());
 }
 
+/// A version of 300 bytes of `instance`, written by an event of browser tab `tab`, or of none.
+fn big(session: &SessionId, instance: u64, version: u32, tab: Option<&str>) -> Record {
+    let mut record = Record {
+        state: Bytes::from(vec![b'x'; 300]),
+        spending: Spending {
+            stamp: u64::from(version),
+            ..Spending::default()
+        },
+        ..record(session, instance, version, "")
+    };
+    record.key.tab = tab.map(|tab| TabId::parse(tab).unwrap());
+    record
+}
+
+#[tokio::test]
+async fn the_events_of_one_tab_push_out_none_of_another_tabs_versions() {
+    let folder = Folder::new();
+    let backing = FileBacking::with_limits(
+        folder.path(),
+        FileLimits {
+            bytes_per_session: 4000,
+            bytes_per_tab: 1000,
+            bytes: 1_000_000,
+            ..FileLimits::default()
+        },
+    )
+    .unwrap();
+    let session = SessionId::generate();
+
+    backing.write(big(&session, 1, 1, Some("a"))).await.unwrap();
+    backing.write(big(&session, 1, 2, Some("a"))).await.unwrap();
+    for version in 1..=10 {
+        backing.write(big(&session, 2, version, Some("b"))).await.unwrap();
+    }
+
+    assert!(backing.bytes() <= 2000, "{} bytes", backing.bytes());
+    assert!(
+        backing.read(&key(&session, 1, 1)).await.unwrap().version.is_some(),
+        "the quiet tab keeps its back"
+    );
+    assert!(backing.read(&key(&session, 2, 10)).await.unwrap().version.is_some());
+    assert!(
+        backing.read(&key(&session, 2, 1)).await.unwrap().version.is_none(),
+        "the busy tab lost its oldest"
+    );
+}
+
+#[tokio::test]
+async fn a_tab_that_opens_many_pages_pushes_out_its_own_even_after_a_restart() {
+    let folder = Folder::new();
+    let limits = FileLimits {
+        pages_per_tab: 2,
+        ..FileLimits::default()
+    };
+    let session = SessionId::generate();
+    {
+        let backing = FileBacking::with_limits(folder.path(), limits).unwrap();
+        backing.write(big(&session, 1, 1, Some("a"))).await.unwrap();
+        for instance in 2..=4 {
+            std::thread::sleep(Duration::from_millis(10));
+            backing.write(big(&session, instance, 1, Some("b"))).await.unwrap();
+        }
+        // An event that brings no tab leaves the page in its own.
+        backing.write(big(&session, 1, 2, None)).await.unwrap();
+
+        assert!(backing.read(&key(&session, 1, 1)).await.unwrap().version.is_some());
+        assert!(backing.read(&key(&session, 2, 1)).await.unwrap().version.is_none());
+        assert!(backing.read(&key(&session, 3, 1)).await.unwrap().version.is_some());
+    }
+
+    let backing = FileBacking::with_limits(folder.path(), limits).unwrap();
+    std::thread::sleep(Duration::from_millis(10));
+    backing.write(big(&session, 5, 1, Some("b"))).await.unwrap();
+
+    assert!(
+        backing.read(&key(&session, 1, 2)).await.unwrap().version.is_some(),
+        "tab a's page stays"
+    );
+    assert!(
+        backing.read(&key(&session, 3, 1)).await.unwrap().version.is_none(),
+        "tab b's oldest went"
+    );
+    assert!(backing.read(&key(&session, 4, 1)).await.unwrap().version.is_some());
+    assert!(backing.read(&key(&session, 5, 1)).await.unwrap().version.is_some());
+}
+
 #[tokio::test]
 async fn a_version_written_before_the_stamps_is_still_read() {
     let folder = Folder::new();
@@ -509,6 +599,7 @@ async fn a_token_that_names_nothing_lets_no_page_go() {
         pages: 4,
         pages_per_session: 4,
         versions_per_page: 1,
+        pages_per_tab: usize::MAX,
     });
     let session = SessionId::generate();
     store
@@ -539,6 +630,7 @@ async fn a_page_memory_let_go_while_its_write_is_queued_is_found_in_the_queue() 
         pages: 1,
         pages_per_session: 1,
         versions_per_page: 1,
+        pages_per_tab: usize::MAX,
     });
     let session = SessionId::generate();
     let first = render(&session, 1, 1, 1);

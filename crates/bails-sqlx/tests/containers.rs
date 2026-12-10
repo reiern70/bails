@@ -262,6 +262,7 @@ async fn check<D: Dialect>(store: DatabaseStore<D>, other_server: DatabaseStore<
             session: session.clone(),
             instance: InstanceId(instance),
             version: 1,
+            tab: None,
         };
         store
             .save(&key, Bytes::from_static(b"old"), Duration::ZERO)

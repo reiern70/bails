@@ -207,7 +207,7 @@ pub use session::{
 };
 pub use state::{
     InstanceId, MemoryStore, RenderKey, SealedStore, SealingKey, SessionId, Spend, SpentId, SpentSet, StateKey,
-    StateStore, StateToken, StoredState,
+    StateStore, StateToken, StoredState, TabId,
 };
 pub use style::{InvalidName, Style, Variation};
 pub use text::{Arg, Args, Language, Text, Texts, TextsBuilder};

@@ -204,7 +204,7 @@ pub use tabs::DuplicateTabs;
 use tabs::Tabs;
 
 use crate::access::{self, AccessRule, Requested, SignInPage};
-use crate::ajax::{AJAX_HEADER, DOWNLOAD_PATH, LINK_KEY_SEPARATOR, STATE_FIELD, TOKEN_FIELD};
+use crate::ajax::{AJAX_HEADER, DOWNLOAD_PATH, LINK_KEY_SEPARATOR, STATE_FIELD, TAB_FIELD, TOKEN_FIELD};
 use crate::announce::AppListener;
 use crate::asset::{Asset, Assets, Bundle, Minifier};
 use crate::cookie::{self, AnswerCookies, LanguageCookie};
@@ -230,7 +230,7 @@ use crate::text::Shelf;
 use crate::{
     AjaxResponse, Body, BoxError, BoxFuture, ComponentPath, DataPage, Error, ErrorKind, Event, EventContext,
     InstanceId, Language, MemorySessionStore, MemoryStore, Mode, Params, Resource, Result, SessionData, SessionId,
-    SessionKey, SessionStore, SpentSet, StateKey, StateStore, StateToken, StoredState, Texts,
+    SessionKey, SessionStore, SpentSet, StateKey, StateStore, StateToken, StoredState, TabId, Texts,
 };
 use base::BasePath;
 use csp_reports::CspReports;
@@ -447,6 +447,7 @@ pub struct AppBuilder {
     /// Where a page a second tab shows goes (#180), in the application and for each page that says otherwise.
     duplicate_tabs: DuplicateTabs,
     page_duplicate_tabs: Vec<(TypeId, &'static str, DuplicateTabs)>,
+    state_per_tab: bool,
     texts: Texts,
     session_store: Option<Box<dyn SessionStore>>,
     session_type: Option<SessionType>,
@@ -557,6 +558,7 @@ impl Default for AppBuilder {
             fallback: None,
             duplicate_tabs: DuplicateTabs::default(),
             page_duplicate_tabs: Vec::new(),
+            state_per_tab: false,
             texts: Texts::default(),
             session_store: None,
             session_type: None,
@@ -1235,6 +1237,18 @@ impl AppBuilder {
         self
     }
 
+    /// Whether the pages' events bring the id of the browser tab they come from (#576), the one the JavaScript client
+    /// keeps for each tab (#180), and the application gives it to the state store with each version they make
+    /// ([`StateKey::tab`](crate::StateKey::tab)): a store with limits per tab, as
+    /// [`MemoryStoreLimits::pages_per_tab`](crate::state::MemoryStoreLimits::pages_per_tab) and
+    /// [`FileLimits`](crate::state::FileLimits) have, counts each page in the tab whose event wrote it last, so one
+    /// tab's pages and events push out none of another's while the session's limits hold. A page no event of a tab
+    /// wrote yet, opened by a link or without the client, is counted with the others of no tab. Off by default.
+    pub fn state_per_tab(mut self, on: bool) -> Self {
+        self.state_per_tab = on;
+        self
+    }
+
     /// Looks the texts of pages and handlers up in `texts`, in each request's language, which its `Accept-Language`
     /// header chooses among the texts' languages ([`Texts::negotiate`]) (#11). By default there are none.
     ///
@@ -1803,6 +1817,7 @@ impl AppBuilder {
                 https: self.https.map(|https| https::Guard::new(https, self.https_pages)),
                 fallback: self.fallback,
                 duplicate_tabs,
+                state_per_tab: self.state_per_tab,
                 texts: Shelf::new(self.texts),
                 assets: self.assets,
                 extensions: self.extensions,
@@ -1953,6 +1968,8 @@ pub(crate) struct Inner {
     fallback: Option<Fallback>,
     /// Where a page a second tab shows goes (#180).
     duplicate_tabs: Tabs,
+    /// Whether the events bring their tab's id, for the store (#576).
+    pub(crate) state_per_tab: bool,
     /// The application's texts, which can be read again while it runs (#255); each request answers with those of its
     /// start, [`Exchange::texts`].
     texts: Shelf,
@@ -2031,6 +2048,8 @@ pub(crate) struct Exchange {
     unsaved: std::sync::Mutex<Option<renders::Unsaved>>,
     /// The place for detached events the request holds, once its event was detached (#176).
     detached: std::sync::Mutex<Option<detach::Place>>,
+    /// The browser tab its event came from (#576), with [`AppBuilder::state_per_tab`].
+    tab: std::sync::OnceLock<TabId>,
     /// What the request listeners follow of the request (#181); none without listeners.
     pub(crate) tracked: Option<Tracked>,
     /// The language the URLs it writes begin with, when its path began with one (#184).
@@ -2055,6 +2074,7 @@ impl Exchange {
             instance: None,
             unsaved: std::sync::Mutex::new(None),
             detached: std::sync::Mutex::new(None),
+            tab: std::sync::OnceLock::new(),
             tracked: None,
             prefix: None,
             base_path: None,
@@ -2081,6 +2101,7 @@ impl Exchange {
             instance: None,
             unsaved: std::sync::Mutex::new(None),
             detached: std::sync::Mutex::new(None),
+            tab: std::sync::OnceLock::new(),
             tracked: None,
             prefix: None,
             base_path: None,
@@ -2118,6 +2139,11 @@ impl Exchange {
     /// The session's id now: a login or a logout gives it a new one.
     pub(crate) fn session_id(&self) -> SessionId {
         self.session.lock().id().clone()
+    }
+
+    /// The browser tab its event came from (#576), with [`AppBuilder::state_per_tab`].
+    pub(crate) fn tab(&self) -> Option<TabId> {
+        self.tab.get().cloned()
     }
 
     /// Whether the request brought no session, so a new one was made.
@@ -2585,6 +2611,7 @@ impl Inner {
             instance: None,
             unsaved: std::sync::Mutex::new(None),
             detached: std::sync::Mutex::new(None),
+            tab: std::sync::OnceLock::new(),
             tracked,
             prefix: url_language.clone().map(prefix::UrlPrefix::new),
             base_path: self.base.clone(),
@@ -2997,6 +3024,11 @@ impl Inner {
             spent,
         } = submitted;
         let field = |name: &str| form.iter().find(|(n, _)| n == name).map(|(_, value)| value.as_str());
+        if self.state_per_tab
+            && let Some(tab) = field(TAB_FIELD).and_then(TabId::parse)
+        {
+            let _ = exchange.tab.set(tab);
+        }
         let brought = field(STATE_FIELD)
             .or_else(|| {
                 query

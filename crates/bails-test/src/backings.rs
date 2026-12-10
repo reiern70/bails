@@ -317,6 +317,7 @@ pub async fn backed_store_suite<B: Backing + Clone + 'static>(backing: B) {
         pages: 2,
         pages_per_session: 1,
         versions_per_page: 1,
+        pages_per_tab: usize::MAX,
     }))
     .keeps_versions()
     .run()
@@ -328,6 +329,7 @@ pub async fn backed_store_suite<B: Backing + Clone + 'static>(backing: B) {
         pages: 4,
         pages_per_session: 2,
         versions_per_page: 2,
+        pages_per_tab: usize::MAX,
     }))
     .keeps_versions()
     .run()
@@ -410,6 +412,7 @@ fn key(session: &SessionId, instance: u64, version: u32) -> StateKey {
         session: session.clone(),
         instance: InstanceId(instance),
         version,
+        tab: None,
     }
 }
 

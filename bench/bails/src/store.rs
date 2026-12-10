@@ -245,6 +245,7 @@ impl StateStore for FileStore {
                         session: session.clone(),
                         instance: bails::InstanceId(instance),
                         version,
+                        tab: None,
                     },
                     state: Bytes::from(state),
                 })),

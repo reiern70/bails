@@ -1367,6 +1367,7 @@ fn key(session: &SessionId, instance: u64, version: u32) -> StateKey {
         session: session.clone(),
         instance: InstanceId(instance),
         version,
+        tab: None,
     }
 }
 

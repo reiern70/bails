@@ -53,6 +53,7 @@ impl<S: StateStore> CachedStore<S> {
         pages: 1000,
         pages_per_session: 5,
         versions_per_page: 3,
+        pages_per_tab: usize::MAX,
     };
 
     /// Keeps as much as `limits` says in the cache.
@@ -195,6 +196,7 @@ mod tests {
             session: session.clone(),
             instance: InstanceId(instance),
             version,
+            tab: None,
         }
     }
 

@@ -211,6 +211,8 @@ const PAGES_ON_DISK: FileLimits = FileLimits {
     bytes: 256 * 1024 * 1024,
     pages_per_session: 20,
     versions_per_page: 10,
+    bytes_per_tab: u64::MAX,
+    pages_per_tab: usize::MAX,
 };
 
 /// How often what expired of the pages on disk is removed.
@@ -245,6 +247,7 @@ pub async fn site_and_pages(settings: Settings) -> io::Result<(Router, Queued<Fi
                 pages: settings.pages,
                 pages_per_session: 10,
                 versions_per_page: 5,
+                pages_per_tab: usize::MAX,
             }))
             .session_store(MemorySessionStore::with_limit(settings.sessions))
             // The site's own host, for the bar on top of the example, and the domain of the cookie of the look a
