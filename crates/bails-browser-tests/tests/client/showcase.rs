@@ -1306,8 +1306,8 @@ const TWIN_GRIDS: [(&str, &str, &str); 2] = [
 
 /// What the grid of the page shows, as a script whose value is a string: its rows by number and key, those selected
 /// marked, its sorting, navigation, selection bar, rows per page, disabled actions, column chooser and the element of
-/// it the focus is on. The column chooser leaves out the JSON grid's progress, which the server pushes, a column of
-/// its own (#541).
+/// it the focus is on, the table and the body as one until #572. The column chooser leaves out the JSON grid's
+/// progress, which the server pushes, a column of its own (#541).
 const GRID_SEEN: &str = r#"(() => {
     const table = document.querySelector('table[data-antilia-table]');
     const text = (element) => element.innerText.replace(/\s+/g, ' ').trim();
@@ -1334,11 +1334,14 @@ const GRID_SEEN: &str = r#"(() => {
         chooser: table.querySelector('details.ant-data-table-column-chooser')?.open ?? null,
         columns: [...table.querySelectorAll('.ant-data-table-column-chooser-column:not([data-dt-column="progress"])')]
             .map((column) => `${column.lastElementChild.textContent} ${column.getAttribute('aria-pressed')}`).join(),
-        focus: focused && table.contains(focused)
-            ? [focused.tagName.toLowerCase(), focused.type, focused.dataset.dtAction, focused.getAttribute('aria-label'),
-               focused.closest('tr[data-key]')?.dataset.number, focused.closest('th')?.dataset.dtColumnId]
+        // The focus put on the table falls to the body when the server renders the table again (#572).
+        focus: focused === table || focused === document.body ? 'the table or the body'
+            : focused && table.contains(focused)
+            ? [focused.tagName.toLowerCase(), focused.type, focused.dataset.dtAction,
+               focused.getAttribute('aria-label'), focused.closest('tr[data-key]')?.dataset.number,
+               focused.closest('th')?.dataset.dtColumnId]
                 .filter(Boolean).join(' ')
-            : 'outside the table',
+            : `outside the table, on ${focused?.tagName.toLowerCase()}${focused?.id ? '#' + focused.id : ''}`,
     });
 })()"#;
 
