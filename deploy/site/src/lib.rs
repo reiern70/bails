@@ -204,10 +204,13 @@ pub const ALBUM_SPOOL: (u64, u64) = (2 * ALBUM_FILES, ALBUM_FILES);
 /// (#307): two claims' files whole, and one.
 pub const CLAIMS_SPOOL: (u64, u64) = (2 * CLAIMS_FILES.0, CLAIMS_FILES.0);
 
-/// What the examples' pages take on disk, in the folder `pages` of the files (#568): 4 MiB a session, 256 MiB in all.
+/// What the examples' pages take on disk, in the folder `pages` of the files (#568, #576): 4 MiB a session, 256 MiB in
+/// all, 20 pages a session and 10 versions a page, twice what memory keeps.
 const PAGES_ON_DISK: FileLimits = FileLimits {
     bytes_per_session: 4 * 1024 * 1024,
     bytes: 256 * 1024 * 1024,
+    pages_per_session: 20,
+    versions_per_page: 10,
 };
 
 /// How often what expired of the pages on disk is removed.
