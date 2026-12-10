@@ -8,8 +8,8 @@
 //! (`target/bench-backings`), each session bounded to `BENCH_SESSION_BYTES` bytes (1 MiB). A user waits `BENCH_PAUSE`
 //! milliseconds between clicks (0).
 //!
-//! Each backing runs twice: keeping every version, and writing an Ajax event's version over the one it replaced in the
-//! address bar, as if the backing dropped the versions the back button no longer reaches. The reach is the share of
+//! Each backing runs twice: keeping every version, and forgetting the one an Ajax event replaced in the address bar
+//! once it wrote the event's, as the backed store does (#591); the write's time counts both. The reach is the share of
 //! the history's entries the backing still finds once the queue wrote what was pending.
 
 use std::path::{Path, PathBuf};
@@ -43,7 +43,7 @@ enum Kind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Policy {
     Keep,
-    Reuse,
+    Forget,
 }
 
 /// What the sessions measured, and the entries of their histories.
@@ -116,12 +116,8 @@ async fn visit(backing: Arc<dyn Backing>, load: Load, policy: Policy, seed: u64)
             if version > 1 && !ajax {
                 history.push((page, current));
             }
-            let key = if ajax && policy == Policy::Reuse {
-                current
-            } else {
-                version
-            };
-            current = key;
+            let replaced = (ajax && policy == Policy::Forget).then_some(current);
+            current = version;
             spending.stamp += 1;
             spending.next = version;
             spending.renders.push(SpentRender {
@@ -142,7 +138,7 @@ async fn visit(backing: Arc<dyn Backing>, load: Load, policy: Policy, seed: u64)
                 key: StateKey {
                     session: session.clone(),
                     instance: InstanceId(page),
-                    version: key,
+                    version,
                     tab: None,
                 },
                 state: Bytes::from(state),
@@ -151,6 +147,15 @@ async fn visit(backing: Arc<dyn Backing>, load: Load, policy: Policy, seed: u64)
             };
             let started = Instant::now();
             backing.write(record).await.expect("a version is written");
+            if let Some(replaced) = replaced {
+                let key = StateKey {
+                    session: session.clone(),
+                    instance: InstanceId(page),
+                    version: replaced,
+                    tab: None,
+                };
+                backing.forget(&key).await.expect("a version is forgotten");
+            }
             measured.writes.push(nanos(started));
         }
         history.push((page, current));
@@ -276,7 +281,7 @@ async fn run(kind: Kind, queued: bool, policy: Policy, load: Load, root: &Path) 
         if queued { "queued" } else { "direct" },
         match policy {
             Policy::Keep => "keep",
-            Policy::Reuse => "reuse",
+            Policy::Forget => "forget",
         },
         writes / elapsed.as_secs_f64(),
         writes / drained.as_secs_f64(),
@@ -328,7 +333,7 @@ async fn main() {
     );
     for kind in [Kind::File, Kind::SessionFile] {
         for queued in [false, true] {
-            for policy in [Policy::Keep, Policy::Reuse] {
+            for policy in [Policy::Keep, Policy::Forget] {
                 run(kind, queued, policy, load, &root).await;
             }
         }

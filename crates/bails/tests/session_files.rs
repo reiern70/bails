@@ -522,3 +522,43 @@ async fn the_folders_and_the_files_are_their_owners_alone() {
     }
     assert!(seen >= 4, "{seen} files and folders");
 }
+
+#[tokio::test]
+async fn a_version_forgotten_gives_back_its_place_among_its_pages_versions() {
+    let folder = Folder::new();
+    let backing = SessionFileBacking::with_limits(
+        folder.path(),
+        FileLimits {
+            versions_per_page: 3,
+            ..FileLimits::default()
+        },
+    )
+    .unwrap();
+    let session = SessionId::generate();
+    for version in 1..=3 {
+        backing
+            .write(record(
+                &session,
+                1,
+                version,
+                Bytes::from_static(b"kept"),
+                u64::from(version),
+            ))
+            .await
+            .unwrap();
+    }
+
+    backing.forget(&key(&session, 1, 3)).await.unwrap();
+    backing
+        .write(record(&session, 1, 4, Bytes::from_static(b"kept"), 4))
+        .await
+        .unwrap();
+
+    for (version, kept) in [(1, true), (2, true), (3, false), (4, true)] {
+        assert_eq!(
+            state(&backing, &session, 1, version).await.is_some(),
+            kept,
+            "version {version}"
+        );
+    }
+}

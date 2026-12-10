@@ -234,6 +234,22 @@ impl<C: ConnectionLike + Clone + Send + Sync + 'static> RedisBacking<C> {
         })
     }
 
+    async fn forget_now(&self, key: &StateKey) -> bails::Result<()> {
+        let Some(session) = self.session_keys(&key.session) else {
+            return Ok(());
+        };
+        let page = format!("{session}{}:", key.instance.0);
+        let mut connection = self.connection.clone();
+        let _: (i64, i64) = redis::pipe()
+            .atomic()
+            .del(format!("{page}{}", key.version))
+            .zrem(format!("{page}versions"), key.version)
+            .query_async(&mut connection)
+            .await
+            .map_err(|error| Error::internal("the Redis backing cannot remove a page's version", error))?;
+        Ok(())
+    }
+
     async fn remove_session_now(&self, session: &SessionId) -> bails::Result<()> {
         let Some(keys) = self.session_keys(session) else {
             return Ok(());
@@ -256,6 +272,10 @@ impl<C: ConnectionLike + Clone + Send + Sync + 'static> Backing for RedisBacking
 
     fn read<'a>(&'a self, key: &'a StateKey) -> BoxFuture<'a, bails::Result<Found>> {
         Box::pin(self.read_now(key))
+    }
+
+    fn forget<'a>(&'a self, key: &'a StateKey) -> BoxFuture<'a, bails::Result<()>> {
+        Box::pin(self.forget_now(key))
     }
 
     fn remove_session<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, bails::Result<()>> {

@@ -694,6 +694,10 @@ impl<P: DataPage> PageHandler for PageType<P> {
                     answer.redirect = Some(app.routes.sites().fit(&url)?);
                 }
             }
+            // The address bar moves on to the new version in place: the back button no longer reaches the old (#591).
+            if made.1 != stored.key.version && answer.url.is_some() && answer.redirect.is_none() && !answer.reload {
+                app.replaced(&stored.key).await;
+            }
             Ok(json_response(&answer))
         })
     }

@@ -106,6 +106,10 @@ impl<S: StateStore> StateStore for CachedStore<S> {
         })
     }
 
+    fn replaced<'a>(&'a self, key: &'a StateKey) -> BoxFuture<'a, Result<()>> {
+        self.store.replaced(key)
+    }
+
     fn spends_renders(&self) -> bool {
         self.store.spends_renders()
     }

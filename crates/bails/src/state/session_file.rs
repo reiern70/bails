@@ -39,10 +39,11 @@ const RECORD_HEAD: usize = 64;
 /// record a crash left half written is dropped. Bounded in pages per session, versions per page, pages and bytes per
 /// browser tab and bytes of all sessions as [`FileBacking`](super::FileBacking) is: the versions it lets go of by
 /// these limits are no longer found, but their records keep their room in the ring until it overwrites them, so the
-/// bytes of a tab bound what it keeps, not what its events overwrite of another tab's.
-/// [`clean_up`](Backing::clean_up) removes the files whose versions all expired. The folder and the files are their
-/// owner's alone. Its writes and reads are blocking, in the thread that calls them. For one server: the folder is its
-/// own.
+/// bytes of a tab bound what it keeps, not what its events overwrite of another tab's. A version it
+/// [forgets](Backing::forget) goes from the index alone: its record keeps its room, and a restart finds it again until
+/// the ring overwrites it. [`clean_up`](Backing::clean_up) removes the files whose versions all expired. The folder
+/// and the files are their owner's alone. Its writes and reads are blocking, in the thread that calls them. For one
+/// server: the folder is its own.
 #[derive(Debug)]
 pub struct SessionFileBacking {
     root: PathBuf,
@@ -229,6 +230,12 @@ impl SessionFileBacking {
             return Ok(Found::default());
         }
         ring.read(key)
+    }
+
+    fn forget_now(&self, key: &StateKey) {
+        if let Some(ring) = self.found(&folder(&key.session)) {
+            lock(&ring).forget(key.instance.0, key.version);
+        }
     }
 
     fn remove_now(&self, session: &SessionId) -> io::Result<()> {
@@ -453,6 +460,13 @@ impl Ring {
             page.versions.retain(|(_, kept)| *kept != seq);
         }
         self.kill(seq);
+    }
+
+    /// Lets go of the version `version` of the page `instance`, when it keeps it.
+    fn forget(&mut self, instance: u64, version: u32) {
+        if let Some(&seq) = self.keys.get(&(instance, version)) {
+            self.let_go(instance, version, seq);
+        }
     }
 
     /// Indexes `entry`, written last, of a page whose spending is of `stamp`, by an event of browser tab `tab` or of
@@ -916,6 +930,11 @@ impl Backing for SessionFileBacking {
             self.read_now(key)
                 .map_err(failed("cannot read a page's version from a session's file")),
         ))
+    }
+
+    fn forget<'a>(&'a self, key: &'a StateKey) -> BoxFuture<'a, Result<()>> {
+        self.forget_now(key);
+        Box::pin(ready(Ok(())))
     }
 
     fn remove_session<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, Result<()>> {

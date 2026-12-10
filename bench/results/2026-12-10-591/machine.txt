@@ -1,0 +1,5 @@
+machine: AMD Ryzen 7 5800H with Radeon Graphics, 16 CPUs, 31 GB
+kernel: 6.8.0-142-generic
+rust: rustc 1.100.1 (20ddd0171 2026-11-25)
+disk: ext4 on SAMSUNG MZVLB1T0HBLR-000L2
+paced: BENCH_TASKS=200 BENCH_PAUSE=50
