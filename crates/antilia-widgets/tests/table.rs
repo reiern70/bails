@@ -1744,7 +1744,7 @@ async fn the_grids_navigation_chooses_the_rows_a_page_shows_and_turns_to_a_page(
 async fn every_row_the_filter_keeps_is_selected_from_the_bar_counted_and_cleared() {
     let mut tester = tester();
     tester.start::<GridPage<false>>(()).await;
-    tester.assert_contains("<tr class=\"ant-data-table-selection-toolbar\" hidden><td colspan=\"4\"></td></tr>");
+    tester.assert_contains("<tr class=\"ant-data-table-selection-toolbar\" hidden><td colspan=\"5\"></td></tr>");
     assert!(!tester.html().contains("ant-data-table-selection-count"));
 
     act(&mut tester, "_antilia-select-page", "").await;
