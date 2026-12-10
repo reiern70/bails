@@ -9,8 +9,8 @@ use bails::data::{Sort, SortOrder};
 use bails::{Component, Markup, RenderContext, Result};
 use serde_json::Value;
 
-use super::SORT_ACTION_PREFIX;
 use super::export::{ExportValue, joined};
+use super::{MOST_WIDTH, SORT_ACTION_PREFIX};
 
 /// What gives a column's value of a row in an export.
 type ExportFn<R> = dyn Fn(&R) -> ExportValue + Send + Sync;
@@ -108,6 +108,7 @@ pub struct Column<R> {
     movable: bool,
     resizable: bool,
     proportion: Option<f64>,
+    min_width: Option<u32>,
     exported: Exported<R>,
     export_format: Option<Cow<'static, str>>,
     footer_field: Option<Cow<'static, str>>,
@@ -135,6 +136,7 @@ impl<R> Column<R> {
             movable: false,
             resizable: true,
             proportion: None,
+            min_width: None,
             exported: Exported::Fields,
             export_format: None,
             footer_field: None,
@@ -251,6 +253,18 @@ impl<R> Column<R> {
         self
     }
 
+    /// The same column, never narrower than `pixels`, [`MOST_WIDTH`] at most and none for 0: a table whose columns do
+    /// not fit its parent then gets wider than it, and scrolls sideways.
+    pub fn min_width(mut self, pixels: u16) -> Self {
+        self.min_width = (pixels > 0).then(|| u32::from(pixels).min(MOST_WIDTH));
+        self
+    }
+
+    /// The narrowest it gets, in pixels, if it says.
+    pub fn least_width(&self) -> Option<u32> {
+        self.min_width
+    }
+
     /// Whether the user may hide it.
     pub fn is_hideable(&self) -> bool {
         self.hideable
@@ -317,6 +331,7 @@ impl<R> fmt::Debug for Column<R> {
             .field("movable", &self.movable)
             .field("resizable", &self.resizable)
             .field("proportion", &self.proportion)
+            .field("min_width", &self.min_width)
             .field("exported", &self.is_exported())
             .field("export_format", &self.export_format)
             .field("footer_field", &self.footer_field)
@@ -422,6 +437,9 @@ impl<R> Component<Headers<R>> for Column<R> {
         }
         if tools.named {
             out.attribute("data-dt-column-id", id);
+        }
+        if let Some(least) = self.min_width {
+            out.attribute("data-min-width", &least.to_string());
         }
         if let Some(order) = order {
             let aria = match order {
