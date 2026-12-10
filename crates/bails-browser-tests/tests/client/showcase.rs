@@ -1380,6 +1380,16 @@ async fn grid_done(tab: &Tab, steps: &mut GridSteps, step: &'static str) {
     steps.push((step, seen));
 }
 
+/// Searches the grid in `tab`, whose table's markup id is `table`, for the users with a z in their names, which those
+/// other tests add have not: its counts stay while those tests run.
+async fn search_z(tab: &Tab, table: &str) {
+    tab.type_into(&format!("{} input[type='search']", by_id(table)), "z")
+        .await;
+    grid_before(tab).await;
+    tab.press("Enter").await;
+    grid_after(tab, "a search").await;
+}
+
 async fn focus(tab: &Tab, selector: &str) {
     tab.run(&format!("document.querySelector({selector:?}).focus()")).await;
 }
@@ -1389,12 +1399,8 @@ async fn focus(tab: &Tab, selector: &str) {
 async fn grid_steps(tab: &Tab, table: &str) -> GridSteps {
     let mut steps = GridSteps::new();
 
-    // The users other tests add have no z in their names: the counts stay while those tests run.
-    tab.type_into(&format!("{} input[type='search']", by_id(table)), "z")
-        .await;
-    grid_before(tab).await;
-    tab.press("Enter").await;
-    grid_done(tab, &mut steps, "a search").await;
+    search_z(tab, table).await;
+    steps.push(("a search", tab.eval(GRID_SEEN).await));
 
     grid_before(tab).await;
     choose_in(tab, &format!("{table}-rows-top"), "50").await;
@@ -1486,7 +1492,10 @@ const GRID_LOOK: &str = r#"(() => {
     const header = table.querySelector('tr.ant-data-table-headers > th:last-child');
     const title = header.querySelector('.ant-data-table-sort-title');
     const buttons = [...table.querySelectorAll('.ant-data-table-rows tr[data-key]:nth-child(2) a.ant-button')];
+    const navigation = table.querySelector('.ant-data-table-navigation');
     return [
+        `the table: ${Math.round(box(table).width)} px wide, its navigation's parts \
+${[...navigation.children].map((part) => Math.round(box(part).width)).join(', ')} px`,
         look('.ant-data-table-navigation', [...colors, ...spacing, 'height']),
         look('.ant-data-table-navigation input[type="search"]', [...colors, ...spacing, 'height']),
         look('.ant-data-table-navigation .antilia-dropdown-toggle', [...colors, ...spacing, 'height']),
@@ -1534,7 +1543,7 @@ async fn the_bean_grid_does_and_looks_as_the_json_grid_in_light_and_dark() {
     std::fs::create_dir_all(&pictures).expect("a folder for the pictures");
     for (theme, choice, class) in [("light", "Default", "default"), ("dark", "Dark", "dark")] {
         let mut looks = Vec::new();
-        for (grid, path, _) in TWIN_GRIDS {
+        for (grid, path, table) in TWIN_GRIDS {
             let tab = browser.open(&server.url(path)).await;
             started(&tab).await;
             // The theme chosen on the first page is the site's, which the second takes.
@@ -1546,6 +1555,7 @@ async fn the_bean_grid_does_and_looks_as_the_json_grid_in_light_and_dark() {
             ))
             .await;
             started(&tab).await;
+            search_z(&tab, table).await;
             grid_before(&tab).await;
             tab.click(".ant-data-table-rows tr[data-key] input[type='checkbox']")
                 .await;
