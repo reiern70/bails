@@ -72,3 +72,12 @@ pub const UNSAFE: &str = concat!(
     "<mark class=\"antilia-background-yellow\">a background</mark>.</p>\n",
     "<p class=\"antilia-text-right\">Aligned to the right.</p>",
 );
+
+/// The text of the writing case: words its proofreader finds, and a mention.
+pub const WRITING: &str = concat!(
+    "<h2>Writing, checked as you type</h2>",
+    "<p>Teh proofreader of this page knows a few words spelled wrong: recieve, seperate, definately. ",
+    "It sees a word said said twice, and&nbsp; two blanks between words.</p>",
+    "<p>Ask <span class=\"antilia-mention\" data-mention=\"people\" data-id=\"ada\">@Ada Lovelace</span> ",
+    "what she thinks.</p>",
+);

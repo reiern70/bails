@@ -1,12 +1,15 @@
 //! Rich text editor, `/rich-text-editor`: an article in HTML, its text, cursor, selection, scroll and size kept by the
 //! server in the session and told below it, the editor's options chosen above it, the article as a page shows it and
 //! the HTML kept; notes in Markdown, kept as the user types; HTML from anywhere cleaned, and what the editor tells of
-//! its cleaning; the texts as saved.
+//! its cleaning; writing, checked by the page's proofreader, with mentions and completions from the server; the texts
+//! as saved.
+
+use std::sync::Arc;
 
 use antilia_widgets::rich_text::{
     CleaningReport, RichTextBackground, RichTextCleaning, RichTextColor, RichTextDeletion, RichTextEditor,
-    RichTextEditorOptions, RichTextFormat, RichTextPolicy, RichTextState, RichTextTool, RichTextUploadOptions,
-    RichTextView,
+    RichTextEditorOptions, RichTextFeature, RichTextFormat, RichTextMention, RichTextPolicy, RichTextProofreader,
+    RichTextState, RichTextTool, RichTextUploadOptions, RichTextView,
 };
 use antilia_widgets::{Dropdown, MarkdownPreview, MultiDropdown, NotifyExt, ResizableSize, Tabs};
 use bails::form::Level;
@@ -23,7 +26,8 @@ use crate::rich_text_files::{
     ATTACHMENT_MAX_COUNT, ATTACHMENT_MAX_SIZE, IMAGE_MAX_COUNT, IMAGE_MAX_DIMENSIONS, IMAGE_MAX_SIZE, files_of,
     new_visitor,
 };
-use crate::rich_text_samples::{ARTICLE, NOTES, UNSAFE};
+use crate::rich_text_samples::{ARTICLE, NOTES, UNSAFE, WRITING};
+use crate::rich_text_writing;
 
 #[template("rich_text_editor.html")]
 struct RichTextEditorView;
@@ -87,6 +91,24 @@ const COMPACT: &[&[RichTextTool]] = &[
 /// What the server does when its cleaning takes something away, in the order of the radio buttons.
 const CLEANINGS: [&str; 3] = ["silent", "report", "reject"];
 
+/// The form of the writing case, whose editor the controls render again.
+const WRITING_FORM: &str = "cases:writing_case:writing_form";
+
+/// What the server says of the writing as it was saved.
+const WRITING_STATUS: &str = "cases:writing_case:writing_form:status";
+
+/// The writing as the server keeps it, and its mentions.
+const WRITING_KEPT: &str = "cases:writing_case:kept";
+
+/// The browser's spell checks: as it does, on and off.
+const SPELLCHECKS: [&str; 3] = ["browser", "on", "off"];
+
+/// The languages of the writing: the page's, or one of these.
+const LANGUAGES: [&str; 6] = ["page", "en-GB", "en-US", "de", "es", "fr"];
+
+/// The proofreaders: none, or the page's own.
+const PROOFREADINGS: [&str; 2] = ["none", "demo"];
+
 /// The article as the user left it, kept in the session.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeptArticle {
@@ -107,6 +129,11 @@ impl KeptArticle {
     /// The notes as the page starts them.
     fn notes() -> Self {
         Self::of(NOTES)
+    }
+
+    /// The writing as the page starts it.
+    pub(crate) fn writing() -> Self {
+        Self::of(WRITING)
     }
 
     fn of(text: &str) -> Self {
@@ -182,6 +209,18 @@ pub struct RichTextDemo {
     pub sent: String,
     /// What that editor shows.
     pub sent_state: RichTextState,
+    /// The writing's HTML.
+    pub writing: String,
+    /// What its editor shows.
+    pub writing_state: RichTextState,
+    /// Whether the user saved it on the page.
+    pub writing_saved_here: bool,
+    /// The browser's spell check of the writing: `browser`, `on` or `off`.
+    pub spellcheck: String,
+    /// The language of the writing: `page`, or a tag of BCP 47.
+    pub text_language: String,
+    /// What checks the writing: `none`, or `demo`, the page's own proofreader.
+    pub proofreading: String,
 }
 
 impl Framed for RichTextDemo {
@@ -393,6 +432,49 @@ impl RichTextDemo {
         }
     }
 
+    /// The options of the writing's editor: mentions, the menu over a selection, the words counted, the spell check
+    /// and the language chosen.
+    fn writing_options(&self) -> RichTextEditorOptions {
+        let defaults = RichTextEditorOptions::default();
+        RichTextEditorOptions {
+            features: defaults
+                .features
+                .iter()
+                .copied()
+                .chain([RichTextFeature::Mention])
+                .collect(),
+            bubble_menu: true,
+            count: true,
+            spellcheck: match self.spellcheck.as_str() {
+                "on" => Some(true),
+                "off" => Some(false),
+                _ => None,
+            },
+            language: LANGUAGES[1..]
+                .contains(&self.text_language.as_str())
+                .then(|| self.text_language.clone()),
+            ..defaults
+        }
+    }
+
+    /// The proofreader chosen, if any.
+    fn proofreader(&self) -> Option<Arc<dyn RichTextProofreader>> {
+        (self.proofreading == "demo").then(|| Arc::new(rich_text_writing::proofreader) as Arc<dyn RichTextProofreader>)
+    }
+
+    /// The mentions the server reads in the writing, or that there are none.
+    fn mentions(&self) -> String {
+        let mentions = RichTextMention::of(&self.writing);
+        if mentions.is_empty() {
+            return text("rich-text-no-mentions");
+        }
+        let read: Vec<String> = mentions
+            .iter()
+            .map(|mention| format!("{} ({}: {})", mention.label, mention.kind, mention.id))
+            .collect();
+        format!("{} {}", text("rich-text-mentions"), read.join(", "))
+    }
+
     /// The options of the editor of the cleaning's modes.
     fn modes_options(&self) -> RichTextEditorOptions {
         RichTextEditorOptions {
@@ -555,6 +637,35 @@ fn save_notes(state: &mut RichTextDemo, cx: &mut EventContext<'_>) {
     cx.add(VIEWS);
 }
 
+/// Keeps the writing in the session as the user left it.
+fn keep_writing(state: &RichTextDemo, cx: &mut EventContext<'_>) {
+    if let Ok(mut kept) = cx.session::<Kept>() {
+        let writing = kept.writing.get_or_insert_with(KeptArticle::writing);
+        writing.text.clone_from(&state.writing);
+        writing.state = state.writing_state.clone();
+    }
+}
+
+/// Keeps the writing as the user types, showing it as a page does and the mentions the server reads.
+fn writing_changed(state: &mut RichTextDemo, cx: &mut EventContext<'_>) {
+    keep_writing(state, cx);
+    cx.add(WRITING_KEPT);
+}
+
+/// Saves the writing, saying so.
+fn save_writing(state: &mut RichTextDemo, cx: &mut EventContext<'_>) {
+    state.writing_saved_here = true;
+    keep_writing(state, cx);
+    if let Ok(mut kept) = cx.session::<Kept>() {
+        kept.writing
+            .get_or_insert_with(KeptArticle::writing)
+            .saved
+            .clone_from(&state.writing);
+    }
+    cx.add(WRITING_STATUS);
+    cx.add(WRITING_KEPT);
+}
+
 /// Renders the editor again with the options chosen, and what depends on them.
 fn chosen(_state: &mut RichTextDemo, cx: &mut EventContext<'_>) {
     cx.add(EDITOR_FORM);
@@ -599,6 +710,11 @@ impl Page for RichTextEditorPage {
             .ok()
             .and_then(|kept| kept.markdown_notes.clone())
             .unwrap_or_else(KeptArticle::notes);
+        let writing = cx
+            .session::<Kept>()
+            .ok()
+            .and_then(|kept| kept.writing.clone())
+            .unwrap_or_else(KeptArticle::writing);
         Ok(RichTextDemo {
             frame: Frame::of(cx),
             toolbar: TOOLBARS[0].to_owned(),
@@ -621,6 +737,11 @@ impl Page for RichTextEditorPage {
             notes_saved: notes.saved,
             unsafe_html: UNSAFE.to_owned(),
             cleaning: CLEANINGS[1].to_owned(),
+            writing: writing.text,
+            writing_state: writing.state,
+            spellcheck: SPELLCHECKS[0].to_owned(),
+            text_language: LANGUAGES[0].to_owned(),
+            proofreading: PROOFREADINGS[1].to_owned(),
             ..RichTextDemo::default()
         })
     }
@@ -796,6 +917,54 @@ impl Page for RichTextEditorPage {
                         })
                         .with_markup_id(),
                     }),
+                    writing_case: Container::new(rich_text_editor_view::cases::WritingCase {
+                        writing_controls: Form::new(rich_text_editor_view::cases::writing_case::WritingControls {
+                            spellcheck: choice(bails::lens!(RichTextDemo => spellcheck), &SPELLCHECKS, "spellcheck"),
+                            text_language: choice(
+                                bails::lens!(RichTextDemo => text_language),
+                                &LANGUAGES,
+                                "text-language",
+                            ),
+                            proofreading: choice(
+                                bails::lens!(RichTextDemo => proofreading),
+                                &PROOFREADINGS,
+                                "proofreading",
+                            ),
+                        }),
+                        writing_form: Form::new(rich_text_editor_view::cases::writing_case::WritingForm {
+                            editor: RichTextEditor::new(
+                                bails::lens!(RichTextDemo => writing),
+                                bails::lens!(RichTextDemo => writing_state),
+                            )
+                            .options_with(RichTextDemo::writing_options)
+                            .proofreader_with(RichTextDemo::proofreader)
+                            .suggester(rich_text_writing::people())
+                            .suggester(rich_text_writing::topics())
+                            .suggester(rich_text_writing::terms())
+                            .max_length(MOST_CHARACTERS)
+                            .label("rich-text-writing-label")
+                            .on_change(writing_changed)
+                            .on_save(save_writing),
+                            save: Button::new(save_writing),
+                            status: Label::new(|state: &RichTextDemo| {
+                                text(if state.writing_saved_here {
+                                    "rich-text-writing-saved"
+                                } else {
+                                    "rich-text-writing-start"
+                                })
+                            })
+                            .with_markup_id(),
+                        })
+                        .with_markup_id(),
+                        kept: Container::new(rich_text_editor_view::cases::writing_case::Kept {
+                            view: RichTextView::new(
+                                |state: &RichTextDemo| state.writing.clone(),
+                                RichTextDemo::default().writing_options().policy(),
+                            ),
+                            mentions: Label::new(RichTextDemo::mentions),
+                        })
+                        .with_markup_id(),
+                    }),
                     view_case: Container::new(rich_text_editor_view::cases::ViewCase {
                         article_view: RichTextView::new(|state: &RichTextDemo| state.saved.clone(), policy),
                         notes_view: MarkdownPreview::of(|state: &RichTextDemo| state.notes_saved.clone())
@@ -817,4 +986,22 @@ fn sent(state: &mut RichTextDemo, cx: &mut EventContext<'_>) {
     state.sent_state.reset();
     cx.add(MODES_FORM);
     cx.add(MODES_KEPT);
+}
+
+/// A choice of the writing case among `keys`, each said by its text, rendering the editor again as it changes.
+fn choice<L>(lens: L, keys: &'static [&'static str], name: &'static str) -> impl Component<RichTextDemo>
+where
+    L: bails::Lens<RichTextDemo, Target = String> + 'static,
+{
+    Dropdown::new(lens, move |_: &RichTextDemo| {
+        keys.iter().map(|key| (*key).to_owned()).collect()
+    })
+    .renderer((
+        |key: &String| key.clone(),
+        move |key: &String| text(&format!("rich-text-{name}-{key}")),
+    ))
+    .required()
+    .on_update("change", |_: &mut RichTextDemo, cx: &mut EventContext<'_>| {
+        cx.add(WRITING_FORM)
+    })
 }

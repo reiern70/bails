@@ -51,6 +51,7 @@ import {
 	UndoRedo,
 	type Chain,
 	type EditorState,
+	type EditorView,
 	type Transaction
 } from 'tiptap';
 import { imageSize, imageType } from './shared/image-headers.ts';
@@ -108,6 +109,9 @@ interface Options {
 	label: string | null;
 	images: ImageLimits | null;
 	attachments: AttachmentLimits | null;
+	/** Whether the server's proofreader checks the text. */
+	proofread: boolean;
+	suggesters: Suggester[];
 }
 
 /** The limits of the images the user uploads, as the server gives them. */
@@ -170,6 +174,8 @@ interface RichEditor {
 	scaling: ((upload: boolean) => Promise<void>) | null;
 	/** Takes the files the user chooses in the browser's dialog. */
 	choosing: ((files: File[]) => void) | null;
+	/** The writing aids, those of an editor the user writes in with a proofreader or suggesters. */
+	aids: Aids | null;
 }
 
 const editors = new Map<HTMLElement, RichEditor>();
@@ -219,7 +225,9 @@ function optionsOf(host: HTMLElement): Options | null {
 		placeholder: text('placeholder'),
 		label: text('label'),
 		images: imageLimits(raw.images),
-		attachments: attachmentLimits(raw.attachments)
+		attachments: attachmentLimits(raw.attachments),
+		proofread: flag('proofread'),
+		suggesters: suggestersOf(raw.suggesters)
 	};
 }
 
@@ -1222,7 +1230,9 @@ function draw(host: HTMLElement): void {
 	let rich: RichEditor | null = null;
 	const editor = new Editor({
 		element: content,
-		extensions: extensionsOf(options) as never[],
+		extensions: (writable && aidsOf(options)
+			? [...extensionsOf(options), writingAids(() => rich)]
+			: extensionsOf(options)) as never[],
 		content: text,
 		contentType: options.format === 'markdown' ? 'markdown' : 'html',
 		editable: writable,
@@ -1300,9 +1310,23 @@ function draw(host: HTMLElement): void {
 		found: 0,
 		dialog: null,
 		scaling: null,
-		choosing: null
+		choosing: null,
+		aids: writable && aidsOf(options)
+			? {
+				checked: new Map(),
+				ignored: new Set(),
+				timer: 0,
+				asking: false,
+				again: false,
+				popover: null,
+				suggesting: null,
+				dismissed: -1,
+				listId: `${host.id || 'antilia-rich-text'}-suggestions`
+			}
+			: null
 	};
 	editors.set(host, rich);
+	scheduleCheck(rich, 0);
 	if (shown.anchor > 0 || shown.head > 0) {
 		const doc = editor.state.doc;
 		const size = doc.content.size;
@@ -2311,11 +2335,796 @@ function cancelUploads(rich: RichEditor): void {
 	window.clearTimeout(rich.finding);
 }
 
+/*
+ * The writing aids: the proofreader of the server, which finds what is spelled wrong and the mistakes of grammar and of
+ * style in the text's blocks, a while after the user stopped typing, those it has not checked yet, several in a
+ * request and one request at a time; its issues underlined by decorations, never written into the text, a click on
+ * one, or Mod-. for the one at the cursor or the next, opening a popover of what the proofreader says, its
+ * replacements and ignoring it. And the suggesters of the server: those of a character, `@` or `#`, offering what to
+ * mention as the user types after it at the start of a word, and those completing the word before the cursor on
+ * Ctrl+Space, in a list the arrows move in and Enter or Tab chooses from.
+ */
+
+const AIDS = new PluginKey('antiliaWritingAids');
+
+/** What stands for an image, a line break or a mention in the text of a block, one character as in the document. */
+const LEAF = '￼';
+
+/** The texts checked kept, at least, as long as the text has fewer blocks. */
+const CHECKED = 500;
+
+/** The characters asked about in a request, at most, but for a block longer alone. */
+const BATCH = 6000;
+
+/** How long after the user stopped typing the text is checked, and a query asked, in milliseconds. */
+const PROOFREAD_DELAY = 700;
+const SUGGEST_DELAY = 150;
+
+const ISSUE_KINDS = ['spelling', 'grammar', 'style'] as const;
+type IssueKind = (typeof ISSUE_KINDS)[number];
+
+/** What the proofreader found in the text of a block, where in its code units. */
+interface Issue {
+	from: number;
+	to: number;
+	kind: IssueKind;
+	message: string;
+	replacements: string[];
+	rule: string;
+}
+
+/** A suggester of the server: a character starting its queries, or none for completions on Ctrl+Space. */
+interface Suggester {
+	name: string;
+	char: string | null;
+	insert: 'mention' | 'text';
+}
+
+/** An item a suggester found. */
+interface Item {
+	id: string;
+	label: string;
+	detail: string;
+	text: string;
+	suggester: Suggester;
+}
+
+/** The list of the items for what the user types. */
+interface Suggesting {
+	suggesters: Suggester[];
+	/** Whether the user asked for completions, whose list follows the word. */
+	completing: boolean;
+	from: number;
+	to: number;
+	query: string | null;
+	items: Item[];
+	active: number;
+	finding: boolean;
+	list: HTMLElement;
+	timer: number;
+	asked: number;
+}
+
+/** The writing aids of an editor. */
+interface Aids {
+	checked: Map<string, Issue[]>;
+	ignored: Set<string>;
+	timer: number;
+	asking: boolean;
+	again: boolean;
+	popover: { element: HTMLElement; close: (refocus: boolean) => void } | null;
+	suggesting: Suggesting | null;
+	/** Where the list the user closed started, not opened again for the same character. */
+	dismissed: number;
+	listId: string;
+}
+
+/** A block of text as it is checked: where its text starts, its text, and the parts in code, not checked. */
+interface Block {
+	start: number;
+	text: string;
+	code: Array<[number, number]>;
+}
+
+const NAME = /^[A-Za-z0-9_-]{1,40}$/;
+
+function suggestersOf(value: unknown): Suggester[] {
+	if (!Array.isArray(value)) {
+		return [];
+	}
+	return value.flatMap((each): Suggester[] => {
+		const raw = record(each);
+		const name = raw?.name;
+		const char = raw?.char;
+		if (!raw || typeof name !== 'string' || !NAME.test(name)) {
+			return [];
+		}
+		const trigger = typeof char === 'string' && Array.from(char).length === 1 && !/[\p{L}\p{N}\s]/u.test(char)
+			? char
+			: null;
+		return [{ name, char: trigger, insert: raw.insert === 'mention' && trigger ? 'mention' : 'text' }];
+	});
+}
+
+function aidsOf(options: Options): boolean {
+	return options.proofread || options.suggesters.length > 0;
+}
+
+/** The plugin of the writing aids of the editor `richOf` answers once it is made. */
+function writingAids(richOf: () => RichEditor | null): unknown {
+	return Extension.create({
+		name: 'antiliaWritingAids',
+		addProseMirrorPlugins() {
+			return [new Plugin({
+				key: AIDS,
+				state: {
+					init: () => DecorationSet.empty,
+					apply: (tr: Transaction, set: DecorationSet) => {
+						const drawn = tr.getMeta(AIDS);
+						if (drawn) {
+							return drawn as DecorationSet;
+						}
+						if (!tr.docChanged) {
+							return set;
+						}
+						const doc = tr.doc as Doc;
+						const mapped = set.map(tr.mapping, doc);
+						// an issue whose words changed goes until its block is checked again
+						return mapped.remove(mapped.find().filter((each) =>
+							each.to <= each.from || doc.textBetween(each.from, each.to, LEAF, LEAF) !== each.spec.text));
+					}
+				},
+				props: {
+					decorations: (state: EditorState) => AIDS.getState(state),
+					handleKeyDown: (_view: EditorView, event: KeyboardEvent) => {
+						const rich = richOf();
+						return rich ? aidsKey(rich, event) : false;
+					},
+					handleClick: (view: EditorView, position: number) => {
+						const rich = richOf();
+						const found = issuesAt(view.state, position, position);
+						if (rich && found.length) {
+							openIssue(rich, found[0], false);
+						}
+						return false;
+					}
+				},
+				view: () => ({
+					update: (view: EditorView, previous: EditorState) => {
+						const rich = richOf();
+						if (rich) {
+							followAids(rich, view.state.doc !== previous.doc);
+						}
+					}
+				})
+			})];
+		}
+	});
+}
+
+type Doc = EditorState['doc'];
+
+function issuesAt(state: EditorState, from: number, to: number): Decoration[] {
+	const set = AIDS.getState(state) as DecorationSet | undefined;
+	return set ? set.find(from, to) : [];
+}
+
+/** The blocks of a document as they are checked, in their order: all but code blocks. */
+function blocksOf(doc: Doc): Block[] {
+	const blocks: Block[] = [];
+	doc.descendants((node, position) => {
+		if (!node.isTextblock) {
+			return true;
+		}
+		if (node.type.name !== 'codeBlock') {
+			let text = '';
+			const code: Array<[number, number]> = [];
+			node.forEach((child) => {
+				const piece = child.isText ? child.text ?? '' : LEAF.repeat(child.nodeSize);
+				if (child.isText && child.marks.some((mark) => mark.type.name === 'code')) {
+					code.push([text.length, text.length + piece.length]);
+				}
+				text += piece;
+			});
+			blocks.push({ start: position + 1, text, code });
+		}
+		return false;
+	});
+	return blocks;
+}
+
+/** The issues of a text as the server answered them: within the text, of a kind known; in their order. */
+function issuesOf(found: unknown, length: number): Issue[] {
+	if (!Array.isArray(found)) {
+		return [];
+	}
+	return found.flatMap((each): Issue[] => {
+		const raw = record(each);
+		const from = raw?.from;
+		const to = raw?.to;
+		const kind = raw?.kind;
+		if (!raw || !Number.isInteger(from) || !Number.isInteger(to) || (from as number) < 0
+			|| (to as number) <= (from as number) || (to as number) > length
+			|| !ISSUE_KINDS.includes(kind as IssueKind)) {
+			return [];
+		}
+		const said = (value: unknown): string => (typeof value === 'string' ? value.slice(0, 500) : '');
+		return [{
+			from: from as number,
+			to: to as number,
+			kind: kind as IssueKind,
+			message: said(raw.message),
+			replacements: Array.isArray(raw.replacements)
+				? raw.replacements.filter((each): each is string => typeof each === 'string' && each.length > 0)
+					.slice(0, 6).map(said)
+				: [],
+			rule: said(raw.rule)
+		}];
+	}).sort((one, other) => one.from - other.from);
+}
+
+function ignoredKey(rule: string, text: string): string {
+	return `${rule}\u0000${text}`;
+}
+
+/** Posts JSON to a resource of the editor; resolves to what it answered, rejects on a refusal. */
+async function postJson(rich: RichEditor, name: string, body: unknown): Promise<Record<string, unknown>> {
+	const address = resourceOf(rich, name);
+	if (!address) {
+		throw new Error('');
+	}
+	const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json' };
+	const token = meta('bails-token');
+	if (token) {
+		headers['Bails-Token'] = token;
+	}
+	const response = await fetch(address.href, {
+		method: 'POST',
+		credentials: 'same-origin',
+		headers,
+		body: JSON.stringify(body)
+	});
+	const answer = record(await response.json().catch(() => null));
+	if (!response.ok || !answer) {
+		throw new Error(typeof answer?.error === 'string' ? answer.error : '');
+	}
+	return answer;
+}
+
+/** The language of the text: the editor's, or the page's around it. */
+function languageOf(rich: RichEditor): string | null {
+	const tag = rich.options.language ?? rich.host.closest('[lang]')?.getAttribute('lang') ?? '';
+	return LANGUAGE.test(tag) ? tag : null;
+}
+
+function scheduleCheck(rich: RichEditor, delay: number): void {
+	const aids = rich.aids;
+	if (!aids || !rich.options.proofread) {
+		return;
+	}
+	window.clearTimeout(aids.timer);
+	aids.timer = window.setTimeout(() => void proofread(rich), delay);
+}
+
+/** Checks the blocks whose text was not checked yet, some at a time, drawing the issues of those checked. */
+async function proofread(rich: RichEditor): Promise<void> {
+	const aids = rich.aids;
+	if (!aids) {
+		return;
+	}
+	if (aids.asking) {
+		aids.again = true;
+		return;
+	}
+	const blocks = blocksOf(rich.editor.state.doc);
+	drawIssues(rich, blocks);
+	const pending = Array.from(new Set(blocks.map((block) => block.text)))
+		.filter((text) => text.trim() !== '' && !aids.checked.has(text));
+	if (!pending.length) {
+		return;
+	}
+	const batch: string[] = [];
+	let size = 0;
+	for (const text of pending) {
+		if (batch.length && size + text.length > BATCH) {
+			break;
+		}
+		batch.push(text);
+		size += text.length;
+	}
+	aids.asking = true;
+	try {
+		const answer = await postJson(rich, 'proofread', { texts: batch, language: languageOf(rich) });
+		const issues = answer.issues;
+		if (!Array.isArray(issues) || issues.length !== batch.length) {
+			return;
+		}
+		batch.forEach((text, index) => {
+			if (aids.checked.size >= Math.max(CHECKED, blocks.length * 2)) {
+				const oldest = aids.checked.keys().next();
+				if (!oldest.done) {
+					aids.checked.delete(oldest.value);
+				}
+			}
+			aids.checked.set(text, issuesOf(issues[index], text.length));
+		});
+	} catch {
+		// checked again as the text changes
+		return;
+	} finally {
+		aids.asking = false;
+	}
+	if (editors.get(rich.host) !== rich) {
+		return;
+	}
+	drawIssues(rich, blocksOf(rich.editor.state.doc));
+	if (aids.again || pending.length > batch.length) {
+		aids.again = false;
+		scheduleCheck(rich, 0);
+	}
+}
+
+/** Draws the issues of the blocks checked; those of the others stay as they were. */
+function drawIssues(rich: RichEditor, blocks: Block[]): void {
+	const aids = rich.aids;
+	if (!aids) {
+		return;
+	}
+	const state = rich.editor.state;
+	const decorations: Decoration[] = [];
+	for (const block of blocks) {
+		const issues = aids.checked.get(block.text);
+		if (!issues) {
+			decorations.push(...issuesAt(state, block.start, block.start + block.text.length));
+			continue;
+		}
+		for (const issue of issues) {
+			const text = block.text.slice(issue.from, issue.to);
+			if (aids.ignored.has(ignoredKey(issue.rule, text))
+				|| block.code.some(([from, to]) => issue.from < to && issue.to > from)) {
+				continue;
+			}
+			decorations.push(Decoration.inline(block.start + issue.from, block.start + issue.to,
+				{ class: `antilia-rich-text-issue antilia-rich-text-issue-${issue.kind}` }, { issue, text }));
+		}
+	}
+	rich.editor.view.dispatch(state.tr.setMeta(AIDS, DecorationSet.create(state.doc, decorations))
+		.setMeta('addToHistory', false));
+}
+
+/** Follows the text: checks it again a while after it changed, and the list of the suggestions with the cursor. */
+function followAids(rich: RichEditor, changed: boolean): void {
+	const aids = rich.aids;
+	if (!aids) {
+		return;
+	}
+	if (changed) {
+		aids.popover?.close(false);
+		scheduleCheck(rich, PROOFREAD_DELAY);
+	}
+	followSuggestions(rich);
+}
+
+/** The keys of the writing aids: Mod-. opens the issue at the cursor, Ctrl+Space completes, the list's own. */
+function aidsKey(rich: RichEditor, event: KeyboardEvent): boolean {
+	const aids = rich.aids;
+	if (!aids) {
+		return false;
+	}
+	const mod = event.ctrlKey || event.metaKey;
+	const suggesting = aids.suggesting;
+	if (suggesting) {
+		const count = suggesting.items.length;
+		if (event.key === 'Escape') {
+			aids.dismissed = suggesting.from;
+			closeSuggestions(rich);
+			return true;
+		}
+		if (count && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+			suggesting.active = (suggesting.active + (event.key === 'ArrowDown' ? 1 : count - 1)) % count;
+			showSuggestions(rich);
+			return true;
+		}
+		if (count && (event.key === 'Enter' || event.key === 'Tab') && !mod && !event.shiftKey && !event.altKey) {
+			chooseSuggestion(rich, suggesting.items[suggesting.active]);
+			return true;
+		}
+	}
+	if (event.key === 'Escape' && aids.popover) {
+		aids.popover.close(true);
+		return true;
+	}
+	if (mod && !event.altKey && !event.shiftKey && event.key === '.' && rich.options.proofread) {
+		const state = rich.editor.state;
+		const all = issuesAt(state, 0, state.doc.content.size).sort((one, other) => one.from - other.from);
+		const at = state.selection.from;
+		const found = all.find((each) => each.from <= at && at <= each.to) ?? all.find((each) => each.from > at) ?? all[0];
+		if (found) {
+			openIssue(rich, found, true);
+		}
+		return true;
+	}
+	if (event.ctrlKey && !event.metaKey && !event.altKey && (event.code === 'Space' || event.key === ' ')) {
+		const completions = rich.options.suggesters.filter((suggester) => !suggester.char);
+		if (!completions.length) {
+			return false;
+		}
+		const word = wordBefore(rich);
+		if (word) {
+			suggest(rich, completions, true, word.from, word.to, word.query);
+		}
+		return true;
+	}
+	return false;
+}
+
+/** Opens the popover of an issue: what the proofreader says, its replacements, and ignoring it. */
+function openIssue(rich: RichEditor, decoration: Decoration, byKey: boolean): void {
+	const aids = rich.aids;
+	if (!aids) {
+		return;
+	}
+	aids.popover?.close(false);
+	const issue = decoration.spec.issue as Issue;
+	const text = decoration.spec.text as string;
+	const view = rich.editor.view;
+	const titleId = `${rich.host.id}-issue-title`;
+	const popover = element('div', 'antilia-popover antilia-rich-text-popover antilia-rich-text-issue-popover');
+	popover.setAttribute('popover', 'manual');
+	popover.setAttribute('role', 'dialog');
+	popover.setAttribute('aria-labelledby', titleId);
+	const header = element('div', 'antilia-popover-header');
+	const title = element('span', 'antilia-popover-title', say(rich, `issue-${issue.kind}`));
+	title.id = titleId;
+	const close = element('button', 'antilia-popover-close', '×');
+	close.type = 'button';
+	close.setAttribute('aria-label', say(rich, 'issue-close'));
+	header.append(title, close);
+	const body = element('div', 'antilia-popover-body');
+	const content = element('div', 'antilia-rich-text-issue-body');
+	if (issue.message) {
+		content.append(element('p', 'antilia-rich-text-issue-message', issue.message));
+	}
+	const replace = (replacement: string) => {
+		const now = issuesAt(view.state, 0, view.state.doc.content.size).find((each) => each.spec.issue === issue);
+		shut(false);
+		if (now) {
+			view.dispatch(view.state.tr.insertText(replacement, now.from, now.to));
+		}
+		view.focus();
+	};
+	if (issue.replacements.length) {
+		const group = element('div', 'antilia-rich-text-issue-replacements');
+		group.setAttribute('role', 'group');
+		group.setAttribute('aria-label', say(rich, 'issue-replacements'));
+		for (const replacement of issue.replacements) {
+			const button = element('button', 'ant-button ant-button--small', replacement.trim() === '' ? '␣' : replacement);
+			button.type = 'button';
+			button.setAttribute('aria-label', say(rich, 'issue-replace', replacement));
+			button.addEventListener('click', () => replace(replacement));
+			group.append(button);
+		}
+		content.append(group);
+	} else {
+		content.append(element('p', 'antilia-rich-text-issue-none', say(rich, 'issue-none')));
+	}
+	const buttons = element('div', 'antilia-rich-text-form-buttons');
+	const ignore = element('button', 'ant-button ant-button--small ant-button--ghost', say(rich, 'issue-ignore'));
+	ignore.type = 'button';
+	ignore.addEventListener('click', () => {
+		aids.ignored.add(ignoredKey(issue.rule, text));
+		shut(true);
+		drawIssues(rich, blocksOf(view.state.doc));
+	});
+	buttons.append(ignore);
+	content.append(buttons);
+	body.append(content);
+	popover.append(header, body);
+	const outside = (event: PointerEvent) => {
+		if (!(event.target instanceof Node) || !popover.contains(event.target)) {
+			shut(false);
+		}
+	};
+	function shut(refocus: boolean): void {
+		document.removeEventListener('pointerdown', outside, true);
+		popover.remove();
+		if (aids?.popover?.element === popover) {
+			aids.popover = null;
+		}
+		if (refocus) {
+			view.focus();
+		}
+	}
+	close.addEventListener('click', () => shut(true));
+	popover.addEventListener('keydown', (event) => {
+		if (event.key === 'Escape') {
+			event.preventDefault();
+			shut(true);
+		}
+	});
+	rich.host.append(popover);
+	popover.showPopover?.();
+	aids.popover = { element: popover, close: shut };
+	document.addEventListener('pointerdown', outside, true);
+	placePopover(view, popover, decoration);
+	if (byKey) {
+		popover.querySelector<HTMLButtonElement>('button:not(.antilia-popover-close)')?.focus();
+	}
+}
+
+/** Puts a popover of an issue under it, or over it where there is no room under, within the window. */
+function placePopover(view: EditorView, popover: HTMLElement, decoration: Decoration): void {
+	const start = view.coordsAtPos(decoration.from);
+	const end = view.coordsAtPos(decoration.to);
+	const width = popover.offsetWidth;
+	const height = popover.offsetHeight;
+	const left = Math.min(Math.max(start.left, 8), Math.max(window.innerWidth - width - 8, 8));
+	let top = Math.max(start.bottom, end.bottom) + 6;
+	if (top + height > window.innerHeight - 8) {
+		top = Math.max(Math.min(start.top, end.top) - height - 6, 8);
+	}
+	popover.style.setProperty('--antilia-popover-x', `${Math.round(left)}px`);
+	popover.style.setProperty('--antilia-popover-y', `${Math.round(top)}px`);
+}
+
+/** The word before the cursor, completions are asked for; none where the cursor is no place for one. */
+function wordBefore(rich: RichEditor): { from: number; to: number; query: string } | null {
+	const before = textBefore(rich);
+	if (before === null) {
+		return null;
+	}
+	const query = /[\p{L}\p{N}_-]*$/u.exec(before)?.[0] ?? '';
+	const to = rich.editor.state.selection.from;
+	return query.length <= 50 ? { from: to - query.length, to, query } : null;
+}
+
+/** The text of the block before the cursor, where the cursor is in text and no code; null otherwise. */
+function textBefore(rich: RichEditor): string | null {
+	const selection = rich.editor.state.selection;
+	if (!selection.empty || !rich.editor.isFocused) {
+		return null;
+	}
+	const $from = selection.$from;
+	const parent = $from.parent;
+	if (!parent.isTextblock || parent.type.name === 'codeBlock' || $from.marks().some((mark) => mark.type.name === 'code')) {
+		return null;
+	}
+	return parent.textBetween(0, $from.parentOffset, undefined, LEAF);
+}
+
+/** Opens, follows or closes the list of the suggestions as the cursor moves and the user types. */
+function followSuggestions(rich: RichEditor): void {
+	const aids = rich.aids;
+	if (!aids || !rich.options.suggesters.length) {
+		return;
+	}
+	const before = textBefore(rich);
+	if (before === null) {
+		closeSuggestions(rich);
+		return;
+	}
+	const cursor = rich.editor.state.selection.from;
+	let found: { suggester: Suggester; at: number } | null = null;
+	for (const suggester of rich.options.suggesters) {
+		const char = suggester.char;
+		if (!char) {
+			continue;
+		}
+		const at = before.lastIndexOf(char);
+		if (at < 0 || (at > 0 && !/[\s([{"'«“]/u.test(before[at - 1]))) {
+			continue;
+		}
+		const query = before.slice(at + char.length);
+		if (query.length > 50 || /[\s￼]/u.test(query) || (found && found.at > at)) {
+			continue;
+		}
+		found = { suggester, at };
+	}
+	if (found) {
+		const from = cursor - before.length + found.at;
+		if (aids.dismissed === from) {
+			closeSuggestions(rich);
+			return;
+		}
+		aids.dismissed = -1;
+		suggest(rich, [found.suggester], false, from, cursor,
+			before.slice(found.at + (found.suggester.char ?? '').length));
+		return;
+	}
+	aids.dismissed = -1;
+	const suggesting = aids.suggesting;
+	const word = suggesting?.completing ? wordBefore(rich) : null;
+	if (suggesting && word && word.from === suggesting.from) {
+		suggest(rich, suggesting.suggesters, true, word.from, word.to, word.query);
+	} else {
+		closeSuggestions(rich);
+	}
+}
+
+/** Shows the list of the items of `suggesters` for `query`, asking the server a while after the user stopped typing. */
+function suggest(rich: RichEditor, suggesters: Suggester[], completing: boolean, from: number, to: number, query: string): void {
+	const aids = rich.aids;
+	if (!aids) {
+		return;
+	}
+	let suggesting = aids.suggesting;
+	if (suggesting && (suggesting.from !== from || suggesting.suggesters.join() !== suggesters.join())) {
+		closeSuggestions(rich);
+		suggesting = null;
+	}
+	if (!suggesting) {
+		const list = element('ul', 'antilia-rich-text-menu antilia-rich-text-suggestions');
+		list.id = aids.listId;
+		list.setAttribute('role', 'listbox');
+		list.setAttribute('aria-label', say(rich, 'suggestions'));
+		list.addEventListener('mousedown', (event) => {
+			// the focus stays in the text
+			event.preventDefault();
+			const option = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-index]') : null;
+			const item = option && aids.suggesting ? aids.suggesting.items[Number(option.dataset.index)] : undefined;
+			if (item) {
+				chooseSuggestion(rich, item);
+			}
+		});
+		rich.host.append(list);
+		suggesting = { suggesters, completing, from, to, query: null, items: [], active: 0, finding: true, list, timer: 0, asked: 0 };
+		aids.suggesting = suggesting;
+		const dom = rich.editor.view.dom;
+		dom.setAttribute('aria-autocomplete', 'list');
+		dom.setAttribute('aria-controls', list.id);
+		dom.setAttribute('aria-expanded', 'true');
+	}
+	suggesting.to = to;
+	if (suggesting.query === query) {
+		placeSuggestions(rich);
+		return;
+	}
+	suggesting.query = query;
+	suggesting.finding = true;
+	showSuggestions(rich);
+	const current = suggesting;
+	window.clearTimeout(current.timer);
+	current.timer = window.setTimeout(async () => {
+		const asked = ++current.asked;
+		const answers = await Promise.all(current.suggesters.map((suggester) =>
+			postJson(rich, 'suggest', { name: suggester.name, query })
+				.then((answer) => suggestionsOf(answer.items, suggester))
+				.catch(() => [] as Item[])));
+		if (aids.suggesting !== current || current.asked !== asked) {
+			return;
+		}
+		current.items = answers.flat().slice(0, 10);
+		current.active = 0;
+		current.finding = false;
+		showSuggestions(rich);
+	}, SUGGEST_DELAY);
+}
+
+function suggestionsOf(value: unknown, suggester: Suggester): Item[] {
+	if (!Array.isArray(value)) {
+		return [];
+	}
+	const text = (raw: Record<string, unknown>, name: string): string =>
+		(typeof raw[name] === 'string' ? (raw[name] as string).slice(0, 500) : '');
+	return value.flatMap((each): Item[] => {
+		const raw = record(each);
+		if (!raw || !/^[\p{L}\p{N}_.@:+-]{1,200}$/u.test(text(raw, 'id')) || !text(raw, 'label').trim()) {
+			return [];
+		}
+		return [{ id: text(raw, 'id'), label: text(raw, 'label'), detail: text(raw, 'detail'), text: text(raw, 'text'), suggester }];
+	});
+}
+
+/** Writes the list of the suggestions: its items, the active one marked, or that they are being found or none is. */
+function showSuggestions(rich: RichEditor): void {
+	const suggesting = rich.aids?.suggesting;
+	if (!suggesting) {
+		return;
+	}
+	const { list, items, active } = suggesting;
+	const options = items.map((item, index) => {
+		const option = element('li', `antilia-rich-text-menu-item${index === active ? ' antilia-rich-text-menu-item-active' : ''}`);
+		option.id = `${list.id}-${index}`;
+		option.dataset.index = String(index);
+		option.setAttribute('role', 'option');
+		option.setAttribute('aria-selected', String(index === active));
+		option.append(document.createTextNode(item.suggester.insert === 'mention' ? `${item.suggester.char ?? ''}${item.label}` : item.label));
+		if (item.detail) {
+			option.append(element('span', 'antilia-rich-text-suggestion-detail', item.detail));
+		}
+		return option;
+	});
+	if (!options.length) {
+		const status = element('li', 'antilia-rich-text-suggestion-status',
+			say(rich, suggesting.finding ? 'suggestions-finding' : 'suggestions-none'));
+		status.setAttribute('role', 'option');
+		status.setAttribute('aria-disabled', 'true');
+		options.push(status);
+	}
+	list.replaceChildren(...options);
+	const dom = rich.editor.view.dom;
+	if (items.length) {
+		dom.setAttribute('aria-activedescendant', `${list.id}-${active}`);
+		list.children[active]?.scrollIntoView({ block: 'nearest' });
+	} else {
+		dom.removeAttribute('aria-activedescendant');
+	}
+	placeSuggestions(rich);
+}
+
+/** Puts the list of the suggestions under the start of what it is for, or over it where there is no room under. */
+function placeSuggestions(rich: RichEditor): void {
+	const suggesting = rich.aids?.suggesting;
+	if (!suggesting) {
+		return;
+	}
+	const list = suggesting.list;
+	const at = rich.editor.view.coordsAtPos(Math.min(suggesting.from, rich.editor.state.doc.content.size));
+	const box = rich.host.getBoundingClientRect();
+	const width = list.offsetWidth;
+	const height = list.offsetHeight;
+	const left = Math.min(Math.max(at.left - box.left, 4), Math.max(box.width - width - 4, 4));
+	let top = at.bottom - box.top + 4;
+	if (at.bottom + height + 4 > window.innerHeight && at.top - height - 4 > 0) {
+		top = at.top - box.top - height - 4;
+	}
+	list.style.left = `${Math.round(left)}px`;
+	list.style.top = `${Math.round(top)}px`;
+}
+
+function closeSuggestions(rich: RichEditor): void {
+	const aids = rich.aids;
+	const suggesting = aids?.suggesting;
+	if (!aids || !suggesting) {
+		return;
+	}
+	window.clearTimeout(suggesting.timer);
+	suggesting.list.remove();
+	aids.suggesting = null;
+	const dom = rich.editor.view.dom;
+	for (const name of ['aria-autocomplete', 'aria-controls', 'aria-expanded', 'aria-activedescendant']) {
+		dom.removeAttribute(name);
+	}
+}
+
+/** Puts the item chosen in place of what the user typed for it: a mention, or its text. */
+function chooseSuggestion(rich: RichEditor, item: Item): void {
+	const suggesting = rich.aids?.suggesting;
+	if (!suggesting) {
+		return;
+	}
+	const { from, to } = suggesting;
+	closeSuggestions(rich);
+	const suggester = item.suggester;
+	if (suggester.insert === 'mention' && rich.options.features.has('mention')) {
+		rich.editor.chain().focus().insertContentAt({ from, to }, [
+			{ type: 'mention', attrs: { mention: suggester.name, id: item.id, label: `${suggester.char ?? ''}${item.label}` } },
+			{ type: 'text', text: ' ' }
+		]).run();
+		return;
+	}
+	const text = suggester.char ? `${suggester.char}${item.text || item.label}` : item.text || item.label;
+	const view = rich.editor.view;
+	view.dispatch(view.state.tr.insertText(text, from, to));
+	view.focus();
+}
+
+/** Ends the writing aids of an editor the page takes away. */
+function endAids(rich: RichEditor): void {
+	const aids = rich.aids;
+	if (aids) {
+		window.clearTimeout(aids.timer);
+		aids.popover?.close(false);
+		closeSuggestions(rich);
+	}
+}
+
 function forget(host: HTMLElement): void {
 	const rich = editors.get(host);
 	if (rich) {
 		window.clearTimeout(rich.timer);
 		cancelUploads(rich);
+		endAids(rich);
 		rich.editor.destroy();
 		editors.delete(host);
 	}
@@ -2364,6 +3173,7 @@ function focusout(event: FocusEvent): void {
 	if (host && rich && !(event.relatedTarget instanceof window.Node && host.contains(event.relatedTarget))) {
 		rich.focused = false;
 		close(rich);
+		closeSuggestions(rich);
 		if (rich.bubble) {
 			rich.bubble.hidden = true;
 		}

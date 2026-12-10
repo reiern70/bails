@@ -2645,3 +2645,108 @@ async fn the_rich_text_editor_writes_the_notes_in_markdown_which_the_server_keep
     let violations = browser.take_violations();
     assert!(violations.is_empty(), "{violations:?}");
 }
+
+/// The JavaScript expressions of the writing's editor, and of its text.
+const WRITING: &str = "byPath('cases:writing_case:writing_form:editor')";
+const WRITING_TEXT: &str = "byPath('cases:writing_case:writing_form:editor')?.querySelector('.antilia-rich-text-text')";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_writing_is_proofread_and_offers_mentions_and_completions_from_the_server() {
+    let (_server, browser, tab) = page("/rich-text-editor").await;
+    tab.click("[data-tab=\"writing_case\"] > [role=\"tab\"]").await;
+    let issues = |kind: &str| {
+        format!("[...{WRITING}.querySelectorAll('.antilia-rich-text-issue-{kind}')].map((issue) => issue.textContent)")
+    };
+    tab.wait_for(&format!(
+        "{WRITING}?.classList.contains('antilia-rich-text-editor') && \
+         {}.join() === 'Teh,recieve,seperate,definately' && {}.join() === 'said said' && \
+         {}.length === 1",
+        issues("spelling"),
+        issues("grammar"),
+        issues("style"),
+    ))
+    .await;
+
+    // a click on a word underlined opens what the proofreader says of it, and a replacement takes its place
+    tab.click(&format!(
+        "{} .antilia-rich-text-issue-spelling",
+        by_path("cases:writing_case:writing_form:editor")
+    ))
+    .await;
+    tab.wait_for(
+        "document.querySelector('.antilia-rich-text-issue-popover')?.textContent.includes('This word may be spelled \
+         wrong.') && document.querySelector('.antilia-rich-text-issue-popover').matches(':popover-open')",
+    )
+    .await;
+    tab.click(".antilia-rich-text-issue-popover .antilia-rich-text-issue-replacements button")
+        .await;
+    tab.wait_for(&format!(
+        "{WRITING_TEXT}.querySelector('p').textContent.startsWith('The proofreader') && \
+         document.querySelector('.antilia-rich-text-issue-popover') === null && \
+         {}.join() === 'recieve,seperate,definately'",
+        issues("spelling")
+    ))
+    .await;
+
+    // Ctrl+. opens the next issue from the cursor, its first button focused; ignoring it takes it away
+    tab.press_ctrl(".").await;
+    tab.wait_for(
+        "document.activeElement?.closest('.antilia-rich-text-issue-popover') !== null && \
+         document.activeElement.textContent === 'receive'",
+    )
+    .await;
+    tab.press("Escape").await;
+    tab.wait_for(&format!(
+        "document.querySelector('.antilia-rich-text-issue-popover') === null && \
+         document.activeElement === {WRITING_TEXT}"
+    ))
+    .await;
+    tab.press_ctrl(".").await;
+    tab.click(".antilia-rich-text-issue-popover .ant-button--ghost").await;
+    tab.wait_for(&format!("{}.join() === 'seperate,definately'", issues("spelling")))
+        .await;
+
+    // @ and the start of a name: the people the server finds, chosen by the keys into a mention
+    tab.click(&format!(
+        "{} .antilia-rich-text-text p:last-child",
+        by_path("cases:writing_case:writing_form:editor")
+    ))
+    .await;
+    tab.press("End").await;
+    tab.type_text(" @gr").await;
+    tab.wait_for(&format!(
+        "{WRITING}.querySelector('.antilia-rich-text-suggestions [role=option][aria-selected=true]')?.textContent === \
+         '@Grace Hoppergrace@example.org' && \
+         {WRITING_TEXT}.getAttribute('aria-activedescendant') === \
+         {WRITING}.querySelector('.antilia-rich-text-suggestions [role=option]').id"
+    ))
+    .await;
+    tab.press("Enter").await;
+    tab.wait_for(&format!(
+        "{WRITING_TEXT}.querySelector('.antilia-mention[data-id=\"grace\"]')?.textContent === '@Grace Hopper' && \
+         {WRITING}.querySelector('.antilia-rich-text-suggestions') === null && \
+         !{WRITING_TEXT}.hasAttribute('aria-activedescendant') && \
+         byPath('cases:writing_case:kept:mentions')?.textContent.endsWith('@Grace Hopper (people: grace)')"
+    ))
+    .await;
+
+    // Ctrl+Space: the terms completing the word before the cursor
+    tab.type_text("and Ti").await;
+    tab.press_ctrl(" ").await;
+    tab.wait_for(&format!(
+        "{WRITING}.querySelector('.antilia-rich-text-suggestions [role=option]')?.textContent === 'Tiptap'"
+    ))
+    .await;
+    tab.press("Enter").await;
+    tab.wait_for(&format!(
+        "{WRITING_TEXT}.querySelector('p:last-child').textContent.endsWith('@Grace Hopper and Tiptap')"
+    ))
+    .await;
+    tab.press_ctrl("s").await;
+    tab.wait_for("byPath('cases:writing_case:writing_form:status')?.textContent === 'Saved.'")
+        .await;
+
+    let violations = browser.take_violations();
+    assert!(violations.is_empty(), "{violations:?}");
+}
