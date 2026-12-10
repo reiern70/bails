@@ -35,8 +35,8 @@ use axum::extract::{Request, State};
 use axum::middleware::from_fn_with_state;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use bails::state::MemoryStoreLimits;
-use bails::{AppBuilder, MemorySessionStore, MemoryStore, Mode};
+use bails::state::{BackedStore, Backing, FileBacking, FileLimits, MemoryStoreLimits, Queued};
+use bails::{AppBuilder, MemorySessionStore, Mode};
 use bails_axum::RouterExt;
 use http::header::{CONTENT_TYPE, HOST, LOCATION, X_CONTENT_TYPE_OPTIONS};
 use http::{HeaderValue, StatusCode};
@@ -204,18 +204,41 @@ pub const ALBUM_SPOOL: (u64, u64) = (2 * ALBUM_FILES, ALBUM_FILES);
 /// (#307): two claims' files whole, and one.
 pub const CLAIMS_SPOOL: (u64, u64) = (2 * CLAIMS_FILES.0, CLAIMS_FILES.0);
 
+/// What the examples' pages take on disk, in the folder `pages` of the files (#568): 4 MiB a session, 256 MiB in all.
+const PAGES_ON_DISK: FileLimits = FileLimits {
+    bytes_per_session: 4 * 1024 * 1024,
+    bytes: 256 * 1024 * 1024,
+};
+
+/// How often what expired of the pages on disk is removed.
+const PAGES_CLEAN_UP: Duration = Duration::from_secs(10 * 60);
+
+/// How many writes of pages wait for the disk at most; past them, a request writes the oldest.
+const PAGES_QUEUED: usize = 1024;
+
 /// The site: the examples, each at its host, the showcase at the others, behind the limits of each address. An error
 /// when the folder of the files cannot be made ready.
 pub async fn site(settings: Settings) -> io::Result<Router> {
+    Ok(site_and_pages(settings).await?.0)
+}
+
+/// The site, as [`site`] makes it, and the queue of its pages' writes to disk, which the site closes when it stops
+/// (#568).
+pub async fn site_and_pages(settings: Settings) -> io::Result<(Router, Queued<FileBacking>)> {
     let limits = Arc::new(Limits::new(settings.allowance));
     let root = Arc::new(match &settings.files {
         Some(folder) => Root::at(folder)?,
         None => Root::temporary()?,
     });
+    let pages = Queued::new(
+        FileBacking::with_limits(root.path().join("pages"), PAGES_ON_DISK)?,
+        PAGES_QUEUED,
+    );
+    write_pages(&pages)?;
     let bounded = |builder: AppBuilder| {
         let builder = builder
             .mode(Mode::Production)
-            .store(MemoryStore::with_limits(MemoryStoreLimits {
+            .store(BackedStore::new(pages.clone()).limits(MemoryStoreLimits {
                 pages: settings.pages,
                 pages_per_session: 10,
                 versions_per_page: 5,
@@ -413,10 +436,35 @@ pub async fn site(settings: Settings) -> io::Result<Router> {
         ),
         domain: settings.index.domain().to_owned(),
     });
-    Ok(Router::new()
+    let router = Router::new()
         .fallback(dispatch)
         .with_state(sites)
-        .layer(from_fn_with_state(limits, limits::limit)))
+        .layer(from_fn_with_state(limits, limits::limit));
+    Ok((router, pages))
+}
+
+/// Writes the queue of `pages` to disk on a thread of its own, and removes what expired there every
+/// [`PAGES_CLEAN_UP`] on another, while the process runs.
+fn write_pages(pages: &Queued<FileBacking>) -> io::Result<()> {
+    let runtime = tokio::runtime::Handle::current();
+    if let Some(writer) = pages.writer() {
+        let runtime = runtime.clone();
+        std::thread::Builder::new()
+            .name("site-pages".into())
+            .spawn(move || runtime.block_on(writer))?;
+    }
+    let pages = pages.clone();
+    std::thread::Builder::new()
+        .name("site-pages-clean-up".into())
+        .spawn(move || {
+            loop {
+                std::thread::sleep(PAGES_CLEAN_UP);
+                if let Err(error) = runtime.block_on(pages.clean_up()) {
+                    eprintln!("bails-site: the pages on disk were not cleaned up: {error}");
+                }
+            }
+        })?;
+    Ok(())
 }
 
 /// A database of the CRUD example with its catalogue, which may grow to 128 pages of 4 KiB, some thousands of

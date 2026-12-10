@@ -388,15 +388,19 @@ impl Drop for Scratch {
     }
 }
 
-/// The files under `folder`, at any depth, sorted: a symbolic link is one, never followed.
+/// The files under `folder`, at any depth, sorted, but the pages' states in its folder `pages` (#568): a symbolic link
+/// is one, never followed.
 fn files_in(folder: &Path) -> Vec<PathBuf> {
+    let pages = folder.join("pages");
     let mut files = Vec::new();
     let mut folders = vec![folder.to_owned()];
     while let Some(folder) = folders.pop() {
         for entry in std::fs::read_dir(&folder).unwrap() {
             let entry = entry.unwrap();
             if entry.file_type().unwrap().is_dir() {
-                folders.push(entry.path());
+                if entry.path() != pages {
+                    folders.push(entry.path());
+                }
             } else {
                 files.push(entry.path());
             }

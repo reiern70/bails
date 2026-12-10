@@ -12,10 +12,11 @@
 //! empties at start; without it, a new folder in the system's temporary one, deleted when the site stops, as on Ctrl-C
 //! or `SIGTERM`.
 
+use std::future::IntoFuture;
 use std::net::SocketAddr;
 use std::process::ExitCode;
 
-use bails_site::{Settings, site};
+use bails_site::{Settings, site_and_pages};
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -42,25 +43,29 @@ async fn main() -> ExitCode {
     if let Ok(local) = listener.local_addr() {
         println!("Listening on http://{local}");
     }
-    let router = match site(settings).await {
-        Ok(router) => router,
+    let (router, pages) = match site_and_pages(settings).await {
+        Ok(site) => site,
         Err(error) => {
             eprintln!("bails-site: the folder of the files cannot be made ready: {error}");
             return ExitCode::FAILURE;
         }
     };
-    let served = axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>());
-    tokio::select! {
-        served = served => match served {
+    let served = axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).into_future();
+    tokio::pin!(served);
+    let code = tokio::select! {
+        served = &mut served => match served {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("bails-site: {error}");
                 ExitCode::FAILURE
             }
         },
-        // Stopped, the site lets go of its requests, and its folders, as the temporary one, are deleted.
         () = stopped() => ExitCode::SUCCESS,
-    }
+    };
+    // The pages waiting for the disk are written (#568); then the site lets go of its requests, and its folders, as the
+    // temporary one, are deleted.
+    pages.close().await;
+    code
 }
 
 /// Waits for an interrupt, as Ctrl-C, or for `SIGTERM`, as `docker stop` sends.
