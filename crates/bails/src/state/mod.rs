@@ -13,7 +13,8 @@
 //! keeps the state in the page and needs no storage on the server at all. Two more come in crates of their own, so the
 //! core needs no database driver (#15): `bails-sqlx`, in a SQL database, and `bails-redis`, in Redis. A
 //! [`CachedStore`] in front of either keeps what the server saved and loaded in its memory for a while, so the next
-//! request it answers finds it without a round trip.
+//! request it answers finds it without a round trip. A [`BackedStore`] keeps the pages in memory and writes them to a
+//! [`Backing`] for good (#568): on disk with [`FileBacking`], in the request or behind a [`Queued`] write-behind.
 //!
 //! Each render of a version has an id, and the first event of a render spends it (#176): a store on the server does it
 //! in one atomic step with [`StateStore::spend`], which also gives the number of the version the event makes, higher
@@ -32,8 +33,11 @@
 //! spent renders are kept in the stores' own structures, columns in SQL and sorted sets in Redis, with nothing encoded
 //! in them, and need no format: a change to them is one of the tables or the keys, which the changelog says.
 
+mod backed;
 mod cached;
+mod file;
 mod memory;
+mod queued;
 mod sealed;
 mod spent;
 
@@ -46,8 +50,11 @@ use http::header::COOKIE;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+pub use backed::{BackedStore, BackedVersion, Backing, Found, Record, Spending, SpentRender};
 pub use cached::CachedStore;
+pub use file::{FileBacking, FileLimits};
 pub use memory::{MemoryStore, MemoryStoreLimits};
+pub use queued::Queued;
 pub use sealed::{SealedStore, SealingKey};
 pub use spent::{SPENT_NOTE_LIMIT, SpentId, SpentSet};
 
