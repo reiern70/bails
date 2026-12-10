@@ -39,6 +39,7 @@ mod file;
 mod memory;
 mod queued;
 mod sealed;
+mod session_file;
 mod spent;
 
 use std::fmt;
@@ -56,6 +57,7 @@ pub use file::{FileBacking, FileLimits};
 pub use memory::{MemoryStore, MemoryStoreLimits};
 pub use queued::Queued;
 pub use sealed::{SealedStore, SealingKey};
+pub use session_file::SessionFileBacking;
 pub use spent::{SPENT_NOTE_LIMIT, SpentId, SpentSet};
 
 use crate::{BoxFuture, Error, ErrorKind, Result};

@@ -30,6 +30,8 @@ ammonia = "4"
 base64 = "0.23"
 bytes = "1"
 chacha20poly1305 = "0.11"
+# The checksums of the records in a session's file (#575).
+crc32fast = "1.5"
 # The browser tests of the JavaScript client (#16) drive Chrome or Chromium over the DevTools protocol.
 chromiumoxide = { version = "0.9", default-features = false }
 # Dates for form fields (#9), behind the `chrono` feature of `bails`.

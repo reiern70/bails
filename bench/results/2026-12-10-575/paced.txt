@@ -1,0 +1,10 @@
+Load { sessions: 200, pages: 10, events: 30, state: 8192, ajax: 80, tasks: 200, session_bytes: 1048576, pause: 50 }
+backing      writes ajax    writes/s drained/s  write50  write99   read50   read99      MiB   files reach%  open ms
+file         direct keep        3958      3958    570.0   1603.8     37.7    640.6    199.1   27400   47.7      190
+file         direct reuse       3979      3979    357.2    916.5     46.3    593.3    110.6   16091  100.0      118
+file         queued keep        2832      2832      2.4 209795.2     40.6    291.0    199.1   27400   47.7      189
+file         queued reuse       4033      4029      1.9     14.3     42.0    175.0    110.6   16091  100.0      117
+session-file direct keep        4006      4006     43.2    159.1     28.1     88.6    199.8     200   27.4       34
+session-file direct reuse       4005      4005     46.0    160.4     32.4    100.9    199.8     200   40.4       32
+session-file queued keep        4015      4015      2.9     29.2     36.9    136.8    199.8     200   27.4       32
+session-file queued reuse       4013      4013      2.9     36.6     41.9    135.6    199.8     200   40.4       30

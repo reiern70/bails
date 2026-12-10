@@ -1,0 +1,12 @@
+[package]
+name = "bench-backings"
+description = "The backings of the backed store on disk, a file per version and a file per session (#575)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bails = { path = "../../crates/bails" }
+bytes = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
