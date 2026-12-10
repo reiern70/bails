@@ -188,6 +188,15 @@ pub const SESSION_DATA_COOKIE: &str = "bails-session-data";
 /// [`HOST_SESSION_COOKIE`].
 pub const HOST_SESSION_DATA_COOKIE: &str = "__Host-bails-session-data";
 
+/// The path a page asks, without renewing its session, how long the session has left, or where the page goes once it
+/// ended on its own (#577), when the application names such a page with
+/// [`AppBuilder::session_end_page`](crate::AppBuilder::session_end_page).
+pub const SESSION_PATH: &str = "/_bails/session";
+
+/// The meta element whose content is the session's idle timeout in seconds, in the pages of an application with a
+/// [`session_end_page`](crate::AppBuilder::session_end_page) (#577).
+pub const EXPIRY_META: &str = "bails-session-expiry";
+
 /// What a session keeps: a type of the application's own, given with
 /// [`AppBuilder::session`](crate::AppBuilder::session). Any `serde` struct with `Default` is one; a session starts
 /// with the default, and is kept only once it holds something else.
@@ -924,6 +933,11 @@ impl RequestSession {
         self.adopted
     }
 
+    /// Whether the session the request's cookie named ended without this request: its record is gone or expired.
+    pub(crate) fn ended(&self) -> bool {
+        self.sent.is_some() && !self.adopted && !self.left_alone
+    }
+
     /// Takes the id the browser sent as the session's.
     fn adopt(&mut self, sent: SentId) {
         self.id = sent.id;
@@ -1476,6 +1490,19 @@ impl Sessions {
             );
         }
         first
+    }
+
+    /// How long `session` has left at `now`, in milliseconds since the Unix epoch, unless a request renews it: the idle
+    /// timeout for one the store does not keep.
+    pub(crate) fn left(&self, session: &RequestSession, now: u64) -> Duration {
+        let Some(record) = &session.stored else {
+            return self.idle;
+        };
+        let end = record
+            .seen
+            .saturating_add(millis(self.idle))
+            .min(record.created.saturating_add(millis(self.absolute)));
+        Duration::from_millis(end.saturating_sub(now))
     }
 
     fn expired(&self, record: &Record, now: u64) -> bool {

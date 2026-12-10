@@ -316,6 +316,18 @@ export const MARK_PARAM = 'mark';
 /** The meta element whose content is the page's push mark (#139): where the server's pushes stood when it rendered. */
 export const MARK_META = 'bails-push-mark';
 
+/**
+ * The meta element whose content is the session's idle timeout in seconds, when the application names a page for a
+ * session that ended (#577).
+ */
+export const EXPIRY_META = 'bails-session-expiry';
+
+/**
+ * The path a page asks, without renewing its session, how long it has left, or where to go once it ended (#577), below
+ * the base path.
+ */
+export const SESSION_PATH = '/_bails/session';
+
 /** The most tokens a push connection takes. */
 export const MAX_PUSH_TOKENS = 64;
 

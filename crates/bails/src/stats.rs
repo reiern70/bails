@@ -66,6 +66,8 @@ pub enum RequestKind {
     Socket,
     /// The cookies a socket's answer set.
     SocketCookies,
+    /// A page's check of how long its session has left.
+    SessionCheck,
     /// A report of the Content Security Policy.
     CspReport,
     /// A path nothing is mounted at, which the application's fallback was asked to answer (#184); its path is not
@@ -88,6 +90,7 @@ impl RequestKind {
             Resolved::Push => (Self::Push, None),
             Resolved::Socket => (Self::Socket, None),
             Resolved::SocketCookies => (Self::SocketCookies, None),
+            Resolved::SessionCheck => (Self::SessionCheck, None),
             Resolved::CspReport => (Self::CspReport, None),
             Resolved::Fallback => (Self::Fallback, None),
             Resolved::NotFound => (Self::NotFound, None),

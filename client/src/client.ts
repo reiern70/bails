@@ -4,6 +4,7 @@
  */
 
 import { fetchDownload, type Outcome } from './download.ts';
+import { SessionWatch } from './expiry.ts';
 import { morph, parse } from './morph.ts';
 import {
 	AJAX_ATTRIBUTE,
@@ -25,6 +26,7 @@ import {
 	DYNAMIC_PARAMS_LIMIT,
 	EVENT_ATTRIBUTE_PREFIX,
 	EVENT_PARAM,
+	EXPIRY_META,
 	HEAD_ATTRIBUTE,
 	LINK_KEY_SEPARATOR,
 	MARK_META,
@@ -33,6 +35,7 @@ import {
 	PROTOCOL_VERSION,
 	PUSH_ATTRIBUTE,
 	PUSH_EVENT,
+	SESSION_PATH,
 	SHORTEST_TIMER_INTERVAL,
 	SOCKET_META,
 	STATE_FIELD,
@@ -405,6 +408,8 @@ export class Client {
 	#duplicated = false;
 	/** Whether the console was told that the page's base path is wrong (#199). */
 	#wrongBase = false;
+	/** What sends the page where the server says once its session ended on its own (#577). */
+	readonly #session: SessionWatch;
 
 	constructor(environment: Environment) {
 		this.#environment = environment;
@@ -412,6 +417,14 @@ export class Client {
 		this.#document = environment.window.document;
 		this.#busy = new Busy(this.#document, () => this.options.veilDelay);
 		this.#indicators = new Indicators(this.#document);
+		this.#session = new SessionWatch(
+			environment.window,
+			(url, init) => environment.fetch(url, init),
+			(url) => {
+				this.#leave();
+				this.#environment.assign(url);
+			}
+		);
 		const events = environment.events;
 		this.#push = events
 			? new PushConnection(
@@ -453,6 +466,7 @@ export class Client {
 						this.#subscribe();
 						this.#syncTimers();
 						this.#sendClientInfo();
+						this.#watchSession();
 					});
 				}
 			}
@@ -463,6 +477,7 @@ export class Client {
 			this.#tabs?.pause();
 			this.#push?.close();
 			this.#stopTimers();
+			this.#session.stop();
 		};
 		// The timers wait while the browser hides the page, and the ticks they missed go once it shows it (#186).
 		const visibility = (): void => {
@@ -492,6 +507,7 @@ export class Client {
 					this.#subscribe();
 					this.#syncTimers();
 					this.#sendClientInfo();
+					this.#watchSession();
 				});
 			}
 		};
@@ -1373,6 +1389,7 @@ export class Client {
 			this.#subscribe();
 			this.#syncTimers();
 			this.#sendClientInfo();
+			this.#watchSession();
 			this.#next();
 		}
 	}
@@ -1561,6 +1578,23 @@ export class Client {
 	}
 
 	/**
+	 * Waits the idle timeout of the page's session from now, its last request, then asks the server whether it ended on
+	 * its own (#577); nothing when the page's meta gives none.
+	 */
+	#watchSession(): void {
+		if (this.#stopped || this.#leaving || this.#duplicated) {
+			return;
+		}
+		const seconds = Number(meta(this.#document, EXPIRY_META));
+		const base = this.#base();
+		if (!Number.isInteger(seconds) || seconds < 1 || base === null) {
+			this.#session.stop();
+			return;
+		}
+		this.#session.arm(`${base}${SESSION_PATH}`, seconds);
+	}
+
+	/**
 	 * The connection at `url` failed before it opened (#139): when the server refused it, as it refuses a page shown
 	 * again from the browser's cache after a login or a logout, whose tokens are of the session that was, the page
 	 * loads again, with tokens of its own, unless a page of the tab did so a minute ago. Else it keeps trying.
@@ -1628,6 +1662,7 @@ export class Client {
 		this.#stopped = true;
 		this.#release();
 		this.#push?.close();
+		this.#session.stop();
 		this.#probe?.abort();
 		this.#probe = null;
 		this.#queue = [];
@@ -1791,6 +1826,7 @@ export class Client {
 		this.#release();
 		this.#stopTimers();
 		this.#push?.close();
+		this.#session.stop();
 		const dropped = this.#queue;
 		this.#queue = [];
 		this.#busy.showVeil();
