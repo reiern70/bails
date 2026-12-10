@@ -16,7 +16,8 @@ use scraper::{Html, Selector};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 
-use super::RichTextState;
+use super::markdown::Kind;
+use super::{RichTextFormat, RichTextState};
 
 /// How many of an image's first bytes its type and its size are read from.
 pub(super) const HEAD_BYTES: u64 = 1024 * 1024;
@@ -532,7 +533,7 @@ impl RichTextFiles {
     /// took out of it since it was last saved, and those uploaded since that it does not hold; but those kept
     /// permanently. Call it once the text is saved, in the handler that saves it.
     pub fn saved(&self, text: &str, state: &mut RichTextState) {
-        let held = Addresses::of(text);
+        let held = Addresses::of(text, state.uploads.format);
         let uploads = &mut state.uploads;
         let images = uploads.images.saved(&held.images);
         let attachments = uploads.attachments.saved(&held.attachments);
@@ -661,7 +662,31 @@ pub(super) struct Addresses {
 }
 
 impl Addresses {
-    pub(super) fn of(html: &str) -> Self {
+    /// The addresses of the images and the files of `text`: in Markdown, where a file is a plain link, those of its
+    /// links.
+    pub(super) fn of(text: &str, format: RichTextFormat) -> Self {
+        match format {
+            RichTextFormat::Html => Self::of_html(text),
+            RichTextFormat::Markdown => Self::of_markdown(text),
+        }
+    }
+
+    fn of_markdown(markdown: &str) -> Self {
+        let mut addresses = Self::default();
+        for found in super::markdown::destinations(markdown) {
+            let known = match found.kind {
+                Kind::Image => &mut addresses.images,
+                Kind::Link => &mut addresses.attachments,
+                Kind::Definition | Kind::Autolink => continue,
+            };
+            if known.len() < MOST_KNOWN && found.address.len() <= MOST_ADDRESS {
+                known.insert(found.address);
+            }
+        }
+        addresses
+    }
+
+    fn of_html(html: &str) -> Self {
         static IMAGES: OnceLock<Selector> = OnceLock::new();
         static ATTACHMENTS: OnceLock<Selector> = OnceLock::new();
         let images = IMAGES.get_or_init(|| Selector::parse("img[src]").expect("a selector"));
@@ -784,6 +809,8 @@ pub struct RichTextUploads {
     pub attachments: RichTextKnownFiles,
     /// Whether those of the text the editor was first shown with are known.
     pub seen: bool,
+    /// The format of the editor's text, which tells what of it is an image or a file.
+    pub format: RichTextFormat,
 }
 
 impl RichTextUploads {
@@ -964,8 +991,19 @@ mod tests {
         let found = Addresses::of(
             "<p><img src=\"/a.png\"><a href=\"/b.pdf\" class=\"antilia-attachment antilia-attachment-pdf\">b</a>\
              <a href=\"/c\">c</a></p>",
+            RichTextFormat::Html,
         );
         assert_eq!(found.images, ["/a.png".to_owned()].into());
+        assert_eq!(found.attachments, ["/b.pdf".to_owned()].into());
+    }
+
+    #[test]
+    fn finds_the_addresses_of_markdown() {
+        let found = Addresses::of(
+            "![a](/a.png) [b](/b.pdf) <https://c.org> [d]: /d.png `![e](/e.png)`",
+            RichTextFormat::Markdown,
+        );
+        assert_eq!(found.images, ["/a.png".to_owned(), "/e.png".to_owned()].into());
         assert_eq!(found.attachments, ["/b.pdf".to_owned()].into());
     }
 }

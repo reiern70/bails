@@ -6,6 +6,7 @@ mod ammonia_sanitizer;
 mod clean;
 mod editor;
 mod files;
+mod markdown;
 mod view;
 
 use std::collections::BTreeSet;
@@ -25,7 +26,21 @@ pub use files::{
     RichTextImageStore, RichTextImageType, RichTextKnownFiles, RichTextServedFile, RichTextStoredImage,
     RichTextUploads,
 };
+pub use markdown::{CleanedMarkdown, MarkdownPolicy, MarkdownSanitizer};
 pub use view::RichTextView;
+
+/// How an editor keeps its text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RichTextFormat {
+    /// HTML, which the [policy](RichTextPolicy) of the editor's features cleans.
+    #[default]
+    Html,
+    /// Markdown, without the features it has no syntax for ([`RichTextFeature::in_markdown`]); a [`MarkdownPolicy`]
+    /// cleans the addresses of its links and images. The HTML written in it is the renderer's to show as text or
+    /// leave out.
+    Markdown,
+}
 
 /// What a rich text holds, each feature with the HTML it writes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

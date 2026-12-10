@@ -19,8 +19,9 @@ use serde::{Deserialize, Serialize};
 
 use super::files::{Addresses, Grant, HEAD_BYTES, head_of};
 use super::{
-    CleaningReport, HtmlSanitizer, RichTextAttachmentFormat, RichTextBackground, RichTextColor, RichTextFeature,
-    RichTextFiles, RichTextImageDimensions, RichTextImageType, RichTextPolicy, RichTextUploads,
+    CleaningReport, HtmlSanitizer, MarkdownPolicy, MarkdownSanitizer, RichTextAttachmentFormat, RichTextBackground,
+    RichTextColor, RichTextFeature, RichTextFiles, RichTextFormat, RichTextImageDimensions, RichTextImageType,
+    RichTextPolicy, RichTextUploads,
 };
 use crate::resizable::{self, Bounds, RESIZE_EVENT};
 use crate::{ResizableSize, ResizeAxis, assets, modules};
@@ -391,6 +392,8 @@ pub enum RichTextCleaning {
 /// How an editor shows and takes its text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RichTextEditorOptions {
+    /// How the text is kept: HTML by default, or Markdown, which leaves out the features it has no syntax for.
+    pub format: RichTextFormat,
     /// What the text may hold; every feature but mentions and attachments by default.
     pub features: BTreeSet<RichTextFeature>,
     /// The palette of the colors of the text; all of them by default.
@@ -506,6 +509,7 @@ impl RichTextUploadOptions {
 impl Default for RichTextEditorOptions {
     fn default() -> Self {
         Self {
+            format: RichTextFormat::Html,
             features: RichTextFeature::ALL
                 .into_iter()
                 .filter(|feature| !matches!(feature, RichTextFeature::Mention | RichTextFeature::Attachment))
@@ -548,6 +552,16 @@ impl RichTextEditorOptions {
             .images_from_other_sites(self.images_from_other_sites)
     }
 
+    /// The policy that cleans the Markdown of an editor of these options.
+    pub fn markdown_policy(&self) -> MarkdownPolicy {
+        MarkdownPolicy::new().images_from_other_sites(self.images_from_other_sites)
+    }
+
+    /// Whether the text holds `feature`: one of the features, which its format writes.
+    pub fn holds(&self, feature: RichTextFeature) -> bool {
+        self.features.contains(&feature) && (self.format == RichTextFormat::Html || feature.in_markdown())
+    }
+
     /// Whether the editor has the tool: its feature, and the palette of a tool of colors.
     fn has(&self, tool: RichTextTool) -> bool {
         let palette = match tool {
@@ -556,7 +570,7 @@ impl RichTextEditorOptions {
             RichTextTool::Heading => self.heading_levels.iter().any(|level| (1..=6).contains(level)),
             _ => true,
         };
-        palette && tool.feature().is_none_or(|feature| self.features.contains(&feature))
+        palette && tool.feature().is_none_or(|feature| self.holds(feature))
     }
 
     /// The groups of the toolbar, each of the tools the editor has, those left empty left out.
@@ -631,6 +645,8 @@ impl RichTextState {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Sent<'a> {
+    #[serde(skip_serializing_if = "is_html")]
+    format: RichTextFormat,
     features: Vec<RichTextFeature>,
     colors: Vec<&'static str>,
     backgrounds: Vec<&'static str>,
@@ -650,6 +666,10 @@ struct Sent<'a> {
     images: Option<SentImages>,
     #[serde(skip_serializing_if = "Option::is_none")]
     attachments: Option<SentAttachments>,
+}
+
+fn is_html(format: &RichTextFormat) -> bool {
+    *format == RichTextFormat::Html
 }
 
 /// The limits of the images uploaded, as the module reads them.
@@ -737,6 +757,7 @@ pub struct RichTextEditor<S, T, V> {
     state: V,
     options: Options<S>,
     sanitizer: Option<Arc<dyn HtmlSanitizer>>,
+    markdown_sanitizer: Option<Arc<dyn MarkdownSanitizer>>,
     max_length: usize,
     label: Option<Cow<'static, str>>,
     placeholder: Option<Cow<'static, str>>,
@@ -763,6 +784,7 @@ where
             state,
             options: Arc::new(|_| RichTextEditorOptions::default()),
             sanitizer: None,
+            markdown_sanitizer: None,
             max_length: RICH_TEXT_EDITOR_MAX_LENGTH,
             label: None,
             placeholder: None,
@@ -804,6 +826,13 @@ impl<S, T, V> RichTextEditor<S, T, V> {
     /// options.
     pub fn sanitizer(mut self, sanitizer: impl HtmlSanitizer + 'static) -> Self {
         self.sanitizer = Some(Arc::new(sanitizer));
+        self
+    }
+
+    /// The same editor, whose Markdown `sanitizer` cleans, in place of the
+    /// [policy](RichTextEditorOptions::markdown_policy) of its options.
+    pub fn markdown_sanitizer(mut self, sanitizer: impl MarkdownSanitizer + 'static) -> Self {
+        self.markdown_sanitizer = Some(Arc::new(sanitizer));
         self
     }
 
@@ -933,14 +962,25 @@ where
     T: Lens<S, Target = String>,
     V: Lens<S, Target = RichTextState>,
 {
-    /// Cleans `html` and puts it, as the cleaning says, into the page state, and what the cleaning took away into
-    /// the editor's state.
-    fn clean_into(&self, options: &RichTextEditorOptions, html: &str, state: &mut S) -> Taken {
-        let cleaned = match &self.sanitizer {
-            Some(sanitizer) => sanitizer.clean(html),
-            None => options.policy().clean(html),
+    /// Cleans `text`, HTML or Markdown, and puts it, as the cleaning says, into the page state, and what the cleaning
+    /// took away into the editor's state.
+    fn clean_into(&self, options: &RichTextEditorOptions, text: &str, state: &mut S) -> Taken {
+        let (clean, report) = match (options.format, &self.sanitizer, &self.markdown_sanitizer) {
+            (RichTextFormat::Html, sanitizer, _) => {
+                let cleaned = match sanitizer {
+                    Some(sanitizer) => sanitizer.clean(text),
+                    None => options.policy().clean(text),
+                };
+                (cleaned.html.into_string(), cleaned.report)
+            }
+            (RichTextFormat::Markdown, _, sanitizer) => {
+                let cleaned = match sanitizer {
+                    Some(sanitizer) => sanitizer.clean(text),
+                    None => options.markdown_policy().clean(text),
+                };
+                (cleaned.markdown, cleaned.report)
+            }
         };
-        let report = cleaned.report;
         let taken = match options.cleaning {
             RichTextCleaning::Silent => Taken::Kept,
             _ if report.is_empty() => Taken::Kept,
@@ -948,7 +988,7 @@ where
             RichTextCleaning::Reject => Taken::Refused(report.clone()),
         };
         if !matches!(taken, Taken::Refused(_)) {
-            self.text.set(state, cleaned.html.into_string());
+            self.text.set(state, clean);
         }
         let silent = options.cleaning == RichTextCleaning::Silent;
         if !silent && !report.is_empty() {
@@ -977,7 +1017,7 @@ where
                 let before = self
                     .files
                     .as_ref()
-                    .map(|_| Addresses::of(&self.text.get(state).cloned().unwrap_or_default()));
+                    .map(|_| Addresses::of(&self.text.get(state).cloned().unwrap_or_default(), options.format));
                 taken = self.clean_into(&options, &text, state);
                 if let Some(before) = before
                     && !matches!(taken, Taken::Refused(_))
@@ -1016,11 +1056,12 @@ where
         let (Some(files), Some(text)) = (&self.files, self.text.get(state)) else {
             return;
         };
-        let after = Addresses::of(text);
+        let after = Addresses::of(text, options.format);
         let Some(editor) = self.state.get_mut(state) else {
             return;
         };
         let uploads = &mut editor.uploads;
+        uploads.format = options.format;
         uploads.see(before);
         let images = uploads.images.changed(
             &before.images,
@@ -1079,6 +1120,7 @@ where
             .get_mut(state)
             .ok_or_else(|| Error::new(ErrorKind::Internal, "the state of the rich text editor is not there"))?;
         let (mut images, mut attachments) = (Vec::new(), Vec::new());
+        editor.uploads.format = options.format;
         for (each, grant) in told.iter().zip(&grants) {
             let known = if grant.attachment {
                 &mut editor.uploads.attachments
@@ -1156,7 +1198,10 @@ where
                 self.resize(state, cx)?;
                 &self.on_change
             }
-            FOCUS_EVENT => &self.on_focus,
+            FOCUS_EVENT => {
+                cx.keep_page();
+                &self.on_focus
+            }
             UPLOADED_EVENT => {
                 self.uploaded(state, cx)?;
                 return Ok(true);
@@ -1200,7 +1245,7 @@ where
     /// The store of the images the user uploads into now, the editor writable with the feature image.
     fn image_store(&self, options: &RichTextEditorOptions) -> Option<&dyn super::RichTextImageStore> {
         let files = self.files.as_ref()?;
-        (options.takes_text() && options.features.contains(&RichTextFeature::Image))
+        (options.takes_text() && options.holds(RichTextFeature::Image))
             .then(|| files.image_store())
             .flatten()
     }
@@ -1208,7 +1253,7 @@ where
     /// The store of the files the user attaches into now, the editor writable with the feature attachment.
     fn attachment_store(&self, options: &RichTextEditorOptions) -> Option<&dyn super::RichTextAttachmentStore> {
         let files = self.files.as_ref()?;
-        (options.takes_text() && options.features.contains(&RichTextFeature::Attachment))
+        (options.takes_text() && options.holds(RichTextFeature::Attachment))
             .then(|| files.attachment_store())
             .flatten()
     }
@@ -2040,7 +2085,7 @@ where
         } else {
             None
         };
-        let task = if options.features.contains(&RichTextFeature::TaskList) {
+        let task = if options.holds(RichTextFeature::TaskList) {
             Some(cx.text_with("antilia-rich-text-editor-task", &Args::new().with("task", "{0}"))?)
         } else {
             None
@@ -2108,7 +2153,13 @@ where
             scaling: images.as_ref().is_some_and(|images| images.scaling),
         };
         let sent = Sent {
-            features: options.features.iter().copied().collect(),
+            format: options.format,
+            features: options
+                .features
+                .iter()
+                .copied()
+                .filter(|feature| options.holds(*feature))
+                .collect(),
             colors: options.colors.iter().map(|color| color.class()).collect(),
             backgrounds: options.backgrounds.iter().map(|color| color.class()).collect(),
             other_sites: options.images_from_other_sites,
@@ -2374,7 +2425,7 @@ where
             let before = self
                 .files
                 .as_ref()
-                .map(|_| Addresses::of(&self.text.get(state).cloned().unwrap_or_default()));
+                .map(|_| Addresses::of(&self.text.get(state).cloned().unwrap_or_default(), options.format));
             match self.clean_into(&options, html, state) {
                 Taken::Refused(report) => Err(ValidationError::new(REJECTED_TEXT).with("names", report.to_string())),
                 _ => {

@@ -109,6 +109,7 @@ dependencies = [
  "tokio",
  "tower-service",
  "tracing",
+ "web_atoms",
  "zip",
 ]
 

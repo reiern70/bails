@@ -48,6 +48,20 @@
 </details>
 </div>
 </section>
+<section bails:id="notes_case">
+<form bails:id="notes_form" class="rich-text-demo__editor">
+<label for="rich-text-notes-text" class="rich-text-demo__name"><bails:message key="notes-label">Notes</bails:message></label>
+<div bails:id="editor" id="rich-text-notes"></div>
+<div class="rich-text-demo__actions">
+<button type="submit" bails:id="save" class="ant-button ant-button--primary ant-button--small"><bails:message key="save">Save</bails:message></button>
+<span bails:id="status" class="rich-text-demo__heard" role="status">Format the notes as you like: the server keeps them as Markdown.</span>
+</div>
+</form>
+<div bails:id="kept" class="rich-text-demo__saved">
+<h3 class="rich-text-demo__subtitle"><bails:message key="markdown-kept">The Markdown the server keeps</bails:message></h3>
+<pre class="rich-text-demo__markdown"><code bails:id="markdown">The Markdown the server keeps.</code></pre>
+</div>
+</section>
 <section bails:id="cleaning_case">
 <p class="rich-text-demo__status"><bails:message key="cleaning-explanation">HTML from anywhere, cleaned.</bails:message></p>
 <form bails:id="cleaning_form" class="rich-text-demo__editor">
@@ -91,6 +105,8 @@
 <p class="rich-text-demo__status"><bails:message key="view-explanation">The texts of the cases as last saved.</bails:message></p>
 <h3 class="rich-text-demo__subtitle"><bails:message key="article_case">An article in HTML</bails:message></h3>
 <div bails:id="article_view" class="rich-text-demo__view"></div>
+<h3 class="rich-text-demo__subtitle"><bails:message key="notes_case">Notes in Markdown</bails:message></h3>
+<div bails:id="notes_view" class="rich-text-demo__view rich-text-demo__notes-view"></div>
 </section>
 </div>
 </div>

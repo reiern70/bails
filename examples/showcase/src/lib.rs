@@ -295,6 +295,8 @@ pub struct Kept {
     pub samples: KeptSamples,
     /// The rich text editor page's article, as the user left it.
     pub article: Option<KeptArticle>,
+    /// The rich text editor page's notes in Markdown, as the user left them.
+    pub markdown_notes: Option<KeptArticle>,
     /// The code editor page's notes in Markdown, and how they show.
     pub notes: Option<KeptNotes>,
     /// The code editor page's settings in JSON, and how they are saved.

@@ -125,6 +125,7 @@ declare module 'tiptap' {
 			element: Element;
 			extensions: Extensionish[];
 			content: string;
+			contentType: 'html' | 'markdown';
 			editable: boolean;
 			injectCSS: boolean;
 			editorProps: Record<string, unknown>;
@@ -138,6 +139,7 @@ declare module 'tiptap' {
 		readonly isFocused: boolean;
 		readonly storage: Record<string, { characters?: () => number; words?: () => number }>;
 		getHTML(): string;
+		getMarkdown(): string;
 		chain(): Chain;
 		can(): { chain(): Chain };
 		isActive(name: string | Attributes, attributes?: Attributes): boolean;
@@ -190,6 +192,7 @@ declare module 'tiptap' {
 	const Gapcursor: Configurable;
 	const HardBreak: Configurable;
 	const Heading: Configurable;
+	const Markdown: Configurable;
 	const HorizontalRule: Configurable;
 	const ImageNode: Configurable;
 	const Italic: Configurable;
