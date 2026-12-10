@@ -3,7 +3,8 @@
 use axum::Router;
 use bails::Mode;
 use bails_axum::RouterExt;
-use bails_browser_tests::{Browser, Server, Tab, by_id, by_path, saved};
+use bails_browser_tests::{Browser, Server, Tab, by_id, by_path, eventually, saved};
+use chromiumoxide::page::ScreenshotParams;
 
 use crate::file_fields::{PNG, choose as chosen};
 
@@ -1293,6 +1294,277 @@ async fn the_bean_grids_floating_panel_shows_over_the_page_or_the_table_takes_th
     // The close link closes it, and the server follows.
     tab.click(&format!("{window} a.antilia-floating-panel-close")).await;
     tab.wait_for(&format!("!({})", floating("user_dialog"))).await;
+    assert!(browser.take_violations().is_empty());
+}
+
+/// The grids that should look and behave alike (#543), by name, page and markup id of their table: the JSON grid, whose
+/// rows the page fills from JSON, and the bean grid, whose rows the server renders.
+const TWIN_GRIDS: [(&str, &str, &str); 2] = [
+    ("json", "/dynamic-data-table", "bails-users:table"),
+    ("bean", "/bean-dynamic-data-table", "bails-grid:table"),
+];
+
+/// What the grid of the page shows, as a script whose value is a string: its rows by number and key, those selected
+/// marked, its sorting, navigation, selection bar, rows per page, disabled actions, column chooser and the element of
+/// it the focus is on. The column chooser leaves out the JSON grid's progress, which the server pushes, a column of
+/// its own (#541).
+const GRID_SEEN: &str = r#"(() => {
+    const table = document.querySelector('table[data-antilia-table]');
+    const text = (element) => element.innerText.replace(/\s+/g, ' ').trim();
+    const menu = table.querySelector('.ant-data-table-column-chooser-menu');
+    const outside = (element) => element.contains(menu)
+        ? text(element).replace(text(menu), ' ').replace(/\s+/g, ' ').trim()
+        : text(element);
+    const box = table.querySelector('.ant-data-table-select-page');
+    const focused = document.activeElement;
+    return JSON.stringify({
+        rows: [...table.querySelectorAll('tr[data-key]')].map((row) =>
+            `${row.dataset.number}:${row.dataset.key}${row.querySelector('input[type=checkbox]')?.checked ? '+' : ''}`)
+            .join(' '),
+        sorted: [...table.querySelectorAll('th[aria-sort]')]
+            .map((th) => `${th.dataset.dtColumnId} ${th.getAttribute('aria-sort')}`).join(),
+        navigation: [...table.querySelectorAll('.ant-data-table-navigation')].map(outside),
+        selection: [...table.querySelectorAll('.ant-data-table-selection-toolbar')].map(text),
+        page: box ? `${box.checked}${box.indeterminate ? ' indeterminate' : ''}` : 'none',
+        perPage: [...table.querySelectorAll('select[data-dt-action="_antilia-rows-per-page"]')]
+            .map((select) => select.value),
+        disabled: [...table.querySelectorAll('[data-dt-action]')]
+            .filter((action) => action.matches(':disabled, [aria-disabled="true"], .ant-data-table-action-disabled'))
+            .map((action) => action.dataset.dtAction).join(),
+        chooser: table.querySelector('details.ant-data-table-column-chooser')?.open ?? null,
+        columns: [...table.querySelectorAll('.ant-data-table-column-chooser-column:not([data-dt-column="progress"])')]
+            .map((column) => `${column.lastElementChild.textContent} ${column.getAttribute('aria-pressed')}`).join(),
+        focus: focused && table.contains(focused)
+            ? [focused.tagName.toLowerCase(), focused.type, focused.dataset.dtAction, focused.getAttribute('aria-label'),
+               focused.closest('tr[data-key]')?.dataset.number, focused.closest('th')?.dataset.dtColumnId]
+                .filter(Boolean).join(' ')
+            : 'outside the table',
+    });
+})()"#;
+
+/// Marks what the grid shows before a step, for [`grid_after`].
+async fn grid_before(tab: &Tab) {
+    tab.run(&format!("window.gridBefore = {GRID_SEEN}; window.gridSame = 0"))
+        .await;
+}
+
+/// What the grid shows once it changed from before the step `step`, no request waits for the server and it stayed so
+/// for a few looks.
+async fn grid_after(tab: &Tab, step: &str) -> String {
+    let script = format!(
+        "(() => {{ const seen = {GRID_SEEN}; \
+         window.gridSame = seen !== window.gridBefore && seen === window.gridLast && \
+         !document.documentElement.classList.contains('bails-busy') && !document.querySelector('[aria-busy=\"true\"]') \
+         ? window.gridSame + 1 : 0; \
+         window.gridLast = seen; return [window.gridSame >= 5, seen]; }})()"
+    );
+    let last = std::sync::Mutex::new(String::new());
+    eventually(
+        &format!("the grid after {step}"),
+        || async {
+            let (settled, seen) = tab.eval::<(bool, String)>(&script).await;
+            *last.lock().unwrap() = seen.clone();
+            settled.then_some(seen)
+        },
+        || format!("it showed {}", last.lock().unwrap()),
+    )
+    .await
+}
+
+/// The steps done on a grid, by name, with what the grid showed after each.
+type GridSteps = Vec<(&'static str, String)>;
+
+/// Keeps what the grid shows after the step `step`, once it did (see [`grid_after`]).
+async fn grid_done(tab: &Tab, steps: &mut GridSteps, step: &'static str) {
+    let seen = grid_after(tab, step).await;
+    steps.push((step, seen));
+}
+
+async fn focus(tab: &Tab, selector: &str) {
+    tab.run(&format!("document.querySelector({selector:?}).focus()")).await;
+}
+
+/// The same steps on the grid in `tab`, whose table's markup id is `table`, with the mouse and with the keys, and what
+/// the grid showed after each.
+async fn grid_steps(tab: &Tab, table: &str) -> GridSteps {
+    let mut steps = GridSteps::new();
+
+    // The users other tests add have no z in their names: the counts stay while those tests run.
+    tab.type_into(&format!("{} input[type='search']", by_id(table)), "z")
+        .await;
+    grid_before(tab).await;
+    tab.press("Enter").await;
+    grid_done(tab, &mut steps, "a search").await;
+
+    grid_before(tab).await;
+    choose_in(tab, &format!("{table}-rows-top"), "50").await;
+    grid_done(tab, &mut steps, "50 rows a page").await;
+
+    for (step, element) in [
+        ("the next page", "[data-dt-action='_bails-next']"),
+        ("the last page", "[data-dt-action='_bails-last']"),
+        ("the second page", "[data-dt-action='_antilia-page:1']"),
+        ("the first page", "[data-dt-action='_bails-first']"),
+        ("sorted by birth", "[data-dt-action='_bails-sort:born']"),
+        (
+            "sorted by birth, the youngest first",
+            "[data-dt-action='_bails-sort:born']",
+        ),
+        ("every row of the page selected", ".ant-data-table-select-page"),
+        (
+            "every row selected from the navigation",
+            ".ant-data-table-selection-toolbar a",
+        ),
+    ] {
+        grid_before(tab).await;
+        tab.click(element).await;
+        grid_done(tab, &mut steps, step).await;
+    }
+
+    for (step, element, key) in [
+        (
+            "a row unselected by Space",
+            ".ant-data-table-rows tr[data-key] input[type='checkbox']",
+            " ",
+        ),
+        ("the next page by Enter", "[data-dt-action='_bails-next']", "Enter"),
+        (
+            "sorted by last name by Enter",
+            "a.ant-data-table-sort[data-dt-action='_bails-sort:last_name']",
+            "Enter",
+        ),
+    ] {
+        focus(tab, element).await;
+        grid_before(tab).await;
+        tab.press(key).await;
+        grid_done(tab, &mut steps, step).await;
+    }
+
+    let toggle = by_id(&format!("{table}-rows-top-control-toggle"));
+    focus(tab, &toggle).await;
+    tab.press("ArrowDown").await;
+    tab.wait_for(&format!(
+        "document.querySelector({toggle:?}).getAttribute('aria-expanded') === 'true'"
+    ))
+    .await;
+    tab.press("ArrowDown").await;
+    grid_before(tab).await;
+    tab.press("Enter").await;
+    grid_done(tab, &mut steps, "100 rows a page by the arrows and Enter").await;
+
+    let chooser = "details.ant-data-table-column-chooser";
+    focus(tab, &format!("{chooser} > summary")).await;
+    tab.press("Enter").await;
+    tab.wait_for(&format!("document.querySelector('{chooser}').open")).await;
+    steps.push(("the column chooser opened by Enter", tab.eval(GRID_SEEN).await));
+    tab.press("Escape").await;
+    tab.wait_for(&format!("!document.querySelector('{chooser}').open"))
+        .await;
+    steps.push(("the column chooser closed by Escape", tab.eval(GRID_SEEN).await));
+    steps
+}
+
+/// How the grid of the page looks, as a script whose value is a string: the colors, fonts and spacing of its
+/// navigation, headers, rows, the first selected, footer and selection count, and where its actions are. The heights of
+/// the rows are left out, as the JSON grid's progress, a column of its own (#541), leaves the others narrower.
+const GRID_LOOK: &str = r#"(() => {
+    const table = document.querySelector('table[data-antilia-table]');
+    const box = (element) => element.getBoundingClientRect();
+    const look = (selector, properties) => {
+        const element = table.querySelector(selector);
+        if (!element) {
+            return `${selector}: none`;
+        }
+        const style = getComputedStyle(element);
+        return `${selector}: ` + properties.map((property) => property === 'height'
+            ? Math.round(box(element).height)
+            : style.getPropertyValue(property)).join(' / ');
+    };
+    const colors = ['color', 'background-color', 'border-bottom-color', 'border-bottom-width', 'font-family',
+        'font-size', 'font-weight'];
+    const spacing = ['padding-top', 'padding-left'];
+    const header = table.querySelector('tr.ant-data-table-headers > th:last-child');
+    const title = header.querySelector('.ant-data-table-sort-title');
+    const buttons = [...table.querySelectorAll('.ant-data-table-rows tr[data-key]:nth-child(2) a.ant-button')];
+    return [
+        look('.ant-data-table-navigation', [...colors, ...spacing, 'height']),
+        look('.ant-data-table-navigation input[type="search"]', [...colors, ...spacing, 'height']),
+        look('.ant-data-table-navigation .antilia-dropdown-toggle', [...colors, ...spacing, 'height']),
+        look('.ant-data-table-navigation .navigator a', colors),
+        look('.ant-data-table-navigation .ant-data-table-action', [...colors, ...spacing, 'height']),
+        look('.ant-data-table-selection-count', colors),
+        look('tr.ant-data-table-headers > th[data-dt-column-id="first_name"]', [...colors, ...spacing, 'height']),
+        look('tr.ant-data-table-headers > th[data-dt-column-id="first_name"] a.ant-data-table-sort', colors),
+        look('.ant-data-table-rows tr[data-key]:nth-child(1)', ['background-color']),
+        look('.ant-data-table-rows tr[data-key]:nth-child(1) > td:nth-child(4)', [...colors, ...spacing]),
+        look('.ant-data-table-rows tr[data-key]:nth-child(2)', ['background-color']),
+        look('.ant-data-table-rows tr[data-key]:nth-child(2) > td:nth-child(4)', [...colors, ...spacing]),
+        look('.ant-data-table-rows tr[data-key]:nth-child(2) > td:nth-child(7)', ['white-space', 'text-align']),
+        look('.ant-data-table-rows tr[data-key]:nth-child(2) a.ant-button', [...colors, ...spacing, 'height']),
+        look('tr.ant-data-table-footer > td:nth-child(4)', [...colors, ...spacing, 'height']),
+        `the actions' header: ${title.textContent}, ${Math.round(box(header).right - box(title).right)} px from its \
+right, ${header.querySelector('.antilia-col-resizer') ? 'resized' : 'not resized'}`,
+        `the actions: ${buttons.map((button) => button.textContent).join(' and ')}, on \
+${new Set(buttons.map((button) => Math.round(box(button).top))).size} line, \
+to the ${getComputedStyle(buttons[0].parentElement).textAlign}`,
+    ].join('\n');
+})()"#;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_bean_grid_does_and_looks_as_the_json_grid_in_light_and_dark() {
+    let server = Server::start(Router::new().bails(showcase::app(Mode::Development))).await;
+    let browser = Browser::launch().await;
+
+    let mut done = Vec::new();
+    for (_, path, table) in TWIN_GRIDS {
+        let tab = browser.open(&server.url(path)).await;
+        started(&tab).await;
+        done.push(grid_steps(&tab, table).await);
+    }
+    for ((step, json), (_, bean)) in done[0].iter().zip(&done[1]) {
+        assert_eq!(
+            bean, json,
+            "after {step}, the bean grid shows otherwise than the JSON grid"
+        );
+    }
+
+    // Each grid with its first row selected, in a light theme and in the dark one, saved as a picture of its page.
+    let pictures = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("twin-grids");
+    std::fs::create_dir_all(&pictures).expect("a folder for the pictures");
+    for (theme, choice, class) in [("light", "Default", "default"), ("dark", "Dark", "dark")] {
+        let mut looks = Vec::new();
+        for (grid, path, _) in TWIN_GRIDS {
+            let tab = browser.open(&server.url(path)).await;
+            started(&tab).await;
+            // The theme chosen on the first page is the site's, which the second takes.
+            if grid == "json" {
+                choose(&tab, "theme", choice).await;
+            }
+            tab.wait_for(&format!(
+                "document.documentElement.classList.contains('antilia-theme-{class}')"
+            ))
+            .await;
+            started(&tab).await;
+            grid_before(&tab).await;
+            tab.click(".ant-data-table-rows tr[data-key] input[type='checkbox']")
+                .await;
+            grid_after(&tab, "the first row selected").await;
+            // The mouse away from the rows, which it would light up.
+            tab.hover(&by_path("demo_title")).await;
+            let picture = tab
+                .page()
+                .screenshot(ScreenshotParams::builder().full_page(true).build())
+                .await
+                .expect("a picture of the page");
+            std::fs::write(pictures.join(format!("{grid}-{theme}.png")), picture).expect("the picture saved");
+            looks.push(tab.eval::<String>(GRID_LOOK).await);
+        }
+        assert_eq!(
+            looks[1], looks[0],
+            "in the {theme} theme, the bean grid looks otherwise than the JSON grid"
+        );
+    }
     assert!(browser.take_violations().is_empty());
 }
 

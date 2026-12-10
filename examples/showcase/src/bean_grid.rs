@@ -234,7 +234,10 @@ impl DataPage for BeanGridPage {
                             born: users_grid::born(0.0),
                             address: users_grid::address(0.0),
                             phones: users_grid::phones(0.0),
-                            actions: Column::new(fields!(User: id)).header("grid-actions").not_exported(),
+                            actions: Column::new(fields!(User: id))
+                                .header("grid-actions")
+                                .fixed_width()
+                                .not_exported(),
                             home_phone: users_grid::home_phone(0.0),
                             cell_phone: users_grid::cell_phone(0.0),
                             city: users_grid::city(0.0),
