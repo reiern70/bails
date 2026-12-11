@@ -32,9 +32,11 @@
 //! [`on_update`](bails::ComponentExt::on_update) take it as from any `<select>`. Without scripts the `<select>` is the
 //! field.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::future::ready;
 
+use bails::asset::Asset;
 use bails::form::{ChoiceRenderer, DisplayChoices, Field, FormPart, ValidationError};
 use bails::markup::{Element, ElementKind};
 use bails::{
@@ -92,6 +94,43 @@ impl PaletteMatch {
             Self::Anywhere => "anywhere",
             Self::End => "end",
             Self::Words => "words",
+        }
+    }
+}
+
+/// A matcher of one's own for a palette's filter: the module `module` puts a function `(label, text)`, which gives back
+/// the ranges `[from, to]` of the label that match or `null`, into `window.antiliaPaletteMatchers`, a `Map` by `name`,
+/// and dispatches `antilia-palette-matchers` on the document; the application serves it, as a template's asset or by
+/// [`AppBuilder::asset`](bails::AppBuilder::asset).
+#[derive(Clone)]
+pub struct PaletteMatcher {
+    name: Cow<'static, str>,
+    module: &'static Asset,
+}
+
+impl PaletteMatcher {
+    /// The matcher named `name`, ASCII letters, digits, `_` and `-`, a letter first, at most 64, which `module` gives.
+    pub fn new(name: impl Into<Cow<'static, str>>, module: &'static Asset) -> Self {
+        Self {
+            name: name.into(),
+            module,
+        }
+    }
+
+    fn checked(&self) -> Result<&str> {
+        let name = self.name.as_ref();
+        let valid = (1..=64).contains(&name.len())
+            && name.starts_with(|first: char| first.is_ascii_alphabetic())
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-');
+        if valid {
+            Ok(name)
+        } else {
+            Err(Error::new(
+                ErrorKind::Internal,
+                format!("a palette's matcher has no name `{name}`: ASCII letters, digits, _ and -, a letter first"),
+            ))
         }
     }
 }
@@ -225,6 +264,7 @@ pub struct Palette<L, M, R = DisplayChoices, D = NoneDisabled> {
     ordered: bool,
     numbered: bool,
     required: bool,
+    matcher: Option<PaletteMatcher>,
     configure: Configure<PaletteOptions>,
 }
 
@@ -240,6 +280,7 @@ impl<L, M> Palette<L, M> {
             ordered: false,
             numbered: false,
             required: false,
+            matcher: None,
             configure: None,
         }
     }
@@ -256,6 +297,7 @@ impl<L, M, R, D> Palette<L, M, R, D> {
             ordered: self.ordered,
             numbered: self.numbered,
             required: self.required,
+            matcher: self.matcher,
             configure: self.configure,
         }
     }
@@ -270,6 +312,7 @@ impl<L, M, R, D> Palette<L, M, R, D> {
             ordered: self.ordered,
             numbered: self.numbered,
             required: self.required,
+            matcher: self.matcher,
             configure: self.configure,
         }
     }
@@ -289,6 +332,12 @@ impl<L, M, R, D> Palette<L, M, R, D> {
     /// The same palette, which refuses no choice at all.
     pub fn required(mut self) -> Self {
         self.required = true;
+        self
+    }
+
+    /// The same palette, whose filter matches by `matcher`, whichever [`PaletteMatch`] the options say.
+    pub fn matcher(mut self, matcher: PaletteMatcher) -> Self {
+        self.matcher = Some(matcher);
         self
     }
 
@@ -380,7 +429,11 @@ where
         cx.set_attribute("class", &class);
         cx.set_attribute("id", &id);
         cx.set_flag(HOST);
-        cx.set_attribute("data-match", options.matches.name());
+        let matches = match &self.matcher {
+            Some(matcher) => matcher.checked()?,
+            None => options.matches.name(),
+        };
+        cx.set_attribute("data-match", matches);
         cx.set_attribute(
             "data-page-size",
             &options.page_size.unwrap_or(PAGE_SIZE).min(MAX_PAGE_SIZE).to_string(),
@@ -460,6 +513,9 @@ where
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
         head.script(modules::PALETTE_JS.url());
         head.script(modules::SCROLLBAR_JS.url());
+        if let Some(matcher) = &self.matcher {
+            head.script(matcher.module.url());
+        }
         for style in [
             &assets::THEMES_CSS,
             &assets::LOOK_CSS,
