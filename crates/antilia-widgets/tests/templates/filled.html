@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<html>
+<head><title>Contacts, whose rows fill a class, links and the clipboard's text</title></head>
+<body>
+<table bails:id="contacts">
+  <td bails:id="name" class="name">{{name}}</td>
+  <td bails:id="contact"><a class="mail" href="mailto:{{email}}">{{email}}</a> <a class="status" data-dt-class="status" href="{{page}}">Page</a> <span data-antilia-copy="{{phone}}"><span>{{phone}}</span><template><span class="antilia-clipboard-copied" aria-hidden="true"></span></template></span></td>
+</table>
+</body>
+</html>

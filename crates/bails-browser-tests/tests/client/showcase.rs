@@ -1,5 +1,7 @@
 //! The showcase (#449) in a browser.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use axum::Router;
 use bails::Mode;
 use bails_axum::RouterExt;
@@ -19,6 +21,32 @@ async fn page(path: &str) -> (Server, Browser, Tab) {
     let tab = browser.open(&server.url(path)).await;
     started(&tab).await;
     (server, browser, tab)
+}
+
+/// The resumable uploads' page over a store of its own, since the store's limit counts what every run left in it.
+async fn uploads_page() -> (Server, Browser, Tab, Scratch) {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let folder = std::env::temp_dir().join(format!(
+        "bails-browser-uploads-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let folder = Scratch(folder);
+    let app = showcase::app_keeping_uploads(Mode::Development, &folder.0);
+    let server = Server::start(Router::new().bails(app)).await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/resumable-upload")).await;
+    started(&tab).await;
+    (server, browser, tab, folder)
+}
+
+/// A folder removed when dropped.
+struct Scratch(std::path::PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// Waits until the widgets started and the veil over the page loading is lifted (#420).
@@ -773,7 +801,7 @@ async fn while_uploading_the_guard_stops_a_request_lets_the_bypassing_one_go_and
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn a_file_sent_in_chunks_is_received_with_its_sha256() {
-    let (_server, browser, tab) = page("/resumable-upload").await;
+    let (_server, browser, tab, _uploads) = uploads_page().await;
 
     tab.run(&format!(
         "(() => {{
@@ -797,7 +825,7 @@ async fn a_file_sent_in_chunks_is_received_with_its_sha256() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn two_files_go_at_once_and_those_unfinished_are_listed_after_a_reload_and_discarded() {
-    let (_server, browser, tab) = page("/resumable-upload").await;
+    let (_server, browser, tab, _uploads) = uploads_page().await;
     crate::uploads::throttle(&tab, Some(100_000.0)).await;
 
     tab.run(&format!(
@@ -1109,29 +1137,34 @@ async fn the_json_grid_chooses_its_rows_selects_every_user_and_lays_out_its_body
     .await;
 
     choose_in(&tab, "bails-users:table-rows-top", "50").await;
-    tab.wait_for(
+    // A click before the call is done may be taken by the veil, so each wait before one is for IDLE too.
+    tab.wait_for(&format!(
         "document.body.textContent.includes('Showing 1 to 50 of') && \
-         document.querySelectorAll('tr[data-key]').length === 50",
-    )
+         document.querySelectorAll('tr[data-key]').length === 50 && {IDLE}"
+    ))
     .await;
     tab.click(".ant-data-table-select-page").await;
-    tab.wait_for("document.querySelector('.ant-data-table-selection-toolbar a')?.textContent.startsWith('Select all')")
-        .await;
+    tab.wait_for(&format!(
+        "document.querySelector('.ant-data-table-selection-toolbar a')?.textContent.startsWith('Select all') && {IDLE}"
+    ))
+    .await;
     tab.click(".ant-data-table-selection-toolbar a").await;
-    tab.wait_for(
+    tab.wait_for(&format!(
         "document.body.textContent.includes('rows are selected.') && \
-         document.querySelector('.ant-data-table-selection-count')?.textContent.includes(' selected')",
-    )
+         document.querySelector('.ant-data-table-selection-count')?.textContent.includes(' selected') && {IDLE}"
+    ))
     .await;
 
     choose_in(&tab, "grid-option-navigation", "both").await;
-    tab.wait_for("document.querySelectorAll('.ant-data-table-page-size').length === 2")
-        .await;
+    tab.wait_for(&format!(
+        "document.querySelectorAll('.ant-data-table-page-size').length === 2 && {IDLE}"
+    ))
+    .await;
     choose_in(&tab, "grid-option-unit", "percent of the parent").await;
     tab.wait_for(&format!(
         "{body}.getAttribute('data-dt-body-height') === '100%' && \
          document.querySelector('#grid-option-body_height').value === '100' && \
-         document.querySelector('.ant-dataview-sized').getBoundingClientRect().height === 600"
+         document.querySelector('.ant-dataview-sized').getBoundingClientRect().height === 600 && {IDLE}"
     ))
     .await;
     tab.click("[data-dt-action='slow']").await;
@@ -1809,17 +1842,26 @@ async fn a_table_is_measured_again_once_what_holds_it_changes_its_width() {
     assert!(browser.take_violations().is_empty());
 }
 
+/// The check box of the row of the country `code` in the master.
+fn country_box(code: &str) -> String {
+    format!("[id='bails-tables:countries-row-{code}'] input[type=checkbox]")
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_master_shows_a_countrys_users_and_the_tables_go_side_by_side() {
     let (_server, browser, tab) = page("/master-detail").await;
-    tab.click("[data-dt-action='choose'][aria-label='Show the users in Japan']")
+    let title = "document.querySelectorAll('.master-detail__title')[1].textContent";
+    let checked = "document.querySelectorAll('.ant-data-table-selection input:checked').length";
+    tab.click(&country_box("CA")).await;
+    tab.wait_for(&format!("{title} === 'Users in Canada' && {checked} === 1"))
         .await;
-    tab.wait_for(
-        "document.querySelectorAll('.master-detail__title')[1].textContent === 'Users in Japan' && \
-         document.querySelector(\"[aria-label='Show the users in Japan']\").getAttribute('aria-pressed') === 'true'",
-    )
-    .await;
+    tab.click(&country_box("JP")).await;
+    tab.wait_for(&format!("{title} === 'Users in Japan' && {checked} === 1"))
+        .await;
+    tab.click(&country_box("JP")).await;
+    tab.wait_for(&format!("{title} === 'All users' && {checked} === 0"))
+        .await;
     choose(&tab, "options:layout", "side by side").await;
     tab.wait_for("document.getElementById('bails-tables').classList.contains('master-detail--sideBySide')")
         .await;
@@ -1841,8 +1883,7 @@ async fn the_master_and_detail_show_their_rows_320_pixels_high_under_their_navig
         .await;
     }
     let users = "document.getElementById('bails-tables:users')";
-    tab.click("[data-dt-action='choose'][aria-label='Show the users in Japan']")
-        .await;
+    tab.click(&country_box("JP")).await;
     tab.wait_for(&format!(
         "document.querySelectorAll('.master-detail__title')[1].textContent === 'Users in Japan' && \
          {users}.querySelector('.ant-data-table-body').getBoundingClientRect().height === 320"

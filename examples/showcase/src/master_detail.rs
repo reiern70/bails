@@ -4,7 +4,9 @@
 
 use antilia_widgets::Dropdown;
 use antilia_widgets::fields;
-use antilia_widgets::table::{AntiliaTable, BodyHeight, Column, Place, Reading, Resizing, TableData, TableState};
+use antilia_widgets::table::{
+    AntiliaTable, BodyHeight, Column, Place, Reading, Resizing, Selection, TableData, TableState,
+};
 use bails::data::{DataProvider, Query};
 use bails::{
     Args, Component, ComponentExt, Constant, Container, DataPage, EventContext, Form, InState, Keyed, Label, Loaded,
@@ -162,13 +164,18 @@ impl DataProvider for Residents {
 }
 
 impl MasterDetail {
-    /// Shows the users of `country`, or all of them when it was the one chosen.
+    /// Selects `country`, or none when it was the one chosen: what its link does without JavaScript.
     fn choose(&mut self, country: &Country, cx: &mut EventContext<'_>) {
-        let chosen = if country.chosen {
-            String::new()
-        } else {
-            country.code.clone()
-        };
+        self.countries.clear_selection();
+        if !country.chosen {
+            self.countries.select(&country.code);
+        }
+        self.show_selected(cx);
+    }
+
+    /// Shows the users of the country selected, or all of them when none is.
+    fn show_selected(&mut self, cx: &mut EventContext<'_>) {
+        let chosen = self.countries.selected().first().cloned().unwrap_or_default();
         self.users.set_filter(chosen);
         self.users.set_page(0);
         cx.add("tables");
@@ -258,11 +265,12 @@ impl DataPage for MasterDetailPage {
                     &page.data().countries
                 })
                 .columns(master_detail_view::tables::Countries {
-                    choose: Column::new(fields!(Country: chosen, show)).header("master-detail-choose"),
-                    name: Column::new(fields!(Country: name)).header("master-detail-country"),
+                    name: Column::new(fields!(Country: name, chosen, show)).header("master-detail-country"),
                     code: Column::new(fields!(Country: code)).header("master-detail-code"),
                     users: Column::new(fields!(Country: users)).header("master-detail-count"),
                 })
+                .selection(Selection::One)
+                .on_selection(|page: &mut View, cx| page.show_selected(cx))
                 .action("choose", |page: &mut View, country: &Country, cx| {
                     page.choose(country, cx)
                 })

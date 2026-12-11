@@ -429,28 +429,157 @@ fn closing(tokens: &[Token<'_>], from: usize, tag: &str) -> (Option<usize>, Stri
     (None, String::new())
 }
 
+/// The attribute of an element naming the path of the row's value it takes as a class.
+const CLASS_FIELD: &str = "data-dt-class";
+
+/// The most characters of the clipboard's text a row fills, as Advanced Widgets cuts its texts.
+const TEXT_MOST: usize = 1000;
+
 /// Fills `template` as Advanced Widgets' templates are filled: `{{path}}` is the value at the dotted `path` of `data`,
 /// escaped, `{{{path}}}` the value as it is, a path that starts with `@` one of `meta`'s, as `{{@number}}`, and nothing
-/// for a value that is not there or null.
+/// for a value that is not there or null. Nothing in a `<template>` is filled; a filled `href` is kept only as a
+/// `mailto:` or `tel:` link or one relative to the page; a class takes a row's value, of a placeholder or of the path
+/// `data-dt-class` names, only as a plain token; and the clipboard's `data-antilia-copy` is cut as Advanced Widgets
+/// cuts its texts.
 pub(crate) fn fill(template: &str, data: &Value, meta: &Value) -> String {
     let mut out = String::with_capacity(template.len());
+    if !template.contains("{{") && !template.contains(CLASS_FIELD) {
+        out.push_str(template);
+        return out;
+    }
+    let mut kept = 0usize;
+    for token in tokens(template) {
+        match token {
+            Token::Text(text) if kept == 0 => fill_text(text, data, meta, &mut out),
+            Token::Text(raw) => out.push_str(raw),
+            Token::End { raw, tag } => {
+                if tag == "template" {
+                    kept = kept.saturating_sub(1);
+                }
+                out.push_str(raw);
+            }
+            Token::Start {
+                raw,
+                tag,
+                attributes,
+                self_closing,
+            } => {
+                if kept > 0 {
+                    out.push_str(raw);
+                } else if attributes.iter().any(is_checked) {
+                    fill_tag(&tag, &attributes, self_closing, data, meta, &mut out);
+                } else {
+                    fill_text(raw, data, meta, &mut out);
+                }
+                if tag == "template" && !self_closing {
+                    kept += 1;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Whether the tag of `attribute` is written anew as it is filled: a filled `href`, `class` or `data-antilia-copy`, or
+/// `data-dt-class`.
+fn is_checked(attribute: &Attribute) -> bool {
+    let filled = attribute.value.as_ref().is_some_and(|(_, value)| value.contains("{{"));
+    attribute.name == CLASS_FIELD
+        || (filled && matches!(attribute.name.as_str(), "href" | "class" | "data-antilia-copy"))
+}
+
+/// Writes the start tag `tag` with its `attributes` filled, as [`fill`] says.
+fn fill_tag(tag: &str, attributes: &[Attribute], self_closing: bool, data: &Value, meta: &Value, out: &mut String) {
+    let added = attributes
+        .iter()
+        .find(|attribute| attribute.name == CLASS_FIELD)
+        .and_then(|attribute| attribute.value.as_ref())
+        .and_then(|(_, path)| value_at(path, data, meta))
+        .and_then(class_of);
+    let mut classed = false;
+    out.push('<');
+    out.push_str(tag);
+    for attribute in attributes {
+        let name = attribute.name.as_str();
+        let Some((quote, value)) = &attribute.value else {
+            out.push(' ');
+            out.push_str(name);
+            continue;
+        };
+        let mut filled = String::new();
+        let placeholders = value.contains("{{");
+        match name {
+            "href" if placeholders => {
+                fill_text(value, data, meta, &mut filled);
+                match decoded(&filled).filter(|url| is_link(url)) {
+                    Some(url) => {
+                        filled.clear();
+                        escape(&url, &mut filled);
+                    }
+                    None => continue,
+                }
+            }
+            "data-antilia-copy" if placeholders => {
+                fill_text(value, data, meta, &mut filled);
+                if let Some(text) = decoded(&filled) {
+                    filled.clear();
+                    escape(&text.chars().take(TEXT_MOST).collect::<String>(), &mut filled);
+                }
+            }
+            "class" if placeholders || added.is_some() => {
+                classed = true;
+                let mut classes = String::new();
+                fill_with(value, data, meta, &mut classes, |value, _, out| {
+                    if let Some(class) = class_of(value) {
+                        out.push_str(&class);
+                    }
+                });
+                if let Some(added) = &added {
+                    classes.push(' ');
+                    classes.push_str(added);
+                }
+                filled = classes.split_ascii_whitespace().collect::<Vec<_>>().join(" ");
+                if filled.is_empty() {
+                    continue;
+                }
+            }
+            _ => fill_text(value, data, meta, &mut filled),
+        }
+        out.push(' ');
+        out.push_str(name);
+        out.push('=');
+        out.push(*quote);
+        out.push_str(&filled);
+        out.push(*quote);
+    }
+    if !classed && let Some(added) = added {
+        push_attribute(out, "class", &added);
+    }
+    out.push_str(if self_closing { "/>" } else { ">" });
+}
+
+/// Fills the placeholders of `template` into `out`, escaped but for `{{{path}}}`.
+fn fill_text(template: &str, data: &Value, meta: &Value, out: &mut String) {
+    fill_with(template, data, meta, out, |value, raw, out| {
+        let text = js_string(value);
+        if raw {
+            out.push_str(&text);
+        } else {
+            escape(&text, out);
+        }
+    });
+}
+
+/// Writes `template` into `out` with each placeholder's value, not null, written by `put`, told whether it is raw.
+fn fill_with(template: &str, data: &Value, meta: &Value, out: &mut String, put: impl Fn(&Value, bool, &mut String)) {
     let mut rest = template;
     while let Some(at) = rest.find("{{") {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
         match placeholder(rest) {
             Some((path, raw, length)) => {
-                let value = match path.strip_prefix('@') {
-                    Some(path) => lookup(meta, path),
-                    None => lookup(data, path),
-                };
-                if let Some(value) = value.filter(|value| !value.is_null()) {
-                    let text = js_string(value);
-                    if raw {
-                        out.push_str(&text);
-                    } else {
-                        escape(&text, &mut out);
-                    }
+                if let Some(value) = value_at(path, data, meta) {
+                    put(value, raw, out);
                 }
                 rest = &rest[length..];
             }
@@ -461,7 +590,89 @@ pub(crate) fn fill(template: &str, data: &Value, meta: &Value) -> String {
         }
     }
     out.push_str(rest);
-    out
+}
+
+/// The value at `path` of the row, of `meta` for a path that starts with `@`; `None` for none or null.
+fn value_at<'v>(path: &str, data: &'v Value, meta: &'v Value) -> Option<&'v Value> {
+    match path.strip_prefix('@') {
+        Some(path) => lookup(meta, path),
+        None => lookup(data, path),
+    }
+    .filter(|value| !value.is_null())
+}
+
+/// `value` as a class: a text, or a boolean as one, of a letter then up to 63 letters, digits, `-` and `_`.
+fn class_of(value: &Value) -> Option<String> {
+    let text = match value {
+        Value::String(text) => text.clone(),
+        Value::Bool(value) => value.to_string(),
+        _ => return None,
+    };
+    let mut chars = text.chars();
+    let plain = text.len() <= 64
+        && chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
+    plain.then_some(text)
+}
+
+/// Whether the link `url` a row filled is kept: a `mailto:` or `tel:` link, or one relative to the page, which the
+/// browser resolves to its origin; the server knows no origin, so it leaves out an absolute URL of its own too.
+fn is_link(url: &str) -> bool {
+    let bare: String = url.chars().filter(|c| !matches!(c, '\t' | '\n' | '\r')).collect();
+    let bare = bare.trim_start_matches(|c: char| c <= ' ');
+    let scheme = bare
+        .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')))
+        .filter(|end| *end > 0 && bare[*end..].starts_with(':') && bare.starts_with(|c: char| c.is_ascii_alphabetic()));
+    match scheme {
+        Some(end) => bare[..end].eq_ignore_ascii_case("mailto") || bare[..end].eq_ignore_ascii_case("tel"),
+        None => {
+            let mut chars = bare.chars();
+            !bare.is_empty() && !(matches!(chars.next(), Some('/' | '\\')) && matches!(chars.next(), Some('/' | '\\')))
+        }
+    }
+}
+
+/// `text`, an attribute's value as HTML writes it, with its character references read; `None` for a named one other
+/// than those of `&`, `<`, `>`, `"` and `'`, which is not read.
+fn decoded(text: &str) -> Option<String> {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at + 1..];
+        let named = rest
+            .split(';')
+            .next()
+            .filter(|_| rest.contains(';'))
+            .unwrap_or_default();
+        let read = match named {
+            "amp" => Some('&'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            _ => match named.strip_prefix('#') {
+                Some(number) => Some(
+                    match number.strip_prefix(['x', 'X']) {
+                        Some(hex) => u32::from_str_radix(hex, 16).ok(),
+                        None => number.parse().ok(),
+                    }
+                    .and_then(char::from_u32)?,
+                ),
+                None => None,
+            },
+        };
+        match read {
+            Some(c) => {
+                out.push(c);
+                rest = &rest[named.len() + 1..];
+            }
+            None if rest.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '#') => return None,
+            None => out.push('&'),
+        }
+    }
+    out.push_str(rest);
+    Some(out)
 }
 
 /// The placeholder `text` starts with: its path, whether it is raw (`{{{ }}}`) and its length.
@@ -656,6 +867,132 @@ mod tests {
         assert_eq!(fill("{{{name}}", &data, &meta), "{&lt;Ana&gt;");
         assert_eq!(fill("[{{o.x.y}}] {{}} {{@}}", &data, &meta), "[] {{}} {{@}}");
         assert_eq!(fill("no placeholders", &data, &meta), "no placeholders");
+    }
+
+    #[test]
+    fn a_filled_link_is_kept_only_as_mailto_tel_or_relative_to_the_page() {
+        let meta = json!({"key": "1"});
+        let link = |url: Value| {
+            fill(
+                "<a class='x' href=\"{{url}}\" title=\"{{url}}\">a</a>",
+                &json!({ "url": url }),
+                &meta,
+            )
+        };
+        for kept in [
+            "mailto:ana@example.com?subject=Hi",
+            "MailTo:a",
+            " tel:+1 555",
+            "/people/1?a=1&b=2#c",
+            "people/1",
+            "?a=b",
+            "#top",
+            "1:2",
+        ] {
+            let escaped = kept.replace('&', "&amp;");
+            assert_eq!(
+                link(json!(kept)),
+                format!("<a class='x' href=\"{escaped}\" title=\"{escaped}\">a</a>"),
+                "{kept}"
+            );
+        }
+        for dropped in [
+            "javascript:alert(1)",
+            " JavaScript:x",
+            "java\tscript:x",
+            "\u{0}javascript:x",
+            "data:text/html,x",
+            "https://elsewhere.example/x",
+            "http://localhost/x",
+            "//elsewhere.example/x",
+            "/\\elsewhere.example",
+            "\\\\elsewhere.example",
+            "/\t/elsewhere.example",
+            "\n//elsewhere.example",
+            "",
+        ] {
+            assert!(!link(json!(dropped)).contains("href"), "{dropped}");
+        }
+        assert!(!link(Value::Null).contains("href"));
+        assert_eq!(link(json!(7)), "<a class='x' href=\"7\" title=\"7\">a</a>");
+        let data = json!({"email": "a@b.c", "url": "/x\"y<z>"});
+        assert_eq!(
+            fill(
+                "<a href='mailto:{{email}}'>m</a><a href={{{url}}}>u</a><a href=\"&#106;avascript:{{email}}\">j</a>\
+                  <a href=\"java&Tab;script:{{email}}\">t</a><a href=\"/q?a=1&amp;b={{email}}\">q</a><a href=\"/x\">l</a>",
+                &data,
+                &meta
+            ),
+            "<a href='mailto:a@b.c'>m</a><a href=\"/x&quot;y&lt;z&gt;\">u</a><a>j</a><a>t</a>\
+             <a href=\"/q?a=1&amp;b=a@b.c\">q</a><a href=\"/x\">l</a>"
+        );
+    }
+
+    #[test]
+    fn a_class_takes_a_rows_value_only_as_a_plain_token() {
+        let meta = json!({"key": "k1", "number": 3});
+        let classes = |value: Value| {
+            fill(
+                "<b class=\"tag {{v}}\" data-dt-class=\"v\">{{v}}</b>",
+                &json!({ "v": value }),
+                &meta,
+            )
+        };
+        assert_eq!(
+            classes(json!("vip")),
+            "<b class=\"tag vip vip\" data-dt-class=\"v\">vip</b>"
+        );
+        let long = format!("a{}", "b".repeat(63));
+        assert!(classes(json!(long)).starts_with(&format!("<b class=\"tag {long} {long}\"")));
+        assert_eq!(
+            classes(json!(true)),
+            "<b class=\"tag true true\" data-dt-class=\"v\">true</b>"
+        );
+        for plain_not in [
+            json!(format!("a{}", "b".repeat(64))),
+            json!("two words"),
+            json!("2nd"),
+            json!("-a"),
+            json!("a\"b"),
+            json!(""),
+            json!(7),
+            json!(["vip"]),
+            json!({"a": 1}),
+            Value::Null,
+        ] {
+            assert!(
+                classes(plain_not.clone()).starts_with("<b class=\"tag\" data-dt-class=\"v\">"),
+                "{plain_not}"
+            );
+        }
+        assert_eq!(
+            fill(
+                "<td data-dt-class=\"@key\"><i data-dt-class='o.v'>x</i><u class='{{bad}}' data-dt-class=none></u></td>",
+                &json!({"o": {"v": "on"}, "bad": "a b"}),
+                &meta
+            ),
+            "<td data-dt-class=\"@key\" class=\"k1\"><i data-dt-class='o.v' class=\"on\">x</i><u data-dt-class=\"none\"></u></td>"
+        );
+    }
+
+    #[test]
+    fn the_clipboards_text_is_cut_and_nothing_in_a_template_is_filled() {
+        let long = format!("<b>{}", "é".repeat(TEXT_MOST));
+        let marks = "<template data-x=\"1\"><span data-dt-class=\"v\" title=\"{{v}}\">{{v}}</span><template>{{v}}</template>\
+                     {{v}}</template>";
+        assert_eq!(
+            fill(
+                &format!("<span data-antilia-copy=\"Call {{{{v}}}}\">{{{{v}}}}{marks}{{{{v}}}}</span>"),
+                &json!({ "v": long }),
+                &Value::Null
+            ),
+            format!(
+                "<span data-antilia-copy=\"Call &lt;b&gt;{}\">&lt;b&gt;{}{marks}&lt;b&gt;{}</span>",
+                "é".repeat(TEXT_MOST - 8),
+                "é".repeat(TEXT_MOST),
+                "é".repeat(TEXT_MOST)
+            )
+        );
     }
 
     #[test]
