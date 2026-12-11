@@ -1,12 +1,16 @@
 //! The theme editor (#231) in a browser: a color typed, or picked, reaches the preview through the style sheet the
 //! editor serves, which the browser swaps for the one of the next version; a value the grammar refuses leaves the
 //! preview as it was and shows its message; the page reports no violation of its Content Security Policy, which
-//! allows no inline style; and the export downloads.
+//! allows no inline style; and the export downloads. An edit that starts from a theme of the application's own takes
+//! the values the browser computes for it (#479).
 
 use antilia_widgets::theme_editor::{EditedTheme, Property, ThemeEditor};
-use antilia_widgets::{WidgetTextsExt, WidgetsExt};
+use antilia_widgets::{Theme, WidgetTextsExt, WidgetsExt};
 use axum::Router;
-use bails::{App, Component, Mode, Page, PageContext, Result, Texts, lens, template};
+use bails::asset::Asset;
+use bails::{
+    App, Children, Component, Head, Markup, Mode, Page, PageContext, RenderContext, Result, Texts, lens, template,
+};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_path, eventually};
 use serde::{Deserialize, Serialize};
@@ -22,6 +26,48 @@ struct Studio {
     theme: EditedTheme,
 }
 
+/// The style sheet of Lagoon, a theme of the application's own: a color mixed, one by its name, one seen through, one
+/// of a variable the page lacks, and dark.
+static LAGOON_CSS: Asset = Asset::new(
+    "lagoon.css",
+    "text/css; charset=utf-8",
+    b".app-lagoon{--antilia-theme-primary: #0D9488;\
+    --antilia-theme-primary-dark: color-mix(in srgb, #0d9488 80%, #000000);\
+    --antilia-theme-accent: rebeccapurple;\
+    --antilia-theme-veil: rgb(0 0 0 / 40%);\
+    --antilia-theme-text: var(--nowhere);\
+    --antilia-theme-color-scheme: dark}",
+);
+
+fn lagoon() -> Theme {
+    Theme::custom("lagoon", "app-lagoon", false).expect("a theme of the test's own")
+}
+
+/// The element that asks for Lagoon's style sheet.
+struct Styles;
+
+impl Component<Studio> for Styles {
+    fn render(&self, markup: &Markup, studio: &Studio, cx: &mut RenderContext<'_>) -> Result<()> {
+        cx.render_element(markup, &() as &dyn Children<Studio>, studio)
+    }
+
+    fn head(&self, _studio: &Studio, head: &mut Head<'_>) -> Result<()> {
+        head.style(LAGOON_CSS.url());
+        Ok(())
+    }
+}
+
+fn studio() -> Box<dyn Component<Studio>> {
+    let mut themes = Theme::all();
+    themes.push(lagoon());
+    Box::new(StudioView {
+        styles: Styles,
+        editor: ThemeEditor::new(lens!(Studio => theme))
+            .starts(themes)
+            .preview(SampleView),
+    })
+}
+
 struct StudioPage;
 
 impl Page for StudioPage {
@@ -33,9 +79,25 @@ impl Page for StudioPage {
     }
 
     fn build(_studio: &Studio) -> Box<dyn Component<Studio>> {
-        Box::new(StudioView {
-            editor: ThemeEditor::new(lens!(Studio => theme)).preview(SampleView),
+        studio()
+    }
+}
+
+/// The editor started from Lagoon.
+struct LagoonPage;
+
+impl Page for LagoonPage {
+    type Params = ();
+    type State = Studio;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Studio> {
+        Ok(Studio {
+            theme: EditedTheme::starting(&lagoon()),
         })
+    }
+
+    fn build(_studio: &Studio) -> Box<dyn Component<Studio>> {
+        studio()
     }
 }
 
@@ -47,6 +109,8 @@ async fn serve() -> Server {
         .expect("the texts read");
     let app = App::builder()
         .mount::<StudioPage>("/")
+        .mount::<LagoonPage>("/lagoon")
+        .asset(&LAGOON_CSS)
         .widgets()
         .texts(texts)
         .mode(Mode::Development)
@@ -160,6 +224,61 @@ async fn colors_typed_and_picked_reach_the_preview_through_the_editors_style_she
     .await;
     assert!(css.contains("--antilia-theme-primary: #1f2a5c;"), "{css}");
     assert!(!css.contains("display"), "{css}");
+
+    browser.close().await;
+}
+
+/// The value of the property `name`'s text in the editor.
+async fn field(tab: &Tab, name: &str) -> String {
+    tab.eval::<String>(&format!(
+        "document.querySelector({:?}).value",
+        by_path(&format!("editor:form:properties:{name}:value"))
+    ))
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn an_edit_of_an_applications_own_theme_starts_from_the_values_the_browser_computes() {
+    let server = serve().await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/lagoon")).await;
+
+    // The module reads the hidden element under Lagoon, and the editor renders again with its values.
+    tab.wait_for(&format!("!document.querySelector({:?})", by_path("editor:probe")))
+        .await;
+    preview_is(&tab, "primary", "#0d9488").await;
+    assert_eq!(field(&tab, "primary").await, "#0d9488");
+    assert_eq!(field(&tab, "primary-dark").await, "#0a766d", "the color mixed, painted");
+    assert_eq!(field(&tab, "accent").await, "#663399");
+    assert_eq!(field(&tab, "veil").await, "rgba(0, 0, 0, 0.4)");
+    let default = EditedTheme::default();
+    assert_eq!(
+        field(&tab, "text").await,
+        default.value(Property::Text),
+        "what the page lacks stays"
+    );
+    assert_eq!(field(&tab, "muted").await, default.value(Property::Muted));
+    assert_eq!(
+        tab.eval::<String>(&format!(
+            "document.querySelector({:?}).value",
+            format!("{} select", by_path("editor:form:scheme"))
+        ))
+        .await,
+        "dark"
+    );
+
+    // Another start the server reads needs no browser: the probe stays away.
+    tab.run(&format!(
+        "const start = document.querySelector({:?}); start.value = 'navy'; \
+         start.dispatchEvent(new Event('change', {{ bubbles: true }}))",
+        format!("{} select", by_path("editor:form:restart:start"))
+    ))
+    .await;
+    let navy = EditedTheme::starting(&Theme::NAVY);
+    preview_is(&tab, "primary", &navy.value(Property::Primary)).await;
+    assert!(!tab.has(&by_path("editor:probe")).await);
+    assert!(browser.take_violations().is_empty());
 
     browser.close().await;
 }

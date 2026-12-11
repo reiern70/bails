@@ -36,6 +36,7 @@ impl Page for StudioPage {
     fn build(_studio: &Studio) -> Box<dyn Component<Studio>> {
         Box::new(StudioView {
             editor: ThemeEditor::new(lens!(Studio => theme))
+                .starts(themes())
                 .preview(SampleView {
                     note: Label::new(|studio: &Studio| studio.theme.value(Property::Primary)),
                 })
@@ -46,6 +47,18 @@ impl Page for StudioPage {
             edits: Label::new(|studio: &Studio| studio.edits.to_string()).with_markup_id(),
         })
     }
+}
+
+/// A theme of the application's own.
+fn teal() -> Theme {
+    Theme::custom("teal", "app-teal", false).expect("a theme of the test's own")
+}
+
+/// Advanced Widgets' themes, the browser's and Teal.
+fn themes() -> Vec<Theme> {
+    let mut themes = Theme::all();
+    themes.push(teal());
+    themes
 }
 
 fn app() -> App {
@@ -334,7 +347,7 @@ async fn a_new_start_takes_the_colors_of_the_theme_chosen() {
         .fire_with("editor:form:restart:start", "change", &[("restart:start", "navy")])
         .await;
 
-    let navy = EditedTheme::starting(&Theme::NAVY).expect("navy is a start");
+    let navy = EditedTheme::starting(&Theme::NAVY);
     tester
         .assert_updated("editor")
         .assert_value("editor:form:restart:start", "navy")
@@ -419,6 +432,125 @@ async fn without_the_client_apply_posts_every_value_and_start_again_the_theme_ch
         .select("start", "navy")
         .submit_with("again")
         .await;
-    let navy = EditedTheme::starting(&Theme::NAVY).expect("navy is a start");
+    let navy = EditedTheme::starting(&Theme::NAVY);
     tester.assert_value(PRIMARY, &navy.value(Property::Primary));
+}
+
+const PROBE: &str = "editor:probe";
+
+#[tokio::test]
+async fn a_start_whose_values_the_browser_computes_takes_those_it_sends() {
+    let mut tester = studio().await;
+    tester.assert_invisible(PROBE);
+
+    tester
+        .fire_with(
+            "editor:form:restart:start",
+            "change",
+            &[("restart:start", "bootstrap-dark")],
+        )
+        .await;
+
+    // Until the browser's come, the values of the dark theme, under a hidden element of Bootstrap's dark theme.
+    let dark = EditedTheme::starting(&Theme::DARK);
+    tester
+        .assert_updated("editor")
+        .assert_value("editor:form:restart:start", "bootstrap-dark")
+        .assert_value(PRIMARY, &dark.value(Property::Primary))
+        .assert_value("editor:form:scheme", "dark")
+        .assert_attribute(PROBE, "class", "antilia-theme antilia-theme-bootstrap-dark")
+        .assert_attribute(PROBE, "data-bs-theme", "dark")
+        .assert_attribute(PROBE, "data-antilia-theme-probe", "bootstrap-dark")
+        .assert_attribute(PROBE, "hidden", "");
+    let probe = tester.element(PROBE).expect("the probe is rendered");
+    let names = probe
+        .attribute("data-antilia-theme-names")
+        .expect("the probe names the values");
+    assert!(names.starts_with("color-scheme primary primary-dark "), "{names}");
+    assert!(names.ends_with(" shadow focus"), "{names}");
+    assert!(probe.attribute("data-bails-on-computed").is_some());
+
+    tester
+        .fire_with(
+            PROBE,
+            "computed",
+            &[
+                ("start", "bootstrap-dark"),
+                ("color-scheme", "dark"),
+                ("primary", "#0d6efd"),
+                ("veil", "rgba(33, 37, 41, 0.6)"),
+                ("shadow", "0 .125rem .25rem rgba(0, 0, 0, .15)"),
+                ("accent", "url(x)"),
+            ],
+        )
+        .await;
+
+    tester
+        .assert_updated("editor")
+        .assert_updated("edits")
+        .assert_invisible(PROBE)
+        .assert_value(PRIMARY, "#0d6efd")
+        .assert_value("editor:form:properties:veil:value", "rgba(33, 37, 41, 0.6)")
+        .assert_value(
+            "editor:form:properties:shadow:value",
+            "0 0.13rem 0.25rem rgba(0, 0, 0, 0.15)",
+        )
+        // A value the grammar refuses keeps the one it had.
+        .assert_value("editor:form:properties:accent:value", &dark.value(Property::Accent));
+    let css = tester
+        .element("editor:export:css")
+        .expect("the export shows the style sheet");
+    assert!(
+        css.text().contains("--antilia-theme-primary: #0d6efd;"),
+        "{}",
+        css.text()
+    );
+}
+
+#[tokio::test]
+async fn the_values_of_a_start_the_user_left_are_ignored_and_an_application_s_own_theme_is_a_start() {
+    let mut tester = studio().await;
+    tester
+        .fire_with("editor:form:restart:start", "change", &[("restart:start", "teal")])
+        .await;
+    tester
+        .assert_value("editor:form:restart:start", "teal")
+        .assert_attribute(PROBE, "class", "antilia-theme app-teal")
+        .assert_attribute(PROBE, "data-antilia-theme-probe", "teal");
+    let probe = tester.element(PROBE).expect("the probe is rendered");
+    assert_eq!(probe.attribute("data-bs-theme"), None);
+
+    tester
+        .fire_with(PROBE, "computed", &[("start", "browser"), ("primary", "#0d9488")])
+        .await;
+    tester
+        .assert_attribute(PROBE, "data-antilia-theme-probe", "teal")
+        .assert_value(PRIMARY, &EditedTheme::default().value(Property::Primary));
+
+    tester
+        .fire_with(PROBE, "computed", &[("start", "teal"), ("primary", "#0d9488")])
+        .await;
+    tester.assert_invisible(PROBE).assert_value(PRIMARY, "#0d9488");
+}
+
+#[tokio::test]
+async fn the_style_sheet_and_the_rust_are_copied_to_the_clipboard() {
+    let mut tester = studio().await;
+    let copied = |tester: &Tester, path: &str| {
+        tester
+            .element(path)
+            .and_then(|button| button.attribute("data-antilia-copy").map(str::to_owned))
+            .expect("the button copies a text")
+    };
+    let default = EditedTheme::default();
+    assert_eq!(copied(&tester, "editor:export:css_copy"), default.css());
+    assert_eq!(copied(&tester, "editor:export:rust_copy"), default.rust());
+    tester
+        .assert_attribute("editor:export:css_copy", "type", "button")
+        .assert_text("editor:export:css_copy", "Copy the CSS")
+        .assert_text("editor:export:rust_copy", "Copy the Rust");
+
+    tester.fire_with(PRIMARY, "input", &[(PRIMARY_FIELD, "#1F2A5C")]).await;
+    tester.assert_updated("editor:export");
+    assert!(copied(&tester, "editor:export:css_copy").contains("--antilia-theme-primary: #1f2a5c;"));
 }
