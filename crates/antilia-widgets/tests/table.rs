@@ -63,7 +63,12 @@ impl Db {
     /// Person `id` is called `Person <id * 37 % 1000>`, so the names are all different, and sorting by them is not
     /// sorting by id: `Person 001` is person 973. The people whose id ends in 0 are hidden.
     fn new() -> Self {
-        let people = (1..=1000)
+        Self::of(1000)
+    }
+
+    /// The first `count` people.
+    fn of(count: u32) -> Self {
+        let people = (1..=count)
             .map(|id| Person {
                 id,
                 name: name(id),
@@ -193,14 +198,14 @@ async fn paged(shown: &Shown, cx: &PageContext<'_>) -> Result<Data> {
 }
 
 fn table() -> AntiliaTable<View, Person, String> {
-    AntiliaTable::new(InState(lens!(Shown => people)), |page: &View| &page.data().people)
+    AntiliaTable::new(InState(lens!(Shown => people)), |page: &View| &page.data().people).page_links(0)
 }
 
 fn view(table: AntiliaTable<View, Person, String>) -> Box<dyn Component<View>> {
     let table = table
         .columns(people_view::People {
-            name: Column::new(fields!(Person: name)).sortable("name"),
-            id: Column::new(fields!(Person: id)).header("number"),
+            name: Column::new(fields!(Person: name)).sortable("name").hideable(),
+            id: Column::new(fields!(Person: id)).header("number").hideable(),
             greet: Column::new(fields!(Person: name)),
         })
         .action("greet", |page: &mut View, person: &Person, cx| {
@@ -1428,7 +1433,7 @@ impl DataPage for ThreePage {
     }
 
     fn build(_page: &View) -> Box<dyn Component<View>> {
-        view(table().selection(Selection::Many))
+        view(table().selection(Selection::Many).navigator_always())
     }
 }
 
@@ -1474,6 +1479,35 @@ impl DataPage for ThreeInfinitePage {
     }
 }
 
+/// A table whose rows fill one page, with what stays in its navigation, and its navigator asked for when `ALWAYS`.
+struct SinglePage<const ALWAYS: bool>;
+
+impl<const ALWAYS: bool> DataPage for SinglePage<ALWAYS> {
+    type Params = ();
+    type State = Shown;
+    type Data = Data;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shown> {
+        Ok(shown())
+    }
+
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> Result<Data> {
+        three(shown, cx, false).await
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        let table = table()
+            .selection(Selection::Many)
+            .page_links(10)
+            .rows_per_page([3, 10])
+            .selection_count()
+            .column_chooser()
+            .search(40)
+            .toolbar_action(ToolbarAction::new("add", "add", PLUS), |_: &mut View, _| {});
+        view(if ALWAYS { table.navigator_always() } else { table })
+    }
+}
+
 /// The tester of the tables three rows a page, on its own application.
 fn three_tester() -> Tester {
     let texts = Texts::builder()
@@ -1486,6 +1520,8 @@ fn three_tester() -> Tester {
         .mount::<ThreePage>("/people")
         .mount::<ThreeOnePage>("/person")
         .mount::<ThreeInfinitePage>("/scroll")
+        .mount::<SinglePage<false>>("/one")
+        .mount::<SinglePage<true>>("/always")
         .texts(texts)
         .mode(Mode::Development)
         .build();
@@ -1591,6 +1627,64 @@ async fn the_markup_of_each_state_the_server_writes_keeps_the_contract_of_advanc
 }
 
 #[tokio::test]
+async fn a_table_of_one_page_has_the_parts_of_the_contracts_one_page_state() {
+    let mut tester = three_tester().with_extension(Db::of(3));
+    tester.start::<SinglePage<false>>(()).await;
+    // Without the overlay, which the table gets with #594, so the fixture's whole structure is not compared yet.
+    let present = [
+        "root",
+        "navigation-row",
+        "navigation",
+        "prefix",
+        "page-size",
+        "page-size-choice",
+        "paging",
+        "navigator-label",
+        "label",
+        "actions",
+        "chooser",
+        "headers",
+        "row",
+        "footer",
+    ];
+    assert_eq!(parts_check(&tester, &present), Vec::<String>::new());
+    let absent = [
+        "navigator",
+        "first",
+        "previous",
+        "next",
+        "last",
+        "page-number",
+        "selection-bar-shown",
+    ];
+    assert_eq!(
+        parts_check(&tester, &absent),
+        absent.map(|part| format!("the page has no {part}"))
+    );
+    tester.assert_contains(">Showing 1 to 3 of 3</div>");
+}
+
+#[tokio::test]
+async fn the_navigator_is_left_out_for_one_page_or_none_unless_asked_for() {
+    for people in [0, 3] {
+        let mut tester = three_tester().with_extension(Db::of(people));
+        tester.start::<SinglePage<false>>(()).await;
+        assert!(!tester.html().contains("class=\"navigator\""), "{people}");
+        tester.assert_contains("class=\"navigatorLabel\"");
+
+        let mut tester = three_tester().with_extension(Db::of(people));
+        tester.start::<SinglePage<true>>(()).await;
+        tester
+            .assert_contains("class=\"navigator\"")
+            .assert_contains("data-dt-action=\"_bails-next\" title=\"Go to next page\" aria-disabled=\"true\"");
+    }
+    let mut two = three_tester().with_extension(Db::of(4));
+    two.start::<SinglePage<false>>(()).await;
+    two.assert_contains("class=\"navigator\"")
+        .assert_contains("title=\"Go to page 2\"");
+}
+
+#[tokio::test]
 async fn markup_that_breaks_the_tables_contract_fails_its_check() {
     let mut tester = three_tester();
     tester.start::<ThreePage>(()).await;
@@ -1638,7 +1732,7 @@ impl<const CLEAR: bool> DataPage for GridPage<CLEAR> {
             table()
                 .selection(Selection::Many)
                 .rows_per_page([20, 50, 2000])
-                .page_numbers()
+                .page_links(10)
                 .navigation(Place::Both)
                 .selection_count()
                 .selection_bar(Place::Both)

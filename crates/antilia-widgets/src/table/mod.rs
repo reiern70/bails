@@ -77,7 +77,7 @@ pub use state::{AsTableState, TableState};
 use column::Tools;
 use columns::{Facts, is_valid_move};
 use export::{Exporting, Sheet};
-use navigation::{CLEAR, Navigating, pages_around};
+use navigation::{CLEAR, MAX_PAGE_LINKS, Navigating, pages_around};
 use template::{RowActionsOf, Template, fill};
 
 pub use confirm::{CANCEL_ACTION, CONFIRM_ACTION, Confirmation};
@@ -944,9 +944,16 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
         self
     }
 
-    /// Shows the links of the pages around the one shown, ten at most, between «previous» and «next».
-    pub fn page_numbers(mut self) -> Self {
-        self.navigating.numbers = true;
+    /// Shows the links of `count` pages around the one shown between «previous» and «next»: 10 by default, 0 for
+    /// none, 100 at most.
+    pub fn page_links(mut self, count: u64) -> Self {
+        self.navigating.page_links = count.min(MAX_PAGE_LINKS);
+        self
+    }
+
+    /// Shows the navigator also for one page or none, its links disabled.
+    pub fn navigator_always(mut self) -> Self {
+        self.navigating.navigator_always = true;
         self
     }
 
@@ -2400,14 +2407,15 @@ where
             ),
         ];
         let enabled = cx.is_enabled();
+        let navigator = self.navigating.navigator_always || data.pages() > 1;
         let mut links = Vec::with_capacity(buttons.len());
-        for (action, class, text, title, leads) in buttons {
+        for (action, class, text, title, leads) in buttons.into_iter().filter(|_| navigator) {
             let url = (enabled && leads).then(|| cx.link_url(&link_event(action, None)));
             links.push((action, class, text, cx.text(title)?, leads, url));
         }
         let mut numbers = Vec::new();
-        let around = if self.navigating.numbers {
-            pages_around(data.page(), data.pages())
+        let around = if navigator {
+            pages_around(data.page(), data.pages(), self.navigating.page_links)
         } else {
             0..0
         };
@@ -2435,53 +2443,57 @@ where
         out.attribute("class", &look.classes(&[Part::TABLE_NAVIGATOR_LABEL]));
         out.markup("><div data-bails-navigation=\"label\" role=\"status\">");
         out.text(&label);
-        out.markup("</div></div><div class=\"navigator\"><div");
-        let pages = look.classes(&[Part::TABLE_PAGES]);
-        if !pages.is_empty() {
-            out.attribute("class", &pages);
-        }
-        out.markup(">");
-        let link = look.added_classes(&[Part::TABLE_PAGE_LINK]);
-        let mut numbers = numbers.into_iter();
-        for (action, class, text, title, leads, url) in links {
-            if action == NEXT_PAGE_ACTION {
-                for (action, number, title, current, url) in numbers.by_ref() {
-                    out.markup("<span class=\"goto\"><a");
-                    if !link.is_empty() {
-                        out.attribute("class", &link);
-                    }
-                    out.attribute("data-dt-action", &action);
-                    out.attribute("title", &title);
-                    if current {
-                        out.markup(" aria-disabled=\"true\" aria-current=\"page\"");
-                    }
-                    if let Some(url) = url {
-                        out.attribute("href", &url);
-                    }
-                    out.markup("><span>");
-                    out.text(&number.to_string());
-                    out.markup("</span></a></span>");
-                }
-            }
-            out.markup("<a");
-            if link.is_empty() {
-                out.attribute("class", class);
-            } else {
-                out.attribute("class", &format!("{class} {link}"));
-            }
-            out.attribute("data-dt-action", action);
-            out.attribute("title", &title);
-            if !leads {
-                out.markup(" aria-disabled=\"true\"");
-            }
-            if let Some(url) = url {
-                out.attribute("href", &url);
+        out.markup("</div></div>");
+        if navigator {
+            out.markup("<div class=\"navigator\"><div");
+            let pages = look.classes(&[Part::TABLE_PAGES]);
+            if !pages.is_empty() {
+                out.attribute("class", &pages);
             }
             out.markup(">");
-            out.markup(text);
-            out.markup("</a>");
+            let link = look.added_classes(&[Part::TABLE_PAGE_LINK]);
+            let mut numbers = numbers.into_iter();
+            for (action, class, text, title, leads, url) in links {
+                if action == NEXT_PAGE_ACTION {
+                    for (action, number, title, current, url) in numbers.by_ref() {
+                        out.markup("<span class=\"goto\"><a");
+                        if !link.is_empty() {
+                            out.attribute("class", &link);
+                        }
+                        out.attribute("data-dt-action", &action);
+                        out.attribute("title", &title);
+                        if current {
+                            out.markup(" aria-disabled=\"true\" aria-current=\"page\"");
+                        }
+                        if let Some(url) = url {
+                            out.attribute("href", &url);
+                        }
+                        out.markup("><span>");
+                        out.text(&number.to_string());
+                        out.markup("</span></a></span>");
+                    }
+                }
+                out.markup("<a");
+                if link.is_empty() {
+                    out.attribute("class", class);
+                } else {
+                    out.attribute("class", &format!("{class} {link}"));
+                }
+                out.attribute("data-dt-action", action);
+                out.attribute("title", &title);
+                if !leads {
+                    out.markup(" aria-disabled=\"true\"");
+                }
+                if let Some(url) = url {
+                    out.attribute("href", &url);
+                }
+                out.markup(">");
+                out.markup(text);
+                out.markup("</a>");
+            }
+            out.markup("</div></div>");
         }
-        out.markup("</div></div></div>");
+        out.markup("</div>");
         self.toolbar(data, kept, layout, shown.look, cx)?;
         cx.out().markup("</div></td></tr>");
         Ok(())
