@@ -1140,17 +1140,6 @@ async fn the_json_grid_chooses_its_rows_selects_every_user_and_lays_out_its_body
     assert!(browser.take_violations().is_empty());
 }
 
-/// Waits for the next push of the JSON grid's progress to be answered. Until #643 a push closes the column chooser, so
-/// what the chooser does starts right after one, three seconds before the next.
-async fn after_a_push(tab: &Tab) {
-    tab.run(
-        "window.pushed = false; const done = Bails.Event.subscribe(Bails.Event.Topic.AJAX_CALL_DONE, (_, call) => { \
-         if (call.e === 'push') { window.pushed = true; done(); } })",
-    )
-    .await;
-    tab.wait_for(&format!("window.pushed && {IDLE}")).await;
-}
-
 /// The ids of the header cells of the JSON grid, joined by commas, as a script.
 const GRID_COLUMNS: &str = "[...document.querySelectorAll('tr.ant-data-table-headers > th:not(.ant-data-table-filler)')]\
      .map((th) => th.getAttribute('data-dt-column-id')).join()";
@@ -1209,7 +1198,6 @@ async fn the_json_grids_columns_are_moved_resized_chosen_kept_and_reset() {
     ))
     .await;
 
-    after_a_push(&tab).await;
     tab.click("details.ant-data-table-column-chooser > summary").await;
     tab.click("[data-dt-column='city']").await;
     tab.click("[data-dt-apply]").await;
@@ -1347,6 +1335,37 @@ async fn repaints_pushed_rows(path: &str) {
     tab.wait_for(&format!("{keys} === '{}'", reversed.join(","))).await;
     tab.wait_for("document.body.innerText.includes('Pushed the rows of this page in reverse order.')")
         .await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_pushed_update_leaves_the_open_column_chooser_and_its_ticks() {
+    let (_server, browser, tab) = page("/dynamic-data-table").await;
+    tab.wait_for("document.documentElement.hasAttribute('data-bails-connected')")
+        .await;
+    tab.click("details.ant-data-table-column-chooser > summary").await;
+    tab.click("[data-dt-column='city']").await;
+    let kept = "document.querySelector('details.ant-data-table-column-chooser').open && \
+         document.querySelector(\"[data-dt-column='city']\").getAttribute('aria-pressed') === 'true'";
+    assert!(tab.eval::<bool>(kept).await);
+
+    tab.run("window.progress = [...document.querySelectorAll('tr[data-key] progress')].map((bar) => bar.value).join()")
+        .await;
+    tab.wait_for(&format!(
+        "[...document.querySelectorAll('tr[data-key] progress')].map((bar) => bar.value).join() !== window.progress \
+         && {IDLE}"
+    ))
+    .await;
+    assert!(tab.eval::<bool>(kept).await, "the push left the chooser alone");
+
+    // Applying changes what the server renders in the chooser, which is then the new one, closed.
+    tab.click("[data-dt-apply]").await;
+    tab.wait_for(&format!(
+        "{GRID_COLUMNS}.split(',').includes('city') && \
+         !document.querySelector('details.ant-data-table-column-chooser').open && {IDLE}"
+    ))
+    .await;
     assert!(browser.take_violations().is_empty());
 }
 
@@ -1620,10 +1639,6 @@ async fn grid_steps(tab: &Tab, table: &str) -> GridSteps {
     grid_done(tab, &mut steps, "100 rows a page by the arrows and Enter").await;
 
     let chooser = "details.ant-data-table-column-chooser";
-    // Only the JSON grid's rows are pushed.
-    if table == TWIN_GRIDS[0].2 {
-        after_a_push(tab).await;
-    }
     focus(tab, &format!("{chooser} > summary")).await;
     tab.press("Enter").await;
     tab.wait_for(&format!("document.querySelector('{chooser}').open")).await;
