@@ -58,7 +58,7 @@ pub use memory::{MemoryStore, MemoryStoreLimits};
 pub use queued::Queued;
 pub use sealed::{SealedStore, SealingKey};
 pub use session_file::SessionFileBacking;
-pub use spent::{SPENT_NOTE_LIMIT, SpentId, SpentSet};
+pub use spent::{SPENT_MARK_FORMAT, SPENT_NOTE_LIMIT, SpentId, SpentSet};
 
 use crate::{BoxFuture, Error, ErrorKind, Result};
 

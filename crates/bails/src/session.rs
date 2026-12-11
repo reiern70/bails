@@ -138,9 +138,11 @@
 //! kinds loses the session on the older ones. When a release changes a format, deploy it in two steps, and nobody
 //! does:
 //!
-//! 1. Deploy the new version with [`AppBuilder::session_format`](crate::AppBuilder::session_format) and
-//!    [`AppBuilder::page_state_format`](crate::AppBuilder::page_state_format) pinned to the formats of the version
-//!    before: the new servers read every format, and write those the old ones read.
+//! 1. Deploy the new version with [`AppBuilder::session_format`](crate::AppBuilder::session_format),
+//!    [`AppBuilder::page_state_format`](crate::AppBuilder::page_state_format) and, with a spent set,
+//!    [`AppBuilder::spent_mark_format`](crate::AppBuilder::spent_mark_format) pinned to the formats of the version
+//!    before: the new servers read every format, and write those the old ones read; they spend the renders' marks of
+//!    both formats, so a double submit whose requests reach an old and a new server runs once.
 //! 2. Once every server runs it, remove the pins and deploy again.
 //!
 //! Sticky sessions, which keep each user on one server for the deploy, are the other way; a release that changes no

@@ -43,8 +43,8 @@ use bails::push::Timer;
 use bails::session::{Forgotten, SessionStore};
 use bails::state::SESSION_COOKIE;
 use bails::state::{
-    InstanceId, RENDER_SLOTS, RenderKey, SPENT_NOTE_LIMIT, SessionId, Spend, SpentId, SpentSet, StateKey, StateStore,
-    StateToken, StoredState, render_id,
+    InstanceId, RENDER_SLOTS, RenderKey, SPENT_MARK_FORMAT, SPENT_NOTE_LIMIT, SessionId, Spend, SpentId, SpentSet,
+    StateKey, StateStore, StateToken, StoredState, render_id,
 };
 use bails::{
     App, BoxFuture, Component, ComponentExt, DataPage, ErrorKind, EventContext, Label, Link, Loaded, Mode, Page,
@@ -1613,7 +1613,8 @@ impl DataPage for IdsPage {
 /// The checks every [`SpentSet`] passes (#198), through two handles on it, as two servers have: two connections to
 /// one Redis, two pools on one database. Its marks: each spent once, also by spends at once on both; its notes:
 /// whole, the last one kept, and seen through both; its time to live; and two applications on it, each with a
-/// [`SealedStore`], as two servers without sticky sessions. Each check works with marks of its own, random ones, so the
+/// [`SealedStore`], as two servers without sticky sessions, also while one is pinned to the marks before
+/// ([`AppBuilder::spent_mark_format`](bails::AppBuilder::spent_mark_format), #398), as in a rolling deploy. Each check works with marks of its own, random ones, so the
 /// set may keep others while it runs. A check that fails panics, naming the check and what it found.
 ///
 /// ```
@@ -1788,7 +1789,8 @@ impl<'s, S: SpentSet + ?Sized> SpentSetSuite<'s, S> {
     /// Two applications on the set, each with a [`SealedStore`] of the same key and the same secret, as two servers
     /// without sticky sessions: a link followed on one and again on the other runs once, and both go to the version
     /// it made; two tabs of one version, whose events each server runs, make two versions of one number, which never
-    /// take each other's place, and each tab's double submit, on the other server, goes to its own.
+    /// take each other's place, and each tab's double submit, on the other server, goes to its own. A link followed on
+    /// a server pinned to the marks before (#398) and again on one that is not, or the other way, runs once.
     pub async fn servers(&self)
     where
         S: Clone + 'static,
@@ -1797,18 +1799,22 @@ impl<'s, S: SpentSet + ?Sized> SpentSetSuite<'s, S> {
         let runs = Arc::new(AtomicUsize::new(0));
         let key = SealingKey::generate(1);
         let secret: [u8; 32] = std::array::from_fn(|n| n as u8);
-        let server = |set: &S| {
+        let server = |set: &S, format: u8| {
             App::builder()
                 .mount::<SpentPage>("/spent")
                 .secret(secret)
                 .store(SealedStore::signed(vec![key.clone()]))
                 .spent_set(set.clone())
+                .spent_mark_format(format)
                 .extension(SpentRuns(runs.clone()))
                 .extension(Timer::new(|wait| Box::pin(tokio::time::sleep(wait))))
                 .mode(Mode::Development)
                 .build()
         };
-        let (one, two) = (server(self.set), server(self.other));
+        let (one, two) = (
+            server(self.set, SPENT_MARK_FORMAT),
+            server(self.other, SPENT_MARK_FORMAT),
+        );
         // Without the client, a link's event is a `GET` of its `href`, which another server may answer as it is.
         let mut here = Tester::new(one.clone());
         here.set_javascript(false);
@@ -1890,6 +1896,35 @@ impl<'s, S: SpentSet + ?Sized> SpentSetSuite<'s, S> {
             3,
             "{CHECK}: a double submit on the other server ran again"
         );
+
+        // A rolling deploy that brings the marks of format 2 (#398): a server pinned to format 1 and one that is not.
+        let mut pinned = Tester::new(server(self.set, 1));
+        pinned
+            .set_javascript(false)
+            .set_cookie(two.session_cookie_name(), &cookie);
+        for pinned_first in [true, false] {
+            let (first, again) = if pinned_first {
+                (&mut pinned, &mut there)
+            } else {
+                (&mut there, &mut pinned)
+            };
+            first.start::<SpentPage>(()).await;
+            let link = href(first, "add");
+            first.get(&link).await.assert_text("count", "1");
+            let added = first.url().to_owned();
+            again.get(&link).await;
+            assert_eq!(
+                again.url(),
+                added,
+                "{CHECK}: a link followed again on a server pinned to the marks before, or one that is not, went \
+                 elsewhere"
+            );
+        }
+        assert_eq!(
+            runs.load(Ordering::SeqCst),
+            5,
+            "{CHECK}: a link followed on a server pinned to the marks before and on one that is not ran twice"
+        );
     }
 
     async fn spend(&self, check: &str, set: &S, mark: &SpentId) -> bool {
@@ -1911,12 +1946,12 @@ impl<'s, S: SpentSet + ?Sized> SpentSetSuite<'s, S> {
     }
 }
 
-/// An error and its causes, each after a colon, as the application logs them: a store's failure says what the
 /// The panic of a check whose render a store took as [clashed](Spend::Clashed) where no other render holds its id.
 fn clashed(check: &str) -> ! {
     panic!("{check}: a render whose id no render of another version holds clashed with renders of other versions")
 }
 
+/// An error and its causes, each after a colon, as the application logs them: a store's failure says what the
 /// database answered, such as SQLite's «database is locked» (#254), and not only what the store was doing.
 pub fn causes(error: &bails::Error) -> String {
     let mut text = error.to_string();

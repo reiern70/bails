@@ -10,8 +10,17 @@ use crate::{BoxFuture, Error, ErrorKind, Result};
 /// The largest note a [`SpentSet`] keeps whole, in bytes. The application's notes are at most 2 KiB and a few bytes.
 pub const SPENT_NOTE_LIMIT: usize = 4096;
 
+/// The newest format of the marks of a [`SpentSet`] (#398): the one Bails spends, unless the application pins the one
+/// before with [`AppBuilder::spent_mark_format`](crate::AppBuilder::spent_mark_format). See
+/// [rolling deploys](crate::session#rolling-deploys).
+///
+/// - 1: a render's mark is derived from its session, its page and its id, so two renders of different versions of a
+///   page that share an id share it.
+/// - 2: from the version it is of too.
+pub const SPENT_MARK_FORMAT: u8 = 2;
+
 /// A spent render's mark in a [`SpentSet`]: 32 lowercase hexadecimal digits, which the application derives from the
-/// render, its page instance and its session with its secret, so the set learns none of them.
+/// render, its version, its page instance and its session with its secret, so the set learns none of them.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct SpentId(String);
 
