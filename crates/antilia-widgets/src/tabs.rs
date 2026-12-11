@@ -159,7 +159,7 @@
 use std::borrow::Cow;
 use std::future::ready;
 
-use bails::ajax::{EVENT_ATTRIBUTE_PREFIX, WIDGET_ATTRIBUTE};
+use bails::ajax::{AjaxAttributes, EVENT_ATTRIBUTE_PREFIX, WIDGET_ATTRIBUTE};
 use bails::form::FormPart;
 use bails::html::HtmlWriter;
 use bails::markup::{Element, ElementKind};
@@ -171,11 +171,18 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::assets;
+use crate::icon::Icon;
 use crate::look::{Look, Part, WidgetLook};
 use crate::modules;
 
 /// The tabs' event that chooses a tab, with the fields [`TAB_FIELD`] and [`FROM_FIELD`].
 pub const SELECT_EVENT: &str = "select";
+
+/// The tabs' event that tells the server the browser closed a tab, with the field [`TAB_FIELD`].
+pub const CLOSE_EVENT: &str = "close";
+
+/// The event of the list of tabs that runs an action of a tab, whose button the client names.
+pub const ACTION_EVENT: &str = "action";
 
 /// The tabs' event that asks the server to close a tab, with the fields [`TAB_FIELD`] and [`MODIFIED_FIELD`].
 pub const CLOSING_EVENT: &str = "closing";
@@ -206,6 +213,9 @@ const HOST: &str = "data-antilia-tabs";
 /// The attribute of a tab the server closes, whose button sends the [`CLOSING_EVENT`].
 const CLOSE_ON_REQUEST: &str = "data-close-on-request";
 
+/// The attribute of a tab whose changes not saved the state tells.
+const MODIFIED_ATTRIBUTE: &str = "data-modified";
+
 /// The attribute of the menu of all tabs, whose value is the classes its current entry has in the tabs' look, which
 /// the module moves to the entry of the tab chosen.
 const CURRENT_CLASSES: &str = "data-current-classes";
@@ -216,6 +226,9 @@ const OVERFLOW_BUTTON: &str = "antilia-tabs-overflow-button";
 
 /// The class of the mark of changes not saved of an entry of the menu of all tabs.
 const OVERFLOW_MARK: &str = "antilia-tabs-overflow-mark";
+
+/// The buttons of the tabs' actions, whose clicks the list of tabs takes.
+const ACTION_BUTTONS: &str = ".antilia-tab-actions > button[id]";
 
 /// The child of the tabs that is their list of tabs, with the menu of all tabs: no template id begins with `-`.
 const LIST: &str = "-list";
@@ -262,7 +275,11 @@ pub struct Tabs<S, C = ()> {
     listed: Vec<&'static str>,
     title: Option<Title<S>>,
     closer: Option<Closer<S>>,
-    on_select: Option<Box<OnSelect<S>>>,
+    at_once: Option<AtOnce<S>>,
+    on_select: Option<Box<OnTab<S>>>,
+    icon: Option<Box<IconOf<S>>>,
+    modified: Option<Box<ModifiedOf<S>>>,
+    actions: Vec<Action<S>>,
     label: Option<Cow<'static, str>>,
     orientation: Orientation,
     design: Design,
@@ -270,17 +287,35 @@ pub struct Tabs<S, C = ()> {
     children: C,
 }
 
-/// The tabs the server closes, and its handler.
+/// The tabs the server closes, and its handlers.
 struct Closer<S> {
-    closable: Box<Closable<S>>,
+    closable: Box<TabTest<S>>,
     closing: Box<OnClosing<S>>,
 }
 
-type Closable<S> = dyn Fn(&S, &str) -> bool + Send + Sync;
+/// The tabs the browser closes at once while they have no changes, and the handler of the event `close`.
+struct AtOnce<S> {
+    at_once: Box<TabTest<S>>,
+    closed: Box<OnTab<S>>,
+}
+
+/// An action of the tabs: see [`Tabs::action`].
+struct Action<S> {
+    key: Cow<'static, str>,
+    icon: Icon,
+    offered: Box<TabTest<S>>,
+    run: Box<OnTab<S>>,
+}
+
+type IconOf<S> = dyn Fn(&S, &str) -> Option<Icon> + Send + Sync;
+
+type ModifiedOf<S> = dyn Fn(&S, &str) -> Option<bool> + Send + Sync;
+
+type TabTest<S> = dyn Fn(&S, &str) -> bool + Send + Sync;
 
 type OnClosing<S> = dyn Fn(&mut S, &mut EventContext<'_>, Closing<'_>) + Send + Sync;
 
-type OnSelect<S> = dyn Fn(&mut S, &mut EventContext<'_>, &str) + Send + Sync;
+type OnTab<S> = dyn Fn(&mut S, &mut EventContext<'_>, &str) + Send + Sync;
 
 impl<S> Tabs<S> {
     /// Tabs that keep the key of the tab chosen where `chosen` points in the page state, and in the query parameter
@@ -295,7 +330,11 @@ impl<S> Tabs<S> {
             listed: Vec::new(),
             title: None,
             closer: None,
+            at_once: None,
             on_select: None,
+            icon: None,
+            modified: None,
+            actions: Vec::new(),
             label: None,
             orientation: Orientation::Horizontal,
             design: Design::Tabs,
@@ -317,7 +356,11 @@ impl<S, C> Tabs<S, C> {
             listed: self.listed,
             title: self.title,
             closer: self.closer,
+            at_once: self.at_once,
             on_select: self.on_select,
+            icon: self.icon,
+            modified: self.modified,
+            actions: self.actions,
             label: self.label,
             orientation: self.orientation,
             design: self.design,
@@ -372,6 +415,54 @@ impl<S, C> Tabs<S, C> {
         self.closer = Some(Closer {
             closable: Box::new(closable),
             closing: Box::new(closing),
+        });
+        self
+    }
+
+    /// The same tabs, whose tabs [`closing`](Self::closing) closes and `at_once` says the browser closes at once
+    /// while their panel has no changes, then tells the server with the event `close`, which `closed` hears with the
+    /// tab's key to take it out of the state; with changes they ask the server, as the others.
+    pub fn closed(
+        mut self,
+        at_once: impl Fn(&S, &str) -> bool + Send + Sync + 'static,
+        closed: impl Fn(&mut S, &mut EventContext<'_>, &str) + Send + Sync + 'static,
+    ) -> Self {
+        self.at_once = Some(AtOnce {
+            at_once: Box::new(at_once),
+            closed: Box::new(closed),
+        });
+        self
+    }
+
+    /// The same tabs, whose tab has the icon `icon` gives for its key before its title, in its list and its menu.
+    pub fn icon(mut self, icon: impl Fn(&S, &str) -> Option<Icon> + Send + Sync + 'static) -> Self {
+        self.icon = Some(Box::new(icon));
+        self
+    }
+
+    /// The same tabs, whose tab is marked as having changes not saved when `modified` gives `Some(true)` for its key,
+    /// and not when `Some(false)`, whatever the browser sees in its panel; `None` leaves it to the browser.
+    pub fn modified(mut self, modified: impl Fn(&S, &str) -> Option<bool> + Send + Sync + 'static) -> Self {
+        self.modified = Some(Box::new(modified));
+        self
+    }
+
+    /// The same tabs, whose tabs `offered` says have a button drawn by `icon` after their title, named by the text
+    /// `key` with the tab's title as `$tab`, whose click `run` hears with the tab's key; it needs the client.
+    pub fn action(
+        mut self,
+        key: impl Into<Cow<'static, str>>,
+        icon: Icon,
+        offered: impl Fn(&S, &str) -> bool + Send + Sync + 'static,
+        run: impl Fn(&mut S, &mut EventContext<'_>, &str) + Send + Sync + 'static,
+    ) -> Self {
+        let key = key.into();
+        self.actions.retain(|action| action.key != key);
+        self.actions.push(Action {
+            key,
+            icon,
+            offered: Box::new(offered),
+            run: Box::new(run),
         });
         self
     }
@@ -721,6 +812,14 @@ impl<S, C: Children<S>> Tabs<S, C> {
     }
 
     /// Whether the tabs show tab `key`: a child they have and is visible, or a visible row of a visible list.
+    fn closes_at_once(&self, key: &str, state: &S) -> bool {
+        self.closer.as_ref().is_some_and(|closer| (closer.closable)(state, key))
+            && self
+                .at_once
+                .as_ref()
+                .is_some_and(|at_once| (at_once.at_once)(state, key))
+    }
+
     fn shows(&self, key: &str, state: &S) -> bool {
         let listed = |id: &str| self.listed.contains(&id);
         if !listed(key)
@@ -770,6 +869,10 @@ impl<S, C: Children<S>> Component<S> for Tabs<S, C> {
             if self.closer.is_some() {
                 let url = cx.event_url(CLOSING_EVENT);
                 cx.set_attribute(format!("{EVENT_ATTRIBUTE_PREFIX}{CLOSING_EVENT}"), &url);
+                if self.at_once.is_some() {
+                    let url = cx.event_url(CLOSE_EVENT);
+                    cx.set_attribute(format!("{EVENT_ATTRIBUTE_PREFIX}{CLOSE_EVENT}"), &url);
+                }
             }
         }
         cx.open_tag(markup);
@@ -840,6 +943,7 @@ impl<S, C: Children<S>> Component<S> for Tabs<S, C> {
         let result = match event.name() {
             SELECT_EVENT => self.select(event, state, cx),
             CLOSING_EVENT if self.closer.is_some() => self.close(event, state, cx),
+            CLOSE_EVENT if self.closer.is_some() && self.at_once.is_some() => self.close_at_once(event, state, cx),
             name => Err(Error::new(
                 ErrorKind::NotFound,
                 format!("the tabs take no `{name}` events"),
@@ -871,6 +975,22 @@ struct List<'a, S, C> {
 }
 
 impl<S, C: Children<S>> Component<S> for List<'_, S, C> {
+    fn on_event<'a>(
+        &'a self,
+        event: &'a Event,
+        state: &'a mut S,
+        cx: &'a mut EventContext<'_>,
+    ) -> BoxFuture<'a, Result<()>> {
+        let result = match event.name() {
+            ACTION_EVENT if !self.tabs.actions.is_empty() => self.tabs.act(self.markup, state, cx),
+            name => Err(Error::new(
+                ErrorKind::NotFound,
+                format!("the list of tabs takes no `{name}` events"),
+            )),
+        };
+        Box::pin(ready(result))
+    }
+
     fn render(&self, _markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let tabs = self.tabs;
         let path = cx.path().parent().unwrap_or_else(ComponentPath::root);
@@ -887,13 +1007,25 @@ impl<S, C: Children<S>> Component<S> for List<'_, S, C> {
                 }
                 _ => None,
             };
+            let mut actions = Vec::new();
+            for action in tabs.actions.iter().filter(|action| (action.offered)(state, &tab.key)) {
+                let label = cx.text_with(&action.key, &Args::new().with("tab", title.clone()))?;
+                let id = action_id(&cx.path().markup_id(), &tab.key, &action.key);
+                actions.push((id, label, action.icon));
+            }
+            let modified = tabs.modified.as_ref().and_then(|modified| modified(state, &tab.key));
             written.push(Written {
                 key: &tab.key,
                 href: with_query(cx.page_url(), &tabs.param, &tab.key),
                 panel: panel_id(tab.panel.markup(), &path, &tab.key)?,
                 selected: chosen == Some(tab.key.as_str()),
+                at_once: close.is_some() && tabs.closes_at_once(&tab.key, state),
+                mark: close.is_some() || modified.is_some(),
+                icon: tabs.icon.as_ref().and_then(|icon| icon(state, &tab.key)),
                 title,
                 close,
+                modified,
+                actions,
             });
         }
         let all = cx.text(ALL_TABS_TEXT)?;
@@ -902,7 +1034,7 @@ impl<S, C: Children<S>> Component<S> for List<'_, S, C> {
         } else {
             String::new()
         };
-        let modified = if written.iter().any(|tab| tab.close.is_some()) {
+        let modified = if written.iter().any(|tab| tab.mark) {
             cx.text(MODIFIED_TEXT)?
         } else {
             String::new()
@@ -920,6 +1052,11 @@ impl<S, C: Children<S>> Component<S> for List<'_, S, C> {
         let mut parts = vec![Part::TABS_LIST];
         parts.extend(tabs.design.list_part());
         cx.append_attribute("class", &look.classes(&parts), " ");
+        if !tabs.actions.is_empty() && cx.is_enabled() {
+            let url = cx.event_url(ACTION_EVENT);
+            cx.set_attribute(format!("{EVENT_ATTRIBUTE_PREFIX}click"), &url);
+            cx.set_ajax_attributes("click", AjaxAttributes::new().child_selector(ACTION_BUTTONS));
+        }
         cx.set_attribute("role", "tablist");
         cx.set_attribute("aria-orientation", tabs.orientation.name());
         if let Some(key) = &tabs.label {
@@ -949,6 +1086,15 @@ struct Written<'a> {
     selected: bool,
     /// The label of its button that closes it, for a tab the server closes.
     close: Option<String>,
+    /// Whether the browser closes it at once while it has no changes.
+    at_once: bool,
+    /// Whether it has the mark of changes not saved.
+    mark: bool,
+    /// Whether it has changes not saved, as the state says.
+    modified: Option<bool>,
+    icon: Option<Icon>,
+    /// The `id`, the label and the icon of each of its actions' buttons.
+    actions: Vec<(String, String, Icon)>,
 }
 
 /// The tabs and the menu of all tabs of the list of tabs.
@@ -975,14 +1121,21 @@ impl Tabbed<'_> {
         let antilia = Look::ANTILIA;
         for tab in self.tabs {
             out.markup("<div");
-            out.attribute("class", &antilia.classes(&[Part::TAB]));
+            if tab.modified == Some(true) {
+                out.attribute("class", &antilia.classes(&[Part::TAB, Part::TAB_MODIFIED]));
+            } else {
+                out.attribute("class", &antilia.classes(&[Part::TAB]));
+            }
             out.attribute("id", &format!("{}.{}", self.list, tab.key));
             out.markup(" role=\"presentation\"");
             out.attribute("data-tab", tab.key);
+            if let Some(modified) = tab.modified {
+                out.attribute(MODIFIED_ATTRIBUTE, if modified { "true" } else { "false" });
+            }
             if tab.selected {
                 out.markup(" data-selected");
             }
-            if tab.close.is_some() {
+            if tab.close.is_some() && !tab.at_once {
                 out.markup(" ");
                 out.markup(CLOSE_ON_REQUEST);
             }
@@ -994,15 +1147,39 @@ impl Tabbed<'_> {
             out.attribute("aria-selected", if tab.selected { "true" } else { "false" });
             out.attribute("aria-controls", &tab.panel);
             out.attribute("tabindex", if tab.selected { "0" } else { "-1" });
-            out.markup("><span");
+            out.markup(">");
+            if let Some(icon) = &tab.icon {
+                out.markup("<span");
+                out.attribute("class", &antilia.classes(&[Part::TAB_ICON]));
+                out.markup(">");
+                icon.write(out);
+                out.markup("</span>");
+            }
+            out.markup("<span");
             out.attribute("class", &antilia.classes(&[Part::TAB_TITLE]));
             out.markup(">");
             out.text(&tab.title);
             out.markup("</span>");
-            if tab.close.is_some() {
-                self.write_mark(out, &antilia.classes(&[Part::TAB_MARK]));
+            if tab.mark {
+                self.write_mark(out, &antilia.classes(&[Part::TAB_MARK]), tab.modified == Some(true));
             }
             out.markup("</a>");
+            if !tab.actions.is_empty() {
+                out.markup("<span");
+                out.attribute("class", &antilia.classes(&[Part::TAB_ACTIONS]));
+                out.markup(">");
+                for (id, label, icon) in &tab.actions {
+                    out.markup("<button type=\"button\"");
+                    out.attribute("id", id);
+                    out.attribute("title", label);
+                    out.attribute("aria-label", label);
+                    out.attribute("tabindex", if tab.selected { "0" } else { "-1" });
+                    out.markup(">");
+                    icon.write(out);
+                    out.markup("</button>");
+                }
+                out.markup("</span>");
+            }
             if let Some(label) = &tab.close {
                 out.markup("<button type=\"button\"");
                 out.attribute("class", &antilia.classes(&[Part::TAB_CLOSE]));
@@ -1096,27 +1273,36 @@ impl Tabbed<'_> {
             if tab.selected {
                 out.markup(" aria-current=\"true\"");
             }
-            out.markup(" role=\"menuitem\" tabindex=\"-1\"><span");
+            out.markup(" role=\"menuitem\" tabindex=\"-1\">");
+            if let Some(icon) = &tab.icon {
+                out.markup("<span");
+                out.attribute("class", &antilia.classes(&[Part::MENU_ICON]));
+                out.markup(">");
+                icon.write(out);
+                out.markup("</span>");
+            }
+            out.markup("<span");
             out.attribute("class", &antilia.classes(&[Part::MENU_LABEL]));
             out.markup(">");
             out.text(&tab.title);
             out.markup("</span>");
-            if tab.close.is_some() {
-                self.write_mark(out, OVERFLOW_MARK);
+            if tab.mark {
+                self.write_mark(out, OVERFLOW_MARK, tab.modified == Some(true));
             }
             out.markup("</a></li>");
         }
         out.markup("</ul></li></ul>");
     }
 
-    /// Writes the mark of changes not saved of a tab that closes, hidden until the module sees changes in its panel.
-    fn write_mark(&self, out: &mut HtmlWriter, class: &str) {
+    /// Writes the mark of changes not saved of a tab, hidden until the module sees changes in its panel, unless the
+    /// state says it has them.
+    fn write_mark(&self, out: &mut HtmlWriter, class: &str, shown: bool) {
         out.markup("<span");
         out.attribute("class", class);
         out.markup(" role=\"img\"");
         out.attribute("title", self.modified);
         out.attribute("aria-label", self.modified);
-        out.markup(" hidden></span>");
+        out.markup(if shown { "></span>" } else { " hidden></span>" });
     }
 }
 
@@ -1163,6 +1349,58 @@ impl<S, C: Children<S>> Tabs<S, C> {
         if let Some(on_select) = &self.on_select {
             on_select(state, cx, key);
         }
+        Ok(())
+    }
+
+    /// Handles the event `close` of a tab the browser closed at once: see [`Tabs::closed`].
+    fn close_at_once(&self, event: &Event, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
+        let Some(at_once) = &self.at_once else {
+            return Err(Error::new(ErrorKind::NotFound, "the tabs close no tabs at once"));
+        };
+        cx.keep_page();
+        let key = event
+            .form()
+            .get(TAB_FIELD)
+            .ok_or_else(|| Error::new(ErrorKind::BadRequest, "the tabs' event names no tab"))?
+            .to_owned();
+        if !self.shows(&key, state) || !self.closes_at_once(&key, state) {
+            return Err(Error::new(
+                ErrorKind::NotFound,
+                format!("the tabs close no tab `{key}` at once"),
+            ));
+        }
+        (at_once.closed)(state, cx, &key);
+        let tabs = cx.path().as_str().to_owned();
+        if self.shows(&key, state) {
+            TabsAt::new(&tabs).update_list(cx);
+        } else {
+            TabsAt::new(&tabs).remove(cx, &key);
+        }
+        Ok(())
+    }
+
+    /// Handles the event `action` of the list of tabs: see [`Tabs::action`].
+    fn act(&self, markup: &Markup, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
+        cx.keep_page();
+        let list = cx.path().markup_id();
+        let list = list.as_str();
+        let child = cx
+            .child()
+            .ok_or_else(|| Error::new(ErrorKind::BadRequest, "the tabs' action names no button"))?
+            .to_owned();
+        let found = self.shown(markup, state).into_iter().find_map(|tab| {
+            self.actions
+                .iter()
+                .position(|action| action_id(list, &tab.key, &action.key) == child && (action.offered)(state, &tab.key))
+                .map(|at| (tab.key, at))
+        });
+        let Some((key, at)) = found else {
+            return Err(Error::new(
+                ErrorKind::NotFound,
+                format!("the tabs have no action `{child}`"),
+            ));
+        };
+        (self.actions[at].run)(state, cx, &key);
         Ok(())
     }
 
@@ -1362,6 +1600,11 @@ fn tabs_id(markup: &Markup, path: &ComponentPath) -> String {
 }
 
 /// The `id` of the tab `key`'s link, as `@antilia/core`'s tabs give it: `<tabs' id>-tab-<key>`.
+/// The `id` of the button of the action `action` of the tab `key`, in the list of tabs whose `id` is `list`.
+fn action_id(list: &str, key: &str, action: &str) -> String {
+    format!("{list}.{key}.{action}")
+}
+
 fn button_id(tabs: &str, key: &str) -> String {
     format!("{tabs}-tab-{key}")
 }

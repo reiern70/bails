@@ -1045,6 +1045,19 @@ async fn a_draft_closes_when_the_server_says_so() {
         .assert_contains("aria-label=\"Close Letter\"")
         .assert_contains("aria-label=\"Close Export\"");
     assert!(!tester.html().contains("aria-label=\"Close Notes\""));
+    assert_eq!(tester.html().matches("<span class=\"antilia-tab-icon\">").count(), 3);
+    tester
+        .assert_contains("aria-label=\"Share Letter\"")
+        .assert_contains("aria-label=\"Share Notes\"");
+    assert!(!tester.html().contains("aria-label=\"Share Export\""));
+
+    let share = format!("bails-{drafts}:-list.notes.draft-share");
+    tester
+        .fire_with(&format!("{drafts}:-list"), "click", &[("bails-child", share.as_str())])
+        .await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_text(closing, "The server shared Notes.");
 
     tester.click(&format!("{drafts}:export:toggle")).await;
     tester
@@ -1071,6 +1084,15 @@ async fn a_draft_closes_when_the_server_says_so() {
             &[("text", "Dear Ana, see you on Friday.")],
         )
         .await;
+    tester.assert_updated(&format!("{drafts}:-list"));
+    assert!(
+        tester
+            .element(&format!("{drafts}:-list"))
+            .unwrap()
+            .html()
+            .contains("data-tab=\"letter\" data-modified=\"true\""),
+        "the server marks the letter changed"
+    );
     tester.fire_with(drafts, "closing", &[("tab", "letter")]).await;
     assert!(open(&tester, dialog), "the dialog asks");
     tester
