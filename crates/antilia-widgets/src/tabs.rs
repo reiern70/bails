@@ -263,6 +263,7 @@ pub struct Tabs<S, C = ()> {
     title: Option<Title<S>>,
     closer: Option<Closer<S>>,
     on_select: Option<Box<OnSelect<S>>>,
+    label: Option<Cow<'static, str>>,
     orientation: Orientation,
     design: Design,
     look: WidgetLook<S>,
@@ -295,6 +296,7 @@ impl<S> Tabs<S> {
             title: None,
             closer: None,
             on_select: None,
+            label: None,
             orientation: Orientation::Horizontal,
             design: Design::Tabs,
             look: WidgetLook::default(),
@@ -316,6 +318,7 @@ impl<S, C> Tabs<S, C> {
             title: self.title,
             closer: self.closer,
             on_select: self.on_select,
+            label: self.label,
             orientation: self.orientation,
             design: self.design,
             look: self.look,
@@ -380,6 +383,12 @@ impl<S, C> Tabs<S, C> {
         on_select: impl Fn(&mut S, &mut EventContext<'_>, &str) + Send + Sync + 'static,
     ) -> Self {
         self.on_select = Some(Box::new(on_select));
+        self
+    }
+
+    /// The same tabs, whose list of tabs is labelled by their text `key` for assistive technologies.
+    pub fn label(mut self, key: impl Into<Cow<'static, str>>) -> Self {
+        self.label = Some(key.into());
         self
     }
 
@@ -913,6 +922,10 @@ impl<S, C: Children<S>> Component<S> for List<'_, S, C> {
         cx.append_attribute("class", &look.classes(&parts), " ");
         cx.set_attribute("role", "tablist");
         cx.set_attribute("aria-orientation", tabs.orientation.name());
+        if let Some(key) = &tabs.label {
+            let label = cx.text(key)?;
+            cx.set_attribute("aria-label", &label);
+        }
         cx.open_tag(&LIST_MARKUP);
         list.write(cx.out());
         cx.close_tag(&LIST_MARKUP);

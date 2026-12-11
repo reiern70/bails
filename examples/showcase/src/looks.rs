@@ -301,6 +301,7 @@ fn sample(column: Column) -> Box<dyn Component<LooksDemo>> {
             format!("{}_tab", column.name()),
             field(|sample| &sample.tab, |sample| &mut sample.tab),
         )
+        .label("tabs")
         .with_children(looks_view::sample::Tabs {
             general: Container::empty(),
             notes: Container::empty(),

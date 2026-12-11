@@ -2308,6 +2308,7 @@ async fn the_looks_put_the_framework_chosen_in_the_columns_with_its_style_sheet_
         .assert_attribute("mixed", "data-antilia-look", "bootstrap color:antilia size:antilia")
         .assert_attribute("native", "data-antilia-look", "bootstrap")
         .assert_text("framework:title", "Bootstrap look")
+        .assert_contains("role=\"tablist\" aria-orientation=\"horizontal\" aria-label=\"Tabs\"")
         .assert_contains("class=\"btn-group\"")
         .assert_contains("/_bails/frameworks/bootstrap.min-")
         .assert_not_contains("/_bails/frameworks/daisyui-");
