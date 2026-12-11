@@ -3752,7 +3752,9 @@ async fn the_master_shows_the_users_of_the_country_chosen_in_the_detail_and_all_
     tester
         .fire_with("tables:countries", ACTION_EVENT, &[("action", "choose"), ("key", "XX")])
         .await;
-    tester.assert_status(StatusCode::NOT_FOUND);
+    tester
+        .assert_updated("tables:countries")
+        .assert_text("tables:users_title", "All users");
 }
 
 #[tokio::test]
@@ -3868,7 +3870,7 @@ async fn the_address_book_searches_sorts_shows_a_card_and_saves_a_vcard() {
     tester
         .fire_with("table", ACTION_EVENT, &[("action", "card"), ("key", "103")])
         .await;
-    tester.assert_status(StatusCode::NOT_FOUND);
+    tester.assert_updated("table").assert_not_updated("card_dialog");
 
     let mut tester = showcase();
     tester.start::<AddressBookPage>(()).await;
