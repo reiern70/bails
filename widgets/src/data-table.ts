@@ -18,17 +18,20 @@ function focusQuestion(element: Element | Document): void {
 	}
 }
 
+// A row's own call, or the next rows', veils the rows alone, when the table gave them a veil (#601).
+function rowsVeiled(adapter: ReturnType<typeof bailsAdapter>): ReturnType<typeof bailsAdapter> {
+	return {
+		...adapter,
+		fire(table, event, fields) {
+			const own = fields?.key !== undefined || fields?.action === MORE;
+			const rows = own && table.id ? document.getElementById(`${table.id}-rows`) : null;
+			return rows && window.Bails
+				? window.Bails.fire(table, event, fields, rows)
+				: adapter.fire(table, event, fields);
+		}
+	};
+}
+
 bailsAdapter().onNodeAdded(focusQuestion);
 focusQuestion(document);
-const adapter = bailsAdapter();
-startDataTable({
-	...adapter,
-	// A row's own call, or the next rows', veils the rows alone, when the table gave them a veil (#601).
-	fire(table, event, fields) {
-		const own = fields?.key !== undefined || fields?.action === MORE;
-		const rows = own && table.id ? document.getElementById(`${table.id}-rows`) : null;
-		return rows && window.Bails
-			? window.Bails.fire(table, event, fields, rows)
-			: adapter.fire(table, event, fields);
-	}
-});
+startDataTable(rowsVeiled(bailsAdapter()));
