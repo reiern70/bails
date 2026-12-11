@@ -140,4 +140,21 @@ function startTabs(adapter,document=window.document){const running=started.get(d
 const view=document.defaultView??window;const page={adapter,view,open:null,looked:new Set(),looking:false,sizes:null,waiting:new Set()};if(typeof view.ResizeObserver==="function"){page.sizes=new view.ResizeObserver((entries)=>{for(const entry of entries){const root=rootOf(entry.target);if(root){look(page,root);}}});}
 const listening=new AbortController();const options={signal:listening.signal};document.addEventListener("click",(event)=>onClick(page,event),options);document.addEventListener("keydown",(event)=>onKey(page,event),options);document.addEventListener("auxclick",(event)=>{const closable=closableOf(event);if(closable&&!event.defaultPrevented){event.preventDefault();close(page,closable.root,closable.link);}},options);document.addEventListener("mousedown",(event)=>{if(closableOf(event)){event.preventDefault();}},options);document.addEventListener("input",onEdit,options);document.addEventListener("change",onEdit,options);view.addEventListener("scroll",(event)=>{if(page.open&&!(event.target instanceof Node&&page.open.menu.contains(event.target))){closeMenu(page,false);}},{capture:true,signal:listening.signal});view.addEventListener("resize",()=>closeMenu(page,false),options);const unsubscribe=[adapter.onCall((call,phase)=>onCall(page,call,phase)),adapter.onNodeAdded((element)=>added(page,element)),adapter.onNodeRemoving((element)=>removing(page,element))];for(const root of document.querySelectorAll(`[${HOST}]`)){start(page,root);}
 const stop=()=>{if(started.get(document)===stop){started.delete(document);listening.abort();page.sizes?.disconnect();unsubscribe.forEach((each)=>each());}};started.set(document,stop);return stop;}
-return{startTabs};})();startTabs(bailsAdapter());
+return{startTabs};})();const{guardPage,MODIFIED_ATTRIBUTE,modifiedIn}=(()=>{const MODIFIED_ATTRIBUTE='data-modified';const FIELDS='input, textarea, select';const UNVALUED=new Set(['button','submit','reset','image','hidden','file']);const SENDING_MS=1000;function says(element){const value=element.getAttribute(MODIFIED_ATTRIBUTE);return value===''||value==='true';}
+function counts(node,part){for(let at=node;at!==null;at=at.parentElement){const value=at.getAttribute(MODIFIED_ATTRIBUTE);if(value==='false'||value==='auto'){return value==='auto';}
+if(at===part){break;}}
+return true;}
+function edited(field){if(field instanceof HTMLInputElement){if(field.type==='checkbox'||field.type==='radio'){return field.checked!==field.defaultChecked;}
+return!UNVALUED.has(field.type)&&field.value!==field.defaultValue;}
+if(field instanceof HTMLTextAreaElement){return field.value!==field.defaultValue;}
+if(field instanceof HTMLSelectElement){const options=Array.from(field.options);if(!field.multiple&&!options.some((option)=>option.defaultSelected)){return field.selectedIndex>0;}
+return options.some((option)=>option.selected!==option.defaultSelected);}
+return false;}
+function modifiedIn(part){if(says(part)){return true;}
+for(const mark of Array.from(part.querySelectorAll(`[${MODIFIED_ATTRIBUTE}]`))){if(says(mark)&&counts(mark.parentElement,part)){return true;}}
+return Array.from(part.querySelectorAll(FIELDS)).some((field)=>counts(field,part)&&edited(field));}
+function guardPage(modified){let sent=null;let sentAt=0;document.addEventListener('submit',(event)=>{sent=event;sentAt=performance.now();},true);window.addEventListener('beforeunload',(event)=>{const sending=sent!==null&&!sent.defaultPrevented&&performance.now()-sentAt<SENDING_MS;if(!sending&&modified()){event.preventDefault();event.returnValue='';}});}
+return{guardPage,MODIFIED_ATTRIBUTE,modifiedIn};})();function unsaved(){return Array.from(document.querySelectorAll('[data-antilia-tabs] .antilia-tab')).some((tab)=>{if(tab.querySelector(':scope > .antilia-tab-close')===null){return false;}
+const said=tab.getAttribute(MODIFIED_ATTRIBUTE);if(said==='true'||said==='false'){return said==='true';}
+const panel=document.getElementById(tab.querySelector(':scope > .antilia-tab-button')?.getAttribute('aria-controls')??'');return panel!==null&&modifiedIn(panel);});}
+guardPage(unsaved);startTabs(bailsAdapter());

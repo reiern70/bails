@@ -433,8 +433,11 @@ async fn the_server_adds_inserts_renames_and_closes_tabs_and_what_was_typed_stay
     tab.click(&format!("{} > [role=\"tab\"]", head(drafts, "letter"))).await;
     tab.wait_for(&shown(drafts, "letter", "Letter")).await;
 
+    assert!(!tab.eval::<bool>(ASKS_BEFORE_LEAVING).await);
     tab.type_into(&by_path(&format!("{drafts}:letter:form:text")), " Bring the plans.")
         .await;
+    // The page asks before it is left while a tab that closes has changes (#685).
+    assert!(tab.eval::<bool>(ASKS_BEFORE_LEAVING).await);
     tab.click(&format!("{} .antilia-tab-close", head(drafts, "letter")))
         .await;
     tab.wait_for(&opened("cases:documents_case:closing_dialog")).await;
@@ -446,6 +449,7 @@ async fn the_server_adds_inserts_renames_and_closes_tabs_and_what_was_typed_stay
         head(drafts, "letter")
     ))
     .await;
+    assert!(!tab.eval::<bool>(ASKS_BEFORE_LEAVING).await);
     tab.wait_for(&shown(drafts, "notes", "Notes")).await;
     assert!(!tab.has(&format!("{} .antilia-tab-close", head(drafts, "notes"))).await);
 
@@ -2367,6 +2371,84 @@ async fn the_boxes_scroll_in_bars_dragged_paged_wheeled_and_keyed_and_the_server
             .expect("the page as the window is");
     }
     assert_ne!(looks[0], looks[1], "the bars follow the theme");
+    assert!(browser.take_violations().is_empty());
+}
+
+/// The JavaScript expression of whether the page asks before it is left (#685): a `beforeunload` it cancels.
+const ASKS_BEFORE_LEAVING: &str = "!window.dispatchEvent(new Event('beforeunload', { cancelable: true }))";
+
+/// The folder of the contract of the states of `data-modified` (#685), which `widgets/test/unsaved.test.mjs` checks.
+fn unsaved_contracts() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../widgets/test/contracts")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_states_of_the_unsaved_contract_ask_before_the_page_is_left_over_a_desktop_window() {
+    let (_server, browser, tab) = page("/desktop").await;
+    tab.click(".antilia-desktop-pane[data-pane='1']").await;
+    tab.wait_for(&format!("!{}.hidden", desktop_window("dropdowns"))).await;
+    tab.click("[data-action=launcher]").await;
+    tab.click("[data-launcher] [data-kind=notes]").await;
+    let notes = desktop_window("notes-1");
+    tab.wait_for(&format!(
+        "{notes} !== null && !{notes}.hidden && {notes}.hasAttribute('data-asks')"
+    ))
+    .await;
+    tab.click(&in_window("notes-1", "textarea")).await;
+    assert!(!tab.eval::<bool>(ASKS_BEFORE_LEAVING).await);
+
+    let read = |name: &str| {
+        let path = unsaved_contracts().join(name);
+        std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+    };
+    let contract: serde_json::Value = serde_json::from_str(&read("unsaved.json")).expect("the contract");
+    let states = contract["states"].as_object().expect("its states");
+    for (name, state) in states {
+        let fixture = read(&format!(
+            "unsaved/{}",
+            state["fixtures"][0].as_str().expect("a fixture")
+        ));
+        let edits = state.get("edits").cloned().unwrap_or_else(|| serde_json::json!([]));
+        // The window's body holds the fixture alone, its fields edited as the state says, as the user would.
+        tab.run(&format!(
+            "(() => {{ const body = {notes}.querySelector('.antilia-window-body'); body.innerHTML = {fixture}; \
+             for (const edit of {edits}) {{ const field = body.querySelector(edit.field); \
+             if ('checked' in edit) {{ field.checked = edit.checked; }} else {{ field.value = edit.value; }} }} }})()",
+            fixture = serde_json::Value::from(fixture.trim()),
+        ))
+        .await;
+        assert_eq!(
+            tab.eval::<bool>(ASKS_BEFORE_LEAVING).await,
+            state["modified"].as_bool().expect("whether it is modified"),
+            "{name}"
+        );
+    }
+
+    // A form the browser sends leaves the page at once, without a question; a while after, the page asks again.
+    tab.run(&format!(
+        "{notes}.querySelector('.antilia-window-body').innerHTML = '<input name=\"title\" value=\"Draft\">'; \
+         {notes}.querySelector('[name=title]').value = 'Final'; \
+         document.body.append(Object.assign(document.createElement('form'), {{ id: 'sent' }}))"
+    ))
+    .await;
+    assert!(tab.eval::<bool>(ASKS_BEFORE_LEAVING).await);
+    assert!(
+        !tab.eval::<bool>(&format!(
+            "document.getElementById('sent').dispatchEvent(new Event('submit', {{ bubbles: true, cancelable: true }})) \
+             && {ASKS_BEFORE_LEAVING}"
+        ))
+        .await
+    );
+    tab.wait_for(ASKS_BEFORE_LEAVING).await;
+
+    // The window closed by its question, its changes dropped, leaves nothing to ask about.
+    tab.click(&in_window("notes-1", "[data-action=close]")).await;
+    tab.wait_for("!document.querySelector('[data-desktop-dialog=confirm]').hidden")
+        .await;
+    tab.click("[data-desktop-dialog=confirm] [data-confirm=discard]").await;
+    tab.wait_for(&format!("{notes} === null")).await;
+    assert!(!tab.eval::<bool>(ASKS_BEFORE_LEAVING).await);
     assert!(browser.take_violations().is_empty());
 }
 

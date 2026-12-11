@@ -5,8 +5,11 @@
  * adds, renames and removes the panes, tiles the windows, lets the desktop fill the page and moves its taskbar, and
  * sends the server what the user changed as the desktop's event `change`. Windows the launcher opens come by the
  * event `launch`, and leave by the event `dispose`. It writes no markup but the menus and the panes the user adds,
- * by createElement and textContent.
+ * by createElement and textContent. A window that asks before it closes asks while it has changes, and so does the
+ * page before it is left (#685).
  */
+
+import { guardPage, modifiedIn } from './shared/unsaved.ts';
 
 /** A desktop, the component's element. */
 const DESKTOP = '[data-antilia-desktop]';
@@ -391,7 +394,7 @@ async function close(desktop: HTMLElement, window: HTMLElement): Promise<void> {
 	if (!can(window, 'closable')) {
 		return;
 	}
-	if (window.hasAttribute('data-modified')) {
+	if (window.hasAttribute('data-asks') && modifiedIn(window)) {
 		const title = window.querySelector(':scope > header .antilia-window-title')?.textContent ?? '';
 		if ((await ask(desktop, 'confirm', null, title)) === null) {
 			return;
@@ -430,7 +433,6 @@ function discard(window: HTMLElement): void {
 			});
 		}
 	});
-	window.removeAttribute('data-modified');
 	window.dispatchEvent(new CustomEvent(DISCARD_EVENT, { bubbles: true }));
 }
 
@@ -1292,13 +1294,11 @@ function keydown(event: KeyboardEvent): void {
 	}
 }
 
-/** Marks a window whose fields the user changed, when it asks before it closes. */
-function changed(event: Event): void {
-	const target = event.target instanceof Element ? event.target : null;
-	const window = windowOf(target);
-	if (window && window.hasAttribute('data-asks') && target?.matches(FIELDS)) {
-		window.setAttribute('data-modified', '');
-	}
+/** Whether a window that asks before it closes has changes. */
+function unsaved(): boolean {
+	return Array.from(document.querySelectorAll<HTMLElement>(DESKTOP))
+		.flatMap(windowsOf)
+		.some((window) => window.hasAttribute('data-asks') && !window.hasAttribute('data-closed') && modifiedIn(window));
 }
 
 function setUp(desktop: HTMLElement): void {
@@ -1341,8 +1341,7 @@ function start(): void {
 	document.addEventListener('pointerup', pointerup);
 	document.addEventListener('pointercancel', pointerup);
 	document.addEventListener('keydown', keydown);
-	document.addEventListener('input', changed);
-	document.addEventListener('change', changed);
+	guardPage(unsaved);
 	const bails = window.Bails;
 	bails?.register('antilia-desktop-activate', activateCall as (...args: never[]) => unknown);
 	bails?.onNodeAdded((added) => scan(added));

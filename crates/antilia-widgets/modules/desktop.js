@@ -1,5 +1,19 @@
 /* Bails' own browser side of the widgets of antilia-widgets, built from widgets/src/desktop.ts by widgets/scripts/build.mjs. Apache-2.0. */
-const DESKTOP='[data-antilia-desktop]';const SIDES=['bottom','top','left','right'];const PIXELS_PATTERN=/^\d{1,5}$/;const PANE_PATTERN=/^\d{1,4}$/;const MOST_PIXELS=10000;const MOST_PANES=12;const MOST_PANE_NAME=40;const DEFAULT_PANE='0';const WIDTH=420;const HEIGHT=280;const CASCADE=28;const VISIBLE=80;const THRESHOLD=4;const CONTROLS='button, a[href], input, select, textarea, [contenteditable]';const FIELDS='input, textarea, select';const PLACEHOLDER='{window}';const MOVING='antilia-desktop-moving';const EXPANDED='antilia-desktop-expanded';const DISCARD_EVENT='antilia-desktop:discard';let drag=null;let taskbarDrag=null;let openMenu=null;const pending=new Set();let flushing=0;function fire(desktop,event,fields){globalThis.window.Bails?.fire(desktop,event,fields);}
+const{guardPage,modifiedIn}=(()=>{const MODIFIED_ATTRIBUTE='data-modified';const FIELDS='input, textarea, select';const UNVALUED=new Set(['button','submit','reset','image','hidden','file']);const SENDING_MS=1000;function says(element){const value=element.getAttribute(MODIFIED_ATTRIBUTE);return value===''||value==='true';}
+function counts(node,part){for(let at=node;at!==null;at=at.parentElement){const value=at.getAttribute(MODIFIED_ATTRIBUTE);if(value==='false'||value==='auto'){return value==='auto';}
+if(at===part){break;}}
+return true;}
+function edited(field){if(field instanceof HTMLInputElement){if(field.type==='checkbox'||field.type==='radio'){return field.checked!==field.defaultChecked;}
+return!UNVALUED.has(field.type)&&field.value!==field.defaultValue;}
+if(field instanceof HTMLTextAreaElement){return field.value!==field.defaultValue;}
+if(field instanceof HTMLSelectElement){const options=Array.from(field.options);if(!field.multiple&&!options.some((option)=>option.defaultSelected)){return field.selectedIndex>0;}
+return options.some((option)=>option.selected!==option.defaultSelected);}
+return false;}
+function modifiedIn(part){if(says(part)){return true;}
+for(const mark of Array.from(part.querySelectorAll(`[${MODIFIED_ATTRIBUTE}]`))){if(says(mark)&&counts(mark.parentElement,part)){return true;}}
+return Array.from(part.querySelectorAll(FIELDS)).some((field)=>counts(field,part)&&edited(field));}
+function guardPage(modified){let sent=null;let sentAt=0;document.addEventListener('submit',(event)=>{sent=event;sentAt=performance.now();},true);window.addEventListener('beforeunload',(event)=>{const sending=sent!==null&&!sent.defaultPrevented&&performance.now()-sentAt<SENDING_MS;if(!sending&&modified()){event.preventDefault();event.returnValue='';}});}
+return{guardPage,modifiedIn};})();const DESKTOP='[data-antilia-desktop]';const SIDES=['bottom','top','left','right'];const PIXELS_PATTERN=/^\d{1,5}$/;const PANE_PATTERN=/^\d{1,4}$/;const MOST_PIXELS=10000;const MOST_PANES=12;const MOST_PANE_NAME=40;const DEFAULT_PANE='0';const WIDTH=420;const HEIGHT=280;const CASCADE=28;const VISIBLE=80;const THRESHOLD=4;const CONTROLS='button, a[href], input, select, textarea, [contenteditable]';const FIELDS='input, textarea, select';const PLACEHOLDER='{window}';const MOVING='antilia-desktop-moving';const EXPANDED='antilia-desktop-expanded';const DISCARD_EVENT='antilia-desktop:discard';let drag=null;let taskbarDrag=null;let openMenu=null;const pending=new Set();let flushing=0;function fire(desktop,event,fields){globalThis.window.Bails?.fire(desktop,event,fields);}
 function text(desktop,name,fallback){return desktop.getAttribute(`data-text-${name}`)??fallback;}
 function pixels(element,name){const value=element.getAttribute(name)??'';return PIXELS_PATTERN.test(value)?Number(value):null;}
 function px(value){return`${Math.round(Math.min(MOST_PIXELS, Math.max(-MOST_PIXELS, value)))}px`;}
@@ -46,11 +60,11 @@ toggle(window,'data-maximized',!window.hasAttribute('data-maximized'));window.re
 function fold(desktop,window){if(!can(window,'foldable')||window.hasAttribute('data-maximized')){return;}
 toggle(window,'data-folded',!window.hasAttribute('data-folded'));refresh(desktop);send(desktop);}
 async function close(desktop,window){if(!can(window,'closable')){return;}
-if(window.hasAttribute('data-modified')){const title=window.querySelector(':scope > header .antilia-window-title')?.textContent??'';if((await ask(desktop,'confirm',null,title))===null){return;}
+if(window.hasAttribute('data-asks')&&modifiedIn(window)){const title=window.querySelector(':scope > header .antilia-window-title')?.textContent??'';if((await ask(desktop,'confirm',null,title))===null){return;}
 discard(window);}
 window.removeAttribute('data-active');if(window.hasAttribute('data-launched')){const key=keyOf(window);taskOf(desktop,key)?.remove();window.remove();refresh(desktop);flush();fire(desktop,'dispose',{window:key});return;}
 window.setAttribute('data-closed','');refresh(desktop);send(desktop);}
-function discard(window){window.querySelectorAll(FIELDS).forEach((field)=>{if(field instanceof HTMLInputElement){if(field.type==='checkbox'||field.type==='radio'){field.checked=field.defaultChecked;}else if(field.type!=='file'){field.value=field.defaultValue;}}else if(field instanceof HTMLTextAreaElement){field.value=field.defaultValue;}else if(field instanceof HTMLSelectElement){Array.from(field.options).forEach((option)=>{option.selected=option.defaultSelected;});}});window.removeAttribute('data-modified');window.dispatchEvent(new CustomEvent(DISCARD_EVENT,{bubbles:true}));}
+function discard(window){window.querySelectorAll(FIELDS).forEach((field)=>{if(field instanceof HTMLInputElement){if(field.type==='checkbox'||field.type==='radio'){field.checked=field.defaultChecked;}else if(field.type!=='file'){field.value=field.defaultValue;}}else if(field instanceof HTMLTextAreaElement){field.value=field.defaultValue;}else if(field instanceof HTMLSelectElement){Array.from(field.options).forEach((option)=>{option.selected=option.defaultSelected;});}});window.dispatchEvent(new CustomEvent(DISCARD_EVENT,{bubbles:true}));}
 function task(desktop,key){const window=windowsOf(desktop).find((each)=>keyOf(each)===key);if(!window){return;}
 if(window===frontOf(desktop)&&isShown(window,shownPane(desktop))&&can(window,'minimizable')){minimize(desktop,window);}else{activate(desktop,window,true);}}
 function shownWindows(desktop){const pane=shownPane(desktop);return stacked(desktop).filter((window)=>isShown(window,pane));}
@@ -182,12 +196,12 @@ const arrows={ArrowUp:'top',ArrowDown:'bottom',ArrowLeft:'left',ArrowRight:'righ
 const paneButton=target?.closest('.antilia-desktop-pane[data-pane]');if(paneButton&&desktop.hasAttribute('data-editable-panes')){const pane=paneButton.getAttribute('data-pane')??DEFAULT_PANE;if(event.key==='F2'){event.preventDefault();void rename(desktop,pane);return;}
 if(event.key==='Delete'&&pane!==DEFAULT_PANE){event.preventDefault();removePane(desktop,pane);return;}}
 if(event.key==='Escape'&&desktop.hasAttribute('data-expanded')){event.preventDefault();expand(desktop,false);}}
-function changed(event){const target=event.target instanceof Element?event.target:null;const window=windowOf(target);if(window&&window.hasAttribute('data-asks')&&target?.matches(FIELDS)){window.setAttribute('data-modified','');}}
+function unsaved(){return Array.from(document.querySelectorAll(DESKTOP)).flatMap(windowsOf).some((window)=>window.hasAttribute('data-asks')&&!window.hasAttribute('data-closed')&&modifiedIn(window));}
 function setUp(desktop){windowsOf(desktop).forEach(place);const actives=windowsOf(desktop).filter((window)=>window.hasAttribute('data-active'));if(actives.length>1){const front=actives.sort((one,other)=>(pixels(other,'data-z')??0)-(pixels(one,'data-z')??0))[0];raise(desktop,front);}
 refresh(desktop);}
 function scan(root){if(root instanceof HTMLElement){const desktop=root.matches(DESKTOP)?root:desktopOf(root);if(desktop){setUp(desktop);}}
 root.querySelectorAll(DESKTOP).forEach(setUp);}
 function activateCall(id,key){const desktop=document.getElementById(String(id));if(!desktop?.matches(DESKTOP)){return;}
 const window=windowsOf(desktop).find((each)=>keyOf(each)===String(key));if(window){activate(desktop,window,true);}}
-function start(){document.addEventListener('click',click);document.addEventListener('dblclick',dblclick);document.addEventListener('pointerdown',pointerdown);document.addEventListener('pointermove',pointermove);document.addEventListener('pointerup',pointerup);document.addEventListener('pointercancel',pointerup);document.addEventListener('keydown',keydown);document.addEventListener('input',changed);document.addEventListener('change',changed);const bails=window.Bails;bails?.register('antilia-desktop-activate',activateCall);bails?.onNodeAdded((added)=>scan(added));bails?.Event?.subscribe(bails.Event.Topic?.AJAX_CALL_DONE??'/ajax/call/done',()=>scan(document));scan(document);}
+function start(){document.addEventListener('click',click);document.addEventListener('dblclick',dblclick);document.addEventListener('pointerdown',pointerdown);document.addEventListener('pointermove',pointermove);document.addEventListener('pointerup',pointerup);document.addEventListener('pointercancel',pointerup);document.addEventListener('keydown',keydown);guardPage(unsaved);const bails=window.Bails;bails?.register('antilia-desktop-activate',activateCall);bails?.onNodeAdded((added)=>scan(added));bails?.Event?.subscribe(bails.Event.Topic?.AJAX_CALL_DONE??'/ajax/call/done',()=>scan(document));scan(document);}
 if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',start,{once:true});}else{start();}

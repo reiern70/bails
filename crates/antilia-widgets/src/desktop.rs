@@ -494,7 +494,9 @@ impl DesktopWindow {
         self
     }
 
-    /// Whether closing it with changes the user made in its fields asks first; closing it anyway puts them back.
+    /// Whether closing it with changes asks first, and so does leaving the page: a field the user changed, or
+    /// `data-modified` in it saying so, with the rules of the [tabs](crate::tabs#closing); closing it anyway puts its
+    /// fields back.
     pub fn asks(mut self, asks: bool) -> Self {
         self.asks = asks;
         self
