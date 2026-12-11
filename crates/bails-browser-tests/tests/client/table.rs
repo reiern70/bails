@@ -327,6 +327,7 @@ impl DataPage for ContractPage {
                 &page.data().people
             })
             .selection(Selection::Many)
+            .page_links(0)
             .columns(table_contract_view::People {
                 name: Column::new(fields!(Person: name)).sortable("name"),
                 id: Column::new(fields!(Person: id)).header("number"),
