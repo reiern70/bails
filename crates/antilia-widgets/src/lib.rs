@@ -267,6 +267,7 @@ pub mod floating_panel;
 #[rustfmt::skip]
 pub mod font_awesome;
 mod icon;
+pub mod infinite_list;
 mod input;
 pub mod look;
 pub mod markdown_preview;
@@ -314,6 +315,7 @@ pub use dialog::{Dialog, DialogSize, DialogState};
 pub use dropdown::{ChoiceGroups, Dropdown, DropdownOptions, MultiDropdown, NoGroups};
 pub use floating_panel::{FloatingPanel, Placement};
 pub use icon::Icon;
+pub use infinite_list::InfiniteList;
 pub use look::{Aspect, Look, LookChoice, Part};
 pub use markdown_preview::MarkdownPreview;
 pub use menu::{Menu, MenuIcon, MenuItem};

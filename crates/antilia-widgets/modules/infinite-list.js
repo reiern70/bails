@@ -1,0 +1,32 @@
+/* Bails' own browser side of the widgets of antilia-widgets, built from widgets/src/infinite-list.ts by widgets/scripts/build.mjs. Apache-2.0. */
+const LIST='[data-antilia-infinite-list]';const ENTRY='article[data-key]';const MORE='a.json-infinite-list-more';const STATUS='[role="status"]';const ACTION='[data-dt-action]';const OWN_CLICK='a[href], button, input, select, textarea, label, summary, [contenteditable]';const SCROLLING='json-infinite-list--scrolling';const LOADING='json-infinite-list-loading';const MORE_ACTION='_antilia-more';const TOP_CALL='antilia-infinite-list-top';const MOST_SENT=1024;const loading=new Set();const failed=new WeakSet();let scanning=false;const observers=new Map();function listOf(element){return element.closest(LIST);}
+function entriesOf(list){return Array.from(list.querySelectorAll(ENTRY)).filter((entry)=>listOf(entry)===list);}
+function send(list,action,key){if(action.length>MOST_SENT||(key!==null&&key.length>MOST_SENT)){return false;}
+const fields={action};if(key!==null){fields.key=key;}
+return window.Bails?.fire(list,'action',fields)??false;}
+function more(list,clicked){if(clicked){failed.delete(list);}
+if(loading.has(list)||failed.has(list)||!list.hasAttribute('data-bails-on-action')){return;}
+loading.add(list);const status=list.querySelector(`:scope > ${STATUS}`);if(status){status.textContent=list.getAttribute('data-antilia-loading')??'';status.classList.add(LOADING);status.hidden=false;}
+list.setAttribute('aria-busy','true');if(!send(list,MORE_ACTION,null)){done(list);}}
+function done(list){loading.delete(list);list.setAttribute('aria-busy','false');const status=list.querySelector(`:scope > ${STATUS}`);if(status?.classList.contains(LOADING)){status.classList.remove(LOADING);status.textContent='';status.hidden=true;}}
+function seen(entries){for(const entry of entries){const list=entry.isIntersecting?listOf(entry.target):null;if(list){more(list,false);}}}
+function observer(root){let found=observers.get(root);if(!found){found=new IntersectionObserver(seen,{root,rootMargin:'0px 0px 80px 0px'});observers.set(root,found);}
+return found;}
+function scan(){scanning=false;if(typeof IntersectionObserver!=='function'){return;}
+for(const each of observers.values()){each.disconnect();}
+observers.clear();for(const list of document.querySelectorAll(LIST)){const link=list.querySelector(`:scope > ${MORE}`);if(link){observer(list.classList.contains(SCROLLING)?list:null).observe(link);}}}
+function rescan(){if(!scanning){scanning=true;queueMicrotask(scan);}}
+function click(event){if(event.defaultPrevented||event.button!==0||!(event.target instanceof Element)){return;}
+const element=event.target.closest(ACTION);const list=element&&listOf(element);if(!element||!list){return;}
+const own=event.target.closest(OWN_CLICK);if(own&&own!==element&&element.contains(own)){return;}
+const action=element.getAttribute('data-dt-action')??'';if(action===MORE_ACTION){event.preventDefault();more(list,true);return;}
+const entry=element.closest(ENTRY);if(!entry||listOf(entry)!==list||!action){return;}
+if(send(list,action,entry.getAttribute('data-key'))){event.preventDefault();}}
+function keydown(event){if(event.defaultPrevented||!(event.target instanceof Element)){return;}
+const entry=event.target.closest(ENTRY);const list=entry&&listOf(entry);if(!entry||!list){return;}
+if(event.key==='Enter'&&event.target===entry){const action=entry.getAttribute('data-dt-action');if(action&&send(list,action,entry.getAttribute('data-key'))){event.preventDefault();}}else if(event.key==='PageDown'||event.key==='PageUp'){const entries=entriesOf(list);const at=entries.indexOf(entry);const next=entries[event.key==='PageDown'?at+1:at-1];if(next){event.preventDefault();next.focus();}}}
+function top(target){const element=typeof target?.id==='string'?document.getElementById(target.id):null;if(!element?.matches(LIST)){return;}
+if(element.classList.contains(SCROLLING)){element.scrollTop=0;}else if(element.getBoundingClientRect().top<0){element.scrollIntoView();}}
+function start(){document.addEventListener('click',click);document.addEventListener('keydown',keydown);const bails=window.Bails;bails?.register(TOP_CALL,top);bails?.onNodeAdded(rescan);bails?.Event?.subscribe(bails.Event.Topic?.AJAX_CALL_FAILURE??'/ajax/call/failure',()=>{for(const list of loading){failed.add(list);}});bails?.Event?.subscribe(bails.Event.Topic?.AJAX_CALL_DONE??'/ajax/call/done',()=>{for(const list of Array.from(loading)){done(list);}
+rescan();});scan();}
+if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',start,{once:true});}else{start();}
