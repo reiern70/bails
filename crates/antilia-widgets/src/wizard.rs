@@ -124,7 +124,6 @@ use bails::{
 use serde::{Deserialize, Serialize};
 
 use crate::assets;
-use crate::font_awesome;
 use crate::icon::Icon;
 use crate::look::{self, Look, Part, WidgetLook};
 
@@ -226,15 +225,22 @@ impl WizardButton {
         }
     }
 
-    fn icon(self) -> Icon {
-        match self {
+    #[cfg(feature = "font-awesome")]
+    fn icon(self) -> Option<Icon> {
+        use crate::font_awesome;
+        Some(match self {
             WizardButton::Cancel => font_awesome::XMARK,
             WizardButton::First => font_awesome::ANGLES_LEFT,
             WizardButton::Previous => font_awesome::ANGLE_LEFT,
             WizardButton::Next => font_awesome::ANGLE_RIGHT,
             WizardButton::Last => font_awesome::ANGLES_RIGHT,
             WizardButton::Finish => font_awesome::CHECK,
-        }
+        })
+    }
+
+    #[cfg(not(feature = "font-awesome"))]
+    fn icon(self) -> Option<Icon> {
+        None
     }
 
     /// Whether the form reads and checks the step shown before the button acts.
@@ -1197,7 +1203,9 @@ impl<S, C: Children<S>> Component<S> for Button<'_, S, C> {
             return cx.render_element(markup, &(), state);
         }
         cx.open_tag(markup);
-        write_icon(cx, &look, self.kind.icon());
+        if let Some(icon) = self.kind.icon() {
+            write_icon(cx, &look, icon);
+        }
         cx.render_body(markup, &(), state)?;
         cx.close_tag(markup);
         Ok(())
