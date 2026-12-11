@@ -1766,6 +1766,39 @@ async fn the_master_shows_a_countrys_users_and_the_tables_go_side_by_side() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_master_and_detail_show_their_rows_320_pixels_high_under_their_navigation() {
+    let (_server, browser, tab) = page("/master-detail").await;
+    for table in ["bails-tables:countries", "bails-tables:users"] {
+        let table = format!("document.getElementById('{table}')");
+        tab.wait_for(&format!(
+            "{table}.querySelector('.ant-data-table-body').getBoundingClientRect().height === 320 && \
+             {table}.querySelector('tr.navigation').getBoundingClientRect().bottom <= \
+             {table}.querySelector('tr.ant-data-table-headers').getBoundingClientRect().top && \
+             {table}.querySelector('tfoot') === null"
+        ))
+        .await;
+    }
+    let users = "document.getElementById('bails-tables:users')";
+    tab.click("[data-dt-action='choose'][aria-label='Show the users in Japan']")
+        .await;
+    tab.wait_for(&format!(
+        "document.querySelectorAll('.master-detail__title')[1].textContent === 'Users in Japan' && \
+         {users}.querySelector('.ant-data-table-body').getBoundingClientRect().height === 320"
+    ))
+    .await;
+    tab.wait_for(&format!("{users}.classList.contains('antilia-resizable-columns')"))
+        .await;
+    choose(&tab, "options:resize", "none").await;
+    tab.wait_for(&format!(
+        "!document.getElementById('bails-tables').querySelector('.antilia-resizable-columns') && \
+         {users}.querySelector('.ant-data-table-body').getBoundingClientRect().height === 320"
+    ))
+    .await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_address_book_filters_by_a_box_ticked_and_a_value_found_and_shows_a_card() {
     let (_server, browser, tab) = page("/address-book").await;
     let count = "document.querySelector('.contacts__count').textContent";
