@@ -42,9 +42,26 @@ pub struct TableState<F = ()> {
     /// The keys of the rows shown, in the order a push gave them (#413); empty for the rows' own order.
     #[serde(default)]
     order: Vec<String>,
+    /// The row's action the table asks to confirm, and the row's key (#594).
+    #[serde(default)]
+    asking: Option<(String, String)>,
 }
 
 impl<F> TableState<F> {
+    pub(crate) fn asking(&self) -> Option<(&str, &str)> {
+        self.asking
+            .as_ref()
+            .map(|(action, key)| (action.as_str(), key.as_str()))
+    }
+
+    pub(crate) fn ask(&mut self, action: &str, key: &str) {
+        self.asking = Some((action.to_owned(), key.to_owned()));
+    }
+
+    pub(crate) fn take_asking(&mut self) -> Option<(String, String)> {
+        self.asking.take()
+    }
+
     /// A table on its first page, in its provider's own order, with `filter` and no row selected.
     pub fn new(filter: F) -> Self {
         bails::table::TableState::new(filter).into()
@@ -210,6 +227,7 @@ impl<F> From<bails::table::TableState<F>> for TableState<F> {
             per_page: None,
             columns: None,
             order: Vec::new(),
+            asking: None,
         }
     }
 }

@@ -33,6 +33,7 @@
 
 pub(crate) mod column;
 mod columns;
+mod confirm;
 mod export;
 mod navigation;
 mod push;
@@ -76,8 +77,10 @@ pub use state::{AsTableState, TableState};
 use column::Tools;
 use columns::{Facts, is_valid_move};
 use export::{Exporting, Sheet};
-use navigation::{CLEAR, Navigating, TableHandler, pages_around};
+use navigation::{CLEAR, MAX_PAGE_LINKS, Navigating, TableHandler, pages_around};
 use template::{RowActionsOf, Template, fill};
+
+pub use confirm::{CANCEL_ACTION, CONFIRM_ACTION, Confirmation};
 
 /// The table's event that a row's action sends, with the fields [`ACTION_FIELD`] and [`KEY_FIELD`]; and the start of
 /// the names of the events of its links without JavaScript, `action-<action>-<key>` ([`link_event`]).
@@ -714,6 +717,7 @@ pub struct AntiliaTable<S, R, F, C = ()> {
     selection: Selection,
     actions: Actions<S, R>,
     row_actions: Option<Box<RowActionsFn<R>>>,
+    confirmations: Vec<(Cow<'static, str>, Confirmation<R>)>,
     look: WidgetLook<S>,
     navigating: Navigating<S>,
     arranging: Arranging,
@@ -741,6 +745,7 @@ impl<S: 'static, R: 'static> AntiliaTable<S, R, ()> {
             selection: Selection::None,
             actions: Vec::new(),
             row_actions: None,
+            confirmations: Vec::new(),
             look: WidgetLook::default(),
             navigating: Navigating::default(),
             arranging: Arranging::default(),
@@ -780,6 +785,7 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
             selection: self.selection,
             actions: self.actions,
             row_actions: self.row_actions,
+            confirmations: self.confirmations,
             look: self.look,
             navigating: self.navigating,
             arranging: self.arranging,
@@ -889,6 +895,17 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
             .action(unchecked, move |state, row, cx| handler(state, row, false, cx))
     }
 
+    /// Asks `confirmation` in the table's overlay before the row's action `action` runs (#594): its handler runs once
+    /// the user confirms, on the row the page then shows, if the action is still neither left out of it nor disabled on
+    /// it. The table keeps the question in its [`TableState`], not in the core's. A check box's action
+    /// ([`check_action`](Self::check_action)) asks the same, checked or unchecked.
+    pub fn confirm(mut self, action: impl Into<Cow<'static, str>>, confirmation: Confirmation<R>) -> Self {
+        let action = action.into();
+        self.confirmations.retain(|(other, _)| *other != action);
+        self.confirmations.push((action, confirmation));
+        self
+    }
+
     /// Leaves out of each row, or disables on it, the actions `actions` gives for it: the server leaves their elements
     /// out of the row or disables them, and the table refuses them for the row.
     pub fn row_actions<A>(mut self, actions: A) -> Self
@@ -927,9 +944,16 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
         self
     }
 
-    /// Shows the links of the pages around the one shown, ten at most, between «previous» and «next».
-    pub fn page_numbers(mut self) -> Self {
-        self.navigating.numbers = true;
+    /// Shows the links of `count` pages around the one shown between «previous» and «next»: 10 by default, 0 for
+    /// none, 100 at most.
+    pub fn page_links(mut self, count: u64) -> Self {
+        self.navigating.page_links = count.min(MAX_PAGE_LINKS);
+        self
+    }
+
+    /// Shows the navigator also for one page or none, its links disabled.
+    pub fn navigator_always(mut self) -> Self {
+        self.navigating.navigator_always = true;
         self
     }
 
@@ -1172,6 +1196,21 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
     /// state that keeps no selection.
     fn selection_mut<'s>(&self, state: &'s mut S) -> Result<&'s mut TableState<F>> {
         self.table_mut(state)?.selection_mut().ok_or_else(no_selection)
+    }
+
+    /// Whether `action` is neither left out of `row` nor disabled on it, nor is the check box's action it unchecks.
+    fn allows(&self, row: &R, action: &str) -> bool {
+        let allowed = self.actions_of(row);
+        let checks = action.strip_suffix(template::UNCHECKED_SUFFIX);
+        allowed.allows(action) && checks.is_none_or(|checks| allowed.allows(checks))
+    }
+
+    /// What `action` asks before it runs: its own question, or that of the check box's action it unchecks.
+    fn confirmation_of(&self, action: &str) -> Option<&Confirmation<R>> {
+        let of = |name: &str| self.confirmations.iter().find(|(own, _)| own == name);
+        of(action)
+            .or_else(|| action.strip_suffix(template::UNCHECKED_SUFFIX).and_then(of))
+            .map(|(_, confirmation)| confirmation)
     }
 
     /// The actions left out of `row` and disabled on it.
@@ -1612,12 +1651,26 @@ where
         cx: &mut EventContext<'_>,
     ) -> Result<()> {
         cx.keep_page();
+        let mut asked = None;
         if let Some(kept) = self.table_mut(state)?.selection_mut() {
             kept.set_order(Vec::new());
+            asked = kept.take_asking();
         }
         let path = cx.path().as_str().to_owned();
         let infinite = (self.rows)(state).is_infinite();
         match action {
+            CONFIRM_ACTION => {
+                cx.add(path);
+                // A row the page no longer shows, or an action it no longer allows, closes the question alone.
+                if let Some((action, key)) = asked
+                    && let Some((_, handler)) = self.actions.iter().find(|(own, _)| *own == action)
+                    && let Some(row) = (self.rows)(state).find(&key).cloned()
+                    && self.allows(&row, &action)
+                {
+                    handler(state, &row, cx);
+                }
+            }
+            CANCEL_ACTION => cx.add(path),
             SELECT_ACTION | DESELECT_ACTION => {
                 let key = key.ok_or_else(|| no_key(action))?;
                 self.select_row(action == SELECT_ACTION, key, state)?;
@@ -1736,15 +1789,19 @@ where
                     .find(key)
                     .cloned()
                     .ok_or_else(|| Error::new(ErrorKind::NotFound, format!("the table shows no row `{key}`")))?;
-                let allowed = self.actions_of(&row);
-                let checks = action.strip_suffix(template::UNCHECKED_SUFFIX);
-                if !allowed.allows(action) || checks.is_some_and(|checks| !allowed.allows(checks)) {
+                if !self.allows(&row, action) {
                     return Err(Error::new(
                         ErrorKind::Forbidden,
                         format!("the action `{action}` is left out of row `{key}` or disabled on it"),
                     ));
                 }
-                handler(state, &row, cx);
+                if self.confirmation_of(action).is_some() {
+                    let table = self.table_mut(state)?.selection_mut().ok_or_else(no_selection)?;
+                    table.ask(action, key);
+                    cx.add(path);
+                } else {
+                    handler(state, &row, cx);
+                }
             }
         }
         Ok(())
@@ -2122,6 +2179,14 @@ where
                 )
             })
         });
+        if enabled
+            && let Some((action, key)) = kept.selection().and_then(|kept| kept.asking())
+            && let Some(confirmation) = self.confirmation_of(action)
+            && let Some(row) = data.find(key)
+            && self.allows(row, action)
+        {
+            confirmation.write(id, row, look, cx)?;
+        }
         if let Some(widths) = &layout.widths {
             let out = cx.out();
             out.markup("<colgroup class=\"ant-data-table-colgroup\">");
@@ -2384,14 +2449,15 @@ where
             ),
         ];
         let enabled = cx.is_enabled();
+        let navigator = self.navigating.navigator_always || data.pages() > 1;
         let mut links = Vec::with_capacity(buttons.len());
-        for (action, class, text, title, leads) in buttons {
+        for (action, class, text, title, leads) in buttons.into_iter().filter(|_| navigator) {
             let url = (enabled && leads).then(|| cx.link_url(&link_event(action, None)));
             links.push((action, class, text, cx.text(title)?, leads, url));
         }
         let mut numbers = Vec::new();
-        let around = if self.navigating.numbers {
-            pages_around(data.page(), data.pages())
+        let around = if navigator {
+            pages_around(data.page(), data.pages(), self.navigating.page_links)
         } else {
             0..0
         };
@@ -2419,53 +2485,57 @@ where
         out.attribute("class", &look.classes(&[Part::TABLE_NAVIGATOR_LABEL]));
         out.markup("><div data-bails-navigation=\"label\" role=\"status\">");
         out.text(&label);
-        out.markup("</div></div><div class=\"navigator\"><div");
-        let pages = look.classes(&[Part::TABLE_PAGES]);
-        if !pages.is_empty() {
-            out.attribute("class", &pages);
-        }
-        out.markup(">");
-        let link = look.added_classes(&[Part::TABLE_PAGE_LINK]);
-        let mut numbers = numbers.into_iter();
-        for (action, class, text, title, leads, url) in links {
-            if action == NEXT_PAGE_ACTION {
-                for (action, number, title, current, url) in numbers.by_ref() {
-                    out.markup("<span class=\"goto\"><a");
-                    if !link.is_empty() {
-                        out.attribute("class", &link);
-                    }
-                    out.attribute("data-dt-action", &action);
-                    out.attribute("title", &title);
-                    if current {
-                        out.markup(" aria-disabled=\"true\" aria-current=\"page\"");
-                    }
-                    if let Some(url) = url {
-                        out.attribute("href", &url);
-                    }
-                    out.markup("><span>");
-                    out.text(&number.to_string());
-                    out.markup("</span></a></span>");
-                }
-            }
-            out.markup("<a");
-            if link.is_empty() {
-                out.attribute("class", class);
-            } else {
-                out.attribute("class", &format!("{class} {link}"));
-            }
-            out.attribute("data-dt-action", action);
-            out.attribute("title", &title);
-            if !leads {
-                out.markup(" aria-disabled=\"true\"");
-            }
-            if let Some(url) = url {
-                out.attribute("href", &url);
+        out.markup("</div></div>");
+        if navigator {
+            out.markup("<div class=\"navigator\"><div");
+            let pages = look.classes(&[Part::TABLE_PAGES]);
+            if !pages.is_empty() {
+                out.attribute("class", &pages);
             }
             out.markup(">");
-            out.markup(text);
-            out.markup("</a>");
+            let link = look.added_classes(&[Part::TABLE_PAGE_LINK]);
+            let mut numbers = numbers.into_iter();
+            for (action, class, text, title, leads, url) in links {
+                if action == NEXT_PAGE_ACTION {
+                    for (action, number, title, current, url) in numbers.by_ref() {
+                        out.markup("<span class=\"goto\"><a");
+                        if !link.is_empty() {
+                            out.attribute("class", &link);
+                        }
+                        out.attribute("data-dt-action", &action);
+                        out.attribute("title", &title);
+                        if current {
+                            out.markup(" aria-disabled=\"true\" aria-current=\"page\"");
+                        }
+                        if let Some(url) = url {
+                            out.attribute("href", &url);
+                        }
+                        out.markup("><span>");
+                        out.text(&number.to_string());
+                        out.markup("</span></a></span>");
+                    }
+                }
+                out.markup("<a");
+                if link.is_empty() {
+                    out.attribute("class", class);
+                } else {
+                    out.attribute("class", &format!("{class} {link}"));
+                }
+                out.attribute("data-dt-action", action);
+                out.attribute("title", &title);
+                if !leads {
+                    out.markup(" aria-disabled=\"true\"");
+                }
+                if let Some(url) = url {
+                    out.attribute("href", &url);
+                }
+                out.markup(">");
+                out.markup(text);
+                out.markup("</a>");
+            }
+            out.markup("</div></div>");
         }
-        out.markup("</div></div></div>");
+        out.markup("</div>");
         self.toolbar(data, kept, layout, shown.look, cx)?;
         cx.out().markup("</div></td></tr>");
         Ok(())
@@ -3128,6 +3198,9 @@ where
         head.script(modules::DATA_TABLE_JS.url());
         for style in styles() {
             head.style(style.url());
+        }
+        if !self.confirmations.is_empty() {
+            head.style(assets::FLOATING_PANEL_CSS.url());
         }
         if self.navigating.height.is_some() {
             crate::scrollbar::styles(head);

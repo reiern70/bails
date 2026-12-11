@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head>
+<link rel="stylesheet" bails:asset="css/ScrollbarPage.css">
+</bails:head>
+</head>
+<body>
+<bails:extend layout="demo.html">
+<div class="scrollbar-demo">
+<section>
+<h3><bails:message key="scrollbar-native">Browser scroll bar</bails:message></h3>
+<div bails:id="native" class="scrollbar-demo__box"><p bails:id="lines"><span bails:id="line"></span></p></div>
+</section>
+<section>
+<h3><bails:message key="scrollbar-vertical">Vertical</bails:message></h3>
+<div bails:id="vertical" class="scrollbar-demo__box"><p bails:id="lines"><span bails:id="line"></span></p></div>
+</section>
+<section>
+<h3><bails:message key="scrollbar-horizontal">Horizontal</bails:message></h3>
+<div bails:id="horizontal" class="scrollbar-demo__box scrollbar-demo__box--x"><div class="scrollbar-demo__strip"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>10</span><span>11</span><span>12</span></div></div>
+</section>
+<section>
+<h3><bails:message key="scrollbar-both">Both ways</bails:message></h3>
+<div bails:id="both" class="scrollbar-demo__box scrollbar-demo__box--both"><p bails:id="lines"><span bails:id="line"></span></p></div>
+</section>
+<section>
+<h3><bails:message key="scrollbar-growing">Rendered again via Ajax</bails:message></h3>
+<div bails:id="growing" class="scrollbar-demo__box scrollbar-demo__box--short"><p bails:id="lines"><span bails:id="line"></span></p></div>
+<div class="scrollbar-demo__actions">
+<button type="button" bails:id="add_lines" class="scrollbar-demo__add" bails:message-title="scrollbar-add-lines" bails:message-aria-label="scrollbar-add-lines">+</button>
+<button type="button" bails:id="to_top" class="scrollbar-demo__to"><bails:message key="scrollbar-to-top">Top</bails:message></button>
+<button type="button" bails:id="to_bottom" class="scrollbar-demo__to"><bails:message key="scrollbar-to-bottom">Bottom</bails:message></button>
+<button type="button" bails:id="to_position" class="scrollbar-demo__to"><bails:message key="scrollbar-to-position">To 100 px</bails:message></button>
+<button type="button" bails:id="to_line" class="scrollbar-demo__to"><bails:message key="scrollbar-to-line">To line 10</bails:message></button>
+</div>
+</section>
+</div>
+</bails:extend>
+</body>
+</html>

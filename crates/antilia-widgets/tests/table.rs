@@ -16,15 +16,15 @@ use std::sync::{Arc, Mutex};
 use std::task::Poll;
 
 use antilia_widgets::table::{
-    ACTION_EVENT, AntiliaTable, BodyHeight, Column, Footer, PLUS, Place, ROWS_PER_PAGE_ACTION, Reading, RowActions,
-    Selection, TableData, TableState, ToolbarAction, link_event,
+    ACTION_EVENT, AntiliaTable, BodyHeight, CANCEL_ACTION, CONFIRM_ACTION, Column, Confirmation, Footer, PLUS, Place,
+    ROWS_PER_PAGE_ACTION, Reading, RowActions, Selection, TableData, TableState, ToolbarAction, link_event,
 };
 use antilia_widgets::{WidgetTextsExt, fields};
 use bails::data::{DataProvider, Query, Sort, SortOrder};
 use bails::table::{DataTable, PropertyColumn, TableRows, TableTextsExt};
 use bails::{
-    App, Body, Component, ComponentExt, DataPage, Error, ErrorKind, EventContext, InState, Keyed, Label, Link, Loaded,
-    Mode, PageContext, Result, Texts, lens, template,
+    App, Args, Body, Component, ComponentExt, DataPage, Error, ErrorKind, EventContext, InState, Keyed, Label, Link,
+    Loaded, Mode, PageContext, Result, Texts, lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use http::Request;
@@ -63,7 +63,12 @@ impl Db {
     /// Person `id` is called `Person <id * 37 % 1000>`, so the names are all different, and sorting by them is not
     /// sorting by id: `Person 001` is person 973. The people whose id ends in 0 are hidden.
     fn new() -> Self {
-        let people = (1..=1000)
+        Self::of(1000)
+    }
+
+    /// The first `count` people.
+    fn of(count: u32) -> Self {
+        let people = (1..=count)
             .map(|id| Person {
                 id,
                 name: name(id),
@@ -193,14 +198,14 @@ async fn paged(shown: &Shown, cx: &PageContext<'_>) -> Result<Data> {
 }
 
 fn table() -> AntiliaTable<View, Person, String> {
-    AntiliaTable::new(InState(lens!(Shown => people)), |page: &View| &page.data().people)
+    AntiliaTable::new(InState(lens!(Shown => people)), |page: &View| &page.data().people).page_links(0)
 }
 
 fn view(table: AntiliaTable<View, Person, String>) -> Box<dyn Component<View>> {
     let table = table
         .columns(people_view::People {
-            name: Column::new(fields!(Person: name)).sortable("name"),
-            id: Column::new(fields!(Person: id)).header("number"),
+            name: Column::new(fields!(Person: name)).sortable("name").hideable(),
+            id: Column::new(fields!(Person: id)).header("number").hideable(),
             greet: Column::new(fields!(Person: name)),
         })
         .action("greet", |page: &mut View, person: &Person, cx| {
@@ -389,8 +394,33 @@ impl DataPage for TwoPage {
     }
 }
 
+/// The paged table, whose action `greet` asks first.
+struct AskingPage<const OVER_PAGE: bool>;
+
+impl<const OVER_PAGE: bool> DataPage for AskingPage<OVER_PAGE> {
+    type Params = ();
+    type State = Shown;
+    type Data = Data;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shown> {
+        Ok(shown())
+    }
+
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> Result<Data> {
+        paged(shown, cx).await
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        let question = Confirmation::new("greet", "greet-question")
+            .args(|person: &Person| Args::new().with("name", person.name.clone()));
+        let question = if OVER_PAGE { question.over_page() } else { question };
+        view(table().selection(Selection::Many).confirm("greet", question))
+    }
+}
+
 const TEXTS: &str = "
 add = Add a person
+greet-question = Greet <{ $name }>?
 busy = Busy now
 name = Name
 number = Number
@@ -418,6 +448,8 @@ fn tester_with(db: &Db) -> Tester {
         .mount::<InfinitePage>("/scroll")
         .mount::<StalePage>("/stale")
         .mount::<TwoPage>("/two")
+        .mount::<AskingPage<false>>("/asking")
+        .mount::<AskingPage<true>>("/asking-over-page")
         .mount::<BothPage>("/both")
         .texts(texts)
         .mode(Mode::Development)
@@ -1401,7 +1433,7 @@ impl DataPage for ThreePage {
     }
 
     fn build(_page: &View) -> Box<dyn Component<View>> {
-        view(table().selection(Selection::Many))
+        view(table().selection(Selection::Many).navigator_always())
     }
 }
 
@@ -1447,6 +1479,35 @@ impl DataPage for ThreeInfinitePage {
     }
 }
 
+/// A table whose rows fill one page, with what stays in its navigation, and its navigator asked for when `ALWAYS`.
+struct SinglePage<const ALWAYS: bool>;
+
+impl<const ALWAYS: bool> DataPage for SinglePage<ALWAYS> {
+    type Params = ();
+    type State = Shown;
+    type Data = Data;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shown> {
+        Ok(shown())
+    }
+
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> Result<Data> {
+        three(shown, cx, false).await
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        let table = table()
+            .selection(Selection::Many)
+            .page_links(10)
+            .rows_per_page([3, 10])
+            .selection_count()
+            .column_chooser()
+            .search(40)
+            .toolbar_action(ToolbarAction::new("add", "add", PLUS), |_: &mut View, _| {});
+        view(if ALWAYS { table.navigator_always() } else { table })
+    }
+}
+
 /// The tester of the tables three rows a page, on its own application.
 fn three_tester() -> Tester {
     let texts = Texts::builder()
@@ -1459,6 +1520,8 @@ fn three_tester() -> Tester {
         .mount::<ThreePage>("/people")
         .mount::<ThreeOnePage>("/person")
         .mount::<ThreeInfinitePage>("/scroll")
+        .mount::<SinglePage<false>>("/one")
+        .mount::<SinglePage<true>>("/always")
         .texts(texts)
         .mode(Mode::Development)
         .build();
@@ -1564,6 +1627,64 @@ async fn the_markup_of_each_state_the_server_writes_keeps_the_contract_of_advanc
 }
 
 #[tokio::test]
+async fn a_table_of_one_page_has_the_parts_of_the_contracts_one_page_state() {
+    let mut tester = three_tester().with_extension(Db::of(3));
+    tester.start::<SinglePage<false>>(()).await;
+    // Without the overlay, which the table gets with #594, so the fixture's whole structure is not compared yet.
+    let present = [
+        "root",
+        "navigation-row",
+        "navigation",
+        "prefix",
+        "page-size",
+        "page-size-choice",
+        "paging",
+        "navigator-label",
+        "label",
+        "actions",
+        "chooser",
+        "headers",
+        "row",
+        "footer",
+    ];
+    assert_eq!(parts_check(&tester, &present), Vec::<String>::new());
+    let absent = [
+        "navigator",
+        "first",
+        "previous",
+        "next",
+        "last",
+        "page-number",
+        "selection-bar-shown",
+    ];
+    assert_eq!(
+        parts_check(&tester, &absent),
+        absent.map(|part| format!("the page has no {part}"))
+    );
+    tester.assert_contains(">Showing 1 to 3 of 3</div>");
+}
+
+#[tokio::test]
+async fn the_navigator_is_left_out_for_one_page_or_none_unless_asked_for() {
+    for people in [0, 3] {
+        let mut tester = three_tester().with_extension(Db::of(people));
+        tester.start::<SinglePage<false>>(()).await;
+        assert!(!tester.html().contains("class=\"navigator\""), "{people}");
+        tester.assert_contains("class=\"navigatorLabel\"");
+
+        let mut tester = three_tester().with_extension(Db::of(people));
+        tester.start::<SinglePage<true>>(()).await;
+        tester
+            .assert_contains("class=\"navigator\"")
+            .assert_contains("data-dt-action=\"_bails-next\" title=\"Go to next page\" aria-disabled=\"true\"");
+    }
+    let mut two = three_tester().with_extension(Db::of(4));
+    two.start::<SinglePage<false>>(()).await;
+    two.assert_contains("class=\"navigator\"")
+        .assert_contains("title=\"Go to page 2\"");
+}
+
+#[tokio::test]
 async fn markup_that_breaks_the_tables_contract_fails_its_check() {
     let mut tester = three_tester();
     tester.start::<ThreePage>(()).await;
@@ -1611,7 +1732,7 @@ impl<const CLEAR: bool> DataPage for GridPage<CLEAR> {
             table()
                 .selection(Selection::Many)
                 .rows_per_page([20, 50, 2000])
-                .page_numbers()
+                .page_links(10)
                 .navigation(Place::Both)
                 .selection_count()
                 .selection_bar(Place::Both)
@@ -1880,4 +2001,63 @@ async fn an_action_of_the_grid_that_waits_answers_once_its_handler_is_done() {
     let first = rows(&tester)[0].key.to_string();
     act(&mut tester, "wait", &first).await;
     tester.assert_status(StatusCode::NOT_FOUND);
+}
+
+const OVERLAY: &str = "<caption class=\"ant-data-table-overlay\" data-dt-close=\"_antilia-cancel\">";
+
+#[tokio::test]
+async fn an_action_that_asks_runs_only_once_confirmed() {
+    let mut tester = tester();
+    tester.start::<AskingPage<false>>(()).await;
+
+    act(&mut tester, "greet", "1").await;
+    tester
+        .assert_contains(OVERLAY)
+        .assert_contains("Greet &lt;Person 037&gt;?")
+        .assert_text("greeted", "");
+
+    act(&mut tester, CANCEL_ACTION, "").await;
+    tester.assert_not_contains(OVERLAY).assert_text("greeted", "");
+    act(&mut tester, CONFIRM_ACTION, "").await;
+    tester.assert_text("greeted", "");
+
+    act(&mut tester, "greet", "1").await;
+    act(&mut tester, CONFIRM_ACTION, "").await;
+    tester.assert_not_contains(OVERLAY).assert_text("greeted", "Person 037");
+}
+
+#[tokio::test]
+async fn a_question_about_a_row_no_longer_shown_runs_nothing() {
+    let mut tester = tester();
+    tester.start::<AskingPage<false>>(()).await;
+
+    act(&mut tester, "greet", "1").await;
+    tester.click("last").await;
+    tester.assert_not_contains(OVERLAY);
+    act(&mut tester, CONFIRM_ACTION, "").await;
+
+    tester.assert_text("greeted", "");
+}
+
+#[tokio::test]
+async fn an_action_disabled_on_its_row_asks_nothing() {
+    let mut tester = tester();
+    tester.start::<AskingPage<false>>(()).await;
+
+    act(&mut tester, "greet", "7").await;
+
+    assert_eq!(tester.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_question_is_asked_and_answered_by_links_over_the_page() {
+    let mut tester = tester();
+    tester.start::<AskingPage<true>>(()).await;
+
+    act(&mut tester, "greet", "1").await;
+    tester.assert_contains("<caption class=\"ant-data-table-overlay ant-data-table-overlay-body\"");
+    let confirm = link(&tester, "people", CONFIRM_ACTION, None);
+    tester.get(&confirm).await;
+
+    tester.assert_text("greeted", "Person 037");
 }

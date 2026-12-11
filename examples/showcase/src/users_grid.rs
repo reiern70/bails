@@ -29,7 +29,6 @@ where
 {
     let table = table
         .rows_per_page(ROWS_PER_PAGE)
-        .page_numbers()
         .navigation(options.navigation)
         .selection(options.selection)
         .clear_selection_on_navigation(options.clear)

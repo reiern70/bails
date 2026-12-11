@@ -1,0 +1,11 @@
+page-title = Barre de défilement · Antilia Widgets
+scrollbar-native = Barre du navigateur
+scrollbar-vertical = Verticale
+scrollbar-horizontal = Horizontale
+scrollbar-both = Dans les deux sens
+scrollbar-growing = Rendu à nouveau par Ajax
+scrollbar-add-lines = Ajouter 20 lignes
+scrollbar-to-top = Début
+scrollbar-to-bottom = Fin
+scrollbar-to-position = À 100 px
+scrollbar-to-line = À la ligne 10

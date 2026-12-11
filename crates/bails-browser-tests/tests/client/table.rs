@@ -5,7 +5,9 @@
 //! the page the module leaves is that of the states of the contract of `@antilia/rendered` (#400), whose table the
 //! server scrolls back into sight by its id.
 
-use antilia_widgets::table::{AntiliaTable, Column, Footer, Reading, Resizing, Selection, TableData, TableState};
+use antilia_widgets::table::{
+    AntiliaTable, Column, Confirmation, Footer, Reading, Resizing, Selection, TableData, TableState,
+};
 use antilia_widgets::{WidgetTextsExt, WidgetsExt, fields};
 use axum::Router;
 use bails::data::{DataProvider, Query, Sort, SortOrder};
@@ -327,6 +329,7 @@ impl DataPage for ContractPage {
                 &page.data().people
             })
             .selection(Selection::Many)
+            .page_links(0)
             .columns(table_contract_view::People {
                 name: Column::new(fields!(Person: name)).sortable("name"),
                 id: Column::new(fields!(Person: id)).header("number"),
@@ -335,6 +338,75 @@ impl DataPage for ContractPage {
             .action("greet", |_: &mut Loaded<Shown, Shows>, _: &Person, _| {}),
         })
     }
+}
+
+/// The contract's table, whose action `greet` asks first.
+struct AskPage;
+
+impl DataPage for AskPage {
+    type Params = ();
+    type State = Shown;
+    type Data = Shows;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> bails::Result<Shown> {
+        Ok(Shown::default())
+    }
+
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> bails::Result<Shows> {
+        ContractPage::load(shown, cx).await
+    }
+
+    fn build(_page: &Loaded<Shown, Shows>) -> Box<dyn Component<Loaded<Shown, Shows>>> {
+        Box::new(TableContractView {
+            people: AntiliaTable::new(InState(lens!(Shown => people)), |page: &Loaded<Shown, Shows>| {
+                &page.data().people
+            })
+            .columns(table_contract_view::People {
+                name: Column::new(fields!(Person: name)),
+                id: Column::new(fields!(Person: id)).header("number"),
+                greet: Column::new(fields!(Person: name)),
+            })
+            .action("greet", |_: &mut Loaded<Shown, Shows>, _: &Person, _| {})
+            .confirm("greet", Confirmation::new("greet", "greet")),
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_question_takes_the_focus_and_escape_cancels_it() {
+    let texts = Texts::builder()
+        .add("en", TEXTS)
+        .widget_texts(&["en"])
+        .table_texts(&["en"])
+        .build()
+        .expect("the texts read");
+    let app = App::builder()
+        .mount::<AskPage>("/people")
+        .texts(texts)
+        .widgets()
+        .mode(Mode::Development)
+        .build();
+    let server = bails_browser_tests::Server::start(Router::new().bails(app)).await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/people")).await;
+    tab.wait_for("window.Bails !== undefined").await;
+    let greet = "#bails-people tbody tr[data-key=\"1\"] button[data-dt-action=\"greet\"]";
+    let cancel = "caption.ant-data-table-overlay [data-dt-action=\"_antilia-cancel\"]";
+    let closed = "document.querySelector('caption.ant-data-table-overlay') === null";
+
+    for _ in 0..2 {
+        tab.click(greet).await;
+        tab.wait_for(&focused(cancel)).await;
+        tab.press("Escape").await;
+        tab.wait_for(closed).await;
+    }
+    tab.click(greet).await;
+    tab.wait_for(&focused(cancel)).await;
+    tab.click("caption.ant-data-table-overlay [data-dt-action=\"_antilia-confirm\"]")
+        .await;
+    tab.wait_for(closed).await;
+    browser.close().await;
 }
 
 /// The texts of the contract's table.

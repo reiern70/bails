@@ -39,6 +39,7 @@ mod rich_text_editor;
 mod rich_text_files;
 mod rich_text_samples;
 mod rich_text_writing;
+mod scrollbar;
 mod style;
 mod tabs;
 mod theme_editor;
@@ -86,6 +87,7 @@ pub use partial_updates::PartialUpdatesPage;
 pub use resizable::{KeptSizes, ResizablePage};
 pub use resumable_upload::ResumableUploadPage;
 pub use rich_text_editor::{KeptArticle, RichTextEditorPage};
+pub use scrollbar::ScrollbarPage;
 pub use tabs::{Chosen, TabsPage};
 pub use theme_editor::ThemeEditorPage;
 pub use tree_grid::TreeGridPage;
@@ -181,6 +183,10 @@ pub fn texts() -> Texts {
         .add_template("desktop", "de", include_str!("../texts/de/desktop.ftl"))
         .add_template("desktop", "es", include_str!("../texts/es/desktop.ftl"))
         .add_template("desktop", "fr", include_str!("../texts/fr/desktop.ftl"))
+        .add_template("scrollbar", "en", include_str!("../texts/en/scrollbar.ftl"))
+        .add_template("scrollbar", "de", include_str!("../texts/de/scrollbar.ftl"))
+        .add_template("scrollbar", "es", include_str!("../texts/es/scrollbar.ftl"))
+        .add_template("scrollbar", "fr", include_str!("../texts/fr/scrollbar.ftl"))
         .add_template("resizable", "en", include_str!("../texts/en/resizable.ftl"))
         .add_template("resizable", "de", include_str!("../texts/de/resizable.ftl"))
         .add_template("resizable", "es", include_str!("../texts/es/resizable.ftl"))
@@ -323,6 +329,7 @@ pub fn builder(mode: Mode) -> AppBuilder {
         .mount::<DoubleSubmitPage>("/double-submit")
         .mount::<ModalDialogPage>("/modal-dialog")
         .mount::<NotificationsPage>("/notifications")
+        .mount::<ScrollbarPage>("/scrollbar")
         .mount::<ResizablePage>("/resizable")
         .mount::<DesktopPage>("/desktop")
         .mount::<TabsPage>("/tabs")

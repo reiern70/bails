@@ -127,8 +127,10 @@ pub(super) struct Navigating<S> {
     pub(super) clear_on_turn: bool,
     /// Where the bar of the selection is, if the table has one.
     pub(super) bar: Option<Place>,
-    /// Whether the navigation shows the links of the pages around the one shown.
-    pub(super) numbers: bool,
+    /// How many links of the pages around the one shown the navigator has.
+    pub(super) page_links: u64,
+    /// Whether the navigator is shown also for one page or none.
+    pub(super) navigator_always: bool,
     pub(super) on_selection: Option<Box<TableHandler<S>>>,
     pub(super) on_navigation: Option<Box<TableHandler<S>>>,
     pub(super) on_columns: Option<Box<TableHandler<S>>>,
@@ -145,7 +147,8 @@ impl<S> Default for Navigating<S> {
             count: false,
             clear_on_turn: false,
             bar: None,
-            numbers: false,
+            page_links: PAGE_LINKS,
+            navigator_always: false,
             on_selection: None,
             on_navigation: None,
             on_columns: None,
@@ -155,11 +158,16 @@ impl<S> Default for Navigating<S> {
     }
 }
 
-/// The pages whose links the navigation shows, of `pages` with `page` shown: ten at most, around it.
-pub(super) fn pages_around(page: u64, pages: u64) -> std::ops::Range<u64> {
-    const LINKS: u64 = 10;
-    let first = page.saturating_sub(LINKS / 2).min(pages.saturating_sub(LINKS));
-    first..pages.min(first.saturating_add(LINKS))
+/// The links of pages a navigator has unless the page sets another number.
+const PAGE_LINKS: u64 = 10;
+
+/// The most links of pages a navigator may have.
+pub(super) const MAX_PAGE_LINKS: u64 = 100;
+
+/// The pages whose links the navigation shows, of `pages` with `page` shown: `links` at most, around it.
+pub(super) fn pages_around(page: u64, pages: u64, links: u64) -> std::ops::Range<u64> {
+    let first = page.saturating_sub(links / 2).min(pages.saturating_sub(links));
+    first..pages.min(first.saturating_add(links))
 }
 
 #[cfg(test)]
@@ -167,12 +175,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_links_of_pages_are_ten_around_the_one_shown() {
-        assert_eq!(pages_around(0, 3), 0..3);
-        assert_eq!(pages_around(0, 36), 0..10);
-        assert_eq!(pages_around(7, 36), 2..12);
-        assert_eq!(pages_around(35, 36), 26..36);
-        assert_eq!(pages_around(0, 0), 0..0);
+    fn the_links_of_pages_are_around_the_one_shown() {
+        assert_eq!(pages_around(0, 3, 10), 0..3);
+        assert_eq!(pages_around(0, 36, 10), 0..10);
+        assert_eq!(pages_around(7, 36, 10), 2..12);
+        assert_eq!(pages_around(35, 36, 10), 26..36);
+        assert_eq!(pages_around(0, 0, 10), 0..0);
+        assert_eq!(pages_around(7, 36, 3), 6..9);
+        assert_eq!(pages_around(7, 36, 0), 7..7);
     }
 
     #[test]

@@ -50,7 +50,7 @@ fn store() -> MemoryRecords<Product> {
 
 const PRODUCTS: InRequest<MemoryRecords<Product>> = InRequest::new();
 
-const PER_PAGE: u64 = 10;
+const PER_PAGE: u64 = 2;
 
 #[template("templates/desk.html")]
 struct DeskView;
