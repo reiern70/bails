@@ -2,8 +2,12 @@
 <html>
 <head><title>Dialogs</title></head>
 <body>
-<a href="#" bails:id="open">Open</a> <a href="#" bails:id="other">Other</a>
+<a href="#" bails:id="open">Open</a> <a href="#" bails:id="other">Other</a> <a href="#" bails:id="content_open">Content</a> <a href="#" bails:id="untitled_open">Untitled</a> <a href="#" bails:id="terms_open">Terms</a> <a href="#" bails:id="ask_open">Ask</a>
 <div bails:id="edit"><div class="modal-dialog-header"><h2 class="modal-dialog-title">New contact</h2><button type="button" class="modal-dialog-close">×</button></div><div class="modal-dialog-body"><label>Name <input type="text" name="name"></label></div><div class="modal-dialog-footer"><button type="button" data-modal-close="">Cancel</button></div></div>
 <div bails:id="plain"><h2 id="plain-title" class="modal-dialog-title">Plain</h2><button type="button" class="modal-dialog-close">×</button></div>
+<div bails:id="content"><div class="modal-dialog-header"><h2 class="modal-dialog-title">New contact</h2><button type="button" class="modal-dialog-close" bails:message-title="antilia-dialog-close" bails:message-aria-label="antilia-dialog-close">×</button></div><div class="modal-dialog-body">Name</div><div class="modal-dialog-footer"><button type="button" class="ant-button ant-button--secondary ant-button--small" data-modal-close=""><span class="ant-button__label">Cancel</span></button></div></div>
+<div bails:id="untitled"><div class="modal-dialog-header"><button type="button" class="modal-dialog-close" bails:message-title="antilia-dialog-close" bails:message-aria-label="antilia-dialog-close">×</button></div><div class="modal-dialog-body">The contact goes for good.</div><div class="modal-dialog-footer"><button type="button" class="ant-button ant-button--secondary ant-button--small" data-modal-close=""><span class="ant-button__label">Keep it</span></button></div></div>
+<div bails:id="terms"><div class="modal-dialog-header"><h2 class="modal-dialog-title">Terms</h2></div><div class="modal-dialog-body">I accept them</div><div class="modal-dialog-footer"><button type="button" class="ant-button ant-button--secondary ant-button--small" data-modal-close=""><span class="ant-button__label">Close</span></button></div></div>
+<div bails:id="ask"><div class="modal-dialog-header"><h2 class="modal-dialog-title">New contact</h2><button type="button" class="modal-dialog-close" bails:message-title="antilia-dialog-close" bails:message-aria-label="antilia-dialog-close">×</button></div><div class="modal-dialog-body">Name</div></div>
 </body>
 </html>

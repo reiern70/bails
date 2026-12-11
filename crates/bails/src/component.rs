@@ -1371,6 +1371,11 @@ impl<'r> RenderContext<'r> {
         self.urls.event_url(&self.path, event)
     }
 
+    /// The [event URL](Self::event_url) of `event` of the component at `path`, as one around the one being rendered.
+    pub fn event_url_at(&self, path: &ComponentPath, event: &str) -> String {
+        self.urls.event_url(path, event)
+    }
+
     /// The URL a link follows to send `event` to the component being rendered without the JavaScript client (#131),
     /// for its `href`: a `GET` of the page's URL with the version of its state and the event with a key that lets it go
     /// for this session alone. [`Link`](crate::Link) writes it; the client sends the event to the

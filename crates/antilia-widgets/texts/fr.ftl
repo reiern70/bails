@@ -106,6 +106,10 @@ antilia-autocomplete-too-many = { $max } valeurs au plus.
 
 # The title of the button closing a dialog, unless its template gives one: Advanced Widgets' Modal.close.
 antilia-dialog-close = Fermer
+antilia-dialog-discard-title = Abandonner les modifications ?
+antilia-dialog-discard-message = Les modifications ne sont pas enregistrées.
+antilia-dialog-keep = Continuer
+antilia-dialog-discard = Abandonner
 antilia-floating-panel-close = Fermer
 antilia-popover-close = Fermer
 

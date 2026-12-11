@@ -994,6 +994,7 @@ impl Page for InDialogPage {
             open: Link::new(|state: &mut InDialog, cx| state.dialog.open(cx, "dialog")),
             dialog: Dialog::new(lens!(InDialog => dialog))
                 .size(DialogSize::Large)
+                .top_layer(true)
                 .labelled_by(title_id("dialog:wizard"))
                 .on_close(|state: &mut InDialog, cx| {
                     "Closed.".clone_into(&mut state.said);
@@ -1047,10 +1048,10 @@ async fn a_wizard_in_a_dialog_is_laid_out_in_its_parts_as_advanced_widgets_dialo
     let tester = in_dialog(true).await;
     let contract = markup_contract::contract("dialog");
     let html = tester.element("dialog").expect("the dialog").html().to_owned();
-    // The state's parts but the overlay in the top layer, which Bails' dialog does not write yet (#513).
     let parts = [
         "root",
         "overlay",
+        "overlay-popover",
         "dialog",
         "dialog-large",
         "dialog-draggable",

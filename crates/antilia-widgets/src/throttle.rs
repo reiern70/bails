@@ -17,6 +17,7 @@ use bails::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::shared::Shared;
 use crate::{
     Button, ButtonOptions, ButtonSize, ButtonVariant, Dropdown, Popover, PopoverOptions, PopoverPlacement,
     PopoverState, assets,
@@ -405,27 +406,6 @@ impl ChoiceRenderer<UploadSpeed> for Named {
     fn label(&self, speed: &UploadSpeed, cx: &RenderContext<'_>) -> String {
         cx.text(&format!("antilia-throttle-upload-{}", speed.name()))
             .unwrap_or_else(|_| speed.name().to_owned())
-    }
-}
-
-/// A lens the components of a throttle share.
-struct Shared<L>(Arc<L>);
-
-impl<L> Clone for Shared<L> {
-    fn clone(&self) -> Self {
-        Self(Arc::clone(&self.0))
-    }
-}
-
-impl<S, L: Lens<S>> Lens<S> for Shared<L> {
-    type Target = L::Target;
-
-    fn get<'s>(&self, state: &'s S) -> Option<&'s L::Target> {
-        self.0.get(state)
-    }
-
-    fn get_mut<'s>(&self, state: &'s mut S) -> Option<&'s mut L::Target> {
-        self.0.get_mut(state)
     }
 }
 

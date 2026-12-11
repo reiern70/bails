@@ -268,6 +268,7 @@ struct Dialogs {
     first: DialogState,
     second: DialogState,
     hostile: DialogState,
+    asking: DialogState,
     /// Whether the first dialog is disabled: the server refuses its close, though the page still sends it.
     locked: bool,
     /// Whether the first dialog's check refuses its close (#328).
@@ -335,6 +336,14 @@ impl Page for DialogsPage {
                     }),
                 })
                 .enabled_when(|dialogs: &Dialogs| !dialogs.locked),
+            ask: Link::new(|dialogs: &mut Dialogs, cx| dialogs.asking.open(cx, "asking")),
+            asking: Dialog::new(bails::lens!(Dialogs => asking))
+                .top_layer(true)
+                .confirm_discard()
+                .on_close(|dialogs: &mut Dialogs, cx| {
+                    dialogs.said = "closed".to_owned();
+                    cx.add("said");
+                }),
             hostile: Dialog::new(bails::lens!(Dialogs => hostile))
                 .close_on_escape(false)
                 .width("1px;background:red"),
@@ -559,6 +568,60 @@ async fn a_close_its_check_refuses_shows_the_dialog_again_with_the_focus_where_i
     server.wait_for_answers(4).await;
     tab.wait_for("byPath('said').textContent === 'kept'").await;
     tab.wait_for(&shown("first")).await;
+    browser.close().await;
+}
+
+/// The JavaScript expression of whether the confirm of the dialog whose element has the `id` is shown, in the top
+/// layer, over the dialog.
+fn confirming(id: &str) -> String {
+    format!(
+        "(() => {{ const overlay = document.querySelector('#{id} > [data-antilia-dialog] > .modal-dialog-overlay'); \
+         const box = overlay?.firstElementChild?.getBoundingClientRect(); \
+         return overlay?.hidden === false && overlay.matches(':popover-open') && \
+         overlay.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)); }})()"
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_dialog_that_confirms_asks_over_changes_in_the_top_layer_and_closes_once_discarded() {
+    let (server, browser, tab) = dialogs(&Forgetful::default()).await;
+    tab.click(&by_path("ask")).await;
+    tab.wait_for(&shown("asking")).await;
+    tab.wait_for("document.querySelector('#asking > .modal-dialog-overlay').matches(':popover-open')")
+        .await;
+    tab.wait_for("document.activeElement?.id === 'note'").await;
+
+    // Without changes, Escape closes it at once.
+    tab.press("Escape").await;
+    server.wait_for_answers(2).await;
+    tab.wait_for("byPath('said').textContent === 'closed'").await;
+    tab.wait_for("document.querySelector('#asking > .modal-dialog-overlay') === null")
+        .await;
+
+    // Over changes, it asks in its confirm, over it; Keep leaves it open.
+    tab.run("byPath('said').textContent = ''").await;
+    tab.click(&by_path("ask")).await;
+    tab.wait_for("document.activeElement?.id === 'note'").await;
+    tab.type_text("Milk").await;
+    tab.press("Escape").await;
+    tab.wait_for(&confirming("asking")).await;
+    assert!(tab.eval::<bool>(&shown("asking")).await, "the dialog waits");
+    tab.click("#asking [data-confirm=\"keep\"]").await;
+    tab.wait_for("document.querySelector('#asking > [data-antilia-dialog] > .modal-dialog-overlay') === null")
+        .await;
+    assert!(tab.eval::<bool>(&shown("asking")).await);
+    assert_eq!(tab.value("#note").await, "Milk");
+    assert_eq!(tab.text(&by_path("said")).await, "");
+
+    // Its cross asks again; Discard closes both.
+    tab.click("#asking > .modal-dialog-overlay .modal-dialog-close").await;
+    tab.wait_for(&confirming("asking")).await;
+    tab.click("#asking [data-confirm=\"discard\"]").await;
+    tab.wait_for("byPath('said').textContent === 'closed'").await;
+    tab.wait_for("document.querySelector('#asking > .modal-dialog-overlay') === null")
+        .await;
+    assert!(browser.take_violations().is_empty());
     browser.close().await;
 }
 

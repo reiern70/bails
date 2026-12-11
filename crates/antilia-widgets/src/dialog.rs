@@ -87,6 +87,17 @@
 //! has the focus, and Escape closes it alone. A dialog over another sits in the other's panel, or after it in the page.
 //! Closing a dialog takes the dialogs in its panel away with it, but leaves their state as it is.
 //!
+//! A dialog in the browser's [top layer](Dialog::top_layer) shows over everything of the page, also a dialog in a
+//! tab's panel; of two there, the last opened is on top.
+//!
+//! # Asking before closing
+//!
+//! A dialog that [asks the server first](Dialog::closing) stays shown when the user asks to close it, and sends its
+//! event `closing`, with whether the browser saw changes in it: a field the user changed, or an element whose
+//! `data-modified` says so. Its handler closes it, asks first, or leaves it open. One that
+//! [confirms](Dialog::confirm_discard) asks over changes in a [`ConfirmDiscard`] of its own, written after its backdrop:
+//! Keep leaves it open, Discard closes both. A dialog without a title is [named](Dialog::named) by its `aria-label`.
+//!
 //! # Without the client
 //!
 //! The page loads whole, with the dialog open or closed as its state says, drawn over the page; its forms post and its
@@ -98,21 +109,37 @@
 //! ([`Scrollbar`](crate::Scrollbar)).
 
 use std::fmt;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use bails::component::{child_of, for_each_child_of};
+use bails::components::LabelValue;
 use bails::markup::StaticElement;
 use bails::{
-    BoxFuture, Child, Children, Component, Error, ErrorKind, Event, EventContext, Head, Lens, Markup, Model,
-    RenderContext, Result, WithChildren,
+    BoxFuture, Child, Children, Component, ComponentPath, Constant, Error, ErrorKind, Event, EventContext, Head, Label,
+    Lens, Markup, Model, RenderContext, Result, Template, Text, WithChildren,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::look::{Look, Part, WidgetLook};
+use crate::shared::Shared;
 use crate::{assets, modules};
 
 /// The event the browser sends when the user asks to close the dialog.
 pub const CLOSE_EVENT: &str = "close";
+
+/// The event the browser sends when the user asks to close a dialog that [asks the server first](Dialog::closing),
+/// with the [`MODIFIED_FIELD`].
+pub const CLOSING_EVENT: &str = "closing";
+
+/// The field of the [`CLOSING_EVENT`] that says whether the browser saw changes in the dialog: `true` or `false`.
+pub const MODIFIED_FIELD: &str = "modified";
+
+/// The event of the button Discard of a [`ConfirmDiscard`], or of the one a dialog that
+/// [confirms](Dialog::confirm_discard) asks in.
+pub const DISCARD_EVENT: &str = "discard";
+
+/// The id of the [`ConfirmDiscard`] a dialog that [confirms](Dialog::confirm_discard) writes after its backdrop.
+const ASK: &str = "confirm-discard";
 
 /// The class of the dialog's element, as Wicket's default theme of `ModalDialog` has it.
 pub const THEME_CLASS: &str = "dialog-theme-default";
@@ -133,12 +160,18 @@ pub struct DialogState {
     open: bool,
     /// How many times it was opened, so the browser starts it anew each time.
     opened: u32,
+    /// The dialog it asks in before it closes over changes, once it asked ([`Dialog::confirm_discard`]).
+    asking: Option<Box<DialogState>>,
 }
 
 impl DialogState {
     /// A state open from the start, for a dialog or a floating panel a page shows at once.
     pub fn shown() -> Self {
-        Self { open: true, opened: 1 }
+        Self {
+            open: true,
+            opened: 1,
+            asking: None,
+        }
     }
 
     /// Whether the dialog is open.
@@ -154,10 +187,30 @@ impl DialogState {
         cx.add(path);
     }
 
-    /// Closes the dialog at `path` and adds it to the Ajax answer, which takes what it showed away.
+    /// Closes the dialog at `path` and adds it to the Ajax answer, which takes what it showed away, and the dialog it
+    /// asked in ([`Dialog::confirm_discard`]) with it.
     pub fn close(&mut self, cx: &mut EventContext<'_>, path: impl AsRef<str>) {
         self.open = false;
+        if let Some(asking) = &mut self.asking {
+            asking.open = false;
+        }
         cx.add(path);
+    }
+}
+
+/// The state of the dialog a [`DialogState`] asks in, made as it first asks.
+#[derive(Clone, Copy)]
+struct Asking;
+
+impl Lens<DialogState> for Asking {
+    type Target = DialogState;
+
+    fn get<'s>(&self, state: &'s DialogState) -> Option<&'s DialogState> {
+        state.asking.as_deref()
+    }
+
+    fn get_mut<'s>(&self, state: &'s mut DialogState) -> Option<&'s mut DialogState> {
+        Some(state.asking.get_or_insert_with(Box::default))
     }
 }
 
@@ -195,6 +248,7 @@ struct Options {
     size: Option<DialogSize>,
     width: Option<String>,
     labelled_by: Option<String>,
+    top_layer: bool,
 }
 
 impl Default for Options {
@@ -208,6 +262,7 @@ impl Default for Options {
             size: None,
             width: None,
             labelled_by: None,
+            top_layer: false,
         }
     }
 }
@@ -218,14 +273,61 @@ type Handler<S> = Box<dyn Fn(&mut S, &mut EventContext<'_>) + Send + Sync>;
 /// A check of a close the user asked for, which refuses it with `false`.
 type Check<S> = Box<dyn Fn(&mut S, &mut EventContext<'_>) -> bool + Send + Sync>;
 
+/// A handler of the close the user asked for in a dialog that asks the server first.
+type OnClosing<S> = Box<dyn Fn(&mut S, &mut EventContext<'_>, Closing) + Send + Sync>;
+
+/// The text that names a dialog without a title.
+type Name<S> = Box<dyn Fn(&S, &RenderContext<'_>) -> Result<String> + Send + Sync>;
+
+/// The close the user asked for in a dialog that [asks the server first](Dialog::closing), as its handler hears it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Closing {
+    /// Whether the browser saw changes in the dialog: a field the user changed, or an element whose `data-modified`
+    /// says so.
+    pub modified: bool,
+}
+
+/// What the button Discard of a confirm does to a dialog.
+enum Discard<S> {
+    /// Nothing: it has no such button, or the button is another dialog's.
+    No,
+    /// The dialog is the confirm ([`ConfirmDiscard`]): it closes, and the handler runs.
+    Closes(Option<Handler<S>>),
+    /// The dialog asks in the confirm it holds ([`Dialog::confirm_discard`]): both close, and its handler runs.
+    Asks(Box<dyn Asker<S>>),
+}
+
+/// The confirm a dialog asks in, whose texts it sets.
+trait Asker<S>: Component<S> {
+    /// Sets the confirm's title.
+    fn set_title(&mut self, title: Box<dyn Component<S>>);
+
+    /// Sets the confirm's message.
+    fn set_message(&mut self, message: Box<dyn Component<S>>);
+}
+
+/// The texts of the confirm a dialog asks in, set before it asks in one.
+struct AskTexts<S> {
+    title: Option<Box<dyn Component<S>>>,
+    message: Option<Box<dyn Component<S>>>,
+}
+
+/// What a dialog that has a button Discard gives the components inside it, for the button to find it.
+struct Discarding;
+
 /// A dialog over the page, whose content is its template's body, open while its [`DialogState`] says so; see
 /// [the module](self).
 pub struct Dialog<S, L, C = ()> {
-    state: L,
+    state: Shared<L>,
     children: C,
     options: Options,
     can_close: Option<Check<S>>,
     on_close: Option<Handler<S>>,
+    closing: Option<OnClosing<S>>,
+    discard: Discard<S>,
+    name: Option<Name<S>>,
+    ask_texts: AskTexts<S>,
     look: WidgetLook<S>,
     /// The title in the static start of the body of the markup at an address, found at its first render (#437).
     title: OnceLock<(usize, Option<StaticElement>)>,
@@ -240,11 +342,18 @@ where
     /// moves it and folds it; it fits its content.
     pub fn new(state: L) -> Self {
         Self {
-            state,
+            state: Shared(Arc::new(state)),
             children: (),
             options: Options::default(),
             can_close: None,
             on_close: None,
+            closing: None,
+            discard: Discard::No,
+            name: None,
+            ask_texts: AskTexts {
+                title: None,
+                message: None,
+            },
             look: WidgetLook::default(),
             title: OnceLock::new(),
         }
@@ -260,6 +369,10 @@ impl<S, L, C> Dialog<S, L, C> {
             options: self.options,
             can_close: self.can_close,
             on_close: self.on_close,
+            closing: self.closing,
+            discard: self.discard,
+            name: self.name,
+            ask_texts: self.ask_texts,
             look: self.look,
             title: self.title,
         }
@@ -340,6 +453,91 @@ impl<S, L, C> Dialog<S, L, C> {
         self.on_close = Some(Box::new(handler));
         self
     }
+
+    /// The same dialog, shown in the browser's top layer when `top`, as a `popover="manual"` backdrop, so that no
+    /// element of the page covers it, as a tab's panel would (#513); the last opened on top. Such a dialog needs the
+    /// module: without it, the browser does not show it.
+    pub fn top_layer(mut self, top: bool) -> Self {
+        self.options.top_layer = top;
+        self
+    }
+
+    /// The same dialog, named by `name` (`aria-label`) for a dialog without a title (#513): text, or a [`Text`] in
+    /// the page's language.
+    pub fn named<M>(mut self, name: M) -> Self
+    where
+        M: Model<S> + Send + Sync + 'static,
+        M::Value: LabelValue,
+    {
+        self.name = Some(Box::new(move |state: &S, cx: &RenderContext<'_>| {
+            name.get(state).into_label(cx)
+        }));
+        self
+    }
+
+    /// The same dialog, whose close the user asks for in the browser, by Escape, its cross, a closer or its backdrop,
+    /// goes to `closing` first (#513), with whether the browser saw changes in it ([`Closing`]): the handler closes
+    /// it with [`DialogState::close`], asks first, or leaves it open. Its [`can_close`](Self::can_close) and
+    /// [`on_close`](Self::on_close) are not asked then.
+    pub fn closing(mut self, handler: impl Fn(&mut S, &mut EventContext<'_>, Closing) + Send + Sync + 'static) -> Self {
+        self.closing = Some(Box::new(handler));
+        if matches!(self.discard, Discard::Asks(_)) {
+            self.discard = Discard::No;
+        }
+        self
+    }
+
+    /// The same dialog, asking before it closes over changes (#513): the close the user asks for in the browser,
+    /// when the browser saw changes in it, opens a [`ConfirmDiscard`] of its own, after its backdrop, whose Keep
+    /// leaves it open and whose Discard closes it; without changes, it closes as it would. Either way, its
+    /// [`can_close`](Self::can_close) is asked and its [`on_close`](Self::on_close) runs.
+    pub fn confirm_discard(mut self) -> Self
+    where
+        S: Send + Sync + 'static,
+        L: Lens<S, Target = DialogState> + 'static,
+    {
+        let mut confirm = ConfirmDiscard::new(self.state.clone().then(Asking));
+        confirm.dialog.discard = Discard::No;
+        if let Some(title) = self.ask_texts.title.take() {
+            confirm.set_title(title);
+        }
+        if let Some(message) = self.ask_texts.message.take() {
+            confirm.set_message(message);
+        }
+        self.discard = Discard::Asks(Box::new(confirm));
+        self.closing = None;
+        self
+    }
+
+    /// The same dialog, whose [confirm](Self::confirm_discard) has the title `title`, as
+    /// [`ConfirmDiscard::title`]'s; before or after `confirm_discard`.
+    pub fn discard_title<M>(mut self, title: M) -> Self
+    where
+        M: Model<S> + Send + Sync + 'static,
+        M::Value: LabelValue,
+    {
+        let title: Box<dyn Component<S>> = Box::new(Label::new(title));
+        match &mut self.discard {
+            Discard::Asks(confirm) => confirm.set_title(title),
+            _ => self.ask_texts.title = Some(title),
+        }
+        self
+    }
+
+    /// The same dialog, whose [confirm](Self::confirm_discard) has the message `message`, as
+    /// [`ConfirmDiscard::message`]'s; before or after `confirm_discard`.
+    pub fn discard_message<M>(mut self, message: M) -> Self
+    where
+        M: Model<S> + Send + Sync + 'static,
+        M::Value: LabelValue,
+    {
+        let message: Box<dyn Component<S>> = Box::new(Label::new(message));
+        match &mut self.discard {
+            Discard::Asks(confirm) => confirm.set_message(message),
+            _ => self.ask_texts.message = Some(message),
+        }
+        self
+    }
 }
 
 impl<S, L, C> Dialog<S, L, C>
@@ -367,36 +565,47 @@ impl<S, L, C> WithChildren for Dialog<S, L, C> {
     type Children = C;
 }
 
-impl<S, L, C> Component<S> for Dialog<S, L, C>
+impl<S, L, C> Dialog<S, L, C>
 where
     S: Send + Sync,
     L: Lens<S, Target = DialogState>,
     C: Children<S>,
 {
-    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
-        if !markup.has_body() {
-            let name = markup.element().map_or("", |element| element.name());
+    /// Renders the dialog into the element of `tag`, its content the body of `body`: the same markup, but a
+    /// [`ConfirmDiscard`]'s own.
+    fn render_in(&self, tag: &Markup, body: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        if !tag.has_body() {
+            let name = tag.element().map_or("", |element| element.name());
             return Err(Error::new(
                 ErrorKind::Internal,
                 format!(
                     "a Dialog needs an element with a body, but <{name}> at {} has none",
-                    markup.location()
+                    tag.location()
                 ),
             ));
         }
         let dialog = self.state.get(state).cloned().unwrap_or_default();
         let options = &self.options;
+        let asks = self.closing.is_some() || matches!(self.discard, Discard::Asks(_));
         cx.append_attribute("class", THEME_CLASS, " ");
         cx.set_attribute(HOST, &dialog.opened.to_string());
         if cx.is_enabled() {
-            let url = cx.event_url(CLOSE_EVENT);
-            cx.set_attribute(format!("{}{CLOSE_EVENT}", bails::ajax::EVENT_ATTRIBUTE_PREFIX), &url);
+            let events: &[&str] = if asks {
+                &[CLOSE_EVENT, CLOSING_EVENT]
+            } else {
+                &[CLOSE_EVENT]
+            };
+            for event in events {
+                let url = cx.event_url(event);
+                cx.set_attribute(format!("{}{event}", bails::ajax::EVENT_ATTRIBUTE_PREFIX), &url);
+            }
         }
         if dialog.open {
             for (flag, on) in [
                 ("data-close-on-escape", options.close_on_escape),
                 ("data-close-on-click", options.close_on_click),
                 ("data-trap-focus", options.trap_focus),
+                ("data-close-on-request", asks),
             ] {
                 if on {
                     cx.set_flag(flag);
@@ -411,11 +620,11 @@ where
         // Named by its title (#437): the id the template gave it, else one the dialog writes on it.
         let (labelled_by, title) = match (&options.labelled_by, dialog.open) {
             (Some(id), _) => (Some(id.clone()), None),
-            (None, true) => match self.title(markup) {
+            (None, true) => match self.title(body) {
                 Some(title) => match title.id() {
                     Some(id) if !id.is_empty() && !id.contains('&') => (Some(id.to_owned()), None),
                     Some(_) => (None, None),
-                    None => match cx.markup_id(markup) {
+                    None => match cx.markup_id(tag) {
                         Some(id) => (Some(format!("{id}-title")), Some(title)),
                         None => (None, None),
                     },
@@ -424,7 +633,11 @@ where
             },
             (None, false) => (None, None),
         };
-        cx.open_tag(markup);
+        let name = match (&self.name, dialog.open) {
+            (Some(name), true) => Some(name(state, cx)?),
+            _ => None,
+        };
+        cx.open_tag(tag);
         if dialog.open {
             let look = self.look.get(state, cx);
             let mut class = match options.size {
@@ -444,6 +657,9 @@ where
             let out = cx.out();
             out.markup("<div");
             out.attribute("class", &look.classes(&[Part::DIALOG_OVERLAY]));
+            if options.top_layer {
+                out.markup(" popover=\"manual\"");
+            }
             out.markup("><div");
             out.attribute("class", &class);
             out.markup(" role=\"dialog\" aria-modal=\"true\"");
@@ -453,19 +669,131 @@ where
             if let Some(id) = &labelled_by {
                 out.attribute("aria-labelledby", id);
             }
+            if let Some(name) = &name {
+                out.attribute("aria-label", name);
+            }
             out.markup("><div");
             out.attribute("class", &look.classes(&[Part::DIALOG_CONTENT]));
             out.markup(">");
             match (&title, &labelled_by) {
                 (Some(title), Some(id)) => {
-                    cx.render_body_with_attribute(markup, &self.children, state, title, ("id", id))?;
+                    cx.render_body_with_attribute(body, &self.children, state, title, ("id", id))?;
                 }
-                _ => cx.render_body(markup, &self.children, state)?,
+                _ => cx.render_body(body, &self.children, state)?,
             }
             cx.out().markup("</div></div></div>");
+            if let Discard::Asks(confirm) = &self.discard {
+                cx.render_child(ASK, &**confirm, confirm_markup(), state)?;
+            }
         }
-        cx.close_tag(markup);
+        cx.close_tag(tag);
         Ok(())
+    }
+
+    /// The component `id` of the dialog's content in `body`, or the confirm it asks in, while it is open.
+    fn child_in<'a>(&'a self, body: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {
+        if !self.is_open(state) {
+            return None;
+        }
+        match &self.discard {
+            Discard::Asks(confirm) if id == ASK => Some(Child::borrowed(&**confirm, confirm_markup())),
+            _ => child_of(body, &self.children, id),
+        }
+    }
+
+    /// The components of the dialog's content in `body`, then the confirm it asks in, while it is open.
+    fn for_each_child_in(
+        &self,
+        body: &Markup,
+        state: &S,
+        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
+    ) -> Result<()> {
+        if !self.is_open(state) {
+            return Ok(());
+        }
+        for_each_child_of(body, &self.children, visit)?;
+        if let Discard::Asks(confirm) = &self.discard {
+            visit(ASK, Child::borrowed(&**confirm, confirm_markup()))?;
+        }
+        Ok(())
+    }
+
+    /// The user asked to close the dialog in the browser: it closes, unless its check refuses, and its handler runs. A
+    /// dialog closed already changes nothing, as after Escape pressed twice.
+    fn close_asked(&self, state: &mut S, cx: &mut EventContext<'_>) {
+        if !self.is_open(state) || self.can_close.as_ref().is_some_and(|check| !check(state, cx)) {
+            cx.keep_page();
+        } else if let Some(dialog) = self.state.get_mut(state) {
+            let path = cx.path().to_string();
+            dialog.close(cx, path);
+            if let Some(handler) = &self.on_close {
+                handler(state, cx);
+            }
+        }
+    }
+
+    /// The user asked to close a dialog that asks the server first: its handler decides, or it asks in its confirm
+    /// when the browser saw changes in it.
+    fn on_closing(&self, event: &Event, state: &mut S, cx: &mut EventContext<'_>) {
+        cx.keep_page();
+        if !self.is_open(state) {
+            return;
+        }
+        let modified = event.form().get(MODIFIED_FIELD) == Some("true");
+        if let Some(handler) = &self.closing {
+            handler(state, cx, Closing { modified });
+        } else if !modified {
+            self.close_asked(state, cx);
+        } else if let Some(dialog) = self.state.get_mut(state) {
+            let path = format!("{}{}{ASK}", cx.path(), ComponentPath::SEPARATOR);
+            if let Some(asking) = Asking.get_mut(dialog) {
+                asking.open(cx, path);
+            }
+        }
+    }
+
+    /// The user chose Discard: the confirm closes, and its handler runs; or the dialog that asked in it closes.
+    fn on_discard(&self, state: &mut S, cx: &mut EventContext<'_>) {
+        cx.keep_page();
+        if !self.is_open(state) {
+            return;
+        }
+        match &self.discard {
+            Discard::No => {}
+            Discard::Closes(handler) => {
+                if let Some(dialog) = self.state.get_mut(state) {
+                    let path = cx.path().to_string();
+                    dialog.close(cx, path);
+                }
+                if let Some(handler) = handler {
+                    handler(state, cx);
+                }
+            }
+            Discard::Asks(_) => {
+                if let Some(asking) = self
+                    .state
+                    .get_mut(state)
+                    .and_then(|dialog| dialog.asking.as_deref_mut())
+                {
+                    asking.open = false;
+                }
+                self.close_asked(state, cx);
+                if self.is_open(state) {
+                    cx.add(format!("{}{}{ASK}", cx.path(), ComponentPath::SEPARATOR));
+                }
+            }
+        }
+    }
+}
+
+impl<S, L, C> Component<S> for Dialog<S, L, C>
+where
+    S: Send + Sync,
+    L: Lens<S, Target = DialogState>,
+    C: Children<S>,
+{
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        self.render_in(markup, markup, state, cx)
     }
 
     /// Opening and closing the dialog renders it again (#140).
@@ -475,10 +803,7 @@ where
 
     /// The components of the dialog's content, while it is open.
     fn child<'a>(&'a self, markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {
-        if !self.is_open(state) {
-            return None;
-        }
-        child_of(markup, &self.children, id)
+        self.child_in(markup, state, id)
     }
 
     fn for_each_child(
@@ -487,44 +812,46 @@ where
         state: &S,
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
-        if !self.is_open(state) {
-            return Ok(());
-        }
-        for_each_child_of(markup, &self.children, visit)
+        self.for_each_child_in(markup, state, visit)
     }
 
-    /// The user asked to close the dialog in the browser: it closes, unless its check refuses, and its handler runs. A
-    /// dialog closed already changes nothing, as after Escape pressed twice.
+    /// The user asked to close the dialog in the browser, asked the server first ([`closing`](Dialog::closing)), or
+    /// chose Discard in a confirm.
     fn on_event<'a>(
         &'a self,
         event: &'a Event,
         state: &'a mut S,
         cx: &'a mut EventContext<'_>,
     ) -> BoxFuture<'a, Result<()>> {
-        let result = if event.name() != CLOSE_EVENT {
-            Err(Error::new(
-                ErrorKind::NotFound,
-                format!("a Dialog takes no `{}` events", event.name()),
-            ))
-        } else {
-            if !self.is_open(state) || self.can_close.as_ref().is_some_and(|check| !check(state, cx)) {
-                cx.keep_page();
-            } else if let Some(dialog) = self.state.get_mut(state) {
-                let path = cx.path().to_string();
-                dialog.close(cx, path);
-                if let Some(handler) = &self.on_close {
-                    handler(state, cx);
-                }
+        let result = match event.name() {
+            CLOSE_EVENT => {
+                self.close_asked(state, cx);
+                Ok(())
             }
-            Ok(())
+            CLOSING_EVENT if self.closing.is_some() || matches!(self.discard, Discard::Asks(_)) => {
+                self.on_closing(event, state, cx);
+                Ok(())
+            }
+            DISCARD_EVENT if !matches!(self.discard, Discard::No) => {
+                self.on_discard(state, cx);
+                Ok(())
+            }
+            name => Err(Error::new(
+                ErrorKind::NotFound,
+                format!("a Dialog takes no `{name}` events"),
+            )),
         };
         Box::pin(std::future::ready(result))
     }
 
-    /// Gives the widgets inside it its own look, if it has one (#301), and its closers their dialog (#327).
+    /// Gives the widgets inside it its own look, if it has one (#301), its closers their dialog (#327), and the
+    /// button Discard of a confirm the dialog it closes (#513).
     fn provide(&self, state: &S, given: &mut bails::Given<'_>) {
         self.look.provide(state, given);
         given.give(Around);
+        if !matches!(self.discard, Discard::No) {
+            given.give(Discarding);
+        }
     }
 
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
@@ -593,5 +920,194 @@ impl<S, L, C> fmt::Debug for Dialog<S, L, C> {
         f.debug_struct("Dialog")
             .field("options", &self.options)
             .finish_non_exhaustive()
+    }
+}
+
+#[bails::template("dialog_confirm.html")]
+struct ConfirmView;
+
+/// The markup of a [`ConfirmDiscard`]: its title, its message, Keep and Discard.
+fn confirm_markup() -> &'static Markup {
+    ConfirmView::<()>::markup()
+        .find("confirm")
+        .expect("dialog_confirm.html has the confirm")
+}
+
+/// The components of a [`ConfirmDiscard`].
+type ConfirmChildren<S> = confirm_view::Confirm<Box<dyn Component<S>>, Box<dyn Component<S>>, DiscardButton>;
+
+/// A small dialog that asks whether to discard changes not saved (#513), as Advanced Widgets' confirm of a dialog or a
+/// tab closed over changes: its title, its message, and two buttons, Keep, which closes it, and Discard, which closes
+/// it and runs [its handler](Self::on_discard). Its element is any element of the page, `<div bails:id="confirm"></div>`,
+/// which it writes its own markup into; a handler opens it with [`DialogState::open`], as a tab's
+/// [`closing`](crate::tabs::Tabs::closing) does when the browser saw changes in it. A [`Dialog`] that
+/// [confirms](Dialog::confirm_discard) asks in one of its own.
+///
+/// It is shown in the browser's [top layer](Dialog::top_layer), over the dialog or the tab that asked: it needs the
+/// module, as the question it answers does.
+///
+/// ```
+/// use antilia_widgets::{ConfirmDiscard, DialogState};
+/// use bails::lens;
+///
+/// #[derive(Default)]
+/// struct Editor {
+///     confirm: DialogState,
+///     text: String,
+/// }
+///
+/// let confirm = ConfirmDiscard::new(lens!(Editor => confirm))
+///     .on_discard(|editor: &mut Editor, _cx| editor.text.clear());
+/// # fn of<C: bails::Component<Editor>>(_: C) {}
+/// # of(confirm);
+/// ```
+pub struct ConfirmDiscard<S, L> {
+    dialog: Dialog<S, L, ConfirmChildren<S>>,
+}
+
+impl<S, L> ConfirmDiscard<S, L>
+where
+    S: 'static,
+    L: Lens<S, Target = DialogState>,
+{
+    /// A confirm, open while the [`DialogState`] that `state` points at says so, with the widget texts
+    /// `antilia-dialog-discard-title`, «Discard the changes?», and `antilia-dialog-discard-message` in English.
+    pub fn new(state: L) -> Self {
+        let text = |key: &'static str| -> Box<dyn Component<S>> { Box::new(Label::new(Constant(Text::new(key)))) };
+        let children = confirm_view::Confirm {
+            title: text("antilia-dialog-discard-title"),
+            message: text("antilia-dialog-discard-message"),
+            discard: DiscardButton,
+        };
+        let mut dialog = Dialog::new(state)
+            .with_children(children)
+            .size(DialogSize::Small)
+            .foldable(false)
+            .top_layer(true);
+        dialog.discard = Discard::Closes(None);
+        Self { dialog }
+    }
+
+    /// The same confirm, with the title `title`: text, or a [`Text`] in the page's language, read from the state,
+    /// `Discard the changes of { $tab }?`.
+    pub fn title<M>(mut self, title: M) -> Self
+    where
+        M: Model<S> + Send + Sync + 'static,
+        M::Value: LabelValue,
+    {
+        self.dialog.children.title = Box::new(Label::new(title));
+        self
+    }
+
+    /// The same confirm, with the message `message`, as [`title`](Self::title).
+    pub fn message<M>(mut self, message: M) -> Self
+    where
+        M: Model<S> + Send + Sync + 'static,
+        M::Value: LabelValue,
+    {
+        self.dialog.children.message = Box::new(Label::new(message));
+        self
+    }
+
+    /// The same confirm, running `handler` when the user chose Discard, once the confirm is closed in the state.
+    pub fn on_discard(mut self, handler: impl Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static) -> Self {
+        self.dialog.discard = Discard::Closes(Some(Box::new(handler)));
+        self
+    }
+
+    /// The same confirm, running `handler` when the user chose Keep, or closed it by Escape or its cross, once it is
+    /// closed in the state.
+    pub fn on_keep(self, handler: impl Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static) -> Self {
+        Self {
+            dialog: self.dialog.on_close(handler),
+        }
+    }
+}
+
+impl<S, L> Component<S> for ConfirmDiscard<S, L>
+where
+    S: Send + Sync,
+    L: Lens<S, Target = DialogState>,
+{
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        self.dialog.render_in(markup, confirm_markup(), state, cx)
+    }
+
+    fn has_markup_id(&self) -> bool {
+        true
+    }
+
+    fn child<'a>(&'a self, _markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {
+        self.dialog.child_in(confirm_markup(), state, id)
+    }
+
+    fn for_each_child(
+        &self,
+        _markup: &Markup,
+        state: &S,
+        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
+    ) -> Result<()> {
+        self.dialog.for_each_child_in(confirm_markup(), state, visit)
+    }
+
+    fn on_event<'a>(
+        &'a self,
+        event: &'a Event,
+        state: &'a mut S,
+        cx: &'a mut EventContext<'_>,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.dialog.on_event(event, state, cx)
+    }
+
+    fn provide(&self, state: &S, given: &mut bails::Given<'_>) {
+        self.dialog.provide(state, given);
+    }
+
+    fn head(&self, state: &S, head: &mut Head<'_>) -> Result<()> {
+        self.dialog.head(state, head)?;
+        head.style(assets::BUTTON_CSS.url());
+        Ok(())
+    }
+}
+
+impl<S, L> Asker<S> for ConfirmDiscard<S, L>
+where
+    S: Send + Sync,
+    L: Lens<S, Target = DialogState>,
+{
+    fn set_title(&mut self, title: Box<dyn Component<S>>) {
+        self.dialog.children.title = title;
+    }
+
+    fn set_message(&mut self, message: Box<dyn Component<S>>) {
+        self.dialog.children.message = message;
+    }
+}
+
+impl<S, L> fmt::Debug for ConfirmDiscard<S, L> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ConfirmDiscard").finish_non_exhaustive()
+    }
+}
+
+/// The button Discard of a [`ConfirmDiscard`], which sends its event to the dialog around it that has one: the
+/// confirm, or the dialog that asked in it.
+struct DiscardButton;
+
+impl<S> Component<S> for DiscardButton {
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        let Some(dialog) = cx.giver::<Discarding>() else {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!("a Discard needs a dialog that discards, at {}", markup.location()),
+            ));
+        };
+        if cx.is_enabled() {
+            let url = cx.event_url_at(&dialog, DISCARD_EVENT);
+            cx.set_attribute(format!("{}click", bails::ajax::EVENT_ATTRIBUTE_PREFIX), &url);
+        } else {
+            cx.set_attribute("aria-disabled", "true");
+        }
+        cx.render_element(markup, &(), state)
     }
 }

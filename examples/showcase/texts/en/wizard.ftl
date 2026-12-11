@@ -70,6 +70,7 @@ trail-in = In place of the title
 trail-below = Below the title
 key-cancelled = The identification was cancelled.
 card-cancelled = The card was cancelled.
+discard-entered = Discard what was entered so far?
 in-dialog = Open in a dialog
 suggest = Suggest a text
 suggestion = { $name } · { $width } × { $height } px · { DATETIME($day, dateStyle: "long") }
