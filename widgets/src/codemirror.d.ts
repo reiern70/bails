@@ -71,6 +71,7 @@ declare module 'codemirror' {
 		constructor(config: { state: EditorState });
 		static theme(spec: Record<string, Record<string, string>>): Extension;
 		static cspNonce: Facet<string>;
+		static scrollMargins: Facet<(view: EditorView) => { bottom: number; right: number }>;
 		static contentAttributes: Facet<Record<string, string>>;
 		static updateListener: Facet<(update: never) => void>;
 		static editable: Facet<boolean>;

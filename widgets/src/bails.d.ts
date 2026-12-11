@@ -37,6 +37,9 @@ interface BailsEvents {
 
 	/** `subscriber(event, ...args)` is called when `topic` is published, with its arguments. */
 	subscribe(topic: string, subscriber: (event: { type: string }, ...args: never[]) => unknown): Unsubscribe;
+
+	/** Publishes `topic` with `args` to its subscribers. */
+	publish(topic: string, ...args: unknown[]): void;
 }
 
 interface Window {
