@@ -3315,6 +3315,122 @@ async fn the_json_grids_options_place_its_navigation_and_choose_its_selection_an
     tester.assert_contains("data-dt-body-height=\"100vh\"");
 }
 
+#[tokio::test]
+async fn the_json_grids_options_draw_its_actions_as_icons_of_font_awesome() {
+    const JCARD: &str = "grid-jcard";
+    const ACTIONS: [&str; 5] = [NEW_ACTION, EDIT_ACTION, DELETE_ACTION, JCARD, "slow"];
+    let mut tester = showcase();
+    tester.start::<JsonGridPage>(()).await;
+    tester
+        .assert_contains("<option value=\"icons-built-in\" selected>built in</option>")
+        .assert_contains("widgets/font-awesome/all");
+    assert!(drawn(&tester, EDIT_ACTION).ends_with(">Edit"));
+    assert!(drawn(&tester, JCARD).ends_with(">jCard"));
+
+    tester
+        .fire_with("options:icons", "change", &[("icons", "icons-svg")])
+        .await;
+    tester.assert_status(StatusCode::OK).assert_updated("users");
+    for action in ACTIONS {
+        let drawn = drawn(&tester, action);
+        assert!(drawn.contains("aria-label=\"") && drawn.contains("><svg"), "{drawn}");
+    }
+
+    tester
+        .fire_with("options:icons", "change", &[("icons", "icons-font")])
+        .await;
+    for (action, classes) in ACTIONS.into_iter().zip([
+        "fa-solid fa-user-plus",
+        "fa-solid fa-pen",
+        "fa-solid fa-trash-can",
+        "fa-solid fa-download",
+        "fa-solid fa-hourglass-half",
+    ]) {
+        let drawn = drawn(&tester, action);
+        assert!(
+            drawn.ends_with(&format!("><i class=\"{classes}\" aria-hidden=\"true\">")),
+            "{drawn}"
+        );
+    }
+    assert!(drawn(&tester, EDIT_ACTION).contains(" title=\"Edit\" aria-label=\"Edit\""));
+    let grid = tester.html();
+    let new = grid.find(&format!("data-dt-action=\"{NEW_ACTION}\"")).unwrap();
+    assert!(
+        new < grid.find("data-dt-action=\"slow\"").unwrap(),
+        "«New» keeps its place"
+    );
+
+    tester
+        .fire_with("options:icons", "change", &[("icons", "icons-built-in")])
+        .await;
+    assert!(drawn(&tester, EDIT_ACTION).ends_with(">Edit"));
+}
+
+/// The first element of the action `action` of the JSON grid, up to its first closing tag.
+fn drawn(tester: &Tester, action: &str) -> String {
+    let users = tester.element("users").unwrap();
+    let grid = users.html();
+    let at = grid
+        .find(&format!("data-dt-action=\"{action}\""))
+        .unwrap_or_else(|| panic!("{action}"));
+    grid[at..at + grid[at..].find("</").unwrap()].to_owned()
+}
+
+#[tokio::test]
+async fn the_json_grids_rows_come_from_the_page_or_as_json_from_its_resource_never_infinite() {
+    let mut tester = showcase();
+    tester.start::<JsonGridPage>(()).await;
+    tester
+        .assert_contains("<option value=\"rows-page\" selected>the page</option>")
+        .assert_not_contains("data-dt-rows");
+    tester
+        .fire_with(
+            "options:settings:infinite",
+            "change",
+            &[("settings:infinite", "infinite-on")],
+        )
+        .await;
+
+    tester
+        .fire_with("options:rows", "change", &[("rows", "rows-json")])
+        .await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_updated("users")
+        .assert_updated("options:settings:infinite")
+        .assert_contains("<option value=\"infinite-off\" selected>")
+        .assert_contains("data-dt-attr-value=\"{{progress}}\"");
+    let html = tester.html();
+    const ROWS: &str = "data-dt-rows=\"";
+    let start = html.find(ROWS).expect("the URL of the rows") + ROWS.len();
+    let url = html[start..start + html[start..].find('"').unwrap()].replace("&amp;", "&");
+    const META: &str = "<meta name=\"bails-state\" content=\"";
+    let at = html.find(META).expect("the page's state") + META.len();
+    let state = html[at..at + html[at..].find('"').unwrap()].to_owned();
+    let answer: serde_json::Value = tester
+        .fetch_url(format!("{url}&s={state}&first=25&count=25"))
+        .await
+        .json();
+    assert_eq!(answer["currentPage"], 1, "{answer}");
+    assert_eq!(answer["rows"].as_array().map(Vec::len), Some(25));
+    assert!(answer["rows"][0]["data"]["progress"].is_number(), "{answer}");
+    assert!(answer["footer"]["users"].is_string(), "{answer}");
+
+    tester
+        .fire_with(
+            "options:settings:infinite",
+            "change",
+            &[("settings:infinite", "infinite-on")],
+        )
+        .await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_updated("options:rows")
+        .assert_contains("<option value=\"rows-page\" selected>the page</option>")
+        .assert_contains("antilia-progress-bar")
+        .assert_not_contains("data-dt-rows");
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_json_grids_slow_action_tells_it_is_done() {
     let mut tester = showcase();

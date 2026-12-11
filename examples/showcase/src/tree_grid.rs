@@ -125,7 +125,7 @@ fn scientific(which: fn(&TreeGridDemo) -> Option<&'static Taxon>) -> impl Fn(&Tr
 }
 
 /// Asks for Font Awesome's style sheet, which draws the icons given by their classes; it writes nothing.
-struct FontAwesomeStyle;
+pub(crate) struct FontAwesomeStyle;
 
 impl<S> Component<S> for FontAwesomeStyle {
     fn render(&self, _markup: &Markup, _state: &S, _cx: &mut RenderContext<'_>) -> Result<()> {

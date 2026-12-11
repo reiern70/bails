@@ -1128,6 +1128,41 @@ async fn the_json_grid_copies_a_phone_sorts_and_adds_a_user_in_its_floating_pane
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_json_grid_draws_its_actions_with_font_awesome_and_fills_its_rows_from_json() {
+    let (_server, browser, tab) = page("/dynamic-data-table").await;
+    choose_in(&tab, "grid-option-icons", "Font Awesome").await;
+    tab.wait_for("document.querySelector('#bails-users a.antilia-crud-edit i.fa-pen') !== null")
+        .await;
+    tab.wait_for(
+        "[...document.fonts].some((face) => face.family.includes('Font Awesome') && face.status === 'loaded')",
+    )
+    .await;
+
+    choose_in(&tab, "grid-option-rows", "the table").await;
+    tab.wait_for("document.querySelector('#bails-users [data-dt-rows]') !== null")
+        .await;
+    let keys = "[...document.querySelectorAll('#bails-users tbody tr[data-key]')].map((row) => row.dataset.key)";
+    let first: Vec<String> = tab.eval(keys).await;
+    assert_eq!(first.len(), 25);
+    tab.click("#bails-users [data-dt-action='_bails-next']").await;
+    tab.wait_for(&format!(
+        "(() => {{ const keys = {keys}; return keys.length === 25 && !keys.includes({:?}); }})()",
+        first[0]
+    ))
+    .await;
+    tab.wait_for(
+        "[...document.querySelectorAll('#bails-users tbody tr[data-key]')].every((row) => \
+         row.querySelector('progress').hasAttribute('value') && row.querySelector('a.antilia-crud-edit i.fa-pen'))",
+    )
+    .await;
+
+    tab.click("#bails-users tbody tr[data-key] a.antilia-crud-edit").await;
+    tab.wait_for(&floating("users:edit")).await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_json_grid_chooses_its_rows_selects_every_user_and_lays_out_its_body_as_its_options_say() {
     let (_server, browser, tab) = page("/dynamic-data-table").await;
     let body = "document.querySelector('.ant-data-table-body')";

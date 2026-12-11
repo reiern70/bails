@@ -80,7 +80,7 @@ pub use state::{AsTableState, TableState};
 use column::Tools;
 use columns::{Facts, is_valid_move};
 use export::{Exporting, Sheet};
-use navigation::{CLEAR, MAX_PAGE_LINKS, Navigating, TableHandler, pages_around};
+use navigation::{CLEAR, MAX_PAGE_LINKS, Navigating, TableHandler, ToolbarHandler, pages_around};
 use template::{RowActionsOf, Template, fill};
 
 pub use confirm::{CANCEL_ACTION, CONFIRM_ACTION, Confirmation};
@@ -1085,8 +1085,9 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
         })
     }
 
-    /// Adds `action` to the table's navigation, which runs `handler` with the state and the event's context and waits
-    /// for the future it gives: for an action that reads or writes a store, or takes a while.
+    /// Adds `action` to the table's navigation, in place of one of the same name, which runs `handler` with the state
+    /// and the event's context and waits for the future it gives: for an action that reads or writes a store, or takes
+    /// a while.
     ///
     /// ```
     /// # use bails::{EventContext, InState, Loaded, lens};
@@ -1121,8 +1122,16 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
             !name.is_empty() && !name.starts_with(RESERVED_ACTION_PREFIX),
             "`{name}` cannot be the name of a table's action: it is empty, or the table's own"
         );
-        self.navigating.toolbar.retain(|(other, _)| other.name() != name);
-        self.navigating.toolbar.push((action, Box::new(handler)));
+        let at = self
+            .navigating
+            .toolbar
+            .iter()
+            .position(|(other, _)| other.name() == name);
+        let entry: (ToolbarAction, Box<ToolbarHandler<S>>) = (action, Box::new(handler));
+        match at {
+            Some(at) => self.navigating.toolbar[at] = entry,
+            None => self.navigating.toolbar.push(entry),
+        }
         self
     }
 
