@@ -1764,6 +1764,13 @@ impl<const CLEAR: bool> DataPage for GridPage<CLEAR> {
                 .on_selection(|page: &mut View, cx| {
                     page.greeted = Some(format!("{} selected", page.people.selected_count(900)));
                     cx.add("greeted");
+                })
+                .on_navigation(|page: &mut View, cx| {
+                    if CLEAR {
+                        return;
+                    }
+                    page.greeted = Some(format!("at page {}", page.people.page()));
+                    cx.add("greeted");
                 }),
         )
     }
@@ -1858,18 +1865,23 @@ async fn the_grids_navigation_chooses_the_rows_a_page_shows_and_turns_to_a_page(
 
     choose_rows(&mut tester, "50").await;
     tester.assert_status(StatusCode::OK).assert_updated("people");
+    tester.assert_text("greeted", "at page 0");
     tester
         .assert_contains(">Showing 1 to 50 of 900</div>")
         .assert_contains("<option value=\"50\" selected>50</option>");
 
     act(&mut tester, "_antilia-page:3", "").await;
     tester.assert_status(StatusCode::OK).assert_updated("people");
+    tester.assert_updated("greeted").assert_text("greeted", "at page 3");
     tester.assert_contains(">Showing 151 to 200 of 900</div>");
     assert_eq!(rows(&tester)[0].number, 151);
     tester.assert_contains("title=\"Go to page 4\" aria-disabled=\"true\" aria-current=\"page\"><span>4</span>");
 
     act(&mut tester, "_antilia-page:99", "").await;
     tester.assert_contains(">Showing 851 to 900 of 900</div>");
+    act(&mut tester, "_bails-sort:name", "").await;
+    tester.assert_updated("greeted").assert_text("greeted", "at page 0");
+    act(&mut tester, "_antilia-page:99", "").await;
 
     // Without JavaScript, a page's link follows its URL.
     let url = link(&tester, "people", "_antilia-page:9", None);
