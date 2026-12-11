@@ -1576,8 +1576,7 @@ async fn grid_steps(tab: &Tab, table: &str) -> GridSteps {
 }
 
 /// How the grid of the page looks, as a script whose value is a string: the colors, fonts and spacing of its
-/// navigation, headers, rows, the first selected, footer and selection count, and where its actions are. The heights of
-/// the rows are left out, which differ from one look to another.
+/// navigation, headers, rows, the first selected, footer and selection count, and where its actions are.
 const GRID_LOOK: &str = r#"(() => {
     const table = document.querySelector('table[data-antilia-table]');
     const box = (element) => element.getBoundingClientRect();
@@ -1609,7 +1608,7 @@ ${[...navigation.children].map((part) => Math.round(box(part).width)).join(', ')
         look('.ant-data-table-selection-count', colors),
         look('tr.ant-data-table-headers > th[data-dt-column-id="first_name"]', [...colors, ...spacing, 'height']),
         look('tr.ant-data-table-headers > th[data-dt-column-id="first_name"] a.ant-data-table-sort', colors),
-        look('.ant-data-table-rows tr[data-key]:nth-child(1)', ['background-color']),
+        look('.ant-data-table-rows tr[data-key]:nth-child(1)', ['background-color', 'height']),
         look('.ant-data-table-rows tr[data-key]:nth-child(1) > td:nth-child(4)', [...colors, ...spacing]),
         look('.ant-data-table-rows tr[data-key]:nth-child(2)', ['background-color']),
         look('.ant-data-table-rows tr[data-key]:nth-child(2) > td:nth-child(4)', [...colors, ...spacing]),
@@ -1649,12 +1648,19 @@ async fn the_bean_grid_does_and_looks_as_the_json_grid_in_light_and_dark() {
     for (theme, choice, class) in [("light", "Default", "default"), ("dark", "Dark", "dark")] {
         let mut looks = Vec::new();
         for (grid, path, table) in TWIN_GRIDS {
+            // The theme chosen on a first page is the site's, which both grids are then opened in.
+            if grid == "json" {
+                let first = browser.open(&server.url(path)).await;
+                started(&first).await;
+                choose(&first, "theme", choice).await;
+                first
+                    .wait_for(&format!(
+                        "document.documentElement.classList.contains('antilia-theme-{class}')"
+                    ))
+                    .await;
+            }
             let tab = browser.open(&server.url(path)).await;
             started(&tab).await;
-            // The theme chosen on the first page is the site's, which the second takes.
-            if grid == "json" {
-                choose(&tab, "theme", choice).await;
-            }
             tab.wait_for(&format!(
                 "document.documentElement.classList.contains('antilia-theme-{class}')"
             ))
