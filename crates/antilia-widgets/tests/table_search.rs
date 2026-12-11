@@ -116,9 +116,7 @@ async fn the_search_is_in_the_navigation_and_filters_the_rows_from_the_first_pag
     tester.start::<SearchPage>(()).await;
     tester
         .assert_status(StatusCode::OK)
-        .assert_contains(
-            "<div class=\"ant-data-table-navigation-prefix\"><div bails:id=\"prefix\" class=\"antilia-crud-prefix\"",
-        )
+        .assert_contains("-rows\"><div bails:id=\"prefix\" class=\"antilia-crud-prefix\"")
         .assert_contains("maxlength=\"10\"")
         .assert_contains("/_bails/widgets/crud-")
         .assert_contains("Showing 1 to 10 of 30");

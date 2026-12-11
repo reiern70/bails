@@ -163,3 +163,12 @@ async fn a_toolbar_takes_its_events_and_is_written_in_the_updates_of_the_table()
         .assert_contains(">Mark</a>")
         .assert_contains("People: ");
 }
+
+#[tokio::test]
+async fn the_table_and_its_rows_are_veiled_by_themselves() {
+    let mut tester = tester();
+    tester.start::<ToolbarPage>(()).await;
+    let page = tester.html();
+    assert!(page.contains("data-antilia-table=\"\" data-bails-veil=\"\""), "{page}");
+    assert!(page.contains("-rows\" data-bails-veil=\"\">"), "{page}");
+}

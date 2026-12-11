@@ -238,4 +238,8 @@ table.ant-dataview tr.ant-data-table-selection-toolbar a {
 	margin-block: 1px;
 }
 
-tr.ant-data-table-footer > td { white-space: nowrap; }
+/* the footer's texts keep one line, however wide the fonts */
+.antilia-crud tr.ant-data-table-footer > td,
+.bean-grid-area tr.ant-data-table-footer > td {
+	white-space: nowrap;
+}

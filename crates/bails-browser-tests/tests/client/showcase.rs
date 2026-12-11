@@ -1151,7 +1151,8 @@ async fn the_json_grids_columns_are_moved_resized_chosen_kept_and_reset() {
     let first = "_selection,number,id,first_name,last_name,born,address,phones,progress,_actions";
     tab.wait_for(&format!("{GRID_COLUMNS} === '{first}'")).await;
     tab.run(
-        "window.answered = 0; Bails.Event.subscribe(Bails.Event.Topic.AJAX_CALL_DONE, () => { window.answered += 1; })",
+        "window.answered = 0; Bails.Event.subscribe(Bails.Event.Topic.AJAX_CALL_DONE, (_, call) => { \
+         if (call.e === 'action') { window.answered += 1; } })",
     )
     .await;
 
@@ -1344,6 +1345,43 @@ async fn the_bean_grid_edits_a_user_from_the_link_of_their_last_name() {
         floating("user_dialog")
     ))
     .await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_bean_grid_veils_its_rows_for_a_rows_call_and_itself_for_the_others() {
+    let (_server, browser, tab) = page("/bean-dynamic-data-table").await;
+    // Each veil's height, as it is put over the page.
+    tab.run(
+        "Bails.configure({ veilDelay: 0 }); window.veils = []; \
+         new MutationObserver((changes) => changes.forEach((change) => change.addedNodes.forEach((node) => { \
+         if (/^bails-(local-)?veil$/.test(node.className)) { \
+         veils.push(node.className + ' ' + Math.round(parseFloat(node.style.height || '0'))); } }))) \
+         .observe(document.body, { childList: true })",
+    )
+    .await;
+    for (step, (click, element)) in [
+        ("input.ant-data-table-select", "[data-antilia-table] [id$='-rows']"),
+        ("input.ant-data-table-select-page", "[data-antilia-table]"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        // The height before the call, whose answer may change it.
+        tab.run(&format!(
+            "window.expected = Math.round(document.querySelector(\"{element}\").getBoundingClientRect().height)"
+        ))
+        .await;
+        tab.click(click).await;
+        tab.wait_for(&format!(
+            "veils.length === {} && veils[{step}] === 'bails-local-veil ' + expected && {IDLE}",
+            step + 1
+        ))
+        .await;
+    }
+    tab.wait_for("document.querySelector('.bails-local-veil') === null")
+        .await;
     assert!(browser.take_violations().is_empty());
 }
 
@@ -1575,6 +1613,11 @@ async fn grid_steps(tab: &Tab, table: &str) -> GridSteps {
     steps
 }
 
+/// Whether the table of the page is marked wider than its parent only while it is.
+const MEASURED: &str = "(() => { const table = document.querySelector('table[data-antilia-table]'); \
+    return table.classList.contains('antilia-resizable-columns-wider') === \
+    table.offsetWidth > table.parentElement.clientWidth + 1; })()";
+
 /// How the grid of the page looks, as a script whose value is a string: the colors, fonts and spacing of its
 /// navigation, headers, rows, the first selected, footer and selection count, and where its actions are.
 const GRID_LOOK: &str = r#"(() => {
@@ -1679,12 +1722,27 @@ async fn the_bean_grid_does_and_looks_as_the_json_grid_in_light_and_dark() {
                 .await
                 .expect("a picture of the page");
             std::fs::write(pictures.join(format!("{grid}-{theme}.png")), picture).expect("the picture saved");
+            // The picture of the whole page may widen the window, after which the table is measured again.
+            tab.wait_for(MEASURED).await;
             looks.push(tab.eval::<String>(GRID_LOOK).await);
         }
         assert_eq!(
             looks[1], looks[0],
             "in the {theme} theme, the bean grid looks otherwise than the JSON grid"
         );
+    }
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_table_is_measured_again_once_what_holds_it_changes_its_width() {
+    let (_server, browser, tab) = page("/dynamic-data-table").await;
+    let table = "document.querySelector('table[data-antilia-table]')";
+    let wider = format!("{table}.classList.contains('antilia-resizable-columns-wider')");
+    for (width, is_wider) in [("1200px", false), ("300px", true), ("1200px", false)] {
+        tab.run(&format!("{table}.parentElement.style.width = '{width}'")).await;
+        tab.wait_for(&format!("{wider} === {is_wider}")).await;
     }
     assert!(browser.take_violations().is_empty());
 }

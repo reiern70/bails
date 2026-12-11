@@ -65,7 +65,7 @@ import {
 import { PushConnection, type OpenEvents, type OpenSocket } from './push.ts';
 import { TabGuard, tabEnvironment, tabId, type TabEnvironment, type Verdict } from './tabs.ts';
 import { Topic, Topics, type Subscriber, type Unsubscribe } from './topics.ts';
-import { Busy, Indicators } from './veil.ts';
+import { Busy, Indicators, LocalVeils } from './veil.ts';
 
 /** The key of the session's storage that keeps when a page last loaded again because its connection was refused (#139). */
 export const REFUSED_KEY = 'bails-push-refused';
@@ -173,7 +173,8 @@ export type Parameters = (attrs: Attributes) => Record<string, string | string[]
 
 /** What the page's scripts reach as `window.Bails`. */
 export interface Api {
-	fire(element: Element, event: string, fields?: Fields): boolean;
+	/** With `veil`, the call veils that element (#601), as a call from inside an element with `data-bails-veil`. */
+	fire(element: Element, event: string, fields?: Fields, veil?: Element): boolean;
 	register(name: string, fn: (...args: never[]) => unknown): void;
 	ajaxCallListener(name: string, listener: AjaxCallListener): void;
 	parameters(name: string, fn: Parameters): void;
@@ -320,6 +321,10 @@ interface Request {
 	listeners: string[];
 	/** Whether its indicator shows (#186), until it is done. */
 	indicated?: boolean;
+	/** The element its script has it veil (#601), in place of the one around its source. */
+	region?: Element;
+	/** The veil of its own it shows (#601), until it is done. */
+	veiled?: string | Element;
 	/** The timer whose tick it is (#186), armed again once it is done. */
 	ticking?: Ticking;
 }
@@ -374,6 +379,7 @@ export class Client {
 	readonly #document: Document;
 	readonly #busy: Busy;
 	readonly #indicators: Indicators;
+	readonly #localVeils: LocalVeils;
 	#queue: Array<Request | Pushed> = [];
 	#current: Request | Pushed | null = null;
 	/** Aborts the request on its way, its timer and the wait for its answer's head items. */
@@ -419,6 +425,7 @@ export class Client {
 		this.#document = environment.window.document;
 		this.#busy = new Busy(this.#document, () => this.options.veilDelay);
 		this.#indicators = new Indicators(this.#document);
+		this.#localVeils = new LocalVeils(this.#document, () => this.options.veilDelay);
 		this.#session = new SessionWatch(
 			environment.window,
 			(url, init) => environment.fetch(url, init),
@@ -643,6 +650,7 @@ export class Client {
 		} else {
 			this.#busy.stop();
 			this.#indicators.end();
+			this.#localVeils.end();
 		}
 	}
 
@@ -651,7 +659,7 @@ export class Client {
 		const topics = this.topics;
 		const base = (): string => this.#base() ?? '';
 		return Object.freeze({
-			fire: (element: Element, event: string, fields?: Fields) => this.fire(element, event, fields),
+			fire: (element: Element, event: string, fields?: Fields, veil?: Element) => this.fire(element, event, fields, veil),
 			register: (name: string, fn: (...args: never[]) => unknown) => this.register(name, fn),
 			ajaxCallListener: (name: string, listener: AjaxCallListener) => this.ajaxCallListener(name, listener),
 			parameters: (name: string, fn: Parameters) => this.parameters(name, fn),
@@ -704,7 +712,7 @@ export class Client {
 	 * @returns whether the client took the event: not when no element has the attribute, as when the component is
 	 *          disabled, or when the page is going away
 	 */
-	fire(element: Element, event: string, fields?: Fields): boolean {
+	fire(element: Element, event: string, fields?: Fields, veil?: Element): boolean {
 		if (!isElement(element) || typeof event !== 'string' || !/^[A-Za-z0-9-]+$/.test(event)) {
 			throw new TypeError('Bails: fire an event, named with ASCII letters, digits and -, at an element');
 		}
@@ -715,7 +723,11 @@ export class Client {
 		if (!source || !url || this.#leaving || this.#stopped) {
 			return false;
 		}
-		this.#take(requestOf(url, source, event, sent));
+		const request = requestOf(url, source, event, sent);
+		if (veil && isElement(veil)) {
+			request.region = veil;
+		}
+		this.#take(request);
 		return true;
 	}
 
@@ -1053,6 +1065,11 @@ export class Client {
 		if (typeof indicator === 'string' && indicator !== '') {
 			this.#indicators.show(indicator, request.source);
 			request.indicated = true;
+		} else if (!request.quiet) {
+			const region = request.region ?? this.#localVeils.regionOf(request.source);
+			if (region) {
+				request.veiled = this.#localVeils.show(region);
+			}
 		}
 		const last = this.#queue[this.#queue.length - 1];
 		if (
@@ -1075,7 +1092,7 @@ export class Client {
 			this.#queue = this.#queue.filter((other) => !older(other));
 			this.#drop(dropped);
 		} else if (!request.indicated) {
-			this.#busy.start();
+			this.#busy.start(request.veiled === undefined);
 		}
 		if (first) {
 			this.#queue.unshift(request);
@@ -1146,6 +1163,10 @@ export class Client {
 	 * @returns whether the call goes on: `false` when a `precondition` returned `false`
 	 */
 	#moment(moment: Moment, request: Request, ...args: unknown[]): boolean {
+		if (moment === 'done' && request.veiled !== undefined) {
+			this.#localVeils.hide(request.veiled);
+			request.veiled = undefined;
+		}
 		if (moment === 'done' && request.indicated) {
 			request.indicated = false;
 			this.#indicators.hide(request.attrs.i ?? '', request.source);
@@ -1333,6 +1354,7 @@ export class Client {
 			if (upload) {
 				if (bars.length > 0) {
 					this.#busy.hold();
+					this.#localVeils.hold();
 					showBars(bars);
 				}
 				fetching = upload.call(this.#environment, request.url, init, (loaded, total) => {
@@ -1343,6 +1365,7 @@ export class Client {
 					this.#moment('progress', request, loaded, total);
 					if (total > 0 && loaded >= total) {
 						this.#busy.release();
+						this.#localVeils.release();
 					}
 				});
 			} else {
@@ -1363,6 +1386,7 @@ export class Client {
 			if (this.#current === request) {
 				hideBars(bars);
 				this.#busy.release();
+				this.#localVeils.release();
 				this.#fail(request, status, error);
 			}
 			return;
@@ -1371,6 +1395,7 @@ export class Client {
 		}
 		hideBars(bars);
 		this.#busy.release();
+		this.#localVeils.release();
 		await this.#answered(request, answer, since, controller, status);
 	}
 
@@ -1694,6 +1719,7 @@ export class Client {
 		controller?.abort();
 		this.#busy.end();
 		this.#indicators.end();
+			this.#localVeils.end();
 		this.#stopTimers();
 	}
 

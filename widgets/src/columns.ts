@@ -503,12 +503,28 @@ function keyResize(page: Page, event: KeyboardEvent, resizer: HTMLElement): void
 	}, SEND_DELAY));
 }
 
+const watched = new WeakSet<HTMLTableElement>();
+
+/** Measures the table again once it or what holds it changes its size. */
+function watch(table: HTMLTableElement, parent: Element): void {
+	const view = table.ownerDocument.defaultView;
+	if (watched.has(table) || !view?.ResizeObserver) {
+		return;
+	}
+	watched.add(table);
+	// In the next frame, as what it writes may resize what is observed.
+	const observer = new view.ResizeObserver(() => view.requestAnimationFrame(() => widened(table)));
+	observer.observe(table);
+	observer.observe(parent);
+}
+
 /** Marks a table wider than its parent, whose navigation then stays in view as the page scrolls it sideways. */
 function widened(table: HTMLTableElement): void {
 	const parent = table.parentElement;
 	if (!parent) {
 		return;
 	}
+	watch(table, parent);
 	const wider = table.offsetWidth > parent.clientWidth + 1;
 	table.classList.toggle(WIDER, wider);
 	if (wider) {
