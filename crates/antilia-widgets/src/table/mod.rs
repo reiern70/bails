@@ -2978,9 +2978,9 @@ fn checked_key(key: &str, seen: &mut HashSet<String>) -> Result<()> {
 
 /// A step of the path of a cell's component, `rows` or the row's key, which renders the next as its child `id` and
 /// writes nothing of its own.
-struct Via<'a, S> {
-    id: &'a str,
-    inner: &'a dyn Component<S>,
+pub(crate) struct Via<'a, S> {
+    pub(crate) id: &'a str,
+    pub(crate) inner: &'a dyn Component<S>,
 }
 
 impl<S> Component<S> for Via<'_, S> {
