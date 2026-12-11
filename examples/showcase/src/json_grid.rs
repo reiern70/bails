@@ -337,8 +337,12 @@ impl DataPage for JsonGridPage {
             })
             .in_navigation()
             .table(move |table| users_grid::grid(table, &options, options.kept.columns()).pushed_rows(progress::TOPIC))
+            .row_action("grid-jcard", |_: &mut View, user: &User, cx| {
+                users_grid::download_jcard("users", user.id, cx);
+            })
             .describe(|user: &User| format!("{} {}", user.first_name, user.last_name))
             .validator(checked)
+            .with_resource(users_grid::JCARD, |params, _: &mut View, _| users_grid::jcard(params))
             .append_attribute(
                 "class",
                 |page: &View| (page.options.unit == HeightUnit::Parent).then_some("ant-dataview-sized"),
