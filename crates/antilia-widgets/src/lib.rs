@@ -528,9 +528,20 @@ pub fn assets() -> &'static [&'static Asset] {
                 &tree_grid::TREE_GRID_CSS,
                 &upload::PICKER_CSS,
             ])
+            .chain(font_assets())
             .collect()
     });
     &ALL
+}
+
+#[cfg(feature = "font-awesome")]
+fn font_assets() -> impl Iterator<Item = &'static Asset> {
+    std::iter::once(&font_awesome::STYLE).chain(&font_awesome::FONTS)
+}
+
+#[cfg(not(feature = "font-awesome"))]
+fn font_assets() -> impl Iterator<Item = &'static Asset> {
+    std::iter::empty()
 }
 
 /// Adds the assets of this crate's widgets to an application, and its look.

@@ -6,6 +6,7 @@ resize-stretch = stretching the table
 icons = Icons
 icons-built-in = built in
 icons-svg = Font Awesome, inline SVG
+icons-font = Font Awesome, font
 tree-of-life = Tree of life
 name = Name
 scientific = Scientific name

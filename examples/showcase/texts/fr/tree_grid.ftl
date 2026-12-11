@@ -6,6 +6,7 @@ resize-stretch = en élargissant le tableau
 icons = Icônes
 icons-built-in = intégrées
 icons-svg = Font Awesome, SVG en ligne
+icons-font = Font Awesome, police
 tree-of-life = Arbre du vivant
 name = Nom
 scientific = Nom scientifique

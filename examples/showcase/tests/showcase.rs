@@ -4254,6 +4254,12 @@ async fn the_tree_grids_columns_and_icons_change_with_the_options() {
     tester.fire_with("options:icons", "change", &[("icons", "svg")]).await;
     tester.assert_updated("taxa");
     assert!(tester.element("taxa").unwrap().html().contains("antilia-svg-icon"));
+
+    tester.fire_with("options:icons", "change", &[("icons", "font")]).await;
+    let taxa = tester.element("taxa").unwrap();
+    let grid = taxa.html();
+    assert!(grid.contains(r#"<i class="fa-solid fa-folder-open" aria-hidden="true"></i>"#));
+    assert!(!grid.contains("antilia-svg-icon"));
 }
 
 #[tokio::test]

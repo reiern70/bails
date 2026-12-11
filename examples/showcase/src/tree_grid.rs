@@ -1,10 +1,12 @@
 //! The tree grid, `/tree-grid`: the tree of life, with the card of the group or the species selected beside it.
 
 use antilia_widgets::table::{Column, Resizing};
-use antilia_widgets::{Dropdown, TreeGrid, TreeGridState, TreeIcons, fields, font_awesome};
+use antilia_widgets::{Dropdown, Icon, TreeGrid, TreeGridState, TreeIcons, fields, font_awesome};
 use bails::form::ChoiceRenderer;
+use bails::head::Head;
 use bails::{
-    Component, ComponentExt, Container, Form, Label, ListView, Page, PageContext, RenderContext, Result, template,
+    Component, ComponentExt, Container, Form, Label, ListView, Markup, Page, PageContext, RenderContext, Result,
+    template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -17,7 +19,7 @@ struct TreeGridView;
 
 const RESIZING: [&str; 3] = ["none", "fit", "stretch"];
 
-const ICONS: [&str; 2] = ["built-in", "svg"];
+const ICONS: [&str; 3] = ["built-in", "svg", "font"];
 
 pub const HEIGHT: u32 = 384;
 
@@ -87,6 +89,12 @@ fn icons(key: &str) -> TreeIcons {
             folder_open: font_awesome::FOLDER_OPEN,
             leaf: font_awesome::DNA,
         },
+        "font" => TreeIcons {
+            toggle: Icon::font("fa-solid fa-chevron-right"),
+            folder: Icon::font("fa-solid fa-folder"),
+            folder_open: Icon::font("fa-solid fa-folder-open"),
+            leaf: Icon::font("fa-solid fa-dna"),
+        },
         _ => TreeIcons::BUILT_IN,
     }
 }
@@ -114,6 +122,20 @@ fn told(
 
 fn scientific(which: fn(&TreeGridDemo) -> Option<&'static Taxon>) -> impl Fn(&TreeGridDemo) -> bool + Send + Sync {
     move |state: &TreeGridDemo| which(state).is_some_and(|taxon| taxon.scientific.is_some())
+}
+
+/// Asks for Font Awesome's style sheet, which draws the icons given by their classes; it writes nothing.
+struct FontAwesomeStyle;
+
+impl<S> Component<S> for FontAwesomeStyle {
+    fn render(&self, _markup: &Markup, _state: &S, _cx: &mut RenderContext<'_>) -> Result<()> {
+        Ok(())
+    }
+
+    fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
+        head.style(font_awesome::STYLE.url());
+        Ok(())
+    }
 }
 
 /// The tree grid's page.
@@ -207,6 +229,7 @@ impl Page for TreeGridPage {
                 none: Container::empty().visible_when(|state: &TreeGridDemo| state.selected().is_none()),
             })
             .with_markup_id(),
+            font_awesome: FontAwesomeStyle,
         })
     }
 }

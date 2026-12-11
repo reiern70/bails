@@ -1,7 +1,43 @@
 //! Font Awesome Free 7.3.1's solid icons, as `widgets/scripts/icons.mjs` writes them; their license is
 //! `font_awesome/LICENSE.txt`.
+//!
+//! [`STYLE`] draws the icons given by their classes, as `Icon::font("fa-solid fa-gear")`, with the fonts: a component
+//! asks for it in its head with `head.style(STYLE.url())`, and [`widgets`](crate::WidgetsExt::widgets) serves both.
+
+use bails::asset::Asset;
 
 use crate::Icon;
+
+/// Font Awesome Free's style sheet, of all its icons.
+pub static STYLE: Asset = Asset::new(
+    "widgets/font-awesome/all.css",
+    "text/css; charset=utf-8",
+    include_bytes!("font_awesome/all.min.css"),
+);
+
+/// The fonts the style sheet asks for, by their names next to it.
+pub(crate) static FONTS: [Asset; 4] = [
+    Asset::hashed(
+        "widgets/font-awesome/fa-brands-400-ff66d1cfb67dbe3d.woff2",
+        "font/woff2",
+        include_bytes!("font_awesome/fa-brands-400-ff66d1cfb67dbe3d.woff2"),
+    ),
+    Asset::hashed(
+        "widgets/font-awesome/fa-regular-400-f4722d10b9e1b41e.woff2",
+        "font/woff2",
+        include_bytes!("font_awesome/fa-regular-400-f4722d10b9e1b41e.woff2"),
+    ),
+    Asset::hashed(
+        "widgets/font-awesome/fa-solid-900-24e5fae26b41c08b.woff2",
+        "font/woff2",
+        include_bytes!("font_awesome/fa-solid-900-24e5fae26b41c08b.woff2"),
+    ),
+    Asset::hashed(
+        "widgets/font-awesome/fa-v4compatibility-c776ee1f1fe21cd7.woff2",
+        "font/woff2",
+        include_bytes!("font_awesome/fa-v4compatibility-c776ee1f1fe21cd7.woff2"),
+    ),
+];
 
 macro_rules! solid {
     ($width:literal, $height:literal, $em:literal, $paths:literal) => {

@@ -6,6 +6,7 @@ resize-stretch = ensanchando la tabla
 icons = Iconos
 icons-built-in = incorporados
 icons-svg = Font Awesome, SVG en línea
+icons-font = Font Awesome, fuente
 tree-of-life = Árbol de la vida
 name = Nombre
 scientific = Nombre científico

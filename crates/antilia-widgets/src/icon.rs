@@ -16,7 +16,7 @@ impl Icon {
         Self(Kind::Svg(markup))
     }
 
-    /// An icon of a font, an `<i>` of the classes `classes`.
+    /// An icon of a font, an `<i>` of the classes `classes`; Font Awesome's draw with `font_awesome::STYLE`.
     pub const fn font(classes: &'static str) -> Self {
         Self(Kind::Font(classes))
     }
