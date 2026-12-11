@@ -250,7 +250,28 @@ const length=be16(at);if(length<2){return null;}
 if(marker>=0xc0&&marker<=0xcf&&marker!==0xc4&&marker!==0xc8&&marker!==0xcc){return[be16(at+5),be16(at+3)];}
 at+=length;}
 return null;}
-return{imageSize,imageType};})();const HOST='[data-antilia-rich-text-editor]';const DRAWN='antilia-rich-text-editor';const WAIT=500;const MOST_POSITION=10_000_000;const PALETTE_CLASS=/^antilia-(?:color|background)-[a-z]{1,16}$/;const LANGUAGE=/^[A-Za-z][A-Za-z0-9]{0,7}(?:-[A-Za-z0-9]{1,8}){0,4}$/;const ALIGNMENTS=['center','right','justify'];const ATTACHMENT_CLASS=/^antilia-attachment(?: antilia-attachment-[a-z0-9]{1,10})?$/;const ATTACHMENT_SIZE=/^\d{1,4}(?:\.\d)? (?:B|KB|MB|GB)$/;const CODE_LANGUAGE=/^[A-Za-z0-9_+#.-]{1,40}$/;const IGNORED=/[\u0000-\u0020\u007f-\u00a0\u1680\u180e\u2000-\u2029\u205f\u3000\ufeff]/g;const editors=new Map();function parsed(element,attribute){try{const value=JSON.parse(element.getAttribute(attribute)??'');return typeof value==='object'&&value!==null&&!Array.isArray(value)
+return{imageSize,imageType};})();const{withoutInlineAttributes}=(()=>{const RAW_TEXT=new Set(['iframe','noembed','noframes','script','style','textarea','title','xmp']);function space(char){return char===' '||char==='\t'||char==='\n'||char==='\f'||char==='\r';}
+function letter(char){return(char>='a'&&char<='z')||(char>='A'&&char<='Z');}
+function inline(name){const lower=name.toLowerCase();return lower==='style'||lower.startsWith('on');}
+function past(html,from,end){const at=html.indexOf(end,from);return at<0?html.length:at+end.length;}
+function withoutInlineAttributes(html){const parts=[];let kept=0;let at=0;while(at<html.length){const open=html.indexOf('<',at);if(open<0){break;}
+const next=html.charAt(open+1);if(html.startsWith('<!--',open)){at=Math.min(past(html,open+2,'-->'),past(html,open+4,'--!>'));continue;}
+const closing=next==='/';if(next==='!'||next==='?'||(closing&&!letter(html.charAt(open+2)))){at=past(html,open+2,'>');continue;}
+if(!closing&&!letter(next)){at=open+1;continue;}
+let index=closing?open+2:open+1;const nameStart=index;while(index<html.length&&!space(html[index])&&html[index]!=='/'&&html[index]!=='>'){index++;}
+const name=html.slice(nameStart,index).toLowerCase();for(;;){while(index<html.length&&(space(html[index])||html[index]==='/')){index++;}
+if(index>=html.length||html[index]==='>'){break;}
+const start=index++;while(index<html.length&&!space(html[index])&&!'/>='.includes(html[index])){index++;}
+const attribute=html.slice(start,index);let value=index;while(value<html.length&&space(html[value])){value++;}
+if(html[value]==='='){value++;while(value<html.length&&space(html[value])){value++;}
+const quote=html[value];if(quote==='"'||quote==="'"){index=past(html,value+1,quote);}else{while(value<html.length&&!space(html[value])&&html[value]!=='>'){value++;}
+index=value;}}
+if(inline(attribute)){parts.push(html.slice(kept,start),'/ ');kept=index;}}
+at=index+1;if(closing){continue;}
+if(name==='plaintext'){break;}
+if(RAW_TEXT.has(name)){const end=new RegExp(`</${name}[\\t\\n\\f\\r />]`,'gi');end.lastIndex=at;at=end.exec(html)?.index??html.length;}}
+parts.push(html.slice(kept));return parts.join('');}
+return{withoutInlineAttributes};})();const HOST='[data-antilia-rich-text-editor]';const DRAWN='antilia-rich-text-editor';const WAIT=500;const MOST_POSITION=10_000_000;const PALETTE_CLASS=/^antilia-(?:color|background)-[a-z]{1,16}$/;const LANGUAGE=/^[A-Za-z][A-Za-z0-9]{0,7}(?:-[A-Za-z0-9]{1,8}){0,4}$/;const ALIGNMENTS=['center','right','justify'];const ATTACHMENT_CLASS=/^antilia-attachment(?: antilia-attachment-[a-z0-9]{1,10})?$/;const ATTACHMENT_SIZE=/^\d{1,4}(?:\.\d)? (?:B|KB|MB|GB)$/;const CODE_LANGUAGE=/^[A-Za-z0-9_+#.-]{1,40}$/;const IGNORED=/[\u0000-\u0020\u007f-\u00a0\u1680\u180e\u2000-\u2029\u205f\u3000\ufeff]/g;const editors=new Map();function parsed(element,attribute){try{const value=JSON.parse(element.getAttribute(attribute)??'');return typeof value==='object'&&value!==null&&!Array.isArray(value)
 ?(value)
 :null;}catch{return null;}}
 function strings(value,pattern){return Array.isArray(value)
@@ -393,7 +414,7 @@ let rich=null;const editor=new Editor({element:content,extensions:(writable&&aid
 :extensionsOf(options)),content:text,contentType:options.format==='markdown'?'markdown':'html',editable:writable,injectCSS:false,editorProps:{attributes,handleKeyDown:(_view,event)=>{if((event.ctrlKey||event.metaKey)&&!event.altKey&&event.key.toLowerCase()==='s'){event.preventDefault();send(host,'rich-text-save');return true;}
 return false;},handleDrop:(_view,event,_slice,moved)=>{const files=filesOf(event.dataTransfer);if(moved||!rich||!files.length||!(rich.options.images||rich.options.attachments)){return false;}
 event.preventDefault();const at=rich.editor.view.posAtCoords({left:event.clientX,top:event.clientY});void intoText(rich,files,at?.pos??rich.editor.state.selection.from);return true;},handlePaste:(_view,event)=>{const files=filesOf(event.clipboardData);if(!rich||!files.length||!(rich.options.images||rich.options.attachments)){return false;}
-event.preventDefault();void intoText(rich,files,rich.editor.state.selection.from);return true;}},onUpdate:()=>{if(rich){area.value=textOf(rich.editor,rich.options);later(host);}},onSelectionUpdate:()=>later(host),onTransaction:()=>{if(rich){refresh(rich);placeBubble(rich);}}});area.classList.replace('antilia-rich-text-editor-loading','antilia-rich-text-editor-field');area.tabIndex=-1;area.setAttribute('aria-hidden','true');host.classList.add(DRAWN);const toolbar=host.querySelector(':scope > .antilia-rich-text-toolbar');const bubble=host.querySelector(':scope > .antilia-rich-text-bubble');if(toolbar){toolbar.hidden=false;}
+event.preventDefault();void intoText(rich,files,rich.editor.state.selection.from);return true;},transformPastedHTML:withoutInlineAttributes},onUpdate:()=>{if(rich){area.value=textOf(rich.editor,rich.options);later(host);}},onSelectionUpdate:()=>later(host),onTransaction:()=>{if(rich){refresh(rich);placeBubble(rich);}}});area.classList.replace('antilia-rich-text-editor-loading','antilia-rich-text-editor-field');area.tabIndex=-1;area.setAttribute('aria-hidden','true');host.classList.add(DRAWN);const toolbar=host.querySelector(':scope > .antilia-rich-text-toolbar');const bubble=host.querySelector(':scope > .antilia-rich-text-bubble');if(toolbar){toolbar.hidden=false;}
 rich={editor,host,area,content,toolbar,bubble,status:host.querySelector(':scope > .antilia-rich-text-status'),options,text:textOf(editor,options),sent:'',timer:0,focused:false,open:null,uploads:new Set(),messageTimer:0,finding:0,found:0,dialog:null,scaling:null,choosing:null,aids:writable&&aidsOf(options)
 ?{checked:new Map(),ignored:new Set(),timer:0,asking:false,again:false,popover:null,suggesting:null,dismissed:-1,listId:`${host.id || 'antilia-rich-text'}-suggestions`}
 :null};editors.set(host,rich);scheduleCheck(rich,0);if(shown.anchor>0||shown.head>0){const doc=editor.state.doc;const size=doc.content.size;const selection=TextSelection.between(doc.resolve(Math.min(shown.anchor,size)),doc.resolve(Math.min(shown.head,size)));editor.view.dispatch(editor.state.tr.setSelection(selection));}

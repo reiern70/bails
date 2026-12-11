@@ -55,6 +55,7 @@ import {
 	type Transaction
 } from 'tiptap';
 import { imageSize, imageType } from './shared/image-headers.ts';
+import { withoutInlineAttributes } from './shared/pasted-html.ts';
 
 /** An editor's element, its options as JSON. */
 const HOST = '[data-antilia-rich-text-editor]';
@@ -1265,7 +1266,8 @@ function draw(host: HTMLElement): void {
 				event.preventDefault();
 				void intoText(rich, files, rich.editor.state.selection.from);
 				return true;
-			}
+			},
+			transformPastedHTML: withoutInlineAttributes
 		},
 		onUpdate: () => {
 			if (rich) {

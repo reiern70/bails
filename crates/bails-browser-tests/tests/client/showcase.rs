@@ -2856,6 +2856,35 @@ async fn the_rich_text_editor_formats_the_article_and_the_server_keeps_cleans_an
     assert!(violations.is_empty(), "{violations:?}");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn html_pasted_with_inline_styles_and_handlers_reports_no_violation_of_the_policy() {
+    let (_server, browser, tab) = page("/rich-text-editor").await;
+    tab.wait_for(&article_shown("<h2>Field notes from the coast</h2>"))
+        .await;
+    tab.click(&format!(
+        "{} .antilia-rich-text-content h2",
+        by_path("cases:article_case:editor_form:editor")
+    ))
+    .await;
+    tab.run(&format!(
+        "((view) => {{ const data = new DataTransfer(); \
+         data.setData('text/html', '<p style=\"color:red\">Pasted <b onclick=\"alert(1)\" \
+         style=\"font-size:2em\">bold</b></p><p><span onmouseover=\"alert(2)\">plain</span></p>'); \
+         data.setData('text/plain', 'Pasted bold plain'); \
+         view.dispatchEvent(new ClipboardEvent('paste', {{ clipboardData: data, bubbles: true, cancelable: true }})); }})\
+         ({ARTICLE}.querySelector('[contenteditable=\"true\"]'))"
+    ))
+    .await;
+    tab.wait_for(&article_shown("Pasted <strong>bold</strong>")).await;
+    tab.wait_for(&format!(
+        "{ARTICLE}.querySelector('.antilia-rich-text-content').textContent.includes('plain')"
+    ))
+    .await;
+    let violations = browser.take_violations();
+    assert!(violations.is_empty(), "{violations:?}");
+}
+
 /// Shows the code editor page's case `key`, one of its tabs.
 async fn show_case(tab: &Tab, key: &str) {
     tab.click(&format!(
