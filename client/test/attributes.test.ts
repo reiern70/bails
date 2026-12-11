@@ -630,3 +630,44 @@ describe('an indicator', () => {
 		stop = () => undefined;
 	});
 });
+
+describe('a veil of its own', () => {
+	const markup =
+		'<div id="table" data-bails-veil="" data-bails-on-action="/p?e=table.action">' +
+		'<button id="tool" data-bails-on-click="/p?e=tool.click">Tool</button>' +
+		'<div id="search" data-bails-veil="rows"><button id="find" data-bails-on-click="/p?e=find.click">Find</button></div>' +
+		'<div id="rows" data-bails-veil=""></div></div>';
+	const veils = (): number => document.querySelectorAll('.bails-local-veil').length;
+
+	test('covers the element in place of the page, after the delay, until its last call is done', async () => {
+		page(markup);
+
+		click('#tool');
+		click('#find');
+		expect(veils()).toBe(0);
+		await vi.advanceTimersByTimeAsync(1000);
+
+		expect(veils()).toBe(2);
+		expect(document.querySelector('.bails-veil')).toBeNull();
+		expect(document.documentElement.classList.contains('bails-busy')).toBe(true);
+
+		await server.answer();
+		expect(veils()).toBe(1);
+		await server.answer();
+		expect(veils()).toBe(0);
+	});
+
+	test('covers the element a script names', async () => {
+		page(markup);
+		const rows = document.getElementById('rows')!;
+		rows.getBoundingClientRect = () => new DOMRect(1, 2, 3, 4);
+
+		client.fire(document.getElementById('table')!, 'action', {}, rows);
+		await vi.advanceTimersByTimeAsync(1000);
+
+		const veil = document.querySelector<HTMLElement>('.bails-local-veil')!;
+		expect([veil.style.top, veil.style.left, veil.style.width, veil.style.height]).toEqual(['2px', '1px', '3px', '4px']);
+		await server.answer();
+		expect(veils()).toBe(0);
+	});
+});

@@ -986,9 +986,7 @@ async fn in_the_navigation_the_search_filters_new_opens_the_dialog_and_the_rows_
         "no toolbar above the table"
     );
     tester
-        .assert_contains(
-            "<div class=\"ant-data-table-navigation-prefix\"><div bails:id=\"prefix\" class=\"antilia-crud-prefix\"",
-        )
+        .assert_contains("-rows\"><div bails:id=\"prefix\" class=\"antilia-crud-prefix\"")
         .assert_contains("data-dt-action=\"antilia-crud-new\" title=\"New record\" aria-label=\"New record\"");
 
     tester

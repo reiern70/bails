@@ -19,9 +19,9 @@ interface BailsClient {
 
 	/**
 	 * Sends `event` to the URL of `element`'s attribute `data-bails-on-<event>`, or of the closest element around it with
-	 * one, with `fields`: whether the client took it.
+	 * one, with `fields`, veiling `veil` if given: whether the client took it.
 	 */
-	fire(element: Element, event: string, fields?: Record<string, unknown>): boolean;
+	fire(element: Element, event: string, fields?: Record<string, unknown>, veil?: Element): boolean;
 
 	/** The nonce of the page's Content Security Policy, for a style sheet of the application's own code. */
 	readonly nonce?: string;

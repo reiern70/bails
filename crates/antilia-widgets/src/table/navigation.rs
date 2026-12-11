@@ -136,6 +136,9 @@ pub(super) struct Navigating<S> {
     pub(super) on_columns: Option<Box<TableHandler<S>>>,
     pub(super) on_columns_resized: Option<Box<TableHandler<S>>>,
     pub(super) height: Option<BodyHeight>,
+    /// Whether the table is veiled while its calls run, and its rows alone while theirs do.
+    pub(super) veil: bool,
+    pub(super) rows_veil: bool,
 }
 
 impl<S> Default for Navigating<S> {
@@ -154,6 +157,8 @@ impl<S> Default for Navigating<S> {
             on_columns: None,
             on_columns_resized: None,
             height: None,
+            veil: true,
+            rows_veil: true,
         }
     }
 }
