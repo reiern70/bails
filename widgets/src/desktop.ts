@@ -1303,12 +1303,20 @@ function unsaved(): boolean {
 
 function setUp(desktop: HTMLElement): void {
 	windowsOf(desktop).forEach(place);
-	const actives = windowsOf(desktop).filter((window) => window.hasAttribute('data-active'));
+	const actives = stacked(desktop).filter((window) => window.hasAttribute('data-active'));
 	if (actives.length > 1) {
-		const front = actives.sort((one, other) => (pixels(other, 'data-z') ?? 0) - (pixels(one, 'data-z') ?? 0))[0];
-		raise(desktop, front);
+		raise(desktop, actives[actives.length - 1]);
 	}
 	refresh(desktop);
+}
+
+/** Focuses a window the launcher opened, come in front while the focus is nowhere, as the menu it came from is gone. */
+function focusLaunched(added: HTMLElement): void {
+	const focused = document.activeElement;
+	if (windowOf(added) === added && added.hasAttribute('data-launched') && added.hasAttribute('data-active')
+		&& (focused === null || focused === document.body)) {
+		added.focus({ preventScroll: true });
+	}
 }
 
 function scan(root: ParentNode | Element): void {
@@ -1316,6 +1324,7 @@ function scan(root: ParentNode | Element): void {
 		const desktop = root.matches(DESKTOP) ? root : desktopOf(root);
 		if (desktop) {
 			setUp(desktop);
+			focusLaunched(root);
 		}
 	}
 	root.querySelectorAll<HTMLElement>(DESKTOP).forEach(setUp);

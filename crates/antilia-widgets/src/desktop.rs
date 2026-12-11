@@ -735,8 +735,8 @@ where
             .map_or_else(|| Cow::Owned(DesktopWindow::new(launched.kind.clone())), Cow::Borrowed)
     }
 
-    /// The windows shown, from the back to the front: those the state knows in its order, then the others in the
-    /// order of the markup, each list's rows in its place.
+    /// The windows shown, from the back to the front: those the state does not know in the order of the markup, each
+    /// list's rows in its place, then those it knows in its order, so that one it brought to the front is in front.
     fn placed<'a>(&'a self, markup: &'a Markup, state: &S, kept: &DesktopState) -> Vec<Placed<'a, S>> {
         let panes = kept.panes();
         let mut found: Vec<Option<Found<'a, S>>> = Vec::new();
@@ -765,14 +765,14 @@ where
                 Child::borrowed(component, child),
             )));
         }
-        let mut placed = Vec::with_capacity(found.len());
+        let mut known = Vec::with_capacity(kept.windows.len());
         for window in &kept.windows {
             let at = found
                 .iter()
                 .position(|each| each.as_ref().is_some_and(|(key, ..)| *key == window.key));
             if let Some((key, spec, launched, content)) = at.and_then(|at| found[at].take()) {
                 let window = spec.kept(window, &panes, launched);
-                placed.push(Placed {
+                known.push(Placed {
                     key,
                     spec,
                     launched,
@@ -781,6 +781,7 @@ where
                 });
             }
         }
+        let mut placed = Vec::with_capacity(found.len());
         for (key, spec, launched, content) in found.into_iter().flatten() {
             let window = spec.initial(&key, &panes);
             placed.push(Placed {
@@ -791,6 +792,7 @@ where
                 content,
             });
         }
+        placed.append(&mut known);
         placed
     }
 
