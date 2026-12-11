@@ -11,6 +11,4 @@ notes_case = Markdown, con su vista previa
 files_case = Archivos en pestañas
 json_case = JSON, comprobado al salir
 in-step = Mantener la vista previa al paso
-keep = Dejarla abierta
-discard = Cerrar y perderlos
 save-on-blur = Guardar al salir del editor

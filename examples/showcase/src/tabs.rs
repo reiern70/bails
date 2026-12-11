@@ -3,7 +3,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use antilia_widgets::tabs::{Closing, Design, Loading, Orientation, TabsAt};
-use antilia_widgets::{Dialog, DialogSize, DialogState, Dropdown, Icon, Tabs};
+use antilia_widgets::{ConfirmDiscard, Dialog, DialogSize, DialogState, Dropdown, Icon, Tabs};
 use bails::{
     Args, Button, CheckBox, Component, ComponentExt, Container, EventContext, Form, Label, Lens, Link, ListView, Page,
     PageContext, Result, TextArea, template,
@@ -376,21 +376,18 @@ impl Page for TabsPage {
                             None => text("closing-start"),
                         })
                         .with_markup_id(),
-                        closing_dialog: Dialog::new(bails::lens!(TabsDemo => closing_dialog))
-                            .size(DialogSize::Small)
-                            .labelled_by("closing-dialog-title")
-                            .with_children(tabs_view::cases::documents_case::ClosingDialog {
-                                title: Label::new(|state: &TabsDemo| {
-                                    text_with(
-                                        "closing-dialog-title",
-                                        &Args::new().with("tab", draft_name(&state.asked)),
-                                    )
-                                }),
-                                question: Label::new(|state: &TabsDemo| {
-                                    text_with("letter-changes", &Args::new().with("tab", draft_name(&state.asked)))
-                                }),
-                                discard: Link::new(discard),
-                            }),
+                        closing_dialog: ConfirmDiscard::new(bails::lens!(TabsDemo => closing_dialog))
+                            .title(|state: &TabsDemo| {
+                                text_with(
+                                    "closing-dialog-title",
+                                    &Args::new().with("tab", draft_name(&state.asked)),
+                                )
+                            })
+                            .message(|state: &TabsDemo| {
+                                text_with("letter-changes", &Args::new().with("tab", draft_name(&state.asked)))
+                            })
+                            .on_discard(discard)
+                            .on_keep(|state: &mut TabsDemo, _| state.asked.clear()),
                     }),
                     designs_case: Container::new(tabs_view::cases::DesignsCase {
                         new_alert: Link::new(|state: &mut TabsDemo, cx| {
@@ -602,7 +599,6 @@ fn closing(state: &mut TabsDemo, cx: &mut EventContext<'_>, closing: Closing<'_>
 
 /// Closes the draft the dialog asked about, its changes dropped.
 fn discard(state: &mut TabsDemo, cx: &mut EventContext<'_>) {
-    state.closing_dialog.close(cx, CLOSING_DIALOG);
     let asked = std::mem::take(&mut state.asked);
     if !drafted(state, &asked) {
         return;

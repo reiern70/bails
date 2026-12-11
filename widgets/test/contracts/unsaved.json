@@ -1,0 +1,89 @@
+{
+	"widget": "unsaved",
+	"parts": [
+		{
+			"name": "part",
+			"selector": ".part",
+			"attributes": {
+				"data-modified": { "required": false, "values": ["", "true", "false", "auto"] }
+			}
+		},
+		{
+			"name": "mark",
+			"in": "part",
+			"selector": "[data-modified]",
+			"attributes": {
+				"data-modified": { "required": true, "values": ["", "true", "false", "auto"] }
+			}
+		},
+		{ "name": "field", "in": "part", "selector": "input, textarea, select" }
+	],
+	"states": {
+		"unchanged": { "fixtures": ["fields.html"], "parts": ["part", "field"], "modified": false },
+		"typed": {
+			"fixtures": ["fields.html"], "parts": ["part", "field"],
+			"edits": [{ "field": "[name=title]", "value": "Final" }],
+			"modified": true
+		},
+		"typed-back": {
+			"fixtures": ["fields.html"], "parts": ["part", "field"],
+			"edits": [{ "field": "[name=title]", "value": "Final" }, { "field": "[name=title]", "value": "Draft" }],
+			"modified": false
+		},
+		"area-typed": {
+			"fixtures": ["fields.html"], "parts": ["part", "field"],
+			"edits": [{ "field": "[name=body]", "value": "Bye" }],
+			"modified": true
+		},
+		"checked": {
+			"fixtures": ["fields.html"], "parts": ["part", "field"],
+			"edits": [{ "field": "[name=urgent]", "checked": true }],
+			"modified": true
+		},
+		"chosen": {
+			"fixtures": ["fields.html"], "parts": ["part", "field"],
+			"edits": [{ "field": "[name=size]", "value": "s" }],
+			"modified": true
+		},
+		"chosen-without-default": {
+			"fixtures": ["fields.html"], "parts": ["part", "field"],
+			"edits": [{ "field": "[name=color]", "value": "red" }],
+			"modified": true
+		},
+		"no-value-typed": {
+			"fixtures": ["fields.html"], "parts": ["part", "field"],
+			"edits": [{ "field": "[name=token]", "value": "u" }, { "field": "[name=save]", "value": "Go" }],
+			"modified": false
+		},
+		"said": { "fixtures": ["said.html"], "parts": ["part", "field"], "modified": true },
+		"said-empty": { "fixtures": ["said-empty.html"], "parts": ["part", "field"], "modified": true },
+		"said-none": {
+			"fixtures": ["kept-out.html"], "parts": ["part", "mark", "field"],
+			"edits": [{ "field": "[name=title]", "value": "Final" }],
+			"modified": false
+		},
+		"said-none-counted-again": {
+			"fixtures": ["kept-out.html"], "parts": ["part", "mark", "field"],
+			"edits": [{ "field": "[name=note]", "value": "B" }],
+			"modified": true
+		},
+		"regions": { "fixtures": ["regions.html"], "parts": ["part", "mark", "field"], "modified": false },
+		"region-left-out": {
+			"fixtures": ["regions.html"], "parts": ["part", "mark", "field"],
+			"edits": [{ "field": "[name=note]", "value": "Z" }],
+			"modified": false
+		},
+		"region-counted-again": {
+			"fixtures": ["regions.html"], "parts": ["part", "mark", "field"],
+			"edits": [{ "field": "[name=line]", "value": "Z" }],
+			"modified": true
+		},
+		"outside-regions": {
+			"fixtures": ["regions.html"], "parts": ["part", "mark", "field"],
+			"edits": [{ "field": "[name=title]", "value": "Z" }],
+			"modified": true
+		},
+		"mark-counted-again": { "fixtures": ["counted-again.html"], "parts": ["part", "mark"], "modified": true }
+	},
+	"events": []
+}

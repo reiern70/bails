@@ -116,7 +116,9 @@
 //!
 //! Such a tab has a mark of changes not saved, which the module shows while its panel has them: a field in it the user
 //! changed, or an element in it whose `data-modified` says so, as a [`CodeEditor`](crate::CodeEditor) with a text
-//! [saved](crate::CodeEditor::saved) does. Its name is the widget text `antilia-tabs-modified`.
+//! [saved](crate::CodeEditor::saved) does. Its name is the widget text `antilia-tabs-modified`. `data-modified` empty
+//! or `true` says there are changes, `false` none, and what an element marked `false` holds does not count but in an
+//! element marked `auto` in it. While such a tab has changes, the page asks before it is left (#685).
 //!
 //! # In the browser
 //!

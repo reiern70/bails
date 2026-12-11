@@ -11,6 +11,4 @@ notes_case = Markdown, avec son aperçu
 files_case = Fichiers en onglets
 json_case = JSON, vérifié en le quittant
 in-step = Garder l’aperçu en phase
-keep = La garder ouverte
-discard = Fermer et les perdre
 save-on-blur = Enregistrer en quittant l’éditeur
