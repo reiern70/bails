@@ -1158,6 +1158,12 @@ async fn the_json_grids_columns_are_moved_resized_chosen_kept_and_reset() {
 
     tab.run("document.querySelector(\"th[data-dt-column-id='first_name'] .antilia-col-mover\").focus()")
         .await;
+    // Another call, such as a push, ending before the move is answered leaves the focus to give back (#587).
+    tab.run(
+        "document.addEventListener('keydown', () => Bails.Event.publish(Bails.Event.Topic.AJAX_CALL_DONE, null, \
+         { e: 'push' }), { once: true })",
+    )
+    .await;
     tab.press("ArrowRight").await;
     tab.wait_for(&format!(
         "{GRID_COLUMNS} === '_selection,number,id,last_name,first_name,born,address,phones,progress,_actions' && \
@@ -1296,7 +1302,7 @@ async fn repaints_pushed_rows(path: &str) {
     tab.wait_for("document.documentElement.hasAttribute('data-bails-connected')")
         .await;
     assert!(
-        tab.eval::<bool>("getComputedStyle(document.querySelector('.grid-no-connection')).display === 'none'")
+        tab.eval::<bool>("getComputedStyle(document.querySelector('.grid-no-connection')).visibility === 'hidden'")
             .await,
         "no word of a missing connection while it is open"
     );
@@ -1329,6 +1335,37 @@ async fn repaints_pushed_rows(path: &str) {
     tab.wait_for(&format!("{keys} === '{}'", reversed.join(","))).await;
     tab.wait_for("document.body.innerText.includes('Pushed the rows of this page in reverse order.')")
         .await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_pushed_update_leaves_the_open_column_chooser_and_its_ticks() {
+    let (_server, browser, tab) = page("/dynamic-data-table").await;
+    tab.wait_for("document.documentElement.hasAttribute('data-bails-connected')")
+        .await;
+    tab.click("details.ant-data-table-column-chooser > summary").await;
+    tab.click("[data-dt-column='city']").await;
+    let kept = "document.querySelector('details.ant-data-table-column-chooser').open && \
+         document.querySelector(\"[data-dt-column='city']\").getAttribute('aria-pressed') === 'true'";
+    assert!(tab.eval::<bool>(kept).await);
+
+    tab.run("window.progress = [...document.querySelectorAll('tr[data-key] progress')].map((bar) => bar.value).join()")
+        .await;
+    tab.wait_for(&format!(
+        "[...document.querySelectorAll('tr[data-key] progress')].map((bar) => bar.value).join() !== window.progress \
+         && {IDLE}"
+    ))
+    .await;
+    assert!(tab.eval::<bool>(kept).await, "the push left the chooser alone");
+
+    // Applying changes what the server renders in the chooser, which is then the new one, closed.
+    tab.click("[data-dt-apply]").await;
+    tab.wait_for(&format!(
+        "{GRID_COLUMNS}.split(',').includes('city') && \
+         !document.querySelector('details.ant-data-table-column-chooser').open && {IDLE}"
+    ))
+    .await;
     assert!(browser.take_violations().is_empty());
 }
 
@@ -1447,7 +1484,7 @@ const TWIN_GRIDS: [(&str, &str, &str); 2] = [
 
 /// What the grid of the page shows, as a script whose value is a string: its rows by number and key, those selected
 /// marked, its sorting, navigation, selection bar, rows per page, disabled actions, column chooser and the element of
-/// it the focus is on, the table and the body as one until #572.
+/// it the focus is on.
 const GRID_SEEN: &str = r#"(() => {
     const table = document.querySelector('table[data-antilia-table]');
     const text = (element) => element.innerText.replace(/\s+/g, ' ').trim();
@@ -1474,8 +1511,7 @@ const GRID_SEEN: &str = r#"(() => {
         chooser: table.querySelector('details.ant-data-table-column-chooser')?.open ?? null,
         columns: [...table.querySelectorAll('.ant-data-table-column-chooser-column')]
             .map((column) => `${column.lastElementChild.textContent} ${column.getAttribute('aria-pressed')}`).join(),
-        // The focus put on the table falls to the body when the server renders the table again (#572).
-        focus: focused === table || focused === document.body ? 'the table or the body'
+        focus: focused === table ? 'the table'
             : focused && table.contains(focused)
             ? [focused.tagName.toLowerCase(), focused.type, focused.dataset.dtAction,
                focused.getAttribute('aria-label'), focused.closest('tr[data-key]')?.dataset.number,
@@ -1611,6 +1647,32 @@ async fn grid_steps(tab: &Tab, table: &str) -> GridSteps {
         .await;
     steps.push(("the column chooser closed by Escape", tab.eval(GRID_SEEN).await));
     steps
+}
+
+#[tokio::test]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_focus_put_on_a_grid_stays_when_it_is_rendered_again() {
+    let server = Server::start(Router::new().bails(showcase::app(Mode::Development))).await;
+    let browser = Browser::launch().await;
+
+    for (grid, path, table) in TWIN_GRIDS {
+        let tab = browser.open(&server.url(path)).await;
+        started(&tab).await;
+        search_z(&tab, table).await;
+        grid_before(&tab).await;
+        tab.click("[data-dt-action='_bails-last']").await;
+        grid_after(&tab, "the last page").await;
+
+        // A click from a script leaves the focus where it is, so only the render could move it.
+        grid_before(&tab).await;
+        tab.run("document.querySelector(\"a.ant-data-table-sort[data-dt-action='_bails-sort:born']\").click()")
+            .await;
+        grid_after(&tab, "sorted by birth").await;
+        let kept: bool = tab
+            .eval("document.activeElement === document.querySelector('table[data-antilia-table]')")
+            .await;
+        assert!(kept, "the {grid} grid lost the focus");
+    }
 }
 
 /// Whether the table of the page is marked wider than its parent only while it is.
@@ -1982,7 +2044,7 @@ fn at_line(line: u32) -> String {
     format!(
         "(() => {{ const box = byPath('growing'); const line = byPath('growing:lines:{line}'); \
          return line !== null && Math.abs(line.getBoundingClientRect().top - box.getBoundingClientRect().top \
-         - parseFloat(getComputedStyle(line).marginTop)) < 2; }})()"
+         - box.clientTop) < 1; }})()"
     )
 }
 
@@ -2072,9 +2134,17 @@ async fn the_boxes_scroll_in_bars_dragged_paged_wheeled_and_keyed_and_the_server
     .await;
     tab.run("byPath('vertical').scrollTop = 0; byPath('vertical').focus()")
         .await;
+    // A key scrolls smoothly: one pressed before the scroll of the last ended is lost to it (#631). The listener comes
+    // two frames after the scroll to the top, whose own end it would otherwise hear.
+    tab.run(
+        "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))).then(() => { \
+         window.ended = false; byPath('vertical').addEventListener('scrollend', () => { window.ended = true; }); })",
+    )
+    .await;
     tab.press("End").await;
     tab.wait_for(
-        "byPath('vertical').scrollTop + byPath('vertical').clientHeight >= byPath('vertical').scrollHeight - 1",
+        "window.ended && \
+         byPath('vertical').scrollTop + byPath('vertical').clientHeight >= byPath('vertical').scrollHeight - 1",
     )
     .await;
     tab.press("Home").await;

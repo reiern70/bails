@@ -106,7 +106,8 @@ function morphElement(from: Element, to: Element, cx: MorphContext): void {
 
 function syncAttributes(from: Element, to: Element): void {
 	for (const attribute of Array.from(from.attributes)) {
-		if (!isNonce(attribute) && !to.hasAttributeNS(attribute.namespaceURI, attribute.localName)) {
+		const keeps = isNonce(attribute) || holdsFocus(from, attribute);
+		if (!keeps && !to.hasAttributeNS(attribute.namespaceURI, attribute.localName)) {
 			from.removeAttributeNS(attribute.namespaceURI, attribute.localName);
 		}
 	}
@@ -121,6 +122,11 @@ function syncAttributes(from: Element, to: Element): void {
 			}
 		}
 	}
+}
+
+/** Whether `attribute` is what lets a script's focus stay on `element` (#572), which an update that has none keeps. */
+function holdsFocus(element: Element, attribute: Attr): boolean {
+	return attribute.name === 'tabindex' && attribute.value === '-1' && element.ownerDocument.activeElement === element;
 }
 
 /**
