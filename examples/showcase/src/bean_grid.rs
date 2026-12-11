@@ -347,7 +347,7 @@ impl DataPage for BeanGridPage {
 }
 
 /// The name of a place of the form and the question, as their option's texts end.
-fn placement_name(placement: Placement) -> &'static str {
+pub(crate) fn placement_name(placement: Placement) -> &'static str {
     match placement {
         Placement::Container => "table",
         Placement::Page => "page",
