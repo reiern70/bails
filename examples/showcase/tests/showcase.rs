@@ -3253,8 +3253,13 @@ async fn the_json_grids_options_place_its_navigation_and_choose_its_selection_an
     tester.assert_status(StatusCode::OK).assert_updated("users");
     assert_eq!(tester.html().matches("ant-data-table-page-size").count(), 2);
 
-    let first = row_keys(&tester, "users:table")[0].to_string();
-    grid_act(&mut tester, "_antilia-select", &first).await;
+    // Other tests add and delete users in the shared store, one of whom can sort first: select a seeded user, whom none deletes.
+    let seeded = row_keys(&tester, "users:table")
+        .into_iter()
+        .find(|key| *key <= 1000)
+        .expect("a seeded user is shown")
+        .to_string();
+    grid_act(&mut tester, "_antilia-select", &seeded).await;
     tester.assert_contains("1 selected</span>");
     tester
         .fire_with(
