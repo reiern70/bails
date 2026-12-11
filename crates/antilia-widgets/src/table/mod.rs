@@ -12,7 +12,8 @@
 //! The table's columns are written in its HTML, each an element with a `bails:id` of its own whose content is the
 //! template of its cells: `{{name}}` is the row's field `name`, escaped, `{{{html}}}` the field as it is (see
 //! [`Column`]), `{{@number}}` the row's number, `{{@key}}` its key, and an element with `data-dt-action="<action>"`
-//! sends a row's action. The element's `data-footer` is the template of the column's cell in the footer row.
+//! sends a row's action. A check box with `data-dt-checked="<field>"` is checked when that field is `true`, and sends
+//! its action, or, unchecked, the action with the suffix `_unchecked` ([`AntiliaTable::check_action`]). The element's `data-footer` is the template of the column's cell in the footer row.
 //!
 //! ```html
 //! <table bails:id="people">
@@ -848,6 +849,26 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
         self
     }
 
+    /// Runs `handler` with whether the row's check box of `action` is now checked: the actions `action` and
+    /// `<action>_unchecked`, left out and disabled together by [`RowActions`] under `action`.
+    ///
+    /// # Panics
+    ///
+    /// As [`action`](Self::action).
+    pub fn check_action<H>(self, action: impl Into<Cow<'static, str>>, handler: H) -> Self
+    where
+        S: 'static,
+        R: 'static,
+        H: Fn(&mut S, &R, bool, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        let action = action.into();
+        let unchecked = format!("{action}{}", template::UNCHECKED_SUFFIX);
+        let handler = Arc::new(handler);
+        let on = Arc::clone(&handler);
+        self.action(action, move |state, row, cx| on(state, row, true, cx))
+            .action(unchecked, move |state, row, cx| handler(state, row, false, cx))
+    }
+
     /// Leaves out of each row, or disables on it, the actions `actions` gives for it: the server leaves their elements
     /// out of the row or disables them, and the table refuses them for the row.
     pub fn row_actions<A>(mut self, actions: A) -> Self
@@ -1206,6 +1227,7 @@ struct RowShown<'a, 'r> {
     reasons: &'a [String],
     key: &'a str,
     cx: Option<&'a RenderContext<'r>>,
+    values: &'a serde_json::Value,
 }
 
 impl RowActionsOf for RowShown<'_, '_> {
@@ -1223,6 +1245,10 @@ impl RowActionsOf for RowShown<'_, '_> {
 
     fn link(&self, action: &str) -> Option<String> {
         self.cx.map(|cx| cx.link_url(&link_event(action, Some(self.key))))
+    }
+
+    fn checked(&self, path: &str) -> bool {
+        template::lookup(self.values, path) == Some(&serde_json::Value::Bool(true))
     }
 }
 
@@ -1633,7 +1659,9 @@ where
                     .find(key)
                     .cloned()
                     .ok_or_else(|| Error::new(ErrorKind::NotFound, format!("the table shows no row `{key}`")))?;
-                if !self.actions_of(&row).allows(action) {
+                let allowed = self.actions_of(&row);
+                let checks = action.strip_suffix(template::UNCHECKED_SUFFIX);
+                if !allowed.allows(action) || checks.is_some_and(|checks| !allowed.allows(checks)) {
                     return Err(Error::new(
                         ErrorKind::Forbidden,
                         format!("the action `{action}` is left out of row `{key}` or disabled on it"),
@@ -2653,6 +2681,7 @@ where
                                 reasons: &reasons,
                                 key: &key,
                                 cx: enabled.then_some(&*cx),
+                                values: &values,
                             };
                             let template = cells.template.write(&shown);
                             body.trusted(&TrustedHtml::trust(fill(&template, &values, &meta)));

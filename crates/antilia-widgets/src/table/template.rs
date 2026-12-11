@@ -7,6 +7,12 @@ use serde_json::Value;
 /// The CSS class of the element of an action disabled on its row, as Advanced Widgets writes it.
 pub(crate) const DISABLED_CLASS: &str = "ant-data-table-action-disabled";
 
+/// The attribute of a check box that names the boolean field of the row it shows.
+const CHECKED_FIELD: &str = "data-dt-checked";
+
+/// The suffix of the action a check box sends when it is unchecked, as Advanced Widgets names it.
+pub(crate) const UNCHECKED_SUFFIX: &str = "_unchecked";
+
 /// The elements that have no end tag.
 const VOID: &[&str] = &[
     "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr",
@@ -64,6 +70,9 @@ pub(crate) trait RowActionsOf {
     /// The URL an `<a>` that sends `action` follows without JavaScript; `None` for none, as in a table that is
     /// disabled.
     fn link(&self, action: &str) -> Option<String>;
+
+    /// Whether the row's field at the dotted `path` is `true`.
+    fn checked(&self, path: &str) -> bool;
 }
 
 impl Template {
@@ -120,6 +129,12 @@ fn write_action(element: &Action, row: &dyn RowActionsOf, out: &mut String) {
     let disabled = row.disabled(&element.action);
     let reason = disabled.filter(|reason| !reason.is_empty());
     let link = element.tag == "a";
+    let input = element.tag == "input";
+    let check = element
+        .attributes
+        .iter()
+        .find(|attribute| input && attribute.name == CHECKED_FIELD)
+        .and_then(|attribute| attribute.value.as_ref());
     out.push('<');
     out.push_str(&element.tag);
     let mut classed = false;
@@ -127,6 +142,8 @@ fn write_action(element: &Action, row: &dyn RowActionsOf, out: &mut String) {
         let name = attribute.name.as_str();
         let replaced = (link && name == "href")
             || (disabled.is_some() && name == "aria-disabled")
+            || (input && disabled.is_some() && name == "disabled")
+            || (check.is_some() && matches!(name, "checked" | "data-dt-action-unchecked"))
             || (reason.is_some() && matches!(name, "title" | "aria-description"));
         if replaced {
             continue;
@@ -150,7 +167,17 @@ fn write_action(element: &Action, row: &dyn RowActionsOf, out: &mut String) {
             out.push('"');
         }
     }
+    if let Some((_, field)) = check {
+        let unchecked = format!("{}{UNCHECKED_SUFFIX}", element.action);
+        push_attribute(out, "data-dt-action-unchecked", &unchecked);
+        if row.checked(field) {
+            out.push_str(" checked");
+        }
+    }
     if let Some(reason) = disabled {
+        if input {
+            out.push_str(" disabled");
+        }
         if !classed {
             push_attribute(out, "class", DISABLED_CLASS);
         }
@@ -463,7 +490,7 @@ fn placeholder(text: &str) -> Option<(&str, bool, usize)> {
 }
 
 /// The value at the dotted `path` of `value`, as JavaScript reads `value.a.b`.
-fn lookup<'v>(value: &'v Value, path: &str) -> Option<&'v Value> {
+pub(crate) fn lookup<'v>(value: &'v Value, path: &str) -> Option<&'v Value> {
     path.split('.').try_fold(value, |value, name| match value {
         Value::Object(object) => object.get(name),
         Value::Array(items) => name.parse::<usize>().ok().and_then(|index| items.get(index)),
@@ -524,6 +551,10 @@ mod tests {
     }
 
     impl RowActionsOf for Row {
+        fn checked(&self, path: &str) -> bool {
+            path == "done"
+        }
+
         fn hidden(&self, action: &str) -> bool {
             self.hidden.contains(&action)
         }
@@ -625,5 +656,18 @@ mod tests {
         assert_eq!(fill("{{{name}}", &data, &meta), "{&lt;Ana&gt;");
         assert_eq!(fill("[{{o.x.y}}] {{}} {{@}}", &data, &meta), "[] {{}} {{@}}");
         assert_eq!(fill("no placeholders", &data, &meta), "no placeholders");
+    }
+
+    #[test]
+    fn a_check_box_is_checked_from_the_row_and_disabled_with_its_action() {
+        let template = Template::read("<input type=checkbox data-dt-action=x data-dt-checked=done checked>");
+        let written = template.write(&PLAIN);
+        assert_eq!(
+            written,
+            "<input type=\"checkbox\" data-dt-action=\"x\" data-dt-checked=\"done\" \
+             data-dt-action-unchecked=\"x_unchecked\" checked>"
+        );
+        let template = Template::read("<input type=checkbox data-dt-action=x data-dt-checked=open checked>");
+        assert!(!template.write(&PLAIN).contains(" checked>"));
     }
 }
