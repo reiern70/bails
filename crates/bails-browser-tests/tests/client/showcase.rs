@@ -2459,6 +2459,30 @@ async fn the_states_of_the_unsaved_contract_ask_before_the_page_is_left_over_a_d
     assert!(browser.take_violations().is_empty());
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_window_the_launcher_opens_comes_in_front_active_over_the_windows_of_its_pane() {
+    let (_server, browser, tab) = page("/desktop").await;
+    let bean = desktop_window("bean");
+    tab.wait_for(&format!("!{bean}.hidden && {bean}.hasAttribute('data-active')"))
+        .await;
+    tab.click("[data-action=launcher]").await;
+    tab.click("[data-launcher] [data-kind=notes]").await;
+    let notes = desktop_window("notes-1");
+    tab.wait_for(&format!(
+        "{notes} !== null && !{notes}.hidden && {notes}.hasAttribute('data-active') && \
+         !{bean}.hasAttribute('data-active') && document.activeElement === {notes} && \
+         Number({notes}.getAttribute('data-z')) > Number({bean}.getAttribute('data-z')) && \
+         {}",
+        desktop_knows("Notes at 200, 40, 360 × 240 in Grids")
+    ))
+    .await;
+    tab.click(&in_window("notes-1", "[data-action=close]")).await;
+    tab.wait_for(&format!("{notes} === null && !{}", desktop_knows("Notes")))
+        .await;
+    assert!(browser.take_violations().is_empty());
+}
+
 /// The JavaScript expression of the window `key` of the desktop.
 fn desktop_window(key: &str) -> String {
     format!("document.getElementById('bails-desktop:{key}-window')")
