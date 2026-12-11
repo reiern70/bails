@@ -31,7 +31,7 @@ use crate::{
     TrustedHtml, WithChildren,
 };
 
-fn needs_body(markup: &Markup, what: &str) -> Result<()> {
+pub(crate) fn needs_body(markup: &Markup, what: &str) -> Result<()> {
     if markup.has_body() {
         Ok(())
     } else {

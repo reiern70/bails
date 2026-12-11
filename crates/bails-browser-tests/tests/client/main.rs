@@ -41,6 +41,7 @@ mod collapsible;
 mod crud_panel;
 mod csp;
 mod data_table;
+mod data_view;
 mod date_picker;
 mod debug;
 mod dialog;
