@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use antilia_widgets::crud::{DELETE_ACTION, EDIT_ACTION, NEW_ACTION};
-use antilia_widgets::table::{ACTION_EVENT, ROWS_PER_PAGE_ACTION};
+use antilia_widgets::table::{ACTION_EVENT, NEXT_PAGE_ACTION, RESIZE_COLUMNS_ACTION, ROWS_PER_PAGE_ACTION};
 use bails::{App, Body, Mode};
 use bails_test::{StatusCode, Tester};
 use http::header::{ACCEPT_LANGUAGE, CONTENT_DISPOSITION};
@@ -2846,7 +2846,7 @@ async fn a_field_is_checked_as_it_is_typed_and_the_form_by_its_own_rules() {
 }
 
 #[tokio::test]
-async fn a_row_keeps_its_path_as_the_items_move_and_the_table_reads_a_page_at_a_time() {
+async fn a_row_keeps_its_path_as_the_items_move_and_a_list_and_a_grid_read_a_page_at_a_time() {
     let mut tester = showcase();
     tester.start::<ListsPage>(()).await;
     tester
@@ -2885,20 +2885,37 @@ async fn a_row_keeps_its_path_as_the_items_move_and_the_table_reads_a_page_at_a_
         .assert_attribute("days:sunday", "class", "lists-demo__day lists-demo__day--weekend")
         .assert_attribute("days:friday", "class", "lists-demo__day");
 
-    tester.assert_contains("Showing 1 to 8 of 1000");
+    tester
+        .assert_text("users:navigator:label", "Showing 1 to 8 of 1000")
+        .assert_text("gallery:navigator:label", "Showing 1 to 10 of 1000")
+        .assert_visible("gallery:grid:3")
+        .assert_invisible("gallery:grid:4");
+    assert_eq!(
+        tester
+            .html()
+            .matches("bails:path=\"gallery:grid:3:cells\"></td>")
+            .count(),
+        2,
+        "the grid's last row ends in two empty cells"
+    );
     let first = tester
-        .element("users:table")
-        .map(|rows| rows.text().to_owned())
+        .element("users")
+        .map(|users| users.text().to_owned())
         .unwrap_or_default();
-    tester.click("users:table:top:headers:last_name").await;
-    tester.assert_updated("users:table");
-    let sorted = tester
-        .element("users:table")
-        .map(|rows| rows.text().to_owned())
+    tester.click("users:navigator:next").await;
+    tester
+        .assert_updated("users")
+        .assert_not_updated("gallery")
+        .assert_text("users:navigator:label", "Showing 9 to 16 of 1000");
+    let next = tester
+        .element("users")
+        .map(|users| users.text().to_owned())
         .unwrap_or_default();
-    assert_ne!(first, sorted);
-    tester.click("users:table:bottom:navigation:next").await;
-    tester.assert_contains("Showing 9 to 16 of 1000");
+    assert_ne!(first, next);
+    tester.click("gallery:navigator:last").await;
+    tester
+        .assert_updated("gallery")
+        .assert_text("gallery:navigator:label", "Showing 991 to 1000 of 1000");
 }
 
 #[tokio::test]
@@ -3776,16 +3793,19 @@ fn over_page(tester: &Tester, path: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// The keys of the rows Bails' table of the master and detail page shows, in their order.
+/// The keys of the rows the detail of the master and detail page shows, in their order.
 fn resident_keys(tester: &Tester) -> Vec<u32> {
-    const ROW: &str = "bails:path=\"tables:users:rows:";
+    row_keys(tester, "tables:users")
+}
+
+/// The part of the page from the table whose path is `table` to the end of its headers.
+fn table_head(tester: &Tester, table: &str) -> String {
     let html = tester.html();
-    html.match_indices(ROW)
-        .filter_map(|(at, _)| {
-            let rest = &html[at + ROW.len()..];
-            rest[..rest.find('"').expect("the path ends")].parse().ok()
-        })
-        .collect()
+    let start = html
+        .find(&format!("id=\"bails-{table}\""))
+        .unwrap_or_else(|| panic!("the page has the table {table}"));
+    let end = start + html[start..].find("</thead>").expect("the table has headers");
+    html[start..end].to_owned()
 }
 
 #[tokio::test]
@@ -3808,7 +3828,14 @@ async fn the_master_shows_the_users_of_the_country_chosen_in_the_detail_and_all_
         .assert_contains("aria-pressed=\"true\"");
     let canadians = resident_keys(&tester);
     assert_eq!(canadians.len(), 10);
-    tester.assert_text(&format!("tables:users:rows:{}:number", canadians[0]), "1");
+    let first = format!("tables:users:rows:{}:first_name", canadians[0]);
+    tester.assert_contains(&format!("bails:path=\"{first}\""));
+    assert!(
+        tester
+            .html()
+            .contains(&format!("<tr id=\"bails-tables:users-row-{}\"", canadians[0])),
+        "the first Canadian's row"
+    );
 
     tester
         .fire_with("tables:countries", ACTION_EVENT, &[("action", "choose"), ("key", "CA")])
@@ -3823,6 +3850,75 @@ async fn the_master_shows_the_users_of_the_country_chosen_in_the_detail_and_all_
     tester
         .assert_updated("tables:countries")
         .assert_text("tables:users_title", "All users");
+}
+
+#[tokio::test]
+async fn the_master_and_detail_show_their_navigation_at_the_top_and_their_rows_320_pixels_high() {
+    let mut tester = showcase();
+    tester.start::<MasterDetailPage>(()).await;
+    tester.assert_status(StatusCode::OK);
+    let html = tester.html();
+    assert_eq!(
+        html.matches("data-dt-body-height=\"320px\"").count(),
+        2,
+        "both bodies are 320 pixels high"
+    );
+    assert_eq!(
+        html.matches("<tr class=\"navigation\">").count(),
+        2,
+        "each table has one navigation"
+    );
+    assert!(!html.contains("<tfoot"), "no navigation below the rows");
+    for table in ["tables:countries", "tables:users"] {
+        let head = table_head(&tester, table);
+        let navigation = head
+            .find("<tr class=\"navigation\">")
+            .expect("the navigation in the head");
+        let headers = head.find("<tr class=\"ant-data-table-headers\">").expect("the headers");
+        assert!(navigation < headers, "the navigation of {table} above its headers");
+    }
+    tester.assert_contains("Showing 1 to 10 of 12");
+}
+
+#[tokio::test]
+async fn the_master_and_detail_resize_their_columns_as_chosen_and_forget_the_widths_given() {
+    let mut tester = showcase();
+    tester.start::<MasterDetailPage>(()).await;
+    assert_eq!(tester.html().matches("data-dt-resize=\"stretch\"").count(), 2);
+    tester
+        .fire_with(
+            "tables:users",
+            ACTION_EVENT,
+            &[
+                ("action", RESIZE_COLUMNS_ACTION),
+                (
+                    "value",
+                    "number:40,first_name:213,last_name:160,born:120,city:140,phones:240",
+                ),
+            ],
+        )
+        .await;
+    tester.assert_status(StatusCode::OK);
+    tester
+        .fire_with("tables:users", ACTION_EVENT, &[("action", NEXT_PAGE_ACTION)])
+        .await;
+    tester
+        .assert_updated("tables:users")
+        .assert_contains("data-dt-width=\"213px\"");
+
+    tester.fire_with("options:resize", "change", &[("resize", "fit")]).await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_not_contains("data-dt-width=\"213px\"");
+    assert_eq!(tester.html().matches("data-dt-resize=\"fit\"").count(), 2);
+
+    tester
+        .fire_with("options:resize", "change", &[("resize", "none")])
+        .await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_not_contains("data-dt-resize")
+        .assert_contains("data-dt-body-height=\"320px\"");
 }
 
 #[tokio::test]

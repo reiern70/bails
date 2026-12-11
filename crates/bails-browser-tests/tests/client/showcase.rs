@@ -1173,17 +1173,6 @@ async fn the_json_grid_chooses_its_rows_selects_every_user_and_lays_out_its_body
     assert!(browser.take_violations().is_empty());
 }
 
-/// Waits for the next push of the JSON grid's progress to be answered. Until #643 a push closes the column chooser, so
-/// what the chooser does starts right after one, three seconds before the next.
-async fn after_a_push(tab: &Tab) {
-    tab.run(
-        "window.pushed = false; const done = Bails.Event.subscribe(Bails.Event.Topic.AJAX_CALL_DONE, (_, call) => { \
-         if (call.e === 'push') { window.pushed = true; done(); } })",
-    )
-    .await;
-    tab.wait_for(&format!("window.pushed && {IDLE}")).await;
-}
-
 /// The ids of the header cells of the JSON grid, joined by commas, as a script.
 const GRID_COLUMNS: &str = "[...document.querySelectorAll('tr.ant-data-table-headers > th:not(.ant-data-table-filler)')]\
      .map((th) => th.getAttribute('data-dt-column-id')).join()";
@@ -1242,7 +1231,6 @@ async fn the_json_grids_columns_are_moved_resized_chosen_kept_and_reset() {
     ))
     .await;
 
-    after_a_push(&tab).await;
     tab.click("details.ant-data-table-column-chooser > summary").await;
     tab.click("[data-dt-column='city']").await;
     tab.click("[data-dt-apply]").await;
@@ -1385,6 +1373,37 @@ async fn repaints_pushed_rows(path: &str) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_pushed_update_leaves_the_open_column_chooser_and_its_ticks() {
+    let (_server, browser, tab) = page("/dynamic-data-table").await;
+    tab.wait_for("document.documentElement.hasAttribute('data-bails-connected')")
+        .await;
+    tab.click("details.ant-data-table-column-chooser > summary").await;
+    tab.click("[data-dt-column='city']").await;
+    let kept = "document.querySelector('details.ant-data-table-column-chooser').open && \
+         document.querySelector(\"[data-dt-column='city']\").getAttribute('aria-pressed') === 'true'";
+    assert!(tab.eval::<bool>(kept).await);
+
+    tab.run("window.progress = [...document.querySelectorAll('tr[data-key] progress')].map((bar) => bar.value).join()")
+        .await;
+    tab.wait_for(&format!(
+        "[...document.querySelectorAll('tr[data-key] progress')].map((bar) => bar.value).join() !== window.progress \
+         && {IDLE}"
+    ))
+    .await;
+    assert!(tab.eval::<bool>(kept).await, "the push left the chooser alone");
+
+    // Applying changes what the server renders in the chooser, which is then the new one, closed.
+    tab.click("[data-dt-apply]").await;
+    tab.wait_for(&format!(
+        "{GRID_COLUMNS}.split(',').includes('city') && \
+         !document.querySelector('details.ant-data-table-column-chooser').open && {IDLE}"
+    ))
+    .await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_bean_grid_edits_a_user_from_the_link_of_their_last_name() {
     let (_server, browser, tab) = page("/bean-dynamic-data-table").await;
     tab.click("[bails\\:path$=':last_name:edit']").await;
@@ -1498,7 +1517,7 @@ const TWIN_GRIDS: [(&str, &str, &str); 2] = [
 
 /// What the grid of the page shows, as a script whose value is a string: its rows by number and key, those selected
 /// marked, its sorting, navigation, selection bar, rows per page, disabled actions, column chooser and the element of
-/// it the focus is on, the table and the body as one until #572.
+/// it the focus is on.
 const GRID_SEEN: &str = r#"(() => {
     const table = document.querySelector('table[data-antilia-table]');
     const text = (element) => element.innerText.replace(/\s+/g, ' ').trim();
@@ -1525,8 +1544,7 @@ const GRID_SEEN: &str = r#"(() => {
         chooser: table.querySelector('details.ant-data-table-column-chooser')?.open ?? null,
         columns: [...table.querySelectorAll('.ant-data-table-column-chooser-column')]
             .map((column) => `${column.lastElementChild.textContent} ${column.getAttribute('aria-pressed')}`).join(),
-        // The focus put on the table falls to the body when the server renders the table again (#572).
-        focus: focused === table || focused === document.body ? 'the table or the body'
+        focus: focused === table ? 'the table'
             : focused && table.contains(focused)
             ? [focused.tagName.toLowerCase(), focused.type, focused.dataset.dtAction,
                focused.getAttribute('aria-label'), focused.closest('tr[data-key]')?.dataset.number,
@@ -1653,10 +1671,6 @@ async fn grid_steps(tab: &Tab, table: &str) -> GridSteps {
     grid_done(tab, &mut steps, "100 rows a page by the arrows and Enter").await;
 
     let chooser = "details.ant-data-table-column-chooser";
-    // Only the JSON grid's rows are pushed.
-    if table == TWIN_GRIDS[0].2 {
-        after_a_push(tab).await;
-    }
     focus(tab, &format!("{chooser} > summary")).await;
     tab.press("Enter").await;
     tab.wait_for(&format!("document.querySelector('{chooser}').open")).await;
@@ -1666,6 +1680,32 @@ async fn grid_steps(tab: &Tab, table: &str) -> GridSteps {
         .await;
     steps.push(("the column chooser closed by Escape", tab.eval(GRID_SEEN).await));
     steps
+}
+
+#[tokio::test]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_focus_put_on_a_grid_stays_when_it_is_rendered_again() {
+    let server = Server::start(Router::new().bails(showcase::app(Mode::Development))).await;
+    let browser = Browser::launch().await;
+
+    for (grid, path, table) in TWIN_GRIDS {
+        let tab = browser.open(&server.url(path)).await;
+        started(&tab).await;
+        search_z(&tab, table).await;
+        grid_before(&tab).await;
+        tab.click("[data-dt-action='_bails-last']").await;
+        grid_after(&tab, "the last page").await;
+
+        // A click from a script leaves the focus where it is, so only the render could move it.
+        grid_before(&tab).await;
+        tab.run("document.querySelector(\"a.ant-data-table-sort[data-dt-action='_bails-sort:born']\").click()")
+            .await;
+        grid_after(&tab, "sorted by birth").await;
+        let kept: bool = tab
+            .eval("document.activeElement === document.querySelector('table[data-antilia-table]')")
+            .await;
+        assert!(kept, "the {grid} grid lost the focus");
+    }
 }
 
 /// Whether the table of the page is marked wider than its parent only while it is.
@@ -1816,6 +1856,39 @@ async fn the_master_shows_a_countrys_users_and_the_tables_go_side_by_side() {
     choose(&tab, "options:layout", "side by side").await;
     tab.wait_for("document.getElementById('bails-tables').classList.contains('master-detail--sideBySide')")
         .await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_master_and_detail_show_their_rows_320_pixels_high_under_their_navigation() {
+    let (_server, browser, tab) = page("/master-detail").await;
+    for table in ["bails-tables:countries", "bails-tables:users"] {
+        let table = format!("document.getElementById('{table}')");
+        tab.wait_for(&format!(
+            "{table}.querySelector('.ant-data-table-body').getBoundingClientRect().height === 320 && \
+             {table}.querySelector('tr.navigation').getBoundingClientRect().bottom <= \
+             {table}.querySelector('tr.ant-data-table-headers').getBoundingClientRect().top && \
+             {table}.querySelector('tfoot') === null"
+        ))
+        .await;
+    }
+    let users = "document.getElementById('bails-tables:users')";
+    tab.click("[data-dt-action='choose'][aria-label='Show the users in Japan']")
+        .await;
+    tab.wait_for(&format!(
+        "document.querySelectorAll('.master-detail__title')[1].textContent === 'Users in Japan' && \
+         {users}.querySelector('.ant-data-table-body').getBoundingClientRect().height === 320"
+    ))
+    .await;
+    tab.wait_for(&format!("{users}.classList.contains('antilia-resizable-columns')"))
+        .await;
+    choose(&tab, "options:resize", "none").await;
+    tab.wait_for(&format!(
+        "!document.getElementById('bails-tables').querySelector('.antilia-resizable-columns') && \
+         {users}.querySelector('.ant-data-table-body').getBoundingClientRect().height === 320"
+    ))
+    .await;
     assert!(browser.take_violations().is_empty());
 }
 

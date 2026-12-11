@@ -99,6 +99,13 @@ pub(crate) static DROPDOWN_JS: Asset = Asset::new(
     include_bytes!("../modules/dropdown.js"),
 );
 
+/// `modules/infinite-list.js`: the infinite lists' next entries as their end comes into sight, their actions and keys.
+pub(crate) static INFINITE_LIST_JS: Asset = Asset::new(
+    "widgets/modules/infinite-list.js",
+    "text/javascript; charset=utf-8",
+    include_bytes!("../modules/infinite-list.js"),
+);
+
 /// `modules/menu.js`: the menu's drop-downs and submenus, opened, placed and closed, and its keys: the module of
 /// `@antilia/rendered` with Bails' adapter.
 pub(crate) static MENU_JS: Asset = Asset::new(
@@ -207,6 +214,7 @@ pub(crate) static ALL: &[&Asset] = &[
     &DIALOG_JS,
     &DROPDOWN_JS,
     &FILE_PICKER_JS,
+    &INFINITE_LIST_JS,
     &MENU_JS,
     &NOTIFICATIONS_JS,
     &PAGE_LOADING_VEIL_JS,

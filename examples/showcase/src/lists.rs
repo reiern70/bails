@@ -1,6 +1,6 @@
 //! The lists and repeaters, `/lists`.
 
-use bails::table::{DataTable, PropertyColumn, TableRows, TableState, Toolbar};
+use bails::table::{DataView, GridView, PagingNavigator, TableRows, TableState};
 use bails::{
     Button, Component, ComponentExt, Constant, Container, DataPage, Form, Head, InState, Label, Link, ListView, Loaded,
     Markup, PageContext, RenderContext, RepeatingView, Result, TextField, lens, template,
@@ -14,8 +14,12 @@ use crate::users::{User, Users};
 #[template("lists.html")]
 struct ListsView;
 
-/// The users a page of the table shows.
+/// The users a page of the list shows.
 pub const PER_PAGE: u64 = 8;
+
+/// The users a page of the grid shows, and the grid's columns.
+pub const GRID_PER_PAGE: u64 = 10;
+pub const GRID_COLUMNS: usize = 4;
 
 /// An item of the list, kept by its id.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,6 +35,7 @@ pub struct Lists {
     pub next_id: u32,
     pub new_item: String,
     pub users: TableState<String>,
+    pub gallery: TableState<String>,
 }
 
 impl Framed for View {
@@ -62,9 +67,10 @@ impl Lists {
     }
 }
 
-/// What a request reads: the users of the page the table shows.
+/// What a request reads: the users of the pages the list and the grid show.
 pub struct Shown {
     pub users: TableRows<User>,
+    pub gallery: TableRows<User>,
 }
 
 type View = Loaded<Lists, Shown>;
@@ -97,6 +103,7 @@ impl DataPage for ListsPage {
     async fn load(lists: &Lists, cx: &PageContext<'_>) -> Result<Shown> {
         Ok(Shown {
             users: TableRows::load(&Users, &lists.users, PER_PAGE, cx).await?,
+            gallery: TableRows::load(&Users, &lists.gallery, GRID_PER_PAGE, cx).await?,
         })
     }
 
@@ -152,25 +159,30 @@ impl DataPage for ListsPage {
             })
             .with_markup_id(),
             days: weekdays(),
-            users: Form::new(lists_view::Users {
-                table: DataTable::new(InState(lens!(Lists => users)), |page: &View| &page.data().users)
-                    .column(
-                        PropertyColumn::new("first_name", |user: &User| user.first_name.clone())
-                            .header("lists-first-name")
-                            .sortable("first_name"),
-                    )
-                    .column(
-                        PropertyColumn::new("last_name", |user: &User| user.last_name.clone())
-                            .header("lists-last-name")
-                            .sortable("last_name"),
-                    )
-                    .column(PropertyColumn::new("city", |user: &User| user.city.clone()).header("lists-city"))
-                    .column(
-                        PropertyColumn::new("country", |user: &User| user.country_name.clone()).header("lists-country"),
-                    )
-                    .top_toolbars([Toolbar::Headers])
-                    .bottom_toolbars([Toolbar::NoRecords, Toolbar::Navigation]),
-            }),
+            users: Container::new(lists_view::Users {
+                rows: DataView::new(
+                    |page: &View| &page.data().users,
+                    |user: &User| lists_view::users::Rows {
+                        name: Label::new(Constant(format!("{} {}", user.first_name, user.last_name))),
+                        place: Label::new(Constant(format!("{}, {}", user.city, user.country_name))),
+                    },
+                ),
+                navigator: PagingNavigator::new(InState(lens!(Lists => users)), |page: &View| &page.data().users),
+            })
+            .with_markup_id(),
+            gallery: Container::new(lists_view::Gallery {
+                grid: GridView::new(
+                    |page: &View| &page.data().gallery,
+                    |cells| lists_view::gallery::Grid { cells },
+                    |user: &User| lists_view::gallery::grid::Cells {
+                        name: Label::new(Constant(format!("{} {}", user.first_name, user.last_name))),
+                        city: Label::new(Constant(user.city.clone())),
+                    },
+                )
+                .columns(GRID_COLUMNS),
+                navigator: PagingNavigator::new(InState(lens!(Lists => gallery)), |page: &View| &page.data().gallery),
+            })
+            .with_markup_id(),
             table_styles: TableStyles,
         })
     }

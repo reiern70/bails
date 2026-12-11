@@ -9,10 +9,10 @@
 <bails:extend layout="demo.html">
 <div class="master-detail">
 <form bails:id="options" class="master-detail__options">
+<label><bails:message key="master-detail-resize">Resizing</bails:message> <select bails:id="resize"></select></label>
 <label><bails:message key="master-detail-width">Width</bails:message> <select bails:id="width"></select></label>
 <label><bails:message key="master-detail-layout">Layout</bails:message> <select bails:id="layout"></select></label>
 </form>
-<div bails:id="table_styles"></div>
 <div bails:id="tables" class="master-detail__tables">
 <section class="master-detail__table">
 <h2 class="master-detail__title"><bails:message key="master-detail-countries">Countries</bails:message></h2>
@@ -25,7 +25,14 @@
 </section>
 <section class="master-detail__table">
 <h2 class="master-detail__title" bails:id="users_title">All users</h2>
-<table bails:id="users" class="ant-data-table ant-dataview"></table>
+<table bails:id="users" class="ant-dataview" cellspacing="0">
+<td bails:id="number">{{@number}}</td>
+<td bails:id="first_name"></td>
+<td bails:id="last_name"></td>
+<td bails:id="born"></td>
+<td bails:id="city"></td>
+<td bails:id="phones"></td>
+</table>
 </section>
 </div>
 </div>
