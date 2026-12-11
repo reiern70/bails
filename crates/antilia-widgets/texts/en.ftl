@@ -219,6 +219,14 @@ antilia-tree-expand = Expand
 antilia-tree-collapse = Collapse
 antilia-tree-empty = Nothing to show
 
+## The infinite list (#116): its status below the entries, and the link to the next ones.
+
+antilia-infinite-list-loading = Loading…
+antilia-infinite-list-end = All { $count } shown
+antilia-infinite-list-most = The first { $shown } of { $count } shown
+antilia-infinite-list-empty = Nothing to show
+antilia-infinite-list-more = Show more
+
 ## The resizable elements (#417): the handle.
 
 antilia-resizable-handle = Resize

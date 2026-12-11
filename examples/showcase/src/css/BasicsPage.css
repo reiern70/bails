@@ -197,11 +197,42 @@
 }
 
 .lists-demo__users {
-	overflow-x: auto;
+	margin: 0 0 12px;
+	padding: 0;
+	list-style: none;
 }
 
-.lists-demo__users table {
+.lists-demo__user {
+	display: flex;
+	gap: 8px;
+	padding: 6px 0;
+	border-bottom: 1px solid var(--border-color);
+}
+
+.lists-demo__place {
+	color: var(--muted);
+}
+
+.lists-demo__grid {
 	width: 100%;
+	margin: 0 0 12px;
+	border-spacing: 8px;
+	table-layout: fixed;
+}
+
+.lists-demo__cell {
+	padding: 8px 10px;
+	border: 1px solid var(--border-color);
+	border-radius: 6px;
+	vertical-align: top;
+}
+
+.lists-demo__cell:empty {
+	border-style: dashed;
+}
+
+.lists-demo__cell .lists-demo__place {
+	display: block;
 }
 
 .panels-demo__card {

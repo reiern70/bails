@@ -195,6 +195,12 @@ antilia-tree-expand = Déplier
 antilia-tree-collapse = Replier
 antilia-tree-empty = Rien à afficher
 
+antilia-infinite-list-loading = Chargement…
+antilia-infinite-list-end = Les { $count } éléments sont affichés
+antilia-infinite-list-most = Les { $shown } premiers éléments sur { $count } sont affichés
+antilia-infinite-list-empty = Rien à afficher
+antilia-infinite-list-more = Afficher plus
+
 ## The resizable elements (#417): the handle.
 
 antilia-resizable-handle = Redimensionner
