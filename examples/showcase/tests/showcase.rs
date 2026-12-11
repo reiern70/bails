@@ -14,8 +14,8 @@ use showcase::{
     AddressBookPage, AutocompletePage, BeanGridPage, CodeEditorPage, DatePickerPage, DesktopPage, DoubleSubmitPage,
     DownloadsPage, DropdownPage, FormsPage, HomePage, JsonGridPage, LANGUAGES, LabelsPage, LinksPage, ListsPage,
     LooksPage, LooksParams, MasterDetailPage, MenusPage, ModalDialogPage, NotificationsPage, PalettePage, PanelsPage,
-    PartialUpdatesPage, Place, ResizablePage, ResumableUploadPage, RichTextEditorPage, TabsPage, ThemeEditorPage,
-    TreeGridPage, UploadPage, ValidationPage, WizardPage, app, texts,
+    PartialUpdatesPage, Place, ResizablePage, ResumableUploadPage, RichTextEditorPage, ScrollbarPage, TabsPage,
+    ThemeEditorPage, TreeGridPage, UploadPage, ValidationPage, WizardPage, app, texts,
 };
 use site_bar::COOKIE;
 use tower_service::Service;
@@ -151,6 +151,7 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
             "rich-text-editor",
             "wizard",
             "double-submit",
+            "scrollbar",
             "resizable",
             "tabs",
             "menus",
@@ -197,7 +198,7 @@ async fn the_home_page_lists_every_demo_by_category() {
         }
     }
     tester
-        .assert_text("demo_count", "31")
+        .assert_text("demo_count", "32")
         .assert_text("look_count", "4")
         .assert_text("theme_count", "12")
         .assert_contains("<span class=\"index__name\">Dropdown</span></a>")
@@ -4094,6 +4095,69 @@ async fn the_tree_grid_speaks_the_language_asked() {
         tester.fire_with("taxa", "select", &[("key", "dodo")]).await;
         tester.assert_text("details:species:lived", until);
     }
+}
+
+#[tokio::test]
+async fn the_boxes_scroll_in_their_bars_and_the_server_grows_the_last_one_and_scrolls_it() {
+    let mut tester = showcase();
+    tester.start::<ScrollbarPage>(()).await;
+    tester.assert_status(StatusCode::OK);
+    let native = tester
+        .element("native")
+        .expect("the box in the browser's bar")
+        .html()
+        .to_owned();
+    assert!(!native.contains("data-antilia-scrollbar"), "{native}");
+    for (path, axis) in [("vertical", ""), ("horizontal", "x"), ("both", ""), ("growing", "")] {
+        tester.assert_attribute(path, "data-antilia-scrollbar", axis);
+    }
+    tester
+        .assert_text(
+            "vertical:lines:40:line",
+            "Line 40: the quick brown fox jumps over the lazy dog, again and again and again.",
+        )
+        .assert_text(
+            "both:lines:60:line",
+            "Line 60: the quick brown fox jumps over the lazy dog, again and again and again.",
+        )
+        .assert_text("growing:lines:20:line", "Line 20");
+    assert!(tester.element("growing:lines:21").is_none());
+    let scrolled = |to: serde_json::Value| {
+        let mut sent = serde_json::json!({ "id": "bails-growing", "smooth": true });
+        sent.as_object_mut()
+            .expect("an object")
+            .extend(to.as_object().expect("an object").clone());
+        vec![("antilia-scrollbar".to_owned(), vec![sent])]
+    };
+    let calls = |tester: &Tester| -> Vec<(String, Vec<serde_json::Value>)> {
+        tester.calls().into_iter().map(|call| (call.name, call.args)).collect()
+    };
+
+    tester.click("add_lines").await;
+    tester
+        .assert_updated("growing")
+        .assert_text("growing:lines:40:line", "Line 40");
+    assert_eq!(
+        calls(&tester),
+        scrolled(serde_json::json!({ "element": ":scope > p:nth-child(21)" }))
+    );
+    for (path, to) in [
+        ("to_top", serde_json::json!({ "to": "top" })),
+        ("to_bottom", serde_json::json!({ "to": "bottom" })),
+        ("to_position", serde_json::json!({ "top": 100 })),
+        ("to_line", serde_json::json!({ "element": ":scope > p:nth-child(10)" })),
+    ] {
+        tester.click(path).await;
+        assert_eq!(calls(&tester), scrolled(to), "{path}");
+    }
+
+    // The box takes 200 lines at most, then the button is disabled.
+    for _ in 0..8 {
+        tester.click("add_lines").await;
+    }
+    tester.assert_text("growing:lines:200:line", "Line 200");
+    tester.assert_attribute("add_lines", "aria-disabled", "true");
+    assert!(tester.element("growing:lines:201").is_none());
 }
 
 #[tokio::test]

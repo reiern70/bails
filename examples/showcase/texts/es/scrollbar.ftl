@@ -1,0 +1,11 @@
+page-title = Barra de desplazamiento · Antilia Widgets
+scrollbar-native = Barra del navegador
+scrollbar-vertical = Vertical
+scrollbar-horizontal = Horizontal
+scrollbar-both = En ambos sentidos
+scrollbar-growing = Generado de nuevo por Ajax
+scrollbar-add-lines = Añadir 20 líneas
+scrollbar-to-top = Inicio
+scrollbar-to-bottom = Final
+scrollbar-to-position = A 100 px
+scrollbar-to-line = A la línea 10

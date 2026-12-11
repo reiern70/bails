@@ -4,6 +4,11 @@ use axum::Router;
 use bails::Mode;
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id, by_path, eventually, saved};
+use chromiumoxide::cdp::browser_protocol::emulation::{
+    ClearDeviceMetricsOverrideParams, SetDeviceMetricsOverrideParams,
+};
+use chromiumoxide::cdp::browser_protocol::input::{DispatchMouseEventParams, DispatchMouseEventType};
+use chromiumoxide::layout::Point;
 use chromiumoxide::page::ScreenshotParams;
 
 use crate::file_fields::{PNG, choose as chosen};
@@ -1828,6 +1833,196 @@ async fn the_resizables_are_dragged_keyed_reset_and_their_sizes_kept_by_the_serv
     tab.wait_for(&loaded(400)).await;
     tab.run("location.assign('/resizable')").await;
     tab.wait_for(&loaded(320)).await;
+    assert!(browser.take_violations().is_empty());
+}
+
+/// The JavaScript expression of where the box at `path` is scrolled to: from its top and from its left.
+fn scrolled(path: &str) -> String {
+    format!("[byPath({path:?}).scrollTop, byPath({path:?}).scrollLeft]")
+}
+
+/// The JavaScript expression of whether line `line` of the growing box starts at its top, the box scrolled no more.
+fn at_line(line: u32) -> String {
+    format!(
+        "(() => {{ const box = byPath('growing'); const line = byPath('growing:lines:{line}'); \
+         return line !== null && Math.abs(line.getBoundingClientRect().top - box.getBoundingClientRect().top \
+         - parseFloat(getComputedStyle(line).marginTop)) < 2; }})()"
+    )
+}
+
+/// The point at `x` and `y` of the box of the element the JavaScript expression `element` gives, from 0 to 1 across.
+async fn point_in(tab: &Tab, element: &str, x: f64, y: f64) -> Point {
+    let (left, top): (f64, f64) = tab
+        .eval(&format!(
+            "(() => {{ const box = {element}.getBoundingClientRect(); \
+             return [box.left + box.width * {x}, box.top + box.height * {y}]; }})()"
+        ))
+        .await;
+    Point { x: left, y: top }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_boxes_scroll_in_bars_dragged_paged_wheeled_and_keyed_and_the_server_scrolls_the_one_it_grows() {
+    let (_server, browser, tab) = page("/scrollbar").await;
+    tab.wait_for("document.querySelectorAll('.scrollbar-demo .antilia-scrollbar-host').length === 4")
+        .await;
+    // Each box's bars, by axis: the first keeps the browser's.
+    let bars: Vec<String> = tab
+        .eval(
+            "[...document.querySelectorAll('.scrollbar-demo__box')].map((box) => \
+             box.classList.contains('antilia-scrollbar-host') ? \
+             [...box.parentElement.querySelectorAll(':scope > .antilia-scrollbar-track:not([hidden])')]\
+             .map((track) => track.classList.contains('antilia-scrollbar-track--y') ? 'y' : 'x').sort().join('+') \
+             : 'native')",
+        )
+        .await;
+    assert_eq!(bars, ["native", "y", "x", "x+y", "y"]);
+    let hidden: Vec<f64> = tab
+        .eval(
+            "['vertical', 'both', 'growing'].map((path) => byPath(path).offsetWidth - byPath(path).clientWidth \
+             - parseFloat(getComputedStyle(byPath(path)).borderLeftWidth) \
+             - parseFloat(getComputedStyle(byPath(path)).borderRightWidth))",
+        )
+        .await;
+    assert!(
+        hidden.iter().all(|width| width.abs() < 0.5),
+        "the browser's bars are hidden: {hidden:?}"
+    );
+
+    // The thumb dragged scrolls the box, and the box scrolled moves the thumb.
+    let thumb = |path: &str, axis: &str| {
+        format!("[id='bails-{path}'] ~ .antilia-scrollbar-track--{axis} .antilia-scrollbar-thumb")
+    };
+    tab.drag(&thumb("vertical", "y"), 0.0, 40.0).await;
+    let [top, _]: [f64; 2] = tab.eval(&scrolled("vertical")).await;
+    assert!(top > 100.0, "dragging the thumb scrolls the box: {top}");
+    tab.run("byPath('vertical').scrollTop = 0").await;
+    tab.wait_for(&format!(
+        "document.querySelector({:?}).getBoundingClientRect().top - \
+         document.querySelector({:?}).parentElement.getBoundingClientRect().top < 0.5",
+        thumb("vertical", "y"),
+        thumb("vertical", "y")
+    ))
+    .await;
+
+    // A click on the track below the thumb pages down: nine tenths of the box.
+    let track = format!("document.querySelector({:?}).parentElement", thumb("vertical", "y"));
+    let below = point_in(&tab, &track, 0.5, 0.95).await;
+    tab.page().click(below).await.expect("a click on the track");
+    tab.wait_for("Math.abs(byPath('vertical').scrollTop - Math.round(byPath('vertical').clientHeight * 0.9)) < 2")
+        .await;
+
+    // The wheel and the keys scroll natively.
+    tab.run("byPath('both').scrollIntoView({ block: 'center' })").await;
+    let middle = point_in(&tab, "byPath('both')", 0.5, 0.5).await;
+    let wheel = DispatchMouseEventParams::builder()
+        .r#type(DispatchMouseEventType::MouseWheel)
+        .x(middle.x)
+        .y(middle.y)
+        .delta_x(120.0)
+        .delta_y(120.0)
+        .build()
+        .expect("a wheel event has its type and its point");
+    tab.page().execute(wheel).await.expect("the wheel turned");
+    tab.wait_for(&format!("{0}[0] > 0 && {0}[1] > 0", scrolled("both")))
+        .await;
+    tab.wait_for(&format!(
+        "document.querySelector({:?}).getBoundingClientRect().left > \
+         document.querySelector({:?}).parentElement.getBoundingClientRect().left",
+        thumb("both", "x"),
+        thumb("both", "x")
+    ))
+    .await;
+    tab.run("byPath('vertical').scrollTop = 0; byPath('vertical').focus()")
+        .await;
+    tab.press("End").await;
+    tab.wait_for(
+        "byPath('vertical').scrollTop + byPath('vertical').clientHeight >= byPath('vertical').scrollHeight - 1",
+    )
+    .await;
+    tab.press("Home").await;
+    tab.wait_for("byPath('vertical').scrollTop === 0").await;
+
+    // The server renders the growing box again with 20 lines more, its bar takes the new size, and it scrolls the box
+    // to the first of them; then to its bottom, its top, 100 px and line 10.
+    let thumb_height = format!(
+        "document.querySelector({:?}).getBoundingClientRect().height",
+        thumb("growing", "y")
+    );
+    let before: f64 = tab.eval(&thumb_height).await;
+    tab.click(&by_path("add_lines")).await;
+    tab.wait_for(&format!("byPath('growing:lines:40') !== null && {}", at_line(21)))
+        .await;
+    tab.wait_for(&format!("{thumb_height} < {before} - 5")).await;
+    assert_eq!(
+        tab.eval::<Vec<u32>>(
+            "[document.querySelectorAll('.scrollbar-demo .antilia-scrollbar').length, \
+             byPath('growing').parentElement.querySelectorAll(':scope > .antilia-scrollbar-track').length, \
+             byPath('growing').parentElement.querySelectorAll(':scope > .antilia-scrollbar-track:not([hidden])').length]"
+        )
+        .await,
+        [4, 2, 1],
+        "the box keeps its bars, one shown, in one wrapper"
+    );
+    tab.click(&by_path("to_bottom")).await;
+    tab.wait_for("byPath('growing').scrollTop + byPath('growing').clientHeight >= byPath('growing').scrollHeight - 1")
+        .await;
+    tab.click(&by_path("to_top")).await;
+    tab.wait_for("byPath('growing').scrollTop === 0").await;
+    tab.click(&by_path("to_position")).await;
+    tab.wait_for("Math.abs(byPath('growing').scrollTop - 100) < 1").await;
+    tab.click(&by_path("to_line")).await;
+    tab.wait_for(&at_line(10)).await;
+
+    // In a light theme and in the dark one, the bars take the theme's colors; each saved as a picture of the page.
+    let pictures = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("scrollbar");
+    std::fs::create_dir_all(&pictures).expect("a folder for the pictures");
+    let colors = format!(
+        "(() => {{ const thumb = document.querySelector({:?}); \
+         return [getComputedStyle(thumb).backgroundColor, getComputedStyle(thumb.parentElement).backgroundColor]; }})()",
+        thumb("vertical", "y")
+    );
+    let mut looks = Vec::new();
+    for (theme, choice, class) in [("light", "Default", "default"), ("dark", "Dark", "dark")] {
+        choose(&tab, "theme", choice).await;
+        tab.wait_for(&format!(
+            "document.documentElement.classList.contains('antilia-theme-{class}')"
+        ))
+        .await;
+        started(&tab).await;
+        tab.wait_for("document.querySelectorAll('.scrollbar-demo .antilia-scrollbar-host').length === 4")
+            .await;
+        // The page 1024 px wide, as high as it is, at twice the pixels.
+        let metrics = |height: i64, scale: f64| SetDeviceMetricsOverrideParams::new(1024, height, scale, false);
+        tab.page()
+            .execute(metrics(768, 1.0))
+            .await
+            .expect("the page 1024 px wide");
+        let height: i64 = tab.eval("document.documentElement.scrollHeight").await;
+        tab.page()
+            .execute(metrics(height, 2.0))
+            .await
+            .expect("the page as high as it is");
+        tab.run(
+            "byPath('vertical').scrollTop = 160; byPath('both').scrollTop = 120; byPath('both').scrollLeft = 140; \
+             byPath('horizontal').scrollLeft = 300; byPath('growing').scrollTop = 100;",
+        )
+        .await;
+        tab.hover(&by_path("demo_title")).await;
+        looks.push(tab.eval::<Vec<String>>(&colors).await);
+        let picture = tab
+            .page()
+            .screenshot(ScreenshotParams::builder().build())
+            .await
+            .expect("a picture of the page");
+        std::fs::write(pictures.join(format!("scrollbar-{theme}.png")), picture).expect("the picture saved");
+        tab.page()
+            .execute(ClearDeviceMetricsOverrideParams::default())
+            .await
+            .expect("the page as the window is");
+    }
+    assert_ne!(looks[0], looks[1], "the bars follow the theme");
     assert!(browser.take_violations().is_empty());
 }
 

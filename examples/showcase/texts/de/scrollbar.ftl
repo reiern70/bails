@@ -1,0 +1,11 @@
+page-title = Bildlaufleiste · Antilia Widgets
+scrollbar-native = Leiste des Browsers
+scrollbar-vertical = Senkrecht
+scrollbar-horizontal = Waagrecht
+scrollbar-both = Beide Richtungen
+scrollbar-growing = Per Ajax neu gezeichnet
+scrollbar-add-lines = 20 Zeilen hinzufügen
+scrollbar-to-top = Anfang
+scrollbar-to-bottom = Ende
+scrollbar-to-position = Auf 100 px
+scrollbar-to-line = Zu Zeile 10
