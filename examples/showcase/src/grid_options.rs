@@ -21,6 +21,9 @@ pub trait Settings: Send + Sync + 'static {
     fn options(&self) -> &GridOptions;
     fn options_mut(&mut self) -> &mut GridOptions;
     fn table_mut(&mut self) -> &mut TableState<String>;
+
+    /// Follows the choice of infinite scroll, which the page's other options may not take; nothing by default.
+    fn infinite_chosen(&mut self, _cx: &mut EventContext<'_>) {}
 }
 
 /// The page's options.
@@ -38,7 +41,7 @@ impl<S: Settings> Lens<S> for Options {
     }
 }
 
-fn setting<S, D, L>(lens: L) -> impl Lens<Loaded<S, D>, Target = L::Target>
+pub(crate) fn setting<S, D, L>(lens: L) -> impl Lens<Loaded<S, D>, Target = L::Target>
 where
     S: Settings,
     L: Lens<GridOptions>,
@@ -64,6 +67,7 @@ where
         )
         .on_update("change", |page: &mut Loaded<S, D>, cx: &mut EventContext<'_>| {
             page.table_mut().set_page(0);
+            page.infinite_chosen(cx);
             cx.add(S::GRID);
         }),
         selection: choice(
@@ -164,7 +168,7 @@ fn place(place: &Place) -> &'static str {
 
 /// A drop-down of an option of the grid among `choices`, each named by `name` and labelled by the text
 /// `grid-option-<name>`.
-fn choice<S, D, L, T>(lens: L, choices: Vec<T>, name: fn(&T) -> &'static str) -> impl Component<Loaded<S, D>>
+pub(crate) fn choice<S, D, L, T>(lens: L, choices: Vec<T>, name: fn(&T) -> &'static str) -> impl Component<Loaded<S, D>>
 where
     S: Settings,
     D: Send + Sync + 'static,

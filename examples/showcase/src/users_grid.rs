@@ -46,7 +46,7 @@ where
                 .with_footer(),
         )
         .waiting_toolbar_action(
-            ToolbarAction::new("slow", "grid-slow", HOURGLASS),
+            ToolbarAction::new("slow", "grid-slow", options.icons.slow(HOURGLASS)),
             |_: &mut S, cx: &mut EventContext<'_>| {
                 Box::pin(async move {
                     tokio::time::sleep(SLOW).await;
@@ -161,6 +161,16 @@ pub fn progress(share: f64) -> Column<User> {
         Column::new(fields!(User: progress))
             .header("grid-progress")
             .progress_bar()
+            .export_format("0\"%\""),
+        share,
+    )
+}
+
+/// The user's progress, the `<progress>` of the cell's template, which the data table module fills too.
+pub fn progress_filled(share: f64) -> Column<User> {
+    arranged(
+        Column::new(fields!(User: progress))
+            .header("grid-progress")
             .export_format("0\"%\""),
         share,
     )

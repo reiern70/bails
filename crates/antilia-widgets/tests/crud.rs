@@ -8,7 +8,7 @@
 
 use antilia_widgets::crud::{Changed, Columns, Crud, CrudState, DELETE_ACTION, EDIT_ACTION, NEW_ACTION};
 use antilia_widgets::table::{ACTION_EVENT, Column, ROWS_PER_PAGE_ACTION, Selection, TOP_CALL, TableData, link_event};
-use antilia_widgets::{Notifications, Placement, WidgetTextsExt, WidgetsExt, fields};
+use antilia_widgets::{Icon, Notifications, Placement, WidgetTextsExt, WidgetsExt, fields};
 use bails::data::{InRequest, MemoryRecords, Versioned};
 use bails::form::ValidationError;
 use bails::table::TableTextsExt;
@@ -94,11 +94,17 @@ fn crud(per_page: u64) -> Box<dyn Component<View>> {
 /// The panel, its search and «New» in the table's navigation when `grid`, as Advanced Widgets' grids show them, with
 /// the rows a page shows chosen and the rows selected.
 fn crud_shown(per_page: u64, grid: bool) -> Box<dyn Component<View>> {
-    crud_built(per_page, grid, None, false)
+    crud_built(per_page, grid, None, false, false)
 }
 
-/// The panel, floating as `floating` says, its rows JSON (#455) when `json`.
-fn crud_built(per_page: u64, grid: bool, floating: Option<Placement>, json: bool) -> Box<dyn Component<View>> {
+/// The panel, floating as `floating` says, its rows JSON (#455) when `json`, «Edit» and «New» icons when `icons`.
+fn crud_built(
+    per_page: u64,
+    grid: bool,
+    floating: Option<Placement>,
+    json: bool,
+    icons: bool,
+) -> Box<dyn Component<View>> {
     let mut shop = ShopView {
         notifications: Notifications::new(),
         changes: Label::new(|page: &View| page.changes.join("; ")).with_markup_id(),
@@ -134,6 +140,9 @@ fn crud_built(per_page: u64, grid: bool, floating: Option<Placement>, json: bool
     if json {
         shop.products = shop.products.json_rows(|rows| rows);
     }
+    if icons {
+        shop.products = shop.products.action_icon(EDIT_ACTION, Icon::font("fa-solid fa-pen"));
+    }
     if grid {
         shop.products = shop.products.in_navigation().table(|table| {
             table
@@ -141,6 +150,9 @@ fn crud_built(per_page: u64, grid: bool, floating: Option<Placement>, json: bool
                 .selection(Selection::Many)
                 .selection_count()
         });
+    }
+    if icons {
+        shop.products = shop.products.action_icon(NEW_ACTION, Icon::font("fa-solid fa-star"));
     }
     Box::new(shop.on_announce(|changed: &Changed<Product>, page: &mut View, cx| {
         page.changes.push(match changed {
@@ -198,6 +210,29 @@ impl DataPage for GridShopPage {
     }
 }
 
+/// The panel in the table's navigation whose rows are JSON, «Edit» and «New» drawn as icons (#606).
+struct IconShopPage;
+
+impl DataPage for IconShopPage {
+    type Params = ();
+    type State = Shop;
+    type Data = Shown;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shop> {
+        Ok(Shop::default())
+    }
+
+    async fn load(shop: &Shop, cx: &PageContext<'_>) -> Result<Shown> {
+        Ok(Shown {
+            products: shop.products.rows(&PRODUCTS, PER_PAGE, cx).await?,
+        })
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        crud_built(PER_PAGE, true, None, true, true)
+    }
+}
+
 /// The panel whose rows are JSON (#455).
 struct JsonShopPage;
 
@@ -217,7 +252,7 @@ impl DataPage for JsonShopPage {
     }
 
     fn build(_page: &View) -> Box<dyn Component<View>> {
-        crud_built(PER_PAGE, false, None, true)
+        crud_built(PER_PAGE, false, None, true, false)
     }
 }
 
@@ -239,7 +274,7 @@ impl DataPage for FloatingShopPage {
     }
 
     fn build(_page: &View) -> Box<dyn Component<View>> {
-        crud_built(PER_PAGE, false, Some(Placement::Page), false)
+        crud_built(PER_PAGE, false, Some(Placement::Page), false, false)
     }
 }
 
@@ -340,6 +375,7 @@ fn app() -> App {
         .mount::<MismatchedPage>("/mismatched")
         .mount::<FloatingShopPage>("/floating")
         .mount::<JsonShopPage>("/json")
+        .mount::<IconShopPage>("/icons")
         .mount::<ShopInFormPage>("/order")
         .texts(texts)
         .widgets()
@@ -635,6 +671,37 @@ async fn a_field_of_the_open_dialog_hears_what_the_page_announces() {
 
     tester.form("products:edit:form").submit_with("save").await;
     tester.assert_text("changes", "saved 7 Suggested for 7");
+}
+
+#[tokio::test]
+async fn the_panels_actions_drawn_as_icons_are_named_by_their_texts_in_its_rows_and_its_template() {
+    let store = store();
+    let mut tester = Tester::new(app()).with_extension(store.clone());
+    tester.start::<IconShopPage>(()).await;
+    tester.assert_status(StatusCode::OK);
+    let html = tester.html();
+    let edit = format!("data-dt-action=\"{EDIT_ACTION}\" title=\"Edit\" aria-label=\"Edit\"");
+    let template = &html[html.find("ant-data-table-row-template").expect("the row template")..];
+    let template = &template[..template.find("</template>").expect("the template ends")];
+    assert!(
+        template.contains(&format!(
+            "{edit}><i class=\"fa-solid fa-pen\" aria-hidden=\"true\"></i></a>"
+        )),
+        "{template}"
+    );
+    assert!(
+        template.contains(&format!("data-dt-action=\"{DELETE_ACTION}\">Delete</a>")),
+        "{template}"
+    );
+    assert_eq!(html.matches(&edit).count(), PER_PAGE as usize + 1);
+    tester.assert_contains(&format!(
+        "data-dt-action=\"{NEW_ACTION}\" title=\"New record\" aria-label=\"New record\">\
+         <i class=\"fa-solid fa-star\" aria-hidden=\"true\"></i></button>"
+    ));
+    assert_eq!(html.matches(&format!("data-dt-action=\"{NEW_ACTION}\"")).count(), 1);
+
+    act(&mut tester, EDIT_ACTION, "2").await;
+    assert!(is_open(&tester, "products:edit"));
 }
 
 #[tokio::test]

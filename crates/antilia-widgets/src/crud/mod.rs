@@ -222,7 +222,7 @@ use crate::dialog::{Dialog, DialogSize, DialogState};
 use crate::floating_panel::{FloatingPanel, Placement};
 use crate::look::{self, Look, Part, WidgetLook};
 use crate::table::{self, AntiliaTable, Column, Extras, JsonRows, PLUS, Reading, TableData, TableState, ToolbarAction};
-use crate::{NotifyExt, assets};
+use crate::{Icon, NotifyExt, assets};
 
 #[bails::template("crud.html")]
 struct CrudView;
@@ -504,6 +504,7 @@ pub struct Crud<T, P: Records, K = ()> {
     per_page: u64,
     in_navigation: bool,
     row_actions: Vec<&'static str>,
+    icons: Vec<(&'static str, Icon)>,
     on_edit: Option<Box<EditOf<T, P::Row>>>,
     size: DialogSize,
     floating: Option<Arc<PlacementOf<T>>>,
@@ -544,6 +545,7 @@ where
             per_page: ROWS_PER_PAGE,
             in_navigation: false,
             row_actions: Vec::new(),
+            icons: Vec::new(),
             on_edit: None,
             size: DialogSize::Medium,
             floating: None,
@@ -570,6 +572,7 @@ impl<T, P: Records, K> Crud<T, P, K> {
             per_page: self.per_page,
             in_navigation: self.in_navigation,
             row_actions: self.row_actions,
+            icons: self.icons,
             on_edit: self.on_edit,
             size: self.size,
             floating: self.floating,
@@ -987,9 +990,36 @@ where
     /// Shows the search and «New» in the table's navigation, as Advanced Widgets' grids do, and not in a toolbar above
     /// it: the search before the paging, «New» an icon among the table's actions.
     pub fn in_navigation(mut self) -> Self {
-        let state = Arc::clone(&self.state);
         self.in_navigation = true;
-        let new = ToolbarAction::new(NEW_ACTION, "antilia-crud-new-title", PLUS);
+        self.new_in_navigation()
+    }
+
+    /// Draws the action `action` as `icon`, with its text as its title and its accessible name: «Edit»
+    /// ([`EDIT_ACTION`]), «Delete» ([`DELETE_ACTION`]), a [row's action](Self::row_action) of the application's, or
+    /// «New» ([`NEW_ACTION`]) in the [navigation](Self::in_navigation), else [`PLUS`]. Rows' actions are words without
+    /// one.
+    pub fn action_icon(mut self, action: &'static str, icon: Icon) -> Self {
+        self.icons.retain(|(other, _)| *other != action);
+        self.icons.push((action, icon));
+        if action == NEW_ACTION && self.in_navigation {
+            return self.new_in_navigation();
+        }
+        self
+    }
+
+    /// The icon `action` is drawn as, if it has one.
+    fn icon_of(&self, action: &str) -> Option<Icon> {
+        self.icons
+            .iter()
+            .find(|(other, _)| *other == action)
+            .map(|(_, icon)| *icon)
+    }
+
+    /// «New» among the table's actions, drawn as its icon.
+    fn new_in_navigation(mut self) -> Self {
+        let state = Arc::clone(&self.state);
+        let icon = self.icon_of(NEW_ACTION).unwrap_or(PLUS);
+        let new = ToolbarAction::new(NEW_ACTION, "antilia-crud-new-title", icon);
         self.table = self
             .table
             .toolbar_action(new, move |state_: &mut T, cx: &mut EventContext<'_>| {
@@ -1357,8 +1387,19 @@ where
             buttons.markup("<a role=\"button\"");
             buttons.attribute("class", &format!("{button} {action}"));
             buttons.attribute("data-dt-action", action);
-            buttons.markup(">");
-            buttons.text(&cx.text(action)?);
+            let text = cx.text(action)?;
+            match self.0.icon_of(action) {
+                Some(icon) => {
+                    buttons.attribute("title", &text);
+                    buttons.attribute("aria-label", &text);
+                    buttons.markup(">");
+                    icon.write(&mut buttons);
+                }
+                None => {
+                    buttons.markup(">");
+                    buttons.text(&text);
+                }
+            }
             buttons.markup("</a>");
         }
         let search = self.0.prefix();

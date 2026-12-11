@@ -4,12 +4,12 @@
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-use antilia_widgets::crud::{Changed, Columns, Crud, CrudState};
+use antilia_widgets::crud::{Changed, Columns, Crud, CrudState, DELETE_ACTION, EDIT_ACTION, NEW_ACTION};
 use antilia_widgets::table::{
     BodyHeight, FileColumnStore, KeptColumns, Place, Reading, Resizing, Selection, SessionColumnStore, TableData,
     TableState,
 };
-use antilia_widgets::{Dropdown, Placement};
+use antilia_widgets::{Dropdown, Icon, Placement, font_awesome};
 use bails::form::ValidationError;
 use bails::{
     Component, ComponentExt, Container, DataPage, EventContext, Form, Head, InState, Link, Loaded, Markup, PageContext,
@@ -23,6 +23,7 @@ use crate::frame::{Frame, Framed, demo, text};
 use crate::grid_options::{self, Settings};
 use crate::names;
 use crate::progress;
+use crate::tree_grid::FontAwesomeStyle;
 use crate::user_details;
 use crate::users::{MAX_LENGTH, User, UserRecords, UsersFooter, countries};
 use crate::users_grid;
@@ -103,7 +104,86 @@ pub struct GridOptions {
     pub proportions: bool,
     #[serde(default)]
     pub kept: KeptIn,
+    #[serde(default)]
+    pub icons: ActionIcons,
+    #[serde(default)]
+    pub rows: RowsFrom,
 }
+
+/// What the grid's actions are drawn as.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ActionIcons {
+    /// The panel's own: words for the rows' actions, a plus for «New», an hourglass for the slow action.
+    #[default]
+    BuiltIn,
+    /// Font Awesome's icons as inline SVG.
+    Svg,
+    /// The same icons drawn by Font Awesome's font.
+    Font,
+}
+
+impl ActionIcons {
+    pub const ALL: [Self; 3] = [Self::BuiltIn, Self::Svg, Self::Font];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::BuiltIn => "icons-built-in",
+            Self::Svg => "icons-svg",
+            Self::Font => "icons-font",
+        }
+    }
+
+    /// The icon of the slow action.
+    pub fn slow(self, built_in: Icon) -> Icon {
+        self.pick(font_awesome::HOURGLASS_HALF, "fa-solid fa-hourglass-half")
+            .unwrap_or(built_in)
+    }
+
+    /// The icons of the panel's actions, «New», «Edit», «Delete» and «jCard»; none when the panel draws its own.
+    pub fn panel(self) -> Vec<(&'static str, Icon)> {
+        [
+            (NEW_ACTION, font_awesome::USER_PLUS, "fa-solid fa-user-plus"),
+            (EDIT_ACTION, font_awesome::PEN, "fa-solid fa-pen"),
+            (DELETE_ACTION, font_awesome::TRASH_CAN, "fa-solid fa-trash-can"),
+            (JCARD_ACTION, font_awesome::DOWNLOAD, "fa-solid fa-download"),
+        ]
+        .into_iter()
+        .filter_map(|(action, svg, font)| Some((action, self.pick(svg, font)?)))
+        .collect()
+    }
+
+    fn pick(self, svg: Icon, font: &'static str) -> Option<Icon> {
+        match self {
+            Self::BuiltIn => None,
+            Self::Svg => Some(svg),
+            Self::Font => Some(Icon::font(font)),
+        }
+    }
+}
+
+/// Where the browser gets the grid's rows from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RowsFrom {
+    /// The page, whose rows the server writes.
+    #[default]
+    Page,
+    /// The table's resource, as JSON the data table module fills the rows with, a page at a time.
+    Json,
+}
+
+impl RowsFrom {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Page => "rows-page",
+            Self::Json => "rows-json",
+        }
+    }
+}
+
+/// The rows' action that downloads a user's jCard.
+pub const JCARD_ACTION: &str = "grid-jcard";
 
 /// Where the grid keeps its columns as the user arranged them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -156,6 +236,8 @@ impl Default for GridOptions {
             full: true,
             proportions: false,
             kept: KeptIn::Session,
+            icons: ActionIcons::BuiltIn,
+            rows: RowsFrom::Page,
         }
     }
 }
@@ -169,7 +251,11 @@ impl GridOptions {
     /// How the grid's rows are read.
     pub fn reading(&self) -> Reading {
         let reading = Reading::new().per_page(PER_PAGE).sortable(SORTABLE);
-        if self.infinite { reading.infinite() } else { reading }
+        if self.infinite && self.rows == RowsFrom::Page {
+            reading.infinite()
+        } else {
+            reading
+        }
     }
 
     /// The body's height, if it has one of its own.
@@ -234,6 +320,13 @@ impl Settings for JsonGrid {
     fn table_mut(&mut self) -> &mut TableState<String> {
         self.users.table_mut()
     }
+
+    fn infinite_chosen(&mut self, cx: &mut EventContext<'_>) {
+        if self.options.infinite && self.options.rows == RowsFrom::Json {
+            self.options.rows = RowsFrom::Page;
+            cx.add("options:rows");
+        }
+    }
 }
 
 impl Framed for View {
@@ -280,9 +373,75 @@ impl DataPage for JsonGridPage {
     fn build(page: &View) -> Box<dyn Component<View>> {
         let options = page.options;
         let share = move |value: f64| options.share(value);
+        let json = options.rows == RowsFrom::Json;
+        let mut users = Crud::new(
+            UserRecords::shared(),
+            InState(lens!(JsonGrid => users)),
+            |page: &View| &page.data().users,
+        )
+        .rows_per_page(PER_PAGE)
+        .floating(|page: &View| page.placement)
+        .with_children(json_grid_view::Users {
+            columns: Columns::new(json_grid_view::users::Columns {
+                number: users_grid::number(share(0.4)),
+                id: users_grid::id(share(0.5)),
+                first_name: users_grid::first_name(share(1.1)),
+                last_name: users_grid::last_name(share(1.1)),
+                born: users_grid::born(share(0.9)),
+                address: users_grid::address(share(2.0)),
+                phones: users_grid::phones(share(2.4)),
+                progress: if json {
+                    users_grid::progress_filled(share(1.2))
+                } else {
+                    users_grid::progress(share(1.2))
+                },
+                home_phone: users_grid::home_phone(share(1.1)),
+                cell_phone: users_grid::cell_phone(share(1.1)),
+                city: users_grid::city(share(1.0)),
+                country: users_grid::country(share(1.0)),
+            }),
+            form: Container::new(json_grid_view::users::Form {
+                first_name: TextField::new(lens!(User => first_name))
+                    .required()
+                    .max_length(MAX_LENGTH),
+                last_name: TextField::new(lens!(User => last_name))
+                    .required()
+                    .max_length(MAX_LENGTH),
+                country: Dropdown::new(lens!(User => country), |_: &User| countries())
+                    .renderer((|code: &String| code.clone(), |code: &String| names::country(code)))
+                    .required(),
+                city: TextField::new(lens!(User => city)).required().max_length(MAX_LENGTH),
+                address: TextField::new(lens!(User => address)).required().max_length(MAX_LENGTH),
+            }),
+        })
+        .in_navigation()
+        .table(move |table| users_grid::grid(table, &options, options.kept.columns()).pushed_rows(progress::TOPIC))
+        .row_action(JCARD_ACTION, |_: &mut View, user: &User, cx| {
+            users_grid::download_jcard("users", user.id, cx);
+        })
+        .on_edit(|page: &mut View, user: &User, cx| {
+            page.shown = Some(user.id);
+            cx.add("details");
+        })
+        .describe(|user: &User| format!("{} {}", user.first_name, user.last_name))
+        .validator(checked);
+        for (action, icon) in options.icons.panel() {
+            users = users.action_icon(action, icon);
+        }
+        if json {
+            users = users.json_rows(|rows| rows.footer(UsersFooter));
+        }
+        let users = users
+            .with_resource(users_grid::JCARD, |params, _: &mut View, _| users_grid::jcard(params))
+            .append_attribute(
+                "class",
+                |page: &View| (page.options.unit == HeightUnit::Parent).then_some("ant-dataview-sized"),
+                " ",
+            );
         Box::new(JsonGridView {
             layout: demo(page.frame.notifications, Demo::shown_by("json_grid.rs")),
             copying: Copying,
+            font_awesome: FontAwesomeStyle,
             options: Form::new(json_grid_view::Options {
                 settings: grid_options::panel(),
                 overlay: Dropdown::new(InState(lens!(JsonGrid => placement)), |_: &View| {
@@ -297,6 +456,25 @@ impl DataPage for JsonGridPage {
                     cx.add("users:edit");
                     cx.add("users:delete");
                 }),
+                icons: grid_options::choice(
+                    InState(lens!(JsonGrid => options.icons)),
+                    ActionIcons::ALL.to_vec(),
+                    |icons: &ActionIcons| icons.name(),
+                )
+                .on_update("change", |_: &mut View, cx: &mut EventContext<'_>| cx.add("users")),
+                rows: grid_options::choice(
+                    InState(lens!(JsonGrid => options.rows)),
+                    vec![RowsFrom::Page, RowsFrom::Json],
+                    |rows: &RowsFrom| rows.name(),
+                )
+                .on_update("change", |page: &mut View, cx: &mut EventContext<'_>| {
+                    if page.options.rows == RowsFrom::Json && page.options.infinite {
+                        page.options.infinite = false;
+                        page.users.table_mut().set_page(0);
+                        cx.add("options:settings:infinite");
+                    }
+                    cx.add("users");
+                }),
             }),
             reset_columns: Link::new(|page: &mut View, cx: &mut EventContext<'_>| {
                 page.options.kept.columns().reset(page.users.table_mut(), cx);
@@ -305,59 +483,7 @@ impl DataPage for JsonGridPage {
             push_rows: Link::new(|page: &mut View, cx: &mut EventContext<'_>| {
                 progress::push_reversed(page.data().users.rows().iter().map(|user| user.id), cx);
             }),
-            users: Crud::new(
-                UserRecords::shared(),
-                InState(lens!(JsonGrid => users)),
-                |page: &View| &page.data().users,
-            )
-            .rows_per_page(PER_PAGE)
-            .floating(|page: &View| page.placement)
-            .with_children(json_grid_view::Users {
-                columns: Columns::new(json_grid_view::users::Columns {
-                    number: users_grid::number(share(0.4)),
-                    id: users_grid::id(share(0.5)),
-                    first_name: users_grid::first_name(share(1.1)),
-                    last_name: users_grid::last_name(share(1.1)),
-                    born: users_grid::born(share(0.9)),
-                    address: users_grid::address(share(2.0)),
-                    phones: users_grid::phones(share(2.4)),
-                    progress: users_grid::progress(share(1.2)),
-                    home_phone: users_grid::home_phone(share(1.1)),
-                    cell_phone: users_grid::cell_phone(share(1.1)),
-                    city: users_grid::city(share(1.0)),
-                    country: users_grid::country(share(1.0)),
-                }),
-                form: Container::new(json_grid_view::users::Form {
-                    first_name: TextField::new(lens!(User => first_name))
-                        .required()
-                        .max_length(MAX_LENGTH),
-                    last_name: TextField::new(lens!(User => last_name))
-                        .required()
-                        .max_length(MAX_LENGTH),
-                    country: Dropdown::new(lens!(User => country), |_: &User| countries())
-                        .renderer((|code: &String| code.clone(), |code: &String| names::country(code)))
-                        .required(),
-                    city: TextField::new(lens!(User => city)).required().max_length(MAX_LENGTH),
-                    address: TextField::new(lens!(User => address)).required().max_length(MAX_LENGTH),
-                }),
-            })
-            .in_navigation()
-            .table(move |table| users_grid::grid(table, &options, options.kept.columns()).pushed_rows(progress::TOPIC))
-            .row_action("grid-jcard", |_: &mut View, user: &User, cx| {
-                users_grid::download_jcard("users", user.id, cx);
-            })
-            .on_edit(|page: &mut View, user: &User, cx| {
-                page.shown = Some(user.id);
-                cx.add("details");
-            })
-            .describe(|user: &User| format!("{} {}", user.first_name, user.last_name))
-            .validator(checked)
-            .with_resource(users_grid::JCARD, |params, _: &mut View, _| users_grid::jcard(params))
-            .append_attribute(
-                "class",
-                |page: &View| (page.options.unit == HeightUnit::Parent).then_some("ant-dataview-sized"),
-                " ",
-            ),
+            users,
             details: user_details::details(|page: &View| page.shown).on_announce(
                 |changed: &Changed<User>, page: &mut View, cx| {
                     match changed {
