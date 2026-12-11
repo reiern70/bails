@@ -213,14 +213,31 @@ const ROWS_SEGMENT: &str = "rows";
 /// The id of the table's search ([`AntiliaTable::search`]), its child.
 const SEARCH_SEGMENT: &str = "search";
 
+/// The start of the ids of the page's own toolbars, the table's children `toolbar0`, `toolbar1`, …
+const TOOLBAR_SEGMENT: &str = "toolbar";
+
 #[bails::template("cells.html")]
 struct CellsView;
 
 /// The element the component of a cell renders in.
 fn cell_markup() -> &'static Markup {
-    <CellsView<()> as bails::Template>::markup()
+    <CellsView<(), ()> as bails::Template>::markup()
         .find("cell")
         .unwrap_or_else(|| panic!("cells.html has no `cell`"))
+}
+
+/// The element the component of a toolbar of the page's own renders in.
+fn toolbar_markup() -> &'static Markup {
+    <CellsView<(), ()> as bails::Template>::markup()
+        .find("toolbar")
+        .unwrap_or_else(|| panic!("cells.html has no `toolbar`"))
+}
+
+/// A toolbar of the page's own.
+struct PageToolbar<S> {
+    id: String,
+    below: bool,
+    component: Box<dyn Component<S>>,
 }
 
 /// What a component built on the table adds to it when it renders it: the CRUD panel its actions (#155).
@@ -704,6 +721,7 @@ pub struct AntiliaTable<S, R, F, C = ()> {
     pushed: Option<Topic>,
     components: CellComponents<S, R>,
     search: Option<Box<dyn Component<S>>>,
+    toolbars: Vec<PageToolbar<S>>,
 }
 
 impl<S: 'static, R: 'static> AntiliaTable<S, R, ()> {
@@ -730,6 +748,7 @@ impl<S: 'static, R: 'static> AntiliaTable<S, R, ()> {
             pushed: None,
             components: Vec::new(),
             search: None,
+            toolbars: Vec::new(),
         }
     }
 }
@@ -768,6 +787,7 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
             pushed: self.pushed,
             components: self.components,
             search: self.search,
+            toolbars: self.toolbars,
         }
     }
 
@@ -995,6 +1015,24 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
         );
         self.navigating.toolbar.retain(|(other, _)| other.name() != name);
         self.navigating.toolbar.push((action, Box::new(handler)));
+        self
+    }
+
+    /// Adds `toolbar` in a row of its own above the headers, below the navigation, the selection bar and the toolbars
+    /// added before it: the table's child `toolbar<n>`, `n` counting the page's toolbars from 0.
+    pub fn top_toolbar(self, toolbar: impl Component<S> + 'static) -> Self {
+        self.page_toolbar(false, Box::new(toolbar))
+    }
+
+    /// Adds `toolbar` in a row of its own below the rows and the footer, above the selection bar and the navigation:
+    /// a child of the table, named as those of [`top_toolbar`](Self::top_toolbar).
+    pub fn bottom_toolbar(self, toolbar: impl Component<S> + 'static) -> Self {
+        self.page_toolbar(true, Box::new(toolbar))
+    }
+
+    fn page_toolbar(mut self, below: bool, component: Box<dyn Component<S>>) -> Self {
+        let id = format!("{TOOLBAR_SEGMENT}{}", self.toolbars.len());
+        self.toolbars.push(PageToolbar { id, below, component });
         self
     }
 
@@ -2068,6 +2106,7 @@ where
         if self.navigating.bar.is_some_and(Place::top) {
             self.write_selection_bar(data, kept, &width, cx)?;
         }
+        self.write_page_toolbars(false, &width, state, cx)?;
         let select_page = cx.text("antilia-table-select-page")?;
         let tools = self.tools(cells, cx)?;
         let named = tools.named;
@@ -2179,7 +2218,8 @@ where
         let footed = cells.iter().any(|cells| cells.footer.is_some());
         let bar = self.navigating.bar.is_some_and(Place::bottom) && self.selection == Selection::Many;
         let below = paged && place.bottom();
-        if !(footed || bar || below) {
+        let own = self.toolbars.iter().any(|toolbar| toolbar.below);
+        if !(footed || own || bar || below) {
             return Ok(());
         }
         out.markup("<tfoot>");
@@ -2207,6 +2247,7 @@ where
             }
             out.markup("</tr>");
         }
+        self.write_page_toolbars(true, &width, state, cx)?;
         if bar {
             self.write_selection_bar(data, kept, &width, cx)?;
         }
@@ -2222,6 +2263,19 @@ where
             self.write_navigation(&shown, "bottom", prefix, state, cx)?;
         }
         cx.out().markup("</tfoot>");
+        Ok(())
+    }
+
+    /// Writes a full-width row for each toolbar of the page's own above the headers, or `below` the rows.
+    fn write_page_toolbars(&self, below: bool, width: &str, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        for toolbar in self.toolbars.iter().filter(|toolbar| toolbar.below == below) {
+            let out = cx.out();
+            out.markup("<tr class=\"ant-data-table-page-toolbar\"><td");
+            out.attribute("colspan", width);
+            out.markup(">");
+            cx.render_child(&toolbar.id, toolbar.component.as_ref(), toolbar_markup(), state)?;
+            cx.out().markup("</td></tr>");
+        }
         Ok(())
     }
 
@@ -2932,8 +2986,9 @@ where
         true
     }
 
-    /// The components of the cells, at `rows:<key>:<column>` ([`component_cells`](Self::component_cells)), and the
-    /// search, at `search` ([`search`](AntiliaTable::search)).
+    /// The components of the cells, at `rows:<key>:<column>` ([`component_cells`](Self::component_cells)), the
+    /// search, at `search` ([`search`](AntiliaTable::search)), and the page's toolbars, at `toolbar<n>`
+    /// ([`top_toolbar`](Self::top_toolbar)).
     fn child<'a>(&'a self, _markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
         match id {
             ROWS_SEGMENT if !self.components.is_empty() => Some(Child::owned(Box::new(CellRows(self)), cell_markup())),
@@ -2941,7 +2996,11 @@ where
                 .search
                 .as_deref()
                 .map(|search| Child::borrowed(search, crud::navigation_search_markup())),
-            _ => None,
+            _ => self
+                .toolbars
+                .iter()
+                .find(|toolbar| toolbar.id == id)
+                .map(|toolbar| Child::borrowed(toolbar.component.as_ref(), toolbar_markup())),
         }
     }
 
@@ -2955,6 +3014,12 @@ where
             visit(
                 SEARCH_SEGMENT,
                 Child::borrowed(search, crud::navigation_search_markup()),
+            )?;
+        }
+        for toolbar in &self.toolbars {
+            visit(
+                &toolbar.id,
+                Child::borrowed(toolbar.component.as_ref(), toolbar_markup()),
             )?;
         }
         if self.components.is_empty() {
