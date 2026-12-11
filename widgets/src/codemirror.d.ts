@@ -10,6 +10,8 @@ declare module 'codemirror' {
 	interface Range {
 		anchor: number;
 		head: number;
+		from: number;
+		to: number;
 	}
 
 	class EditorSelection {
@@ -17,6 +19,7 @@ declare module 'codemirror' {
 		static range(anchor: number, head: number): unknown;
 		readonly ranges: readonly Range[];
 		readonly mainIndex: number;
+		readonly main: Range;
 	}
 
 	class EditorState {
@@ -28,7 +31,19 @@ declare module 'codemirror' {
 		static transactionFilter: Facet<(transaction: never) => unknown>;
 		readonly doc: Text;
 		readonly selection: EditorSelection;
+		readonly readOnly: boolean;
+		facet<T>(facet: Facet<T>): readonly T[];
+		replaceSelection(text: string): TransactionSpec;
+		update(...specs: TransactionSpec[]): Transaction;
 	}
+
+	type TransactionSpec = { scrollIntoView?: boolean; userEvent?: string };
+
+	interface Transaction {
+		readonly docChanged: boolean;
+	}
+
+	type InputHandler = (view: EditorView, from: number, to: number, text: string, insert: () => Transaction) => boolean;
 
 	interface Text {
 		readonly length: number;
@@ -75,6 +90,8 @@ declare module 'codemirror' {
 		static contentAttributes: Facet<Record<string, string>>;
 		static updateListener: Facet<(update: never) => void>;
 		static editable: Facet<boolean>;
+		static inputHandler: Facet<InputHandler>;
+		static domEventHandlers(handlers: { beforeinput?: (event: InputEvent, view: EditorView) => boolean }): Extension;
 		static lineWrapping: Extension;
 		static scrollIntoView(position: number, options?: { y?: 'nearest' | 'start' | 'end' | 'center' }): unknown;
 		readonly dom: HTMLElement;
@@ -82,6 +99,7 @@ declare module 'codemirror' {
 		readonly state: EditorState;
 		readonly documentTop: number;
 		dispatch(spec: { effects?: unknown; selection?: { anchor: number; head?: number }; scrollIntoView?: boolean }): void;
+		dispatch(transaction: Transaction): void;
 		lineBlockAtHeight(height: number): { readonly from: number; readonly top: number };
 		coordsAtPos(position: number): { readonly top: number; readonly bottom: number } | null;
 		focus(): void;

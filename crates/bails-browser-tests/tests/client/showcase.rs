@@ -2519,9 +2519,15 @@ async fn the_code_editor_highlights_its_languages_and_the_pages_own_and_the_serv
     .await;
     tab.wait_for(&code_heard("The server heard you entered Order.java."))
         .await;
+    // Typed over a selection starting in a highlighted token: no style-src-attr violation (#552), and a bracket wraps it.
     tab.press_ctrl("a").await;
-    // Typing over the selection would report a style-src-attr violation in Chrome (#552): deleted first.
-    tab.press("Backspace").await;
+    tab.press("(").await;
+    tab.wait_for(&format!(
+        "{CODE_EDITOR}.querySelector('textarea').value.startsWith('(package ') && \
+         {CODE_EDITOR}.querySelector('textarea').value.endsWith('}}\\n)')"
+    ))
+    .await;
+    tab.press_ctrl("a").await;
     tab.type_text("class A {}").await;
     tab.press("Enter").await;
     tab.type_text("class B {}").await;
