@@ -1,4 +1,4 @@
-/* The browser side of the widgets of antilia-widgets, built from widgets/src/tabs.ts and the modules of @antilia/rendered in widgets/vendor/antilia-rendered-v11.0.0-RC34.tgz by widgets/scripts/build.mjs. Apache-2.0. */
+/* The browser side of the widgets of antilia-widgets, built from widgets/src/tabs.ts and the modules of @antilia/rendered in widgets/vendor/antilia-rendered-v11.0.0-RC35.tgz by widgets/scripts/build.mjs. Apache-2.0. */
 const{bailsAdapter}=(()=>{var CALL_NAME=/^[a-z][a-z0-9.-]*$/;var noServer=Object.freeze({name:"none",fire:()=>false,takes:()=>false,onNodeAdded:()=>()=>void 0,onNodeRemoving:()=>()=>void 0,onCall:()=>()=>void 0,register:(name)=>{checkCallName(name);return()=>void 0;},resourceUrl:()=>null,token:()=>null,headers:()=>Object.freeze({})});var EVENT=/^[a-z][a-z0-9-]*$/;function fieldsOf(fields={}){const list=[];for(const[name,value]of Object.entries(fields)){const values=Array.isArray(value)?value:[value];for(const each of values){if(each!==null&&each!==void 0){list.push({name,value:String(each)});}}}
 return list;}
 function routeOf(element,prefix,event){return EVENT.test(event)?element.closest(`[${prefix}${event}]`):null;}
@@ -33,6 +33,8 @@ return false;}
 function modifiedIn(part){const marks=[part,...Array.from(part.querySelectorAll(`[${MODIFIED_ATTRIBUTE}]`))];if(marks.some((mark2)=>["","true"].includes(mark2.getAttribute(MODIFIED_ATTRIBUTE)??"false")&&regionOf(mark2===part?null:mark2.parentElement,part)!=="false")){return true;}
 const fields=Array.from(part.querySelectorAll(FIELDS));return fields.some((field)=>regionOf(field,part)!=="false"&&changed(field));}
 var HOST="data-antilia-tabs";var SELECT="select";var CLOSE="close";var CLOSING="closing";var LIST="antilia-tabs-list";var TAB="antilia-tab";var BUTTON="antilia-tab-button";var PANELS="antilia-tabs-panels";var PANEL="antilia-tabs-panel";var OVERFLOW="antilia-tabs-overflow";var OVERFLOW_BUTTON="antilia-tabs-overflow-button";var SUBMENU="antilia-menu-submenu";var ENTRY="antilia-menu-submenu-link";var ACTIONS="antilia-tab-actions";var CLOSER="antilia-tab-close";var MARK="antilia-tab-mark";var ENTRY_MARK="antilia-tabs-overflow-mark";var MODIFIED="antilia-tab-modified";var ON_REQUEST="data-close-on-request";var CONTROLS=`:scope > .${ACTIONS} :is(button, a, input, select, textarea, [tabindex]), :scope > .${CLOSER}`;var CURRENT_CLASSES="data-current-classes";var LOAD="data-load";var MENU_X="--antilia-menu-x";var MENU_Y="--antilia-menu-y";var MENU_MAX_HEIGHT="--antilia-menu-max-height";var MARGIN=4;var choosing=new WeakMap();var taken=new WeakSet();var started=new WeakMap();function rootOf(node){return node instanceof Element?node.closest(`[${HOST}]`):null;}
+function nowOf(root){if(root.isConnected){return root;}
+const now=root.id===""?null:root.ownerDocument.getElementById(root.id);return now?.hasAttribute(HOST)?now:null;}
 function listOf(root){return root.querySelector(`:scope > .${LIST}`);}
 function linksOf(root){return Array.from(root.querySelectorAll(`:scope > .${LIST} > .${TAB} > a.${BUTTON}`));}
 function openLinksOf(root){return linksOf(root).filter((link)=>!link.parentElement?.hidden);}
@@ -53,16 +55,20 @@ const container=menuOf(root)?.container;const end=container&&!container.hidden?c
 function choose(page,root,key,focus,from=shownOf(root)){const link=linkOf(root,key);if(!link){return;}
 if(focus){link.focus({preventScroll:true});}
 reveal(page,root,link);if(key===from){return;}
-show(root,key);const panel=panelOf(link);if(panel?.hasAttribute(LOAD)){panel.setAttribute("aria-busy","true");}
-const state=choosing.get(root)??{pending:0,back:from,refused:false};if(state.pending===0){state.back=from;state.refused=false;}
-state.pending+=1;choosing.set(root,state);if(!page.adapter.fire(root,SELECT,{tab:key,from})){state.pending-=1;state.refused=true;settle(page,root,state);}}
-function settle(page,root,state){if(state.pending>0||!state.refused){return;}
+showLoading(root,link);const state=choosing.get(root)??{pending:0,back:from,refused:false,last:key};if(state.pending===0){state.back=from;state.refused=false;}
+state.pending+=1;state.last=key;choosing.set(root,state);page.waiting.add(root);if(!page.adapter.fire(root,SELECT,{tab:key,from})){state.pending-=1;state.refused=true;settle(page,root,state);}}
+function showLoading(root,link){show(root,keyOf(link));const panel=panelOf(link);if(panel?.hasAttribute(LOAD)){panel.setAttribute("aria-busy","true");}}
+function keepChosen(page){for(const root of page.waiting){const state=choosing.get(root);const now=nowOf(root);if(!state||state.pending===0||!now){page.waiting.delete(root);continue;}
+const link=linkOf(now,state.last);if(link&&!link.parentElement?.hidden&&shownOf(now)!==state.last){showLoading(now,link);}}}
+function settle(page,chooser,state){if(state.pending>0){return;}
+page.waiting.delete(chooser);const root=nowOf(chooser);if(!state.refused||!root){return;}
 state.refused=false;const active=root.ownerDocument.activeElement;const refused=linksOf(root).find((link)=>link===active);const menu=menuOf(root);const inMenu=menu!==null&&menu.container.contains(active);for(const panel of panelsOf(root)){panel.removeAttribute("aria-busy");}
 const back=linkOf(root,state.back);if(back?back.parentElement?.hidden:state.back!==""){return;}
 show(root,state.back);if(back){if(refused||inMenu){back.focus({preventScroll:true});}
 reveal(page,root,back);}}
 function callingOf(call,event){return call.event===event&&call.element instanceof HTMLElement&&call.element.hasAttribute(HOST)?call.element:null;}
-function onCall(page,call,phase){const closed=callingOf(call,CLOSE);if(closed){if(phase==="success"){taken.add(call);}else if(phase==="done"&&!taken.has(call)){reopen(page,closed,String(call.fields.tab??""));}
+function onCall(page,call,phase){onTabsCall(page,call,phase);if(phase!=="start"){keepChosen(page);}}
+function onTabsCall(page,call,phase){const closed=callingOf(call,CLOSE);if(closed){if(phase==="success"){taken.add(call);}else if(phase==="done"&&!taken.has(call)){reopen(page,closed,String(call.fields.tab??""));}
 return;}
 const root=callingOf(call,SELECT);const state=root?choosing.get(root):void 0;if(!root||!state){return;}
 if(phase==="success"){taken.add(call);const tab=call.fields.tab;state.back=tab===void 0||tab===null?"":String(tab);}else if(phase==="done"){state.pending=Math.max(0,state.pending-1);if(!taken.has(call)){state.refused=true;}
@@ -131,7 +137,7 @@ const down=vertical(root);const rtl=!down&&page.view.getComputedStyle(target).di
 const link=links[to];if(!link){return;}
 event.preventDefault();if(page.adapter.takes(root,SELECT)){choose(page,root,keyOf(link),true);}else{link.focus();}}
 function startTabs(adapter,document=window.document){const running=started.get(document);if(running){return running;}
-const view=document.defaultView??window;const page={adapter,view,open:null,looked:new Set(),looking:false,sizes:null};if(typeof view.ResizeObserver==="function"){page.sizes=new view.ResizeObserver((entries)=>{for(const entry of entries){const root=rootOf(entry.target);if(root){look(page,root);}}});}
+const view=document.defaultView??window;const page={adapter,view,open:null,looked:new Set(),looking:false,sizes:null,waiting:new Set()};if(typeof view.ResizeObserver==="function"){page.sizes=new view.ResizeObserver((entries)=>{for(const entry of entries){const root=rootOf(entry.target);if(root){look(page,root);}}});}
 const listening=new AbortController();const options={signal:listening.signal};document.addEventListener("click",(event)=>onClick(page,event),options);document.addEventListener("keydown",(event)=>onKey(page,event),options);document.addEventListener("auxclick",(event)=>{const closable=closableOf(event);if(closable&&!event.defaultPrevented){event.preventDefault();close(page,closable.root,closable.link);}},options);document.addEventListener("mousedown",(event)=>{if(closableOf(event)){event.preventDefault();}},options);document.addEventListener("input",onEdit,options);document.addEventListener("change",onEdit,options);view.addEventListener("scroll",(event)=>{if(page.open&&!(event.target instanceof Node&&page.open.menu.contains(event.target))){closeMenu(page,false);}},{capture:true,signal:listening.signal});view.addEventListener("resize",()=>closeMenu(page,false),options);const unsubscribe=[adapter.onCall((call,phase)=>onCall(page,call,phase)),adapter.onNodeAdded((element)=>added(page,element)),adapter.onNodeRemoving((element)=>removing(page,element))];for(const root of document.querySelectorAll(`[${HOST}]`)){start(page,root);}
 const stop=()=>{if(started.get(document)===stop){started.delete(document);listening.abort();page.sizes?.disconnect();unsubscribe.forEach((each)=>each());}};started.set(document,stop);return stop;}
 return{startTabs};})();startTabs(bailsAdapter());

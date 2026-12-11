@@ -127,7 +127,8 @@
 //! - shows the panel of a tab clicked at once, and sends the event `select`; a lazy tab's panel is `aria-busy` until
 //!   the answer brings it. When the server refuses the tab (a tab it no longer shows, answered 404, or a page whose
 //!   state expired, which loads again), the tab shown before is chosen again, its panel shown, and the focus, on the
-//!   tab refused, goes back to it;
+//!   tab refused, goes back to it. While the select waits behind an event sent before it, whose answer draws the tabs
+//!   as the server had them, the tab clicked stays shown (#484);
 //! - moves between the tabs with the arrow keys of their orientation, and Home and End, choosing the tab the focus
 //!   goes to, as the WAI-ARIA tabs pattern does with automatic activation;
 //! - shows the button of the menu of all tabs while the tabs overflow their list, and opens the menu by it, with the
