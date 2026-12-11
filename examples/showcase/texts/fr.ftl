@@ -1014,6 +1014,7 @@ grid-home-phone = Téléphone fixe
 grid-cell-phone = Portable
 grid-city = Ville
 grid-country = Pays
+grid-selected-user = Utilisateur sélectionné
 grid-reset-columns = Réinitialiser les colonnes
 grid-progress = Progression
 grid-push-rows = Envoyer les lignes de cette page dans l'ordre inverse

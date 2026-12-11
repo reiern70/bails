@@ -16,6 +16,7 @@ use crate::frame::{Frame, Framed, demo, text, text_with};
 use crate::grid_options::{self, Settings};
 use crate::json_grid::{GridOptions, HeightUnit, PER_PAGE, SORTABLE, checked};
 use crate::names;
+use crate::user_details;
 use crate::users::{MAX_LENGTH, User, UserRecords, UsersFooter, countries};
 use crate::users_grid;
 
@@ -98,6 +99,7 @@ impl BeanGrid {
     fn gone(cx: &mut EventContext<'_>) {
         cx.warning(text("grid-gone"));
         cx.add("grid");
+        cx.add("details");
         cx.add("notifications");
     }
 
@@ -158,6 +160,7 @@ impl BeanGrid {
             Some(key) => {
                 cx.info(text_with(key, &Args::new().with("name", name)));
                 cx.add("grid");
+                cx.add("details");
                 cx.add("notifications");
             }
             None => Self::gone(cx),
@@ -173,6 +176,7 @@ impl BeanGrid {
             Written::Done => {
                 cx.info(text_with("grid-deleted", &Args::new().with("name", name)));
                 cx.add("grid");
+                cx.add("details");
                 cx.add("notifications");
             }
             Written::Changed => {
@@ -335,6 +339,7 @@ impl DataPage for BeanGridPage {
                 cancel: Link::new(|page: &mut View, cx| page.keep(cx)),
                 confirm: Link::new(|page: &mut View, cx| page.delete(cx)),
             }),
+            details: user_details::details(|page: &View| &page.users),
         })
     }
 }

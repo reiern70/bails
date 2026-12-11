@@ -1011,6 +1011,7 @@ grid-home-phone = Telefon privat
 grid-cell-phone = Mobiltelefon
 grid-city = Stadt
 grid-country = Land
+grid-selected-user = Ausgewählter Benutzer
 grid-reset-columns = Spalten zurücksetzen
 grid-progress = Fortschritt
 grid-push-rows = Die Zeilen dieser Seite in umgekehrter Reihenfolge senden
