@@ -108,7 +108,7 @@ pub(super) const CLEAR: Icon = Icon::svg(
      M9 7V4h6v3 M6 7l1 13h10l1-13 M10 11v6 M14 11v6\"></path></svg>",
 );
 
-/// The handler of a change of a table's selection.
+/// The handler of a change the user made to a table.
 pub(super) type TableHandler<S> = dyn Fn(&mut S, &mut EventContext<'_>) + Send + Sync;
 
 /// The handler of an action of the whole table, which may wait for what it does.
@@ -130,6 +130,9 @@ pub(super) struct Navigating<S> {
     /// Whether the navigation shows the links of the pages around the one shown.
     pub(super) numbers: bool,
     pub(super) on_selection: Option<Box<TableHandler<S>>>,
+    pub(super) on_navigation: Option<Box<TableHandler<S>>>,
+    pub(super) on_columns: Option<Box<TableHandler<S>>>,
+    pub(super) on_columns_resized: Option<Box<TableHandler<S>>>,
     pub(super) height: Option<BodyHeight>,
 }
 
@@ -144,6 +147,9 @@ impl<S> Default for Navigating<S> {
             bar: None,
             numbers: false,
             on_selection: None,
+            on_navigation: None,
+            on_columns: None,
+            on_columns_resized: None,
             height: None,
         }
     }

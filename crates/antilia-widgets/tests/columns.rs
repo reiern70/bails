@@ -10,7 +10,10 @@ use antilia_widgets::table::{
     SHOW_COLUMNS_ACTION, Selection, SessionColumnStore, TableData, TableState,
 };
 use bails::data::MemoryRecords;
-use bails::{App, Component, DataPage, InState, Keyed, Link, Loaded, Mode, PageContext, Result, Texts, lens, template};
+use bails::{
+    App, Component, ComponentExt, DataPage, InState, Keyed, Label, Link, Loaded, Mode, PageContext, Result, Texts,
+    lens, template,
+};
 use bails_test::{StatusCode, Tester};
 use scraper::{Html, Selector};
 use serde::{Deserialize, Serialize};
@@ -57,6 +60,7 @@ struct ArrangedView;
 #[derive(Serialize, Deserialize)]
 struct Shown {
     people: TableState<String>,
+    heard: String,
 }
 
 struct Data {
@@ -77,6 +81,7 @@ impl<const FIT: bool> DataPage for ArrangedPage<FIT> {
     async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shown> {
         Ok(Shown {
             people: TableState::default(),
+            heard: String::new(),
         })
     }
 
@@ -115,9 +120,20 @@ impl<const FIT: bool> DataPage for ArrangedPage<FIT> {
             .movable_columns()
             .resizable_columns(Some(if FIT { Resizing::Fit } else { Resizing::Stretch }))
             .full_width(FIT)
-            .keep_columns(kept());
+            .keep_columns(kept())
+            .on_columns(|page: &mut View, cx| {
+                let columns = page.people.columns().cloned().unwrap_or_default();
+                page.heard = format!("chosen {:?} {:?}", columns.hidden.unwrap_or_default(), columns.order);
+                cx.add("heard");
+            })
+            .on_columns_resized(|page: &mut View, cx| {
+                let columns = page.people.columns().cloned().unwrap_or_default();
+                page.heard = format!("resized {:?}", columns.widths);
+                cx.add("heard");
+            });
         Box::new(ArrangedView {
             people: table,
+            heard: Label::new(InState(lens!(Shown => heard))).with_markup_id(),
             reset: Link::new(|page: &mut View, cx| {
                 kept().reset(&mut page.people, cx);
                 cx.add("people");
@@ -286,6 +302,8 @@ async fn the_chooser_shows_the_columns_chosen_and_hides_the_others_it_offers() {
         act(&mut tester, SHOW_COLUMNS_ACTION, "city,name,nobody").await,
         StatusCode::OK
     );
+    tester.assert_updated("heard");
+    tester.assert_contains("chosen [&quot;email&quot;] []");
     tester.reload().await;
 
     assert_eq!(headers(&tester), ["_selection", "id", "name", "city"]);
@@ -310,6 +328,7 @@ async fn a_column_moves_among_those_that_move_and_the_others_keep_their_places()
     tester.reload().await;
     assert_eq!(headers(&tester), ["_selection", "id", "email", "name"]);
     assert_eq!(first_row(&tester)[1..], ["1", "ana@example.org", "Ana"]);
+    tester.assert_contains("chosen []");
 
     for refused in ["0,2", "1,0", "1,2", "2,9", "two,one", "2"] {
         assert_eq!(
@@ -329,6 +348,8 @@ async fn the_widths_the_columns_were_resized_to_size_them_stretching_the_table()
 
     let value = "_selection:40,id:60,name:200.4,email:180";
     assert_eq!(act(&mut tester, RESIZE_COLUMNS_ACTION, value).await, StatusCode::OK);
+    tester.assert_updated("heard");
+    tester.assert_contains("resized {");
     tester.reload().await;
     assert_eq!(widths(&tester), ["40px", "60px", "200px", "180px", "48px"]);
     let html = Html::parse_document(tester.html());
