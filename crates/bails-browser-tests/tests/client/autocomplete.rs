@@ -14,13 +14,13 @@
 use std::time::Duration;
 
 use antilia_widgets::{
-    Autocomplete, Chips, ChoiceProvider, Dialog, DialogState, Dropdown, FindAutocomplete, MultiAutocomplete,
-    SearchAutocomplete, WidgetTextsExt, WidgetsExt,
+    Autocomplete, AutocompleteAction, Chips, ChoiceProvider, Dialog, DialogState, Dropdown, FindAutocomplete,
+    MultiAutocomplete, SearchAutocomplete, WidgetTextsExt, WidgetsExt,
 };
 use axum::Router;
 use bails::{
     App, BoxFuture, Button, Component, ComponentExt, Error, ErrorKind, EventContext, ExpiredPages, Form, Label, Link,
-    Mode, Page, PageContext, Result, Texts, lens, template,
+    Mode, Page, PageContext, Result, Texts, TrustedHtml, lens, template,
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id, by_path, eventually};
@@ -211,6 +211,7 @@ struct OptionsView;
 struct Order {
     every: Option<Person>,
     query: String,
+    contact: Option<Person>,
     said: String,
 }
 
@@ -242,6 +243,18 @@ impl Page for OptionsPage {
                     },
                 ),
                 query: SearchAutocomplete::new(lens!(Order => query), People),
+                contact: Autocomplete::new(lens!(Order => contact), People)
+                    .row(TrustedHtml::trust("{{@labelMatch}} <small>#{{@id}}</small>"))
+                    .action(AutocompleteAction::new("mail", TrustedHtml::trust("✉")).label("Write to {0}"))
+                    .action(
+                        AutocompleteAction::new("info", TrustedHtml::trust("ⓘ"))
+                            .label("About {0}")
+                            .tooltip(TrustedHtml::trust("<b>{{@label}}</b> is number {{@index}}")),
+                    )
+                    .on_action(|order: &mut Order, action: &str, person, cx: &mut EventContext<'_>| {
+                        order.said = format!("{action} {}", person.name);
+                        cx.add("said");
+                    }),
                 send: Button::new(|order: &mut Order, _| {
                     order.said = format!("sent {} / {}", name(order.every.as_ref()), order.query);
                 }),
@@ -255,6 +268,17 @@ struct ContractView;
 
 /// The customers of the contract's fixtures, whose names hold what was typed; `sl` takes a while.
 struct Customers;
+
+/// The customers' cities, in the order of their ids.
+const CITIES: [&str; 7] = [
+    "Panamá",
+    "Colón",
+    "David",
+    "Chitré",
+    "Santiago",
+    "Penonomé",
+    "Aguadulce",
+];
 
 /// The customers' names, their ids from 1.
 const CUSTOMERS: [&str; 7] = [
@@ -304,6 +328,14 @@ impl<S: Sync> ChoiceProvider<S> for Customers {
     fn choice<'a>(&'a self, _key: &'a str, _state: &'a S, _cx: &'a PageContext<'_>) -> BoxFuture<'a, Option<Person>> {
         Box::pin(async move { None })
     }
+
+    fn field(&self, person: &Person, name: &str) -> Option<String> {
+        match name {
+            "city" => CITIES.get(person.id as usize - 1).map(|city| (*city).to_owned()),
+            "email" => Some(format!("customer{}@example.com", person.id)),
+            _ => None,
+        }
+    }
 }
 
 /// The choices of the auto-completes of the contract's fixtures.
@@ -312,6 +344,7 @@ struct Copies {
     customer: Option<Person>,
     tags: Vec<String>,
     query: String,
+    contact: Option<Person>,
 }
 
 /// A page whose auto-completes have the values of the contract's fixtures.
@@ -336,6 +369,14 @@ impl Page for ContractPage {
                 tags: Chips::new(lens!(Copies => tags))
                     .suggestions(|_: &Copies| ["rust", "wicket", "Café & <tea>", "Ánimo"].map(str::to_owned).to_vec()),
                 query: SearchAutocomplete::new(lens!(Copies => query), Customers),
+                contact: Autocomplete::new(lens!(Copies => contact), Customers)
+                    .row(TrustedHtml::trust("{{@labelMatch}} <small>{{city}}</small>"))
+                    .action(
+                        AutocompleteAction::new("info", TrustedHtml::trust("ⓘ"))
+                            .label("About {0}")
+                            .tooltip(TrustedHtml::trust("<strong>{{@label}}</strong> {{email}}")),
+                    )
+                    .action(AutocompleteAction::new("mail", TrustedHtml::trust("✉")).label("Write to {0}")),
             }),
         })
     }
@@ -1264,8 +1305,9 @@ async fn without_scripts_the_input_is_the_field_the_form_sends() {
 async fn unplaced(tab: &Tab) -> String {
     tab.eval(
         "(() => { const page = document.documentElement.cloneNode(true); \
-         for (const each of page.querySelectorAll('.antilia-autocomplete-menu, .antilia-autocomplete-list')) \
-         { each.removeAttribute('style'); } \
+         for (const each of page.querySelectorAll('.antilia-autocomplete-menu, .antilia-autocomplete-list, \
+         .antilia-autocomplete-tooltip')) { each.removeAttribute('style'); \
+         each.classList.remove('antilia-autocomplete-tooltip-below'); } \
          for (const track of page.querySelectorAll('.antilia-scrollbar-track')) { track.remove(); } \
          for (const wrapper of page.querySelectorAll('.antilia-scrollbar')) \
          { wrapper.removeAttribute('style'); wrapper.classList.remove('antilia-scrollbar--both'); } \
@@ -1350,5 +1392,63 @@ async fn the_states_the_module_leaves_keep_the_contract_of_advanced_widgets() {
         Vec::<String>::new(),
         "{html}"
     );
+
+    // The row of each choice, with its fields and its actions, and the tooltip of the active one, F1 shows.
+    tab.click("#contact-control-text").await;
+    tab.type_text("an").await;
+    tab.wait_for("document.querySelectorAll('#contact-control-list [role=\"option\"]').length === 5")
+        .await;
+    let html = unplaced(&tab).await;
+    assert_eq!(
+        check("templated-open", "templated-open.html", &html, "#contact"),
+        Vec::<String>::new(),
+        "{html}"
+    );
+    tab.press("F1").await;
+    tab.wait_for("!document.getElementById('contact-control-tooltip').hidden")
+        .await;
+    let html = unplaced(&tab).await;
+    assert_eq!(
+        check("tooltip", "tooltip.html", &html, "#contact"),
+        Vec::<String>::new(),
+        "{html}"
+    );
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn an_action_tells_the_server_its_row_and_one_with_a_tooltip_shows_it() {
+    let server = serve(&Forgetful::default()).await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/autocomplete-options")).await;
+    started(&tab).await;
+    let tooltip = format!("{}.querySelector('[role=\"tooltip\"]')", menu("form:contact"));
+
+    tab.click(&by_id(&text("form:contact"))).await;
+    tab.type_text("vega").await;
+    showing(&tab, "form:contact", &["Diana Vega #3✉ⓘ"]).await;
+    let mail = format!("{} [data-action=\"mail\"]", by_id(&option("form:contact", 0)));
+    assert_eq!(
+        tab.eval::<String>(&format!("document.querySelector({mail:?}).getAttribute('aria-label')"))
+            .await,
+        "Write to Diana Vega"
+    );
+
+    // F1 toggles the tooltip of the active row, the action's template filled with its fields.
+    tab.press("ArrowDown").await;
+    tab.press("F1").await;
+    tab.wait_for(&format!("!{tooltip}.hidden")).await;
+    assert_eq!(
+        tab.eval::<String>(&format!("{tooltip}.innerHTML")).await,
+        "<b>Diana Vega</b> is number 0"
+    );
+    tab.press("F1").await;
+    tab.wait_for(&format!("{tooltip}.hidden")).await;
+
+    // A click on an action without a tooltip tells the server, which hands the choice of the row to the handler.
+    tab.click(&mail).await;
+    said(&tab, "mail Diana Vega").await;
+    assert_eq!(sent(&server).last(), Some(&fields(&[("action", "mail"), ("id", "3")])));
     browser.close().await;
 }

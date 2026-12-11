@@ -47,7 +47,7 @@ use bails::form::{Convert, Field, FormPart, ValidationError, Validator};
 use bails::{BoxFuture, Component, Head, Lens, Markup, Model, PageContext, RenderContext, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::autocomplete::{self, ChoiceItem, DEFAULT_MAX_VALUES, Drawing, MAX_TERM, Source};
+use crate::autocomplete::{self, ChoiceItem, DEFAULT_MAX_VALUES, Drawing, MAX_TERM, NO_ROWS, Source};
 use crate::input::{self, Configure};
 
 /// The most characters of a value the chips take: as many as the box to type in takes.
@@ -266,6 +266,7 @@ where
                     label: text,
                 })
                 .collect(),
+            rows: &NO_ROWS,
         };
         autocomplete::draw(markup, &drawing, cx)
     }

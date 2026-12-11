@@ -21,7 +21,8 @@
 //!   has no name, so a form never sends it, and is hidden while an [`Autocomplete`] has its choice;
 //! - the list, empty, hidden while it is closed and a popover while it is open, and its status, which says that it
 //!   searches or found nothing;
-//! - in a `<template>`, the parts the module copies: an option, the mark of a match and a chip.
+//! - in a `<template>`, the parts the module copies: an option, with its [row](Autocomplete::row) and its
+//!   [actions](AutocompleteAction), the mark of a match, a chip and the actions' tooltips.
 //!
 //! The texts are the widgets' (`antilia-autocomplete-…`, #89); [`configure`](Autocomplete::configure) changes them,
 //! from how many characters on it asks for choices and how many the box takes, through the [`AutocompleteOptions`].
@@ -58,17 +59,19 @@
 //! than the most the box takes, [`MAX_TERM`] characters unless [`AutocompleteOptions::max_length`] says fewer, it is
 //! refused as a bad request. The answer is
 //! JSON (`application/json`, `nosniff`), which no cache keeps (`no-store`), of at most
-//! [`max_choices`](Autocomplete::max_choices) choices, whatever the provider found.
+//! [`max_choices`](Autocomplete::max_choices) choices, whatever the provider found, each with the fields its templates
+//! name, `{"id":"7","label":"Ana","fields":{"city":"Panamá"}}`, at most [`MAX_FIELDS`] of [`MAX_FIELD`] characters.
 
 use bails::ajax::EVENT_ATTRIBUTE_PREFIX;
 use bails::form::{Field, FormPart, ValidationError, Validator};
 use bails::resource::Answer;
 use bails::{
     BoxFuture, Component, Error, ErrorKind, Event, EventContext, Head, HtmlWriter, Lens, Markup, PageContext, Params,
-    RenderContext, ResourceContext, Result,
+    RenderContext, ResourceContext, Result, TrustedHtml,
 };
 use http::{HeaderName, HeaderValue};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::future::ready;
 
 use crate::input::{self, Configure, Control};
@@ -115,6 +118,254 @@ const DISABLED_CLASS: &str = "antilia-autocomplete-disabled";
 
 /// The class of the mark around a part of a label that matches what was typed, as Advanced Widgets' has it.
 const MATCH_CLASS: &str = "antilia-autocomplete-match";
+
+/// The class of the option of a row with actions, as Advanced Widgets' has it.
+const HAS_ACTIONS_CLASS: &str = "antilia-autocomplete-has-actions";
+
+/// The class of an action with a tooltip, as Advanced Widgets' has it.
+const INFO_CLASS: &str = "antilia-autocomplete-info";
+
+/// The event the module sends as an action without a tooltip is clicked, with the params `action` and `id`.
+const ACTION_EVENT: &str = "action";
+
+/// The most fields the resource answers for each choice, as the module takes them.
+pub const MAX_FIELDS: usize = 32;
+
+/// The most characters of a field the resource answers, as the module takes them.
+pub const MAX_FIELD: usize = 1000;
+
+/// The fields the module fills itself: the label, and the label with its matches marked.
+const LABEL_FIELDS: [&str; 2] = ["@label", "@labelMatch"];
+
+/// The field of a choice's key.
+const ID_FIELD: &str = "@id";
+
+/// The field of a choice's place in the list, from 0.
+const INDEX_FIELD: &str = "@index";
+
+/// What the panics of a template say the values are.
+const VALUES: &str = "only {{name}} and {{{name}}} are values";
+
+/// Markup whose `{{name}}` and `{{{name}}}` are the fields of a row's choice, as Advanced Widgets' `FieldTemplate`:
+/// each an empty `<span data-antilia-field="name">`, which the module fills with text.
+#[derive(Clone, Debug)]
+struct FieldTemplate {
+    markup: TrustedHtml,
+    fields: Vec<String>,
+}
+
+impl FieldTemplate {
+    /// `template`, `what`'s, compiled; a panic for a value inside a tag, braces it does not read or an `@` of none.
+    fn of(template: &TrustedHtml, what: &str) -> Self {
+        let source = template.as_str();
+        let mut markup = String::with_capacity(source.len() + 64);
+        let mut fields: Vec<String> = Vec::new();
+        let mut in_tag = false;
+        let mut rest = source;
+        while let Some(at) = rest.find("{{") {
+            let before = &rest[..at];
+            in_tag = before.chars().fold(in_tag, |inside, c| match c {
+                '<' => true,
+                '>' => false,
+                _ => inside,
+            });
+            let (open, close) = if rest[at..].starts_with("{{{") {
+                (3, "}}}")
+            } else {
+                (2, "}}")
+            };
+            let after = &rest[at + open..];
+            let Some(end) = after.find(close).filter(|end| is_field_name(after[..*end].trim())) else {
+                panic!("{what} has braces it does not read, as a block of another engine: {VALUES}: {source}");
+            };
+            let name = after[..end].trim();
+            assert!(
+                !name.starts_with('@') || LABEL_FIELDS.contains(&name) || [ID_FIELD, INDEX_FIELD].contains(&name),
+                "{what} names {name}, which is none of @label, @labelMatch, @id and @index: {source}"
+            );
+            assert!(
+                !in_tag,
+                "{what} has the value {name} in a tag: values go in the text of an element, never in an attribute: \
+                 {source}"
+            );
+            markup.push_str(before);
+            markup.push_str("<span data-antilia-field=\"");
+            markup.push_str(name);
+            markup.push_str("\"></span>");
+            if !fields.iter().any(|field| field == name) {
+                fields.push(name.to_owned());
+            }
+            rest = &after[end + close.len()..];
+        }
+        markup.push_str(rest);
+        Self {
+            markup: TrustedHtml::trust(markup),
+            fields,
+        }
+    }
+}
+
+/// Whether `name` is that of a field: ASCII letters, digits, `_`, `$` and `.`, after an `@` or not.
+fn is_field_name(name: &str) -> bool {
+    let name = name.strip_prefix('@').unwrap_or(name);
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '.'))
+}
+
+/// `text` cut to [`MAX_FIELD`] characters.
+fn cut(text: String) -> String {
+    match text.char_indices().nth(MAX_FIELD) {
+        Some((at, _)) => text[..at].to_owned(),
+        None => text,
+    }
+}
+
+/// A button at the end of each row of an auto-complete's list, as Advanced Widgets' `AutocompleteAction`: a click
+/// tells the auto-complete's handler, [`on_action`](Autocomplete::on_action), the action and the row's choice, or shows
+/// the action's [tooltip](Self::tooltip), as F1 does for the active row.
+///
+/// ```
+/// use antilia_widgets::AutocompleteAction;
+/// use bails::TrustedHtml;
+///
+/// let mail = AutocompleteAction::new("mail", TrustedHtml::trust("✉")).label("Write to {0}");
+/// let info = AutocompleteAction::new("info", TrustedHtml::trust("ⓘ"))
+///     .label("About {0}")
+///     .tooltip(TrustedHtml::trust("<strong>{{@label}}</strong> {{email}}"));
+/// ```
+#[derive(Clone, Debug)]
+pub struct AutocompleteAction {
+    name: String,
+    content: FieldTemplate,
+    label: Option<String>,
+    tooltip: Option<FieldTemplate>,
+}
+
+impl AutocompleteAction {
+    /// The action `name`, whose button holds `content`, a template of the row's fields as the
+    /// [row](Autocomplete::row)'s.
+    ///
+    /// # Panics
+    ///
+    /// When `name` is empty or has other than ASCII letters, digits, `-` and `_`, or `content` is no template.
+    pub fn new(name: impl Into<String>, content: TrustedHtml) -> Self {
+        let name = name.into();
+        assert!(
+            !name.is_empty()
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')),
+            "the name of an auto-complete's action is ASCII letters, digits, - and _: {name:?}"
+        );
+        let content = FieldTemplate::of(&content, "an auto-complete's action");
+        Self {
+            name,
+            content,
+            label: None,
+            tooltip: None,
+        }
+    }
+
+    /// The same action, whose button screen readers and its title name `label`, `{0}` standing for the row's label.
+    pub fn label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    /// The same action, which shows `tooltip`, a template of the row's fields, instead of telling the server.
+    ///
+    /// # Panics
+    ///
+    /// When `tooltip` is no template.
+    pub fn tooltip(mut self, tooltip: TrustedHtml) -> Self {
+        self.tooltip = Some(FieldTemplate::of(&tooltip, "an auto-complete's tooltip"));
+        self
+    }
+}
+
+/// The row of an auto-complete's choices and the actions at its end, which its `<template>` holds.
+#[derive(Debug, Default)]
+pub(crate) struct Rows {
+    row: Option<FieldTemplate>,
+    actions: Vec<AutocompleteAction>,
+}
+
+/// The rows of an auto-complete without a row or actions, as chips.
+pub(crate) static NO_ROWS: Rows = Rows {
+    row: None,
+    actions: Vec::new(),
+};
+
+impl Rows {
+    fn set_row(&mut self, row: &TrustedHtml) {
+        self.row = Some(FieldTemplate::of(row, "an auto-complete's row"));
+        self.check();
+    }
+
+    fn add(&mut self, action: AutocompleteAction) {
+        assert!(
+            !self.actions.iter().any(|each| each.name == action.name),
+            "an auto-complete has the action {} already",
+            action.name
+        );
+        self.actions.push(action);
+        self.check();
+    }
+
+    fn check(&self) {
+        assert!(
+            self.sent().len() <= MAX_FIELDS,
+            "an auto-complete's templates name at most {MAX_FIELDS} fields"
+        );
+    }
+
+    /// The names of the fields the resource answers: those of the templates, but the module's own.
+    fn sent(&self) -> Vec<&str> {
+        let templates = self.row.iter().chain(
+            self.actions
+                .iter()
+                .flat_map(|action| std::iter::once(&action.content).chain(&action.tooltip)),
+        );
+        let mut names: Vec<&str> = Vec::new();
+        for name in templates.flat_map(|template| &template.fields) {
+            if !LABEL_FIELDS.contains(&name.as_str()) && !names.contains(&name.as_str()) {
+                names.push(name);
+            }
+        }
+        names
+    }
+
+    /// The actions a click tells the server: those without a tooltip.
+    fn reported(&self) -> impl Iterator<Item = &AutocompleteAction> {
+        self.actions.iter().filter(|action| action.tooltip.is_none())
+    }
+}
+
+/// What an auto-complete does on the server as an action without a tooltip is clicked: nothing for [`NoAction`], else
+/// what the function [`on_action`](Autocomplete::on_action) gives does.
+pub trait OnAction<S, C>: Send + Sync {
+    /// Runs for the action `action` of the row of `choice`.
+    fn act(&self, state: &mut S, action: &str, choice: C, cx: &mut EventContext<'_>);
+}
+
+/// No handler of the actions: a click on one only tells the page, by the `<input>`'s `antilia-autocomplete-action`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NoAction;
+
+impl<S, C> OnAction<S, C> for NoAction {
+    fn act(&self, _state: &mut S, _action: &str, _choice: C, _cx: &mut EventContext<'_>) {}
+}
+
+impl<S, C, F> OnAction<S, C> for F
+where
+    F: Fn(&mut S, &str, C, &mut EventContext<'_>) + Send + Sync,
+{
+    fn act(&self, state: &mut S, action: &str, choice: C, cx: &mut EventContext<'_>) {
+        self(state, action, choice, cx);
+    }
+}
 
 /// Asks for the auto-complete's module, that of the scroll bars of its list, and its style sheets: Advanced Widgets',
 /// the server's among them, which keeps the `<input>` out of sight, and shows it in a browser without script.
@@ -307,6 +558,22 @@ pub trait ChoiceProvider<S: ?Sized>: Send + Sync {
     /// The choice whose key is `key`; `None` when there is none, which the field refuses with `not-a-choice`.
     fn choice<'a>(&'a self, key: &'a str, state: &'a S, cx: &'a PageContext<'_>)
     -> BoxFuture<'a, Option<Self::Choice>>;
+
+    /// The text of the field `name` of `choice`, which a [row](Autocomplete::row) shows as `{{name}}`; `None`, as by
+    /// default, shows nothing.
+    fn field(&self, choice: &Self::Choice, name: &str) -> Option<String> {
+        let _ = (choice, name);
+        None
+    }
+}
+
+/// A choice as the resource answers it: its key, its label, and the fields its templates name.
+#[derive(Serialize)]
+struct Answered {
+    id: String,
+    label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fields: Option<BTreeMap<String, String>>,
 }
 
 /// What both kinds of auto-complete share: their provider, how many choices they show, and their options.
@@ -319,6 +586,7 @@ struct Choices<P> {
     /// Whether a choice sends the form.
     submit: bool,
     configure: Configure<AutocompleteOptions>,
+    rows: Rows,
 }
 
 impl<P> Choices<P> {
@@ -330,6 +598,7 @@ impl<P> Choices<P> {
             required: false,
             submit: false,
             configure: None,
+            rows: Rows::default(),
         }
     }
 
@@ -395,6 +664,7 @@ impl<P> Choices<P> {
             searching: options.searching.unwrap_or_default(),
             remove: options.remove.unwrap_or_default(),
             chosen: options.chosen,
+            rows: &self.rows,
         };
         draw(markup, &drawing, cx)
     }
@@ -454,18 +724,82 @@ impl<P> Choices<P> {
             }
             let options = self.options();
             let term = term(params.get(TERM).unwrap_or_default(), max_length(&options))?;
-            let items: Vec<ChoiceItem> = if term.chars().count() < min_length(&options) as usize {
+            let items: Vec<Answered> = if term.chars().count() < min_length(&options) as usize {
                 Vec::new()
             } else {
                 let page = cx.page_context();
                 let found = self.provider.search(&term, self.max, state, &page).await?;
-                found.iter().take(self.max).map(|choice| self.item(choice)).collect()
+                let names = self.rows.sent();
+                found
+                    .iter()
+                    .take(self.max)
+                    .enumerate()
+                    .map(|(index, choice)| self.answered(choice, index, &names))
+                    .collect()
             };
             Ok(Answer::json(&items)?.cache_control("no-store").header(
                 HeaderName::from_static("x-content-type-options"),
                 HeaderValue::from_static("nosniff"),
             ))
         })
+    }
+
+    /// `choice`, at `index` in the answer, with its fields `names`, each cut to [`MAX_FIELD`] characters.
+    fn answered<S>(&self, choice: &P::Choice, index: usize, names: &[&str]) -> Answered
+    where
+        P: ChoiceProvider<S>,
+    {
+        let id = self.provider.key(choice);
+        let fields = (!names.is_empty()).then(|| {
+            names
+                .iter()
+                .filter_map(|name| {
+                    let text = match *name {
+                        ID_FIELD => Some(id.clone()),
+                        INDEX_FIELD => Some(index.to_string()),
+                        _ => self.provider.field(choice, name),
+                    };
+                    text.map(|text| ((*name).to_owned(), cut(text)))
+                })
+                .collect()
+        });
+        Answered {
+            label: self.provider.label(choice),
+            id,
+            fields,
+        }
+    }
+
+    /// Handles the event [`ACTION_EVENT`]: the action sent, one without a tooltip, and the provider's choice of the
+    /// key sent go to `handler`; another action, or a key of no choice, is a bad request.
+    async fn act<S, A>(&self, event: &Event, handler: &A, state: &mut S, cx: &mut EventContext<'_>) -> Result<()>
+    where
+        S: Send + Sync,
+        P: ChoiceProvider<S>,
+        A: OnAction<S, P::Choice>,
+    {
+        if event.name() != ACTION_EVENT {
+            return Err(Error::new(
+                ErrorKind::NotFound,
+                format!("an auto-complete takes no `{}` events", event.name()),
+            ));
+        }
+        let action: String = cx.param("action")?.unwrap_or_default();
+        if !self.rows.reported().any(|each| each.name == action) {
+            return Err(Error::new(
+                ErrorKind::BadRequest,
+                "this auto-complete has no such action without a tooltip",
+            ));
+        }
+        let key: String = cx.param("id")?.unwrap_or_default();
+        let choice = {
+            let page = cx.page_context();
+            self.provider.choice(&key, &*state, &page).await
+        };
+        let choice = choice.ok_or_else(|| Error::new(ErrorKind::BadRequest, "not-a-choice: the row's key is none"))?;
+        cx.keep_page();
+        handler.act(state, &action, choice, cx);
+        Ok(())
     }
 
     /// The options as [`configure`](Autocomplete::configure) changes the defaults: those of the resource's search.
@@ -529,7 +863,7 @@ pub(crate) enum Source {
 }
 
 /// What the server writes of an auto-complete, or of chips, which are one whose choices are in the page.
-pub(crate) struct Drawing {
+pub(crate) struct Drawing<'a> {
     /// The `<input>`'s name and value: the keys chosen, apart by commas.
     pub(crate) name: String,
     pub(crate) value: String,
@@ -560,11 +894,13 @@ pub(crate) struct Drawing {
     pub(crate) remove: String,
     /// The choices chosen, with their labels.
     pub(crate) chosen: Vec<ChoiceItem>,
+    /// The row of the choices, and the actions at its end.
+    pub(crate) rows: &'a Rows,
 }
 
 /// Writes the auto-complete of `markup`'s `<input>` as `drawing` says: the wrapper, the `<input>`, the field, the list
 /// and the parts the module copies; see the [module](self).
-pub(crate) fn draw(markup: &Markup, drawing: &Drawing, cx: &mut RenderContext<'_>) -> Result<()> {
+pub(crate) fn draw(markup: &Markup, drawing: &Drawing<'_>, cx: &mut RenderContext<'_>) -> Result<()> {
     let look = Look::around(cx);
     let id = cx
         .markup_id(markup)
@@ -632,6 +968,10 @@ pub(crate) fn draw(markup: &Markup, drawing: &Drawing, cx: &mut RenderContext<'_
             cx.set_attribute(format!("{EVENT_ATTRIBUTE_PREFIX}{PICK_EVENT}"), &url);
         }
     }
+    if enabled && drawing.rows.reported().next().is_some() {
+        let url = cx.event_url(ACTION_EVENT);
+        cx.set_attribute(format!("{EVENT_ATTRIBUTE_PREFIX}{ACTION_EVENT}"), &url);
+    }
     cx.open_tag(&WRAPPER);
 
     let control = Control {
@@ -663,7 +1003,7 @@ struct Drawn<'a> {
     /// The id of the `<input>`, which the ids of the other parts start with.
     id: &'a str,
     look: &'a Look,
-    drawing: &'a Drawing,
+    drawing: &'a Drawing<'a>,
     /// The text-field attributes of the template's `<input>`, which the box to type in takes.
     text_attributes: &'a [(&'static str, String)],
     enabled: bool,
@@ -733,6 +1073,25 @@ impl Drawn<'_> {
         out.markup("></div>");
     }
 
+    /// The button of `action` in the row, `data-label` the module names it by.
+    fn action(&self, out: &mut HtmlWriter, action: &AutocompleteAction) {
+        let mut class = self.classes(&[Part::AUTOCOMPLETE_ACTION]);
+        if action.tooltip.is_some() {
+            class.push(' ');
+            class.push_str(INFO_CLASS);
+        }
+        out.markup("<button");
+        out.attribute("class", &class);
+        out.markup(" type=\"button\" tabindex=\"-1\"");
+        out.attribute("data-action", &action.name);
+        if let Some(label) = &action.label {
+            out.attribute("data-label", label);
+        }
+        out.markup(">");
+        out.trusted(&action.content.markup);
+        out.markup("</button>");
+    }
+
     /// The chip of `item`, with an x that takes it out while the auto-complete is enabled; an empty one for the
     /// module to copy without it.
     fn chip(&self, out: &mut HtmlWriter, item: Option<&ChoiceItem>) {
@@ -771,18 +1130,64 @@ impl Drawn<'_> {
         out.attribute("id", &format!("{}-list", self.id));
         out.markup(" role=\"listbox\"></ul></div><div");
         out.attribute("class", &self.classes(&[Part::AUTOCOMPLETE_STATUS]));
-        out.markup(" role=\"status\" hidden></div></div>");
+        out.markup(" role=\"status\" hidden></div>");
+        if self.drawing.rows.actions.iter().any(|action| action.tooltip.is_some()) {
+            out.markup("<div");
+            out.attribute("class", &self.classes(&[Part::AUTOCOMPLETE_TOOLTIP]));
+            out.attribute("id", &format!("{}-tooltip", self.id));
+            out.markup(" role=\"tooltip\" hidden></div>");
+        }
+        out.markup("</div>");
     }
 
-    /// The parts the module copies, in a `<template>`: an option, the mark of a match, and a chip; and the choices
-    /// written into the page, if they are, each the text of an `<li>`, which the module reads, never as markup.
+    /// The parts the module copies, in a `<template>`: an option, with the row and the actions, the mark of a match, a
+    /// chip and the actions' tooltips; and the choices written into the page, if they are, each the text of an `<li>`,
+    /// which the module reads, never as markup.
     fn parts(&self, out: &mut HtmlWriter) {
+        let rows = self.drawing.rows;
+        let mut class = self.classes(&[Part::AUTOCOMPLETE_OPTION]);
+        if !rows.actions.is_empty() {
+            class.push(' ');
+            class.push_str(HAS_ACTIONS_CLASS);
+        }
         out.markup("<template><li");
-        out.attribute("class", &self.classes(&[Part::AUTOCOMPLETE_OPTION]));
-        out.markup(" role=\"option\"></li><mark");
+        out.attribute("class", &class);
+        out.markup(" role=\"option\">");
+        if rows.actions.is_empty() {
+            if let Some(row) = &rows.row {
+                out.trusted(&row.markup);
+            }
+        } else {
+            out.markup("<span");
+            out.attribute("class", &self.classes(&[Part::AUTOCOMPLETE_CONTENT]));
+            out.markup(">");
+            match &rows.row {
+                Some(row) => out.trusted(&row.markup),
+                None if self.drawing.highlight => out.markup("<span data-antilia-field=\"@labelMatch\"></span>"),
+                None => out.markup("<span data-antilia-field=\"@label\"></span>"),
+            }
+            out.markup("</span><span");
+            out.attribute("class", &self.classes(&[Part::AUTOCOMPLETE_ACTIONS]));
+            out.markup(">");
+            for action in &rows.actions {
+                self.action(out, action);
+            }
+            out.markup("</span>");
+        }
+        out.markup("</li><mark");
         out.attribute("class", MATCH_CLASS);
         out.markup("></mark>");
         self.chip(out, None);
+        for action in &rows.actions {
+            if let Some(tooltip) = &action.tooltip {
+                out.markup("<div");
+                out.attribute("class", &self.classes(&[Part::AUTOCOMPLETE_TOOLTIP]));
+                out.attribute("data-action", &action.name);
+                out.markup(">");
+                out.trusted(&tooltip.markup);
+                out.markup("</div>");
+            }
+        }
         if let Source::Written { suggestions, .. } = &self.drawing.source {
             out.markup("<ul data-suggestions>");
             for suggestion in suggestions {
@@ -824,9 +1229,10 @@ impl Drawn<'_> {
 /// # fn of<C: bails::Component<Invoice>>(_: C) {}
 /// # of(customer);
 /// ```
-pub struct Autocomplete<L, P> {
+pub struct Autocomplete<L, P, A = NoAction> {
     lens: L,
     choices: Choices<P>,
+    on_action: A,
 }
 
 impl<L, P> Autocomplete<L, P> {
@@ -835,9 +1241,12 @@ impl<L, P> Autocomplete<L, P> {
         Self {
             lens,
             choices: Choices::new(provider),
+            on_action: NoAction,
         }
     }
+}
 
+impl<L, P, A> Autocomplete<L, P, A> {
     /// The same auto-complete, which refuses no choice.
     pub fn required(mut self) -> Self {
         self.choices.required = true;
@@ -863,13 +1272,83 @@ impl<L, P> Autocomplete<L, P> {
         self.choices.configure = Some(Box::new(configure));
         self
     }
+
+    /// The same auto-complete, whose list shows each choice as `row`: markup whose `{{name}}` or `{{{name}}}` the
+    /// module fills with the text of the choice's field `name`, [`ChoiceProvider::field`]; `@label` is its label,
+    /// `@labelMatch` the label with its matches marked, `@id` its key and `@index` its place in the list.
+    ///
+    /// # Panics
+    ///
+    /// When a value of `row` is inside a tag, `row` has braces it does not read or an `@` name of none, or the
+    /// templates name more than [`MAX_FIELDS`] fields.
+    pub fn row(mut self, row: TrustedHtml) -> Self {
+        self.choices.rows.set_row(&row);
+        self
+    }
+
+    /// The same auto-complete, with `action` at the end of each row.
+    ///
+    /// # Panics
+    ///
+    /// When it has an action of that name already, or the templates name more than [`MAX_FIELDS`] fields.
+    pub fn action(mut self, action: AutocompleteAction) -> Self {
+        self.choices.rows.add(action);
+        self
+    }
+
+    /// The same auto-complete, whose clicks on an action without a tooltip `handler` gets on the server, with the
+    /// action's name and the provider's choice of the row's key; another action, or a key of no choice, is refused as
+    /// a bad request.
+    ///
+    /// ```
+    /// # use bails::{BoxFuture, PageContext, Result};
+    /// # use antilia_widgets::ChoiceProvider;
+    /// # #[derive(Clone)] struct Customer;
+    /// # struct Customers;
+    /// # impl<S: Sync> ChoiceProvider<S> for Customers {
+    /// #     type Choice = Customer;
+    /// #     fn search<'a>(&'a self, _: &'a str, _: usize, _: &'a S, _: &'a PageContext<'_>) -> BoxFuture<'a, Result<Vec<Customer>>> { Box::pin(async { Ok(Vec::new()) }) }
+    /// #     fn key(&self, _: &Customer) -> String { String::new() }
+    /// #     fn label(&self, _: &Customer) -> String { String::new() }
+    /// #     fn choice<'a>(&'a self, _: &'a str, _: &'a S, _: &'a PageContext<'_>) -> BoxFuture<'a, Option<Customer>> { Box::pin(async { None }) }
+    /// # }
+    /// use antilia_widgets::{Autocomplete, AutocompleteAction};
+    /// use bails::{EventContext, TrustedHtml, lens};
+    ///
+    /// struct Invoice {
+    ///     customer: Option<Customer>,
+    ///     written: Vec<Customer>,
+    /// }
+    ///
+    /// let customer = Autocomplete::new(lens!(Invoice => customer), Customers)
+    ///     .row(TrustedHtml::trust("{{@labelMatch}} <small>{{city}}</small>"))
+    ///     .action(AutocompleteAction::new("mail", TrustedHtml::trust("✉")).label("Write to {0}"))
+    ///     .on_action(|invoice: &mut Invoice, _action: &str, customer, cx: &mut EventContext<'_>| {
+    ///         invoice.written.push(customer);
+    ///         cx.add("written");
+    ///     });
+    /// # fn of<C: bails::Component<Invoice>>(_: C) {}
+    /// # of(customer);
+    /// ```
+    pub fn on_action<S, H>(self, handler: H) -> Autocomplete<L, P, H>
+    where
+        P: ChoiceProvider<S>,
+        H: Fn(&mut S, &str, P::Choice, &mut EventContext<'_>) + Send + Sync,
+    {
+        Autocomplete {
+            lens: self.lens,
+            choices: self.choices,
+            on_action: handler,
+        }
+    }
 }
 
-impl<S, L, P> Component<S> for Autocomplete<L, P>
+impl<S, L, P, A> Component<S> for Autocomplete<L, P, A>
 where
     S: Send + Sync,
     L: Lens<S, Target = Option<P::Choice>>,
     P: ChoiceProvider<S>,
+    A: OnAction<S, P::Choice>,
 {
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let current = self.lens.get(state).and_then(Option::as_ref);
@@ -897,16 +1376,26 @@ where
         self.choices.answer(name, params, &*state, cx)
     }
 
+    fn on_event<'a>(
+        &'a self,
+        event: &'a Event,
+        state: &'a mut S,
+        cx: &'a mut EventContext<'_>,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(self.choices.act(event, &self.on_action, state, cx))
+    }
+
     fn form_part(&self) -> Option<FormPart<'_, S>> {
         Some(FormPart::Field(self))
     }
 }
 
-impl<S, L, P> Field<S> for Autocomplete<L, P>
+impl<S, L, P, A> Field<S> for Autocomplete<L, P, A>
 where
     S: Send + Sync,
     L: Lens<S, Target = Option<P::Choice>>,
     P: ChoiceProvider<S>,
+    A: OnAction<S, P::Choice>,
 {
     fn update<'a>(
         &'a self,
@@ -927,9 +1416,10 @@ where
 /// that takes it out.
 ///
 /// [Required](Self::required), it refuses no choice at all.
-pub struct MultiAutocomplete<L, P> {
+pub struct MultiAutocomplete<L, P, A = NoAction> {
     lens: L,
     choices: Choices<P>,
+    on_action: A,
 }
 
 impl<L, P> MultiAutocomplete<L, P> {
@@ -938,9 +1428,12 @@ impl<L, P> MultiAutocomplete<L, P> {
         Self {
             lens,
             choices: Choices::new(provider),
+            on_action: NoAction,
         }
     }
+}
 
+impl<L, P, A> MultiAutocomplete<L, P, A> {
     /// The same auto-complete, which refuses no choice at all.
     pub fn required(mut self) -> Self {
         self.choices.required = true;
@@ -973,13 +1466,49 @@ impl<L, P> MultiAutocomplete<L, P> {
         self.choices.configure = Some(Box::new(configure));
         self
     }
+
+    /// The same auto-complete, whose list shows each choice as `row`, as [`Autocomplete::row`]'s.
+    ///
+    /// # Panics
+    ///
+    /// When a value of `row` is inside a tag, `row` has braces it does not read or an `@` name of none, or the
+    /// templates name more than [`MAX_FIELDS`] fields.
+    pub fn row(mut self, row: TrustedHtml) -> Self {
+        self.choices.rows.set_row(&row);
+        self
+    }
+
+    /// The same auto-complete, with `action` at the end of each row.
+    ///
+    /// # Panics
+    ///
+    /// When it has an action of that name already, or the templates name more than [`MAX_FIELDS`] fields.
+    pub fn action(mut self, action: AutocompleteAction) -> Self {
+        self.choices.rows.add(action);
+        self
+    }
+
+    /// The same auto-complete, whose clicks on an action without a tooltip `handler` gets, as
+    /// [`Autocomplete::on_action`]'s.
+    pub fn on_action<S, H>(self, handler: H) -> MultiAutocomplete<L, P, H>
+    where
+        P: ChoiceProvider<S>,
+        H: Fn(&mut S, &str, P::Choice, &mut EventContext<'_>) + Send + Sync,
+    {
+        MultiAutocomplete {
+            lens: self.lens,
+            choices: self.choices,
+            on_action: handler,
+        }
+    }
 }
 
-impl<S, L, P> Component<S> for MultiAutocomplete<L, P>
+impl<S, L, P, A> Component<S> for MultiAutocomplete<L, P, A>
 where
     S: Send + Sync,
     L: Lens<S, Target = Vec<P::Choice>>,
     P: ChoiceProvider<S>,
+    A: OnAction<S, P::Choice>,
 {
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let current: Vec<&P::Choice> = self
@@ -1009,16 +1538,26 @@ where
         self.choices.answer(name, params, &*state, cx)
     }
 
+    fn on_event<'a>(
+        &'a self,
+        event: &'a Event,
+        state: &'a mut S,
+        cx: &'a mut EventContext<'_>,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(self.choices.act(event, &self.on_action, state, cx))
+    }
+
     fn form_part(&self) -> Option<FormPart<'_, S>> {
         Some(FormPart::Field(self))
     }
 }
 
-impl<S, L, P> Field<S> for MultiAutocomplete<L, P>
+impl<S, L, P, A> Field<S> for MultiAutocomplete<L, P, A>
 where
     S: Send + Sync,
     L: Lens<S, Target = Vec<P::Choice>>,
     P: ChoiceProvider<S>,
+    A: OnAction<S, P::Choice>,
 {
     fn update<'a>(
         &'a self,
@@ -1071,9 +1610,10 @@ const PICK_EVENT: &str = "change";
 /// # fn of<C: bails::Component<Mailing>>(_: C) {}
 /// # of(find);
 /// ```
-pub struct FindAutocomplete<P, H> {
+pub struct FindAutocomplete<P, H, A = NoAction> {
     choices: Choices<P>,
     on_pick: H,
+    on_action: A,
 }
 
 impl<P, H> FindAutocomplete<P, H> {
@@ -1083,9 +1623,12 @@ impl<P, H> FindAutocomplete<P, H> {
         Self {
             choices: Choices::new(provider),
             on_pick,
+            on_action: NoAction,
         }
     }
+}
 
+impl<P, H, A> FindAutocomplete<P, H, A> {
     /// The same find bar, which shows at most `max` choices; 20 by default.
     pub fn max_choices(mut self, max: usize) -> Self {
         self.choices.max = max;
@@ -1097,13 +1640,49 @@ impl<P, H> FindAutocomplete<P, H> {
         self.choices.configure = Some(Box::new(configure));
         self
     }
+
+    /// The same find bar, whose list shows each choice as `row`, as [`Autocomplete::row`]'s.
+    ///
+    /// # Panics
+    ///
+    /// When a value of `row` is inside a tag, `row` has braces it does not read or an `@` name of none, or the
+    /// templates name more than [`MAX_FIELDS`] fields.
+    pub fn row(mut self, row: TrustedHtml) -> Self {
+        self.choices.rows.set_row(&row);
+        self
+    }
+
+    /// The same find bar, with `action` at the end of each row.
+    ///
+    /// # Panics
+    ///
+    /// When it has an action of that name already, or the templates name more than [`MAX_FIELDS`] fields.
+    pub fn action(mut self, action: AutocompleteAction) -> Self {
+        self.choices.rows.add(action);
+        self
+    }
+
+    /// The same find bar, whose clicks on an action without a tooltip `handler` gets, as
+    /// [`Autocomplete::on_action`]'s.
+    pub fn on_action<S, F>(self, handler: F) -> FindAutocomplete<P, H, F>
+    where
+        P: ChoiceProvider<S>,
+        F: Fn(&mut S, &str, P::Choice, &mut EventContext<'_>) + Send + Sync,
+    {
+        FindAutocomplete {
+            choices: self.choices,
+            on_pick: self.on_pick,
+            on_action: handler,
+        }
+    }
 }
 
-impl<S, P, H> Component<S> for FindAutocomplete<P, H>
+impl<S, P, H, A> Component<S> for FindAutocomplete<P, H, A>
 where
     S: Send + Sync,
     P: ChoiceProvider<S>,
     H: Fn(&mut S, P::Choice, &mut EventContext<'_>) + Send + Sync,
+    A: OnAction<S, P::Choice>,
 {
     fn render(&self, markup: &Markup, _state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         self.choices.render(markup, Vec::new(), Kind::Pick, cx)
@@ -1132,10 +1711,7 @@ where
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             if event.name() != PICK_EVENT {
-                return Err(Error::new(
-                    ErrorKind::NotFound,
-                    format!("a FindAutocomplete takes no `{}` events", event.name()),
-                ));
+                return self.choices.act(event, &self.on_action, state, cx).await;
             }
             let sent: Vec<String> = cx.param_values(&cx.field_name())?;
             let keys = input::values_of(&sent, false)
@@ -1194,10 +1770,11 @@ where
 /// # fn of<C: bails::Component<Search>>(_: C) {}
 /// # of(query);
 /// ```
-pub struct SearchAutocomplete<L, P> {
+pub struct SearchAutocomplete<L, P, A = NoAction> {
     lens: L,
     validators: Vec<Box<dyn Validator<String>>>,
     choices: Choices<P>,
+    on_action: A,
 }
 
 impl<L, P> SearchAutocomplete<L, P> {
@@ -1207,9 +1784,12 @@ impl<L, P> SearchAutocomplete<L, P> {
             lens,
             validators: Vec::new(),
             choices: Choices::new(provider),
+            on_action: NoAction,
         }
     }
+}
 
+impl<L, P, A> SearchAutocomplete<L, P, A> {
     /// The same search box, which must not be left empty: `required`.
     pub fn required(mut self) -> Self {
         self.choices.required = true;
@@ -1240,13 +1820,50 @@ impl<L, P> SearchAutocomplete<L, P> {
         self.choices.configure = Some(Box::new(configure));
         self
     }
+
+    /// The same search box, whose list shows each choice as `row`, as [`Autocomplete::row`]'s.
+    ///
+    /// # Panics
+    ///
+    /// When a value of `row` is inside a tag, `row` has braces it does not read or an `@` name of none, or the
+    /// templates name more than [`MAX_FIELDS`] fields.
+    pub fn row(mut self, row: TrustedHtml) -> Self {
+        self.choices.rows.set_row(&row);
+        self
+    }
+
+    /// The same search box, with `action` at the end of each row.
+    ///
+    /// # Panics
+    ///
+    /// When it has an action of that name already, or the templates name more than [`MAX_FIELDS`] fields.
+    pub fn action(mut self, action: AutocompleteAction) -> Self {
+        self.choices.rows.add(action);
+        self
+    }
+
+    /// The same search box, whose clicks on an action without a tooltip `handler` gets, as
+    /// [`Autocomplete::on_action`]'s.
+    pub fn on_action<S, H>(self, handler: H) -> SearchAutocomplete<L, P, H>
+    where
+        P: ChoiceProvider<S>,
+        H: Fn(&mut S, &str, P::Choice, &mut EventContext<'_>) + Send + Sync,
+    {
+        SearchAutocomplete {
+            lens: self.lens,
+            validators: self.validators,
+            choices: self.choices,
+            on_action: handler,
+        }
+    }
 }
 
-impl<S, L, P> Component<S> for SearchAutocomplete<L, P>
+impl<S, L, P, A> Component<S> for SearchAutocomplete<L, P, A>
 where
     S: Send + Sync,
     L: Lens<S, Target = String>,
     P: ChoiceProvider<S>,
+    A: OnAction<S, P::Choice>,
 {
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let text = match cx.input() {
@@ -1271,16 +1888,26 @@ where
         self.choices.answer(name, params, &*state, cx)
     }
 
+    fn on_event<'a>(
+        &'a self,
+        event: &'a Event,
+        state: &'a mut S,
+        cx: &'a mut EventContext<'_>,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(self.choices.act(event, &self.on_action, state, cx))
+    }
+
     fn form_part(&self) -> Option<FormPart<'_, S>> {
         Some(FormPart::Field(self))
     }
 }
 
-impl<S, L, P> Field<S> for SearchAutocomplete<L, P>
+impl<S, L, P, A> Field<S> for SearchAutocomplete<L, P, A>
 where
     S: Send + Sync,
     L: Lens<S, Target = String>,
     P: ChoiceProvider<S>,
+    A: OnAction<S, P::Choice>,
 {
     fn update<'a>(
         &'a self,
