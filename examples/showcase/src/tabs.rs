@@ -3,7 +3,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use antilia_widgets::tabs::{Closing, Design, Loading, Orientation, TabsAt};
-use antilia_widgets::{Dialog, DialogSize, DialogState, Dropdown, Tabs};
+use antilia_widgets::{Dialog, DialogSize, DialogState, Dropdown, Icon, Tabs};
 use bails::{
     Args, Button, CheckBox, Component, ComponentExt, Container, EventContext, Form, Label, Lens, Link, ListView, Page,
     PageContext, Result, TextArea, template,
@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo, text, text_with};
+use crate::icons;
 
 #[template("tabs.html")]
 struct TabsView;
@@ -113,6 +114,8 @@ pub enum Said {
     Closed(String),
     /// It kept the export open, as the export runs.
     Running(String),
+    /// It shared the draft.
+    Shared(String),
 }
 
 /// A document the server saved: its key, and the lines and the words it counted.
@@ -315,13 +318,29 @@ impl Page for TabsPage {
                         drafts: Tabs::new("draft", bails::lens!(TabsDemo => draft))
                             .title(|_: &TabsDemo, key| Some(draft_name(key)))
                             .closing(|_: &TabsDemo, key| key != NOTES, closing)
+                            .icon(|_: &TabsDemo, key| match key {
+                                LETTER => Some(Icon::svg(icons::FILE_LINES)),
+                                EXPORT => Some(Icon::svg(icons::EXPORT)),
+                                _ => Some(Icon::svg(icons::FILE)),
+                            })
+                            .modified(|state: &TabsDemo, key| (key == LETTER && state.letter_changed).then_some(true))
+                            .action(
+                                "draft-share",
+                                Icon::svg(icons::COPY),
+                                |_: &TabsDemo, key| key != EXPORT,
+                                |state: &mut TabsDemo, cx, key| {
+                                    state.said = Some(Said::Shared(key.to_owned()));
+                                    cx.add(CLOSING);
+                                },
+                            )
                             .with_children(tabs_view::cases::documents_case::Drafts {
                                 letter: Container::new(tabs_view::cases::documents_case::drafts::Letter {
                                     form: Form::new(tabs_view::cases::documents_case::drafts::letter::Form {
                                         text: TextArea::new(bails::lens!(TabsDemo => letter))
                                             .max_length(2_000)
-                                            .on_update("change", |state: &mut TabsDemo, _| {
+                                            .on_update("change", |state: &mut TabsDemo, cx| {
                                                 state.letter_changed = true;
+                                                TabsAt::new(DRAFTS).update_list(cx);
                                             }),
                                     }),
                                 })
@@ -350,6 +369,9 @@ impl Page for TabsPage {
                             }
                             Some(Said::Running(tab)) => {
                                 text_with("closing-running", &Args::new().with("tab", draft_name(tab)))
+                            }
+                            Some(Said::Shared(tab)) => {
+                                text_with("closing-shared", &Args::new().with("tab", draft_name(tab)))
                             }
                             None => text("closing-start"),
                         })

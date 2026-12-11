@@ -399,6 +399,9 @@ async fn the_server_adds_inserts_renames_and_closes_tabs_and_what_was_typed_stay
 
     let drafts = "cases:documents_case:drafts";
     let closing = "byPath('cases:documents_case:closing').textContent";
+    tab.click(&format!("{} > .antilia-tab-actions > button", head(drafts, "notes")))
+        .await;
+    tab.wait_for(&format!("{closing} === 'The server shared Notes.'")).await;
     tab.click(&format!("{} > [role=\"tab\"]", head(drafts, "export"))).await;
     tab.click(&by_path(&format!("{drafts}:export:toggle"))).await;
     tab.wait_for(&format!(

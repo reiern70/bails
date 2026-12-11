@@ -12,7 +12,7 @@ mod markup_contract;
 use std::collections::BTreeSet;
 
 use antilia_widgets::tabs::{Design, Orientation};
-use antilia_widgets::{Look, LookExt, Tabs, WidgetTextsExt, WidgetsExt};
+use antilia_widgets::{Icon, Look, LookExt, Tabs, WidgetTextsExt, WidgetsExt};
 use bails::{
     App, AppBuilder, Component, ComponentExt, Container, Label, Link, Markup, Mode, Page, PageContext, RenderContext,
     Result, Texts, lens, template,
@@ -32,6 +32,12 @@ two = Two
 first = First
 second = Second
 pills-name = Pills & <looks>
+notes = Notes
+draft = Draft
+report = Report
+help = Help
+open-files = Open files
+share = Share { $tab }
 ";
 
 // The settings: eager tabs, the history shown once there were visits.
@@ -239,6 +245,120 @@ impl Page for LooksPage {
     }
 }
 
+// The editor: files in tabs, each with an icon, closed at once or by asking the server, marked when the state says
+// they have changes, and shared by an action.
+
+#[template("templates/tabs_editor.html")]
+struct EditorView;
+
+#[derive(Serialize, Deserialize)]
+struct Editor {
+    tab: String,
+    open: Vec<String>,
+    draft_changed: bool,
+    said: String,
+}
+
+const FILE: Icon = Icon::svg(
+    "<svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" aria-hidden=\"true\" focusable=\"false\">\
+     <path d=\"M6 3h9l4 4v14H6z\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\"></path></svg>",
+);
+
+const SHARE: Icon = Icon::svg(
+    "<svg viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" aria-hidden=\"true\" focusable=\"false\">\
+     <path d=\"M12 15V3 M7 8l5-5 5 5 M5 13v8h14v-8\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" \
+     stroke-linecap=\"round\"></path></svg>",
+);
+
+struct EditorPage;
+
+impl Page for EditorPage {
+    type Params = Tab;
+    type State = Editor;
+
+    async fn init(params: Tab, _cx: &PageContext<'_>) -> Result<Editor> {
+        Ok(Editor {
+            tab: params.tab.unwrap_or_default(),
+            open: ["notes", "draft", "report", "help"].map(str::to_owned).to_vec(),
+            draft_changed: true,
+            said: "nothing".into(),
+        })
+    }
+
+    fn params(editor: &Editor) -> Option<Tab> {
+        Some(Tab {
+            tab: Some(editor.tab.clone()).filter(|tab| !tab.is_empty()),
+        })
+    }
+
+    fn build(_editor: &Editor) -> Box<dyn Component<Editor>> {
+        let open = |key: &'static str| move |editor: &Editor| editor.open.iter().any(|open| open == key);
+        Box::new(EditorView {
+            editor: Tabs::new("tab", lens!(Editor => tab))
+                .label("open-files")
+                .icon(|_: &Editor, key| (key != "help").then_some(FILE))
+                .modified(|editor: &Editor, key| (key == "draft" && editor.draft_changed).then_some(true))
+                .closing(
+                    |_: &Editor, key| key != "help",
+                    |editor: &mut Editor, cx, closing| {
+                        editor.said = format!("Asked to close {} ({})", closing.tab, closing.modified);
+                        cx.add("said");
+                    },
+                )
+                .closed(
+                    |_: &Editor, key| key != "report",
+                    |editor: &mut Editor, cx, key| {
+                        if key == "draft" {
+                            editor.said = "Kept draft".into();
+                        } else {
+                            editor.open.retain(|open| open != key);
+                            editor.said = format!("Closed {key}");
+                        }
+                        cx.add("said");
+                    },
+                )
+                .action(
+                    "share",
+                    SHARE,
+                    |_: &Editor, key| key == "notes" || key == "draft",
+                    |editor: &mut Editor, cx, key| {
+                        editor.said = format!("Shared {key}");
+                        cx.add("said");
+                    },
+                )
+                .with_children(editor_view::Editor {
+                    notes: Container::empty().visible_when(open("notes")),
+                    draft: Container::empty().visible_when(open("draft")),
+                    report: Container::empty().visible_when(open("report")),
+                    help: Container::empty().visible_when(open("help")),
+                }),
+            said: Label::new(|editor: &Editor| editor.said.clone()).with_markup_id(),
+        })
+    }
+}
+
+async fn editor() -> Tester {
+    let mut tester = tester();
+    tester.start::<EditorPage>(Tab::default()).await;
+    tester.assert_status(StatusCode::OK);
+    tester
+}
+
+/// The `id` of the button of the tab `key` of the editor whose label is `label`.
+fn button_of(tester: &Tester, label: &str) -> String {
+    let html = tester
+        .element("editor:-list")
+        .expect("the editor has its list")
+        .html()
+        .to_owned();
+    let at = html
+        .find(&format!("aria-label=\"{label}\""))
+        .unwrap_or_else(|| panic!("a button `{label}`: {html}"));
+    let start = html[..at].rfind("<button").expect("a button");
+    let id = start + html[start..].find("id=\"").expect("the button has an id") + "id=\"".len();
+    html[id..id + html[id..].find('"').expect("the id ends")].to_owned()
+}
+
 fn tester() -> Tester {
     Tester::new(app().build())
 }
@@ -254,6 +374,7 @@ fn app() -> AppBuilder {
         .mount::<SettingsPage>("/settings")
         .mount::<ReportsPage>("/reports")
         .mount::<LooksPage>("/looks")
+        .mount::<EditorPage>("/editor")
         .widgets()
         .texts(texts)
         .mode(Mode::Development)
@@ -834,32 +955,137 @@ async fn only_the_panel_of_the_lazy_tab_chosen_hears_what_the_page_announces() {
     tester.assert_text("heard", "staff");
 }
 
+#[tokio::test]
+async fn the_state_marks_a_tab_with_changes_or_leaves_it_to_the_browser() {
+    let tester = editor().await;
+    let list = tester.element("editor:-list").unwrap().html().to_owned();
+    assert!(
+        list.contains("class=\"antilia-tab antilia-tab-modified\"")
+            && list.contains("data-tab=\"draft\" data-modified=\"true\""),
+        "{list}"
+    );
+    assert_eq!(list.matches("data-modified").count(), 1, "{list}");
+    assert_eq!(
+        list.matches("aria-label=\"Changes not saved\"></span>").count(),
+        2,
+        "the draft's mark is shown, in the tab and in the menu: {list}"
+    );
+    assert_eq!(
+        list.matches("aria-label=\"Changes not saved\" hidden=\"\"></span>")
+            .count(),
+        4,
+        "the others' are hidden: {list}"
+    );
+}
+
+#[tokio::test]
+async fn a_tab_closed_at_once_by_the_browser_leaves_the_state_and_the_page() {
+    let mut tester = editor().await;
+    let editor_id = attribute(&tester, "editor", "id").unwrap();
+    assert!(attribute(&tester, "editor", "data-bails-on-close").is_some());
+
+    tester.fire_with("editor", "close", &[("tab", "notes")]).await;
+
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_text("said", "Closed notes")
+        .assert_updated("editor:-list");
+    assert!(
+        !tester
+            .element("editor:-list")
+            .unwrap()
+            .html()
+            .contains("data-tab=\"notes\"")
+    );
+    assert!(!link(&tester, &editor_id, "draft").is_empty());
+
+    tester.fire_with("editor", "close", &[("tab", "draft")]).await;
+
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_text("said", "Kept draft")
+        .assert_updated("editor:-list");
+    assert!(
+        tester
+            .element("editor:-list")
+            .unwrap()
+            .html()
+            .contains("data-tab=\"draft\""),
+        "a tab the handler keeps is written again"
+    );
+
+    tester.fire_with("editor", "close", &[("tab", "notes")]).await;
+    tester.assert_status(StatusCode::NOT_FOUND);
+
+    for (tab, why) in [
+        ("report", "a tab the server closes on request"),
+        ("help", "a tab not closed"),
+    ] {
+        let mut tester = editor().await;
+        tester.fire_with("editor", "close", &[("tab", tab)]).await;
+        assert_eq!(tester.status(), StatusCode::NOT_FOUND, "{why}");
+    }
+}
+
+#[tokio::test]
+async fn a_tab_s_action_is_a_button_whose_click_the_server_hears_with_the_tab() {
+    let mut tester = editor().await;
+    let list = tester.element("editor:-list").unwrap().html().to_owned();
+    assert!(attribute(&tester, "editor:-list", "data-bails-on-click").is_some());
+    assert!(
+        attribute(&tester, "editor:-list", "data-bails-ajax")
+            .is_some_and(|ajax| ajax.contains(".antilia-tab-actions > button[id]")),
+        "{list}"
+    );
+    assert_eq!(list.matches("class=\"antilia-tab-actions\"").count(), 2, "{list}");
+    let draft = button_of(&tester, "Share Draft");
+
+    tester
+        .fire_with("editor:-list", "click", &[("bails-child", draft.as_str())])
+        .await;
+
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_text("said", "Shared draft")
+        .assert_not_updated("editor:-list");
+
+    for child in [
+        "bails-editor:-list.help.share",
+        "bails-editor:-list.draft.print",
+        "elsewhere",
+    ] {
+        let mut tester = editor().await;
+        tester
+            .fire_with("editor:-list", "click", &[("bails-child", child)])
+            .await;
+        assert_eq!(tester.status(), StatusCode::NOT_FOUND, "{child}");
+    }
+}
+
 // The contract of `@antilia/rendered`.
 
 /// The states the server writes, each with a fixture of the contract, its tabs, and the tab the page chose, if any;
 /// the others are the module's, which the browser test checks.
-const WRITTEN: [(&str, &str, &str, Option<&str>); 4] = [
+const WRITTEN: [(&str, &str, &str, Option<&str>); 5] = [
     ("chosen", "settings.html", "tabs", None),
     ("chosen", "billing.html", "tabs", Some("billing")),
     ("lazy", "reports.html", "reports", None),
     ("lazy", "reports-stock.html", "reports", Some("stock")),
+    ("editing", "editor.html", "editor", None),
 ];
 
 /// The states of the contract the module makes in the browser.
-const MODULE_STATES: [&str; 3] = ["loading", "overflowing", "menu-open"];
-
-/// The states Bails does not write yet: the icons and the actions of tabs (#286).
-const NOT_YET: [&str; 2] = ["editing", "closed"];
+const MODULE_STATES: [&str; 4] = ["loading", "overflowing", "menu-open", "closed"];
 
 /// The element of the tabs.
 const HOST: &str = "[data-antilia-tabs]";
 
-/// The markup of the tabs at `path`, on the settings or on the reports, with `tab` chosen, if any.
+/// The markup of the tabs at `path`, on the settings, the editor or the reports, with `tab` chosen, if any.
 async fn contract_markup(path: &str, tab: Option<&str>) -> String {
-    let tester = if path == "tabs" {
-        settings(tab).await
-    } else {
-        reports_at(tab).await
+    let tester = match path {
+        "tabs" => settings(tab).await,
+        "editor" => editor().await,
+        _ => reports_at(tab).await,
     };
     tester
         .element(path)
@@ -884,9 +1110,7 @@ async fn the_markup_of_each_state_the_server_writes_keeps_the_contract_of_advanc
     for (state, expected) in &contract.states {
         for fixture in &expected.fixtures {
             assert!(
-                MODULE_STATES.contains(&state.as_str())
-                    || NOT_YET.contains(&state.as_str())
-                    || written.contains(&(state.as_str(), fixture.as_str())),
+                MODULE_STATES.contains(&state.as_str()) || written.contains(&(state.as_str(), fixture.as_str())),
                 "the contract's {state}: {fixture} is checked"
             );
         }
