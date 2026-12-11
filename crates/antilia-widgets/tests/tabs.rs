@@ -49,6 +49,7 @@ struct Settings {
     tab: String,
     plan: String,
     visits: u32,
+    selected: u32,
 }
 
 struct SettingsPage;
@@ -62,6 +63,7 @@ impl Page for SettingsPage {
             tab: params.tab.unwrap_or_default(),
             plan: "Free".into(),
             visits: 0,
+            selected: 0,
         })
     }
 
@@ -73,23 +75,31 @@ impl Page for SettingsPage {
 
     fn build(_settings: &Settings) -> Box<dyn Component<Settings>> {
         Box::new(SettingsView {
-            tabs: Tabs::new("tab", lens!(Settings => tab)).with_children(settings_view::Tabs {
-                profile: Container::new(settings_view::tabs::Profile {
-                    name: Label::new(|_: &Settings| "Ana"),
-                }),
-                billing: Container::new(settings_view::tabs::Billing {
-                    plan: Label::new(|settings: &Settings| settings.plan.clone()).with_markup_id(),
-                    upgrade: Link::new(|settings: &mut Settings, cx| {
-                        settings.plan = "Pro".into();
-                        settings.visits += 1;
-                        cx.add("tabs:billing:plan");
-                    }),
-                }),
-                history: Container::new(settings_view::tabs::History {
-                    visits: Label::new(|settings: &Settings| settings.visits),
+            heading: Label::new(|settings: &Settings| format!("{} ({})", settings.tab, settings.selected))
+                .with_markup_id(),
+            tabs: Tabs::new("tab", lens!(Settings => tab))
+                .on_select(|settings: &mut Settings, cx, key| {
+                    assert_eq!(settings.tab, key, "the handler runs once the state has the tab");
+                    settings.selected += 1;
+                    cx.add("heading");
                 })
-                .visible_when(|settings: &Settings| settings.visits > 0),
-            }),
+                .with_children(settings_view::Tabs {
+                    profile: Container::new(settings_view::tabs::Profile {
+                        name: Label::new(|_: &Settings| "Ana"),
+                    }),
+                    billing: Container::new(settings_view::tabs::Billing {
+                        plan: Label::new(|settings: &Settings| settings.plan.clone()).with_markup_id(),
+                        upgrade: Link::new(|settings: &mut Settings, cx| {
+                            settings.plan = "Pro".into();
+                            settings.visits += 1;
+                            cx.add("tabs:billing:plan");
+                        }),
+                    }),
+                    history: Container::new(settings_view::tabs::History {
+                        visits: Label::new(|settings: &Settings| settings.visits),
+                    })
+                    .visible_when(|settings: &Settings| settings.visits > 0),
+                }),
         })
     }
 }
@@ -555,6 +565,44 @@ async fn a_tab_chosen_by_ajax_is_kept_in_the_state_and_in_the_url() {
         "the menu marks the tab chosen: {}",
         menu(&tester, "tabs")
     );
+}
+
+#[tokio::test]
+async fn the_handler_of_the_tab_chosen_updates_what_is_outside_the_tabs_in_the_same_answer() {
+    let mut tester = settings(None).await;
+    tester.assert_text("heading", "(0)");
+
+    tester
+        .fire_with("tabs", "select", &[("tab", "billing"), ("from", "profile")])
+        .await;
+
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_updated("heading")
+        .assert_not_updated("tabs")
+        .assert_text("heading", "billing (1)");
+
+    tester.fire_with("tabs", "select", &[("tab", "billing")]).await;
+
+    tester.assert_status(StatusCode::OK).assert_not_updated("heading");
+
+    tester
+        .fire_with("tabs", "select", &[("tab", "profile"), ("from", "billing")])
+        .await;
+
+    tester.assert_updated("heading").assert_text("heading", "profile (2)");
+}
+
+#[tokio::test]
+async fn without_the_client_the_page_opened_at_a_tab_shows_it_outside_the_tabs_without_the_handler() {
+    let mut tester = settings(None).await;
+    tester.set_javascript(false);
+    let tabs = attribute(&tester, "tabs", "id").unwrap();
+
+    tester.get(&href(&tester, &tabs, "billing")).await;
+
+    assert_eq!(chosen(&tester, "tabs"), "billing");
+    tester.assert_text("heading", "billing (0)");
 }
 
 #[tokio::test]
