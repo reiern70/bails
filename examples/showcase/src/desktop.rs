@@ -344,29 +344,27 @@ impl DataPage for DesktopPage {
                             country: Column::new(fields!(User: country_name)).header("country"),
                         }),
                     }),
-                    dropdowns: Container::new(desktop_view::desktop::Dropdowns {
-                        form: Form::new(desktop_view::desktop::dropdowns::Form {
-                            size: Dropdown::new(InState(lens!(Office => size)), |_: &View| {
-                                SIZES.map(str::to_owned).to_vec()
-                            })
-                            .required(),
-                            country: Dropdown::new(InState(lens!(Office => country)), |_: &View| countries())
-                                .renderer((
-                                    |code: &Option<String>| code.clone().unwrap_or_default(),
-                                    |code: &Option<String>| code.as_deref().map_or_else(String::new, names::country),
-                                ))
-                                .configure(|options| options.placeholder = Some(text("country-none"))),
-                            skills: MultiDropdown::new(InState(lens!(Office => skills)), |_: &View| {
-                                SKILLS.map(str::to_owned).to_vec()
-                            })
-                            .renderer((|skill: &String| skill.clone(), |skill: &String| skill_name(skill))),
-                            send: Button::new(|page: &mut View, cx: &mut EventContext<'_>| {
-                                cx.notify(
-                                    Level::Success,
-                                    text_with("desktop-sent", &Args::new().with("choices", page.choices())),
-                                );
-                                cx.add("desktop:dropdowns");
-                            }),
+                    dropdowns: Form::new(desktop_view::desktop::Dropdowns {
+                        size: Dropdown::new(InState(lens!(Office => size)), |_: &View| {
+                            SIZES.map(str::to_owned).to_vec()
+                        })
+                        .required(),
+                        country: Dropdown::new(InState(lens!(Office => country)), |_: &View| countries())
+                            .renderer((
+                                |code: &Option<String>| code.clone().unwrap_or_default(),
+                                |code: &Option<String>| code.as_deref().map_or_else(String::new, names::country),
+                            ))
+                            .configure(|options| options.placeholder = Some(text("country-none"))),
+                        skills: MultiDropdown::new(InState(lens!(Office => skills)), |_: &View| {
+                            SKILLS.map(str::to_owned).to_vec()
+                        })
+                        .renderer((|skill: &String| skill.clone(), |skill: &String| skill_name(skill))),
+                        send: Button::new(|page: &mut View, cx: &mut EventContext<'_>| {
+                            cx.notify(
+                                Level::Success,
+                                text_with("desktop-sent", &Args::new().with("choices", page.choices())),
+                            );
+                            cx.add("desktop:dropdowns");
                         }),
                     }),
                     keyboard: Container::empty(),

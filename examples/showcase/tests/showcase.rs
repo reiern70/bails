@@ -4567,7 +4567,7 @@ async fn the_desktop_holds_the_grids_and_the_dropdowns_and_tells_what_the_server
     );
 
     tester
-        .form("desktop:dropdowns:form")
+        .form("desktop:dropdowns")
         .select("size", "XL")
         .select("country", "ES")
         .submit_with("send")

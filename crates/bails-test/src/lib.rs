@@ -630,7 +630,7 @@ impl Tester {
                 "only the JavaScript client sends it; a browser without it follows links and submits forms".into(),
             );
         }
-        let element = match self.find(path) {
+        let element = match self.find_preferring(path, |element| element.name() == "a") {
             Found::Element(element) => element,
             Found::Placeholder => return Err("it is hidden".into()),
             Found::Missing => return Err("the page shows no such component".into()),
@@ -760,12 +760,15 @@ impl Tester {
             Err(why) => self.fail(format_args!("cannot fill the form `{path}`: {why}")),
         };
         let document = Html::parse_document(self.html());
-        let Some(element) = document
-            .tree
-            .nodes()
-            .filter_map(ElementRef::wrap)
-            .find(|element| element.value().attr(PATH_ATTRIBUTE) == Some(path))
-        else {
+        let at_path = || {
+            document
+                .tree
+                .nodes()
+                .filter_map(ElementRef::wrap)
+                .filter(|element| element.value().attr(PATH_ATTRIBUTE) == Some(path))
+        };
+        let submitting = |element: &ElementRef<'_>| element.value().attr("data-bails-on-submit").is_some();
+        let Some(element) = at_path().find(submitting).or_else(|| at_path().next()) else {
             self.fail(format_args!("the page shows no form at `{path}`"))
         };
         // A form inside another is a `<div>`, whose fields the browser posts with the `<form>` around it (#142).
@@ -1322,6 +1325,13 @@ impl Tester {
 
     #[track_caller]
     fn find(&self, path: &str) -> Found {
+        self.find_preferring(path, |_| true)
+    }
+
+    /// The element of the component at `path`: of several, as a component writes around its content's element at
+    /// the same path (#545), the first that `preferred` takes, or else the first.
+    #[track_caller]
+    fn find_preferring(&self, path: &str, preferred: impl Fn(&Element) -> bool) -> Found {
         let page = self.current();
         if let Err(error) = ComponentPath::parse(path) {
             panic!("`{path}` is not a component's path: {error}");
@@ -1334,9 +1344,17 @@ impl Tester {
                 continue;
             }
             if element.value().name() == "template" && element.value().attr("data-bails-placeholder").is_some() {
-                found = Found::Placeholder;
-            } else {
-                return Found::Element(Element::of(element));
+                if matches!(found, Found::Missing) {
+                    found = Found::Placeholder;
+                }
+                continue;
+            }
+            let element = Element::of(element);
+            if preferred(&element) {
+                return Found::Element(element);
+            }
+            if !matches!(found, Found::Element(_)) {
+                found = Found::Element(element);
             }
         }
         found
@@ -1347,12 +1365,12 @@ impl Tester {
     /// URL its `href` holds (#140).
     #[track_caller]
     fn try_event_url(&self, path: &str, event: &str) -> Result<String, String> {
-        let element = match self.find(path) {
+        let attribute = format!("{EVENT_ATTRIBUTE_PREFIX}{event}");
+        let element = match self.find_preferring(path, |element| element.attribute(&attribute).is_some()) {
             Found::Element(element) => element,
             Found::Placeholder => return Err("it is hidden".into()),
             Found::Missing => return Err("the page shows no such component".into()),
         };
-        let attribute = format!("{EVENT_ATTRIBUTE_PREFIX}{event}");
         match element.attribute(&attribute) {
             Some("") if element.name() == "a" => element
                 .attribute("href")
