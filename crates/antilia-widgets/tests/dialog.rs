@@ -9,12 +9,13 @@ mod markup_contract;
 use std::collections::BTreeSet;
 
 use antilia_widgets::{
-    Dialog, DialogClose, DialogSize, DialogState, Look, Notifications, NotifyExt, WidgetTextsExt, WidgetsExt,
+    ConfirmDiscard, Dialog, DialogClose, DialogSize, DialogState, Look, Notifications, NotifyExt, WidgetTextsExt,
+    WidgetsExt,
 };
 use bails::form::{FeedbackPanel, Level};
 use bails::{
-    App, Button, Component, ComponentExt, Constant, Form, Label, Link, Mode, Page, PageContext, Result, TextField,
-    TrustedHtml, TrustedLabel, lens, template,
+    App, Args, Button, Component, ComponentExt, Constant, Form, Label, Link, Mode, Page, PageContext, Result, Text,
+    TextField, TrustedHtml, TrustedLabel, lens, template,
 };
 use bails_test::Tester;
 use http::StatusCode;
@@ -455,9 +456,14 @@ struct ContractView;
 struct Contract {
     edit: DialogState,
     plain: DialogState,
+    content: DialogState,
+    untitled: DialogState,
+    terms: DialogState,
+    ask: DialogState,
 }
 
-/// A dialog of a form, and one with each of its options the other way.
+/// A dialog of a form, one with each of its options the other way, one in the top layer with a footer, one without a
+/// title, one without a cross that asks before it closes, and one that asks over changes.
 struct ContractPage;
 
 impl Page for ContractPage {
@@ -481,39 +487,65 @@ impl Page for ContractPage {
                 .foldable(false)
                 .width("40em")
                 .labelled_by("plain-title"),
+            content_open: Link::new(|contract: &mut Contract, cx| contract.content.open(cx, "content")),
+            content: Dialog::new(lens!(Contract => content))
+                .size(DialogSize::Medium)
+                .top_layer(true),
+            untitled_open: Link::new(|contract: &mut Contract, cx| contract.untitled.open(cx, "untitled")),
+            untitled: Dialog::new(lens!(Contract => untitled))
+                .size(DialogSize::Small)
+                .draggable(false)
+                .foldable(false)
+                .top_layer(true)
+                .named(Constant("Delete the contact?")),
+            terms_open: Link::new(|contract: &mut Contract, cx| contract.terms.open(cx, "terms")),
+            terms: Dialog::new(lens!(Contract => terms))
+                .size(DialogSize::Large)
+                .close_on_escape(false)
+                .draggable(false)
+                .foldable(false)
+                .top_layer(true)
+                .confirm_discard(),
+            ask_open: Link::new(|contract: &mut Contract, cx| contract.ask.open(cx, "ask")),
+            ask: Dialog::new(lens!(Contract => ask))
+                .size(DialogSize::Medium)
+                .top_layer(true)
+                .discard_message(Constant("The name is not saved."))
+                .confirm_discard(),
         })
     }
 }
 
-/// The states the server writes, each with a fixture of the contract, its dialog, and the link that opens it first, if
-/// any; the others are the module's, which the browser test checks.
-const WRITTEN: [(&str, &str, &str, Option<&str>); 3] = [
-    ("closed", "closed.html", "edit", None),
-    ("open", "open.html", "edit", Some("open")),
-    ("open", "open-options.html", "plain", Some("other")),
+/// The states the server writes, each with a fixture of the contract, its dialog, the link that opens it first, if
+/// any, and whether the user then asks to close it over changes; the others are the module's, which the browser test
+/// checks.
+const WRITTEN: [(&str, &str, &str, Option<&str>, bool); 7] = [
+    ("closed", "closed.html", "edit", None, false),
+    ("open", "open.html", "edit", Some("open"), false),
+    ("open", "open-options.html", "plain", Some("other"), false),
+    ("open", "open-content.html", "content", Some("content_open"), false),
+    ("untitled", "untitled.html", "untitled", Some("untitled_open"), false),
+    ("uncrossed", "uncrossed.html", "terms", Some("terms_open"), false),
+    ("confirming", "confirming.html", "ask", Some("ask_open"), true),
 ];
+
+/// The fixtures of a wizard in a dialog, whose form the wizard writes as it lays out its steps: `wizard.rs` checks its
+/// parts.
+const IN_WIZARD: [&str; 1] = ["wizard.html"];
 
 /// The states of the contract the module makes in the browser.
 const MODULE_STATES: [&str; 4] = ["shown", "folded", "dragging", "closing"];
 
-/// The fixtures Bails does not write yet: a form around the parts, no title or cross, asking before closing, and a
-/// wizard in a dialog (#513).
-const NOT_YET: [&str; 5] = [
-    "open-content.html",
-    "untitled.html",
-    "uncrossed.html",
-    "confirming.html",
-    "wizard.html",
-];
-
 /// The element of the dialog.
 const HOST: &str = "[data-antilia-dialog]";
 
-/// The markup of the dialog at `path`, once `open` is clicked, if any.
-async fn contract_markup(path: &str, open: Option<&str>) -> String {
+/// The markup of the dialog at `path`, once `open` is clicked, if any, and the user asked to close it over changes, if
+/// `asked`.
+async fn contract_markup(path: &str, open: Option<&str>, asked: bool) -> String {
     let app = App::builder()
         .mode(Mode::Development)
         .mount::<ContractPage>("/dialogs")
+        .texts(bails::Texts::builder().widget_texts(&["en"]).build().unwrap())
         .widgets()
         .build();
     let mut tester = Tester::new(app);
@@ -521,9 +553,12 @@ async fn contract_markup(path: &str, open: Option<&str>) -> String {
     if let Some(link) = open {
         tester.click(link).await;
     }
+    if asked {
+        tester.fire_with(path, "closing", &[("modified", "true")]).await;
+    }
     tester
         .element(path)
-        .unwrap_or_else(|| panic!("the page shows `{path}`"))
+        .unwrap_or_else(|| panic!("the page shows `{path}`: {}", tester.html()))
         .html()
         .to_owned()
 }
@@ -532,8 +567,8 @@ async fn contract_markup(path: &str, open: Option<&str>) -> String {
 async fn the_markup_of_each_state_the_server_writes_keeps_the_contract_of_advanced_widgets() {
     let contract = markup_contract::contract("dialog");
 
-    for (state, fixture, path, open) in WRITTEN {
-        let html = contract_markup(path, open).await;
+    for (state, fixture, path, open, asked) in WRITTEN {
+        let html = contract_markup(path, open, asked).await;
         assert_eq!(
             markup_contract::check(&contract, state, fixture, &html, HOST),
             Vec::<String>::new(),
@@ -546,7 +581,7 @@ async fn the_markup_of_each_state_the_server_writes_keeps_the_contract_of_advanc
             assert!(
                 MODULE_STATES.contains(&state.as_str())
                     || written.contains(&(state.as_str(), fixture.as_str()))
-                    || NOT_YET.contains(&fixture.as_str()),
+                    || IN_WIZARD.contains(&fixture.as_str()),
                 "the contract's {state}: {fixture} is checked"
             );
         }
@@ -556,7 +591,7 @@ async fn the_markup_of_each_state_the_server_writes_keeps_the_contract_of_advanc
 #[tokio::test]
 async fn markup_that_breaks_the_contract_fails_its_check() {
     let contract = markup_contract::contract("dialog");
-    let html = contract_markup("edit", Some("open")).await;
+    let html = contract_markup("edit", Some("open"), false).await;
     let check = |page: &str| markup_contract::check(&contract, "open", "open.html", page, HOST);
 
     assert_eq!(check(&html), Vec::<String>::new());
@@ -913,4 +948,237 @@ async fn a_close_its_check_refuses_leaves_the_dialog_open_its_handler_not_run_an
     tester.click("outer:close").await;
     assert!(is_open(&tester, "outer"));
     tester.assert_text("asked", "2").assert_text("closed", "0");
+}
+
+// Asking before closing over changes (#513).
+
+#[template("templates/dialog_confirms.html")]
+struct ConfirmsView;
+
+#[derive(Default, Serialize, Deserialize)]
+struct Confirms {
+    edit: DialogState,
+    confirm: DialogState,
+    note: DialogState,
+    guarded: bool,
+    notes: u32,
+    said: Vec<String>,
+    heard: Vec<bool>,
+}
+
+impl Confirms {
+    fn say(&mut self, said: &str, cx: &mut bails::EventContext<'_>) {
+        self.said.push(said.to_owned());
+        cx.add("said");
+    }
+}
+
+/// A dialog that asks in a confirm of its own, a confirm of the page, and a dialog without a title whose handler hears
+/// the closes asked for.
+struct ConfirmsPage;
+
+impl Page for ConfirmsPage {
+    type Params = ();
+    type State = Confirms;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Confirms> {
+        Ok(Confirms {
+            notes: 2,
+            ..Confirms::default()
+        })
+    }
+
+    fn build(_confirms: &Confirms) -> Box<dyn Component<Confirms>> {
+        Box::new(ConfirmsView {
+            open: Link::new(|confirms: &mut Confirms, cx| confirms.edit.open(cx, "edit")),
+            guard: Link::new(|confirms: &mut Confirms, _cx| confirms.guarded = true),
+            ask: Link::new(|confirms: &mut Confirms, cx| confirms.confirm.open(cx, "confirm")),
+            note_open: Link::new(|confirms: &mut Confirms, cx| confirms.note.open(cx, "note")),
+            edit: Dialog::new(lens!(Confirms => edit))
+                .discard_message(|confirms: &Confirms| format!("{} said", confirms.said.len()))
+                .confirm_discard()
+                .discard_title(Constant("Drop the contact?"))
+                .can_close(|confirms: &mut Confirms, _cx| !confirms.guarded)
+                .on_close(|confirms: &mut Confirms, cx| confirms.say("closed", cx)),
+            confirm: ConfirmDiscard::new(lens!(Confirms => confirm))
+                .title(|confirms: &Confirms| Text::new("notes").with_args(Args::new().with("count", confirms.notes)))
+                .on_discard(|confirms: &mut Confirms, cx| confirms.say("discarded", cx))
+                .on_keep(|confirms: &mut Confirms, cx| confirms.say("kept", cx)),
+            note: Dialog::new(lens!(Confirms => note))
+                .named(Constant(Text::new("note")))
+                .top_layer(true)
+                .closing(|confirms: &mut Confirms, cx, closing| {
+                    confirms.heard.push(closing.modified);
+                    cx.add("heard");
+                    if !closing.modified {
+                        confirms.note.close(cx, "note");
+                    }
+                }),
+            said: Label::new(|confirms: &Confirms| confirms.said.join(", ")).with_markup_id(),
+            heard: Label::new(|confirms: &Confirms| format!("{:?}", confirms.heard)).with_markup_id(),
+        })
+    }
+}
+
+async fn confirms() -> Tester {
+    let texts = bails::Texts::builder()
+        .add("en", "notes = Discard { $count } notes?\nnote = A note\n")
+        .widget_texts(&["en"])
+        .build()
+        .unwrap();
+    let app = App::builder()
+        .mode(Mode::Development)
+        .mount::<ConfirmsPage>("/confirms")
+        .texts(texts)
+        .widgets()
+        .build();
+    let mut tester = Tester::new(app);
+    tester.start::<ConfirmsPage>(()).await;
+    tester
+}
+
+/// The ids of the elements the last Ajax answer wrote again.
+fn updated(tester: &Tester) -> Vec<String> {
+    let answer = tester.ajax_answer().expect("an Ajax answer");
+    answer.updates.iter().map(|update| update.id.clone()).collect()
+}
+
+#[tokio::test]
+async fn a_dialog_that_confirms_closes_at_once_without_changes_and_asks_in_its_confirm_over_them() {
+    let mut tester = confirms().await;
+    tester.click("open").await;
+    assert_eq!(attribute(&tester, "edit", "data-close-on-request").as_deref(), Some(""));
+    assert_eq!(
+        attribute(&tester, "edit", "data-bails-on-closing").as_deref(),
+        Some("/confirms?e=edit.closing")
+    );
+    assert_eq!(
+        attribute(&tester, "edit:confirm-discard", "data-antilia-dialog").as_deref(),
+        Some("0"),
+        "its confirm waits after its backdrop, closed"
+    );
+    assert!(
+        !tester.html().contains("popover"),
+        "a dialog is not in the top layer unless it says so"
+    );
+
+    tester.fire_with("edit", "closing", &[("modified", "true")]).await;
+    assert_eq!(
+        updated(&tester),
+        ["bails-edit:confirm-discard"],
+        "the confirm alone is written"
+    );
+    assert!(is_open(&tester, "edit"));
+    assert!(is_open(&tester, "edit:confirm-discard"));
+    let confirm = tester.element("edit:confirm-discard").unwrap().html().to_owned();
+    for part in [
+        "<div class=\"modal-dialog-overlay\" popover=\"manual\">",
+        "modal-dialog modal-dialog-small modal-dialog-draggable modal-dialog-sized",
+        ">Drop the contact?</h2>",
+        ">0 said</div>",
+        "data-modal-close=\"\" data-confirm=\"keep\"><span class=\"ant-button__label\">Keep editing</span>",
+        "data-bails-on-click=\"/confirms?e=edit.discard\"",
+    ] {
+        assert!(confirm.contains(part), "{part} in {confirm}");
+    }
+
+    // Keep: the confirm closes alone.
+    tester.fire("edit:confirm-discard", "close").await;
+    assert!(!is_open(&tester, "edit:confirm-discard"));
+    assert!(is_open(&tester, "edit"));
+    tester.assert_text("said", "");
+
+    // Discard: both close, and the dialog's handler runs.
+    tester.fire_with("edit", "closing", &[("modified", "true")]).await;
+    assert_eq!(
+        attribute(&tester, "edit:confirm-discard", "data-antilia-dialog").as_deref(),
+        Some("2"),
+        "asked anew, it starts anew"
+    );
+    tester.click("edit:confirm-discard:discard").await;
+    assert!(!is_open(&tester, "edit"));
+    assert!(
+        tester.element("edit:confirm-discard").is_none(),
+        "the confirm goes with it"
+    );
+    tester.assert_text("said", "closed");
+
+    // Without changes, it closes at once.
+    tester.click("open").await;
+    assert!(
+        !is_open(&tester, "edit:confirm-discard"),
+        "it opens without its confirm"
+    );
+    tester.fire_with("edit", "closing", &[("modified", "false")]).await;
+    assert!(!is_open(&tester, "edit"));
+    tester.assert_text("said", "closed, closed");
+
+    // Closed, it asks nothing.
+    tester.fire_with("edit", "closing", &[("modified", "true")]).await;
+    assert!(tester.element("edit:confirm-discard").is_none());
+}
+
+#[tokio::test]
+async fn discard_that_the_check_refuses_closes_the_confirm_and_leaves_the_dialog_open() {
+    let mut tester = confirms().await;
+    tester.click("open").await;
+    tester.click("guard").await;
+    tester.fire_with("edit", "closing", &[("modified", "true")]).await;
+    tester.click("edit:confirm-discard:discard").await;
+    assert_eq!(updated(&tester), ["bails-edit:confirm-discard"]);
+    assert!(is_open(&tester, "edit"));
+    assert!(!is_open(&tester, "edit:confirm-discard"));
+    tester.assert_text("said", "");
+}
+
+#[tokio::test]
+async fn a_confirm_of_the_page_runs_its_handlers_for_discard_and_keep() {
+    let mut tester = confirms().await;
+    assert_eq!(
+        attribute(&tester, "confirm", "data-antilia-dialog").as_deref(),
+        Some("0")
+    );
+    tester.click("ask").await;
+    let confirm = tester.element("confirm").unwrap().html().to_owned();
+    for part in [
+        ">Discard 2 notes?</h2>",
+        ">The changes are not saved.</div>",
+        "data-bails-on-click=\"/confirms?e=confirm.discard\"",
+    ] {
+        assert!(confirm.contains(part), "{part} in {confirm}");
+    }
+    assert_eq!(attribute(&tester, "confirm", "data-close-on-request"), None);
+
+    tester.click("confirm:discard").await;
+    assert!(!is_open(&tester, "confirm"));
+    tester.assert_text("said", "discarded");
+
+    tester.click("ask").await;
+    tester.fire("confirm", "close").await;
+    assert!(!is_open(&tester, "confirm"));
+    tester.assert_text("said", "discarded, kept");
+}
+
+#[tokio::test]
+async fn a_dialog_that_asks_the_server_first_hears_whether_it_changed_and_its_handler_decides() {
+    let mut tester = confirms().await;
+    tester.click("note_open").await;
+    let note = tester.element("note").unwrap().html().to_owned();
+    assert!(
+        note.contains("<div class=\"modal-dialog-overlay\" popover=\"manual\">"),
+        "{note}"
+    );
+    assert!(note.contains("aria-label=\"A note\""), "{note}");
+    assert!(!note.contains("aria-labelledby"), "{note}");
+    assert!(
+        !note.contains("confirm-discard"),
+        "it has no confirm of its own: {note}"
+    );
+
+    tester.fire_with("note", "closing", &[("modified", "true")]).await;
+    assert_eq!(updated(&tester), ["bails-heard"], "left open, it is not written again");
+    assert!(is_open(&tester, "note"));
+    tester.fire_with("note", "closing", &[]).await;
+    assert!(!is_open(&tester, "note"));
+    tester.assert_text("heard", "[true, false]");
 }

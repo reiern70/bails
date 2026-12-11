@@ -280,6 +280,7 @@ mod progress_bar;
 pub mod resizable;
 pub mod rich_text;
 pub mod scrollbar;
+mod shared;
 pub mod style;
 mod tables;
 pub mod theme;
@@ -313,7 +314,7 @@ pub use code_editor::{
 pub use collapsible::{CollapsibleActions, CollapsiblePanel};
 pub use date_picker::{DatePicker, DatePickerOptions};
 pub use desktop::{Desktop, DesktopState, DesktopWindow, TaskbarSide};
-pub use dialog::{Dialog, DialogClose, DialogSize, DialogState};
+pub use dialog::{ConfirmDiscard, Dialog, DialogClose, DialogSize, DialogState};
 pub use dropdown::{ChoiceGroups, Dropdown, DropdownOptions, MultiDropdown, NoGroups};
 pub use floating_panel::{FloatingPanel, Placement};
 pub use icon::Icon;
