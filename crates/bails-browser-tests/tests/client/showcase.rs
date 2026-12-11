@@ -2201,7 +2201,13 @@ async fn the_boxes_scroll_in_bars_dragged_paged_wheeled_and_keyed_and_the_server
         .await;
 
     // The wheel and the keys scroll natively.
-    tab.run("byPath('both').scrollIntoView({ block: 'center' })").await;
+    // The wheel is routed by the last frame the browser drew: one sent before the frame that follows the scroll is
+    // aimed at where the box was (#654).
+    tab.run(
+        "byPath('both').scrollIntoView({ block: 'center' }); \
+         new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))",
+    )
+    .await;
     let middle = point_in(&tab, "byPath('both')", 0.5, 0.5).await;
     let wheel = DispatchMouseEventParams::builder()
         .r#type(DispatchMouseEventType::MouseWheel)
