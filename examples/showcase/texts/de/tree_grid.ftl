@@ -6,6 +6,7 @@ resize-stretch = Tabelle wächst mit
 icons = Symbole
 icons-built-in = eingebaut
 icons-svg = Font Awesome, Inline-SVG
+icons-font = Font Awesome, Schriftart
 tree-of-life = Stammbaum des Lebens
 name = Name
 scientific = Wissenschaftlicher Name

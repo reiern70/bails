@@ -13,7 +13,7 @@ categories = ["web-programming"]
 
 [features]
 default = ["font-awesome"]
-# Font Awesome Free's solid icons as constants of `font_awesome`.
+# Font Awesome Free's solid icons as constants of `font_awesome`, and its style sheet and fonts.
 font-awesome = []
 # The rich text cleaned by ammonia, in place of the crate's own sanitizer.
 ammonia = ["dep:ammonia"]

@@ -1922,6 +1922,21 @@ async fn the_tree_grid_shows_the_card_of_a_row_clicked_and_takes_its_options() {
         "the grid keeps its branches open"
     );
     guide_ends_with_the_rows_shown(&tab).await;
+    choose(&tab, "options:icons", "Font Awesome, font").await;
+    tab.wait_for("document.querySelector('#bails-taxa .antilia-tree-icon i.fa-solid') !== null")
+        .await;
+    tab.wait_for(
+        "[...document.fonts].some((face) => face.family.includes('Font Awesome') && face.status === 'loaded')",
+    )
+    .await;
+    assert_eq!(
+        tab.eval::<String>(
+            "getComputedStyle(document.querySelector('#bails-taxa i.fa-folder'), '::before').fontFamily"
+        )
+        .await,
+        "\"Font Awesome 7 Free\""
+    );
+    guide_ends_with_the_rows_shown(&tab).await;
     assert!(browser.take_violations().is_empty());
 }
 
