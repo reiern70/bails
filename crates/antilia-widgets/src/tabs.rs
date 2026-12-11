@@ -262,6 +262,7 @@ pub struct Tabs<S, C = ()> {
     listed: Vec<&'static str>,
     title: Option<Title<S>>,
     closer: Option<Closer<S>>,
+    on_select: Option<Box<OnSelect<S>>>,
     orientation: Orientation,
     design: Design,
     look: WidgetLook<S>,
@@ -278,6 +279,8 @@ type Closable<S> = dyn Fn(&S, &str) -> bool + Send + Sync;
 
 type OnClosing<S> = dyn Fn(&mut S, &mut EventContext<'_>, Closing<'_>) + Send + Sync;
 
+type OnSelect<S> = dyn Fn(&mut S, &mut EventContext<'_>, &str) + Send + Sync;
+
 impl<S> Tabs<S> {
     /// Tabs that keep the key of the tab chosen where `chosen` points in the page state, and in the query parameter
     /// `param` of the page's URL, as `tab` in `?tab=billing`; along the top of their panels, each panel rendered.
@@ -291,6 +294,7 @@ impl<S> Tabs<S> {
             listed: Vec::new(),
             title: None,
             closer: None,
+            on_select: None,
             orientation: Orientation::Horizontal,
             design: Design::Tabs,
             look: WidgetLook::default(),
@@ -311,6 +315,7 @@ impl<S, C> Tabs<S, C> {
             listed: self.listed,
             title: self.title,
             closer: self.closer,
+            on_select: self.on_select,
             orientation: self.orientation,
             design: self.design,
             look: self.look,
@@ -365,6 +370,16 @@ impl<S, C> Tabs<S, C> {
             closable: Box::new(closable),
             closing: Box::new(closing),
         });
+        self
+    }
+
+    /// The same tabs, whose `on_select` runs in the answer of the event `select` once the state has another tab chosen,
+    /// with its key; a link followed without the client loads the page at the tab instead, rendered from its state.
+    pub fn on_select(
+        mut self,
+        on_select: impl Fn(&mut S, &mut EventContext<'_>, &str) + Send + Sync + 'static,
+    ) -> Self {
+        self.on_select = Some(Box::new(on_select));
         self
     }
 
@@ -1131,6 +1146,9 @@ impl<S, C: Children<S>> Tabs<S, C> {
             && self.loading_of(&before) == Loading::EachTime
         {
             cx.add(format!("{}{}{before}", cx.path(), ComponentPath::SEPARATOR));
+        }
+        if let Some(on_select) = &self.on_select {
+            on_select(state, cx, key);
         }
         Ok(())
     }
