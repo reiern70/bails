@@ -2250,13 +2250,19 @@ where
                 )
             })
         });
-        if enabled
-            && let Some((action, key)) = kept.selection().and_then(|kept| kept.asking())
-            && let Some(confirmation) = self.confirmation_of(action)
-            && let Some(row) = data.find(key)
-            && self.allows(row, action)
-        {
-            confirmation.write(id, row, look, cx)?;
+        let asking = kept
+            .selection()
+            .filter(|_| enabled)
+            .and_then(|kept| kept.asking())
+            .and_then(|(action, key)| {
+                let confirmation = self.confirmation_of(action)?;
+                let row = data.find(key).filter(|row| self.allows(row, action))?;
+                Some((confirmation, row))
+            });
+        match asking {
+            Some((confirmation, row)) => confirmation.write(id, row, look, cx)?,
+            None if !self.confirmations.is_empty() => confirm::write_closed(look, cx),
+            None => {}
         }
         if let Some(widths) = &layout.widths {
             let out = cx.out();

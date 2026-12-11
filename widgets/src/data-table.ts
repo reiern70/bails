@@ -8,7 +8,7 @@ import { bailsAdapter } from '@antilia/rendered/adapters/bails';
 import { startDataTable } from '@antilia/rendered/data-table';
 
 const MORE = '_antilia-more';
-const CANCEL = 'caption.ant-data-table-overlay [data-dt-action="_antilia-cancel"]';
+const CANCEL = 'caption.ant-data-table-overlay [data-dt-action="_antilia-close-overlay"]';
 
 function focusQuestion(element: Element | Document): void {
 	const cancel = element.querySelector<HTMLElement>(CANCEL);

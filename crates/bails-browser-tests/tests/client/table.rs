@@ -392,8 +392,8 @@ async fn a_question_takes_the_focus_and_escape_cancels_it() {
     let tab = browser.open(&server.url("/people")).await;
     tab.wait_for("window.Bails !== undefined").await;
     let greet = "#bails-people tbody tr[data-key=\"1\"] button[data-dt-action=\"greet\"]";
-    let cancel = "caption.ant-data-table-overlay [data-dt-action=\"_antilia-cancel\"]";
-    let closed = "document.querySelector('caption.ant-data-table-overlay') === null";
+    let cancel = "caption.ant-data-table-overlay [data-dt-action=\"_antilia-close-overlay\"]";
+    let closed = "document.querySelector('caption.ant-data-table-overlay:not([hidden])') === null";
 
     for _ in 0..2 {
         tab.click(greet).await;

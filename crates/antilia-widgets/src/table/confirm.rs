@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use bails::{Args, RenderContext, Result};
+use bails::{Args, HtmlWriter, RenderContext, Result};
 
 use super::link_event;
 use crate::look::{Look, Part};
@@ -11,7 +11,7 @@ use crate::look::{Look, Part};
 pub const CONFIRM_ACTION: &str = "_antilia-confirm";
 
 /// The action that closes the table's question; Escape sends it too.
-pub const CANCEL_ACTION: &str = "_antilia-cancel";
+pub const CANCEL_ACTION: &str = "_antilia-close-overlay";
 
 /// What the arguments of a question's texts are read with.
 type ArgsFn<R> = dyn Fn(&R) -> Args + Send + Sync;
@@ -65,20 +65,9 @@ impl<R> Confirmation<R> {
             ),
         ]
         .map(|(action, label, parts)| (action, label, parts, cx.link_url(&link_event(action, None))));
-        let mut overlay = vec![Part::TABLE_OVERLAY];
-        if self.over_page {
-            overlay.push(Part::TABLE_OVERLAY_OVER_ROWS);
-        }
         let labelled = format!("{id}-question");
         let out = cx.out();
-        out.markup("<caption");
-        out.attribute("class", &look.classes(&overlay));
-        out.attribute("data-dt-close", CANCEL_ACTION);
-        out.markup("><div");
-        out.attribute("class", &look.classes(&[Part::TABLE_OVERLAY_VEIL]));
-        out.markup("></div><div");
-        out.attribute("class", &look.classes(&[Part::TABLE_OVERLAY_WINDOW]));
-        out.markup(r#" role="dialog" aria-modal="true""#);
+        open(out, look, self.over_page, false);
         out.attribute("aria-labelledby", &labelled);
         out.markup("><div");
         out.attribute("class", &look.classes(&[Part::FLOATING_PANEL]));
@@ -110,4 +99,30 @@ impl<R> Confirmation<R> {
         out.markup("</div></div></div></div></caption>");
         Ok(())
     }
+}
+
+/// Writes the overlay of a table that asks nothing: hidden and empty.
+pub(crate) fn write_closed(look: &Look, cx: &mut RenderContext<'_>) {
+    let out = cx.out();
+    open(out, look, false, true);
+    out.markup("><div></div></div></caption>");
+}
+
+/// Writes the overlay up to the start tag of its window, which is left open for more attributes.
+fn open(out: &mut HtmlWriter, look: &Look, over_page: bool, hidden: bool) {
+    let mut overlay = vec![Part::TABLE_OVERLAY];
+    if over_page {
+        overlay.push(Part::TABLE_OVERLAY_OVER_ROWS);
+    }
+    out.markup("<caption");
+    out.attribute("class", &look.classes(&overlay));
+    out.attribute("data-dt-close", CANCEL_ACTION);
+    if hidden {
+        out.attribute("hidden", "");
+    }
+    out.markup("><div");
+    out.attribute("class", &look.classes(&[Part::TABLE_OVERLAY_VEIL]));
+    out.markup("></div><div");
+    out.attribute("class", &look.classes(&[Part::TABLE_OVERLAY_WINDOW]));
+    out.markup(r#" role="dialog" aria-modal="true""#);
 }

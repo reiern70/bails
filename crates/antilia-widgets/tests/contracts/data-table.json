@@ -806,7 +806,7 @@
 			"absent": ["selection-count", "overlay-shown"]
 		},
 		"one-page": {
-			"fixtures": ["one-page.html"],
+			"fixtures": ["one-page.html", "one-page-server.html"],
 			"required": false,
 			"parts": ["root", "overlay", "navigation-row", "navigation", "prefix", "page-size", "page-size-choice", "paging",
 				"navigator-label", "label", "actions", "chooser", "headers", "row", "footer"],
