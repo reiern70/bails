@@ -1447,7 +1447,7 @@ const TWIN_GRIDS: [(&str, &str, &str); 2] = [
 
 /// What the grid of the page shows, as a script whose value is a string: its rows by number and key, those selected
 /// marked, its sorting, navigation, selection bar, rows per page, disabled actions, column chooser and the element of
-/// it the focus is on, the table and the body as one until #572.
+/// it the focus is on.
 const GRID_SEEN: &str = r#"(() => {
     const table = document.querySelector('table[data-antilia-table]');
     const text = (element) => element.innerText.replace(/\s+/g, ' ').trim();
@@ -1474,8 +1474,7 @@ const GRID_SEEN: &str = r#"(() => {
         chooser: table.querySelector('details.ant-data-table-column-chooser')?.open ?? null,
         columns: [...table.querySelectorAll('.ant-data-table-column-chooser-column')]
             .map((column) => `${column.lastElementChild.textContent} ${column.getAttribute('aria-pressed')}`).join(),
-        // The focus put on the table falls to the body when the server renders the table again (#572).
-        focus: focused === table || focused === document.body ? 'the table or the body'
+        focus: focused === table ? 'the table'
             : focused && table.contains(focused)
             ? [focused.tagName.toLowerCase(), focused.type, focused.dataset.dtAction,
                focused.getAttribute('aria-label'), focused.closest('tr[data-key]')?.dataset.number,
@@ -1611,6 +1610,32 @@ async fn grid_steps(tab: &Tab, table: &str) -> GridSteps {
         .await;
     steps.push(("the column chooser closed by Escape", tab.eval(GRID_SEEN).await));
     steps
+}
+
+#[tokio::test]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_focus_put_on_a_grid_stays_when_it_is_rendered_again() {
+    let server = Server::start(Router::new().bails(showcase::app(Mode::Development))).await;
+    let browser = Browser::launch().await;
+
+    for (grid, path, table) in TWIN_GRIDS {
+        let tab = browser.open(&server.url(path)).await;
+        started(&tab).await;
+        search_z(&tab, table).await;
+        grid_before(&tab).await;
+        tab.click("[data-dt-action='_bails-last']").await;
+        grid_after(&tab, "the last page").await;
+
+        // A click from a script leaves the focus where it is, so only the render could move it.
+        grid_before(&tab).await;
+        tab.run("document.querySelector(\"a.ant-data-table-sort[data-dt-action='_bails-sort:born']\").click()")
+            .await;
+        grid_after(&tab, "sorted by birth").await;
+        let kept: bool = tab
+            .eval("document.activeElement === document.querySelector('table[data-antilia-table]')")
+            .await;
+        assert!(kept, "the {grid} grid lost the focus");
+    }
 }
 
 /// Whether the table of the page is marked wider than its parent only while it is.
