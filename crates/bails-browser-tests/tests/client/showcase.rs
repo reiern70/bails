@@ -1809,17 +1809,26 @@ async fn a_table_is_measured_again_once_what_holds_it_changes_its_width() {
     assert!(browser.take_violations().is_empty());
 }
 
+/// The check box of the row of the country `code` in the master.
+fn country_box(code: &str) -> String {
+    format!("[id='bails-tables:countries-row-{code}'] input[type=checkbox]")
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_master_shows_a_countrys_users_and_the_tables_go_side_by_side() {
     let (_server, browser, tab) = page("/master-detail").await;
-    tab.click("[data-dt-action='choose'][aria-label='Show the users in Japan']")
+    let title = "document.querySelectorAll('.master-detail__title')[1].textContent";
+    let checked = "document.querySelectorAll('.ant-data-table-selection input:checked').length";
+    tab.click(&country_box("CA")).await;
+    tab.wait_for(&format!("{title} === 'Users in Canada' && {checked} === 1"))
         .await;
-    tab.wait_for(
-        "document.querySelectorAll('.master-detail__title')[1].textContent === 'Users in Japan' && \
-         document.querySelector(\"[aria-label='Show the users in Japan']\").getAttribute('aria-pressed') === 'true'",
-    )
-    .await;
+    tab.click(&country_box("JP")).await;
+    tab.wait_for(&format!("{title} === 'Users in Japan' && {checked} === 1"))
+        .await;
+    tab.click(&country_box("JP")).await;
+    tab.wait_for(&format!("{title} === 'All users' && {checked} === 0"))
+        .await;
     choose(&tab, "options:layout", "side by side").await;
     tab.wait_for("document.getElementById('bails-tables').classList.contains('master-detail--sideBySide')")
         .await;
@@ -1841,8 +1850,7 @@ async fn the_master_and_detail_show_their_rows_320_pixels_high_under_their_navig
         .await;
     }
     let users = "document.getElementById('bails-tables:users')";
-    tab.click("[data-dt-action='choose'][aria-label='Show the users in Japan']")
-        .await;
+    tab.click(&country_box("JP")).await;
     tab.wait_for(&format!(
         "document.querySelectorAll('.master-detail__title')[1].textContent === 'Users in Japan' && \
          {users}.querySelector('.ant-data-table-body').getBoundingClientRect().height === 320"

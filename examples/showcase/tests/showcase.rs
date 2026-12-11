@@ -3,7 +3,9 @@
 use std::future::poll_fn;
 
 use antilia_widgets::crud::{DELETE_ACTION, EDIT_ACTION, NEW_ACTION};
-use antilia_widgets::table::{ACTION_EVENT, NEXT_PAGE_ACTION, RESIZE_COLUMNS_ACTION, ROWS_PER_PAGE_ACTION};
+use antilia_widgets::table::{
+    ACTION_EVENT, DESELECT_ACTION, NEXT_PAGE_ACTION, RESIZE_COLUMNS_ACTION, ROWS_PER_PAGE_ACTION, SELECT_ACTION,
+};
 use bails::{App, Body, Mode};
 use bails_test::{StatusCode, Tester};
 use http::header::{ACCEPT_LANGUAGE, CONTENT_DISPOSITION};
@@ -3788,47 +3790,83 @@ fn table_head(tester: &Tester, table: &str) -> String {
 }
 
 #[tokio::test]
-async fn the_master_shows_the_users_of_the_country_chosen_in_the_detail_and_all_again() {
+async fn the_master_shows_the_users_of_the_country_selected_in_the_detail_and_all_again() {
     let mut tester = showcase();
     tester.start::<MasterDetailPage>(()).await;
     tester
         .assert_status(StatusCode::OK)
         .assert_text("tables:users_title", "All users")
         .assert_contains("Showing 1 to 10 of 12")
-        .assert_contains("aria-label=\"Show the users in Canada\"");
+        .assert_contains("data-dt-action=\"_antilia-select\"")
+        .assert_not_contains("_antilia-select-page");
     assert_eq!(resident_keys(&tester).len(), 10);
 
+    for (country, title) in [("CA", "Users in Canada"), ("JP", "Users in Japan")] {
+        tester
+            .fire_with(
+                "tables:countries",
+                ACTION_EVENT,
+                &[("action", SELECT_ACTION), ("key", country)],
+            )
+            .await;
+        tester
+            .assert_status(StatusCode::OK)
+            .assert_text("tables:users_title", title);
+        assert_eq!(tester.html().matches(" checked></td>").count(), 1, "one at a time");
+    }
+    let japanese = resident_keys(&tester);
+    let first = format!("tables:users:rows:{}:first_name", japanese[0]);
+    tester.assert_contains(&format!("bails:path=\"{first}\""));
+
     tester
-        .fire_with("tables:countries", ACTION_EVENT, &[("action", "choose"), ("key", "CA")])
+        .fire_with(
+            "tables:countries",
+            ACTION_EVENT,
+            &[("action", DESELECT_ACTION), ("key", "JP")],
+        )
         .await;
+    tester.assert_text("tables:users_title", "All users");
+    assert!(!tester.html().contains(" checked></td>"));
+
+    tester
+        .fire_with(
+            "tables:countries",
+            ACTION_EVENT,
+            &[("action", SELECT_ACTION), ("key", "XX")],
+        )
+        .await;
+    tester.assert_text("tables:users_title", "All users");
+}
+
+#[tokio::test]
+async fn without_javascript_a_countrys_link_selects_it_and_again_none() {
+    let mut tester = showcase();
+    tester.set_javascript(false);
+    tester.start::<MasterDetailPage>(()).await;
+    tester.assert_contains("<noscript><a ");
+    tester.get(&canada_link(&tester)).await;
     tester
         .assert_status(StatusCode::OK)
         .assert_text("tables:users_title", "Users in Canada")
         .assert_contains("aria-pressed=\"true\"");
-    let canadians = resident_keys(&tester);
-    assert_eq!(canadians.len(), 10);
-    let first = format!("tables:users:rows:{}:first_name", canadians[0]);
-    tester.assert_contains(&format!("bails:path=\"{first}\""));
-    assert!(
-        tester
-            .html()
-            .contains(&format!("<tr id=\"bails-tables:users-row-{}\"", canadians[0])),
-        "the first Canadian's row"
-    );
+    assert_eq!(tester.html().matches(" checked></td>").count(), 1);
 
-    tester
-        .fire_with("tables:countries", ACTION_EVENT, &[("action", "choose"), ("key", "CA")])
-        .await;
+    tester.get(&canada_link(&tester)).await;
     tester
         .assert_text("tables:users_title", "All users")
         .assert_not_contains("aria-pressed=\"true\"");
+    assert!(!tester.html().contains(" checked></td>"));
+}
 
-    tester
-        .fire_with("tables:countries", ACTION_EVENT, &[("action", "choose"), ("key", "XX")])
-        .await;
-    tester
-        .assert_updated("tables:countries")
-        .assert_text("tables:users_title", "All users");
+/// The address of the link of Canada's row, which a browser without JavaScript follows.
+fn canada_link(tester: &Tester) -> String {
+    let html = tester.html();
+    let end = html
+        .find("aria-label=\"Show the users in Canada\"")
+        .expect("Canada's link");
+    let link = &html[html[..end].rfind("<a ").expect("a link")..];
+    let href = &link[link.find("href=\"").expect("an address") + 6..];
+    href[..href.find('"').expect("its end")].replace("&amp;", "&")
 }
 
 #[tokio::test]
