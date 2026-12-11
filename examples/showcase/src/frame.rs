@@ -188,7 +188,7 @@ macro_rules! frame_view {
             impl Component<$state>,
             impl Component<$state>,
             impl Component<$state>,
-            impl Component<$state>,
+            Notifications<$state>,
             impl Component<$state>
                 + WithChildren<
                     Children = frame_view::RunsWhere<

@@ -38,6 +38,9 @@ struct Setup {
     kinds: bool,
     #[serde(default)]
     bad: bool,
+    /// They leave out the feedback of the form `order`, which shows its own.
+    #[serde(default)]
+    apart: bool,
 }
 
 /// The icon of the kind `note`.
@@ -77,6 +80,9 @@ impl Page for NoticesPage {
         }
         if notices.setup.bad {
             notifications = notifications.kind(Kind::new("Note", "Note"));
+        }
+        if notices.setup.apart {
+            notifications = notifications.feedback_without("order");
         }
         Box::new(NoticesView {
             notifications: notifications.feedback().position(position).look(|notices: &Notices| {
@@ -677,6 +683,39 @@ async fn without_javascript_the_notifications_in_a_form_post_their_own_form_and_
     );
 }
 
+#[tokio::test]
+async fn notifications_can_leave_out_the_feedback_of_a_component_and_of_what_is_in_it() {
+    let mut tester = notices(Setup::default()).await;
+    tester.form("order").submit_with("save").await;
+    let all = written(&incoming(&tester, "notifications"));
+    assert_eq!(all.len(), 1, "the refused field's message: {all:?}");
+    assert_eq!(all[0].0, "error");
+
+    let mut tester = notices(Setup {
+        apart: true,
+        ..Setup::default()
+    })
+    .await;
+    tester.form("order").submit_with("save").await;
+    assert_eq!(
+        written(&incoming(&tester, "notifications")),
+        [],
+        "the field is in the form left out"
+    );
+    tester.form("order").fill("name", "Tea").submit_with("save").await;
+    assert_eq!(written(&incoming(&tester, "notifications")), [], "so is its button");
+    assert_eq!(
+        written(&incoming(&tester, "order:inside")),
+        [("success".to_owned(), "Saved.".to_owned())]
+    );
+    tester.click("greet").await;
+    assert_eq!(
+        written(&incoming(&tester, "notifications")),
+        [("info".to_owned(), "Hello &lt;b&gt;you&lt;/b&gt;.".to_owned())],
+        "the messages of the others stay"
+    );
+}
+
 /// The states the server writes, each with a fixture of the contract, the page's setup and the link clicked first; the
 /// others are the module's, which the browser test checks.
 const WRITTEN: [(&str, &str, Setup, Option<&str>); 4] = [
@@ -688,6 +727,7 @@ const WRITTEN: [(&str, &str, Setup, Option<&str>); 4] = [
             bootstrap: false,
             kinds: false,
             bad: false,
+            apart: false,
         },
         None,
     ),
@@ -699,6 +739,7 @@ const WRITTEN: [(&str, &str, Setup, Option<&str>); 4] = [
             bootstrap: false,
             kinds: false,
             bad: false,
+            apart: false,
         },
         Some("greet"),
     ),
@@ -710,6 +751,7 @@ const WRITTEN: [(&str, &str, Setup, Option<&str>); 4] = [
             bootstrap: false,
             kinds: false,
             bad: false,
+            apart: false,
         },
         Some("many"),
     ),
@@ -721,6 +763,7 @@ const WRITTEN: [(&str, &str, Setup, Option<&str>); 4] = [
             bootstrap: false,
             kinds: false,
             bad: false,
+            apart: false,
         },
         Some("placed"),
     ),

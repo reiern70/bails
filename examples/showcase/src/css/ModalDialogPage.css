@@ -156,3 +156,7 @@
 	margin: 0;
 	max-width: 40em;
 }
+
+.feedbackPanel:empty {
+	display: none;
+}

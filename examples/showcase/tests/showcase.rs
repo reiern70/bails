@@ -773,7 +773,7 @@ async fn a_member_is_added_edited_and_deleted_in_a_dialog() {
 }
 
 #[tokio::test]
-async fn a_member_refused_stays_in_the_open_dialog() {
+async fn a_member_refused_stays_in_the_open_dialog_whose_form_shows_why() {
     let mut tester = team().await;
     tester.click("add").await;
     tester
@@ -787,7 +787,11 @@ async fn a_member_refused_stays_in_the_open_dialog() {
         .assert_not_updated("team")
         .assert_attribute("member_dialog:member_form:name", "aria-invalid", "true")
         .assert_attribute("member_dialog:member_form:email", "aria-invalid", "true");
-    let html = notifications(&tester);
+    let html = tester
+        .element("member_dialog:member_form:feedback")
+        .expect("the form's feedback")
+        .html()
+        .to_owned();
     assert!(
         html.contains("Name&#39; is required.") || html.contains("Name' is required."),
         "{html}"
@@ -796,6 +800,11 @@ async fn a_member_refused_stays_in_the_open_dialog() {
         html.contains("nope&#39; is not a valid email address.")
             || html.contains("nope' is not a valid email address."),
         "{html}"
+    );
+    let html = notifications(&tester);
+    assert!(
+        !html.contains("is required.") && !html.contains("valid email"),
+        "the form shows them, not the notifications: {html}"
     );
 }
 

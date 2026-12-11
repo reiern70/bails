@@ -1,10 +1,10 @@
 //! The modal dialog, `/modal-dialog`.
 
 use antilia_widgets::{Dialog, DialogSize, DialogState, Dropdown};
-use bails::form::{Pattern, ValidationError};
+use bails::form::{Level, Pattern, ValidationError};
 use bails::{
-    Args, Button, CheckBox, Component, ComponentExt, Container, EventContext, Form, Label, Link, ListView, Page,
-    PageContext, RadioChoice, Result, Text, TextField, template,
+    Args, Button, CheckBox, Component, ComponentExt, ComponentPath, Container, EventContext, FeedbackPanel, Form,
+    Label, Link, ListView, Page, PageContext, RadioChoice, Result, Text, TextField, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -111,7 +111,7 @@ impl Staff {
     }
 
     fn gone(&self, cx: &mut EventContext<'_>) {
-        cx.warning(text("team-gone"));
+        cx.message_for(ComponentPath::root(), Level::Warning, text("team-gone"));
         cx.add("team");
         cx.add("notifications");
     }
@@ -123,7 +123,7 @@ impl Staff {
         let key = if draft.id == 0 {
             if self.members.len() >= MAX_MEMBERS {
                 cx.error(text_with("team-full", &Args::new().with("max", MAX_MEMBERS)));
-                cx.add("notifications");
+                cx.add("member_dialog:member_form:feedback");
                 return;
             }
             self.last_id += 1;
@@ -139,7 +139,11 @@ impl Staff {
             return;
         };
         self.member_dialog.close(cx, "member_dialog");
-        cx.info(text_with(key, &Args::new().with("name", draft.name)));
+        cx.message_for(
+            ComponentPath::root(),
+            Level::Info,
+            text_with(key, &Args::new().with("name", draft.name)),
+        );
         cx.add("team");
         cx.add("notifications");
     }
@@ -182,8 +186,11 @@ impl Page for ModalDialogPage {
 
     fn build(staff: &Staff) -> Box<dyn Component<Staff>> {
         let options = &staff.options;
+        let mut layout = demo(staff.frame.notifications, Demo::shown_by("modal_dialog.rs"));
+        layout.layout.notifications =
+            std::mem::take(&mut layout.layout.notifications).feedback_without("member_dialog");
         Box::new(ModalDialogView {
-            layout: demo(staff.frame.notifications, Demo::shown_by("modal_dialog.rs")),
+            layout,
             add: Link::new(|staff: &mut Staff, cx| {
                 staff.draft = Member {
                     role: ROLES[0].to_owned(),
@@ -288,11 +295,9 @@ impl Page for ModalDialogPage {
                         ))
                         .required(),
                         save: Button::new(|staff: &mut Staff, cx| staff.save(cx)),
+                        feedback: FeedbackPanel::within_parent(),
                     })
-                    .on_error(|_: &mut Staff, cx| {
-                        cx.add("member_dialog:member_form");
-                        cx.add("notifications");
-                    }),
+                    .on_error(|_: &mut Staff, cx| cx.add("member_dialog:member_form")),
                 }),
             delete_dialog: Dialog::new(bails::lens!(Staff => delete_dialog))
                 .size(DialogSize::Small)
