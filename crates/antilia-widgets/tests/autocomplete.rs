@@ -5,7 +5,8 @@
 //! characters and trimmed, with at most the choices the field shows, as JSON no cache keeps; refuses more than 200
 //! characters, or the box's most; finds nothing, without asking the provider, under the minimum, and asks it for the
 //! empty box under a minimum of 0. The box takes the text-field attributes of its template, and a choice may send the
-//! form. A find bar hands the choice picked to its handler and keeps none, and refuses a key of no choice. The keys a form or a change sends
+//! form. A find bar hands the choice picked to its handler and keeps none, and refuses a key of no choice. A search box
+//! keeps the text typed, checked as a text field's, and refused past the box's most. The keys a form or a change sends
 //! become the provider's choices in the state, or the error `not-a-choice`; a page that refuses the form shows the
 //! choices it keeps with their labels; a disabled auto-complete takes nothing; the form works without the client; and
 //! the markup of each state the server writes, of chips too, is that of the contract of `@antilia/rendered` (#400).
@@ -16,7 +17,8 @@ use std::collections::BTreeSet;
 use std::sync::Mutex;
 
 use antilia_widgets::{
-    Autocomplete, Chips, ChoiceProvider, FindAutocomplete, Look, LookExt, MultiAutocomplete, WidgetTextsExt, WidgetsExt,
+    Autocomplete, Chips, ChoiceProvider, FindAutocomplete, Look, LookExt, MultiAutocomplete, SearchAutocomplete,
+    WidgetTextsExt, WidgetsExt,
 };
 use bails::form::Length;
 use bails::{
@@ -209,14 +211,15 @@ struct Order {
     short: Option<Customer>,
     typed: Option<Customer>,
     picked: Vec<Customer>,
+    query: String,
 }
 
 #[template("templates/autocomplete_options.html")]
 struct OptionsView;
 
 /// The auto-completes of what `AutocompleteOptions` and the builders ask for: every choice for the empty box, and a
-/// choice sending the form; a box of five characters; a box with the text-field attributes of its template; and a
-/// find bar, which keeps none of the customers it hands to its handler.
+/// choice sending the form; a box of five characters; a box with the text-field attributes of its template; a find
+/// bar, which keeps none of the customers it hands to its handler; and a search box of ten characters at most.
 struct OptionsPage;
 
 impl Page for OptionsPage {
@@ -238,6 +241,7 @@ impl Page for OptionsPage {
                     .join(", ")
             })
             .with_markup_id(),
+            messages: FeedbackPanel::new(),
             form: Form::new(options_view::Form {
                 every: Autocomplete::new(lens!(Order => every), Customers)
                     .submit_on_choose()
@@ -249,6 +253,9 @@ impl Page for OptionsPage {
                     order.picked.push(customer);
                     cx.add("picked");
                 }),
+                query: SearchAutocomplete::new(lens!(Order => query), Customers)
+                    .validator(Length::min(2))
+                    .configure(|options| options.max_length = Some(10)),
                 save: Button::new(|_: &mut Order, _| {}),
             }),
         })
@@ -266,6 +273,7 @@ struct Copies {
     copies: Vec<Customer>,
     tags: Vec<String>,
     locked: Option<Customer>,
+    query: String,
 }
 
 /// A page whose auto-completes have the values of the contract's fixtures.
@@ -281,6 +289,7 @@ impl Page for ContractPage {
             copies: [1, 4].into_iter().filter_map(customer).collect(),
             tags: vec!["rust".into()],
             locked: customer(2),
+            query: "ana".into(),
             ..Copies::default()
         })
     }
@@ -295,6 +304,7 @@ impl Page for ContractPage {
                     .suggestions(|_: &Copies| ["rust", "wicket", "Café & <tea>", "Ánimo"].map(str::to_owned).to_vec()),
                 locked: Autocomplete::new(lens!(Copies => locked), Customers).enabled_when(|_: &Copies| false),
                 find: FindAutocomplete::new(Customers, |_: &mut Copies, _: Customer, _: &mut EventContext<'_>| {}),
+                query: SearchAutocomplete::new(lens!(Copies => query), Customers),
             }),
         })
     }
@@ -693,6 +703,59 @@ async fn a_find_bar_refuses_a_key_of_no_choice_none_and_two() {
 }
 
 #[tokio::test]
+async fn a_search_box_shows_its_text_in_its_box_and_its_input() {
+    let mut tester = options().await;
+    let query = written(&tester, "form:query");
+    assert!(
+        query.starts_with(r#"<div class="antilia-autocomplete antilia-autocomplete-free-text" "#),
+        "{query}"
+    );
+    assert!(query.contains(r#" data-highlight="" data-text="">"#), "{query}");
+    assert!(
+        query.contains(r#" name="query" value="" class="antilia-autocomplete-native">"#),
+        "{query}"
+    );
+    assert!(
+        query.contains(r#" maxlength="10" placeholder="Type to search…" value=""></div>"#),
+        "{query}"
+    );
+
+    tester.form("form").fill("query", r#" Ana"<b>" "#).submit().await;
+    let query = written(&tester, "form:query");
+    assert!(
+        query.contains(r#" name="query" value="Ana&quot;&lt;b&gt;&quot;" class="antilia-autocomplete-native">"#),
+        "{query}"
+    );
+    assert!(
+        query.contains(r#" placeholder="Type to search…" value="Ana&quot;&lt;b&gt;&quot;"></div>"#),
+        "{query}"
+    );
+
+    let fetched = choices(&mut tester, "form:query", "pedro").await;
+    assert_eq!(fetched.text(), r#"[{"id":"6","label":"Pedro Ana"}]"#);
+}
+
+#[tokio::test]
+async fn a_search_box_takes_the_text_typed_checked_as_a_text_fields() {
+    let mut tester = options().await;
+
+    tester.form("form").fill("query", "  zz top  ").submit().await;
+    tester.assert_feedback("messages", &[]);
+    tester.form("form").fill("query", "").submit().await;
+    tester.assert_feedback("messages", &[]);
+    tester.form("form").fill("query", "Pedro Ana").submit().await;
+    tester.assert_feedback("messages", &[]);
+
+    // Refused, the box shows what was typed again.
+    tester.form("form").fill("query", "z").submit().await;
+    tester.assert_feedback("messages", &["query must be at least 2 characters long."]);
+    assert!(written(&tester, "form:query").contains(r#" value="z"></div>"#));
+
+    tester.form("form").fill("query", "Pedro Ana Gil").submit().await;
+    tester.assert_feedback("messages", &["query must be at most 10 characters long."]);
+}
+
+#[tokio::test]
 async fn an_auto_complete_has_no_other_resource() {
     let mut tester = invoice().await;
     let url = format!("/invoice?r=form:customer.rows&s={}", state(&tester));
@@ -912,7 +975,7 @@ async fn the_form_works_without_the_client_with_the_keys_typed() {
 
 /// The states the server writes, each with a fixture of the contract and the auto-complete of the page that is it;
 /// the others, `searching`, `open`, `no-match` and `written-open`, are the module's, which the browser test checks.
-const WRITTEN: [(&str, &str, &str); 7] = [
+const WRITTEN: [(&str, &str, &str); 8] = [
     ("empty", "empty.html", "#customer"),
     ("one-chosen", "one-chosen.html", "#chosen"),
     ("several", "several.html", "#copies"),
@@ -920,16 +983,17 @@ const WRITTEN: [(&str, &str, &str); 7] = [
     ("disabled", "disabled.html", "#locked"),
     ("no-script", "no-script.html", "#copies"),
     ("pick", "pick.html", "#find"),
+    ("search", "search.html", "#query"),
 ];
 
 /// The states the module leaves the auto-completes in.
-const SHOWN: [&str; 4] = ["searching", "open", "no-match", "written-open"];
+const SHOWN: [&str; 5] = ["searching", "open", "no-match", "written-open", "search-open"];
 
-/// The states a server may leave out, which Bails writes later: a search (#352), templates (#353).
-const LATER: [&str; 2] = ["search", "templated"];
+/// The states a server may leave out, which Bails writes later: templates (#353).
+const LATER: [&str; 1] = ["templated"];
 
-/// The states Bails does not show yet: a search open (#352), templates open (#353), a tooltip (#354).
-const NOT_YET: [&str; 3] = ["search-open", "templated-open", "tooltip"];
+/// The states Bails does not show yet: templates open (#353), a tooltip (#354).
+const NOT_YET: [&str; 2] = ["templated-open", "tooltip"];
 
 async fn contract_page() -> String {
     let mut tester = tester();

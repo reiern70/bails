@@ -303,6 +303,7 @@ use sha2::{Digest, Sha256};
 
 pub use autocomplete::{
     Autocomplete, AutocompleteOptions, ChoiceItem, ChoiceProvider, FindAutocomplete, MultiAutocomplete,
+    SearchAutocomplete,
 };
 pub use button::{Button, ButtonOptions, ButtonSize, ButtonVariant};
 pub use chips::{Chips, ChipsOptions, NoSuggestions};
