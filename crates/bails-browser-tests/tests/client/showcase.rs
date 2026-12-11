@@ -1140,6 +1140,17 @@ async fn the_json_grid_chooses_its_rows_selects_every_user_and_lays_out_its_body
     assert!(browser.take_violations().is_empty());
 }
 
+/// Waits for the next push of the JSON grid's progress to be answered. Until #643 a push closes the column chooser, so
+/// what the chooser does starts right after one, three seconds before the next.
+async fn after_a_push(tab: &Tab) {
+    tab.run(
+        "window.pushed = false; const done = Bails.Event.subscribe(Bails.Event.Topic.AJAX_CALL_DONE, (_, call) => { \
+         if (call.e === 'push') { window.pushed = true; done(); } })",
+    )
+    .await;
+    tab.wait_for(&format!("window.pushed && {IDLE}")).await;
+}
+
 /// The ids of the header cells of the JSON grid, joined by commas, as a script.
 const GRID_COLUMNS: &str = "[...document.querySelectorAll('tr.ant-data-table-headers > th:not(.ant-data-table-filler)')]\
      .map((th) => th.getAttribute('data-dt-column-id')).join()";
@@ -1158,6 +1169,12 @@ async fn the_json_grids_columns_are_moved_resized_chosen_kept_and_reset() {
 
     tab.run("document.querySelector(\"th[data-dt-column-id='first_name'] .antilia-col-mover\").focus()")
         .await;
+    // Another call, such as a push, ending before the move is answered leaves the focus to give back (#587).
+    tab.run(
+        "document.addEventListener('keydown', () => Bails.Event.publish(Bails.Event.Topic.AJAX_CALL_DONE, null, \
+         { e: 'push' }), { once: true })",
+    )
+    .await;
     tab.press("ArrowRight").await;
     tab.wait_for(&format!(
         "{GRID_COLUMNS} === '_selection,number,id,last_name,first_name,born,address,phones,progress,_actions' && \
@@ -1192,6 +1209,7 @@ async fn the_json_grids_columns_are_moved_resized_chosen_kept_and_reset() {
     ))
     .await;
 
+    after_a_push(&tab).await;
     tab.click("details.ant-data-table-column-chooser > summary").await;
     tab.click("[data-dt-column='city']").await;
     tab.click("[data-dt-apply]").await;
@@ -1296,7 +1314,7 @@ async fn repaints_pushed_rows(path: &str) {
     tab.wait_for("document.documentElement.hasAttribute('data-bails-connected')")
         .await;
     assert!(
-        tab.eval::<bool>("getComputedStyle(document.querySelector('.grid-no-connection')).display === 'none'")
+        tab.eval::<bool>("getComputedStyle(document.querySelector('.grid-no-connection')).visibility === 'hidden'")
             .await,
         "no word of a missing connection while it is open"
     );
@@ -1602,6 +1620,10 @@ async fn grid_steps(tab: &Tab, table: &str) -> GridSteps {
     grid_done(tab, &mut steps, "100 rows a page by the arrows and Enter").await;
 
     let chooser = "details.ant-data-table-column-chooser";
+    // Only the JSON grid's rows are pushed.
+    if table == TWIN_GRIDS[0].2 {
+        after_a_push(tab).await;
+    }
     focus(tab, &format!("{chooser} > summary")).await;
     tab.press("Enter").await;
     tab.wait_for(&format!("document.querySelector('{chooser}').open")).await;
@@ -1982,7 +2004,7 @@ fn at_line(line: u32) -> String {
     format!(
         "(() => {{ const box = byPath('growing'); const line = byPath('growing:lines:{line}'); \
          return line !== null && Math.abs(line.getBoundingClientRect().top - box.getBoundingClientRect().top \
-         - parseFloat(getComputedStyle(line).marginTop)) < 2; }})()"
+         - box.clientTop) < 1; }})()"
     )
 }
 
@@ -2072,9 +2094,17 @@ async fn the_boxes_scroll_in_bars_dragged_paged_wheeled_and_keyed_and_the_server
     .await;
     tab.run("byPath('vertical').scrollTop = 0; byPath('vertical').focus()")
         .await;
+    // A key scrolls smoothly: one pressed before the scroll of the last ended is lost to it (#631). The listener comes
+    // two frames after the scroll to the top, whose own end it would otherwise hear.
+    tab.run(
+        "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))).then(() => { \
+         window.ended = false; byPath('vertical').addEventListener('scrollend', () => { window.ended = true; }); })",
+    )
+    .await;
     tab.press("End").await;
     tab.wait_for(
-        "byPath('vertical').scrollTop + byPath('vertical').clientHeight >= byPath('vertical').scrollHeight - 1",
+        "window.ended && \
+         byPath('vertical').scrollTop + byPath('vertical').clientHeight >= byPath('vertical').scrollHeight - 1",
     )
     .await;
     tab.press("Home").await;

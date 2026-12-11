@@ -119,7 +119,7 @@ interface Page {
 	move: Move | null;
 	resize: Resize | null;
 	/** The table and the column whose handle gets the focus back once the server rendered the table again. */
-	refocus: { table: string; column: string } | null;
+	refocus: { table: string; column: string; from: number } | null;
 	/** The widths waiting to be sent, by table. */
 	waiting: Map<HTMLTableElement, number>;
 }
@@ -287,7 +287,7 @@ function endMove(page: Page, drop: boolean): void {
 function moved(page: Page, table: HTMLTableElement, from: number, to: number): void {
 	const column = columnCells(table)[from]?.getAttribute(COLUMN_ID);
 	if (column && table.id) {
-		page.refocus = { table: table.id, column };
+		page.refocus = { table: table.id, column, from };
 	}
 	send(table, MOVE_ACTION, `${from},${to}`);
 }
@@ -577,15 +577,22 @@ function scan(root: ParentNode): void {
 	}
 }
 
-/** Gives the focus back to the handle of the column moved, once the server rendered its table again. */
+/**
+ * Gives the focus back to the handle of the column moved, once the server rendered its table with the column moved:
+ * another call, such as a push, may end before.
+ */
 function refocus(page: Page): void {
 	const kept = page.refocus;
 	const table = kept ? page.document.getElementById(kept.table) : null;
 	if (!kept || !(table instanceof HTMLTableElement)) {
 		return;
 	}
+	const cells = columnCells(table);
+	const cell = cells.find((each) => each.getAttribute(COLUMN_ID) === kept.column);
+	if (cell && cells.indexOf(cell) === kept.from) {
+		return;
+	}
 	page.refocus = null;
-	const cell = headerCells(table).find((each) => each.getAttribute(COLUMN_ID) === kept.column);
 	const mover = cell?.querySelector<HTMLElement>(MOVER);
 	if (mover) {
 		page.document.defaultView!.setTimeout(() => mover.focus(), 0);
