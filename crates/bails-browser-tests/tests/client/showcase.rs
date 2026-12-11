@@ -641,7 +641,7 @@ async fn the_wizards_open_in_dialogs_of_their_own_closed_by_finish_and_by_cancel
          byPath('card_dialog:wizard:form').getAttribute('data-modified') === 'true'",
     )
     .await;
-    // Closed at once past the first step: asking «Discard what was entered so far?» first is LATER #328.
+    // Closed at once past the first step: asking «Discard what was entered so far?» first is LATER #513.
     tab.click(&by_path("card_dialog:wizard:form:cancel")).await;
     notified(&tab, "info", "The card was cancelled.").await;
     tab.wait_for("byPath('card_dialog:wizard:form') == null").await;

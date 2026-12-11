@@ -78,8 +78,8 @@
 //! or the dialog. A form in a dialog shows the input it refused there so: its [`on_error`](bails::Form::on_error)
 //! handler adds the form, and the dialog stays open. Its handler that saves closes the dialog and reports on the page,
 //! as with a notification ([`NotifyExt::notify`](crate::NotifyExt::notify)), not in the dialog, which is gone. A close
-//! the server refuses, as that of a dialog disabled since it was rendered, leaves the dialog as the server rendered it:
-//! it shows again, with the focus in it.
+//! the server refuses, as that of a dialog disabled since it was rendered or one its [`can_close`](Dialog::can_close)
+//! refuses, leaves the dialog as the server rendered it: it shows again, with the focus in it.
 //!
 //! # Stacking
 //!
@@ -95,7 +95,7 @@
 //! `close`'s (#327). A `<button>` cross, Escape and its backdrop need the module, as do its width, moving and folding.
 //!
 //! A body its template puts into a `div.antilia-scrollbar` scrolls in Advanced Widgets' scroll bars
-//! ([`Scrollbar`](crate::Scrollbar)). Advanced Widgets' `canClose`, which refuses a close, is #328.
+//! ([`Scrollbar`](crate::Scrollbar)).
 
 use std::fmt;
 use std::sync::OnceLock;
@@ -215,12 +215,16 @@ impl Default for Options {
 /// A handler of the dialog's closing.
 type Handler<S> = Box<dyn Fn(&mut S, &mut EventContext<'_>) + Send + Sync>;
 
+/// A check of a close the user asked for, which refuses it with `false`.
+type Check<S> = Box<dyn Fn(&mut S, &mut EventContext<'_>) -> bool + Send + Sync>;
+
 /// A dialog over the page, whose content is its template's body, open while its [`DialogState`] says so; see
 /// [the module](self).
 pub struct Dialog<S, L, C = ()> {
     state: L,
     children: C,
     options: Options,
+    can_close: Option<Check<S>>,
     on_close: Option<Handler<S>>,
     look: WidgetLook<S>,
     /// The title in the static start of the body of the markup at an address, found at its first render (#437).
@@ -239,6 +243,7 @@ where
             state,
             children: (),
             options: Options::default(),
+            can_close: None,
             on_close: None,
             look: WidgetLook::default(),
             title: OnceLock::new(),
@@ -253,6 +258,7 @@ impl<S, L, C> Dialog<S, L, C> {
             state: self.state,
             children,
             options: self.options,
+            can_close: self.can_close,
             on_close: self.on_close,
             look: self.look,
             title: self.title,
@@ -318,6 +324,14 @@ impl<S, L, C> Dialog<S, L, C> {
     /// widgets inside it. Without it, they take [the look around it](Look::around) (#301).
     pub fn look(mut self, look: impl Model<S, Value = Look> + 'static) -> Self {
         self.look = WidgetLook::of(look);
+        self
+    }
+
+    /// The same dialog, asking `check` before a close the user asked for in the browser (#328): refused with `false`,
+    /// the dialog stays open, the module shows it again with the focus where it was, and the answer writes what
+    /// `check` added, as a question in a dialog over it. As Advanced Widgets' `canClose`.
+    pub fn can_close(mut self, check: impl Fn(&mut S, &mut EventContext<'_>) -> bool + Send + Sync + 'static) -> Self {
+        self.can_close = Some(Box::new(check));
         self
     }
 
@@ -479,8 +493,8 @@ where
         for_each_child_of(markup, &self.children, visit)
     }
 
-    /// The user asked to close the dialog in the browser: it closes, and its handler runs. A dialog closed already
-    /// changes nothing, as after Escape pressed twice.
+    /// The user asked to close the dialog in the browser: it closes, unless its check refuses, and its handler runs. A
+    /// dialog closed already changes nothing, as after Escape pressed twice.
     fn on_event<'a>(
         &'a self,
         event: &'a Event,
@@ -493,15 +507,14 @@ where
                 format!("a Dialog takes no `{}` events", event.name()),
             ))
         } else {
-            match self.state.get_mut(state).filter(|dialog| dialog.is_open()) {
-                Some(dialog) => {
-                    let path = cx.path().to_string();
-                    dialog.close(cx, path);
-                    if let Some(handler) = &self.on_close {
-                        handler(state, cx);
-                    }
+            if !self.is_open(state) || self.can_close.as_ref().is_some_and(|check| !check(state, cx)) {
+                cx.keep_page();
+            } else if let Some(dialog) = self.state.get_mut(state) {
+                let path = cx.path().to_string();
+                dialog.close(cx, path);
+                if let Some(handler) = &self.on_close {
+                    handler(state, cx);
                 }
-                None => cx.keep_page(),
             }
             Ok(())
         };
