@@ -5,7 +5,8 @@
 //! labels that match marked, without case or accents, and the labels written as text; the pointer, and a press outside;
 //! the chips of an auto-complete of several, their x and Backspace; only the hidden `<input>` sent; a change the server
 //! refuses, and a key edited into the page, which it never takes; an update while the list is open; Escape in a
-//! dialog; the list that opens above when there is no room below; a change of a page whose state expired; and the page
+//! dialog; the list that opens above when there is no room below; ArrowDown in the empty box of a minimum of 0, and a
+//! choice that sends the form; a change of a page whose state expired; and the page
 //! without scripts, where the `<input>` is the field, though a drop-down's style sheets came first. The states the
 //! module leaves an auto-complete in, chips too, are those of the contract of `@antilia/rendered` (#400).
 
@@ -201,6 +202,42 @@ impl Page for AutocompletePage {
     }
 }
 
+#[template("autocomplete_options.html")]
+struct OptionsView;
+
+#[derive(Default, Serialize, Deserialize)]
+struct Order {
+    every: Option<Person>,
+    said: String,
+}
+
+/// A page whose auto-complete lists its first choices for the empty box, and whose choice sends the form.
+struct OptionsPage;
+
+impl Page for OptionsPage {
+    type Params = ();
+    type State = Order;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Order> {
+        Ok(Order::default())
+    }
+
+    fn build(_order: &Order) -> Box<dyn Component<Order>> {
+        Box::new(OptionsView {
+            said: Label::new(|order: &Order| order.said.clone()).with_markup_id(),
+            form: Form::new(options_view::Form {
+                every: Autocomplete::new(lens!(Order => every), People)
+                    .max_choices(3)
+                    .submit_on_choose()
+                    .configure(|options| options.min_length = Some(0)),
+                send: Button::new(|order: &mut Order, _| {
+                    order.said = format!("sent {}", name(order.every.as_ref()));
+                }),
+            }),
+        })
+    }
+}
+
 #[template("autocomplete_contract.html")]
 struct ContractView;
 
@@ -298,6 +335,7 @@ async fn serve(store: &Forgetful) -> Server {
         .expect("the texts read");
     let app = App::builder()
         .mount::<AutocompletePage>("/autocomplete")
+        .mount::<OptionsPage>("/autocomplete-options")
         .mount::<ContractPage>("/autocompletes")
         .widgets()
         .texts(texts)
@@ -659,6 +697,24 @@ async fn the_keys_move_in_the_list_choose_and_close_it_and_tab_goes_on() {
     let terms = searches(&server, "form:guest");
     assert!(!terms.iter().any(String::is_empty), "{terms:?}");
     browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn arrow_down_in_the_empty_box_lists_the_first_choices_and_a_choice_sends_the_form() {
+    let server = serve(&Forgetful::default()).await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/autocomplete-options")).await;
+    started(&tab).await;
+
+    tab.click(&by_id(&text("form:every"))).await;
+    tab.press("ArrowDown").await;
+    showing(&tab, "form:every", &["Ana Pérez", "Andrés Gil", "Diana Vega"]).await;
+    assert_eq!(searches(&server, "form:every"), [""]);
+
+    tab.press("ArrowDown").await;
+    tab.press("Enter").await;
+    said(&tab, "sent Andrés Gil").await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

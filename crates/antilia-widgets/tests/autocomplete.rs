@@ -3,7 +3,9 @@
 //! labels escaped everywhere they are written; the parts in the look of Bootstrap; the module and the style sheets in
 //! the head, and no script of Advanced Widgets. The resource `choices` answers what was typed, without its control
 //! characters and trimmed, with at most the choices the field shows, as JSON no cache keeps; refuses more than 200
-//! characters; and finds nothing, without asking the provider, under the minimum. The keys a form or a change sends
+//! characters, or the box's most; finds nothing, without asking the provider, under the minimum, and asks it for the
+//! empty box under a minimum of 0. The box takes the text-field attributes of its template, and a choice may send the
+//! form. The keys a form or a change sends
 //! become the provider's choices in the state, or the error `not-a-choice`; a page that refuses the form shows the
 //! choices it keeps with their labels; a disabled auto-complete takes nothing; the form works without the client; and
 //! the markup of each state the server writes, of chips too, is that of the contract of `@antilia/rendered` (#400).
@@ -201,6 +203,43 @@ impl Page for InvoicePage {
     }
 }
 
+#[derive(Default, Serialize, Deserialize)]
+struct Order {
+    every: Option<Customer>,
+    short: Option<Customer>,
+    typed: Option<Customer>,
+}
+
+#[template("templates/autocomplete_options.html")]
+struct OptionsView;
+
+/// The auto-completes of what `AutocompleteOptions` and the builders ask for: every choice for the empty box, and a
+/// choice sending the form; a box of five characters; a box with the text-field attributes of its template.
+struct OptionsPage;
+
+impl Page for OptionsPage {
+    type Params = ();
+    type State = Order;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Order> {
+        Ok(Order::default())
+    }
+
+    fn build(_order: &Order) -> Box<dyn Component<Order>> {
+        Box::new(OptionsView {
+            form: Form::new(options_view::Form {
+                every: Autocomplete::new(lens!(Order => every), Customers)
+                    .submit_on_choose()
+                    .configure(|options| options.min_length = Some(0)),
+                short: Autocomplete::new(lens!(Order => short), Customers)
+                    .configure(|options| options.max_length = Some(5)),
+                typed: Autocomplete::new(lens!(Order => typed), Customers),
+                save: Button::new(|_: &mut Order, _| {}),
+            }),
+        })
+    }
+}
+
 #[template("templates/autocomplete_contract.html")]
 struct ContractView;
 
@@ -247,12 +286,13 @@ impl Page for ContractPage {
 
 fn tester() -> Tester {
     let texts = Texts::builder()
-        .add("en", "")
+        .add("en", "typed-title = Who buys\ntyped-label = Buyer")
         .widget_texts(&["en"])
         .build()
         .expect("the texts read");
     let app = App::builder()
         .mount::<InvoicePage>("/invoice")
+        .mount::<OptionsPage>("/options")
         .mount::<ContractPage>("/autocompletes")
         .texts(texts)
         .widgets()
@@ -519,6 +559,77 @@ async fn what_was_typed_is_refused_past_two_hundred_characters() {
 
     let fetched = choices(&mut tester, "form:customer", &format!("{most}a")).await;
     assert_eq!(fetched.status(), StatusCode::BAD_REQUEST);
+}
+
+async fn options() -> Tester {
+    let mut tester = tester();
+    tester.start::<OptionsPage>(()).await;
+    tester
+}
+
+#[tokio::test]
+async fn a_minimum_of_none_lists_the_choices_for_the_empty_box() {
+    let mut tester = options().await;
+    assert!(written(&tester, "form:every").contains(r#" data-min-length="0" "#));
+
+    for term in ["", "%20%07"] {
+        let fetched = choices(&mut tester, "form:every", term).await;
+        assert_eq!(fetched.status(), StatusCode::OK, "{}", fetched.text());
+        assert_eq!(
+            fetched.text().matches(r#""id""#).count(),
+            NAMES.len(),
+            "{term}: {}",
+            fetched.text()
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_box_takes_its_most_characters_and_the_choices_refuse_a_longer_text() {
+    let mut tester = options().await;
+    assert!(written(&tester, "form:short").contains(r#" maxlength="5" placeholder="#));
+    assert!(written(&tester, "form:every").contains(r#" maxlength="200" placeholder="#));
+
+    let fetched = choices(&mut tester, "form:short", "%20Pedro%20").await;
+    assert_eq!(fetched.status(), StatusCode::OK, "{}", fetched.text());
+    assert_eq!(fetched.text(), r#"[{"id":"6","label":"Pedro Ana"}]"#);
+
+    let fetched = choices(&mut tester, "form:short", "Pedro%20A").await;
+    assert_eq!(fetched.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn the_box_takes_the_text_field_attributes_of_the_template_and_keeps_its_own() {
+    let tester = options().await;
+    let typed = written(&tester, "form:typed");
+    let html = &typed[typed
+        .find(r#"<input class="antilia-autocomplete-text""#)
+        .expect("the box")..];
+    let html = &html[..=html.find('>').expect("the box's tag ends")];
+
+    assert_eq!(
+        html,
+        concat!(
+            r#"<input class="antilia-autocomplete-text" id="bails-form:typed-control-text" type="text" "#,
+            r#"autocomplete="off" spellcheck="true" role="combobox" aria-autocomplete="list" "#,
+            r#"aria-expanded="false" aria-controls="bails-form:typed-control-list" maxlength="200" "#,
+            r#"autocapitalize="words" autocorrect="off" inputmode="search" enterkeyhint="go" title="Who buys" "#,
+            r#"aria-label="Buyer" aria-describedby="typed-hint" aria-errormessage="typed-error" "#,
+            r#"placeholder="Type to search…">"#,
+        )
+    );
+    assert!(
+        written(&tester, "form:every").contains(r#" autocomplete="off" spellcheck="false" role="combobox" "#),
+        "no spell check unless the template asks for it"
+    );
+}
+
+#[tokio::test]
+async fn a_choice_sends_the_form_of_an_auto_complete_that_asks_for_it() {
+    let tester = options().await;
+
+    assert!(written(&tester, "form:every").contains(r#" data-highlight="" data-submit="">"#));
+    assert!(!written(&tester, "form:short").contains("data-submit"));
 }
 
 #[tokio::test]
