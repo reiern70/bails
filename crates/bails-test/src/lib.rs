@@ -172,7 +172,7 @@
 //! A [`StateStore`](bails::state::StateStore) is checked with the [`stores`] suite (#15), which every store passes.
 //!
 //! A component that wraps another one and is a form part of its own, as [`InState`](bails::InState) is, is checked with
-//! a [`Probe`] (#384): it forwards every answer the form asks of what it wraps.
+//! a [`Probe`] (#384): it forwards every answer the form, and the page, ask of what it wraps (#393).
 
 use std::any::type_name;
 use std::fmt;

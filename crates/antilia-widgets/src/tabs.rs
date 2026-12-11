@@ -1279,6 +1279,10 @@ impl<S> Component<S> for Panel<'_, S> {
         }
     }
 
+    fn type_name(&self) -> &'static str {
+        self.inner.component().type_name()
+    }
+
     fn provide(&self, state: &S, given: &mut Given<'_>) {
         if self.rendered {
             self.inner.component().provide(state, given);
@@ -1356,7 +1360,23 @@ fn with_query(url: &str, name: &str, value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use bails_test::Probe;
+
     use super::*;
+
+    #[test]
+    fn a_tab_s_panel_forwards_every_answer_of_its_component() {
+        for probe in Probe::ALL {
+            let panel = Panel {
+                inner: Child::owned(Box::new(probe), Markup::empty()),
+                key: "probe".to_owned(),
+                tabs: Markup::empty(),
+                selected: true,
+                rendered: true,
+            };
+            probe.assert_forwarded_by(&panel, &());
+        }
+    }
 
     #[test]
     fn a_tab_s_link_sets_its_parameter_and_keeps_the_others() {
