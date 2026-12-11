@@ -12,14 +12,18 @@ use std::collections::BTreeSet;
 use std::future::poll_fn;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use antilia_widgets::upload::{
+    Design, FileType, GRANT_SUFFIX, Owner, Upload, UploadField, UploadId, UploadRecord, Uploads, pause_uploads,
+    resume_uploads,
+};
 use antilia_widgets::upload::{DiskStore, UploadsExt};
-use antilia_widgets::upload::{FileType, GRANT_SUFFIX, Owner, Upload, UploadField, UploadId, UploadRecord, Uploads};
 use antilia_widgets::{WidgetTextsExt, WidgetsExt};
 use bails::{
-    App, Body, Button, Component, ComponentExt, Container, FeedbackPanel, Form, Label, Link, ListView, Mode, Page,
-    PageContext, Result, TextField,
+    App, Body, Button, Component, ComponentExt, Container, EventContext, FeedbackPanel, Form, Label, Link, ListView,
+    Mode, Page, PageContext, Result, TextField,
 };
 use bails::{Texts, lens, template};
 use bails_test::Tester;
@@ -210,6 +214,164 @@ impl Page for TrayPage {
     }
 }
 
+/// The album with each setting of its photos' field the module reads.
+struct SettingsPage;
+
+impl Page for SettingsPage {
+    type Params = ();
+    type State = Album;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Album> {
+        Ok(Album::default())
+    }
+
+    fn build(_album: &Album) -> Box<dyn Component<Album>> {
+        Box::new(AlbumView {
+            saved: Label::new(|album: &Album| album.saved.join(", ")),
+            logout: Link::new(|_: &mut Album, cx| cx.end_session()),
+            messages: FeedbackPanel::new(),
+            form: Form::new(album_view::Form {
+                title: TextField::new(lens!(Album => title)),
+                photos: UploadField::new(lens!(Album => photos))
+                    .required()
+                    .any_number_of_files()
+                    .at_once(2)
+                    .starting_when_asked()
+                    .keeping_on_page()
+                    .resuming_without_asking()
+                    .forgetting()
+                    .not_recalling()
+                    .max_size(1000)
+                    .types(&[FileType::Png, FileType::Jpeg]),
+                notes: UploadField::new(lens!(Album => notes)),
+                save: Button::new(|_: &mut Album, _| {}),
+            }),
+        })
+    }
+}
+
+/// The album whose photos are chosen with a button.
+struct ButtonPage;
+
+impl Page for ButtonPage {
+    type Params = ();
+    type State = Album;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Album> {
+        Ok(Album::default())
+    }
+
+    fn build(_album: &Album) -> Box<dyn Component<Album>> {
+        Box::new(AlbumView {
+            saved: Label::new(|album: &Album| album.saved.join(", ")),
+            logout: Link::new(|_: &mut Album, cx| cx.end_session()),
+            messages: FeedbackPanel::new(),
+            form: Form::new(album_view::Form {
+                title: TextField::new(lens!(Album => title)),
+                photos: UploadField::new(lens!(Album => photos))
+                    .required()
+                    .max_files(2)
+                    .max_size(1000)
+                    .types(&[FileType::Png, FileType::Jpeg])
+                    .design(Design::Button),
+                notes: UploadField::new(lens!(Album => notes)),
+                save: Button::new(|_: &mut Album, _| {}),
+            }),
+        })
+    }
+}
+
+/// The album of a trip, whose fields go on with and take each other's uploads: its photos, as the album's, and its
+/// notes, any number of them of 40 bytes together at most.
+struct TripPage;
+
+impl Page for TripPage {
+    type Params = ();
+    type State = Album;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Album> {
+        Ok(Album::default())
+    }
+
+    fn build(_album: &Album) -> Box<dyn Component<Album>> {
+        Box::new(AlbumView {
+            saved: Label::new(|album: &Album| album.saved.join(", ")),
+            logout: Link::new(|_: &mut Album, cx| cx.end_session()),
+            messages: FeedbackPanel::new(),
+            form: Form::new(album_view::Form {
+                title: TextField::new(lens!(Album => title)),
+                photos: UploadField::new(lens!(Album => photos))
+                    .required()
+                    .max_files(2)
+                    .max_size(1000)
+                    .types(&[FileType::Png, FileType::Jpeg])
+                    .context("trip"),
+                notes: UploadField::new(lens!(Album => notes))
+                    .context("trip")
+                    .any_number_of_files()
+                    .max_total(40),
+                save: Button::new(|album: &mut Album, _| {
+                    let names: Vec<String> = album
+                        .photos
+                        .iter()
+                        .chain(&album.notes)
+                        .map(|upload| upload.name().to_owned())
+                        .collect();
+                    album.saved = names;
+                }),
+            }),
+        })
+    }
+}
+
+/// What the handlers of the page `HeardPage` heard, in their order.
+#[derive(Clone, Default)]
+struct Heard(Arc<Mutex<Vec<String>>>);
+
+fn hear(cx: &EventContext<'_>, what: String) {
+    cx.extension::<Heard>()
+        .expect("the test listens")
+        .0
+        .lock()
+        .unwrap()
+        .push(what);
+}
+
+fn heard(setup: &Setup) -> Vec<String> {
+    setup.heard.0.lock().unwrap().clone()
+}
+
+/// The album whose photos' field tells its handlers what became of each upload, and whose save button pauses its
+/// uploads and log out link resumes them.
+struct HeardPage;
+
+impl Page for HeardPage {
+    type Params = ();
+    type State = Album;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Album> {
+        Ok(Album::default())
+    }
+
+    fn build(_album: &Album) -> Box<dyn Component<Album>> {
+        Box::new(AlbumView {
+            saved: Label::new(|album: &Album| album.saved.join(", ")),
+            logout: Link::new(|_: &mut Album, cx| resume_uploads(cx, "bails-form:photos")),
+            messages: FeedbackPanel::new(),
+            form: Form::new(album_view::Form {
+                title: TextField::new(lens!(Album => title)),
+                photos: UploadField::new(lens!(Album => photos))
+                    .max_files(2)
+                    .on_uploaded(|_, upload, cx| hear(cx, format!("uploaded {} {}", upload.name(), upload.size())))
+                    .on_failed(|_, name, error, cx| hear(cx, format!("failed {name} {error}")))
+                    .on_canceled(|_, name, cx| hear(cx, format!("canceled {name}"))),
+                notes: UploadField::new(lens!(Album => notes)),
+                save: Button::new(|_: &mut Album, cx| pause_uploads(cx, "bails-form:photos")),
+            }),
+        })
+    }
+}
+
 /// A new, empty folder for a test's files.
 fn folder(name: &str) -> PathBuf {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -226,6 +388,7 @@ fn folder(name: &str) -> PathBuf {
 struct Setup {
     uploads: Uploads,
     kept: PathBuf,
+    heard: Heard,
     app: App,
 }
 
@@ -233,6 +396,7 @@ fn setup(name: &str, uploads: impl FnOnce(DiskStore) -> Uploads) -> Setup {
     let store = DiskStore::new(folder(&format!("{name}-store"))).unwrap();
     let uploads = uploads(store);
     let kept = folder(&format!("{name}-kept"));
+    let heard = Heard::default();
     let texts = Texts::builder()
         .add("en", "")
         .widget_texts(&["en"])
@@ -244,13 +408,23 @@ fn setup(name: &str, uploads: impl FnOnce(DiskStore) -> Uploads) -> Setup {
         .mount::<LockedPage>("/locked")
         .mount::<SharedPage>("/shared")
         .mount::<TrayPage>("/tray")
+        .mount::<SettingsPage>("/settings")
+        .mount::<ButtonPage>("/button")
+        .mount::<TripPage>("/trip")
+        .mount::<HeardPage>("/heard")
         .texts(texts)
         .widgets()
         .uploads("/uploads", uploads.clone())
         .extension(Kept(kept.clone()))
+        .extension(heard.clone())
         .mode(Mode::Development)
         .build();
-    Setup { uploads, kept, app }
+    Setup {
+        uploads,
+        kept,
+        heard,
+        app,
+    }
 }
 
 /// A browser on the album page, with its own session.
@@ -335,11 +509,18 @@ impl Uploader {
 
     /// Starts an upload of a file of `length` bytes named `name`, as the uploader does.
     async fn start(&mut self, length: u64, name: &str) -> Answered {
+        self.start_told(length, name, "application/octet-stream", 0).await
+    }
+
+    /// Starts an upload of a file of `length` bytes named `name`, of the type `told` changed at `modified`, as the
+    /// browser tells them.
+    async fn start_told(&mut self, length: u64, name: &str, told: &str, modified: u64) -> Answered {
         let url = format!("/uploads?grant={}", self.grant);
         let metadata = format!(
-            "filename {},filetype {}",
+            "filename {},filetype {},lastmodified {}",
             base64(name),
-            base64("application/octet-stream")
+            base64(told),
+            base64(&modified.to_string())
         );
         let length = length.to_string();
         self.send(
@@ -1106,6 +1287,197 @@ async fn a_forged_id_an_upload_of_another_field_or_a_made_up_refusal_is_only_the
     );
 }
 
+// What the field tells, and is told, in the browser.
+
+/// Whether the upload field at `path` offers to go on with the upload `id`.
+fn offers(tester: &Tester, path: &str, id: &str) -> bool {
+    let html = tester.element(path).unwrap().html().to_owned();
+    html.contains(&format!("data-state=\"interrupted\" data-upload-id=\"{id}\""))
+}
+
+#[tokio::test]
+async fn the_fields_of_a_context_offer_the_uploads_their_owner_left_unfinished_in_it_on_any_page() {
+    let setup = setup("offered", Uploads::new);
+    let mut tester = visit(&setup).await;
+    // A field without a context leaves its uploads unfinished to the browser, which remembers them.
+    let mut photos = Uploader::of(&tester, "form:photos");
+    let url = photos.started(33, "beach.png").await;
+    assert_eq!(photos.patch(&url, 0, &PNG[..16]).await.status, StatusCode::NO_CONTENT);
+    tester.start::<AlbumPage>(()).await;
+    assert!(!offers(&tester, "form:photos", &id_of(&url)));
+
+    tester.start::<TripPage>(()).await;
+    let mut notes = Uploader::of(&tester, "form:notes");
+    let answer = notes.start_told(33, "sea.png", "image/png", 7).await;
+    let url = answer.header("location").unwrap().to_owned();
+    assert_eq!(notes.patch(&url, 0, &PNG[..16]).await.status, StatusCode::NO_CONTENT);
+    let sea = id_of(&url);
+    tester.start::<TripPage>(()).await;
+    assert!(offers(&tester, "form:photos", &sea));
+    assert!(offers(&tester, "form:notes", &sea));
+    tester.assert_contains("data-sent=\"16\" data-type=\"image/png\" data-modified=\"7\"");
+    tester.start::<AlbumPage>(()).await;
+    assert!(
+        !offers(&tester, "form:photos", &sea) && !offers(&tester, "form:notes", &sea),
+        "no field of the context"
+    );
+    let mut other = Tester::new(setup.app.clone());
+    other.start::<TripPage>(()).await;
+    assert!(!offers(&other, "form:photos", &sea), "another session's");
+
+    // Nor once it is finished, nor by a field that does not take its type.
+    let answer = notes.start_told(5, "plan.txt", "text/plain", 7).await;
+    let plan = answer.header("location").unwrap().to_owned();
+    assert_eq!(notes.patch(&plan, 0, b"Pl").await.status, StatusCode::NO_CONTENT);
+    let plan = id_of(&plan);
+    assert_eq!(notes.patch(&url, 16, &PNG[16..]).await.status, StatusCode::NO_CONTENT);
+    tester.start::<TripPage>(()).await;
+    assert!(!offers(&tester, "form:photos", &sea) && !offers(&tester, "form:notes", &sea));
+    assert!(!offers(&tester, "form:photos", &plan), "a type the field does not take");
+    assert!(offers(&tester, "form:notes", &plan));
+}
+
+#[tokio::test]
+async fn the_fields_of_a_context_take_its_uploads_and_a_field_holds_so_many_bytes_together() {
+    let setup = setup("context", Uploads::new);
+    let mut tester = Tester::new(setup.app.clone());
+    tester.start::<TripPage>(()).await;
+    let mut notes = Uploader::of(&tester, "form:notes");
+    let beach = notes.upload("beach.png", PNG).await;
+
+    // The photos take the notes' upload, as a field of the same context; another context's field does not.
+    tester
+        .fire_with("form", "submit", &[("title", "Trip"), ("photos", &beach), ("save", "")])
+        .await;
+    assert_eq!(tester.element("saved").unwrap().text(), "beach.png");
+    tester.start::<SharedPage>(()).await;
+    tester
+        .fire_with("form", "submit", &[("title", "Trip"), ("notes", &beach), ("save", "")])
+        .await;
+    tester.assert_feedback(
+        "messages",
+        &["An upload is not finished, or no longer there: choose its file again."],
+    );
+
+    // Any number of notes, of 40 bytes together at most: one that would go over is refused as it starts.
+    tester.start::<TripPage>(()).await;
+    let mut notes = Uploader::of(&tester, "form:notes");
+    let refused = notes.start(8, "more.txt").await;
+    assert_eq!(refused.status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(refused.header("antilia-upload-error"), Some("antilia-upload-too-much"));
+    notes.started(7, "less.txt").await;
+    tester.assert_contains(
+        "<li data-error=\"antilia-upload-too-much\">The files weigh more than 40 B together, the most sent at once.</li>",
+    );
+
+    // Nor does a submit give them more.
+    let sea = Uploader::of(&tester, "form:photos").upload("sea.png", PNG).await;
+    tester
+        .fire_with(
+            "form",
+            "submit",
+            &[("photos", &beach), ("notes", &beach), ("notes", &sea), ("save", "")],
+        )
+        .await;
+    tester.assert_feedback(
+        "messages",
+        &["The files weigh more than 40 B together, the most sent at once."],
+    );
+
+    // A field of any number of files takes up to a thousand a submit.
+    let ids: Vec<String> = (0..1001).map(|at| format!("{at:032x}")).collect();
+    let many: Vec<(&str, &str)> = [("photos", beach.as_str())]
+        .into_iter()
+        .chain(ids.iter().map(|id| ("notes", id.as_str())))
+        .chain([("save", "")])
+        .collect();
+    tester.fire_with("form", "submit", &many).await;
+    tester.assert_feedback("messages", &["1000 files at most: take one out first."]);
+}
+
+#[tokio::test]
+async fn the_field_tells_its_handlers_of_each_upload_finished_failed_or_canceled() {
+    let setup = setup("heard", Uploads::new);
+    let mut tester = Tester::new(setup.app.clone());
+    tester.start::<HeardPage>(()).await;
+    for event in ["uploaded", "failed", "canceled"] {
+        let url = tester.event_url("form:photos", event);
+        tester.assert_attribute("form:photos", &format!("data-bails-on-{event}"), &url);
+        tester.assert_no_attribute("form:notes", &format!("data-bails-on-{event}"));
+    }
+
+    let mut photos = Uploader::of(&tester, "form:photos");
+    let beach = photos.upload("beach.png", PNG).await;
+    tester
+        .fire_with(
+            "form:photos",
+            "uploaded",
+            &[
+                ("id", &beach),
+                ("name", "beach.png"),
+                ("type", "image/png"),
+                ("size", "33"),
+            ],
+        )
+        .await;
+    tester.assert_status(StatusCode::OK);
+    tester
+        .fire_with(
+            "form:photos",
+            "failed",
+            &[("name", "C:\\photos\\sea.png"), ("error", "antilia-upload-too-large")],
+        )
+        .await;
+    tester
+        .fire_with("form:photos", "canceled", &[("name", "sky.png")])
+        .await;
+    let told = [
+        "uploaded beach.png 33",
+        "failed sea.png antilia-upload-too-large",
+        "canceled sky.png",
+    ];
+    assert_eq!(heard(&setup), told);
+
+    // An upload unfinished, another field's, or made up, and a reason made up are refused.
+    let unfinished = id_of(&photos.started(33, "sea.png").await);
+    let other = Uploader::of(&tester, "form:notes").upload("notes.txt", b"Notes").await;
+    let long = "a".repeat(65);
+    let mut refused: Vec<(&str, Vec<(&str, &str)>)> = Vec::new();
+    for id in [unfinished.as_str(), other.as_str(), "../../etc/passwd", ""] {
+        refused.push(("uploaded", vec![("id", id)]));
+    }
+    for error in ["", "<b>", "Too-Large", long.as_str()] {
+        refused.push(("failed", vec![("name", "sea.png"), ("error", error)]));
+    }
+    for (event, fields) in refused {
+        tester.start::<HeardPage>(()).await;
+        tester.fire_with("form:photos", event, &fields).await;
+        assert_eq!(tester.status(), StatusCode::BAD_REQUEST, "{event} {fields:?}");
+    }
+    assert_eq!(heard(&setup), told);
+}
+
+#[tokio::test]
+async fn an_answer_pauses_and_resumes_the_uploads_of_a_field() {
+    let setup = setup("calls", Uploads::new);
+    let mut tester = Tester::new(setup.app.clone());
+    tester.start::<HeardPage>(()).await;
+    tester.fire_with("form", "submit", &[("title", ""), ("save", "")]).await;
+    let calls = tester.calls();
+    assert!(
+        calls.iter().any(|call| call.name == "antilia.upload.pause"
+            && call.args == [serde_json::json!({ "id": "bails-form:photos" })]),
+        "{calls:?}"
+    );
+    tester.click("logout").await;
+    let calls = tester.calls();
+    assert!(
+        calls.iter().any(|call| call.name == "antilia.upload.resume"
+            && call.args == [serde_json::json!({ "id": "bails-form:photos" })]),
+        "{calls:?}"
+    );
+}
+
 // Files sent whole, when the uploader did not start.
 
 /// A part of a submit's body that no page offers, as a forged grant: a field, or a file with its name, type and bytes.
@@ -1323,8 +1695,9 @@ async fn a_body_broken_off_keeps_none_of_its_files() {
 // The contract of `@antilia/rendered` (#400).
 
 /// The states of the contract the module makes in the browser.
-const MODULE_STATES: [&str; 9] = [
+const MODULE_STATES: [&str; 10] = [
     "taken",
+    "ready",
     "uploading",
     "paused",
     "done",
@@ -1413,14 +1786,57 @@ async fn the_markup_of_each_state_the_server_writes_keeps_the_contract_of_advanc
     );
     checked.insert(("disabled", "disabled.html"));
 
+    for (state, fixture, mut tester) in [
+        ("settings", "settings.html", Tester::new(setup.app.clone())),
+        ("written-button", "written-button.html", Tester::new(setup.app.clone())),
+    ] {
+        if state == "settings" {
+            tester.start::<SettingsPage>(()).await;
+        } else {
+            tester.start::<ButtonPage>(()).await;
+        }
+        let photos = grant_of(&tester, "form:photos");
+        assert_eq!(
+            contract_check(
+                &tester,
+                "form:photos",
+                state,
+                fixture,
+                &[(photos.as_str(), "grant-of-photos")]
+            ),
+            Vec::<String>::new(),
+            "{state}"
+        );
+        checked.insert((state, fixture));
+    }
+
+    // An upload left unfinished in a context is offered by its fields as a page loads, to go on with once its file is
+    // chosen again.
+    tester.start::<TripPage>(()).await;
+    let mut uploader = Uploader::of(&tester, "form:notes");
+    let answer = uploader.start_told(33, "beach.png", "image/png", 1).await;
+    let url = answer.header("location").unwrap().to_owned();
+    assert_eq!(uploader.patch(&url, 0, &PNG[..16]).await.status, StatusCode::NO_CONTENT);
+    tester.start::<TripPage>(()).await;
+    let photos = grant_of(&tester, "form:photos");
+    let id = id_of(&url);
+    assert_eq!(
+        contract_check(
+            &tester,
+            "form:photos",
+            "offering",
+            "offering.html",
+            &[(photos.as_str(), "grant-of-photos"), (id.as_str(), HELD)]
+        ),
+        Vec::<String>::new()
+    );
+    checked.insert(("offering", "offering.html"));
+
     let contract = markup_contract::contract("uploader");
     for (state, expected) in &contract.states {
         for fixture in &expected.fixtures {
             assert!(
-                // a state a server may leave out, which Bails writes later (#444)
-                !expected.required
-                    || MODULE_STATES.contains(&state.as_str())
-                    || checked.contains(&(state.as_str(), fixture.as_str())),
+                MODULE_STATES.contains(&state.as_str()) || checked.contains(&(state.as_str(), fixture.as_str())),
                 "the contract's {state}: {fixture} is checked"
             );
         }

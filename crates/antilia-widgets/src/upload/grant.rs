@@ -18,8 +18,11 @@ pub(crate) struct Grant {
     pub(crate) field: String,
     /// The largest a file may be, in bytes.
     pub(crate) max_size: u64,
-    /// How many files the field takes.
+    /// How many files the field takes; any number for zero.
     pub(crate) max_files: usize,
+    /// The most bytes the field's files may hold together; `None` for no limit but each file's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) max_total: Option<u64>,
     /// The types a file may be of; any when empty.
     pub(crate) types: Vec<FileType>,
     /// When the grant expires, in seconds since 1970.
@@ -27,6 +30,9 @@ pub(crate) struct Grant {
     /// The owner the field names; `None` for the session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) owner: Option<String>,
+    /// The context the field names, whose fields go on with its uploads; `None` for none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) context: Option<String>,
 }
 
 impl Grant {
@@ -69,9 +75,11 @@ mod tests {
             field: "form:photos".into(),
             max_size: 1024,
             max_files: 2,
+            max_total: None,
             types: vec![FileType::Png],
             expires: 2_000_000_000,
             owner: None,
+            context: Some("photos".into()),
         };
         let sealed = grant.seal(&[1; 32], "ana");
         assert!(!sealed.contains("ana"), "the session is not in the page");
@@ -81,11 +89,20 @@ mod tests {
 
         let larger = Grant {
             max_size: 1 << 40,
-            ..grant
+            ..grant.clone()
         };
         let (_, tag) = sealed.split_once('.').unwrap();
         let forged = format!("{}.{tag}", URL_SAFE_NO_PAD.encode(serde_json::to_vec(&larger).unwrap()));
         assert_eq!(Grant::open(&forged, &[1; 32], "ana"), None, "changed limits");
+        let elsewhere = Grant {
+            context: Some("videos".into()),
+            ..grant.clone()
+        };
+        let forged = format!(
+            "{}.{tag}",
+            URL_SAFE_NO_PAD.encode(serde_json::to_vec(&elsewhere).unwrap())
+        );
+        assert_eq!(Grant::open(&forged, &[1; 32], "ana"), None, "another context");
         assert_eq!(Grant::open("nonsense", &[1; 32], "ana"), None);
     }
 }

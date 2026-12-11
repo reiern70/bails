@@ -145,6 +145,7 @@ antilia-notifications-info = Information
 # duration, and { $file } a file's name.
 antilia-uploader-list = Uploads
 antilia-uploader-queued = Waiting for its turn
+antilia-uploader-ready = Ready to send
 antilia-uploader-starting = Starting…
 antilia-uploader-sent = { $sent } of { $size }
 antilia-uploader-rate = { $rate }/s
@@ -166,6 +167,7 @@ antilia-uploader-too-large = Larger than { $size }, the most for a file
 # The labels of its buttons.
 antilia-uploader-pause = Pause { $file }
 antilia-uploader-resume = Resume { $file }
+antilia-uploader-start = Start { $file }
 antilia-uploader-cancel = Cancel { $file }
 antilia-uploader-remove = Remove { $file } from the list
 antilia-uploader-pause-all = Pause all
