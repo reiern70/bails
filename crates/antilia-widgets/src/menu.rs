@@ -121,7 +121,7 @@ use bails::{
 use serde::{Deserialize, Serialize};
 
 use crate::look::{Look, Part, WidgetLook};
-use crate::{assets, modules};
+use crate::{Icon, assets, modules};
 
 /// The text of the bar's accessible name, which a page words its own way for one menu, `menu-antilia-menu-label`.
 const LABEL_TEXT: &str = "antilia-menu-label";
@@ -141,6 +141,15 @@ type Handler<S> = dyn Fn(&mut S, &mut EventContext<'_>) + Send + Sync;
 /// A flag of an item read from the page state.
 type Flag<S> = Box<dyn Model<S, Value = bool>>;
 
+/// A text read from the page state.
+type TextModel<S> = Box<dyn Model<S, Value = String>>;
+
+/// The handler of the event of an item read from the state, with the item's id.
+type StateHandler<S> = dyn Fn(&mut S, &str, &mut EventContext<'_>) + Send + Sync;
+
+/// The longest id of an item read from the state, in bytes.
+const MAX_STATE_ID: usize = 128;
+
 /// The menu of Advanced Widgets: see the [module](self).
 pub struct Menu<S> {
     items: Vec<MenuItem<S>>,
@@ -151,6 +160,7 @@ pub struct Menu<S> {
     inline: bool,
     open_on_hover: bool,
     look: WidgetLook<S>,
+    label: Option<TextModel<S>>,
 }
 
 impl<S> Menu<S> {
@@ -164,6 +174,7 @@ impl<S> Menu<S> {
             inline: false,
             open_on_hover: false,
             look: WidgetLook::default(),
+            label: None,
         }
     }
 
@@ -218,6 +229,13 @@ impl<S> Menu<S> {
         self.look = WidgetLook::of(look);
         self
     }
+
+    /// The same menu, whose bar's accessible name `label` gives from the page's state, in place of the text
+    /// `antilia-menu-label`.
+    pub fn label(mut self, label: impl Model<S, Value = String> + 'static) -> Self {
+        self.label = Some(Box::new(label));
+        self
+    }
 }
 
 impl<S> Default for Menu<S> {
@@ -243,6 +261,8 @@ pub struct MenuItem<S> {
     key: Cow<'static, str>,
     kind: Kind<S>,
     icon: Option<MenuIcon>,
+    tooltip: Option<Cow<'static, str>>,
+    label: Option<TextModel<S>>,
     visible: Option<Flag<S>>,
     enabled: Option<Flag<S>>,
     current: Option<Flag<S>>,
@@ -254,6 +274,51 @@ enum Kind<S> {
     Event(Box<Handler<S>>),
     Submenu(Vec<MenuItem<S>>),
     Separator,
+    /// The items the state lists, each sending the event with its id.
+    FromState {
+        items: Box<dyn Model<S, Value = Vec<StateItem>>>,
+        handler: Box<StateHandler<S>>,
+    },
+}
+
+/// An item of a menu read from the page state, as [`MenuItem::from_state`] lists them: a notebook, a recent document.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StateItem {
+    id: String,
+    label: String,
+    current: bool,
+}
+
+impl StateItem {
+    /// An item whose id is `id`, ASCII letters, digits, `-` and `_`, at most 128 bytes, and whose label, written
+    /// escaped, is `label`.
+    pub fn new(id: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            current: false,
+        }
+    }
+
+    /// The same item, the menu's current one.
+    pub fn current(mut self) -> Self {
+        self.current = true;
+        self
+    }
+
+    /// The item's id.
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+}
+
+/// Whether `id` is the id of an item read from the state.
+fn is_state_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= MAX_STATE_ID
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
 }
 
 impl<S> MenuItem<S> {
@@ -262,6 +327,8 @@ impl<S> MenuItem<S> {
             key,
             kind,
             icon: None,
+            tooltip: None,
+            label: None,
             visible: None,
             enabled: None,
             current: None,
@@ -304,9 +371,49 @@ impl<S> MenuItem<S> {
         Self::new(Cow::Borrowed(""), Kind::Separator)
     }
 
-    /// The same item, with `icon` before its label.
-    pub fn icon(mut self, icon: MenuIcon) -> Self {
-        self.icon = Some(icon);
+    /// The items `items` lists from the page state each time the menu renders, in place of this one: each the menu's
+    /// child at `<menu>:<key>_<id>`, which runs `handler` with the page state, its id and the event's context when it is
+    /// chosen; the event of an item the state no longer lists is refused, as that of a hidden item.
+    ///
+    /// # Panics
+    ///
+    /// When `key` is not an item's key: an ASCII letter, then ASCII letters, digits and `-`.
+    pub fn from_state<F>(
+        key: impl Into<Cow<'static, str>>,
+        items: impl Model<S, Value = Vec<StateItem>> + 'static,
+        handler: F,
+    ) -> Self
+    where
+        F: Fn(&mut S, &str, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        Self::new(
+            checked(key.into()),
+            Kind::FromState {
+                items: Box::new(items),
+                handler: Box::new(handler),
+            },
+        )
+    }
+
+    /// The same item, with `icon` before its label: a [`MenuIcon`], or an [`Icon`], as `font_awesome::HOUSE`.
+    pub fn icon(mut self, icon: impl Into<MenuIcon>) -> Self {
+        self.icon = Some(icon.into());
+        self
+    }
+
+    /// The same item, whose link has as its `title` the text of `key`, looked up as its label is.
+    ///
+    /// # Panics
+    ///
+    /// When `key` is not a text's key: an ASCII letter, then ASCII letters, digits and `-`.
+    pub fn tooltip(mut self, key: impl Into<Cow<'static, str>>) -> Self {
+        self.tooltip = Some(checked(key.into()));
+        self
+    }
+
+    /// The same item, whose label `label` gives from the page state, in place of the text of its key.
+    pub fn label(mut self, label: impl Model<S, Value = String> + 'static) -> Self {
+        self.label = Some(Box::new(label));
         self
     }
 
@@ -368,6 +475,7 @@ impl<S> fmt::Debug for MenuItem<S> {
             Kind::Event(_) => debug.field("key", &self.key).field("event", &true),
             Kind::Submenu(items) => debug.field("key", &self.key).field("submenu", items),
             Kind::Separator => debug.field("separator", &true),
+            Kind::FromState { .. } => debug.field("key", &self.key).field("from_state", &true),
         };
         debug.field("icon", &self.icon).finish_non_exhaustive()
     }
@@ -395,6 +503,13 @@ pub struct MenuIcon(IconKind);
 enum IconKind {
     Class(Cow<'static, str>),
     Svg(&'static str),
+    Icon(Icon),
+}
+
+impl From<Icon> for MenuIcon {
+    fn from(icon: Icon) -> Self {
+        Self(IconKind::Icon(icon))
+    }
 }
 
 impl MenuIcon {
@@ -420,6 +535,7 @@ impl MenuIcon {
                 out.markup("></i>");
             }
             IconKind::Svg(svg) => out.markup(svg),
+            IconKind::Icon(icon) => icon.write(out),
         }
         out.markup("</span>");
     }
@@ -495,9 +611,14 @@ enum Entry<'a, S> {
     Separator,
     Item {
         item: &'a MenuItem<S>,
+        /// The item's key; `<key>_<id>` for an item read from the state.
+        key: String,
+        /// The id of an item read from the state.
+        id: Option<String>,
         /// The item and the items whose submenus hold it, outermost first.
         chain: Vec<&'a MenuItem<S>>,
         label: String,
+        tooltip: Option<String>,
         enabled: bool,
         current: bool,
         /// Whether its submenu holds the current item, at any depth.
@@ -529,6 +650,7 @@ impl<S> Menu<S> {
             match &item.kind {
                 Kind::Separator if shown.last().is_none_or(|last| matches!(last.kind, Kind::Separator)) => continue,
                 Kind::Submenu(inner) if Self::shown(inner, state).is_empty() => continue,
+                Kind::FromState { items, .. } if items.get(state).is_empty() => continue,
                 _ => shown.push(item),
             }
         }
@@ -557,6 +679,35 @@ impl<S> Menu<S> {
             let mut chain = outer.to_vec();
             chain.push(item);
             let enabled = enabled && item.is_enabled(state);
+            let tooltip = item.tooltip.as_deref().map(|key| cx.text(key)).transpose()?;
+            if let Kind::FromState { items, .. } = &item.kind {
+                let mut ids = BTreeSet::new();
+                for listed in items.get(state) {
+                    if !is_state_id(&listed.id) || !ids.insert(listed.id.clone()) {
+                        return Err(Error::new(
+                            ErrorKind::Internal,
+                            format!(
+                                "the menu's items `{}` list an id twice, or one not of ASCII letters, digits, `-` and \
+                                 `_` up to {MAX_STATE_ID} bytes",
+                                item.key
+                            ),
+                        ));
+                    }
+                    entries.push(Entry::Item {
+                        item,
+                        key: format!("{}_{}", item.key, listed.id),
+                        id: Some(listed.id),
+                        chain: chain.clone(),
+                        label: listed.label,
+                        tooltip: tooltip.clone(),
+                        enabled,
+                        current: listed.current,
+                        parent: false,
+                        entries: Vec::new(),
+                    });
+                }
+                continue;
+            }
             let current = match (&item.current, &item.kind) {
                 (Some(current), _) => current.get(state),
                 (None, Kind::Link(href)) => path_of(href) == page,
@@ -572,10 +723,17 @@ impl<S> Menu<S> {
                     Entry::Item { current: true, .. } | Entry::Item { parent: true, .. }
                 )
             });
+            let label = match &item.label {
+                Some(label) => label.get(state),
+                None => cx.text(&item.key)?,
+            };
             entries.push(Entry::Item {
                 item,
+                key: item.key.to_string(),
+                id: None,
                 chain,
-                label: cx.text(&item.key)?,
+                label,
+                tooltip,
                 enabled,
                 current,
                 parent,
@@ -587,19 +745,19 @@ impl<S> Menu<S> {
 
     /// The key of the item of the bar that takes the focus with Tab: the current one, or the one whose submenu holds
     /// it, else the first.
-    fn roving<'a>(entries: &[Entry<'a, S>]) -> &'a str {
+    fn roving<'e>(entries: &'e [Entry<'_, S>]) -> &'e str {
         let mut items = entries.iter().filter_map(|entry| match entry {
             Entry::Item {
-                item, current, parent, ..
-            } => Some((*item, *current || *parent)),
+                key, current, parent, ..
+            } => Some((key.as_str(), *current || *parent)),
             Entry::Separator => None,
         });
-        let first = items.clone().next().map(|(item, _)| item);
+        let first = items.clone().next().map(|(key, _)| key);
         items
             .find(|(_, current)| *current)
-            .map(|(item, _)| item)
+            .map(|(key, _)| key)
             .or(first)
-            .map_or("", |item| item.key())
+            .unwrap_or("")
     }
 
     /// Writes `entries`, the bar's (`bar`) or a submenu's, into the menu's element, whose markup is `markup`: the
@@ -624,8 +782,11 @@ impl<S> Menu<S> {
         for entry in entries {
             let Entry::Item {
                 item,
+                key,
+                id,
                 chain,
                 label,
+                tooltip,
                 enabled,
                 current,
                 parent,
@@ -653,27 +814,30 @@ impl<S> Menu<S> {
                 }
             }
             let submenu = matches!(item.kind, Kind::Submenu(_)).then(|| Submenu {
-                id: format!("{}-submenu-{}", lists.id, item.key),
+                id: format!("{}-submenu-{key}", lists.id),
                 open: lists.inline && *parent && *enabled,
             });
             let drawn = Drawn {
                 class,
-                id: format!("{}-item-{}", lists.id, item.key),
+                id: format!("{}-item-{key}", lists.id),
+                key,
                 label,
+                tooltip: tooltip.as_deref(),
                 current: *current,
-                focusable: bar && item.key() == lists.roving,
+                focusable: bar && key == lists.roving,
                 submenu,
             };
             cx.out().markup("<li");
             cx.out().attribute("class", &item_class);
             cx.out().markup(" role=\"none\">");
             match &item.kind {
-                Kind::Event(_) => {
+                Kind::Event(_) | Kind::FromState { .. } => {
                     let event = EventItem {
                         chain: chain.clone(),
+                        id: id.clone(),
                         drawn: Some(&drawn),
                     };
-                    cx.render_child(&item.key, &event, markup, state)?;
+                    cx.render_child(key, &event, markup, state)?;
                 }
                 Kind::Link(href) => drawn.write(cx.out(), item, *enabled, enabled.then_some(Href::Page(href)), None),
                 Kind::Submenu(_) => drawn.write(cx.out(), item, *enabled, None, None),
@@ -720,7 +884,7 @@ impl<S> Menu<S> {
             let mut chain = outer.to_vec();
             chain.push(item);
             match &item.kind {
-                Kind::Event(_) => visit(chain)?,
+                Kind::Event(_) | Kind::FromState { .. } => visit(chain)?,
                 Kind::Submenu(inner) => Self::each_event(inner, &chain, visit)?,
                 Kind::Link(_) | Kind::Separator => {}
             }
@@ -744,7 +908,10 @@ impl<S> Component<S> for Menu<S> {
         let id = menu_id(markup, cx.path());
         let page = path_of(cx.page_url()).to_owned();
         let entries = Self::plan(&self.items, &[], cx.is_enabled(), &page, state, cx)?;
-        let label = cx.text(LABEL_TEXT)?;
+        let label = match &self.label {
+            Some(label) => label.get(state),
+            None => cx.text(LABEL_TEXT)?,
+        };
         // A menu along the top pops its submenus up always.
         let inline = self.inline && self.orientation == Orientation::Vertical;
 
@@ -786,9 +953,24 @@ impl<S> Component<S> for Menu<S> {
     }
 
     fn child<'a>(&'a self, markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
+        if let Some((key, listed)) = id.split_once('_') {
+            let chain = Self::find(&self.items, key)?;
+            return (matches!(chain.last()?.kind, Kind::FromState { .. }) && is_state_id(listed)).then(|| {
+                let id = Some(listed.to_owned());
+                Child::owned(Box::new(EventItem { chain, id, drawn: None }), markup)
+            });
+        }
         let chain = Self::find(&self.items, id)?;
-        matches!(chain.last()?.kind, Kind::Event(_))
-            .then(|| Child::owned(Box::new(EventItem { chain, drawn: None }), markup))
+        matches!(chain.last()?.kind, Kind::Event(_)).then(|| {
+            Child::owned(
+                Box::new(EventItem {
+                    chain,
+                    id: None,
+                    drawn: None,
+                }),
+                markup,
+            )
+        })
     }
 
     fn for_each_child(
@@ -802,8 +984,30 @@ impl<S> Component<S> for Menu<S> {
             if !chain.iter().all(|item| item.is_visible(state)) {
                 return Ok(());
             }
+            if let Kind::FromState { items, .. } = &item.kind {
+                for listed in items.get(state).into_iter().filter(|listed| is_state_id(&listed.id)) {
+                    let key = format!("{}_{}", item.key, listed.id);
+                    let event = EventItem {
+                        chain: chain.clone(),
+                        id: Some(listed.id),
+                        drawn: None,
+                    };
+                    visit(&key, Child::owned(Box::new(event), markup))?;
+                }
+                return Ok(());
+            }
             let key = item.key();
-            visit(key, Child::owned(Box::new(EventItem { chain, drawn: None }), markup))
+            visit(
+                key,
+                Child::owned(
+                    Box::new(EventItem {
+                        chain,
+                        id: None,
+                        drawn: None,
+                    }),
+                    markup,
+                ),
+            )
         })
     }
 
@@ -837,7 +1041,9 @@ struct Drawn<'a> {
     /// item and of the items whose submenus hold it.
     class: String,
     id: String,
+    key: &'a str,
     label: &'a str,
+    tooltip: Option<&'a str>,
     current: bool,
     /// Whether it takes the focus with Tab: one item of the bar.
     focusable: bool,
@@ -858,7 +1064,10 @@ impl Drawn<'_> {
         out.markup("<a");
         out.attribute("class", &self.class);
         out.attribute("id", &self.id);
-        out.attribute(ITEM_ATTRIBUTE, &item.key);
+        out.attribute(ITEM_ATTRIBUTE, self.key);
+        if let Some(tooltip) = self.tooltip {
+            out.attribute("title", tooltip);
+        }
         if let Some(path) = path {
             out.attribute("bails:path", path);
         }
@@ -903,6 +1112,8 @@ impl Drawn<'_> {
 /// the item's handler on a click; hidden or disabled with the item or the items whose submenus hold it.
 struct EventItem<'a, 'b, S> {
     chain: Vec<&'a MenuItem<S>>,
+    /// The id of an item read from the state.
+    id: Option<String>,
     /// How its link is drawn; `None` for the child an event goes to.
     drawn: Option<&'b Drawn<'b>>,
 }
@@ -926,7 +1137,11 @@ impl<S> Component<S> for EventItem<'_, '_, S> {
     }
 
     fn is_visible(&self, state: &S) -> bool {
-        self.chain.iter().all(|item| item.is_visible(state))
+        let listed = match (self.chain.last().map(|item| &item.kind), &self.id) {
+            (Some(Kind::FromState { items, .. }), Some(id)) => items.get(state).iter().any(|listed| listed.id == *id),
+            _ => true,
+        };
+        listed && self.chain.iter().all(|item| item.is_visible(state))
     }
 
     fn is_enabled(&self, state: &S) -> bool {
@@ -942,6 +1157,10 @@ impl<S> Component<S> for EventItem<'_, '_, S> {
         let result = match self.chain.last().map(|item| &item.kind) {
             Some(Kind::Event(handler)) if event.name() == "click" => {
                 handler(state, cx);
+                Ok(())
+            }
+            Some(Kind::FromState { handler, .. }) if event.name() == "click" && self.id.is_some() => {
+                handler(state, self.id.as_deref().unwrap_or_default(), cx);
                 Ok(())
             }
             _ => Err(Error::new(
