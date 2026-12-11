@@ -186,7 +186,7 @@ export function files(name, rendered = tarball('rendered')) {
 
 /**
  * The files of @antilia/rendered the crate takes, by their paths in the tarball: the style sheets of the widgets of
- * FROM_RENDERED, the server's among them, and their contracts with their fixtures.
+ * FROM_RENDERED, the server's among them, and their contracts with their fixtures and schemas.
  *
  * @param {string} name the tarball's name in vendor/
  * @returns {Map<string, Buffer>} the files
@@ -215,7 +215,7 @@ export function renderedFiles(name) {
 		}
 		out.set(`${CONTRACT}${widget}.json`, file(`${CONTRACT}${widget}.json`));
 		for (const [path, content] of packed) {
-			if (path.startsWith(`${CONTRACT}${widget}/`) && path.endsWith('.html')) {
+			if (path.startsWith(`${CONTRACT}${widget}/`) && (path.endsWith('.html') || path.endsWith('.json'))) {
 				out.set(path, content);
 			}
 		}

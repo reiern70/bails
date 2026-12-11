@@ -13,6 +13,7 @@ antilia-clipboard-copied = Copied
 antilia-table-rows = Showing { $from } to { $to } of { $of }
 # Wicket's datatable.no-records-found.
 antilia-table-no-rows = No Records Found
+antilia-table-rows-error = The rows could not be loaded.
 # The buttons of the pages: Wicket's PagingNavigator.
 antilia-table-first = Go to first page
 antilia-table-previous = Go to previous page

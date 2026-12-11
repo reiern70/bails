@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>People</title>
+</head>
+<body>
+<table bails:id="people">
+  <td bails:id="name" class="name"><span title="{{name}}, row {{@number}}">{{name}}</span></td>
+  <td bails:id="number" class="number" data-footer="{{count}}">{{@number}}</td>
+  <td bails:id="greet"><button type="button" data-dt-action="greet" title="Say &quot;hello&quot; &amp; wave">Greet {{name}}</button></td>
+</table>
+</body>
+</html>

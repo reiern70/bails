@@ -94,10 +94,11 @@ fn crud(per_page: u64) -> Box<dyn Component<View>> {
 /// The panel, its search and «New» in the table's navigation when `grid`, as Advanced Widgets' grids show them, with
 /// the rows a page shows chosen and the rows selected.
 fn crud_shown(per_page: u64, grid: bool) -> Box<dyn Component<View>> {
-    crud_built(per_page, grid, None)
+    crud_built(per_page, grid, None, false)
 }
 
-fn crud_built(per_page: u64, grid: bool, floating: Option<Placement>) -> Box<dyn Component<View>> {
+/// The panel, floating as `floating` says, its rows JSON (#455) when `json`.
+fn crud_built(per_page: u64, grid: bool, floating: Option<Placement>, json: bool) -> Box<dyn Component<View>> {
     let mut shop = ShopView {
         notifications: Notifications::new(),
         changes: Label::new(|page: &View| page.changes.join("; ")).with_markup_id(),
@@ -129,6 +130,9 @@ fn crud_built(per_page: u64, grid: bool, floating: Option<Placement>) -> Box<dyn
     };
     if let Some(placement) = floating {
         shop.products = shop.products.floating(move |_: &View| placement);
+    }
+    if json {
+        shop.products = shop.products.json_rows(|rows| rows);
     }
     if grid {
         shop.products = shop.products.in_navigation().table(|table| {
@@ -194,6 +198,29 @@ impl DataPage for GridShopPage {
     }
 }
 
+/// The panel whose rows are JSON (#455).
+struct JsonShopPage;
+
+impl DataPage for JsonShopPage {
+    type Params = ();
+    type State = Shop;
+    type Data = Shown;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shop> {
+        Ok(Shop::default())
+    }
+
+    async fn load(shop: &Shop, cx: &PageContext<'_>) -> Result<Shown> {
+        Ok(Shown {
+            products: shop.products.rows(&PRODUCTS, PER_PAGE, cx).await?,
+        })
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        crud_built(PER_PAGE, false, None, true)
+    }
+}
+
 struct FloatingShopPage;
 
 impl DataPage for FloatingShopPage {
@@ -212,7 +239,7 @@ impl DataPage for FloatingShopPage {
     }
 
     fn build(_page: &View) -> Box<dyn Component<View>> {
-        crud_built(PER_PAGE, false, Some(Placement::Page))
+        crud_built(PER_PAGE, false, Some(Placement::Page), false)
     }
 }
 
@@ -312,6 +339,7 @@ fn app() -> App {
         .mount::<GridShopPage>("/grid")
         .mount::<MismatchedPage>("/mismatched")
         .mount::<FloatingShopPage>("/floating")
+        .mount::<JsonShopPage>("/json")
         .mount::<ShopInFormPage>("/order")
         .texts(texts)
         .widgets()
@@ -607,6 +635,54 @@ async fn a_field_of_the_open_dialog_hears_what_the_page_announces() {
 
     tester.form("products:edit:form").submit_with("save").await;
     tester.assert_text("changes", "saved 7 Suggested for 7");
+}
+
+#[tokio::test]
+async fn a_panel_of_json_rows_writes_its_row_template_answers_the_rows_and_edits_a_row() {
+    let store = store();
+    let mut tester = Tester::new(app()).with_extension(store.clone());
+    tester.start::<JsonShopPage>(()).await;
+    tester.assert_status(StatusCode::OK);
+    let html = tester.html();
+    let template = &html[html
+        .find("<template class=\"ant-data-table-row-template\"")
+        .expect("the row template")..];
+    let template = &template[..template.find("</template>").expect("the template ends")];
+    assert!(template.contains("data-dt-item-count=\"24\""), "{template}");
+    assert!(template.contains("data-dt-field=\"name\""), "{template}");
+    assert!(
+        template.contains(&format!("data-dt-action=\"{EDIT_ACTION}\"")),
+        "{template}"
+    );
+    assert_eq!(keys(&tester), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    tester.assert_contains("data-dt-field=\"name\">Product 01</td>");
+
+    const ROWS: &str = "data-dt-rows=\"";
+    let start = html.find(ROWS).expect("the URL of the rows") + ROWS.len();
+    let url = html[start..start + html[start..].find('"').expect("the URL ends")].replace("&amp;", "&");
+    const META: &str = "<meta name=\"bails-state\" content=\"";
+    let at = html.find(META).expect("the page's state") + META.len();
+    let state = html[at..at + html[at..].find('"').expect("the state ends")].to_owned();
+    let answer: serde_json::Value = tester
+        .fetch_url(format!("{url}&s={state}&first=10&count=10"))
+        .await
+        .json();
+    assert_eq!(answer["itemCount"], json!(24));
+    assert_eq!(answer["currentPage"], json!(1));
+    let keys: Vec<&str> = answer["rows"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .map(|row| row["key"].as_str().expect("a key"))
+        .collect();
+    assert_eq!(keys, ["11", "12", "14", "15", "16", "17", "18", "19", "20", "21"]);
+    assert_eq!(
+        answer["rows"][0]["data"],
+        json!({ "id": 11, "name": "Product 11", "price": 8 })
+    );
+
+    act(&mut tester, EDIT_ACTION, "2").await;
+    assert!(is_open(&tester, "products:edit"));
 }
 
 #[tokio::test]

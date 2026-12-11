@@ -221,7 +221,7 @@ use serde::{Deserialize, Serialize};
 use crate::dialog::{Dialog, DialogSize, DialogState};
 use crate::floating_panel::{FloatingPanel, Placement};
 use crate::look::{self, Look, Part, WidgetLook};
-use crate::table::{self, AntiliaTable, Column, Extras, PLUS, Reading, TableData, TableState, ToolbarAction};
+use crate::table::{self, AntiliaTable, Column, Extras, JsonRows, PLUS, Reading, TableData, TableState, ToolbarAction};
 use crate::{NotifyExt, assets};
 
 #[bails::template("crud.html")]
@@ -610,6 +610,23 @@ impl<T, P: Records, K> Crud<T, P, K> {
         T: 'static,
     {
         self.look = Arc::new(WidgetLook::of(look));
+        self
+    }
+
+    /// The panel's rows as JSON (#455), which the data table module of Advanced Widgets fills, and fetches from the
+    /// panel's records, as [`AntiliaTable::json_rows`] says, a page of them as many as
+    /// [`rows_per_page`](Self::rows_per_page), set before, says; `configure` makes the module fetch them again
+    /// ([`JsonRows::poll`]) or the first time ([`JsonRows::lazy`]).
+    pub fn json_rows<C>(mut self, configure: C) -> Self
+    where
+        P: Records<Filter = String> + Clone + 'static,
+        C: FnOnce(JsonRows<P>) -> JsonRows<P>,
+    {
+        let rows = configure(JsonRows::new(
+            Reading::new().per_page(self.per_page),
+            self.records.clone(),
+        ));
+        self.table = self.table.json_rows(rows);
         self
     }
 

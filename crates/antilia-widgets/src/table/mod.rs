@@ -36,6 +36,7 @@ pub(crate) mod column;
 mod columns;
 mod confirm;
 mod export;
+mod json;
 mod navigation;
 mod push;
 mod state;
@@ -71,6 +72,7 @@ pub use columns::{
     SELECTION_COLUMN, SessionColumnStore,
 };
 pub use export::{Export, ExportFormat, ExportValue};
+pub use json::{JsonRows, MOST_ROWS_ASKED, RECOUNT_ACTION, ROWS_CALL};
 pub use navigation::{BodyHeight, PLUS, Place, ToolbarAction};
 pub use push::{MOST_PUSHED_KEYS, RowsPush};
 pub use state::{AsTableState, TableState};
@@ -748,6 +750,7 @@ pub struct AntiliaTable<S, R, F, C = ()> {
     components: CellComponents<S, R>,
     search: Option<Box<dyn Component<S>>>,
     toolbars: Vec<PageToolbar<S>>,
+    json: Option<json::Json<R, F>>,
 }
 
 impl<S: 'static, R: 'static> AntiliaTable<S, R, ()> {
@@ -777,6 +780,7 @@ impl<S: 'static, R: 'static> AntiliaTable<S, R, ()> {
             components: Vec::new(),
             search: None,
             toolbars: Vec::new(),
+            json: None,
         }
     }
 }
@@ -818,6 +822,7 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
             components: self.components,
             search: self.search,
             toolbars: self.toolbars,
+            json: self.json,
         }
     }
 
@@ -1205,6 +1210,25 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
         self
     }
 
+    /// The same table, whose rows are JSON (#455), which the data table module of Advanced Widgets fills: the table
+    /// writes a template of a row, made of its columns' templates, and its page's rows from it, as the module fills
+    /// them; the module fetches the rows again from the table's resource `rows` when their page is shown, or as often
+    /// as [`JsonRows::poll`] says, which reads them from the provider of `rows` in the table's state, sorted and
+    /// filtered as the page reads them, a request asking for at most [`MOST_ROWS_ASKED`]. When the rows it fetched
+    /// count otherwise than the table's navigation, it sends [`RECOUNT_ACTION`], and the table renders again.
+    ///
+    /// The module fills a placeholder in a cell's text or in its `aria-label`, `aria-description`, `title`, `alt`,
+    /// `value`, `href` or `data-antilia-copy`, or one that is a class of its own: a column whose template has a raw
+    /// `{{{path}}}` or a placeholder elsewhere, a column of [components](Self::component_cells) or of a progress bar,
+    /// and an [infinite](Reading::infinite) reading (#660), render an error.
+    pub fn json_rows<P>(mut self, rows: JsonRows<P>) -> Self
+    where
+        P: DataProvider<Row = R, Filter = F> + 'static,
+    {
+        self.json = Some(rows.into());
+        self
+    }
+
     /// The same table, whose cells of the column `column` of its HTML are the components `build` builds from their
     /// rows, rendered on the server, instead of the column's template: a panel with links and buttons, say, which edit
     /// their row (#541). Each is at `<table>:rows:<row's key>:<column>`, and an event finds its row among those the
@@ -1461,6 +1485,15 @@ where
         if layout.fill {
             cx.set_attribute("data-dt-fill", "");
         }
+        if let Some(json) = &self.json {
+            if json.lazy {
+                cx.set_attribute("aria-busy", "true");
+            }
+            let selected = look.classes(&[Part::TABLE_ROW_SELECTED]);
+            if !selected.trim().is_empty() && selected.trim() != "selected" {
+                cx.set_attribute("data-dt-selected-class", selected.trim());
+            }
+        }
         if let Some(resizing) = self.arranging.resizing {
             cx.append_attribute("class", "antilia-resizable-columns", " ");
             cx.set_attribute("data-dt-resize", resizing.name());
@@ -1704,6 +1737,10 @@ where
         cx: &mut EventContext<'_>,
     ) -> Result<()> {
         cx.keep_page();
+        if action == RECOUNT_ACTION && self.json.is_some() {
+            cx.add(cx.path().clone());
+            return Ok(());
+        }
         let mut asked = None;
         if let Some(kept) = self.table_mut(state)?.selection_mut() {
             kept.set_order(Vec::new());
@@ -2196,9 +2233,11 @@ where
                 )
             })?;
             let element = child.element();
+            let source = template(child, cx)?;
             cells.push(Cells {
                 header: Some((child, column)),
-                template: Template::read(&template(child, cx)?),
+                template: Template::read(&source),
+                source,
                 css_class: element.and_then(|element| element.attribute("class")),
                 footer: element.and_then(|element| element.attribute("data-footer")),
             });
@@ -2211,6 +2250,7 @@ where
             cells.push(Cells {
                 header: None,
                 template: Template::read(template),
+                source: (*template).to_owned(),
                 css_class: Some(*class),
                 footer: None,
             });
@@ -2383,7 +2423,10 @@ where
             out.markup("</colgroup><tbody>");
         }
         let order = kept.selection().map_or(&[][..], TableState::order);
-        self.rows(id, cells, filler.as_deref(), data, order, &selected, look, state, cx)?;
+        match &self.json {
+            Some(json) => self.json_rows_of(json, id, cells, filler.as_deref(), data, order, &selected, look, cx)?,
+            None => self.rows(id, cells, filler.as_deref(), data, order, &selected, look, state, cx)?,
+        }
         if data.has_more() {
             let more = cx.text("antilia-table-more")?;
             let url = enabled.then(|| cx.link_url(&link_event(MORE_ACTION, None)));
@@ -2410,11 +2453,50 @@ where
         let bar = self.navigating.bar.is_some_and(Place::bottom) && self.selection == Selection::Many;
         let below = paged && place.bottom();
         let own = self.toolbars.iter().any(|toolbar| toolbar.below);
-        if !(footed || own || bar || below) {
+        if !(footed || own || bar || below || self.json.is_some()) {
             return Ok(());
         }
         out.markup("<tfoot>");
-        if footed {
+        if let Some(json) = self.json.as_ref().filter(|_| footed) {
+            // A lazy table's footer is filled by the module, with its rows.
+            let footer = data.footer().filter(|_| !json.lazy).cloned().unwrap_or(Value::Null);
+            let mut row = String::new();
+            if selectable {
+                row.push_str("<td class=\"ant-data-table-selection\"></td>");
+            }
+            for cells in cells {
+                let filled = cells
+                    .footer
+                    .and_then(|footer| json::module_cell(cells.css_class, footer).ok());
+                match filled {
+                    Some(cell) => row.push_str(&cell),
+                    None => {
+                        let mut cell = HtmlWriter::new();
+                        cell.markup("<td");
+                        if let Some(class) = cells.css_class {
+                            cell.attribute("class", class);
+                        }
+                        cell.markup(">");
+                        if let Some(template) = cells.footer {
+                            cell.trusted(&TrustedHtml::trust(fill(template, &footer, &Value::Null)));
+                        }
+                        cell.markup("</td>");
+                        row.push_str(&cell.into_string());
+                    }
+                }
+            }
+            if let Some(class) = &filler {
+                let mut cell = HtmlWriter::new();
+                write_filler(&mut cell, class);
+                row.push_str(&cell.into_string());
+            }
+            let filled = json::fill(&row, &json::Filling::Footer(&footer));
+            out.markup("<tr");
+            out.attribute("class", &look.classes(&[Part::TABLE_FOOTER]));
+            out.markup(">");
+            out.trusted(&TrustedHtml::trust(filled));
+            out.markup("</tr>");
+        } else if footed {
             let footer = data.footer().cloned().unwrap_or(Value::Null);
             out.markup("<tr");
             out.attribute("class", &look.classes(&[Part::TABLE_FOOTER]));
@@ -2437,6 +2519,17 @@ where
                 write_filler(out, class);
             }
             out.markup("</tr>");
+        }
+        if self.json.is_some() {
+            let error = cx.text("antilia-table-rows-error")?;
+            let out = cx.out();
+            out.markup("<tr");
+            out.attribute("class", json::ROWS_ERROR_CLASS);
+            out.markup(" hidden><td");
+            out.attribute("colspan", &width);
+            out.markup(" role=\"alert\">");
+            out.text(&error);
+            out.markup("</td></tr>");
         }
         self.write_page_toolbars(true, &width, state, cx)?;
         if bar {
@@ -2953,6 +3046,185 @@ where
         cx.out().trusted(&TrustedHtml::trust(body.into_string()));
         Ok(())
     }
+
+    /// The row `row`, of the number `number`, as the data table module takes it (#455), its actions' reasons in
+    /// the texts `text` gives.
+    fn entry(
+        &self,
+        row: &R,
+        number: u64,
+        selected: bool,
+        text: &dyn Fn(&str) -> Result<String>,
+    ) -> Result<json::Entry> {
+        let key = row.key().to_string();
+        let data = serde_json::to_value(row).map_err(|error| {
+            Error::new(
+                ErrorKind::Internal,
+                format!("the row `{key}` of the table does not serialize: {error}"),
+            )
+        })?;
+        if !data.is_object() {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!("the row `{key}` of a table of JSON rows is no object, which the data table module takes"),
+            ));
+        }
+        let actions = self.actions_of(row);
+        let disabled = actions
+            .disabled
+            .iter()
+            .map(|(action, reason)| {
+                let reason = if reason.is_empty() {
+                    String::new()
+                } else {
+                    text(reason)?
+                };
+                Ok((action.clone(), reason))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(json::Entry {
+            key,
+            number,
+            selected,
+            data,
+            hidden: actions.hidden,
+            disabled,
+        })
+    }
+
+    /// Writes the rows of a table of JSON rows (#455): the template of a row, as the module fills it, then the rows
+    /// of `data`, filled from it, unless the module fetches them.
+    #[allow(clippy::too_many_arguments)]
+    fn json_rows_of(
+        &self,
+        json: &json::Json<R, F>,
+        id: &str,
+        cells: &[Cells<'_, R>],
+        filler: Option<&str>,
+        data: &TableData<R>,
+        order: &[String],
+        selected: &dyn Fn(&R) -> bool,
+        look: &Look,
+        cx: &mut RenderContext<'_>,
+    ) -> Result<()> {
+        if json.reading.infinite || data.is_infinite() {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                "an AntiliaTable of JSON rows shows them a page at a time: an infinite one is #660",
+            ));
+        }
+        let mut row = HtmlWriter::new();
+        row.markup("<tr>");
+        if self.selection != Selection::None {
+            let select_row = cx.text("antilia-table-select-row")?;
+            row.markup("<td class=\"ant-data-table-selection\"><input type=\"checkbox\"");
+            row.attribute("class", &look.classes(&[Part::TABLE_SELECT]));
+            row.attribute("data-dt-action", SELECT_ACTION);
+            row.attribute("data-dt-action-unchecked", DESELECT_ACTION);
+            row.attribute("aria-label", &select_row);
+            row.markup("></td>");
+        }
+        for cells in cells {
+            let column = cells.header.map(|(markup, _)| markup.id()).unwrap_or_default();
+            let unfilled = |what: &str| {
+                Error::new(
+                    ErrorKind::Internal,
+                    format!(
+                        "the column `{column}` of a table of JSON rows has {what}, which the data table module does not fill"
+                    ),
+                )
+            };
+            if cells.header.is_some_and(|(_, column)| column.bar().is_some()) {
+                return Err(unfilled("a progress bar"));
+            }
+            if self.component_of(column).is_some() {
+                return Err(unfilled("components"));
+            }
+            let cell = json::module_cell(cells.css_class, &cells.source).map_err(|what| unfilled(&what))?;
+            row.trusted(&TrustedHtml::trust(cell));
+        }
+        if let Some(class) = filler {
+            write_filler(&mut row, class);
+        }
+        row.markup("</tr>");
+        let row = row.into_string();
+        let url = crate::input::without_state(&cx.resource_url(json::ROWS_RESOURCE));
+        let out = cx.out();
+        out.markup("<template");
+        for (name, value) in json.template_attributes(&url, data.first(), data.per_page(), data.count()) {
+            out.attribute(name, &value);
+        }
+        out.markup(">");
+        out.trusted(&TrustedHtml::trust(row.clone()));
+        out.markup("</template>");
+        if json.lazy {
+            return Ok(());
+        }
+        let classes = look.classes(&[Part::TABLE_ROW_SELECTED]);
+        let classes: Vec<&str> = classes.split_ascii_whitespace().collect();
+        let mut body = String::new();
+        for (index, shown) in ordered(data.rows(), order).into_iter().enumerate() {
+            let number = data
+                .first()
+                .saturating_add(u64::try_from(index).unwrap_or(u64::MAX))
+                .saturating_add(1);
+            let entry = self.entry(shown, number, selected(shown), &|key| cx.text(key))?;
+            let element = format!("{id}-row-{}", entry.key);
+            body.push_str(&json::fill(
+                &row,
+                &json::Filling::Row {
+                    entry: &entry,
+                    index,
+                    selected: &classes,
+                    id: Some(&element),
+                },
+            ));
+        }
+        cx.out().trusted(&TrustedHtml::trust(body));
+        Ok(())
+    }
+
+    /// Answers the module's request of the rows (#455), as the contract's `rows.schema.json` has it: those it asks
+    /// for, in the table's sort and filter, or the row of the key it asks for among them.
+    async fn json_answer(&self, params: &Params, state: &S, cx: &ResourceContext<'_>) -> Result<Answer> {
+        let json = self
+            .json
+            .as_ref()
+            .ok_or_else(|| Error::new(ErrorKind::NotFound, "the table has no JSON rows"))?;
+        let asked = json::asked(params)?;
+        let page = cx.page_context();
+        let (read, count) = {
+            let kept = self.table(state)?;
+            let table = kept.table();
+            let per_page = kept
+                .selection()
+                .and_then(TableState::per_page)
+                .filter(|rows| (1..=MOST_PER_PAGE).contains(rows))
+                .unwrap_or(json.reading.per_page);
+            let count = asked.count.unwrap_or(per_page).min(MOST_ROWS_ASKED);
+            let read = json.window(asked.first, count, json.reading.sort_of(table), table.filter(), &page);
+            (read, count)
+        };
+        let (rows, total, footer) = read.await?;
+        let kept = self.table(state)?;
+        let mut answered = Vec::with_capacity(rows.len());
+        for (index, row) in rows.iter().enumerate() {
+            if asked.key.as_ref().is_some_and(|key| *key != row.key().to_string()) {
+                continue;
+            }
+            let number = asked
+                .first
+                .saturating_add(u64::try_from(index).unwrap_or(u64::MAX))
+                .saturating_add(1);
+            let selected = kept.selection().is_some_and(|kept| kept.is_selected(&row.key()));
+            answered.push(self.entry(row, number, selected, &|key| cx.text(key))?.to_json());
+        }
+        let mut answer = json!({ "rows": answered, "itemCount": total, "currentPage": asked.first / count });
+        if let Some(footer) = footer {
+            answer["footer"] = footer;
+        }
+        Answer::json(&answer)
+    }
 }
 
 fn write_filler(out: &mut HtmlWriter, class: &str) {
@@ -3098,6 +3370,8 @@ struct Cells<'m, R> {
     header: Option<(&'m Markup, &'m Column<R>)>,
     /// The template of its cells.
     template: Template,
+    /// The template of its cells as written.
+    source: String,
     /// Its CSS class.
     css_class: Option<&'m str>,
     /// The template of its cell in the footer row.
@@ -3277,7 +3551,9 @@ where
         state: &'a mut S,
         cx: &'a ResourceContext<'_>,
     ) -> BoxFuture<'a, Result<Answer>> {
-        let _ = params;
+        if name == json::ROWS_RESOURCE && self.json.is_some() {
+            return Box::pin(self.json_answer(params, state, cx));
+        }
         Box::pin(self.exported(name, state, cx))
     }
 

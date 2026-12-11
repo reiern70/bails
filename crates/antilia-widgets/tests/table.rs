@@ -16,8 +16,9 @@ use std::sync::{Arc, Mutex};
 use std::task::Poll;
 
 use antilia_widgets::table::{
-    ACTION_EVENT, AntiliaTable, BodyHeight, CANCEL_ACTION, CONFIRM_ACTION, Column, Confirmation, Footer, PLUS, Place,
-    ROWS_PER_PAGE_ACTION, Reading, RowActions, Selection, TableData, TableState, ToolbarAction, link_event,
+    ACTION_EVENT, AntiliaTable, BodyHeight, CANCEL_ACTION, CONFIRM_ACTION, Column, Confirmation, Footer, JsonRows,
+    PLUS, Place, RECOUNT_ACTION, ROWS_PER_PAGE_ACTION, Reading, RowActions, Selection, TableData, TableState,
+    ToolbarAction, link_event,
 };
 use antilia_widgets::{WidgetTextsExt, fields};
 use bails::data::{DataProvider, Query, Sort, SortOrder};
@@ -1693,6 +1694,337 @@ async fn the_markup_of_each_state_the_server_writes_keeps_the_contract_of_advanc
             );
         }
     }
+}
+
+// A table of JSON rows (#455), which the data table module of `@antilia/rendered` fills from its row template, and the
+// rows it fetches, against the contract's fixtures and its `rows.schema.json`.
+
+#[template("templates/people_json.html")]
+struct PeopleJsonView;
+
+/// A table of JSON rows, three a page, many of them selectable, whose first row's greeting is busy and third one has
+/// none; the module fetches the first rows of a `LAZY` one.
+struct JsonPage<const LAZY: bool>;
+
+impl<const LAZY: bool> DataPage for JsonPage<LAZY> {
+    type Params = ();
+    type State = Shown;
+    type Data = Data;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shown> {
+        Ok(shown())
+    }
+
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> Result<Data> {
+        three(shown, cx, false).await
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        let rows = JsonRows::new(Reading::new().per_page(3).sortable(["name"]), People).footer(Counted);
+        let table = table()
+            .selection(Selection::Many)
+            .navigator_always()
+            .json_rows(if LAZY { rows.lazy() } else { rows })
+            .columns(people_json_view::People {
+                name: Column::new(fields!(Person: name)).sortable("name"),
+                number: Column::new(fields!(Person: id)),
+                greet: Column::new(fields!(Person: name)),
+            })
+            .action("greet", |page: &mut View, person: &Person, _| {
+                page.greeted = Some(person.name.clone());
+            })
+            .row_actions(|person: &Person| match person.id {
+                1 => RowActions::new().disable("greet", "busy"),
+                3 => RowActions::new().hide("greet"),
+                _ => RowActions::new(),
+            });
+        Box::new(PeopleJsonView { people: table })
+    }
+}
+
+/// The tester of the tables of JSON rows, the lazy one at `/loading`.
+fn json_tester() -> Tester {
+    let texts = Texts::builder()
+        .add("en", TEXTS)
+        .widget_texts(&["en"])
+        .table_texts(&["en"])
+        .build()
+        .expect("the texts read");
+    let app = App::builder()
+        .mount::<JsonPage<false>>("/people")
+        .mount::<JsonPage<true>>("/loading")
+        .texts(texts)
+        .mode(Mode::Development)
+        .build();
+    Tester::new(app).with_extension(Db::new())
+}
+
+/// `html` as [`neutral`] has it, with the URL of the rows as the contract's fixtures have it, `/people/rows`.
+fn json_neutral(html: &str) -> String {
+    let html = neutral(html);
+    const ROWS: &str = "data-dt-rows=\"";
+    match html.find(ROWS) {
+        Some(at) => {
+            let start = at + ROWS.len();
+            let end = start + html[start..].find('"').expect("the URL ends");
+            format!("{}/people/rows{}", &html[..start], &html[end..])
+        }
+        None => html,
+    }
+}
+
+/// What in the tester's table of JSON rows breaks the contract's `state`, whose fixture `name` it should be.
+fn json_check(tester: &Tester, state: &str, name: &str) -> Vec<String> {
+    let contract = markup_contract::contract("data-table");
+    markup_contract::check(&contract, state, name, &json_neutral(tester.html()), "#bails-people")
+}
+
+/// What the table's resource answers the module's request `query`, as the module asks: at the URL of its template,
+/// with the page's state.
+async fn json_rows(tester: &mut Tester, query: &str) -> bails_test::Fetched {
+    const ROWS: &str = "data-dt-rows=\"";
+    let html = tester.html();
+    let start = html.find(ROWS).expect("the table has its row template") + ROWS.len();
+    let url = html[start..start + html[start..].find('"').expect("the URL ends")].replace("&amp;", "&");
+    let state = {
+        const META: &str = "<meta name=\"bails-state\" content=\"";
+        let start = html.find(META).expect("the page has its state") + META.len();
+        html[start..start + html[start..].find('"').expect("the meta element ends")].to_owned()
+    };
+    let separator = if url.contains('?') { '&' } else { '?' };
+    tester.fetch_url(format!("{url}{separator}s={state}&{query}")).await
+}
+
+/// The rows of `answer`, by their keys, numbers and names.
+fn answered(answer: &serde_json::Value) -> Vec<(String, u64, String)> {
+    answer["rows"]
+        .as_array()
+        .expect("the answer has rows")
+        .iter()
+        .map(|row| {
+            (
+                row["key"].as_str().expect("a key").to_owned(),
+                row["number"].as_u64().expect("a number"),
+                row["data"]["name"].as_str().expect("a name").to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_table_of_json_rows_writes_its_row_template_and_its_rows_as_the_module_fills_them() {
+    let mut paged = json_tester();
+    paged.start::<JsonPage<false>>(()).await;
+    act(&mut paged, "_antilia-select", "2").await;
+    paged.reload().await;
+    assert_eq!(
+        json_check(&paged, "json-paged", "json-paged.html"),
+        Vec::<String>::new()
+    );
+
+    let mut loading = json_tester();
+    loading.start::<JsonPage<true>>(()).await;
+    assert_eq!(
+        json_check(&loading, "json-loading", "json-loading.html"),
+        Vec::<String>::new()
+    );
+
+    let mut empty = json_tester().with_extension(Db::of(0));
+    empty.start::<JsonPage<false>>(()).await;
+    assert_eq!(
+        json_check(&empty, "json-empty", "json-empty.html"),
+        Vec::<String>::new()
+    );
+}
+
+#[tokio::test]
+async fn the_rows_the_module_fetches_keep_the_schema_of_the_contract_in_the_tables_sort() {
+    let schema = markup_contract::schema::schema("data-table", "rows.schema.json");
+    let mut tester = json_tester();
+    tester.start::<JsonPage<false>>(()).await;
+    act(&mut tester, "_bails-next", "").await;
+    act(&mut tester, "_antilia-select", "5").await;
+    act(&mut tester, "_bails-first", "").await;
+
+    let fetched = json_rows(&mut tester, "first=0&count=3").await;
+    assert_eq!(fetched.status(), StatusCode::OK);
+    assert_eq!(fetched.content_type(), Some("application/json"));
+    let answer: serde_json::Value = fetched.json();
+    assert_eq!(
+        markup_contract::schema::check(&schema, "answer", &answer),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        answer,
+        json!({
+            "rows": [
+                { "key": "1", "number": 1, "selected": false, "data": { "id": 1, "name": "Person 037" },
+                    "disabledActions": { "greet": "Busy now" } },
+                { "key": "2", "number": 2, "selected": false, "data": { "id": 2, "name": "Person 074" } },
+                { "key": "3", "number": 3, "selected": false, "data": { "id": 3, "name": "Person 111" },
+                    "hiddenActions": ["greet"] }
+            ],
+            "itemCount": 900,
+            "currentPage": 0,
+            "footer": { "count": 900 }
+        })
+    );
+
+    // The next page, with its selected row; the browser's sort is no sort of the table's (#151).
+    let answer: serde_json::Value = json_rows(&mut tester, "first=3&count=3&sort=id&ascending=false")
+        .await
+        .json();
+    assert_eq!(
+        answered(&answer),
+        [
+            ("4".into(), 4, "Person 148".into()),
+            ("5".into(), 5, "Person 185".into()),
+            ("6".into(), 6, "Person 222".into())
+        ]
+    );
+    assert_eq!(answer["rows"][1]["selected"], json!(true));
+    assert_eq!(answer["currentPage"], json!(1));
+
+    // The row of a key, among those asked for.
+    let answer: serde_json::Value = json_rows(&mut tester, "key=2").await.json();
+    assert_eq!(answered(&answer), [("2".into(), 2, "Person 074".into())]);
+    let answer: serde_json::Value = json_rows(&mut tester, "first=3&key=2").await.json();
+    assert_eq!(answered(&answer), []);
+
+    // The table's own sort.
+    act(&mut tester, "_bails-sort:name", "").await;
+    let answer: serde_json::Value = json_rows(&mut tester, "first=0&count=2").await.json();
+    assert_eq!(
+        answered(&answer),
+        [
+            ("973".into(), 1, "Person 001".into()),
+            ("946".into(), 2, "Person 002".into())
+        ]
+    );
+
+    // Past the end, none.
+    let answer: serde_json::Value = json_rows(&mut tester, "first=900&count=3").await.json();
+    assert_eq!(
+        markup_contract::schema::check(&schema, "answer", &answer),
+        Vec::<String>::new()
+    );
+    assert_eq!(answered(&answer), []);
+
+    // What the schema refuses.
+    for query in ["count=0", "count=1001", "first=-1", "first=x", "key=", "ascending=yes"] {
+        assert_eq!(
+            json_rows(&mut tester, query).await.status(),
+            StatusCode::BAD_REQUEST,
+            "{query}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_table_answers_the_requests_of_the_contracts_fixtures_and_its_answers_keep_the_schema() {
+    let schema = markup_contract::schema::schema("data-table", "rows.schema.json");
+    assert_eq!(markup_contract::schema::unsupported(&schema), Vec::<String>::new());
+    let mut tester = json_tester();
+    tester.start::<JsonPage<false>>(()).await;
+    let folder = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/contracts/data-table/rows");
+    let mut names: Vec<String> = std::fs::read_dir(&folder)
+        .expect("the contract has rows")
+        .map(|entry| entry.expect("an entry").file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert!(names.len() >= 6, "{names:?}");
+    for name in names {
+        let fixture = markup_contract::schema::json("data-table", &format!("rows/{name}"));
+        let definition = ["request", "answer", "error"]
+            .into_iter()
+            .find(|definition| name.starts_with(definition))
+            .unwrap_or_else(|| panic!("{name} is of no definition"));
+        assert_eq!(
+            markup_contract::schema::check(&schema, definition, &fixture),
+            Vec::<String>::new(),
+            "{name}"
+        );
+        if definition == "request" {
+            let query: Vec<String> = fixture
+                .as_object()
+                .expect("a request is an object")
+                .iter()
+                .map(|(field, value)| match value {
+                    serde_json::Value::String(text) => format!("{field}={text}"),
+                    other => format!("{field}={other}"),
+                })
+                .collect();
+            let fetched = json_rows(&mut tester, &query.join("&")).await;
+            assert_eq!(fetched.status(), StatusCode::OK, "{name}");
+            let answer: serde_json::Value = fetched.json();
+            assert_eq!(
+                markup_contract::schema::check(&schema, "answer", &answer),
+                Vec::<String>::new(),
+                "{name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_schema_checker_refuses_a_keyword_it_does_not_know_and_what_breaks_the_schema() {
+    let schema = json!({
+        "$defs": {
+            "row": {
+                "type": "object",
+                "required": ["key"],
+                "additionalProperties": false,
+                "properties": {
+                    "key": { "type": "string", "minLength": 1, "maxLength": 3 },
+                    "count": { "type": "integer", "minimum": 0, "maximum": 9 },
+                    "kind": { "enum": ["a", "b"] },
+                    "tags": { "type": "array", "maxItems": 1, "items": { "$ref": "#/$defs/tag" } }
+                }
+            },
+            "tag": { "type": "string" },
+            "odd": { "type": "string", "pattern": "^a" }
+        }
+    });
+    assert_eq!(markup_contract::schema::unsupported(&schema), ["#/$defs/odd/pattern"]);
+    assert_eq!(
+        markup_contract::schema::check(&schema, "odd", &json!("a")),
+        ["$: the schema has #/pattern, which the checker does not know"]
+    );
+    let check = |value: serde_json::Value| markup_contract::schema::check(&schema, "row", &value);
+    assert_eq!(
+        check(json!({ "key": "k", "count": 9, "kind": "a", "tags": ["x"] })),
+        Vec::<String>::new()
+    );
+    assert_eq!(check(json!({ "key": "k", "count": 3.0 })), Vec::<String>::new());
+    assert_eq!(
+        check(json!({ "key": "", "count": 10, "kind": "c", "tags": ["x", 1], "other": true })),
+        [
+            "$.count: 10 is more than 9",
+            "$.key: shorter than 1",
+            "$.kind: \"c\" is not one of [\"a\",\"b\"]",
+            "$: other, which the schema does not name",
+            "$.tags: more than 1 items",
+            "$.tags[1]: 1 is no string",
+        ]
+    );
+    assert_eq!(
+        check(json!({ "count": 1.5 })),
+        ["$: no key", "$.count: 1.5 is no integer"]
+    );
+    assert_eq!(check(json!([])), ["$: [] is no object"]);
+}
+
+#[tokio::test]
+async fn a_recount_renders_the_table_again_with_what_it_reads_now() {
+    let db = Db::new();
+    let mut tester = json_tester().with_extension(db);
+    tester.start::<JsonPage<false>>(()).await;
+    act(&mut tester, "_bails-next", "").await;
+    act(&mut tester, RECOUNT_ACTION, "").await;
+    tester.assert_updated("people");
+    tester.reload().await;
+    tester.assert_contains("data-dt-first=\"3\"");
+    tester.assert_contains("Showing 4 to 6 of 900");
 }
 
 #[tokio::test]
