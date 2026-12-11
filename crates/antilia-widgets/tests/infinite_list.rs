@@ -2,9 +2,10 @@
 //! its status, and what it refuses.
 
 use antilia_widgets::WidgetTextsExt;
-use antilia_widgets::infinite_list::{InfiniteList, TOP_CALL};
-use antilia_widgets::table::{MORE_ACTION, Reading, TableData, TableState};
+use antilia_widgets::infinite_list::{InfiniteList, TOP_CALL, repaint_entry};
+use antilia_widgets::table::{MORE_ACTION, Reading, RowsPush, TableData, TableState};
 use bails::data::{DataProvider, Query, SortOrder};
+use bails::push::PUSH_EVENT;
 use bails::text::Texts;
 use bails::{
     App, Component, ComponentExt, Container, DataPage, InState, Keyed, Label, Loaded, Mode, PageContext, Result, lens,
@@ -28,6 +29,20 @@ impl Keyed for User {
 
     fn key(&self) -> u32 {
         self.id
+    }
+}
+
+/// A row whose key is no segment of a path.
+#[derive(Clone, Serialize)]
+struct Named {
+    name: String,
+}
+
+impl Keyed for Named {
+    type Key = String;
+
+    fn key(&self) -> String {
+        self.name.clone()
     }
 }
 
@@ -76,12 +91,16 @@ impl DataProvider for Users {
 struct Shown {
     users: TableState<String>,
     few: TableState<String>,
+    named: TableState<String>,
     chosen: String,
+    /// The user whose name the page changed.
+    renamed: Option<u32>,
 }
 
 struct Data {
     users: TableData<User>,
     few: TableData<User>,
+    named: TableData<Named>,
 }
 
 type View = Loaded<Shown, Data>;
@@ -98,18 +117,41 @@ impl DataPage for ListsPage {
     }
 
     async fn load(shown: &Shown, cx: &PageContext<'_>) -> Result<Data> {
+        let mut users = Reading::new()
+            .per_page(24)
+            .infinite()
+            .load(&Users, &shown.users, cx)
+            .await?;
+        if let Some(id) = shown.renamed {
+            let rows = users
+                .rows()
+                .iter()
+                .cloned()
+                .map(|user| {
+                    if user.id == id {
+                        User {
+                            name: "Renamed".to_owned(),
+                            ..user
+                        }
+                    } else {
+                        user
+                    }
+                })
+                .collect();
+            users = TableData::new(rows, users.count(), 0, 24 * (users.page() + 1));
+        }
+        let named = ["Ada Lovelace", "Alan Turing"]
+            .map(|name| Named { name: name.to_owned() })
+            .to_vec();
         Ok(Data {
-            users: Reading::new()
-                .per_page(24)
-                .infinite()
-                .load(&Users, &shown.users, cx)
-                .await?,
+            users,
             few: Reading::new()
                 .per_page(10)
                 .infinite()
                 .most(15)
                 .load(&Users, &shown.few, cx)
                 .await?,
+            named: TableData::new(named, 2, 0, 10),
         })
     }
 
@@ -118,6 +160,7 @@ impl DataPage for ListsPage {
             users: InfiniteList::new(InState(lens!(Shown => users)), |page: &View| &page.data().users)
                 .label("users")
                 .scrolling()
+                .pushed("users")
                 .entry_action("details")
                 .action("details", |page: &mut View, user: &User, cx| {
                     page.chosen = format!("details {}", user.name);
@@ -132,12 +175,21 @@ impl DataPage for ListsPage {
                     cx.add("chosen");
                 }),
             few: InfiniteList::new(InState(lens!(Shown => few)), |page: &View| &page.data().few),
+            named: InfiniteList::new(InState(lens!(Shown => named)), |page: &View| &page.data().named)
+                .action("rename", |_: &mut View, named: &Named, cx| {
+                    repaint_entry(cx, "named", &named.name)
+                }),
             chosen: Label::new(|page: &View| page.chosen.clone()).with_markup_id(),
             filter: Container::empty().on("click", |page: &mut View, cx| {
                 page.users.set_filter("Nobody".to_owned());
                 page.users.set_page(0);
                 antilia_widgets::infinite_list::reload(cx, "users");
             }),
+            rename: Container::empty().on("click", |page: &mut View, cx| {
+                page.renamed = Some(5);
+                repaint_entry(cx, "users", &5);
+            }),
+            gone: Container::empty().on("click", |_: &mut View, cx| repaint_entry(cx, "users", &40)),
         })
     }
 }
@@ -207,9 +259,10 @@ async fn the_list_writes_its_first_page_of_entries_from_their_template() {
         r#"data-antilia-scrollbar="""#,
         r#"role="feed" aria-busy="false" aria-label="The users" data-antilia-infinite-list="" data-antilia-loading="Loading…""#,
         r#"data-bails-on-action="/lists?e=users.action""#,
-        r#"<article class="json-infinite-list-item" data-key="1" tabindex="0" aria-posinset="1" aria-setsize="60" data-dt-action="details"><h3>User 01</h3>"#,
+        r#"class="json-infinite-list-item" data-key="1" tabindex="0" aria-posinset="1" aria-setsize="60" data-dt-action="details" id="bails-users:entries:1""#,
+        r#"<h3>User 01</h3>"#,
         r#"<h3>Nine &lt;&amp;&gt;</h3>"#,
-        r#"e=users.action-65646974-3234~"#,
+        r#"e=users:entries:24.action-65646974-3234~"#,
         r#">Edit 24</a>"#,
         r#"<button type="button" data-dt-action="details" title="Details">Details</button></article>"#,
         r#"<div class="json-infinite-list-status" role="status" hidden=""></div><a class="json-infinite-list-more" href=""#,
@@ -237,7 +290,8 @@ async fn the_list_writes_its_first_page_of_entries_from_their_template() {
         "{few}"
     );
     assert!(
-        few.contains(r#"<article class="json-infinite-list-item" data-key="1" tabindex="0" aria-posinset="1" aria-setsize="60">User 01</article>"#),
+        few.contains(r#"class="json-infinite-list-item" data-key="1" tabindex="0" aria-posinset="1" aria-setsize="60" id="bails-few:entries:1""#)
+            && few.contains(">User 01</article>"),
         "{few}"
     );
 }
@@ -282,7 +336,10 @@ async fn the_links_show_more_and_run_actions_without_javascript() {
     tester.get(&url).await;
     tester.reload().await;
     assert_eq!(keys(&tester, "users"), numbers(1, 48));
-    let url = link(&tester, &format!("users.action-{}-{}~", hex("edit"), hex("30")));
+    let url = link(
+        &tester,
+        &format!("users:entries:30.action-{}-{}~", hex("edit"), hex("30")),
+    );
     tester.get(&url).await;
     tester.reload().await;
     tester.assert_text("chosen", "edit 30");
@@ -345,8 +402,113 @@ async fn what_the_list_does_not_take_is_refused() {
         tester.assert_status(status);
     }
     let mut tester = page().await;
-    let url = link(&tester, &format!("users.action-{}-{}~", hex("edit"), hex("3")))
-        .replace(&format!("-{}~", hex("3")), &format!("-{}~", hex("4")));
+    let url = link(
+        &tester,
+        &format!("users:entries:3.action-{}-{}~", hex("edit"), hex("3")),
+    )
+    .replace(&format!("-{}~", hex("3")), &format!("-{}~", hex("4")));
     tester.get(&url).await;
     tester.assert_status(StatusCode::FORBIDDEN);
+}
+
+/// The ids of the elements the last Ajax answer updated.
+fn updated(tester: &Tester) -> Vec<String> {
+    tester
+        .ajax_answer()
+        .map(|answer| answer.updates.iter().map(|update| update.id.clone()).collect())
+        .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn an_entry_whose_row_changed_is_repainted_alone() {
+    let mut tester = page().await;
+    tester.fire("rename", "click").await;
+    tester.assert_status(StatusCode::OK);
+    assert_eq!(updated(&tester), ["bails-users:entries:5"]);
+    let entry = written(&tester, "users:entries:5");
+    assert!(
+        entry.contains(r#"data-key="5" tabindex="0" aria-posinset="5" aria-setsize="60" data-dt-action="details""#)
+            && entry.contains("<h3>Renamed</h3>")
+            && entry.contains("e=users:entries:5.action-65646974-35~"),
+        "{entry}"
+    );
+    assert_eq!(keys(&tester, "users"), numbers(1, 24), "the others stay");
+}
+
+#[tokio::test]
+async fn an_entry_the_list_no_longer_shows_leaves_when_repainted() {
+    let mut tester = page().await;
+    tester.fire("gone", "click").await;
+    tester.assert_status(StatusCode::OK);
+    let answer = tester.ajax_answer().expect("an Ajax answer");
+    assert_eq!(answer.updates.len(), 1);
+    assert_eq!(answer.updates[0].id, "bails-users:entries:40");
+    assert!(answer.updates[0].html.contains(" hidden"), "{}", answer.updates[0].html);
+    assert!(
+        !answer.updates[0].html.contains("data-key"),
+        "{}",
+        answer.updates[0].html
+    );
+}
+
+#[tokio::test]
+async fn an_entry_whose_key_is_no_segment_is_written_in_place_and_repaints_the_list() {
+    let mut tester = page().await;
+    let html = written(&tester, "named");
+    assert!(
+        html.contains(r#"<article class="json-infinite-list-item" data-key="Ada Lovelace" tabindex="0" aria-posinset="1" aria-setsize="2">Ada Lovelace</article>"#),
+        "{html}"
+    );
+    tester
+        .fire_with("named", "action", &[("action", "rename"), ("key", "Alan Turing")])
+        .await;
+    tester.assert_status(StatusCode::OK);
+    assert_eq!(updated(&tester), ["bails-named"]);
+}
+
+/// Sends the list the event of a push that fired `topic` with `data`, as the browser does.
+async fn pushed(tester: &mut Tester, topic: &str, data: Option<&str>) {
+    let mut fields = vec![("topic", topic)];
+    fields.extend(data.map(|data| ("data", data)));
+    tester.fire_with("users", PUSH_EVENT, &fields).await;
+}
+
+#[tokio::test]
+async fn a_push_repaints_alone_the_entries_it_names_that_the_list_shows() {
+    let mut tester = page().await;
+    let tag = written(&tester, "users");
+    let tag = &tag[..tag.find('>').expect("the tag ends")];
+    assert!(tag.contains(r#" data-bails-push="users~"#), "{tag}");
+    assert!(tag.contains(r#" data-bails-on-push="/lists?e=users.push""#), "{tag}");
+
+    let changed = serde_json::to_string(&RowsPush::changed([3, 40, 7])).expect("JSON");
+    pushed(&mut tester, "users", Some(&changed)).await;
+    tester.assert_status(StatusCode::OK);
+    assert_eq!(updated(&tester), ["bails-users:entries:3", "bails-users:entries:7"]);
+
+    let none = serde_json::to_string(&RowsPush::changed([40])).expect("JSON");
+    pushed(&mut tester, "users", Some(&none)).await;
+    tester.assert_status(StatusCode::OK);
+    assert!(updated(&tester).is_empty());
+
+    let order = serde_json::to_string(&RowsPush::order([2, 1])).expect("JSON");
+    pushed(&mut tester, "users", Some(&order)).await;
+    tester.assert_status(StatusCode::OK);
+    assert!(updated(&tester).is_empty());
+
+    pushed(&mut tester, "users", None).await;
+    tester.assert_status(StatusCode::OK);
+    assert_eq!(updated(&tester), ["bails-users"]);
+
+    pushed(&mut tester, "others", None).await;
+    tester.assert_status(StatusCode::NOT_FOUND);
+    let many = serde_json::to_string(&RowsPush::changed(0..2000)).expect("JSON");
+    let mut tester = page().await;
+    pushed(&mut tester, "users", Some(&many)).await;
+    tester.assert_status(StatusCode::BAD_REQUEST);
+    let few = page().await;
+    assert!(
+        !written(&few, "few").contains("data-bails-push"),
+        "a list without a topic"
+    );
 }

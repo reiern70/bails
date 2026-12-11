@@ -1,20 +1,22 @@
 //! Advanced Widgets' infinite list (#116), rendered on the server from a table's `DataProvider` and `TableState`.
 
 use std::borrow::Cow;
-use std::fmt;
+use std::fmt::{self, Display};
 use std::marker::PhantomData;
 
+use bails::ajax::EVENT_ATTRIBUTE_PREFIX;
 use bails::markup::Node;
+use bails::push::{PUSH_ATTRIBUTE, PUSH_EVENT, Topic};
 use bails::{
-    Args, BoxFuture, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Head, HtmlWriter, Keyed, Lens,
-    Markup, Model, RenderContext, Result, TrustedHtml,
+    Args, BoxFuture, Child, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Head, HtmlWriter, Keyed,
+    Lens, Markup, Model, RenderContext, Result, TrustedHtml,
 };
 use serde::Serialize;
 use serde_json::json;
 
 use crate::look::{Look, Part, WidgetLook};
 use crate::table::template::{RowActionsOf, Template, fill, lookup};
-use crate::table::{AsTableState, MORE_ACTION, TableData, link_event, requested};
+use crate::table::{AsTableState, MORE_ACTION, RowsPush, TableData, Via, link_event, requested};
 use crate::{assets, modules};
 
 pub use crate::table::ACTION_EVENT;
@@ -37,6 +39,28 @@ const SCROLLING_CLASS: &str = "json-infinite-list--scrolling";
 /// The class of the link to the next entries.
 const MORE_CLASS: &str = "json-infinite-list-more";
 
+/// The segment of the paths of the entries, `<list>:entries:<key>`, which [`repaint_entry`] renders alone.
+pub const ENTRIES_SEGMENT: &str = "entries";
+
+#[bails::template("infinite_list.html")]
+struct EntryView;
+
+/// The element an entry renders in.
+fn entry_markup() -> &'static Markup {
+    <EntryView<()> as bails::Template>::markup()
+        .find("entry")
+        .unwrap_or_else(|| panic!("infinite_list.html has no `entry`"))
+}
+
+/// Whether `key` can be a segment of a path, ASCII letters, digits, `_` and `-`: an entry of its own.
+fn is_segment(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= MOST_KEY
+        && key
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+}
+
 /// What runs an entry's action, with its row.
 type ActionHandler<S, R> = dyn Fn(&mut S, &R, &mut EventContext<'_>) + Send + Sync;
 
@@ -58,6 +82,7 @@ pub struct InfiniteList<S, R, L> {
     not_found: Option<Box<NotFoundHandler<S>>>,
     label: Option<Cow<'static, str>>,
     scrolling: bool,
+    pushed: Option<Topic>,
     look: WidgetLook<S>,
     kind: PhantomData<fn() -> R>,
 }
@@ -80,6 +105,7 @@ where
             not_found: None,
             label: None,
             scrolling: false,
+            pushed: None,
             look: WidgetLook::default(),
             kind: PhantomData,
         }
@@ -129,6 +155,17 @@ impl<S, R, L> InfiniteList<S, R, L> {
         self
     }
 
+    /// Repaints the entries a [`RowsPush`] to `topic` names (#413), each alone, from the rows the page loads anew; a
+    /// refresh renders the whole list again, and an order is left to tables.
+    ///
+    /// # Panics
+    ///
+    /// As [`Topic::new`], when `topic` is no topic's name: a mistake of the code.
+    pub fn pushed(mut self, topic: impl Into<Cow<'static, str>>) -> Self {
+        self.pushed = Some(Topic::new(topic));
+        self
+    }
+
     /// The look of the list's parts, as `look` gives it.
     pub fn look(mut self, look: impl Model<S, Value = Look> + 'static) -> Self {
         self.look = WidgetLook::of(look);
@@ -141,6 +178,21 @@ pub fn reload(cx: &mut EventContext<'_>, path: &str) {
     cx.add(path);
     let id = format!("{}{path}", ComponentPath::MARKUP_ID_PREFIX);
     cx.call(TOP_CALL, vec![json!({ "id": id })]);
+}
+
+/// Renders the entry of `key` of the list at `path` again, alone, from the row the page loads anew: after the row
+/// changed. The whole list renders again when the key is no segment of a path.
+pub fn repaint_entry(cx: &mut EventContext<'_>, path: &str, key: &impl Display) {
+    let key = key.to_string();
+    if is_segment(&key) {
+        cx.add(format!(
+            "{path}{}{ENTRIES_SEGMENT}{}{key}",
+            ComponentPath::SEPARATOR,
+            ComponentPath::SEPARATOR
+        ));
+    } else {
+        cx.add(path);
+    }
 }
 
 /// The list's content in the page's HTML, its messages written in the page's language.
@@ -190,10 +242,110 @@ impl RowActionsOf for Entry<'_, '_> {
     }
 }
 
+/// What the entries of a list share as it renders them.
+struct Shared {
+    template: Template,
+    classes: String,
+    count: String,
+}
+
+/// An entry of a list, at `<list>:entries:<key>`: rendered with the list, or alone after its row changed.
+struct EntryOf<'a, S, R, L> {
+    list: &'a InfiniteList<S, R, L>,
+    /// The list's own markup, whose content is the entry's template.
+    markup: &'a Markup,
+    key: Cow<'a, str>,
+    /// What the entries share, the row and its number, as the list renders them.
+    rendered: Option<(&'a Shared, &'a R, u64)>,
+}
+
+impl<S, R, L> Component<S> for EntryOf<'_, S, R, L>
+where
+    S: Send + Sync,
+    R: Keyed + Serialize + Clone + Send + Sync,
+    L: Lens<S>,
+    L::Target: AsTableState,
+{
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        if let Some((shared, row, number)) = self.rendered {
+            return self.list.write_entry(Some(markup), shared, row, number, cx);
+        }
+        let data = (self.list.rows)(state);
+        let found = data
+            .rows()
+            .iter()
+            .enumerate()
+            .find(|(_, row)| row.key().to_string() == self.key);
+        let Some((index, row)) = found else {
+            // The list no longer shows the row: the entry leaves the page.
+            cx.set_attribute("hidden", "");
+            cx.open_tag(markup);
+            cx.close_tag(markup);
+            return Ok(());
+        };
+        let shared = self.list.shared(self.markup, data, state, cx)?;
+        self.list
+            .write_entry(Some(markup), &shared, row, number(data, index), cx)
+    }
+
+    fn has_markup_id(&self) -> bool {
+        true
+    }
+
+    /// An action sent by an entry's link without JavaScript goes to the list.
+    fn on_event<'a>(
+        &'a self,
+        event: &'a Event,
+        state: &'a mut S,
+        cx: &'a mut EventContext<'_>,
+    ) -> BoxFuture<'a, Result<()>> {
+        let mut path = cx.path().clone();
+        path.pop();
+        path.pop();
+        Box::pin(std::future::ready(self.list.handle(event, path.as_str(), state, cx)))
+    }
+}
+
+/// The entries of a list, each at its key.
+struct Entries<'a, S, R, L> {
+    list: &'a InfiniteList<S, R, L>,
+    markup: &'a Markup,
+}
+
+impl<S, R, L> Component<S> for Entries<'_, S, R, L>
+where
+    S: Send + Sync,
+    R: Keyed + Serialize + Clone + Send + Sync,
+    L: Lens<S>,
+    L::Target: AsTableState,
+{
+    /// The list renders its entries.
+    fn render(&self, _markup: &Markup, _state: &S, _cx: &mut RenderContext<'_>) -> Result<()> {
+        Ok(())
+    }
+
+    fn child<'b>(&'b self, _markup: &'b Markup, _state: &S, id: &str) -> Option<Child<'b, S>> {
+        let entry = EntryOf {
+            list: self.list,
+            markup: self.markup,
+            key: Cow::Owned(id.to_owned()),
+            rendered: None,
+        };
+        Some(Child::owned(Box::new(entry), entry_markup()))
+    }
+}
+
+/// The number of the row at `index` among those `data` holds, from 1 at the first row of all.
+fn number<R>(data: &TableData<R>, index: usize) -> u64 {
+    data.first()
+        .saturating_add(u64::try_from(index).unwrap_or(u64::MAX))
+        .saturating_add(1)
+}
+
 impl<S, R, L> InfiniteList<S, R, L>
 where
     S: Send + Sync,
-    R: Keyed + Serialize + Clone,
+    R: Keyed + Serialize + Clone + Send + Sync,
     L: Lens<S>,
     L::Target: AsTableState,
 {
@@ -203,50 +355,94 @@ where
             .ok_or_else(|| Error::new(ErrorKind::Internal, "the infinite list's lens points at no state"))
     }
 
-    fn write_entries(
+    /// What the entries share: the template of `markup`, the list's own, their classes and their count.
+    fn shared(&self, markup: &Markup, data: &TableData<R>, state: &S, cx: &RenderContext<'_>) -> Result<Shared> {
+        Ok(Shared {
+            template: entry_template(markup, cx)?,
+            classes: self.look.get(state, cx).classes(&[Part::LIST_ITEM]),
+            count: data.count().to_string(),
+        })
+    }
+
+    /// Writes the entry of `row`, numbered `number`: into `markup` when it is a component, else in place.
+    fn write_entry(
         &self,
-        data: &TableData<R>,
-        template: &Template,
-        look: &Look,
+        markup: Option<&Markup>,
+        shared: &Shared,
+        row: &R,
+        number: u64,
         cx: &mut RenderContext<'_>,
     ) -> Result<()> {
-        let enabled = cx.is_enabled();
-        let classes = look.classes(&[Part::LIST_ITEM]);
-        let count = data.count().to_string();
-        let mut out = HtmlWriter::new();
+        let key = row.key().to_string();
+        let values = serde_json::to_value(row).map_err(|error| {
+            Error::new(
+                ErrorKind::Internal,
+                format!("the row `{key}` of the infinite list does not serialize: {error}"),
+            )
+        })?;
+        let entry = Entry {
+            key: &key,
+            values: &values,
+            cx: cx.is_enabled().then_some(&*cx),
+        };
+        let written = shared.template.write(&entry);
+        let meta = json!({ "key": key, "number": number });
+        let filled = TrustedHtml::trust(fill(&written, &values, &meta));
+        let number = number.to_string();
+        let attributes = [
+            ("class", shared.classes.as_str()),
+            ("data-key", key.as_str()),
+            ("tabindex", "0"),
+            ("aria-posinset", number.as_str()),
+            ("aria-setsize", shared.count.as_str()),
+        ];
+        let action = self.entry_action.as_deref().map(|action| ("data-dt-action", action));
+        match markup {
+            Some(markup) => {
+                for (name, value) in attributes.into_iter().chain(action) {
+                    cx.set_attribute(name, value);
+                }
+                cx.open_tag(markup);
+                cx.out().trusted(&filled);
+                cx.close_tag(markup);
+            }
+            None => {
+                let out = cx.out();
+                out.markup("<article");
+                for (name, value) in attributes.into_iter().chain(action) {
+                    out.attribute(name, value);
+                }
+                out.markup(">");
+                out.trusted(&filled);
+                out.markup("</article>");
+            }
+        }
+        Ok(())
+    }
+
+    /// Writes the entries: each a component of its own at its key, which renders alone after its row changed, unless
+    /// its key is no segment of a path.
+    fn write_entries(&self, markup: &Markup, data: &TableData<R>, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        let shared = self.shared(markup, data, state, cx)?;
         for (index, row) in data.rows().iter().enumerate() {
             let key = row.key().to_string();
-            let number = data
-                .first()
-                .saturating_add(u64::try_from(index).unwrap_or(u64::MAX))
-                .saturating_add(1);
-            let values = serde_json::to_value(row).map_err(|error| {
-                Error::new(
-                    ErrorKind::Internal,
-                    format!("the row `{key}` of the infinite list does not serialize: {error}"),
-                )
-            })?;
-            let entry = Entry {
-                key: &key,
-                values: &values,
-                cx: enabled.then_some(&*cx),
-            };
-            let written = template.write(&entry);
-            let meta = json!({ "key": key, "number": number });
-            out.markup("<article");
-            out.attribute("class", &classes);
-            out.attribute("data-key", &key);
-            out.markup(" tabindex=\"0\"");
-            out.attribute("aria-posinset", &number.to_string());
-            out.attribute("aria-setsize", &count);
-            if let Some(action) = &self.entry_action {
-                out.attribute("data-dt-action", action);
+            let number = number(data, index);
+            if is_segment(&key) {
+                let entry = EntryOf {
+                    list: self,
+                    markup,
+                    key: Cow::Borrowed(&key),
+                    rendered: Some((&shared, row, number)),
+                };
+                let via = Via {
+                    id: &key,
+                    inner: &entry,
+                };
+                cx.render_child(ENTRIES_SEGMENT, &via, entry_markup(), state)?;
+            } else {
+                self.write_entry(None, &shared, row, number, cx)?;
             }
-            out.markup(">");
-            out.trusted(&TrustedHtml::trust(fill(&written, &values, &meta)));
-            out.markup("</article>");
         }
-        cx.out().trusted(&TrustedHtml::trust(out.into_string()));
         Ok(())
     }
 
@@ -293,7 +489,7 @@ where
         Ok(())
     }
 
-    fn handle(&self, event: &Event, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
+    fn handle(&self, event: &Event, path: &str, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
         let (action, key) = requested(event)?.ok_or_else(|| {
             Error::new(
                 ErrorKind::NotFound,
@@ -301,7 +497,6 @@ where
             )
         })?;
         cx.keep_page();
-        let path = cx.path().as_str().to_owned();
         if action == MORE_ACTION {
             let data = (self.rows)(state);
             if data.has_more() {
@@ -345,12 +540,35 @@ where
         }
         Ok(())
     }
+
+    /// Repaints the entries a push names that the list shows, each alone.
+    fn on_push(&self, event: &Event, topic: &Topic, state: &S, cx: &mut EventContext<'_>) -> Result<()> {
+        cx.keep_page();
+        let Some(push) = RowsPush::of(event, topic)? else {
+            return Err(Error::new(
+                ErrorKind::NotFound,
+                format!("the infinite list at `{}` takes no pushes to another topic", cx.path()),
+            ));
+        };
+        let path = cx.path().as_str().to_owned();
+        match push {
+            RowsPush::Changed(keys) => {
+                let data = (self.rows)(state);
+                for key in keys.iter().filter(|key| data.find(key).is_some()) {
+                    repaint_entry(cx, &path, key);
+                }
+            }
+            RowsPush::Refresh => cx.add(path),
+            RowsPush::Order(_) => {}
+        }
+        Ok(())
+    }
 }
 
 impl<S, R, L> Component<S> for InfiniteList<S, R, L>
 where
     S: Send + Sync,
-    R: Keyed + Serialize + Clone,
+    R: Keyed + Serialize + Clone + Send + Sync,
     L: Lens<S>,
     L::Target: AsTableState,
 {
@@ -361,7 +579,6 @@ where
                 format!("an InfiniteList needs an element of its own, at {}", markup.location()),
             ));
         }
-        let template = entry_template(markup, cx)?;
         let data = (self.rows)(state);
         let look = self.look.get(state, cx);
         let label = self.label.as_deref().map(|key| cx.text(key)).transpose()?;
@@ -382,10 +599,17 @@ where
         cx.set_attribute(LOADING_ATTRIBUTE, &loading);
         if cx.is_enabled() {
             let url = cx.event_url(ACTION_EVENT);
-            cx.set_attribute(format!("{}{ACTION_EVENT}", bails::ajax::EVENT_ATTRIBUTE_PREFIX), &url);
+            cx.set_attribute(format!("{EVENT_ATTRIBUTE_PREFIX}{ACTION_EVENT}"), &url);
+        }
+        if let Some(token) = self.pushed.as_ref().and_then(|topic| cx.push_token(topic)) {
+            cx.append_attribute(PUSH_ATTRIBUTE, &token, " ");
+            if cx.is_enabled() {
+                let url = cx.event_url(PUSH_EVENT);
+                cx.set_attribute(format!("{EVENT_ATTRIBUTE_PREFIX}{PUSH_EVENT}"), &url);
+            }
         }
         cx.open_tag(markup);
-        self.write_entries(data, &template, &look, cx)?;
+        self.write_entries(markup, data, state, cx)?;
         self.write_end(data, &look, cx)?;
         cx.close_tag(markup);
         Ok(())
@@ -395,13 +619,23 @@ where
         true
     }
 
+    /// The entries, at `entries:<key>`.
+    fn child<'a>(&'a self, markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
+        (id == ENTRIES_SEGMENT).then(|| Child::owned(Box::new(Entries { list: self, markup }), entry_markup()))
+    }
+
     fn on_event<'a>(
         &'a self,
         event: &'a Event,
         state: &'a mut S,
         cx: &'a mut EventContext<'_>,
     ) -> BoxFuture<'a, Result<()>> {
-        Box::pin(std::future::ready(self.handle(event, state, cx)))
+        let path = cx.path().as_str().to_owned();
+        let handled = match &self.pushed {
+            Some(topic) if event.name() == PUSH_EVENT => self.on_push(event, topic, state, cx),
+            _ => self.handle(event, &path, state, cx),
+        };
+        Box::pin(std::future::ready(handled))
     }
 
     fn provide(&self, state: &S, given: &mut bails::Given<'_>) {
