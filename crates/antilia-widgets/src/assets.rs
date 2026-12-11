@@ -1,6 +1,6 @@
 // The files of the browser side of the widgets in `assets/`, as `widgets/scripts/assets.mjs` copied them from
-// `dist/bails` of `widgets/vendor/antilia-core-v11.0.0-RC35.tgz`
-// and `dist/css` of `widgets/vendor/antilia-rendered-v11.0.0-RC35.tgz`.
+// `dist/bails` of `widgets/vendor/antilia-core-v11.0.0-RC36.tgz`
+// and `dist/css` of `widgets/vendor/antilia-rendered-v11.0.0-RC36.tgz`.
 // Do not edit: run `node widgets/scripts/assets.mjs`.
 
 assets! {
