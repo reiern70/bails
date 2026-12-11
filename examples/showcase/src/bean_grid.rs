@@ -2,7 +2,7 @@
 //! name, phones and actions are components the server renders for each row, the last name a link that edits, the form
 //! and the question before a delete in a floating panel over the table or over the page, as its option says.
 
-use antilia_widgets::table::{AntiliaTable, Column, PLUS, Reading, TableData, TableState, ToolbarAction};
+use antilia_widgets::table::{AntiliaTable, Column, PLUS, TableData, TableState, ToolbarAction};
 use antilia_widgets::{Clipboard, ClipboardOptions, CopyOn, DialogState, Dropdown, FloatingPanel, Placement, fields};
 use bails::data::Written;
 use bails::{
@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo, text, text_with};
 use crate::grid_options::{self, Settings};
-use crate::json_grid::{GridOptions, HeightUnit, PER_PAGE, SORTABLE, checked};
+use crate::json_grid::{GridOptions, HeightUnit, checked};
 use crate::names;
 use crate::user_details;
 use crate::users::{MAX_LENGTH, User, UserRecords, UsersFooter, countries};
@@ -218,9 +218,9 @@ impl DataPage for BeanGridPage {
 
     async fn load(grid: &BeanGrid, cx: &PageContext<'_>) -> Result<Shown> {
         Ok(Shown {
-            users: Reading::new()
-                .per_page(PER_PAGE)
-                .sortable(SORTABLE)
+            users: grid
+                .options
+                .reading()
                 .load_with_footer(&UserRecords::shared(), &grid.users, &UsersFooter, cx)
                 .await?,
         })

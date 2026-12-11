@@ -3613,6 +3613,7 @@ async fn the_bean_grid_is_set_by_the_settings_panel_of_the_json_grid() {
     tester.start::<BeanGridPage>(()).await;
     for (id, value) in [
         ("navigation", "both"),
+        ("infinite", "infinite-off"),
         ("selection", "one"),
         ("count", "count-hidden"),
         ("clear", "clear-on"),
