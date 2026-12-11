@@ -16,14 +16,15 @@ mod markup_contract;
 use std::collections::BTreeSet;
 use std::sync::Mutex;
 
+use antilia_widgets::autocomplete::{MAX_FIELD, MAX_FIELDS};
 use antilia_widgets::{
-    Autocomplete, Chips, ChoiceProvider, FindAutocomplete, Look, LookExt, MultiAutocomplete, SearchAutocomplete,
-    WidgetTextsExt, WidgetsExt,
+    Autocomplete, AutocompleteAction, Chips, ChoiceProvider, FindAutocomplete, Look, LookExt, MultiAutocomplete,
+    SearchAutocomplete, WidgetTextsExt, WidgetsExt,
 };
 use bails::form::Length;
 use bails::{
     App, BoxFuture, Button, Component, ComponentExt, EventContext, FeedbackPanel, Form, Label, Link, Mode, Page,
-    PageContext, Result, TextField, Texts, lens, template,
+    PageContext, Result, TextField, Texts, TrustedHtml, lens, template,
 };
 use bails_test::Tester;
 use http::StatusCode;
@@ -54,6 +55,17 @@ fn customer(id: u32) -> Option<Customer> {
         name: (*name).to_owned(),
     })
 }
+
+/// The customers' cities, in the order of their ids.
+const CITIES: [&str; 7] = [
+    "Panamá",
+    "Colón",
+    "David",
+    "Chitré",
+    "Santiago",
+    "Penonomé",
+    "Aguadulce",
+];
 
 fn every() -> impl Iterator<Item = Customer> {
     (1..=NAMES.len() as u32).filter_map(customer)
@@ -92,6 +104,15 @@ impl<S: Sync> ChoiceProvider<S> for Customers {
             tokio::task::yield_now().await;
             key.parse().ok().and_then(customer)
         })
+    }
+
+    fn field(&self, customer: &Customer, name: &str) -> Option<String> {
+        match name {
+            "city" => CITIES.get(customer.id as usize - 1).map(|city| (*city).to_owned()),
+            "email" => Some(format!("customer{}@example.com", customer.id)),
+            "note" => Some(format!("<{}>", "é".repeat(MAX_FIELD))),
+            _ => None,
+        }
     }
 }
 
@@ -212,6 +233,7 @@ struct Order {
     typed: Option<Customer>,
     picked: Vec<Customer>,
     query: String,
+    rows: Vec<Customer>,
 }
 
 #[template("templates/autocomplete_options.html")]
@@ -252,7 +274,15 @@ impl Page for OptionsPage {
                 find: FindAutocomplete::new(Customers, |order: &mut Order, customer, cx: &mut EventContext<'_>| {
                     order.picked.push(customer);
                     cx.add("picked");
+                })
+                .action(AutocompleteAction::new("keep", TrustedHtml::trust("+")).label("Keep {0}"))
+                .on_action(|order: &mut Order, _: &str, customer, cx: &mut EventContext<'_>| {
+                    order.picked.push(customer);
+                    cx.add("picked");
                 }),
+                rows: MultiAutocomplete::new(lens!(Order => rows), Customers).row(TrustedHtml::trust(
+                    "<b>{{ @index }}.</b> {{{@labelMatch}}} #{{@id}} <i>{{note}}</i> {{fax}}",
+                )),
                 query: SearchAutocomplete::new(lens!(Order => query), Customers)
                     .validator(Length::min(2))
                     .configure(|options| options.max_length = Some(10)),
@@ -274,6 +304,8 @@ struct Copies {
     tags: Vec<String>,
     locked: Option<Customer>,
     query: String,
+    contact: Option<Customer>,
+    acted: Vec<String>,
 }
 
 /// A page whose auto-completes have the values of the contract's fixtures.
@@ -296,6 +328,7 @@ impl Page for ContractPage {
 
     fn build(_copies: &Copies) -> Box<dyn Component<Copies>> {
         Box::new(ContractView {
+            acted: Label::new(|copies: &Copies| copies.acted.join(", ")).with_markup_id(),
             form: Form::new(contract_view::Form {
                 customer: Autocomplete::new(lens!(Copies => customer), Customers).required(),
                 chosen: Autocomplete::new(lens!(Copies => chosen), Customers),
@@ -305,6 +338,20 @@ impl Page for ContractPage {
                 locked: Autocomplete::new(lens!(Copies => locked), Customers).enabled_when(|_: &Copies| false),
                 find: FindAutocomplete::new(Customers, |_: &mut Copies, _: Customer, _: &mut EventContext<'_>| {}),
                 query: SearchAutocomplete::new(lens!(Copies => query), Customers),
+                contact: Autocomplete::new(lens!(Copies => contact), Customers)
+                    .row(TrustedHtml::trust("{{@labelMatch}} <small>{{city}}</small>"))
+                    .action(
+                        AutocompleteAction::new("info", TrustedHtml::trust("ⓘ"))
+                            .label("About {0}")
+                            .tooltip(TrustedHtml::trust("<strong>{{@label}}</strong> {{email}}")),
+                    )
+                    .action(AutocompleteAction::new("mail", TrustedHtml::trust("✉")).label("Write to {0}"))
+                    .on_action(
+                        |copies: &mut Copies, action: &str, customer, cx: &mut EventContext<'_>| {
+                            copies.acted.push(format!("{action} {}", customer.name));
+                            cx.add("acted");
+                        },
+                    ),
             }),
         })
     }
@@ -702,6 +749,173 @@ async fn a_find_bar_refuses_a_key_of_no_choice_none_and_two() {
     }
 }
 
+// The rows and their actions (#353, #354).
+
+async fn contract() -> Tester {
+    let mut tester = tester();
+    tester.start::<ContractPage>(()).await;
+    tester
+}
+
+#[tokio::test]
+async fn a_row_and_its_actions_go_into_the_template_and_their_tooltip_into_the_list() {
+    let tester = contract().await;
+    let contact = written(&tester, "form:contact");
+    assert!(
+        contact.contains(concat!(
+            r#"<template><li class="antilia-autocomplete-option antilia-autocomplete-has-actions" role="option">"#,
+            r#"<span class="antilia-autocomplete-content"><span data-antilia-field="@labelMatch"></span> <small>"#,
+            r#"<span data-antilia-field="city"></span></small></span><span class="antilia-autocomplete-actions">"#,
+            r#"<button class="antilia-autocomplete-action antilia-autocomplete-info" type="button" tabindex="-1" "#,
+            r#"data-action="info" data-label="About {0}">ⓘ</button><button class="antilia-autocomplete-action" "#,
+            r#"type="button" tabindex="-1" data-action="mail" data-label="Write to {0}">✉</button></span></li>"#,
+        )),
+        "{contact}"
+    );
+    assert!(
+        contact.contains(concat!(
+            r#"<div class="antilia-autocomplete-tooltip" id="contact-control-tooltip" role="tooltip" hidden="">"#,
+            r#"</div></div><template>"#,
+        )),
+        "{contact}"
+    );
+    assert!(
+        contact.contains(concat!(
+            r#"<div class="antilia-autocomplete-tooltip" data-action="info"><strong>"#,
+            r#"<span data-antilia-field="@label"></span></strong> <span data-antilia-field="email"></span></div>"#,
+            "</template>",
+        )),
+        "{contact}"
+    );
+    tester.assert_event_url("form:contact", "action", "/autocompletes?e=form:contact.action");
+
+    // Without a row, the label with its matches; without a tooltip, no tooltip.
+    let tester = options().await;
+    let find = written(&tester, "form:find");
+    assert!(
+        find.contains(concat!(
+            r#"<span class="antilia-autocomplete-content"><span data-antilia-field="@labelMatch"></span></span>"#,
+            r#"<span class="antilia-autocomplete-actions"><button class="antilia-autocomplete-action" "#,
+            r#"type="button" tabindex="-1" data-action="keep" data-label="Keep {0}">+</button></span></li>"#,
+        )),
+        "{find}"
+    );
+    assert!(!find.contains("antilia-autocomplete-tooltip"), "{find}");
+    tester.assert_event_url("form:find", "action", "/options?e=form:find.action");
+
+    // Without actions, the row is the option's content, and no click tells the server.
+    let rows = written(&tester, "form:rows");
+    assert!(
+        rows.contains(concat!(
+            r#"<template><li class="antilia-autocomplete-option" role="option"><b>"#,
+            r#"<span data-antilia-field="@index"></span>.</b> <span data-antilia-field="@labelMatch"></span> #"#,
+            r#"<span data-antilia-field="@id"></span> <i><span data-antilia-field="note"></span></i> "#,
+            r#"<span data-antilia-field="fax"></span></li>"#,
+        )),
+        "{rows}"
+    );
+    assert!(!rows.contains("data-bails-on-action"), "{rows}");
+    assert!(!rows.contains("antilia-autocomplete-tooltip"), "{rows}");
+}
+
+#[tokio::test]
+async fn the_choices_answer_the_fields_their_templates_name() {
+    let mut tester = contract().await;
+    let fetched = choices(&mut tester, "form:contact", "juana").await;
+    assert_eq!(
+        fetched.text(),
+        r#"[{"id":"3","label":"Juana Ríos","fields":{"city":"David","email":"customer3@example.com"}}]"#
+    );
+    let fetched = choices(&mut tester, "form:customer", "juana").await;
+    assert_eq!(
+        fetched.text(),
+        r#"[{"id":"3","label":"Juana Ríos"}]"#,
+        "no templates, no fields"
+    );
+
+    // The key and the place of each, and a field cut; one the provider has not is left out.
+    let mut tester = options().await;
+    let fetched = choices(&mut tester, "form:rows", "an").await;
+    let answer: serde_json::Value = serde_json::from_str(fetched.text()).expect("the answer is JSON");
+    let note = format!("<{}", "é".repeat(MAX_FIELD - 1));
+    assert_eq!(
+        answer[1],
+        serde_json::json!({"id": "2", "label": "Andrés Gil", "fields": {"@id": "2", "@index": "1", "note": note}})
+    );
+}
+
+#[tokio::test]
+async fn an_action_hands_the_choice_of_its_row_to_the_handler() {
+    let mut tester = contract().await;
+    tester
+        .fire_with("form:contact", "action", &[("action", "mail"), ("id", "3")])
+        .await;
+    tester.assert_updated("acted").assert_text("acted", "mail Juana Ríos");
+
+    let mut tester = options().await;
+    tester
+        .fire_with("form:find", "action", &[("action", "keep"), ("id", "5")])
+        .await;
+    tester.assert_updated("picked").assert_text("picked", "Mariana Paz");
+}
+
+#[tokio::test]
+async fn an_action_with_a_tooltip_none_and_a_key_of_no_choice_are_refused() {
+    for sent in [
+        [("action", "info"), ("id", "3")],
+        [("action", "call"), ("id", "3")],
+        [("action", ""), ("id", "3")],
+        [("action", "mail"), ("id", "99")],
+        [("action", "mail"), ("id", "")],
+    ] {
+        let mut tester = contract().await;
+        tester.fire_with("form:contact", "action", &sent).await;
+        tester.assert_status(StatusCode::BAD_REQUEST);
+    }
+}
+
+#[test]
+#[should_panic(expected = "has the value city in a tag")]
+fn a_value_in_a_tag_is_refused() {
+    let _ = Autocomplete::new(lens!(Copies => contact), Customers)
+        .row(TrustedHtml::trust(r#"<span title="{{city}}">{{@label}}</span>"#));
+}
+
+#[test]
+#[should_panic(expected = "has braces it does not read")]
+fn the_braces_of_another_engine_are_refused() {
+    let _ =
+        Autocomplete::new(lens!(Copies => contact), Customers).row(TrustedHtml::trust("{{#if city}}{{city}}{{/if}}"));
+}
+
+#[test]
+#[should_panic(expected = "names @name, which is none of")]
+fn an_at_field_of_none_is_refused() {
+    let _ = AutocompleteAction::new("info", TrustedHtml::trust("i")).tooltip(TrustedHtml::trust("{{@name}}"));
+}
+
+#[test]
+#[should_panic(expected = "ASCII letters, digits, - and _")]
+fn an_action_named_with_other_characters_is_refused() {
+    let _ = AutocompleteAction::new("write to", TrustedHtml::trust("✉"));
+}
+
+#[test]
+#[should_panic(expected = "has the action mail already")]
+fn two_actions_of_one_name_are_refused() {
+    let mail = AutocompleteAction::new("mail", TrustedHtml::trust("✉"));
+    let _ = Autocomplete::new(lens!(Copies => contact), Customers)
+        .action(mail.clone())
+        .action(mail);
+}
+
+#[test]
+#[should_panic(expected = "name at most 32 fields")]
+fn more_fields_than_the_module_takes_are_refused() {
+    let row: String = (0..=MAX_FIELDS).map(|at| format!("{{{{f{at}}}}}")).collect();
+    let _ = SearchAutocomplete::new(lens!(Copies => query), Customers).row(TrustedHtml::trust(row));
+}
+
 #[tokio::test]
 async fn a_search_box_shows_its_text_in_its_box_and_its_input() {
     let mut tester = options().await;
@@ -974,8 +1188,8 @@ async fn the_form_works_without_the_client_with_the_keys_typed() {
 }
 
 /// The states the server writes, each with a fixture of the contract and the auto-complete of the page that is it;
-/// the others, `searching`, `open`, `no-match` and `written-open`, are the module's, which the browser test checks.
-const WRITTEN: [(&str, &str, &str); 8] = [
+/// the others are the module's, which the browser test checks.
+const WRITTEN: [(&str, &str, &str); 9] = [
     ("empty", "empty.html", "#customer"),
     ("one-chosen", "one-chosen.html", "#chosen"),
     ("several", "several.html", "#copies"),
@@ -984,16 +1198,19 @@ const WRITTEN: [(&str, &str, &str); 8] = [
     ("no-script", "no-script.html", "#copies"),
     ("pick", "pick.html", "#find"),
     ("search", "search.html", "#query"),
+    ("templated", "templated.html", "#contact"),
 ];
 
 /// The states the module leaves the auto-completes in.
-const SHOWN: [&str; 5] = ["searching", "open", "no-match", "written-open", "search-open"];
-
-/// The states a server may leave out, which Bails writes later: templates (#353).
-const LATER: [&str; 1] = ["templated"];
-
-/// The states Bails does not show yet: templates open (#353), a tooltip (#354).
-const NOT_YET: [&str; 2] = ["templated-open", "tooltip"];
+const SHOWN: [&str; 7] = [
+    "searching",
+    "open",
+    "no-match",
+    "written-open",
+    "search-open",
+    "templated-open",
+    "tooltip",
+];
 
 async fn contract_page() -> String {
     let mut tester = tester();
@@ -1017,10 +1234,7 @@ async fn the_markup_of_each_state_the_server_writes_keeps_the_contract_of_advanc
     for (state, expected) in &contract.states {
         for fixture in &expected.fixtures {
             assert!(
-                (!expected.required && LATER.contains(&state.as_str()))
-                    || SHOWN.contains(&state.as_str())
-                    || NOT_YET.contains(&state.as_str())
-                    || written.contains(&(state.as_str(), fixture.as_str())),
+                SHOWN.contains(&state.as_str()) || written.contains(&(state.as_str(), fixture.as_str())),
                 "the contract's {state}: {fixture} is checked"
             );
         }
