@@ -5,7 +5,7 @@
 //! characters and trimmed, with at most the choices the field shows, as JSON no cache keeps; refuses more than 200
 //! characters, or the box's most; finds nothing, without asking the provider, under the minimum, and asks it for the
 //! empty box under a minimum of 0. The box takes the text-field attributes of its template, and a choice may send the
-//! form. The keys a form or a change sends
+//! form. A find bar hands the choice picked to its handler and keeps none, and refuses a key of no choice. The keys a form or a change sends
 //! become the provider's choices in the state, or the error `not-a-choice`; a page that refuses the form shows the
 //! choices it keeps with their labels; a disabled auto-complete takes nothing; the form works without the client; and
 //! the markup of each state the server writes, of chips too, is that of the contract of `@antilia/rendered` (#400).
@@ -16,12 +16,12 @@ use std::collections::BTreeSet;
 use std::sync::Mutex;
 
 use antilia_widgets::{
-    Autocomplete, Chips, ChoiceProvider, Look, LookExt, MultiAutocomplete, WidgetTextsExt, WidgetsExt,
+    Autocomplete, Chips, ChoiceProvider, FindAutocomplete, Look, LookExt, MultiAutocomplete, WidgetTextsExt, WidgetsExt,
 };
 use bails::form::Length;
 use bails::{
-    App, BoxFuture, Button, Component, ComponentExt, FeedbackPanel, Form, Label, Link, Mode, Page, PageContext, Result,
-    TextField, Texts, lens, template,
+    App, BoxFuture, Button, Component, ComponentExt, EventContext, FeedbackPanel, Form, Label, Link, Mode, Page,
+    PageContext, Result, TextField, Texts, lens, template,
 };
 use bails_test::Tester;
 use http::StatusCode;
@@ -208,13 +208,15 @@ struct Order {
     every: Option<Customer>,
     short: Option<Customer>,
     typed: Option<Customer>,
+    picked: Vec<Customer>,
 }
 
 #[template("templates/autocomplete_options.html")]
 struct OptionsView;
 
 /// The auto-completes of what `AutocompleteOptions` and the builders ask for: every choice for the empty box, and a
-/// choice sending the form; a box of five characters; a box with the text-field attributes of its template.
+/// choice sending the form; a box of five characters; a box with the text-field attributes of its template; and a
+/// find bar, which keeps none of the customers it hands to its handler.
 struct OptionsPage;
 
 impl Page for OptionsPage {
@@ -227,6 +229,15 @@ impl Page for OptionsPage {
 
     fn build(_order: &Order) -> Box<dyn Component<Order>> {
         Box::new(OptionsView {
+            picked: Label::new(|order: &Order| {
+                order
+                    .picked
+                    .iter()
+                    .map(|customer| customer.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .with_markup_id(),
             form: Form::new(options_view::Form {
                 every: Autocomplete::new(lens!(Order => every), Customers)
                     .submit_on_choose()
@@ -234,6 +245,10 @@ impl Page for OptionsPage {
                 short: Autocomplete::new(lens!(Order => short), Customers)
                     .configure(|options| options.max_length = Some(5)),
                 typed: Autocomplete::new(lens!(Order => typed), Customers),
+                find: FindAutocomplete::new(Customers, |order: &mut Order, customer, cx: &mut EventContext<'_>| {
+                    order.picked.push(customer);
+                    cx.add("picked");
+                }),
                 save: Button::new(|_: &mut Order, _| {}),
             }),
         })
@@ -279,6 +294,7 @@ impl Page for ContractPage {
                 tags: Chips::new(lens!(Copies => tags))
                     .suggestions(|_: &Copies| ["rust", "wicket", "Café & <tea>", "Ánimo"].map(str::to_owned).to_vec()),
                 locked: Autocomplete::new(lens!(Copies => locked), Customers).enabled_when(|_: &Copies| false),
+                find: FindAutocomplete::new(Customers, |_: &mut Copies, _: Customer, _: &mut EventContext<'_>| {}),
             }),
         })
     }
@@ -633,6 +649,50 @@ async fn a_choice_sends_the_form_of_an_auto_complete_that_asks_for_it() {
 }
 
 #[tokio::test]
+async fn a_find_bar_hands_the_choice_picked_to_its_handler_and_keeps_none() {
+    let mut tester = options().await;
+    let find = written(&tester, "form:find");
+    assert!(
+        find.starts_with(r#"<div class="antilia-autocomplete antilia-autocomplete-pick" "#),
+        "{find}"
+    );
+    assert!(
+        find.contains(r#" data-highlight="" data-pick="" data-bails-on-change="#),
+        "{find}"
+    );
+    assert!(
+        find.contains(r#" name="find" value="" class="antilia-autocomplete-native">"#),
+        "{find}"
+    );
+    tester.assert_event_url("form:find", "change", "/options?e=form:find.change");
+
+    tester
+        .fire_with(
+            "form:find",
+            "change",
+            &[("find", r#"[{"id":"3","label":"Juana Ríos"}]"#)],
+        )
+        .await;
+    tester.assert_updated("picked").assert_text("picked", "Juana Ríos");
+    tester.fire_with("form:find", "change", &[("find", "5")]).await;
+    tester.assert_text("picked", "Juana Ríos, Mariana Paz");
+
+    // A form sent changes nothing.
+    tester.form("form").fill("find", "1").submit().await;
+    tester.assert_text("picked", "Juana Ríos, Mariana Paz");
+    assert!(written(&tester, "form:find").contains(r#" name="find" value="" "#));
+}
+
+#[tokio::test]
+async fn a_find_bar_refuses_a_key_of_no_choice_none_and_two() {
+    for sent in [r#"[{"id":"99","label":"Juana Ríos"}]"#, "", "1, 2", r#"["<b>"]"#] {
+        let mut tester = options().await;
+        tester.fire_with("form:find", "change", &[("find", sent)]).await;
+        tester.assert_status(StatusCode::BAD_REQUEST);
+    }
+}
+
+#[tokio::test]
 async fn an_auto_complete_has_no_other_resource() {
     let mut tester = invoice().await;
     let url = format!("/invoice?r=form:customer.rows&s={}", state(&tester));
@@ -852,20 +912,21 @@ async fn the_form_works_without_the_client_with_the_keys_typed() {
 
 /// The states the server writes, each with a fixture of the contract and the auto-complete of the page that is it;
 /// the others, `searching`, `open`, `no-match` and `written-open`, are the module's, which the browser test checks.
-const WRITTEN: [(&str, &str, &str); 6] = [
+const WRITTEN: [(&str, &str, &str); 7] = [
     ("empty", "empty.html", "#customer"),
     ("one-chosen", "one-chosen.html", "#chosen"),
     ("several", "several.html", "#copies"),
     ("written", "written.html", "#tags"),
     ("disabled", "disabled.html", "#locked"),
     ("no-script", "no-script.html", "#copies"),
+    ("pick", "pick.html", "#find"),
 ];
 
 /// The states the module leaves the auto-completes in.
 const SHOWN: [&str; 4] = ["searching", "open", "no-match", "written-open"];
 
-/// The states a server may leave out, which Bails writes later: a pick (#351), a search (#352), templates (#353).
-const LATER: [&str; 3] = ["pick", "search", "templated"];
+/// The states a server may leave out, which Bails writes later: a search (#352), templates (#353).
+const LATER: [&str; 2] = ["search", "templated"];
 
 /// The states Bails does not show yet: a search open (#352), templates open (#353), a tooltip (#354).
 const NOT_YET: [&str; 3] = ["search-open", "templated-open", "tooltip"];

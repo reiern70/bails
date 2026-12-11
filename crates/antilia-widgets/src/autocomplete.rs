@@ -6,7 +6,8 @@
 //! writes into the state.
 //!
 //! An [`Autocomplete`] chooses one, an `Option` in the state, and a [`MultiAutocomplete`] several, a `Vec`; both show
-//! what is chosen as chips. A key the provider has no choice of is the error `not-a-choice`.
+//! what is chosen as chips. A key the provider has no choice of is the error `not-a-choice`. A [`FindAutocomplete`]
+//! keeps none: it hands the choice picked to its handler, as a find bar.
 //!
 //! # What the server writes
 //!
@@ -58,11 +59,12 @@
 //! JSON (`application/json`, `nosniff`), which no cache keeps (`no-store`), of at most
 //! [`max_choices`](Autocomplete::max_choices) choices, whatever the provider found.
 
+use bails::ajax::EVENT_ATTRIBUTE_PREFIX;
 use bails::form::{Field, FormPart, ValidationError};
 use bails::resource::Answer;
 use bails::{
-    BoxFuture, Component, Error, ErrorKind, Head, HtmlWriter, Lens, Markup, PageContext, Params, RenderContext,
-    ResourceContext, Result,
+    BoxFuture, Component, Error, ErrorKind, Event, EventContext, Head, HtmlWriter, Lens, Markup, PageContext, Params,
+    RenderContext, ResourceContext, Result,
 };
 use http::{HeaderName, HeaderValue};
 use serde::{Deserialize, Serialize};
@@ -99,6 +101,9 @@ const NATIVE_CLASS: &str = "antilia-autocomplete-native";
 
 /// The class of the wrapper of an auto-complete of several choices, as Advanced Widgets' auto-complete has it.
 const MULTIPLE_CLASS: &str = "antilia-autocomplete-multiple";
+
+/// The class of the wrapper of a find bar, as Advanced Widgets' auto-complete has it.
+const PICK_CLASS: &str = "antilia-autocomplete-pick";
 
 /// The class of the wrapper of a disabled auto-complete, as Advanced Widgets' auto-complete has it.
 const DISABLED_CLASS: &str = "antilia-autocomplete-disabled";
@@ -325,20 +330,15 @@ impl<P> Choices<P> {
 
     /// Renders the auto-complete of `markup`'s `<input>`, with `chosen` chosen: the keys and labels of the state's
     /// choices, or those of the input a refused form kept.
-    fn render<S>(
-        &self,
-        markup: &Markup,
-        chosen: Vec<ChoiceItem>,
-        multiple: bool,
-        cx: &mut RenderContext<'_>,
-    ) -> Result<()>
+    fn render<S>(&self, markup: &Markup, chosen: Vec<ChoiceItem>, kind: Kind, cx: &mut RenderContext<'_>) -> Result<()>
     where
         P: ChoiceProvider<S>,
     {
-        let what = if multiple {
-            "a MultiAutocomplete"
-        } else {
-            "an Autocomplete"
+        let multiple = kind == Kind::Several;
+        let what = match kind {
+            Kind::One => "an Autocomplete",
+            Kind::Several => "a MultiAutocomplete",
+            Kind::Pick => "a FindAutocomplete",
         };
         input::expect_element(markup, &["input"], what)?;
         let name = input::control_name(cx, markup)?;
@@ -372,6 +372,7 @@ impl<P> Choices<P> {
             value,
             required: self.required,
             multiple,
+            pick: kind == Kind::Pick,
             min_length: min_length(&options),
             max_length: max_length(&options),
             source: Source::Resource(options.url),
@@ -500,6 +501,14 @@ impl<P> Choices<P> {
     }
 }
 
+/// What an auto-complete of a provider's choices keeps: one, several, or none, as a find bar.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    One,
+    Several,
+    Pick,
+}
+
 /// Where an auto-complete's choices come from: the component's resource, at its URL without the token of the page's
 /// state, or the list the server writes into the page, whose texts are both the keys and the labels.
 pub(crate) enum Source {
@@ -515,6 +524,8 @@ pub(crate) struct Drawing {
     pub(crate) required: bool,
     /// Whether it chooses several.
     pub(crate) multiple: bool,
+    /// Whether it keeps no choice, as a find bar, which sends the key picked by its event [`PICK_EVENT`].
+    pub(crate) pick: bool,
     pub(crate) source: Source,
     /// The fewest characters typed the list shows choices from, 0 for all of them as the box gets the focus.
     pub(crate) min_length: u32,
@@ -552,6 +563,10 @@ pub(crate) fn draw(markup: &Markup, drawing: &Drawing, cx: &mut RenderContext<'_
         class.push(' ');
         class.push_str(MULTIPLE_CLASS);
     }
+    if drawing.pick {
+        class.push(' ');
+        class.push_str(PICK_CLASS);
+    }
     if !enabled {
         class.push(' ');
         class.push_str(DISABLED_CLASS);
@@ -588,6 +603,13 @@ pub(crate) fn draw(markup: &Markup, drawing: &Drawing, cx: &mut RenderContext<'_
     }
     if drawing.submit {
         cx.set_flag("data-submit");
+    }
+    if drawing.pick {
+        cx.set_flag("data-pick");
+        if enabled {
+            let url = cx.event_url(PICK_EVENT);
+            cx.set_attribute(format!("{EVENT_ATTRIBUTE_PREFIX}{PICK_EVENT}"), &url);
+        }
     }
     cx.open_tag(&WRAPPER);
 
@@ -833,7 +855,7 @@ where
                 .kept(input, &current.into_iter().collect::<Vec<_>>(), false),
             None => current.map(|choice| self.choices.item(choice)).into_iter().collect(),
         };
-        self.choices.render(markup, chosen, false, cx)
+        self.choices.render(markup, chosen, Kind::One, cx)
     }
 
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
@@ -945,7 +967,7 @@ where
             Some(input) => self.choices.kept(input, &current, true),
             None => current.iter().map(|choice| self.choices.item(choice)).collect(),
         };
-        self.choices.render(markup, chosen, true, cx)
+        self.choices.render(markup, chosen, Kind::Several, cx)
     }
 
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
@@ -983,6 +1005,131 @@ where
         Box::pin(async move {
             let choices = self.choices.choose(input, true, &*state, cx).await?;
             self.lens.set(state, choices);
+            Ok(())
+        })
+    }
+}
+
+/// The event the module sends as a find bar takes a choice: the `<input>`'s `change`, with the choice's key.
+const PICK_EVENT: &str = "change";
+
+/// An auto-complete as a find bar: it keeps no choice, but hands the provider's choice of the key picked to its
+/// handler, on the server, and its box is empty again for the next one, with the focus; see the [module](self). The
+/// page keeps what was picked where it likes, as rows under the bar, and its provider may leave those out.
+///
+/// It holds no value: its `<input>` holds the key picked only for the request that tells it, and a form sent changes
+/// nothing. A key the provider has no choice of, as one edited into the page, is refused as a bad request, and the
+/// handler does not run.
+///
+/// ```
+/// # use bails::{BoxFuture, PageContext, Result};
+/// # use antilia_widgets::ChoiceProvider;
+/// # #[derive(Clone)] struct Customer;
+/// # struct Customers;
+/// # impl<S: Sync> ChoiceProvider<S> for Customers {
+/// #     type Choice = Customer;
+/// #     fn search<'a>(&'a self, _: &'a str, _: usize, _: &'a S, _: &'a PageContext<'_>) -> BoxFuture<'a, Result<Vec<Customer>>> { Box::pin(async { Ok(Vec::new()) }) }
+/// #     fn key(&self, _: &Customer) -> String { String::new() }
+/// #     fn label(&self, _: &Customer) -> String { String::new() }
+/// #     fn choice<'a>(&'a self, _: &'a str, _: &'a S, _: &'a PageContext<'_>) -> BoxFuture<'a, Option<Customer>> { Box::pin(async { None }) }
+/// # }
+/// use antilia_widgets::FindAutocomplete;
+/// use bails::EventContext;
+///
+/// struct Mailing {
+///     recipients: Vec<Customer>,
+/// }
+///
+/// let find = FindAutocomplete::new(Customers, |mailing: &mut Mailing, customer, cx: &mut EventContext<'_>| {
+///     mailing.recipients.push(customer);
+///     cx.add("recipients");
+/// });
+/// # fn of<C: bails::Component<Mailing>>(_: C) {}
+/// # of(find);
+/// ```
+pub struct FindAutocomplete<P, H> {
+    choices: Choices<P>,
+    on_pick: H,
+}
+
+impl<P, H> FindAutocomplete<P, H> {
+    /// A find bar whose choices `provider` finds, and whose choice picked `on_pick` gets, with the page's state and
+    /// what the event can do besides, as adding the components that show it.
+    pub fn new(provider: P, on_pick: H) -> Self {
+        Self {
+            choices: Choices::new(provider),
+            on_pick,
+        }
+    }
+
+    /// The same find bar, which shows at most `max` choices; 20 by default.
+    pub fn max_choices(mut self, max: usize) -> Self {
+        self.choices.max = max;
+        self
+    }
+
+    /// The same find bar, whose options `configure` changes once they hold the URL and the texts.
+    pub fn configure(mut self, configure: impl Fn(&mut AutocompleteOptions) + Send + Sync + 'static) -> Self {
+        self.choices.configure = Some(Box::new(configure));
+        self
+    }
+}
+
+impl<S, P, H> Component<S> for FindAutocomplete<P, H>
+where
+    S: Send + Sync,
+    P: ChoiceProvider<S>,
+    H: Fn(&mut S, P::Choice, &mut EventContext<'_>) + Send + Sync,
+{
+    fn render(&self, markup: &Markup, _state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        self.choices.render(markup, Vec::new(), Kind::Pick, cx)
+    }
+
+    fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
+        styles(head);
+        Ok(())
+    }
+
+    fn on_resource<'a>(
+        &'a self,
+        name: &'a str,
+        params: &'a Params,
+        state: &'a mut S,
+        cx: &'a ResourceContext<'_>,
+    ) -> BoxFuture<'a, Result<Answer>> {
+        self.choices.answer(name, params, &*state, cx)
+    }
+
+    fn on_event<'a>(
+        &'a self,
+        event: &'a Event,
+        state: &'a mut S,
+        cx: &'a mut EventContext<'_>,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            if event.name() != PICK_EVENT {
+                return Err(Error::new(
+                    ErrorKind::NotFound,
+                    format!("a FindAutocomplete takes no `{}` events", event.name()),
+                ));
+            }
+            let sent: Vec<String> = cx.param_values(&cx.field_name())?;
+            let keys = input::values_of(&sent, false)
+                .map_err(|_| Error::new(ErrorKind::BadRequest, "a FindAutocomplete takes the key of one choice"))?;
+            let [key] = keys.as_slice() else {
+                return Err(Error::new(
+                    ErrorKind::BadRequest,
+                    "a FindAutocomplete takes the key of one choice",
+                ));
+            };
+            let choice = {
+                let page = cx.page_context();
+                self.choices.provider.choice(key, &*state, &page).await
+            };
+            let choice =
+                choice.ok_or_else(|| Error::new(ErrorKind::BadRequest, "not-a-choice: the key picked is none"))?;
+            cx.keep_page();
+            (self.on_pick)(state, choice, cx);
             Ok(())
         })
     }
