@@ -1,0 +1,12 @@
+{
+	"rows": [
+		{ "key": "1", "number": 1, "data": { "id": 1, "name": "Ana", "email": "ana@example.com", "phone": "555-0101",
+			"status": "vip", "page": "/people/1" } },
+		{ "key": "2", "number": 2, "data": { "id": 2, "name": "Ben", "email": "ben@example.com", "phone": "555-0102 & 3",
+			"status": "new member", "page": "javascript:alert(1)" } },
+		{ "key": "3", "number": 3, "data": { "id": 3, "name": "Cy", "email": "cy@example.com", "phone": "", "status": "",
+			"page": "https://elsewhere.example/3" } }
+	],
+	"itemCount": 3,
+	"currentPage": 0
+}

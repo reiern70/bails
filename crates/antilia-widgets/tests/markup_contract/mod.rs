@@ -5,6 +5,8 @@
 //! stand for the fixture's ids, or are left out where the fixture has none; and names only the `data-antilia-*`
 //! attributes the contract names.
 
+pub mod schema;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 

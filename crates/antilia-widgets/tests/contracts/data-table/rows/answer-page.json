@@ -1,0 +1,10 @@
+{
+	"rows": [
+		{ "key": "1", "number": 1, "data": { "name": "Person 037" }, "disabledActions": { "greet": "Busy now" } },
+		{ "key": "2", "number": 2, "selected": true, "data": { "name": "Person 074" } },
+		{ "key": "3", "number": 3, "data": { "name": "Person 111" }, "hiddenActions": ["greet"] }
+	],
+	"itemCount": 900,
+	"currentPage": 0,
+	"footer": { "count": 900 }
+}

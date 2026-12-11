@@ -6,7 +6,8 @@
 //! server scrolls back into sight by its id.
 
 use antilia_widgets::table::{
-    AntiliaTable, Column, Confirmation, Footer, Reading, Resizing, Selection, TableData, TableState,
+    AntiliaTable, Column, Confirmation, Footer, JsonRows, Reading, Resizing, RowActions, Selection, TableData,
+    TableState,
 };
 use antilia_widgets::{WidgetTextsExt, WidgetsExt, fields};
 use axum::Router;
@@ -571,4 +572,184 @@ async fn on_a_phone_the_columns_keep_their_minimum_widths_and_the_table_scrolls_
         .await;
     assert!(tab.eval::<f64>(&width("name")).await >= 299.5);
     assert!(tab.eval::<f64>(&width("id")).await >= 199.5);
+}
+
+/// The people of the contract, but none of their rows read: what a table's JSON rows fail to load from.
+struct Failing;
+
+impl DataProvider for Failing {
+    type Row = Person;
+    type Filter = String;
+
+    async fn count(&self, filter: &String, cx: &PageContext<'_>) -> bails::Result<u64> {
+        People.count(filter, cx).await
+    }
+
+    async fn rows(&self, _query: &Query<'_, String>, _cx: &PageContext<'_>) -> bails::Result<Vec<Person>> {
+        Err(bails::Error::new(bails::ErrorKind::Internal, "the rows are not there"))
+    }
+
+    async fn row(&self, _id: &u32, _cx: &PageContext<'_>) -> bails::Result<Option<Person>> {
+        Ok(None)
+    }
+}
+
+#[template("table_json.html")]
+struct TableJsonView;
+
+/// The contract's table of JSON rows (#455), whose rows the module fetches when `LAZY`, and fetches again every second
+/// from where they fail to load when `FAILING`, its second row selected.
+struct JsonPage<const LAZY: bool, const FAILING: bool>;
+
+impl<const LAZY: bool, const FAILING: bool> DataPage for JsonPage<LAZY, FAILING> {
+    type Params = ();
+    type State = Shown;
+    type Data = Shows;
+
+    async fn init(params: (), cx: &PageContext<'_>) -> bails::Result<Shown> {
+        let mut shown = ContractPage::init(params, cx).await?;
+        if FAILING {
+            shown.people.select(&2);
+        }
+        Ok(shown)
+    }
+
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> bails::Result<Shows> {
+        ContractPage::load(shown, cx).await
+    }
+
+    fn build(_page: &Loaded<Shown, Shows>) -> Box<dyn Component<Loaded<Shown, Shows>>> {
+        let reading = Reading::new().per_page(3).sortable(["name"]);
+        let table = AntiliaTable::new(InState(lens!(Shown => people)), |page: &Loaded<Shown, Shows>| {
+            &page.data().people
+        })
+        .selection(Selection::Many)
+        .page_links(0)
+        .navigator_always();
+        let table = match (LAZY, FAILING) {
+            (true, _) => table.json_rows(JsonRows::new(reading, People).footer(Counted).lazy()),
+            (false, true) => table.json_rows(JsonRows::new(reading, Failing).poll(std::time::Duration::from_secs(1))),
+            (false, false) => table.json_rows(JsonRows::new(reading, People)),
+        };
+        Box::new(TableJsonView {
+            people: table
+                .columns(table_json_view::People {
+                    name: Column::new(fields!(Person: name)).sortable("name"),
+                    number: Column::new(fields!(Person: id)),
+                    greet: Column::new(fields!(Person: name)),
+                })
+                .action("greet", |_: &mut Loaded<Shown, Shows>, _: &Person, _| {})
+                .row_actions(|person: &Person| match person.id {
+                    1 => RowActions::new().disable("greet", "busy"),
+                    3 => RowActions::new().hide("greet"),
+                    _ => RowActions::new(),
+                }),
+        })
+    }
+}
+
+/// `html` as [`neutral`] has it, with the URL of the rows as the contract's fixtures have it, `/people/rows`, and
+/// without the page's poll, which they do not have.
+fn json_neutral(html: &str) -> String {
+    let html = neutral(html).replace(" data-dt-poll=\"1000\"", "");
+    const ROWS: &str = "data-dt-rows=\"";
+    match html.find(ROWS) {
+        Some(at) => {
+            let start = at + ROWS.len();
+            let end = start + html[start..].find('"').expect("the URL ends");
+            format!("{}/people/rows{}", &html[..start], &html[end..])
+        }
+        None => html,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_module_fills_the_json_rows_it_fetches_and_tells_when_they_fail_to_load() {
+    let texts = Texts::builder()
+        .add("en", TEXTS)
+        .widget_texts(&["en"])
+        .table_texts(&["en"])
+        .build()
+        .expect("the texts read");
+    let app = App::builder()
+        .mount::<JsonPage<true, false>>("/people")
+        .mount::<JsonPage<false, true>>("/failing")
+        .mount::<JsonPage<false, false>>("/paged")
+        .texts(texts)
+        .widgets()
+        .mode(Mode::Development)
+        .build();
+    let server = bails_browser_tests::Server::start(Router::new().bails(app)).await;
+    let browser = Browser::launch().await;
+    let check = |state: &str, name: &str, html: &str| {
+        markup_contract::check(
+            &markup_contract::contract("data-table"),
+            state,
+            name,
+            &json_neutral(html),
+            "#bails-people",
+        )
+    };
+
+    // The lazy table fetches its rows as the page starts: the module fills them as the server would have.
+    let tab = browser.open(&server.url("/people")).await;
+    tab.wait_for("window.Bails !== undefined").await;
+    tab.wait_for(&format!(
+        "{KEYS}.length === 3 && !document.getElementById('bails-people').hasAttribute('aria-busy')"
+    ))
+    .await;
+    assert_eq!(
+        tab.eval::<Vec<String>>(&cells("name")).await,
+        ["Person 037", "Person 074", "Person 111"]
+    );
+    assert_eq!(
+        tab.text("#bails-people tbody tr[data-key=\"1\"] button[data-dt-action=\"greet\"]")
+            .await,
+        "Greet Person 037"
+    );
+    assert_eq!(
+        tab.eval::<String>(
+            "document.querySelector('#bails-people tbody tr[data-key=\"1\"] button').getAttribute('aria-description')"
+        )
+        .await,
+        "Busy now"
+    );
+    assert_eq!(
+        tab.text("#bails-people tr.ant-data-table-footer td.number").await,
+        "900"
+    );
+
+    // Selected by the server, the row the module wrote again keeps the contract.
+    tab.click("#bails-people tbody tr[data-key=\"2\"] input.ant-data-table-select")
+        .await;
+    tab.wait_for("document.querySelector('#bails-people tbody tr[data-key=\"2\"]').classList.contains('selected')")
+        .await;
+
+    // The paged table's rows are the server's, which the module fetches again on a turn of the page.
+    let paged = browser.open(&server.url("/paged")).await;
+    paged.wait_for("window.Bails !== undefined").await;
+    shows(&paged, 3, 1, "Showing 1 to 3 of 900").await;
+    paged.click("#bails-people [data-dt-action=\"_bails-next\"]").await;
+    shows(&paged, 3, 4, "Showing 4 to 6 of 900").await;
+
+    // The rows that fail to load leave those shown, and the table tells.
+    let failing = browser.open(&server.url("/failing")).await;
+    failing.wait_for("window.Bails !== undefined").await;
+    failing
+        .wait_for("document.querySelector('#bails-people tr.ant-data-table-rows-error:not([hidden])') !== null")
+        .await;
+    failing
+        .wait_for(
+            "document.querySelector('#bails-people tr.ant-data-table-rows-error:not([hidden])') !== null \
+             && !document.getElementById('bails-people').hasAttribute('aria-busy')",
+        )
+        .await;
+    let html: String = failing.eval("document.documentElement.outerHTML").await;
+    assert_eq!(
+        check("json-error", "json-error.html", &html),
+        Vec::<String>::new(),
+        "{html}"
+    );
+    browser.close().await;
 }

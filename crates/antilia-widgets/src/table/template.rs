@@ -14,7 +14,7 @@ const CHECKED_FIELD: &str = "data-dt-checked";
 pub(crate) const UNCHECKED_SUFFIX: &str = "_unchecked";
 
 /// The elements that have no end tag.
-const VOID: &[&str] = &[
+pub(super) const VOID: &[&str] = &[
     "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr",
 ];
 
@@ -50,12 +50,12 @@ struct Action {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Attribute {
+pub(super) struct Attribute {
     /// Its name, in lower case.
-    name: String,
+    pub(super) name: String,
     /// Its value as written, with the quote around it (`'` or `"`, `"` for a value without one); `None` for an
     /// attribute without a value.
-    value: Option<(char, String)>,
+    pub(super) value: Option<(char, String)>,
 }
 
 /// What a row tells a template's actions: which are left out of it, which are disabled on it and why, and the URL of
@@ -210,7 +210,7 @@ fn push_attribute(out: &mut String, name: &str, value: &str) {
 
 /// A part of a template's HTML.
 #[derive(Debug)]
-enum Token<'t> {
+pub(super) enum Token<'t> {
     Text(&'t str),
     Start {
         raw: &'t str,
@@ -226,7 +226,7 @@ enum Token<'t> {
 
 /// The parts of `text`: its tags, start and end, and what is between them. A comment, a `<` that starts no tag, and a
 /// tag that does not end are text.
-fn tokens(text: &str) -> Vec<Token<'_>> {
+pub(super) fn tokens(text: &str) -> Vec<Token<'_>> {
     let mut tokens = Vec::new();
     let mut at = 0;
     let mut text_from = 0;
@@ -430,10 +430,10 @@ fn closing(tokens: &[Token<'_>], from: usize, tag: &str) -> (Option<usize>, Stri
 }
 
 /// The attribute of an element naming the path of the row's value it takes as a class.
-const CLASS_FIELD: &str = "data-dt-class";
+pub(super) const CLASS_FIELD: &str = "data-dt-class";
 
 /// The most characters of the clipboard's text a row fills, as Advanced Widgets cuts its texts.
-const TEXT_MOST: usize = 1000;
+pub(super) const TEXT_MOST: usize = 1000;
 
 /// Fills `template` as Advanced Widgets' templates are filled: `{{path}}` is the value at the dotted `path` of `data`,
 /// escaped, `{{{path}}}` the value as it is, a path that starts with `@` one of `meta`'s, as `{{@number}}`, and nothing
@@ -617,7 +617,7 @@ fn class_of(value: &Value) -> Option<String> {
 
 /// Whether the link `url` a row filled is kept: a `mailto:` or `tel:` link, or one relative to the page, which the
 /// browser resolves to its origin; the server knows no origin, so it leaves out an absolute URL of its own too.
-fn is_link(url: &str) -> bool {
+pub(super) fn is_link(url: &str) -> bool {
     let bare: String = url.chars().filter(|c| !matches!(c, '\t' | '\n' | '\r')).collect();
     let bare = bare.trim_start_matches(|c: char| c <= ' ');
     let scheme = bare
@@ -634,7 +634,7 @@ fn is_link(url: &str) -> bool {
 
 /// `text`, an attribute's value as HTML writes it, with its character references read; `None` for a named one other
 /// than those of `&`, `<`, `>`, `"` and `'`, which is not read.
-fn decoded(text: &str) -> Option<String> {
+pub(super) fn decoded(text: &str) -> Option<String> {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find('&') {
@@ -676,7 +676,7 @@ fn decoded(text: &str) -> Option<String> {
 }
 
 /// The placeholder `text` starts with: its path, whether it is raw (`{{{ }}}`) and its length.
-fn placeholder(text: &str) -> Option<(&str, bool, usize)> {
+pub(super) fn placeholder(text: &str) -> Option<(&str, bool, usize)> {
     [("{{{", "}}}", true), ("{{", "}}", false)]
         .into_iter()
         .find_map(|(open, close, raw)| {
@@ -710,7 +710,7 @@ pub(crate) fn lookup<'v>(value: &'v Value, path: &str) -> Option<&'v Value> {
 }
 
 /// `value` as JavaScript's `String(value)` writes it.
-fn js_string(value: &Value) -> String {
+pub(super) fn js_string(value: &Value) -> String {
     match value {
         Value::Null => String::new(),
         Value::Bool(value) => value.to_string(),
@@ -731,7 +731,7 @@ fn js_string(value: &Value) -> String {
 }
 
 /// Writes `text` into `out` escaped.
-fn escape(text: &str, out: &mut String) {
+pub(super) fn escape(text: &str, out: &mut String) {
     for c in text.chars() {
         escape_char(c, out);
     }

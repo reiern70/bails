@@ -1,0 +1,48 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"title": "The rows of a data table, as a server answers them",
+	"$defs": {
+		"request": {
+			"type": "object",
+			"additionalProperties": false,
+			"properties": {
+				"first": { "type": "integer", "minimum": 0 },
+				"count": { "type": "integer", "minimum": 1, "maximum": 1000 },
+				"sort": { "type": "string", "maxLength": 256 },
+				"ascending": { "type": "boolean" },
+				"key": { "type": "string", "minLength": 1, "maxLength": 256 }
+			}
+		},
+		"answer": {
+			"type": "object",
+			"required": ["rows", "itemCount"],
+			"properties": {
+				"rows": { "type": "array", "maxItems": 1000, "items": { "$ref": "#/$defs/row" } },
+				"itemCount": { "type": "integer", "minimum": 0 },
+				"currentPage": { "type": "integer", "minimum": 0 },
+				"footer": { "type": ["object", "null"] },
+				"top": { "type": "boolean" }
+			}
+		},
+		"row": {
+			"type": "object",
+			"required": ["key", "data"],
+			"properties": {
+				"key": { "type": "string", "minLength": 1, "maxLength": 256 },
+				"number": { "type": "integer", "minimum": 1 },
+				"selected": { "type": "boolean" },
+				"data": { "type": "object" },
+				"hiddenActions": { "type": "array", "items": { "type": "string" } },
+				"disabledActions": { "type": "object", "additionalProperties": { "type": "string" } }
+			}
+		},
+		"error": {
+			"type": "object",
+			"required": ["error"],
+			"additionalProperties": false,
+			"properties": {
+				"error": { "type": "string", "maxLength": 1000 }
+			}
+		}
+	}
+}
