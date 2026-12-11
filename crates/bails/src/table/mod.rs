@@ -140,19 +140,25 @@
 //! ```
 
 mod column;
+mod navigator;
 mod state;
+mod view;
 
 use std::collections::HashSet;
 
 use crate::form::Button;
 use crate::path::key_search;
 use crate::{
-    Args, Child, Children, Component, ComponentExt, ComponentPath, Constant, Container, Error, ErrorKind, EventContext,
-    Keyed, Label, Lens, Link, Markup, RenderContext, Result, Template, TextsBuilder, template,
+    Args, Child, Children, Component, ComponentPath, Constant, Container, Error, ErrorKind, EventContext, Keyed, Label,
+    Lens, Link, Markup, RenderContext, Result, Template, TextsBuilder, template,
 };
 
 pub use column::{Column, Filter, LinkColumn, PanelColumn, PropertyColumn, TextFilter};
+pub use navigator::PagingNavigator;
 pub use state::{TableRows, TableState, last_page};
+pub use view::{DataView, GridCells, GridView};
+
+use navigator::Pager;
 
 #[template("data_table.html")]
 #[allow(dead_code)]
@@ -279,9 +285,6 @@ impl Toolbar {
     }
 }
 
-/// How many links to pages the navigator shows around the page shown, as Wicket's `PagingNavigation`.
-const PAGE_LINKS: u64 = 10;
-
 /// What reads the rows a table shows from the tree's state.
 type RowsFn<S, R> = dyn for<'s> Fn(&'s S) -> &'s TableRows<R> + Send + Sync;
 
@@ -382,6 +385,15 @@ impl<S, R, F> DataTable<S, R, F> {
     /// How many columns the table has, for the cells that span them all, as a `colspan`.
     fn span(&self) -> String {
         self.columns.len().max(1).to_string()
+    }
+
+    /// The navigator of the toolbar at `<table>:<section>:navigation`.
+    fn pager(&self) -> Pager<'_, S, R, F> {
+        Pager {
+            state: self.state.as_ref(),
+            rows: self.rows.as_ref(),
+            above: 2,
+        }
     }
 }
 
@@ -597,32 +609,11 @@ struct ToolbarPart<'a, S, R, F> {
     kind: Toolbar,
 }
 
-/// The texts of the navigator, known while it renders.
-#[derive(Default)]
-struct NavigationTexts {
-    label: String,
-    first: String,
-    previous: String,
-    next: String,
-    last: String,
-    /// The titles of the links to the pages, by the page's place among those shown.
-    pages: Vec<String>,
-}
-
 /// The texts of the filter row's buttons, known while it renders.
 #[derive(Default)]
 struct ButtonTexts {
     filter: String,
     clear: String,
-}
-
-/// The pages whose links the navigator shows, around the page shown: from the first, counting from 0, to the one
-/// before the end.
-fn page_window(page: u64, pages: u64) -> (u64, u64) {
-    let first = page
-        .saturating_sub(PAGE_LINKS / 2)
-        .min(pages.saturating_sub(PAGE_LINKS));
-    (first, first.saturating_add(PAGE_LINKS).min(pages))
 }
 
 impl<'a, S, R, F> ToolbarPart<'a, S, R, F>
@@ -631,54 +622,6 @@ where
     R: Keyed + Send + Sync,
     F: Default + Send + Sync + 'static,
 {
-    /// The navigator's parts, saying `texts`, for the page `state` shows.
-    fn navigation(&self, state: &S, texts: NavigationTexts) -> Parts<'a, S> {
-        let table = self.table;
-        let rows = (table.rows)(state);
-        let page = rows.page();
-        let last = rows.pages().saturating_sub(1);
-        let (first, end) = page_window(page, rows.pages());
-        let to = |target: u64| {
-            move |state: &mut S, cx: &mut EventContext<'_>| table.change(state, cx, 3, |table| table.set_page(target))
-        };
-        Parts::new()
-            .with("label", Label::new(Constant(texts.label)))
-            .with(
-                "first",
-                Link::new(to(0))
-                    .enabled_when(Constant(page > 0))
-                    .set_attribute("title", Constant(texts.first)),
-            )
-            .with(
-                "previous",
-                Link::new(to(page.saturating_sub(1)))
-                    .enabled_when(Constant(page > 0))
-                    .set_attribute("title", Constant(texts.previous)),
-            )
-            .with(
-                "pages",
-                PageLinks {
-                    table,
-                    first,
-                    end,
-                    page,
-                    titles: texts.pages,
-                },
-            )
-            .with(
-                "next",
-                Link::new(to(page.saturating_add(1).min(last)))
-                    .enabled_when(Constant(page < last))
-                    .set_attribute("title", Constant(texts.next)),
-            )
-            .with(
-                "last",
-                Link::new(to(last))
-                    .enabled_when(Constant(page < last))
-                    .set_attribute("title", Constant(texts.last)),
-            )
-    }
-
     /// The link of a sortable column's header, which sorts the rows by `key`, saying `title`.
     fn sort_link(&self, key: &'a str, title: String) -> impl Component<S> + 'a {
         let table = self.table;
@@ -708,12 +651,7 @@ where
     fn part(&self, state: &S, id: &str) -> Option<Child<'a, S>> {
         let table = self.table;
         match self.kind {
-            Toolbar::Navigation => {
-                let markup = navigation_markup().find(id)?;
-                self.navigation(state, NavigationTexts::default())
-                    .take(id)
-                    .map(|component| Child::owned(component, markup))
-            }
+            Toolbar::Navigation => table.pager().child(state, id),
             Toolbar::Headers => {
                 let key = table.column_of(id)?.sort()?;
                 Some(Child::owned(Box::new(self.sort_link(key, String::new())), part("sort")))
@@ -730,37 +668,11 @@ where
     }
 
     fn render_navigation(&self, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
-        let rows = (self.table.rows)(state);
-        let label = if rows.rows().is_empty() {
-            text(cx, "table-no-records", None)?
-        } else {
-            let shown = u64::try_from(rows.rows().len()).unwrap_or(u64::MAX);
-            let args = Args::new()
-                .with("from", rows.first().saturating_add(1))
-                .with("to", rows.first().saturating_add(shown))
-                .with("of", rows.count());
-            text(cx, "table-rows", Some(&args))?
-        };
-        let (first, end) = page_window(rows.page(), rows.pages());
-        let mut pages = Vec::new();
-        for page in first..end {
-            let args = Args::new().with("page", page.saturating_add(1));
-            pages.push(text(cx, "table-page", Some(&args))?);
-        }
-        let texts = NavigationTexts {
-            label,
-            first: text(cx, "table-first", None)?,
-            previous: text(cx, "table-previous", None)?,
-            next: text(cx, "table-next", None)?,
-            last: text(cx, "table-last", None)?,
-            pages,
-        };
-        let parts = self.navigation(state, texts);
         let out = cx.out();
         out.markup("<td");
         out.attribute("colspan", &self.table.span());
         out.markup(">");
-        cx.render_body(navigation_markup(), &parts, state)?;
+        self.table.pager().render(state, cx)?;
         cx.out().markup("</td>");
         Ok(())
     }
@@ -894,11 +806,7 @@ where
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
         match self.kind {
-            Toolbar::Navigation => visit_parts(
-                navigation_markup(),
-                &self.navigation(state, NavigationTexts::default()),
-                visit,
-            ),
+            Toolbar::Navigation => self.table.pager().for_each_child(state, visit),
             Toolbar::Headers | Toolbar::Filters => {
                 for column in &self.table.columns {
                     if let Some(child) = self.part(state, column.id()) {
@@ -909,83 +817,6 @@ where
             }
             Toolbar::NoRecords => Ok(()),
         }
-    }
-}
-
-/// The links to the pages around the page shown, each in its `<span class="goto">`, at `pages:<page number>`; the
-/// page shown's is disabled.
-struct PageLinks<'a, S, R, F> {
-    table: &'a DataTable<S, R, F>,
-    /// The first page with a link, counting from 0.
-    first: u64,
-    /// The page after the last with a link.
-    end: u64,
-    /// The page shown.
-    page: u64,
-    /// The titles of the links, from the first; none outside rendering.
-    titles: Vec<String>,
-}
-
-impl<'a, S, R, F> PageLinks<'a, S, R, F>
-where
-    S: Send + Sync + 'static,
-    R: Keyed + Send + Sync,
-    F: Default + Send + Sync + 'static,
-{
-    /// The `<span class="goto">` of `page`, counting from 0, and its link.
-    fn item(&self, page: u64) -> impl Component<S> + 'a {
-        let table = self.table;
-        let title = usize::try_from(page - self.first)
-            .ok()
-            .and_then(|at| self.titles.get(at))
-            .cloned()
-            .unwrap_or_default();
-        let link = Link::new(move |state: &mut S, cx: &mut EventContext<'_>| {
-            table.change(state, cx, 5, |table| table.set_page(page));
-        })
-        .with_children(Parts::new().with("number", Label::new(Constant(page.saturating_add(1).to_string()))))
-        .enabled_when(Constant(page != self.page))
-        .set_attribute("title", Constant(title));
-        Container::new(Parts::new().with("page", link))
-    }
-
-    /// The page whose link has the id `id`, its number, counting from 0.
-    fn page_of(&self, id: &str) -> Option<u64> {
-        let page = id.parse::<u64>().ok()?.checked_sub(1)?;
-        (self.first..self.end).contains(&page).then_some(page)
-    }
-}
-
-impl<S, R, F> Component<S> for PageLinks<'_, S, R, F>
-where
-    S: Send + Sync + 'static,
-    R: Keyed + Send + Sync,
-    F: Default + Send + Sync + 'static,
-{
-    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
-        for page in self.first..self.end {
-            let id = page.saturating_add(1).to_string();
-            cx.render_child(&id, &self.item(page), markup, state)?;
-        }
-        Ok(())
-    }
-
-    fn child<'b>(&'b self, markup: &'b Markup, _state: &S, id: &str) -> Option<Child<'b, S>> {
-        let page = self.page_of(id)?;
-        Some(Child::owned(Box::new(self.item(page)), markup))
-    }
-
-    fn for_each_child(
-        &self,
-        markup: &Markup,
-        _state: &S,
-        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
-    ) -> Result<()> {
-        for page in self.first..self.end {
-            let id = page.saturating_add(1).to_string();
-            visit(&id, Child::borrowed(&self.item(page), markup))?;
-        }
-        Ok(())
     }
 }
 
@@ -1110,15 +941,6 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_navigator_links_the_pages_around_the_one_shown() {
-        assert_eq!(page_window(0, 3), (0, 3));
-        assert_eq!(page_window(0, 100), (0, 10));
-        assert_eq!(page_window(7, 100), (2, 12));
-        assert_eq!(page_window(99, 100), (90, 100));
-        assert_eq!(page_window(0, 0), (0, 0));
-    }
 
     #[test]
     fn the_paths_of_the_tables_links_lead_up_to_the_table() {

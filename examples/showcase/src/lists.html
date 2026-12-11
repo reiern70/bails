@@ -31,12 +31,21 @@
 <p class="basics-demo__hint"><bails:message key="lists-days-hint">A RepeatingView repeats its element for each child the code adds, each of its own type and key.</bails:message></p>
 <p class="lists-demo__days"><span bails:id="days">Monday</span></p>
 </section>
-<section class="basics-demo__card basics-demo__card--wide">
+<section class="basics-demo__card basics-demo__card--wide" bails:id="users">
 <h3><bails:message key="lists-users-title">A page at a time</bails:message></h3>
-<p class="basics-demo__hint"><bails:message key="lists-users-hint">A DataTable reads the page of rows it shows from a DataProvider at each request, sorted by the header clicked; only its page, order and filter are kept.</bails:message></p>
-<form bails:id="users" class="lists-demo__users"><table bails:id="table" class="ant-data-table"></table></form>
-<div bails:id="table_styles"></div>
+<p class="basics-demo__hint"><bails:message key="lists-users-hint">A DataView repeats its own markup for each row of the page a DataProvider reads at each request, and a PagingNavigator turns its pages; only the page is kept.</bails:message></p>
+<ul class="lists-demo__users">
+<li class="lists-demo__user" bails:id="rows"><span class="lists-demo__name" bails:id="name">Ada Lovelace</span> <span class="lists-demo__place" bails:id="place">London, United Kingdom</span></li>
+</ul>
+<div bails:id="navigator"></div>
 </section>
+<section class="basics-demo__card basics-demo__card--wide" bails:id="gallery">
+<h3><bails:message key="lists-grid-title">A grid of them</bails:message></h3>
+<p class="basics-demo__hint"><bails:message key="lists-grid-hint">A GridView lays the rows of its page out in rows of four columns, the last one filled with empty cells, with a PagingNavigator of its own.</bails:message></p>
+<table class="lists-demo__grid"><tr bails:id="grid"><td class="lists-demo__cell" bails:id="cells"><strong bails:id="name">Ada Lovelace</strong> <span class="lists-demo__place" bails:id="city">London</span></td></tr></table>
+<div bails:id="navigator"></div>
+</section>
+<div bails:id="table_styles"></div>
 </div>
 </bails:extend>
 </body>

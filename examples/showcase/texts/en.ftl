@@ -131,7 +131,7 @@ demo-forms-description = Forms and their fields: text, numbers, dates, check box
 demo-validation = Validation
 demo-validation-description = Checks on the server: required fields, lengths, patterns and the form's own rules, each error at its field and in the feedback.
 demo-lists = Lists and repeaters
-demo-lists-description = A row for each item of the page's state, which keeps its path as items come and go, and children built in code.
+demo-lists-description = A row for each item of the page's state, which keeps its path as items come and go, children built in code, and a provider's rows a page at a time, in a list and in a grid.
 demo-panels = Panels
 demo-panels-description = Parts of a page with templates of their own, layouts and fragments: reused, swapped, shown and hidden.
 demo-partial-updates = Partial updates
@@ -873,11 +873,9 @@ lists-friday = Friday
 lists-saturday = Saturday
 lists-sunday = Sunday
 lists-users-title = A page at a time
-lists-users-hint = A DataTable reads the page of rows it shows from a DataProvider at each request, sorted by the header clicked; only its page, order and filter are kept.
-lists-first-name = First name
-lists-last-name = Last name
-lists-city = City
-lists-country = Country
+lists-users-hint = A DataView repeats its own markup for each row of the page a DataProvider reads at each request, and a PagingNavigator turns its pages; only the page is kept.
+lists-grid-title = A grid of them
+lists-grid-hint = A GridView lays the rows of its page out in rows of four columns, the last one filled with empty cells, with a PagingNavigator of its own.
 
 # The Panels demo.
 panels-cards-title = A panel, twice

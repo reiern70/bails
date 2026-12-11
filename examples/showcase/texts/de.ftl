@@ -131,7 +131,7 @@ demo-forms-description = Formulare und ihre Felder: Text, Zahlen, Daten, Kontrol
 demo-validation = Validierung
 demo-validation-description = Prüfungen auf dem Server: Pflichtfelder, Längen, Muster und die eigenen Regeln des Formulars, jeder Fehler an seinem Feld und in der Rückmeldung.
 demo-lists = Listen und Wiederholer
-demo-lists-description = Eine Zeile für jedes Element des Zustands der Seite, die ihren Pfad behält, während Elemente kommen und gehen, und Kinder, im Code gebaut.
+demo-lists-description = Eine Zeile für jedes Element des Zustands der Seite, die ihren Pfad behält, während Elemente kommen und gehen, Kinder, im Code gebaut, und die Zeilen eines Providers seitenweise, in einer Liste und in einem Raster.
 demo-panels = Panels
 demo-panels-description = Teile einer Seite mit eigenen Vorlagen, Layouts und Fragmenten: wiederverwendet, ausgetauscht, gezeigt und verborgen.
 demo-partial-updates = Teilaktualisierungen
@@ -870,11 +870,9 @@ lists-friday = Freitag
 lists-saturday = Samstag
 lists-sunday = Sonntag
 lists-users-title = Eine Seite nach der anderen
-lists-users-hint = Eine DataTable liest bei jeder Anfrage die Seite der Zeilen, die sie zeigt, aus einem DataProvider, sortiert nach der angeklickten Überschrift; nur ihre Seite, Reihenfolge und ihr Filter werden behalten.
-lists-first-name = Vorname
-lists-last-name = Nachname
-lists-city = Stadt
-lists-country = Land
+lists-users-hint = Ein DataView wiederholt sein eigenes Markup für jede Zeile der Seite, die ein DataProvider bei jeder Anfrage liest, und ein PagingNavigator blättert seine Seiten um; nur die Seite wird behalten.
+lists-grid-title = Ein Raster davon
+lists-grid-hint = Ein GridView ordnet die Zeilen seiner Seite in Reihen zu vier Spalten an, die letzte mit leeren Zellen aufgefüllt, mit einem eigenen PagingNavigator.
 
 # Die Panels.
 panels-cards-title = Ein Panel, zweimal

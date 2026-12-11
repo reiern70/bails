@@ -131,7 +131,7 @@ demo-forms-description = Des formulaires et leurs champs : texte, nombres, dates
 demo-validation = Validation
 demo-validation-description = Des vérifications sur le serveur : champs obligatoires, longueurs, motifs et les règles propres du formulaire, chaque erreur à son champ et dans les messages.
 demo-lists = Listes et répéteurs
-demo-lists-description = Une ligne pour chaque élément de l’état de la page, qui garde son chemin pendant que les éléments vont et viennent, et des enfants construits dans le code.
+demo-lists-description = Une ligne pour chaque élément de l’état de la page, qui garde son chemin pendant que les éléments vont et viennent, des enfants construits dans le code, et les lignes d’un fournisseur page par page, dans une liste et dans une grille.
 demo-panels = Panneaux
 demo-panels-description = Des parties d’une page avec leurs propres modèles, mises en page et fragments : réutilisées, échangées, montrées et cachées.
 demo-partial-updates = Mises à jour partielles
@@ -873,11 +873,9 @@ lists-friday = Vendredi
 lists-saturday = Samedi
 lists-sunday = Dimanche
 lists-users-title = Une page à la fois
-lists-users-hint = Une DataTable lit à chaque requête la page de lignes qu'elle montre depuis un DataProvider, triées par l'en-tête cliqué ; seuls sa page, son ordre et son filtre sont gardés.
-lists-first-name = Prénom
-lists-last-name = Nom
-lists-city = Ville
-lists-country = Pays
+lists-users-hint = Un DataView répète son propre balisage pour chaque ligne de la page qu’un DataProvider lit à chaque requête, et un PagingNavigator en tourne les pages ; seule la page est gardée.
+lists-grid-title = Une grille d’entre eux
+lists-grid-hint = Un GridView dispose les lignes de sa page en rangées de quatre colonnes, la dernière complétée de cellules vides, avec un PagingNavigator à lui.
 
 # Les panneaux.
 panels-cards-title = Un panneau, deux fois

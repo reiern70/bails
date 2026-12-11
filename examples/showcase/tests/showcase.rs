@@ -2825,7 +2825,7 @@ async fn a_field_is_checked_as_it_is_typed_and_the_form_by_its_own_rules() {
 }
 
 #[tokio::test]
-async fn a_row_keeps_its_path_as_the_items_move_and_the_table_reads_a_page_at_a_time() {
+async fn a_row_keeps_its_path_as_the_items_move_and_a_list_and_a_grid_read_a_page_at_a_time() {
     let mut tester = showcase();
     tester.start::<ListsPage>(()).await;
     tester
@@ -2864,20 +2864,37 @@ async fn a_row_keeps_its_path_as_the_items_move_and_the_table_reads_a_page_at_a_
         .assert_attribute("days:sunday", "class", "lists-demo__day lists-demo__day--weekend")
         .assert_attribute("days:friday", "class", "lists-demo__day");
 
-    tester.assert_contains("Showing 1 to 8 of 1000");
+    tester
+        .assert_text("users:navigator:label", "Showing 1 to 8 of 1000")
+        .assert_text("gallery:navigator:label", "Showing 1 to 10 of 1000")
+        .assert_visible("gallery:grid:3")
+        .assert_invisible("gallery:grid:4");
+    assert_eq!(
+        tester
+            .html()
+            .matches("bails:path=\"gallery:grid:3:cells\"></td>")
+            .count(),
+        2,
+        "the grid's last row ends in two empty cells"
+    );
     let first = tester
-        .element("users:table")
-        .map(|rows| rows.text().to_owned())
+        .element("users")
+        .map(|users| users.text().to_owned())
         .unwrap_or_default();
-    tester.click("users:table:top:headers:last_name").await;
-    tester.assert_updated("users:table");
-    let sorted = tester
-        .element("users:table")
-        .map(|rows| rows.text().to_owned())
+    tester.click("users:navigator:next").await;
+    tester
+        .assert_updated("users")
+        .assert_not_updated("gallery")
+        .assert_text("users:navigator:label", "Showing 9 to 16 of 1000");
+    let next = tester
+        .element("users")
+        .map(|users| users.text().to_owned())
         .unwrap_or_default();
-    assert_ne!(first, sorted);
-    tester.click("users:table:bottom:navigation:next").await;
-    tester.assert_contains("Showing 9 to 16 of 1000");
+    assert_ne!(first, next);
+    tester.click("gallery:navigator:last").await;
+    tester
+        .assert_updated("gallery")
+        .assert_text("gallery:navigator:label", "Showing 991 to 1000 of 1000");
 }
 
 #[tokio::test]
