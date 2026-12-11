@@ -1890,7 +1890,7 @@ async fn the_grids_navigation_chooses_the_rows_a_page_shows_and_turns_to_a_page(
     );
     assert_eq!(tester.html().matches("ant-data-table-page-size").count(), 2);
     assert!(
-        !tester.html().contains("2000"),
+        !tester.html().contains("<option value=\"2000\""),
         "more rows a page than a page may show are no choice"
     );
 

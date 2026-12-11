@@ -1,6 +1,8 @@
 //! The showcase, driven with the tester.
 
 use std::future::poll_fn;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use antilia_widgets::crud::{DELETE_ACTION, EDIT_ACTION, NEW_ACTION};
 use antilia_widgets::table::{ACTION_EVENT, ROWS_PER_PAGE_ACTION};
@@ -15,13 +17,32 @@ use showcase::{
     DownloadsPage, DropdownPage, FormsPage, HomePage, JsonGridPage, LANGUAGES, LabelsPage, LinksPage, ListsPage,
     LooksPage, LooksParams, MasterDetailPage, MenusPage, ModalDialogPage, NotificationsPage, PalettePage, PanelsPage,
     PartialUpdatesPage, Place, ResizablePage, ResumableUploadPage, RichTextEditorPage, ScrollbarPage, TabsPage,
-    ThemeEditorPage, TreeGridPage, UploadPage, ValidationPage, WizardPage, app, texts,
+    ThemeEditorPage, TreeGridPage, UploadPage, ValidationPage, WizardPage, app, app_keeping_uploads, texts,
 };
 use site_bar::COOKIE;
 use tower_service::Service;
 
 fn showcase() -> Tester {
     Tester::new(app(Mode::Development))
+}
+
+/// A folder for one test's uploads, whose bytes count against the store's limit, removed when dropped.
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn uploading() -> (Tester, Scratch) {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let folder = Scratch(std::env::temp_dir().join(format!(
+        "bails-showcase-test-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    )));
+    (Tester::new(app_keeping_uploads(Mode::Development, &folder.0)), folder)
 }
 
 async fn home() -> Tester {
@@ -2019,7 +2040,7 @@ async fn the_files_dropped_on_the_zone_go_to_its_resource_at_once() {
 
 #[tokio::test]
 async fn a_file_sent_in_chunks_is_received_with_its_sha256() {
-    let mut tester = showcase();
+    let (mut tester, _uploads) = uploading();
     tester.start::<ResumableUploadPage>(()).await;
     tester.assert_text(
         "limits",
@@ -2050,7 +2071,7 @@ async fn a_file_sent_in_chunks_is_received_with_its_sha256() {
 
 #[tokio::test]
 async fn two_files_go_at_once_and_a_sessions_unfinished_uploads_hold_300_mb_at_most() {
-    let mut tester = showcase();
+    let (mut tester, _uploads) = uploading();
     tester.start::<ResumableUploadPage>(()).await;
     tester.assert_attribute("form:uploads", "data-at-once", "2");
     let mut uploader = Uploader::of(&tester, "form:uploads");
@@ -2065,7 +2086,7 @@ async fn two_files_go_at_once_and_a_sessions_unfinished_uploads_hold_300_mb_at_m
 
 #[tokio::test]
 async fn an_upload_left_unfinished_is_listed_until_discarded() {
-    let mut tester = showcase();
+    let (mut tester, _uploads) = uploading();
     tester.start::<ResumableUploadPage>(()).await;
     tester.assert_text("tracked:none", "None.");
     let mut uploader = Uploader::of(&tester, "form:uploads");
@@ -2085,7 +2106,7 @@ async fn an_upload_left_unfinished_is_listed_until_discarded() {
 
 #[tokio::test]
 async fn a_chunk_broken_off_is_sent_again_from_where_the_server_got() {
-    let mut tester = showcase();
+    let (mut tester, _uploads) = uploading();
     tester.start::<ResumableUploadPage>(()).await;
     tester.fire_with("breaking", "change", &[("breaking", "on")]).await;
     let mut uploader = Uploader::of(&tester, "form:uploads");
