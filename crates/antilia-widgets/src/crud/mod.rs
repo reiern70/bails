@@ -477,6 +477,9 @@ type RowsOf<T, R> = dyn for<'s> Fn(&'s T) -> &'s TableData<R> + Send + Sync;
 /// Where the floating panels show.
 type PlacementOf<T> = dyn Fn(&T) -> Placement + Send + Sync;
 
+/// What runs when a row's «Edit» opens its record.
+type EditOf<T, R> = dyn Fn(&mut T, &R, &mut EventContext<'_>) + Send + Sync;
+
 /// What names a record in the panel's messages.
 type Describe<R> = dyn Fn(&R) -> String + Send + Sync;
 
@@ -501,6 +504,7 @@ pub struct Crud<T, P: Records, K = ()> {
     per_page: u64,
     in_navigation: bool,
     row_actions: Vec<&'static str>,
+    on_edit: Option<Box<EditOf<T, P::Row>>>,
     size: DialogSize,
     floating: Option<Arc<PlacementOf<T>>>,
     describe: Option<Box<Describe<P::Row>>>,
@@ -540,6 +544,7 @@ where
             per_page: ROWS_PER_PAGE,
             in_navigation: false,
             row_actions: Vec::new(),
+            on_edit: None,
             size: DialogSize::Medium,
             floating: None,
             describe: None,
@@ -565,6 +570,7 @@ impl<T, P: Records, K> Crud<T, P, K> {
             per_page: self.per_page,
             in_navigation: self.in_navigation,
             row_actions: self.row_actions,
+            on_edit: self.on_edit,
             size: self.size,
             floating: self.floating,
             describe: self.describe,
@@ -630,6 +636,15 @@ impl<T, P: Records, K> Crud<T, P, K> {
         self.table = self.table.action(action, handler);
         self.row_actions.retain(|other| *other != action);
         self.row_actions.push(action);
+        self
+    }
+
+    /// Runs `handler` with the record a row's «Edit» opens, as it was read, once its dialog opens.
+    pub fn on_edit<H>(mut self, handler: H) -> Self
+    where
+        H: Fn(&mut T, &P::Row, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        self.on_edit = Some(Box::new(handler));
         self
     }
 
@@ -857,6 +872,7 @@ where
         };
         let name = self.name_of(&record);
         let panel = self.crud_mut(state)?;
+        let opened = (act == Act::Edit && self.on_edit.is_some()).then(|| record.clone());
         match act {
             Act::Edit => {
                 panel.editing = Some(Editing {
@@ -874,6 +890,9 @@ where
                 });
                 panel.delete.open(cx, below(crud, &[DELETE]));
             }
+        }
+        if let (Some(handler), Some(record)) = (&self.on_edit, opened) {
+            handler(state, &record, cx);
         }
         Ok(())
     }

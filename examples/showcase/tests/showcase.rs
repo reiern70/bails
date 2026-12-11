@@ -3293,26 +3293,25 @@ async fn grid_export(tester: &mut Tester, path: &str, format: &str) -> (Option<S
 }
 
 #[tokio::test]
-async fn both_grids_show_the_details_of_the_one_user_selected() {
+async fn both_grids_show_the_details_of_the_user_edited_not_of_the_one_selected() {
     let mut tester = showcase();
     tester.start::<JsonGridPage>(()).await;
+    let key = row_keys(&tester, "users:table")[0].to_string();
+    grid_act(&mut tester, "_antilia-select", &key).await;
     tester.assert_not_contains("Selected user</legend>");
-    let keys = row_keys(&tester, "users:table");
-    grid_act(&mut tester, "_antilia-select", &keys[0].to_string()).await;
+    grid_act(&mut tester, EDIT_ACTION, &key).await;
     tester
         .assert_updated("details")
         .assert_contains("Selected user</legend>");
-    grid_act(&mut tester, "_antilia-select", &keys[1].to_string()).await;
-    tester.assert_not_contains("Selected user</legend>");
 
     tester.start::<BeanGridPage>(()).await;
-    let key = bean_keys(&tester)[0].to_string();
-    bean_act(&mut tester, "_antilia-select", &[("key", &key)]).await;
+    let key = bean_keys(&tester)[0];
+    bean_act(&mut tester, "_antilia-select", &[("key", &key.to_string())]).await;
+    tester.assert_not_contains("Selected user</legend>");
+    tester.click(&format!("grid:table:rows:{key}:actions:edit")).await;
     tester
         .assert_updated("details")
         .assert_contains("Selected user</legend>");
-    bean_act(&mut tester, "_antilia-clear-selection", &[("key", "")]).await;
-    tester.assert_not_contains("Selected user</legend>");
 }
 
 #[tokio::test]
@@ -3416,7 +3415,6 @@ async fn the_json_grid_adds_edits_and_deletes_a_user_in_its_floating_panels() {
         .assert_contains("1 Mill Lane, Leipzig, Germany")
         .assert_contains("1 user");
     let key = keys[0].to_string();
-    grid_act(&mut tester, "_antilia-select", &key).await;
     tester.assert_contains("Selected user</legend>");
 
     grid_act(&mut tester, EDIT_ACTION, &key).await;
@@ -3512,7 +3510,6 @@ async fn the_bean_grid_renders_each_cell_as_a_component_and_edits_in_its_floatin
     assert_eq!(keys.len(), 1);
     tester.assert_contains("&lt;script&gt;x&lt;/script&gt;, Nantes, France");
     let row = format!("grid:table:rows:{}", keys[0]);
-    bean_act(&mut tester, "_antilia-select", &[("key", &keys[0].to_string())]).await;
     tester.assert_contains("Selected user</legend>");
 
     tester.click(&format!("{row}:last_name:edit")).await;

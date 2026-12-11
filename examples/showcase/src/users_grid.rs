@@ -31,7 +31,6 @@ where
         .rows_per_page(ROWS_PER_PAGE)
         .navigation(options.navigation)
         .selection(options.selection)
-        .on_selection(|_: &mut S, cx: &mut EventContext<'_>| cx.add("details"))
         .clear_selection_on_navigation(options.clear)
         .selection_bar(options.bar)
         .body_height(options.body_height())

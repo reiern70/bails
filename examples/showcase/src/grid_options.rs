@@ -78,7 +78,6 @@ where
         .on_update("change", |page: &mut Loaded<S, D>, cx: &mut EventContext<'_>| {
             page.table_mut().clear_selection();
             cx.add(S::GRID);
-            cx.add("details");
         }),
         count: choice(
             setting(lens!(GridOptions => count)),
