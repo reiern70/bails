@@ -170,14 +170,18 @@ impl DataPage for ThemeEditorPage {
                             dialog: Dialog::new(InState(lens!(ThemeStudio => dialog))).size(DialogSize::Small),
                         }),
                         notifications_tab: Container::new(theme_editor_view::preview::tabs::NotificationsTab {
-                            stack: Notifications::new().timeout(Duration::ZERO),
+                            stack: Notifications::new().timeout(Duration::ZERO).showing(|_: &View| {
+                                LEVELS
+                                    .map(|(level, name)| {
+                                        Notification::new(level, text(&format!("theme-editor-notification-{name}")))
+                                    })
+                                    .to_vec()
+                            }),
                             again: WidgetButton::new(|_: &View| ButtonOptions::new(text("theme-editor-again"))).on(
                                 "click",
                                 |_: &mut View, cx| {
-                                    for (level, name) in LEVELS {
-                                        let body = text(&format!("theme-editor-notification-{name}"));
-                                        cx.notify_with(Notification::new(level, body));
-                                    }
+                                    cx.close_notifications();
+                                    cx.add("preview:tabs:notifications_tab:stack");
                                 },
                             ),
                         }),

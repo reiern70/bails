@@ -19,6 +19,9 @@
 //! - A handler sends one whose text is markup the application vouches for with [`Notification::markup`] (#405): the
 //!   server writes it, in the Ajax answer alone, which keeps the page and renders the page's notifications again; a
 //!   redirect, or the page's next version, does not show it (#278).
+//! - A handler sends one to the [`Notifications`] at a path with [`NotifyExt::notify_in`], which the server writes as
+//!   one of markup; and a [`Notifications`] writes those of the state in each of its renders with
+//!   [`showing`](Notifications::showing), as the preview of a theme does (#478).
 //!
 //! A notification may be of a [`Kind`] of the application's own, which the component knows, with its class and icon,
 //! and a handler closes them all with [`NotifyExt::close_notifications`] (#405). One the user cannot close
@@ -247,6 +250,10 @@ pub trait NotifyExt {
     /// answer, which it keeps the page for, as [`EventContext::call`] does.
     fn notify_with(&mut self, notification: Notification);
 
+    /// Shows `notification` in the [`Notifications`] at `path`, a path of the page as [`EventContext::add`] takes it,
+    /// in place of the page's: the server writes it in the Ajax answer, which renders that component again (#478).
+    fn notify_in(&mut self, path: impl AsRef<str>, notification: Notification);
+
     /// Closes every notification the page shows, and those of calls not shown yet, before the Ajax answer shows its
     /// own (#405), and keeps the page, as [`EventContext::prepend_call`] does.
     fn close_notifications(&mut self);
@@ -258,45 +265,31 @@ impl NotifyExt for EventContext<'_> {
     }
 
     fn notify_with(&mut self, notification: Notification) {
-        let Notification {
-            level,
-            kind,
-            title,
-            body,
-            timeout,
-            closable,
-            position,
-        } = notification;
-        match body {
-            Body::Text(body) if closable => {
-                let call = Call {
-                    kind: kind.as_deref().unwrap_or(level.name()),
-                    title: title.as_deref(),
-                    body: &body,
-                    timeout,
-                    position: position.map(Position::name),
-                };
-                let call = serde_json::to_value(call).expect("a notification is JSON");
-                self.call_on_next_page(SHOW, vec![call]);
-            }
-            body => {
-                let left = Left {
-                    level,
-                    kind,
-                    title,
-                    body: match body {
-                        Body::Text(text) => LeftBody::Text(text),
-                        Body::Markup(html) => LeftBody::Markup(html.as_str().to_owned()),
-                    },
-                    timeout,
-                    unclosable: !closable,
-                    position,
-                };
-                self.leave_for_answer(LEFT, serde_json::to_value(left).expect("a notification is JSON"));
-                self.keep_page();
-                self.announce(Sent);
-            }
+        if let Body::Text(body) = &notification.body
+            && notification.closable
+        {
+            let call = Call {
+                kind: notification.kind.as_deref().unwrap_or(notification.level.name()),
+                title: notification.title.as_deref(),
+                body,
+                timeout: notification.timeout,
+                position: notification.position.map(Position::name),
+            };
+            let call = serde_json::to_value(call).expect("a notification is JSON");
+            self.call_on_next_page(SHOW, vec![call]);
+        } else {
+            let left = Left::of(notification, None);
+            self.leave_for_answer(LEFT, serde_json::to_value(left).expect("a notification is JSON"));
+            self.keep_page();
+            self.announce(Sent);
         }
+    }
+
+    fn notify_in(&mut self, path: impl AsRef<str>, notification: Notification) {
+        let path = path.as_ref();
+        let left = Left::of(notification, Some(path.to_owned()));
+        self.leave_for_answer(LEFT, serde_json::to_value(left).expect("a notification is JSON"));
+        self.add(path);
     }
 
     fn close_notifications(&mut self) {
@@ -335,6 +328,51 @@ struct Left {
     unclosable: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     position: Option<Position>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    to: Option<String>,
+}
+
+impl Left {
+    fn of(notification: Notification, to: Option<String>) -> Self {
+        let Notification {
+            level,
+            kind,
+            title,
+            body,
+            timeout,
+            closable,
+            position,
+        } = notification;
+        Self {
+            level,
+            kind,
+            title,
+            body: match body {
+                Body::Text(text) => LeftBody::Text(text),
+                Body::Markup(html) => LeftBody::Markup(html.as_str().to_owned()),
+            },
+            timeout,
+            unclosable: !closable,
+            position,
+            to,
+        }
+    }
+
+    fn into_notification(self) -> Notification {
+        Notification {
+            level: self.level,
+            kind: self.kind,
+            title: self.title,
+            body: match self.body {
+                LeftBody::Text(text) => Body::Text(text),
+                // Only the server leaves it, from the TrustedHtml of a handler.
+                LeftBody::Markup(markup) => Body::Markup(TrustedHtml::trust(markup)),
+            },
+            timeout: self.timeout,
+            closable: !self.unclosable,
+            position: self.position,
+        }
+    }
 }
 
 /// The text of a notification a handler leaves.
@@ -491,9 +529,12 @@ pub struct Notifications<S> {
     pause_on_hover: bool,
     feedback: Option<Feedback>,
     without: Vec<String>,
+    showing: Option<Showing<S>>,
     kinds: Vec<Kind>,
     look: Arc<WidgetLook<S>>,
 }
+
+type Showing<S> = Arc<dyn Fn(&S) -> Vec<Notification> + Send + Sync>;
 
 /// The feedback messages the notifications show.
 #[derive(Clone, Debug)]
@@ -520,6 +561,7 @@ impl<S> Clone for Notifications<S> {
             pause_on_hover: self.pause_on_hover,
             feedback: self.feedback.clone(),
             without: self.without.clone(),
+            showing: self.showing.clone(),
             kinds: self.kinds.clone(),
             look: Arc::clone(&self.look),
         }
@@ -536,6 +578,7 @@ impl<S> fmt::Debug for Notifications<S> {
             .field("pause_on_hover", &self.pause_on_hover)
             .field("feedback", &self.feedback)
             .field("without", &self.without)
+            .field("showing", &self.showing.is_some())
             .field("kinds", &self.kinds)
             .finish_non_exhaustive()
     }
@@ -553,6 +596,7 @@ impl<S> Notifications<S> {
             pause_on_hover: true,
             feedback: None,
             without: Vec::new(),
+            showing: None,
             kinds: Vec::new(),
             look: Arc::new(WidgetLook::default()),
         }
@@ -611,6 +655,14 @@ impl<S> Notifications<S> {
     /// dialog does (#463); each call leaves out one more.
     pub fn feedback_without(mut self, path: impl Into<String>) -> Self {
         self.without.push(path.into());
+        self
+    }
+
+    /// The same, writing the notifications `of` the state, before the others, in each of its renders: when the page
+    /// shows it, and when an Ajax answer renders it again, as one that [closes them all](NotifyExt::close_notifications)
+    /// and adds it does to show them again (#478).
+    pub fn showing(mut self, of: impl Fn(&S) -> Vec<Notification> + Send + Sync + 'static) -> Self {
+        self.showing = Some(Arc::new(of));
         self
     }
 
@@ -876,53 +928,70 @@ impl<S> Notifications<S> {
         text(cx, &kind.name, &kind.title)
     }
 
-    /// The notifications of the render, oldest first: the feedback messages it shows, then those of markup a handler
-    /// left for the Ajax answer.
-    fn incoming(&self, cx: &RenderContext<'_>, markup: &Markup, texts: &Texts) -> Result<Vec<Shown>> {
+    /// The notifications of the render, oldest first: those of the state, the feedback messages it shows, then those a
+    /// handler left for the Ajax answer, for it or for every one.
+    fn incoming(&self, state: &S, cx: &RenderContext<'_>, markup: &Markup, texts: &Texts) -> Result<Vec<Shown>> {
         let mut shown: Vec<Shown> = self
-            .messages(cx, markup)?
+            .showing
+            .as_ref()
+            .map(|of| of(state))
+            .unwrap_or_default()
             .into_iter()
-            .map(|message| Shown {
-                level: message.level(),
-                kind: None,
-                id: String::new(),
-                title: texts.title(message.level()).to_owned(),
-                body: Body::Text(message.text().to_owned()),
-                timeout: self.timeout_of(message.level()),
-                closable: true,
-                position: None,
-            })
+            .map(|notification| self.shown(cx, texts, notification))
             .collect();
+        shown.extend(self.messages(cx, markup)?.into_iter().map(|message| Shown {
+            level: message.level(),
+            kind: None,
+            id: String::new(),
+            title: texts.title(message.level()).to_owned(),
+            body: Body::Text(message.text().to_owned()),
+            timeout: self.timeout_of(message.level()),
+            closable: true,
+            position: None,
+        }));
         let left = cx
             .feedback()
             .left_for_answer(LEFT)
-            .filter_map(|left| serde_json::from_value::<Left>(left.clone()).ok());
-        for left in left {
-            let kind = left
-                .kind
-                .as_deref()
-                .and_then(|name| self.kinds.iter().find(|kind| kind.name == name));
-            let title = match (&left.title, kind) {
-                (Some(title), _) => title.clone(),
-                (None, Some(kind)) => Self::kind_title(kind, cx),
-                (None, None) => texts.title(left.level).to_owned(),
-            };
-            shown.push(Shown {
-                level: left.level,
-                kind: kind.cloned(),
-                id: String::new(),
-                title,
-                body: match left.body {
-                    LeftBody::Text(text) => Body::Text(text),
-                    // Only the server leaves it, from the TrustedHtml of a handler.
-                    LeftBody::Markup(markup) => Body::Markup(TrustedHtml::trust(markup)),
-                },
-                timeout: left.timeout.unwrap_or_else(|| self.timeout_of(left.level)),
-                closable: !left.unclosable,
-                position: left.position,
+            .filter_map(|left| serde_json::from_value::<Left>(left.clone()).ok())
+            .filter(|left| {
+                let to = left.to.as_deref().map(ComponentPath::parse);
+                to.is_none_or(|to| to.is_ok_and(|to| to == *cx.path()))
             });
+        for left in left {
+            shown.push(self.shown(cx, texts, left.into_notification()));
         }
         Ok(shown)
+    }
+
+    /// `notification` as the stack of the render writes it.
+    fn shown(&self, cx: &RenderContext<'_>, texts: &Texts, notification: Notification) -> Shown {
+        let Notification {
+            level,
+            kind,
+            title,
+            body,
+            timeout,
+            closable,
+            position,
+        } = notification;
+        let kind = kind
+            .as_deref()
+            .and_then(|name| self.kinds.iter().find(|kind| kind.name == name));
+        let title = match (title, kind) {
+            (Some(title), _) => title,
+            (None, Some(kind)) => Self::kind_title(kind, cx),
+            (None, None) => texts.title(level).to_owned(),
+        };
+        Shown {
+            level,
+            kind: kind.cloned(),
+            id: String::new(),
+            title,
+            body,
+            timeout: timeout.unwrap_or_else(|| self.timeout_of(level)),
+            closable,
+            position,
+        }
     }
 }
 
@@ -951,7 +1020,7 @@ impl<S: Send + Sync + 'static> Component<S> for Notifications<S> {
         }
         let look = self.look.get(state, cx);
         let texts = Texts::read(cx);
-        let all = self.incoming(cx, markup, &texts)?;
+        let all = self.incoming(state, cx, markup, &texts)?;
         // The newest, as many as a stack shows, the newest first at the top and last at the bottom.
         let max = usize::try_from(self.max).unwrap_or(usize::MAX);
         let mut shown: Vec<Shown> = all.into_iter().rev().take(max).collect();
