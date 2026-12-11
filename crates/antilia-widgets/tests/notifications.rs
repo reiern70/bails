@@ -5,7 +5,7 @@
 //! without JavaScript, which shows them and loads its next version without them; and the markup of each state the
 //! server writes is that of the contract of `@antilia/rendered` (#400). A kind of the application's own, with its
 //! class, icon and title, a notification of markup the server writes in the Ajax answer alone, and closing them all
-//! (#405).
+//! (#405). A notification the user cannot close, and a kind without an icon (#442).
 
 mod markup_contract;
 
@@ -70,7 +70,9 @@ impl Page for NoticesPage {
         };
         let mut notifications = Notifications::new();
         if notices.setup.kinds {
-            notifications = notifications.kind(Kind::new("note", "Note").icon(BULB));
+            notifications = notifications
+                .kind(Kind::new("note", "Note").icon(BULB))
+                .kind(Kind::new("bare", "Bare").without_icon());
         }
         if notices.setup.bad {
             notifications = notifications.kind(Kind::new("Note", "Note"));
@@ -106,6 +108,12 @@ impl Page for NoticesPage {
                 let html = TrustedHtml::trust("<b>Failed</b>.");
                 cx.notify_with(Notification::markup(Level::Error, html).title("<Oops>"));
                 cx.notify_with(Notification::markup(Level::Info, TrustedHtml::trust("<i>Gone</i>")).kind("gone"));
+            }),
+            stay: Link::new(|_: &mut Notices, cx| {
+                cx.notify_with(Notification::new(Level::Warning, "Wait <b>here</b>.").closable(false));
+                let html = TrustedHtml::trust("<i>Bare</i>");
+                cx.notify_with(Notification::markup(Level::Info, html).kind("bare").closable(false));
+                cx.notify(Level::Info, "Closable.");
             }),
             close: Link::new(|_: &mut Notices, cx| {
                 cx.notify(Level::Info, "After.");
@@ -677,6 +685,49 @@ const WRITTEN: [(&str, &str, Setup, Option<&str>); 3] = [
 ];
 
 /// The states of the contract the module makes in the browser.
+#[tokio::test]
+async fn a_notification_the_user_cannot_close_is_written_by_the_server_without_a_close_button() {
+    let mut tester = notices(Setup {
+        kinds: true,
+        ..Setup::default()
+    })
+    .await;
+    let html = html(&tester, "notifications");
+    let bare = between(&html, "<template data-antilia-notification=\"bare\">", "</template>");
+    assert!(
+        bare.contains("antilia-notification-close") && !bare.contains("<svg"),
+        "{bare}"
+    );
+    tester.click("stay").await;
+
+    let answer = tester.ajax_answer().expect("an Ajax answer");
+    assert!(answer.redirect.is_none() && !answer.reload);
+    assert_eq!(shown(&tester), [json!({"type": "info", "body": "Closable."})]);
+    let written_now = incoming(&tester, "notifications");
+    assert_eq!(
+        written(&written_now),
+        [
+            ("bare".to_owned(), "<i>Bare</i>".to_owned()),
+            ("warning".to_owned(), "Wait &lt;b&gt;here&lt;/b&gt;.".to_owned()),
+        ],
+        "{written_now}"
+    );
+    assert!(
+        !written_now.contains("<button") && written_now.matches("<svg").count() == 1,
+        "{written_now}"
+    );
+    let contract = markup_contract::contract("notifications");
+    assert_eq!(
+        markup_contract::parts(
+            &contract,
+            &["root", "live", "incoming", "written"],
+            &self::html(&tester, "notifications"),
+            HOST
+        ),
+        Vec::<String>::new()
+    );
+}
+
 const MODULE_STATES: [&str; 4] = ["shown", "paused", "leaving", "called"];
 
 /// The element of the notifications.
