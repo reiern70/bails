@@ -797,7 +797,7 @@
 			"absent": ["row-selected", "more"]
 		},
 		"navigated": {
-			"fixtures": ["navigated.html"],
+			"fixtures": ["navigated.html", "navigated-server.html"],
 			"required": false,
 			"parts": ["root", "overlay", "overlay-veil", "overlay-window", "navigation-row", "navigation", "prefix", "page-size",
 				"page-size-choice", "paging", "navigator-label", "label", "navigator", "first", "previous", "next", "last",
@@ -836,7 +836,7 @@
 			"absent": ["navigation-row", "selection-header", "row-selection", "footer", "more", "selection-bar", "overlay-shown"]
 		},
 		"selection-bar": {
-			"fixtures": ["page-selected.html", "all-selected.html"],
+			"fixtures": ["page-selected.html", "all-selected.html", "page-selected-server.html", "all-selected-server.html"],
 			"required": false,
 			"parts": ["root", "overlay", "overlay-veil", "overlay-window", "navigation-row", "navigation", "prefix", "page-size",
 				"page-size-choice", "paging", "navigator-label", "label", "navigator", "first", "previous", "next", "last",
@@ -848,20 +848,20 @@
 			"absent": ["select-page-some", "overlay-shown"]
 		},
 		"overlaid": {
-			"fixtures": ["overlaid.html"],
+			"fixtures": ["overlaid.html", "overlaid-server.html"],
 			"required": false,
 			"parts": ["root", "overlay", "overlay-shown", "overlay-veil", "overlay-window", "navigation-row", "headers", "row",
 				"footer"],
 			"absent": ["overlay-over-page"]
 		},
 		"overlaid-page": {
-			"fixtures": ["overlaid-page.html"],
+			"fixtures": ["overlaid-page.html", "overlaid-page-server.html"],
 			"required": false,
 			"parts": ["root", "overlay", "overlay-shown", "overlay-over-page", "overlay-veil", "overlay-window",
 				"navigation-row", "headers", "row", "footer"]
 		},
 		"scrolled": {
-			"fixtures": ["scrolled.html"],
+			"fixtures": ["scrolled.html", "scrolled-server.html"],
 			"required": false,
 			"parts": ["root", "overlay", "navigation-row", "navigation", "headers", "header", "mover", "filler", "body-row",
 				"body-cell", "body", "rows", "rows-column", "row", "row-selection", "row-select", "row-action"],

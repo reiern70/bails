@@ -448,6 +448,7 @@ impl<const OVER_PAGE: bool> DataPage for AskingPage<OVER_PAGE> {
 
 const TEXTS: &str = "
 add = Add a person
+new = New person
 greet-question = Greet <{ $name }>?
 busy = Busy now
 name = Name
@@ -1473,6 +1474,13 @@ async fn both_tables_sort_the_state_they_share_and_each_shows_the_order_of_its_o
 /// The states of the contract that only the module makes, which the browser tests check.
 const MODULE_STATES: [&str; 1] = ["refocused"];
 
+/// The states of the contract that only a browser reaches, as for Advanced Widgets' grids: the column chooser opened.
+const BROWSER_STATES: [&str; 1] = ["chooser-open"];
+
+/// The states of the contract a server may leave out that Bails' tables do not write yet: one page without its
+/// navigation (#670).
+const UNWRITTEN_STATES: [&str; 2] = ["unpaged", "proportioned"];
+
 /// The rows of a table three at a time, sorted by name if asked; an `infinite` one grows by three up to nine.
 async fn three(shown: &Shown, cx: &PageContext<'_>, infinite: bool) -> Result<Data> {
     let reading = Reading::new().per_page(3).sortable(["name"]);
@@ -1574,6 +1582,94 @@ impl<const ALWAYS: bool> DataPage for SinglePage<ALWAYS> {
     }
 }
 
+// The states of the contract a server may leave out, as Advanced Widgets' grids have them, in Bails' markup: the
+// contract's fixtures `<fixture>-server.html` (#445).
+
+#[template("templates/people_grid.html")]
+struct PeopleGridView;
+
+#[template("templates/people_unfooted.html")]
+struct PeopleUnfootedView;
+
+/// A grid of three rows a page: a filter, the rows a page, three page links, an action, the selection's count and
+/// bar, the column chooser and the greeting, which asks first.
+fn grid() -> AntiliaTable<View, Person, String> {
+    table()
+        .selection(Selection::Many)
+        .page_links(3)
+        .rows_per_page([3, 10])
+        .selection_count()
+        .selection_bar(Place::Top)
+        .column_chooser()
+        .search(40)
+        .toolbar_action(ToolbarAction::new("add", "new", PLUS), |_: &mut View, _| {})
+}
+
+/// The grid whose greeting asks over its rows, or `OVER_PAGE` over the page.
+struct GridStatePage<const OVER_PAGE: bool>;
+
+impl<const OVER_PAGE: bool> DataPage for GridStatePage<OVER_PAGE> {
+    type Params = ();
+    type State = Shown;
+    type Data = Data;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shown> {
+        Ok(shown())
+    }
+
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> Result<Data> {
+        three(shown, cx, false).await
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        let greet = Confirmation::new("greet", "greet");
+        let table = grid()
+            .confirm("greet", if OVER_PAGE { greet.over_page() } else { greet })
+            .columns(people_grid_view::People {
+                name: Column::new(fields!(Person: name)).sortable("name").hideable(),
+                id: Column::new(fields!(Person: id)).header("number").hideable(),
+                greet: Column::new(fields!(Person: name)),
+            })
+            .action("greet", |page: &mut View, person: &Person, _| {
+                page.greeted = Some(person.name.clone());
+            });
+        Box::new(PeopleGridView { people: table })
+    }
+}
+
+/// The grid whose rows scroll in a body of a height, under the columns, which move, without a footer.
+struct ScrolledPage;
+
+impl DataPage for ScrolledPage {
+    type Params = ();
+    type State = Shown;
+    type Data = Data;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shown> {
+        Ok(shown())
+    }
+
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> Result<Data> {
+        three(shown, cx, false).await
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        let table = grid()
+            .body_height(Some(BodyHeight::Pixels(320)))
+            .movable_columns()
+            .confirm("greet", Confirmation::new("greet", "greet"))
+            .columns(people_unfooted_view::People {
+                name: Column::new(fields!(Person: name)).sortable("name").hideable().movable(),
+                id: Column::new(fields!(Person: id)).header("number").hideable().movable(),
+                greet: Column::new(fields!(Person: name)),
+            })
+            .action("greet", |page: &mut View, person: &Person, _| {
+                page.greeted = Some(person.name.clone());
+            });
+        Box::new(PeopleUnfootedView { people: table })
+    }
+}
+
 /// The tester of the tables three rows a page, on its own application.
 fn three_tester() -> Tester {
     let texts = Texts::builder()
@@ -1588,6 +1684,9 @@ fn three_tester() -> Tester {
         .mount::<ThreeInfinitePage>("/scroll")
         .mount::<SinglePage<false>>("/one")
         .mount::<SinglePage<true>>("/always")
+        .mount::<GridStatePage<false>>("/grid")
+        .mount::<GridStatePage<true>>("/grid-over-page")
+        .mount::<ScrolledPage>("/scrolled")
         .texts(texts)
         .mode(Mode::Development)
         .build();
@@ -1682,14 +1781,59 @@ async fn the_markup_of_each_state_the_server_writes_keeps_the_contract_of_advanc
     infinite.reload().await;
     keeps(&mut checked, &infinite, "infinite-all", "infinite-all.html");
 
+    // The states a server may leave out, of a grid: two rows selected, the page's, then all of them, and asking.
+    let mut navigated = three_tester();
+    navigated.start::<GridStatePage<false>>(()).await;
+    act(&mut navigated, "_antilia-select", "1").await;
+    act(&mut navigated, "_antilia-select", "2").await;
+    navigated.reload().await;
+    keeps(&mut checked, &navigated, "navigated", "navigated-server.html");
+
+    let mut selected = three_tester();
+    selected.start::<GridStatePage<false>>(()).await;
+    act(&mut selected, "_antilia-select-page", "").await;
+    selected.reload().await;
+    keeps(&mut checked, &selected, "selection-bar", "page-selected-server.html");
+    act(&mut selected, "_antilia-select-all", "").await;
+    selected.reload().await;
+    keeps(&mut checked, &selected, "selection-bar", "all-selected-server.html");
+
+    let mut overlaid = three_tester();
+    overlaid.start::<GridStatePage<false>>(()).await;
+    act(&mut overlaid, "greet", "1").await;
+    overlaid.reload().await;
+    keeps(&mut checked, &overlaid, "overlaid", "overlaid-server.html");
+
+    let mut over_page = three_tester();
+    over_page.start::<GridStatePage<true>>(()).await;
+    act(&mut over_page, "greet", "1").await;
+    over_page.reload().await;
+    keeps(&mut checked, &over_page, "overlaid-page", "overlaid-page-server.html");
+
+    let mut scrolled = three_tester();
+    scrolled.start::<ScrolledPage>(()).await;
+    keeps(&mut checked, &scrolled, "scrolled", "scrolled-server.html");
+
     let contract = markup_contract::contract("data-table");
     for (state, expected) in &contract.states {
-        for fixture in &expected.fixtures {
+        let state = state.as_str();
+        // the tables of JSON rows check theirs below
+        if MODULE_STATES.contains(&state) || BROWSER_STATES.contains(&state) || state.starts_with("json-") {
+            continue;
+        }
+        // a state a server may leave out has fixtures of Bails' markup, `-server.html`, but one Bails writes not yet
+        let ours: Vec<&String> = expected
+            .fixtures
+            .iter()
+            .filter(|fixture| expected.required || fixture.ends_with("-server.html"))
+            .collect();
+        assert!(
+            !ours.is_empty() || UNWRITTEN_STATES.contains(&state),
+            "the contract's {state} has a fixture of Bails"
+        );
+        for fixture in ours {
             assert!(
-                // a state a server may leave out, which Bails writes later (#445)
-                !expected.required
-                    || MODULE_STATES.contains(&state.as_str())
-                    || checked.contains(&(state.clone(), fixture.clone())),
+                checked.contains(&(state.to_owned(), fixture.clone())),
                 "the contract's {state}: {fixture} is checked"
             );
         }
