@@ -203,6 +203,32 @@ const THEME = EditorView.theme({
 	'.cm-lintPoint-error:after': { borderBottomColor: 'var(--antilia-code-editor-invalid)' }
 });
 
+/** Text typed over a selection, put in by CodeMirror: Chrome's own edit writes a style attribute the CSP blocks (#552). */
+const TYPED_OVER = EditorView.domEventHandlers({
+	beforeinput(event: InputEvent, view: EditorView) {
+		const typed = event.data;
+		const { state } = view;
+		if (
+			event.inputType !== 'insertText' ||
+			!typed ||
+			event.isComposing ||
+			state.selection.ranges.every((range) => range.from === range.to)
+		) {
+			return false;
+		}
+		event.preventDefault();
+		if (state.readOnly) {
+			return true;
+		}
+		const { from, to } = state.selection.main;
+		const insert = () => state.update(state.replaceSelection(typed), { scrollIntoView: true, userEvent: 'input.type' });
+		if (!state.facet(EditorView.inputHandler).some((handler) => handler(view, from, to, typed, insert))) {
+			view.dispatch(insert());
+		}
+		return true;
+	}
+});
+
 function jsonOf(element: Element, attribute: string): unknown {
 	try {
 		return JSON.parse(element.getAttribute(attribute) ?? '');
@@ -496,6 +522,7 @@ function draw(host: HTMLElement): void {
 		indentOnInput(),
 		bracketMatching(),
 		closeBrackets(),
+		TYPED_OVER,
 		highlightSelectionMatches(),
 		search({ top: true }),
 		syntaxHighlighting(classHighlighter),
