@@ -2,7 +2,7 @@
 //! a tab shows its panel, which the answer of its event brings, takes the panel left out and puts the tab into the
 //! address bar, without loading the page; a handler in a panel updates it; and the page opens at the tab its URL
 //! names. On a page of their own: a select the server refuses, or a page whose state expired, chooses the tab shown
-//! before again; the menu of all tabs shows while the tabs overflow, an update of the tabs included, and opens and is
+//! before again; a tab chosen while an answer that draws the tabs is on its way stays chosen (#484); the menu of all tabs shows while the tabs overflow, an update of the tabs included, and opens and is
 //! moved through by the pointer and the keys; and Home and End choose the first and the last tab. The page the module
 //! leaves keeps the states of the contract of `@antilia/rendered` (#400).
 
@@ -225,6 +225,34 @@ async fn a_select_the_server_refuses_chooses_the_tab_shown_before_again() {
     tab.click(&by_id("tabs-tab-history")).await;
     settled(&tab, "history").await;
     assert_eq!(tab.text(&by_path("tabs:history:visits")).await, "3");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_tab_chosen_while_an_answer_that_draws_the_tabs_is_on_its_way_stays_chosen() {
+    let (server, _browser, tab) = refused(&Forgetful::default()).await;
+    settled(&tab, "profile").await;
+    tab.run("Bails.configure({ veilDelay: 60000 })").await;
+
+    // An event whose answer draws the tabs is held, and a tab chosen meanwhile waits behind it.
+    server.hold();
+    tab.click(&by_path("again")).await;
+    server.wait_for_ajax(1).await;
+    tab.click(&by_id("tabs-tab-history")).await;
+    tab.wait_for("document.getElementById('tabs-tab-history').getAttribute('aria-selected') === 'true'")
+        .await;
+    server.open();
+
+    // The tabs come back as the server had them, with the profile's tab, before the select makes the history's its own.
+    let ajax = server.wait_for_answers(2).await;
+    assert_eq!(ajax[1].field("tab"), Some("history"));
+    settled(&tab, "history").await;
+    assert_eq!(tab.text(&by_path("tabs:history:visits")).await, "3");
+
+    // The server has it: the next answer that draws the tabs draws them at it.
+    tab.click(&by_path("again")).await;
+    server.wait_for_answers(3).await;
+    settled(&tab, "history").await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
