@@ -1,22 +1,27 @@
-//! A form, a field and a button that answer what Bails asks of a form part unlike the traits' defaults, to check that
-//! a component that wraps another forwards every answer (#384).
+//! A form, a field and a button that answer what Bails asks of a component and of a form part unlike the traits'
+//! defaults, to check that a component that wraps another forwards every answer (#384, #393).
 
 use std::future::ready;
 
 use bails::form::{Field, FormHandler, FormPart, Submitter, ValidationError};
-use bails::{BoxFuture, Component, EventContext, Markup, PageContext, RenderContext, Result};
+use bails::{BoxFuture, Component, EventContext, Markup, PageContext, RenderContext, ResourceBody, Result};
 
-/// A form part whose every answer that needs no state differs from the trait's default: a component that wraps it
+/// A form part whose every answer that needs no context differs from the trait's default: a component that wraps it
 /// gives it back, or does not forward some method.
 ///
 /// A component that wraps another one and is a form part of its own, with another state, as [`InState`] is, and the
 /// record of Advanced Widgets' CRUD panel, implements [`FormHandler`], [`Field`] and [`Submitter`] by calling the
 /// wrapped one's. A method it does not write answers the trait's default, and the form then does not see what the
 /// wrapped component is: a file field checked as the user types, or a form inside that is independent processed with
-/// the one around it. A test of the wrapper wraps each probe, [`Probe::ALL`], and asks
-/// [`assert_forwarded_by`](Self::assert_forwarded_by): it fails on the first answer that is the default.
+/// the one around it. A component that holds another one at its own path, as the panel of a tab does, forwards the
+/// methods of [`Component`] in the same way: else a disabled component inside it still gets events. A test of the
+/// wrapper wraps each probe, [`Probe::ALL`], and asks [`assert_forwarded_by`](Self::assert_forwarded_by): it fails on
+/// the first answer that is the default.
 ///
-/// Its answers:
+/// Its answers, as a component, whatever the state: `false` for [`is_visible`](Component::is_visible) and
+/// [`is_enabled`](Component::is_enabled), `true` for [`placeholder`](Component::placeholder) and so for
+/// [`has_markup_id`](Component::has_markup_id), and [`Probe::BODY`] for the [`resource_body`](Component::resource_body)
+/// of every name; as a form part:
 ///
 /// - [`Probe::Form`]: `true` for [`independent`](FormHandler::independent) and
 ///   [`validates_as_typed`](FormHandler::validates_as_typed);
@@ -26,8 +31,8 @@ use bails::{BoxFuture, Component, EventContext, Markup, PageContext, RenderConte
 ///
 /// and each a [`type_name`](Component::type_name) of its own. A method added to one of these traits, with a default,
 /// gets an answer here that is not the default, so every wrapper's test checks it. The methods that need a context,
-/// as [`update`](Field::update) and [`validated`](FormHandler::validated), cannot be called without a request: a test
-/// of the wrapper in a page checks them.
+/// as [`on_event`](Component::on_event), [`update`](Field::update) and [`validated`](FormHandler::validated), cannot be
+/// called without a request: a test of the wrapper in a page checks them.
 ///
 /// It renders nothing, takes no input, and its handlers do nothing.
 ///
@@ -36,7 +41,7 @@ use bails::{BoxFuture, Component, EventContext, Markup, PageContext, RenderConte
 /// use bails_test::Probe;
 ///
 /// for probe in Probe::ALL {
-///     probe.assert_forwarded_by::<Loaded<(), ()>>(&InState(probe));
+///     probe.assert_forwarded_by(&InState(probe), &Loaded::new((), ()));
 /// }
 /// ```
 ///
@@ -58,14 +63,18 @@ impl Probe {
     /// The most characters each value of [`Probe::Field`] may have.
     pub const MAX_LENGTH: usize = 7;
 
-    /// Checks that `wrapper`, a component that wraps this probe, gives the probe's every answer that needs no state.
+    /// How a probe takes the body of each of its resources.
+    pub const BODY: ResourceBody = ResourceBody::streamed().limit(7 * 1024);
+
+    /// Checks that `wrapper`, a component that wraps this probe, gives the probe's every answer that needs no context,
+    /// in `state`, a state in which the wrapper reaches the probe.
     ///
     /// # Panics
     ///
     /// When `wrapper` is not the probe's kind of form part, or one of its answers is not the probe's, naming the
     /// method.
     #[track_caller]
-    pub fn assert_forwarded_by<S>(self, wrapper: &dyn Component<S>) {
+    pub fn assert_forwarded_by<S>(self, wrapper: &dyn Component<S>, state: &S) {
         match (self, wrapper.form_part()) {
             (Probe::Form, Some(FormPart::Form(form))) => {
                 self.check("FormHandler::independent", form.independent(), true);
@@ -88,6 +97,11 @@ impl Probe {
                 }
             ),
         }
+        self.check("Component::is_visible", wrapper.is_visible(state), false);
+        self.check("Component::is_enabled", wrapper.is_enabled(state), false);
+        self.check("Component::placeholder", wrapper.placeholder(), true);
+        self.check("Component::has_markup_id", wrapper.has_markup_id(), true);
+        self.check("Component::resource_body", wrapper.resource_body("upload"), Self::BODY);
         self.check("Component::type_name", wrapper.type_name(), self.name());
     }
 
@@ -112,6 +126,22 @@ impl Probe {
 impl<S> Component<S> for Probe {
     fn render(&self, _markup: &Markup, _state: &S, _cx: &mut RenderContext<'_>) -> Result<()> {
         Ok(())
+    }
+
+    fn is_visible(&self, _state: &S) -> bool {
+        false
+    }
+
+    fn is_enabled(&self, _state: &S) -> bool {
+        false
+    }
+
+    fn placeholder(&self) -> bool {
+        true
+    }
+
+    fn resource_body(&self, _name: &str) -> ResourceBody {
+        Self::BODY
     }
 
     fn form_part(&self) -> Option<FormPart<'_, S>> {

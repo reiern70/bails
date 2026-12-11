@@ -2076,12 +2076,20 @@ mod tests {
             |crud| crud.editing.as_ref().map(|editing| &editing.draft),
             |crud| crud.editing.as_mut().map(|editing| &mut editing.draft),
         );
+        let editing = CrudState {
+            editing: Some(Editing {
+                key: None,
+                version: 0,
+                draft: (),
+            }),
+            ..CrudState::default()
+        };
         for probe in Probe::ALL {
             let wrapper = OnDraft {
                 draft: &draft,
                 child: Child::owned(Box::new(probe), Markup::empty()),
             };
-            probe.assert_forwarded_by::<CrudState<()>>(&wrapper);
+            probe.assert_forwarded_by(&wrapper, &editing);
         }
     }
 

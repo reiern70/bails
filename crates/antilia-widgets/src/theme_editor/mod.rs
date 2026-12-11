@@ -905,6 +905,14 @@ impl<S: Send + Sync> Component<S> for Sample<S> {
         self.preview.as_ref().is_some_and(|preview| preview.is_visible(state))
     }
 
+    fn is_enabled(&self, state: &S) -> bool {
+        self.preview.as_ref().is_none_or(|preview| preview.is_enabled(state))
+    }
+
+    fn placeholder(&self) -> bool {
+        self.preview.as_ref().is_some_and(|preview| preview.placeholder())
+    }
+
     /// Light or dark renders it again.
     fn has_markup_id(&self) -> bool {
         true
@@ -957,6 +965,13 @@ impl<S: Send + Sync> Component<S> for Sample<S> {
         }
     }
 
+    fn resource_body(&self, name: &str) -> bails::ResourceBody {
+        match &self.preview {
+            Some(preview) => preview.resource_body(name),
+            None => bails::ResourceBody::whole(),
+        }
+    }
+
     fn head(&self, state: &S, head: &mut Head<'_>) -> Result<()> {
         match &self.preview {
             Some(preview) => preview.head(state, head),
@@ -966,6 +981,12 @@ impl<S: Send + Sync> Component<S> for Sample<S> {
 
     fn form_part(&self) -> Option<FormPart<'_, S>> {
         self.preview.as_ref()?.form_part()
+    }
+
+    fn type_name(&self) -> &'static str {
+        self.preview
+            .as_ref()
+            .map_or(std::any::type_name::<Self>(), |preview| preview.type_name())
     }
 
     fn provide(&self, state: &S, given: &mut Given<'_>) {
@@ -1056,7 +1077,35 @@ impl<S: Send + Sync> Component<S> for Download<S> {
 
 #[cfg(test)]
 mod tests {
+    use bails_test::Probe;
+
     use super::*;
+
+    /// The page's whole state, the theme being edited.
+    struct Whole;
+
+    impl Lens<EditedTheme> for Whole {
+        type Target = EditedTheme;
+
+        fn get<'s>(&self, state: &'s EditedTheme) -> Option<&'s EditedTheme> {
+            Some(state)
+        }
+
+        fn get_mut<'s>(&self, state: &'s mut EditedTheme) -> Option<&'s mut EditedTheme> {
+            Some(state)
+        }
+    }
+
+    #[test]
+    fn the_preview_s_element_forwards_every_answer_of_the_preview() {
+        for probe in Probe::ALL {
+            let sample = Sample {
+                theme: Arc::new(Whole),
+                preview: Some(Arc::new(probe)),
+            };
+            probe.assert_forwarded_by(&sample, &EditedTheme::default());
+        }
+    }
 
     #[test]
     fn the_editor_of_a_part_is_before_its_last_form() {

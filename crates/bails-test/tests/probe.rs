@@ -1,15 +1,18 @@
-//! The probe of the form traits (#384) finds a wrapper that does not forward an answer of what it wraps.
+//! The probe of the form traits (#384) and of `Component` (#393) finds a wrapper that does not forward an answer of
+//! what it wraps.
 
 use std::future::ready;
 
 use bails::form::{Field, FormHandler, FormPart, Submitter, ValidationError};
-use bails::{BoxFuture, Component, EventContext, Markup, PageContext, RenderContext, Result};
+use bails::{BoxFuture, Component, EventContext, Markup, PageContext, RenderContext, ResourceBody, Result};
 use bails_test::Probe;
 
-/// A wrapper that forwards the form's answers, or leaves them to the traits' defaults, and its type's name, or not.
+/// A wrapper that forwards the form's answers, or leaves them to the traits' defaults, the component's, and its type's
+/// name, or not.
 struct Wrapper {
     inner: Probe,
     forwards: bool,
+    shows: bool,
     names: bool,
 }
 
@@ -22,6 +25,26 @@ impl Wrapper {
 impl Component<()> for Wrapper {
     fn render(&self, markup: &Markup, state: &(), cx: &mut RenderContext<'_>) -> Result<()> {
         self.inner.render(markup, state, cx)
+    }
+
+    fn is_visible(&self, state: &()) -> bool {
+        !self.shows || self.inner.is_visible(state)
+    }
+
+    fn is_enabled(&self, state: &()) -> bool {
+        !self.shows || self.inner.is_enabled(state)
+    }
+
+    fn placeholder(&self) -> bool {
+        self.shows && Component::<()>::placeholder(&self.inner)
+    }
+
+    fn resource_body(&self, name: &str) -> ResourceBody {
+        if self.shows {
+            Component::<()>::resource_body(&self.inner, name)
+        } else {
+            ResourceBody::whole()
+        }
     }
 
     fn form_part(&self) -> Option<FormPart<'_, ()>> {
@@ -90,44 +113,51 @@ impl Submitter<()> for Wrapper {
     fn submit(&self, _state: &mut (), _cx: &mut EventContext<'_>) {}
 }
 
-fn check(probe: Probe, forwards: bool, names: bool) {
+fn check(probe: Probe, forwards: bool, shows: bool, names: bool) {
     let wrapper = Wrapper {
         inner: probe,
         forwards,
+        shows,
         names,
     };
-    probe.assert_forwarded_by::<()>(&wrapper);
+    probe.assert_forwarded_by(&wrapper, &());
 }
 
 #[test]
 fn a_wrapper_that_forwards_every_answer_passes() {
     for probe in Probe::ALL {
-        check(probe, true, true);
+        check(probe, true, true, true);
     }
 }
 
 #[test]
 #[should_panic(expected = "answers `FormHandler::independent` with false, not with the probe's true")]
 fn a_form_that_answers_the_default_fails() {
-    check(Probe::Form, false, true);
+    check(Probe::Form, false, true, true);
 }
 
 #[test]
 #[should_panic(expected = "answers `Field::takes_files` with false, not with the probe's true")]
 fn a_field_that_answers_the_default_fails() {
-    check(Probe::Field, false, true);
+    check(Probe::Field, false, true, true);
 }
 
 #[test]
 #[should_panic(expected = "answers `Submitter::validates` with true, not with the probe's false")]
 fn a_button_that_answers_the_default_fails() {
-    check(Probe::Button, false, true);
+    check(Probe::Button, false, true, true);
+}
+
+#[test]
+#[should_panic(expected = "answers `Component::is_visible` with true, not with the probe's false")]
+fn a_wrapper_that_answers_the_component_s_default_fails() {
+    check(Probe::Button, true, false, true);
 }
 
 #[test]
 #[should_panic(expected = "answers `Component::type_name` with \"probe::Wrapper\"")]
 fn a_wrapper_that_gives_its_own_type_s_name_fails() {
-    check(Probe::Field, true, false);
+    check(Probe::Field, true, true, false);
 }
 
 #[test]
@@ -139,5 +169,5 @@ fn a_wrapper_that_is_no_form_part_fails() {
             Ok(())
         }
     }
-    Probe::Field.assert_forwarded_by::<()>(&Nothing);
+    Probe::Field.assert_forwarded_by(&Nothing, &());
 }
