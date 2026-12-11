@@ -12,7 +12,8 @@
 //! The table's columns are written in its HTML, each an element with a `bails:id` of its own whose content is the
 //! template of its cells: `{{name}}` is the row's field `name`, escaped, `{{{html}}}` the field as it is (see
 //! [`Column`]), `{{@number}}` the row's number, `{{@key}}` its key, and an element with `data-dt-action="<action>"`
-//! sends a row's action. The element's `data-footer` is the template of the column's cell in the footer row.
+//! sends a row's action. A check box with `data-dt-checked="<field>"` is checked when that field is `true`, and sends
+//! its action, or, unchecked, the action with the suffix `_unchecked` ([`AntiliaTable::check_action`]). The element's `data-footer` is the template of the column's cell in the footer row.
 //!
 //! ```html
 //! <table bails:id="people">
@@ -215,14 +216,31 @@ const ROWS_SEGMENT: &str = "rows";
 /// The id of the table's search ([`AntiliaTable::search`]), its child.
 const SEARCH_SEGMENT: &str = "search";
 
+/// The start of the ids of the page's own toolbars, the table's children `toolbar0`, `toolbar1`, …
+const TOOLBAR_SEGMENT: &str = "toolbar";
+
 #[bails::template("cells.html")]
 struct CellsView;
 
 /// The element the component of a cell renders in.
 fn cell_markup() -> &'static Markup {
-    <CellsView<()> as bails::Template>::markup()
+    <CellsView<(), ()> as bails::Template>::markup()
         .find("cell")
         .unwrap_or_else(|| panic!("cells.html has no `cell`"))
+}
+
+/// The element the component of a toolbar of the page's own renders in.
+fn toolbar_markup() -> &'static Markup {
+    <CellsView<(), ()> as bails::Template>::markup()
+        .find("toolbar")
+        .unwrap_or_else(|| panic!("cells.html has no `toolbar`"))
+}
+
+/// A toolbar of the page's own.
+struct PageToolbar<S> {
+    id: String,
+    below: bool,
+    component: Box<dyn Component<S>>,
 }
 
 /// What a component built on the table adds to it when it renders it: the CRUD panel its actions (#155).
@@ -707,6 +725,7 @@ pub struct AntiliaTable<S, R, F, C = ()> {
     pushed: Option<Topic>,
     components: CellComponents<S, R>,
     search: Option<Box<dyn Component<S>>>,
+    toolbars: Vec<PageToolbar<S>>,
 }
 
 impl<S: 'static, R: 'static> AntiliaTable<S, R, ()> {
@@ -734,6 +753,7 @@ impl<S: 'static, R: 'static> AntiliaTable<S, R, ()> {
             pushed: None,
             components: Vec::new(),
             search: None,
+            toolbars: Vec::new(),
         }
     }
 }
@@ -773,6 +793,7 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
             pushed: self.pushed,
             components: self.components,
             search: self.search,
+            toolbars: self.toolbars,
         }
     }
 
@@ -854,9 +875,30 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
         self
     }
 
+    /// Runs `handler` with whether the row's check box of `action` is now checked: the actions `action` and
+    /// `<action>_unchecked`, left out and disabled together by [`RowActions`] under `action`.
+    ///
+    /// # Panics
+    ///
+    /// As [`action`](Self::action).
+    pub fn check_action<H>(self, action: impl Into<Cow<'static, str>>, handler: H) -> Self
+    where
+        S: 'static,
+        R: 'static,
+        H: Fn(&mut S, &R, bool, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        let action = action.into();
+        let unchecked = format!("{action}{}", template::UNCHECKED_SUFFIX);
+        let handler = Arc::new(handler);
+        let on = Arc::clone(&handler);
+        self.action(action, move |state, row, cx| on(state, row, true, cx))
+            .action(unchecked, move |state, row, cx| handler(state, row, false, cx))
+    }
+
     /// Asks `confirmation` in the table's overlay before the row's action `action` runs (#594): its handler runs once
     /// the user confirms, on the row the page then shows, if the action is still neither left out of it nor disabled on
-    /// it. The table keeps the question in its [`TableState`], not in the core's.
+    /// it. The table keeps the question in its [`TableState`], not in the core's. A check box's action
+    /// ([`check_action`](Self::check_action)) asks the same, checked or unchecked.
     pub fn confirm(mut self, action: impl Into<Cow<'static, str>>, confirmation: Confirmation<R>) -> Self {
         let action = action.into();
         self.confirmations.retain(|(other, _)| *other != action);
@@ -993,6 +1035,24 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
         self
     }
 
+    /// Adds `toolbar` in a row of its own above the headers, below the navigation, the selection bar and the toolbars
+    /// added before it: the table's child `toolbar<n>`, `n` counting the page's toolbars from 0.
+    pub fn top_toolbar(self, toolbar: impl Component<S> + 'static) -> Self {
+        self.page_toolbar(false, Box::new(toolbar))
+    }
+
+    /// Adds `toolbar` in a row of its own below the rows and the footer, above the selection bar and the navigation:
+    /// a child of the table, named as those of [`top_toolbar`](Self::top_toolbar).
+    pub fn bottom_toolbar(self, toolbar: impl Component<S> + 'static) -> Self {
+        self.page_toolbar(true, Box::new(toolbar))
+    }
+
+    fn page_toolbar(mut self, below: bool, component: Box<dyn Component<S>>) -> Self {
+        let id = format!("{TOOLBAR_SEGMENT}{}", self.toolbars.len());
+        self.toolbars.push(PageToolbar { id, below, component });
+        self
+    }
+
     /// Adds `export` to the table's navigation (#412): a link that downloads the rows its filter keeps, or those
     /// selected, as a file of its format, read from its provider; the table keeps one export of each format.
     ///
@@ -1100,6 +1160,21 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
     /// state that keeps no selection.
     fn selection_mut<'s>(&self, state: &'s mut S) -> Result<&'s mut TableState<F>> {
         self.table_mut(state)?.selection_mut().ok_or_else(no_selection)
+    }
+
+    /// Whether `action` is neither left out of `row` nor disabled on it, nor is the check box's action it unchecks.
+    fn allows(&self, row: &R, action: &str) -> bool {
+        let allowed = self.actions_of(row);
+        let checks = action.strip_suffix(template::UNCHECKED_SUFFIX);
+        allowed.allows(action) && checks.is_none_or(|checks| allowed.allows(checks))
+    }
+
+    /// What `action` asks before it runs: its own question, or that of the check box's action it unchecks.
+    fn confirmation_of(&self, action: &str) -> Option<&Confirmation<R>> {
+        let of = |name: &str| self.confirmations.iter().find(|(own, _)| own == name);
+        of(action)
+            .or_else(|| action.strip_suffix(template::UNCHECKED_SUFFIX).and_then(of))
+            .map(|(_, confirmation)| confirmation)
     }
 
     /// The actions left out of `row` and disabled on it.
@@ -1222,6 +1297,7 @@ struct RowShown<'a, 'r> {
     reasons: &'a [String],
     key: &'a str,
     cx: Option<&'a RenderContext<'r>>,
+    values: &'a serde_json::Value,
 }
 
 impl RowActionsOf for RowShown<'_, '_> {
@@ -1239,6 +1315,10 @@ impl RowActionsOf for RowShown<'_, '_> {
 
     fn link(&self, action: &str) -> Option<String> {
         self.cx.map(|cx| cx.link_url(&link_event(action, Some(self.key))))
+    }
+
+    fn checked(&self, path: &str) -> bool {
+        template::lookup(self.values, path) == Some(&serde_json::Value::Bool(true))
     }
 }
 
@@ -1548,7 +1628,7 @@ where
                 if let Some((action, key)) = asked
                     && let Some((_, handler)) = self.actions.iter().find(|(own, _)| *own == action)
                     && let Some(row) = (self.rows)(state).find(&key).cloned()
-                    && self.actions_of(&row).allows(&action)
+                    && self.allows(&row, &action)
                 {
                     handler(state, &row, cx);
                 }
@@ -1663,13 +1743,13 @@ where
                     .find(key)
                     .cloned()
                     .ok_or_else(|| Error::new(ErrorKind::NotFound, format!("the table shows no row `{key}`")))?;
-                if !self.actions_of(&row).allows(action) {
+                if !self.allows(&row, action) {
                     return Err(Error::new(
                         ErrorKind::Forbidden,
                         format!("the action `{action}` is left out of row `{key}` or disabled on it"),
                     ));
                 }
-                if self.confirmations.iter().any(|(own, _)| own == action) {
+                if self.confirmation_of(action).is_some() {
                     let table = self.table_mut(state)?.selection_mut().ok_or_else(no_selection)?;
                     table.ask(action, key);
                     cx.add(path);
@@ -2051,9 +2131,9 @@ where
         });
         if enabled
             && let Some((action, key)) = kept.selection().and_then(|kept| kept.asking())
-            && let Some((_, confirmation)) = self.confirmations.iter().find(|(own, _)| own == action)
+            && let Some(confirmation) = self.confirmation_of(action)
             && let Some(row) = data.find(key)
-            && self.actions_of(row).allows(action)
+            && self.allows(row, action)
         {
             confirmation.write(id, row, look, cx)?;
         }
@@ -2084,6 +2164,7 @@ where
         if self.navigating.bar.is_some_and(Place::top) {
             self.write_selection_bar(data, kept, &width, cx)?;
         }
+        self.write_page_toolbars(false, &width, state, cx)?;
         let select_page = cx.text("antilia-table-select-page")?;
         let tools = self.tools(cells, cx)?;
         let named = tools.named;
@@ -2195,7 +2276,8 @@ where
         let footed = cells.iter().any(|cells| cells.footer.is_some());
         let bar = self.navigating.bar.is_some_and(Place::bottom) && self.selection == Selection::Many;
         let below = paged && place.bottom();
-        if !(footed || bar || below) {
+        let own = self.toolbars.iter().any(|toolbar| toolbar.below);
+        if !(footed || own || bar || below) {
             return Ok(());
         }
         out.markup("<tfoot>");
@@ -2223,6 +2305,7 @@ where
             }
             out.markup("</tr>");
         }
+        self.write_page_toolbars(true, &width, state, cx)?;
         if bar {
             self.write_selection_bar(data, kept, &width, cx)?;
         }
@@ -2238,6 +2321,19 @@ where
             self.write_navigation(&shown, "bottom", prefix, state, cx)?;
         }
         cx.out().markup("</tfoot>");
+        Ok(())
+    }
+
+    /// Writes a full-width row for each toolbar of the page's own above the headers, or `below` the rows.
+    fn write_page_toolbars(&self, below: bool, width: &str, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        for toolbar in self.toolbars.iter().filter(|toolbar| toolbar.below == below) {
+            let out = cx.out();
+            out.markup("<tr class=\"ant-data-table-page-toolbar\"><td");
+            out.attribute("colspan", width);
+            out.markup(">");
+            cx.render_child(&toolbar.id, toolbar.component.as_ref(), toolbar_markup(), state)?;
+            cx.out().markup("</td></tr>");
+        }
         Ok(())
     }
 
@@ -2697,6 +2793,7 @@ where
                                 reasons: &reasons,
                                 key: &key,
                                 cx: enabled.then_some(&*cx),
+                                values: &values,
                             };
                             let template = cells.template.write(&shown);
                             body.trusted(&TrustedHtml::trust(fill(&template, &values, &meta)));
@@ -2947,8 +3044,9 @@ where
         true
     }
 
-    /// The components of the cells, at `rows:<key>:<column>` ([`component_cells`](Self::component_cells)), and the
-    /// search, at `search` ([`search`](AntiliaTable::search)).
+    /// The components of the cells, at `rows:<key>:<column>` ([`component_cells`](Self::component_cells)), the
+    /// search, at `search` ([`search`](AntiliaTable::search)), and the page's toolbars, at `toolbar<n>`
+    /// ([`top_toolbar`](Self::top_toolbar)).
     fn child<'a>(&'a self, _markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
         match id {
             ROWS_SEGMENT if !self.components.is_empty() => Some(Child::owned(Box::new(CellRows(self)), cell_markup())),
@@ -2956,7 +3054,11 @@ where
                 .search
                 .as_deref()
                 .map(|search| Child::borrowed(search, crud::navigation_search_markup())),
-            _ => None,
+            _ => self
+                .toolbars
+                .iter()
+                .find(|toolbar| toolbar.id == id)
+                .map(|toolbar| Child::borrowed(toolbar.component.as_ref(), toolbar_markup())),
         }
     }
 
@@ -2970,6 +3072,12 @@ where
             visit(
                 SEARCH_SEGMENT,
                 Child::borrowed(search, crud::navigation_search_markup()),
+            )?;
+        }
+        for toolbar in &self.toolbars {
+            visit(
+                &toolbar.id,
+                Child::borrowed(toolbar.component.as_ref(), toolbar_markup()),
             )?;
         }
         if self.components.is_empty() {
