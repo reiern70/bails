@@ -242,6 +242,7 @@ where
             value: options.chosen.join(", "),
             required: self.required,
             multiple: true,
+            pick: false,
             source: Source::Written {
                 suggestions: options.suggestions,
                 free: options.free,

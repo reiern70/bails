@@ -6,19 +6,21 @@
 //! the chips of an auto-complete of several, their x and Backspace; only the hidden `<input>` sent; a change the server
 //! refuses, and a key edited into the page, which it never takes; an update while the list is open; Escape in a
 //! dialog; the list that opens above when there is no room below; ArrowDown in the empty box of a minimum of 0, and a
-//! choice that sends the form; a change of a page whose state expired; and the page
+//! choice that sends the form; a find bar, empty again with the focus once the server has its choice; a change of a
+//! page whose state expired; and the page
 //! without scripts, where the `<input>` is the field, though a drop-down's style sheets came first. The states the
 //! module leaves an auto-complete in, chips too, are those of the contract of `@antilia/rendered` (#400).
 
 use std::time::Duration;
 
 use antilia_widgets::{
-    Autocomplete, Chips, ChoiceProvider, Dialog, DialogState, Dropdown, MultiAutocomplete, WidgetTextsExt, WidgetsExt,
+    Autocomplete, Chips, ChoiceProvider, Dialog, DialogState, Dropdown, FindAutocomplete, MultiAutocomplete,
+    WidgetTextsExt, WidgetsExt,
 };
 use axum::Router;
 use bails::{
-    App, BoxFuture, Button, Component, ComponentExt, Error, ErrorKind, ExpiredPages, Form, Label, Link, Mode, Page,
-    PageContext, Result, Texts, lens, template,
+    App, BoxFuture, Button, Component, ComponentExt, Error, ErrorKind, EventContext, ExpiredPages, Form, Label, Link,
+    Mode, Page, PageContext, Result, Texts, lens, template,
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id, by_path, eventually};
@@ -211,7 +213,8 @@ struct Order {
     said: String,
 }
 
-/// A page whose auto-complete lists its first choices for the empty box, and whose choice sends the form.
+/// A page whose auto-complete lists its first choices for the empty box, and whose choice sends the form; and a find
+/// bar.
 struct OptionsPage;
 
 impl Page for OptionsPage {
@@ -230,6 +233,13 @@ impl Page for OptionsPage {
                     .max_choices(3)
                     .submit_on_choose()
                     .configure(|options| options.min_length = Some(0)),
+                find: FindAutocomplete::new(
+                    People,
+                    |order: &mut Order, person: Person, cx: &mut EventContext<'_>| {
+                        order.said = format!("picked {}", person.name);
+                        cx.add("said");
+                    },
+                ),
                 send: Button::new(|order: &mut Order, _| {
                     order.said = format!("sent {}", name(order.every.as_ref()));
                 }),
@@ -715,6 +725,36 @@ async fn arrow_down_in_the_empty_box_lists_the_first_choices_and_a_choice_sends_
     tab.press("ArrowDown").await;
     tab.press("Enter").await;
     said(&tab, "sent Andrés Gil").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_find_bar_tells_the_server_its_choice_and_is_empty_again_with_the_focus() {
+    let server = serve(&Forgetful::default()).await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/autocomplete-options")).await;
+    started(&tab).await;
+
+    tab.click(&by_id(&text("form:find"))).await;
+    tab.type_text("vega").await;
+    showing(&tab, "form:find", &["Diana Vega"]).await;
+    tab.press("Enter").await;
+    said(&tab, "picked Diana Vega").await;
+    shut(&tab, "form:find").await;
+    assert_eq!(
+        sent(&server).last(),
+        Some(&fields(&[("find", r#"[{"id":"3","label":"Diana Vega"}]"#)]))
+    );
+    assert_eq!(tab.eval::<String>(FOCUSED).await, text("form:find"));
+    assert_eq!(tab.value(&by_id(&text("form:find"))).await, "");
+    assert_eq!(tab.value(&by_id(&input("form:find"))).await, "");
+    assert!(chips(&tab, "form:find").await.is_empty());
+
+    tab.type_text("lima").await;
+    showing(&tab, "form:find", &["Eduardo Lima"]).await;
+    tab.click(&by_id(&option("form:find", 0))).await;
+    said(&tab, "picked Eduardo Lima").await;
+    assert_eq!(tab.value(&by_id(&text("form:find"))).await, "");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -301,7 +301,9 @@ use bails::{
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-pub use autocomplete::{Autocomplete, AutocompleteOptions, ChoiceItem, ChoiceProvider, MultiAutocomplete};
+pub use autocomplete::{
+    Autocomplete, AutocompleteOptions, ChoiceItem, ChoiceProvider, FindAutocomplete, MultiAutocomplete,
+};
 pub use button::{Button, ButtonOptions, ButtonSize, ButtonVariant};
 pub use chips::{Chips, ChipsOptions, NoSuggestions};
 pub use clipboard::{Clipboard, ClipboardOptions, CopyOn, copying};

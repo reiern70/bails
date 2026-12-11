@@ -2,11 +2,13 @@
 <html>
 <head><title>Options</title></head>
 <body>
+<p bails:id="picked"></p>
 <form bails:id="form">
   <label>Every <input type="text" bails:id="every"></label>
   <label>Short <input type="text" bails:id="short"></label>
   <label>Typed <input type="text" bails:id="typed" spellcheck="true" autocapitalize="words" autocorrect="off" inputmode="search" enterkeyhint="go" aria-describedby="typed-hint" aria-errormessage="typed-error" role="textbox" aria-expanded="true" aria-controls="typed-hint" autocomplete="name" bails:message-title="typed-title" bails:message-aria-label="typed-label"></label>
   <span id="typed-hint">A customer's name</span> <span id="typed-error"></span>
+  <label>Find <input type="text" bails:id="find"></label>
   <button bails:id="save">Save</button>
 </form>
 </body>
