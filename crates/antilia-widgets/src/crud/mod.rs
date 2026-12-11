@@ -212,13 +212,14 @@ use bails::form::{
 };
 
 use bails::{
-    Announcement, Answer, Args, BoxFuture, Button, Child, Component, ComponentPath, Container, EachChild, Error,
-    ErrorKind, Event, EventContext, Form, Head, HtmlWriter, Keyed, Lens, Link, Markup, Model, PageContext, Params,
-    RenderContext, ResourceContext, Result, Template, TextField, WithChildren,
+    Announcement, Answer, Args, BoxFuture, Button, Child, Children, Component, ComponentPath, Container, EachChild,
+    Error, ErrorKind, Event, EventContext, Form, Head, HtmlWriter, Keyed, Lens, Link, Markup, Model, PageContext,
+    Params, RenderContext, ResourceContext, Result, Template, TextField, WithChildren,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::dialog::{Dialog, DialogSize, DialogState};
+use crate::floating_panel::{FloatingPanel, Placement};
 use crate::look::{self, Look, Part, WidgetLook};
 use crate::table::{self, AntiliaTable, Column, Extras, PLUS, Reading, TableData, TableState, ToolbarAction};
 use crate::{NotifyExt, assets};
@@ -243,6 +244,10 @@ const MESSAGES: &str = "messages";
 const TABLE: &str = "table";
 const EDIT: &str = "edit";
 const DELETE: &str = "delete";
+const EDIT_FLOATING: &str = "edit_floating";
+const DELETE_FLOATING: &str = "delete_floating";
+/// The CSS class of a panel whose form and question are floating panels.
+const FLOATING_CLASS: &str = "antilia-crud-floating";
 
 /// The form of the dialog that edits, the dialog's child, and the place of its fields, the form's.
 const EDIT_FORM: &str = "form";
@@ -281,7 +286,7 @@ const QUESTION: &str = "antilia-crud-delete-question";
 
 /// The markup of the panel's part `id`.
 fn part_markup(id: &str) -> &'static Markup {
-    <CrudView<(), (), (), (), ()> as Template>::markup()
+    <CrudView<(), (), (), (), (), (), ()> as Template>::markup()
         .find(id)
         .unwrap_or_else(|| panic!("crud.html has no `{id}`"))
 }
@@ -469,6 +474,9 @@ fn table_state<T, R>(state: &Arc<dyn Lens<T, Target = CrudState<R>>>) -> Within<
 /// The function that gives the rows the page loaded.
 type RowsOf<T, R> = dyn for<'s> Fn(&'s T) -> &'s TableData<R> + Send + Sync;
 
+/// Where the floating panels show.
+type PlacementOf<T> = dyn Fn(&T) -> Placement + Send + Sync;
+
 /// What names a record in the panel's messages.
 type Describe<R> = dyn Fn(&R) -> String + Send + Sync;
 
@@ -493,6 +501,7 @@ pub struct Crud<T, P: Records, K = ()> {
     per_page: u64,
     in_navigation: bool,
     size: DialogSize,
+    floating: Option<Arc<PlacementOf<T>>>,
     describe: Option<Box<Describe<P::Row>>>,
     validators: Vec<Box<dyn Validator<P::Row>>>,
     look: Arc<WidgetLook<T>>,
@@ -530,6 +539,7 @@ where
             per_page: ROWS_PER_PAGE,
             in_navigation: false,
             size: DialogSize::Medium,
+            floating: None,
             describe: None,
             validators: Vec::new(),
             look: Arc::new(WidgetLook::default()),
@@ -553,6 +563,7 @@ impl<T, P: Records, K> Crud<T, P, K> {
             per_page: self.per_page,
             in_navigation: self.in_navigation,
             size: self.size,
+            floating: self.floating,
             describe: self.describe,
             validators: self.validators,
             look: self.look,
@@ -606,6 +617,12 @@ impl<T, P: Records, K> Crud<T, P, K> {
     /// The size of the dialog that edits a record; medium by default.
     pub fn dialog_size(mut self, size: DialogSize) -> Self {
         self.size = size;
+        self
+    }
+
+    /// The form and the question in [`FloatingPanel`]s where `placement` reads from the page state, instead of dialogs.
+    pub fn floating(mut self, placement: impl Fn(&T) -> Placement + Send + Sync + 'static) -> Self {
+        self.floating = Some(Arc::new(placement));
         self
     }
 
@@ -979,43 +996,75 @@ where
         })
     }
 
-    /// The dialog that creates or edits a record, its fields those of the panel's element `form`.
-    fn edit_dialog<'a>(&'a self, parts: &Elements<'a, 'a, P::Row>) -> impl Component<T> + 'a {
+    /// The dialog or floating panel that creates or edits a record, its fields those of the panel's element `form`,
+    /// and its element in the panel's template.
+    fn edit_dialog<'a>(&'a self, parts: &Elements<'a, 'a, P::Row>) -> (Box<dyn Component<T> + 'a>, &'static Markup) {
         let state = Arc::clone(&self.state);
-        Dialog::new(Within::new(
-            &self.state,
-            |crud| Some(&crud.edit),
-            |crud| Some(&mut crud.edit),
-        ))
-        .size(self.size)
-        .on_close(move |state_: &mut T, _cx: &mut EventContext<'_>| {
+        let open = Within::new(&self.state, |crud| Some(&crud.edit), |crud| Some(&mut crud.edit));
+        let close = move |state_: &mut T, _cx: &mut EventContext<'_>| {
             if let Some(crud) = state.get_mut(state_) {
                 crud.editing = None;
             }
-        })
-        .with_children(crud_view::Edit {
-            title: Title(self),
-            form: EditForm::new(self, parts.form, parts.fields),
-        })
+        };
+        let form = EditForm::new(self, parts.form, parts.fields);
+        match &self.floating {
+            Some(placement) => {
+                let placement = Arc::clone(placement);
+                let record = Arc::clone(&self.state);
+                let panel = FloatingPanel::new(open, |_: &T| String::new())
+                    .title_key(move |state_: &T| {
+                        if record.get(state_).is_some_and(CrudState::is_new) {
+                            "antilia-crud-new-title"
+                        } else {
+                            "antilia-crud-edit-title"
+                        }
+                    })
+                    .placement(move |state_: &T| placement(state_))
+                    .on_close(close)
+                    .with_children(Only(EDIT_FORM, form));
+                (Box::new(panel), part_markup(EDIT_FLOATING))
+            }
+            None => {
+                let dialog = Dialog::new(open)
+                    .size(self.size)
+                    .on_close(close)
+                    .with_children(crud_view::Edit {
+                        title: Title(self),
+                        form,
+                    });
+                (Box::new(dialog), part_markup(EDIT))
+            }
+        }
     }
 
-    /// The dialog that asks whether to delete a record.
-    fn delete_dialog(&self) -> impl Component<T> + '_ {
+    /// The dialog or floating panel that asks whether to delete a record, and its element.
+    fn delete_dialog(&self) -> (Box<dyn Component<T> + '_>, &'static Markup) {
         let state = Arc::clone(&self.state);
-        Dialog::new(Within::new(
-            &self.state,
-            |crud| Some(&crud.delete),
-            |crud| Some(&mut crud.delete),
-        ))
-        .size(DialogSize::Small)
-        .on_close(move |state_: &mut T, _cx: &mut EventContext<'_>| {
+        let open = Within::new(&self.state, |crud| Some(&crud.delete), |crud| Some(&mut crud.delete));
+        let close = move |state_: &mut T, _cx: &mut EventContext<'_>| {
             if let Some(crud) = state.get_mut(state_) {
                 crud.deleting = None;
             }
-        })
-        .with_children(crud_view::Delete {
-            confirm: ConfirmForm::new(self),
-        })
+        };
+        let confirm = ConfirmForm::new(self);
+        match &self.floating {
+            Some(placement) => {
+                let placement = Arc::clone(placement);
+                let panel = FloatingPanel::new(open, |_: &T| String::new())
+                    .title_key(|_: &T| "antilia-crud-delete-title")
+                    .placement(move |state_: &T| placement(state_))
+                    .on_close(close)
+                    .with_children(Only("confirm", confirm));
+                (Box::new(panel), part_markup(DELETE_FLOATING))
+            }
+            None => {
+                let dialog = Dialog::new(open)
+                    .size(DialogSize::Small)
+                    .on_close(close)
+                    .with_children(crud_view::Delete { confirm });
+                (Box::new(dialog), part_markup(DELETE))
+            }
+        }
     }
 
     /// The panel's part `id`, its element in `markup`, the panel's.
@@ -1026,8 +1075,14 @@ where
             TOOLBAR => Some(Child::owned(Box::new(self.toolbar()), part_markup(TOOLBAR))),
             MESSAGES => Some(Child::owned(Box::new(FeedbackPanel::of("")), part_markup(MESSAGES))),
             TABLE => Some(Child::owned(Box::new(Listed(self)), columns)),
-            EDIT => Some(Child::owned(Box::new(self.edit_dialog(&parts)), part_markup(EDIT))),
-            DELETE => Some(Child::owned(Box::new(self.delete_dialog()), part_markup(DELETE))),
+            EDIT => {
+                let (edit, markup) = self.edit_dialog(&parts);
+                Some(Child::owned(edit, markup))
+            }
+            DELETE => {
+                let (delete, markup) = self.delete_dialog();
+                Some(Child::owned(delete, markup))
+            }
             _ => None,
         })
     }
@@ -1064,14 +1119,19 @@ where
             ));
         }
         cx.append_attribute("class", CLASS, " ");
+        if self.floating.is_some() {
+            cx.append_attribute("class", FLOATING_CLASS, " ");
+        }
         cx.open_tag(markup);
         if !self.in_navigation {
             cx.render_child(TOOLBAR, &self.toolbar(), part_markup(TOOLBAR), state)?;
         }
         cx.render_child(MESSAGES, &FeedbackPanel::of(""), part_markup(MESSAGES), state)?;
         cx.render_child(TABLE, &Listed(self), columns, state)?;
-        cx.render_child(EDIT, &self.edit_dialog(&parts), part_markup(EDIT), state)?;
-        cx.render_child(DELETE, &self.delete_dialog(), part_markup(DELETE), state)?;
+        let (edit, edit_markup) = self.edit_dialog(&parts);
+        cx.render_child(EDIT, &*edit, edit_markup, state)?;
+        let (delete, delete_markup) = self.delete_dialog();
+        cx.render_child(DELETE, &*delete, delete_markup, state)?;
         cx.close_tag(markup);
         Ok(())
     }
@@ -1114,6 +1174,15 @@ where
         head.style(assets::WIZARD_CSS.url());
         head.style(CRUD_CSS.url());
         Ok(())
+    }
+}
+
+/// The one child of a floating panel's element.
+struct Only<C>(&'static str, C);
+
+impl<S, C: Component<S>> Children<S> for Only<C> {
+    fn get(&self, id: &str) -> Option<&dyn Component<S>> {
+        if id == self.0 { Some(&self.1) } else { None }
     }
 }
 
@@ -1979,11 +2048,14 @@ mod tests {
 
     #[test]
     fn the_panel_s_template_has_its_parts() {
-        let ids: Vec<&str> = <CrudView<(), (), (), (), ()> as Template>::markup()
+        let ids: Vec<&str> = <CrudView<(), (), (), (), (), (), ()> as Template>::markup()
             .children()
             .map(Markup::id)
             .collect();
-        assert_eq!(ids, [TOOLBAR, MESSAGES, EDIT, DELETE, PREFIX]);
+        assert_eq!(
+            ids,
+            [TOOLBAR, MESSAGES, EDIT, DELETE, PREFIX, EDIT_FLOATING, DELETE_FLOATING]
+        );
         let form: Vec<&str> = part_markup(EDIT)
             .find(EDIT_FORM)
             .expect("the dialog has its form")
