@@ -1387,3 +1387,17 @@ fn a_page_state_format_bails_does_not_know_is_refused() {
         .page_state_format(bails::state::PAGE_STATE_FORMAT + 1)
         .build();
 }
+
+#[test]
+#[should_panic(expected = "Bails spends the spent mark formats 1 to")]
+fn a_spent_mark_format_bails_does_not_know_is_refused() {
+    let _ = App::builder()
+        .spent_mark_format(bails::state::SPENT_MARK_FORMAT + 1)
+        .build();
+}
+
+#[test]
+#[should_panic(expected = "Bails spends the spent mark formats 1 to")]
+fn spent_mark_format_0_is_refused() {
+    let _ = App::builder().spent_mark_format(0).build();
+}

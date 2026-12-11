@@ -225,7 +225,7 @@ use crate::session::{
     RequestSession, SESSION_FORMAT, SESSION_PATH, SessionCell, SessionCookies, SessionType, Sessions,
 };
 use crate::socket::{COOKIE_PATH, SOCKET_PATH};
-use crate::state::PAGE_STATE_FORMAT;
+use crate::state::{PAGE_STATE_FORMAT, SPENT_MARK_FORMAT};
 use crate::text::Shelf;
 use crate::{
     AjaxResponse, Body, BoxError, BoxFuture, ComponentPath, DataPage, Error, ErrorKind, Event, EventContext,
@@ -409,6 +409,7 @@ pub struct AppBuilder {
     home: Option<fn(&Routes) -> Result<routes::Home>>,
     store: Option<Box<dyn StateStore>>,
     spent_set: Option<Box<dyn SpentSet>>,
+    spent_mark_format: u8,
     mode: Mode,
     development_from_anywhere: bool,
     poll_interval: Duration,
@@ -530,6 +531,7 @@ impl Default for AppBuilder {
             home: None,
             store: None,
             spent_set: None,
+            spent_mark_format: SPENT_MARK_FORMAT,
             mode: Mode::default(),
             development_from_anywhere: false,
             poll_interval: crate::reread::POLL_INTERVAL,
@@ -718,6 +720,18 @@ impl AppBuilder {
     /// A store that spends the renders itself leaves the set unused.
     pub fn spent_set(mut self, set: impl SpentSet + 'static) -> Self {
         self.spent_set = Some(Box::new(set));
+        self
+    }
+
+    /// Spends the renders in the [spent set](Self::spent_set) with marks of `format` (#398), an older one than
+    /// [`SPENT_MARK_FORMAT`], the newest, which is spent by default: for the first step of a
+    /// [rolling deploy](crate::session#rolling-deploys) of a version of Bails that brings a new format. Pinned to
+    /// format 1, a render's first event spends its mark of format 2, then, only when that was new, its mark of format
+    /// 1, and notes what it made under both; a render is spent when either was. So the servers of the version before,
+    /// which spend the marks of format 1, the pinned ones and those of format 2 each see the others' spends, for one
+    /// round trip more to the set for each first event. [`build`](Self::build) refuses a format Bails does not know.
+    pub fn spent_mark_format(mut self, format: u8) -> Self {
+        self.spent_mark_format = format;
         self
     }
 
@@ -1651,9 +1665,9 @@ impl AppBuilder {
     ///
     /// # Panics
     ///
-    /// When the [session format](Self::session_format) or the [page state format](Self::page_state_format) it is
-    /// given is one Bails does not know (#233), and when a [redirect origin](Self::redirect_origins) is `http://` and
-    /// the application does not run in development (#372).
+    /// When the [session format](Self::session_format), the [page state format](Self::page_state_format) or the
+    /// [spent mark format](Self::spent_mark_format) it is given is one Bails does not know (#233, #398), and when a
+    /// [redirect origin](Self::redirect_origins) is `http://` and the application does not run in development (#372).
     pub fn build(mut self) -> App {
         assert!(
             (1..=SESSION_FORMAT).contains(&self.session_format),
@@ -1664,6 +1678,11 @@ impl AppBuilder {
             (1..=PAGE_STATE_FORMAT).contains(&self.page_state_format),
             "Bails writes the page state formats 1 to {PAGE_STATE_FORMAT}, not {}",
             self.page_state_format
+        );
+        assert!(
+            (1..=SPENT_MARK_FORMAT).contains(&self.spent_mark_format),
+            "Bails spends the spent mark formats 1 to {SPENT_MARK_FORMAT}, not {}",
+            self.spent_mark_format
         );
         assert!(
             self.https_pages.is_empty() || self.https.is_some(),
@@ -1735,7 +1754,7 @@ impl AppBuilder {
                 }
                 renders::Renders::Store
             }
-            Some(set) => renders::Renders::Shared(renders::SharedRenders::new(set, &secret)),
+            Some(set) => renders::Renders::Shared(renders::SharedRenders::new(set, &secret, self.spent_mark_format)),
             None => {
                 tracing::info!(
                     "the state store does not spend renders (#176): this server keeps the spent renders in its \

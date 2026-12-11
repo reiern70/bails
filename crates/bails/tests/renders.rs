@@ -1280,6 +1280,34 @@ async fn a_double_submit_whose_requests_reach_two_servers_runs_once_with_a_spent
 }
 
 #[tokio::test]
+async fn a_double_submit_whose_requests_reach_a_server_pinned_to_the_marks_before_and_one_that_is_not_runs_once() {
+    // The two steps of a rolling deploy that brings the marks of format 2 (#398): the pinned servers spend both marks.
+    let set = Set::default();
+    let runs = Runs::default();
+    let key = SealingKey::generate(1);
+    let server = |format| {
+        builder(&runs, WAIT, Mode::Development)
+            .secret([7; 32])
+            .store(sealed(&key))
+            .spent_set(set.clone())
+            .spent_mark_format(format)
+            .build()
+    };
+    let (pinned, unpinned) = (server(1), server(bails::state::SPENT_MARK_FORMAT));
+    for (one, two) in [(&pinned, &unpinned), (&unpinned, &pinned), (&pinned, &pinned)] {
+        let here = Browser::new(one.clone());
+        let page = here.get("/renders").await;
+
+        let first = here.submit(&page).await;
+        let second = here.to(two).submit(&page).await;
+
+        assert_eq!(second.location(), first.location());
+        assert_eq!(here.to(two).count(first.location()).await, 10);
+    }
+    assert_eq!(runs.count(), 3);
+}
+
+#[tokio::test]
 async fn without_a_spent_set_a_double_submit_whose_requests_reach_two_servers_runs_twice() {
     let (one, two, runs, _) = servers(None, WAIT);
     let here = Browser::new(one);

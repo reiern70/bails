@@ -11,12 +11,14 @@
 //! versions, where every server finds them. Otherwise, as with a [`SealedStore`](crate::SealedStore), the application
 //! keeps them in this server's memory, bounded: its last 16 per session and 10 000 in all, each with what its event
 //! made when that is no larger than 2 KiB; or, given a [`SpentSet`] (#198), in that set, which the servers share. The
-//! set gets a mark for each render, derived from the render, its page and its session with the application's secret,
-//! and a note of what its event made, no larger than 2 KiB either, sealed with a key derived from the secret too, so
-//! the set reads none of it and makes none the application takes. The versions' numbers stay this server's.
+//! set gets a mark for each render, derived from the render, its version, its page and its session with the
+//! application's secret, and a note of what its event made, no larger than 2 KiB either, sealed with a key derived from
+//! the secret too, so the set reads none of it and makes none the application takes. The versions' numbers stay this
+//! server's.
 //!
-//! A spent render is matched by its version and its id (#390); a set's mark by its id alone until #398, and an event
-//! its twin's mark took is answered with the version it came from.
+//! A spent render is matched by its version and its id (#390), in a set too (#398); while the set's marks are pinned to
+//! their format before, by its id alone as well, and an event its twin's mark took is answered with the version it came
+//! from.
 //!
 //! A render's id tells when it was made (#218), and the application refuses, as expired, a render made longer than the
 //! state's time to live ago, before it spends it, on every store: by then the store or the set may have forgotten it,
@@ -632,10 +634,12 @@ pub(crate) struct SharedRenders {
     pub(crate) numbers: PageNumbers,
     /// How many requests look in the set for what a render's first event made.
     waiting: AtomicUsize,
+    /// The [format of the marks](crate::state::SPENT_MARK_FORMAT) it spends (#398).
+    format: u8,
 }
 
 impl SharedRenders {
-    pub(crate) fn new(set: Box<dyn SpentSet>, secret: &[u8; 32]) -> Self {
+    pub(crate) fn new(set: Box<dyn SpentSet>, secret: &[u8; 32], format: u8) -> Self {
         let mut marks = HmacSha256::new_from_slice(secret).expect("HMAC takes keys of any length");
         marks.update(b"bails spent render\0");
         let mut key = HmacSha256::new_from_slice(secret).expect("HMAC takes keys of any length");
@@ -647,35 +651,54 @@ impl SharedRenders {
             notes: ChaCha20Poly1305::new_from_slice(&key).expect("the key has 32 bytes"),
             numbers: PageNumbers::default(),
             waiting: AtomicUsize::new(0),
+            format,
         }
     }
 
-    /// The mark of `render` in the set: the first 16 bytes of an HMAC of its session's id, framed with its length,
-    /// its page instance and its id, so the set learns none of them, and no two ids of a page share a mark. Two renders
-    /// of different versions with one id do, until #398.
-    fn mark(&self, render: &RenderKey) -> SpentId {
+    /// The marks of `render` in the set, each the first 16 bytes of an HMAC of its session's id, framed with its
+    /// length, its page instance, the version it is of and its id, so the set learns none of them, and no two renders
+    /// of a page share a mark (#398); then, while the marks are pinned to format 1, the mark of format 1, of the same
+    /// without the version, which the servers of before spend.
+    fn marks(&self, render: &RenderKey) -> Vec<SpentId> {
+        let mut marks = vec![self.mark(render, Some(render.version))];
+        if self.format < 2 {
+            marks.push(self.mark(render, None));
+        }
+        marks
+    }
+
+    fn mark(&self, render: &RenderKey, version: Option<u32>) -> SpentId {
         let mut mac = self.marks.clone();
         let session = render.session.as_str().as_bytes();
         mac.update(&(session.len() as u64).to_be_bytes());
         mac.update(session);
         mac.update(&render.instance.0.to_be_bytes());
+        if let Some(version) = version {
+            mac.update(&version.to_be_bytes());
+        }
         mac.update(&render.render.to_be_bytes());
         let bytes: [u8; 32] = mac.finalize().into_bytes().into();
         SpentId::from_bytes(bytes[..16].try_into().expect("16 bytes"))
     }
 
-    /// Spends `render` in the set: `true` for its first event. An error of the set refuses the event: its handler
-    /// does not run unspent.
+    /// Spends `render` in the set: `true` for its first event, when it is the first to spend each of its
+    /// [marks](Self::marks), the next spent only after the one before was new. An error of the set refuses the event:
+    /// its handler does not run unspent.
     async fn spend(&self, render: &RenderKey, ttl: Duration) -> Result<bool> {
-        self.set
-            .spend(&self.mark(render), ttl)
-            .await
-            .map_err(|error| Error::new(ErrorKind::Internal, "the spent set cannot spend a render").with_source(error))
+        for mark in self.marks(render) {
+            let first = self.set.spend(&mark, ttl).await.map_err(|error| {
+                Error::new(ErrorKind::Internal, "the spent set cannot spend a render").with_source(error)
+            })?;
+            if !first {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
-    /// Notes in the set what the first event of `render` made, as [`MemoryRenders::made`] keeps it: the token of its
-    /// version, or else the address `went` sent the browser to, when it is no larger than [`MADE_LIMIT`]; else
-    /// nothing.
+    /// Notes in the set what the first event of `render` made, under each of its [marks](Self::marks), as
+    /// [`MemoryRenders::made`] keeps it: the token of its version, or else the address `went` sent the browser to,
+    /// when it is no larger than [`MADE_LIMIT`]; else nothing.
     async fn note(&self, render: &RenderKey, token: &StateToken, went: Option<&str>, ttl: Duration) -> Result<()> {
         let (kind, made) = if token.as_str().len() <= MADE_LIMIT {
             (NOTE_TOKEN, token.as_str())
@@ -684,28 +707,34 @@ impl SharedRenders {
         } else {
             return Ok(());
         };
-        let mark = self.mark(render);
-        let note = self.seal(&mark, kind, made);
-        self.set.note(&mark, note, ttl).await.map_err(|error| {
-            Error::new(ErrorKind::Internal, "the spent set cannot note what an event made").with_source(error)
-        })
+        for mark in self.marks(render) {
+            let note = self.seal(&mark, kind, made);
+            self.set.note(&mark, note, ttl).await.map_err(|error| {
+                Error::new(ErrorKind::Internal, "the spent set cannot note what an event made").with_source(error)
+            })?;
+        }
+        Ok(())
     }
 
-    /// What the set noted for `render`: `None` while it has nothing, and when what it has does not open, which is
-    /// logged.
+    /// What the set noted for `render`, under the first of its [marks](Self::marks) that has a note: `None` while
+    /// none has, and for a note that does not open, which is logged.
     async fn noted(&self, render: &RenderKey) -> Result<Option<Kept>> {
-        let mark = self.mark(render);
-        let Some(note) = self.set.noted(&mark).await.map_err(|error| {
-            Error::new(ErrorKind::Internal, "the spent set cannot give what an event made").with_source(error)
-        })?
-        else {
-            return Ok(None);
-        };
-        let kept = self.open(&mark, &note);
-        if kept.is_none() {
-            tracing::warn!("a note of the spent set (#198) does not open: it is not the application's, and is ignored");
+        for mark in self.marks(render) {
+            let Some(note) = self.set.noted(&mark).await.map_err(|error| {
+                Error::new(ErrorKind::Internal, "the spent set cannot give what an event made").with_source(error)
+            })?
+            else {
+                continue;
+            };
+            let kept = self.open(&mark, &note);
+            if kept.is_none() {
+                tracing::warn!(
+                    "a note of the spent set (#198) does not open: it is not the application's, and is ignored"
+                );
+            }
+            return Ok(kept);
         }
-        Ok(kept)
+        Ok(None)
     }
 
     /// `made`, of kind `kind`, sealed for the mark `mark`: the format, a random nonce, then `kind` and `made` encrypted
@@ -1094,35 +1123,103 @@ mod tests {
     }
 
     fn shared(set: &Set, secret: u8) -> SharedRenders {
-        SharedRenders::new(Box::new(set.clone()), &[secret; 32])
+        pinned(set, secret, crate::state::SPENT_MARK_FORMAT)
+    }
+
+    fn pinned(set: &Set, secret: u8, format: u8) -> SharedRenders {
+        SharedRenders::new(Box::new(set.clone()), &[secret; 32], format)
+    }
+
+    /// A server of a version of Bails before #398, which spends and notes under the mark of format 1 alone.
+    struct Old<'a>(&'a Set, SharedRenders);
+
+    impl<'a> Old<'a> {
+        fn new(set: &'a Set) -> Self {
+            Self(set, pinned(set, 1, 1))
+        }
+
+        async fn spend(&self, render: &RenderKey) -> bool {
+            self.0.spend(&self.1.mark(render, None), HOUR).await.unwrap()
+        }
+
+        async fn note(&self, render: &RenderKey, token: &str) {
+            let mark = self.1.mark(render, None);
+            let note = self.1.seal(&mark, NOTE_TOKEN, token);
+            self.0.note(&mark, note, HOUR).await.unwrap();
+        }
+
+        async fn noted(&self, render: &RenderKey) -> Option<String> {
+            let mark = self.1.mark(render, None);
+            match self.1.open(&mark, &self.0.noted(&mark).await.unwrap()?) {
+                Some(Kept::Token(token)) => Some(token.as_str().to_owned()),
+                _ => None,
+            }
+        }
+    }
+
+    async fn noted(renders: &SharedRenders, render: &RenderKey) -> Option<String> {
+        match renders.noted(render).await.unwrap() {
+            Some(Kept::Token(token)) => Some(token.as_str().to_owned()),
+            _ => None,
+        }
     }
 
     #[test]
-    fn a_mark_names_one_render_of_one_page_of_one_session_and_one_secret() {
+    fn a_mark_names_one_render_of_one_version_of_one_page_of_one_session_and_one_secret() {
         let set = Set::default();
         let renders = shared(&set, 1);
         let session = SessionId::generate();
-        let mark = renders.mark(&render(&session, 1, 0, 7));
+        let mark = renders.mark(&render(&session, 1, 0, 7), Some(0));
 
+        assert_eq!(renders.marks(&render(&session, 1, 0, 7)), std::slice::from_ref(&mark));
         assert_eq!(
             mark,
-            renders.mark(&render(&session, 1, 3, 7)),
-            "the version rendered is not part of it"
-        );
-        assert_eq!(
-            mark,
-            shared(&set, 1).mark(&render(&session, 1, 0, 7)),
+            shared(&set, 1).mark(&render(&session, 1, 0, 7), Some(0)),
             "another server makes the same"
         );
         for other in [
-            renders.mark(&render(&session, 1, 0, 8)),
-            renders.mark(&render(&session, 2, 0, 7)),
-            renders.mark(&render(&SessionId::generate(), 1, 0, 7)),
-            shared(&set, 2).mark(&render(&session, 1, 0, 7)),
+            renders.mark(&render(&session, 1, 3, 7), Some(3)),
+            renders.mark(&render(&session, 1, 0, 7), None),
+            renders.mark(&render(&session, 1, 0, 8), Some(0)),
+            renders.mark(&render(&session, 2, 0, 7), Some(0)),
+            renders.mark(&render(&SessionId::generate(), 1, 0, 7), Some(0)),
+            shared(&set, 2).mark(&render(&session, 1, 0, 7), Some(0)),
         ] {
             assert_ne!(mark, other);
         }
         assert!(!mark.as_str().contains(session.as_str()));
+        assert_eq!(
+            pinned(&set, 1, 1).marks(&render(&session, 1, 0, 7)),
+            [mark, renders.mark(&render(&session, 1, 0, 7), None)],
+            "pinned, the version's first, then the id's"
+        );
+    }
+
+    #[test]
+    fn the_marks_are_a_fixed_function_of_the_render_and_the_secret() {
+        // The same on every server and in every version of Bails (#398), worked out apart from this code.
+        let renders = shared(&Set::default(), 1);
+        let clicked = |version| {
+            render(
+                &SessionId::new("0123456789abcdef0123456789abcdef"),
+                3,
+                version,
+                0x0123_4567_89ab_cdef,
+            )
+        };
+        assert_eq!(
+            renders.mark(&clicked(5), None).as_str(),
+            "2b410648a9166f95686c8704ccf57d4d"
+        );
+        assert_eq!(
+            renders.mark(&clicked(5), Some(5)).as_str(),
+            "24f89f14de2ef4439a395e800065eed6"
+        );
+        assert_eq!(
+            renders.mark(&clicked(6), Some(6)).as_str(),
+            "ae5b46ca4602944a75fba6bbb23f246d"
+        );
+        assert_eq!(renders.mark(&clicked(6), None), renders.mark(&clicked(5), None));
     }
 
     #[test]
@@ -1131,8 +1228,8 @@ mod tests {
         let renders = shared(&set, 1);
         let session = SessionId::generate();
         let (one, two) = (
-            renders.mark(&render(&session, 1, 0, 1)),
-            renders.mark(&render(&session, 1, 0, 2)),
+            renders.mark(&render(&session, 1, 0, 1), Some(0)),
+            renders.mark(&render(&session, 1, 0, 2), Some(0)),
         );
         let note = renders.seal(&one, NOTE_TOKEN, "secret-state-token");
 
@@ -1203,13 +1300,72 @@ mod tests {
         let forged = render(&session, 1, 0, 9);
         here.spend(&forged, HOUR).await.unwrap();
         set.note(
-            &here.mark(&forged),
+            &here.marks(&forged)[0],
             Bytes::from_static(b"\x01https://evil.example"),
             HOUR,
         )
         .await
         .unwrap();
         assert!(there.noted(&forged).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn renders_of_two_versions_that_share_an_id_are_spent_once_each_over_the_servers_and_keep_their_notes() {
+        // As two servers may make them in one millisecond (#398).
+        let set = Set::default();
+        let (here, there) = (shared(&set, 1), shared(&set, 1));
+        let session = SessionId::generate();
+        let id = crate::state::render_id(now_millis(), 7);
+        let (older, newer) = (render(&session, 1, 3, id), render(&session, 1, 5, id));
+
+        assert!(here.spend(&older, HOUR).await.unwrap());
+        assert!(there.spend(&newer, HOUR).await.unwrap());
+        assert!(!there.spend(&older, HOUR).await.unwrap());
+        assert!(!here.spend(&newer, HOUR).await.unwrap());
+
+        here.note(&older, &StateToken::new("1.4"), None, HOUR).await.unwrap();
+        assert!(noted(&there, &newer).await.is_none());
+        there.note(&newer, &StateToken::new("1.6"), None, HOUR).await.unwrap();
+        assert_eq!(noted(&there, &older).await.as_deref(), Some("1.4"));
+        assert_eq!(noted(&here, &newer).await.as_deref(), Some("1.6"));
+    }
+
+    #[tokio::test]
+    async fn a_pinned_server_sees_the_spends_of_an_old_server_and_of_an_unpinned_one_and_they_see_its() {
+        let set = Set::default();
+        let (old, pin, new) = (Old::new(&set), pinned(&set, 1, 1), shared(&set, 1));
+        let session = SessionId::generate();
+        let clicked = |id| render(&session, 1, 3, id);
+
+        // An old server's first, then a pinned one's.
+        assert!(old.spend(&clicked(1)).await);
+        assert!(!pin.spend(&clicked(1), HOUR).await.unwrap());
+        old.note(&clicked(1), "1.4").await;
+        assert_eq!(noted(&pin, &clicked(1)).await.as_deref(), Some("1.4"));
+
+        // A pinned server's first, then an old one's and an unpinned one's.
+        assert!(pin.spend(&clicked(2), HOUR).await.unwrap());
+        assert!(!old.spend(&clicked(2)).await);
+        assert!(!new.spend(&clicked(2), HOUR).await.unwrap());
+        pin.note(&clicked(2), &StateToken::new("1.5"), None, HOUR)
+            .await
+            .unwrap();
+        assert_eq!(old.noted(&clicked(2)).await.as_deref(), Some("1.5"));
+        assert_eq!(noted(&new, &clicked(2)).await.as_deref(), Some("1.5"));
+
+        // An unpinned server's first, then a pinned one's.
+        assert!(new.spend(&clicked(3), HOUR).await.unwrap());
+        assert!(!pin.spend(&clicked(3), HOUR).await.unwrap());
+        new.note(&clicked(3), &StateToken::new("1.6"), None, HOUR)
+            .await
+            .unwrap();
+        assert_eq!(noted(&pin, &clicked(3)).await.as_deref(), Some("1.6"));
+
+        // A pinned server takes a twin of an old server's render for it, as an old one does: spent once in all.
+        let id = crate::state::render_id(now_millis(), 7);
+        assert!(old.spend(&render(&session, 1, 3, id)).await);
+        assert!(!pin.spend(&render(&session, 1, 5, id), HOUR).await.unwrap());
+        assert!(!pin.spend(&render(&session, 1, 5, id), HOUR).await.unwrap());
     }
 
     #[test]
