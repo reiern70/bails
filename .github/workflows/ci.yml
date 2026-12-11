@@ -40,6 +40,8 @@ jobs:
       - run: cargo clippy -p antilia-widgets --all-targets --features ammonia --locked -- -D warnings
       - run: cargo test -p antilia-widgets --features ammonia --locked --test rich_text
       - run: cargo test -p antilia-widgets --features ammonia --locked --doc rich_text
+      # Font Awesome, a default feature, turned off (#657).
+      - run: cargo clippy -p antilia-widgets --no-default-features --locked -- -D warnings
       - run: cargo doc --workspace --no-deps --locked
         env:
           RUSTDOCFLAGS: -D warnings

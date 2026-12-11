@@ -19,8 +19,18 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Button, ButtonOptions, ButtonSize, ButtonVariant, Dropdown, Popover, PopoverOptions, PopoverPlacement,
-    PopoverState, assets, font_awesome,
+    PopoverState, assets,
 };
+
+#[cfg(feature = "font-awesome")]
+use crate::font_awesome::GAUGE;
+
+#[cfg(not(feature = "font-awesome"))]
+const GAUGE: crate::Icon = crate::Icon::svg(
+    "<svg aria-hidden=\"true\" focusable=\"false\" viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" \
+     stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 18a9 9 0 1 1 16 0 \
+     M12 14l4-5\"></path></svg>",
+);
 
 /// The style sheet of the throttle, Advanced Widgets' `antilia-throttle.css`.
 pub(crate) static THROTTLE_CSS: Asset = Asset::new(
@@ -253,7 +263,7 @@ where
         };
         let open = Button::new(|_: &S| {
             ButtonOptions::new(text("antilia-throttle-button", "Slow down Ajax and uploads"))
-                .icon(font_awesome::GAUGE)
+                .icon(GAUGE)
                 .variant(ButtonVariant::Ghost)
                 .size(ButtonSize::Small)
                 .icon_only()
