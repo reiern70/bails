@@ -25,7 +25,7 @@ use serde::de::DeserializeOwned;
 use tokio::sync::{Semaphore, SemaphorePermit};
 use tokio::task::JoinHandle;
 
-use crate::eventually;
+use crate::{PATIENCE, eventually};
 
 /// What a test says when it finds no browser.
 const NO_BROWSER: &str = "the browser tests need Chrome or Chromium: install one, or set CHROME to its path";
@@ -38,6 +38,9 @@ static PROFILES: AtomicUsize = AtomicUsize::new(0);
 
 /// How long [`Tab::wait_for`] waits for one look at its condition: a page that navigates meanwhile may never answer it.
 const LOOK: Duration = Duration::from_secs(2);
+
+/// What the protocol answers for a node that is no longer there.
+const NODE_GONE: &str = "Could not find node with given id";
 
 /// The function through which a page tells the test what its Content Security Policy refused (#183).
 const VIOLATION_BINDING: &str = "cspViolation";
@@ -494,11 +497,17 @@ impl Tab {
     }
 
     async fn middle(&self, selector: &str) -> Point {
-        let element = self
-            .page
-            .find_element(selector)
-            .await
-            .unwrap_or_else(|error| panic!("no element `{selector}`: {error}"));
+        let deadline = tokio::time::Instant::now() + PATIENCE;
+        let element = loop {
+            match self.page.find_element(selector).await {
+                Ok(element) => break element,
+                // The document or the node changed between the protocol's two steps of finding it (#616).
+                Err(error) if error.to_string().contains(NODE_GONE) && tokio::time::Instant::now() < deadline => {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                Err(error) => panic!("no element `{selector}`: {error}"),
+            }
+        };
         element
             .scroll_into_view()
             .await
