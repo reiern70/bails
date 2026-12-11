@@ -6,11 +6,11 @@ use std::time::Duration;
 
 use antilia_widgets::crud::{Columns, Crud, CrudState};
 use antilia_widgets::table::{
-    BodyHeight, Column, FileColumnStore, KeptColumns, Place, Reading, Resizing, RowsPush, Selection,
-    SessionColumnStore, TableData, TableState,
+    BodyHeight, FileColumnStore, KeptColumns, Place, Reading, Resizing, Selection, SessionColumnStore, TableData,
+    TableState,
 };
-use antilia_widgets::{DialogSize, Dropdown, NotifyExt, fields};
-use bails::form::{Level, ValidationError};
+use antilia_widgets::{DialogSize, Dropdown};
+use bails::form::ValidationError;
 use bails::{
     Component, ComponentExt, Container, DataPage, EventContext, Form, Head, InState, Link, Loaded, Markup, PageContext,
     RenderContext, Result, TextField, lens, template,
@@ -18,12 +18,12 @@ use bails::{
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
-use crate::frame::{Frame, Framed, demo, text};
+use crate::frame::{Frame, Framed, demo};
 use crate::grid_options::{self, Settings};
 use crate::names;
 use crate::progress;
 use crate::users::{MAX_LENGTH, User, UserRecords, UsersFooter, countries};
-use crate::users_grid::{self, arranged};
+use crate::users_grid;
 
 #[template("json_grid.html")]
 struct JsonGridView;
@@ -267,10 +267,7 @@ impl DataPage for JsonGridPage {
                 cx.add("users");
             }),
             push_rows: Link::new(|page: &mut View, cx: &mut EventContext<'_>| {
-                cx.keep_page();
-                let reversed = page.data().users.rows().iter().rev().map(|user| user.id);
-                cx.push(cx.page_key(), RowsPush::order(reversed).fire(progress::TOPIC));
-                cx.notify(Level::Info, text("grid-pushed"));
+                progress::push_reversed(page.data().users.rows().iter().map(|user| user.id), cx);
             }),
             users: Crud::new(
                 UserRecords::shared(),
@@ -288,13 +285,7 @@ impl DataPage for JsonGridPage {
                     born: users_grid::born(share(0.9)),
                     address: users_grid::address(share(2.0)),
                     phones: users_grid::phones(share(2.4)),
-                    progress: arranged(
-                        Column::new(fields!(User: progress))
-                            .header("grid-progress")
-                            .progress_bar()
-                            .export_format("0\"%\""),
-                        share(1.2),
-                    ),
+                    progress: users_grid::progress(share(1.2)),
                     home_phone: users_grid::home_phone(share(1.1)),
                     cell_phone: users_grid::cell_phone(share(1.1)),
                     city: users_grid::city(share(1.0)),

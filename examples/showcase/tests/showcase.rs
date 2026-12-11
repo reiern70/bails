@@ -3513,6 +3513,7 @@ async fn the_bean_grid_pages_selects_and_arranges_its_columns_as_the_json_grid()
         "born",
         "address",
         "phones",
+        "progress",
         "actions",
     ];
     assert_eq!(grid_headers(&tester), first);
@@ -3900,7 +3901,18 @@ async fn the_address_book_exports_the_contacts_found_as_csv() {
 async fn the_json_grid_shows_the_progress_of_its_users_and_takes_their_rows_from_pushes() {
     let mut tester = showcase();
     tester.start::<JsonGridPage>(()).await;
-    let keys = row_keys(&tester, "users:table");
+    shows_progress_and_takes_pushed_rows(&mut tester, "users:table", "users:table:crud_search:search").await;
+}
+
+#[tokio::test]
+async fn the_bean_grid_shows_the_progress_of_its_users_and_takes_their_rows_from_pushes() {
+    let mut tester = showcase();
+    tester.start::<BeanGridPage>(()).await;
+    shows_progress_and_takes_pushed_rows(&mut tester, "grid:table", "grid:table:search:search").await;
+}
+
+async fn shows_progress_and_takes_pushed_rows(tester: &mut Tester, table: &str, search: &str) {
+    let keys = row_keys(tester, table);
     let html = tester.html();
     assert_eq!(
         html.matches("<progress class=\"antilia-progress-bar-value\" max=\"100\" value=\"")
@@ -3912,31 +3924,23 @@ async fn the_json_grid_shows_the_progress_of_its_users_and_takes_their_rows_from
     assert!(html.contains(">Progress<"), "the header of the column");
 
     // Users the other tests leave as they are, which the grid shows while the pushed order comes.
-    tester
-        .form("users:table:crud_search:search")
-        .fill("text", "yusuf")
-        .submit_with("find")
-        .await;
-    let keys = row_keys(&tester, "users:table");
+    tester.form(search).fill("text", "yusuf").submit_with("find").await;
+    let keys = row_keys(tester, table);
     assert!(keys.len() > 1);
     tester.connect().await;
     tester.click("push_rows").await;
     tester.assert_status(StatusCode::OK);
-    assert!(told(&tester, "Pushed the rows of this page in reverse order."));
+    assert!(told(tester, "Pushed the rows of this page in reverse order."));
     let mut reversed = keys.clone();
     reversed.reverse();
     // The pushes of the users' progress may come first.
     for _ in 0..5 {
         tester.receive().await;
-        if row_keys(&tester, "users:table") == reversed {
+        if row_keys(tester, table) == reversed {
             break;
         }
     }
-    assert_eq!(
-        row_keys(&tester, "users:table"),
-        reversed,
-        "the rows in the order pushed"
-    );
+    assert_eq!(row_keys(tester, table), reversed, "the rows in the order pushed");
 }
 
 /// The keys of the rows the tree grid shows, in order.

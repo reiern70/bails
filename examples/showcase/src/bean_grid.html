@@ -16,6 +16,8 @@
 </form>
 <div class="ant-button-bar ant-dataview-actions">
 <a class="ant-button ant-button--small" bails:id="reset_columns"><bails:message key="grid-reset-columns">Reset the columns</bails:message></a>
+<a class="ant-button ant-button--small" bails:id="push_rows"><bails:message key="grid-push-rows">Push the rows of this page in reverse order</bails:message></a>
+<span class="grid-no-connection" role="status"><bails:message key="grid-no-connection">The page has no open connection for pushes.</bails:message></span>
 </div>
 <div class="bean-grid-area">
 <div bails:id="grid">
@@ -27,6 +29,7 @@
 <td bails:id="born" data-footer="{{age}}">{{born}}</td>
 <td bails:id="address">{{address}}, {{city}}, {{country_name}}</td>
 <td bails:id="phones"></td>
+<td bails:id="progress"></td>
 <td bails:id="home_phone">{{home_phone}}</td>
 <td bails:id="cell_phone">{{cell_phone}}</td>
 <td bails:id="city">{{city}}</td>

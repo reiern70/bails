@@ -128,6 +128,17 @@ pub fn phones(share: f64) -> Column<User> {
     )
 }
 
+/// The user's progress, a bar the pushes of the grid move.
+pub fn progress(share: f64) -> Column<User> {
+    arranged(
+        Column::new(fields!(User: progress))
+            .header("grid-progress")
+            .progress_bar()
+            .export_format("0\"%\""),
+        share,
+    )
+}
+
 pub fn home_phone(share: f64) -> Column<User> {
     arranged(Column::new(fields!(User: home_phone)).header("grid-home-phone"), share).hidden()
 }

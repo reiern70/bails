@@ -16,6 +16,7 @@ use crate::frame::{Frame, Framed, demo, text, text_with};
 use crate::grid_options::{self, Settings};
 use crate::json_grid::{GridOptions, HeightUnit, PER_PAGE, SORTABLE, checked};
 use crate::names;
+use crate::progress;
 use crate::users::{MAX_LENGTH, User, UserRecords, UsersFooter, countries};
 use crate::users_grid;
 
@@ -220,6 +221,7 @@ impl DataPage for BeanGridPage {
                 .load_with_footer(&UserRecords::shared(), &grid.users, &UsersFooter, cx)
                 .await?,
         })
+        .inspect(|shown| progress::shown(shown.users.rows().iter().map(|user| user.id), cx))
     }
 
     fn build(page: &View) -> Box<dyn Component<View>> {
@@ -230,6 +232,9 @@ impl DataPage for BeanGridPage {
             reset_columns: Link::new(|page: &mut View, cx: &mut EventContext<'_>| {
                 page.options.kept.columns_under(COLUMNS_KEY).reset(&mut page.users, cx);
                 cx.add("grid");
+            }),
+            push_rows: Link::new(|page: &mut View, cx: &mut EventContext<'_>| {
+                progress::push_reversed(page.data().users.rows().iter().map(|user| user.id), cx);
             }),
             options: Form::new(bean_grid_view::Options {
                 settings: grid_options::panel(),
@@ -257,6 +262,7 @@ impl DataPage for BeanGridPage {
                             born: users_grid::born(share(0.9)),
                             address: users_grid::address(share(2.0)),
                             phones: users_grid::phones(share(2.4)),
+                            progress: users_grid::progress(share(1.2)),
                             actions: Column::new(fields!(User: id))
                                 .header("grid-actions")
                                 .fixed_width()
@@ -271,6 +277,7 @@ impl DataPage for BeanGridPage {
                         .component_cells("phones", phones)
                         .component_cells("actions", actions)
                         .search(MAX_SEARCH)
+                        .pushed_rows(progress::TOPIC)
                         .toolbar_action(
                             ToolbarAction::new(NEW_ACTION, "grid-new", PLUS),
                             |page: &mut View, cx: &mut EventContext<'_>| page.create(cx),
