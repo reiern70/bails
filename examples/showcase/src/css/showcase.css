@@ -7,7 +7,7 @@ a.demo__code { text-decoration: none; }
 .wizard-demo__answers .bails-choice { display: flex; align-items: baseline; gap: 8px; }
 .theme-editor-preview .ant-data-table { width: 100%; }
 .grid-no-connection { align-self: center; color: var(--muted); }
-[data-bails-connected] .grid-no-connection { display: none; }
+[data-bails-connected] .grid-no-connection { visibility: hidden; }
 
 .bean-grid-area { position: relative; }
 .theme-preview-floating { position: relative; min-height: 11em; }

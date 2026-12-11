@@ -66,6 +66,21 @@ describe('morph', () => {
 		expect(unchanged.hasAttribute('nonce')).toBe(false);
 	});
 
+	test('keeps the tabindex that holds the focus a script put on an element', () => {
+		const { cx } = context();
+		document.body.innerHTML = '<div id="d" tabindex="-1"></div>';
+		const target = document.getElementById('d')!;
+		target.focus();
+
+		morph(target, parse('<div id="d" class="b"></div>', 'd', document)!, cx);
+		expect(target.getAttribute('tabindex')).toBe('-1');
+		expect(document.activeElement).toBe(target);
+
+		target.blur();
+		morph(target, parse('<div id="d"></div>', 'd', document)!, cx);
+		expect(target.hasAttribute('tabindex')).toBe(false);
+	});
+
 	test("keeps the page's body, and changes its attributes and children", () => {
 		const { cx } = context();
 		const body = document.body;

@@ -1,20 +1,19 @@
 //! Master and Detail, `/master-detail`: the countries the users live in, on the data table of templates, and the users
-//! of the country chosen there, or all of them, in Bails' own table.
+//! of the country chosen there, or all of them, on the same table with cells of components, as Advanced Widgets' bean
+//! table.
 
 use antilia_widgets::Dropdown;
 use antilia_widgets::fields;
-use antilia_widgets::table::{AntiliaTable, Column, Reading, TableData, TableState};
+use antilia_widgets::table::{AntiliaTable, BodyHeight, Column, Place, Reading, Resizing, TableData, TableState};
 use bails::data::{DataProvider, Query};
-use bails::table::{DataTable, PropertyColumn, TableRows, Toolbar};
 use bails::{
-    Args, Component, ComponentExt, Container, DataPage, EventContext, Form, InState, Keyed, Label, Loaded, PageContext,
-    Result, lens, template,
+    Args, Component, ComponentExt, Constant, Container, DataPage, EventContext, Form, InState, Keyed, Label, Loaded,
+    PageContext, Result, lens, template,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo, text, text_with};
-use crate::lists::TableStyles;
 use crate::names;
 use crate::users::{User, UserRecords};
 
@@ -23,6 +22,12 @@ struct MasterDetailView;
 
 /// The rows a page of either table shows.
 const PER_PAGE: u64 = 10;
+
+/// The height of the bodies of both tables, which scroll under their headers.
+const BODY_HEIGHT: BodyHeight = BodyHeight::Pixels(320);
+
+/// How the user resizes the columns of both tables: not, or as [`resizing`] names.
+const RESIZING: [&str; 3] = ["none", "fit", "stretch"];
 
 /// The widths of the tables: the page's, or their content's.
 const WIDTHS: [&str; 2] = ["parent", "content"];
@@ -35,7 +40,8 @@ pub struct MasterDetail {
     pub frame: Frame,
     pub countries: TableState,
     /// The users' table, whose filter is the code of the country chosen, empty for all.
-    pub users: bails::table::TableState<String>,
+    pub users: TableState<String>,
+    pub resize: String,
     pub width: String,
     pub layout: String,
 }
@@ -59,24 +65,9 @@ impl Keyed for Country {
     }
 }
 
-/// A user of the country chosen, with their place among them.
-#[derive(Clone, Debug)]
-pub struct Resident {
-    pub number: u64,
-    pub user: User,
-}
-
-impl Keyed for Resident {
-    type Key = u32;
-
-    fn key(&self) -> u32 {
-        self.user.id
-    }
-}
-
 pub struct Shown {
     pub countries: TableData<Country>,
-    pub users: TableRows<Resident>,
+    pub users: TableData<User>,
 }
 
 type View = Loaded<MasterDetail, Shown>;
@@ -140,7 +131,7 @@ impl DataProvider for Countries {
     }
 }
 
-/// The users of the country the filter names, of every country when it names none, numbered.
+/// The users of the country the filter names, of every country when it names none.
 struct Residents;
 
 impl Residents {
@@ -154,29 +145,19 @@ impl Residents {
 }
 
 impl DataProvider for Residents {
-    type Row = Resident;
+    type Row = User;
     type Filter = String;
 
     async fn count(&self, country: &String, _cx: &PageContext<'_>) -> Result<u64> {
         Ok(Self::of(country, None).len() as u64)
     }
 
-    async fn rows(&self, query: &Query<'_, String>, _cx: &PageContext<'_>) -> Result<Vec<Resident>> {
-        let users = Self::of(query.filter, query.sort);
-        Ok(query
-            .slice(&users)
-            .iter()
-            .cloned()
-            .zip(query.first + 1..)
-            .map(|(user, number)| Resident { number, user })
-            .collect())
+    async fn rows(&self, query: &Query<'_, String>, _cx: &PageContext<'_>) -> Result<Vec<User>> {
+        Ok(query.slice(&Self::of(query.filter, query.sort)).to_vec())
     }
 
-    async fn row(&self, id: &u32, _cx: &PageContext<'_>) -> Result<Option<Resident>> {
-        Ok(UserRecords::shared().read(*id).map(|versioned| Resident {
-            number: 0,
-            user: versioned.record,
-        }))
+    async fn row(&self, id: &u32, _cx: &PageContext<'_>) -> Result<Option<User>> {
+        Ok(UserRecords::shared().read(*id).map(|versioned| versioned.record))
     }
 }
 
@@ -192,6 +173,26 @@ impl MasterDetail {
         self.users.set_page(0);
         cx.add("tables");
     }
+
+    /// Forgets the widths the user gave the columns of both tables, once a setting of theirs changed.
+    fn forget_widths(&mut self) {
+        self.countries.reset_columns();
+        self.users.reset_columns();
+    }
+}
+
+/// How the user resizes the columns of both tables, by the name `resize` of [`RESIZING`]: not, by default.
+fn resizing(resize: &str) -> Option<Resizing> {
+    match resize {
+        "fit" => Some(Resizing::Fit),
+        "stretch" => Some(Resizing::Stretch),
+        _ => None,
+    }
+}
+
+/// A cell of the users' table: a label of what `value` reads from its user, built when the table renders.
+fn cell(value: fn(&User) -> String) -> impl Fn(&User) -> Label<Constant<String>> + Send + Sync + 'static {
+    move |user: &User| Label::new(Constant(value(user)))
 }
 
 /// The title of the users' table: all of them, or those of the country chosen.
@@ -216,11 +217,12 @@ impl DataPage for MasterDetailPage {
     type Data = Shown;
 
     async fn init(_params: (), cx: &PageContext<'_>) -> Result<MasterDetail> {
-        let mut users = bails::table::TableState::default();
+        let mut users = TableState::default();
         users.sort_by("first_name");
         Ok(MasterDetail {
             frame: Frame::of(cx),
             users,
+            resize: RESIZING[2].to_owned(),
             width: WIDTHS[0].to_owned(),
             layout: LAYOUTS[0].to_owned(),
             ..MasterDetail::default()
@@ -236,7 +238,10 @@ impl DataPage for MasterDetailPage {
                 .per_page(PER_PAGE)
                 .load(&countries, &page.countries, cx)
                 .await?,
-            users: TableRows::load(&Residents, &page.users, PER_PAGE, cx).await?,
+            users: Reading::new()
+                .per_page(PER_PAGE)
+                .load(&Residents, &page.users, cx)
+                .await?,
         })
     }
 
@@ -244,10 +249,10 @@ impl DataPage for MasterDetailPage {
         Box::new(MasterDetailView {
             layout: demo(page.frame.notifications, Demo::shown_by("master_detail.rs")),
             options: Form::new(master_detail_view::Options {
+                resize: choice(lens!(MasterDetail => resize), &RESIZING, "master-detail-resize"),
                 width: choice(lens!(MasterDetail => width), &WIDTHS, "master-detail-width"),
                 layout: choice(lens!(MasterDetail => layout), &LAYOUTS, "master-detail-layout"),
             }),
-            table_styles: TableStyles,
             tables: Container::new(master_detail_view::Tables {
                 countries: AntiliaTable::new(InState(lens!(MasterDetail => countries)), |page: &View| {
                     &page.data().countries
@@ -260,39 +265,38 @@ impl DataPage for MasterDetailPage {
                 })
                 .action("choose", |page: &mut View, country: &Country, cx| {
                     page.choose(country, cx)
-                }),
+                })
+                .navigation(Place::Top)
+                .body_height(Some(BODY_HEIGHT))
+                .resizable_columns(resizing(&page.resize)),
                 users_title: Label::new(users_title),
-                users: DataTable::new(InState(lens!(MasterDetail => users)), |page: &View| &page.data().users)
-                    .column(
-                        PropertyColumn::new("number", |row: &Resident| row.number.to_string()).header("grid-number"),
-                    )
-                    .column(
-                        PropertyColumn::new("first_name", |row: &Resident| row.user.first_name.clone())
+                users: AntiliaTable::new(InState(lens!(MasterDetail => users)), |page: &View| &page.data().users)
+                    .columns(master_detail_view::tables::Users {
+                        number: Column::new(fields!(User: id)).header("grid-number"),
+                        first_name: Column::new(fields!(User: first_name))
                             .header("grid-field-first-name")
                             .sortable("first_name"),
-                    )
-                    .column(
-                        PropertyColumn::new("last_name", |row: &Resident| row.user.last_name.clone())
+                        last_name: Column::new(fields!(User: last_name))
                             .header("grid-field-last-name")
                             .sortable("last_name"),
+                        born: Column::new(fields!(User: born)).header("grid-born"),
+                        city: Column::new(fields!(User: city)).header("grid-field-city"),
+                        phones: Column::new(fields!(User: home_phone, cell_phone)).header("grid-phones"),
+                    })
+                    .component_cells("first_name", cell(|user| user.first_name.clone()))
+                    .component_cells("last_name", cell(|user| user.last_name.clone()))
+                    .component_cells(
+                        "born",
+                        cell(|user| user.born.map(|born| born.to_string()).unwrap_or_default()),
                     )
-                    .column(
-                        PropertyColumn::new("born", |row: &Resident| {
-                            row.user.born.map(|born| born.to_string()).unwrap_or_default()
-                        })
-                        .header("grid-born"),
+                    .component_cells("city", cell(|user| user.city.clone()))
+                    .component_cells(
+                        "phones",
+                        cell(|user| format!("{} / {}", user.home_phone, user.cell_phone)),
                     )
-                    .column(
-                        PropertyColumn::new("city", |row: &Resident| row.user.city.clone()).header("grid-field-city"),
-                    )
-                    .column(
-                        PropertyColumn::new("phones", |row: &Resident| {
-                            format!("{} / {}", row.user.home_phone, row.user.cell_phone)
-                        })
-                        .header("grid-phones"),
-                    )
-                    .top_toolbars([Toolbar::Navigation, Toolbar::Headers])
-                    .bottom_toolbars([Toolbar::NoRecords]),
+                    .navigation(Place::Top)
+                    .body_height(Some(BODY_HEIGHT))
+                    .resizable_columns(resizing(&page.resize)),
             })
             .append_attribute(
                 "class",
@@ -310,7 +314,7 @@ impl DataPage for MasterDetailPage {
 }
 
 /// A drop-down of a setting of both tables, `values` named by the texts `<key>-<value>`, which renders them again
-/// when changed.
+/// when changed, forgetting the widths the user gave their columns.
 fn choice(
     lens: impl bails::Lens<MasterDetail, Target = String> + 'static,
     values: &'static [&'static str],
@@ -324,5 +328,8 @@ fn choice(
         move |value: &String| text(&format!("{key}-{value}")),
     ))
     .required()
-    .on_update("change", |_: &mut View, cx| cx.add("tables"))
+    .on_update("change", |page: &mut View, cx| {
+        page.forget_widths();
+        cx.add("tables");
+    })
 }
