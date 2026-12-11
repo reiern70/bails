@@ -2504,18 +2504,42 @@ async fn the_panels_open_a_dialog_and_the_notifications_come_in_each_level() {
     tester.assert_updated("preview:tabs:panels:dialog");
     assert!(open(&tester, "preview:tabs:panels:dialog"));
 
+    let stack = "preview:tabs:notifications_tab:stack";
+    let levels = |tester: &Tester| -> Vec<String> {
+        let html = tester
+            .element(&format!("{stack}:dismiss:incoming"))
+            .expect("the stack")
+            .html()
+            .to_owned();
+        html.split("<template")
+            .next()
+            .unwrap_or_default()
+            .split("data-type=\"")
+            .skip(1)
+            .filter_map(|rest| rest.split_once('"').map(|(level, _)| level.to_owned()))
+            .collect()
+    };
+    let written = ["success", "error", "warning", "info"];
+    assert_eq!(
+        levels(&tester),
+        written,
+        "the page writes the preview's own, the last on top"
+    );
     tester.click("preview:tabs:notifications_tab:again").await;
-    let told = shown(&tester);
-    let levels: Vec<&str> = told
-        .iter()
-        .filter_map(|shown| {
-            ["info", "warning", "error", "success"]
-                .into_iter()
-                .find(|level| shown.contains(&format!("--antilia-theme-{level} color")))
-        })
-        .collect();
-    assert_eq!(levels, ["info", "warning", "error", "success"], "{told:?}");
-    assert_eq!(told.len(), 4, "{told:?}");
+    tester.assert_updated(stack);
+    let prepended: Vec<_> = tester.prepended().into_iter().map(|call| call.name).collect();
+    assert_eq!(prepended, ["antilia.notifications.close-all"]);
+    assert_eq!(levels(&tester), written, "closed, and written again");
+    assert_eq!(
+        shown(&tester),
+        Vec::<String>::new(),
+        "in the preview, not where the page's go"
+    );
+    assert!(
+        !notifications(&tester).contains("color of the theme."),
+        "{}",
+        notifications(&tester)
+    );
 }
 
 async fn autocompletes() -> Tester {

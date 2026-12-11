@@ -931,10 +931,17 @@ async fn the_preview_takes_the_color_typed_and_its_grids_dialog_and_notification
         "byPath('preview:tabs:notifications_tab')?.checkVisibility() === true && {IDLE}"
     ))
     .await;
+    let in_preview = "[...byPath('preview:tabs:notifications_tab:stack')\
+                      .querySelectorAll('.antilia-notification:not(.antilia-notification-leaving)')]\
+                      .map((notification) => notification.dataset.type).join() === 'success,error,warning,info'";
+    tab.wait_for(in_preview).await;
     tab.click(&by_path("preview:tabs:notifications_tab:again")).await;
+    tab.wait_for(&format!("{in_preview} && {IDLE}")).await;
     for level in ["info", "warning", "error", "success"] {
         notified(&tab, level, &format!("--antilia-theme-{level} color")).await;
     }
+    tab.wait_for("document.querySelectorAll('.antilia-notification').length === 4")
+        .await;
 
     let primary = by_path("editor:form:properties:primary:value");
     tab.run(&format!("document.querySelector({primary:?}).value = ''"))
