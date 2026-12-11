@@ -96,6 +96,8 @@ impl DataPage for ThemeEditorPage {
             editor: ThemeEditor::new(InState(lens!(ThemeStudio => edited)))
                 .starts(crate::frame::themes())
                 .on_edit(|_: &mut View, cx| {
+                    // The preview's stack shows its notifications again in each render: those shown go first.
+                    cx.close_notifications();
                     cx.add("preview");
                 }),
             preview: Container::new(theme_editor_view::Preview {
