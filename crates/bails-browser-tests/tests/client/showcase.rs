@@ -1676,6 +1676,22 @@ async fn the_bean_grid_does_and_looks_as_the_json_grid_in_light_and_dark() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_table_is_measured_again_once_what_holds_it_changes_its_width() {
+    let (_server, browser, tab) = page("/dynamic-data-table").await;
+    let table = "document.querySelector('table[data-antilia-table]')";
+    let wider = format!("{table}.classList.contains('antilia-resizable-columns-wider')");
+    tab.run(&format!("{table}.parentElement.style.width = '300px'")).await;
+    tab.wait_for(&wider).await;
+    tab.run(&format!("{table}.parentElement.style.width = ''")).await;
+    tab.wait_for(&format!(
+        "!{wider} && {table}.style.getPropertyValue('--antilia-resizable-columns-parent-width') === ''"
+    ))
+    .await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_master_shows_a_countrys_users_and_the_tables_go_side_by_side() {
     let (_server, browser, tab) = page("/master-detail").await;
     tab.click("[data-dt-action='choose'][aria-label='Show the users in Japan']")
