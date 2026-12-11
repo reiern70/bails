@@ -1151,7 +1151,8 @@ async fn the_json_grids_columns_are_moved_resized_chosen_kept_and_reset() {
     let first = "_selection,number,id,first_name,last_name,born,address,phones,progress,_actions";
     tab.wait_for(&format!("{GRID_COLUMNS} === '{first}'")).await;
     tab.run(
-        "window.answered = 0; Bails.Event.subscribe(Bails.Event.Topic.AJAX_CALL_DONE, () => { window.answered += 1; })",
+        "window.answered = 0; Bails.Event.subscribe(Bails.Event.Topic.AJAX_CALL_DONE, (_, call) => { \
+         if (call.e === 'action') { window.answered += 1; } })",
     )
     .await;
 
