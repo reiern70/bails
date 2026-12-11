@@ -718,6 +718,8 @@ struct Closers {
     inner: DialogState,
     name: String,
     closed: u32,
+    guarded: bool,
+    asked: u32,
     misplaced: String,
 }
 
@@ -739,6 +741,8 @@ impl Page for ClosersPage {
             inner: DialogState::shown(),
             name: String::new(),
             closed: 0,
+            guarded: false,
+            asked: 0,
             misplaced: params.misplaced.unwrap_or_default(),
         })
     }
@@ -746,7 +750,17 @@ impl Page for ClosersPage {
     fn build(_closers: &Closers) -> Box<dyn Component<Closers>> {
         Box::new(ClosersView {
             outer: Dialog::new(lens!(Closers => outer))
-                .on_close(|closers: &mut Closers, _| closers.closed += 1)
+                .can_close(|closers: &mut Closers, cx| {
+                    if closers.guarded {
+                        closers.asked += 1;
+                        cx.add("asked");
+                    }
+                    !closers.guarded
+                })
+                .on_close(|closers: &mut Closers, cx| {
+                    closers.closed += 1;
+                    cx.add("closed");
+                })
                 .with_children(closers_view::Outer {
                     title: Label::new(|_: &Closers| "Outer"),
                     close: DialogClose::new(),
@@ -760,7 +774,12 @@ impl Page for ClosersPage {
                         span: DialogClose::new().visible_when(|closers: &Closers| closers.misplaced == "span"),
                     }),
                 }),
-            closed: Label::new(|closers: &Closers| closers.closed),
+            closed: Label::new(|closers: &Closers| closers.closed).with_markup_id(),
+            asked: Label::new(|closers: &Closers| closers.asked).with_markup_id(),
+            guard: Link::new(|closers: &mut Closers, cx| {
+                closers.guarded = true;
+                cx.keep_page();
+            }),
             stray: DialogClose::new().visible_when(|closers: &Closers| closers.misplaced == "stray"),
         })
     }
@@ -860,4 +879,38 @@ async fn a_cross_that_is_no_link_or_outside_a_dialog_is_refused() {
             tester.html()
         );
     }
+}
+
+// A close the dialog's check refuses (#328).
+
+#[tokio::test]
+async fn a_close_its_check_refuses_leaves_the_dialog_open_its_handler_not_run_and_writes_what_the_check_added() {
+    let mut tester = closers().await;
+    tester.fire("outer", "close").await;
+    assert!(!is_open(&tester, "outer"), "unguarded, it closes");
+    tester.assert_text("closed", "1");
+
+    let mut tester = closers().await;
+    tester.click("guard").await;
+    tester.fire("outer", "close").await;
+    let answer = tester.ajax_answer().unwrap();
+    assert_eq!(
+        answer
+            .updates
+            .iter()
+            .map(|update| update.id.as_str())
+            .collect::<Vec<_>>(),
+        ["bails-asked"],
+        "the dialog is not written again: the module shows it as it was"
+    );
+    tester.assert_text("asked", "1").assert_text("closed", "0");
+    assert!(is_open(&tester, "outer"));
+    tester.reload().await;
+    assert!(is_open(&tester, "outer"), "the page's state has it open");
+
+    // Without JavaScript the cross loads the page again, the dialog still open.
+    tester.set_javascript(false);
+    tester.click("outer:close").await;
+    assert!(is_open(&tester, "outer"));
+    tester.assert_text("asked", "2").assert_text("closed", "0");
 }

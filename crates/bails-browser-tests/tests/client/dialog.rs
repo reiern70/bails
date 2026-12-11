@@ -4,7 +4,8 @@
 //! a second dialog over the first, each closed by itself; a dialog open when the page loads again; and its cross, a link
 //! the module takes, which closes it without JavaScript too (#327). On a page of its
 //! own: the focus a dialog takes, keeps and gives back as it closes, by the user or by the server; Escape after a
-//! menu's in it, on the dialog on top; the backdrop; a close the server refuses, which shows the dialog again; one of a
+//! menu's in it, on the dialog on top; the backdrop; a close the server refuses, or the dialog's check (#328), which shows
+//! the dialog again; one of a
 //! page whose state expired, which loads it again; and the header that moves the dialog inside the window and folds it,
 //! which an update keeps, its width and one the module refuses. The page the module leaves keeps the states of the
 //! contract of `@antilia/rendered`.
@@ -269,6 +270,8 @@ struct Dialogs {
     hostile: DialogState,
     /// Whether the first dialog is disabled: the server refuses its close, though the page still sends it.
     locked: bool,
+    /// Whether the first dialog's check refuses its close (#328).
+    guarded: bool,
     /// What happened last.
     said: String,
 }
@@ -291,6 +294,13 @@ impl Page for DialogsPage {
             first: Dialog::new(bails::lens!(Dialogs => first))
                 .close_on_click(true)
                 .width("30em")
+                .can_close(|dialogs: &mut Dialogs, cx| {
+                    if dialogs.guarded {
+                        dialogs.said = "kept".to_owned();
+                        cx.add("said");
+                    }
+                    !dialogs.guarded
+                })
                 .on_close(|dialogs: &mut Dialogs, cx| {
                     dialogs.said = "closed".to_owned();
                     cx.add("said");
@@ -310,6 +320,10 @@ impl Page for DialogsPage {
                     }),
                     lock: Link::new(|dialogs: &mut Dialogs, cx| {
                         dialogs.locked = true;
+                        cx.keep_page();
+                    }),
+                    guard: Link::new(|dialogs: &mut Dialogs, cx| {
+                        dialogs.guarded = true;
                         cx.keep_page();
                     }),
                     deeper: Link::new(|dialogs: &mut Dialogs, cx| dialogs.second.open(cx, "first:second")),
@@ -520,6 +534,31 @@ async fn a_close_the_server_refuses_shows_the_dialog_again_with_the_focus_in_it(
     // It still keeps the focus.
     tab.run("document.getElementById('outside').focus()").await;
     tab.wait_for("document.activeElement === byPath('first:lock')").await;
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_close_its_check_refuses_shows_the_dialog_again_with_the_focus_where_it_was() {
+    let (server, browser, tab) = dialogs(&Forgetful::default()).await;
+    open_first(&tab).await;
+    tab.click(&by_path("first:guard")).await;
+    server.wait_for_answers(2).await;
+
+    tab.run("byPath('first:guard').focus()").await;
+    tab.press("Escape").await;
+    let ajax = server.wait_for_answers(3).await;
+    assert_eq!(ajax[2].status, Some(StatusCode::OK));
+    tab.wait_for("byPath('said').textContent === 'kept'").await;
+    tab.wait_for(&shown("first")).await;
+    tab.wait_for("document.activeElement === byPath('first:guard')").await;
+
+    // Its cross too.
+    tab.run("byPath('said').textContent = ''").await;
+    tab.click("#first .modal-dialog-close").await;
+    server.wait_for_answers(4).await;
+    tab.wait_for("byPath('said').textContent === 'kept'").await;
+    tab.wait_for(&shown("first")).await;
     browser.close().await;
 }
 
