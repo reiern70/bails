@@ -1567,7 +1567,8 @@ impl<const ALWAYS: bool> DataPage for SinglePage<ALWAYS> {
             .selection_count()
             .column_chooser()
             .search(40)
-            .toolbar_action(ToolbarAction::new("add", "add", PLUS), |_: &mut View, _| {});
+            .toolbar_action(ToolbarAction::new("add", "add", PLUS), |_: &mut View, _| {})
+            .confirm("greet", Confirmation::new("greet", "greet"));
         view(if ALWAYS { table.navigator_always() } else { table })
     }
 }
@@ -1655,6 +1656,10 @@ async fn the_markup_of_each_state_the_server_writes_keeps_the_contract_of_advanc
     one.start::<ThreeOnePage>(()).await;
     keeps(&mut checked, &one, "single", "single.html");
 
+    let mut one_page = three_tester().with_extension(Db::of(3));
+    one_page.start::<SinglePage<false>>(()).await;
+    keeps(&mut checked, &one_page, "one-page", "one-page-server.html");
+
     // Its third page has a row whose action is busy, with the reason, and its fourth one disabled without one.
     let mut disabled = three_tester();
     disabled.start::<ThreePage>(()).await;
@@ -1688,44 +1693,6 @@ async fn the_markup_of_each_state_the_server_writes_keeps_the_contract_of_advanc
             );
         }
     }
-}
-
-#[tokio::test]
-async fn a_table_of_one_page_has_the_parts_of_the_contracts_one_page_state() {
-    let mut tester = three_tester().with_extension(Db::of(3));
-    tester.start::<SinglePage<false>>(()).await;
-    // Without the overlay, which the table gets with #594, so the fixture's whole structure is not compared yet.
-    let present = [
-        "root",
-        "navigation-row",
-        "navigation",
-        "prefix",
-        "page-size",
-        "page-size-choice",
-        "paging",
-        "navigator-label",
-        "label",
-        "actions",
-        "chooser",
-        "headers",
-        "row",
-        "footer",
-    ];
-    assert_eq!(parts_check(&tester, &present), Vec::<String>::new());
-    let absent = [
-        "navigator",
-        "first",
-        "previous",
-        "next",
-        "last",
-        "page-number",
-        "selection-bar-shown",
-    ];
-    assert_eq!(
-        parts_check(&tester, &absent),
-        absent.map(|part| format!("the page has no {part}"))
-    );
-    tester.assert_contains(">Showing 1 to 3 of 3</div>");
 }
 
 #[tokio::test]
@@ -2067,7 +2034,7 @@ async fn an_action_of_the_grid_that_waits_answers_once_its_handler_is_done() {
     tester.assert_updated("people").assert_not_updated("greeted");
 }
 
-const OVERLAY: &str = "<caption class=\"ant-data-table-overlay\" data-dt-close=\"_antilia-cancel\">";
+const OVERLAY: &str = "<caption class=\"ant-data-table-overlay\" data-dt-close=\"_antilia-close-overlay\">";
 
 #[tokio::test]
 async fn an_action_that_asks_runs_only_once_confirmed() {
