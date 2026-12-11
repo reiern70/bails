@@ -19,6 +19,7 @@ mod grid_options;
 mod home;
 mod icons;
 mod json_grid;
+mod json_list;
 mod labels;
 mod links;
 mod lists;
@@ -74,6 +75,7 @@ pub use dropdown::DropdownPage;
 pub use forms::FormsPage;
 pub use home::HomePage;
 pub use json_grid::JsonGridPage;
+pub use json_list::JsonListPage;
 pub use labels::LabelsPage;
 pub use links::LinksPage;
 pub use lists::ListsPage;
@@ -268,6 +270,10 @@ pub fn texts() -> Texts {
         .add_template("json_grid", "de", include_str!("../texts/de/json_grid.ftl"))
         .add_template("json_grid", "es", include_str!("../texts/es/json_grid.ftl"))
         .add_template("json_grid", "fr", include_str!("../texts/fr/json_grid.ftl"))
+        .add_template("json_list", "en", include_str!("../texts/en/json_list.ftl"))
+        .add_template("json_list", "de", include_str!("../texts/de/json_list.ftl"))
+        .add_template("json_list", "es", include_str!("../texts/es/json_list.ftl"))
+        .add_template("json_list", "fr", include_str!("../texts/fr/json_list.ftl"))
         .add_template("bean_grid", "en", include_str!("../texts/en/bean_grid.ftl"))
         .add_template("bean_grid", "de", include_str!("../texts/de/bean_grid.ftl"))
         .add_template("bean_grid", "es", include_str!("../texts/es/bean_grid.ftl"))
@@ -324,6 +330,7 @@ pub fn builder(mode: Mode) -> AppBuilder {
         .mount::<AddressBookPage>("/address-book")
         .mount::<JsonGridPage>("/dynamic-data-table")
         .mount::<BeanGridPage>("/bean-dynamic-data-table")
+        .mount::<JsonListPage>("/json-infinite-list")
         .mount::<TreeGridPage>("/tree-grid")
         .mount::<MasterDetailPage>("/master-detail")
         .mount::<WizardPage>("/wizard")

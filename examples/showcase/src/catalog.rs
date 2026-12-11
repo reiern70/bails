@@ -126,7 +126,12 @@ pub const DEMOS: [Demo; 40] = [
     scripted("address-book", Category::Examples, "/address-book", "address_book.rs"),
     shown("json-grid", Category::Data, "/dynamic-data-table", "json_grid.rs"),
     shown("bean-grid", Category::Data, "/bean-dynamic-data-table", "bean_grid.rs"),
-    coming("json-infinite-list", Category::Data, 116),
+    shown(
+        "json-infinite-list",
+        Category::Data,
+        "/json-infinite-list",
+        "json_list.rs",
+    ),
     coming("tree", Category::Data, 114),
     shown("tree-grid", Category::Data, "/tree-grid", "tree_grid.rs"),
     scripted("master-detail", Category::Data, "/master-detail", "master_detail.rs"),
@@ -220,6 +225,7 @@ impl Demo {
             "address-book" => 3,
             "json-grid" => 3,
             "bean-grid" => 2,
+            "json-infinite-list" => 3,
             "tree-grid" => 3,
             "master-detail" => 2,
             "notifications" => 3,
@@ -354,8 +360,11 @@ mod tests {
         assert_eq!(json_grid.next(), Some(bean_grid));
         let tree_grid = Demo::of("tree-grid").unwrap();
         let master_detail = Demo::of("master-detail").unwrap();
-        assert_eq!(bean_grid.next(), Some(tree_grid));
-        assert_eq!(tree_grid.previous(), Some(bean_grid));
+        let json_list = Demo::of("json-infinite-list").unwrap();
+        assert_eq!(bean_grid.next(), Some(json_list));
+        assert_eq!(json_list.previous(), Some(bean_grid));
+        assert_eq!(json_list.next(), Some(tree_grid));
+        assert_eq!(tree_grid.previous(), Some(json_list));
         assert_eq!(tree_grid.next(), Some(master_detail));
         assert_eq!(master_detail.next(), Some(notifications));
         assert_eq!(notifications.previous(), Some(master_detail));

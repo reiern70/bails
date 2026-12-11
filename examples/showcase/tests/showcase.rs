@@ -3,7 +3,10 @@
 use std::future::poll_fn;
 
 use antilia_widgets::crud::{DELETE_ACTION, EDIT_ACTION, NEW_ACTION};
-use antilia_widgets::table::{ACTION_EVENT, NEXT_PAGE_ACTION, RESIZE_COLUMNS_ACTION, ROWS_PER_PAGE_ACTION};
+use antilia_widgets::infinite_list::TOP_CALL;
+use antilia_widgets::table::{
+    ACTION_EVENT, MORE_ACTION, NEXT_PAGE_ACTION, RESIZE_COLUMNS_ACTION, ROWS_PER_PAGE_ACTION,
+};
 use bails::{App, Body, Mode};
 use bails_test::{StatusCode, Tester};
 use http::header::{ACCEPT_LANGUAGE, CONTENT_DISPOSITION};
@@ -12,10 +15,10 @@ use http_body_util::BodyExt;
 use showcase::catalog::{Category, DEMOS, Demo, Status};
 use showcase::{
     AddressBookPage, AutocompletePage, BeanGridPage, CodeEditorPage, DatePickerPage, DesktopPage, DoubleSubmitPage,
-    DownloadsPage, DropdownPage, FormsPage, HomePage, JsonGridPage, LANGUAGES, LabelsPage, LinksPage, ListsPage,
-    LooksPage, LooksParams, MasterDetailPage, MenusPage, ModalDialogPage, NotificationsPage, PalettePage, PanelsPage,
-    PartialUpdatesPage, Place, ResizablePage, ResumableUploadPage, RichTextEditorPage, ScrollbarPage, TabsPage,
-    ThemeEditorPage, TreeGridPage, UploadPage, ValidationPage, WizardPage, app, texts,
+    DownloadsPage, DropdownPage, FormsPage, HomePage, JsonGridPage, JsonListPage, LANGUAGES, LabelsPage, LinksPage,
+    ListsPage, LooksPage, LooksParams, MasterDetailPage, MenusPage, ModalDialogPage, NotificationsPage, PalettePage,
+    PanelsPage, PartialUpdatesPage, Place, ResizablePage, ResumableUploadPage, RichTextEditorPage, ScrollbarPage,
+    TabsPage, ThemeEditorPage, TreeGridPage, UploadPage, ValidationPage, WizardPage, app, texts,
 };
 use site_bar::COOKIE;
 use tower_service::Service;
@@ -137,6 +140,7 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
             "address-book",
             "json-grid",
             "bean-grid",
+            "json-infinite-list",
             "tree-grid",
             "master-detail",
             "notifications",
@@ -198,7 +202,7 @@ async fn the_home_page_lists_every_demo_by_category() {
         }
     }
     tester
-        .assert_text("demo_count", "32")
+        .assert_text("demo_count", "33")
         .assert_text("look_count", "4")
         .assert_text("theme_count", "12")
         .assert_contains("<span class=\"index__name\">Dropdown</span></a>")
@@ -5549,4 +5553,228 @@ async fn the_settings_are_checked_and_saved_as_the_user_leaves_them_once_well_fo
             && editor.contains(r#"data-modified="false""#),
         "{editor}"
     );
+}
+
+async fn cards() -> Tester {
+    let mut tester = showcase();
+    tester.start::<JsonListPage>(()).await;
+    tester.assert_status(StatusCode::OK);
+    tester
+}
+
+/// The keys of the cards the list shows, in their order.
+fn card_keys(tester: &Tester) -> Vec<String> {
+    let html = tester.element("users").expect("the list").html().to_owned();
+    html.match_indices(" data-key=\"")
+        .map(|(at, found)| {
+            let rest = &html[at + found.len()..];
+            rest[..rest.find('"').expect("the key ends")].to_owned()
+        })
+        .collect()
+}
+
+/// The names on the cards the list shows, in their order.
+fn card_names(tester: &Tester) -> Vec<String> {
+    let html = tester.element("users").expect("the list").html().to_owned();
+    html.split("class=\"user-card__name\"><a")
+        .skip(1)
+        .map(|rest| {
+            let rest = &rest[rest.find('>').expect("the link's tag ends") + 1..];
+            rest[..rest.find("</a>").expect("the name ends")].to_owned()
+        })
+        .collect()
+}
+
+async fn card_act(tester: &mut Tester, action: &str, key: &str) {
+    tester
+        .fire_with("users", "action", &[("action", action), ("key", key)])
+        .await;
+    tester.assert_status(StatusCode::OK);
+}
+
+#[tokio::test]
+async fn the_json_list_shows_its_users_as_cards_24_at_a_time() {
+    let mut tester = cards().await;
+    assert_eq!(card_keys(&tester).len(), 24);
+    tester
+        .assert_contains("role=\"feed\"")
+        .assert_contains("aria-label=\"Users\"")
+        .assert_contains("json-infinite-list--scrolling")
+        .assert_contains(" data-bails-push=\"grid-users~")
+        .assert_contains("aria-posinset=\"24\"")
+        .assert_contains("<dt>Cell phone</dt><dd>655-")
+        .assert_contains("class=\"antilia-progress-bar-value\" max=\"100\" value=\"")
+        .assert_contains("/progress-bar-")
+        .assert_contains("Click a card to see the user here.");
+    let names = card_names(&tester);
+    let first_names: Vec<String> = names
+        .iter()
+        .map(|name| name.split(' ').next().unwrap_or_default().to_lowercase())
+        .collect();
+    assert!(first_names.is_sorted(), "by first name: {names:?}");
+    let html = tester.element("users").expect("the list").html().to_owned();
+    let initials: String = names[0].split(' ').filter_map(|part| part.chars().next()).collect();
+    assert!(
+        html.contains(&format!("aria-hidden=\"true\">{initials}</div>")),
+        "{initials} in {html}"
+    );
+
+    tester.fire_with("users", "action", &[("action", MORE_ACTION)]).await;
+    tester.assert_updated("users");
+    assert_eq!(card_keys(&tester).len(), 48);
+}
+
+#[tokio::test]
+async fn the_json_lists_filter_and_sort_start_it_over_at_its_top() {
+    let mut tester = cards().await;
+    tester
+        .fire_with("options:filter", "input", &[("filter", "yusuf")])
+        .await;
+    tester.assert_updated("users");
+    assert!(tester.calls().iter().any(|call| call.name == TOP_CALL));
+    let names = card_names(&tester);
+    assert!(!names.is_empty());
+    assert!(
+        names.iter().all(|name| name.to_lowercase().contains("yusuf")),
+        "{names:?}"
+    );
+
+    tester
+        .form("options")
+        .select("sort", "last_name")
+        .submit_with("apply")
+        .await;
+    let last_names: Vec<String> = card_names(&tester)
+        .iter()
+        .map(|name| name.rsplit(' ').next().unwrap_or_default().to_lowercase())
+        .collect();
+    assert!(last_names.is_sorted(), "by last name: {last_names:?}");
+
+    tester
+        .fire_with("options:filter", "input", &[("filter", "Nobody at all")])
+        .await;
+    tester.assert_text("users", "Nothing to show");
+}
+
+#[tokio::test]
+async fn the_json_list_shows_adds_edits_repainting_the_card_alone_and_deletes_a_user() {
+    let mut tester = cards().await;
+    let first = card_keys(&tester)[0].clone();
+    card_act(&mut tester, "details", &first).await;
+    tester
+        .assert_updated("details")
+        .assert_not_updated("users")
+        .assert_contains("Selected user</legend>")
+        .assert_not_contains("Click a card to see the user here.");
+
+    tester.click("options:add").await;
+    assert!(open(&tester, "edit_dialog"));
+    tester.assert_text("edit_dialog:edit_title", "New user");
+    tester
+        .form("edit_dialog:edit_form")
+        .fill("first_name", "<b>Quill</b>")
+        .fill("last_name", "Jsonlist")
+        .select("country", "DE")
+        .fill("city", "Leipzig")
+        .fill("address", "1 Mill Lane")
+        .submit_with("save")
+        .await;
+    assert!(
+        notifications(&tester).contains("was added"),
+        "{}",
+        notifications(&tester)
+    );
+    assert!(!open(&tester, "edit_dialog"));
+
+    tester
+        .fire_with("options:filter", "input", &[("filter", "jsonlist")])
+        .await;
+    let keys = card_keys(&tester);
+    assert_eq!(keys.len(), 1);
+    let key = keys[0].clone();
+    tester
+        .assert_contains("&lt;b&gt;Quill&lt;/b&gt; Jsonlist")
+        .assert_not_contains("<b>Quill</b>")
+        .assert_contains("1 Mill Lane, Leipzig, Germany")
+        .assert_contains("aria-hidden=\"true\">&lt;J</div>");
+
+    card_act(&mut tester, "edit", &key).await;
+    assert!(open(&tester, "edit_dialog"));
+    tester.assert_value("edit_dialog:edit_form:city", "Leipzig");
+    tester
+        .form("edit_dialog:edit_form")
+        .fill("city", &"x".repeat(61))
+        .submit_with("save")
+        .await;
+    tester.assert_attribute("edit_dialog:edit_form:city", "aria-invalid", "true");
+    tester
+        .form("edit_dialog:edit_form")
+        .fill("city", "Bergen")
+        .select("country", "NO")
+        .submit_with("save")
+        .await;
+    tester
+        .assert_updated(&format!("users:entries:{key}"))
+        .assert_not_updated("users")
+        .assert_updated("details")
+        .assert_contains("1 Mill Lane, Bergen, Norway");
+    assert!(
+        notifications(&tester).contains("was saved"),
+        "{}",
+        notifications(&tester)
+    );
+
+    card_act(&mut tester, "delete", &key).await;
+    assert!(open(&tester, "delete_dialog"));
+    tester.assert_text("delete_dialog:question", "Delete <b>Quill</b> Jsonlist?");
+    tester.click("delete_dialog:confirm").await;
+    assert!(
+        notifications(&tester).contains("was deleted"),
+        "{}",
+        notifications(&tester)
+    );
+    assert!(card_keys(&tester).is_empty());
+    tester
+        .assert_updated("details")
+        .assert_contains("Click a card to see the user here.");
+
+    card_act(&mut tester, "edit", &key).await;
+    tester.assert_updated("users");
+    assert!(
+        notifications(&tester).contains("no longer exists"),
+        "{}",
+        notifications(&tester)
+    );
+}
+
+#[tokio::test]
+async fn the_json_list_works_without_javascript() {
+    let mut tester = cards().await;
+    let html = tester.html().to_owned();
+    let more = html
+        .split("class=\"json-infinite-list-more\" href=\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("the link to more")
+        .replace("&amp;", "&");
+    tester.get(&more).await;
+    tester.reload().await;
+    assert_eq!(card_keys(&tester).len(), 48);
+    let first = card_keys(&tester)[0].clone();
+    let html = tester.html().to_owned();
+    let edit = html
+        .split(&format!("e=users:entries:{first}.action-65646974-"))
+        .next()
+        .and_then(|before| before.rsplit("href=\"").next())
+        .map(|start| format!("{start}e=users:entries:{first}.action-65646974-"))
+        .expect("the edit link's start");
+    let rest = html
+        .split(&format!("e=users:entries:{first}.action-65646974-"))
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("the edit link's end");
+    tester.get(&format!("{edit}{rest}").replace("&amp;", "&")).await;
+    tester.reload().await;
+    assert!(open(&tester, "edit_dialog"));
+    tester.assert_contains("Selected user</legend>");
 }

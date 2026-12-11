@@ -323,7 +323,7 @@ pub use notifications::{Kind, Notification, Notifications, NotifyExt, Position};
 pub use page_loading_veil::PageLoadingVeil;
 pub use palette::{DisabledChoices, NoneDisabled, Palette, PaletteMatch, PaletteOptions};
 pub use popover::{Popover, PopoverDesign, PopoverOptions, PopoverPlacement, PopoverState, PopoverVariant};
-pub use progress_bar::{ProgressBar, ProgressOptions};
+pub use progress_bar::{ProgressBar, ProgressOptions, progress_styles};
 pub use resizable::{Resizable, ResizableSize, ResizeAxis};
 pub use rich_text::{
     HtmlSanitizer, MarkdownPolicy, MarkdownSanitizer, RichTextCleaning, RichTextEditor, RichTextEditorOptions,

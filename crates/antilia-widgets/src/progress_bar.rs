@@ -58,10 +58,16 @@ where
     }
 
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
-        for style in [&assets::THEMES_CSS, &assets::LOOK_CSS, &assets::PROGRESS_BAR_CSS] {
-            head.style(style.url());
-        }
+        progress_styles(head);
         Ok(())
+    }
+}
+
+/// Asks for the style sheets of the progress bars that a template writes in `antilia-progress-bar` classes, as an
+/// infinite list's entries do, without a [`ProgressBar`] of its own.
+pub fn progress_styles(head: &mut Head<'_>) {
+    for style in [&assets::THEMES_CSS, &assets::LOOK_CSS, &assets::PROGRESS_BAR_CSS] {
+        head.style(style.url());
     }
 }
 

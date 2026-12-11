@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head>
+<link rel="stylesheet" bails:asset="css/JsonListPage.css">
+</bails:head>
+</head>
+<body>
+<bails:extend layout="demo.html">
+<span bails:id="progress"></span>
+<div class="user-list-demo">
+<form bails:id="options" class="user-list-demo__toolbar">
+<label class="user-list-demo__filter"><bails:message key="list-filter">Filter</bails:message> <input type="search" bails:id="filter"></label>
+<label class="user-list-demo__sort"><bails:message key="list-sort">Sort by</bails:message> <select bails:id="sort"></select></label>
+<button class="ant-button ant-button--small" bails:id="apply"><bails:message key="list-apply">Show</bails:message></button>
+<a class="ant-button ant-button--primary ant-button--small" bails:id="add"><bails:message key="grid-new">New user</bails:message></a>
+</form>
+<div class="user-list-demo__columns">
+<div bails:id="users" class="user-list-demo__cards"><div class="user-card">
+<div class="user-card__avatar" aria-hidden="true">{{initials}}</div>
+<div class="user-card__main">
+<h3 class="user-card__name"><a data-dt-action="details">{{first_name}} {{last_name}}</a></h3>
+<p class="user-card__meta">#{{@number}} · <bails:message key="grid-id">ID</bails:message> {{id}}</p>
+<p class="user-card__line">{{address}}, {{city}}, {{country_name}}</p>
+<dl class="user-card__facts"><dt><bails:message key="grid-cell-phone">Cell phone</bails:message></dt><dd>{{cell_phone}}</dd><dt><bails:message key="grid-born">Born</bails:message></dt><dd>{{born}}</dd></dl>
+<div class="user-card__progress" bails:message-title="grid-progress"><div class="antilia-progress-bar"><progress class="antilia-progress-bar-value" max="100" value="{{progress}}">{{progress}}%</progress><span class="antilia-progress-bar-label" aria-hidden="true">{{progress}}%</span></div></div>
+</div>
+<div class="user-card__actions">
+<a class="user-card__button" data-dt-action="edit" bails:message-title="grid-edit" bails:message-aria-label="grid-edit"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 19.5h4l11-11-4-4-11 11z M14 6l4 4"></path></svg></a>
+<a class="user-card__button user-card__button--danger" data-dt-action="delete" bails:message-title="grid-delete" bails:message-aria-label="grid-delete"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16 M9 7V4h6v3 M6 7l1 13h10l1-13 M10 11v6 M14 11v6"></path></svg></a>
+</div>
+</div></div>
+<aside class="user-list-demo__details" bails:id="details">
+<div bails:id="user"></div>
+<p bails:id="none" class="user-list-demo__none"><bails:message key="list-none">Click a card to see the user here.</bails:message></p>
+</aside>
+</div>
+</div>
+<div bails:id="edit_dialog">
+<div class="modal-dialog-header">
+<h1 id="edit-dialog-title" bails:id="edit_title" class="modal-dialog-title">New user</h1>
+<button type="button" class="modal-dialog-close">×</button>
+</div>
+<form class="modal-dialog-form" bails:id="edit_form">
+<div class="antilia-scrollbar"><div class="modal-dialog-body">
+<div class="user-edit">
+<label><bails:message key="grid-field-first-name">First name</bails:message> <input type="text" bails:id="first_name" autocomplete="given-name"></label>
+<label><bails:message key="grid-field-last-name">Last name</bails:message> <input type="text" bails:id="last_name" autocomplete="family-name"></label>
+<label><bails:message key="grid-field-country">Country</bails:message> <select bails:id="country" autocomplete="country"></select></label>
+<label><bails:message key="grid-field-city">City</bails:message> <input type="text" bails:id="city" autocomplete="address-level2"></label>
+<label><bails:message key="grid-field-address">Address</bails:message> <input type="text" bails:id="address" autocomplete="street-address"></label>
+</div>
+</div></div>
+<div class="modal-dialog-footer">
+<button type="button" class="ant-button ant-button--small" data-modal-close><bails:message key="grid-cancel">Cancel</bails:message></button>
+<button class="ant-button ant-button--primary ant-button--small" bails:id="save"><bails:message key="grid-save">Save</bails:message></button>
+</div>
+</form>
+</div>
+<div bails:id="delete_dialog">
+<div class="modal-dialog-header">
+<h1 id="delete-dialog-title" class="modal-dialog-title"><bails:message key="grid-delete-title">Delete user</bails:message></h1>
+<button type="button" class="modal-dialog-close">×</button>
+</div>
+<div class="modal-dialog-body">
+<p bails:id="question">Delete Ada Lovelace?</p>
+</div>
+<div class="modal-dialog-footer">
+<button type="button" class="ant-button ant-button--small" data-modal-close><bails:message key="grid-cancel">Cancel</bails:message></button>
+<button type="button" class="ant-button ant-button--danger ant-button--small" bails:id="confirm"><bails:message key="grid-delete">Delete</bails:message></button>
+</div>
+</div>
+</bails:extend>
+</body>
+</html>
