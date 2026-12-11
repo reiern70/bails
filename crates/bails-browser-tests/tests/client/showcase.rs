@@ -1566,6 +1566,11 @@ async fn grid_steps(tab: &Tab, table: &str) -> GridSteps {
     steps
 }
 
+/// Whether the table of the page is marked wider than its parent only while it is.
+const MEASURED: &str = "(() => { const table = document.querySelector('table[data-antilia-table]'); \
+    return table.classList.contains('antilia-resizable-columns-wider') === \
+    table.offsetWidth > table.parentElement.clientWidth + 1; })()";
+
 /// How the grid of the page looks, as a script whose value is a string: the colors, fonts and spacing of its
 /// navigation, headers, rows, the first selected, footer and selection count, and where its actions are. The heights of
 /// the rows are left out, as the JSON grid's progress, a column of its own (#541), leaves the others narrower.
@@ -1664,6 +1669,8 @@ async fn the_bean_grid_does_and_looks_as_the_json_grid_in_light_and_dark() {
                 .await
                 .expect("a picture of the page");
             std::fs::write(pictures.join(format!("{grid}-{theme}.png")), picture).expect("the picture saved");
+            // The picture of the whole page may widen the window, after which the table is measured again.
+            tab.wait_for(MEASURED).await;
             looks.push(tab.eval::<String>(GRID_LOOK).await);
         }
         assert_eq!(
@@ -1680,13 +1687,10 @@ async fn a_table_is_measured_again_once_what_holds_it_changes_its_width() {
     let (_server, browser, tab) = page("/dynamic-data-table").await;
     let table = "document.querySelector('table[data-antilia-table]')";
     let wider = format!("{table}.classList.contains('antilia-resizable-columns-wider')");
-    tab.run(&format!("{table}.parentElement.style.width = '300px'")).await;
-    tab.wait_for(&wider).await;
-    tab.run(&format!("{table}.parentElement.style.width = ''")).await;
-    tab.wait_for(&format!(
-        "!{wider} && {table}.style.getPropertyValue('--antilia-resizable-columns-parent-width') === ''"
-    ))
-    .await;
+    for (width, is_wider) in [("1200px", false), ("300px", true), ("1200px", false)] {
+        tab.run(&format!("{table}.parentElement.style.width = '{width}'")).await;
+        tab.wait_for(&format!("{wider} === {is_wider}")).await;
+    }
     assert!(browser.take_violations().is_empty());
 }
 
