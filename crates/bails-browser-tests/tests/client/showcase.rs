@@ -3299,3 +3299,173 @@ async fn the_writing_is_proofread_and_offers_mentions_and_completions_from_the_s
     let violations = browser.take_violations();
     assert!(violations.is_empty(), "{violations:?}");
 }
+
+/// The JavaScript expression of the cards the JSON infinite list shows.
+const CARDS: &str = "[...byPath('users').querySelectorAll('article[data-key]')]";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_json_list_loads_cards_as_it_scrolls_moves_between_them_and_repaints_one_alone() {
+    let (_server, browser, tab) = page("/json-infinite-list").await;
+    tab.wait_for(&format!("{CARDS}.length === 24")).await;
+    assert!(
+        tab.eval::<bool>(
+            "(() => { const list = byPath('users'); \
+             return Math.abs(list.getBoundingClientRect().height - innerHeight * 0.7) < 2 \
+             && list.scrollHeight > list.clientHeight; })()"
+        )
+        .await,
+        "70% of the window high, scrolling"
+    );
+
+    // Scrolled to its end, the list brings the next 24 cards.
+    tab.run("byPath('users').scrollTop = byPath('users').scrollHeight")
+        .await;
+    tab.wait_for(&format!(
+        "{CARDS}.length === 48 && byPath('users').getAttribute('aria-busy') === 'false'"
+    ))
+    .await;
+
+    // Page Down and Page Up move between the cards, Enter shows one's details.
+    tab.run(&format!("{CARDS}[0].focus()")).await;
+    tab.press("PageDown").await;
+    tab.wait_for(&format!("document.activeElement === {CARDS}[1]")).await;
+    tab.press("PageUp").await;
+    tab.wait_for(&format!("document.activeElement === {CARDS}[0]")).await;
+    let name: String = tab
+        .eval(&format!("{CARDS}[0].querySelector('.user-card__name').textContent"))
+        .await;
+    let first = name.split(' ').next().unwrap_or_default().to_owned();
+    tab.press("Enter").await;
+    tab.wait_for(&format!(
+        "byPath('details').textContent.includes('Selected user') && byPath('details').textContent.includes({first:?})"
+    ))
+    .await;
+
+    // A new user, found by the filter typed.
+    tab.wait_for(IDLE).await;
+    tab.click(&by_path("options:add")).await;
+    tab.wait_for(&opened("edit_dialog")).await;
+    tab.type_into(&by_path("edit_dialog:edit_form:first_name"), "Wanda")
+        .await;
+    tab.type_into(&by_path("edit_dialog:edit_form:last_name"), "Browserlist")
+        .await;
+    // The country by its filter, as the keyboard chooses it.
+    tab.click(&by_id("bails-edit_dialog:edit_form:country-control-toggle"))
+        .await;
+    tab.type_text("Norw").await;
+    tab.press("Enter").await;
+    tab.wait_for(
+        "document.getElementById('bails-edit_dialog:edit_form:country-control-toggle').textContent.includes('Norway')",
+    )
+    .await;
+    tab.type_into(&by_path("edit_dialog:edit_form:city"), "Bergen").await;
+    tab.type_into(&by_path("edit_dialog:edit_form:address"), "2 Harbour Road")
+        .await;
+    tab.click(&by_path("edit_dialog:edit_form:save")).await;
+    tab.wait_for(&format!("!({})", opened("edit_dialog"))).await;
+    tab.wait_for("document.body.innerText.includes('Wanda Browserlist was added.')")
+        .await;
+    tab.type_into(&by_path("options:filter"), "browserlist").await;
+    tab.wait_for(&format!("{CARDS}.length === 1")).await;
+    tab.wait_for("byPath('users').textContent.includes('All 1 shown')")
+        .await;
+
+    // Its edit repaints its card alone, in place.
+    tab.run(&format!("window.card = {CARDS}[0]")).await;
+    tab.wait_for(IDLE).await;
+    tab.click("article[data-key] [data-dt-action='edit']").await;
+    tab.wait_for(&opened("edit_dialog")).await;
+    tab.run(&format!(
+        "document.querySelector({:?}).value = ''",
+        by_path("edit_dialog:edit_form:city")
+    ))
+    .await;
+    tab.type_into(&by_path("edit_dialog:edit_form:city"), "Oslo").await;
+    tab.click(&by_path("edit_dialog:edit_form:save")).await;
+    tab.wait_for(&format!("!({})", opened("edit_dialog"))).await;
+    tab.wait_for("window.card.textContent.includes('2 Harbour Road, Oslo, Norway')")
+        .await;
+    assert!(tab.eval::<bool>("window.card.isConnected").await, "repainted in place");
+
+    // Its deletion, asked first.
+    tab.wait_for(IDLE).await;
+    tab.click("article[data-key] [data-dt-action='delete']").await;
+    tab.wait_for(&opened("delete_dialog")).await;
+    tab.click(&by_path("delete_dialog:confirm")).await;
+    tab.wait_for("document.body.innerText.includes('Wanda Browserlist was deleted.')")
+        .await;
+    tab.wait_for(&format!(
+        "{CARDS}.length === 0 && byPath('users').textContent.includes('Nothing to show')"
+    ))
+    .await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_json_list_repaints_alone_the_cards_the_server_pushes() {
+    let (_server, browser, tab) = page("/json-infinite-list").await;
+    tab.wait_for("document.documentElement.hasAttribute('data-bails-connected')")
+        .await;
+    tab.wait_for(&format!("{CARDS}.length === 24")).await;
+    tab.run(&format!(
+        "window.cards = {CARDS}; \
+         window.progress = window.cards.map((card) => card.querySelector('progress').value).join()"
+    ))
+    .await;
+    // Users shown make progress, which comes within a few seconds, and their cards are the same elements.
+    tab.wait_for(&format!(
+        "{CARDS}.map((card) => card.querySelector('progress').value).join() !== window.progress"
+    ))
+    .await;
+    assert!(
+        tab.eval::<bool>("window.cards.every((card) => card.isConnected)").await,
+        "repainted in place"
+    );
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_json_list_is_pictured_light_and_dark() {
+    let (_server, browser, tab) = page("/json-infinite-list").await;
+    let pictures = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("json-infinite-list");
+    std::fs::create_dir_all(&pictures).expect("a folder for the pictures");
+    let mut looks = Vec::new();
+    for (theme, choice, class) in [("light", "Default", "default"), ("dark", "Dark", "dark")] {
+        choose(&tab, "theme", choice).await;
+        tab.wait_for(&format!(
+            "document.documentElement.classList.contains('antilia-theme-{class}')"
+        ))
+        .await;
+        started(&tab).await;
+        tab.wait_for(&format!("{CARDS}.length === 24")).await;
+        tab.page()
+            .execute(SetDeviceMetricsOverrideParams::new(1280, 900, 2.0, false))
+            .await
+            .expect("the page 1280 px wide");
+        tab.wait_for(IDLE).await;
+        tab.click("article[data-key]:nth-of-type(3) .user-card__line").await;
+        tab.wait_for("byPath('details').textContent.includes('Selected user')")
+            .await;
+        tab.run(&format!("{CARDS}[4].focus()")).await;
+        tab.hover(&by_path("demo_title")).await;
+        looks.push(
+            tab.eval::<String>("getComputedStyle(document.querySelector('.user-card')).backgroundColor")
+                .await,
+        );
+        let picture = tab
+            .page()
+            .screenshot(ScreenshotParams::builder().build())
+            .await
+            .expect("a picture of the page");
+        std::fs::write(pictures.join(format!("json-infinite-list-{theme}.png")), picture).expect("the picture saved");
+        tab.page()
+            .execute(ClearDeviceMetricsOverrideParams::default())
+            .await
+            .expect("the page as the window is");
+    }
+    assert_ne!(looks[0], looks[1], "the cards follow the theme");
+    assert!(browser.take_violations().is_empty());
+}
