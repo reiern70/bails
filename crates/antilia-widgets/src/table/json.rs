@@ -7,14 +7,16 @@ use std::ops::RangeInclusive;
 use std::time::Duration;
 
 use bails::data::{DataProvider, Query, Sort};
-use bails::{BoxFuture, Error, ErrorKind, PageContext, Params, Result};
+use bails::{Answer, BoxFuture, Error, ErrorKind, Keyed, PageContext, Params, RenderContext, Result};
+use serde::Serialize;
 use serde_json::{Map, Value, json};
 
+use super::mounted::{self, MountedRows};
 use super::template::{
     self, Attribute, CLASS_FIELD, DISABLED_CLASS, TEXT_MOST, Token, UNCHECKED_SUFFIX, VOID, decoded, escape, is_link,
     js_string,
 };
-use super::{Footer, Reading};
+use super::{Footer, Reading, RowActions};
 
 /// The action the module sends when the rows it fetched count otherwise than the table's navigation, which renders
 /// again with what the table reads now.
@@ -85,7 +87,11 @@ pub struct JsonRows<P: DataProvider> {
     footer: Option<Box<dyn FooterOf<P::Filter>>>,
     poll: Option<Duration>,
     lazy: bool,
+    mounted: Option<MountedUrl<P::Filter>>,
 }
+
+/// The URL of the mounted rows a table in `sort` and `filter` fetches.
+pub(super) type MountedUrl<F> = fn(Option<&Sort>, &F, &RenderContext<'_>) -> Result<String>;
 
 impl<P: DataProvider> JsonRows<P> {
     /// The rows of `provider`, read as `reading` reads them for the page.
@@ -96,6 +102,7 @@ impl<P: DataProvider> JsonRows<P> {
             footer: None,
             poll: None,
             lazy: false,
+            mounted: None,
         }
     }
 
@@ -117,6 +124,17 @@ impl<P: DataProvider> JsonRows<P> {
         self.lazy = true;
         self
     }
+
+    /// The module fetches the rows from [`JsonRowsResource<M>`](super::JsonRowsResource), mounted at an application
+    /// path, instead of the table's resource (#673): the table's sort and filter in its URL.
+    pub fn mounted<M>(mut self) -> Self
+    where
+        M: MountedRows,
+        M::Provider: DataProvider<Row = P::Row, Filter = P::Filter>,
+    {
+        self.mounted = Some(mounted::url::<M>);
+        self
+    }
 }
 
 /// The [`JsonRows`] a table keeps, its provider's type erased.
@@ -125,6 +143,7 @@ pub(super) struct Json<R, F> {
     footer: Option<Box<dyn FooterOf<F>>>,
     poll: Option<u128>,
     pub(super) lazy: bool,
+    pub(super) mounted: Option<MountedUrl<F>>,
     reader: Box<dyn ReadWindow<R, F>>,
 }
 
@@ -137,6 +156,7 @@ impl<P: DataProvider + 'static> From<JsonRows<P>> for Json<P::Row, P::Filter> {
                 .poll
                 .map(|every| every.as_millis().clamp(*POLL.start(), *POLL.end())),
             lazy: rows.lazy,
+            mounted: rows.mounted,
             reader: Box::new(rows.provider),
         }
     }
@@ -314,11 +334,79 @@ pub(super) fn asked(params: &Params) -> Result<Asked> {
     Ok(Asked { first, count, key })
 }
 
-fn refused(name: &str) -> Error {
+pub(super) fn refused(name: &str) -> Error {
     Error::new(
         ErrorKind::BadRequest,
         format!("the request of the rows has a `{name}` the schema refuses"),
     )
+}
+
+impl<R: Keyed, F> Json<R, F> {
+    /// The answer to `asked`, of the rows of `window`, a page of `count`, each as `entry` writes it with its number.
+    pub(super) fn answer(
+        &self,
+        asked: &Asked,
+        count: u64,
+        (rows, total, footer): Window<R>,
+        entry: impl Fn(&R, u64) -> Result<Value>,
+    ) -> Result<Answer> {
+        let mut answered = Vec::with_capacity(rows.len());
+        for (index, row) in rows.iter().enumerate() {
+            if asked.key.as_ref().is_some_and(|key| *key != row.key().to_string()) {
+                continue;
+            }
+            let number = asked
+                .first
+                .saturating_add(u64::try_from(index).unwrap_or(u64::MAX))
+                .saturating_add(1);
+            answered.push(entry(row, number)?);
+        }
+        let page = if self.reading.infinite { 0 } else { asked.first / count };
+        let mut answer = json!({ "rows": answered, "itemCount": self.listed(total), "currentPage": page });
+        if let Some(footer) = footer {
+            answer["footer"] = footer;
+        }
+        Answer::json(&answer)
+    }
+}
+
+/// The row `row`, of the number `number`, with `actions`, their reasons in the texts `text` gives.
+pub(super) fn entry<R: Keyed + Serialize>(
+    row: &R,
+    number: u64,
+    selected: bool,
+    actions: RowActions,
+    text: &dyn Fn(&str) -> Result<String>,
+) -> Result<Entry> {
+    let key = row.key().to_string();
+    let data = serde_json::to_value(row).map_err(|error| {
+        Error::new(
+            ErrorKind::Internal,
+            format!("the row `{key}` of the table does not serialize: {error}"),
+        )
+    })?;
+    if !data.is_object() {
+        return Err(Error::new(
+            ErrorKind::Internal,
+            format!("the row `{key}` of a table of JSON rows is no object, which the data table module takes"),
+        ));
+    }
+    let disabled = actions
+        .disabled
+        .into_iter()
+        .map(|(action, reason)| {
+            let reason = if reason.is_empty() { reason } else { text(&reason)? };
+            Ok((action, reason))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Entry {
+        key,
+        number,
+        selected,
+        data,
+        hidden: actions.hidden,
+        disabled,
+    })
 }
 
 /// A row as the module takes it, in an answer and in the rows the server writes.

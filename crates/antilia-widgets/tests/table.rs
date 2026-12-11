@@ -17,8 +17,8 @@ use std::task::Poll;
 
 use antilia_widgets::table::{
     ACTION_EVENT, AntiliaTable, BodyHeight, CANCEL_ACTION, CONFIRM_ACTION, Column, Confirmation, Footer, JsonRows,
-    PLUS, Place, RECOUNT_ACTION, ROWS_CALL, ROWS_PER_PAGE_ACTION, Reading, RowActions, Selection, TableData,
-    TableState, ToolbarAction, link_event, row_again, rows_again,
+    JsonRowsResource, MountedRows, PLUS, Place, RECOUNT_ACTION, ROWS_CALL, ROWS_PER_PAGE_ACTION, Reading, RowActions,
+    Selection, TableData, TableState, ToolbarAction, link_event, row_again, rows_again,
 };
 use antilia_widgets::{WidgetTextsExt, fields};
 use bails::data::{DataProvider, Query, Sort, SortOrder};
@@ -26,7 +26,7 @@ use bails::push::PUSH_EVENT;
 use bails::table::{DataTable, PropertyColumn, TableRows, TableTextsExt};
 use bails::{
     App, Args, Body, Component, ComponentExt, DataPage, Error, ErrorKind, EventContext, InState, Keyed, Label, Link,
-    Loaded, Mode, PageContext, Result, Texts, lens, template,
+    Loaded, Mode, PageContext, ResourceContext, Result, Texts, lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use http::Request;
@@ -2186,6 +2186,212 @@ async fn the_table_answers_the_requests_of_the_contracts_fixtures_and_its_answer
             );
         }
     }
+}
+
+// The rows of a table of JSON rows mounted at an application path (#673).
+
+/// The people of [`JsonPage`]'s table at `/api/people`, which refuses the filter `Person 9`.
+struct PeopleRows;
+
+impl MountedRows for PeopleRows {
+    type Provider = People;
+
+    fn rows() -> JsonRows<People> {
+        JsonRows::new(Reading::new().per_page(3).sortable(["name"]), People).footer(Counted)
+    }
+
+    fn filter(filter: String, _cx: &ResourceContext<'_>) -> Result<String> {
+        if filter == "Person 9" {
+            return Err(Error::new(ErrorKind::Forbidden, "not those"));
+        }
+        Ok(filter)
+    }
+
+    fn row_actions(person: &Person) -> RowActions {
+        match person.id {
+            273 => RowActions::new().disable("greet", "busy"),
+            219 => RowActions::new().hide("greet"),
+            _ => RowActions::new(),
+        }
+    }
+}
+
+/// The same people at `/api/closed`, which nobody may read.
+struct ClosedRows;
+
+impl MountedRows for ClosedRows {
+    type Provider = People;
+
+    fn rows() -> JsonRows<People> {
+        PeopleRows::rows()
+    }
+
+    fn access(_cx: &bails::access::AccessContext<'_>) -> bails::access::Access {
+        bails::access::Access::Deny
+    }
+}
+
+/// [`JsonPage`]'s table, whose rows come from [`PeopleRows`], filtered by `Person 1` and sorted by name.
+struct MountedPage;
+
+impl DataPage for MountedPage {
+    type Params = ();
+    type State = Shown;
+    type Data = Data;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shown> {
+        let mut people = TableState::new("Person 1".to_owned());
+        people.sort_by("name");
+        Ok(Shown { people, greeted: None })
+    }
+
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> Result<Data> {
+        three(shown, cx, false).await
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        let table = table()
+            .selection(Selection::Many)
+            .json_rows(PeopleRows::rows().mounted::<PeopleRows>())
+            .columns(people_json_view::People {
+                name: Column::new(fields!(Person: name)).sortable("name"),
+                number: Column::new(fields!(Person: id)),
+                greet: Column::new(fields!(Person: name)),
+            })
+            .action("greet", |_: &mut View, _: &Person, _| {});
+        Box::new(PeopleJsonView { people: table })
+    }
+}
+
+fn mounted_tester() -> Tester {
+    let texts = Texts::builder()
+        .add("en", TEXTS)
+        .widget_texts(&["en"])
+        .table_texts(&["en"])
+        .build()
+        .expect("the texts read");
+    let app = App::builder()
+        .mount::<MountedPage>("/mounted")
+        .mount_resource::<JsonRowsResource<PeopleRows>>("/api/people")
+        .mount_resource::<JsonRowsResource<ClosedRows>>("/api/closed")
+        .texts(texts)
+        .mode(Mode::Development)
+        .build();
+    Tester::new(app).with_extension(Db::new())
+}
+
+/// The URL of the rows of the tester's table.
+fn rows_url(tester: &Tester) -> String {
+    const ROWS: &str = "data-dt-rows=\"";
+    let html = tester.html();
+    let start = html.find(ROWS).expect("the table has its row template") + ROWS.len();
+    html[start..start + html[start..].find('"').expect("the URL ends")].replace("&amp;", "&")
+}
+
+#[tokio::test]
+async fn a_mounted_resource_answers_the_rows_in_the_sort_and_the_filter_of_its_url() {
+    let schema = markup_contract::schema::schema("data-table", "rows.schema.json");
+    let mut tester = mounted_tester();
+    tester.start::<MountedPage>(()).await;
+    act(&mut tester, "_antilia-select", "246").await;
+    let url = rows_url(&tester);
+    assert_eq!(url, "/api/people?sort=name&ascending=true&filter=%22Person+1%22");
+
+    // As the module asks, with the page's state, which the resource does not read.
+    let fetched = json_rows(&mut tester, "first=0&count=3").await;
+    assert_eq!(fetched.status(), StatusCode::OK);
+    assert_eq!(fetched.content_type(), Some("application/json"));
+    let answer: serde_json::Value = fetched.json();
+    assert_eq!(
+        markup_contract::schema::check(&schema, "answer", &answer),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        answer,
+        json!({
+            "rows": [
+                { "key": "273", "number": 1, "data": { "id": 273, "name": "Person 101" },
+                    "disabledActions": { "greet": "Busy now" } },
+                { "key": "246", "number": 2, "data": { "id": 246, "name": "Person 102" } },
+                { "key": "219", "number": 3, "data": { "id": 219, "name": "Person 103" },
+                    "hiddenActions": ["greet"] }
+            ],
+            "itemCount": 90,
+            "currentPage": 0,
+            "footer": { "count": 90 }
+        })
+    );
+    let answer: serde_json::Value = tester.fetch_url(format!("{url}&first=3&key=192")).await.json();
+    assert_eq!(answered(&answer), [("192".into(), 4, "Person 104".into())]);
+    assert_eq!(answer["currentPage"], json!(1));
+
+    // The page's sort, in the URL.
+    act(&mut tester, "_bails-sort:name", "").await;
+    let url = rows_url(&tester);
+    assert_eq!(url, "/api/people?sort=name&ascending=false&filter=%22Person+1%22");
+    let answer: serde_json::Value = tester.fetch_url(format!("{url}&count=2")).await.json();
+    assert_eq!(
+        answered(&answer),
+        [
+            ("627".into(), 1, "Person 199".into()),
+            ("654".into(), 2, "Person 198".into())
+        ]
+    );
+
+    // Without a filter, the provider's own; without a sort, its own order.
+    let answer: serde_json::Value = tester.fetch_url("/api/people?count=2").await.json();
+    assert_eq!(answer["itemCount"], json!(900));
+    assert_eq!(
+        answered(&answer),
+        [
+            ("1".into(), 1, "Person 037".into()),
+            ("2".into(), 2, "Person 074".into())
+        ]
+    );
+
+    // The contract's requests.
+    for (query, first) in [
+        ("first=6&count=3", "Person 259"),
+        ("first=0&count=3&sort=name&ascending=false", "Person 999"),
+    ] {
+        let answer: serde_json::Value = tester.fetch_url(format!("/api/people?{query}")).await.json();
+        assert_eq!(answered(&answer)[0].2, first, "{query}");
+    }
+
+    // What the schema or the table refuses, and what the resource does.
+    let long = format!("%22{}%22", "a".repeat(2047));
+    for (query, status) in [
+        ("count=0", StatusCode::BAD_REQUEST),
+        ("count=1001", StatusCode::BAD_REQUEST),
+        ("first=-1", StatusCode::BAD_REQUEST),
+        ("key=", StatusCode::BAD_REQUEST),
+        ("sort=name&ascending=yes", StatusCode::BAD_REQUEST),
+        ("sort=id", StatusCode::BAD_REQUEST),
+        ("filter=Person", StatusCode::BAD_REQUEST),
+        ("filter=7", StatusCode::BAD_REQUEST),
+        ("first=1&first=2", StatusCode::BAD_REQUEST),
+        (long.as_str(), StatusCode::BAD_REQUEST),
+        ("filter=%22Person+9%22", StatusCode::FORBIDDEN),
+    ] {
+        let query = if query.starts_with('%') {
+            format!("filter={query}")
+        } else {
+            query.to_owned()
+        };
+        assert_eq!(
+            tester.fetch_url(format!("/api/people?{query}")).await.status(),
+            status,
+            "{query}"
+        );
+    }
+    assert_eq!(
+        tester
+            .fetch_url(format!("/api/people?filter=%22{}%22", "a".repeat(2046)))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(tester.fetch_url("/api/closed").await.status(), StatusCode::FORBIDDEN);
 }
 
 #[test]

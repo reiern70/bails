@@ -340,6 +340,7 @@ fn builder_keeping_uploads(mode: Mode, folder: &Path) -> AppBuilder {
         .mount::<HomePage>("/")
         .mount::<AddressBookPage>("/address-book")
         .mount::<JsonGridPage>("/dynamic-data-table")
+        .mount_resource::<antilia_widgets::table::JsonRowsResource<json_grid::UsersRows>>("/api/users")
         .mount::<BeanGridPage>("/bean-dynamic-data-table")
         .mount::<JsonListPage>("/json-infinite-list")
         .mount::<TreeGridPage>("/tree-grid")
