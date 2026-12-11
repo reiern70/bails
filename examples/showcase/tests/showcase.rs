@@ -1,9 +1,13 @@
 //! The showcase, driven with the tester.
 
 use std::future::poll_fn;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use antilia_widgets::crud::{DELETE_ACTION, EDIT_ACTION, NEW_ACTION};
-use antilia_widgets::table::{ACTION_EVENT, NEXT_PAGE_ACTION, RESIZE_COLUMNS_ACTION, ROWS_PER_PAGE_ACTION};
+use antilia_widgets::table::{
+    ACTION_EVENT, DESELECT_ACTION, NEXT_PAGE_ACTION, RESIZE_COLUMNS_ACTION, ROWS_PER_PAGE_ACTION, SELECT_ACTION,
+};
 use bails::{App, Body, Mode};
 use bails_test::{StatusCode, Tester};
 use http::header::{ACCEPT_LANGUAGE, CONTENT_DISPOSITION};
@@ -15,13 +19,32 @@ use showcase::{
     DownloadsPage, DropdownPage, FormsPage, HomePage, JsonGridPage, LANGUAGES, LabelsPage, LinksPage, ListsPage,
     LooksPage, LooksParams, MasterDetailPage, MenusPage, ModalDialogPage, NotificationsPage, PalettePage, PanelsPage,
     PartialUpdatesPage, Place, ResizablePage, ResumableUploadPage, RichTextEditorPage, ScrollbarPage, TabsPage,
-    ThemeEditorPage, TreeGridPage, UploadPage, ValidationPage, WizardPage, app, texts,
+    ThemeEditorPage, TreeGridPage, UploadPage, ValidationPage, WizardPage, app, app_keeping_uploads, texts,
 };
 use site_bar::COOKIE;
 use tower_service::Service;
 
 fn showcase() -> Tester {
     Tester::new(app(Mode::Development))
+}
+
+/// A folder for one test's uploads, whose bytes count against the store's limit, removed when dropped.
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn uploading() -> (Tester, Scratch) {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let folder = Scratch(std::env::temp_dir().join(format!(
+        "bails-showcase-test-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    )));
+    (Tester::new(app_keeping_uploads(Mode::Development, &folder.0)), folder)
 }
 
 async fn home() -> Tester {
@@ -2019,7 +2042,7 @@ async fn the_files_dropped_on_the_zone_go_to_its_resource_at_once() {
 
 #[tokio::test]
 async fn a_file_sent_in_chunks_is_received_with_its_sha256() {
-    let mut tester = showcase();
+    let (mut tester, _uploads) = uploading();
     tester.start::<ResumableUploadPage>(()).await;
     tester.assert_text(
         "limits",
@@ -2050,7 +2073,7 @@ async fn a_file_sent_in_chunks_is_received_with_its_sha256() {
 
 #[tokio::test]
 async fn two_files_go_at_once_and_a_sessions_unfinished_uploads_hold_300_mb_at_most() {
-    let mut tester = showcase();
+    let (mut tester, _uploads) = uploading();
     tester.start::<ResumableUploadPage>(()).await;
     tester.assert_attribute("form:uploads", "data-at-once", "2");
     let mut uploader = Uploader::of(&tester, "form:uploads");
@@ -2065,7 +2088,7 @@ async fn two_files_go_at_once_and_a_sessions_unfinished_uploads_hold_300_mb_at_m
 
 #[tokio::test]
 async fn an_upload_left_unfinished_is_listed_until_discarded() {
-    let mut tester = showcase();
+    let (mut tester, _uploads) = uploading();
     tester.start::<ResumableUploadPage>(()).await;
     tester.assert_text("tracked:none", "None.");
     let mut uploader = Uploader::of(&tester, "form:uploads");
@@ -2085,7 +2108,7 @@ async fn an_upload_left_unfinished_is_listed_until_discarded() {
 
 #[tokio::test]
 async fn a_chunk_broken_off_is_sent_again_from_where_the_server_got() {
-    let mut tester = showcase();
+    let (mut tester, _uploads) = uploading();
     tester.start::<ResumableUploadPage>(()).await;
     tester.fire_with("breaking", "change", &[("breaking", "on")]).await;
     let mut uploader = Uploader::of(&tester, "form:uploads");
@@ -3788,47 +3811,83 @@ fn table_head(tester: &Tester, table: &str) -> String {
 }
 
 #[tokio::test]
-async fn the_master_shows_the_users_of_the_country_chosen_in_the_detail_and_all_again() {
+async fn the_master_shows_the_users_of_the_country_selected_in_the_detail_and_all_again() {
     let mut tester = showcase();
     tester.start::<MasterDetailPage>(()).await;
     tester
         .assert_status(StatusCode::OK)
         .assert_text("tables:users_title", "All users")
         .assert_contains("Showing 1 to 10 of 12")
-        .assert_contains("aria-label=\"Show the users in Canada\"");
+        .assert_contains("data-dt-action=\"_antilia-select\"")
+        .assert_not_contains("_antilia-select-page");
     assert_eq!(resident_keys(&tester).len(), 10);
 
+    for (country, title) in [("CA", "Users in Canada"), ("JP", "Users in Japan")] {
+        tester
+            .fire_with(
+                "tables:countries",
+                ACTION_EVENT,
+                &[("action", SELECT_ACTION), ("key", country)],
+            )
+            .await;
+        tester
+            .assert_status(StatusCode::OK)
+            .assert_text("tables:users_title", title);
+        assert_eq!(tester.html().matches(" checked></td>").count(), 1, "one at a time");
+    }
+    let japanese = resident_keys(&tester);
+    let first = format!("tables:users:rows:{}:first_name", japanese[0]);
+    tester.assert_contains(&format!("bails:path=\"{first}\""));
+
     tester
-        .fire_with("tables:countries", ACTION_EVENT, &[("action", "choose"), ("key", "CA")])
+        .fire_with(
+            "tables:countries",
+            ACTION_EVENT,
+            &[("action", DESELECT_ACTION), ("key", "JP")],
+        )
         .await;
+    tester.assert_text("tables:users_title", "All users");
+    assert!(!tester.html().contains(" checked></td>"));
+
+    tester
+        .fire_with(
+            "tables:countries",
+            ACTION_EVENT,
+            &[("action", SELECT_ACTION), ("key", "XX")],
+        )
+        .await;
+    tester.assert_text("tables:users_title", "All users");
+}
+
+#[tokio::test]
+async fn without_javascript_a_countrys_link_selects_it_and_again_none() {
+    let mut tester = showcase();
+    tester.set_javascript(false);
+    tester.start::<MasterDetailPage>(()).await;
+    tester.assert_contains("<noscript><a ");
+    tester.get(&canada_link(&tester)).await;
     tester
         .assert_status(StatusCode::OK)
         .assert_text("tables:users_title", "Users in Canada")
         .assert_contains("aria-pressed=\"true\"");
-    let canadians = resident_keys(&tester);
-    assert_eq!(canadians.len(), 10);
-    let first = format!("tables:users:rows:{}:first_name", canadians[0]);
-    tester.assert_contains(&format!("bails:path=\"{first}\""));
-    assert!(
-        tester
-            .html()
-            .contains(&format!("<tr id=\"bails-tables:users-row-{}\"", canadians[0])),
-        "the first Canadian's row"
-    );
+    assert_eq!(tester.html().matches(" checked></td>").count(), 1);
 
-    tester
-        .fire_with("tables:countries", ACTION_EVENT, &[("action", "choose"), ("key", "CA")])
-        .await;
+    tester.get(&canada_link(&tester)).await;
     tester
         .assert_text("tables:users_title", "All users")
         .assert_not_contains("aria-pressed=\"true\"");
+    assert!(!tester.html().contains(" checked></td>"));
+}
 
-    tester
-        .fire_with("tables:countries", ACTION_EVENT, &[("action", "choose"), ("key", "XX")])
-        .await;
-    tester
-        .assert_updated("tables:countries")
-        .assert_text("tables:users_title", "All users");
+/// The address of the link of Canada's row, which a browser without JavaScript follows.
+fn canada_link(tester: &Tester) -> String {
+    let html = tester.html();
+    let end = html
+        .find("aria-label=\"Show the users in Canada\"")
+        .expect("Canada's link");
+    let link = &html[html[..end].rfind("<a ").expect("a link")..];
+    let href = &link[link.find("href=\"").expect("an address") + 6..];
+    href[..href.find('"').expect("its end")].replace("&amp;", "&")
 }
 
 #[tokio::test]

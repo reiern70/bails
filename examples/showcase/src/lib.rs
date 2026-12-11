@@ -53,6 +53,8 @@ mod users_grid;
 mod validation;
 mod wizard;
 
+use std::path::Path;
+
 use antilia_widgets::rich_text::RichTextFilesExt;
 use antilia_widgets::upload::UploadsExt;
 use antilia_widgets::{WidgetTextsExt, WidgetsExt};
@@ -102,6 +104,11 @@ pub const LANGUAGES: [&str; 4] = ["en", "de", "es", "fr"];
 /// The application in `mode`.
 pub fn app(mode: Mode) -> App {
     builder(mode).build()
+}
+
+/// The application in `mode`, keeping its resumable uploads in `folder`.
+pub fn app_keeping_uploads(mode: Mode, folder: &Path) -> App {
+    builder_keeping_uploads(mode, folder).build()
 }
 
 /// The texts in English, German, Spanish and French.
@@ -319,6 +326,10 @@ pub struct Kept {
 
 /// The application, to be built.
 pub fn builder(mode: Mode) -> AppBuilder {
+    builder_keeping_uploads(mode, &std::env::temp_dir().join("bails-showcase-uploads"))
+}
+
+fn builder_keeping_uploads(mode: Mode, folder: &Path) -> AppBuilder {
     App::builder()
         .mount::<HomePage>("/")
         .mount::<AddressBookPage>("/address-book")
@@ -341,7 +352,7 @@ pub fn builder(mode: Mode) -> AppBuilder {
         .mount::<ResumableUploadPage>("/resumable-upload")
         .uploads(
             "/resumable-uploads",
-            resumable_upload::uploads().expect("the folder of the showcase's uploads"),
+            resumable_upload::uploads(folder).expect("the folder of the showcase's uploads"),
         )
         .body_limit(usize::try_from(resumable_upload::CHUNK_SIZE).unwrap_or(usize::MAX) + 64 * 1024)
         .mount::<ThemeEditorPage>("/theme-editor")
