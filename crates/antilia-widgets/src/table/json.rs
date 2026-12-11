@@ -27,6 +27,16 @@ pub const ROWS_CALL: &str = "antilia-table-rows";
 /// The most rows the module asks for at once.
 pub const MOST_ROWS_ASKED: u64 = 1000;
 
+/// The longest text of the rows the module takes in a call of [`ROWS_CALL`], in characters: a longer one has it fetch
+/// them instead.
+pub const ANSWER_MOST: usize = 4_000_000;
+
+/// The field Bails' glue adds to the recount of a table: how many rows it shows.
+pub(super) const SHOWN_FIELD: &str = "shown";
+
+/// The field Bails' glue adds to the recount of a table: `1` while it has its row that loads more of them.
+pub(super) const MORE_FIELD: &str = "more";
+
 /// The table's resource the module fetches its rows from.
 pub(super) const ROWS_RESOURCE: &str = "rows";
 
@@ -133,18 +143,29 @@ impl<P: DataProvider + 'static> From<JsonRows<P>> for Json<P::Row, P::Filter> {
 }
 
 impl<R, F> Json<R, F> {
-    /// The rows `filter` keeps from `first`, `count` of them at most, in `sort`, how many it keeps, and the footer's
-    /// data, when the rows have a footer.
+    /// The rows `filter` keeps from `first`, `count` of them at most, in `sort`, before the `end`th, how many it keeps,
+    /// and the footer's data, when the rows have a footer.
     pub(super) fn window<'a>(
         &'a self,
         first: u64,
         count: u64,
+        end: u64,
         sort: Option<&'a Sort>,
         filter: &'a F,
         cx: &'a PageContext<'a>,
     ) -> BoxFuture<'a, Result<Window<R>>> {
         self.reader
-            .window(first, count, sort, filter, self.footer.as_deref(), cx)
+            .window(first, count, end, sort, filter, self.footer.as_deref(), cx)
+    }
+
+    /// How many rows the module may show of the `count` the filter keeps: as many, but for an infinite table, whose
+    /// list ends at its reading's most.
+    pub(super) fn listed(&self, count: u64) -> u64 {
+        if self.reading.infinite {
+            count.min(self.reading.most)
+        } else {
+            count
+        }
     }
 
     /// The attributes of the row template's element: the URL of the rows, the first and how many of them a page shows,
@@ -174,6 +195,22 @@ impl<R, F> Json<R, F> {
 /// The rows of a window, how many the filter keeps, and the footer's data.
 pub(super) type Window<R> = (Vec<R>, u64, Option<Value>);
 
+/// The call of [`ROWS_CALL`] that gives the table of the markup id `id` what `given` holds under `name`, `answer` or
+/// `row`; or, when its text is longer than [`ANSWER_MOST`], the call that has the module fetch the rows instead.
+pub(super) fn rows_call(id: &str, given: Option<(&str, Value)>) -> Value {
+    let mut call = json!({ "id": id });
+    if let Some((name, value)) = given.filter(|(_, value)| fits(value)) {
+        call[name] = value;
+    }
+    call
+}
+
+/// Whether the module takes `value` in a call: its text, in bytes, is no longer than [`ANSWER_MOST`], which counts
+/// characters.
+pub(super) fn fits(value: &impl serde::Serialize) -> bool {
+    serde_json::to_string(value).is_ok_and(|text| text.len() <= ANSWER_MOST)
+}
+
 /// Reads a footer's data.
 trait FooterOf<F>: Send + Sync {
     fn footer<'a>(&'a self, filter: &'a F, count: u64, cx: &'a PageContext<'a>) -> BoxFuture<'a, Result<Value>>;
@@ -187,10 +224,12 @@ impl<F, T: Footer<F>> FooterOf<F> for T {
 
 /// Reads a window of the rows of a provider.
 trait ReadWindow<R, F>: Send + Sync {
+    #[allow(clippy::too_many_arguments)]
     fn window<'a>(
         &'a self,
         first: u64,
         count: u64,
+        end: u64,
         sort: Option<&'a Sort>,
         filter: &'a F,
         footer: Option<&'a dyn FooterOf<F>>,
@@ -203,6 +242,7 @@ impl<P: DataProvider> ReadWindow<P::Row, P::Filter> for P {
         &'a self,
         first: u64,
         count: u64,
+        end: u64,
         sort: Option<&'a Sort>,
         filter: &'a P::Filter,
         footer: Option<&'a dyn FooterOf<P::Filter>>,
@@ -214,9 +254,11 @@ impl<P: DataProvider> ReadWindow<P::Row, P::Filter> for P {
                 Some(footer) => Some(footer.footer(filter, total, cx).await?),
                 None => None,
             };
-            if total == 0 || first >= total {
+            let end = end.min(total);
+            if first >= end {
                 return Ok((Vec::new(), total, footer));
             }
+            let count = count.min(end - first);
             let mut rows = self.rows(&Query::new(first, count, sort, filter), cx).await?;
             rows.truncate(usize::try_from(count).unwrap_or(usize::MAX));
             Ok((rows, total, footer))
@@ -1037,6 +1079,18 @@ mod tests {
             ),
             "<td class=\"n\" data-dt-field=\"count\">900</td><td></td>"
         );
+    }
+
+    #[test]
+    fn rows_longer_than_the_module_takes_in_a_call_are_fetched_instead() {
+        let row = json!({ "key": "1", "data": { "name": "Ana" } });
+        assert_eq!(
+            rows_call("t", Some(("row", row.clone()))),
+            json!({ "id": "t", "row": row })
+        );
+        let long = json!({ "key": "1", "data": { "name": "a".repeat(ANSWER_MOST) } });
+        assert_eq!(rows_call("t", Some(("row", long))), json!({ "id": "t" }));
+        assert_eq!(rows_call("t", None), json!({ "id": "t" }));
     }
 
     #[test]

@@ -6,12 +6,13 @@
 //! server scrolls back into sight by its id.
 
 use antilia_widgets::table::{
-    AntiliaTable, Column, Confirmation, Footer, JsonRows, Reading, Resizing, RowActions, Selection, TableData,
-    TableState,
+    AntiliaTable, Column, Confirmation, Footer, JsonRows, Reading, Resizing, RowActions, RowsPush, Selection,
+    TableData, TableState,
 };
 use antilia_widgets::{WidgetTextsExt, WidgetsExt, fields};
 use axum::Router;
 use bails::data::{DataProvider, Query, Sort, SortOrder};
+use bails::push::Audience;
 use bails::table::TableTextsExt;
 use bails::{App, Component, DataPage, InState, Keyed, Loaded, Mode, PageContext, Texts, lens, template};
 use bails_axum::RouterExt;
@@ -751,5 +752,117 @@ async fn the_module_fills_the_json_rows_it_fetches_and_tells_when_they_fail_to_l
         Vec::<String>::new(),
         "{html}"
     );
+    browser.close().await;
+}
+
+/// The contract's table of JSON rows, infinite, three rows at a time up to nine, whose rows pushes to `people` update
+/// (#660).
+struct JsonInfinitePage;
+
+impl DataPage for JsonInfinitePage {
+    type Params = ();
+    type State = Shown;
+    type Data = Shows;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> bails::Result<Shown> {
+        Ok(Shown::default())
+    }
+
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> bails::Result<Shows> {
+        let people = JsonInfinitePage::reading().load(&People, &shown.people, cx).await?;
+        Ok(Shows { people })
+    }
+
+    fn build(_page: &Loaded<Shown, Shows>) -> Box<dyn Component<Loaded<Shown, Shows>>> {
+        Box::new(TableJsonView {
+            people: AntiliaTable::new(InState(lens!(Shown => people)), |page: &Loaded<Shown, Shows>| {
+                &page.data().people
+            })
+            .selection(Selection::Many)
+            .json_rows(JsonRows::new(JsonInfinitePage::reading(), People))
+            .pushed_rows("people")
+            .columns(table_json_view::People {
+                name: Column::new(fields!(Person: name)).sortable("name"),
+                number: Column::new(fields!(Person: id)),
+                greet: Column::new(fields!(Person: name)),
+            })
+            .action("greet", |_: &mut Loaded<Shown, Shows>, _: &Person, _| {}),
+        })
+    }
+}
+
+impl JsonInfinitePage {
+    fn reading() -> Reading {
+        Reading::new().per_page(3).sortable(["name"]).infinite().most(9)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn an_infinite_table_of_json_rows_loads_them_as_they_come_into_sight_and_takes_pushed_rows_in_place() {
+    let texts = Texts::builder()
+        .add("en", TEXTS)
+        .widget_texts(&["en"])
+        .table_texts(&["en"])
+        .build()
+        .expect("the texts read");
+    let app = App::builder()
+        .mount::<JsonInfinitePage>("/people")
+        .texts(texts)
+        .widgets()
+        .mode(Mode::Development)
+        .build();
+    let server = bails_browser_tests::Server::start(Router::new().bails(app.clone())).await;
+    let browser = Browser::launch().await;
+
+    // The last row comes into sight at once: the module loads the next rows until the list ends at nine.
+    let tab = browser.open(&server.url("/people")).await;
+    tab.wait_for("window.Bails !== undefined").await;
+    tab.wait_for(&format!(
+        "{KEYS}.length === 9 && document.querySelector('#bails-people tr.ant-data-table-more') === null"
+    ))
+    .await;
+    assert_eq!(
+        tab.eval::<Vec<String>>(&cells("number")).await,
+        ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
+    );
+
+    // The page's state follows them: the server shows the nine rows again, which the module need not fetch.
+    tab.run(
+        "document.getElementById('bails-people').dataset.kept = 'yes'; window.fetched = 0; \
+         const fetching = window.fetch; window.fetch = (...args) => { \
+         if (!String(args[0]).includes('?e=')) window.fetched++; return fetching(...args); }",
+    )
+    .await;
+    tab.click("#bails-people tbody tr[data-key=\"8\"] input.ant-data-table-select")
+        .await;
+    tab.wait_for(&format!(
+        "{KEYS}.length === 9 && document.getElementById('bails-people').dataset.kept === undefined \
+         && document.querySelector('#bails-people tbody tr[data-key=\"8\"]').classList.contains('selected')"
+    ))
+    .await;
+    assert_eq!(tab.eval::<u32>("window.fetched").await, 0);
+
+    // A push of a row shown has the module write that row again, and the table stays.
+    tab.run(
+        "window.row = document.querySelector('#bails-people tbody tr[data-key=\"2\"]'); \
+         document.getElementById('bails-people').dataset.kept = 'yes'",
+    )
+    .await;
+    server.wait_for_connections(1).await;
+    app.pusher()
+        .send(Audience::topic("people"), RowsPush::changed([2]).fire("people"));
+    tab.wait_for(
+        "document.querySelector('#bails-people tbody tr[data-key=\"2\"]') !== window.row \
+         && document.querySelector('#bails-people tbody tr[data-key=\"2\"] td.name').textContent === 'Person 074'",
+    )
+    .await;
+    assert_eq!(
+        tab.eval::<String>("document.getElementById('bails-people').dataset.kept ?? ''")
+            .await,
+        "yes",
+        "the table is not rendered again"
+    );
+    assert_eq!(tab.eval::<Vec<String>>(KEYS).await.len(), 9);
     browser.close().await;
 }

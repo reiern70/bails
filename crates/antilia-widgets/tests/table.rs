@@ -17,11 +17,12 @@ use std::task::Poll;
 
 use antilia_widgets::table::{
     ACTION_EVENT, AntiliaTable, BodyHeight, CANCEL_ACTION, CONFIRM_ACTION, Column, Confirmation, Footer, JsonRows,
-    PLUS, Place, RECOUNT_ACTION, ROWS_PER_PAGE_ACTION, Reading, RowActions, Selection, TableData, TableState,
-    ToolbarAction, link_event,
+    PLUS, Place, RECOUNT_ACTION, ROWS_CALL, ROWS_PER_PAGE_ACTION, Reading, RowActions, Selection, TableData,
+    TableState, ToolbarAction, link_event, row_again, rows_again,
 };
 use antilia_widgets::{WidgetTextsExt, fields};
 use bails::data::{DataProvider, Query, Sort, SortOrder};
+use bails::push::PUSH_EVENT;
 use bails::table::{DataTable, PropertyColumn, TableRows, TableTextsExt};
 use bails::{
     App, Args, Body, Component, ComponentExt, DataPage, Error, ErrorKind, EventContext, InState, Keyed, Label, Link,
@@ -1897,6 +1898,7 @@ fn json_tester() -> Tester {
     let app = App::builder()
         .mount::<JsonPage<false>>("/people")
         .mount::<JsonPage<true>>("/loading")
+        .mount::<JsonInfinitePage>("/infinite")
         .texts(texts)
         .mode(Mode::Development)
         .build();
@@ -2169,6 +2171,214 @@ async fn a_recount_renders_the_table_again_with_what_it_reads_now() {
     tester.reload().await;
     tester.assert_contains("data-dt-first=\"3\"");
     tester.assert_contains("Showing 4 to 6 of 900");
+}
+
+/// An infinite table of JSON rows, three at a time up to nine, of the topic `people`, whose action `greet` gives the
+/// module its row again, renamed, and whose toolbar's `add` gives it the first two rows inline.
+struct JsonInfinitePage;
+
+impl DataPage for JsonInfinitePage {
+    type Params = ();
+    type State = Shown;
+    type Data = Data;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shown> {
+        Ok(shown())
+    }
+
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> Result<Data> {
+        three(shown, cx, true).await
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        let reading = Reading::new().per_page(3).sortable(["name"]).infinite().most(9);
+        let table = table()
+            .selection(Selection::Many)
+            .json_rows(JsonRows::new(reading, People))
+            .pushed_rows("people")
+            .columns(people_json_view::People {
+                name: Column::new(fields!(Person: name)).sortable("name"),
+                number: Column::new(fields!(Person: id)),
+                greet: Column::new(fields!(Person: name)),
+            })
+            .action("greet", |_: &mut View, person: &Person, cx| {
+                let renamed = Person {
+                    name: "Greeted".to_owned(),
+                    ..person.clone()
+                };
+                row_again(cx, "people", renamed).expect("the table's path");
+            })
+            .toolbar_action(ToolbarAction::new("add", "add", PLUS), |page: &mut View, cx| {
+                let first = page.data().people.rows()[..2].to_vec();
+                rows_again(cx, "people", first, 2).expect("the table's path");
+            });
+        Box::new(PeopleJsonView { people: table })
+    }
+}
+
+/// Sends the table the recount of its module, which shows `shown` rows, and its row that loads more when `more`.
+async fn recount(tester: &mut Tester, shown: &str, more: &str) {
+    tester
+        .fire_with(
+            "people",
+            ACTION_EVENT,
+            &[("action", RECOUNT_ACTION), ("shown", shown), ("more", more)],
+        )
+        .await;
+}
+
+/// Whether the last answer rendered the table again.
+fn rendered(tester: &Tester) -> bool {
+    tester
+        .ajax_answer()
+        .is_some_and(|answer| answer.updates.iter().any(|update| update.id == "bails-people"))
+}
+
+/// The arguments of the calls of the module's `antilia-table-rows` the last answer makes.
+fn rows_calls(tester: &Tester) -> Vec<serde_json::Value> {
+    tester
+        .calls()
+        .into_iter()
+        .inspect(|call| assert_eq!(call.name, ROWS_CALL))
+        .flat_map(|call| call.args)
+        .collect()
+}
+
+#[tokio::test]
+async fn an_infinite_table_of_json_rows_keeps_in_its_state_the_rows_its_module_loads() {
+    let schema = markup_contract::schema::schema("data-table", "rows.schema.json");
+    let mut tester = json_tester();
+    tester.start::<JsonInfinitePage>(()).await;
+    tester
+        .assert_contains("data-dt-first=\"0\" data-dt-count=\"3\" data-dt-item-count=\"9\"")
+        .assert_contains("<tr class=\"ant-data-table-more\"><td colspan=\"4\"><a href=\"")
+        .assert_contains("data-dt-action=\"_antilia-more\">Show more</a></td></tr></tbody>");
+    assert_eq!(keys(&tester), [1, 2, 3]);
+
+    let answer: serde_json::Value = json_rows(&mut tester, "first=3&count=3").await.json();
+    assert_eq!(
+        markup_contract::schema::check(&schema, "answer", &answer),
+        Vec::<String>::new()
+    );
+    assert_eq!(answered(&answer).iter().map(|row| row.1).collect::<Vec<_>>(), [4, 5, 6]);
+    assert_eq!((&answer["itemCount"], &answer["currentPage"]), (&json!(9), &json!(0)));
+    let answer: serde_json::Value = json_rows(&mut tester, "first=6&count=100").await.json();
+    assert_eq!(answered(&answer).len(), 3, "the list ends at its most");
+    let answer: serde_json::Value = json_rows(&mut tester, "first=9&count=3").await.json();
+    assert_eq!((answered(&answer).len(), &answer["itemCount"]), (0, &json!(9)));
+
+    recount(&mut tester, "6", "1").await;
+    tester.assert_status(StatusCode::OK);
+    assert!(!rendered(&tester), "the rows the module loaded stay");
+    tester.reload().await;
+    assert_eq!(keys(&tester), [1, 2, 3, 4, 5, 6]);
+    tester.assert_contains("ant-data-table-more");
+
+    recount(&mut tester, "9", "0").await;
+    assert!(!rendered(&tester));
+    tester.reload().await;
+    assert_eq!(keys(&tester).len(), 9);
+    tester.assert_not_contains("ant-data-table-more");
+
+    recount(&mut tester, "4", "1").await;
+    assert!(rendered(&tester), "the module shows other rows than the table would");
+    assert_eq!(keys(&tester), [1, 2, 3, 4, 5, 6]);
+    recount(&mut tester, "6", "0").await;
+    assert!(rendered(&tester), "the module lost its last row");
+    tester
+        .fire_with("people", ACTION_EVENT, &[("action", RECOUNT_ACTION)])
+        .await;
+    assert!(
+        rendered(&tester),
+        "a recount that tells nothing renders the table again"
+    );
+
+    for shown in ["x", "-1", "1234567890123456", ""] {
+        let mut tester = json_tester();
+        tester.start::<JsonInfinitePage>(()).await;
+        recount(&mut tester, shown, "1").await;
+        tester.assert_status(StatusCode::BAD_REQUEST);
+    }
+}
+
+#[tokio::test]
+async fn a_push_gives_a_table_of_json_rows_the_rows_that_changed_without_rendering_it() {
+    let mut tester = json_tester();
+    tester.start::<JsonInfinitePage>(()).await;
+    let push = |data: &'static str| [("topic", "people"), ("data", data)];
+
+    tester
+        .fire_with("people", PUSH_EVENT, &push(r#"{"changed":["2","7"]}"#))
+        .await;
+    assert!(!rendered(&tester));
+    assert_eq!(
+        rows_calls(&tester),
+        [json!({ "id": "bails-people", "row": {
+            "key": "2", "number": 2, "selected": false, "data": { "id": 2, "name": "Person 074" } } })]
+    );
+
+    tester
+        .fire_with("people", PUSH_EVENT, &push(r#"{"changed":["7"]}"#))
+        .await;
+    assert_eq!(rows_calls(&tester), Vec::<serde_json::Value>::new(), "a row not shown");
+
+    tester.fire_with("people", PUSH_EVENT, &push(r#""refresh""#)).await;
+    assert_eq!(rows_calls(&tester), [json!({ "id": "bails-people" })]);
+
+    tester
+        .fire_with("people", PUSH_EVENT, &push(r#"{"order":["3","1","2"]}"#))
+        .await;
+    assert!(!rendered(&tester));
+    let calls = rows_calls(&tester);
+    assert_eq!(calls.len(), 1);
+    assert_eq!(
+        answered(&calls[0]["answer"]),
+        [
+            ("3".to_owned(), 1, "Person 111".to_owned()),
+            ("1".to_owned(), 2, "Person 037".to_owned()),
+            ("2".to_owned(), 3, "Person 074".to_owned()),
+        ]
+    );
+    assert_eq!(
+        (&calls[0]["answer"]["itemCount"], &calls[0]["answer"]["currentPage"]),
+        (&json!(9), &json!(0))
+    );
+
+    tester
+        .fire_with("people", PUSH_EVENT, &push(r#"{"changed":["1"]}"#))
+        .await;
+    assert_eq!(
+        rows_calls(&tester)[0]["row"]["number"],
+        json!(2),
+        "numbered in the order pushed"
+    );
+}
+
+#[tokio::test]
+async fn a_handler_gives_a_table_of_json_rows_a_row_again_or_its_rows_inline() {
+    let mut tester = json_tester();
+    tester.start::<JsonInfinitePage>(()).await;
+    act(&mut tester, "_antilia-select", "2").await;
+
+    act(&mut tester, "greet", "2").await;
+    tester.assert_status(StatusCode::OK);
+    assert_eq!(
+        rows_calls(&tester),
+        [json!({ "id": "bails-people", "row": {
+            "key": "2", "number": 2, "selected": true, "data": { "id": 2, "name": "Greeted" } } })]
+    );
+
+    act(&mut tester, "add", "").await;
+    let calls = rows_calls(&tester);
+    assert_eq!(calls.len(), 1);
+    assert_eq!(
+        answered(&calls[0]["answer"]),
+        [
+            ("1".to_owned(), 1, "Person 037".to_owned()),
+            ("2".to_owned(), 2, "Person 074".to_owned()),
+        ]
+    );
+    assert_eq!(calls[0]["answer"]["itemCount"], json!(2));
 }
 
 #[tokio::test]
