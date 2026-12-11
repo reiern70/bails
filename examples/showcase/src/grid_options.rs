@@ -55,6 +55,17 @@ where
     GridOptionsPanel {
         navigation: choice(setting(lens!(GridOptions => navigation)), PLACES.to_vec(), place)
             .on_update("change", redrawn::<S, D>),
+        infinite: choice(
+            setting(lens!(GridOptions => infinite)),
+            vec![false, true],
+            |infinite: &bool| {
+                if *infinite { "infinite-on" } else { "infinite-off" }
+            },
+        )
+        .on_update("change", |page: &mut Loaded<S, D>, cx: &mut EventContext<'_>| {
+            page.table_mut().set_page(0);
+            cx.add(S::GRID);
+        }),
         selection: choice(
             setting(lens!(GridOptions => selection)),
             SELECTIONS.to_vec(),

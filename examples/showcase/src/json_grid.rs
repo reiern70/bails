@@ -76,6 +76,9 @@ pub struct JsonGrid {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GridOptions {
     pub navigation: Place,
+    /// Whether the rows grow in one list as its end shows, instead of a page at a time.
+    #[serde(default)]
+    pub infinite: bool,
     pub selection: Selection,
     /// Whether the navigation says how many users are selected.
     pub count: bool,
@@ -139,6 +142,7 @@ impl Default for GridOptions {
     fn default() -> Self {
         Self {
             navigation: Place::Top,
+            infinite: false,
             selection: Selection::Many,
             count: true,
             clear: false,
@@ -157,6 +161,12 @@ impl GridOptions {
     /// A column's share of the grid's width: `value` when the columns share it by proportions, else none.
     pub fn share(&self, value: f64) -> f64 {
         if self.proportions { value } else { 0.0 }
+    }
+
+    /// How the grid's rows are read.
+    pub fn reading(&self) -> Reading {
+        let reading = Reading::new().per_page(PER_PAGE).sortable(SORTABLE);
+        if self.infinite { reading.infinite() } else { reading }
     }
 
     /// The body's height, if it has one of its own.
@@ -254,9 +264,9 @@ impl DataPage for JsonGridPage {
 
     async fn load(grid: &JsonGrid, cx: &PageContext<'_>) -> Result<Shown> {
         Ok(Shown {
-            users: Reading::new()
-                .per_page(PER_PAGE)
-                .sortable(SORTABLE)
+            users: grid
+                .options
+                .reading()
                 .load_with_footer(&UserRecords::shared(), grid.users.table(), &UsersFooter, cx)
                 .await?,
         })
