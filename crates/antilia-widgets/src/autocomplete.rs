@@ -22,7 +22,11 @@
 //! - in a `<template>`, the parts the module copies: an option, the mark of a match and a chip.
 //!
 //! The texts are the widgets' (`antilia-autocomplete-…`, #89); [`configure`](Autocomplete::configure) changes them,
-//! and from how many characters on it asks for choices, through the [`AutocompleteOptions`].
+//! from how many characters on it asks for choices and how many the box takes, through the [`AutocompleteOptions`].
+//!
+//! The box to type in takes the text-field attributes of the template's `<input>`, its own or a `bails:message-…`:
+//! `spellcheck`, off unless the template says it, `autocapitalize`, `autocorrect`, `inputmode`, `enterkeyhint`,
+//! `title`, `aria-label`, `aria-describedby` and `aria-errormessage`; the auto-complete writes its others itself.
 //!
 //! # In the browser
 //!
@@ -48,7 +52,9 @@
 //!
 //! What was typed, without its control characters and trimmed, is what the provider searches. Shorter than the
 //! auto-complete's minimum, one character unless [`AutocompleteOptions::min_length`] says another, it finds nothing,
-//! and the provider is not asked; longer than [`MAX_TERM`] characters, it is refused as a bad request. The answer is
+//! and the provider is not asked; a minimum of 0 asks it for the empty text, as the box, empty, opens its list. Longer
+//! than the most the box takes, [`MAX_TERM`] characters unless [`AutocompleteOptions::max_length`] says fewer, it is
+//! refused as a bad request. The answer is
 //! JSON (`application/json`, `nosniff`), which no cache keeps (`no-store`), of at most
 //! [`max_choices`](Autocomplete::max_choices) choices, whatever the provider found.
 
@@ -115,20 +121,61 @@ pub(crate) fn styles(head: &mut Head<'_>) {
     }
 }
 
-/// The fewest characters of what was typed `options` ask for choices from: their minimum, at least one.
+/// The fewest characters of what was typed `options` ask for choices from: their minimum, 1 unless they say another.
 fn min_length(options: &AutocompleteOptions) -> u32 {
-    options.min_length.unwrap_or(1).max(1)
+    options.min_length.unwrap_or(1)
+}
+
+/// The most characters the box to type in takes as `options` say: their most, [`MAX_TERM`] for none, 0 or more.
+fn max_length(options: &AutocompleteOptions) -> usize {
+    match options.max_length {
+        Some(most) if most > 0 => usize::try_from(most).map_or(MAX_TERM, |most| most.min(MAX_TERM)),
+        _ => MAX_TERM,
+    }
+}
+
+/// The text-field attributes of the template's `<input>` the box to type in takes; see the [module](self).
+const TEXT_ATTRIBUTES: [&str; 9] = [
+    "spellcheck",
+    "autocapitalize",
+    "autocorrect",
+    "inputmode",
+    "enterkeyhint",
+    "title",
+    "aria-label",
+    "aria-describedby",
+    "aria-errormessage",
+];
+
+/// The [`TEXT_ATTRIBUTES`] of `markup`'s element, each with its value or its text, in that order.
+fn text_attributes(markup: &Markup, cx: &RenderContext<'_>) -> Result<Vec<(&'static str, String)>> {
+    let Some(element) = markup.element() else {
+        return Ok(Vec::new());
+    };
+    let mut found = Vec::new();
+    for name in TEXT_ATTRIBUTES {
+        if let Some(value) = element.attribute(name) {
+            found.push((name, value.to_owned()));
+        } else if let Some(message) = element
+            .messages()
+            .iter()
+            .find(|message| message.name().eq_ignore_ascii_case(name))
+        {
+            found.push((name, cx.text(message.message().key())?));
+        }
+    }
+    Ok(found)
 }
 
 /// What was typed, `sent`, as the provider searches it: without its control characters, and trimmed; refused as a bad
-/// request when it is longer than [`MAX_TERM`] characters.
-fn term(sent: &str) -> Result<String> {
+/// request when it is longer than `most` characters.
+fn term(sent: &str, most: usize) -> Result<String> {
     let term: String = sent.chars().filter(|c| !c.is_control()).collect();
     let term = term.trim();
-    if term.chars().count() > MAX_TERM {
+    if term.chars().count() > most {
         return Err(Error::new(
             ErrorKind::BadRequest,
-            format!("an auto-complete searches at most {MAX_TERM} characters"),
+            format!("this auto-complete searches at most {most} characters"),
         ));
     }
     Ok(term.to_owned())
@@ -157,9 +204,14 @@ pub struct AutocompleteOptions {
     /// The choices chosen, with their labels.
     #[serde(default)]
     pub chosen: Vec<ChoiceItem>,
-    /// The number of characters typed from which on the choices are asked for; 1 when `None`.
+    /// The number of characters typed from which on the choices are asked for; 1 when `None`, and 0 lists them for
+    /// the empty box, as it gets the focus or ArrowDown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_length: Option<u32>,
+    /// The most characters the box to type in takes, its `maxlength`: the resource refuses a longer text. [`MAX_TERM`]
+    /// when `None` or 0, and never more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_length: Option<u32>,
     /// Whether the parts of the labels that match what was typed are marked.
     #[serde(default)]
     pub highlight_match: bool,
@@ -254,6 +306,8 @@ struct Choices<P> {
     /// The most choices an auto-complete of several takes.
     max_values: usize,
     required: bool,
+    /// Whether a choice sends the form.
+    submit: bool,
     configure: Configure<AutocompleteOptions>,
 }
 
@@ -264,6 +318,7 @@ impl<P> Choices<P> {
             max: 20,
             max_values: DEFAULT_MAX_VALUES,
             required: false,
+            submit: false,
             configure: None,
         }
     }
@@ -292,6 +347,7 @@ impl<P> Choices<P> {
             multiple,
             chosen,
             min_length: None,
+            max_length: None,
             highlight_match: true,
             placeholder: Some(cx.text("antilia-autocomplete-placeholder")?),
             no_match: Some(cx.text("antilia-autocomplete-no-match")?),
@@ -311,14 +367,15 @@ impl<P> Choices<P> {
             .map(|item| item.id.as_str())
             .collect::<Vec<_>>()
             .join(", ");
-        let min_length = min_length(&options);
         let drawing = Drawing {
             name,
             value,
             required: self.required,
             multiple,
+            min_length: min_length(&options),
+            max_length: max_length(&options),
             source: Source::Resource(options.url),
-            min_length,
+            submit: self.submit,
             max: self.max,
             max_values: multiple.then_some(self.max_values),
             highlight: options.highlight_match,
@@ -384,8 +441,9 @@ impl<P> Choices<P> {
                     format!("an auto-complete has no resource `{name}`, only `{CHOICES}`"),
                 ));
             }
-            let term = term(params.get(TERM).unwrap_or_default())?;
-            let items: Vec<ChoiceItem> = if term.chars().count() < self.min_length() {
+            let options = self.options();
+            let term = term(params.get(TERM).unwrap_or_default(), max_length(&options))?;
+            let items: Vec<ChoiceItem> = if term.chars().count() < min_length(&options) as usize {
                 Vec::new()
             } else {
                 let page = cx.page_context();
@@ -399,13 +457,13 @@ impl<P> Choices<P> {
         })
     }
 
-    /// The fewest characters of what was typed the provider searches: the options' minimum, at least one.
-    fn min_length(&self) -> usize {
+    /// The options as [`configure`](Autocomplete::configure) changes the defaults: those of the resource's search.
+    fn options(&self) -> AutocompleteOptions {
         let mut options = AutocompleteOptions::default();
         if let Some(configure) = &self.configure {
             configure(&mut options);
         }
-        min_length(&options) as usize
+        options
     }
 
     /// The choices of the keys `input` sends, each looked up by the provider; `not-a-choice` for a key of none.
@@ -460,6 +518,10 @@ pub(crate) struct Drawing {
     pub(crate) source: Source,
     /// The fewest characters typed the list shows choices from, 0 for all of them as the box gets the focus.
     pub(crate) min_length: u32,
+    /// The most characters the box to type in takes.
+    pub(crate) max_length: usize,
+    /// Whether a choice sends the form.
+    pub(crate) submit: bool,
     /// The most choices the list shows.
     pub(crate) max: usize,
     /// The most choices the field takes, if the server refuses more.
@@ -483,6 +545,7 @@ pub(crate) fn draw(markup: &Markup, drawing: &Drawing, cx: &mut RenderContext<'_
         .markup_id(markup)
         .ok_or_else(|| Error::new(ErrorKind::Internal, format!("{} writes no element", markup.location())))?;
     let enabled = cx.is_enabled();
+    let text_attributes = text_attributes(markup, cx)?;
 
     let mut class = look.classes(&[Part::AUTOCOMPLETE]);
     if drawing.multiple {
@@ -523,6 +586,9 @@ pub(crate) fn draw(markup: &Markup, drawing: &Drawing, cx: &mut RenderContext<'_
     if drawing.highlight {
         cx.set_flag("data-highlight");
     }
+    if drawing.submit {
+        cx.set_flag("data-submit");
+    }
     cx.open_tag(&WRAPPER);
 
     let control = Control {
@@ -539,6 +605,7 @@ pub(crate) fn draw(markup: &Markup, drawing: &Drawing, cx: &mut RenderContext<'_
         id: &format!("{id}-control"),
         look: &look,
         drawing,
+        text_attributes: &text_attributes,
         enabled,
         invalid: cx.is_invalid(),
     };
@@ -554,6 +621,8 @@ struct Drawn<'a> {
     id: &'a str,
     look: &'a Look,
     drawing: &'a Drawing,
+    /// The text-field attributes of the template's `<input>`, which the box to type in takes.
+    text_attributes: &'a [(&'static str, String)],
     enabled: bool,
     invalid: bool,
 }
@@ -588,17 +657,20 @@ impl Drawn<'_> {
         out.markup("</span><input");
         out.attribute("class", &self.classes(&[Part::AUTOCOMPLETE_TEXT]));
         out.attribute("id", &format!("{}-text", self.id));
-        out.markup(
-            " type=\"text\" autocomplete=\"off\" spellcheck=\"false\" role=\"combobox\" \
-             aria-autocomplete=\"list\" aria-expanded=\"false\"",
-        );
+        out.markup(" type=\"text\" autocomplete=\"off\"");
+        let spellcheck = self.text_attributes.iter().find(|(name, _)| *name == "spellcheck");
+        out.attribute("spellcheck", spellcheck.map_or("false", |(_, value)| value.as_str()));
+        out.markup(" role=\"combobox\" aria-autocomplete=\"list\" aria-expanded=\"false\"");
         out.attribute("aria-controls", &format!("{}-list", self.id));
-        out.attribute("maxlength", &MAX_TERM.to_string());
+        out.attribute("maxlength", &self.drawing.max_length.to_string());
         if self.drawing.required {
             out.markup(" aria-required=\"true\"");
         }
         if self.invalid {
             out.markup(" aria-invalid=\"true\"");
+        }
+        for (name, value) in self.text_attributes.iter().filter(|(name, _)| *name != "spellcheck") {
+            out.attribute(name, value);
         }
         let placeholder = if chosen.is_empty() {
             self.drawing.placeholder.as_str()
@@ -732,6 +804,13 @@ impl<L, P> Autocomplete<L, P> {
         self
     }
 
+    /// The same auto-complete, whose choice sends its form, as Enter in one of its fields does: by the form's first
+    /// submit button, unless it is disabled, else as the form itself.
+    pub fn submit_on_choose(mut self) -> Self {
+        self.choices.submit = true;
+        self
+    }
+
     /// The same auto-complete, whose options `configure` changes once they hold the URL, the choices chosen and the
     /// texts: from how many characters on it asks for choices, another placeholder.
     pub fn configure(mut self, configure: impl Fn(&mut AutocompleteOptions) + Send + Sync + 'static) -> Self {
@@ -828,6 +907,13 @@ impl<L, P> MultiAutocomplete<L, P> {
         self
     }
 
+    /// The same auto-complete, whose choice sends its form, as Enter in one of its fields does: by the form's first
+    /// submit button, unless it is disabled, else as the form itself.
+    pub fn submit_on_choose(mut self) -> Self {
+        self.choices.submit = true;
+        self
+    }
+
     /// The same auto-complete, which takes at most `most` choices, [`DEFAULT_MAX_VALUES`] unless this says another
     /// number: the field refuses more with `antilia-autocomplete-too-many`, and the browser adds no more.
     pub fn max_values(mut self, most: usize) -> Self {
@@ -908,26 +994,40 @@ mod tests {
 
     #[test]
     fn what_was_typed_loses_its_control_characters_and_its_spaces_around() {
-        assert_eq!(term("  An\u{0}a\t\n ").unwrap(), "Ana");
-        assert_eq!(term("").unwrap(), "");
+        assert_eq!(term("  An\u{0}a\t\n ", MAX_TERM).unwrap(), "Ana");
+        assert_eq!(term("", MAX_TERM).unwrap(), "");
     }
 
     #[test]
     fn what_was_typed_is_counted_in_characters() {
         let most = "é".repeat(MAX_TERM);
-        assert_eq!(term(&most).unwrap(), most);
-        assert_eq!(term(&format!(" {most}\u{7} ")).unwrap(), most);
-        let error = term(&format!("{most}é")).unwrap_err();
+        assert_eq!(term(&most, MAX_TERM).unwrap(), most);
+        assert_eq!(term(&format!(" {most}\u{7} "), MAX_TERM).unwrap(), most);
+        let error = term(&format!("{most}é"), MAX_TERM).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::BadRequest);
+        assert_eq!(term(" Ana ", 3).unwrap(), "Ana");
+        assert_eq!(term("Anaé", 3).unwrap_err().kind(), ErrorKind::BadRequest);
     }
 
     #[test]
-    fn the_minimum_is_one_character_at_least() {
+    fn the_minimum_is_one_character_unless_the_options_say_another() {
         let mut options = AutocompleteOptions::default();
         assert_eq!(min_length(&options), 1);
         options.min_length = Some(0);
-        assert_eq!(min_length(&options), 1);
+        assert_eq!(min_length(&options), 0);
         options.min_length = Some(3);
         assert_eq!(min_length(&options), 3);
+    }
+
+    #[test]
+    fn the_most_is_that_of_the_resource_unless_the_options_say_fewer() {
+        let mut options = AutocompleteOptions::default();
+        assert_eq!(max_length(&options), MAX_TERM);
+        options.max_length = Some(0);
+        assert_eq!(max_length(&options), MAX_TERM);
+        options.max_length = Some(40);
+        assert_eq!(max_length(&options), 40);
+        options.max_length = Some(u32::MAX);
+        assert_eq!(max_length(&options), MAX_TERM);
     }
 }
