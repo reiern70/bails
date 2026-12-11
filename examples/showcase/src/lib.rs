@@ -47,6 +47,7 @@ mod tree_grid;
 mod tree_of_life;
 mod units;
 mod upload;
+mod user_details;
 mod users;
 mod users_grid;
 mod validation;
