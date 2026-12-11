@@ -1,9 +1,11 @@
 //! The markup contracts of the widgets of `@antilia/rendered` (#400), which `widgets/scripts/assets.mjs` vendors into
 //! `tests/contracts/`: a widget's markup keeps its contract when it is the fixture of its state, but for what is Bails'
 //! own: its `bails:` and `data-bails-*` attributes, the URLs of its events, the `href` of a link whose click is its own
-//! event (#140), there and in the fixture, the hidden inputs of the page's state and token, and its markup ids, which
-//! stand for the fixture's ids, or are left out where the fixture has none; and names only the `data-antilia-*`
-//! attributes the contract names.
+//! event (#140), there and in the fixture, in a form inside another (#142) the `formaction` of its buttons and the
+//! path of the inner form that starts the names of its fields and buttons, the hidden inputs of the page's state and
+//! token, and its markup ids, which stand for the fixture's ids, or are left out where the fixture has none; and names
+//! only the `data-antilia-*` attributes the contract names. Stricter than the contract, it compares the values a server
+//! chooses (`server`) and the classes a part may have besides its own (`optional-classes`) as the fixture has them.
 
 pub mod schema;
 
@@ -110,7 +112,11 @@ pub fn check(contract: &Contract, state: &str, name: &str, html: &str, selector:
         problems.extend(attributes(part, rendered));
     }
     let mut ids = Ids::default();
-    same(rendered, root, tag(root), &mut problems, &mut ids);
+    let mut walk = Walk {
+        problems: &mut problems,
+        ids: &mut ids,
+    };
+    walk.same(rendered, root, tag(root));
     for other in elements {
         let found = other
             .value()
@@ -121,7 +127,11 @@ pub fn check(contract: &Contract, state: &str, name: &str, html: &str, selector:
         match found {
             Some(element) => {
                 problems.extend(inline(element));
-                same(element, other, tag(other), &mut problems, &mut ids);
+                Walk {
+                    problems: &mut problems,
+                    ids: &mut ids,
+                }
+                .same(element, other, tag(other));
             }
             None => problems.push(format!("the page has no {} of {name}, by its id", tag(other))),
         }
@@ -368,51 +378,98 @@ fn hidden_of_bails(element: ElementRef<'_>) -> bool {
         && element.attr("name").is_some_and(|name| name.starts_with("bails-"))
 }
 
-/// Compares the rendered element with the fixture's, and what they hold.
-fn same(rendered: ElementRef<'_>, fixture: ElementRef<'_>, path: String, problems: &mut Vec<String>, ids: &mut Ids) {
-    if rendered.value().name() != fixture.value().name() {
-        problems.push(format!("{path} of the fixture is a <{}>", rendered.value().name()));
-        return;
-    }
-    let (mut got, mut wanted) = (attributes_of(rendered), attributes_of(fixture));
-    // Bails' own markup id, of an element the fixture has without one.
-    if !wanted.contains_key("id") && got.get("id").is_some_and(|id| id.starts_with("bails-")) {
-        got.remove("id");
-    }
-    // The URL of a link whose click is its own event, `data-bails-on-click=""` (#140), is Bails' own.
-    if rendered.value().attr("data-bails-on-click") == Some("") {
-        got.remove("href");
-        wanted.remove("href");
-    }
-    for name in ID_ATTRIBUTES {
-        if let (Some(value), Some(theirs)) = (got.get(name), wanted.get(name)) {
-            let renamed = ids.rename(value, theirs);
-            got.insert(name.to_owned(), renamed);
-        }
-    }
-    if got != wanted {
-        problems.push(format!("{path} has the attributes {got:?}, not {wanted:?}"));
-    }
-    compare(items(rendered), items(fixture), &path, problems, ids);
+/// For an element in a form inside another (#142), a `<div>` that Bails processes, the URL its buttons post it to and
+/// what starts the names of its fields and buttons, its path from the outermost `<form>`.
+fn nested(element: ElementRef<'_>) -> Option<(String, String)> {
+    let inner = std::iter::once(element)
+        .chain(element.ancestors().filter_map(ElementRef::wrap))
+        .find(|each| each.value().name() != "form" && each.value().attr("data-bails-on-submit").is_some())?;
+    let outer = inner
+        .ancestors()
+        .filter_map(ElementRef::wrap)
+        .filter(|each| each.value().name() == "form")
+        .last()?;
+    let path = inner
+        .value()
+        .attr("bails:path")?
+        .strip_prefix(outer.value().attr("bails:path")?)?
+        .strip_prefix(':')?;
+    Some((
+        inner.value().attr("data-bails-on-submit")?.to_owned(),
+        format!("{path}:"),
+    ))
 }
 
-/// Compares the children of two nodes.
-fn compare(rendered: Vec<Item<'_>>, fixture: Vec<Item<'_>>, path: &str, problems: &mut Vec<String>, ids: &mut Ids) {
-    if rendered.len() != fixture.len() {
-        problems.push(format!("{path} holds {} nodes, not {}", rendered.len(), fixture.len()));
-        return;
+/// A comparison of the rendered markup with a fixture's.
+struct Walk<'a> {
+    /// What breaks the contract.
+    problems: &'a mut Vec<String>,
+    /// The page's ids as the fixture's.
+    ids: &'a mut Ids,
+}
+
+impl Walk<'_> {
+    /// Compares the rendered element with the fixture's, and what they hold.
+    fn same(&mut self, rendered: ElementRef<'_>, fixture: ElementRef<'_>, path: String) {
+        if rendered.value().name() != fixture.value().name() {
+            self.problems
+                .push(format!("{path} of the fixture is a <{}>", rendered.value().name()));
+            return;
+        }
+        let (mut got, mut wanted) = (attributes_of(rendered), attributes_of(fixture));
+        // Bails' own markup id, of an element the fixture has without one.
+        if !wanted.contains_key("id") && got.get("id").is_some_and(|id| id.starts_with("bails-")) {
+            got.remove("id");
+        }
+        // The URL of a link whose click is its own event, `data-bails-on-click=""` (#140), is Bails' own.
+        if rendered.value().attr("data-bails-on-click") == Some("") {
+            got.remove("href");
+            wanted.remove("href");
+        }
+        for name in ID_ATTRIBUTES {
+            if let (Some(value), Some(theirs)) = (got.get(name), wanted.get(name)) {
+                let renamed = self.ids.rename(value, theirs);
+                got.insert(name.to_owned(), renamed);
+            }
+        }
+        // In a form inside another, the URL its buttons post the inner form to, and its fields' and buttons' names from
+        // the outer form.
+        if let Some((action, prefix)) = nested(rendered) {
+            if got.get("formaction") == Some(&action) {
+                got.remove("formaction");
+            }
+            if let Some(name) = got.get("name").and_then(|name| name.strip_prefix(&prefix)) {
+                got.insert("name".to_owned(), name.to_owned());
+            }
+        }
+        if got != wanted {
+            self.problems
+                .push(format!("{path} has the attributes {got:?}, not {wanted:?}"));
+        }
+        self.compare(items(rendered), items(fixture), &path);
     }
-    for (index, (got, wanted)) in rendered.into_iter().zip(fixture).enumerate() {
-        match (got, wanted) {
-            (Item::Element(got), Item::Element(wanted)) => {
-                let path = format!("{path} {}:{}", index + 1, tag(wanted));
-                same(got, wanted, path, problems, ids);
+
+    /// Compares the children of two nodes.
+    fn compare(&mut self, rendered: Vec<Item<'_>>, fixture: Vec<Item<'_>>, path: &str) {
+        if rendered.len() != fixture.len() {
+            self.problems
+                .push(format!("{path} holds {} nodes, not {}", rendered.len(), fixture.len()));
+            return;
+        }
+        for (index, (got, wanted)) in rendered.into_iter().zip(fixture).enumerate() {
+            match (got, wanted) {
+                (Item::Element(got), Item::Element(wanted)) => {
+                    let path = format!("{path} {}:{}", index + 1, tag(wanted));
+                    self.same(got, wanted, path);
+                }
+                (Item::Text(got), Item::Text(wanted)) if got == wanted => {}
+                (Item::Content(got), Item::Content(wanted)) => {
+                    self.compare(got, wanted, &format!("{path} content"));
+                }
+                (got, wanted) => self
+                    .problems
+                    .push(format!("{path} {}: {got:?} is not {wanted:?}", index + 1)),
             }
-            (Item::Text(got), Item::Text(wanted)) if got == wanted => {}
-            (Item::Content(got), Item::Content(wanted)) => {
-                compare(got, wanted, &format!("{path} content"), problems, ids);
-            }
-            (got, wanted) => problems.push(format!("{path} {}: {got:?} is not {wanted:?}", index + 1)),
         }
     }
 }

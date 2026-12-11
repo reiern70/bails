@@ -1,11 +1,15 @@
 //! The wizard of Advanced Widgets (#65) in a browser, in the team's tab of the account example: the tab chosen shows
 //! the wizard; Next refuses the step's input with its messages, by Ajax, and Enter in a field presses it; Previous goes
 //! back keeping what was typed; a step shows when the step before asks for it; and Finish adds the invitee to the team.
+//! Without scripts, Enter in a field presses Next though the buttons are above the body (#476).
 
+use antilia_widgets::wizard::{ButtonsPosition, WizardButton, WizardState};
+use antilia_widgets::{WidgetTextsExt, WidgetsExt, Wizard};
 use axum::Router;
-use bails::Mode;
+use bails::{App, Component, Container, Label, Mode, Page, PageContext, Result, TextField, Texts, lens, template};
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id, by_path};
+use serde::{Deserialize, Serialize};
 
 /// The path of the wizard's part `part`.
 fn wizard(part: &str) -> String {
@@ -107,4 +111,101 @@ async fn the_wizard_in_a_tab_checks_each_step_goes_back_and_finishes() {
         .await;
     shows(&tab, "person", "Who to invite").await;
     assert_eq!(tab.eval::<String>("window.marker").await, "kept", "all by Ajax");
+}
+
+#[template("wizard_top.html")]
+struct GuestView;
+
+#[derive(Default, Serialize, Deserialize)]
+struct Guest {
+    wizard: WizardState,
+    name: String,
+    city: String,
+}
+
+/// A wizard with all its buttons above its body: Cancel, First and Previous come before Next.
+struct GuestPage;
+
+impl Page for GuestPage {
+    type Params = ();
+    type State = Guest;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Guest> {
+        Ok(Guest::default())
+    }
+
+    fn build(_guest: &Guest) -> Box<dyn Component<Guest>> {
+        Box::new(GuestView {
+            wizard: Wizard::new(lens!(Guest => wizard))
+                .buttons(&WizardButton::ALL)
+                .buttons_position(ButtonsPosition::Top)
+                .with_children(guest_view::Wizard {
+                    who: Container::new(guest_view::wizard::Who {
+                        name: TextField::new(lens!(Guest => name)).required(),
+                    }),
+                    from: Container::new(guest_view::wizard::From {
+                        city: TextField::new(lens!(Guest => city)).required(),
+                    }),
+                    hello: Container::new(guest_view::wizard::Hello {
+                        greeting: Label::new(|guest: &Guest| format!("Hello, {} from {}.", guest.name, guest.city)),
+                    }),
+                }),
+        })
+    }
+}
+
+/// Types `text` into the field at `path`, in a tab without scripts, and presses Enter in it.
+async fn enter(tab: &Tab, path: &str, text: &str) {
+    tab.run(&format!("document.querySelector({:?}).focus()", by_path(path)))
+        .await;
+    tab.type_text(text).await;
+    tab.press("Enter").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn without_scripts_enter_in_a_field_presses_next_with_the_buttons_above_the_body() {
+    let texts = Texts::builder()
+        .add("en", "who = Who you are\nfrom = Where from\nhello = Hello\n")
+        .widget_texts(&["en"])
+        .build()
+        .expect("the texts read");
+    let app = App::builder()
+        .mount::<GuestPage>("/guest")
+        .widgets()
+        .texts(texts)
+        .mode(Mode::Development)
+        .build();
+    let server = Server::start(Router::new().bails(app)).await;
+    let browser = Browser::launch().await;
+    let tab = browser.open_without_scripts(&server.url("/guest")).await;
+    let title = |text: &str| {
+        format!(
+            "document.querySelector({:?})?.textContent === {text:?}",
+            by_path("wizard:form:title")
+        )
+    };
+    tab.wait_for(&title("Who you are")).await;
+    assert!(
+        tab.eval::<bool>(&format!(
+            "document.querySelector({:?}).compareDocumentPosition(document.querySelector({:?})) \
+             === Node.DOCUMENT_POSITION_FOLLOWING",
+            by_path("wizard:form:cancel"),
+            by_path("wizard:form:body")
+        ))
+        .await,
+        "the buttons are above the body"
+    );
+
+    // On each step, Enter goes on, not to Cancel, First or Previous before Next.
+    enter(&tab, "wizard:form:body:who:name", "Ada").await;
+    tab.wait_for(&title("Where from")).await;
+    enter(&tab, "wizard:form:body:from:city", "Lima").await;
+    tab.wait_for(&title("Hello")).await;
+    assert_eq!(
+        tab.text(&by_path("wizard:form:body:hello:greeting")).await,
+        "Hello, Ada from Lima."
+    );
+    assert!(server.ajax().is_empty(), "no Ajax without scripts");
+    browser.close().await;
 }

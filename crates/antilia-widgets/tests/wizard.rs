@@ -586,21 +586,59 @@ impl<const LOOK: u8> Page for SignupPage<LOOK> {
     }
 }
 
+#[template("templates/wizard_contract_nested.html")]
+struct NestedSignupView;
+
+/// The wizard of the contract's fixtures in another form, the contract's `nested`.
+struct NestedSignupPage;
+
+impl Page for NestedSignupPage {
+    type Params = ();
+    type State = Signup;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Signup> {
+        Ok(Signup::default())
+    }
+
+    fn build(_state: &Signup) -> Box<dyn Component<Signup>> {
+        Box::new(NestedSignupView {
+            outer: Form::new(nested_signup_view::Outer {
+                wizard: Wizard::new(lens!(Signup => wizard)).with_children(nested_signup_view::outer::Wizard {
+                    account: Container::new(nested_signup_view::outer::wizard::Account {
+                        text: Label::new(|_: &Signup| "Who you are."),
+                    }),
+                    plan: Container::new(nested_signup_view::outer::wizard::Plan {
+                        text: Label::new(|_: &Signup| "What you take."),
+                    }),
+                    review: Container::new(nested_signup_view::outer::wizard::Review {
+                        text: Label::new(|_: &Signup| "All is ready."),
+                    }),
+                }),
+            }),
+        })
+    }
+}
+
 /// The wizard of the contract's fixtures, on its first step: Account, Plan and Review, each with a line of text.
 async fn signup<const LOOK: u8>() -> Tester {
+    signup_in::<SignupPage<LOOK>>().await
+}
+
+/// The page `P` of the wizard of the contract's fixtures, on its first step.
+async fn signup_in<P: Page<Params = ()>>() -> Tester {
     let texts = Texts::builder()
         .add("en", "account = Account\nplan = Plan\nreview = Review\n")
         .widget_texts(&["en"])
         .build()
         .expect("the texts read");
     let app = App::builder()
-        .mount::<SignupPage<LOOK>>("/signup")
+        .mount::<P>("/signup")
         .widgets()
         .texts(texts)
         .mode(Mode::Development)
         .build();
     let mut tester = Tester::new(app);
-    tester.start::<SignupPage<LOOK>>(()).await;
+    tester.start::<P>(()).await;
     tester.assert_status(StatusCode::OK);
     tester
 }
@@ -614,6 +652,17 @@ fn contract_check(form: &str, state: &str) -> Vec<String> {
         &format!("{state}.html"),
         form,
         "[id=\"bails-wizard:form\"]",
+    )
+}
+
+/// The page `html` with the wizard in another form against the contract's `nested`.
+fn nested_check(html: &str) -> Vec<String> {
+    markup_contract::check(
+        &markup_contract::contract("wizard"),
+        "nested",
+        "nested.html",
+        html,
+        "[id=\"bails-outer:wizard:form\"]",
     )
 }
 
@@ -654,14 +703,14 @@ async fn the_markup_of_each_step_keeps_the_contract_of_advanced_widgets() {
         assert_eq!(contract_check(&form(&tester), state), Vec::<String>::new(), "{state}");
         checked.push(state);
     }
-    // The nested one names its buttons from the outer form (#142, #483).
+    // In another form, the wizard names its buttons from the outer form (#142), the server's choice.
+    let mut tester = signup_in::<NestedSignupPage>().await;
+    tester.form("outer:wizard:form").submit_with("next").await;
+    let nested = tester.html();
+    assert_eq!(nested_check(nested), Vec::<String>::new(), "{nested}");
+    checked.push("nested");
     let contract = markup_contract::contract("wizard");
-    let mut all: Vec<&str> = contract
-        .states
-        .keys()
-        .map(String::as_str)
-        .filter(|state| *state != "nested")
-        .collect();
+    let mut all: Vec<&str> = contract.states.keys().map(String::as_str).collect();
     all.sort_unstable();
     checked.sort_unstable();
     assert_eq!(checked, all, "the contract has a state no step checks");
@@ -696,6 +745,38 @@ async fn markup_that_breaks_the_wizards_contract_fails_its_check() {
         contract_check(&html.replace("id=\"bails-wizard:form\"", ""), "first"),
         ["the page has no [id=\"bails-wizard:form\"]"]
     );
+}
+
+#[tokio::test]
+async fn the_check_compares_the_server_s_choices_and_sets_aside_only_the_path_of_a_form_inside_another() {
+    let html = form(&signup::<0>().await);
+    let next = "class=\"ant-button ant-button--primary antilia-wizard-next\" name=\"next\"";
+    assert!(html.contains(next), "{html}");
+    // Stricter than the contract, a button's name, which the server chooses, and a size it may have are the fixture's.
+    for to in [
+        "class=\"ant-button ant-button--primary antilia-wizard-next\" name=\"onward\"",
+        "class=\"ant-button ant-button--primary ant-button--large antilia-wizard-next\" name=\"next\"",
+        "class=\"ant-button ant-button--primary antilia-wizard-next\"",
+    ] {
+        assert!(!contract_check(&html.replacen(next, to, 1), "first").is_empty(), "{to}");
+    }
+
+    // In another form, the names start with the path of the wizard's form from the outer one, and its buttons post it
+    // to its own URL; no other start and no other URL.
+    let mut tester = signup_in::<NestedSignupPage>().await;
+    tester.form("outer:wizard:form").submit_with("next").await;
+    let page = tester.html();
+    assert_eq!(nested_check(page), Vec::<String>::new());
+    for (from, to) in [
+        ("name=\"wizard:form:next\"", "name=\"other:form:next\""),
+        (
+            "formaction=\"/signup?e=outer:wizard:form.submit\"",
+            "formaction=\"/signup?e=elsewhere.submit\"",
+        ),
+    ] {
+        assert!(page.contains(from), "{from}");
+        assert!(!nested_check(&page.replacen(from, to, 1)).is_empty(), "{from} -> {to}");
+    }
 }
 
 // Cancel, First, Last, the trail and a step's own button (#408).
