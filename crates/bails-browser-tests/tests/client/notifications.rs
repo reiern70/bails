@@ -9,7 +9,7 @@
 
 use std::time::Duration;
 
-use antilia_widgets::{Kind, Notification, Notifications, NotifyExt, WidgetsExt};
+use antilia_widgets::{Kind, Notification, Notifications, NotifyExt, Position, WidgetsExt};
 use axum::Router;
 use axum::extract::Request;
 use axum::http::HeaderValue;
@@ -142,6 +142,11 @@ impl Page for ContractPage {
                 notices.count += 1;
                 cx.notify_with(Notification::new(Level::Success, "The order <b>A-1</b> was saved.").title("Saved"));
                 cx.add("count");
+            }),
+            placed: Link::new(|_: &mut Notices, cx| {
+                cx.info("Hello <b>you</b>.");
+                let html = TrustedHtml::trust("Mind the stairs.");
+                cx.notify_with(Notification::markup(Level::Warning, html).position(Position::MiddleLeft));
             }),
         })
     }
@@ -565,5 +570,27 @@ async fn the_page_the_module_leaves_keeps_the_states_of_the_contract_of_advanced
     showing(&tab, &["The order <b>A-1</b> was saved."]).await;
     let html: String = tab.eval(MARKUP).await;
     assert_eq!(broken(&html, "called", "called.html"), Vec::<String>::new(), "{html}");
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_notification_of_a_place_of_its_own_goes_to_its_stack_the_contract_s_placed_state() {
+    let server = Server::start(notices()).await;
+    let browser = Browser::launch().await;
+    let tab = open(&browser, &server, "/contract").await;
+
+    tab.click(&by_path("placed")).await;
+    showing(&tab, &["Hello <b>you</b>.", "Mind the stairs."]).await;
+    let html: String = tab.eval(MARKUP).await;
+    assert_eq!(broken(&html, "placed", "placed.html"), Vec::<String>::new(), "{html}");
+    assert_eq!(
+        tab.eval::<String>(
+            "document.querySelector('[data-antilia-notifications-live=\\'middle-left\\'] .antilia-notification-body')\
+             .textContent"
+        )
+        .await,
+        "Mind the stairs."
+    );
     browser.close().await;
 }

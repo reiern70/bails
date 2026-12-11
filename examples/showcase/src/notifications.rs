@@ -20,15 +20,6 @@ struct NotificationsView;
 /// The levels, and the page's own kind, the note of the frame's notifications.
 const KINDS: [&str; 5] = ["success", "error", "warning", "info", "note"];
 
-const POSITIONS: [Position; 6] = [
-    Position::TopLeft,
-    Position::TopCenter,
-    Position::TopRight,
-    Position::BottomLeft,
-    Position::BottomCenter,
-    Position::BottomRight,
-];
-
 const TIMEOUTS: [i64; 5] = [-1, 3000, 5000, 10000, 0];
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -80,6 +71,7 @@ impl Toasts {
         } else {
             notification
         };
+        let notification = notification.position(self.position);
         match u64::try_from(self.timeout) {
             Ok(millis) => notification.timeout(Duration::from_millis(millis)),
             Err(_) => notification,
@@ -120,7 +112,7 @@ impl Page for NotificationsPage {
                 title: TextField::new(bails::lens!(Toasts => title)).max_length(100),
                 message: TextArea::new(bails::lens!(Toasts => message)).max_length(1000),
                 markup: CheckBox::new(bails::lens!(Toasts => markup)),
-                position: Dropdown::new(bails::lens!(Toasts => position), |_: &Toasts| POSITIONS.to_vec())
+                position: Dropdown::new(bails::lens!(Toasts => position), |_: &Toasts| Position::ALL.to_vec())
                     .renderer((
                         |position: &Position| position.name().to_owned(),
                         |position: &Position| text(&format!("notifications-position-{}", position.name())),
@@ -161,14 +153,8 @@ impl Page for NotificationsPage {
     }
 }
 
-/// Shows the notification by Ajax, beside those shown; the page loads anew in its position when that changed (#461).
+/// Shows the notification by Ajax in its place, beside those shown there and elsewhere (#461).
 fn show(toasts: &mut Toasts, cx: &mut EventContext<'_>) {
-    let moved = toasts.frame.notifications != toasts.position;
-    cx.notify_with(toasts.notification(!moved));
-    if moved {
-        toasts.frame.notifications = toasts.position;
-        cx.add("");
-    } else {
-        cx.keep_page();
-    }
+    cx.notify_with(toasts.notification(true));
+    cx.keep_page();
 }
