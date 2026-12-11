@@ -1100,9 +1100,11 @@ async fn a_draft_closes_when_the_server_says_so() {
     );
     tester.fire_with(drafts, "closing", &[("tab", "letter")]).await;
     assert!(open(&tester, dialog), "the dialog asks");
-    tester
-        .assert_text(&format!("{dialog}:title"), "Close Letter?")
-        .assert_text(&format!("{dialog}:question"), "Letter has changes not saved.");
+    let asked = tester.element(dialog).unwrap().html().to_owned();
+    assert!(
+        asked.contains("Close Letter?") && asked.contains("Letter has changes not saved."),
+        "{asked}"
+    );
     assert_eq!(titles(&tester, drafts), ["Letter", "Notes"]);
 
     tester.click(&format!("{dialog}:discard")).await;
@@ -5685,12 +5687,16 @@ async fn the_files_open_in_tabs_that_ask_before_one_with_changes_closes() {
         open(&tester, "cases:files_case:closing_dialog"),
         "the server knows of the changes the browser did not see"
     );
-    tester
-        .assert_text("cases:files_case:closing_dialog:title", "Close Order.java?")
-        .assert_text(
-            "cases:files_case:closing_dialog:question",
-            "The changes in Order.java are not saved. Close the tab and lose them?",
-        );
+    let asked = tester
+        .element("cases:files_case:closing_dialog")
+        .unwrap()
+        .html()
+        .to_owned();
+    assert!(
+        asked.contains("Close Order.java?")
+            && asked.contains("The changes in Order.java are not saved. Close the tab and lose them?"),
+        "{asked}"
+    );
     tester.click("cases:files_case:closing_dialog:discard").await;
     assert!(!open(&tester, "cases:files_case:closing_dialog"));
     tester.assert_text(FILES_STATUS, "Closed Order.java.");
@@ -5702,7 +5708,12 @@ async fn the_files_open_in_tabs_that_ask_before_one_with_changes_closes() {
         open(&tester, "cases:files_case:closing_dialog"),
         "the browser saw changes"
     );
-    tester.assert_text("cases:files_case:closing_dialog:title", "Close README.md?");
+    let asked = tester
+        .element("cases:files_case:closing_dialog")
+        .unwrap()
+        .html()
+        .to_owned();
+    assert!(asked.contains("Close README.md?"), "{asked}");
 }
 
 /// The paths of the code editor page's settings in JSON.

@@ -8,12 +8,12 @@ use std::collections::BTreeMap;
 use antilia_widgets::code_editor::{json_problems, line_column};
 use antilia_widgets::tabs::{Closing, TabsAt};
 use antilia_widgets::{
-    CodeEditor, CodeEditorAt, CodeEditorOptions, CodeLanguage, CodeView, Dialog, DialogSize, DialogState, Dropdown,
+    CodeEditor, CodeEditorAt, CodeEditorOptions, CodeLanguage, CodeView, ConfirmDiscard, DialogState, Dropdown,
     MarkdownPreview, NotifyExt, Resizable, ResizableSize, ResizeAxis, Tabs,
 };
 use bails::form::Level;
 use bails::{
-    Args, Button, CheckBox, Component, ComponentExt, Container, EventContext, Form, Label, Lens, Link, ListView, Page,
+    Args, Button, CheckBox, Component, ComponentExt, Container, EventContext, Form, Label, Lens, ListView, Page,
     PageContext, Result, template,
 };
 use serde::{Deserialize, Serialize};
@@ -503,7 +503,6 @@ fn closing_file(state: &mut CodeEditorDemo, cx: &mut EventContext<'_>, closing: 
 
 /// Closes the file the dialog asked about, its changes lost.
 fn discard_file(state: &mut CodeEditorDemo, cx: &mut EventContext<'_>) {
-    state.closing_dialog.close(cx, CLOSING_DIALOG);
     let asked = std::mem::take(&mut state.asked);
     if state.open_file(&asked).is_none() {
         return;
@@ -802,24 +801,21 @@ impl Page for CodeEditorPage {
                                 ),
                             }),
                         files_status: Label::new(CodeEditorDemo::files_status).with_markup_id(),
-                        closing_dialog: Dialog::new(bails::lens!(CodeEditorDemo => closing_dialog))
-                            .size(DialogSize::Small)
-                            .labelled_by("code-editor-closing-title")
-                            .with_children(code_editor_view::cases::files_case::ClosingDialog {
-                                title: Label::new(|state: &CodeEditorDemo| {
-                                    text_with(
-                                        "code-editor-close-modified-title",
-                                        &Args::new().with("name", file_name(&state.asked)),
-                                    )
-                                }),
-                                question: Label::new(|state: &CodeEditorDemo| {
-                                    text_with(
-                                        "code-editor-close-modified",
-                                        &Args::new().with("name", file_name(&state.asked)),
-                                    )
-                                }),
-                                discard: Link::new(discard_file),
-                            }),
+                        closing_dialog: ConfirmDiscard::new(bails::lens!(CodeEditorDemo => closing_dialog))
+                            .title(|state: &CodeEditorDemo| {
+                                text_with(
+                                    "code-editor-close-modified-title",
+                                    &Args::new().with("name", file_name(&state.asked)),
+                                )
+                            })
+                            .message(|state: &CodeEditorDemo| {
+                                text_with(
+                                    "code-editor-close-modified",
+                                    &Args::new().with("name", file_name(&state.asked)),
+                                )
+                            })
+                            .on_discard(discard_file)
+                            .on_keep(|state: &mut CodeEditorDemo, _| state.asked.clear()),
                     }),
                     json_case: Container::new(code_editor_view::cases::JsonCase {
                         json_controls: Form::new(code_editor_view::cases::json_case::JsonControls {

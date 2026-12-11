@@ -3174,7 +3174,7 @@ async fn the_notes_preview_follows_the_files_mark_their_changes_and_the_settings
     tab.click(&format!("{files} .antilia-tab[data-tab=\"json\"] > .antilia-tab-close"))
         .await;
     tab.wait_for(&format!(
-        "{} && byPath('cases:files_case:closing_dialog:title')?.textContent === 'Close package.json?'",
+        "{} && byPath('cases:files_case:closing_dialog')?.querySelector('.modal-dialog-title')?.textContent === 'Close package.json?'",
         opened("cases:files_case:closing_dialog")
     ))
     .await;
