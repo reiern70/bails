@@ -2723,7 +2723,7 @@ where
             out.markup("</button></span>");
         }
         if let Some((title, apply)) = chooser {
-            write_chooser(out, &layout.chooser, &title, &apply, enabled);
+            write_chooser(out, &layout.chooser, &title, &apply, enabled, self.pushed.is_some());
         }
         for (format, label, url) in &exports {
             out.markup("<span><a role=\"button\"");
@@ -3136,8 +3136,15 @@ fn write_chooser(
     title: &str,
     apply: &str,
     enabled: bool,
+    pushed: bool,
 ) {
-    out.markup("<span><details class=\"ant-data-table-column-chooser\"><summary class=\"ant-data-table-action\"");
+    out.markup("<span><details class=\"ant-data-table-column-chooser\"");
+    // An update leaves the chooser open, with its ticks, until what the server renders in it changes (#643).
+    if pushed {
+        let drawn = format!("{columns:?}{title:?}{apply:?}{enabled}");
+        out.attribute(bails::ajax::WIDGET_ATTRIBUTE, &crate::code_editor::version(&drawn));
+    }
+    out.markup("><summary class=\"ant-data-table-action\"");
     out.attribute("title", title);
     out.attribute("aria-label", title);
     out.markup(
