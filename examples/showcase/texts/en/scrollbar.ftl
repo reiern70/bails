@@ -1,0 +1,11 @@
+page-title = Scrollbar · Antilia Widgets
+scrollbar-native = Browser scroll bar
+scrollbar-vertical = Vertical
+scrollbar-horizontal = Horizontal
+scrollbar-both = Both ways
+scrollbar-growing = Rendered again via Ajax
+scrollbar-add-lines = Add 20 lines
+scrollbar-to-top = Top
+scrollbar-to-bottom = Bottom
+scrollbar-to-position = To 100 px
+scrollbar-to-line = To line 10
