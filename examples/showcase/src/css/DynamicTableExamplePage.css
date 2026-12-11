@@ -237,3 +237,5 @@ table.ant-dataview tr.ant-data-table-selection-toolbar a {
 .bean-grid-actions a.ant-button {
 	margin-block: 1px;
 }
+
+tr.ant-data-table-footer > td { white-space: nowrap; }
