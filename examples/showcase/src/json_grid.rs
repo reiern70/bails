@@ -70,6 +70,9 @@ pub struct JsonGrid {
     /// Where the edit form and the delete question show.
     #[serde(default = "over_page")]
     pub placement: Placement,
+    /// The user whose details show below the table.
+    #[serde(default)]
+    pub shown: Option<u32>,
 }
 
 /// How the grid navigates, selects and lays out its body, as its options panel sets it.
@@ -259,6 +262,7 @@ impl DataPage for JsonGridPage {
             users,
             options: GridOptions::default(),
             placement: over_page(),
+            shown: None,
         })
     }
 
@@ -342,6 +346,10 @@ impl DataPage for JsonGridPage {
             .row_action("grid-jcard", |_: &mut View, user: &User, cx| {
                 users_grid::download_jcard("users", user.id, cx);
             })
+            .on_edit(|page: &mut View, user: &User, cx| {
+                page.shown = Some(user.id);
+                cx.add("details");
+            })
             .describe(|user: &User| format!("{} {}", user.first_name, user.last_name))
             .validator(checked)
             .with_resource(users_grid::JCARD, |params, _: &mut View, _| users_grid::jcard(params))
@@ -350,8 +358,16 @@ impl DataPage for JsonGridPage {
                 |page: &View| (page.options.unit == HeightUnit::Parent).then_some("ant-dataview-sized"),
                 " ",
             ),
-            details: user_details::details(|page: &View| page.users.table())
-                .on_announce(|_: &Changed<User>, _: &mut View, cx| cx.add(cx.path().clone())),
+            details: user_details::details(|page: &View| page.shown).on_announce(
+                |changed: &Changed<User>, page: &mut View, cx| {
+                    match changed {
+                        Changed::Added { key, .. } | Changed::Saved { key, .. } => page.shown = Some(*key),
+                        Changed::Deleted { key } if page.shown == Some(*key) => page.shown = None,
+                        _ => {}
+                    }
+                    cx.add(cx.path().clone());
+                },
+            ),
         })
     }
 }

@@ -57,6 +57,8 @@ pub struct BeanGrid {
     /// The user the question deletes, the version it was read at and their name.
     pub deleting: Option<(u32, u64, String)>,
     pub delete_dialog: DialogState,
+    /// The user whose details show below the table.
+    pub shown: Option<u32>,
 }
 
 pub struct Shown {
@@ -118,6 +120,8 @@ impl BeanGrid {
             Some(versioned) => {
                 self.draft = versioned.record;
                 self.editing = Some((id, versioned.version));
+                self.shown = Some(id);
+                cx.add("details");
                 self.user_dialog.open(cx, "user_dialog");
             }
             None => Self::gone(cx),
@@ -145,9 +149,9 @@ impl BeanGrid {
         }
         let name = name_of(&draft);
         let written = match self.editing {
-            None => records.add(&draft).map(|_| "grid-added"),
+            None => records.add(&draft).map(|id| (id, "grid-added")),
             Some((id, version)) => match records.save(id, version, &draft) {
-                Written::Done => Some("grid-saved"),
+                Written::Done => Some((id, "grid-saved")),
                 Written::Changed => {
                     cx.warning(text("grid-changed"));
                     cx.add("notifications");
@@ -158,7 +162,8 @@ impl BeanGrid {
         };
         self.user_dialog.close(cx, "user_dialog");
         match written {
-            Some(key) => {
+            Some((id, key)) => {
+                self.shown = Some(id);
                 cx.info(text_with(key, &Args::new().with("name", name)));
                 cx.add("grid");
                 cx.add("details");
@@ -175,6 +180,9 @@ impl BeanGrid {
         };
         match UserRecords::shared().remove(id, version) {
             Written::Done => {
+                if self.shown == Some(id) {
+                    self.shown = None;
+                }
                 cx.info(text_with("grid-deleted", &Args::new().with("name", name)));
                 cx.add("grid");
                 cx.add("details");
@@ -346,7 +354,7 @@ impl DataPage for BeanGridPage {
                 cancel: Link::new(|page: &mut View, cx| page.keep(cx)),
                 confirm: Link::new(|page: &mut View, cx| page.delete(cx)),
             }),
-            details: user_details::details(|page: &View| &page.users),
+            details: user_details::details(|page: &View| page.shown),
         })
     }
 }
