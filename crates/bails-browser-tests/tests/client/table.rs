@@ -5,7 +5,9 @@
 //! the page the module leaves is that of the states of the contract of `@antilia/rendered` (#400), whose table the
 //! server scrolls back into sight by its id.
 
-use antilia_widgets::table::{AntiliaTable, Column, Confirmation, Footer, Reading, Selection, TableData, TableState};
+use antilia_widgets::table::{
+    AntiliaTable, Column, Confirmation, Footer, Reading, Resizing, Selection, TableData, TableState,
+};
 use antilia_widgets::{WidgetTextsExt, WidgetsExt, fields};
 use axum::Router;
 use bails::data::{DataProvider, Query, Sort, SortOrder};
@@ -494,4 +496,78 @@ async fn the_page_the_module_leaves_keeps_the_states_of_the_contract_of_advanced
         "{html}"
     );
     browser.close().await;
+}
+
+/// The contract's table, as wide as its parent, whose first two columns have a minimum width.
+struct NarrowPage;
+
+impl DataPage for NarrowPage {
+    type Params = ();
+    type State = Shown;
+    type Data = Shows;
+
+    async fn init(params: (), cx: &PageContext<'_>) -> bails::Result<Shown> {
+        ContractPage::init(params, cx).await
+    }
+
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> bails::Result<Shows> {
+        ContractPage::load(shown, cx).await
+    }
+
+    fn build(_page: &Loaded<Shown, Shows>) -> Box<dyn Component<Loaded<Shown, Shows>>> {
+        Box::new(TableContractView {
+            people: AntiliaTable::new(InState(lens!(Shown => people)), |page: &Loaded<Shown, Shows>| {
+                &page.data().people
+            })
+            .full_width(true)
+            .resizable_columns(Some(Resizing::Stretch))
+            .columns(table_contract_view::People {
+                name: Column::new(fields!(Person: name)).min_width(300),
+                id: Column::new(fields!(Person: id)).header("number").min_width(200),
+                greet: Column::new(fields!(Person: name)),
+            })
+            .action("greet", |_: &mut Loaded<Shown, Shows>, _: &Person, _| {}),
+        })
+    }
+}
+
+/// The JavaScript expression of the width of the header cell of the column `id`.
+fn width(id: &str) -> String {
+    format!("document.querySelector('#bails-people th[data-dt-column-id=\"{id}\"]').getBoundingClientRect().width")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn on_a_phone_the_columns_keep_their_minimum_widths_and_the_table_scrolls_sideways() {
+    let texts = Texts::builder()
+        .add("en", TEXTS)
+        .widget_texts(&["en"])
+        .table_texts(&["en"])
+        .build()
+        .expect("the texts read");
+    let app = App::builder()
+        .mount::<NarrowPage>("/people")
+        .texts(texts)
+        .widgets()
+        .mode(Mode::Development)
+        .build();
+    let server = bails_browser_tests::Server::start(Router::new().bails(app)).await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/people")).await;
+    tab.resize(390, 844).await;
+    tab.wait_for("window.Bails !== undefined && window.innerWidth === 390")
+        .await;
+
+    tab.wait_for(&format!("{} >= 299.5 && {} >= 199.5", width("name"), width("id")))
+        .await;
+    tab.wait_for("document.documentElement.scrollWidth > 500").await;
+
+    // The edge of a column stops at its minimum.
+    tab.run("document.querySelector('#bails-people th[data-dt-column-id=\"name\"] .antilia-col-resizer').focus()")
+        .await;
+    tab.press_shifted("ArrowLeft").await;
+    tab.wait_for("document.querySelector('#bails-people col[data-dt-width]') !== null")
+        .await;
+    assert!(tab.eval::<f64>(&width("name")).await >= 299.5);
+    assert!(tab.eval::<f64>(&width("id")).await >= 199.5);
 }
