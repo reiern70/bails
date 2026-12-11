@@ -497,7 +497,7 @@ impl Tab {
         let quoted = serde_json::to_string(selector).expect("a string is JSON");
         let script = format!(
             "(() => {{ const e = document.querySelector({quoted}); if (!e) return 'there is no such element'; \
-             e.scrollIntoView({{block: 'center', inline: 'center'}}); const r = e.getBoundingClientRect(); \
+             e.scrollIntoViewIfNeeded(true); const r = e.getBoundingClientRect(); \
              if (r.width <= 0 || r.height <= 0) return 'it has no box yet'; \
              return [r.left + r.width / 2, r.top + r.height / 2]; }})()"
         );
