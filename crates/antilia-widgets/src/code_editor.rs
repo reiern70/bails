@@ -17,7 +17,7 @@ use bails::{
 use serde::{Deserialize, Serialize};
 
 use crate::resizable::{self, Bounds, RESIZE_EVENT};
-use crate::{ResizableSize, ResizeAxis, assets, modules};
+use crate::{ResizableSize, ResizeAxis, assets, modules, scrollbar};
 
 /// The event the module sends, a while after the user typed, selected or scrolled, with the view and, when it
 /// changed, the text.
@@ -864,6 +864,7 @@ where
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
         head.script(modules::RESIZABLE_JS.url());
         head.script(modules::CODE_EDITOR_JS.url());
+        scrollbar::styles(head);
         for style in [&assets::THEMES_CSS, &assets::RESIZABLE_CSS, &assets::CODE_EDITOR_CSS] {
             head.style(style.url());
         }

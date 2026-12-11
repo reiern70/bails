@@ -198,7 +198,7 @@ async fn an_editor_writes_its_text_area_options_state_and_events() {
             r#"data-bails-on-rich-text-save="/editors?e=form:article.rich-text-save""#,
             r#"<div role="toolbar" class="antilia-rich-text-toolbar" aria-label="Formatting" hidden="">"#,
             r#"<div role="toolbar" class="antilia-rich-text-bubble" aria-label="Formatting of the selection" hidden="">"#,
-            r#"<div class="antilia-rich-text-scroller"><div class="antilia-rich-text-content"></div></div><div class="antilia-rich-text-status" aria-live="polite" hidden=""></div>"#,
+            r#"<div class="antilia-rich-text-scroller antilia-scrollbar"><div class="antilia-rich-text-content" data-antilia-scrollbar="both"></div></div><div class="antilia-rich-text-status" aria-live="polite" hidden=""></div>"#,
             r#"<textarea class="antilia-rich-text-editor-loading" bails:path="form:article" id="article-text" name="article" maxlength="500" lang="en-GB" spellcheck="false">&lt;h2&gt;Title&lt;/h2&gt;&lt;p&gt;Hello &lt;strong&gt;world&lt;/strong&gt; &amp;amp; more&lt;/p&gt;</textarea></div>"#,
         ],
     );

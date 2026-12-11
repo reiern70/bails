@@ -26,7 +26,7 @@ use super::{
     RichTextProofreader, RichTextSuggester, RichTextSuggestionInsert, RichTextUploads,
 };
 use crate::resizable::{self, Bounds, RESIZE_EVENT};
-use crate::{ResizableSize, ResizeAxis, assets, modules};
+use crate::{ResizableSize, ResizeAxis, assets, modules, scrollbar};
 
 /// The event the module sends, a while after the user typed, moved the cursor or scrolled, with the state and, when
 /// it changed, the text.
@@ -2535,7 +2535,7 @@ where
         if uploading.images.is_some() || uploading.attachments.is_some() {
             out.markup("<p class=\"antilia-rich-text-message\" role=\"alert\" hidden></p>");
         }
-        out.markup("<div class=\"antilia-rich-text-scroller\"><div class=\"antilia-rich-text-content\"></div></div>");
+        out.markup("<div class=\"antilia-rich-text-scroller antilia-scrollbar\"><div class=\"antilia-rich-text-content\" data-antilia-scrollbar=\"both\"></div></div>");
         if sent.count.is_some() {
             out.markup("<div class=\"antilia-rich-text-status\" aria-live=\"polite\" hidden></div>");
         }
@@ -2623,6 +2623,7 @@ where
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
         head.script(modules::RESIZABLE_JS.url());
         head.script(modules::RICH_TEXT_EDITOR_JS.url());
+        scrollbar::styles(head);
         for style in [
             &assets::THEMES_CSS,
             &assets::BUTTON_CSS,
