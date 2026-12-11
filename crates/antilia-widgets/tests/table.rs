@@ -16,15 +16,15 @@ use std::sync::{Arc, Mutex};
 use std::task::Poll;
 
 use antilia_widgets::table::{
-    ACTION_EVENT, AntiliaTable, BodyHeight, Column, Footer, PLUS, Place, ROWS_PER_PAGE_ACTION, Reading, RowActions,
-    Selection, TableData, TableState, ToolbarAction, link_event,
+    ACTION_EVENT, AntiliaTable, BodyHeight, CANCEL_ACTION, CONFIRM_ACTION, Column, Confirmation, Footer, PLUS, Place,
+    ROWS_PER_PAGE_ACTION, Reading, RowActions, Selection, TableData, TableState, ToolbarAction, link_event,
 };
 use antilia_widgets::{WidgetTextsExt, fields};
 use bails::data::{DataProvider, Query, Sort, SortOrder};
 use bails::table::{DataTable, PropertyColumn, TableRows, TableTextsExt};
 use bails::{
-    App, Body, Component, ComponentExt, DataPage, Error, ErrorKind, EventContext, InState, Keyed, Label, Link, Loaded,
-    Mode, PageContext, Result, Texts, lens, template,
+    App, Args, Body, Component, ComponentExt, DataPage, Error, ErrorKind, EventContext, InState, Keyed, Label, Link,
+    Loaded, Mode, PageContext, Result, Texts, lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use http::Request;
@@ -389,8 +389,33 @@ impl DataPage for TwoPage {
     }
 }
 
+/// The paged table, whose action `greet` asks first.
+struct AskingPage<const OVER_PAGE: bool>;
+
+impl<const OVER_PAGE: bool> DataPage for AskingPage<OVER_PAGE> {
+    type Params = ();
+    type State = Shown;
+    type Data = Data;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shown> {
+        Ok(shown())
+    }
+
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> Result<Data> {
+        paged(shown, cx).await
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        let question = Confirmation::new("greet", "greet-question")
+            .args(|person: &Person| Args::new().with("name", person.name.clone()));
+        let question = if OVER_PAGE { question.over_page() } else { question };
+        view(table().selection(Selection::Many).confirm("greet", question))
+    }
+}
+
 const TEXTS: &str = "
 add = Add a person
+greet-question = Greet <{ $name }>?
 busy = Busy now
 name = Name
 number = Number
@@ -418,6 +443,8 @@ fn tester_with(db: &Db) -> Tester {
         .mount::<InfinitePage>("/scroll")
         .mount::<StalePage>("/stale")
         .mount::<TwoPage>("/two")
+        .mount::<AskingPage<false>>("/asking")
+        .mount::<AskingPage<true>>("/asking-over-page")
         .mount::<BothPage>("/both")
         .texts(texts)
         .mode(Mode::Development)
@@ -1868,4 +1895,63 @@ async fn an_action_of_the_grid_that_waits_answers_once_its_handler_is_done() {
     let first = rows(&tester)[0].key.to_string();
     act(&mut tester, "wait", &first).await;
     tester.assert_status(StatusCode::NOT_FOUND);
+}
+
+const OVERLAY: &str = "<caption class=\"ant-data-table-overlay\" data-dt-close=\"_antilia-cancel\">";
+
+#[tokio::test]
+async fn an_action_that_asks_runs_only_once_confirmed() {
+    let mut tester = tester();
+    tester.start::<AskingPage<false>>(()).await;
+
+    act(&mut tester, "greet", "1").await;
+    tester
+        .assert_contains(OVERLAY)
+        .assert_contains("Greet &lt;Person 037&gt;?")
+        .assert_text("greeted", "");
+
+    act(&mut tester, CANCEL_ACTION, "").await;
+    tester.assert_not_contains(OVERLAY).assert_text("greeted", "");
+    act(&mut tester, CONFIRM_ACTION, "").await;
+    tester.assert_text("greeted", "");
+
+    act(&mut tester, "greet", "1").await;
+    act(&mut tester, CONFIRM_ACTION, "").await;
+    tester.assert_not_contains(OVERLAY).assert_text("greeted", "Person 037");
+}
+
+#[tokio::test]
+async fn a_question_about_a_row_no_longer_shown_runs_nothing() {
+    let mut tester = tester();
+    tester.start::<AskingPage<false>>(()).await;
+
+    act(&mut tester, "greet", "1").await;
+    tester.click("last").await;
+    tester.assert_not_contains(OVERLAY);
+    act(&mut tester, CONFIRM_ACTION, "").await;
+
+    tester.assert_text("greeted", "");
+}
+
+#[tokio::test]
+async fn an_action_disabled_on_its_row_asks_nothing() {
+    let mut tester = tester();
+    tester.start::<AskingPage<false>>(()).await;
+
+    act(&mut tester, "greet", "7").await;
+
+    assert_eq!(tester.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_question_is_asked_and_answered_by_links_over_the_page() {
+    let mut tester = tester();
+    tester.start::<AskingPage<true>>(()).await;
+
+    act(&mut tester, "greet", "1").await;
+    tester.assert_contains("<caption class=\"ant-data-table-overlay ant-data-table-overlay-body\"");
+    let confirm = link(&tester, "people", CONFIRM_ACTION, None);
+    tester.get(&confirm).await;
+
+    tester.assert_text("greeted", "Person 037");
 }

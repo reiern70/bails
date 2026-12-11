@@ -33,6 +33,7 @@
 
 pub(crate) mod column;
 mod columns;
+mod confirm;
 mod export;
 mod navigation;
 mod push;
@@ -78,6 +79,8 @@ use columns::{Facts, is_valid_move};
 use export::{Exporting, Sheet};
 use navigation::{CLEAR, Navigating, pages_around};
 use template::{RowActionsOf, Template, fill};
+
+pub use confirm::{CANCEL_ACTION, CONFIRM_ACTION, Confirmation};
 
 /// The table's event that a row's action sends, with the fields [`ACTION_FIELD`] and [`KEY_FIELD`]; and the start of
 /// the names of the events of its links without JavaScript, `action-<action>-<key>` ([`link_event`]).
@@ -714,6 +717,7 @@ pub struct AntiliaTable<S, R, F, C = ()> {
     selection: Selection,
     actions: Actions<S, R>,
     row_actions: Option<Box<RowActionsFn<R>>>,
+    confirmations: Vec<(Cow<'static, str>, Confirmation<R>)>,
     look: WidgetLook<S>,
     navigating: Navigating<S>,
     arranging: Arranging,
@@ -741,6 +745,7 @@ impl<S: 'static, R: 'static> AntiliaTable<S, R, ()> {
             selection: Selection::None,
             actions: Vec::new(),
             row_actions: None,
+            confirmations: Vec::new(),
             look: WidgetLook::default(),
             navigating: Navigating::default(),
             arranging: Arranging::default(),
@@ -780,6 +785,7 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
             selection: self.selection,
             actions: self.actions,
             row_actions: self.row_actions,
+            confirmations: self.confirmations,
             look: self.look,
             navigating: self.navigating,
             arranging: self.arranging,
@@ -887,6 +893,17 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
         let on = Arc::clone(&handler);
         self.action(action, move |state, row, cx| on(state, row, true, cx))
             .action(unchecked, move |state, row, cx| handler(state, row, false, cx))
+    }
+
+    /// Asks `confirmation` in the table's overlay before the row's action `action` runs (#594): its handler runs once
+    /// the user confirms, on the row the page then shows, if the action is still neither left out of it nor disabled on
+    /// it. The table keeps the question in its [`TableState`], not in the core's. A check box's action
+    /// ([`check_action`](Self::check_action)) asks the same, checked or unchecked.
+    pub fn confirm(mut self, action: impl Into<Cow<'static, str>>, confirmation: Confirmation<R>) -> Self {
+        let action = action.into();
+        self.confirmations.retain(|(other, _)| *other != action);
+        self.confirmations.push((action, confirmation));
+        self
     }
 
     /// Leaves out of each row, or disables on it, the actions `actions` gives for it: the server leaves their elements
@@ -1143,6 +1160,21 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
     /// state that keeps no selection.
     fn selection_mut<'s>(&self, state: &'s mut S) -> Result<&'s mut TableState<F>> {
         self.table_mut(state)?.selection_mut().ok_or_else(no_selection)
+    }
+
+    /// Whether `action` is neither left out of `row` nor disabled on it, nor is the check box's action it unchecks.
+    fn allows(&self, row: &R, action: &str) -> bool {
+        let allowed = self.actions_of(row);
+        let checks = action.strip_suffix(template::UNCHECKED_SUFFIX);
+        allowed.allows(action) && checks.is_none_or(|checks| allowed.allows(checks))
+    }
+
+    /// What `action` asks before it runs: its own question, or that of the check box's action it unchecks.
+    fn confirmation_of(&self, action: &str) -> Option<&Confirmation<R>> {
+        let of = |name: &str| self.confirmations.iter().find(|(own, _)| own == name);
+        of(action)
+            .or_else(|| action.strip_suffix(template::UNCHECKED_SUFFIX).and_then(of))
+            .map(|(_, confirmation)| confirmation)
     }
 
     /// The actions left out of `row` and disabled on it.
@@ -1583,12 +1615,26 @@ where
         cx: &mut EventContext<'_>,
     ) -> Result<()> {
         cx.keep_page();
+        let mut asked = None;
         if let Some(kept) = self.table_mut(state)?.selection_mut() {
             kept.set_order(Vec::new());
+            asked = kept.take_asking();
         }
         let path = cx.path().as_str().to_owned();
         let infinite = (self.rows)(state).is_infinite();
         match action {
+            CONFIRM_ACTION => {
+                cx.add(path);
+                // A row the page no longer shows, or an action it no longer allows, closes the question alone.
+                if let Some((action, key)) = asked
+                    && let Some((_, handler)) = self.actions.iter().find(|(own, _)| *own == action)
+                    && let Some(row) = (self.rows)(state).find(&key).cloned()
+                    && self.allows(&row, &action)
+                {
+                    handler(state, &row, cx);
+                }
+            }
+            CANCEL_ACTION => cx.add(path),
             SELECT_ACTION | DESELECT_ACTION => {
                 let key = key.ok_or_else(|| no_key(action))?;
                 self.select_row(action == SELECT_ACTION, key, state)?;
@@ -1698,15 +1744,19 @@ where
                     .find(key)
                     .cloned()
                     .ok_or_else(|| Error::new(ErrorKind::NotFound, format!("the table shows no row `{key}`")))?;
-                let allowed = self.actions_of(&row);
-                let checks = action.strip_suffix(template::UNCHECKED_SUFFIX);
-                if !allowed.allows(action) || checks.is_some_and(|checks| !allowed.allows(checks)) {
+                if !self.allows(&row, action) {
                     return Err(Error::new(
                         ErrorKind::Forbidden,
                         format!("the action `{action}` is left out of row `{key}` or disabled on it"),
                     ));
                 }
-                handler(state, &row, cx);
+                if self.confirmation_of(action).is_some() {
+                    let table = self.table_mut(state)?.selection_mut().ok_or_else(no_selection)?;
+                    table.ask(action, key);
+                    cx.add(path);
+                } else {
+                    handler(state, &row, cx);
+                }
             }
         }
         Ok(())
@@ -2080,6 +2130,14 @@ where
                 )
             })
         });
+        if enabled
+            && let Some((action, key)) = kept.selection().and_then(|kept| kept.asking())
+            && let Some(confirmation) = self.confirmation_of(action)
+            && let Some(row) = data.find(key)
+            && self.allows(row, action)
+        {
+            confirmation.write(id, row, look, cx)?;
+        }
         if let Some(widths) = &layout.widths {
             let out = cx.out();
             out.markup("<colgroup class=\"ant-data-table-colgroup\">");
@@ -3086,6 +3144,9 @@ where
         head.script(modules::DATA_TABLE_JS.url());
         for style in styles() {
             head.style(style.url());
+        }
+        if !self.confirmations.is_empty() {
+            head.style(assets::FLOATING_PANEL_CSS.url());
         }
         if self.navigating.height.is_some() {
             crate::scrollbar::styles(head);

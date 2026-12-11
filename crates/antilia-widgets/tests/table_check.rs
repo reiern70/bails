@@ -1,6 +1,8 @@
 //! A check box column of the data table (#595): checked from a boolean of the row, its change a row action.
 
-use antilia_widgets::table::{AntiliaTable, Column, Reading, RowActions, TableData, TableState};
+use antilia_widgets::table::{
+    AntiliaTable, CONFIRM_ACTION, Column, Confirmation, Reading, RowActions, TableData, TableState,
+};
 use antilia_widgets::{WidgetTextsExt, fields};
 use bails::data::{DataProvider, Query};
 use bails::table::TableTextsExt;
@@ -61,9 +63,9 @@ struct Data {
 
 type View = Loaded<Shown, Data>;
 
-struct CheckPage;
+struct CheckPage<const ASKS: bool = false>;
 
-impl DataPage for CheckPage {
+impl<const ASKS: bool> DataPage for CheckPage<ASKS> {
     type Params = ();
     type State = Shown;
     type Data = Data;
@@ -79,19 +81,23 @@ impl DataPage for CheckPage {
     }
 
     fn build(_page: &View) -> Box<dyn Component<View>> {
-        Box::new(CheckTasksView {
-            tasks: AntiliaTable::new(InState(lens!(Shown => tasks)), |page: &View| &page.data().tasks)
-                .columns(check_tasks_view::Tasks {
-                    done: Column::new(fields!(Task: done)),
-                })
-                .check_action("done", |page: &mut View, task: &Task, checked, _| {
-                    page.changed.push((task.id, checked));
-                })
-                .row_actions(|task: &Task| match task.id {
-                    3 => RowActions::new().disable("done", ""),
-                    _ => RowActions::new(),
-                }),
-        })
+        let table = AntiliaTable::new(InState(lens!(Shown => tasks)), |page: &View| &page.data().tasks)
+            .columns(check_tasks_view::Tasks {
+                done: Column::new(fields!(Task: done)),
+            })
+            .check_action("done", |page: &mut View, task: &Task, checked, _| {
+                page.changed.push((task.id, checked));
+            })
+            .row_actions(|task: &Task| match task.id {
+                3 => RowActions::new().disable("done", ""),
+                _ => RowActions::new(),
+            });
+        let table = if ASKS {
+            table.confirm("done", Confirmation::new("done", "done"))
+        } else {
+            table
+        };
+        Box::new(CheckTasksView { tasks: table })
     }
 }
 
@@ -104,6 +110,7 @@ fn tester() -> Tester {
         .expect("the texts read");
     let app = App::builder()
         .mount::<CheckPage>("/tasks")
+        .mount::<CheckPage<true>>("/asking")
         .texts(texts)
         .mode(Mode::Development)
         .build();
@@ -144,5 +151,19 @@ async fn checking_and_unchecking_run_the_action_and_are_refused_where_the_box_is
         tester.start::<CheckPage>(()).await;
         act(&mut tester, action, key).await;
         tester.assert_status(status);
+    }
+}
+
+#[tokio::test]
+async fn a_check_box_that_asks_asks_checked_and_unchecked() {
+    let mut tester = tester();
+    for (action, key) in [("done", "2"), ("done_unchecked", "1")] {
+        tester.start::<CheckPage<true>>(()).await;
+        act(&mut tester, action, key).await;
+        tester.assert_contains("ant-data-table-confirmation-question");
+        act(&mut tester, CONFIRM_ACTION, "").await;
+        tester
+            .assert_status(StatusCode::OK)
+            .assert_not_contains("ant-data-table-confirmation-question");
     }
 }
