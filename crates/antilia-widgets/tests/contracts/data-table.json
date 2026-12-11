@@ -634,6 +634,22 @@
 			}
 		},
 		{
+			"name": "template-class",
+			"in": "template-row",
+			"selector": "[data-dt-class]",
+			"attributes": {
+				"data-dt-class": { "required": true, "server": "value" }
+			}
+		},
+		{
+			"name": "row-class",
+			"in": "row",
+			"selector": "[data-dt-class]",
+			"attributes": {
+				"data-dt-class": { "required": true, "server": "value" }
+			}
+		},
+		{
 			"name": "row-field",
 			"in": "row",
 			"selector": "[data-dt-field]",
@@ -886,6 +902,13 @@
 				"footer-field", "rows-error", "rows-error-text", "previous-disabled", "next-disabled"],
 			"absent": ["busy", "row", "rows-error-shown", "more"],
 			"texts": { "label": "No Records Found" }
+		},
+		"json-filled": {
+			"fixtures": ["json-filled.html"],
+			"required": false,
+			"parts": ["root", "headers", "header", "row", "row-field", "row-class", "row-template", "template-row",
+				"template-field", "template-class"],
+			"absent": ["busy", "rows-error-shown", "more"]
 		},
 		"json-error": {
 			"fixtures": ["json-error.html"],
