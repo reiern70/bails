@@ -677,7 +677,7 @@ fn reach<S>(
     if !component.is_visible(state) || !component.is_enabled(state) {
         return Ok(());
     }
-    component.provide(state, &mut Given::new(&mut way.given));
+    component.provide(state, &mut Given::new(&mut way.given, way.depth));
     match rest.split_first() {
         None => f(
             component,

@@ -1128,6 +1128,12 @@ impl<'r> RenderContext<'r> {
         given::nearest(&self.given)
     }
 
+    /// The path of the component that gives the value [`given`](Self::given) finds, as the dialog around a closer.
+    pub fn giver<T: std::any::Any>(&self) -> Option<ComponentPath> {
+        let depth = given::giver::<T>(&self.given)?;
+        self.path.ancestors().find(|path| path.depth() == depth)
+    }
+
     /// Renders the child `id` alone, for an Ajax update (#10): as [`render_child`](Self::render_child) does, but a
     /// hidden child renders its placeholder even when it does not ask for one, since the page may show it, if it has
     /// an id. Gives the HTML, the `id` of the child's own element, or why there is none (#140), and the head items the
@@ -1161,7 +1167,7 @@ impl<'r> RenderContext<'r> {
         self.head.set_locale(self.locale().clone(), self.style().cloned());
         root.head(state, &mut self.head)?;
         let around = self.given.len();
-        root.provide(state, &mut Given::new(&mut self.given));
+        root.provide(state, &mut Given::new(&mut self.given, 0));
         let rendered = root.render(Markup::empty(), state, self);
         self.given.truncate(around);
         rendered?;
@@ -1373,6 +1379,11 @@ impl<'r> RenderContext<'r> {
         self.urls.link_url(&self.path, event)
     }
 
+    /// The [link URL](Self::link_url) of `event` of the component at `path`, as one around the one being rendered.
+    pub fn link_url_at(&self, path: &ComponentPath, event: &str) -> String {
+        self.urls.link_url(path, event)
+    }
+
     /// The URL of the resource `name` of the component being rendered (#27), which [`Component::on_resource`]
     /// answers, for the component to write into its markup: `data-rows-url`. It reads the version of the page's state
     /// that is being rendered.
@@ -1544,7 +1555,7 @@ impl<'r> RenderContext<'r> {
             }
             // What it gives holds while it renders (#287); nothing is kept when it gives nothing.
             let around = self.given.len();
-            component.provide(state, &mut Given::new(&mut self.given));
+            component.provide(state, &mut Given::new(&mut self.given, self.path.depth()));
             let result = if self.components.is_empty() {
                 component
                     .head(state, &mut self.head)

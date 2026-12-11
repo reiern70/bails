@@ -516,10 +516,10 @@ impl<S> Way<'_, S> {
             return found(Reached::Nowhere);
         }
         self.enabled = self.enabled && component.is_enabled(self.state);
-        if let Some(given) = &mut self.given {
-            component.provide(self.state, &mut Given::new(given));
-        }
         let depth = self.path.depth() - here.len();
+        if let Some(given) = &mut self.given {
+            component.provide(self.state, &mut Given::new(given, depth));
+        }
         if let Some(FormPart::Form(_)) = component.form_part() {
             self.form.get_or_insert(depth);
             self.inner_form = Some(depth);

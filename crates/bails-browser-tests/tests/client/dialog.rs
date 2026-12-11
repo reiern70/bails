@@ -1,7 +1,8 @@
 //! The dialog and the notifications of Advanced Widgets (#63), the dialog rendered on the server (#229) with the module
 //! of `@antilia/rendered` (#400), in a browser. On the contacts example: a dialog opened by Ajax, its form refused in
 //! it without loading the page and saved, a notification on the page; Escape closes it at once and the server follows;
-//! a second dialog over the first, each closed by itself; and a dialog open when the page loads again. On a page of its
+//! a second dialog over the first, each closed by itself; a dialog open when the page loads again; and its cross, a link
+//! the module takes, which closes it without JavaScript too (#327). On a page of its
 //! own: the focus a dialog takes, keeps and gives back as it closes, by the user or by the server; Escape after a
 //! menu's in it, on the dialog on top; the backdrop; a close the server refuses, which shows the dialog again; one of a
 //! page whose state expired, which loads it again; and the header that moves the dialog inside the window and folds it,
@@ -10,17 +11,21 @@
 
 use antilia_widgets::{Dialog, DialogSize, DialogState, Menu, MenuItem, WidgetTextsExt, WidgetsExt};
 use axum::Router;
+use axum::extract::Request;
+use axum::middleware::{Next, from_fn};
+use axum::response::Response;
 use bails::{
     App, Component, ComponentExt, ExpiredPages, Label, Link, Mode, Page, PageContext, Result, Texts, lens, template,
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id, by_path};
 use chromiumoxide::layout::Point;
-use http::StatusCode;
+use http::{HeaderValue, StatusCode};
 use serde::{Deserialize, Serialize};
 
 use crate::board::Forgetful;
 use crate::markup_contract;
+use crate::no_client::{next_version, take_refused_scripts};
 
 /// The JavaScript expression of the number of dialogs shown: their overlays in the page, not hidden.
 const SHOWN: &str =
@@ -144,6 +149,56 @@ async fn escape_closes_the_dialog_on_top_at_once_and_the_server_follows() {
     tab.run("location.reload()").await;
     let tab = contacts(&browser, &server).await;
     assert_eq!(tab.eval::<usize>(SHOWN).await, 0);
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_cross_closes_the_dialog_at_once_by_ajax_and_without_javascript_as_a_link() {
+    let server = Server::start(Router::new().bails(contacts::app(Mode::Development))).await;
+    let browser = Browser::launch().await;
+    let tab = contacts(&browser, &server).await;
+    tab.run("window.marker = 'kept'").await;
+    tab.click(&by_path("page:add")).await;
+    tab.wait_for(&format!("{SHOWN} === 1")).await;
+    assert_eq!(
+        tab.eval::<String>("byPath('page:edit:close').getAttribute('aria-label')")
+            .await,
+        "Close"
+    );
+    tab.click(&by_path("page:edit:close")).await;
+    notified(&tab, "Nobody was added.").await;
+    assert_eq!(tab.eval::<usize>(SHOWN).await, 0);
+    assert_eq!(
+        tab.eval::<String>("window.marker").await,
+        "kept",
+        "the module took the link's click"
+    );
+    browser.close().await;
+
+    // A policy that lets no script run, as a browser without JavaScript: the browser follows the cross.
+    let router = Router::new().bails(contacts::app(Mode::Development)).layer(from_fn(
+        |request: Request, next: Next| async move {
+            let mut response: Response = next.run(request).await;
+            response
+                .headers_mut()
+                .insert("content-security-policy", HeaderValue::from_static("script-src 'none'"));
+            response
+        },
+    ));
+    let server = Server::start(router).await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/")).await;
+    assert!(tab.eval::<bool>("window.Bails === undefined").await);
+    let first = tab.eval::<String>("location.href").await;
+    tab.click(&by_path("page:add")).await;
+    let shown = next_version(&tab, &first).await;
+    tab.wait_for(&format!("{SHOWN} === 1")).await;
+    tab.click(&by_path("page:edit:close")).await;
+    next_version(&tab, &shown).await;
+    tab.wait_for(&format!("{SHOWN} === 0")).await;
+    assert!(server.ajax().is_empty());
+    take_refused_scripts(&browser);
     browser.close().await;
 }
 

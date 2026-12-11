@@ -21,7 +21,9 @@
 //!
 //! `main.rs` serves the application on Axum, and `tests/contacts.rs` drives it with the tester.
 
-use antilia_widgets::{Dialog, DialogSize, DialogState, Notifications, NotifyExt, WidgetTextsExt, WidgetsExt};
+use antilia_widgets::{
+    Dialog, DialogClose, DialogSize, DialogState, Notifications, NotifyExt, WidgetTextsExt, WidgetsExt,
+};
 use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
 use bails::form::{FeedbackPanel, Level, ValidationError};
@@ -164,6 +166,7 @@ impl Page for ContactsPage {
                         cx.notify(Level::Info, nobody);
                     })
                     .with_children(page_view::page::Edit {
+                        close: DialogClose::new(),
                         form: Form::new(page_view::page::edit::Form {
                             messages: FeedbackPanel::within_parent(),
                             name: TextField::new(lens!(Contacts => draft.name)).required(),
@@ -185,6 +188,7 @@ impl Page for ContactsPage {
                         twice: Dialog::new(lens!(Contacts => twice))
                             .size(DialogSize::Small)
                             .with_children(page_view::page::edit::Twice {
+                                close: DialogClose::new(),
                                 name: Label::new(|contacts: &Contacts| contacts.draft.name.clone()),
                                 yes: Link::new(|contacts: &mut Contacts, cx| contacts.add(cx)),
                             }),

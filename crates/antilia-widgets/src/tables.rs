@@ -1,5 +1,5 @@
 // The themes and looks of Advanced Widgets, as `widgets/scripts/assets.mjs` wrote them from `looks.json` in
-// `dist/bails` of `widgets/vendor/antilia-core-v11.0.0-RC37.tgz`.
+// `dist/bails` of `widgets/vendor/antilia-core-v11.0.0-RC38.tgz`.
 // Do not edit: run `node widgets/scripts/assets.mjs`.
 
 use bails::asset::Asset;
