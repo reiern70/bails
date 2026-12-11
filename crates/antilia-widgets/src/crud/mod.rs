@@ -500,6 +500,7 @@ pub struct Crud<T, P: Records, K = ()> {
     parts: Arc<K>,
     per_page: u64,
     in_navigation: bool,
+    row_actions: Vec<&'static str>,
     size: DialogSize,
     floating: Option<Arc<PlacementOf<T>>>,
     describe: Option<Box<Describe<P::Row>>>,
@@ -538,6 +539,7 @@ where
             parts,
             per_page: ROWS_PER_PAGE,
             in_navigation: false,
+            row_actions: Vec::new(),
             size: DialogSize::Medium,
             floating: None,
             describe: None,
@@ -562,6 +564,7 @@ impl<T, P: Records, K> Crud<T, P, K> {
             parts,
             per_page: self.per_page,
             in_navigation: self.in_navigation,
+            row_actions: self.row_actions,
             size: self.size,
             floating: self.floating,
             describe: self.describe,
@@ -611,6 +614,22 @@ impl<T, P: Records, K> Crud<T, P, K> {
         C: FnOnce(AntiliaTable<T, P::Row, String, PartColumns<K>>) -> AntiliaTable<T, P::Row, String, PartColumns<K>>,
     {
         self.table = configure(self.table);
+        self
+    }
+
+    /// A row's action of the application's after «Edit» and «Delete», whose button reads the text `action`, run as
+    /// [`AntiliaTable::action`] runs it.
+    ///
+    /// # Panics
+    ///
+    /// As [`AntiliaTable::action`].
+    pub fn row_action<H>(mut self, action: &'static str, handler: H) -> Self
+    where
+        H: Fn(&mut T, &P::Row, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        self.table = self.table.action(action, handler);
+        self.row_actions.retain(|other| *other != action);
+        self.row_actions.push(action);
         self
     }
 
@@ -1293,7 +1312,8 @@ where
     fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
         let button = self.0.look.get(state, cx).classes(&ROW_BUTTON);
         let mut buttons = HtmlWriter::new();
-        for (index, action) in [EDIT_ACTION, DELETE_ACTION].into_iter().enumerate() {
+        let own = self.0.row_actions.iter().copied();
+        for (index, action) in [EDIT_ACTION, DELETE_ACTION].into_iter().chain(own).enumerate() {
             if index > 0 {
                 buttons.markup(" ");
             }

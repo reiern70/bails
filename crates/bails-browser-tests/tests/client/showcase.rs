@@ -1233,6 +1233,53 @@ async fn the_json_grid_exports_its_users_as_csv_and_excel_without_leaving_the_pa
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_rows_action_of_either_grid_downloads_its_user_as_a_jcard() {
+    for (path, button) in [
+        ("/dynamic-data-table", "a.grid-jcard"),
+        ("/bean-dynamic-data-table", "[bails\\:path$=':actions:jcard']"),
+    ] {
+        let (_server, browser, tab) = page(path).await;
+        let folder = browser.allow_downloads().await;
+        tab.run("window.kept = true").await;
+        let row = "document.querySelectorAll('tr[data-key]')[1]";
+        let key: String = tab.eval(&format!("{row}.dataset.key")).await;
+        let shown: String = tab.eval(&format!("{row}.textContent")).await;
+
+        assert!(
+            tab.eval::<bool>(&format!(
+                "(() => {{ const cell = {row}.lastElementChild.matches('.ant-data-table-filler') \
+                 ? {row}.lastElementChild.previousElementSibling : {row}.lastElementChild; \
+                 const right = cell.getBoundingClientRect().right; const buttons = [...cell.querySelectorAll('a.ant-button')]; \
+                 return buttons.length === 3 && buttons.every((a) => a.getBoundingClientRect().right <= right); }})()"
+            ))
+            .await,
+            "{path}: every action of the row shows"
+        );
+        tab.click(&format!("tr[data-key=\"{key}\"] {button}")).await;
+        let file = saved(&folder, &format!("user-{key}.json")).await;
+        let card: serde_json::Value = serde_json::from_slice(&file).expect("a jCard in JSON");
+        assert_eq!(card[0], "vcard");
+        let value = |name: &str| {
+            card[1]
+                .as_array()
+                .and_then(|properties| properties.iter().find(|property| property[0] == name))
+                .map(|property| property[3].clone())
+                .unwrap_or_default()
+        };
+        for text in [&value("n")[0], &value("n")[1], &value("adr")[2], &value("adr")[3]] {
+            let text = text.as_str().unwrap_or_default();
+            assert!(
+                !text.is_empty() && shown.contains(text),
+                "{path}: {text} not in {shown}"
+            );
+        }
+        assert!(tab.eval::<bool>("window.kept === true").await, "the page stayed");
+        assert!(browser.take_violations().is_empty());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_json_grid_repaints_in_place_the_rows_the_server_pushes() {
     let (_server, browser, tab) = page("/dynamic-data-table").await;
     tab.wait_for("document.documentElement.hasAttribute('data-bails-connected')")
