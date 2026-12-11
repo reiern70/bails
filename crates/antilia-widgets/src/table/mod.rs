@@ -77,7 +77,7 @@ pub use state::{AsTableState, TableState};
 use column::Tools;
 use columns::{Facts, is_valid_move};
 use export::{Exporting, Sheet};
-use navigation::{CLEAR, MAX_PAGE_LINKS, Navigating, pages_around};
+use navigation::{CLEAR, MAX_PAGE_LINKS, Navigating, TableHandler, pages_around};
 use template::{RowActionsOf, Template, fill};
 
 pub use confirm::{CANCEL_ACTION, CONFIRM_ACTION, Confirmation};
@@ -1006,6 +1006,35 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
         self
     }
 
+    /// Runs `handler` once the user turned a page, sorted the rows or chose the rows a page shows, before the rows
+    /// are read again.
+    pub fn on_navigation<H>(mut self, handler: H) -> Self
+    where
+        H: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        self.navigating.on_navigation = Some(Box::new(handler));
+        self
+    }
+
+    /// Runs `handler` once the user chose the columns shown or moved one.
+    pub fn on_columns<H>(mut self, handler: H) -> Self
+    where
+        H: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        self.navigating.on_columns = Some(Box::new(handler));
+        self
+    }
+
+    /// Runs `handler` once the user resized the columns, whose widths the table's state holds
+    /// ([`ColumnsState::widths`]).
+    pub fn on_columns_resized<H>(mut self, handler: H) -> Self
+    where
+        H: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        self.navigating.on_columns_resized = Some(Box::new(handler));
+        self
+    }
+
     /// Shows the rows in a body of `height`, which scrolls under the headers in Advanced Widgets' scroll bars; `None`
     /// for the height of the rows.
     pub fn body_height(mut self, height: Option<BodyHeight>) -> Self {
@@ -1701,6 +1730,7 @@ where
             FIRST_PAGE_ACTION | PREVIOUS_PAGE_ACTION | NEXT_PAGE_ACTION | LAST_PAGE_ACTION if !infinite => {
                 self.turn(action, state)?;
                 self.turned(state, cx)?;
+                self.tell(&self.navigating.on_navigation, state, cx);
                 reload(cx, &path);
             }
             _ if !infinite && action.starts_with(PAGE_ACTION_PREFIX) => {
@@ -1711,6 +1741,7 @@ where
                 let page = page.min(last_page(data.count(), data.per_page()));
                 self.table_mut(state)?.table_mut().set_page(page);
                 self.turned(state, cx)?;
+                self.tell(&self.navigating.on_navigation, state, cx);
                 reload(cx, &path);
             }
             ROWS_PER_PAGE_ACTION if !infinite => {
@@ -1730,6 +1761,7 @@ where
                 })?;
                 table.set_per_page(rows);
                 self.turned(state, cx)?;
+                self.tell(&self.navigating.on_navigation, state, cx);
                 reload(cx, &path);
             }
             MORE_ACTION if infinite => {
@@ -1742,17 +1774,23 @@ where
             }
             _ if action.starts_with(SORT_ACTION_PREFIX) => {
                 self.sort(&action[SORT_ACTION_PREFIX.len()..], state)?;
+                self.tell(&self.navigating.on_navigation, state, cx);
                 cx.add(path);
             }
             SHOW_COLUMNS_ACTION if self.arranging.chooser => {
                 self.show_columns(value, state, cx)?;
+                self.tell(&self.navigating.on_columns, state, cx);
                 cx.add(path);
             }
             MOVE_COLUMN_ACTION => {
                 self.move_column(value, state, cx)?;
+                self.tell(&self.navigating.on_columns, state, cx);
                 cx.add(path);
             }
-            RESIZE_COLUMNS_ACTION => self.resize_columns(value, state, cx)?,
+            RESIZE_COLUMNS_ACTION => {
+                self.resize_columns(value, state, cx)?;
+                self.tell(&self.navigating.on_columns_resized, state, cx);
+            }
             _ if key.is_none() && self.exports.iter().any(|export| export.format.action() == action) => {
                 let export = self.exports.iter().find(|export| export.format.action() == action);
                 if let Some(export) = export {
@@ -1888,7 +1926,11 @@ where
 
     /// Tells the handler of the selection that it changed.
     fn selection_changed(&self, state: &mut S, cx: &mut EventContext<'_>) {
-        if let Some(handler) = &self.navigating.on_selection {
+        self.tell(&self.navigating.on_selection, state, cx);
+    }
+
+    fn tell(&self, handler: &Option<Box<TableHandler<S>>>, state: &mut S, cx: &mut EventContext<'_>) {
+        if let Some(handler) = handler {
             handler(state, cx);
         }
     }

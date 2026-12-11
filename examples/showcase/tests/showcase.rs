@@ -3351,11 +3351,20 @@ async fn the_json_grid_exports_the_users_found_or_selected_as_csv_and_excel() {
 }
 
 #[tokio::test]
-async fn the_json_grid_adds_edits_and_deletes_a_user_in_its_dialogs() {
+async fn the_json_grid_adds_edits_and_deletes_a_user_in_its_floating_panels() {
     let mut tester = showcase();
     tester.start::<JsonGridPage>(()).await;
     grid_act(&mut tester, NEW_ACTION, "").await;
-    tester.assert_text("users:edit:title", "New user");
+    assert!(floating(&tester, "users:edit"));
+    assert!(over_page(&tester, "users:edit"));
+    assert!(panel_html(&tester, "users:edit").contains(">New user</span>"));
+    tester.fire("users:edit", "close").await;
+    assert!(!floating(&tester, "users:edit"));
+
+    tester.form("options").select("overlay", "table").submit().await;
+    grid_act(&mut tester, NEW_ACTION, "").await;
+    assert!(floating(&tester, "users:edit"));
+    assert!(!over_page(&tester, "users:edit"));
     tester
         .form("users:edit:form")
         .fill("fields:first_name", "<b>Quillon</b>")
@@ -3386,9 +3395,8 @@ async fn the_json_grid_adds_edits_and_deletes_a_user_in_its_dialogs() {
     let key = keys[0].to_string();
 
     grid_act(&mut tester, EDIT_ACTION, &key).await;
-    tester
-        .assert_text("users:edit:title", "Edit user")
-        .assert_value("users:edit:form:fields:city", "Leipzig");
+    assert!(panel_html(&tester, "users:edit").contains(">Edit user</span>"));
+    tester.assert_value("users:edit:form:fields:city", "Leipzig");
     tester
         .form("users:edit:form")
         .fill("fields:city", &"x".repeat(61))
@@ -3403,6 +3411,12 @@ async fn the_json_grid_adds_edits_and_deletes_a_user_in_its_dialogs() {
         .await;
     tester.assert_contains("1 Mill Lane, Bergen, Norway");
 
+    grid_act(&mut tester, DELETE_ACTION, &key).await;
+    assert!(floating(&tester, "users:delete"));
+    assert!(!over_page(&tester, "users:delete"));
+    assert!(panel_html(&tester, "users:delete").contains(">Delete user</span>"));
+    tester.click("users:delete:confirm:no").await;
+    assert!(!floating(&tester, "users:delete"));
     grid_act(&mut tester, DELETE_ACTION, &key).await;
     tester.form("users:delete:confirm").submit_with("yes").await;
     assert!(

@@ -8,7 +8,7 @@
 
 use antilia_widgets::crud::{Changed, Columns, Crud, CrudState, DELETE_ACTION, EDIT_ACTION, NEW_ACTION};
 use antilia_widgets::table::{ACTION_EVENT, Column, ROWS_PER_PAGE_ACTION, Selection, TOP_CALL, TableData, link_event};
-use antilia_widgets::{Notifications, WidgetTextsExt, WidgetsExt, fields};
+use antilia_widgets::{Notifications, Placement, WidgetTextsExt, WidgetsExt, fields};
 use bails::data::{InRequest, MemoryRecords, Versioned};
 use bails::form::ValidationError;
 use bails::table::TableTextsExt;
@@ -94,6 +94,10 @@ fn crud(per_page: u64) -> Box<dyn Component<View>> {
 /// The panel, its search and «New» in the table's navigation when `grid`, as Advanced Widgets' grids show them, with
 /// the rows a page shows chosen and the rows selected.
 fn crud_shown(per_page: u64, grid: bool) -> Box<dyn Component<View>> {
+    crud_built(per_page, grid, None)
+}
+
+fn crud_built(per_page: u64, grid: bool, floating: Option<Placement>) -> Box<dyn Component<View>> {
     let mut shop = ShopView {
         notifications: Notifications::new(),
         changes: Label::new(|page: &View| page.changes.join("; ")).with_markup_id(),
@@ -123,6 +127,9 @@ fn crud_shown(per_page: u64, grid: bool) -> Box<dyn Component<View>> {
             _ => Ok(()),
         }),
     };
+    if let Some(placement) = floating {
+        shop.products = shop.products.floating(move |_: &View| placement);
+    }
     if grid {
         shop.products = shop.products.in_navigation().table(|table| {
             table
@@ -184,6 +191,28 @@ impl DataPage for GridShopPage {
 
     fn build(_page: &View) -> Box<dyn Component<View>> {
         crud_shown(PER_PAGE, true)
+    }
+}
+
+struct FloatingShopPage;
+
+impl DataPage for FloatingShopPage {
+    type Params = ();
+    type State = Shop;
+    type Data = Shown;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shop> {
+        Ok(Shop::default())
+    }
+
+    async fn load(shop: &Shop, cx: &PageContext<'_>) -> Result<Shown> {
+        Ok(Shown {
+            products: shop.products.rows(&PRODUCTS, PER_PAGE, cx).await?,
+        })
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        crud_built(PER_PAGE, false, Some(Placement::Page))
     }
 }
 
@@ -282,6 +311,7 @@ fn app() -> App {
         .mount::<ShopPage>("/shop")
         .mount::<GridShopPage>("/grid")
         .mount::<MismatchedPage>("/mismatched")
+        .mount::<FloatingShopPage>("/floating")
         .mount::<ShopInFormPage>("/order")
         .texts(texts)
         .widgets()
@@ -987,4 +1017,43 @@ async fn in_the_navigation_the_search_filters_new_opens_the_dialog_and_the_rows_
         .await;
     tester.assert_status(StatusCode::OK);
     assert_eq!(keys(&tester).len(), 20);
+}
+
+#[tokio::test]
+async fn a_floating_panel_edits_and_deletes_in_place_of_the_dialogs() {
+    let (mut tester, _store) = shop().await;
+    tester.get("/floating").await;
+    let open = |tester: &Tester, path: &str| {
+        let html = tester.element(path).expect("the panel's part").html().to_owned();
+        html.contains("antilia-floating-overlay-window")
+    };
+    assert!(
+        tester
+            .element("products")
+            .expect("the panel")
+            .attribute("class")
+            .unwrap()
+            .contains("antilia-crud-floating")
+    );
+    assert!(!open(&tester, "products:edit"));
+
+    tester.click("products:toolbar:new").await;
+    assert!(open(&tester, "products:edit"));
+    tester
+        .assert_contains("antilia-floating-overlay-page")
+        .assert_contains(">New record</span>")
+        .assert_not_contains("modal-dialog-header");
+    tester.click("products:edit:form:cancel").await;
+    assert!(!open(&tester, "products:edit"));
+
+    tester.click("products:toolbar:new").await;
+    tester
+        .form("products:edit:form")
+        .fill("fields:name", "Garden hose")
+        .fill("fields:price", "0")
+        .submit_with("save")
+        .await;
+    assert!(open(&tester, "products:edit"), "refused input keeps it open");
+    tester.fire("products:edit", "close").await;
+    assert!(!open(&tester, "products:edit"));
 }

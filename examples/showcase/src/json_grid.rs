@@ -9,7 +9,7 @@ use antilia_widgets::table::{
     BodyHeight, Column, FileColumnStore, KeptColumns, Place, Reading, Resizing, RowsPush, Selection,
     SessionColumnStore, TableData, TableState,
 };
-use antilia_widgets::{DialogSize, Dropdown, NotifyExt, fields};
+use antilia_widgets::{Dropdown, NotifyExt, Placement, fields};
 use bails::form::{Level, ValidationError};
 use bails::{
     Component, ComponentExt, Container, DataPage, EventContext, Form, Head, InState, Link, Loaded, Markup, PageContext,
@@ -17,6 +17,7 @@ use bails::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::bean_grid::placement_name;
 use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo, text};
 use crate::grid_options::{self, Settings};
@@ -65,6 +66,9 @@ pub struct JsonGrid {
     pub users: CrudState<User>,
     #[serde(default)]
     pub options: GridOptions,
+    /// Where the edit form and the delete question show.
+    #[serde(default = "over_page")]
+    pub placement: Placement,
 }
 
 /// How the grid navigates, selects and lays out its body, as its options panel sets it.
@@ -116,6 +120,10 @@ impl KeptIn {
             Self::File => KeptColumns::new(IN_FILE.clone(), key),
         }
     }
+}
+
+fn over_page() -> Placement {
+    Placement::Page
 }
 
 fn stretching() -> Option<Resizing> {
@@ -239,6 +247,7 @@ impl DataPage for JsonGridPage {
             frame: Frame::of(cx),
             users,
             options: GridOptions::default(),
+            placement: over_page(),
         })
     }
 
@@ -261,6 +270,18 @@ impl DataPage for JsonGridPage {
             copying: Copying,
             options: Form::new(json_grid_view::Options {
                 settings: grid_options::panel(),
+                overlay: Dropdown::new(InState(lens!(JsonGrid => placement)), |_: &View| {
+                    vec![Placement::Container, Placement::Page]
+                })
+                .renderer((
+                    |placement: &Placement| placement_name(*placement).to_owned(),
+                    |placement: &Placement| text(&format!("grid-option-overlay-{}", placement_name(*placement))),
+                ))
+                .required()
+                .on_update("change", |_: &mut View, cx: &mut EventContext<'_>| {
+                    cx.add("users:edit");
+                    cx.add("users:delete");
+                }),
             }),
             reset_columns: Link::new(|page: &mut View, cx: &mut EventContext<'_>| {
                 page.options.kept.columns().reset(page.users.table_mut(), cx);
@@ -278,7 +299,7 @@ impl DataPage for JsonGridPage {
                 |page: &View| &page.data().users,
             )
             .rows_per_page(PER_PAGE)
-            .dialog_size(DialogSize::Medium)
+            .floating(|page: &View| page.placement)
             .with_children(json_grid_view::Users {
                 columns: Columns::new(json_grid_view::users::Columns {
                     number: users_grid::number(share(0.4)),
