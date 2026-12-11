@@ -830,7 +830,7 @@
 			"texts": { "label": "Showing 1 to 3 of 3" }
 		},
 		"unpaged": {
-			"fixtures": ["unpaged.html"],
+			"fixtures": ["unpaged.html", "unpaged-server.html"],
 			"required": false,
 			"parts": ["root", "overlay", "headers", "header", "row", "row-action"],
 			"absent": ["navigation-row", "selection-header", "row-selection", "footer", "more", "selection-bar", "overlay-shown"]
@@ -868,7 +868,7 @@
 			"absent": ["footer", "columns", "more"]
 		},
 		"proportioned": {
-			"fixtures": ["proportioned.html"],
+			"fixtures": ["proportioned.html", "proportioned-server.html"],
 			"required": false,
 			"parts": ["root", "overlay", "columns", "column", "headers", "row", "footer"],
 			"absent": ["navigation-row", "body-row"]
