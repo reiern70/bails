@@ -1,4 +1,4 @@
-//! The progress of the users the JSON grid shows, advanced on a timer and pushed to the sessions that show them, as in
+//! The progress of the users the JSON and Bean grids show, advanced on a timer and pushed to the sessions that show them, as in
 //! Advanced Widgets' demo (#413): every tenth of a second a few of the users shown advance, and every three seconds
 //! each session gets the keys of those of its users that changed, which its grids render again.
 
@@ -6,15 +6,18 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 
+use antilia_widgets::NotifyExt;
 use antilia_widgets::table::RowsPush;
+use bails::form::Level;
 use bails::push::Pusher;
-use bails::{PageContext, SessionKey};
+use bails::{EventContext, PageContext, SessionKey};
 use tokio::time::Instant;
 
+use crate::frame::text;
 use crate::users::UserRecords;
 
-/// The topic of the JSON grid's pushes.
-pub const TOPIC: &str = "json-grid-users";
+/// The topic of the grids' pushes.
+pub const TOPIC: &str = "grid-users";
 
 /// How often users advance.
 const TICK: Duration = Duration::from_millis(100);
@@ -126,7 +129,7 @@ pub fn shown(users: impl IntoIterator<Item = u32>, cx: &PageContext<'_>) {
             simulator.seed = 0x9e37_79b9_7f4a_7c15;
         }
         // A thread of its own, which outlives the runtime of the request that started it.
-        let started = std::thread::Builder::new().name("json-grid-progress".into()).spawn(|| {
+        let started = std::thread::Builder::new().name("grid-progress".into()).spawn(|| {
             match tokio::runtime::Builder::new_current_thread().enable_time().build() {
                 Ok(runtime) => runtime.block_on(run()),
                 Err(_) => locked().running = false,
@@ -136,6 +139,13 @@ pub fn shown(users: impl IntoIterator<Item = u32>, cx: &PageContext<'_>) {
             simulator.running = false;
         }
     }
+}
+
+/// Pushes to the request's page the rows of `users` in reverse order, and tells so.
+pub fn push_reversed(users: impl DoubleEndedIterator<Item = u32>, cx: &mut EventContext<'_>) {
+    cx.keep_page();
+    cx.push(cx.page_key(), RowsPush::order(users.rev()).fire(TOPIC));
+    cx.notify(Level::Info, text("grid-pushed"));
 }
 
 /// Advances and flushes while some session shows users.

@@ -1282,7 +1282,17 @@ async fn a_rows_action_of_either_grid_downloads_its_user_as_a_jcard() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_json_grid_repaints_in_place_the_rows_the_server_pushes() {
-    let (_server, browser, tab) = page("/dynamic-data-table").await;
+    repaints_pushed_rows("/dynamic-data-table").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_bean_grid_repaints_in_place_the_rows_the_server_pushes() {
+    repaints_pushed_rows("/bean-dynamic-data-table").await;
+}
+
+async fn repaints_pushed_rows(path: &str) {
+    let (_server, browser, tab) = page(path).await;
     tab.wait_for("document.documentElement.hasAttribute('data-bails-connected')")
         .await;
     assert!(
@@ -1437,8 +1447,7 @@ const TWIN_GRIDS: [(&str, &str, &str); 2] = [
 
 /// What the grid of the page shows, as a script whose value is a string: its rows by number and key, those selected
 /// marked, its sorting, navigation, selection bar, rows per page, disabled actions, column chooser and the element of
-/// it the focus is on, the table and the body as one until #572. The column chooser leaves out the JSON grid's
-/// progress, which the server pushes, a column of its own (#541).
+/// it the focus is on, the table and the body as one until #572.
 const GRID_SEEN: &str = r#"(() => {
     const table = document.querySelector('table[data-antilia-table]');
     const text = (element) => element.innerText.replace(/\s+/g, ' ').trim();
@@ -1463,7 +1472,7 @@ const GRID_SEEN: &str = r#"(() => {
             .filter((action) => action.matches(':disabled, [aria-disabled="true"], .ant-data-table-action-disabled'))
             .map((action) => action.dataset.dtAction).join(),
         chooser: table.querySelector('details.ant-data-table-column-chooser')?.open ?? null,
-        columns: [...table.querySelectorAll('.ant-data-table-column-chooser-column:not([data-dt-column="progress"])')]
+        columns: [...table.querySelectorAll('.ant-data-table-column-chooser-column')]
             .map((column) => `${column.lastElementChild.textContent} ${column.getAttribute('aria-pressed')}`).join(),
         // The focus put on the table falls to the body when the server renders the table again (#572).
         focus: focused === table || focused === document.body ? 'the table or the body'
@@ -1610,8 +1619,7 @@ const MEASURED: &str = "(() => { const table = document.querySelector('table[dat
     table.offsetWidth > table.parentElement.clientWidth + 1; })()";
 
 /// How the grid of the page looks, as a script whose value is a string: the colors, fonts and spacing of its
-/// navigation, headers, rows, the first selected, footer and selection count, and where its actions are. The heights of
-/// the rows are left out, as the JSON grid's progress, a column of its own (#541), leaves the others narrower.
+/// navigation, headers, rows, the first selected, footer and selection count, and where its actions are.
 const GRID_LOOK: &str = r#"(() => {
     const table = document.querySelector('table[data-antilia-table]');
     const box = (element) => element.getBoundingClientRect();
@@ -1643,7 +1651,7 @@ ${[...navigation.children].map((part) => Math.round(box(part).width)).join(', ')
         look('.ant-data-table-selection-count', colors),
         look('tr.ant-data-table-headers > th[data-dt-column-id="first_name"]', [...colors, ...spacing, 'height']),
         look('tr.ant-data-table-headers > th[data-dt-column-id="first_name"] a.ant-data-table-sort', colors),
-        look('.ant-data-table-rows tr[data-key]:nth-child(1)', ['background-color']),
+        look('.ant-data-table-rows tr[data-key]:nth-child(1)', ['background-color', 'height']),
         look('.ant-data-table-rows tr[data-key]:nth-child(1) > td:nth-child(4)', [...colors, ...spacing]),
         look('.ant-data-table-rows tr[data-key]:nth-child(2)', ['background-color']),
         look('.ant-data-table-rows tr[data-key]:nth-child(2) > td:nth-child(4)', [...colors, ...spacing]),
@@ -1683,12 +1691,19 @@ async fn the_bean_grid_does_and_looks_as_the_json_grid_in_light_and_dark() {
     for (theme, choice, class) in [("light", "Default", "default"), ("dark", "Dark", "dark")] {
         let mut looks = Vec::new();
         for (grid, path, table) in TWIN_GRIDS {
+            // The theme chosen on a first page is the site's, which both grids are then opened in.
+            if grid == "json" {
+                let first = browser.open(&server.url(path)).await;
+                started(&first).await;
+                choose(&first, "theme", choice).await;
+                first
+                    .wait_for(&format!(
+                        "document.documentElement.classList.contains('antilia-theme-{class}')"
+                    ))
+                    .await;
+            }
             let tab = browser.open(&server.url(path)).await;
             started(&tab).await;
-            // The theme chosen on the first page is the site's, which the second takes.
-            if grid == "json" {
-                choose(&tab, "theme", choice).await;
-            }
             tab.wait_for(&format!(
                 "document.documentElement.classList.contains('antilia-theme-{class}')"
             ))
