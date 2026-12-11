@@ -2092,3 +2092,165 @@ async fn a_question_is_asked_and_answered_by_links_over_the_page() {
 
     tester.assert_text("greeted", "Person 037");
 }
+
+/// A contact of the rows of the contract's `json-filled.html`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Contact {
+    id: u32,
+    name: String,
+    email: String,
+    phone: String,
+    status: String,
+    page: String,
+}
+
+impl Keyed for Contact {
+    type Key = u32;
+
+    fn key(&self) -> u32 {
+        self.id
+    }
+}
+
+/// The contacts as the rows of `json-filled.html` are: a plain class, a link of the page and a text to copy; a class
+/// of two words and a `javascript:` link; no class and a link of another origin.
+fn contacts() -> Vec<Contact> {
+    let contact = |id: u32, name: &str, phone: &str, status: &str, page: &str| Contact {
+        id,
+        name: name.to_owned(),
+        email: format!("{}@example.com", name.to_lowercase()),
+        phone: phone.to_owned(),
+        status: status.to_owned(),
+        page: page.to_owned(),
+    };
+    vec![
+        contact(1, "Ana", "555-0101", "vip", "/people/1"),
+        contact(2, "Ben", "555-0102 & 3", "new member", "javascript:alert(1)"),
+        contact(3, "Cy", "", "", "https://elsewhere.example/3"),
+    ]
+}
+
+struct Contacts;
+
+impl DataProvider for Contacts {
+    type Row = Contact;
+    type Filter = String;
+
+    async fn count(&self, _filter: &String, _cx: &PageContext<'_>) -> Result<u64> {
+        Ok(contacts().len() as u64)
+    }
+
+    async fn rows(&self, query: &Query<'_, String>, _cx: &PageContext<'_>) -> Result<Vec<Contact>> {
+        Ok(query.slice(&contacts()).to_vec())
+    }
+
+    async fn row(&self, id: &u32, _cx: &PageContext<'_>) -> Result<Option<Contact>> {
+        Ok(contacts().into_iter().find(|contact| contact.id == *id))
+    }
+}
+
+#[template("templates/filled.html")]
+struct FilledView;
+
+#[derive(Default, Serialize, Deserialize)]
+struct FilledShown {
+    contacts: TableState<String>,
+}
+
+struct FilledData {
+    contacts: TableData<Contact>,
+}
+
+type Filled = Loaded<FilledShown, FilledData>;
+
+struct FilledPage;
+
+impl DataPage for FilledPage {
+    type Params = ();
+    type State = FilledShown;
+    type Data = FilledData;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<FilledShown> {
+        Ok(FilledShown::default())
+    }
+
+    async fn load(shown: &FilledShown, cx: &PageContext<'_>) -> Result<FilledData> {
+        Ok(FilledData {
+            contacts: Reading::new().per_page(3).load(&Contacts, &shown.contacts, cx).await?,
+        })
+    }
+
+    fn build(_page: &Filled) -> Box<dyn Component<Filled>> {
+        Box::new(FilledView {
+            contacts: AntiliaTable::new(InState(lens!(FilledShown => contacts)), |page: &Filled| {
+                &page.data().contacts
+            })
+            .columns(filled_view::Contacts {
+                name: Column::new(fields!(Contact: name)).header("name"),
+                contact: Column::new(fields!(Contact: email, phone, status, page)).header("contact"),
+            }),
+        })
+    }
+}
+
+/// The cells of each row of the table in `html`, by its key, each written with its attributes in order but the
+/// `data-dt-field` and `data-dt-attr-*` by which the module fills a row of its template, which Bails fills on the
+/// server.
+fn filled_cells(html: &str) -> Vec<(String, Vec<String>)> {
+    fn write(element: scraper::ElementRef<'_>, out: &mut String) {
+        let mut attributes: Vec<_> = element
+            .value()
+            .attrs()
+            .filter(|(name, _)| *name != "data-dt-field" && !name.starts_with("data-dt-attr-"))
+            .collect();
+        attributes.sort_unstable();
+        out.push_str(&format!("<{}{attributes:?}>", element.value().name()));
+        for child in element.children() {
+            match scraper::ElementRef::wrap(child) {
+                Some(child) => write(child, out),
+                None => out.push_str(&format!("{:?}", child.value().as_text().map(|text| &**text))),
+            }
+        }
+        out.push_str("</>");
+    }
+    let page = scraper::Html::parse_document(html);
+    let rows = scraper::Selector::parse("tr[data-key]").expect("a selector");
+    page.select(&rows)
+        .map(|row| {
+            let cells = row
+                .child_elements()
+                .map(|cell| {
+                    let mut written = String::new();
+                    write(cell, &mut written);
+                    written
+                })
+                .collect();
+            (row.value().attr("data-key").unwrap_or_default().to_owned(), cells)
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn the_rows_the_server_writes_fill_a_class_links_and_the_clipboards_text_as_the_module_fills_the_contracts() {
+    let texts = Texts::builder()
+        .add("en", "name = Name\ncontact = Contact\n")
+        .widget_texts(&["en"])
+        .table_texts(&["en"])
+        .build()
+        .expect("the texts read");
+    let app = App::builder()
+        .mount::<FilledPage>("/contacts")
+        .texts(texts)
+        .mode(Mode::Development)
+        .build();
+    let mut tester = Tester::new(app);
+    tester.start::<FilledPage>(()).await;
+    tester.assert_status(StatusCode::OK);
+
+    let written = filled_cells(tester.html());
+    assert_eq!(
+        written,
+        filled_cells(&markup_contract::fixture("data-table", "json-filled.html"))
+    );
+    assert_eq!(written.len(), 3);
+}
