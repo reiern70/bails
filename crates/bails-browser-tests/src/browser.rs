@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use chromiumoxide::BrowserConfig;
 use chromiumoxide::cdp::browser_protocol::browser::{SetDownloadBehaviorBehavior, SetDownloadBehaviorParams};
-use chromiumoxide::cdp::browser_protocol::emulation::SetScriptExecutionDisabledParams;
+use chromiumoxide::cdp::browser_protocol::emulation::{
+    SetDeviceMetricsOverrideParams, SetScriptExecutionDisabledParams,
+};
 use chromiumoxide::cdp::browser_protocol::input::{
     DispatchKeyEventParams, DispatchKeyEventType, DispatchMouseEventParams, DispatchMouseEventType, MouseButton,
 };
@@ -329,6 +331,18 @@ pub struct Tab {
 }
 
 impl Tab {
+    /// Gives the tab a window `width` by `height` CSS pixels, as a phone's.
+    ///
+    /// # Panics
+    ///
+    /// When the browser refuses.
+    pub async fn resize(&self, width: i64, height: i64) {
+        self.page
+            .execute(SetDeviceMetricsOverrideParams::new(width, height, 1.0, false))
+            .await
+            .unwrap_or_else(|error| panic!("cannot resize the tab: {error}"));
+    }
+
     /// The tab's page, for what this type does not offer.
     pub fn page(&self) -> &Page {
         &self.page

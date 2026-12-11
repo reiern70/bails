@@ -1418,11 +1418,12 @@ where
                 }
             }
         }
-        let resized: Option<Vec<u32>> = self
-            .arranging
-            .resizing
-            .and(columns.as_ref())
-            .and_then(|columns| ids.iter().map(|id| columns.widths.get(*id).copied()).collect());
+        let least = |id: &str| self.column(id).and_then(Column::least_width).unwrap_or(0);
+        let resized: Option<Vec<u32>> = self.arranging.resizing.and(columns.as_ref()).and_then(|columns| {
+            ids.iter()
+                .map(|id| columns.widths.get(*id).map(|width| (*width).max(least(id))))
+                .collect()
+        });
         let percent = |values: &[f64]| -> Vec<Option<String>> {
             let total: f64 = values.iter().sum();
             values
@@ -3092,13 +3093,19 @@ where
         if self.search.is_some() {
             head.style(crud::navigation_search_style().url());
         }
-        let mut bars = false;
-        self.columns.each_child(&mut |_, column| bars |= column.bar().is_some());
+        let (mut bars, mut least) = (false, false);
+        self.columns.each_child(&mut |_, column| {
+            bars |= column.bar().is_some();
+            least |= column.least_width().is_some();
+        });
         if bars {
             head.style(assets::PROGRESS_BAR_CSS.url());
         }
-        if self.arranging.moving || self.arranging.resizing.is_some() {
+        let arranged = self.arranging.moving || self.arranging.resizing.is_some();
+        if arranged || least {
             head.script(modules::COLUMNS_JS.url());
+        }
+        if arranged {
             head.style(assets::MOVABLE_COLUMNS_CSS.url());
             head.style(assets::RESIZABLE_COLUMNS_CSS.url());
         }

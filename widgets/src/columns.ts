@@ -34,6 +34,9 @@ const RESIZE = 'data-dt-resize';
 /** The attribute of a table naming the narrowest a column is resized to, in pixels. */
 const MIN_WIDTH = 'data-dt-min-width';
 
+/** The attribute of a header cell naming the narrowest its column gets, in pixels. */
+const COLUMN_MIN_WIDTH = 'data-min-width';
+
 /** A width in whole pixels. */
 const PIXELS_PATTERN = /^\d{1,4}$/;
 
@@ -322,13 +325,42 @@ function leastOf(table: HTMLTableElement): number {
 	return least !== null && PIXELS_PATTERN.test(least) ? Number(least) : LEAST;
 }
 
+/** The narrowest the column of `cell` gets by its own data-min-width; 0 for none. */
+function ownLeast(cell: Element | undefined): number {
+	const least = cell?.getAttribute(COLUMN_MIN_WIDTH) ?? '';
+	return PIXELS_PATTERN.test(least) ? Number(least) : 0;
+}
+
+/** The narrowest the column of the header cell at `index` is resized to. */
+function leastAt(table: HTMLTableElement, index: number): number {
+	return Math.max(leastOf(table), ownLeast(headerCells(table)[index]));
+}
+
+/**
+ * Keeps each column with a data-min-width that wide: the content of its header gets the width the cell's padding and
+ * borders leave, which the layout of a table by its content never squeezes, so that the table gets wider instead.
+ */
+function held(table: HTMLTableElement): void {
+	const view = table.ownerDocument.defaultView!;
+	for (const cell of headerCells(table)) {
+		const least = ownLeast(cell);
+		const content = cell.firstElementChild;
+		if (least > 0 && content instanceof HTMLElement) {
+			const style = view.getComputedStyle(cell);
+			const around = [style.paddingLeft, style.paddingRight, style.borderLeftWidth, style.borderRightWidth]
+				.reduce((sum, value) => sum + (parseFloat(value) || 0), 0);
+			content.style.minWidth = px(Math.max(0, least - around));
+		}
+	}
+}
+
 function fits(table: HTMLTableElement): boolean {
 	return table.getAttribute(RESIZE) === 'fit';
 }
 
 /** The widths `widths` of the table's header cells with the one at `index` changed by `delta`, as the table resizes. */
 function resized(table: HTMLTableElement, widths: number[], index: number, delta: number): number[] {
-	const least = leastOf(table);
+	const least = leastAt(table, index);
 	const next = widths.slice();
 	if (fits(table)) {
 		const neighbour = index + 1;
@@ -336,7 +368,7 @@ function resized(table: HTMLTableElement, widths: number[], index: number, delta
 			return next;
 		}
 		const lowest = Math.min(0, least - widths[index]);
-		const highest = Math.max(0, widths[neighbour] - least);
+		const highest = Math.max(0, widths[neighbour] - leastAt(table, neighbour));
 		const change = Math.min(highest, Math.max(lowest, delta));
 		next[index] = widths[index] + change;
 		next[neighbour] = widths[neighbour] - change;
@@ -489,24 +521,33 @@ function widened(table: HTMLTableElement): void {
 /** Tells assistive technologies the width of each column its edge resizes. */
 function labelled(table: HTMLTableElement): void {
 	widened(table);
-	const least = String(leastOf(table));
 	for (const cell of headerCells(table)) {
 		const resizer = Array.from(cell.children).find((each) => each.matches(RESIZER));
 		if (resizer) {
 			resizer.setAttribute('aria-valuenow', String(Math.round(cell.getBoundingClientRect().width)));
-			resizer.setAttribute('aria-valuemin', least);
+			resizer.setAttribute('aria-valuemin', String(Math.max(leastOf(table), ownLeast(cell))));
 			resizer.setAttribute('aria-valuemax', String(MOST));
 		}
 	}
 }
 
-/** Makes the tables in `root` whose columns are resized to the pixels of their columns as wide as them. */
+/**
+ * Holds the columns of the tables in `root` at their minimum widths, and makes those whose columns are resized to the
+ * pixels of their columns as wide as them.
+ */
 function scan(root: ParentNode): void {
 	const tables = [
 		...(root instanceof Element && root.matches(TABLE) ? [root as HTMLTableElement] : []),
 		...Array.from(root.querySelectorAll<HTMLTableElement>(TABLE)),
 	];
-	for (const table of tables.filter((each) => each.hasAttribute(RESIZE))) {
+	for (const table of tables) {
+		held(table);
+		if (!table.hasAttribute(RESIZE)) {
+			if (headerCells(table).some((cell) => ownLeast(cell) > 0)) {
+				widened(table);
+			}
+			continue;
+		}
 		const colgroup = Array.from(table.children).find((each) => each.matches(COLGROUP));
 		const widths = colgroup ? Array.from(colgroup.children).map((col) => col.getAttribute(WIDTH)?.match(WIDTH_PATTERN)) : [];
 		if (colgroup && !table.hasAttribute(FILL) && widths.length > 0 && widths.every((width) => width)) {
