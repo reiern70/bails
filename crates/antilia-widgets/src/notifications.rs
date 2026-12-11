@@ -21,7 +21,8 @@
 //!   redirect, or the page's next version, does not show it (#278).
 //!
 //! A notification may be of a [`Kind`] of the application's own, which the component knows, with its class and icon,
-//! and a handler closes them all with [`NotifyExt::close_notifications`] (#405).
+//! and a handler closes them all with [`NotifyExt::close_notifications`] (#405). One the user cannot close
+//! ([`Notification::closable`]) has no button that closes it, and the server writes it as one of markup (#442).
 //!
 //! # In the browser
 //!
@@ -143,6 +144,7 @@ pub struct Notification {
     body: Body,
     /// How long it stays, in milliseconds; 0 until the user closes it. The [`Notifications`]' when there is none.
     timeout: Option<u64>,
+    closable: bool,
 }
 
 /// The text of a notification.
@@ -163,6 +165,7 @@ impl Notification {
             title: None,
             body: Body::Text(text.into()),
             timeout: None,
+            closable: true,
         }
     }
 
@@ -195,6 +198,14 @@ impl Notification {
         self.timeout = Some(millis(timeout));
         self
     }
+
+    /// The same notification, without the button that closes it unless `closable`: neither the user nor Escape
+    /// closes it, but its time, a fuller stack and [`NotifyExt::close_notifications`] do. The server writes it, so it
+    /// shows in the Ajax answer alone, as one of [markup](Self::markup) (#442).
+    pub fn closable(mut self, closable: bool) -> Self {
+        self.closable = closable;
+        self
+    }
 }
 
 /// Sends notifications from a handler: what [`EventContext`] gets from this crate.
@@ -224,9 +235,10 @@ impl NotifyExt for EventContext<'_> {
             title,
             body,
             timeout,
+            closable,
         } = notification;
         match body {
-            Body::Text(body) => {
+            Body::Text(body) if closable => {
                 let call = Call {
                     kind: kind.as_deref().unwrap_or(level.name()),
                     title: title.as_deref(),
@@ -236,13 +248,17 @@ impl NotifyExt for EventContext<'_> {
                 let call = serde_json::to_value(call).expect("a notification is JSON");
                 self.call_on_next_page(SHOW, vec![call]);
             }
-            Body::Markup(html) => {
+            body => {
                 let left = Left {
                     level,
                     kind,
                     title,
-                    markup: html.as_str().to_owned(),
+                    body: match body {
+                        Body::Text(text) => LeftBody::Text(text),
+                        Body::Markup(html) => LeftBody::Markup(html.as_str().to_owned()),
+                    },
                     timeout,
+                    unclosable: !closable,
                 };
                 self.leave_for_answer(LEFT, serde_json::to_value(left).expect("a notification is JSON"));
                 self.keep_page();
@@ -269,7 +285,8 @@ struct Call<'a> {
     timeout: Option<u64>,
 }
 
-/// A notification of markup, as a handler leaves it for the Ajax answer's render.
+/// A notification the server writes, of markup or one the user cannot close, as a handler leaves it for the Ajax
+/// answer's render.
 #[derive(Serialize, Deserialize)]
 struct Left {
     level: Level,
@@ -277,10 +294,20 @@ struct Left {
     kind: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     title: Option<String>,
-    /// The markup of a [`TrustedHtml`], which only the server leaves.
-    markup: String,
+    body: LeftBody,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     timeout: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    unclosable: bool,
+}
+
+/// The text of a notification a handler leaves.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum LeftBody {
+    Text(String),
+    /// The markup of a [`TrustedHtml`], which only the server leaves.
+    Markup(String),
 }
 
 /// What a handler announces when it leaves a notification of markup: the page's notifications hear it and render again
@@ -364,7 +391,7 @@ fn level_part(level: Level) -> Part {
 pub struct Kind {
     name: String,
     title: String,
-    /// An SVG path in a 24 by 24 box; the icon of information when there is none.
+    /// An SVG path in a 24 by 24 box; none for a kind without an icon.
     icon: Option<String>,
 }
 
@@ -376,13 +403,19 @@ impl Kind {
         Self {
             name: name.into(),
             title: title.into(),
-            icon: None,
+            icon: Some(icon(Level::Info).to_owned()),
         }
     }
 
     /// The same, with the icon the SVG path `path` draws in a 24 by 24 box, as the levels' are drawn.
     pub fn icon(mut self, path: impl Into<String>) -> Self {
         self.icon = Some(path.into());
+        self
+    }
+
+    /// The same, without an icon (#442).
+    pub fn without_icon(mut self) -> Self {
+        self.icon = None;
         self
     }
 
@@ -666,6 +699,7 @@ struct Written<'a> {
     body: Text<'a>,
     /// How long it stays, in milliseconds; 0 until the user closes it.
     timeout: u64,
+    closable: bool,
 }
 
 /// How the close buttons of the notifications written post, without JavaScript.
@@ -711,34 +745,42 @@ fn write_notification(out: &mut HtmlWriter, look: &Look, texts: &Texts, closing:
     out.attribute("data-timeout", &notification.timeout.to_string());
     out.markup("><div");
     out.attribute("class", &look.classes(&[Part::NOTIFICATION_HEADER]));
-    out.markup("><svg");
-    out.attribute("class", &look.classes(&[Part::NOTIFICATION_ICON]));
-    out.markup(" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path");
+    out.markup(">");
     let icon = match notification.kind {
-        Some(kind) => kind.icon.as_deref().unwrap_or(icon(Level::Info)),
-        None => icon(level),
+        Some(kind) => kind.icon.as_deref(),
+        None => Some(icon(level)),
     };
-    out.attribute("d", icon);
-    out.markup("></path></svg><span");
+    if let Some(icon) = icon {
+        out.markup("<svg");
+        out.attribute("class", &look.classes(&[Part::NOTIFICATION_ICON]));
+        out.markup(" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path");
+        out.attribute("d", icon);
+        out.markup("></path></svg>");
+    }
+    out.markup("<span");
     out.attribute("class", &look.classes(&[Part::NOTIFICATION_TITLE]));
     if let Some(id) = notification.id {
         out.attribute("id", &format!("{id}-title"));
     }
     out.markup(">");
     out.text(notification.title);
-    out.markup("</span><button");
-    match closing {
-        Closing::Submit => out.markup(" type=\"submit\""),
-        Closing::SubmitTo(action) => {
-            out.markup(" type=\"submit\"");
-            out.attribute("formaction", action);
+    out.markup("</span>");
+    if notification.closable {
+        out.markup("<button");
+        match closing {
+            Closing::Submit => out.markup(" type=\"submit\""),
+            Closing::SubmitTo(action) => {
+                out.markup(" type=\"submit\"");
+                out.attribute("formaction", action);
+            }
+            Closing::Button => out.markup(" type=\"button\""),
         }
-        Closing::Button => out.markup(" type=\"button\""),
+        out.attribute("class", &look.classes(&[Part::NOTIFICATION_CLOSE]));
+        out.attribute("title", &texts.close);
+        out.attribute("aria-label", &texts.close);
+        out.markup(">\u{d7}</button>");
     }
-    out.attribute("class", &look.classes(&[Part::NOTIFICATION_CLOSE]));
-    out.attribute("title", &texts.close);
-    out.attribute("aria-label", &texts.close);
-    out.markup(">\u{d7}</button></div>");
+    out.markup("</div>");
     // A template has its body, which the module fills or takes away; a notification without a text has none.
     if !notification.body.is_empty() || notification.id.is_none() {
         out.markup("<div");
@@ -784,6 +826,7 @@ impl<S> Notifications<S> {
                 title: texts.title(message.level()).to_owned(),
                 body: Body::Text(message.text().to_owned()),
                 timeout: self.timeout_of(message.level()),
+                closable: true,
             })
             .collect();
         let left = cx
@@ -805,9 +848,13 @@ impl<S> Notifications<S> {
                 kind: kind.cloned(),
                 id: String::new(),
                 title,
-                // Only the server leaves it, from the TrustedHtml of a handler.
-                body: Body::Markup(TrustedHtml::trust(left.markup)),
+                body: match left.body {
+                    LeftBody::Text(text) => Body::Text(text),
+                    // Only the server leaves it, from the TrustedHtml of a handler.
+                    LeftBody::Markup(markup) => Body::Markup(TrustedHtml::trust(markup)),
+                },
                 timeout: left.timeout.unwrap_or_else(|| self.timeout_of(left.level)),
+                closable: !left.unclosable,
             });
         }
         Ok(shown)
@@ -899,6 +946,7 @@ impl<S: Send + Sync + 'static> Component<S> for Notifications<S> {
                 title,
                 body: Text::Plain(""),
                 timeout: self.timeout_of(level),
+                closable: true,
             };
             write_notification(out, &look, &texts, &Closing::Button, &template);
             out.markup("</template>");
@@ -951,6 +999,7 @@ struct Shown {
     title: String,
     body: Body,
     timeout: u64,
+    closable: bool,
 }
 
 /// The stack of the notifications of a render, the child of the component's form: the module moves them into the
@@ -984,6 +1033,7 @@ impl<S> Component<S> for Incoming {
                     Body::Markup(html) => Text::Markup(html),
                 },
                 timeout: shown.timeout,
+                closable: shown.closable,
             };
             write_notification(cx.out(), &self.look, &texts, &closing, &notification);
         }
@@ -1030,6 +1080,8 @@ mod tests {
         );
         let tip = Notification::markup(Level::Info, TrustedHtml::trust("<b>Tip</b>"));
         assert_eq!(tip.body, Body::Markup(TrustedHtml::trust("<b>Tip</b>")));
+        assert!(tip.closable);
+        assert!(!Notification::new(Level::Info, "Wait.").closable(false).closable);
     }
 
     #[test]
@@ -1057,9 +1109,13 @@ mod tests {
         let names: Vec<_> = notifications
             .kinds
             .iter()
-            .map(|kind| (kind.name(), kind.icon.is_some()))
+            .map(|kind| (kind.name(), kind.icon.as_deref()))
             .collect();
-        assert_eq!(names, [("tip", false), ("note", true)]);
+        assert_eq!(
+            names,
+            [("tip", Some(icon(Level::Info))), ("note", Some("M0 0h24v24H0z"))]
+        );
+        assert_eq!(Kind::new("tip", "Tip").icon("M0 0").without_icon().icon, None);
     }
 
     #[test]
@@ -1101,6 +1157,7 @@ mod tests {
             title: "<i>Error</i>",
             body: Text::Plain("<script>alert(1)</script>"),
             timeout: 0,
+            closable: true,
         };
         write_notification(&mut out, &Look::ANTILIA, &texts, &Closing::Submit, &notification);
         let html = out.into_string();
@@ -1166,6 +1223,7 @@ mod tests {
             title: "Note <1>",
             body: Text::Markup(&html),
             timeout: 5000,
+            closable: true,
         };
         let mut out = HtmlWriter::new();
         write_notification(&mut out, &Look::BOOTSTRAP, &texts, &Closing::Submit, &notification);
@@ -1190,6 +1248,7 @@ mod tests {
             title: "Plain",
             body: Text::Plain(""),
             timeout: 5000,
+            closable: true,
         };
         write_notification(&mut out, &Look::ANTILIA, &texts, &Closing::Button, &template);
         let html = out.into_string();
@@ -1201,5 +1260,36 @@ mod tests {
             html.contains("<div class=\"antilia-notification-body\"></div>"),
             "{html}"
         );
+    }
+
+    #[test]
+    fn a_notification_the_user_cannot_close_has_no_close_button_and_a_kind_without_an_icon_none() {
+        let texts = Texts {
+            close: "Close".into(),
+            label: "Notifications".into(),
+            titles: ["Success".into(), "Information".into(), "Warning".into(), "Error".into()],
+        };
+        let bare = Kind::new("bare", "Bare").without_icon();
+        let notification = Written {
+            level: Level::Info,
+            kind: Some(&bare),
+            id: Some("n~1-1"),
+            title: "Bare",
+            body: Text::Plain("Wait."),
+            timeout: 0,
+            closable: false,
+        };
+        let mut out = HtmlWriter::new();
+        write_notification(&mut out, &Look::ANTILIA, &texts, &Closing::Submit, &notification);
+        let html = out.into_string();
+        assert!(
+            html.contains(
+                "data-type=\"bare\" data-timeout=\"0\"><div class=\"antilia-notification-header\"><span \
+                 class=\"antilia-notification-title\" id=\"n~1-1-title\">Bare</span></div><div \
+                 class=\"antilia-notification-body\">Wait.</div>"
+            ),
+            "{html}"
+        );
+        assert!(!html.contains("<button") && !html.contains("<svg"), "{html}");
     }
 }
