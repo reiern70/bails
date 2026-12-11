@@ -689,8 +689,11 @@ async fn the_rows_are_paged_sorted_and_filtered_as_the_state_asks() {
     assert!(rows(&tester).is_empty());
     tester
         .assert_contains("-rows\" data-bails-veil=\"\"></tbody>")
-        .assert_contains(">No Records Found</div>")
         .assert_contains("<td class=\"number\">0</td>");
+    assert!(
+        !tester.html().contains("class=\"navigation\""),
+        "no page: the navigation would hold only its label"
+    );
     assert!(try_link(&tester, "people", "_bails-next", None).is_none());
 }
 
@@ -1478,10 +1481,6 @@ const MODULE_STATES: [&str; 1] = ["refocused"];
 /// The states of the contract that only a browser reaches, as for Advanced Widgets' grids: the column chooser opened.
 const BROWSER_STATES: [&str; 1] = ["chooser-open"];
 
-/// The states of the contract a server may leave out that Bails' tables do not write yet: one page without its
-/// navigation (#670).
-const UNWRITTEN_STATES: [&str; 2] = ["unpaged", "proportioned"];
-
 /// The rows of a table three at a time, sorted by name if asked; an `infinite` one grows by three up to nine.
 async fn three(shown: &Shown, cx: &PageContext<'_>, infinite: bool) -> Result<Data> {
     let reading = Reading::new().per_page(3).sortable(["name"]);
@@ -1671,6 +1670,75 @@ impl DataPage for ScrolledPage {
     }
 }
 
+// Tables of one page whose navigation would hold only its label, which write none, as Advanced Widgets' grids (#670).
+
+/// A table of one page without selection, toolbar or footer, whose greeting asks first, and whose navigator is asked
+/// for when `ALWAYS`.
+struct UnpagedPage<const ALWAYS: bool>;
+
+impl<const ALWAYS: bool> DataPage for UnpagedPage<ALWAYS> {
+    type Params = ();
+    type State = Shown;
+    type Data = Data;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shown> {
+        Ok(shown())
+    }
+
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> Result<Data> {
+        three(shown, cx, false).await
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        let table = table().confirm("greet", Confirmation::new("greet", "greet"));
+        let table = if ALWAYS { table.navigator_always() } else { table };
+        let table = table
+            .columns(people_unfooted_view::People {
+                name: Column::new(fields!(Person: name)).sortable("name"),
+                id: Column::new(fields!(Person: id)).header("number"),
+                greet: Column::new(fields!(Person: name)),
+            })
+            .action("greet", |page: &mut View, person: &Person, _| {
+                page.greeted = Some(person.name.clone());
+            });
+        Box::new(PeopleUnfootedView { people: table })
+    }
+}
+
+/// A table of one page as wide as its parent, whose rows may be selected many at once, with a footer, and whose columns
+/// share its width by their proportions.
+struct ProportionedPage;
+
+impl DataPage for ProportionedPage {
+    type Params = ();
+    type State = Shown;
+    type Data = Data;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shown> {
+        Ok(shown())
+    }
+
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> Result<Data> {
+        three(shown, cx, false).await
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        let table = table()
+            .selection(Selection::Many)
+            .full_width(true)
+            .confirm("greet", Confirmation::new("greet", "greet"))
+            .columns(people_grid_view::People {
+                name: Column::new(fields!(Person: name)).sortable("name").proportion(2.0),
+                id: Column::new(fields!(Person: id)).header("number"),
+                greet: Column::new(fields!(Person: name)),
+            })
+            .action("greet", |page: &mut View, person: &Person, _| {
+                page.greeted = Some(person.name.clone());
+            });
+        Box::new(PeopleGridView { people: table })
+    }
+}
+
 /// The tester of the tables three rows a page, on its own application.
 fn three_tester() -> Tester {
     let texts = Texts::builder()
@@ -1688,6 +1756,9 @@ fn three_tester() -> Tester {
         .mount::<GridStatePage<false>>("/grid")
         .mount::<GridStatePage<true>>("/grid-over-page")
         .mount::<ScrolledPage>("/scrolled")
+        .mount::<UnpagedPage<false>>("/unpaged")
+        .mount::<UnpagedPage<true>>("/unpaged-always")
+        .mount::<ProportionedPage>("/proportioned")
         .texts(texts)
         .mode(Mode::Development)
         .build();
@@ -1761,6 +1832,14 @@ async fn the_markup_of_each_state_the_server_writes_keeps_the_contract_of_advanc
     one_page.start::<SinglePage<false>>(()).await;
     keeps(&mut checked, &one_page, "one-page", "one-page-server.html");
 
+    let mut unpaged = three_tester().with_extension(Db::of(3));
+    unpaged.start::<UnpagedPage<false>>(()).await;
+    keeps(&mut checked, &unpaged, "unpaged", "unpaged-server.html");
+
+    let mut proportioned = three_tester().with_extension(Db::of(3));
+    proportioned.start::<ProportionedPage>(()).await;
+    keeps(&mut checked, &proportioned, "proportioned", "proportioned-server.html");
+
     // Its third page has a row whose action is busy, with the reason, and its fourth one disabled without one.
     let mut disabled = three_tester();
     disabled.start::<ThreePage>(()).await;
@@ -1822,16 +1901,13 @@ async fn the_markup_of_each_state_the_server_writes_keeps_the_contract_of_advanc
         if MODULE_STATES.contains(&state) || BROWSER_STATES.contains(&state) || state.starts_with("json-") {
             continue;
         }
-        // a state a server may leave out has fixtures of Bails' markup, `-server.html`, but one Bails writes not yet
+        // a state a server may leave out has fixtures of Bails' markup, `-server.html`
         let ours: Vec<&String> = expected
             .fixtures
             .iter()
             .filter(|fixture| expected.required || fixture.ends_with("-server.html"))
             .collect();
-        assert!(
-            !ours.is_empty() || UNWRITTEN_STATES.contains(&state),
-            "the contract's {state} has a fixture of Bails"
-        );
+        assert!(!ours.is_empty(), "the contract's {state} has a fixture of Bails");
         for fixture in ours {
             assert!(
                 checked.contains(&(state.to_owned(), fixture.clone())),
@@ -2605,6 +2681,26 @@ async fn the_navigator_is_left_out_for_one_page_or_none_unless_asked_for() {
     two.start::<SinglePage<false>>(()).await;
     two.assert_contains("class=\"navigator\"")
         .assert_contains("title=\"Go to page 2\"");
+}
+
+#[tokio::test]
+async fn a_navigation_that_would_hold_only_its_label_is_left_out_unless_the_navigator_is_asked_for() {
+    for people in [0, 3] {
+        let mut tester = three_tester().with_extension(Db::of(people));
+        tester.start::<UnpagedPage<false>>(()).await;
+        assert!(!tester.html().contains("class=\"navigation\""), "{people}");
+
+        let mut tester = three_tester().with_extension(Db::of(people));
+        tester.start::<UnpagedPage<true>>(()).await;
+        tester
+            .assert_contains("class=\"navigation\"")
+            .assert_contains("class=\"navigator\"");
+    }
+    let mut two = three_tester().with_extension(Db::of(4));
+    two.start::<UnpagedPage<false>>(()).await;
+    two.assert_contains("class=\"navigation\"")
+        .assert_contains("Showing 1 to 3 of 4")
+        .assert_contains("class=\"navigator\"");
 }
 
 #[tokio::test]

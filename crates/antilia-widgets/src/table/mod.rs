@@ -2535,7 +2535,7 @@ where
             out.markup("</colgroup>");
         }
         cx.out().markup("<thead>");
-        if paged && place.top() {
+        if paged && place.top() && self.navigates(data, kept, layout, prefix.is_some()) {
             let shown = Shown {
                 id,
                 data,
@@ -2686,7 +2686,7 @@ where
         out.markup("</tbody>");
         let footed = cells.iter().any(|cells| cells.footer.is_some());
         let bar = self.navigating.bar.is_some_and(Place::bottom) && self.selection == Selection::Many;
-        let below = paged && place.bottom();
+        let below = paged && place.bottom() && self.navigates(data, kept, layout, prefix.is_some());
         let own = self.toolbars.iter().any(|toolbar| toolbar.below);
         if !(footed || own || bar || below || self.json.is_some()) {
             return Ok(());
@@ -2798,6 +2798,35 @@ where
         Ok(())
     }
 
+    /// Whether a navigation holds more than what it shows of how many rows: its prefix, when `prefixed`, the choice of
+    /// the rows a page shows, the navigator, the table's actions or how many rows are selected.
+    fn navigates(&self, data: &TableData<R>, kept: &Kept<F>, layout: &Layout, prefixed: bool) -> bool {
+        prefixed
+            || !self.navigating.choices.is_empty()
+            || self.navigator(data)
+            || self.acts(self.counted(data, kept) > 0, layout)
+    }
+
+    /// Whether the navigation has the links of the pages: when the rows fill more than one page, or always if asked.
+    fn navigator(&self, data: &TableData<R>) -> bool {
+        self.navigating.navigator_always || data.pages() > 1
+    }
+
+    /// How many rows the navigation says are selected; none when it does not say it.
+    fn counted(&self, data: &TableData<R>, kept: &Kept<F>) -> u64 {
+        match (self.selection, kept.selection()) {
+            _ if !self.navigating.count => 0,
+            (Selection::None, _) | (_, None) => 0,
+            (_, Some(selection)) => selection.selected_count(data.count()),
+        }
+    }
+
+    /// Whether the navigation has the table's actions, its column chooser, its exports or, when `counted`, how many
+    /// rows are selected.
+    fn acts(&self, counted: bool, layout: &Layout) -> bool {
+        !self.navigating.toolbar.is_empty() || counted || !layout.chooser.is_empty() || !self.exports.is_empty()
+    }
+
     /// Writes a row of the navigation, at `place`, `top` or `bottom`: `prefix` before all; the choice of the rows a
     /// page shows; what it shows of how many rows, and the links of the pages, which have no URL where they lead
     /// nowhere, or in a table that is disabled; the table's actions and how many rows are selected.
@@ -2860,7 +2889,7 @@ where
             ),
         ];
         let enabled = cx.is_enabled();
-        let navigator = self.navigating.navigator_always || data.pages() > 1;
+        let navigator = self.navigator(data);
         let mut links = Vec::with_capacity(buttons.len());
         for (action, class, text, title, leads) in buttons.into_iter().filter(|_| navigator) {
             let url = (enabled && leads).then(|| cx.link_url(&link_event(action, None)));
@@ -3003,12 +3032,9 @@ where
         look: &Look,
         cx: &mut RenderContext<'_>,
     ) -> Result<()> {
-        let selected = match (self.selection, kept.selection()) {
-            (Selection::None, _) | (_, None) => 0,
-            (_, Some(selection)) => selection.selected_count(data.count()),
-        };
-        let counted = self.navigating.count && selected > 0;
-        if self.navigating.toolbar.is_empty() && !counted && layout.chooser.is_empty() && self.exports.is_empty() {
+        let selected = self.counted(data, kept);
+        let counted = selected > 0;
+        if !self.acts(counted, layout) {
             return Ok(());
         }
         let chooser = if layout.chooser.is_empty() {
