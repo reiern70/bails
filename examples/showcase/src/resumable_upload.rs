@@ -328,8 +328,8 @@ fn breaks(session: &str) -> bool {
 }
 
 /// The uploads of the showcase, in a folder of the system's temporary one.
-pub fn uploads() -> io::Result<Uploads> {
-    let store = DiskStore::new(std::env::temp_dir().join("bails-showcase-uploads"))?;
+pub fn uploads(folder: &Path) -> io::Result<Uploads> {
+    let store = DiskStore::new(folder)?;
     Ok(Uploads::builder(Breaking {
         store,
         chunks: AtomicU64::new(0),
