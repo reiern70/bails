@@ -9,50 +9,7 @@
 <bails:extend layout="demo.html">
 <span bails:id="copying"></span>
 <form bails:id="options" class="ant-dataview-options">
-<div class="ant-dataview-option">
-<span class="ant-dataview-option-title"><label for="grid-option-navigation"><bails:message key="grid-option-navigation">Navigation</bails:message></label><span class="ant-dataview-help" tabindex="0"><span aria-hidden="true">i</span><span class="ant-dataview-tooltip" role="tooltip"><bails:message key="grid-option-navigation-help">Where the links of the pages, the rows per page and the actions on the whole table show: above the headers, below the rows or both.</bails:message></span></span></span>
-<select bails:id="navigation" id="grid-option-navigation"></select>
-</div>
-<div class="ant-dataview-option">
-<span class="ant-dataview-option-title"><label for="grid-option-selection"><bails:message key="grid-option-selection">Selection</bails:message></label><span class="ant-dataview-help" tabindex="0"><span aria-hidden="true">i</span><span class="ant-dataview-tooltip" role="tooltip"><bails:message key="grid-option-selection-help">How many users can be selected: none hides the selection column, one keeps a single row selected, many selects any number of rows and offers to select all of them.</bails:message></span></span></span>
-<select bails:id="selection" id="grid-option-selection"></select>
-</div>
-<div class="ant-dataview-option">
-<span class="ant-dataview-option-title"><label for="grid-option-count"><bails:message key="grid-option-count">Selection count</bails:message></label><span class="ant-dataview-help" tabindex="0"><span aria-hidden="true">i</span><span class="ant-dataview-tooltip" role="tooltip"><bails:message key="grid-option-count-help">Whether the navigation tells how many users are selected, such as «2 selected», next to its actions, with a waste bin that deselects them all.</bails:message></span></span></span>
-<select bails:id="count" id="grid-option-count"></select>
-</div>
-<div class="ant-dataview-option">
-<span class="ant-dataview-option-title"><label for="grid-option-clear"><bails:message key="grid-option-clear">Selection on navigation</bails:message></label><span class="ant-dataview-help" tabindex="0"><span aria-hidden="true">i</span><span class="ant-dataview-tooltip" role="tooltip"><bails:message key="grid-option-clear-help">Whether going to another page or choosing another number of rows per page deselects every user, or the selection is kept while paging.</bails:message></span></span></span>
-<select bails:id="clear" id="grid-option-clear"></select>
-</div>
-<div class="ant-dataview-option">
-<span class="ant-dataview-option-title"><label for="grid-option-bar"><bails:message key="grid-option-bar">Bulk selection toolbar position</bails:message></label><span class="ant-dataview-help" tabindex="0"><span aria-hidden="true">i</span><span class="ant-dataview-tooltip" role="tooltip"><bails:message key="grid-option-bar-help">Where the bar offering to select every user shows, once every row of the page is selected.</bails:message></span></span></span>
-<select bails:id="bar" id="grid-option-bar"></select>
-</div>
-<div class="ant-dataview-option">
-<span class="ant-dataview-option-title"><label for="grid-option-unit"><bails:message key="grid-option-unit">Body height unit</bails:message></label><span class="ant-dataview-help" tabindex="0"><span aria-hidden="true">i</span><span class="ant-dataview-tooltip" role="tooltip"><bails:message key="grid-option-unit-help">The unit of the height of the body. Choosing one sets the height to 800 pixels, or to 100 percent of the parent's or the window's height. Percent of the parent gives the table a parent 600 pixels high.</bails:message></span></span></span>
-<select bails:id="unit" id="grid-option-unit"></select>
-</div>
-<div class="ant-dataview-option">
-<span class="ant-dataview-option-title"><label for="grid-option-body_height"><bails:message key="grid-option-height">Body height (negative: by the rows)</bails:message></label><span class="ant-dataview-help" tabindex="0"><span aria-hidden="true">i</span><span class="ant-dataview-tooltip" role="tooltip"><bails:message key="grid-option-height-help">The height of the rows between the headers and the footer, in the unit above. Only the rows scroll; a negative height lets the body take the height of its rows.</bails:message></span></span></span>
-<input type="number" bails:id="body_height" id="grid-option-body_height">
-</div>
-<div class="ant-dataview-option">
-<span class="ant-dataview-option-title"><label for="grid-option-resize"><bails:message key="grid-option-resize"></bails:message></label><span class="ant-dataview-help" tabindex="0"><span aria-hidden="true">i</span><span class="ant-dataview-tooltip" role="tooltip"><bails:message key="grid-option-resize-help"></bails:message></span></span></span>
-<select bails:id="resize" id="grid-option-resize"></select>
-</div>
-<div class="ant-dataview-option">
-<span class="ant-dataview-option-title"><label for="grid-option-width"><bails:message key="grid-option-width"></bails:message></label><span class="ant-dataview-help" tabindex="0"><span aria-hidden="true">i</span><span class="ant-dataview-tooltip" role="tooltip"><bails:message key="grid-option-width-help"></bails:message></span></span></span>
-<select bails:id="width" id="grid-option-width"></select>
-</div>
-<div class="ant-dataview-option">
-<span class="ant-dataview-option-title"><label for="grid-option-proportions"><bails:message key="grid-option-proportions"></bails:message></label><span class="ant-dataview-help" tabindex="0"><span aria-hidden="true">i</span><span class="ant-dataview-tooltip" role="tooltip"><bails:message key="grid-option-proportions-help"></bails:message></span></span></span>
-<select bails:id="proportions" id="grid-option-proportions"></select>
-</div>
-<div class="ant-dataview-option">
-<span class="ant-dataview-option-title"><label for="grid-option-state"><bails:message key="grid-option-state"></bails:message></label><span class="ant-dataview-help" tabindex="0"><span aria-hidden="true">i</span><span class="ant-dataview-tooltip" role="tooltip"><bails:message key="grid-option-state-help"></bails:message></span></span></span>
-<select bails:id="state" id="grid-option-state"></select>
-</div>
+<bails:container bails:id="settings"></bails:container>
 </form>
 <div class="ant-button-bar ant-dataview-actions">
 <a class="ant-button ant-button--small" bails:id="reset_columns"><bails:message key="grid-reset-columns">Reset the columns</bails:message></a>

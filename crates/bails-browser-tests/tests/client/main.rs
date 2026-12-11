@@ -79,6 +79,7 @@ mod push;
 mod queue;
 mod redirect_to_site;
 mod renders;
+mod scrollbar;
 mod session_end;
 mod showcase;
 mod socket;

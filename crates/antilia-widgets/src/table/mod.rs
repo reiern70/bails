@@ -172,6 +172,10 @@ const MOST_WIDTHS: usize = 4096;
 /// The share of the table's width of the selection's column, when its columns have shares.
 const SELECTION_SHARE: f64 = 0.4;
 
+/// The width of the empty cell after the last column.
+const FILLER_WIDTH: &str = "3em";
+/// [`FILLER_WIDTH`] among columns resized in pixels, the only unit the columns' module restores.
+const FILLER_PIXELS: &str = "48px";
 /// The share of the table's width of the column a component adds, the CRUD panel's actions, when its columns have shares.
 const EXTRAS_SHARE: f64 = 1.1;
 
@@ -925,7 +929,8 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
         self
     }
 
-    /// Shows the rows in a body of `height`, which scrolls under the headers; `None` for the height of the rows.
+    /// Shows the rows in a body of `height`, which scrolls under the headers in Advanced Widgets' scroll bars; `None`
+    /// for the height of the rows.
     pub fn body_height(mut self, height: Option<BodyHeight>) -> Self {
         self.navigating.height = height;
         self
@@ -1378,7 +1383,8 @@ where
                 .collect()
         };
         let fill = self.arranging.fill;
-        let (widths, fill) = match resized {
+        let pixels = resized.is_some();
+        let (mut widths, fill) = match resized {
             Some(pixels) if fill && self.arranging.resizing == Some(Resizing::Fit) => (
                 percent(&pixels.iter().map(|pixels| f64::from(*pixels)).collect::<Vec<_>>()),
                 true,
@@ -1388,6 +1394,10 @@ where
             None => (vec![None; ids.len()], fill),
         };
         let sized = widths.iter().any(Option::is_some);
+        if self.has_filler(cells) {
+            let pixels = pixels && !fill;
+            widths.push(Some(if pixels { FILLER_PIXELS } else { FILLER_WIDTH }.to_owned()));
+        }
         let mut chooser = Vec::new();
         if self.arranging.chooser {
             let facts = self.facts();
@@ -1909,6 +1919,17 @@ where
         table.sort().filter(|sort| self.sorts_by(&sort.key))
     }
 
+    /// Whether each row ends with an empty cell: while columns can be resized or moved, or the body has a height.
+    fn has_filler(&self, cells: &[Cells<'_, R>]) -> bool {
+        let movable = || {
+            cells
+                .iter()
+                .filter_map(|cells| cells.header)
+                .any(|(_, column)| column.is_movable())
+        };
+        self.arranging.resizing.is_some() || (self.arranging.moving && movable()) || self.navigating.height.is_some()
+    }
+
     /// What the header cells of `cells`, the columns shown, carry: the handles that move the movable ones and the
     /// edges that resize them, but the last one's when the table keeps its width.
     fn tools(&self, cells: &[Cells<'_, R>], cx: &RenderContext<'_>) -> Result<Tools> {
@@ -2013,7 +2034,9 @@ where
     ) -> Result<()> {
         let enabled = cx.is_enabled();
         let selectable = self.selection != Selection::None;
-        let width = (cells.len() + usize::from(selectable)).to_string();
+        let filler = self.has_filler(cells).then(|| look.classes(&[Part::TABLE_FILLER]));
+        let columns = cells.len() + usize::from(selectable) + usize::from(filler.is_some());
+        let width = columns.to_string();
         let selected = |row: &R| kept.selection().is_some_and(|kept| kept.is_selected(&row.key()));
         let paged = !data.is_infinite();
         let place = self.navigating.place;
@@ -2123,24 +2146,30 @@ where
             out.text(header);
             out.markup("</span></div></th>");
         }
+        if let Some(class) = &filler {
+            let out = cx.out();
+            out.markup("<th");
+            out.attribute("class", class);
+            out.markup(" data-resizable-skip=\"true\" aria-hidden=\"true\"></th>");
+        }
         cx.out().markup("</tr></thead><tbody>");
         let height = self.navigating.height;
         if let Some(height) = height {
             let out = cx.out();
             out.markup("<tr class=\"ant-data-table-body-row\"><td class=\"ant-data-table-body-cell\"");
             out.attribute("colspan", &width);
-            out.markup("><div class=\"ant-data-table-body\"");
+            out.markup("><div class=\"antilia-scrollbar\"><div class=\"ant-data-table-body\"");
             out.attribute("data-dt-body-height", &height.value());
             out.markup("><table role=\"presentation\"");
             out.attribute("class", &format!("{} {ROWS_CLASS}", look.classes(&[Part::TABLE])));
             out.markup("><colgroup>");
-            for _ in 0..cells.len() + usize::from(selectable) {
+            for _ in 0..columns {
                 out.markup("<col>");
             }
             out.markup("</colgroup><tbody>");
         }
         let order = kept.selection().map_or(&[][..], TableState::order);
-        self.rows(id, cells, data, order, &selected, look, state, cx)?;
+        self.rows(id, cells, filler.as_deref(), data, order, &selected, look, state, cx)?;
         if data.has_more() {
             let more = cx.text("antilia-table-more")?;
             let url = enabled.then(|| cx.link_url(&link_event(MORE_ACTION, None)));
@@ -2160,7 +2189,7 @@ where
         }
         let out = cx.out();
         if height.is_some() {
-            out.markup("</tbody></table></div></td></tr>");
+            out.markup("</tbody></table></div></div></td></tr>");
         }
         out.markup("</tbody>");
         let footed = cells.iter().any(|cells| cells.footer.is_some());
@@ -2188,6 +2217,9 @@ where
                     out.trusted(&TrustedHtml::trust(fill(template, &footer, &Value::Null)));
                 }
                 out.markup("</td>");
+            }
+            if let Some(class) = &filler {
+                write_filler(out, class);
             }
             out.markup("</tr>");
         }
@@ -2555,6 +2587,7 @@ where
         &self,
         id: &str,
         cells: &[Cells<'_, R>],
+        filler: Option<&str>,
         data: &TableData<R>,
         order: &[String],
         selected: &dyn Fn(&R) -> bool,
@@ -2672,11 +2705,20 @@ where
                 }
                 body.markup("</td>");
             }
+            if let Some(class) = filler {
+                write_filler(&mut body, class);
+            }
             body.markup("</tr>");
         }
         cx.out().trusted(&TrustedHtml::trust(body.into_string()));
         Ok(())
     }
+}
+
+fn write_filler(out: &mut HtmlWriter, class: &str) {
+    out.markup("<td");
+    out.attribute("class", class);
+    out.markup(" aria-hidden=\"true\"></td>");
 }
 
 /// Refuses the key of a row whose cells are components that is no path segment, or that the page shows twice.
@@ -2996,6 +3038,9 @@ where
         }
         if !self.confirmations.is_empty() {
             head.style(assets::FLOATING_PANEL_CSS.url());
+        }
+        if self.navigating.height.is_some() {
+            crate::scrollbar::styles(head);
         }
         if self.search.is_some() {
             head.style(crud::navigation_search_style().url());

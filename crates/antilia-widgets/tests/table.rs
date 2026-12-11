@@ -1681,6 +1681,29 @@ fn parts_check(tester: &Tester, parts: &[&str]) -> Vec<String> {
     markup_contract::parts(&contract, parts, &neutral(tester.html()), "#bails-people")
 }
 
+#[tokio::test]
+async fn the_body_of_a_height_scrolls_in_the_scroll_bars_of_advanced_widgets() {
+    let mut tester = tester();
+    tester.start::<GridPage<false>>(()).await;
+    let contract = markup_contract::contract("scrollbar");
+    assert_eq!(
+        markup_contract::parts(
+            &contract,
+            &["wrapper", "wrapped"],
+            &neutral(tester.html()),
+            "#bails-people td.ant-data-table-body-cell"
+        ),
+        Vec::<String>::new()
+    );
+    tester.assert_contains(
+        r#"<div class="antilia-scrollbar"><div class="ant-data-table-body" data-dt-body-height="320px">"#,
+    );
+    assert!(
+        tester.html().contains("/widgets/modules/scrollbar-"),
+        "the scroll bars' module"
+    );
+}
+
 /// Sends the table the choice of `rows` rows a page.
 async fn choose_rows(tester: &mut Tester, rows: &str) {
     tester
@@ -1771,7 +1794,7 @@ async fn the_grids_navigation_chooses_the_rows_a_page_shows_and_turns_to_a_page(
 async fn every_row_the_filter_keeps_is_selected_from_the_bar_counted_and_cleared() {
     let mut tester = tester();
     tester.start::<GridPage<false>>(()).await;
-    tester.assert_contains("<tr class=\"ant-data-table-selection-toolbar\" hidden><td colspan=\"4\"></td></tr>");
+    tester.assert_contains("<tr class=\"ant-data-table-selection-toolbar\" hidden><td colspan=\"5\"></td></tr>");
     assert!(!tester.html().contains("ant-data-table-selection-count"));
 
     act(&mut tester, "_antilia-select-page", "").await;

@@ -1,6 +1,6 @@
 // The files of the browser side of the widgets in `assets/`, as `widgets/scripts/assets.mjs` copied them from
-// `dist/bails` of `widgets/vendor/antilia-core-v11.0.0-RC31.tgz`
-// and `dist/css` of `widgets/vendor/antilia-rendered-v11.0.0-RC31.tgz`.
+// `dist/bails` of `widgets/vendor/antilia-core-v11.0.0-RC32.tgz`
+// and `dist/css` of `widgets/vendor/antilia-rendered-v11.0.0-RC32.tgz`.
 // Do not edit: run `node widgets/scripts/assets.mjs`.
 
 assets! {
@@ -29,6 +29,7 @@ assets! {
     style RESIZABLE_COLUMNS_CSS "resizable-columns.css";
     style RESIZABLE_CSS "resizable.css";
     style RICH_TEXT_EDITOR_CSS "rich-text-editor.css";
+    style SCROLLBAR_CSS "scrollbar.css";
     style SERVER_AUTOCOMPLETE_CSS "server/autocomplete.css";
     style SERVER_CLIPBOARD_CSS "server/clipboard.css";
     style SERVER_DATA_TABLE_CSS "server/data-table.css";

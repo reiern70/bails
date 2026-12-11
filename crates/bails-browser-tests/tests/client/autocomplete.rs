@@ -1115,12 +1115,18 @@ async fn without_scripts_the_input_is_the_field_the_form_sends() {
     browser.close().await;
 }
 
-/// The page's markup without the places the module gives the lists through the CSSOM.
+/// The page's markup without the places the module gives the lists through the CSSOM, and without the scroll bars the
+/// module of the scroll bars draws over them (#329).
 async fn unplaced(tab: &Tab) -> String {
     tab.eval(
         "(() => { const page = document.documentElement.cloneNode(true); \
          for (const each of page.querySelectorAll('.antilia-autocomplete-menu, .antilia-autocomplete-list')) \
-         { each.removeAttribute('style'); } return page.outerHTML; })()",
+         { each.removeAttribute('style'); } \
+         for (const track of page.querySelectorAll('.antilia-scrollbar-track')) { track.remove(); } \
+         for (const wrapper of page.querySelectorAll('.antilia-scrollbar')) \
+         { wrapper.removeAttribute('style'); wrapper.classList.remove('antilia-scrollbar--both'); } \
+         for (const host of page.querySelectorAll('.antilia-scrollbar-host')) \
+         { host.classList.remove('antilia-scrollbar-host'); } return page.outerHTML; })()",
     )
     .await
 }

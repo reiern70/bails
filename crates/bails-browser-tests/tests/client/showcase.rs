@@ -1120,7 +1120,7 @@ async fn the_json_grid_chooses_its_rows_selects_every_user_and_lays_out_its_body
 }
 
 /// The ids of the header cells of the JSON grid, joined by commas, as a script.
-const GRID_COLUMNS: &str = "[...document.querySelectorAll('tr.ant-data-table-headers > th')]\
+const GRID_COLUMNS: &str = "[...document.querySelectorAll('tr.ant-data-table-headers > th:not(.ant-data-table-filler)')]\
      .map((th) => th.getAttribute('data-dt-column-id')).join()";
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1289,6 +1289,11 @@ async fn the_bean_grids_floating_panel_shows_over_the_page_or_the_table_takes_th
     tab.wait_for(&format!("!({})", floating("user_dialog"))).await;
 
     // Over the table, the veil covers the grid only; the header moves the window.
+    choose_in(&tab, "grid-option-unit", "percent of the parent").await;
+    tab.wait_for("document.querySelector('.ant-dataview-sized')?.getBoundingClientRect().height === 600")
+        .await;
+    choose_in(&tab, "grid-option-unit", "pixels").await;
+    tab.wait_for("!document.querySelector('.ant-dataview-sized')").await;
     choose_in(&tab, "grid-option-overlay", "over the table").await;
     tab.click("[data-dt-action='new']").await;
     tab.wait_for(&floating("user_dialog")).await;
@@ -1512,7 +1517,7 @@ const GRID_LOOK: &str = r#"(() => {
     const colors = ['color', 'background-color', 'border-bottom-color', 'border-bottom-width', 'font-family',
         'font-size', 'font-weight'];
     const spacing = ['padding-top', 'padding-left'];
-    const header = table.querySelector('tr.ant-data-table-headers > th:last-child');
+    const header = table.querySelector('tr.ant-data-table-headers > th:nth-last-child(2)');
     const title = header.querySelector('.ant-data-table-sort-title');
     const buttons = [...table.querySelectorAll('.ant-data-table-rows tr[data-key]:nth-child(2) a.ant-button')];
     const navigation = table.querySelector('.ant-data-table-navigation');

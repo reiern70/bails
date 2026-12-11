@@ -459,6 +459,7 @@ where
 
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
         head.script(modules::PALETTE_JS.url());
+        head.script(modules::SCROLLBAR_JS.url());
         for style in [
             &assets::THEMES_CSS,
             &assets::LOOK_CSS,

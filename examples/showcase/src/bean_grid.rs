@@ -13,7 +13,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo, text, text_with};
-use crate::json_grid::{GridOptions, KeptIn, PER_PAGE, SORTABLE, checked};
+use crate::grid_options::{self, Settings};
+use crate::json_grid::{GridOptions, HeightUnit, PER_PAGE, SORTABLE, checked};
 use crate::names;
 use crate::users::{MAX_LENGTH, User, UserRecords, UsersFooter, countries};
 use crate::users_grid;
@@ -30,7 +31,7 @@ struct BeanPhones;
 #[template("bean_name.html")]
 struct BeanName;
 
-/// The key the grid's columns are kept under, in the session.
+/// The key the grid's columns are kept under, in either store.
 pub const COLUMNS_KEY: &str = "bean-grid-users";
 
 /// The longest search, in characters; the server refuses a longer one.
@@ -43,6 +44,8 @@ const NEW_ACTION: &str = "new";
 pub struct BeanGrid {
     pub frame: Frame,
     pub users: TableState<String>,
+    #[serde(default)]
+    pub options: GridOptions,
     pub draft: User,
     /// Where the form and the question show.
     pub placement: Placement,
@@ -59,6 +62,23 @@ pub struct Shown {
 }
 
 type View = Loaded<BeanGrid, Shown>;
+
+impl Settings for BeanGrid {
+    const GRID: &'static str = "grid";
+    const COLUMNS_KEY: &'static str = COLUMNS_KEY;
+
+    fn options(&self) -> &GridOptions {
+        &self.options
+    }
+
+    fn options_mut(&mut self) -> &mut GridOptions {
+        &mut self.options
+    }
+
+    fn table_mut(&mut self) -> &mut TableState<String> {
+        &mut self.users
+    }
+}
 
 impl Framed for View {
     fn frame(&self) -> &Frame {
@@ -203,13 +223,16 @@ impl DataPage for BeanGridPage {
     }
 
     fn build(page: &View) -> Box<dyn Component<View>> {
+        let options = page.options;
+        let share = move |value: f64| options.share(value);
         Box::new(BeanGridView {
             layout: demo(page.frame.notifications, Demo::shown_by("bean_grid.rs")),
             reset_columns: Link::new(|page: &mut View, cx: &mut EventContext<'_>| {
-                KeptIn::Session.columns_under(COLUMNS_KEY).reset(&mut page.users, cx);
+                page.options.kept.columns_under(COLUMNS_KEY).reset(&mut page.users, cx);
                 cx.add("grid");
             }),
             options: Form::new(bean_grid_view::Options {
+                settings: grid_options::panel(),
                 overlay: Dropdown::new(InState(lens!(BeanGrid => placement)), |_: &View| {
                     vec![Placement::Container, Placement::Page]
                 })
@@ -227,21 +250,22 @@ impl DataPage for BeanGridPage {
                 table: users_grid::grid(
                     AntiliaTable::new(InState(lens!(BeanGrid => users)), |page: &View| &page.data().users)
                         .columns(bean_grid_view::grid::Table {
-                            number: users_grid::number(0.0),
-                            id: users_grid::id(0.0),
-                            first_name: users_grid::first_name(0.0),
-                            last_name: users_grid::last_name(0.0),
-                            born: users_grid::born(0.0),
-                            address: users_grid::address(0.0),
-                            phones: users_grid::phones(0.0),
+                            number: users_grid::number(share(0.4)),
+                            id: users_grid::id(share(0.5)),
+                            first_name: users_grid::first_name(share(1.1)),
+                            last_name: users_grid::last_name(share(1.1)),
+                            born: users_grid::born(share(0.9)),
+                            address: users_grid::address(share(2.0)),
+                            phones: users_grid::phones(share(2.4)),
                             actions: Column::new(fields!(User: id))
                                 .header("grid-actions")
                                 .fixed_width()
-                                .not_exported(),
-                            home_phone: users_grid::home_phone(0.0),
-                            cell_phone: users_grid::cell_phone(0.0),
-                            city: users_grid::city(0.0),
-                            country: users_grid::country(0.0),
+                                .not_exported()
+                                .proportion(share(0.8)),
+                            home_phone: users_grid::home_phone(share(1.1)),
+                            cell_phone: users_grid::cell_phone(share(1.1)),
+                            city: users_grid::city(share(1.0)),
+                            country: users_grid::country(share(1.0)),
                         })
                         .component_cells("last_name", last_name)
                         .component_cells("phones", phones)
@@ -251,11 +275,16 @@ impl DataPage for BeanGridPage {
                             ToolbarAction::new(NEW_ACTION, "grid-new", PLUS),
                             |page: &mut View, cx: &mut EventContext<'_>| page.create(cx),
                         ),
-                    &GridOptions::default(),
-                    KeptIn::Session.columns_under(COLUMNS_KEY),
+                    &options,
+                    options.kept.columns_under(COLUMNS_KEY),
                 ),
             })
-            .with_markup_id(),
+            .with_markup_id()
+            .append_attribute(
+                "class",
+                |page: &View| (page.options.unit == HeightUnit::Parent).then_some("ant-dataview-sized"),
+                " ",
+            ),
             user_dialog: FloatingPanel::new(InState(lens!(BeanGrid => user_dialog)), |page: &View| {
                 text(if page.editing.is_some() {
                     "grid-edit-title"

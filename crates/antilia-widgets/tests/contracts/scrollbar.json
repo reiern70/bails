@@ -1,0 +1,80 @@
+{
+	"widget": "scrollbar",
+	"parts": [
+		{
+			"name": "root",
+			"selector": "[data-antilia-scrollbar]",
+			"attributes": {
+				"id": { "required": false },
+				"data-antilia-scrollbar": { "required": true, "values": ["", "x", "y", "both"] },
+				"data-antilia-scrollbar-header": { "required": false, "pattern": "^.{1,500}$" }
+			}
+		},
+		{
+			"name": "root-header",
+			"selector": "[data-antilia-scrollbar][data-antilia-scrollbar-header]",
+			"attributes": {
+				"data-antilia-scrollbar": { "required": true, "values": ["", "x", "y", "both"] },
+				"data-antilia-scrollbar-header": { "required": true, "pattern": "^.{1,500}$" }
+			}
+		},
+		{
+			"name": "header",
+			"in": "root-header",
+			"selector": ":scope > table > thead"
+		},
+		{
+			"name": "wrapper",
+			"selector": "div.antilia-scrollbar",
+			"look": "scrollbar",
+			"classes": ["antilia-scrollbar"],
+			"tags": ["div"]
+		},
+		{
+			"name": "wrapped",
+			"in": "wrapper",
+			"selector": ":scope > :first-child"
+		}
+	],
+	"states": {
+		"auto": {
+			"fixtures": ["auto.html"],
+			"parts": ["root"],
+			"absent": ["root-header", "wrapper"],
+			"styles": [
+				{
+					"sheet": "scrollbar.css",
+					"selector": ".antilia-scrollbar",
+					"declarations": { "position": "relative" }
+				},
+				{
+					"sheet": "scrollbar.css",
+					"selector": ".antilia-scrollbar-host",
+					"declarations": { "scrollbar-width": "none" }
+				}
+			]
+		},
+		"vertical": {
+			"fixtures": ["vertical.html"],
+			"parts": ["root"],
+			"absent": ["root-header", "wrapper"]
+		},
+		"both": {
+			"fixtures": ["both.html"],
+			"parts": ["root"],
+			"absent": ["root-header", "wrapper"]
+		},
+		"header": {
+			"fixtures": ["header.html"],
+			"parts": ["root", "root-header", "header"],
+			"absent": ["wrapper"]
+		},
+		"wrapped": {
+			"fixtures": ["wrapped.html"],
+			"parts": ["wrapper", "wrapped"],
+			"absent": ["root"]
+		}
+	},
+	"events": [],
+	"calls": [{ "name": "antilia-scrollbar", "fields": ["id", "to", "top", "left", "element", "smooth"] }]
+}
