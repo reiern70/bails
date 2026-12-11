@@ -27,8 +27,9 @@
 //!
 //! A row's action sends the table's event `action`, with the fields `action` and `key`, or, as a link without
 //! JavaScript, the event [`link_event`] names, with a key of that link alone (#131). The table finds the row among those
-//! the page loaded, never from the key alone, and refuses a row it does not show or an action that [`RowActions`] leave
-//! out or disable. The actions whose names start with `_` are the table's own: selection, navigation, «Show more» and
+//! the page loaded, never from the key alone. A row it does not show, an action no handler takes, or one that
+//! [`RowActions`] leave out or disable runs nothing: the table renders itself again and tells
+//! [`on_not_found_action`](AntiliaTable::on_not_found_action). The actions whose names start with `_` are the table's own: selection, navigation, «Show more» and
 //! sorting, by the key of one of its columns alone (#151).
 
 pub(crate) mod column;
@@ -164,6 +165,9 @@ const MOST_PER_PAGE: u64 = 1000;
 /// The longest value of a choice the table reads.
 const MOST_VALUE: usize = 20;
 
+/// The longest action and key, in bytes, that reach [`AntiliaTable::on_not_found_action`].
+const MOST_NOT_FOUND: usize = 1024;
+
 /// The longest value of the column chooser's action, as its module sends it.
 const MOST_CHOSEN: usize = 256;
 
@@ -197,6 +201,9 @@ type ActionHandler<S, R> = dyn Fn(&mut S, &R, &mut EventContext<'_>) + Send + Sy
 
 /// The actions of the rows, with their names.
 type Actions<S, R> = Vec<(Cow<'static, str>, Box<ActionHandler<S, R>>)>;
+
+/// What [`AntiliaTable::on_not_found_action`] runs.
+type NotFoundHandler<S, R> = dyn Fn(&mut S, &str, &str, Option<&R>, &mut EventContext<'_>) + Send + Sync;
 
 /// What [`AntiliaTable::row_actions`] asks of each row.
 type RowActionsFn<R> = dyn Fn(&R) -> RowActions + Send + Sync;
@@ -716,6 +723,7 @@ pub struct AntiliaTable<S, R, F, C = ()> {
     columns: C,
     selection: Selection,
     actions: Actions<S, R>,
+    not_found: Option<Box<NotFoundHandler<S, R>>>,
     row_actions: Option<Box<RowActionsFn<R>>>,
     confirmations: Vec<(Cow<'static, str>, Confirmation<R>)>,
     look: WidgetLook<S>,
@@ -744,6 +752,7 @@ impl<S: 'static, R: 'static> AntiliaTable<S, R, ()> {
             columns: (),
             selection: Selection::None,
             actions: Vec::new(),
+            not_found: None,
             row_actions: None,
             confirmations: Vec::new(),
             look: WidgetLook::default(),
@@ -784,6 +793,7 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
             columns,
             selection: self.selection,
             actions: self.actions,
+            not_found: self.not_found,
             row_actions: self.row_actions,
             confirmations: self.confirmations,
             look: self.look,
@@ -893,6 +903,18 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
         let on = Arc::clone(&handler);
         self.action(action, move |state, row, cx| on(state, row, true, cx))
             .action(unchecked, move |state, row, cx| handler(state, row, false, cx))
+    }
+
+    /// Runs `handler` with the state, the action, the key, the row if the page still shows it and the event's context
+    /// when a row's action cannot run: the page shows no such row, no handler takes the action, or [`RowActions`] leave
+    /// it out of the row or disable it, also once its question is confirmed. The table renders itself again either way.
+    /// The action and the key are the browser's own words, 1024 bytes at most.
+    pub fn on_not_found_action<H>(mut self, handler: H) -> Self
+    where
+        H: Fn(&mut S, &str, &str, Option<&R>, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        self.not_found = Some(Box::new(handler));
+        self
     }
 
     /// Asks `confirmation` in the table's overlay before the row's action `action` runs (#594): its handler runs once
@@ -1661,13 +1683,11 @@ where
         match action {
             CONFIRM_ACTION => {
                 cx.add(path);
-                // A row the page no longer shows, or an action it no longer allows, closes the question alone.
-                if let Some((action, key)) = asked
-                    && let Some((_, handler)) = self.actions.iter().find(|(own, _)| *own == action)
-                    && let Some(row) = (self.rows)(state).find(&key).cloned()
-                    && self.allows(&row, &action)
-                {
-                    handler(state, &row, cx);
+                if let Some((action, key)) = asked {
+                    match self.runnable(&action, &key, state) {
+                        Ok((handler, row)) => handler(state, &row, cx),
+                        Err(row) => self.not_found(&action, &key, row.as_ref(), state, cx),
+                    }
                 }
             }
             CANCEL_ACTION => cx.add(path),
@@ -1778,33 +1798,53 @@ where
                 }
             }
             _ => {
-                let Some((_, handler)) = self.actions.iter().find(|(own, _)| own == action) else {
-                    return Err(Error::new(
-                        ErrorKind::NotFound,
-                        format!("the table has no action `{action}`"),
-                    ));
+                let Some(key) = key else {
+                    return Err(if self.actions.iter().any(|(own, _)| own == action) {
+                        no_key(action)
+                    } else {
+                        Error::new(ErrorKind::NotFound, format!("the table has no action `{action}`"))
+                    });
                 };
-                let key = key.ok_or_else(|| no_key(action))?;
-                let row = (self.rows)(state)
-                    .find(key)
-                    .cloned()
-                    .ok_or_else(|| Error::new(ErrorKind::NotFound, format!("the table shows no row `{key}`")))?;
-                if !self.allows(&row, action) {
-                    return Err(Error::new(
-                        ErrorKind::Forbidden,
-                        format!("the action `{action}` is left out of row `{key}` or disabled on it"),
-                    ));
-                }
-                if self.confirmation_of(action).is_some() {
-                    let table = self.table_mut(state)?.selection_mut().ok_or_else(no_selection)?;
-                    table.ask(action, key);
-                    cx.add(path);
-                } else {
-                    handler(state, &row, cx);
+                match self.runnable(action, key, state) {
+                    Ok(_) if self.confirmation_of(action).is_some() => {
+                        let table = self.table_mut(state)?.selection_mut().ok_or_else(no_selection)?;
+                        table.ask(action, key);
+                        cx.add(path);
+                    }
+                    Ok((handler, row)) => handler(state, &row, cx),
+                    Err(_) if action.len().max(key.len()) > MOST_NOT_FOUND => {
+                        return Err(Error::new(
+                            ErrorKind::BadRequest,
+                            "the action or the key of the table's event is longer than any it offers",
+                        ));
+                    }
+                    Err(row) => {
+                        cx.add(path);
+                        self.not_found(action, key, row.as_ref(), state, cx);
+                    }
                 }
             }
         }
         Ok(())
+    }
+
+    /// The handler of `action` and the row with `key` it runs on, or else the row, if the page shows it.
+    fn runnable(&self, action: &str, key: &str, state: &S) -> std::result::Result<(&ActionHandler<S, R>, R), Option<R>>
+    where
+        R: Keyed + Clone,
+    {
+        let row = (self.rows)(state).find(key).cloned();
+        match (self.actions.iter().find(|(own, _)| own == action), row) {
+            (Some((_, handler)), Some(row)) if self.allows(&row, action) => Ok((handler.as_ref(), row)),
+            (_, row) => Err(row),
+        }
+    }
+
+    /// Tells the page's handler of a row's action that cannot run.
+    fn not_found(&self, action: &str, key: &str, row: Option<&R>, state: &mut S, cx: &mut EventContext<'_>) {
+        if let Some(handler) = &self.not_found {
+            handler(state, action, key, row, cx);
+        }
     }
 
     /// Selects the row with `key`, or leaves it unselected. A row the page does not show is not selected.

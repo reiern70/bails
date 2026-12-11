@@ -255,6 +255,33 @@ impl DataPage for PagedPage {
 
 struct OnePage;
 
+/// The paged table, which says which row's action could not run; `greet` asks first.
+struct MissedPage;
+
+impl DataPage for MissedPage {
+    type Params = ();
+    type State = Shown;
+    type Data = Data;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shown> {
+        Ok(shown())
+    }
+
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> Result<Data> {
+        paged(shown, cx).await
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        let table = table()
+            .confirm("greet", Confirmation::new("greet", "greet"))
+            .on_not_found_action(|page: &mut View, action, key, person: Option<&Person>, cx| {
+                page.greeted = Some(format!("{action} {key} {:?}", person.map(|person| person.id)));
+                cx.add("greeted");
+            });
+        view(table)
+    }
+}
+
 impl DataPage for OnePage {
     type Params = ();
     type State = Shown;
@@ -442,6 +469,7 @@ fn tester_with(db: &Db) -> Tester {
         .expect("the texts read");
     let app = App::builder()
         .mount::<PagedPage>("/people")
+        .mount::<MissedPage>("/missed")
         .mount::<GridPage<false>>("/grid")
         .mount::<GridPage<true>>("/grid-clear")
         .mount::<OnePage>("/person")
@@ -677,31 +705,67 @@ async fn a_row_action_gets_the_row_its_key_names_and_keeps_the_page() {
 }
 
 #[tokio::test]
-async fn a_row_action_is_refused_for_a_row_not_shown_or_that_leaves_it_out() {
+async fn a_row_action_runs_nothing_for_a_row_not_shown_or_that_leaves_it_out() {
     let mut tester = tester();
 
     for (action, key, status) in [
-        ("greet", "10", StatusCode::NOT_FOUND),
-        ("greet", "23", StatusCode::NOT_FOUND),
-        ("greet", "4711", StatusCode::NOT_FOUND),
-        ("greet", "nobody", StatusCode::NOT_FOUND),
+        ("greet", "10", StatusCode::OK),
+        ("greet", "23", StatusCode::OK),
+        ("greet", "4711", StatusCode::OK),
+        ("greet", "nobody", StatusCode::OK),
         ("greet", "", StatusCode::BAD_REQUEST),
-        ("wave", "1", StatusCode::NOT_FOUND),
+        ("wave", "1", StatusCode::OK),
+        ("wave", "", StatusCode::NOT_FOUND),
         ("_antilia-wave", "1", StatusCode::NOT_FOUND),
-        ("greet", "7", StatusCode::FORBIDDEN),
-        ("greet", "11", StatusCode::FORBIDDEN),
+        ("greet", "7", StatusCode::OK),
+        ("greet", "11", StatusCode::OK),
     ] {
         tester.start::<PagedPage>(()).await;
         act(&mut tester, action, key).await;
         assert_eq!(tester.status(), status, "{action} {key}");
+        if status == StatusCode::OK {
+            tester.assert_updated("people").assert_text("greeted", "");
+        }
     }
     tester.start::<PagedPage>(()).await;
     tester.click("last").await;
-    let page = tester.url().to_owned();
     act(&mut tester, "greet", "999").await;
-    tester.assert_status(StatusCode::FORBIDDEN);
-    tester.get(&page).await;
-    tester.assert_text("greeted", "");
+    tester.assert_updated("people").assert_text("greeted", "");
+}
+
+#[tokio::test]
+async fn a_row_action_that_cannot_run_reaches_the_pages_handler() {
+    let mut tester = tester();
+
+    for (action, key, told) in [
+        ("greet", "4711", "greet 4711 None"),
+        ("greet", "7", "greet 7 Some(7)"),
+        ("wave", "1", "wave 1 Some(1)"),
+    ] {
+        tester.start::<MissedPage>(()).await;
+        act(&mut tester, action, key).await;
+        tester.assert_updated("people").assert_text("greeted", told);
+    }
+    for (action, key) in [
+        ("greet".to_owned(), "9".repeat(1025)),
+        ("w".repeat(1025), "1".to_owned()),
+    ] {
+        tester.start::<MissedPage>(()).await;
+        act(&mut tester, &action, &key).await;
+        tester.assert_status(StatusCode::BAD_REQUEST);
+    }
+}
+
+#[tokio::test]
+async fn a_confirmed_action_on_a_row_gone_reaches_the_pages_handler() {
+    let mut tester = tester();
+    tester.start::<MissedPage>(()).await;
+
+    act(&mut tester, "greet", "1").await;
+    tester.click("last").await;
+    act(&mut tester, CONFIRM_ACTION, "").await;
+
+    tester.assert_text("greeted", "greet 1 None");
 }
 
 #[tokio::test]
@@ -1986,7 +2050,7 @@ async fn an_action_of_the_grid_runs_its_handler_and_no_row_takes_it() {
 
     let first = rows(&tester)[0].key.to_string();
     act(&mut tester, "add", &first).await;
-    tester.assert_status(StatusCode::NOT_FOUND);
+    tester.assert_updated("people").assert_not_updated("greeted");
 }
 
 #[tokio::test]
@@ -2000,7 +2064,7 @@ async fn an_action_of_the_grid_that_waits_answers_once_its_handler_is_done() {
 
     let first = rows(&tester)[0].key.to_string();
     act(&mut tester, "wait", &first).await;
-    tester.assert_status(StatusCode::NOT_FOUND);
+    tester.assert_updated("people").assert_not_updated("greeted");
 }
 
 const OVERLAY: &str = "<caption class=\"ant-data-table-overlay\" data-dt-close=\"_antilia-cancel\">";
@@ -2046,7 +2110,7 @@ async fn an_action_disabled_on_its_row_asks_nothing() {
 
     act(&mut tester, "greet", "7").await;
 
-    assert_eq!(tester.status(), StatusCode::FORBIDDEN);
+    tester.assert_not_contains(OVERLAY).assert_text("greeted", "");
 }
 
 #[tokio::test]
