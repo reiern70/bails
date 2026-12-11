@@ -860,7 +860,7 @@ fn dispatch<'a, S: Send + Sync>(
         );
         return Box::pin(ready(Err(error)));
     }
-    component.provide(state, &mut Given::new(cx.given_mut()));
+    component.provide(state, &mut Given::new(cx.given_mut(), path.depth() - rest.len()));
     match rest.split_first() {
         None => match component.form_part() {
             Some(FormPart::Form(form)) if event.name() == "submit" => Box::pin(async move {
@@ -1035,7 +1035,7 @@ fn dispatch_resource<'a, S: Send + Sync>(
         );
         return Box::pin(ready(Err(error)));
     }
-    component.provide(state, &mut Given::new(cx.given_mut()));
+    component.provide(state, &mut Given::new(cx.given_mut(), path.depth() - rest.len()));
     match rest.split_first() {
         // Everything was checked: the component says how it takes the body, which is read or streamed only now (#178).
         None => Box::pin(async move {

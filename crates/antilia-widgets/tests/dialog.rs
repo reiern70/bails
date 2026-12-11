@@ -8,13 +8,16 @@ mod markup_contract;
 
 use std::collections::BTreeSet;
 
-use antilia_widgets::{Dialog, DialogSize, DialogState, Look, Notifications, NotifyExt, WidgetTextsExt, WidgetsExt};
+use antilia_widgets::{
+    Dialog, DialogClose, DialogSize, DialogState, Look, Notifications, NotifyExt, WidgetTextsExt, WidgetsExt,
+};
 use bails::form::{FeedbackPanel, Level};
 use bails::{
     App, Button, Component, ComponentExt, Constant, Form, Label, Link, Mode, Page, PageContext, Result, TextField,
     TrustedHtml, TrustedLabel, lens, template,
 };
 use bails_test::Tester;
+use http::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -702,4 +705,159 @@ async fn a_dialog_is_named_by_the_title_its_template_wrote_before_its_components
         raw.contains(r#"value="&lt;h2 class=&quot;modal-dialog-title&quot;&gt;""#),
         "{raw}"
     );
+}
+
+// The crosses that close their dialogs without JavaScript (#327).
+
+#[template("templates/dialog_closers.html")]
+struct ClosersView;
+
+#[derive(Serialize, Deserialize)]
+struct Closers {
+    outer: DialogState,
+    inner: DialogState,
+    name: String,
+    closed: u32,
+    misplaced: String,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Misplaced {
+    misplaced: Option<String>,
+}
+
+/// A dialog with crosses in its header and its form, a dialog in it with its own, and crosses out of place.
+struct ClosersPage;
+
+impl Page for ClosersPage {
+    type Params = Misplaced;
+    type State = Closers;
+
+    async fn init(params: Misplaced, _cx: &PageContext<'_>) -> Result<Closers> {
+        Ok(Closers {
+            outer: DialogState::shown(),
+            inner: DialogState::shown(),
+            name: String::new(),
+            closed: 0,
+            misplaced: params.misplaced.unwrap_or_default(),
+        })
+    }
+
+    fn build(_closers: &Closers) -> Box<dyn Component<Closers>> {
+        Box::new(ClosersView {
+            outer: Dialog::new(lens!(Closers => outer))
+                .on_close(|closers: &mut Closers, _| closers.closed += 1)
+                .with_children(closers_view::Outer {
+                    title: Label::new(|_: &Closers| "Outer"),
+                    close: DialogClose::new(),
+                    form: Form::new(closers_view::outer::Form {
+                        name: TextField::new(lens!(Closers => name)),
+                        leave: DialogClose::new(),
+                    }),
+                    refresh: Link::new(|_: &mut Closers, cx| cx.add("outer:form")),
+                    inner: Dialog::new(lens!(Closers => inner)).with_children(closers_view::outer::Inner {
+                        close: DialogClose::new(),
+                        span: DialogClose::new().visible_when(|closers: &Closers| closers.misplaced == "span"),
+                    }),
+                }),
+            closed: Label::new(|closers: &Closers| closers.closed),
+            stray: DialogClose::new().visible_when(|closers: &Closers| closers.misplaced == "stray"),
+        })
+    }
+}
+
+async fn closers() -> Tester {
+    let app = App::builder()
+        .mode(Mode::Development)
+        .mount::<ClosersPage>("/closers")
+        .widgets()
+        .build();
+    let mut tester = Tester::new(app);
+    tester.start::<ClosersPage>(Misplaced::default()).await;
+    tester
+}
+
+/// The URL of the event the link at `path` sends, from its `href`.
+#[track_caller]
+fn link_event(tester: &Tester, path: &str) -> String {
+    let href = attribute(tester, path, "href").unwrap_or_else(|| panic!("{path} has no href"));
+    bails::ajax::link_event_url(&href).unwrap_or_else(|| panic!("{href} is no link of an event"))
+}
+
+#[tokio::test]
+async fn a_cross_links_to_the_close_of_the_dialog_around_it_titled_and_classed_unless_its_template_did() {
+    let mut tester = closers().await;
+    let outer = tester.event_url("outer", "close");
+    let inner = tester.event_url("outer:inner", "close");
+
+    assert_eq!(link_event(&tester, "outer:close"), outer);
+    assert_eq!(
+        link_event(&tester, "outer:form:leave"),
+        outer,
+        "from inside a form in the dialog"
+    );
+    assert_eq!(link_event(&tester, "outer:inner:close"), inner, "the nearest dialog's");
+    assert_eq!(
+        start_tag(&tester, "outer:inner:close"),
+        format!(
+            "<a bails:id=\"close\" class=\"modal-dialog-close\" href=\"{}\" title=\"Close\" aria-label=\"Close\" \
+             bails:path=\"outer:inner:close\">",
+            attribute(&tester, "outer:inner:close", "href")
+                .unwrap()
+                .replace('&', "&amp;")
+        )
+    );
+    tester
+        .assert_attribute("outer:form:leave", "class", "leave modal-dialog-close")
+        .assert_attribute("outer:form:leave", "title", "Leave")
+        .assert_attribute("outer:form:leave", "aria-label", "Close");
+
+    // Written again by Ajax, a cross inside a form of the dialog still finds it.
+    tester.click("outer:refresh").await;
+    tester.assert_updated("outer:form");
+    assert_eq!(link_event(&tester, "outer:form:leave"), outer);
+}
+
+#[tokio::test]
+async fn without_javascript_a_cross_closes_its_dialog_whose_handler_runs() {
+    let mut tester = closers().await;
+    tester.set_javascript(false);
+
+    tester.click("outer:inner:close").await;
+    assert!(tester.ajax_answer().is_none());
+    assert!(!is_open(&tester, "outer:inner"));
+    assert!(is_open(&tester, "outer"));
+    tester.assert_text("closed", "0");
+
+    tester.click("outer:form:leave").await;
+    assert!(!is_open(&tester, "outer"));
+    tester.assert_text("closed", "1");
+    tester.reload().await;
+    assert!(!is_open(&tester, "outer"), "the page's state follows");
+}
+
+#[tokio::test]
+async fn a_cross_that_is_no_link_or_outside_a_dialog_is_refused() {
+    for misplaced in ["span", "stray"] {
+        let mut tester = Tester::new(
+            App::builder()
+                .mode(Mode::Development)
+                .mount::<ClosersPage>("/closers")
+                .widgets()
+                .build(),
+        );
+        tester
+            .start::<ClosersPage>(Misplaced {
+                misplaced: Some(misplaced.to_owned()),
+            })
+            .await;
+        tester.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(
+            tester
+                .html()
+                .contains("a DialogClose needs an &lt;a&gt; inside a Dialog"),
+            "{misplaced}: {}",
+            tester.html()
+        );
+    }
 }

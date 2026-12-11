@@ -90,6 +90,8 @@ use std::sync::Arc;
 pub(crate) struct Gift {
     type_id: TypeId,
     value: Arc<dyn Any + Send + Sync>,
+    /// The depth of the path of the component that gives it.
+    depth: usize,
 }
 
 /// The values given around the component being rendered, the nearest last.
@@ -104,15 +106,26 @@ pub(crate) fn nearest<T: Any>(gifts: &[Gift]) -> Option<&T> {
         .and_then(|gift| gift.value.downcast_ref::<T>())
 }
 
+/// The depth of the path of the component that gives the nearest value of type `T` in `gifts`.
+pub(crate) fn giver<T: Any>(gifts: &[Gift]) -> Option<usize> {
+    gifts
+        .iter()
+        .rev()
+        .find(|gift| gift.type_id == TypeId::of::<T>())
+        .map(|gift| gift.depth)
+}
+
 /// Where a component gives its values, in [`Component::provide`](crate::Component::provide): see the
 /// [module](self).
 pub struct Given<'g> {
     gifts: &'g mut Gifts,
+    depth: usize,
 }
 
 impl<'g> Given<'g> {
-    pub(crate) fn new(gifts: &'g mut Gifts) -> Self {
-        Given { gifts }
+    /// Where the component whose path is `depth` segments deep gives its values.
+    pub(crate) fn new(gifts: &'g mut Gifts, depth: usize) -> Self {
+        Given { gifts, depth }
     }
 
     /// Gives `value` to the component and to the components inside it, which read it with
@@ -122,6 +135,7 @@ impl<'g> Given<'g> {
         self.gifts.push(Gift {
             type_id: TypeId::of::<T>(),
             value: Arc::new(value),
+            depth: self.depth,
         });
     }
 
@@ -145,7 +159,7 @@ mod tests {
     #[test]
     fn the_nearest_value_of_a_type_hides_those_given_farther_out() {
         let mut gifts = Gifts::new();
-        let mut given = Given::new(&mut gifts);
+        let mut given = Given::new(&mut gifts, 1);
         given.give("outer");
         given.give(7_u32);
         assert_eq!(given.get::<&str>(), Some(&"outer"));
@@ -154,6 +168,12 @@ mod tests {
         assert_eq!(given.get::<u32>(), Some(&7));
         assert_eq!(given.get::<i64>(), None);
         assert_eq!(nearest::<&str>(&gifts), Some(&"inner"));
+
+        let mut inner = Given::new(&mut gifts, 2);
+        inner.give(8_u32);
+        assert_eq!(giver::<&str>(&gifts), Some(1));
+        assert_eq!(giver::<u32>(&gifts), Some(2));
+        assert_eq!(giver::<i64>(&gifts), None);
 
         gifts.truncate(2);
         assert_eq!(nearest::<&str>(&gifts), Some(&"outer"));

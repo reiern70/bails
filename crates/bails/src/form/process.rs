@@ -216,6 +216,7 @@ async fn process<S: Send + Sync>(
     let mut given = cx.gifts().clone();
     let mut way = Way {
         at: &mut at,
+        from: outermost,
         scope: &form_scope,
         within: 0,
         given: &mut given,
@@ -413,6 +414,8 @@ pub(crate) async fn update_field<S: Send>(
 /// components around give (#230).
 struct Way<'w> {
     at: &'w mut Vec<String>,
+    /// The depth of the path `at` starts at.
+    from: usize,
     scope: &'w Scope,
     within: usize,
     given: &'w mut Gifts,
@@ -458,7 +461,7 @@ fn collect<S>(
         let mut scope = way.scope.clone();
         scope.down(markup, child.markup());
         let around = way.given.len();
-        inner.provide(state, &mut Given::new(way.given));
+        inner.provide(state, &mut Given::new(way.given, way.from + way.at.len()));
         if let Some(kind) = kind {
             parts.push(Part {
                 segments: way.at.clone(),
@@ -484,6 +487,7 @@ fn collect<S>(
         }
         let mut inside = Way {
             at: &mut *way.at,
+            from: way.from,
             scope: &scope,
             within: holder,
             given: &mut *way.given,

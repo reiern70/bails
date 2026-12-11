@@ -91,8 +91,8 @@
 //!
 //! The page loads whole, with the dialog open or closed as its state says, drawn over the page; its forms post and its
 //! links are followed as anywhere without the client (#131, #142), so a [`Link`](bails::Link) of its template that
-//! closes it closes it. Its cross, Escape and its backdrop need the module (#327), as do its width, moving and
-//! folding.
+//! closes it closes it, as does a [`DialogClose`] cross, `<a bails:id="close">×</a>`, whose `href` is its event
+//! `close`'s (#327). A `<button>` cross, Escape and its backdrop need the module, as do its width, moving and folding.
 //!
 //! A body its template puts into a `div.antilia-scrollbar` scrolls in Advanced Widgets' scroll bars
 //! ([`Scrollbar`](crate::Scrollbar)). Advanced Widgets' `canClose`, which refuses a close, is #328.
@@ -123,6 +123,9 @@ const HOST: &str = "data-antilia-dialog";
 
 /// The class of the dialog's title, which names it.
 const TITLE: &str = "modal-dialog-title";
+
+/// The class of the dialog's cross.
+const CROSS: &str = "modal-dialog-close";
 
 /// What the page state keeps of a [`Dialog`]: whether it is open.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -505,9 +508,10 @@ where
         Box::pin(std::future::ready(result))
     }
 
-    /// Gives the widgets inside it its own look, if it has one (#301).
+    /// Gives the widgets inside it its own look, if it has one (#301), and its closers their dialog (#327).
     fn provide(&self, state: &S, given: &mut bails::Given<'_>) {
         self.look.provide(state, given);
+        given.give(Around);
     }
 
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
@@ -517,6 +521,57 @@ where
         }
         crate::scrollbar::styles(head);
         Ok(())
+    }
+}
+
+/// What a [`Dialog`] gives the components inside it, for a [`DialogClose`] to find it.
+struct Around;
+
+/// The cross of the [`Dialog`] around it, an `<a class="modal-dialog-close">` that closes it without JavaScript too
+/// (#327): `<a bails:id="close">×</a>`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DialogClose;
+
+impl DialogClose {
+    /// A cross for the dialog around it.
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl<S> Component<S> for DialogClose {
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        let element = markup.element().filter(|element| element.is("a"));
+        let dialog = cx.giver::<Around>();
+        let (Some(element), Some(dialog)) = (element, dialog) else {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!("a DialogClose needs an <a> inside a Dialog, at {}", markup.location()),
+            ));
+        };
+        let classes = element.attribute("class").unwrap_or_default();
+        if !classes.split_ascii_whitespace().any(|class| class == CROSS) {
+            cx.append_attribute("class", CROSS, " ");
+        }
+        if cx.is_enabled() {
+            let url = cx.link_url_at(&dialog, CLOSE_EVENT);
+            cx.set_attribute("href", &url);
+        } else {
+            cx.remove_attribute("href");
+            cx.set_attribute("aria-disabled", "true");
+        }
+        let label = cx.text("antilia-dialog-close").unwrap_or_else(|_| "Close".to_owned());
+        for name in ["title", "aria-label"] {
+            let written = element.attribute(name).is_some()
+                || element
+                    .messages()
+                    .iter()
+                    .any(|text| text.name().eq_ignore_ascii_case(name));
+            if !written {
+                cx.set_attribute(name, &label);
+            }
+        }
+        cx.render_element(markup, &(), state)
     }
 }
 

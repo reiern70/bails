@@ -198,6 +198,26 @@ async fn without_javascript_the_pages_show_the_dialog_and_the_notification() {
         notified(&tester),
         [json!({"type": "success", "body": "Grace Hopper was added."})]
     );
+
+    // The crosses are links to their dialogs' event `close` (#327).
+    tester.click("page:add").await;
+    tester
+        .form("page:edit:form")
+        .fill("name", "Grace Hopper")
+        .submit_with("save")
+        .await;
+    assert!(open(&tester, "page:edit:twice"));
+    tester.click("page:edit:twice:close").await;
+    assert!(!open(&tester, "page:edit:twice"));
+    assert!(open(&tester, "page:edit"));
+    assert_eq!(notified(&tester), Vec::<Value>::new());
+
+    tester.click("page:edit:close").await;
+    assert!(!open(&tester, "page:edit"));
+    assert_eq!(
+        notified(&tester),
+        [json!({"type": "info", "body": "Nobody was added."})]
+    );
 }
 
 #[tokio::test]

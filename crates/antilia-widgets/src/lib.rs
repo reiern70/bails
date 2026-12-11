@@ -311,7 +311,7 @@ pub use code_editor::{
 pub use collapsible::{CollapsibleActions, CollapsiblePanel};
 pub use date_picker::{DatePicker, DatePickerOptions};
 pub use desktop::{Desktop, DesktopState, DesktopWindow, TaskbarSide};
-pub use dialog::{Dialog, DialogSize, DialogState};
+pub use dialog::{Dialog, DialogClose, DialogSize, DialogState};
 pub use dropdown::{ChoiceGroups, Dropdown, DropdownOptions, MultiDropdown, NoGroups};
 pub use floating_panel::{FloatingPanel, Placement};
 pub use icon::Icon;
