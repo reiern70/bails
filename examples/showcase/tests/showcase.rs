@@ -648,15 +648,20 @@ async fn a_notification_chosen_is_shown_via_ajax() {
 }
 
 #[tokio::test]
-async fn a_position_chosen_loads_the_page_with_the_notifications_there() {
+async fn a_position_chosen_goes_with_the_notification_and_the_page_stays() {
     let mut tester = toasts().await;
     tester
         .form("show_form")
-        .select("position", "bottom-left")
+        .select("position", "middle-left")
         .submit_with("show")
         .await;
+    let answer = tester.ajax_answer().expect("an Ajax answer");
+    assert!(answer.redirect.is_none() && !answer.reload);
+    let shown = shown(&tester);
+    assert_eq!(shown.len(), 1);
+    assert!(shown[0].contains("\"position\":\"middle-left\""), "{}", shown[0]);
     tester.reload().await;
-    tester.assert_attribute("notifications", "data-antilia-notifications", "bottom-left");
+    tester.assert_attribute("notifications", "data-antilia-notifications", "top-right");
 }
 
 #[tokio::test]

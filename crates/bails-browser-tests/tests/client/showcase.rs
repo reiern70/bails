@@ -255,10 +255,11 @@ async fn the_dates_are_told_below_the_form_and_the_calendars_take_the_locale_cho
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
-async fn a_notification_chosen_shows_in_its_corner_and_the_feedback_messages_as_notifications() {
+async fn notifications_chosen_show_in_their_corners_at_once_and_the_feedback_messages_as_notifications() {
     let (_server, browser, tab) = page("/notifications").await;
 
     choose(&tab, "show_form:kind", "Warning").await;
+    choose(&tab, "show_form:timeout", "Until closed").await;
     tab.click(&by_path("show_form:show")).await;
     tab.wait_for(
         "[...document.querySelectorAll('.antilia-notification-warning .antilia-notification-body')]\
@@ -266,13 +267,14 @@ async fn a_notification_chosen_shows_in_its_corner_and_the_feedback_messages_as_
     )
     .await;
 
+    // Another place at the same time, the first still in its own.
     choose(&tab, "show_form:position", "Bottom left").await;
     tab.click(&by_path("show_form:show")).await;
-    tab.wait_for("byPath('notifications')?.dataset.antiliaNotifications === 'bottom-left'")
-        .await;
-    started(&tab).await;
-    tab.wait_for("document.querySelector('.antilia-notifications-stack-bottom-left .antilia-notification') !== null")
-        .await;
+    tab.wait_for(
+        "document.querySelector('.antilia-notifications-stack-bottom-left > .antilia-notification-warning') !== null \
+         && document.querySelector('.antilia-notifications-stack-top-right > .antilia-notification-warning') !== null",
+    )
+    .await;
 
     tab.click(&by_path("save_form:save")).await;
     tab.wait_for(

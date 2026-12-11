@@ -5,7 +5,8 @@
 //! without JavaScript, which shows them and loads its next version without them; and the markup of each state the
 //! server writes is that of the contract of `@antilia/rendered` (#400). A kind of the application's own, with its
 //! class, icon and title, a notification of markup the server writes in the Ajax answer alone, and closing them all
-//! (#405). A notification the user cannot close, and a kind without an icon (#442).
+//! (#405). A notification the user cannot close, and a kind without an icon (#442). A stack in each place, and a
+//! notification in a place of its own (#461).
 
 mod markup_contract;
 
@@ -115,6 +116,12 @@ impl Page for NoticesPage {
                 cx.notify_with(Notification::markup(Level::Info, html).kind("bare").closable(false));
                 cx.notify(Level::Info, "Closable.");
             }),
+            placed: Link::new(|_: &mut Notices, cx| {
+                cx.info("Hello <b>you</b>.");
+                let html = TrustedHtml::trust("Mind the stairs.");
+                cx.notify_with(Notification::markup(Level::Warning, html).position(Position::MiddleLeft));
+                cx.notify_with(Notification::new(Level::Success, "There.").position(Position::BottomLeft));
+            }),
             close: Link::new(|_: &mut Notices, cx| {
                 cx.notify(Level::Info, "After.");
                 cx.close_notifications();
@@ -182,7 +189,7 @@ fn between<'a>(text: &'a str, start: &str, end: &str) -> &'a str {
 /// The version of the live stack of the component at `path`, which updates leave alone while it stays the same.
 fn live_version(tester: &Tester, path: &str) -> String {
     let html = html(tester, path);
-    let live = between(&html, "data-antilia-notifications-live=\"\"", ">");
+    let live = between(&html, "data-antilia-notifications-live=\"", ">");
     between(live, "data-bails-widget=\"", "\"").to_owned()
 }
 
@@ -211,16 +218,40 @@ async fn the_notifications_are_a_live_stack_a_stack_of_the_render_templates_and_
         .assert_no_attribute("notifications", "data-bails-widget");
     let html = html(&tester, "notifications");
 
-    // The live stack, which updates leave alone, empty.
+    // The live stacks, which updates leave alone, empty: one in each place, its own first.
     assert!(
         html.contains(
             "<section class=\"antilia-notifications-stack antilia-notifications-stack-top-right\" \
              aria-label=\"Notifications\" aria-live=\"polite\" aria-relevant=\"additions\" \
-             data-antilia-notifications-live=\"\" data-bails-widget=\""
+             data-antilia-notifications-live=\"top-right\" data-bails-widget=\""
         ),
         "{html}"
     );
     assert_eq!(live_version(&tester, "notifications").len(), 8);
+    let places: Vec<&str> = html
+        .split("data-antilia-notifications-live=\"")
+        .skip(1)
+        .map(|rest| rest.split('"').next().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        places,
+        [
+            "top-right",
+            "top-left",
+            "top-center",
+            "middle-left",
+            "middle-right",
+            "bottom-left",
+            "bottom-center",
+            "bottom-right"
+        ]
+    );
+    let versions: BTreeSet<&str> = html
+        .split("data-antilia-notifications-live=\"")
+        .skip(1)
+        .map(|rest| between(rest, "data-bails-widget=\"", "\""))
+        .collect();
+    assert_eq!(versions.len(), 8, "a version of each stack's own");
 
     // The form a browser without JavaScript posts, with the stack of the render, empty.
     tester
@@ -648,7 +679,7 @@ async fn without_javascript_the_notifications_in_a_form_post_their_own_form_and_
 
 /// The states the server writes, each with a fixture of the contract, the page's setup and the link clicked first; the
 /// others are the module's, which the browser test checks.
-const WRITTEN: [(&str, &str, Setup, Option<&str>); 3] = [
+const WRITTEN: [(&str, &str, Setup, Option<&str>); 4] = [
     (
         "empty",
         "empty.html",
@@ -682,9 +713,47 @@ const WRITTEN: [(&str, &str, Setup, Option<&str>); 3] = [
         },
         Some("many"),
     ),
+    (
+        "written-placed",
+        "written-placed.html",
+        Setup {
+            bottom: false,
+            bootstrap: false,
+            kinds: false,
+            bad: false,
+        },
+        Some("placed"),
+    ),
 ];
 
 /// The states of the contract the module makes in the browser.
+#[tokio::test]
+async fn a_notification_of_a_place_of_its_own_says_it_in_its_call_or_where_the_server_writes_it() {
+    let mut tester = notices(Setup::default()).await;
+    let live = live_version(&tester, "notifications");
+    tester.click("placed").await;
+
+    assert_eq!(
+        shown(&tester),
+        [json!({"type": "success", "body": "There.", "position": "bottom-left"})]
+    );
+    let written_now = incoming(&tester, "notifications");
+    assert_eq!(
+        written(&written_now),
+        [
+            ("warning".to_owned(), "Mind the stairs.".to_owned()),
+            ("info".to_owned(), "Hello &lt;b&gt;you&lt;/b&gt;.".to_owned()),
+        ],
+        "{written_now}"
+    );
+    assert_eq!(written_now.matches("data-position=").count(), 1, "{written_now}");
+    assert!(
+        written_now.contains("data-type=\"warning\" data-timeout=\"5000\" data-position=\"middle-left\">"),
+        "{written_now}"
+    );
+    assert_eq!(live_version(&tester, "notifications"), live);
+}
+
 #[tokio::test]
 async fn a_notification_the_user_cannot_close_is_written_by_the_server_without_a_close_button() {
     let mut tester = notices(Setup {
@@ -728,7 +797,7 @@ async fn a_notification_the_user_cannot_close_is_written_by_the_server_without_a
     );
 }
 
-const MODULE_STATES: [&str; 4] = ["shown", "paused", "leaving", "called"];
+const MODULE_STATES: [&str; 5] = ["shown", "paused", "leaving", "called", "placed"];
 
 /// The element of the notifications.
 const HOST: &str = "[data-antilia-notifications]";
@@ -770,7 +839,7 @@ async fn markup_that_breaks_the_contract_fails_its_check() {
     let contract = markup_contract::contract("notifications");
     let html = contract_markup(Setup::default(), Some("greet")).await;
     let check = |page: &str| markup_contract::check(&contract, "written", "written.html", page, HOST);
-    let notification = "<div> 2:<form> 1:<section> 1:<div>";
+    let notification = "<div> 9:<form> 1:<section> 1:<div>";
     let attributes = r#"{"aria-atomic": "true", "aria-labelledby": "notifications~1-title", "class": "antilia-notification antilia-notification-info", "data-timeout": "5000", "data-type": "info", "id": "notifications~1""#;
     let title = between(&html, "<span class=\"antilia-notification-title\" id=\"", "\"");
     let action = between(&html, " action=\"", "\"");
@@ -804,10 +873,10 @@ async fn markup_that_breaks_the_contract_fails_its_check() {
     // An action that is not the URL of the form's event, and a hidden input that is not Bails' own, are the page's.
     assert_eq!(
         check(&html.replacen(&format!(r#" action="{action}""#), r#" action="/elsewhere""#, 1)),
-        [r#"<div> 2:<form> has the attributes {"action": "/elsewhere", "method": "post"}, not {"method": "post"}"#]
+        [r#"<div> 9:<form> has the attributes {"action": "/elsewhere", "method": "post"}, not {"method": "post"}"#]
     );
     assert_eq!(
         check(&html.replacen(r#"name="bails-token""#, r#"name="token""#, 1)),
-        ["<div> 2:<form> holds 2 nodes, not 1"]
+        ["<div> 9:<form> holds 2 nodes, not 1"]
     );
 }

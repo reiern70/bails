@@ -22,7 +22,8 @@
 //!
 //! A notification may be of a [`Kind`] of the application's own, which the component knows, with its class and icon,
 //! and a handler closes them all with [`NotifyExt::close_notifications`] (#405). One the user cannot close
-//! ([`Notification::closable`]) has no button that closes it, and the server writes it as one of markup (#442).
+//! ([`Notification::closable`]) has no button that closes it, and the server writes it as one of markup (#442). Each
+//! notification may go to a [`Position`] of its own ([`Notification::position`]), beside those elsewhere (#461).
 //!
 //! # In the browser
 //!
@@ -75,7 +76,7 @@ use crate::assets;
 use crate::look::{Look, Part, WidgetLook};
 use crate::modules;
 
-/// Where notifications are stacked: a corner of the browser window, or the middle of its top or bottom edge.
+/// Where notifications are stacked: a corner of the browser window, or the middle of one of its edges.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Position {
@@ -86,6 +87,10 @@ pub enum Position {
     /// The top right corner.
     #[default]
     TopRight,
+    /// The middle of the left edge.
+    MiddleLeft,
+    /// The middle of the right edge.
+    MiddleRight,
     /// The bottom left corner.
     BottomLeft,
     /// The middle of the bottom edge.
@@ -95,12 +100,26 @@ pub enum Position {
 }
 
 impl Position {
+    /// Every position, in the order of their stacks after the component's own.
+    pub const ALL: [Position; 8] = [
+        Position::TopLeft,
+        Position::TopCenter,
+        Position::TopRight,
+        Position::MiddleLeft,
+        Position::MiddleRight,
+        Position::BottomLeft,
+        Position::BottomCenter,
+        Position::BottomRight,
+    ];
+
     /// The position's name, in the class of its stack: `top-right`, `bottom-center`.
     pub fn name(self) -> &'static str {
         match self {
             Position::TopLeft => "top-left",
             Position::TopCenter => "top-center",
             Position::TopRight => "top-right",
+            Position::MiddleLeft => "middle-left",
+            Position::MiddleRight => "middle-right",
             Position::BottomLeft => "bottom-left",
             Position::BottomCenter => "bottom-center",
             Position::BottomRight => "bottom-right",
@@ -145,6 +164,8 @@ pub struct Notification {
     /// How long it stays, in milliseconds; 0 until the user closes it. The [`Notifications`]' when there is none.
     timeout: Option<u64>,
     closable: bool,
+    /// Where it goes; the [`Notifications`]' own place when there is none.
+    position: Option<Position>,
 }
 
 /// The text of a notification.
@@ -166,6 +187,7 @@ impl Notification {
             body: Body::Text(text.into()),
             timeout: None,
             closable: true,
+            position: None,
         }
     }
 
@@ -206,6 +228,13 @@ impl Notification {
         self.closable = closable;
         self
     }
+
+    /// The same notification, in the stack of `position`, beside those of the other places, in place of the
+    /// [`Notifications`]' own (#461).
+    pub fn position(mut self, position: Position) -> Self {
+        self.position = Some(position);
+        self
+    }
 }
 
 /// Sends notifications from a handler: what [`EventContext`] gets from this crate.
@@ -236,6 +265,7 @@ impl NotifyExt for EventContext<'_> {
             body,
             timeout,
             closable,
+            position,
         } = notification;
         match body {
             Body::Text(body) if closable => {
@@ -244,6 +274,7 @@ impl NotifyExt for EventContext<'_> {
                     title: title.as_deref(),
                     body: &body,
                     timeout,
+                    position: position.map(Position::name),
                 };
                 let call = serde_json::to_value(call).expect("a notification is JSON");
                 self.call_on_next_page(SHOW, vec![call]);
@@ -259,6 +290,7 @@ impl NotifyExt for EventContext<'_> {
                     },
                     timeout,
                     unclosable: !closable,
+                    position,
                 };
                 self.leave_for_answer(LEFT, serde_json::to_value(left).expect("a notification is JSON"));
                 self.keep_page();
@@ -283,6 +315,8 @@ struct Call<'a> {
     body: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     timeout: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    position: Option<&'static str>,
 }
 
 /// A notification the server writes, of markup or one the user cannot close, as a handler leaves it for the Ajax
@@ -299,6 +333,8 @@ struct Left {
     timeout: Option<u64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     unclosable: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    position: Option<Position>,
 }
 
 /// The text of a notification a handler leaves.
@@ -329,7 +365,8 @@ const KIND_NAME: usize = 40;
 /// The attribute of the component's element, whose value is where its notifications stack, which the module starts.
 const HOST: &str = "data-antilia-notifications";
 
-/// The attribute of the stack the client's updates leave alone, where the module puts the notifications it shows.
+/// The attribute of a stack the client's updates leave alone, where the module puts the notifications it shows, whose
+/// value is its place.
 const LIVE: &str = "data-antilia-notifications-live";
 
 /// The attribute of the stack of the notifications of a render.
@@ -700,6 +737,8 @@ struct Written<'a> {
     /// How long it stays, in milliseconds; 0 until the user closes it.
     timeout: u64,
     closable: bool,
+    /// Its own place, which the module moves it to.
+    position: Option<Position>,
 }
 
 /// How the close buttons of the notifications written post, without JavaScript.
@@ -743,6 +782,9 @@ fn write_notification(out: &mut HtmlWriter, look: &Look, texts: &Texts, closing:
     }
     out.attribute("data-type", notification.kind.map_or(level.name(), |kind| &kind.name));
     out.attribute("data-timeout", &notification.timeout.to_string());
+    if let Some(position) = notification.position {
+        out.attribute("data-position", position.name());
+    }
     out.markup("><div");
     out.attribute("class", &look.classes(&[Part::NOTIFICATION_HEADER]));
     out.markup(">");
@@ -827,6 +869,7 @@ impl<S> Notifications<S> {
                 body: Body::Text(message.text().to_owned()),
                 timeout: self.timeout_of(message.level()),
                 closable: true,
+                position: None,
             })
             .collect();
         let left = cx
@@ -855,6 +898,7 @@ impl<S> Notifications<S> {
                 },
                 timeout: left.timeout.unwrap_or_else(|| self.timeout_of(left.level)),
                 closable: !left.unclosable,
+                position: left.position,
             });
         }
         Ok(shown)
@@ -913,19 +957,23 @@ impl<S: Send + Sync + 'static> Component<S> for Notifications<S> {
             if self.pause_on_hover { "true" } else { "false" },
         );
         cx.open_tag(markup);
-        let stack = stack_classes(&look, self.position);
         let out = cx.out();
-        out.markup("<section");
-        out.attribute("class", &stack);
-        out.attribute("aria-label", &texts.label);
-        out.markup(" aria-live=\"polite\" aria-relevant=\"additions\"");
-        out.attribute(LIVE, "");
-        // Updates leave it, and the notifications the module put into it, alone while it stays the same.
-        out.attribute(
-            bails::ajax::WIDGET_ATTRIBUTE,
-            &crate::version("notifications-live", &stack, &texts.label),
-        );
-        out.markup("></section>");
+        // A stack for each place, the component's own first.
+        let places = Position::ALL.into_iter().filter(|&place| place != self.position);
+        for place in std::iter::once(self.position).chain(places) {
+            let stack = stack_classes(&look, place);
+            out.markup("<section");
+            out.attribute("class", &stack);
+            out.attribute("aria-label", &texts.label);
+            out.markup(" aria-live=\"polite\" aria-relevant=\"additions\"");
+            out.attribute(LIVE, place.name());
+            // Updates leave it, and the notifications the module put into it, alone while it stays the same.
+            out.attribute(
+                bails::ajax::WIDGET_ATTRIBUTE,
+                &crate::version("notifications-live", &stack, &texts.label),
+            );
+            out.markup("></section>");
+        }
         cx.render_child(DISMISS, &self.dismiss(incoming), dismiss_markup(), state)?;
         let titles: Vec<String> = self.kinds.iter().map(|kind| Self::kind_title(kind, cx)).collect();
         let out = cx.out();
@@ -947,6 +995,7 @@ impl<S: Send + Sync + 'static> Component<S> for Notifications<S> {
                 body: Text::Plain(""),
                 timeout: self.timeout_of(level),
                 closable: true,
+                position: None,
             };
             write_notification(out, &look, &texts, &Closing::Button, &template);
             out.markup("</template>");
@@ -1000,6 +1049,7 @@ struct Shown {
     body: Body,
     timeout: u64,
     closable: bool,
+    position: Option<Position>,
 }
 
 /// The stack of the notifications of a render, the child of the component's form: the module moves them into the
@@ -1034,6 +1084,7 @@ impl<S> Component<S> for Incoming {
                 },
                 timeout: shown.timeout,
                 closable: shown.closable,
+                position: shown.position,
             };
             write_notification(cx.out(), &self.look, &texts, &closing, &notification);
         }
@@ -1052,22 +1103,23 @@ mod tests {
 
     #[test]
     fn a_notification_is_written_as_the_module_reads_it() {
-        let call = |kind, title, body, timeout| {
+        let call = |kind, title, body, timeout, position| {
             serde_json::to_string(&Call {
                 kind,
                 title,
                 body,
                 timeout,
+                position,
             })
             .unwrap()
         };
         assert_eq!(
-            call("success", None, "Saved <b>.", None),
+            call("success", None, "Saved <b>.", None, None),
             r#"{"type":"success","body":"Saved <b>."}"#
         );
         assert_eq!(
-            call("note", Some("Oops"), "No.", Some(2000)),
-            r#"{"type":"note","title":"Oops","body":"No.","timeout":2000}"#
+            call("note", Some("Oops"), "No.", Some(2000), Some("middle-left")),
+            r#"{"type":"note","title":"Oops","body":"No.","timeout":2000,"position":"middle-left"}"#
         );
 
         let failed = Notification::new(Level::Error, "No.")
@@ -1082,6 +1134,13 @@ mod tests {
         assert_eq!(tip.body, Body::Markup(TrustedHtml::trust("<b>Tip</b>")));
         assert!(tip.closable);
         assert!(!Notification::new(Level::Info, "Wait.").closable(false).closable);
+        assert_eq!(tip.position, None);
+        assert_eq!(
+            Notification::new(Level::Info, "Here.")
+                .position(Position::BottomLeft)
+                .position,
+            Some(Position::BottomLeft)
+        );
     }
 
     #[test]
@@ -1120,21 +1179,14 @@ mod tests {
 
     #[test]
     fn the_positions_are_named_as_the_style_sheet_names_them() {
-        for position in [
-            Position::TopLeft,
-            Position::TopCenter,
-            Position::TopRight,
-            Position::BottomLeft,
-            Position::BottomCenter,
-            Position::BottomRight,
-        ] {
+        for position in Position::ALL {
             assert_eq!(
                 serde_json::to_string(&position).unwrap(),
                 format!("\"{}\"", position.name())
             );
         }
         assert!(Position::BottomCenter.at_bottom());
-        assert!(!Position::TopLeft.at_bottom());
+        assert!(!Position::TopLeft.at_bottom() && !Position::MiddleRight.at_bottom());
     }
 
     #[test]
@@ -1158,6 +1210,7 @@ mod tests {
             body: Text::Plain("<script>alert(1)</script>"),
             timeout: 0,
             closable: true,
+            position: None,
         };
         write_notification(&mut out, &Look::ANTILIA, &texts, &Closing::Submit, &notification);
         let html = out.into_string();
@@ -1224,6 +1277,7 @@ mod tests {
             body: Text::Markup(&html),
             timeout: 5000,
             closable: true,
+            position: None,
         };
         let mut out = HtmlWriter::new();
         write_notification(&mut out, &Look::BOOTSTRAP, &texts, &Closing::Submit, &notification);
@@ -1249,6 +1303,7 @@ mod tests {
             body: Text::Plain(""),
             timeout: 5000,
             closable: true,
+            position: None,
         };
         write_notification(&mut out, &Look::ANTILIA, &texts, &Closing::Button, &template);
         let html = out.into_string();
@@ -1263,7 +1318,7 @@ mod tests {
     }
 
     #[test]
-    fn a_notification_the_user_cannot_close_has_no_close_button_and_a_kind_without_an_icon_none() {
+    fn a_notification_without_a_close_button_an_icon_or_its_notifications_place_is_written_so() {
         let texts = Texts {
             close: "Close".into(),
             label: "Notifications".into(),
@@ -1278,13 +1333,15 @@ mod tests {
             body: Text::Plain("Wait."),
             timeout: 0,
             closable: false,
+            position: Some(Position::MiddleLeft),
         };
         let mut out = HtmlWriter::new();
         write_notification(&mut out, &Look::ANTILIA, &texts, &Closing::Submit, &notification);
         let html = out.into_string();
         assert!(
             html.contains(
-                "data-type=\"bare\" data-timeout=\"0\"><div class=\"antilia-notification-header\"><span \
+                "data-type=\"bare\" data-timeout=\"0\" data-position=\"middle-left\"><div \
+                 class=\"antilia-notification-header\"><span \
                  class=\"antilia-notification-title\" id=\"n~1-1-title\">Bare</span></div><div \
                  class=\"antilia-notification-body\">Wait.</div>"
             ),

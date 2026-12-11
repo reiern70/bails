@@ -9,7 +9,10 @@
 			"attributes": {
 				"data-antilia-notifications": {
 					"required": true,
-					"values": ["top-left", "top-center", "top-right", "bottom-left", "bottom-center", "bottom-right"]
+					"values": [
+						"top-left", "top-center", "top-right", "middle-left", "middle-right", "bottom-left", "bottom-center",
+						"bottom-right"
+					]
 				},
 				"data-max": { "required": false },
 				"data-pause-on-hover": { "required": false, "values": ["true", "false"] }
@@ -22,7 +25,13 @@
 			"look": "notification-stack",
 			"classes": ["antilia-notifications-stack"],
 			"attributes": {
-				"data-antilia-notifications-live": { "required": true },
+				"data-antilia-notifications-live": {
+					"required": true,
+					"values": [
+						"top-left", "top-center", "top-right", "middle-left", "middle-right", "bottom-left", "bottom-center",
+						"bottom-right"
+					]
+				},
 				"aria-live": { "required": true, "values": ["polite"] }
 			}
 		},
@@ -121,6 +130,13 @@
 				"data-type": { "required": true, "pattern": "^[a-z][a-z0-9-]*$" },
 				"data-timeout": { "required": true },
 				"role": { "required": true, "values": ["status", "alert"] },
+				"data-position": {
+					"required": false,
+					"values": [
+						"top-left", "top-center", "top-right", "middle-left", "middle-right", "bottom-left", "bottom-center",
+						"bottom-right"
+					]
+				},
 				"aria-labelledby": { "required": true }
 			}
 		},
@@ -135,6 +151,23 @@
 			}
 		},
 		{
+			"name": "written-placed",
+			"in": "incoming",
+			"selector": ":scope > .antilia-notification[data-position]",
+			"look": "notification",
+			"classes": ["antilia-notification"],
+			"attributes": {
+				"data-position": {
+					"required": true,
+					"values": [
+						"top-left", "top-center", "top-right", "middle-left", "middle-right", "bottom-left", "bottom-center",
+						"bottom-right"
+					]
+				},
+				"data-type": { "required": true, "pattern": "^[a-z][a-z0-9-]*$" }
+			}
+		},
+		{
 			"name": "shown",
 			"in": "live",
 			"selector": ":scope > .antilia-notification",
@@ -144,6 +177,13 @@
 				"data-type": { "required": true, "pattern": "^[a-z][a-z0-9-]*$" },
 				"data-timeout": { "required": true },
 				"aria-labelledby": { "required": true },
+				"data-position": {
+					"required": false,
+					"values": [
+						"top-left", "top-center", "top-right", "middle-left", "middle-right", "bottom-left", "bottom-center",
+						"bottom-right"
+					]
+				},
 				"role": { "required": false, "values": ["status", "alert"] }
 			}
 		},
@@ -179,6 +219,24 @@
 			"classes": ["antilia-notification-countdown"]
 		},
 		{
+			"name": "placed",
+			"in": "root",
+			"selector": ":scope > [data-antilia-notifications-live] > .antilia-notification[data-position]",
+			"look": "notification",
+			"classes": ["antilia-notification"],
+			"attributes": {
+				"data-position": {
+					"required": true,
+					"values": [
+						"top-left", "top-center", "top-right", "middle-left", "middle-right", "bottom-left", "bottom-center",
+						"bottom-right"
+					]
+				},
+				"data-type": { "required": true, "pattern": "^[a-z][a-z0-9-]*$" },
+				"data-timeout": { "required": true }
+			}
+		},
+		{
 			"name": "leaving",
 			"in": "live",
 			"selector": ":scope > .antilia-notification-leaving",
@@ -208,6 +266,15 @@
 			],
 			"optional": ["written-close"],
 			"absent": ["shown"]
+		},
+		"written-placed": {
+			"fixtures": ["written-placed.html"],
+			"parts": [
+				"root", "live", "incoming", "template-success", "template-info", "template-warning", "template-error",
+				"written", "written-placed"
+			],
+			"optional": ["written-close"],
+			"absent": ["shown", "placed"]
 		},
 		"shown": {
 			"fixtures": ["shown.html"],
@@ -252,11 +319,18 @@
 			"absent": ["written", "leaving"],
 			"classes": { "shown": ["antilia-notification-success", "antilia-notification-timed"] },
 			"texts": { "shown-title": "Saved", "shown-body": "The order <b>A-1</b> was saved." }
+		},
+		"placed": {
+			"fixtures": ["placed.html"],
+			"parts": ["root", "live", "shown", "placed"],
+			"optional": ["shown-close"],
+			"absent": ["written", "written-placed", "leaving"],
+			"classes": { "placed": ["antilia-notification-timed"] }
 		}
 	},
 	"events": [],
 	"calls": [
-		{ "name": "antilia.notifications.show", "fields": ["type", "title", "body", "timeout"] },
+		{ "name": "antilia.notifications.show", "fields": ["type", "title", "body", "timeout", "position"] },
 		{ "name": "antilia.notifications.close-all", "fields": [] }
 	]
 }
