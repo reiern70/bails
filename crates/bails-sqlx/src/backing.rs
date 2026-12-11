@@ -164,18 +164,9 @@ impl<D: Dialect> DatabaseBacking<D> {
             ],
         )
         .await?;
-        let versions = i64::try_from(self.limits.versions_per_page).unwrap_or(i64::MAX);
-        if stamp > versions {
-            D::Database::execute(
-                &self.pool,
-                &self.statements.trim_versions,
-                vec![
-                    Value::Text(session.to_owned()),
-                    Value::Int(page),
-                    Value::Int(stamp - versions),
-                ],
-            )
-            .await?;
+        // A page holds no more versions than it had writes.
+        if record.spending.stamp > self.limits.versions_per_page as u64 {
+            self.trim_versions(session, page).await?;
         }
         // A page's first write is the one that can make a session's pages more than they may be.
         if record.spending.stamp <= 1 {
@@ -232,6 +223,25 @@ impl<D: Dialect> DatabaseBacking<D> {
         Err(sqlx::Error::Protocol(
             "a page's spending kept being inserted by another at the same time".to_owned(),
         ))
+    }
+
+    /// Removes the versions of a page written longest ago, past the limit.
+    async fn trim_versions(&self, session: &str, page: i64) -> Result<(), sqlx::Error> {
+        let versions = D::Database::fetch_pairs(
+            &self.pool,
+            &self.statements.versions,
+            vec![Value::Text(session.to_owned()), Value::Int(page)],
+        )
+        .await?;
+        if let Some((_, stamp)) = versions.get(self.limits.versions_per_page) {
+            D::Database::execute(
+                &self.pool,
+                &self.statements.trim_versions,
+                vec![Value::Text(session.to_owned()), Value::Int(page), Value::Int(*stamp)],
+            )
+            .await?;
+        }
+        Ok(())
     }
 
     /// Removes the pages of `session` written longest ago, but `newest`, past the limit.
@@ -356,6 +366,7 @@ struct Statements {
     upsert: String,
     update_spending: String,
     insert_spending: String,
+    versions: String,
     trim_versions: String,
     pages: String,
     remove_page: String,
@@ -379,6 +390,10 @@ impl Statements {
             )),
             insert_spending: numbered::<D>(&format!(
                 "INSERT INTO {table} ({COLUMNS}) VALUES (?, ?, {SPENDING}, ?, ?, ?)"
+            )),
+            versions: numbered::<D>(&format!(
+                "SELECT version, saved_at FROM {table} WHERE session_id = ? AND instance = ? AND version >= 0 \
+                 ORDER BY saved_at DESC"
             )),
             trim_versions: numbered::<D>(&format!(
                 "DELETE FROM {table} WHERE session_id = ? AND instance = ? AND version >= 0 AND saved_at <= ?"

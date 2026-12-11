@@ -66,6 +66,7 @@ impl<'b, B: Backing + ?Sized> BackingSuite<'b, B> {
         self.forgetting().await;
         self.removal().await;
         self.limits().await;
+        self.places().await;
         self.expiry().await;
     }
 
@@ -217,6 +218,33 @@ impl<'b, B: Backing + ?Sized> BackingSuite<'b, B> {
             assert!(
                 self.state(CHECK, &kept, instance, 1).await.is_some(),
                 "{CHECK}: removing a session removed another's page"
+            );
+        }
+    }
+
+    /// A version forgotten gives back its place among those its page keeps.
+    pub async fn places(&self) {
+        const CHECK: &str = "places";
+        let session = SessionId::generate();
+        let versions = u32::try_from(self.versions_per_page.unwrap_or(4)).expect("a few versions");
+        for number in 1..=versions {
+            self.write(
+                CHECK,
+                record(&session, 1, number, Bytes::from_static(b"v"), u64::from(number)),
+            )
+            .await;
+        }
+        self.forget(CHECK, &key(&session, 1, versions)).await;
+        let next = versions + 1;
+        self.write(
+            CHECK,
+            record(&session, 1, next, Bytes::from_static(b"v"), u64::from(next)),
+        )
+        .await;
+        for number in (1..versions).chain([next]) {
+            assert!(
+                self.state(CHECK, &session, 1, number).await.is_some(),
+                "{CHECK}: a version forgotten did not give back its place: version {number} was let go"
             );
         }
     }
