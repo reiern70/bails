@@ -4,7 +4,7 @@
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-use antilia_widgets::crud::{Columns, Crud, CrudState};
+use antilia_widgets::crud::{Changed, Columns, Crud, CrudState};
 use antilia_widgets::table::{
     BodyHeight, FileColumnStore, KeptColumns, Place, Reading, Resizing, Selection, SessionColumnStore, TableData,
     TableState,
@@ -23,6 +23,7 @@ use crate::frame::{Frame, Framed, demo, text};
 use crate::grid_options::{self, Settings};
 use crate::names;
 use crate::progress;
+use crate::user_details;
 use crate::users::{MAX_LENGTH, User, UserRecords, UsersFooter, countries};
 use crate::users_grid;
 
@@ -328,13 +329,19 @@ impl DataPage for JsonGridPage {
             })
             .in_navigation()
             .table(move |table| users_grid::grid(table, &options, options.kept.columns()).pushed_rows(progress::TOPIC))
+            .row_action("grid-jcard", |_: &mut View, user: &User, cx| {
+                users_grid::download_jcard("users", user.id, cx);
+            })
             .describe(|user: &User| format!("{} {}", user.first_name, user.last_name))
             .validator(checked)
+            .with_resource(users_grid::JCARD, |params, _: &mut View, _| users_grid::jcard(params))
             .append_attribute(
                 "class",
                 |page: &View| (page.options.unit == HeightUnit::Parent).then_some("ant-dataview-sized"),
                 " ",
             ),
+            details: user_details::details(|page: &View| page.users.table())
+                .on_announce(|_: &Changed<User>, _: &mut View, cx| cx.add(cx.path().clone())),
         })
     }
 }

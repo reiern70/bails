@@ -4,8 +4,8 @@
 
 use antilia_widgets::table::{AntiliaTable, Column, Export, KeptColumns, ToolbarAction};
 use antilia_widgets::{Icon, NotifyExt, fields};
-use bails::EventContext;
 use bails::form::Level;
+use bails::{Answer, Download, DownloadMode, Error, ErrorKind, EventContext, Params, Result};
 
 use crate::frame::text;
 use crate::json_grid::{GridOptions, ROWS_PER_PAGE, SLOW};
@@ -31,6 +31,7 @@ where
         .rows_per_page(ROWS_PER_PAGE)
         .navigation(options.navigation)
         .selection(options.selection)
+        .on_selection(|_: &mut S, cx: &mut EventContext<'_>| cx.add("details"))
         .clear_selection_on_navigation(options.clear)
         .selection_bar(options.bar)
         .body_height(options.body_height())
@@ -55,6 +56,33 @@ where
             },
         );
     if options.count { table.selection_count() } else { table }
+}
+
+/// The resource of a grid that answers a user's jCard.
+pub const JCARD: &str = "jcard";
+
+/// Downloads the jCard of the user `id` from the resource of the component at `path`.
+pub fn download_jcard(path: &str, id: u32, cx: &mut EventContext<'_>) {
+    let download = Download::resource(path, JCARD)
+        .param("id", id.to_string())
+        .mode(DownloadMode::SameWindow);
+    if cx.download(download).is_err() {
+        cx.keep_page();
+    }
+}
+
+/// The jCard of the user that `params` name, as a file.
+pub fn jcard(params: &Params) -> Result<Answer> {
+    let user = params
+        .get("id")
+        .and_then(|id| id.parse().ok())
+        .and_then(|id| UserRecords::shared().read(id))
+        .ok_or_else(|| Error::new(ErrorKind::NotFound, "no such user"))?
+        .record;
+    Ok(
+        Answer::bytes("application/vcard+json", user.jcard().to_string().into_bytes())
+            .download(&format!("user-{}.json", user.id)),
+    )
 }
 
 /// A column whose share of the grid's width is `share`, none when it is 0.

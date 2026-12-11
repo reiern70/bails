@@ -224,3 +224,16 @@ table.ant-dataview tr.ant-data-table-selection-toolbar a {
 	color: inherit;
 	text-decoration: none;
 }
+
+/* three buttons wrap in a narrow column rather than being cut off */
+.antilia-crud tbody td.antilia-crud-actions,
+.bean-grid-area tbody td:has(> span > .bean-grid-actions) {
+	white-space: normal;
+	padding-inline: 2px;
+	text-overflow: clip;
+}
+
+.antilia-crud td.antilia-crud-actions a.ant-button,
+.bean-grid-actions a.ant-button {
+	margin-block: 1px;
+}

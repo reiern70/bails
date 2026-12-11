@@ -134,6 +134,30 @@ impl User {
         self.born.and_then(|born| day.years_since(born))
     }
 
+    /// The user as a jCard (RFC 7095), the JSON form of a vCard.
+    pub fn jcard(&self) -> Value {
+        let mut properties = vec![
+            json!(["version", {}, "text", "4.0"]),
+            json!(["fn", {}, "text", format!("{} {}", self.first_name, self.last_name)]),
+            json!(["n", {}, "text", [self.last_name, self.first_name, "", "", ""]]),
+        ];
+        if let Some(born) = self.born {
+            properties.push(json!(["bday", {}, "date", born.to_string()]));
+        }
+        for (kind, phone) in [("home", &self.home_phone), ("cell", &self.cell_phone)] {
+            if !phone.is_empty() {
+                properties.push(json!(["tel", {"type": [kind, "voice"]}, "uri", format!("tel:{phone}")]));
+            }
+        }
+        properties.push(json!([
+            "adr",
+            {},
+            "text",
+            ["", "", self.address, self.city, "", "", self.country_name]
+        ]));
+        json!(["vcard", properties])
+    }
+
     fn with_details(self) -> Self {
         let id = self.id;
         let spread = |prime: u32, count: u32| (id.wrapping_mul(prime) ^ (id >> 3)) % count;
