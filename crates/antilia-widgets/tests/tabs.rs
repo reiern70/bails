@@ -31,6 +31,7 @@ one = One
 two = Two
 first = First
 second = Second
+pills-name = Pills & <looks>
 ";
 
 // The settings: eager tabs, the history shown once there were visits.
@@ -220,6 +221,7 @@ impl Page for LooksPage {
             around: Container::new(looks_view::Around {
                 pills: Tabs::new("pills", lens!(Looks => pills))
                     .design(Design::Pills)
+                    .label("pills-name")
                     .with_children(looks_view::around::Pills {
                         one: Container::new(looks_view::around::pills::One { seen: Seen }),
                         two: Container::new(looks_view::around::pills::Two { seen: Seen }),
@@ -536,6 +538,29 @@ async fn the_tabs_take_the_classes_of_their_look_and_give_it_to_their_panels() {
 }
 
 // The tab chosen.
+
+#[tokio::test]
+async fn the_list_of_tabs_is_named_by_the_text_of_their_label_escaped_and_unnamed_without_it() {
+    let mut tester = tester();
+    tester.start::<LooksPage>(()).await;
+    tester.assert_status(StatusCode::OK);
+    let tablist = |path: &str| {
+        let html = tester.element(path).unwrap().html().to_owned();
+        let start = html
+            .find("<div class=\"antilia-tabs-list")
+            .expect("the tabs have their list");
+        let end = start + html[start..].find('>').expect("the list's tag ends");
+        html[start..=end].to_owned()
+    };
+
+    let pills = tablist("around:pills");
+    assert!(
+        pills.contains(" role=\"tablist\" aria-orientation=\"horizontal\" aria-label=\"Pills &amp; &lt;looks&gt;\""),
+        "{pills}"
+    );
+    let own = tablist("own");
+    assert!(!own.contains("aria-label"), "{own}");
+}
 
 #[tokio::test]
 async fn a_tab_chosen_by_ajax_is_kept_in_the_state_and_in_the_url() {
