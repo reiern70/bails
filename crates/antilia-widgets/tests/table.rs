@@ -657,7 +657,7 @@ async fn the_rows_are_paged_sorted_and_filtered_as_the_state_asks() {
     tester.click("nobody").await;
     assert!(rows(&tester).is_empty());
     tester
-        .assert_contains("<tbody></tbody>")
+        .assert_contains("-rows\" data-bails-veil=\"\"></tbody>")
         .assert_contains(">No Records Found</div>")
         .assert_contains("<td class=\"number\">0</td>");
     assert!(try_link(&tester, "people", "_bails-next", None).is_none());
@@ -1790,7 +1790,7 @@ async fn the_body_of_a_height_scrolls_in_the_scroll_bars_of_advanced_widgets() {
         Vec::<String>::new()
     );
     tester.assert_contains(
-        r#"<div class="antilia-scrollbar"><div class="ant-data-table-body" data-dt-body-height="320px">"#,
+        r#"<div class="antilia-scrollbar"><div class="ant-data-table-body" data-dt-body-height="320px" id="#,
     );
     assert!(
         tester.html().contains("/widgets/modules/scrollbar-"),

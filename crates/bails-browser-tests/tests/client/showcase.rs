@@ -1276,6 +1276,43 @@ async fn the_bean_grid_edits_a_user_from_the_link_of_their_last_name() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_bean_grid_veils_its_rows_for_a_rows_call_and_itself_for_the_others() {
+    let (_server, browser, tab) = page("/bean-dynamic-data-table").await;
+    // Each veil's height, as it is put over the page.
+    tab.run(
+        "Bails.configure({ veilDelay: 0 }); window.veils = []; \
+         new MutationObserver((changes) => changes.forEach((change) => change.addedNodes.forEach((node) => { \
+         if (/^bails-(local-)?veil$/.test(node.className)) { \
+         veils.push(node.className + ' ' + Math.round(parseFloat(node.style.height || '0'))); } }))) \
+         .observe(document.body, { childList: true })",
+    )
+    .await;
+    for (step, (click, element)) in [
+        ("input.ant-data-table-select", "[data-antilia-table] [id$='-rows']"),
+        ("input.ant-data-table-select-page", "[data-antilia-table]"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        // The height before the call, whose answer may change it.
+        tab.run(&format!(
+            "window.expected = Math.round(document.querySelector(\"{element}\").getBoundingClientRect().height)"
+        ))
+        .await;
+        tab.click(click).await;
+        tab.wait_for(&format!(
+            "veils.length === {} && veils[{step}] === 'bails-local-veil ' + expected && {IDLE}",
+            step + 1
+        ))
+        .await;
+    }
+    tab.wait_for("document.querySelector('.bails-local-veil') === null")
+        .await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_bean_grids_floating_panel_shows_over_the_page_or_the_table_takes_the_focus_moves_and_closes_on_escape() {
     let (_server, browser, tab) = page("/bean-dynamic-data-table").await;
     let window = "[bails\\:path='user_dialog'] > .antilia-floating-overlay-window";

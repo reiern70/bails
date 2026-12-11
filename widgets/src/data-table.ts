@@ -7,6 +7,7 @@
 import { bailsAdapter } from '@antilia/rendered/adapters/bails';
 import { startDataTable } from '@antilia/rendered/data-table';
 
+const MORE = '_antilia-more';
 const CANCEL = 'caption.ant-data-table-overlay [data-dt-action="_antilia-cancel"]';
 
 function focusQuestion(element: Element | Document): void {
@@ -19,4 +20,15 @@ function focusQuestion(element: Element | Document): void {
 
 bailsAdapter().onNodeAdded(focusQuestion);
 focusQuestion(document);
-startDataTable(bailsAdapter());
+const adapter = bailsAdapter();
+startDataTable({
+	...adapter,
+	// A row's own call, or the next rows', veils the rows alone, when the table gave them a veil (#601).
+	fire(table, event, fields) {
+		const own = fields?.key !== undefined || fields?.action === MORE;
+		const rows = own && table.id ? document.getElementById(`${table.id}-rows`) : null;
+		return rows && window.Bails
+			? window.Bails.fire(table, event, fields, rows)
+			: adapter.fire(table, event, fields);
+	}
+});

@@ -7,6 +7,7 @@
 const BUSY_CLASS = 'bails-busy';
 const VEIL_CLASS = 'bails-veil';
 const ERROR_CLASS = 'bails-error';
+const LOCAL_CLASS = 'bails-local-veil';
 const TOP = '2147483647';
 
 /** The busy state of a page, its veil and its error message. */
@@ -18,6 +19,8 @@ export class Busy {
 	#message: HTMLElement | null = null;
 	/** Whether the veil waits while a form's files go, so that it covers no bar of theirs (#177). */
 	#held = false;
+	/** Whether a call of the queue wants the page's veil, not one of its own. */
+	#wanted = false;
 
 	/**
 	 * @param document the page
@@ -29,10 +32,11 @@ export class Busy {
 	}
 
 	/** A request waits or is on its way: the page is busy, and the veil shows after a moment. */
-	start(): void {
+	start(veil = true): void {
 		this.#hideMessage();
 		this.#document.documentElement.classList.add(BUSY_CLASS);
-		if (this.#held || this.#timer !== undefined || this.#veil?.isConnected) {
+		this.#wanted ||= veil;
+		if (!veil || this.#held || this.#timer !== undefined || this.#veil?.isConnected) {
 			return;
 		}
 		const delay = this.#delay();
@@ -46,6 +50,7 @@ export class Busy {
 	/** No request waits any more. */
 	stop(): void {
 		this.#document.documentElement.classList.remove(BUSY_CLASS);
+		this.#wanted = false;
 		clearTimeout(this.#timer);
 		this.#timer = undefined;
 		this.#veil?.remove();
@@ -72,7 +77,7 @@ export class Busy {
 			return;
 		}
 		this.#held = false;
-		if (this.#document.documentElement.classList.contains(BUSY_CLASS)) {
+		if (this.#wanted) {
 			this.start();
 		}
 	}
@@ -192,5 +197,153 @@ export class Indicators {
 		}
 		this.#shown.clear();
 		this.#busy.clear();
+	}
+}
+
+/** A veil over one element, for as long as calls of its own wait or are on their way. */
+interface Local {
+	calls: number;
+	region: Element;
+	veil: HTMLElement | null;
+	timer: ReturnType<typeof setTimeout> | undefined;
+	frame: number | undefined;
+}
+
+/**
+ * The veils over parts of the page (#601), each in place of the page's for the calls from inside an element with
+ * `data-bails-veil`: over that element, or the element of the id the attribute names.
+ */
+export class LocalVeils {
+	readonly #document: Document;
+	readonly #delay: () => number;
+	readonly #shown = new Map<string | Element, Local>();
+	#held = false;
+
+	constructor(document: Document, delay: () => number) {
+		this.#document = document;
+		this.#delay = delay;
+	}
+
+	/** The element a call from `source` veils, or `null` for the page's veil. */
+	regionOf(source: Element): Element | null {
+		const marked = source.closest('[data-bails-veil]');
+		const id = marked?.getAttribute('data-bails-veil');
+		return id ? this.#document.getElementById(id) : (marked ?? null);
+	}
+
+	/** A call that veils `region` waits; returns what `hide` takes once it is done. */
+	show(region: Element): string | Element {
+		const key = region.id || region;
+		let local = this.#shown.get(key);
+		if (!local) {
+			local = { calls: 0, region, veil: null, timer: undefined, frame: undefined };
+			this.#shown.set(key, local);
+			this.#start(key, local);
+		}
+		local.calls += 1;
+		return key;
+	}
+
+	/** A call that veiled `key` is done: the last one takes the veil away. */
+	hide(key: string | Element): void {
+		const local = this.#shown.get(key);
+		if (local && --local.calls <= 0) {
+			this.#remove(local);
+			this.#shown.delete(key);
+		}
+	}
+
+	/** A form's files go (#177): the veils wait, as the page's does. */
+	hold(): void {
+		this.#held = true;
+		this.#shown.forEach((local) => this.#remove(local));
+	}
+
+	release(): void {
+		if (this.#held) {
+			this.#held = false;
+			this.#shown.forEach((local, key) => this.#start(key, local));
+		}
+	}
+
+	end(): void {
+		this.#held = false;
+		this.#shown.forEach((local) => this.#remove(local));
+		this.#shown.clear();
+	}
+
+	#start(key: string | Element, local: Local): void {
+		const delay = this.#delay();
+		if (this.#held || !Number.isFinite(delay)) {
+			return;
+		}
+		if (delay <= 0) {
+			this.#cover(key, local);
+		} else {
+			local.timer = setTimeout(() => this.#cover(key, local), delay);
+		}
+	}
+
+	#remove(local: Local): void {
+		clearTimeout(local.timer);
+		local.timer = undefined;
+		if (local.frame !== undefined) {
+			this.#document.defaultView?.cancelAnimationFrame?.(local.frame);
+			local.frame = undefined;
+		}
+		local.veil?.remove();
+		local.veil = null;
+	}
+
+	#cover(key: string | Element, local: Local): void {
+		local.timer = undefined;
+		const veil = this.#document.createElement('div');
+		veil.className = LOCAL_CLASS;
+		veil.setAttribute('aria-hidden', 'true');
+		Object.assign(veil.style, {
+			position: 'fixed',
+			zIndex: TOP,
+			display: 'flex',
+			alignItems: 'center',
+			justifyContent: 'center',
+			overflow: 'hidden',
+			cursor: 'wait',
+			background: 'rgba(128, 128, 128, 0.25)'
+		});
+		const spinner = this.#document.createElement('div');
+		spinner.className = `${LOCAL_CLASS}-spinner`;
+		Object.assign(spinner.style, {
+			width: '2rem',
+			height: '2rem',
+			flex: 'none',
+			boxSizing: 'border-box',
+			borderRadius: '50%',
+			border: '0.25rem solid rgba(128, 128, 128, 0.4)',
+			borderTopColor: '#555'
+		});
+		spinner.animate?.([{ transform: 'rotate(0)' }, { transform: 'rotate(360deg)' }], { duration: 800, iterations: Infinity });
+		veil.append(spinner);
+		local.veil = veil;
+		(this.#document.body ?? this.#document.documentElement).append(veil);
+		this.#follow(key, local);
+	}
+
+	/** Keeps the veil over its element, found again by its id after an update, as the page scrolls and changes. */
+	#follow(key: string | Element, local: Local): void {
+		const veil = local.veil;
+		if (!veil) {
+			return;
+		}
+		if (!local.region.isConnected && typeof key === 'string') {
+			local.region = this.#document.getElementById(key) ?? local.region;
+		}
+		const box = local.region.getBoundingClientRect();
+		Object.assign(veil.style, {
+			top: `${box.top}px`,
+			left: `${box.left}px`,
+			width: `${box.width}px`,
+			height: `${box.height}px`
+		});
+		local.frame = this.#document.defaultView?.requestAnimationFrame?.(() => this.#follow(key, local));
 	}
 }

@@ -188,6 +188,8 @@ const TABLE_ATTRIBUTE: &str = "data-antilia-table";
 
 /// The CSS class of the table of the rows in a body of a height.
 const ROWS_CLASS: &str = "ant-data-table-rows";
+/// The attribute of an element Bails' client veils for the calls from inside it.
+const VEIL_ATTRIBUTE: &str = "data-bails-veil";
 
 /// The CSS class of the row of an infinite table that holds its «Show more» link.
 const MORE_CLASS: &str = "ant-data-table-more";
@@ -234,6 +236,18 @@ fn toolbar_markup() -> &'static Markup {
     <CellsView<(), ()> as bails::Template>::markup()
         .find("toolbar")
         .unwrap_or_else(|| panic!("cells.html has no `toolbar`"))
+}
+
+/// The id of the element of the rows of the table `id` that is veiled for their calls.
+fn rows_id(id: &str) -> String {
+    format!("{id}-rows")
+}
+
+fn write_rows_veil(out: &mut HtmlWriter, id: Option<&str>) {
+    if let Some(id) = id {
+        out.attribute("id", id);
+        out.attribute(VEIL_ATTRIBUTE, "");
+    }
 }
 
 /// A toolbar of the page's own.
@@ -969,6 +983,20 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
         self
     }
 
+    /// Whether a veil with a spinner covers the table while its calls take a while, in place of the page's: it does
+    /// by default.
+    pub fn veil(mut self, veil: bool) -> Self {
+        self.navigating.veil = veil;
+        self
+    }
+
+    /// Whether the veil covers the rows alone for their own calls: a row's action or check box, the next rows and the
+    /// search. It does by default; else the table's [`veil`](Self::veil) covers them.
+    pub fn rows_veil(mut self, veil: bool) -> Self {
+        self.navigating.rows_veil = veil;
+        self
+    }
+
     /// Runs `handler` with the state and the event's context once the selection changed.
     pub fn on_selection<H>(mut self, handler: H) -> Self
     where
@@ -1376,6 +1404,9 @@ where
             cx.append_attribute("class", extras.class, " ");
         }
         cx.set_attribute(TABLE_ATTRIBUTE, "");
+        if self.navigating.veil {
+            cx.set_attribute(VEIL_ATTRIBUTE, "");
+        }
         if layout.fill {
             cx.set_attribute("data-dt-fill", "");
         }
@@ -2241,14 +2272,20 @@ where
             out.attribute("class", class);
             out.markup(" data-resizable-skip=\"true\" aria-hidden=\"true\"></th>");
         }
-        cx.out().markup("</tr></thead><tbody>");
         let height = self.navigating.height;
+        let veiled = self.navigating.rows_veil.then(|| rows_id(id));
+        cx.out().markup("</tr></thead><tbody");
+        if height.is_none() {
+            write_rows_veil(cx.out(), veiled.as_deref());
+        }
+        cx.out().markup(">");
         if let Some(height) = height {
             let out = cx.out();
             out.markup("<tr class=\"ant-data-table-body-row\"><td class=\"ant-data-table-body-cell\"");
             out.attribute("colspan", &width);
             out.markup("><div class=\"antilia-scrollbar\"><div class=\"ant-data-table-body\"");
             out.attribute("data-dt-body-height", &height.value());
+            write_rows_veil(out, veiled.as_deref());
             out.markup("><table role=\"presentation\"");
             out.attribute("class", &format!("{} {ROWS_CLASS}", look.classes(&[Part::TABLE])));
             out.markup("><colgroup>");
@@ -2433,7 +2470,12 @@ where
         out.markup("><div class=\"ant-data-table-navigation\">");
         *cx.out() = out;
         if let Some((child, component, markup)) = prefix {
-            cx.out().markup("<div class=\"ant-data-table-navigation-prefix\">");
+            let out = cx.out();
+            out.markup("<div class=\"ant-data-table-navigation-prefix\"");
+            if self.navigating.rows_veil {
+                out.attribute(VEIL_ATTRIBUTE, &rows_id(id));
+            }
+            out.markup(">");
             cx.render_child(child, component, markup, state)?;
             cx.out().markup("</div>");
         }
