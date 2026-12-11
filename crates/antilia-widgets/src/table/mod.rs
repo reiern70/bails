@@ -54,9 +54,9 @@ use bails::markup::Node;
 use bails::push::{PUSH_ATTRIBUTE, PUSH_EVENT, Topic};
 use bails::table::last_page;
 use bails::{
-    Answer, Args, BoxFuture, Child, Component, ComponentPath, Download, EachChild, Error, ErrorKind, Event,
-    EventContext, Head, HtmlWriter, Keyed, Lens, Markup, Model, PageContext, Params, RenderContext, ResourceContext,
-    Result, TrustedHtml, WithChildren,
+    Announcement, Answer, Args, BoxFuture, Child, Component, ComponentPath, Download, EachChild, Error, ErrorKind,
+    Event, EventContext, Head, HtmlWriter, Keyed, Lens, Markup, Model, PageContext, Params, Reach, RenderContext,
+    ResourceContext, Result, TrustedHtml, WithChildren,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -72,7 +72,7 @@ pub use columns::{
     SELECTION_COLUMN, SessionColumnStore,
 };
 pub use export::{Export, ExportFormat, ExportValue};
-pub use json::{JsonRows, MOST_ROWS_ASKED, RECOUNT_ACTION, ROWS_CALL};
+pub use json::{ANSWER_MOST, JsonRows, MOST_ROWS_ASKED, RECOUNT_ACTION, ROWS_CALL};
 pub use navigation::{BodyHeight, PLUS, Place, ToolbarAction};
 pub use push::{MOST_PUSHED_KEYS, RowsPush};
 pub use state::{AsTableState, TableState};
@@ -591,8 +591,46 @@ impl<R: Keyed> TableData<R> {
 /// them for the state as the event leaves it. The table's own actions that change its page do it.
 pub fn reload(cx: &mut EventContext<'_>, path: &str) {
     cx.add(path);
-    let id = format!("{}{path}", ComponentPath::MARKUP_ID_PREFIX);
-    cx.call(TOP_CALL, vec![json!({ "id": id })]);
+    cx.call(TOP_CALL, vec![json!({ "id": markup_id(path) })]);
+}
+
+fn markup_id(path: &str) -> String {
+    format!("{}{path}", ComponentPath::MARKUP_ID_PREFIX)
+}
+
+/// What a handler gives a table of JSON rows (#660).
+enum RowsAgain<R> {
+    Row(R),
+    Rows(Vec<R>, u64),
+}
+
+/// Gives the table of JSON rows at `path` the row `row` again (#660), of the table's own type of rows, once the event
+/// is handled: its module shows it in place of the row of its key, if it shows one, as the table writes it, its actions
+/// hidden or disabled. A row longer than [`ANSWER_MOST`] has the module fetch the rows instead; a table of other rows
+/// renders again. An error of kind [`Internal`](ErrorKind::Internal) when `path` is no component's path.
+pub fn row_again<R: Send + Sync + 'static>(cx: &mut EventContext<'_>, path: &str, row: R) -> Result<()> {
+    announce_again(cx, path, RowsAgain::Row(row))
+}
+
+/// Gives the table of JSON rows at `path` the rows of its page inline (#660), of the table's own type of rows, `count`
+/// of them kept by its filter, once the event is handled: its module shows them in place of those it shows. More than
+/// [`MOST_ROWS_ASKED`] rows, or longer than [`ANSWER_MOST`], have the module fetch the rows instead; a table of other
+/// rows renders again. An error of kind [`Internal`](ErrorKind::Internal) when `path` is no component's path.
+pub fn rows_again<R: Send + Sync + 'static>(
+    cx: &mut EventContext<'_>,
+    path: &str,
+    rows: Vec<R>,
+    count: u64,
+) -> Result<()> {
+    announce_again(cx, path, RowsAgain::Rows(rows, count))
+}
+
+fn announce_again<R: Send + Sync + 'static>(cx: &mut EventContext<'_>, path: &str, again: RowsAgain<R>) -> Result<()> {
+    let path = ComponentPath::parse(path).map_err(|error| {
+        Error::new(ErrorKind::Internal, format!("`{path}` is no component's path")).with_source(error)
+    })?;
+    cx.announce_to(Reach::Component(path), again);
+    Ok(())
 }
 
 /// The name of the event a link of a table sends without JavaScript (#131): `action-<action>-<key>`, the action's
@@ -1224,12 +1262,15 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
     /// them; the module fetches the rows again from the table's resource `rows` when their page is shown, or as often
     /// as [`JsonRows::poll`] says, which reads them from the provider of `rows` in the table's state, sorted and
     /// filtered as the page reads them, a request asking for at most [`MOST_ROWS_ASKED`]. When the rows it fetched
-    /// count otherwise than the table's navigation, it sends [`RECOUNT_ACTION`], and the table renders again.
+    /// count otherwise than the table's navigation, it sends [`RECOUNT_ACTION`], and the table renders again; an
+    /// [infinite](Reading::infinite) one (#660) fetches its next rows as its last row comes into sight, and its state
+    /// follows them. A [push](Self::pushed_rows) gives the module the rows that changed, and [`row_again`] and
+    /// [`rows_again`] give it rows from a handler.
     ///
     /// The module fills a placeholder in a cell's text or in its `aria-label`, `aria-description`, `title`, `alt`,
     /// `value`, `href` or `data-antilia-copy`, or one that is a class of its own: a column whose template has a raw
-    /// `{{{path}}}` or a placeholder elsewhere, a column of [components](Self::component_cells) or of a progress bar,
-    /// and an [infinite](Reading::infinite) reading (#660), render an error.
+    /// `{{{path}}}` or a placeholder elsewhere, and a column of [components](Self::component_cells) or of a progress
+    /// bar, render an error.
     pub fn json_rows<P>(mut self, rows: JsonRows<P>) -> Self
     where
         P: DataProvider<Row = R, Filter = F> + 'static,
@@ -1978,6 +2019,9 @@ where
                 format!("the table at `{}` takes no pushes to another topic", cx.path()),
             ));
         };
+        if self.json.is_some() {
+            return self.pushed_json(push, state, cx);
+        }
         let shown = self.shown_keys(state);
         let again = match push {
             RowsPush::Changed(keys) => keys.iter().any(|key| shown.contains(key)),
@@ -1999,6 +2043,169 @@ where
             let path = cx.path().as_str().to_owned();
             cx.add(path);
         }
+        Ok(())
+    }
+
+    /// Answers a push to a table of JSON rows (#660) with calls of its module, instead of rendering it again: each row
+    /// shown that changed, again; the rows shown in the order the push gives, inline; and, for a refresh, the rows the
+    /// module fetches again. Rows longer than the module takes in a call are fetched again too.
+    fn pushed_json(&self, push: RowsPush, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
+        let id = markup_id(cx.path().as_str());
+        match push {
+            RowsPush::Changed(keys) => {
+                let keys: HashSet<String> = keys.into_iter().collect();
+                let data = (self.rows)(state);
+                let rows = self.json_entries(
+                    data,
+                    |row| keys.contains(&row.key().to_string()),
+                    self.table(state)?,
+                    &|key| cx.text(key),
+                )?;
+                if rows.is_empty() {
+                    return Ok(());
+                }
+                if json::fits(&rows) {
+                    for row in rows {
+                        cx.call(ROWS_CALL, vec![json::rows_call(&id, Some(("row", row)))]);
+                    }
+                } else {
+                    cx.call(ROWS_CALL, vec![json::rows_call(&id, None)]);
+                }
+            }
+            RowsPush::Order(keys) => {
+                let mut named = keys.clone();
+                named.sort_unstable();
+                named.dedup();
+                let mut own = self.shown_keys(state);
+                own.sort_unstable();
+                if named.len() != keys.len() || named != own {
+                    return Ok(());
+                }
+                if let Some(kept) = self.table_mut(state)?.selection_mut() {
+                    kept.set_order(keys);
+                }
+                let data = (self.rows)(state);
+                let rows = self.json_entries(data, |_| true, self.table(state)?, &|key| cx.text(key))?;
+                let answer = self.json_page(data.count(), data, rows);
+                cx.call(ROWS_CALL, vec![json::rows_call(&id, Some(("answer", answer)))]);
+            }
+            RowsPush::Refresh => cx.call(ROWS_CALL, vec![json::rows_call(&id, None)]),
+        }
+        Ok(())
+    }
+
+    /// The rows of `data` that `chosen` takes, as the module takes them, numbered as they are shown, in the order a push
+    /// gave them.
+    fn json_entries(
+        &self,
+        data: &TableData<R>,
+        chosen: impl Fn(&R) -> bool,
+        kept: &Kept<F>,
+        text: &dyn Fn(&str) -> Result<String>,
+    ) -> Result<Vec<Value>> {
+        let order = kept.selection().map_or(&[][..], TableState::order);
+        let mut rows = Vec::new();
+        for (index, row) in ordered(data.rows(), order).into_iter().enumerate() {
+            if chosen(row) {
+                let number = data
+                    .first()
+                    .saturating_add(u64::try_from(index).unwrap_or(u64::MAX))
+                    .saturating_add(1);
+                let selected = kept.selection().is_some_and(|kept| kept.is_selected(&row.key()));
+                rows.push(self.entry(row, number, selected, text)?.to_json());
+            }
+        }
+        Ok(rows)
+    }
+
+    /// The answer of a page of JSON rows, `rows`, the page of `data`, of `count` the filter keeps.
+    fn json_page(&self, count: u64, data: &TableData<R>, rows: Vec<Value>) -> Value {
+        let listed = self.json.as_ref().map_or(count, |json| json.listed(count));
+        let page = if data.is_infinite() { 0 } else { data.page() };
+        json!({ "rows": rows, "itemCount": listed, "currentPage": page })
+    }
+
+    /// Answers the recount an infinite table of JSON rows gets from its module once it loaded more of them, or found
+    /// they count otherwise (#660): the table's state shows as many pages as the module's `shown` rows fill, and the
+    /// table renders again only when it would show other rows than the module, or end otherwise.
+    fn recounted(&self, event: &Event, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
+        cx.keep_page();
+        let path = cx.path().as_str().to_owned();
+        let form = event.form();
+        let Some(shown) = form.get(json::SHOWN_FIELD) else {
+            cx.add(path);
+            return Ok(());
+        };
+        let shown = Some(shown)
+            .filter(|shown| (1..=15).contains(&shown.len()) && shown.bytes().all(|byte| byte.is_ascii_digit()))
+            .and_then(|shown| shown.parse::<u64>().ok())
+            .ok_or_else(|| Error::new(ErrorKind::BadRequest, "the rows the table shows are no count"))?;
+        let more = form.get(json::MORE_FIELD) == Some("1");
+        let data = (self.rows)(state);
+        let per_page = data.per_page().max(1);
+        let listed = self
+            .json
+            .as_ref()
+            .map_or(data.count(), |json| json.listed(data.count()));
+        let pages = shown.div_ceil(per_page).max(1);
+        let length = pages.saturating_mul(per_page);
+        self.table_mut(state)?.table_mut().set_page(pages - 1);
+        if shown != length.min(listed) || more != (length < listed) {
+            cx.add(path);
+        }
+        Ok(())
+    }
+
+    /// Gives a table of JSON rows what a handler gave it (#660): a row again, or the rows of its page inline. A table
+    /// of other rows renders again.
+    fn given_again(&self, again: &RowsAgain<R>, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
+        let path = cx.path().as_str().to_owned();
+        if self.json.is_none() {
+            cx.add(path);
+            return Ok(());
+        }
+        let id = markup_id(&path);
+        let data = (self.rows)(state);
+        let kept = self.table(state)?;
+        let call = match again {
+            RowsAgain::Row(row) => {
+                let key = row.key().to_string();
+                let order = kept.selection().map_or(&[][..], TableState::order);
+                let at = ordered(data.rows(), order)
+                    .iter()
+                    .position(|shown| shown.key().to_string() == key);
+                let number = at.map_or(1, |at| {
+                    data.first()
+                        .saturating_add(u64::try_from(at).unwrap_or(u64::MAX))
+                        .saturating_add(1)
+                });
+                let selected = kept.selection().is_some_and(|kept| kept.is_selected(&row.key()));
+                let mut entry = self.entry(row, number, selected, &|key| cx.text(key))?.to_json();
+                if at.is_none()
+                    && let Some(entry) = entry.as_object_mut()
+                {
+                    entry.remove("number");
+                }
+                json::rows_call(&id, Some(("row", entry)))
+            }
+            RowsAgain::Rows(rows, count) => {
+                if u64::try_from(rows.len()).unwrap_or(u64::MAX) > MOST_ROWS_ASKED {
+                    json::rows_call(&id, None)
+                } else {
+                    let mut entries = Vec::with_capacity(rows.len());
+                    for (index, row) in rows.iter().enumerate() {
+                        let number = data
+                            .first()
+                            .saturating_add(u64::try_from(index).unwrap_or(u64::MAX))
+                            .saturating_add(1);
+                        let selected = kept.selection().is_some_and(|kept| kept.is_selected(&row.key()));
+                        entries.push(self.entry(row, number, selected, &|key| cx.text(key))?.to_json());
+                    }
+                    json::rows_call(&id, Some(("answer", self.json_page(*count, data, entries))))
+                }
+            }
+        };
+        cx.call(ROWS_CALL, vec![call]);
         Ok(())
     }
 
@@ -3116,10 +3323,11 @@ where
         look: &Look,
         cx: &mut RenderContext<'_>,
     ) -> Result<()> {
-        if json.reading.infinite || data.is_infinite() {
+        if json.reading.infinite != data.is_infinite() {
             return Err(Error::new(
                 ErrorKind::Internal,
-                "an AntiliaTable of JSON rows shows them a page at a time: an infinite one is #660",
+                "the reading of a table's JSON rows and the one the page loads its rows with are not both infinite \
+                 or both paged",
             ));
         }
         let mut row = HtmlWriter::new();
@@ -3160,7 +3368,7 @@ where
         let url = crate::input::without_state(&cx.resource_url(json::ROWS_RESOURCE));
         let out = cx.out();
         out.markup("<template");
-        for (name, value) in json.template_attributes(&url, data.first(), data.per_page(), data.count()) {
+        for (name, value) in json.template_attributes(&url, data.first(), data.per_page(), json.listed(data.count())) {
             out.attribute(name, &value);
         }
         out.markup(">");
@@ -3211,7 +3419,15 @@ where
                 .filter(|rows| (1..=MOST_PER_PAGE).contains(rows))
                 .unwrap_or(json.reading.per_page);
             let count = asked.count.unwrap_or(per_page).min(MOST_ROWS_ASKED);
-            let read = json.window(asked.first, count, json.reading.sort_of(table), table.filter(), &page);
+            let end = json.listed(u64::MAX);
+            let read = json.window(
+                asked.first,
+                count,
+                end,
+                json.reading.sort_of(table),
+                table.filter(),
+                &page,
+            );
             (read, count)
         };
         let (rows, total, footer) = read.await?;
@@ -3228,7 +3444,8 @@ where
             let selected = kept.selection().is_some_and(|kept| kept.is_selected(&row.key()));
             answered.push(self.entry(row, number, selected, &|key| cx.text(key))?.to_json());
         }
-        let mut answer = json!({ "rows": answered, "itemCount": total, "currentPage": asked.first / count });
+        let page = if json.reading.infinite { 0 } else { asked.first / count };
+        let mut answer = json!({ "rows": answered, "itemCount": json.listed(total), "currentPage": page });
         if let Some(footer) = footer {
             answer["footer"] = footer;
         }
@@ -3464,7 +3681,7 @@ fn no_key(action: &str) -> Error {
 impl<S, R, F, C> Component<S> for AntiliaTable<S, R, F, C>
 where
     S: Send + Sync,
-    R: Keyed + Serialize + Clone + Send + Sync,
+    R: Keyed + Serialize + Clone + Send + Sync + 'static,
     F: 'static,
     C: EachChild<Column<R>> + Send + Sync,
 {
@@ -3530,6 +3747,11 @@ where
         {
             return Box::pin(ready(self.pushed(event, topic, state, cx)));
         }
+        if event.form().get(ACTION_FIELD) == Some(RECOUNT_ACTION)
+            && self.json.as_ref().is_some_and(|json| json.reading.infinite)
+        {
+            return Box::pin(ready(self.recounted(event, state, cx)));
+        }
         let most = match event.form().get(ACTION_FIELD) {
             Some(SHOW_COLUMNS_ACTION) => MOST_CHOSEN,
             Some(RESIZE_COLUMNS_ACTION) => MOST_WIDTHS,
@@ -3551,6 +3773,12 @@ where
             Err(error) => return Box::pin(ready(Err(error))),
         };
         Box::pin(async move { self.act(&action, key.as_deref(), value.as_deref(), state, cx).await })
+    }
+
+    /// Hears the rows a handler gives the table again (#660).
+    fn on_announcement(&self, announcement: &mut Announcement<'_, S>) {
+        announcement
+            .hear(|again: &RowsAgain<R>, state: &mut S, cx: &mut EventContext<'_>| self.given_again(again, state, cx));
     }
 
     fn on_resource<'a>(
