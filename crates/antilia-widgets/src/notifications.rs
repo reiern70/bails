@@ -490,6 +490,7 @@ pub struct Notifications<S> {
     max: u32,
     pause_on_hover: bool,
     feedback: Option<Feedback>,
+    without: Vec<String>,
     kinds: Vec<Kind>,
     look: Arc<WidgetLook<S>>,
 }
@@ -518,6 +519,7 @@ impl<S> Clone for Notifications<S> {
             max: self.max,
             pause_on_hover: self.pause_on_hover,
             feedback: self.feedback.clone(),
+            without: self.without.clone(),
             kinds: self.kinds.clone(),
             look: Arc::clone(&self.look),
         }
@@ -533,6 +535,7 @@ impl<S> fmt::Debug for Notifications<S> {
             .field("max", &self.max)
             .field("pause_on_hover", &self.pause_on_hover)
             .field("feedback", &self.feedback)
+            .field("without", &self.without)
             .field("kinds", &self.kinds)
             .finish_non_exhaustive()
     }
@@ -549,6 +552,7 @@ impl<S> Notifications<S> {
             max: 5,
             pause_on_hover: true,
             feedback: None,
+            without: Vec::new(),
             kinds: Vec::new(),
             look: Arc::new(WidgetLook::default()),
         }
@@ -602,6 +606,14 @@ impl<S> Notifications<S> {
         self
     }
 
+    /// The same, leaving out the feedback messages of the component at `path`, from the component's parent, and of
+    /// the components in it, which a [`FeedbackPanel`](bails::FeedbackPanel) there shows, as one of a form in a
+    /// dialog does (#463); each call leaves out one more.
+    pub fn feedback_without(mut self, path: impl Into<String>) -> Self {
+        self.without.push(path.into());
+        self
+    }
+
     /// The same, knowing `kind`, a kind of notification of the application's own, in place of one of the same name:
     /// its notifications show with its class, its icon and its title (#405).
     pub fn kind(mut self, kind: Kind) -> Self {
@@ -637,33 +649,42 @@ impl<S> Notifications<S> {
     /// The feedback messages to show.
     fn messages(&self, cx: &RenderContext<'_>, markup: &Markup) -> Result<Vec<Message>> {
         let messages = cx.feedback().messages();
-        Ok(match &self.feedback {
-            None => Vec::new(),
+        let mut shown: Vec<Message> = match &self.feedback {
+            None => return Ok(Vec::new()),
             Some(Feedback::All) => messages.to_vec(),
             Some(Feedback::Within(relative)) => {
-                let mut target = cx.path().parent().unwrap_or_default();
-                for segment in relative
-                    .split(ComponentPath::SEPARATOR)
-                    .filter(|_| !relative.is_empty())
-                {
-                    target.push(segment).map_err(|error| {
-                        Error::new(
-                            ErrorKind::Internal,
-                            format!(
-                                "the Notifications at {} show the feedback within `{relative}`, which is no path: \
-                                 {error}",
-                                markup.location()
-                            ),
-                        )
-                    })?;
-                }
+                let target = Self::target(cx, markup, relative, "show the feedback within")?;
                 messages
                     .iter()
                     .filter(|message| message.path().is_within(&target))
                     .cloned()
                     .collect()
             }
-        })
+        };
+        for relative in &self.without {
+            let target = Self::target(cx, markup, relative, "leave out the feedback of")?;
+            shown.retain(|message| !message.path().is_within(&target));
+        }
+        Ok(shown)
+    }
+
+    fn target(cx: &RenderContext<'_>, markup: &Markup, relative: &str, what: &str) -> Result<ComponentPath> {
+        let mut target = cx.path().parent().unwrap_or_default();
+        for segment in relative
+            .split(ComponentPath::SEPARATOR)
+            .filter(|_| !relative.is_empty())
+        {
+            target.push(segment).map_err(|error| {
+                Error::new(
+                    ErrorKind::Internal,
+                    format!(
+                        "the Notifications at {} {what} `{relative}`, which is no path: {error}",
+                        markup.location()
+                    ),
+                )
+            })?;
+        }
+        Ok(target)
     }
 }
 
