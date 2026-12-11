@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use antilia_widgets::crud::{Changed, Columns, Crud, CrudState, DELETE_ACTION, EDIT_ACTION, NEW_ACTION};
 use antilia_widgets::table::{
-    BodyHeight, FileColumnStore, KeptColumns, Place, Reading, Resizing, Selection, SessionColumnStore, TableData,
-    TableState,
+    BodyHeight, FileColumnStore, JsonRows, KeptColumns, MountedRows, Place, Reading, Resizing, Selection,
+    SessionColumnStore, TableData, TableState,
 };
 use antilia_widgets::{Dropdown, Icon, Placement, font_awesome};
 use bails::form::ValidationError;
@@ -171,6 +171,8 @@ pub enum RowsFrom {
     Page,
     /// The table's resource, as JSON the data table module fills the rows with, a page at a time.
     Json,
+    /// The same JSON from a resource the application mounts, [`UsersRows`] (#673).
+    Mounted,
 }
 
 impl RowsFrom {
@@ -178,7 +180,23 @@ impl RowsFrom {
         match self {
             Self::Page => "rows-page",
             Self::Json => "rows-json",
+            Self::Mounted => "rows-mounted",
         }
+    }
+}
+
+/// The grid's users at `/api/users` (#673), as the grid reads them.
+pub struct UsersRows;
+
+impl MountedRows for UsersRows {
+    type Provider = UserRecords;
+
+    fn rows() -> JsonRows<UserRecords> {
+        JsonRows::new(
+            Reading::new().per_page(PER_PAGE).sortable(SORTABLE),
+            UserRecords::shared(),
+        )
+        .footer(UsersFooter)
     }
 }
 
@@ -322,7 +340,7 @@ impl Settings for JsonGrid {
     }
 
     fn infinite_chosen(&mut self, cx: &mut EventContext<'_>) {
-        if self.options.infinite && self.options.rows == RowsFrom::Json {
+        if self.options.infinite && self.options.rows != RowsFrom::Page {
             self.options.rows = RowsFrom::Page;
             cx.add("options:rows");
         }
@@ -373,7 +391,7 @@ impl DataPage for JsonGridPage {
     fn build(page: &View) -> Box<dyn Component<View>> {
         let options = page.options;
         let share = move |value: f64| options.share(value);
-        let json = options.rows == RowsFrom::Json;
+        let json = options.rows != RowsFrom::Page;
         let mut users = Crud::new(
             UserRecords::shared(),
             InState(lens!(JsonGrid => users)),
@@ -429,7 +447,10 @@ impl DataPage for JsonGridPage {
             users = users.action_icon(action, icon);
         }
         if json {
-            users = users.json_rows(|rows| rows.footer(UsersFooter));
+            users = users.json_rows(|rows| match options.rows {
+                RowsFrom::Mounted => rows.footer(UsersFooter).mounted::<UsersRows>(),
+                _ => rows.footer(UsersFooter),
+            });
         }
         let users = users
             .with_resource(users_grid::JCARD, |params, _: &mut View, _| users_grid::jcard(params))
@@ -464,11 +485,11 @@ impl DataPage for JsonGridPage {
                 .on_update("change", |_: &mut View, cx: &mut EventContext<'_>| cx.add("users")),
                 rows: grid_options::choice(
                     InState(lens!(JsonGrid => options.rows)),
-                    vec![RowsFrom::Page, RowsFrom::Json],
+                    vec![RowsFrom::Page, RowsFrom::Json, RowsFrom::Mounted],
                     |rows: &RowsFrom| rows.name(),
                 )
                 .on_update("change", |page: &mut View, cx: &mut EventContext<'_>| {
-                    if page.options.rows == RowsFrom::Json && page.options.infinite {
+                    if page.options.rows != RowsFrom::Page && page.options.infinite {
                         page.options.infinite = false;
                         page.users.table_mut().set_page(0);
                         cx.add("options:settings:infinite");

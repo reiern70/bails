@@ -6,8 +6,8 @@
 //! server scrolls back into sight by its id.
 
 use antilia_widgets::table::{
-    AntiliaTable, Column, Confirmation, Footer, JsonRows, Reading, Resizing, RowActions, RowsPush, Selection,
-    TableData, TableState,
+    AntiliaTable, Column, Confirmation, Footer, JsonRows, JsonRowsResource, MountedRows, Reading, Resizing, RowActions,
+    RowsPush, Selection, TableData, TableState,
 };
 use antilia_widgets::{WidgetTextsExt, WidgetsExt, fields};
 use axum::Router;
@@ -864,5 +864,85 @@ async fn an_infinite_table_of_json_rows_loads_them_as_they_come_into_sight_and_t
         "the table is not rendered again"
     );
     assert_eq!(tab.eval::<Vec<String>>(KEYS).await.len(), 9);
+    browser.close().await;
+}
+
+/// The people at `/api/people` (#673), three a page, sorted by name alone.
+struct PeopleRows;
+
+impl MountedRows for PeopleRows {
+    type Provider = People;
+
+    fn rows() -> JsonRows<People> {
+        JsonRows::new(Reading::new().per_page(3).sortable(["name"]), People).footer(Counted)
+    }
+}
+
+/// A lazy table whose rows the module fetches from [`PeopleRows`], filtered by `Person 1`, sorted by name down.
+struct MountedPage;
+
+impl DataPage for MountedPage {
+    type Params = ();
+    type State = Shown;
+    type Data = Shows;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> bails::Result<Shown> {
+        let mut people = TableState::new("Person 1".to_owned());
+        people.set_sort(Some(Sort::descending("name")));
+        Ok(Shown { people })
+    }
+
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> bails::Result<Shows> {
+        ContractPage::load(shown, cx).await
+    }
+
+    fn build(_page: &Loaded<Shown, Shows>) -> Box<dyn Component<Loaded<Shown, Shows>>> {
+        let table = AntiliaTable::new(InState(lens!(Shown => people)), |page: &Loaded<Shown, Shows>| {
+            &page.data().people
+        })
+        .page_links(0)
+        .navigator_always()
+        .json_rows(PeopleRows::rows().lazy().mounted::<PeopleRows>());
+        Box::new(TableJsonView {
+            people: table
+                .columns(table_json_view::People {
+                    name: Column::new(fields!(Person: name)).sortable("name"),
+                    number: Column::new(fields!(Person: id)),
+                    greet: Column::new(fields!(Person: name)),
+                })
+                .action("greet", |_: &mut Loaded<Shown, Shows>, _: &Person, _| {}),
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_module_fetches_the_json_rows_from_a_mounted_resource_in_the_tables_sort_and_filter() {
+    let texts = Texts::builder()
+        .add("en", TEXTS)
+        .widget_texts(&["en"])
+        .table_texts(&["en"])
+        .build()
+        .expect("the texts read");
+    let app = App::builder()
+        .mount::<MountedPage>("/mounted")
+        .mount_resource::<JsonRowsResource<PeopleRows>>("/api/people")
+        .texts(texts)
+        .widgets()
+        .mode(Mode::Development)
+        .build();
+    let server = bails_browser_tests::Server::start(Router::new().bails(app)).await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/mounted")).await;
+    tab.wait_for("window.Bails !== undefined").await;
+    tab.wait_for(&format!(
+        "{KEYS}.length === 3 && !document.getElementById('bails-people').hasAttribute('aria-busy')"
+    ))
+    .await;
+    assert_eq!(
+        tab.eval::<Vec<String>>(&cells("name")).await,
+        ["Person 199", "Person 198", "Person 197"]
+    );
+    assert_eq!(tab.text("#bails-people tr.ant-data-table-footer td.number").await, "90");
     browser.close().await;
 }

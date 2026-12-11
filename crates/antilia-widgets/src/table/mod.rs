@@ -37,6 +37,7 @@ mod columns;
 mod confirm;
 mod export;
 mod json;
+mod mounted;
 mod navigation;
 mod push;
 mod state;
@@ -73,6 +74,7 @@ pub use columns::{
 };
 pub use export::{Export, ExportFormat, ExportValue};
 pub use json::{ANSWER_MOST, JsonRows, MOST_ROWS_ASKED, RECOUNT_ACTION, ROWS_CALL};
+pub use mounted::{JsonRowsResource, MountedRows, RowsQuery};
 pub use navigation::{BodyHeight, PLUS, Place, ToolbarAction};
 pub use push::{MOST_PUSHED_KEYS, RowsPush};
 pub use state::{AsTableState, TableState};
@@ -2640,7 +2642,24 @@ where
         }
         let order = kept.selection().map_or(&[][..], TableState::order);
         match &self.json {
-            Some(json) => self.json_rows_of(json, id, cells, filler.as_deref(), data, order, &selected, look, cx)?,
+            Some(json) => {
+                let url = match json.mounted {
+                    Some(url) => url(json.reading.sort_of(kept.table()), kept.table().filter(), cx)?,
+                    None => crate::input::without_state(&cx.resource_url(json::ROWS_RESOURCE)),
+                };
+                self.json_rows_of(
+                    json,
+                    &url,
+                    id,
+                    cells,
+                    filler.as_deref(),
+                    data,
+                    order,
+                    &selected,
+                    look,
+                    cx,
+                )?;
+            }
             None => self.rows(id, cells, filler.as_deref(), data, order, &selected, look, state, cx)?,
         }
         if data.has_more() {
@@ -3272,40 +3291,7 @@ where
         selected: bool,
         text: &dyn Fn(&str) -> Result<String>,
     ) -> Result<json::Entry> {
-        let key = row.key().to_string();
-        let data = serde_json::to_value(row).map_err(|error| {
-            Error::new(
-                ErrorKind::Internal,
-                format!("the row `{key}` of the table does not serialize: {error}"),
-            )
-        })?;
-        if !data.is_object() {
-            return Err(Error::new(
-                ErrorKind::Internal,
-                format!("the row `{key}` of a table of JSON rows is no object, which the data table module takes"),
-            ));
-        }
-        let actions = self.actions_of(row);
-        let disabled = actions
-            .disabled
-            .iter()
-            .map(|(action, reason)| {
-                let reason = if reason.is_empty() {
-                    String::new()
-                } else {
-                    text(reason)?
-                };
-                Ok((action.clone(), reason))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        Ok(json::Entry {
-            key,
-            number,
-            selected,
-            data,
-            hidden: actions.hidden,
-            disabled,
-        })
+        json::entry(row, number, selected, self.actions_of(row), text)
     }
 
     /// Writes the rows of a table of JSON rows (#455): the template of a row, as the module fills it, then the rows
@@ -3314,6 +3300,7 @@ where
     fn json_rows_of(
         &self,
         json: &json::Json<R, F>,
+        url: &str,
         id: &str,
         cells: &[Cells<'_, R>],
         filler: Option<&str>,
@@ -3365,10 +3352,9 @@ where
         }
         row.markup("</tr>");
         let row = row.into_string();
-        let url = crate::input::without_state(&cx.resource_url(json::ROWS_RESOURCE));
         let out = cx.out();
         out.markup("<template");
-        for (name, value) in json.template_attributes(&url, data.first(), data.per_page(), json.listed(data.count())) {
+        for (name, value) in json.template_attributes(url, data.first(), data.per_page(), json.listed(data.count())) {
             out.attribute(name, &value);
         }
         out.markup(">");
@@ -3430,26 +3416,12 @@ where
             );
             (read, count)
         };
-        let (rows, total, footer) = read.await?;
+        let window = read.await?;
         let kept = self.table(state)?;
-        let mut answered = Vec::with_capacity(rows.len());
-        for (index, row) in rows.iter().enumerate() {
-            if asked.key.as_ref().is_some_and(|key| *key != row.key().to_string()) {
-                continue;
-            }
-            let number = asked
-                .first
-                .saturating_add(u64::try_from(index).unwrap_or(u64::MAX))
-                .saturating_add(1);
+        json.answer(&asked, count, window, |row, number| {
             let selected = kept.selection().is_some_and(|kept| kept.is_selected(&row.key()));
-            answered.push(self.entry(row, number, selected, &|key| cx.text(key))?.to_json());
-        }
-        let page = if json.reading.infinite { 0 } else { asked.first / count };
-        let mut answer = json!({ "rows": answered, "itemCount": json.listed(total), "currentPage": page });
-        if let Some(footer) = footer {
-            answer["footer"] = footer;
-        }
-        Answer::json(&answer)
+            Ok(self.entry(row, number, selected, &|key| cx.text(key))?.to_json())
+        })
     }
 }
 

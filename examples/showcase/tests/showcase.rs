@@ -3436,6 +3436,32 @@ async fn the_json_grids_rows_come_from_the_page_or_as_json_from_its_resource_nev
         .assert_not_contains("data-dt-rows");
 }
 
+#[tokio::test]
+async fn the_json_grids_rows_come_from_a_mounted_resource_with_the_sort_and_filter_in_its_url() {
+    let mut tester = showcase();
+    tester.start::<JsonGridPage>(()).await;
+    tester.assert_contains("<option value=\"rows-mounted\">a mounted resource</option>");
+    tester
+        .fire_with("options:rows", "change", &[("rows", "rows-mounted")])
+        .await;
+    tester.assert_status(StatusCode::OK).assert_updated("users");
+    let html = tester.html();
+    const ROWS: &str = "data-dt-rows=\"";
+    let start = html.find(ROWS).expect("the URL of the rows") + ROWS.len();
+    let url = html[start..start + html[start..].find('"').unwrap()].replace("&amp;", "&");
+    assert_eq!(url, "/api/users?sort=first_name&ascending=true&filter=%22%22");
+    let answer: serde_json::Value = tester.fetch_url(format!("{url}&first=25&count=25")).await.json();
+    assert_eq!(answer["currentPage"], 1, "{answer}");
+    assert_eq!(answer["rows"].as_array().map(Vec::len), Some(25));
+    assert!(answer["rows"][0]["data"]["progress"].is_number(), "{answer}");
+    assert!(answer["rows"][0].get("selected").is_none(), "{answer}");
+    assert!(answer["footer"]["users"].is_string(), "{answer}");
+    assert_eq!(
+        tester.fetch_url("/api/users?sort=city").await.status(),
+        StatusCode::BAD_REQUEST
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_json_grids_slow_action_tells_it_is_done() {
     let mut tester = showcase();
