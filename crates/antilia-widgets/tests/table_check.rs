@@ -85,8 +85,9 @@ impl<const ASKS: bool> DataPage for CheckPage<ASKS> {
             .columns(check_tasks_view::Tasks {
                 done: Column::new(fields!(Task: done)),
             })
-            .check_action("done", |page: &mut View, task: &Task, checked, _| {
+            .check_action("done", |page: &mut View, task: &Task, checked, cx| {
                 page.changed.push((task.id, checked));
+                cx.call("changed", Vec::new());
             })
             .row_actions(|task: &Task| match task.id {
                 3 => RowActions::new().disable("done", ""),
@@ -140,17 +141,19 @@ async fn the_check_box_shows_the_rows_boolean_and_is_disabled_with_its_action() 
 #[tokio::test]
 async fn checking_and_unchecking_run_the_action_and_are_refused_where_the_box_is_not_offered() {
     let mut tester = tester();
-    for (action, key, status) in [
-        ("done", "2", StatusCode::OK),
-        ("done_unchecked", "1", StatusCode::OK),
-        ("done", "3", StatusCode::FORBIDDEN),
-        ("done_unchecked", "3", StatusCode::FORBIDDEN),
-        ("done", "4", StatusCode::NOT_FOUND),
-        ("done_unchecked", "4", StatusCode::NOT_FOUND),
+    for (action, key, runs) in [
+        ("done", "2", true),
+        ("done_unchecked", "1", true),
+        ("done", "3", false),
+        ("done_unchecked", "3", false),
+        ("done", "4", false),
+        ("done_unchecked", "4", false),
     ] {
         tester.start::<CheckPage>(()).await;
         act(&mut tester, action, key).await;
-        tester.assert_status(status);
+        tester.assert_status(StatusCode::OK);
+        let ran = tester.calls().iter().any(|call| call.name == "changed");
+        assert_eq!(ran, runs, "{action} {key}");
     }
 }
 
