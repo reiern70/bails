@@ -2296,6 +2296,67 @@ fn code_shown(text: &str) -> String {
     )
 }
 
+/// The JavaScript expression of whether `scroller` has both scroll bars of its own, the vertical one shown with its
+/// thumb, and the browser's own hidden.
+fn scrolls_in_bars(scroller: &str) -> String {
+    format!(
+        "{scroller}?.classList.contains('antilia-scrollbar-host') && \
+         getComputedStyle({scroller}).scrollbarWidth === 'none' && \
+         {scroller}.parentElement.querySelectorAll(':scope > .antilia-scrollbar-track').length === 2 && \
+         {scroller}.parentElement.querySelector(':scope > .antilia-scrollbar-track--y:not([hidden])') !== null && \
+         {scroller}.scrollTop > 0"
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_editors_scroll_their_text_in_the_scroll_bars_of_the_widgets() {
+    let (_server, browser, tab) = page("/code-editor").await;
+    tab.wait_for(&format!(
+        "{CODE_EDITOR}?.querySelector('.antilia-scrollbar > .cm-scroller') !== null"
+    ))
+    .await;
+    tab.click(&format!(
+        "{} .cm-content",
+        by_path("cases:editor_case:editor_form:editor")
+    ))
+    .await;
+    for _ in 0..30 {
+        tab.press("Enter").await;
+    }
+    tab.wait_for(&scrolls_in_bars(&format!(
+        "{CODE_EDITOR}?.querySelector('.cm-scroller')"
+    )))
+    .await;
+    // the line of the cursor stays above the bar along the bottom
+    tab.type_text(&"x".repeat(200)).await;
+    tab.wait_for(&format!(
+        "((track) => track && !track.hidden && \
+         {CODE_EDITOR}.querySelector('.cm-activeLine').getBoundingClientRect().bottom <= \
+         track.getBoundingClientRect().top + 1)\
+         ({CODE_EDITOR}.querySelector('.antilia-scrollbar-track--x'))"
+    ))
+    .await;
+    assert!(browser.take_violations().is_empty());
+
+    let (_server, browser, tab) = page("/rich-text-editor").await;
+    tab.wait_for(&article_shown("<h2>Field notes from the coast</h2>"))
+        .await;
+    tab.click(&format!(
+        "{} .antilia-rich-text-content h2",
+        by_path("cases:article_case:editor_form:editor")
+    ))
+    .await;
+    for _ in 0..30 {
+        tab.press("Enter").await;
+    }
+    tab.wait_for(&scrolls_in_bars(&format!(
+        "{ARTICLE}?.querySelector('.antilia-rich-text-content')"
+    )))
+    .await;
+    assert!(browser.take_violations().is_empty());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_code_editor_highlights_its_languages_and_the_pages_own_and_the_server_keeps_what_the_user_did() {

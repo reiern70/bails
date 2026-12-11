@@ -460,6 +460,13 @@ function errorsCall(key: unknown, errors: unknown): void {
 	}
 }
 
+/** What the scroll bars lie over, which the cursor is kept clear of. */
+function coveredByBars(view: EditorView): { bottom: number; right: number } {
+	const track = (axis: string): HTMLElement | null | undefined =>
+		view.scrollDOM.parentElement?.querySelector<HTMLElement>(`:scope > .antilia-scrollbar-track--${axis}`);
+	return { bottom: track('x')?.offsetHeight ?? 0, right: track('y')?.offsetWidth ?? 0 };
+}
+
 function draw(host: HTMLElement): void {
 	if (editors.has(host)) {
 		return;
@@ -499,6 +506,7 @@ function draw(host: HTMLElement): void {
 			transaction.docChanged && transaction.newDoc.length > most ? [] : transaction
 		),
 		EditorView.cspNonce.of(window.Bails?.nonce ?? ''),
+		EditorView.scrollMargins.of(coveredByBars),
 		EditorView.contentAttributes.of(name ? { 'aria-label': name } : {}),
 		THEME,
 		keymap.of([
@@ -559,7 +567,11 @@ function draw(host: HTMLElement): void {
 			: undefined;
 	const state = EditorState.create({ doc: text, selection, extensions });
 	const view = new EditorView({ state });
+	view.scrollDOM.setAttribute('data-antilia-scrollbar', 'both');
 	area.after(view.dom);
+	// the module of the scroll bars hears only of what an update puts into the page
+	const events = window.Bails?.Event;
+	events?.publish(events.Topic.DOM_NODE_ADDED, view.scrollDOM);
 	area.tabIndex = -1;
 	area.setAttribute('aria-hidden', 'true');
 	host.classList.add(DRAWN);
