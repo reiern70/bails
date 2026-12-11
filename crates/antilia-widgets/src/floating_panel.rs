@@ -41,6 +41,9 @@ pub(crate) static FRAME_CSS: Asset = Asset::new(
 
 type Handler<S> = Box<dyn Fn(&mut S, &mut EventContext<'_>) + Send + Sync>;
 
+/// The key of the text that titles a panel.
+type TitleKey<S> = Box<dyn Fn(&S) -> &'static str + Send + Sync>;
+
 /// Where a [`FloatingPanel`] is shown.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -56,6 +59,7 @@ pub enum Placement {
 pub struct FloatingPanel<S, L, M, C = ()> {
     state: L,
     title: M,
+    title_key: Option<TitleKey<S>>,
     placement: Box<dyn Fn(&S) -> Placement + Send + Sync>,
     closable: bool,
     draggable: bool,
@@ -70,6 +74,7 @@ impl<S, L, M> FloatingPanel<S, L, M> {
         Self {
             state,
             title,
+            title_key: None,
             placement: Box::new(|_| Placement::Container),
             closable: true,
             draggable: true,
@@ -85,12 +90,19 @@ impl<S, L, M, C> FloatingPanel<S, L, M, C> {
         FloatingPanel {
             state: self.state,
             title: self.title,
+            title_key: self.title_key,
             placement: self.placement,
             closable: self.closable,
             draggable: self.draggable,
             on_close: self.on_close,
             children,
         }
+    }
+
+    /// The same panel, titled by the text whose key `key` reads, found as its own component finds texts.
+    pub(crate) fn title_key(mut self, key: impl Fn(&S) -> &'static str + Send + Sync + 'static) -> Self {
+        self.title_key = Some(Box::new(key));
+        self
     }
 
     /// The same panel, shown where `placement` reads from the page state.
@@ -185,6 +197,10 @@ where
             cx.set_attribute(DRAGGABLE, "true");
         }
         cx.open_tag(markup);
+        let text = match &self.title_key {
+            Some(key) => cx.text(key(state))?,
+            None => self.title.get(state),
+        };
         let title = format!("{id}-title");
         let out = cx.out();
         out.markup(r#"<div class="antilia-floating-overlay-veil"></div><div class="antilia-floating-overlay-window""#);
@@ -198,7 +214,7 @@ where
         out.attribute("id", &title);
         out.attribute("class", &look.classes(&[Part::FLOATING_PANEL_TITLE]));
         out.markup(">");
-        out.text(&self.title.get(state));
+        out.text(&text);
         out.markup("</span></div><div");
         out.attribute("class", &look.classes(&[Part::FLOATING_PANEL_BODY]));
         out.markup(">");

@@ -1050,7 +1050,7 @@ async fn the_answers_bring_the_variants_the_text_typed_the_clock_and_the_cart_al
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
-async fn the_json_grid_copies_a_phone_sorts_and_adds_a_user_in_its_dialog() {
+async fn the_json_grid_copies_a_phone_sorts_and_adds_a_user_in_its_floating_panel() {
     let (_server, browser, tab) = page("/dynamic-data-table").await;
     tab.run(
         "Object.defineProperty(navigator.clipboard, 'writeText', \
@@ -1065,8 +1065,24 @@ async fn the_json_grid_copies_a_phone_sorts_and_adds_a_user_in_its_dialog() {
     tab.wait_for("[...document.querySelectorAll('td b')].some((name) => name.textContent === 'Alvarez')")
         .await;
 
+    // Over the table, the veil covers the CRUD panel only.
+    choose_in(&tab, "grid-option-overlay", "over the table").await;
+    tab.wait_for("byPath('users:edit') != null").await;
     tab.click("[data-dt-action='antilia-crud-new']").await;
-    tab.wait_for(&opened("users:edit")).await;
+    tab.wait_for(&floating("users:edit")).await;
+    let veiled = tab
+        .eval::<bool>(
+            "(() => { const veil = byPath('users:edit').getBoundingClientRect(); \
+             const grid = byPath('users').getBoundingClientRect(); \
+             return veil.top === grid.top && veil.height === grid.height; })()",
+        )
+        .await;
+    assert!(veiled);
+    tab.press("Escape").await;
+    tab.wait_for(&format!("!({})", floating("users:edit"))).await;
+    choose_in(&tab, "grid-option-overlay", "over the page").await;
+    tab.click("[data-dt-action='antilia-crud-new']").await;
+    tab.wait_for(&floating("users:edit")).await;
     tab.type_into(&by_path("users:edit:form:fields:first_name"), "Wilma")
         .await;
     tab.type_into(&by_path("users:edit:form:fields:last_name"), "Browsergrid")
@@ -1078,7 +1094,7 @@ async fn the_json_grid_copies_a_phone_sorts_and_adds_a_user_in_its_dialog() {
     tab.click(&by_path("users:edit:form:save")).await;
     tab.wait_for("document.body.textContent.includes('Wilma Browsergrid')")
         .await;
-    tab.wait_for(&format!("!({})", opened("users:edit"))).await;
+    tab.wait_for(&format!("!({})", floating("users:edit"))).await;
     assert!(browser.take_violations().is_empty());
 }
 
