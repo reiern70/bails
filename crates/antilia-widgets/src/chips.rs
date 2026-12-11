@@ -243,6 +243,7 @@ where
             required: self.required,
             multiple: true,
             pick: false,
+            search: false,
             source: Source::Written {
                 suggestions: options.suggestions,
                 free: options.free,

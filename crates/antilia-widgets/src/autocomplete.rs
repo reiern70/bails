@@ -7,7 +7,8 @@
 //!
 //! An [`Autocomplete`] chooses one, an `Option` in the state, and a [`MultiAutocomplete`] several, a `Vec`; both show
 //! what is chosen as chips. A key the provider has no choice of is the error `not-a-choice`. A [`FindAutocomplete`]
-//! keeps none: it hands the choice picked to its handler, as a find bar.
+//! keeps none: it hands the choice picked to its handler, as a find bar. A [`SearchAutocomplete`] keeps the text typed,
+//! a `String`, which the choices only complete, as a search box.
 //!
 //! # What the server writes
 //!
@@ -60,7 +61,7 @@
 //! [`max_choices`](Autocomplete::max_choices) choices, whatever the provider found.
 
 use bails::ajax::EVENT_ATTRIBUTE_PREFIX;
-use bails::form::{Field, FormPart, ValidationError};
+use bails::form::{Field, FormPart, ValidationError, Validator};
 use bails::resource::Answer;
 use bails::{
     BoxFuture, Component, Error, ErrorKind, Event, EventContext, Head, HtmlWriter, Lens, Markup, PageContext, Params,
@@ -68,6 +69,7 @@ use bails::{
 };
 use http::{HeaderName, HeaderValue};
 use serde::{Deserialize, Serialize};
+use std::future::ready;
 
 use crate::input::{self, Configure, Control};
 use crate::look::{Look, Part};
@@ -104,6 +106,9 @@ const MULTIPLE_CLASS: &str = "antilia-autocomplete-multiple";
 
 /// The class of the wrapper of a find bar, as Advanced Widgets' auto-complete has it.
 const PICK_CLASS: &str = "antilia-autocomplete-pick";
+
+/// The class of the wrapper of a search box, as Advanced Widgets' auto-complete has it.
+const SEARCH_CLASS: &str = "antilia-autocomplete-free-text";
 
 /// The class of the wrapper of a disabled auto-complete, as Advanced Widgets' auto-complete has it.
 const DISABLED_CLASS: &str = "antilia-autocomplete-disabled";
@@ -339,6 +344,7 @@ impl<P> Choices<P> {
             Kind::One => "an Autocomplete",
             Kind::Several => "a MultiAutocomplete",
             Kind::Pick => "a FindAutocomplete",
+            Kind::Search(_) => "a SearchAutocomplete",
         };
         input::expect_element(markup, &["input"], what)?;
         let name = input::control_name(cx, markup)?;
@@ -361,18 +367,22 @@ impl<P> Choices<P> {
         if let Some(configure) = &self.configure {
             configure(&mut options);
         }
-        let value = options
-            .chosen
-            .iter()
-            .map(|item| item.id.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
+        let value = match &kind {
+            Kind::Search(text) => text.clone(),
+            _ => options
+                .chosen
+                .iter()
+                .map(|item| item.id.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
+        };
         let drawing = Drawing {
             name,
             value,
             required: self.required,
             multiple,
             pick: kind == Kind::Pick,
+            search: matches!(kind, Kind::Search(_)),
             min_length: min_length(&options),
             max_length: max_length(&options),
             source: Source::Resource(options.url),
@@ -501,12 +511,14 @@ impl<P> Choices<P> {
     }
 }
 
-/// What an auto-complete of a provider's choices keeps: one, several, or none, as a find bar.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// What an auto-complete of a provider's choices keeps: one, several, none, as a find bar, or the text typed, as a
+/// search box.
+#[derive(Clone, PartialEq, Eq)]
 enum Kind {
     One,
     Several,
     Pick,
+    Search(String),
 }
 
 /// Where an auto-complete's choices come from: the component's resource, at its URL without the token of the page's
@@ -526,6 +538,8 @@ pub(crate) struct Drawing {
     pub(crate) multiple: bool,
     /// Whether it keeps no choice, as a find bar, which sends the key picked by its event [`PICK_EVENT`].
     pub(crate) pick: bool,
+    /// Whether its value is the text typed, which the box shows, as a search box.
+    pub(crate) search: bool,
     pub(crate) source: Source,
     /// The fewest characters typed the list shows choices from, 0 for all of them as the box gets the focus.
     pub(crate) min_length: u32,
@@ -567,6 +581,10 @@ pub(crate) fn draw(markup: &Markup, drawing: &Drawing, cx: &mut RenderContext<'_
         class.push(' ');
         class.push_str(PICK_CLASS);
     }
+    if drawing.search {
+        class.push(' ');
+        class.push_str(SEARCH_CLASS);
+    }
     if !enabled {
         class.push(' ');
         class.push_str(DISABLED_CLASS);
@@ -603,6 +621,9 @@ pub(crate) fn draw(markup: &Markup, drawing: &Drawing, cx: &mut RenderContext<'_
     }
     if drawing.submit {
         cx.set_flag("data-submit");
+    }
+    if drawing.search {
+        cx.set_flag("data-text");
     }
     if drawing.pick {
         cx.set_flag("data-pick");
@@ -700,6 +721,9 @@ impl Drawn<'_> {
             ""
         };
         out.attribute("placeholder", placeholder);
+        if self.drawing.search {
+            out.attribute("value", &self.drawing.value);
+        }
         if !self.drawing.multiple && !chosen.is_empty() {
             out.markup(" hidden");
         }
@@ -1132,6 +1156,157 @@ where
             (self.on_pick)(state, choice, cx);
             Ok(())
         })
+    }
+}
+
+/// An auto-complete as a search box: a form field whose value is the text typed, a `String` in the state through a
+/// lens, which the provider's choices only complete; see the [module](self).
+///
+/// The box shows the text, which the `<input>` holds and the form sends. Up and Down put the label of the choice they
+/// reach in the box, Up above the first and Escape bring the text typed back, and a choice puts its label there; Enter
+/// with no choice reached sends the form, as in a text field. The text is taken as a [`TextField`](bails::TextField)'s,
+/// trimmed, and checked by the field's [validators](Self::validator) unless it is empty; one longer than the box
+/// takes, its [`AutocompleteOptions::max_length`], is refused with `too-long`. Without scripts, the `<input>` is a text
+/// field.
+///
+/// ```
+/// # use bails::{BoxFuture, PageContext, Result};
+/// # use antilia_widgets::ChoiceProvider;
+/// # #[derive(Clone)] struct Customer;
+/// # struct Customers;
+/// # impl<S: Sync> ChoiceProvider<S> for Customers {
+/// #     type Choice = Customer;
+/// #     fn search<'a>(&'a self, _: &'a str, _: usize, _: &'a S, _: &'a PageContext<'_>) -> BoxFuture<'a, Result<Vec<Customer>>> { Box::pin(async { Ok(Vec::new()) }) }
+/// #     fn key(&self, _: &Customer) -> String { String::new() }
+/// #     fn label(&self, _: &Customer) -> String { String::new() }
+/// #     fn choice<'a>(&'a self, _: &'a str, _: &'a S, _: &'a PageContext<'_>) -> BoxFuture<'a, Option<Customer>> { Box::pin(async { None }) }
+/// # }
+/// use antilia_widgets::SearchAutocomplete;
+/// use bails::{form::Length, lens};
+///
+/// struct Search {
+///     query: String,
+/// }
+///
+/// let query = SearchAutocomplete::new(lens!(Search => query), Customers)
+///     .validator(Length::min(2))
+///     .configure(|options| options.max_length = Some(40));
+/// # fn of<C: bails::Component<Search>>(_: C) {}
+/// # of(query);
+/// ```
+pub struct SearchAutocomplete<L, P> {
+    lens: L,
+    validators: Vec<Box<dyn Validator<String>>>,
+    choices: Choices<P>,
+}
+
+impl<L, P> SearchAutocomplete<L, P> {
+    /// A search box of the text `lens` points at, its choices found by `provider`.
+    pub fn new(lens: L, provider: P) -> Self {
+        Self {
+            lens,
+            validators: Vec::new(),
+            choices: Choices::new(provider),
+        }
+    }
+
+    /// The same search box, which must not be left empty: `required`.
+    pub fn required(mut self) -> Self {
+        self.choices.required = true;
+        self
+    }
+
+    /// The same search box, which also checks the text with `validator`, after those it has, as a text field does.
+    pub fn validator(mut self, validator: impl Validator<String> + 'static) -> Self {
+        self.validators.push(Box::new(validator));
+        self
+    }
+
+    /// The same search box, which shows at most `max` choices; 20 by default.
+    pub fn max_choices(mut self, max: usize) -> Self {
+        self.choices.max = max;
+        self
+    }
+
+    /// The same search box, whose choice sends its form, as [`Autocomplete::submit_on_choose`]'s.
+    pub fn submit_on_choose(mut self) -> Self {
+        self.choices.submit = true;
+        self
+    }
+
+    /// The same search box, whose options `configure` changes once they hold the URL and the texts: from how many
+    /// characters on it asks for choices, how many the box takes.
+    pub fn configure(mut self, configure: impl Fn(&mut AutocompleteOptions) + Send + Sync + 'static) -> Self {
+        self.choices.configure = Some(Box::new(configure));
+        self
+    }
+}
+
+impl<S, L, P> Component<S> for SearchAutocomplete<L, P>
+where
+    S: Send + Sync,
+    L: Lens<S, Target = String>,
+    P: ChoiceProvider<S>,
+{
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        let text = match cx.input() {
+            Some(input) => input.first().cloned().unwrap_or_default(),
+            None => self.lens.get(state).cloned().unwrap_or_default(),
+        };
+        self.choices.render(markup, Vec::new(), Kind::Search(text), cx)
+    }
+
+    fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
+        styles(head);
+        Ok(())
+    }
+
+    fn on_resource<'a>(
+        &'a self,
+        name: &'a str,
+        params: &'a Params,
+        state: &'a mut S,
+        cx: &'a ResourceContext<'_>,
+    ) -> BoxFuture<'a, Result<Answer>> {
+        self.choices.answer(name, params, &*state, cx)
+    }
+
+    fn form_part(&self) -> Option<FormPart<'_, S>> {
+        Some(FormPart::Field(self))
+    }
+}
+
+impl<S, L, P> Field<S> for SearchAutocomplete<L, P>
+where
+    S: Send + Sync,
+    L: Lens<S, Target = String>,
+    P: ChoiceProvider<S>,
+{
+    fn update<'a>(
+        &'a self,
+        input: &'a [String],
+        state: &'a mut S,
+        cx: &'a PageContext<'_>,
+    ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
+        let _ = cx;
+        let text = input.first().map_or("", |sent| sent.trim()).to_owned();
+        let result = if text.is_empty() && self.choices.required {
+            Err(input::required())
+        } else if text.is_empty() {
+            Ok(())
+        } else {
+            self.validators
+                .iter()
+                .try_for_each(|validator| validator.validate(&text))
+        };
+        if result.is_ok() {
+            self.lens.set(state, text);
+        }
+        Box::pin(ready(result))
+    }
+
+    fn max_length(&self) -> Option<usize> {
+        Some(max_length(&self.choices.options()))
     }
 }
 

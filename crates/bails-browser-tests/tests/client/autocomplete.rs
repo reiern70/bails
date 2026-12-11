@@ -6,8 +6,8 @@
 //! the chips of an auto-complete of several, their x and Backspace; only the hidden `<input>` sent; a change the server
 //! refuses, and a key edited into the page, which it never takes; an update while the list is open; Escape in a
 //! dialog; the list that opens above when there is no room below; ArrowDown in the empty box of a minimum of 0, and a
-//! choice that sends the form; a find bar, empty again with the focus once the server has its choice; a change of a
-//! page whose state expired; and the page
+//! choice that sends the form; a find bar, empty again with the focus once the server has its choice; a search box,
+//! whose text the choices only complete; a change of a page whose state expired; and the page
 //! without scripts, where the `<input>` is the field, though a drop-down's style sheets came first. The states the
 //! module leaves an auto-complete in, chips too, are those of the contract of `@antilia/rendered` (#400).
 
@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use antilia_widgets::{
     Autocomplete, Chips, ChoiceProvider, Dialog, DialogState, Dropdown, FindAutocomplete, MultiAutocomplete,
-    WidgetTextsExt, WidgetsExt,
+    SearchAutocomplete, WidgetTextsExt, WidgetsExt,
 };
 use axum::Router;
 use bails::{
@@ -210,11 +210,12 @@ struct OptionsView;
 #[derive(Default, Serialize, Deserialize)]
 struct Order {
     every: Option<Person>,
+    query: String,
     said: String,
 }
 
-/// A page whose auto-complete lists its first choices for the empty box, and whose choice sends the form; and a find
-/// bar.
+/// A page whose auto-complete lists its first choices for the empty box, and whose choice sends the form; a find bar;
+/// and a search box.
 struct OptionsPage;
 
 impl Page for OptionsPage {
@@ -240,8 +241,9 @@ impl Page for OptionsPage {
                         cx.add("said");
                     },
                 ),
+                query: SearchAutocomplete::new(lens!(Order => query), People),
                 send: Button::new(|order: &mut Order, _| {
-                    order.said = format!("sent {}", name(order.every.as_ref()));
+                    order.said = format!("sent {} / {}", name(order.every.as_ref()), order.query);
                 }),
             }),
         })
@@ -309,6 +311,7 @@ impl<S: Sync> ChoiceProvider<S> for Customers {
 struct Copies {
     customer: Option<Person>,
     tags: Vec<String>,
+    query: String,
 }
 
 /// A page whose auto-completes have the values of the contract's fixtures.
@@ -321,6 +324,7 @@ impl Page for ContractPage {
     async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Copies> {
         Ok(Copies {
             tags: vec!["rust".into()],
+            query: "ana".into(),
             ..Copies::default()
         })
     }
@@ -331,6 +335,7 @@ impl Page for ContractPage {
                 customer: Autocomplete::new(lens!(Copies => customer), Customers).required(),
                 tags: Chips::new(lens!(Copies => tags))
                     .suggestions(|_: &Copies| ["rust", "wicket", "Café & <tea>", "Ánimo"].map(str::to_owned).to_vec()),
+                query: SearchAutocomplete::new(lens!(Copies => query), Customers),
             }),
         })
     }
@@ -724,7 +729,7 @@ async fn arrow_down_in_the_empty_box_lists_the_first_choices_and_a_choice_sends_
 
     tab.press("ArrowDown").await;
     tab.press("Enter").await;
-    said(&tab, "sent Andrés Gil").await;
+    said(&tab, "sent Andrés Gil / ").await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -755,6 +760,49 @@ async fn a_find_bar_tells_the_server_its_choice_and_is_empty_again_with_the_focu
     tab.click(&by_id(&option("form:find", 0))).await;
     said(&tab, "picked Eduardo Lima").await;
     assert_eq!(tab.value(&by_id(&text("form:find"))).await, "");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_search_box_sends_the_text_typed_which_a_choice_only_completes() {
+    let server = serve(&Forgetful::default()).await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/autocomplete-options")).await;
+    started(&tab).await;
+    let query = by_id(&text("form:query"));
+
+    // No choice is active until a key reaches one; Up above the first and Escape bring the text typed back.
+    tab.click(&query).await;
+    tab.type_text("dia").await;
+    showing(&tab, "form:query", &["Diana Vega", "Fernando Díaz"]).await;
+    assert_eq!(tab.eval::<Option<String>>(&active("form:query")).await, None);
+    tab.press("ArrowDown").await;
+    assert_eq!(tab.value(&query).await, "Diana Vega");
+    tab.press("ArrowDown").await;
+    assert_eq!(tab.value(&query).await, "Fernando Díaz");
+    tab.press("ArrowUp").await;
+    tab.press("ArrowUp").await;
+    assert_eq!(tab.value(&query).await, "dia");
+    tab.press("ArrowDown").await;
+    tab.press("Escape").await;
+    assert_eq!(tab.value(&query).await, "dia");
+    assert_eq!(tab.value(&by_id(&input("form:query"))).await, "dia");
+
+    // Enter with no choice reached sends the form, with the text typed.
+    tab.press("Enter").await;
+    said(&tab, "sent  / dia").await;
+
+    // A choice puts its label in the box, and the form sends it.
+    tab.click(&by_id(&text("form:query"))).await;
+    tab.run(&format!("{}.select()", element(&text("form:query")))).await;
+    tab.type_text("vega").await;
+    showing(&tab, "form:query", &["Diana Vega"]).await;
+    tab.click(&by_id(&option("form:query", 0))).await;
+    shut(&tab, "form:query").await;
+    assert_eq!(tab.value(&by_id(&text("form:query"))).await, "Diana Vega");
+    assert_eq!(tab.value(&by_id(&input("form:query"))).await, "Diana Vega");
+    tab.press("Enter").await;
+    said(&tab, "sent  / Diana Vega").await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1287,6 +1335,18 @@ async fn the_states_the_module_leaves_keep_the_contract_of_advanced_widgets() {
     let html = unplaced(&tab).await;
     assert_eq!(
         check("written-open", "written-open.html", &html, "#tags"),
+        Vec::<String>::new(),
+        "{html}"
+    );
+
+    // The text the server wrote, searched by ArrowDown.
+    tab.click("#query-control-text").await;
+    tab.press("ArrowDown").await;
+    tab.wait_for("document.querySelectorAll('#query-control-list [role=\"option\"]').length === 4")
+        .await;
+    let html = unplaced(&tab).await;
+    assert_eq!(
+        check("search-open", "search-open.html", &html, "#query"),
         Vec::<String>::new(),
         "{html}"
     );
