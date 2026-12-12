@@ -79,8 +79,8 @@
 //! - [`listener`]: the application's listeners of its Ajax answers, [`AjaxRequestListener`]s, which see and add to
 //!   every answer that updates a page, as Wicket's `AjaxRequestTarget.IListener` (#152).
 //! - [`form`]: forms, with Wicket's processing order (#9): a [`Form`], its fields bound through lenses ([`TextField`],
-//!   [`TextArea`], [`PasswordField`], [`CheckBox`], [`DropDownChoice`], [`RadioChoice`], [`CheckBoxMultipleChoice`]), its [`Button`]s,
-//!   conversion, validation, and the [`FeedbackPanel`] that shows the messages.
+//!   [`TextArea`], [`PasswordField`], [`CheckBox`], [`DropDownChoice`], [`RadioChoice`], [`CheckBoxMultipleChoice`]),
+//!   its [`Button`]s, conversion, validation, and the [`FeedbackPanel`] that shows the messages.
 //! - [`session`]: what a user's visit keeps across its pages, of the application's [`SessionData`] type, and the
 //!   [`SessionStore`]s it is kept in: [`MemorySessionStore`] and [`SealedSessionStore`]; login and logout (#28).
 //! - [`client_info`]: what the browser tells of itself, its time zone, languages and screen, a
