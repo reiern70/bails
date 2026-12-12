@@ -1055,14 +1055,29 @@ async fn a_field_is_checked_as_it_is_typed_keeping_the_focus_and_a_member_signs_
         "true"
     );
 
-    tab.run(
-        "byPath('form:username').value = 'ada_l'; byPath('form:email').value = 'ada@example.com'; \
-         byPath('form:repeat').value = 'ada@example.com'; byPath('form:terms').checked = true;",
-    )
-    .await;
+    // A password typed stays while the form is checked as the user types elsewhere, which the server never writes back.
+    tab.type_into(&by_path("form:password"), "correct horse").await;
+    tab.type_into(&by_path("form:repeat"), "correct horse").await;
+    tab.type_into(&by_path("form:email"), "ada@example.com").await;
+    tab.run("byPath('form:username').value = ''").await;
+    tab.type_into(&by_path("form:username"), "ada_l").await;
+    tab.wait_for("byPath('form:username_feedback')?.textContent === ''")
+        .await;
+    assert_eq!(
+        tab.eval::<String>("byPath('form:password').value").await,
+        "correct horse"
+    );
+    assert_eq!(
+        tab.eval::<String>("byPath('form:password').getAttribute('value')")
+            .await,
+        ""
+    );
+
+    tab.run("byPath('form:terms').checked = true;").await;
     tab.click(&by_path("form:sign_up")).await;
     tab.wait_for("byPath('members')?.textContent.includes('ada@example.com') === true")
         .await;
+    assert_eq!(tab.eval::<String>("byPath('form:password').value").await, "");
     assert!(browser.take_violations().is_empty());
 }
 
