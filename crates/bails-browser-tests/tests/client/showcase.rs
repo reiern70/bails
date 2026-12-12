@@ -931,10 +931,17 @@ async fn the_preview_takes_the_color_typed_and_its_grids_dialog_and_notification
         "byPath('preview:tabs:notifications_tab')?.checkVisibility() === true && {IDLE}"
     ))
     .await;
+    let in_preview = "[...byPath('preview:tabs:notifications_tab:stack')\
+                      .querySelectorAll('.antilia-notification:not(.antilia-notification-leaving)')]\
+                      .map((notification) => notification.dataset.type).join() === 'success,error,warning,info'";
+    tab.wait_for(in_preview).await;
     tab.click(&by_path("preview:tabs:notifications_tab:again")).await;
+    tab.wait_for(&format!("{in_preview} && {IDLE}")).await;
     for level in ["info", "warning", "error", "success"] {
         notified(&tab, level, &format!("--antilia-theme-{level} color")).await;
     }
+    tab.wait_for("document.querySelectorAll('.antilia-notification').length === 4")
+        .await;
 
     let primary = by_path("editor:form:properties:primary:value");
     tab.run(&format!("document.querySelector({primary:?}).value = ''"))
@@ -2452,6 +2459,30 @@ async fn the_states_of_the_unsaved_contract_ask_before_the_page_is_left_over_a_d
     assert!(browser.take_violations().is_empty());
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_window_the_launcher_opens_comes_in_front_active_over_the_windows_of_its_pane() {
+    let (_server, browser, tab) = page("/desktop").await;
+    let bean = desktop_window("bean");
+    tab.wait_for(&format!("!{bean}.hidden && {bean}.hasAttribute('data-active')"))
+        .await;
+    tab.click("[data-action=launcher]").await;
+    tab.click("[data-launcher] [data-kind=notes]").await;
+    let notes = desktop_window("notes-1");
+    tab.wait_for(&format!(
+        "{notes} !== null && !{notes}.hidden && {notes}.hasAttribute('data-active') && \
+         !{bean}.hasAttribute('data-active') && document.activeElement === {notes} && \
+         Number({notes}.getAttribute('data-z')) > Number({bean}.getAttribute('data-z')) && \
+         {}",
+        desktop_knows("Notes at 200, 40, 360 × 240 in Grids")
+    ))
+    .await;
+    tab.click(&in_window("notes-1", "[data-action=close]")).await;
+    tab.wait_for(&format!("{notes} === null && !{}", desktop_knows("Notes")))
+        .await;
+    assert!(browser.take_violations().is_empty());
+}
+
 /// The JavaScript expression of the window `key` of the desktop.
 fn desktop_window(key: &str) -> String {
     format!("document.getElementById('bails-desktop:{key}-window')")
@@ -3690,4 +3721,57 @@ async fn the_json_list_is_pictured_light_and_dark() {
     }
     assert_ne!(looks[0], looks[1], "the cards follow the theme");
     assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_breadcrumbs_show_their_hidden_crumbs_go_back_by_ajax_and_lead_to_the_site_pages() {
+    let (_server, _browser, tab) = page("/breadcrumbs").await;
+    let trail = "byPath('folder_view:folder_trail')";
+    let shown = format!(
+        "Array.from({trail}.querySelectorAll('.antilia-breadcrumb-item')).filter((item) => !item.hidden && \
+         item.getClientRects().length > 0).map((item) => item.textContent.trim())"
+    );
+    assert_eq!(
+        tab.eval::<Vec<String>>(&shown).await,
+        ["My drive", "…", "Projects", "widgets", "src"]
+    );
+    tab.click(".breadcrumbs-demo__view .antilia-breadcrumb-more-button")
+        .await;
+    tab.wait_for(&format!(
+        "document.activeElement === {trail}.querySelectorAll('.antilia-breadcrumb-link')[1]"
+    ))
+    .await;
+    assert_eq!(
+        tab.eval::<Vec<String>>(&shown).await,
+        ["My drive", "Documents", "Projects", "widgets", "src"]
+    );
+
+    tab.click(&by_path("folder_view:folder_trail:1")).await;
+    tab.wait_for("byPath('folder_view:folder_heading').textContent === 'Documents'")
+        .await;
+    tab.click(&by_path("folder_view:subfolders:invoices:open")).await;
+    tab.wait_for("byPath('folder_view:folder_heading').textContent === 'Invoices'")
+        .await;
+
+    tab.click(&by_path("settings:separators:arrow:choose")).await;
+    tab.wait_for("byPath('settings:settings_trail').classList.contains('antilia-breadcrumb-arrow')")
+        .await;
+    assert!(
+        tab.eval::<String>(
+            "getComputedStyle(document.querySelector('.antilia-breadcrumb-arrow .antilia-breadcrumb-item + \
+             .antilia-breadcrumb-item'), '::before').content"
+        )
+        .await
+        .starts_with("\"→\"")
+    );
+
+    tab.click(".breadcrumbs-demo__places a[href='/breadcrumbs?path=products']")
+        .await;
+    tab.wait_for("location.search === '?path=products' && byPath('site_heading')?.textContent === 'Products'")
+        .await;
+    started(&tab).await;
+    tab.click("[bails\\:path='site_trail'] a[href='/breadcrumbs']").await;
+    tab.wait_for("location.search === '' && byPath('site_heading')?.textContent === 'Home'")
+        .await;
 }

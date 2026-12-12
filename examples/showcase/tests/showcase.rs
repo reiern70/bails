@@ -181,6 +181,7 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
             "resizable",
             "tabs",
             "menus",
+            "breadcrumbs",
             "modal-dialog",
             "desktop",
             "theme-editor",
@@ -224,7 +225,7 @@ async fn the_home_page_lists_every_demo_by_category() {
         }
     }
     tester
-        .assert_text("demo_count", "33")
+        .assert_text("demo_count", "34")
         .assert_text("look_count", "4")
         .assert_text("theme_count", "12")
         .assert_contains("<span class=\"index__name\">Dropdown</span></a>")
@@ -2504,18 +2505,42 @@ async fn the_panels_open_a_dialog_and_the_notifications_come_in_each_level() {
     tester.assert_updated("preview:tabs:panels:dialog");
     assert!(open(&tester, "preview:tabs:panels:dialog"));
 
+    let stack = "preview:tabs:notifications_tab:stack";
+    let levels = |tester: &Tester| -> Vec<String> {
+        let html = tester
+            .element(&format!("{stack}:dismiss:incoming"))
+            .expect("the stack")
+            .html()
+            .to_owned();
+        html.split("<template")
+            .next()
+            .unwrap_or_default()
+            .split("data-type=\"")
+            .skip(1)
+            .filter_map(|rest| rest.split_once('"').map(|(level, _)| level.to_owned()))
+            .collect()
+    };
+    let written = ["success", "error", "warning", "info"];
+    assert_eq!(
+        levels(&tester),
+        written,
+        "the page writes the preview's own, the last on top"
+    );
     tester.click("preview:tabs:notifications_tab:again").await;
-    let told = shown(&tester);
-    let levels: Vec<&str> = told
-        .iter()
-        .filter_map(|shown| {
-            ["info", "warning", "error", "success"]
-                .into_iter()
-                .find(|level| shown.contains(&format!("--antilia-theme-{level} color")))
-        })
-        .collect();
-    assert_eq!(levels, ["info", "warning", "error", "success"], "{told:?}");
-    assert_eq!(told.len(), 4, "{told:?}");
+    tester.assert_updated(stack);
+    let prepended: Vec<_> = tester.prepended().into_iter().map(|call| call.name).collect();
+    assert_eq!(prepended, ["antilia.notifications.close-all"]);
+    assert_eq!(levels(&tester), written, "closed, and written again");
+    assert_eq!(
+        shown(&tester),
+        Vec::<String>::new(),
+        "in the preview, not where the page's go"
+    );
+    assert!(
+        !notifications(&tester).contains("color of the theme."),
+        "{}",
+        notifications(&tester)
+    );
 }
 
 async fn autocompletes() -> Tester {
@@ -6030,7 +6055,8 @@ async fn the_json_list_works_without_javascript() {
     tester.get(&more).await;
     tester.reload().await;
     assert_eq!(card_keys(&tester).len(), 48);
-    let first = card_keys(&tester)[0].clone();
+    // The last card: a user no test adds or deletes, as the first is where the `<b>Quill</b>` another test adds sorts (#687).
+    let first = card_keys(&tester).last().expect("a card").clone();
     let html = tester.html().to_owned();
     let edit = html
         .split(&format!("e=users:entries:{first}.action-65646974-"))
@@ -6047,4 +6073,58 @@ async fn the_json_list_works_without_javascript() {
     tester.reload().await;
     assert!(open(&tester, "edit_dialog"));
     tester.assert_contains("Selected user</legend>");
+}
+
+#[tokio::test]
+async fn the_breadcrumbs_lead_through_the_site_the_folders_and_a_long_trail() {
+    let mut tester = showcase();
+    tester.get("/breadcrumbs?path=products/computers").await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_text("site_heading", "Computers");
+    let site = tester
+        .element("site_trail")
+        .expect("the site's trail")
+        .html()
+        .to_owned();
+    assert!(
+        site.contains(r#"<a class="antilia-breadcrumb-link" href="/breadcrumbs?path=products">"#)
+            && site.contains(r#"<span class="antilia-breadcrumb-label">Computers</span></span></li></ol>"#),
+        "{site}"
+    );
+    tester.get("/breadcrumbs?path=products/nowhere").await;
+    tester.assert_text("site_heading", "Home");
+
+    let folders = tester
+        .element("folder_view:folder_trail")
+        .expect("the folders' trail")
+        .html()
+        .to_owned();
+    assert!(
+        folders.contains("Show the whole path (1 more)") && folders.contains("antilia-breadcrumb-slash"),
+        "{folders}"
+    );
+    tester.click("folder_view:subfolders:main:open").await;
+    tester
+        .assert_updated("folder_view")
+        .assert_text("folder_view:folder_heading", "main");
+    tester.click("folder_view:folder_trail:1").await;
+    tester.assert_text("folder_view:folder_heading", "Documents");
+
+    tester.assert_text("settings_status", "Choose a crumb.");
+    tester.click("settings:separators:arrow:choose").await;
+    tester.click("settings:counts:0:choose").await;
+    let trail = tester
+        .element("settings:settings_trail")
+        .expect("the settings' trail")
+        .html()
+        .to_owned();
+    assert!(
+        trail.contains("antilia-breadcrumb-arrow") && !trail.contains("antilia-breadcrumb-more"),
+        "{trail}"
+    );
+    tester.click("settings:settings_trail:3").await;
+    tester
+        .assert_updated("settings_status")
+        .assert_text("settings_status", "You chose widgets, via Ajax.");
 }

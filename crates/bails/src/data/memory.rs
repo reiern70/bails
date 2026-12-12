@@ -1,11 +1,11 @@
-//! Records held in memory (#155), for tests and examples: [`MemoryRecords`].
+//! Records held in memory (#155, #456), for tests and examples: [`MemoryCrud`].
 
 use std::cmp::Ordering;
 use std::fmt;
 use std::future::{Future, ready};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use super::{DataProvider, KeyOf, Query, Records, SortOrder, Versioned, Written};
+use super::{CrudProvider, DataProvider, IdOf, Identifiable, Query, Saved, SortOrder, Versioned, Written};
 use crate::{Error, ErrorKind, Keyed, PageContext, Result};
 
 /// Gives a new record its key, from the number of the insert.
@@ -20,22 +20,24 @@ type Compare<R> = dyn Fn(&R, &R) -> Ordering + Send + Sync;
 /// Whether the user of a request may see a record.
 type Sees<R> = dyn Fn(&R, &PageContext<'_>) -> bool + Send + Sync;
 
-/// [`Records`] held in memory, in the order they were inserted, for tests and examples: a clone shares them.
+/// Rows held in memory, in the order they were inserted, for tests and examples: a clone shares them.
 ///
-/// Built with [`MemoryRecords::builder`], which takes how a new record gets its key from the number of its insert,
+/// Built with [`MemoryCrud::builder`], which takes how a new record gets its key from the number of its insert,
 /// 1, 2, 3 and on; then what a filter keeps, if it keeps any out, and the keys the records are sorted by, each with
 /// its order. A sort by another key leaves the records in the order they were inserted, as do the ties of a sort. A
 /// record's version is 1 when it is inserted, and grows by one with each update.
 ///
-/// A scope ([`MemoryRecordsBuilder::scope`]) keeps every method to the records the user of the request may see, as
-/// [`Records`] say: the others are not there, and an insert or an update that would put a record out of it is refused
-/// with an error. Without one, every user sees every record.
+/// Of [`Identifiable`] records, it is a [`CrudProvider`]; of other [`Keyed`](crate::Keyed) rows, a [`DataProvider`].
+///
+/// A scope ([`MemoryCrudBuilder::scope`]) keeps every method to the records the user of the request may see, as a
+/// [`CrudProvider`] does: the others are not there, and a save that would put a record out of it is refused with an
+/// error. Without one, every user sees every record.
 ///
 /// ```
 /// use std::cmp::Ordering;
 ///
 /// use bails::Keyed;
-/// use bails::data::MemoryRecords;
+/// use bails::data::MemoryCrud;
 ///
 /// #[derive(Clone, Default)]
 /// struct Note {
@@ -51,7 +53,7 @@ type Sees<R> = dyn Fn(&R, &PageContext<'_>) -> bool + Send + Sync;
 ///     }
 /// }
 ///
-/// let notes: MemoryRecords<Note> = MemoryRecords::builder(|note: &mut Note, id| note.id = id)
+/// let notes: MemoryCrud<Note> = MemoryCrud::builder(|note: &mut Note, id| note.id = id)
 ///     .filter(|note: &Note, text: &String| note.text.contains(text.as_str()))
 ///     .sort("text", |a: &Note, b: &Note| a.text.cmp(&b.text))
 ///     .record(Note { text: "Buy bread".into(), ..Note::default() })
@@ -60,7 +62,7 @@ type Sees<R> = dyn Fn(&R, &PageContext<'_>) -> bool + Send + Sync;
 ///
 /// assert_eq!(notes.all().iter().map(|note| note.record.id).collect::<Vec<_>>(), [1, 2]);
 /// ```
-pub struct MemoryRecords<R, F = String> {
+pub struct MemoryCrud<R, F = String> {
     inner: Arc<Inner<R, F>>,
 }
 
@@ -85,8 +87,8 @@ struct Held<R> {
     versioned: Versioned<R>,
 }
 
-/// Builds [`MemoryRecords`]: see [`MemoryRecords::builder`].
-pub struct MemoryRecordsBuilder<R, F = String> {
+/// Builds [`MemoryCrud`]: see [`MemoryCrud::builder`].
+pub struct MemoryCrudBuilder<R, F = String> {
     assign: Box<Assign<R>>,
     filter: Option<Box<Keeps<R, F>>>,
     sorts: Vec<(String, Box<Compare<R>>)>,
@@ -94,11 +96,11 @@ pub struct MemoryRecordsBuilder<R, F = String> {
     records: Vec<R>,
 }
 
-impl<R, F> MemoryRecords<R, F> {
+impl<R, F> MemoryCrud<R, F> {
     /// A builder of records whose new ones get their key from `assign`, with the number of their insert, 1, 2, 3 and
     /// on: `|note: &mut Note, id| note.id = id`.
-    pub fn builder(assign: impl Fn(&mut R, u64) + Send + Sync + 'static) -> MemoryRecordsBuilder<R, F> {
-        MemoryRecordsBuilder {
+    pub fn builder(assign: impl Fn(&mut R, u64) + Send + Sync + 'static) -> MemoryCrudBuilder<R, F> {
+        MemoryCrudBuilder {
             assign: Box::new(assign),
             filter: None,
             sorts: Vec::new(),
@@ -122,14 +124,14 @@ impl<R, F> MemoryRecords<R, F> {
     }
 }
 
-impl<R: Clone, F> MemoryRecords<R, F> {
+impl<R: Clone, F> MemoryCrud<R, F> {
     /// Every record, with its version, in the order they were inserted, whoever may see them: for a test's checks.
     pub fn all(&self) -> Vec<Versioned<R>> {
         self.store().held.iter().map(|held| held.versioned.clone()).collect()
     }
 }
 
-impl<R, F> MemoryRecordsBuilder<R, F> {
+impl<R, F> MemoryCrudBuilder<R, F> {
     /// Keeps the records for which `keeps` is `true` with the filter of a query or a count; without it, a filter keeps
     /// every record.
     pub fn filter(mut self, keeps: impl Fn(&R, &F) -> bool + Send + Sync + 'static) -> Self {
@@ -170,7 +172,7 @@ impl<R, F> MemoryRecordsBuilder<R, F> {
     }
 
     /// The records.
-    pub fn build(self) -> MemoryRecords<R, F> {
+    pub fn build(self) -> MemoryCrud<R, F> {
         let mut store = Store {
             last: 0,
             held: Vec::with_capacity(self.records.len()),
@@ -178,7 +180,7 @@ impl<R, F> MemoryRecordsBuilder<R, F> {
         for record in self.records {
             store.insert(record, &*self.assign);
         }
-        MemoryRecords {
+        MemoryCrud {
             inner: Arc::new(Inner {
                 store: Mutex::new(store),
                 assign: self.assign,
@@ -203,7 +205,7 @@ impl<R> Store<R> {
     }
 }
 
-impl<R, F> Clone for MemoryRecords<R, F> {
+impl<R, F> Clone for MemoryCrud<R, F> {
     fn clone(&self) -> Self {
         Self {
             inner: Arc::clone(&self.inner),
@@ -211,10 +213,10 @@ impl<R, F> Clone for MemoryRecords<R, F> {
     }
 }
 
-impl<R, F> fmt::Debug for MemoryRecords<R, F> {
+impl<R, F> fmt::Debug for MemoryCrud<R, F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let sorts: Vec<&str> = self.inner.sorts.iter().map(|(key, _)| key.as_str()).collect();
-        f.debug_struct("MemoryRecords")
+        f.debug_struct("MemoryCrud")
             .field("records", &self.store().held.len())
             .field("sorts", &sorts)
             .field("scoped", &self.inner.scope.is_some())
@@ -222,9 +224,9 @@ impl<R, F> fmt::Debug for MemoryRecords<R, F> {
     }
 }
 
-impl<R, F> fmt::Debug for MemoryRecordsBuilder<R, F> {
+impl<R, F> fmt::Debug for MemoryCrudBuilder<R, F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("MemoryRecordsBuilder")
+        f.debug_struct("MemoryCrudBuilder")
             .field("records", &self.records.len())
             .finish_non_exhaustive()
     }
@@ -234,7 +236,7 @@ fn out_of_scope() -> Error {
     Error::new(ErrorKind::Forbidden, "the record would be out of what the user may see")
 }
 
-impl<R, F> DataProvider for MemoryRecords<R, F>
+impl<R, F> DataProvider for MemoryCrud<R, F>
 where
     R: Keyed + Clone + Send + Sync + 'static,
     F: Send + Sync + 'static,
@@ -277,7 +279,7 @@ where
         ready(Ok(rows))
     }
 
-    fn row(&self, key: &KeyOf<Self>, cx: &PageContext<'_>) -> impl Future<Output = Result<Option<R>>> + Send {
+    fn row(&self, key: &<R as Keyed>::Key, cx: &PageContext<'_>) -> impl Future<Output = Result<Option<R>>> + Send {
         let store = self.store();
         let row = store
             .held
@@ -289,72 +291,77 @@ where
     }
 }
 
-impl<R, F> Records for MemoryRecords<R, F>
+impl<R, F> MemoryCrud<R, F>
 where
-    R: Keyed + Clone + Send + Sync + 'static,
+    R: Identifiable + Clone + Send + Sync + 'static,
+{
+    /// Inserts `record`, with the key the builder's `assign` gives it.
+    fn insert(&self, record: &R, cx: &PageContext<'_>) -> Result<Saved<R::Id>> {
+        if !self.sees(record, cx) {
+            return Err(out_of_scope());
+        }
+        let mut store = self.store();
+        Ok(Saved::Inserted(store.insert(record.clone(), &*self.inner.assign).key()))
+    }
+
+    /// Writes `record` over the stored one with its `id`, when that is at `version`.
+    fn update(&self, id: &R::Id, version: Option<u64>, record: &R, cx: &PageContext<'_>) -> Result<Saved<R::Id>> {
+        let mut store = self.store();
+        let Some(held) = store
+            .held
+            .iter_mut()
+            .find(|held| held.versioned.record.id().as_ref() == Some(id) && self.sees(&held.versioned.record, cx))
+        else {
+            return Ok(Saved::Stale);
+        };
+        if Some(held.versioned.version) != version {
+            return Ok(Saved::Stale);
+        }
+        let mut record = record.clone();
+        // The record keeps its id.
+        (self.inner.assign)(&mut record, held.number);
+        if !self.sees(&record, cx) {
+            return Err(out_of_scope());
+        }
+        held.versioned = Versioned {
+            record,
+            version: held.versioned.version.wrapping_add(1),
+        };
+        Ok(Saved::Updated)
+    }
+}
+
+impl<R, F> CrudProvider for MemoryCrud<R, F>
+where
+    R: Identifiable + Clone + Send + Sync + 'static,
     F: Send + Sync + 'static,
 {
-    fn get(
-        &self,
-        key: &KeyOf<Self>,
-        cx: &PageContext<'_>,
-    ) -> impl Future<Output = Result<Option<Versioned<R>>>> + Send {
+    fn find(&self, id: &IdOf<Self>, cx: &PageContext<'_>) -> impl Future<Output = Result<Option<Versioned<R>>>> + Send {
         let store = self.store();
         let versioned = store
             .held
             .iter()
             .map(|held| &held.versioned)
-            .find(|versioned| versioned.record.key() == *key && self.sees(&versioned.record, cx))
+            .find(|versioned| versioned.record.id().as_ref() == Some(id) && self.sees(&versioned.record, cx))
             .cloned();
         ready(Ok(versioned))
     }
 
-    fn insert(&self, record: &R, cx: &PageContext<'_>) -> impl Future<Output = Result<KeyOf<Self>>> + Send {
-        let key = if self.sees(record, cx) {
-            let mut store = self.store();
-            Ok(store.insert(record.clone(), &*self.inner.assign).key())
-        } else {
-            Err(out_of_scope())
-        };
-        ready(key)
-    }
-
-    fn update(
+    fn save(
         &self,
-        key: &KeyOf<Self>,
-        version: u64,
         record: &R,
+        version: Option<u64>,
         cx: &PageContext<'_>,
-    ) -> impl Future<Output = Result<Written>> + Send {
-        let mut store = self.store();
-        let written = match store
-            .held
-            .iter_mut()
-            .find(|held| held.versioned.record.key() == *key && self.sees(&held.versioned.record, cx))
-        {
-            None => Ok(Written::Gone),
-            Some(held) if held.versioned.version != version => Ok(Written::Changed),
-            Some(held) => {
-                let mut record = record.clone();
-                // The record keeps its key, whatever key the one written has.
-                (self.inner.assign)(&mut record, held.number);
-                if self.sees(&record, cx) {
-                    held.versioned = Versioned {
-                        record,
-                        version: version.wrapping_add(1),
-                    };
-                    Ok(Written::Done)
-                } else {
-                    Err(out_of_scope())
-                }
-            }
-        };
-        ready(written)
+    ) -> impl Future<Output = Result<Saved<IdOf<Self>>>> + Send {
+        ready(match record.id() {
+            None => self.insert(record, cx),
+            Some(id) => self.update(&id, version, record, cx),
+        })
     }
 
     fn delete(
         &self,
-        key: &KeyOf<Self>,
+        id: &IdOf<Self>,
         version: u64,
         cx: &PageContext<'_>,
     ) -> impl Future<Output = Result<Written>> + Send {
@@ -362,7 +369,7 @@ where
         let found = store
             .held
             .iter()
-            .position(|held| held.versioned.record.key() == *key && self.sees(&held.versioned.record, cx));
+            .position(|held| held.versioned.record.id().as_ref() == Some(id) && self.sees(&held.versioned.record, cx));
         let written = match found {
             None => Written::Gone,
             Some(at) if store.held[at].versioned.version != version => Written::Changed,
@@ -388,11 +395,11 @@ mod tests {
         text: String,
     }
 
-    impl Keyed for Note {
-        type Key = u64;
+    impl Identifiable for Note {
+        type Id = u64;
 
-        fn key(&self) -> u64 {
-            self.id
+        fn id(&self) -> Option<u64> {
+            (self.id != 0).then_some(self.id)
         }
     }
 
@@ -409,8 +416,8 @@ mod tests {
     }
 
     /// Notes of two owners, those of the request's owner seen alone, searched by their text and sorted by it.
-    fn notes() -> MemoryRecords<Note> {
-        MemoryRecords::builder(|note: &mut Note, id| note.id = id)
+    fn notes() -> MemoryCrud<Note> {
+        MemoryCrud::builder(|note: &mut Note, id| note.id = id)
             .filter(|note: &Note, text: &String| note.text.contains(text.as_str()))
             .sort("text", |a: &Note, b: &Note| a.text.cmp(&b.text))
             .scope(|note: &Note, cx: &PageContext<'_>| {
@@ -475,18 +482,13 @@ mod tests {
     async fn a_record_is_inserted_with_a_key_of_its_own_at_version_1() {
         let notes = notes();
         as_owner(2, async |cx| {
-            let key = notes
-                .insert(
-                    &Note {
-                        id: 42,
-                        ..note(2, "kiwi")
-                    },
-                    cx,
-                )
-                .await
-                .unwrap();
-            assert_eq!(key, 6, "the key the records give it, not the one it had");
-            let versioned = notes.get(&6, cx).await.unwrap().unwrap();
+            let saved = notes.save(&note(2, "kiwi"), Some(7), cx).await.unwrap();
+            assert_eq!(
+                saved,
+                Saved::Inserted(6),
+                "the id the records give it, whatever the version"
+            );
+            let versioned = notes.find(&6, cx).await.unwrap().unwrap();
             assert_eq!(versioned.version, 1);
             assert_eq!(
                 versioned.record,
@@ -505,45 +507,46 @@ mod tests {
     async fn an_update_at_the_version_read_writes_and_changes_the_version() {
         let notes = notes();
         as_owner(1, async |cx| {
-            let read = notes.get(&2, cx).await.unwrap().unwrap();
+            let read = notes.find(&2, cx).await.unwrap().unwrap();
             assert_eq!(read.version, 1);
             let changed = Note {
-                id: 99,
                 text: "apricot".into(),
                 ..read.record.clone()
             };
             assert_eq!(
-                notes.update(&2, read.version, &changed, cx).await.unwrap(),
-                Written::Done
+                notes.save(&changed, Some(read.version), cx).await.unwrap(),
+                Saved::Updated
             );
-            let now = notes.get(&2, cx).await.unwrap().unwrap();
+            let now = notes.find(&2, cx).await.unwrap().unwrap();
             assert_eq!(now.version, 2);
-            assert_eq!(
-                now.record,
-                Note {
-                    id: 2,
-                    ..changed.clone()
-                },
-                "it keeps its key"
-            );
+            assert_eq!(now.record, changed.clone());
 
             assert_eq!(
-                notes.update(&2, read.version, &read.record, cx).await.unwrap(),
-                Written::Changed,
+                notes.save(&read.record, Some(read.version), cx).await.unwrap(),
+                Saved::Stale,
                 "a write at the version read before is refused"
             );
-            assert_eq!(notes.get(&2, cx).await.unwrap().unwrap(), now, "and writes nothing");
+            assert_eq!(notes.find(&2, cx).await.unwrap().unwrap(), now, "and writes nothing");
             assert_eq!(notes.delete(&2, read.version, cx).await.unwrap(), Written::Changed);
-            assert_eq!(notes.get(&2, cx).await.unwrap().unwrap(), now, "nor deletes");
+            assert_eq!(notes.find(&2, cx).await.unwrap().unwrap(), now, "nor deletes");
 
             assert_eq!(notes.delete(&2, now.version, cx).await.unwrap(), Written::Done);
-            assert_eq!(notes.get(&2, cx).await.unwrap(), None);
+            assert_eq!(notes.find(&2, cx).await.unwrap(), None);
             assert_eq!(
-                notes.update(&2, now.version, &now.record, cx).await.unwrap(),
-                Written::Gone
+                notes.save(&now.record, Some(now.version), cx).await.unwrap(),
+                Saved::Stale
             );
             assert_eq!(notes.delete(&2, now.version, cx).await.unwrap(), Written::Gone);
-            assert_eq!(notes.update(&77, 1, &now.record, cx).await.unwrap(), Written::Gone);
+            let other = Note {
+                id: 77,
+                ..now.record.clone()
+            };
+            assert_eq!(notes.save(&other, Some(1), cx).await.unwrap(), Saved::Stale);
+            assert_eq!(
+                notes.save(&other, None, cx).await.unwrap(),
+                Saved::Stale,
+                "an id without a version"
+            );
             assert_eq!(notes.count(&String::new(), cx).await.unwrap(), 3);
         })
         .await;
@@ -555,11 +558,21 @@ mod tests {
         let before = notes.all();
         as_owner(1, async |cx| {
             // Record 3 is owner 2's.
-            assert_eq!(notes.get(&3, cx).await.unwrap(), None);
+            assert_eq!(notes.find(&3, cx).await.unwrap(), None);
             assert_eq!(notes.row(&3, cx).await.unwrap(), None);
             assert_eq!(
-                notes.update(&3, 1, &note(1, "mine now"), cx).await.unwrap(),
-                Written::Gone,
+                notes
+                    .save(
+                        &Note {
+                            id: 3,
+                            ..note(1, "mine now")
+                        },
+                        Some(1),
+                        cx
+                    )
+                    .await
+                    .unwrap(),
+                Saved::Stale,
                 "the same answer as for a key no record has"
             );
             assert_eq!(notes.delete(&3, 1, cx).await.unwrap(), Written::Gone);
@@ -569,9 +582,19 @@ mod tests {
                 .unwrap();
             assert!(rows.is_empty());
 
-            let error = notes.insert(&note(2, "not mine"), cx).await.unwrap_err();
+            let error = notes.save(&note(2, "not mine"), None, cx).await.unwrap_err();
             assert_eq!(error.kind(), ErrorKind::Forbidden);
-            let error = notes.update(&1, 1, &note(2, "given away"), cx).await.unwrap_err();
+            let error = notes
+                .save(
+                    &Note {
+                        id: 1,
+                        ..note(2, "given away")
+                    },
+                    Some(1),
+                    cx,
+                )
+                .await
+                .unwrap_err();
             assert_eq!(error.kind(), ErrorKind::Forbidden, "nor moved out of it");
         })
         .await;
@@ -580,7 +603,7 @@ mod tests {
 
     #[tokio::test]
     async fn without_a_scope_every_user_sees_every_record() {
-        let notes: MemoryRecords<Note> = MemoryRecords::builder(|note: &mut Note, id| note.id = id)
+        let notes: MemoryCrud<Note> = MemoryCrud::builder(|note: &mut Note, id| note.id = id)
             .records([note(1, "pear"), note(2, "fig")])
             .build();
         let shared = notes.clone();

@@ -51,6 +51,8 @@ struct Notices {
     setup: Setup,
     name: String,
     saved: u32,
+    /// The notifications in the form show one of their own.
+    pinned: bool,
 }
 
 struct NoticesPage;
@@ -132,9 +134,24 @@ impl Page for NoticesPage {
                 cx.notify(Level::Info, "After.");
                 cx.close_notifications();
             }),
+            aimed: Link::new(|_: &mut Notices, cx| {
+                cx.info("Hello.");
+                cx.add("notifications");
+                cx.notify_in("order:inside", Notification::new(Level::Info, "Inside."));
+            }),
+            again: Link::new(|notices: &mut Notices, cx| {
+                notices.pinned = true;
+                cx.close_notifications();
+                cx.add("order:inside");
+            }),
             order: Form::new(notices_view::Order {
                 name: TextField::new(lens!(Notices => name)).required(),
-                inside: Notifications::new().feedback_within("save"),
+                inside: Notifications::new()
+                    .feedback_within("save")
+                    .showing(|notices: &Notices| {
+                        let pinned = Notification::new(Level::Warning, "Pinned.").title("Pin");
+                        notices.pinned.then_some(pinned).into_iter().collect()
+                    }),
                 save: Button::new(|notices: &mut Notices, cx| {
                     notices.saved += 1;
                     cx.success("Saved.");
@@ -714,6 +731,49 @@ async fn notifications_can_leave_out_the_feedback_of_a_component_and_of_what_is_
         [("info".to_owned(), "Hello &lt;b&gt;you&lt;/b&gt;.".to_owned())],
         "the messages of the others stay"
     );
+}
+
+#[tokio::test]
+async fn notifications_write_those_of_the_state_in_each_of_their_renders() {
+    let mut tester = notices(Setup::default()).await;
+    assert_eq!(written(&incoming(&tester, "order:inside")), []);
+
+    tester.click("again").await;
+    tester.assert_updated("order:inside");
+    let html = incoming(&tester, "order:inside");
+    assert_eq!(written(&html), [("warning".to_owned(), "Pinned.".to_owned())], "{html}");
+    assert!(html.contains("-title\">Pin</span>"), "{html}");
+    assert_eq!(
+        tester.prepended().first().map(|call| call.name.as_str()),
+        Some("antilia.notifications.close-all"),
+        "closed first, they show again"
+    );
+    assert_eq!(written(&incoming(&tester, "notifications")), []);
+
+    tester.reload().await;
+    assert_eq!(
+        written(&incoming(&tester, "order:inside")),
+        [("warning".to_owned(), "Pinned.".to_owned())],
+        "the page's render writes them too"
+    );
+}
+
+#[tokio::test]
+async fn a_handler_chooses_the_notifications_that_show_its_notification() {
+    let mut tester = notices(Setup::default()).await;
+    tester.click("aimed").await;
+    tester.assert_updated("order:inside").assert_updated("notifications");
+    assert_eq!(
+        written(&incoming(&tester, "order:inside")),
+        [("info".to_owned(), "Inside.".to_owned())],
+        "the server writes it in the Notifications chosen"
+    );
+    assert_eq!(
+        written(&incoming(&tester, "notifications")),
+        [("info".to_owned(), "Hello.".to_owned())],
+        "and in no other"
+    );
+    assert_eq!(shown(&tester), Vec::<Value>::new(), "no call shows it");
 }
 
 /// The states the server writes, each with a fixture of the contract, the page's setup and the link clicked first; the

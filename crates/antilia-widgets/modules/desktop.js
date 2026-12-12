@@ -197,9 +197,11 @@ const paneButton=target?.closest('.antilia-desktop-pane[data-pane]');if(paneButt
 if(event.key==='Delete'&&pane!==DEFAULT_PANE){event.preventDefault();removePane(desktop,pane);return;}}
 if(event.key==='Escape'&&desktop.hasAttribute('data-expanded')){event.preventDefault();expand(desktop,false);}}
 function unsaved(){return Array.from(document.querySelectorAll(DESKTOP)).flatMap(windowsOf).some((window)=>window.hasAttribute('data-asks')&&!window.hasAttribute('data-closed')&&modifiedIn(window));}
-function setUp(desktop){windowsOf(desktop).forEach(place);const actives=windowsOf(desktop).filter((window)=>window.hasAttribute('data-active'));if(actives.length>1){const front=actives.sort((one,other)=>(pixels(other,'data-z')??0)-(pixels(one,'data-z')??0))[0];raise(desktop,front);}
+function setUp(desktop){windowsOf(desktop).forEach(place);const actives=stacked(desktop).filter((window)=>window.hasAttribute('data-active'));if(actives.length>1){raise(desktop,actives[actives.length-1]);}
 refresh(desktop);}
-function scan(root){if(root instanceof HTMLElement){const desktop=root.matches(DESKTOP)?root:desktopOf(root);if(desktop){setUp(desktop);}}
+function focusLaunched(added){const focused=document.activeElement;if(windowOf(added)===added&&added.hasAttribute('data-launched')&&added.hasAttribute('data-active')
+&&(focused===null||focused===document.body)){added.focus({preventScroll:true});}}
+function scan(root){if(root instanceof HTMLElement){const desktop=root.matches(DESKTOP)?root:desktopOf(root);if(desktop){setUp(desktop);focusLaunched(root);}}
 root.querySelectorAll(DESKTOP).forEach(setUp);}
 function activateCall(id,key){const desktop=document.getElementById(String(id));if(!desktop?.matches(DESKTOP)){return;}
 const window=windowsOf(desktop).find((each)=>keyOf(each)===String(key));if(window){activate(desktop,window,true);}}

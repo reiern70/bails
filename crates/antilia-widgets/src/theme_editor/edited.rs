@@ -248,7 +248,7 @@ fn builtin_values(css: &str, class: &str) -> Option<Values> {
     Some(Values { dark, colors, shadow })
 }
 
-/// The built-in themes an edit starts from, each with its values: those whose values are colors.
+/// The built-in themes whose values the server reads, each with its values: those whose values are colors.
 static STARTS: LazyLock<Vec<(Theme, Values)>> = LazyLock::new(|| {
     let css = std::str::from_utf8(assets::THEMES_CSS.bytes()).unwrap_or_default();
     Theme::all()
@@ -261,7 +261,7 @@ static STARTS: LazyLock<Vec<(Theme, Values)>> = LazyLock::new(|| {
         .collect()
 });
 
-/// The values of the built-in theme `theme`, if an edit can start from it.
+/// The values of the built-in theme `theme`, if the server reads them.
 fn start_values(theme: &Theme) -> Option<&'static Values> {
     STARTS
         .iter()
@@ -269,9 +269,37 @@ fn start_values(theme: &Theme) -> Option<&'static Values> {
         .map(|(_, values)| values)
 }
 
-/// A theme of the application's own being edited, which the page keeps in its state: the built-in theme it started
-/// from, its name and its class, as [`Theme::custom`] takes them, whether it is dark, and the value of each
-/// [`Property`].
+/// The values of `theme`, and whether they are its own: those of [`Theme::DARK`] for a dark theme whose values the
+/// server does not read, and of [`Theme::DEFAULT`] for any other, until the browser's come.
+fn values_of(theme: &Theme) -> (Values, bool) {
+    if let Some(values) = start_values(theme) {
+        return (values.clone(), true);
+    }
+    let like = if theme.is_dark() == Some(true) {
+        Theme::DARK
+    } else {
+        Theme::DEFAULT
+    };
+    let values = start_values(&like).cloned().unwrap_or(Values {
+        dark: false,
+        colors: [Rgba::BLACK; COLORS],
+        shadow: Shadow::NONE,
+    });
+    (values, false)
+}
+
+/// The name, beside those of the [`Property`]s, of the darkness of a theme the browser computes: `color-scheme`.
+pub(crate) const SCHEME: &str = "color-scheme";
+
+/// A theme of the application's own being edited, which the page keeps in its state: the theme it started from, its
+/// name and its class, as [`Theme::custom`] takes them, whether it is dark, and the value of each [`Property`].
+///
+/// It starts from any theme. The server reads the values of Advanced Widgets' themes whose values are colors; those of
+/// [`Theme::BROWSER`], which is light or dark as the browser prefers, of [`Theme::BOOTSTRAP`] and
+/// [`Theme::BOOTSTRAP_DARK`], which take Bootstrap's, and of an application's own ([`Theme::custom`]) are what the
+/// browser computes for the page, which the [editor](super::ThemeEditor) reads there: until they come it
+/// [awaits the browser](Self::awaits_browser), with the values of [`Theme::DARK`] for a dark theme, else of
+/// [`Theme::DEFAULT`].
 ///
 /// Each value was read from the strict grammar of [colors](super::color) or of shadows and is kept as numbers, so
 /// what the editor writes, its [style sheet](Self::css), is made of the properties' names and those numbers alone.
@@ -285,6 +313,7 @@ pub struct EditedTheme {
     pub(crate) name: String,
     pub(crate) class: String,
     pub(crate) values: Values,
+    pub(crate) computing: bool,
 }
 
 /// The name and the class of an edited theme until the user gives others.
@@ -293,52 +322,55 @@ const DEFAULT_NAME: &str = "my-theme";
 impl Default for EditedTheme {
     /// [`Theme::DEFAULT`]'s colors, named and of the class `my-theme`.
     fn default() -> Self {
-        EditedTheme::starting(&Theme::DEFAULT).unwrap_or_else(|| EditedTheme {
-            start: Theme::DEFAULT,
-            name: DEFAULT_NAME.to_owned(),
-            class: DEFAULT_NAME.to_owned(),
-            values: Values {
-                dark: false,
-                colors: [Rgba::BLACK; COLORS],
-                shadow: Shadow::NONE,
-            },
-        })
+        EditedTheme::starting(&Theme::DEFAULT)
     }
 }
 
 impl EditedTheme {
-    /// The built-in themes an edit starts from: those of Advanced Widgets whose values are colors, all but
-    /// [`Theme::BOOTSTRAP`] and [`Theme::BOOTSTRAP_DARK`], which take theirs from Bootstrap's style sheet, and
-    /// [`Theme::BROWSER`], which is one of two.
-    pub fn starts() -> Vec<Theme> {
-        STARTS.iter().map(|(theme, _)| theme.clone()).collect()
-    }
-
-    /// An edit of `theme`'s colors, named and of the class `my-theme`; `None` for a theme it does not start from
-    /// ([`starts`](Self::starts)).
-    pub fn starting(theme: &Theme) -> Option<EditedTheme> {
-        Some(EditedTheme {
+    /// An edit of `theme`'s colors, named and of the class `my-theme`.
+    pub fn starting(theme: &Theme) -> EditedTheme {
+        let (values, own) = values_of(theme);
+        EditedTheme {
             start: theme.clone(),
             name: DEFAULT_NAME.to_owned(),
             class: DEFAULT_NAME.to_owned(),
-            values: start_values(theme)?.clone(),
-        })
-    }
-
-    /// Starts again from `theme`'s colors, keeping the name and the class; `false`, and nothing changed, for a theme
-    /// it does not start from.
-    pub fn restart(&mut self, theme: &Theme) -> bool {
-        match start_values(theme) {
-            Some(values) => {
-                self.start = theme.clone();
-                self.values = values.clone();
-                true
-            }
-            None => false,
+            values,
+            computing: !own,
         }
     }
 
-    /// The built-in theme it started from.
+    /// Starts again from `theme`'s colors, keeping the name and the class.
+    pub fn restart(&mut self, theme: &Theme) {
+        let (values, own) = values_of(theme);
+        self.start = theme.clone();
+        self.values = values;
+        self.computing = !own;
+    }
+
+    /// Whether its values wait for those the browser computes for the theme it started from, which the server does
+    /// not read.
+    pub fn awaits_browser(&self) -> bool {
+        self.computing
+    }
+
+    /// Takes the values the browser computed for the theme it started from, each by the name of its [`Property`], and
+    /// the darkness by [`SCHEME`], `dark` or `light`: those the grammar refuses, or that `computed` lacks, keep the
+    /// values it had.
+    pub(crate) fn computed<'a>(&mut self, computed: impl Fn(&str) -> Option<&'a str>) {
+        match computed(SCHEME) {
+            Some("dark") => self.values.dark = true,
+            Some("light") => self.values.dark = false,
+            _ => {}
+        }
+        for property in Property::ALL {
+            if let Some(value) = computed(property.name()) {
+                let _ = self.set(property, value);
+            }
+        }
+        self.computing = false;
+    }
+
+    /// The theme it started from.
     pub fn start(&self) -> &Theme {
         &self.start
     }
@@ -590,6 +622,7 @@ struct Compact {
     dark: bool,
     colors: [Rgba; COLORS],
     shadow: Shadow,
+    computing: bool,
 }
 
 /// How an edited theme is kept in a format a person reads, as JSON: its values as CSS, by their properties' names.
@@ -601,6 +634,8 @@ struct Readable {
     class: String,
     dark: bool,
     values: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    computing: bool,
 }
 
 impl Serialize for EditedTheme {
@@ -615,6 +650,7 @@ impl Serialize for EditedTheme {
                     .into_iter()
                     .map(|property| (property.name().to_owned(), self.value(property)))
                     .collect(),
+                computing: self.computing,
             }
             .serialize(serializer)
         } else {
@@ -625,22 +661,19 @@ impl Serialize for EditedTheme {
                 dark: self.values.dark,
                 colors: self.values.colors,
                 shadow: self.values.shadow.clone(),
+                computing: self.computing,
             }
             .serialize(serializer)
         }
     }
 }
 
-/// A theme it does not start from comes back as started from [`Theme::DEFAULT`], with its own values; a value the
-/// grammar refuses, an unknown property, or a name or a class that [`Theme::custom`] refuses is an error.
+/// A value the grammar refuses, an unknown property, or a name or a class that [`Theme::custom`] refuses is an error.
 impl<'de> Deserialize<'de> for EditedTheme {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let mut theme = EditedTheme::default();
-        let (start, name, class) = if deserializer.is_human_readable() {
+        let (mut theme, name, class) = if deserializer.is_human_readable() {
             let kept = Readable::deserialize(deserializer)?;
-            if start_values(&kept.start).is_some() {
-                theme.restart(&kept.start);
-            }
+            let mut theme = EditedTheme::starting(&kept.start);
             theme.values.dark = kept.dark;
             for (name, value) in &kept.values {
                 let property = Property::named(name)
@@ -649,20 +682,24 @@ impl<'de> Deserialize<'de> for EditedTheme {
                     .set(property, value)
                     .map_err(|error| de::Error::custom(format!("{name}: {error}")))?;
             }
-            (kept.start, kept.name, kept.class)
+            theme.computing = kept.computing;
+            (theme, kept.name, kept.class)
         } else {
             let kept = Compact::deserialize(deserializer)?;
-            theme.values = Values {
-                dark: kept.dark,
-                colors: kept.colors,
-                shadow: kept.shadow,
+            let theme = EditedTheme {
+                start: kept.start,
+                name: String::new(),
+                class: String::new(),
+                values: Values {
+                    dark: kept.dark,
+                    colors: kept.colors,
+                    shadow: kept.shadow,
+                },
+                computing: kept.computing,
             };
-            (kept.start, kept.name, kept.class)
+            (theme, kept.name, kept.class)
         };
         Theme::custom(&name, &class, theme.values.dark).map_err(de::Error::custom)?;
-        if start_values(&start).is_some() {
-            theme.start = start;
-        }
         theme.name = name;
         theme.class = class;
         Ok(theme)
@@ -674,11 +711,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_edit_starts_from_each_theme_whose_values_are_colors() {
-        let names: Vec<String> = EditedTheme::starts()
-            .iter()
-            .map(|theme| theme.name().to_owned())
-            .collect();
+    fn the_server_reads_the_values_of_each_theme_whose_values_are_colors() {
+        let names: Vec<String> = STARTS.iter().map(|(theme, _)| theme.name().to_owned()).collect();
         assert_eq!(
             names,
             [
@@ -695,8 +729,9 @@ mod tests {
             ]
         );
         let css = std::str::from_utf8(assets::THEMES_CSS.bytes()).unwrap();
-        for theme in EditedTheme::starts() {
-            let edited = EditedTheme::starting(&theme).unwrap();
+        for (theme, _) in STARTS.iter() {
+            let edited = EditedTheme::starting(theme);
+            assert!(!edited.awaits_browser(), "{}", theme.name());
             assert_eq!(edited.dark(), theme.is_dark().unwrap());
             // Each value reads back as the theme's own, number for number.
             let declared = block(css, &theme.class()).unwrap();
@@ -717,8 +752,61 @@ mod tests {
                 assert!(same, "{} {name}: {value} against {written}", theme.name());
             }
         }
-        assert!(EditedTheme::starting(&Theme::BOOTSTRAP).is_none());
-        assert!(EditedTheme::starting(&Theme::BROWSER).is_none());
+    }
+
+    #[test]
+    fn an_edit_starts_from_any_theme_and_takes_the_values_the_browser_computed_for_the_others() {
+        let teal = Theme::custom("teal", "demo-theme-teal", false).unwrap();
+        let night = Theme::custom("night", "app-night", true).unwrap();
+        let default = EditedTheme::default();
+        let dark = EditedTheme::starting(&Theme::DARK);
+        for theme in [
+            Theme::BROWSER,
+            Theme::BOOTSTRAP,
+            Theme::BOOTSTRAP_DARK,
+            teal.clone(),
+            night,
+        ] {
+            let edited = EditedTheme::starting(&theme);
+            assert!(edited.awaits_browser(), "{}", theme.name());
+            assert_eq!(edited.start(), &theme);
+            let like = if theme.is_dark() == Some(true) { &dark } else { &default };
+            assert_eq!(edited.values, like.values, "{}", theme.name());
+        }
+
+        let mut edited = EditedTheme::starting(&Theme::NAVY);
+        edited.set_name("ocean").unwrap();
+        edited.restart(&teal);
+        assert!(edited.awaits_browser());
+        assert_eq!((edited.name(), edited.start()), ("ocean", &teal));
+
+        let computed: BTreeMap<&str, &str> = [
+            ("color-scheme", "dark"),
+            ("primary", "#0d9488"),
+            ("veil", "rgba(15, 23, 42, 0.5)"),
+            ("shadow", "0 .125rem .25rem rgba(33, 37, 41, .075)"),
+            ("accent", "color(srgb 0.1 0.2 0.3)"),
+            ("text", ""),
+        ]
+        .into_iter()
+        .collect();
+        edited.computed(|name| computed.get(name).copied());
+        assert!(!edited.awaits_browser());
+        assert!(edited.dark());
+        assert_eq!(edited.value(Property::Primary), "#0d9488");
+        assert_eq!(edited.value(Property::Veil), "rgba(15, 23, 42, 0.5)");
+        assert_eq!(
+            edited.value(Property::Shadow),
+            "0 0.13rem 0.25rem rgba(33, 37, 41, 0.075)"
+        );
+        // What the grammar refuses, or the browser lacks, keeps the value it had.
+        assert_eq!(edited.color(Property::Accent), default.color(Property::Accent));
+        assert_eq!(edited.color(Property::Text), default.color(Property::Text));
+        assert_eq!(edited.color(Property::Muted), default.color(Property::Muted));
+
+        edited.restart(&Theme::NAVY);
+        assert!(!edited.awaits_browser());
+        assert_eq!(edited.values, EditedTheme::starting(&Theme::NAVY).values);
     }
 
     #[test]
@@ -776,7 +864,7 @@ mod tests {
 
     #[test]
     fn contrast_below_wcags_is_warned_of() {
-        let mut edited = EditedTheme::starting(&Theme::NAVY).unwrap();
+        let mut edited = EditedTheme::starting(&Theme::NAVY);
         assert_eq!(edited.contrast(), Vec::new(), "the built-in themes pass");
         edited.set(Property::Text, "#999999").unwrap();
         let warned: Vec<(Property, Property)> = edited
@@ -792,7 +880,7 @@ mod tests {
 
     #[test]
     fn it_is_kept_compact_in_a_pages_state_and_as_css_in_json() {
-        let mut edited = EditedTheme::starting(&Theme::DARK).unwrap();
+        let mut edited = EditedTheme::starting(&Theme::DARK);
         edited.set(Property::Veil, "rgb(0 0 0 / 40%)").unwrap();
         edited.set_name("night").unwrap();
 
@@ -814,5 +902,15 @@ mod tests {
         let mut class = json;
         class["class"] = "a b".into();
         assert!(serde_json::from_value::<EditedTheme>(class).is_err());
+
+        let bootstrap = EditedTheme::starting(&Theme::BOOTSTRAP_DARK);
+        let json = serde_json::to_value(&bootstrap).unwrap();
+        assert_eq!(
+            (&json["start"], &json["computing"]),
+            (&"bootstrap-dark".into(), &true.into())
+        );
+        assert_eq!(serde_json::from_value::<EditedTheme>(json).unwrap(), bootstrap);
+        let compact = postcard::to_allocvec(&bootstrap).unwrap();
+        assert_eq!(postcard::from_bytes::<EditedTheme>(&compact).unwrap(), bootstrap);
     }
 }

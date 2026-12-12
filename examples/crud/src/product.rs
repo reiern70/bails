@@ -3,9 +3,9 @@
 
 use std::fmt;
 
-use bails::Keyed;
+use bails::data::Identifiable;
 use bails_sqlx::Sqlite;
-use bails_sqlx::records::{SqlRecords, Table, TableRecord, Values};
+use bails_sqlx::records::{SqlCrud, Table, TableRecord, Values};
 use bails_sqlx::sqlx::sqlite::{SqlitePool, SqlitePoolOptions, SqliteRow};
 use bails_sqlx::sqlx::{self, FromRow, Row};
 use chrono::NaiveDate;
@@ -72,11 +72,11 @@ pub struct Product {
     pub added: Option<NaiveDate>,
 }
 
-impl Keyed for Product {
-    type Key = i64;
+impl Identifiable for Product {
+    type Id = i64;
 
-    fn key(&self) -> i64 {
-        self.id
+    fn id(&self) -> Option<i64> {
+        (self.id != 0).then_some(self.id)
     }
 }
 
@@ -117,7 +117,7 @@ impl TableRecord<sqlx::Sqlite> for Product {
     }
 }
 
-/// The table's schema: the key and the version, which [`SqlRecords`] keep, and the columns of a product, its price in
+/// The table's schema: the key and the version, which [`SqlCrud`] keep, and the columns of a product, its price in
 /// cents.
 pub const SCHEMA: &str = "CREATE TABLE product (
     id INTEGER PRIMARY KEY,
@@ -225,10 +225,10 @@ pub async fn database_with(catalogue: &[(&str, Category, i64, &str)]) -> SqliteP
 
 /// The products in the database of `pool`: written with their key and version, searched by name and category,
 /// sorted by name, price and the day they were added.
-pub type Products = SqlRecords<Sqlite, Product>;
+pub type Products = SqlCrud<Sqlite, Product>;
 
 /// The [`Products`] of the table `product` in the database of `pool`. Every user sees all of them; an application
-/// whose users see only some keeps them with [`SqlRecords::scope`].
+/// whose users see only some keeps them with [`SqlCrud::scope`].
 pub fn products(pool: SqlitePool) -> Products {
     let table = Table::new("product")
         .columns(["name", "price_cents", "category", "added"])
@@ -237,5 +237,5 @@ pub fn products(pool: SqlitePool) -> Products {
         .sort("price", "price_cents")
         .sort("category", "category")
         .sort("added", "added");
-    SqlRecords::new(pool, table)
+    SqlCrud::new(pool, table)
 }

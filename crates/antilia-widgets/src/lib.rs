@@ -252,6 +252,7 @@ macro_rules! assets {
 
 mod assets;
 pub mod autocomplete;
+pub mod breadcrumb;
 mod button;
 mod calendar;
 pub mod chips;
@@ -306,6 +307,7 @@ pub use autocomplete::{
     Autocomplete, AutocompleteAction, AutocompleteOptions, ChoiceItem, ChoiceProvider, FindAutocomplete,
     MultiAutocomplete, NoAction, OnAction, SearchAutocomplete,
 };
+pub use breadcrumb::{Breadcrumb, Crumb, Separator as BreadcrumbSeparator};
 pub use button::{Button, ButtonOptions, ButtonSize, ButtonVariant};
 pub use chips::{Chips, ChipsOptions, NoSuggestions};
 pub use clipboard::{Clipboard, ClipboardOptions, CopyOn, copying};
@@ -322,10 +324,10 @@ pub use icon::Icon;
 pub use infinite_list::InfiniteList;
 pub use look::{Aspect, Look, LookChoice, Part};
 pub use markdown_preview::MarkdownPreview;
-pub use menu::{Menu, MenuIcon, MenuItem};
+pub use menu::{Menu, MenuIcon, MenuItem, StateItem};
 pub use notifications::{Kind, Notification, Notifications, NotifyExt, Position};
 pub use page_loading_veil::PageLoadingVeil;
-pub use palette::{DisabledChoices, NoneDisabled, Palette, PaletteMatch, PaletteOptions};
+pub use palette::{DisabledChoices, NoneDisabled, Palette, PaletteMatch, PaletteMatcher, PaletteOptions};
 pub use popover::{Popover, PopoverDesign, PopoverOptions, PopoverPlacement, PopoverState, PopoverVariant};
 pub use progress_bar::{ProgressBar, ProgressOptions, progress_styles};
 pub use resizable::{Resizable, ResizableSize, ResizeAxis};

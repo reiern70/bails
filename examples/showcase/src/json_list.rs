@@ -170,7 +170,7 @@ impl JsonList {
             cx.add("users");
             self.show(id, cx);
         } else {
-            match records.save(draft.id, self.version, &draft) {
+            match records.update(draft.id, self.version, &draft) {
                 Written::Done => {
                     cx.info(text_with("grid-saved", &name));
                     repaint_entry(cx, "users", &draft.id);

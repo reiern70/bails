@@ -208,6 +208,11 @@ antilia-infinite-list-most = Se muestran los primeros { $shown } de { $count }
 antilia-infinite-list-empty = Nada que mostrar
 antilia-infinite-list-more = Mostrar más
 
+## The breadcrumb (#117): its name, and the button showing the crumbs hidden.
+
+antilia-breadcrumb-label = Ruta de navegación
+antilia-breadcrumb-more = Mostrar toda la ruta ({ $count } más)
+
 ## The resizable elements (#417): the handle.
 
 antilia-resizable-handle = Cambiar el tamaño
@@ -321,6 +326,8 @@ antilia-theme-editor-css = La hoja de estilo de su tema
 antilia-theme-editor-rust = Su tema en Rust
 antilia-theme-editor-download-css = Descargar el CSS
 antilia-theme-editor-download-rust = Descargar el Rust
+antilia-theme-editor-copy-css = Copiar el CSS
+antilia-theme-editor-copy-rust = Copiar el Rust
 antilia-theme-editor-contrast = { $foreground } sobre { $background } tiene un contraste de { $ratio }:1, menos que el { $needed }:1 que pide WCAG.
 antilia-theme-editor-contrast-fine = Todo texto tiene el contraste que pide WCAG.
 antilia-theme-editor-empty = Escriba un valor.

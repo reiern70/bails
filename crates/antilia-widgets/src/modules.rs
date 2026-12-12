@@ -12,6 +12,13 @@ pub(crate) static AUTOCOMPLETE_JS: Asset = Asset::new(
     include_bytes!("../modules/autocomplete.js"),
 );
 
+/// `modules/breadcrumb.js`: the button of a collapsed trail, which shows the crumbs hidden.
+pub(crate) static BREADCRUMB_JS: Asset = Asset::new(
+    "widgets/modules/breadcrumb.js",
+    "text/javascript; charset=utf-8",
+    include_bytes!("../modules/breadcrumb.js"),
+);
+
 /// `modules/button.js`: busy buttons ignore clicks, and one of `data-antilia-busy="call"` is busy while it calls.
 pub(crate) static BUTTON_JS: Asset = Asset::new(
     "widgets/modules/button.js",
@@ -192,6 +199,14 @@ pub(crate) static RESIZABLE_JS: Asset = Asset::new(
     include_bytes!("../modules/resizable.js"),
 );
 
+/// `modules/theme-editor.js`: the values the browser computes for the theme a theme editor starts from, when the
+/// server does not read them, sent to the editor (#479).
+pub(crate) static THEME_EDITOR_JS: Asset = Asset::new(
+    "widgets/modules/theme-editor.js",
+    "text/javascript; charset=utf-8",
+    include_bytes!("../modules/theme-editor.js"),
+);
+
 /// `modules/tree-grid.js`: the tree grids' toggles and selection by Ajax, their keys, and the indent of their rows.
 pub(crate) static TREE_GRID_JS: Asset = Asset::new(
     "widgets/modules/tree-grid.js",
@@ -202,6 +217,7 @@ pub(crate) static TREE_GRID_JS: Asset = Asset::new(
 /// All of them.
 pub(crate) static ALL: &[&Asset] = &[
     &AUTOCOMPLETE_JS,
+    &BREADCRUMB_JS,
     &BUTTON_JS,
     &CLIPBOARD_JS,
     &CODE_EDITOR_JS,
@@ -224,6 +240,7 @@ pub(crate) static ALL: &[&Asset] = &[
     &RICH_TEXT_EDITOR_JS,
     &SCROLLBAR_JS,
     &TABS_JS,
+    &THEME_EDITOR_JS,
     &TREE_GRID_JS,
     &UPLOADER_JS,
 ];

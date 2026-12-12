@@ -4,8 +4,9 @@
 //! underlines what matches; the next page of a list scrolled to its end; and the page without scripts, where the
 //! `<select multiple>` is the field.
 
-use antilia_widgets::{Palette, PaletteMatch, WidgetTextsExt, WidgetsExt};
+use antilia_widgets::{Palette, PaletteMatch, PaletteMatcher, WidgetTextsExt, WidgetsExt};
 use axum::Router;
+use bails::asset::Asset;
 use bails::{
     App, Button, Component, ComponentExt, Form, Label, Mode, Page, PageContext, Result, Texts, lens, template,
 };
@@ -21,6 +22,7 @@ struct Choices {
     colors: Vec<String>,
     columns: Vec<String>,
     countries: Vec<String>,
+    initials: Vec<String>,
     /// What happened last.
     said: String,
 }
@@ -52,6 +54,28 @@ fn countries(_: &Choices) -> Vec<String> {
     .map(str::to_owned)
     .to_vec()
 }
+
+/// A matcher of the page's own: each letter typed, in its order, the initial of a word of the label.
+static INITIALS_JS: Asset = Asset::new(
+    "tests/palette-initials.js",
+    "text/javascript; charset=utf-8",
+    br#"const initials = (label, text) => {
+    const typed = text.replace(/\s+/g, "").toLowerCase();
+    const ranges = [];
+    let next = 0;
+    for (const word of label.matchAll(/\S+/g)) {
+        if (next < typed.length && word[0][0].toLowerCase() === typed[next]) {
+            ranges.push([word.index, word.index + 1]);
+            next += 1;
+        }
+    }
+    return typed.length > 0 && next === typed.length ? ranges : null;
+};
+window.antiliaPaletteMatchers ??= new Map();
+window.antiliaPaletteMatchers.set("initials", initials);
+document.dispatchEvent(new Event("antilia-palette-matchers"));
+"#,
+);
 
 struct PalettePage;
 
@@ -89,6 +113,8 @@ impl Page for PalettePage {
                     options.matches = PaletteMatch::Words;
                     options.page_size = Some(4);
                 }),
+                initials: Palette::new(lens!(Choices => initials), countries)
+                    .matcher(PaletteMatcher::new("initials", &INITIALS_JS)),
                 send: Button::new(|choices: &mut Choices, _| {
                     choices.said = format!(
                         "sent {} / {} / {}",
@@ -111,6 +137,7 @@ async fn serve() -> Server {
         .expect("the texts read");
     let app = App::builder()
         .mount::<PalettePage>("/palette")
+        .asset(&INITIALS_JS)
         .widgets()
         .texts(texts)
         .mode(Mode::Development)
@@ -321,6 +348,32 @@ async fn the_filter_underlines_what_matches_and_a_list_draws_its_next_page_at_it
         ))
         .await,
         ["S", "Ge"]
+    );
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_matcher_of_ones_own_filters_and_underlines_what_it_matched() {
+    let (_server, browser, tab) = page().await;
+
+    tab.click(&format!("{} .antilia-palette-filter", by_id("bails-form:initials")))
+        .await;
+    tab.type_text("sa").await;
+    tab.wait_for(&format!(
+        "document.getElementById({:?}).querySelectorAll('.antilia-palette-item:not([hidden])').length === 1",
+        list("form:initials", "available")
+    ))
+    .await;
+    assert_eq!(rows(&tab, "form:initials", "available").await, ["South Africa"]);
+    assert_eq!(
+        tab.eval::<Vec<String>>(&format!(
+            "[...document.getElementById({:?}).querySelectorAll('.antilia-palette-match')]\
+             .map((match) => match.textContent)",
+            list("form:initials", "available")
+        ))
+        .await,
+        ["S", "A"]
     );
     browser.close().await;
 }

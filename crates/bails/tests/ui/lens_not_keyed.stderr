@@ -4,9 +4,10 @@ error[E0277]: the trait bound `Line: Keyed` is not satisfied
 13 |     let _ = lens!(Order => lines[1].quantity);
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
    |
-help: the trait `Keyed` is not implemented for `Line`
+help: the trait `Identifiable` is not implemented for `Line`
   --> tests/ui/lens_not_keyed.rs:3:1
    |
  3 | struct Line {
    | ^^^^^^^^^^^
+   = note: required for `Line` to implement `Keyed`
    = note: this error originates in the macro `lens` (in Nightly builds, run with -Z macro-backtrace for more info)

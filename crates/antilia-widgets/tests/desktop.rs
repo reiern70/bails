@@ -406,6 +406,8 @@ async fn the_launcher_opens_windows_into_the_desktop_and_closing_them_takes_them
             r#"data-window="note-1""#,
             r#"data-width="300" data-height="200""#,
             r#"data-pane="1""#,
+            r#"data-z="4""#,
+            "data-active",
             "data-launched",
             "data-closable",
             ">A note</span>",
@@ -468,6 +470,7 @@ async fn a_handler_brings_a_window_to_the_front_and_updates_one() {
     tester.reload().await;
     let help = written(&tester, "desktop:help");
     assert!(!help.contains(" hidden") && help.contains("data-active"), "{help}");
+    has(&help, &[r#"data-z="3""#]);
     tester.fire("again", "click").await;
     tester.assert_updated("desktop:users");
     let answer = tester.ajax_answer().expect("an Ajax answer");

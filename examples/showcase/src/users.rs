@@ -4,8 +4,8 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use antilia_widgets::table::{ExportValue, Footer};
-use bails::data::{DataProvider, KeyOf, Query, Records, Sort, SortOrder, Versioned, Written};
-use bails::{Args, Error, ErrorKind, Keyed, PageContext, Result};
+use bails::data::{CrudProvider, DataProvider, Identifiable, Query, Saved, Sort, SortOrder, Versioned, Written};
+use bails::{Args, Error, ErrorKind, PageContext, Result};
 use chrono::{DateTime, Datelike, NaiveDate};
 use serde_json::{Value, json};
 
@@ -178,11 +178,11 @@ impl User {
     }
 }
 
-impl Keyed for User {
-    type Key = u32;
+impl Identifiable for User {
+    type Id = u32;
 
-    fn key(&self) -> u32 {
-        self.id
+    fn id(&self) -> Option<u32> {
+        (self.id != 0).then_some(self.id)
     }
 }
 
@@ -355,7 +355,7 @@ impl UserRecords {
     }
 
     /// Writes `user` over the user `id` at `version`.
-    pub fn save(&self, id: u32, version: u64, user: &User) -> Written {
+    pub fn update(&self, id: u32, version: u64, user: &User) -> Written {
         let mut store = self.store();
         let Some(held) = store.held.iter_mut().find(|versioned| versioned.record.id == id) else {
             return Written::Gone;
@@ -428,22 +428,27 @@ impl DataProvider for UserRecords {
     }
 }
 
-impl Records for UserRecords {
-    async fn get(&self, key: &KeyOf<Self>, _cx: &PageContext<'_>) -> Result<Option<Versioned<User>>> {
-        Ok(self.read(*key))
+impl CrudProvider for UserRecords {
+    async fn find(&self, id: &u32, _cx: &PageContext<'_>) -> Result<Option<Versioned<User>>> {
+        Ok(self.read(*id))
     }
 
-    async fn insert(&self, user: &User, _cx: &PageContext<'_>) -> Result<u32> {
-        self.add(user)
-            .ok_or_else(|| Error::new(ErrorKind::TooLarge, "the grids hold no more users"))
+    async fn save(&self, user: &User, version: Option<u64>, _cx: &PageContext<'_>) -> Result<Saved<u32>> {
+        match (user.id(), version) {
+            (None, _) => self
+                .add(user)
+                .map(Saved::Inserted)
+                .ok_or_else(|| Error::new(ErrorKind::TooLarge, "the grids hold no more users")),
+            (Some(id), Some(version)) => Ok(match self.update(id, version, user) {
+                Written::Done => Saved::Updated,
+                Written::Changed | Written::Gone => Saved::Stale,
+            }),
+            (Some(_), None) => Ok(Saved::Stale),
+        }
     }
 
-    async fn update(&self, key: &u32, version: u64, user: &User, _cx: &PageContext<'_>) -> Result<Written> {
-        Ok(self.save(*key, version, user))
-    }
-
-    async fn delete(&self, key: &u32, version: u64, _cx: &PageContext<'_>) -> Result<Written> {
-        Ok(self.remove(*key, version))
+    async fn delete(&self, id: &u32, version: u64, _cx: &PageContext<'_>) -> Result<Written> {
+        Ok(self.remove(*id, version))
     }
 }
 

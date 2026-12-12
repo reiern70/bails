@@ -146,6 +146,13 @@
 	min-width: 0;
 }
 
+/* a file's download and its copy, side by side */
+.antilia-theme-editor-file-buttons {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.4em;
+}
+
 .theme-editor-output-css {
 	display: flex;
 	flex-direction: column;
