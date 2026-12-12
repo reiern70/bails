@@ -28,6 +28,8 @@ site-bar = { path = "examples/site-bar" }
 actix-http = { version = "3", default-features = false, features = ["ws"] }
 actix-web = { version = "4", default-features = false }
 actix-ws = "0.4"
+# AWS Lambda behind API Gateway or a function URL (#683), without its default tracing setup.
+lambda_http = { version = "1", default-features = false, features = ["apigw_http", "apigw_rest"] }
 axum = "0.8"
 # The Rocket adapter (#682).
 rocket = { version = "0.5", default-features = false }
