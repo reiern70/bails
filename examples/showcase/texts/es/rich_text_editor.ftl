@@ -10,6 +10,7 @@ bubble-menu = Menú sobre la selección
 read-only = Solo lectura
 count = Contar las palabras
 highlight = Resaltar el código
+keys = Teclas, una función propia de la página
 upload-dialog = Diálogo de subida
 delete-at-once = Borrar al momento
 uploads-note = Las imágenes suben hasta 2 MB y 2400 × 2400 píxeles, cinco a la vez, las mayores reducidas si lo pide, y pueden guardarse de forma permanente; los archivos se adjuntan hasta 5 MB, cinco a la vez. Se guardan un día, diez de cada tipo, y solo usted los ve.

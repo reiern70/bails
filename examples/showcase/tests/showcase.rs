@@ -5469,6 +5469,66 @@ async fn the_rich_text_editors_options_are_chosen_above_it() {
 }
 
 #[tokio::test]
+async fn the_rich_text_editor_page_adds_the_keys_and_hears_the_outline_features_of_its_own() {
+    let mut tester = showcase();
+    tester.start::<RichTextEditorPage>(()).await;
+    let editor = editor_html(&tester, ARTICLE_EDITOR);
+    assert!(
+        editor.contains(r#""extensions":["outline"]"#) && !editor.contains(r#"data-tool="kbd""#),
+        "{editor}"
+    );
+    tester.assert_text(
+        "cases:article_case:outline",
+        "Change the headings of the article: the server hears of its outline.",
+    );
+    tester
+        .fire_with("cases:article_case:controls:keys", "change", &[("keys", "on")])
+        .await;
+    let editor = editor_html(&tester, ARTICLE_EDITOR);
+    assert!(
+        editor.contains(r#""extensions":["kbd","outline"]"#)
+            && editor.contains(r#"data-extension="" data-tool="kbd" title="Keyboard key""#),
+        "{editor}"
+    );
+    tester
+        .fire_with(
+            ARTICLE_EDITOR,
+            "rich-text-change",
+            &[("text", "<h2>Keys</h2><p>Press <kbd>Ctrl</kbd></p>")],
+        )
+        .await;
+    tester
+        .fire_with(
+            ARTICLE_EDITOR,
+            "rich-text-extension",
+            &[("name", "outline"), ("value", r#"{"headings":["Keys","Shortcuts"]}"#)],
+        )
+        .await;
+    tester.assert_text(
+        "cases:article_case:outline",
+        "The outline the server heard: Keys · Shortcuts.",
+    );
+    tester
+        .fire_with(
+            ARTICLE_EDITOR,
+            "rich-text-extension",
+            &[("name", "outline"), ("value", r#"{"headings":[]}"#)],
+        )
+        .await;
+    tester.assert_text(
+        "cases:article_case:outline",
+        "The server heard the article has no headings.",
+    );
+    tester.fire(ARTICLE_EDITOR, "rich-text-save").await;
+    let saved = tester
+        .element("cases:article_case:saved:view")
+        .expect("the view")
+        .html()
+        .to_owned();
+    assert!(saved.contains("<p>Press <kbd>Ctrl</kbd></p>"), "{saved}");
+}
+
+#[tokio::test]
 async fn the_rich_text_editor_page_cleans_html_from_anywhere_silently_telling_or_refusing() {
     let mut tester = showcase();
     tester.start::<RichTextEditorPage>(()).await;

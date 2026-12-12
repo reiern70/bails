@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use antilia_widgets::rich_text::{
     CleaningReport, RichTextBackground, RichTextCleaning, RichTextColor, RichTextDeletion, RichTextEditor,
-    RichTextEditorOptions, RichTextFeature, RichTextFormat, RichTextMention, RichTextPolicy, RichTextProofreader,
-    RichTextState, RichTextTool, RichTextUploadOptions, RichTextView,
+    RichTextEditorOptions, RichTextExtension, RichTextFeature, RichTextFormat, RichTextMention, RichTextPolicy,
+    RichTextProofreader, RichTextState, RichTextTool, RichTextUploadOptions, RichTextView,
 };
 use antilia_widgets::{Dropdown, MarkdownPreview, MultiDropdown, NotifyExt, ResizableSize, Tabs};
 use bails::form::Level;
@@ -186,6 +186,12 @@ pub struct RichTextDemo {
     pub upload_dialog: bool,
     /// Whether the images and the files taken out of the article are deleted at once, not once it is saved.
     pub delete_at_once: bool,
+    /// Whether the article has the keys of the keyboard, a feature of the page's own.
+    #[serde(default)]
+    pub keys: bool,
+    /// The headings of the article the server heard last, by the event of the page's own; none before.
+    #[serde(default)]
+    pub outline: Option<Vec<String>>,
     /// The article's text.
     pub text: String,
     /// What its editor shows.
@@ -394,6 +400,11 @@ impl RichTextDemo {
             read_only: self.read_only,
             count: self.count,
             highlight_code: self.highlight,
+            extensions: if self.keys {
+                vec![keys(), outline()]
+            } else {
+                vec![outline()]
+            },
             uploads: RichTextUploadOptions {
                 image_max_size: IMAGE_MAX_SIZE,
                 image_max_dimensions: Some(IMAGE_MAX_DIMENSIONS),
@@ -511,6 +522,18 @@ impl RichTextDemo {
             Some(Heard::Resize(size)) => {
                 text_with("rich-text-heard-resize", &Args::new().with("size", size_given(*size)))
             }
+        }
+    }
+
+    /// The outline of the article the server heard last, in words.
+    fn outline_heard(&self) -> String {
+        match &self.outline {
+            None => text("rich-text-outline-start"),
+            Some(headings) if headings.is_empty() => text("rich-text-outline-none"),
+            Some(headings) => text_with(
+                "rich-text-outline-heard",
+                &Args::new().with("headings", headings.join(" · ")),
+            ),
         }
     }
 
@@ -711,6 +734,56 @@ fn removed(cx: &mut EventContext<'_>, report: &CleaningReport) {
 }
 
 /// Tells what the editor's schema dropped of what the user pasted.
+/// The event of the page's own telling the headings of the article.
+const OUTLINE_EVENT: &str = "outline";
+
+/// The most headings of the outline the page hears.
+const MOST_HEADINGS: usize = 50;
+
+/// The most characters of a heading of the outline.
+const MOST_HEADING: usize = 200;
+
+/// The path of the outline the server heard.
+const OUTLINE: &str = "cases:article_case:outline";
+
+/// The icon of the tool of the keys: a key.
+const KEY_ICON: &str =
+    r#"<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>"#;
+
+/// The keys of the keyboard, `<kbd>`, a feature of the page's own, which its script `rich_text_editor.js` registers
+/// with its tool and Ctrl+Shift+K.
+fn keys() -> RichTextExtension {
+    RichTextExtension::new("kbd")
+        .elements(&["kbd"])
+        .tool("rich-text-kbd", KEY_ICON)
+}
+
+/// The outline, a feature of the page's own writing no HTML, whose script tells the server the headings as they
+/// change.
+fn outline() -> RichTextExtension {
+    RichTextExtension::new("outline")
+}
+
+/// The headings the page's script sent, `{"headings": ["…"]}`, kept if within their caps.
+fn outline_heard(state: &mut RichTextDemo, cx: &mut EventContext<'_>, value: &serde_json::Value) {
+    let Some(sent) = value.get("headings").and_then(serde_json::Value::as_array) else {
+        return;
+    };
+    let headings: Option<Vec<String>> = sent
+        .iter()
+        .map(|heading| {
+            heading
+                .as_str()
+                .filter(|text| text.chars().count() <= MOST_HEADING)
+                .map(str::to_owned)
+        })
+        .collect();
+    if let Some(headings) = headings.filter(|headings| headings.len() <= MOST_HEADINGS) {
+        state.outline = Some(headings);
+        cx.add(OUTLINE);
+    }
+}
+
 fn paste_lost(_state: &mut RichTextDemo, cx: &mut EventContext<'_>, report: &CleaningReport) {
     cx.notify(
         Level::Warning,
@@ -779,7 +852,11 @@ impl Page for RichTextEditorPage {
     }
 
     fn build(state: &RichTextDemo) -> Box<dyn Component<RichTextDemo>> {
-        let policy = state.options().policy();
+        let policy = RichTextEditorOptions {
+            extensions: vec![keys(), outline()],
+            ..state.options()
+        }
+        .policy();
         Box::new(RichTextEditorView {
             layout: demo(state.frame.notifications, Demo::shown_by("rich_text_editor.rs")),
             cases: Tabs::new("case", bails::lens!(RichTextDemo => case))
@@ -822,6 +899,7 @@ impl Page for RichTextEditorPage {
                             count: CheckBox::new(bails::lens!(RichTextDemo => count)).on_update("change", chosen),
                             highlight: CheckBox::new(bails::lens!(RichTextDemo => highlight))
                                 .on_update("change", chosen),
+                            keys: CheckBox::new(bails::lens!(RichTextDemo => keys)).on_update("change", chosen),
                             upload_dialog: CheckBox::new(bails::lens!(RichTextDemo => upload_dialog))
                                 .on_update("change", chosen),
                             delete_at_once: CheckBox::new(bails::lens!(RichTextDemo => delete_at_once))
@@ -862,12 +940,14 @@ impl Page for RichTextEditorPage {
                                 hear(state, Heard::Blur(state.focused, now), cx);
                             })
                             .on_paste_cleaned(paste_lost)
+                            .on_extension_event(OUTLINE_EVENT, outline_heard)
                             .on_save(save),
                             save: Button::new(save),
                             heard: Label::new(RichTextDemo::heard).with_markup_id(),
                         })
                         .with_markup_id(),
                         known: Label::new(RichTextDemo::known).with_markup_id(),
+                        outline: Label::new(RichTextDemo::outline_heard).with_markup_id(),
                         saved: Container::new(rich_text_editor_view::cases::article_case::Saved {
                             view: RichTextView::new(|state: &RichTextDemo| state.saved.clone(), policy.clone())
                                 .highlighted(),

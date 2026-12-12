@@ -3,7 +3,7 @@
 //! JavaScript.
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 
@@ -22,8 +22,8 @@ use super::writing::{SentIssue, SentSuggestion};
 use super::{
     CleaningReport, HtmlSanitizer, MOST_PROOFREAD_CHARACTERS, MOST_PROOFREAD_TEXTS, MOST_SUGGEST_QUERY,
     MOST_SUGGESTIONS, MarkdownPolicy, MarkdownSanitizer, RichTextAttachmentFormat, RichTextBackground, RichTextColor,
-    RichTextFeature, RichTextFiles, RichTextFormat, RichTextImageDimensions, RichTextImageType, RichTextPolicy,
-    RichTextProofreader, RichTextSuggester, RichTextSuggestionInsert, RichTextUploads,
+    RichTextExtension, RichTextFeature, RichTextFiles, RichTextFormat, RichTextImageDimensions, RichTextImageType,
+    RichTextPolicy, RichTextProofreader, RichTextSuggester, RichTextSuggestionInsert, RichTextUploads,
 };
 use crate::resizable::{self, Bounds, RESIZE_EVENT};
 use crate::{ResizableSize, ResizeAxis, assets, modules, scrollbar};
@@ -57,6 +57,13 @@ pub const PASTE_CLEANED_EVENT: &str = "rich-text-paste-cleaned";
 
 /// The most bytes of what a paste lost the browser sends.
 const MOST_LOST: usize = 4096;
+
+/// The event a feature of the page's own fires, [`RichTextEditor::on_extension_event`]: the name of its event, and
+/// its value as JSON.
+pub const EXTENSION_EVENT: &str = "rich-text-extension";
+
+/// The most bytes of the JSON of the value of an event of the page's own.
+pub const MOST_EXTENSION_VALUE: usize = 16 * 1024;
 
 /// The text of the error of a text refused, with `names`, what the cleaning would take away.
 pub const REJECTED_TEXT: &str = "antilia-rich-text-editor-rejected";
@@ -437,6 +444,9 @@ pub struct RichTextEditorOptions {
     /// `language-java`: empty for no menu, the tool then making a block without a language; `None` for those
     /// highlighted while [`highlight_code`](Self::highlight_code), else none, as by default.
     pub code_languages: Option<Vec<String>>,
+    /// The features of the page's own, in an editor of HTML: the HTML they write, which the policy keeps, and their
+    /// tools, at the end of the toolbar; none by default.
+    pub extensions: Vec<RichTextExtension>,
     /// The most characters of the text, as the user reads it; none by default.
     pub limit: Option<u32>,
     /// Whether the characters and the words are counted below the text; no by default.
@@ -554,6 +564,7 @@ impl Default for RichTextEditorOptions {
             heading_levels: DEFAULT_HEADING_LEVELS.to_vec(),
             highlight_code: false,
             code_languages: None,
+            extensions: Vec::new(),
             limit: None,
             count: false,
             read_only: false,
@@ -581,6 +592,16 @@ impl RichTextEditorOptions {
             .colors(self.colors.iter().map(|color| color.class()))
             .backgrounds(self.backgrounds.iter().map(|color| color.class()))
             .images_from_other_sites(self.images_from_other_sites)
+            .extensions(self.html_extensions().iter().cloned())
+    }
+
+    /// The features of the page's own the editor has: none in Markdown.
+    fn html_extensions(&self) -> &[RichTextExtension] {
+        if self.format == RichTextFormat::Html {
+            &self.extensions
+        } else {
+            &[]
+        }
     }
 
     /// The policy that cleans the Markdown of an editor of these options.
@@ -705,6 +726,8 @@ struct Sent<'a> {
     heading_levels: Vec<u8>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     highlight: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    extensions: Vec<&'static str>,
     limit: Option<u32>,
     count: Option<String>,
     task: Option<String>,
@@ -784,6 +807,7 @@ struct SentState {
 
 type Handler<S> = Arc<dyn Fn(&mut S, &mut EventContext<'_>) + Send + Sync>;
 type CleanedHandler<S> = Arc<dyn Fn(&mut S, &mut EventContext<'_>, &CleaningReport) + Send + Sync>;
+type ExtensionHandler<S> = Arc<dyn Fn(&mut S, &mut EventContext<'_>, &serde_json::Value) + Send + Sync>;
 type Options<S> = Arc<dyn Fn(&S) -> RichTextEditorOptions + Send + Sync>;
 type Proofreader<S> = Arc<dyn Fn(&S) -> Option<Arc<dyn RichTextProofreader>> + Send + Sync>;
 
@@ -836,6 +860,7 @@ pub struct RichTextEditor<S, T, V> {
     on_save: Option<Handler<S>>,
     on_cleaned: Option<CleanedHandler<S>>,
     on_paste_cleaned: Option<CleanedHandler<S>>,
+    on_extension_events: BTreeMap<&'static str, ExtensionHandler<S>>,
     files: Option<RichTextFiles>,
     upload_limit: u64,
     proofreader: Option<Proofreader<S>>,
@@ -872,6 +897,7 @@ where
             on_save: None,
             on_cleaned: None,
             on_paste_cleaned: None,
+            on_extension_events: BTreeMap::new(),
             files: None,
             upload_limit: RichTextUploadOptions::default().most(),
             proofreader: None,
@@ -1009,6 +1035,26 @@ impl<S, T, V> RichTextEditor<S, T, V> {
         handler: impl Fn(&mut S, &mut EventContext<'_>, &CleaningReport) + Send + Sync + 'static,
     ) -> Self {
         self.on_paste_cleaned = Some(Arc::new(handler));
+        self
+    }
+
+    /// Runs `handler` with the value a script of the page's own sends as the event `name`, through the `send(name,
+    /// value)` of a [feature of the page's own](super::RichTextExtension): JSON of at most [`MOST_EXTENSION_VALUE`]
+    /// bytes, which the handler reads as anything a user sends. An event of another name is refused.
+    ///
+    /// # Panics
+    ///
+    /// When `name` is not a letter, then letters, digits, `-` and `:`, 40 at most.
+    pub fn on_extension_event(
+        mut self,
+        name: &'static str,
+        handler: impl Fn(&mut S, &mut EventContext<'_>, &serde_json::Value) + Send + Sync + 'static,
+    ) -> Self {
+        assert!(
+            extension_event_name(name),
+            "the name of an event of the page's own is a letter, then letters, digits, `-` and `:`, 40 at most: {name:?}"
+        );
+        self.on_extension_events.insert(name, Arc::new(handler));
         self
     }
 
@@ -1378,6 +1424,22 @@ where
                 self.uploaded(state, cx)?;
                 return Ok(true);
             }
+            EXTENSION_EVENT => {
+                cx.keep_page();
+                let name = cx.param::<String>("name")?.unwrap_or_default();
+                let handler = self
+                    .on_extension_events
+                    .get(name.as_str())
+                    .ok_or_else(|| bad("a rich text editor hears no such event of the page's own"))?;
+                let sent = cx.param::<String>("value")?.unwrap_or_default();
+                if sent.len() > MOST_EXTENSION_VALUE {
+                    return Err(bad("an event of the page's own sends less"));
+                }
+                let value: serde_json::Value =
+                    serde_json::from_str(&sent).map_err(|_| bad("an event of the page's own sends JSON"))?;
+                handler(state, cx, &value);
+                return Ok(true);
+            }
             PASTE_CLEANED_EVENT => {
                 cx.keep_page();
                 let report = lost(cx)?;
@@ -1395,6 +1457,14 @@ where
         }
         Ok(true)
     }
+}
+
+/// Whether `name` names an event of the page's own: a letter, then letters, digits, `-` and `:`, 40 at most.
+fn extension_event_name(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    name.len() <= 40
+        && bytes.next().is_some_and(|byte| byte.is_ascii_alphabetic())
+        && bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b':'))
 }
 
 /// What an upload's resource answers a refusal with: its words, and its status.
@@ -2397,6 +2467,25 @@ fn bar(
         }
         out.markup("</div>");
     }
+    let own: Vec<_> = options
+        .html_extensions()
+        .iter()
+        .filter_map(|extension| extension.tool_of().map(|(text, icon)| (extension.name(), text, icon)))
+        .collect();
+    if popups && !own.is_empty() {
+        out.markup("<div class=\"antilia-rich-text-group\" role=\"group\">");
+        for (name, text, paths) in own {
+            let label = texts.text(text)?;
+            out.markup("<button type=\"button\" class=\"antilia-rich-text-tool\" data-extension=\"\"");
+            out.attribute("data-tool", name);
+            out.attribute("title", &label);
+            out.attribute("aria-label", &label);
+            out.markup(" tabindex=\"-1\" aria-pressed=\"false\">");
+            icon(out, paths);
+            out.markup("</button>");
+        }
+        out.markup("</div>");
+    }
     out.markup("</div>");
     Ok(())
 }
@@ -2538,6 +2627,7 @@ where
             other_sites: options.images_from_other_sites,
             heading_levels: options.levels(),
             highlight: options.highlight_code,
+            extensions: options.html_extensions().iter().map(RichTextExtension::name).collect(),
             limit: options.limit,
             count,
             task,
@@ -2662,6 +2752,13 @@ where
             for event in [CHANGE_EVENT, FOCUS_EVENT, BLUR_EVENT, SAVE_EVENT] {
                 let url = cx.event_url(event);
                 cx.set_attribute(format!("{}{event}", bails::ajax::EVENT_ATTRIBUTE_PREFIX), &url);
+            }
+            if !self.on_extension_events.is_empty() {
+                let url = cx.event_url(EXTENSION_EVENT);
+                cx.set_attribute(
+                    format!("{}{EXTENSION_EVENT}", bails::ajax::EVENT_ATTRIBUTE_PREFIX),
+                    &url,
+                );
             }
             if self.on_paste_cleaned.is_some() {
                 let url = cx.event_url(PASTE_CLEANED_EVENT);

@@ -94,6 +94,38 @@ const ATTACHMENT_SIZE = /^\d{1,4}(?:\.\d)? (?:B|KB|MB|GB)$/;
 /** The language of a block of code, as its class ends. */
 const CODE_LANGUAGE = /^[A-Za-z0-9_+#.-]{1,40}$/;
 
+/** The event a script of the page dispatches on the document once it registered a feature of its own. */
+const EXTENSIONS_ADDED = 'antilia-rich-text-extensions';
+
+/** The event of a feature of the page's own, with the name of its event and its value as JSON. */
+const EXTENSION_EVENT = 'rich-text-extension';
+
+/** The most bytes of the JSON of the value of an event of the page's own, as the server takes them. */
+const MOST_EXTENSION_VALUE = 16 * 1024;
+
+/** The name of a feature of the page's own. */
+const EXTENSION_NAME = /^[A-Za-z][A-Za-z0-9]{0,31}$/;
+
+/** The name of an event of the page's own. */
+const EXTENSION_EVENT_NAME = /^[A-Za-z][A-Za-z0-9:-]{0,39}$/;
+
+declare global {
+	interface Window {
+		/**
+		 * The features of the page's own, by name (#559): each a function of Tiptap's kit and of `send(name, value)`,
+		 * answering `{ extension, run(editor), active(editor) }`, its extension of Tiptap's and its tool.
+		 */
+		antiliaRichTextExtensions?: Map<string, unknown>;
+	}
+}
+
+/** A feature of the page's own, as its function answered for an editor. */
+interface Own {
+	extension: unknown;
+	run: ((editor: Editor) => unknown) | null;
+	active: ((editor: Editor) => unknown) | null;
+}
+
 /** What browsers ignore in an address, which hides no scheme then. */
 const IGNORED = /[\u0000-\u0020\u007f-\u00a0\u1680\u180e\u2000-\u2029\u205f\u3000\ufeff]/g;
 
@@ -108,6 +140,8 @@ interface Options {
 	headingLevels: number[];
 	/** Whether the blocks of code show in the colors of their language. */
 	highlight: boolean;
+	/** The names of the features of the page's own. */
+	extensions: string[];
 	limit: number | null;
 	count: string | null;
 	task: string | null;
@@ -190,6 +224,8 @@ interface RichEditor {
 	pasted: Counted | null;
 	/** The elements a rule of the schema reads, by their names. */
 	read: Set<string> | null;
+	/** The features of the page's own, by name. */
+	own: Map<string, Own>;
 }
 
 const editors = new Map<HTMLElement, RichEditor>();
@@ -230,6 +266,7 @@ function optionsOf(host: HTMLElement): Options | null {
 			? raw.headingLevels.filter((level): level is number => Number.isInteger(level) && level >= 1 && level <= 6)
 			: [],
 		highlight: flag('highlight'),
+		extensions: strings(raw.extensions, EXTENSION_NAME),
 		limit: typeof limit === 'number' && Number.isInteger(limit) && limit > 0 ? limit : null,
 		count: text('count'),
 		task: text('task'),
@@ -703,6 +740,55 @@ function countWritten(spec: unknown, written: Counted): void {
 	}
 }
 
+/** Fires the event `name` of the page's own with `value`, as JSON within its cap, for an editor that hears it. */
+function sendOwn(host: HTMLElement, name: unknown, value: unknown): void {
+	if (typeof name !== 'string' || !EXTENSION_EVENT_NAME.test(name) || editors.get(host)?.options.disabled !== false
+		|| !host.hasAttribute(`data-bails-on-${EXTENSION_EVENT}`)) {
+		return;
+	}
+	let json: string | undefined;
+	try {
+		json = JSON.stringify(value);
+	} catch {
+		return;
+	}
+	if (json !== undefined && new TextEncoder().encode(json).length <= MOST_EXTENSION_VALUE) {
+		window.Bails?.fire(host, EXTENSION_EVENT, { name, value: json });
+	}
+}
+
+/** The features of the page's own of an editor, each from the function the page registered; null while one is not. */
+function ownOf(host: HTMLElement, options: Options): Map<string, Own> | null {
+	const own = new Map<string, Own>();
+	const kit = Object.freeze({
+		Mark,
+		Node: TiptapNode,
+		Extension,
+		mergeAttributes,
+		Plugin,
+		PluginKey,
+		send: (name: unknown, value: unknown) => sendOwn(host, name, value)
+	});
+	for (const name of options.extensions) {
+		const make = window.antiliaRichTextExtensions?.get(name);
+		if (typeof make !== 'function') {
+			return null;
+		}
+		let made: Record<string, unknown> | null = null;
+		try {
+			made = record(make(kit));
+		} catch (error) {
+			console.error(`The feature ${name} of the page's own failed`, error);
+		}
+		own.set(name, {
+			extension: made?.extension ?? null,
+			run: typeof made?.run === 'function' ? (made.run as Own['run']) : null,
+			active: typeof made?.active === 'function' ? (made.active as Own['active']) : null
+		});
+	}
+	return own;
+}
+
 /** Tells the server what the editor's schema dropped of the HTML pasted, `pasted`, if anything. */
 function tellPasteLost(rich: RichEditor, pasted: Counted, slice: PastedSlice): void {
 	if (rich.options.disabled || !rich.host.closest(`[data-bails-on-${PASTE_CLEANED}]`)) {
@@ -841,6 +927,10 @@ function refresh(rich: RichEditor): void {
 	const editor = rich.editor;
 	for (const button of [...tools(rich.toolbar), ...tools(rich.bubble)]) {
 		const tool = button.dataset.tool ?? '';
+		if (button.hasAttribute('data-extension')) {
+			button.setAttribute('aria-pressed', String(rich.own.get(tool)?.active?.(editor) === true));
+			continue;
+		}
 		if (button.hasAttribute('aria-pressed')) {
 			button.setAttribute('aria-pressed', String(pressed(editor, tool)));
 		}
@@ -1126,6 +1216,10 @@ function useTool(rich: RichEditor, button: HTMLButtonElement): void {
 		return;
 	}
 	const tool = button.dataset.tool ?? '';
+	if (button.hasAttribute('data-extension')) {
+		rich.own.get(tool)?.run?.(rich.editor);
+		return;
+	}
 	if (button.hasAttribute('aria-haspopup')) {
 		if (rich.open === button) {
 			close(rich);
@@ -1318,9 +1412,11 @@ function draw(host: HTMLElement): void {
 	const area = host.querySelector<HTMLTextAreaElement>(':scope > textarea.antilia-rich-text-editor-loading');
 	const content = host.querySelector<HTMLElement>(':scope > .antilia-rich-text-scroller > .antilia-rich-text-content');
 	const options = optionsOf(host);
-	if (!area || !content || !options) {
+	const own = options && ownOf(host, options);
+	if (!area || !content || !options || !own) {
 		return;
 	}
+	const extensions = [...extensionsOf(options), ...Array.from(own.values(), (each) => each.extension).filter(Boolean)];
 	const text = area.value;
 	const shown = shownOf(host);
 	const writable = !options.readOnly && !options.disabled;
@@ -1345,9 +1441,7 @@ function draw(host: HTMLElement): void {
 	let rich: RichEditor | null = null;
 	const editor = new Editor({
 		element: content,
-		extensions: (writable && aidsOf(options)
-			? [...extensionsOf(options), writingAids(() => rich)]
-			: extensionsOf(options)) as never[],
+		extensions: (writable && aidsOf(options) ? [...extensions, writingAids(() => rich)] : extensions) as never[],
 		content: text,
 		contentType: options.format === 'markdown' ? 'markdown' : 'html',
 		editable: writable,
@@ -1420,6 +1514,7 @@ function draw(host: HTMLElement): void {
 		toolbar.hidden = false;
 	}
 	rich = {
+		own,
 		editor,
 		host,
 		area,
@@ -3380,6 +3475,7 @@ function start(): void {
 	document.addEventListener('focusout', focusout);
 	document.addEventListener('pointerdown', pointerdown);
 	document.addEventListener('click', click);
+	document.addEventListener(EXTENSIONS_ADDED, () => scan(document));
 	const bails = window.Bails;
 	bails?.onNodeAdded((element) => scan(element));
 	bails?.onNodeRemoving((element) => {
