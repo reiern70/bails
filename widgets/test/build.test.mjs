@@ -186,17 +186,17 @@ test('the vendored Tiptap sets markup in a document of its own alone, and in the
 	assert.match(readFileSync(join(SOURCES, 'rich-text-editor.ts'), 'utf8'), /\binjectCSS: false\b/);
 });
 
-/** Modules of @antilia/rendered as a test gives them, over the vendored tarball's. */
+/** Modules of widgets/src/rendered/ as a test gives them, over those there. */
 function rendered(modules) {
-	return () => ({ tarball: 'antilia-rendered-v0.0.0-RC1.tgz', modules: new Map([...packaged().modules, ...Object.entries(modules)]) });
+	return () => new Map([...packaged(), ...Object.entries(modules)]);
 }
 
-/** Builds the sources with the clipboard importing `names` of the module `path` of @antilia/rendered. */
+/** Builds the sources with the clipboard importing `names` of the module `path` of widgets/src/rendered/. */
 function buildImporting(names, path, modules) {
 	const sources = mkdtempSync(join(tmpdir(), 'bails-widgets-src-'));
 	try {
 		cpSync(SOURCES, sources, { recursive: true });
-		writeFileSync(join(sources, 'clipboard.ts'), `import { ${names} } from '@antilia/rendered/${path}';\nstart(1);\n`);
+		writeFileSync(join(sources, 'clipboard.ts'), `import { ${names} } from './rendered/${path}.js';\nstart(1);\n`);
 		return build(sources, rendered(modules)).get('clipboard.js');
 	} finally {
 		rmSync(sources, { recursive: true, force: true });
@@ -220,9 +220,9 @@ for (const [name, start, adapter = 'bailsAdapter()'] of [
 	['tabs', 'startTabs'],
 	['uploader', 'startUploader']
 ]) {
-	test(`the ${name} module is the module of the vendored @antilia/rendered with Bails' adapter, standing alone`, () => {
+	test(`the ${name} module is the module of widgets/src/rendered/ with Bails' adapter, standing alone`, () => {
 		const built = build().get(`${name}.js`);
-		assert.match(built, new RegExp(`^/\\* The browser side of the widgets of antilia-widgets, built from widgets/src/${name}\\.ts and the modules of @antilia/rendered in widgets/vendor/antilia-rendered-v[^ ]+\\.tgz by widgets/scripts/build\\.mjs\\. Apache-2\\.0\\. \\*/\n`));
+		assert.match(built, new RegExp(`^/\\* The browser side of the widgets of antilia-widgets, built from widgets/src/${name}\\.ts and widgets/src/rendered/ by widgets/scripts/build\\.mjs\\. Apache-2\\.0\\. \\*/\n`));
 		assert.match(built, /const\{bailsAdapter\}=\(\(\)=>\{/);
 		assert.match(built, new RegExp(`const\\{(?:\\w+,)*${start}\\}=\\(\\(\\)=>\\{`));
 		assert.match(built, new RegExp(`${start}\\(${adapter.replace(/[()]/g, '\\$&')}\\);\n$`));
@@ -230,22 +230,22 @@ for (const [name, start, adapter = 'bailsAdapter()'] of [
 	});
 }
 
-test('a module of @antilia/rendered goes in a function that gives back the names imported, renamed as exported', () => {
+test('a module of widgets/src/rendered/ goes in a function that gives back the names imported, renamed as exported', () => {
 	const built = buildImporting('start', 'sample', {
 		sample: '/* banner */\nvar HIDDEN = 1;\nfunction inner(n) {\n  return n + HIDDEN;\n}\nexport {\n  inner as start\n};\n'
 	});
-	assert.match(built, /^\/\* The browser side of the widgets of antilia-widgets, built from widgets\/src\/clipboard\.ts and the modules of @antilia\/rendered in widgets\/vendor\/antilia-rendered-v0\.0\.0-RC1\.tgz/);
+	assert.match(built, /^\/\* The browser side of the widgets of antilia-widgets, built from widgets\/src\/clipboard\.ts and widgets\/src\/rendered\//);
 	assert.match(built, /const\{start\}=\(\(\)=>\{var HIDDEN=1;/);
 	assert.match(built, /return\{start:inner\};?\}\)\(\);start\(1\);/);
 	assert.doesNotMatch(built, /^\s*(?:import|export)\b/m);
 });
 
-test('the build fails on a module of @antilia/rendered that imports, that has not one export at its end, or that lacks the name', () => {
+test('the build fails on a module of widgets/src/rendered/ that imports, that has not one export at its end, or that lacks the name', () => {
 	const end = 'export {\n  start\n};\n';
-	assert.throws(() => buildImporting('start', 'sample', { other: end }), /has no dist\/modules\/sample\.js/);
+	assert.throws(() => buildImporting('start', 'sample', { other: end }), /there is no widgets\/src\/rendered\/sample\.js/);
 	assert.throws(
 		() => buildImporting('start', 'sample', { sample: `import { x } from './x.js';\nvar start = x;\n${end}` }),
-		/dist\/modules\/sample\.js imports, so it does not stand alone: import/
+		/rendered\/sample\.js imports, so it does not stand alone: import/
 	);
 	assert.throws(
 		() => buildImporting('start', 'sample', { sample: `var start = () => import('./x.js');\n${end}` }),

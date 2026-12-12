@@ -15,8 +15,7 @@ copy and the upload fields so far. The others are still drawn in the browser by 
 Bails is the core: the framework, which knows nothing of these widgets. This crate is a layer on top of it, as any
 application's own components are.
 
-The browser side, `@antilia/core` and its glue for Bails, is built by Advanced Widgets and is under the Apache License,
-Version 2.0; the style sheets of the CRUD panel and of the theme editor, and the modules of the widgets rendered on
-the server, are this crate's own.
+The browser side, its style sheets and the modules of the widgets rendered on the server, is this crate's own, under
+the Apache License, Version 2.0; the style sheets and modules taken from Advanced Widgets say so in their first line.
 
 [The repository](https://github.com/reiern70/bails) · Licensed under the Apache License, Version 2.0.

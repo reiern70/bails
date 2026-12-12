@@ -1,5 +1,4 @@
-//! The markup contracts of the widgets of `@antilia/rendered` (#400), which `widgets/scripts/assets.mjs` vendors into
-//! `tests/contracts/`: a widget's markup keeps its contract when it is the fixture of its state, but for what is Bails'
+//! The markup contracts of the widgets the server renders (#400), in `tests/contracts/`: a widget's markup keeps its contract when it is the fixture of its state, but for what is Bails'
 //! own: its `bails:` and `data-bails-*` attributes, the URLs of its events, the `href` of a link whose click is its own
 //! event (#140), there and in the fixture, in a form inside another (#142) the `formaction` of its buttons and the
 //! path of the inner form that starts the names of its fields and buttons, the hidden inputs of the page's state and

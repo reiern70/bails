@@ -133,13 +133,8 @@ npm test        # its tests, and that the committed build is the build of the so
 npm run build   # after a change to its sources
 ```
 
-The browser side of the widgets is built by Advanced Widgets (#119): `widgets/` holds its packed `@antilia/core` and
-the script that copies its build into `crates/antilia-widgets/` (see [`widgets/README.md`](widgets/README.md)), with
-Node 24 and nothing to install:
-
-```sh
-node widgets/scripts/assets.mjs --check   # the widgets' assets are those of the vendored tarball
-```
+The widgets' style sheets are Bails' own, in `crates/antilia-widgets/assets/`; their modules are built from
+`widgets/src/` (see [`widgets/README.md`](widgets/README.md)).
 
 The client's tests in a browser need Chrome or Chromium, found on the `PATH` or at the path in `CHROME`, so the plain
 `cargo test --workspace` leaves them out (`#[ignore]`). They drive the client, headless, against Bails pages, the
@@ -316,6 +311,6 @@ reaches Bails.
 
 Licensed under the [Apache License, Version 2.0](LICENSE).
 
-The widgets' browser side (`crates/antilia-widgets/assets/`) is built by
-[Advanced Widgets](https://github.com/reiern70/advanced-widgets), from its `@antilia/core` and its glue for Bails,
-under the Apache License, Version 2.0; the packed `@antilia/core` it comes from is in `widgets/vendor/`.
+The widgets' browser side (`crates/antilia-widgets/assets/` and `widgets/src/rendered/`) comes from
+[Advanced Widgets](https://github.com/reiern70/advanced-widgets), under the Apache License, Version 2.0, and is
+maintained in Bails.

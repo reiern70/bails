@@ -1,6 +1,6 @@
-/* The buttons of antilia-widgets in the browser: the module of Advanced Widgets' @antilia/rendered with Bails' adapter. */
+/* The buttons of antilia-widgets in the browser: the module of widgets/src/rendered/ with Bails' adapter. */
 
-import { bailsAdapter } from '@antilia/rendered/adapters/bails';
-import { startButtons } from '@antilia/rendered/button';
+import { bailsAdapter } from './rendered/adapters/bails.js';
+import { startButtons } from './rendered/button.js';
 
 startButtons(bailsAdapter());
