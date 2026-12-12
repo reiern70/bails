@@ -322,7 +322,7 @@ pub use icon::Icon;
 pub use infinite_list::InfiniteList;
 pub use look::{Aspect, Look, LookChoice, Part};
 pub use markdown_preview::MarkdownPreview;
-pub use menu::{Menu, MenuIcon, MenuItem};
+pub use menu::{Menu, MenuIcon, MenuItem, StateItem};
 pub use notifications::{Kind, Notification, Notifications, NotifyExt, Position};
 pub use page_loading_veil::PageLoadingVeil;
 pub use palette::{DisabledChoices, NoneDisabled, Palette, PaletteMatch, PaletteOptions};

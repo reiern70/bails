@@ -10,7 +10,7 @@ mod markup_contract;
 use std::collections::BTreeSet;
 
 use antilia_widgets::menu::{Design, Orientation};
-use antilia_widgets::{Look, LookExt, Menu, MenuIcon, MenuItem, WidgetTextsExt, WidgetsExt};
+use antilia_widgets::{Look, LookExt, Menu, MenuIcon, MenuItem, StateItem, WidgetTextsExt, WidgetsExt, font_awesome};
 use bails::{
     App, AppBuilder, Component, ComponentExt, Container, Label, Mode, Page, PageContext, Result, Texts, template,
 };
@@ -41,6 +41,9 @@ intro = Introduction
 setup = Setup
 faq = Questions
 about = About
+notebooks = Notebooks
+notebook-tip = Open the notebook
+home-tip = Back <home>
 ";
 
 const PAGE_TEXTS: &str = "
@@ -241,8 +244,78 @@ impl Page for LooksPage {
     }
 }
 
+// The notebooks: the items, their labels and the bar's name read from the state.
+
+#[template("templates/notebooks.html")]
+struct NotebooksView;
+
+#[derive(Serialize, Deserialize)]
+struct Notebooks {
+    owner: String,
+    books: Vec<(String, String)>,
+    open: String,
+}
+
+struct NotebooksPage;
+
+impl Page for NotebooksPage {
+    type Params = ();
+    type State = Notebooks;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Notebooks> {
+        Ok(Notebooks {
+            owner: "Ann <& Bo>".into(),
+            books: vec![("b1".into(), "Recipes <b>".into()), ("b2".into(), "Trips".into())],
+            open: "none".into(),
+        })
+    }
+
+    fn build(_books: &Notebooks) -> Box<dyn Component<Notebooks>> {
+        Box::new(NotebooksView {
+            menu: Menu::new()
+                .label(|books: &Notebooks| format!("Notebooks of {}", books.owner))
+                .item(
+                    MenuItem::link("home", "/notebooks")
+                        .icon(font_awesome::HOUSE)
+                        .tooltip("home-tip"),
+                )
+                .item(
+                    MenuItem::submenu(
+                        "notebooks",
+                        [MenuItem::from_state(
+                            "book",
+                            |books: &Notebooks| {
+                                books
+                                    .books
+                                    .iter()
+                                    .map(|(id, name)| {
+                                        let item = StateItem::new(id, name);
+                                        if *id == books.open { item.current() } else { item }
+                                    })
+                                    .collect()
+                            },
+                            |books: &mut Notebooks, id, cx| {
+                                books.open = id.to_owned();
+                                books.books.retain(|(book, _)| book != "b2" || id != "b1");
+                                cx.add("open");
+                            },
+                        )
+                        .tooltip("notebook-tip")],
+                    )
+                    .label(|books: &Notebooks| format!("{} notebooks", books.books.len())),
+                ),
+            open: Label::new(|books: &Notebooks| books.open.clone()).with_markup_id(),
+        })
+    }
+}
+
 fn app() -> AppBuilder {
-    widgets(App::builder().mount::<NotesPage>("/notes").mount::<LooksPage>("/looks"))
+    widgets(
+        App::builder()
+            .mount::<NotesPage>("/notes")
+            .mount::<LooksPage>("/looks")
+            .mount::<NotebooksPage>("/notebooks"),
+    )
 }
 
 /// The application of `pages`, with the widgets and the menus' texts.
@@ -776,4 +849,61 @@ async fn markup_that_breaks_the_contract_fails_its_check() {
 fn between<'a>(text: &'a str, start: &str, end: &str) -> &'a str {
     let from = text.find(start).unwrap_or_else(|| panic!("{start} in {text}")) + start.len();
     &text[from..from + text[from..].find(end).unwrap_or_else(|| panic!("{end} after {start}"))]
+}
+
+#[tokio::test]
+async fn an_item_has_a_tooltip_and_an_icon_of_the_widgets_icons() {
+    let mut tester = tester();
+    tester.start::<NotebooksPage>(()).await;
+    tester.assert_status(StatusCode::OK);
+    let menu = attribute(&tester, "menu", "id").unwrap();
+
+    let home = link(&tester, &menu, "home").unwrap();
+    assert!(home.contains(" title=\"Back &lt;home&gt;\""), "{home}");
+    assert!(
+        home.contains("<span class=\"antilia-menu-icon\" aria-hidden=\"true\"><svg"),
+        "{home}"
+    );
+    assert_eq!(value(&link(&tester, &menu, "notebooks").unwrap(), "title"), None);
+}
+
+#[tokio::test]
+async fn the_items_their_labels_and_the_bar_s_name_come_from_the_state() {
+    let mut tester = tester();
+    tester.start::<NotebooksPage>(()).await;
+    tester.assert_status(StatusCode::OK);
+    let menu = attribute(&tester, "menu", "id").unwrap();
+
+    assert!(bar(&tester, "menu").contains(" aria-label=\"Notebooks of Ann &lt;&amp; Bo&gt;\""));
+    assert!(
+        link(&tester, &menu, "notebooks")
+            .unwrap()
+            .contains(">2 notebooks</span>")
+    );
+    let recipes = link(&tester, &menu, "book_b1").unwrap();
+    assert!(recipes.contains(">Recipes &lt;b&gt;</span>"), "{recipes}");
+    assert_eq!(value(&recipes, "title").as_deref(), Some("Open the notebook"));
+    assert_eq!(value(&recipes, "data-menu-item").as_deref(), Some("book_b1"));
+    assert_eq!(value(&recipes, "aria-current"), None);
+    assert!(link(&tester, &menu, "book_b2").is_some());
+
+    // Opening the recipes drops the trips from the state, while the page still shows them.
+    tester.click("menu:book_b1").await;
+    tester.assert_status(StatusCode::OK).assert_text("open", "b1");
+    let opened = tester.url().to_owned();
+
+    tester.click("menu:book_b2").await;
+    tester.assert_status(StatusCode::FORBIDDEN);
+
+    tester.get(&opened).await;
+    assert!(link(&tester, &menu, "book_b2").is_none());
+    assert!(
+        link(&tester, &menu, "notebooks")
+            .unwrap()
+            .contains(">1 notebooks</span>")
+    );
+    assert_eq!(
+        value(&link(&tester, &menu, "book_b1").unwrap(), "aria-current").as_deref(),
+        Some("page")
+    );
 }
