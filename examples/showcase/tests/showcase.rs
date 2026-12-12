@@ -895,7 +895,9 @@ async fn an_invoice_is_issued_once_however_it_is_sent() {
 async fn the_double_submits_page_loads_anew_without_its_veil_and_with_it_again() {
     let mut tester = showcase();
     tester.start::<DoubleSubmitPage>(()).await;
-    tester.assert_text("veiling:switch", "on").assert_not_contains("bails-veil");
+    tester
+        .assert_text("veiling:switch", "on")
+        .assert_not_contains("bails-veil");
 
     tester.click("veiling").await;
     tester
@@ -903,7 +905,9 @@ async fn the_double_submits_page_loads_anew_without_its_veil_and_with_it_again()
         .assert_contains("<meta name=\"bails-veil\" content=\"none\">");
 
     tester.click("veiling").await;
-    tester.assert_text("veiling:switch", "on").assert_not_contains("bails-veil");
+    tester
+        .assert_text("veiling:switch", "on")
+        .assert_not_contains("bails-veil");
 }
 
 #[tokio::test]
