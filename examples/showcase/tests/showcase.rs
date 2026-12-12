@@ -6188,8 +6188,13 @@ async fn the_json_list_works_without_javascript() {
     tester.get(&more).await;
     tester.reload().await;
     assert_eq!(card_keys(&tester).len(), 48);
-    // The last card: a user no test adds or deletes, as the first is where the `<b>Quill</b>` another test adds sorts (#687).
-    let first = card_keys(&tester).last().expect("a card").clone();
+    // A seeded user half way down: the users other tests add and delete at the same time shift the cards, and the last
+    // one would leave the 48 the edit link looks in; the 1000 seeded have the first ids (#687, #726).
+    let first = card_keys(&tester)
+        .into_iter()
+        .skip(24)
+        .find(|key| key.parse::<u32>().is_ok_and(|id| id <= 1000))
+        .expect("a seeded user");
     let html = tester.html().to_owned();
     let edit = html
         .split(&format!("e=users:entries:{first}.action-65646974-"))

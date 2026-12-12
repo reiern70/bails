@@ -54,6 +54,7 @@ async fn started(tab: &Tab) {
     tab.wait_for(
         "window.Bails !== undefined && document.readyState === 'complete' && \
          !document.documentElement.classList.contains('antilia-page-loading') && \
+         !document.documentElement.classList.contains('bails-busy') && \
          [...document.querySelectorAll('select.antilia-dropdown-native, input.antilia-datepicker-native, \
          input.antilia-autocomplete-native')]\
          .every((field) => field.getAttribute('aria-hidden') === 'true')",
@@ -80,6 +81,7 @@ async fn choose(tab: &Tab, path: &str, text: &str) {
 
 /// Chooses the option starting with `text` of the drop-down whose `<select>` has the id `select`.
 async fn choose_in(tab: &Tab, select: &str, text: &str) {
+    tab.wait_for(IDLE).await;
     tab.click(&by_id(&format!("{select}-control-toggle"))).await;
     let id: String = tab
         .eval(&format!(
@@ -903,8 +905,10 @@ async fn the_preview_takes_the_color_typed_and_its_grids_dialog_and_notification
     let (_server, browser, tab) = page("/theme-editor").await;
 
     tab.click("[data-tab=\"json_grid\"] > [role=\"tab\"]").await;
-    tab.wait_for("byPath('preview:tabs:json_grid')?.checkVisibility() === true")
-        .await;
+    tab.wait_for(&format!(
+        "byPath('preview:tabs:json_grid')?.checkVisibility() === true && {IDLE}"
+    ))
+    .await;
     tab.type_into(&by_path("preview:tabs:json_grid:filter"), "zimmer").await;
     tab.wait_for(
         "byPath('preview:tabs:json_grid:users')?.textContent.includes('Zimmermann') === true && \
@@ -1173,8 +1177,10 @@ async fn the_json_grid_draws_its_actions_with_font_awesome_and_fills_its_rows_fr
     .await;
 
     choose_in(&tab, "grid-option-rows", "the table").await;
-    tab.wait_for("document.querySelector('#bails-users [data-dt-rows]') !== null")
-        .await;
+    tab.wait_for(&format!(
+        "document.querySelector('#bails-users [data-dt-rows]') !== null && {IDLE}"
+    ))
+    .await;
     let keys = "[...document.querySelectorAll('#bails-users tbody tr[data-key]')].map((row) => row.dataset.key)";
     let first: Vec<String> = tab.eval(keys).await;
     assert_eq!(first.len(), 25);
@@ -1184,10 +1190,11 @@ async fn the_json_grid_draws_its_actions_with_font_awesome_and_fills_its_rows_fr
         first[0]
     ))
     .await;
-    tab.wait_for(
+    tab.wait_for(&format!(
         "[...document.querySelectorAll('#bails-users tbody tr[data-key]')].every((row) => \
-         row.querySelector('progress').hasAttribute('value') && row.querySelector('a.antilia-crud-edit i.fa-pen'))",
-    )
+         row.querySelector('progress').hasAttribute('value') && row.querySelector('a.antilia-crud-edit i.fa-pen')) && \
+         {IDLE}"
+    ))
     .await;
 
     tab.click("#bails-users tbody tr[data-key] a.antilia-crud-edit").await;
@@ -3182,6 +3189,7 @@ async fn html_pasted_tells_what_it_lost_and_reports_no_violation_of_the_policy()
 
 /// Shows the code editor page's case `key`, one of its tabs.
 async fn show_case(tab: &Tab, key: &str) {
+    tab.wait_for(IDLE).await;
     tab.click(&format!(
         "{} .antilia-tab[data-tab={key:?}] > [role=tab]",
         by_path("cases")
@@ -3189,7 +3197,8 @@ async fn show_case(tab: &Tab, key: &str) {
     .await;
     tab.wait_for(&format!(
         "byPath('cases:{key}')?.offsetHeight > 0 && \
-         byPath('cases').querySelector('.antilia-tab[data-tab={key:?}] > [role=tab]').ariaSelected === 'true'"
+         byPath('cases').querySelector('.antilia-tab[data-tab={key:?}] > [role=tab]').ariaSelected === 'true' && \
+         {IDLE}"
     ))
     .await;
 }
