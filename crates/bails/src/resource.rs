@@ -75,14 +75,17 @@
 //! assert_eq!(app.url_of_resource::<SalesReport>(&Year { year: 2026 }).unwrap(), "/reports/2026");
 //! ```
 
+use std::fmt;
 use std::future::Future;
+use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use bytes::Bytes;
+use futures_util::{Stream, StreamExt};
 use http::header::{
-    CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, ETAG, IF_MODIFIED_SINCE, IF_NONE_MATCH, LAST_MODIFIED, LOCATION,
-    REFERRER_POLICY,
+    CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE, ETAG, IF_MODIFIED_SINCE, IF_NONE_MATCH,
+    LAST_MODIFIED, LOCATION, REFERRER_POLICY,
 };
 use http::request::Parts;
 use http::{HeaderMap, HeaderName, HeaderValue, Method, Response, StatusCode};
@@ -93,6 +96,7 @@ use serde::de::DeserializeOwned;
 use crate::access::{Access, AccessContext};
 use crate::app::routes::Routes;
 use crate::app::sites::Sites;
+use crate::body::{AnswerStream, FileBody, StreamBody};
 use crate::form::TempStore;
 use crate::given::{self, Gifts};
 use crate::multipart::{Files, Multipart, MultipartLimits};
@@ -517,7 +521,7 @@ pub(crate) enum Arrived {
 pub struct Answer {
     status: StatusCode,
     headers: HeaderMap,
-    body: Bytes,
+    body: Content,
     etag: Option<String>,
     last_modified: Option<SystemTime>,
     cache_control: Option<HeaderValue>,
@@ -528,7 +532,50 @@ pub struct Answer {
 impl Answer {
     /// `bytes`, of `content_type`: `image/png`, `text/csv; charset=utf-8`.
     pub fn bytes(content_type: &str, bytes: impl Into<Bytes>) -> Self {
-        let mut answer = Self::with_body(StatusCode::OK, bytes.into());
+        Self::typed(content_type, Content::Bytes(bytes.into()))
+    }
+
+    /// The file at `path`, of `content_type`, read from disk in parts as the browser takes them (#470), never whole
+    /// into memory, with its length in `Content-Length`. A file that cannot be opened when the answer goes is an error
+    /// of kind [`Internal`](ErrorKind::Internal). The parts are read as the server polls the body, a few kilobytes at a
+    /// time, on its thread.
+    pub fn file(content_type: &str, path: impl Into<PathBuf>) -> Self {
+        Self::typed(
+            content_type,
+            Content::File {
+                path: path.into(),
+                temporary: false,
+            },
+        )
+    }
+
+    /// The temporary file at `path`, sent as [`file`](Self::file) sends one, and deleted once the answer is done with
+    /// it (#470): sent, cut short, not sent as the browser's copy is current, or failed. As Wicket's `DownloadLink`
+    /// with `setDeleteAfterDownload(true)`, for a report written to a file when the user asks for it.
+    pub fn temporary_file(content_type: &str, path: impl Into<PathBuf>) -> Self {
+        Self::typed(
+            content_type,
+            Content::File {
+                path: path.into(),
+                temporary: true,
+            },
+        )
+    }
+
+    /// The parts `stream` gives, of `content_type`, sent as they come (#470), with no `Content-Length`: a body the
+    /// resource writes as it goes, such as rows read from a database, never whole in memory. The error of a part ends
+    /// the body there, logged, and the browser gets what came before it: send what can fail before the answer.
+    pub fn stream<S, E>(content_type: &str, stream: S) -> Self
+    where
+        S: Stream<Item = std::result::Result<Bytes, E>> + Send + 'static,
+        E: Into<Box<dyn std::error::Error + Send + Sync>>,
+    {
+        let stream: AnswerStream = Box::pin(stream.map(|part| part.map_err(Into::into)));
+        Self::typed(content_type, Content::Stream(stream))
+    }
+
+    fn typed(content_type: &str, body: Content) -> Self {
+        let mut answer = Self::with_body(StatusCode::OK, body);
         answer.set(CONTENT_TYPE, "content type", content_type);
         answer
     }
@@ -548,7 +595,7 @@ impl Answer {
 
     /// No content: `204`, for a request that changed something and has nothing to say.
     pub fn no_content() -> Self {
-        Self::with_body(StatusCode::NO_CONTENT, Bytes::new())
+        Self::with_body(StatusCode::NO_CONTENT, Content::Bytes(Bytes::new()))
     }
 
     /// Sends the browser to `url` with a `303 See Other`, as after a form's `POST`: a page of the application's, or
@@ -563,7 +610,7 @@ impl Answer {
     /// [`header`](Self::header) or [`with_status`](Self::with_status): its `Location` is checked when the answer is
     /// made, so Bails never sends the browser to an origin the application did not list.
     pub fn redirect(url: &str) -> Self {
-        let mut answer = Self::with_body(StatusCode::SEE_OTHER, Bytes::new());
+        let mut answer = Self::with_body(StatusCode::SEE_OTHER, Content::Bytes(Bytes::new()));
         answer.set(LOCATION, "redirect URL", url);
         answer
     }
@@ -634,7 +681,7 @@ impl Answer {
         self
     }
 
-    fn with_body(status: StatusCode, body: Bytes) -> Self {
+    fn with_body(status: StatusCode, body: Content) -> Self {
         Self {
             status,
             headers: HeaderMap::new(),
@@ -665,7 +712,12 @@ impl Answer {
         if let Some(fault) = self.fault {
             return Err(Error::new(ErrorKind::Internal, fault));
         }
+        // Opened first, so a temporary file goes with the body whatever is answered.
+        let (body, length) = self.body.into_body()?;
         let mut headers = self.headers;
+        if let Some(length) = length {
+            headers.insert(CONTENT_LENGTH, HeaderValue::from(length));
+        }
         if self.status.is_redirection() {
             redirect_to_sites(&mut headers, sites)?;
         }
@@ -688,16 +740,67 @@ impl Answer {
             && is_not_modified(&parts.headers, self.etag.as_deref(), self.last_modified);
         let mut response = if not_modified {
             headers.remove(CONTENT_DISPOSITION);
+            headers.remove(CONTENT_LENGTH);
             let mut response = Response::new(Body::empty());
             *response.status_mut() = StatusCode::NOT_MODIFIED;
             response
         } else {
-            let mut response = Response::new(Body::from(self.body));
+            let mut response = Response::new(body);
             *response.status_mut() = self.status;
             response
         };
         *response.headers_mut() = headers;
         Ok(response)
+    }
+}
+
+/// The body of an [`Answer`]: in memory, a file on disk, or a stream (#470).
+enum Content {
+    Bytes(Bytes),
+    File { path: PathBuf, temporary: bool },
+    Stream(AnswerStream),
+}
+
+impl Content {
+    /// The response's body, and the length of a file's: an error of kind [`Internal`](ErrorKind::Internal) for a file
+    /// that cannot be opened, deleted then when it is a temporary one.
+    fn into_body(self) -> Result<(Body, Option<u64>)> {
+        match self {
+            Self::Bytes(bytes) => Ok((Body::from(bytes), None)),
+            Self::Stream(stream) => Ok((Body::stream(StreamBody::new(stream)), None)),
+            Self::File { path, temporary } => {
+                let opened = std::fs::File::open(&path).and_then(|file| Ok((file.metadata()?.len(), file)));
+                match opened {
+                    Ok((length, file)) => {
+                        let body = FileBody::new(file, path, length, temporary);
+                        Ok((Body::stream(body), Some(length)))
+                    }
+                    Err(error) => {
+                        if temporary {
+                            let _ = std::fs::remove_file(&path);
+                        }
+                        Err(Error::internal(
+                            format!("cannot open the file `{}` to answer", path.display()),
+                            error,
+                        ))
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl fmt::Debug for Content {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Bytes(bytes) => f.debug_tuple("Bytes").field(bytes).finish(),
+            Self::File { path, temporary } => f
+                .debug_struct("File")
+                .field("path", path)
+                .field("temporary", temporary)
+                .finish(),
+            Self::Stream(_) => f.write_str("Stream"),
+        }
     }
 }
 
@@ -1072,5 +1175,89 @@ mod tests {
             let error = answer.into_response(&get(&[]), &NONE).unwrap_err();
             assert_eq!(error.kind(), ErrorKind::Internal, "{error}");
         }
+    }
+
+    /// A new file of `bytes` in the temporary directory, its name made of `name` and the process's id.
+    fn written(name: &str, bytes: &[u8]) -> PathBuf {
+        let path = std::env::temp_dir().join(format!("bails-answer-{}-{name}", std::process::id()));
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    async fn body_of(response: Response<Body>) -> Vec<u8> {
+        use http_body_util::BodyExt;
+        response.into_body().collect().await.unwrap().to_bytes().to_vec()
+    }
+
+    #[tokio::test]
+    async fn a_file_is_sent_with_its_length_and_kept() {
+        let bytes: Vec<u8> = (0..200_000u32).map(|n| (n % 251) as u8).collect();
+        let path = written("kept", &bytes);
+        let response = Answer::file("application/octet-stream", &path)
+            .into_response(&get(&[]), &NONE)
+            .unwrap();
+        assert_eq!(response.headers()[CONTENT_LENGTH], "200000");
+        assert_eq!(body_of(response).await, bytes);
+        assert!(path.exists());
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_temporary_file_is_deleted_once_sent_or_not_sent() {
+        let path = written("sent", b"report");
+        let response = Answer::temporary_file("text/plain", &path)
+            .into_response(&get(&[]), &NONE)
+            .unwrap();
+        assert!(path.exists(), "while it goes");
+        assert_eq!(body_of(response).await, b"report");
+        assert!(!path.exists());
+
+        let path = written("dropped", b"report");
+        drop(
+            Answer::temporary_file("text/plain", &path)
+                .into_response(&get(&[]), &NONE)
+                .unwrap(),
+        );
+        assert!(!path.exists(), "a browser that went away");
+
+        let path = written("current", b"report");
+        let response = Answer::temporary_file("text/plain", &path)
+            .etag("r1")
+            .into_response(&get(&[("if-none-match", "\"r1\"")]), &NONE)
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
+        assert!(response.headers().get(CONTENT_LENGTH).is_none());
+        drop(response);
+        assert!(!path.exists(), "the browser's copy is current");
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_opened_is_an_error() {
+        let missing = std::env::temp_dir().join(format!("bails-answer-{}-missing", std::process::id()));
+        let error = Answer::file("text/plain", &missing)
+            .into_response(&get(&[]), &NONE)
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Internal, "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_stream_is_sent_as_it_comes_and_ends_at_its_first_error() {
+        let parts =
+            futures_util::stream::iter(["a,b\n", "1,2\n"].map(|part| Ok::<_, std::io::Error>(Bytes::from(part))));
+        let response = Answer::stream("text/csv", parts)
+            .into_response(&get(&[]), &NONE)
+            .unwrap();
+        assert!(response.headers().get(CONTENT_LENGTH).is_none());
+        assert_eq!(body_of(response).await, b"a,b\n1,2\n");
+
+        let failing = futures_util::stream::iter([
+            Ok(Bytes::from_static(b"a,b\n")),
+            Err(std::io::Error::other("the database went away")),
+            Ok(Bytes::from_static(b"never")),
+        ]);
+        let response = Answer::stream("text/csv", failing)
+            .into_response(&get(&[]), &NONE)
+            .unwrap();
+        assert_eq!(body_of(response).await, b"a,b\n");
     }
 }

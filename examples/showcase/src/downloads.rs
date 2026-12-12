@@ -1,5 +1,6 @@
 //! The downloads, `/downloads`.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
 
@@ -189,8 +190,10 @@ impl Page for DownloadsPage {
                         }),
                         static_link: Href(|_: &mut RenderContext<'_>| Ok(crate::style::DOWNLOADS_PNG.url().to_owned())),
                     })
+                    // Written to a temporary file when asked for, sent from it and deleted once sent (#470), as
+                    // Wicket's `DownloadLink` does.
                     .with_resource("text", |_: &Params, _: &mut DownloadsDemo, _cx| {
-                        Ok(answer(Kind::Text, &Report::all(), "countries", false))
+                        temporary(Kind::Text, &Report::all(), "countries")
                     }),
                     form_case: Container::new(downloads_view::cases::FormCase {
                         report: Form::new(downloads_view::cases::form_case::Report {
@@ -293,6 +296,16 @@ fn answer(kind: Kind, report: &Report, name: &str, inline: bool) -> Answer {
         Ok(value) if inline => answer.header(CONTENT_DISPOSITION, value),
         _ => answer.download(&file),
     }
+}
+
+/// The report of `kind` written to a temporary file, the answer that sends it and deletes it once sent (#470).
+fn temporary(kind: Kind, report: &Report, name: &str) -> Result<Answer> {
+    static WRITTEN: AtomicU64 = AtomicU64::new(0);
+    let number = WRITTEN.fetch_add(1, Ordering::Relaxed);
+    let path = std::env::temp_dir().join(format!("showcase-{}-{number}.{}", std::process::id(), kind.extension()));
+    std::fs::write(&path, report.write(kind, name))
+        .map_err(|error| bails::Error::internal("cannot write the report's temporary file", error))?;
+    Ok(Answer::temporary_file(kind.content_type(), path).download(&format!("{name}.{}", kind.extension())))
 }
 
 /// An `<a>` whose `href` the render gives.
