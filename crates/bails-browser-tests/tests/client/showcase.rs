@@ -3725,6 +3725,59 @@ async fn the_json_list_is_pictured_light_and_dark() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_breadcrumbs_show_their_hidden_crumbs_go_back_by_ajax_and_lead_to_the_site_pages() {
+    let (_server, _browser, tab) = page("/breadcrumbs").await;
+    let trail = "byPath('folder_view:folder_trail')";
+    let shown = format!(
+        "Array.from({trail}.querySelectorAll('.antilia-breadcrumb-item')).filter((item) => !item.hidden && \
+         item.getClientRects().length > 0).map((item) => item.textContent.trim())"
+    );
+    assert_eq!(
+        tab.eval::<Vec<String>>(&shown).await,
+        ["My drive", "…", "Projects", "widgets", "src"]
+    );
+    tab.click(".breadcrumbs-demo__view .antilia-breadcrumb-more-button")
+        .await;
+    tab.wait_for(&format!(
+        "document.activeElement === {trail}.querySelectorAll('.antilia-breadcrumb-link')[1]"
+    ))
+    .await;
+    assert_eq!(
+        tab.eval::<Vec<String>>(&shown).await,
+        ["My drive", "Documents", "Projects", "widgets", "src"]
+    );
+
+    tab.click(&by_path("folder_view:folder_trail:1")).await;
+    tab.wait_for("byPath('folder_view:folder_heading').textContent === 'Documents'")
+        .await;
+    tab.click(&by_path("folder_view:subfolders:invoices:open")).await;
+    tab.wait_for("byPath('folder_view:folder_heading').textContent === 'Invoices'")
+        .await;
+
+    tab.click(&by_path("settings:separators:arrow:choose")).await;
+    tab.wait_for("byPath('settings:settings_trail').classList.contains('antilia-breadcrumb-arrow')")
+        .await;
+    assert!(
+        tab.eval::<String>(
+            "getComputedStyle(document.querySelector('.antilia-breadcrumb-arrow .antilia-breadcrumb-item + \
+             .antilia-breadcrumb-item'), '::before').content"
+        )
+        .await
+        .starts_with("\"→\"")
+    );
+
+    tab.click(".breadcrumbs-demo__places a[href='/breadcrumbs?path=products']")
+        .await;
+    tab.wait_for("location.search === '?path=products' && byPath('site_heading')?.textContent === 'Products'")
+        .await;
+    started(&tab).await;
+    tab.click("[bails\\:path='site_trail'] a[href='/breadcrumbs']").await;
+    tab.wait_for("location.search === '' && byPath('site_heading')?.textContent === 'Home'")
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_split_panels_are_dragged_keyed_collapsed_reset_stacked_and_kept_by_the_server() {
     let (_server, _browser, tab) = page("/split-panel").await;
     let divider = |path: &str| format!("{} > .antilia-split-divider", by_path(path));

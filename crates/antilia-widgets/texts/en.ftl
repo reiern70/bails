@@ -232,6 +232,10 @@ antilia-infinite-list-most = The first { $shown } of { $count } shown
 antilia-infinite-list-empty = Nothing to show
 antilia-infinite-list-more = Show more
 
+## The breadcrumb (#117): its name, and the button showing the crumbs hidden.
+
+antilia-breadcrumb-label = Breadcrumb
+antilia-breadcrumb-more = Show the whole path ({ $count } more)
 ## The split panel (#115): its divider and the buttons on it.
 
 antilia-split-divider = Resize the panes

@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head>
+<link rel="stylesheet" bails:asset="css/BreadcrumbsPage.css">
+</bails:head>
+</head>
+<body>
+<bails:extend layout="demo.html">
+<div class="breadcrumbs-demo">
+<section>
+<h3><bails:message key="breadcrumbs-site-title">Site</bails:message></h3>
+<p class="breadcrumbs-demo__intro"><bails:message key="breadcrumbs-site-intro">Each crumb leads to this page with the parameter path.</bails:message></p>
+<nav bails:id="site_trail"></nav>
+<div class="breadcrumbs-demo__page">
+<h4 bails:id="site_heading" class="breadcrumbs-demo__heading">Home</h4>
+<p bails:id="site_below" class="breadcrumbs-demo__text">The pages in Home:</p>
+<ul class="breadcrumbs-demo__places"><li bails:id="site_pages"><a bails:id="link" class="breadcrumbs-demo__place"><span bails:id="label">Products</span></a></li></ul>
+</div>
+</section>
+<section>
+<h3><bails:message key="breadcrumbs-folders-title">Folders</bails:message></h3>
+<p class="breadcrumbs-demo__intro"><bails:message key="breadcrumbs-folders-intro">Open a folder below: the server adds its crumb via Ajax.</bails:message></p>
+<div bails:id="folder_view" class="breadcrumbs-demo__view">
+<nav bails:id="folder_trail"></nav>
+<div class="breadcrumbs-demo__page">
+<h4 bails:id="folder_heading" class="breadcrumbs-demo__heading">src</h4>
+<ul class="breadcrumbs-demo__places"><li bails:id="subfolders"><a bails:id="open" class="breadcrumbs-demo__place"><span bails:id="label">main</span></a></li></ul>
+<p bails:id="empty_folder" class="breadcrumbs-demo__text"><bails:message key="breadcrumbs-empty">This folder is empty.</bails:message></p>
+</div>
+</div>
+</section>
+<section>
+<h3><bails:message key="breadcrumbs-settings-title">Settings</bails:message></h3>
+<p class="breadcrumbs-demo__intro"><bails:message key="breadcrumbs-settings-intro">A long trail: choose the separator and how many crumbs show at most.</bails:message></p>
+<div bails:id="settings">
+<div class="breadcrumbs-demo__controls">
+<span class="breadcrumbs-demo__control"><bails:message key="breadcrumbs-separator">Separator</bails:message> <span bails:id="separators"><a bails:id="choose" class="ant-button ant-button--small"><span bails:id="label">Chevron ›</span></a></span></span>
+<span class="breadcrumbs-demo__control"><bails:message key="breadcrumbs-max-items">Crumbs shown</bails:message> <span bails:id="counts"><a bails:id="choose" class="ant-button ant-button--small"><span bails:id="label">4</span></a></span></span>
+</div>
+<div class="breadcrumbs-demo__preview"><nav bails:id="settings_trail"></nav></div>
+</div>
+<p bails:id="settings_status" class="breadcrumbs-demo__status" role="status"></p>
+</section>
+</div>
+</bails:extend>
+</body>
+</html>
