@@ -1404,6 +1404,18 @@ impl<'r> RenderContext<'r> {
         self.urls.resource_url(&self.path, name)
     }
 
+    /// The full URL of `url` (#475), a path such as `url_of` and `url_of_resource` write, with the scheme, the host and
+    /// the port the browsers reach the application at, [`AppBuilder::public_origin`](crate::AppBuilder::public_origin)
+    /// or the request's: `https://example.com/files/countries.json`, as Wicket's `UrlRenderer.renderFullUrl`. A full
+    /// URL already, or anything that is no path, is given as it is; so is a path when the request has no host, or
+    /// outside an application.
+    pub fn full_url(&self, url: &str) -> String {
+        match &self.page {
+            Some(page) => page.full_url(url),
+            None => url.to_owned(),
+        }
+    }
+
     /// What the component can see of the request the page renders for (#66): its extensions, such as the store of a
     /// crate built on Bails, its language and the key of its session, as a page's `load` sees them. `None` outside an
     /// application, as in tests of components alone. Rendering reads; what it changes in the session is kept, but a

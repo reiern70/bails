@@ -1695,7 +1695,7 @@ async fn the_links_lead_to_the_files() {
     tester.start::<DownloadsPage>(()).await;
     tester
         .assert_attribute("cases:links_case:mounted_link", "href", "/files/countries.json")
-        .assert_text("cases:links_case:mounted_url", "/files/countries.json")
+        .assert_text("cases:links_case:mounted_url", "http://bails.test/files/countries.json")
         .assert_attribute("cases:links_case:open_link", "href", "/files/countries.pdf?open=true")
         .assert_attribute("cases:links_case:static_link", "download", "downloads.png");
 

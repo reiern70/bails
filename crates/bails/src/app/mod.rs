@@ -441,6 +441,7 @@ pub struct AppBuilder {
     expired_pages: ExpiredPages,
     /// Where the application is reached over HTTPS, and whether every request must come that way (#184).
     https: Option<Https>,
+    public_origin: Option<String>,
     /// The pages that must be asked for over HTTPS (#184).
     https_pages: HashSet<TypeId>,
     /// What answers a request for a path nothing is mounted at, before the page not found (#184).
@@ -557,6 +558,7 @@ impl Default for AppBuilder {
             error_pages: None,
             expired_pages: ExpiredPages::default(),
             https: None,
+            public_origin: None,
             https_pages: HashSet::new(),
             fallback: None,
             duplicate_tabs: DuplicateTabs::default(),
@@ -1179,6 +1181,21 @@ impl AppBuilder {
     /// `Strict-Transport-Security` follows then too.
     pub fn https(mut self, https: Https) -> Self {
         self.https = Some(https);
+        self
+    }
+
+    /// The origin the browsers reach the application at (#475), `https://example.com` or `http://127.0.0.1:9080`: the
+    /// one the contexts' `full_url` writes before a path, as Wicket's `UrlRenderer.renderFullUrl`, for a link to share,
+    /// an email or a QR code. Without it, each request's own: `https` when it came over HTTPS, as the application's
+    /// [`https`](Self::https) judges it, or else over TLS, with the host and port a proxy it trusts forwards in `X-Forwarded-Host` or
+    /// `Forwarded: host=`, or else the request's `Host`, which a browser chooses: set it in production.
+    ///
+    /// # Panics
+    ///
+    /// When `origin` is not `http://` or `https://`, a host and maybe a port, without a user, a path, a query or a
+    /// fragment: a mistake of the code or of its configuration, found at startup.
+    pub fn public_origin(mut self, origin: &str) -> Self {
+        self.public_origin = Some(crate::origin::public(origin));
         self
     }
 
@@ -1844,6 +1861,7 @@ impl AppBuilder {
                 error_pages: self.error_pages.unwrap_or_else(|| Box::new(DefaultErrorPages)),
                 expired_pages: self.expired_pages,
                 https: self.https.map(|https| https::Guard::new(https, self.https_pages)),
+                public_origin: self.public_origin,
                 fallback: self.fallback,
                 duplicate_tabs,
                 state_per_tab: self.state_per_tab,
@@ -1923,6 +1941,16 @@ where
             };
             // And as the cookies and the downloads judge it, for the policy's reports over the Reporting API (#202).
             let secure = crate::headers::over_https(request.extensions(), request.uri(), request.headers());
+            // The origin the request came to, which makes the full URLs its contexts write (#475): over HTTPS as the
+            // application's HTTPS judges it, else only by its own scheme or TLS, never by a header anyone may send.
+            let guard = inner.https.as_ref().map(https::Guard::https);
+            let tls = over_https.unwrap_or_else(|| {
+                request.uri().scheme() == Some(&http::uri::Scheme::HTTPS)
+                    || request.extensions().get::<https::Tls>().is_some()
+            });
+            if let Some(origin) = crate::origin::of(&request, inner.public_origin.as_deref(), guard, tls) {
+                request.extensions_mut().insert(origin);
+            }
             // The answer's nonce, which its HTML and its Content-Security-Policy share (#183), made when first read.
             let nonce = inner.security_headers.policy().map(|_| CspNonce::default());
             if let Some(nonce) = &nonce {
@@ -1994,6 +2022,8 @@ pub(crate) struct Inner {
     expired_pages: ExpiredPages,
     /// What sends the requests over plain HTTP to HTTPS (#184).
     https: Option<https::Guard>,
+    /// The origin the browsers reach the application at, when the builder said (#475).
+    public_origin: Option<String>,
     /// What answers a request for a path nothing is mounted at (#184).
     fallback: Option<Fallback>,
     /// Where a page a second tab shows goes (#180).

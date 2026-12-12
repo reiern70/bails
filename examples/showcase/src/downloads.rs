@@ -181,8 +181,10 @@ impl Page for DownloadsPage {
                         mounted_link: Href(|cx: &mut RenderContext<'_>| {
                             cx.url_of_resource::<CountriesFile>(&FileParams::named(Kind::Json, false))
                         }),
+                        // The full URL, with the scheme, the host and the port the browser came to (#475).
                         mounted_url: Shown(|cx: &mut RenderContext<'_>| {
-                            cx.url_of_resource::<CountriesFile>(&FileParams::named(Kind::Json, false))
+                            let path = cx.url_of_resource::<CountriesFile>(&FileParams::named(Kind::Json, false))?;
+                            Ok(cx.full_url(&path))
                         }),
                         open_link: Href(|cx: &mut RenderContext<'_>| {
                             cx.url_of_resource::<CountriesFile>(&FileParams::named(Kind::Pdf, true))

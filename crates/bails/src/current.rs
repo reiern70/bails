@@ -402,6 +402,14 @@ impl CurrentRequest {
         self.0.app.routes.url_of::<P>(params)
     }
 
+    /// The full URL of `url` (#475), a path such as `url_of` and `url_of_resource` write, with the scheme, the host and
+    /// the port the browsers reach the application at, [`AppBuilder::public_origin`](crate::AppBuilder::public_origin)
+    /// or the request's: `https://example.com/files/countries.json`, as Wicket's `UrlRenderer.renderFullUrl`. A full
+    /// URL already, or anything that is no path, is given as it is; so is a path when the request has no host.
+    pub fn full_url(&self, url: &str) -> String {
+        crate::origin::full_url(&self.exchange().parts.extensions, url)
+    }
+
     /// The URL of resource `R` with `params`, as [`App::url_of_resource`](crate::App::url_of_resource) writes it.
     pub fn url_of_resource<R: Resource>(&self, params: &R::Params) -> Result<String> {
         self.0.app.routes.url_of_resource::<R>(params)
