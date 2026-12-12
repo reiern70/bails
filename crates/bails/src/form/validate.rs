@@ -4,6 +4,7 @@
 use std::borrow::Cow;
 use std::sync::LazyLock;
 
+use crate::model::Lens;
 use crate::text::Scope;
 use crate::{Arg, Args, ComponentPath, Language, Result, Texts};
 
@@ -31,6 +32,9 @@ too-small = { $label } must be at least { $min }.
 too-large = { $label } must be at most { $max }.
 out-of-range = { $label } must be between { $min } and { $max }.
 no-match = { $label } is not in the expected form.
+not-an-email = { $label } must be an email address, such as name@example.com.
+not-a-url = { $label } must be a web address, such as https://example.com.
+not-equal = { $label } must be the same as { $other }.
 input-not-kept = { $label } could not be kept, as the form held too much: type it again.
 ",
     include_str!("../../texts/files/en.ftl")
@@ -155,8 +159,8 @@ impl ValidationError {
 /// Checks a value: a field's converted input, or, for a form's validator, the page's state with the form's input
 /// written into it.
 ///
-/// Any `Fn(&T) -> Result<(), ValidationError>` is a validator; Bails brings [`Length`], [`Range`] and, with the
-/// `regex` feature, [`Pattern`].
+/// Any `Fn(&T) -> Result<(), ValidationError>` is a validator; Bails brings [`Length`], [`Range`], [`Email`], [`Url`],
+/// the form's [`Equal`] and, with the `regex` feature, [`Pattern`].
 pub trait Validator<T: ?Sized>: Send + Sync {
     /// `Ok` when `value` passes; else why not.
     fn validate(&self, value: &T) -> Result<(), ValidationError>;
@@ -351,6 +355,243 @@ impl Validator<Option<String>> for Pattern {
     }
 }
 
+/// Checks that a text is an email address, `name@example.com`: `not-an-email`. A name of letters, digits and
+/// ``.!#$%&'*+/=?^_`{|}~-`` (no dot at either end nor two in a row), at most 64 bytes; a domain of at least two labels
+/// of letters, digits and inner hyphens, each at most 63 bytes; at most 254 bytes in all. Not quoted names, nor
+/// addresses at an IP.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Email;
+
+impl Email {
+    fn is_email(value: &str) -> bool {
+        let Some((name, domain)) = value.rsplit_once('@') else {
+            return false;
+        };
+        let name_char = |c: char| c.is_alphanumeric() || "!#$%&'*+/=?^_`{|}~-".contains(c);
+        let name_ok = !name.is_empty()
+            && name.len() <= 64
+            && name
+                .split('.')
+                .all(|part| !part.is_empty() && part.chars().all(name_char));
+        let label_ok = |label: &str| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label.chars().all(|c| c.is_alphanumeric() || c == '-')
+        };
+        let labels: Vec<&str> = domain.split('.').collect();
+        value.len() <= 254
+            && name_ok
+            && labels.len() >= 2
+            && labels.iter().all(|label| label_ok(label))
+            && !labels.last().is_some_and(|tld| tld.chars().all(|c| c.is_ascii_digit()))
+    }
+}
+
+impl Validator<str> for Email {
+    fn validate(&self, value: &str) -> Result<(), ValidationError> {
+        if Self::is_email(value) {
+            Ok(())
+        } else {
+            Err(ValidationError::new("not-an-email"))
+        }
+    }
+}
+
+impl Validator<String> for Email {
+    fn validate(&self, value: &String) -> Result<(), ValidationError> {
+        Validator::<str>::validate(self, value)
+    }
+}
+
+/// An empty optional text is not checked.
+impl Validator<Option<String>> for Email {
+    fn validate(&self, value: &Option<String>) -> Result<(), ValidationError> {
+        value
+            .as_deref()
+            .map_or(Ok(()), |value| Validator::<str>::validate(self, value))
+    }
+}
+
+/// Checks that a text is an absolute URL of one of its schemes, `http` and `https` unless told otherwise, with a host:
+/// `not-a-url`, with `$schemes`. The text is read as browsers read it (the `url` crate), whole, without spaces around
+/// it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Url {
+    schemes: Vec<Cow<'static, str>>,
+}
+
+impl Default for Url {
+    fn default() -> Self {
+        Self::schemes(["http", "https"])
+    }
+}
+
+impl Url {
+    /// An `http` or `https` URL.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// A URL of one of `schemes`, in lower case: `["https"]`, `["ftp", "sftp"]`.
+    pub fn schemes(schemes: impl IntoIterator<Item = impl Into<Cow<'static, str>>>) -> Self {
+        Self {
+            schemes: schemes.into_iter().map(Into::into).collect(),
+        }
+    }
+
+    fn is_url(&self, value: &str) -> bool {
+        if value.trim() != value || value.chars().any(char::is_whitespace) {
+            return false;
+        }
+        url::Url::parse(value).is_ok_and(|url| {
+            self.schemes.iter().any(|scheme| scheme == url.scheme())
+                && url.host_str().is_some_and(|host| !host.is_empty())
+        })
+    }
+}
+
+impl Validator<str> for Url {
+    fn validate(&self, value: &str) -> Result<(), ValidationError> {
+        if self.is_url(value) {
+            Ok(())
+        } else {
+            Err(ValidationError::new("not-a-url").with("schemes", self.schemes.join(", ")))
+        }
+    }
+}
+
+impl Validator<String> for Url {
+    fn validate(&self, value: &String) -> Result<(), ValidationError> {
+        Validator::<str>::validate(self, value)
+    }
+}
+
+/// An empty optional text is not checked.
+impl Validator<Option<String>> for Url {
+    fn validate(&self, value: &Option<String>) -> Result<(), ValidationError> {
+        value
+            .as_deref()
+            .map_or(Ok(()), |value| Validator::<str>::validate(self, value))
+    }
+}
+
+/// A form's validator of two places that must hold the same value, a password or an email typed twice: `not-equal`,
+/// about the second field (the one [`at`](ValidationError::at) names), with `$other`, the text key `other` names, the
+/// first field's label as the application's texts write it.
+///
+/// ```
+/// # use bails::{Form, form::Equal};
+/// # struct Signup { email: String, repeat: String }
+/// # fn signup<C>(children: C) -> Form<Signup, C> {
+/// Form::new(children).validator(
+///     Equal::new(bails::lens!(Signup => email), bails::lens!(Signup => repeat), "repeat").ignoring_case(),
+/// )
+/// # }
+/// ```
+pub struct Equal<A, B> {
+    first: A,
+    second: B,
+    at: String,
+    other: Option<Cow<'static, str>>,
+    ignoring_case: bool,
+}
+
+impl<A, B> Equal<A, B> {
+    /// The value at `second`, of the field at the path `at`, must equal the value at `first`.
+    pub fn new(first: A, second: B, at: impl Into<String>) -> Self {
+        Self {
+            first,
+            second,
+            at: at.into(),
+            other: None,
+            ignoring_case: false,
+        }
+    }
+
+    /// `$other` of the message: the first field's label, as the application's texts write it (the key `email-label`
+    /// of the texts is the argument's value as it is, `Email`). When not given, `$other` is `the first`.
+    pub fn other(mut self, label: impl Into<Cow<'static, str>>) -> Self {
+        self.other = Some(label.into());
+        self
+    }
+
+    /// Texts that differ only by the case of their ASCII letters are equal: two emails.
+    pub fn ignoring_case(mut self) -> Self {
+        self.ignoring_case = true;
+        self
+    }
+}
+
+impl<S, A, B, T> Validator<S> for Equal<A, B>
+where
+    A: Lens<S, Target = T>,
+    B: Lens<S, Target = T>,
+    T: EqualValue + ?Sized,
+{
+    fn validate(&self, state: &S) -> Result<(), ValidationError> {
+        let equal = match (self.first.get(state), self.second.get(state)) {
+            (Some(first), Some(second)) => first.equals(second, self.ignoring_case),
+            (None, None) => true,
+            _ => false,
+        };
+        if equal {
+            return Ok(());
+        }
+        let other = self.other.clone().unwrap_or(Cow::Borrowed("the first"));
+        Err(ValidationError::new("not-equal")
+            .with("other", other.into_owned())
+            .at(self.at.clone()))
+    }
+}
+
+/// A value two fields compare with [`Equal`]: any `PartialEq` value, a text with the case of its letters ignored too.
+pub trait EqualValue: Send + Sync {
+    /// Whether `self` and `other` are equal, `ignoring_case` of text.
+    fn equals(&self, other: &Self, ignoring_case: bool) -> bool;
+}
+
+impl EqualValue for str {
+    fn equals(&self, other: &Self, ignoring_case: bool) -> bool {
+        if ignoring_case {
+            self.eq_ignore_ascii_case(other)
+        } else {
+            self == other
+        }
+    }
+}
+
+impl EqualValue for String {
+    fn equals(&self, other: &Self, ignoring_case: bool) -> bool {
+        self.as_str().equals(other, ignoring_case)
+    }
+}
+
+impl<T: EqualValue> EqualValue for Option<T> {
+    fn equals(&self, other: &Self, ignoring_case: bool) -> bool {
+        match (self, other) {
+            (Some(a), Some(b)) => a.equals(b, ignoring_case),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+}
+
+macro_rules! equal_as_partial_eq {
+    ($($type:ty),*) => {
+        $(impl EqualValue for $type {
+            fn equals(&self, other: &Self, _: bool) -> bool {
+                self == other
+            }
+        })*
+    };
+}
+
+equal_as_partial_eq!(
+    bool, char, i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize, f32, f64
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -415,6 +656,108 @@ mod tests {
     }
 
     #[test]
+    fn emails_need_a_name_and_a_domain_of_two_labels() {
+        for good in [
+            "a@b.co",
+            "first.last+tag@example.com",
+            "ñandú@correo.es",
+            "x@sub-1.example.org",
+        ] {
+            assert_eq!(Email.validate(good), Ok(()), "{good}");
+        }
+        for bad in [
+            "",
+            "a",
+            "a@",
+            "@b.co",
+            "a@b",
+            "a..b@c.de",
+            ".a@c.de",
+            "a.@c.de",
+            "a@-b.co",
+            "a@b-.co",
+            "a@b..co",
+            "a b@c.de",
+            "a@b.c o",
+            "a@1.2.3.4",
+            "a@b@c.de",
+            " a@b.co",
+        ] {
+            assert_eq!(
+                message(&Email.validate(bad).unwrap_err()),
+                "Name must be an email address, such as name@example.com.",
+                "{bad}"
+            );
+        }
+        assert!(Email.validate(&format!("{}@b.co", "a".repeat(65))).is_err());
+        assert_eq!(Email.validate(&None::<String>), Ok(()));
+    }
+
+    #[test]
+    fn urls_need_one_of_their_schemes_and_a_host() {
+        let web = Url::new();
+        for good in [
+            "https://example.com",
+            "http://example.com:8080/a?b=c#d",
+            "https://ñ.es/",
+        ] {
+            assert_eq!(web.validate(good), Ok(()), "{good}");
+        }
+        for bad in [
+            "",
+            "example.com",
+            "ftp://example.com",
+            "https://",
+            "javascript:alert(1)",
+            " https://a.es",
+            "https://a.es/b c",
+        ] {
+            let error = web.validate(bad).unwrap_err();
+            assert_eq!(
+                message(&error),
+                "Name must be a web address, such as https://example.com.",
+                "{bad}"
+            );
+        }
+        assert_eq!(Url::schemes(["ftp"]).validate("ftp://example.com/f"), Ok(()));
+        assert!(Url::schemes(["ftp"]).validate("https://example.com").is_err());
+        assert_eq!(web.validate(&None::<String>), Ok(()));
+    }
+
+    #[test]
+    fn two_places_must_hold_the_same_value() {
+        #[derive(Default)]
+        struct Signup {
+            email: String,
+            repeat: String,
+            pin: Option<u32>,
+            again: Option<u32>,
+        }
+        let state = Signup {
+            email: "Ann@example.com".into(),
+            repeat: "ann@example.com".into(),
+            pin: Some(1),
+            again: Some(2),
+        };
+
+        let exact = Equal::new(crate::lens!(Signup => email), crate::lens!(Signup => repeat), "repeat");
+        let error = exact.validate(&state).unwrap_err();
+        assert_eq!(error.path(), Some("repeat"));
+        assert_eq!(message(&error), "Name must be the same as the first.");
+        let error = Equal::new(crate::lens!(Signup => email), crate::lens!(Signup => repeat), "repeat")
+            .other("Email")
+            .validate(&state)
+            .unwrap_err();
+        assert_eq!(message(&error), "Name must be the same as Email.");
+        let ignoring =
+            Equal::new(crate::lens!(Signup => email), crate::lens!(Signup => repeat), "repeat").ignoring_case();
+        assert_eq!(ignoring.validate(&state), Ok(()));
+        let pins = Equal::new(crate::lens!(Signup => pin), crate::lens!(Signup => again), "again");
+        assert!(pins.validate(&state).is_err());
+        assert_eq!(pins.validate(&Signup::default()), Ok(()));
+    }
+
+    #[test]
     fn closures_are_validators_and_errors_carry_their_arguments() {
         let even = |n: &u32| {
             if n.is_multiple_of(2) {
@@ -441,7 +784,9 @@ mod tests {
             .with("pattern", "x")
             .with("size", "2 MB")
             .with("file", "a.png")
-            .with("count", 3);
+            .with("count", 3)
+            .with("schemes", "http")
+            .with("other", "Email");
         for line in DEFAULT_MESSAGES.lines() {
             let Some((key, _)) = line.split_once(" = ") else {
                 continue;

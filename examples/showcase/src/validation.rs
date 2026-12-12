@@ -1,6 +1,6 @@
 //! The validation, `/validation`.
 
-use bails::form::{FeedbackPanel, Length, Pattern, Range, ValidationError};
+use bails::form::{Email, Equal, FeedbackPanel, Length, Pattern, Range, ValidationError};
 use bails::{
     Args, Button, CheckBox, Component, ComponentExt, Container, Form, Label, ListView, Page, PageContext, Result,
     TextField, template,
@@ -50,21 +50,6 @@ fn not_taken(username: &str) -> std::result::Result<(), ValidationError> {
     }
 }
 
-fn an_email(email: &str) -> std::result::Result<(), ValidationError> {
-    match email.split_once('@') {
-        Some((name, domain)) if !name.is_empty() && domain.contains('.') && !domain.starts_with('.') => Ok(()),
-        _ => Err(ValidationError::new("not-an-email")),
-    }
-}
-
-fn the_same_email(validation: &Validation) -> std::result::Result<(), ValidationError> {
-    if validation.signup.email.eq_ignore_ascii_case(&validation.signup.repeat) {
-        Ok(())
-    } else {
-        Err(ValidationError::new("validation-emails-differ").at("repeat"))
-    }
-}
-
 /// The validation's page.
 pub struct ValidationPage;
 
@@ -92,7 +77,7 @@ impl Page for ValidationPage {
                 email: TextField::new(bails::lens!(Validation => signup.email))
                     .max_length(254)
                     .required()
-                    .validator(|email: &String| an_email(email)),
+                    .validator(Email),
                 email_feedback: FeedbackPanel::of("email"),
                 repeat: TextField::new(bails::lens!(Validation => signup.repeat))
                     .max_length(254)
@@ -114,7 +99,14 @@ impl Page for ValidationPage {
                     cx.add("notifications");
                 }),
             })
-            .validator(the_same_email)
+            .validator(
+                Equal::new(
+                    bails::lens!(Validation => signup.email),
+                    bails::lens!(Validation => signup.repeat),
+                    "repeat",
+                )
+                .ignoring_case(),
+            )
             .validating(|_: &mut Validation, cx| cx.add("form"))
             .on_error(|_: &mut Validation, cx| cx.add("form")),
             members: Container::new(validation_view::Members {
