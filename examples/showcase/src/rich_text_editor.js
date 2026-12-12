@@ -13,3 +13,61 @@ document.addEventListener(
     },
     true,
 );
+
+// The features of the page's own (#559), which the server names in the article's options: the keys of the keyboard,
+// <kbd>, with their tool and Ctrl+Shift+K; and the outline, telling the server the headings as they change.
+
+const MOST_HEADINGS = 50;
+const MOST_HEADING = 200;
+
+const keys = (kit) => ({
+    extension: kit.Mark.create({
+        name: "kbd",
+        parseHTML: () => [{ tag: "kbd" }],
+        renderHTML: ({ HTMLAttributes }) => ["kbd", kit.mergeAttributes(HTMLAttributes), 0],
+        addKeyboardShortcuts() {
+            return { "Mod-Shift-k": () => this.editor.commands.toggleMark("kbd") };
+        },
+    }),
+    run: (editor) => editor.chain().focus().toggleMark("kbd").run(),
+    active: (editor) => editor.isActive("kbd"),
+});
+
+const headingsOf = (doc) => {
+    const headings = [];
+    doc.descendants((node) => {
+        if (node.type.name === "heading" && headings.length < MOST_HEADINGS) {
+            const text = node.textContent.replace(/\s+/g, " ").trim().slice(0, MOST_HEADING);
+            if (text) {
+                headings.push(text);
+            }
+        }
+        return node.type.name !== "heading";
+    });
+    return headings;
+};
+
+const outline = (kit) => {
+    let told = null;
+    return {
+        extension: kit.Extension.create({
+            name: "outline",
+            onCreate() {
+                told = JSON.stringify(headingsOf(this.editor.state.doc));
+            },
+            onUpdate() {
+                const headings = headingsOf(this.editor.state.doc);
+                const now = JSON.stringify(headings);
+                if (now !== told) {
+                    told = now;
+                    kit.send("outline", { headings });
+                }
+            },
+        }),
+    };
+};
+
+window.antiliaRichTextExtensions ??= new Map();
+window.antiliaRichTextExtensions.set("kbd", keys);
+window.antiliaRichTextExtensions.set("outline", outline);
+document.dispatchEvent(new Event("antilia-rich-text-extensions"));

@@ -202,3 +202,13 @@ fieldset.rich-text-demo__control legend {
 fieldset.rich-text-demo__control label {
 	margin: 0 12px 0 4px;
 }
+
+/* the keys of the feature of the page's own, in the editor and as the page shows them */
+:is(.antilia-rich-text-editor, .rich-text-demo__view) kbd {
+	padding: 0.05em 0.4em;
+	border: 1px solid var(--border-color);
+	border-bottom-width: 2px;
+	border-radius: 4px;
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: 0.85em;
+}

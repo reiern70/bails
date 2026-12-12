@@ -5,6 +5,7 @@
 mod ammonia_sanitizer;
 mod clean;
 mod editor;
+mod extension;
 mod files;
 mod highlight;
 mod markdown;
@@ -19,10 +20,12 @@ use serde::{Deserialize, Serialize};
 pub use ammonia_sanitizer::AmmoniaSanitizer;
 pub use clean::{CleanHtml, Cleaned, CleaningReport, HtmlPolicy, HtmlSanitizer, Values, is_safe_url, is_site_url};
 pub use editor::{
-    BLUR_EVENT, CHANGE_EVENT, FOCUS_EVENT, MOST_POSITION, MOST_SELECTED, PASTE_CLEANED_EVENT, REJECTED_TEXT,
-    RICH_TEXT_EDITOR_MAX_LENGTH, RichTextCleaning, RichTextDeletion, RichTextEditor, RichTextEditorOptions,
-    RichTextState, RichTextTool, RichTextUploadOptions, SAVE_EVENT, UPLOADED_EVENT,
+    BLUR_EVENT, CHANGE_EVENT, EXTENSION_EVENT, FOCUS_EVENT, MOST_EXTENSION_VALUE, MOST_POSITION, MOST_SELECTED,
+    PASTE_CLEANED_EVENT, REJECTED_TEXT, RICH_TEXT_EDITOR_MAX_LENGTH, RichTextCleaning, RichTextDeletion,
+    RichTextEditor, RichTextEditorOptions, RichTextState, RichTextTool, RichTextUploadOptions, SAVE_EVENT,
+    UPLOADED_EVENT,
 };
+pub use extension::RichTextExtension;
 pub use files::{
     RichTextAttachmentFormat, RichTextAttachmentStore, RichTextFiles, RichTextFilesExt, RichTextImageDimensions,
     RichTextImageStore, RichTextImageType, RichTextKnownFiles, RichTextServedFile, RichTextStoredImage,
@@ -425,6 +428,7 @@ pub struct RichTextPolicy {
     colors: Vec<String>,
     backgrounds: Vec<String>,
     other_sites: bool,
+    extensions: Vec<RichTextExtension>,
 }
 
 impl RichTextPolicy {
@@ -446,6 +450,7 @@ impl RichTextPolicy {
                 .map(|color| color.class().to_owned())
                 .collect(),
             other_sites: false,
+            extensions: Vec::new(),
         }
     }
 
@@ -467,6 +472,12 @@ impl RichTextPolicy {
         self
     }
 
+    /// Keeps the HTML of `extensions` too, the features of the page's own.
+    pub fn extensions(mut self, extensions: impl IntoIterator<Item = RichTextExtension>) -> Self {
+        self.extensions = extensions.into_iter().collect();
+        self
+    }
+
     /// Its features.
     pub fn features(&self) -> &BTreeSet<RichTextFeature> {
         &self.features
@@ -474,12 +485,15 @@ impl RichTextPolicy {
 
     /// The policy of its HTML.
     pub fn html(&self) -> HtmlPolicy {
-        self.features.iter().fold(
+        let policy = self.features.iter().fold(
             HtmlPolicy::new()
                 .allow_elements(&["p", "br"])
                 .images_from_other_sites(self.other_sites),
             |policy, feature| feature.allow(policy, self),
-        )
+        );
+        self.extensions
+            .iter()
+            .fold(policy, |policy, extension| extension.allow(policy))
     }
 
     /// Cleans `html` by its policy.

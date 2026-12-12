@@ -2910,6 +2910,57 @@ async fn the_rich_text_editor_highlights_the_code_in_the_language_its_menu_choos
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_rich_text_editor_takes_the_page_s_own_keys_and_tells_the_outline() {
+    let (_server, browser, tab) = page("/rich-text-editor").await;
+    tab.wait_for(&article_shown("<h2>Field notes from the coast</h2>"))
+        .await;
+    tab.click(&by_path("cases:article_case:controls:keys")).await;
+    let tool = format!(
+        "{} > .antilia-rich-text-toolbar [data-tool=\"kbd\"][data-extension]",
+        by_path("cases:article_case:editor_form:editor")
+    );
+    tab.wait_for(&format!(
+        "document.querySelector({tool:?}) !== null && {}",
+        article_shown("<h2>Field notes from the coast</h2>")
+    ))
+    .await;
+    let content = format!(
+        "{} .antilia-rich-text-content",
+        by_path("cases:article_case:editor_form:editor")
+    );
+    tab.click(&content).await;
+    tab.press_ctrl("a").await;
+    tab.press("Backspace").await;
+    tab.wait_for(
+        "byPath('cases:article_case:outline')?.textContent === 'The server heard the article has no headings.'",
+    )
+    .await;
+    tab.type_text("Press ").await;
+    tab.click(&tool).await;
+    tab.type_text("Ctrl").await;
+    tab.wait_for(&format!(
+        "{} && document.querySelector({tool:?}).getAttribute('aria-pressed') === 'true'",
+        article_shown("<p>Press <kbd>Ctrl</kbd></p>")
+    ))
+    .await;
+    tab.press("Enter").await;
+    tab.type_text("## Keys").await;
+    tab.wait_for(&format!(
+        "{} && byPath('cases:article_case:outline')?.textContent === 'The outline the server heard: Keys.'",
+        article_shown("<h2>Keys</h2>")
+    ))
+    .await;
+    tab.press_ctrl("s").await;
+    tab.wait_for(
+        "byPath('cases:article_case:saved:view')?.innerHTML.startsWith('<p>Press <kbd>Ctrl</kbd></p><h2>Keys</h2>')",
+    )
+    .await;
+    let violations = browser.take_violations();
+    assert!(violations.is_empty(), "{violations:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_rich_text_editor_formats_the_article_and_the_server_keeps_cleans_and_shows_it() {
     let (_server, browser, tab) = page("/rich-text-editor").await;
     tab.wait_for(&format!(
