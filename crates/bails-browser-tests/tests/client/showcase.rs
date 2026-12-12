@@ -3481,12 +3481,6 @@ async fn the_article_uploads_pictures_and_files_by_its_forms_and_its_dialog_scal
     ))
     .await;
 
-    // The server hears the text before the control changes, so that the editor's change does not race it (#733).
-    tab.wait_for(
-        "byPath('cases:article_case:known')?.textContent.includes(\
-         `${[...document.getElementById('rich-text-article-text').value].length} characters`)",
-    )
-    .await;
     tab.click(&by_path("cases:article_case:controls:upload_dialog")).await;
     let button = format!("{editor} > .antilia-rich-text-toolbar [data-action=\"dialog\"]");
     tab.wait_for(&format!("document.querySelector({button:?}) !== null"))
@@ -4025,4 +4019,46 @@ async fn the_split_panels_are_dragged_keyed_collapsed_reset_stacked_and_kept_by_
                   byPath('settings').style.getPropertyValue('--antilia-split-first') === '50'",
     )
     .await;
+}
+
+/// Holds the page's calls of `event` until `window.release()`, counting them in `window.held`.
+fn holding(event: &str) -> String {
+    format!(
+        "window.held = 0; window.waiting = []; window.release = () => window.waiting.splice(0).forEach((go) => go()); \
+         const fetching = window.fetch; window.fetch = (url, init) => {{ \
+         const body = init?.body instanceof URLSearchParams ? init.body.toString() \
+         : init?.body instanceof FormData ? [...init.body.values()].join('&') : String(init?.body ?? ''); \
+         if (!(String(url) + body).includes({event:?})) return fetching(url, init); \
+         window.held++; window.heldAt = performance.now(); return new Promise((go) => window.waiting.push(go)).then(() => fetching(url, init)); }}"
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_control_of_the_article_changed_while_the_editor_s_change_is_on_its_way_changes_the_editor() {
+    let (_server, browser, tab) = page("/rich-text-editor").await;
+    tab.wait_for(&article_shown("<h2>Field notes from the coast</h2>"))
+        .await;
+    let editor = by_path("cases:article_case:editor_form:editor");
+    tab.run(&holding("rich-text-change")).await;
+
+    tab.click(&format!("{editor} .antilia-rich-text-content")).await;
+    tab.type_text("Tide").await;
+    tab.wait_for("window.held === 1 && performance.now() - window.heldAt > 600")
+        .await;
+    // The page's veil, which would take the click, waits for no call of the editor's own.
+    assert!(!tab.eval::<bool>("document.querySelector('.bails-veil') !== null").await);
+    tab.click(&by_path("cases:article_case:controls:upload_dialog")).await;
+    tab.run("window.release()").await;
+
+    let button = format!("{editor} > .antilia-rich-text-toolbar [data-action=\"dialog\"]");
+    tab.wait_for(&format!(
+        "document.querySelector({button:?}) !== null && \
+         byPath('cases:article_case:known')?.textContent.includes(\
+         `${{[...document.getElementById('rich-text-article-text').value].length}} characters`)"
+    ))
+    .await;
+
+    let violations = browser.take_violations();
+    assert!(violations.is_empty(), "{violations:?}");
 }

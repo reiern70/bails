@@ -2788,6 +2788,18 @@ where
             resizable::mark_resizable(cx, axis, self.width, self.height, editor.size, label);
         }
         if enabled {
+            // What the editor tells the server of itself goes while the user goes on, so the page's veil does not
+            // take a click meant for another control (#733); a save, which the user asked for, veils it.
+            for event in [
+                CHANGE_EVENT,
+                FOCUS_EVENT,
+                BLUR_EVENT,
+                EXTENSION_EVENT,
+                PASTE_CLEANED_EVENT,
+                UPLOADED_EVENT,
+            ] {
+                cx.default_ajax_attributes(event, bails::ajax::AjaxAttributes::new().no_veil());
+            }
             for event in [CHANGE_EVENT, FOCUS_EVENT, BLUR_EVENT, SAVE_EVENT] {
                 let url = cx.event_url(event);
                 cx.set_attribute(format!("{}{event}", bails::ajax::EVENT_ATTRIBUTE_PREFIX), &url);
