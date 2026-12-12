@@ -10,7 +10,7 @@ use antilia_widgets::table::{
     ACTION_EVENT, AntiliaTable, Column, Export, ExportValue, Footer, Reading, SELECT_ACTION, SHOW_COLUMNS_ACTION,
     Selection, TableData, TableState,
 };
-use bails::data::MemoryRecords;
+use bails::data::MemoryCrud;
 use bails::{App, Component, DataPage, InState, Keyed, Loaded, Mode, PageContext, Result, Texts, lens, template};
 use bails_test::{StatusCode, Tester};
 use scraper::{Html, Selector};
@@ -35,7 +35,7 @@ impl Keyed for Person {
     }
 }
 
-static PEOPLE: LazyLock<MemoryRecords<Person>> = LazyLock::new(|| {
+static PEOPLE: LazyLock<MemoryCrud<Person>> = LazyLock::new(|| {
     let person = |name: &str, city: &str, born: Option<&str>, score: f64, tags: &[&str]| Person {
         name: name.into(),
         city: city.into(),
@@ -44,7 +44,7 @@ static PEOPLE: LazyLock<MemoryRecords<Person>> = LazyLock::new(|| {
         tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
         ..Person::default()
     };
-    MemoryRecords::builder(|person: &mut Person, id| person.id = id)
+    MemoryCrud::builder(|person: &mut Person, id| person.id = id)
         .sort("name", |a: &Person, b: &Person| a.name.cmp(&b.name))
         .record(person("Ana", "Lima", Some("1957-10-17"), 7.5, &["x", "y"]))
         .record(person("Ben", "Oslo", None, -2.0, &[]))

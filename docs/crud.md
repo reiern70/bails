@@ -29,26 +29,27 @@ pub struct Product {
     pub added: Option<NaiveDate>,
 }
 
-impl Keyed for Product {
-    type Key = i64;
+impl Identifiable for Product {
+    type Id = i64;
 
-    fn key(&self) -> i64 {
-        self.id
+    fn id(&self) -> Option<i64> {
+        (self.id != 0).then_some(self.id)
     }
 }
 ```
 
 The fields the form edits are optional, so the dialog «New» starts empty, and the form requires each.
 
-The panel reads and writes the records through [`Records`](../crates/bails/src/data/records.rs): a
+The panel reads and writes the records through [`CrudProvider`](../crates/bails/src/data/crud.rs): a
 [`DataProvider`](../crates/bails/src/data/mod.rs) (`count`, `rows`, `row`) that also gives a record with the version it
-is at (`get`) and inserts, updates and deletes one, the last two at the version it was read at. Bails has two:
-[`MemoryRecords`](../crates/bails/src/data/memory.rs), in memory, for tests; and `bails-sqlx`'s
-[`SqlRecords`](../crates/bails-sqlx/src/records.rs), one table of SQLite or PostgreSQL. The application describes its
+is at (`find`), saves one (`save`: inserts it when it has no id, updates it otherwise) and deletes one, the last two at
+the version it was read at. Its records are `Identifiable`: an id, `None` until the first save. Bails has two:
+[`MemoryCrud`](../crates/bails/src/data/memory.rs), in memory, for tests; and `bails-sqlx`'s
+[`SqlCrud`](../crates/bails-sqlx/src/records.rs), one table of SQLite or PostgreSQL. The application describes its
 table once:
 
 ```rust
-pub type Products = SqlRecords<Sqlite, Product>;
+pub type Products = SqlCrud<Sqlite, Product>;
 
 pub fn products(pool: SqlitePool) -> Products {
     let table = Table::new("product")
@@ -58,24 +59,24 @@ pub fn products(pool: SqlitePool) -> Products {
         .sort("price", "price_cents")
         .sort("category", "category")
         .sort("added", "added");
-    SqlRecords::new(pool, table)
+    SqlCrud::new(pool, table)
 }
 ```
 
 The record reads itself from a row with `sqlx`'s `FromRow`, and binds the columns the table writes, in their order,
 with `TableRecord::bind`. The table has a key column, `id`, which the database gives, and a version column, `version`,
-which `SqlRecords` keep: an update or a delete names the version it read, and changes nothing when the row has another
+which `SqlCrud` keep: an update or a delete names the version it read, and changes nothing when the row has another
 one since. The price is kept in cents, `price_cents`, so that it sorts as a number; the sort key the page's column
 names, `price`, orders by that column.
 
 Every name in a `Table` is a `&'static str` of the code, checked to be letters, digits and underscores; every value,
 the search's text among them, is bound as a parameter. No statement is built from what a user typed. A table whose
-users see only some of its rows, such as a tenant's, has a scope: `SqlRecords::scope("tenant", |cx| …)` keeps every
+users see only some of its rows, such as a tenant's, has a scope: `SqlCrud::scope("tenant", |cx| …)` keeps every
 statement to the rows whose column holds the request's value, and an insert writes it.
 
 ## The records in each request
 
-`SqlRecords` hold the database's pool, but a page builds its components without a request. The application puts the
+`SqlCrud` hold the database's pool, but a page builds its components without a request. The application puts the
 records into every request's extensions, and the components hold an
 [`InRequest`](../crates/bails/src/data/in_request.rs), which finds them in each request:
 

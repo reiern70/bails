@@ -9,7 +9,7 @@ use antilia_widgets::table::{
     ACTION_EVENT, AntiliaTable, Column, KeptColumns, MOVE_COLUMN_ACTION, RESIZE_COLUMNS_ACTION, Reading, Resizing,
     SHOW_COLUMNS_ACTION, Selection, SessionColumnStore, TableData, TableState,
 };
-use bails::data::MemoryRecords;
+use bails::data::MemoryCrud;
 use bails::{
     App, Component, ComponentExt, DataPage, InState, Keyed, Label, Link, Loaded, Mode, PageContext, Result, Texts,
     lens, template,
@@ -34,14 +34,14 @@ impl Keyed for Person {
     }
 }
 
-static PEOPLE: LazyLock<MemoryRecords<Person>> = LazyLock::new(|| {
+static PEOPLE: LazyLock<MemoryCrud<Person>> = LazyLock::new(|| {
     let person = |name: &str, city: &str| Person {
         name: name.into(),
         city: city.into(),
         email: format!("{}@example.org", name.to_lowercase()),
         ..Person::default()
     };
-    MemoryRecords::builder(|person: &mut Person, id| person.id = id)
+    MemoryCrud::builder(|person: &mut Person, id| person.id = id)
         .record(person("Ana", "Lima"))
         .record(person("Ben", "Oslo"))
         .build()

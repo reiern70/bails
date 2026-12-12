@@ -8,11 +8,11 @@ use antilia_widgets::crud::{Columns, Crud, CrudState, DELETE_ACTION, EDIT_ACTION
 use antilia_widgets::table::{Column, TableData, link_event};
 use antilia_widgets::wizard::WizardState;
 use antilia_widgets::{Look, LookExt, WidgetTextsExt, WidgetsExt, Wizard, fields};
-use bails::data::{InRequest, MemoryRecords};
+use bails::data::{Identifiable, InRequest, MemoryCrud};
 use bails::table::TableTextsExt;
 use bails::{
-    App, Component, Container, DataPage, InState, Keyed, Label, Loaded, Mode, PageContext, Result, TextField, Texts,
-    lens, template,
+    App, Component, Container, DataPage, InState, Label, Loaded, Mode, PageContext, Result, TextField, Texts, lens,
+    template,
 };
 use bails_test::{StatusCode, Tester, without_answer_bytes};
 use serde::{Deserialize, Serialize};
@@ -29,16 +29,16 @@ struct Product {
     name: String,
 }
 
-impl Keyed for Product {
-    type Key = u64;
+impl Identifiable for Product {
+    type Id = u64;
 
-    fn key(&self) -> u64 {
-        self.id
+    fn id(&self) -> Option<u64> {
+        (self.id != 0).then_some(self.id)
     }
 }
 
-fn store() -> MemoryRecords<Product> {
-    MemoryRecords::builder(|product: &mut Product, id| product.id = id)
+fn store() -> MemoryCrud<Product> {
+    MemoryCrud::builder(|product: &mut Product, id| product.id = id)
         .filter(|product: &Product, text: &String| product.name.contains(text.as_str()))
         .sort("name", |a: &Product, b: &Product| a.name.cmp(&b.name))
         .records((1..=3).map(|id| Product {
@@ -48,7 +48,7 @@ fn store() -> MemoryRecords<Product> {
         .build()
 }
 
-const PRODUCTS: InRequest<MemoryRecords<Product>> = InRequest::new();
+const PRODUCTS: InRequest<MemoryCrud<Product>> = InRequest::new();
 
 const PER_PAGE: u64 = 2;
 

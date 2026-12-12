@@ -198,7 +198,7 @@ What works:
 - **Data**: data providers that read a table's rows a page at a time, sorted and filtered, for each request
   (`bails::data::DataProvider`), and the data table rendered on the server from such a provider
   (`bails::table::DataTable`, after Wicket's), with headers that sort, a navigator and a filter row, by Ajax or by
-  post/redirect/get; and records a screen also writes, each at the version it was read at (`bails::data::Records`), in
+  post/redirect/get; and records a screen also writes, each at the version it was read at (`bails::data::CrudProvider`), in
   memory or in a table of SQLite or PostgreSQL (`bails-sqlx`), which the components find in each request
   (`bails::data::InRequest`).
 - **Texts** in [Fluent](https://projectfluent.org) bundles, the application's and each template's, one per language,

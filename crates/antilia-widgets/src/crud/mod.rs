@@ -4,9 +4,9 @@
 //! A [`Crud`] shows a toolbar with a search and the button «New»; the records, a page at a time, in the data table of
 //! Advanced Widgets ([`AntiliaTable`]), each row with the actions «Edit» and «Delete»; a dialog with the
 //! application's own form, which creates a record or edits one; and a dialog that asks before deleting one. The
-//! records are [`Records`]: a [`DataProvider`](bails::data::DataProvider) that also gives a record with the version it
-//! is at, and inserts, updates and deletes one, such as [`MemoryRecords`](bails::data::MemoryRecords) in tests and
-//! `bails_sqlx::records::SqlRecords` over a table of SQLite or PostgreSQL. Its search is the records' filter, the text
+//! records are [`Identifiable`], and their storage a [`CrudProvider`]: a [`DataProvider`](bails::data::DataProvider)
+//! that also finds a record with the version it is at, and saves and deletes one, such as [`MemoryCrud`](bails::data::MemoryCrud) in tests and
+//! `bails_sqlx::records::SqlCrud` over a table of SQLite or PostgreSQL. Its search is the records' filter, the text
 //! the user typed.
 //!
 //! # HTML
@@ -50,8 +50,8 @@
 //! and the panel hold an [`InRequest`](bails::data::InRequest), which finds them in each request.
 //!
 //! ```
-//! use bails::data::{InRequest, MemoryRecords};
-//! use bails::{Component, Container, DataPage, InState, Keyed, Loaded, PageContext, Result, TextField, lens};
+//! use bails::data::{Identifiable, InRequest, MemoryCrud};
+//! use bails::{Component, Container, DataPage, InState, Loaded, PageContext, Result, TextField, lens};
 //! use antilia_widgets::crud::{Columns, Crud, CrudState};
 //! use antilia_widgets::fields;
 //! use antilia_widgets::table::{Column, TableData};
@@ -63,16 +63,16 @@
 //!     name: String,
 //! }
 //!
-//! impl Keyed for Product {
-//!     type Key = u64;
+//! impl Identifiable for Product {
+//!     type Id = u64;
 //!
-//!     fn key(&self) -> u64 {
-//!         self.id
+//!     fn id(&self) -> Option<u64> {
+//!         (self.id != 0).then_some(self.id)
 //!     }
 //! }
 //!
-//! /// The products of the request, which the application puts into its extensions, as it would `SqlRecords`.
-//! const PRODUCTS: InRequest<MemoryRecords<Product>> = InRequest::new();
+//! /// The products of the request, which the application puts into its extensions, as it would `SqlCrud`.
+//! const PRODUCTS: InRequest<MemoryCrud<Product>> = InRequest::new();
 //!
 //! #[derive(Default, Serialize, Deserialize)]
 //! struct Shop {
@@ -133,7 +133,7 @@
 //! panel takes
 //! a key only when it is the key of one of the rows of the page its state shows, as the page's `load` read them for
 //! the event: never as the browser sent it, as the table's sort keys (#151). It then reads the record with
-//! [`get`](Records::get), with the version it is at, and keeps both in its state: the dialog saves that record, at
+//! [`find`](CrudProvider::find), with the version it is at, and keeps both in its state: the dialog saves that record, at
 //! that version, whatever the browser sends. A key that is not one of those rows, made up or of a row gone since, and
 //! a record the records no longer give, get the same answer: a warning that the record is no longer in the list, and
 //! the list loaded again. It tells nothing about whether a record with that key exists.
@@ -145,15 +145,15 @@
 //! # Saving and deleting
 //!
 //! «Save» checks the form's input as any form does (#9), and the panel's validators; when they refuse it, the dialog
-//! stays open with the messages. Then the panel inserts the new record, or updates the one it read at its version
-//! ([`Written`]): saved, the dialog closes, the table loads its rows again and a notification says so, which the
-//! page's [`Notifications`](crate::Notifications) shows. A record
-//! changed since it was read is not overwritten: the dialog stays open and says so. A record gone since closes the
-//! dialog with the warning above. «Delete» asks first, in a dialog of its own; the record is deleted at the version
-//! it was read at, as it is updated.
+//! stays open with the messages. Then the panel saves the record ([`CrudProvider::save`]): a new one is inserted, and
+//! the one it read is updated at its version ([`Saved`]). Saved, the dialog closes, the table loads its rows again
+//! and a notification says so, which the page's [`Notifications`](crate::Notifications) shows. A record changed
+//! since it was read is not overwritten: the dialog stays open and says so. A record gone since closes the dialog
+//! with the warning above. A draft whose id is not the one it was read with is refused. «Delete» asks first, in a dialog of its own; the record is deleted at the version it was
+//! read at ([`Written`]): one gone since gets the warning above.
 //!
-//! Every [`Records`] keeps to the records the user may see ([scope](Records#scope)): the panel shows, reads, updates
-//! and deletes only those, as its records give them.
+//! Every [`CrudProvider`] keeps to the records the user may see ([scope](CrudProvider#scope)): the panel shows,
+//! reads, saves and deletes only those, as its records give them.
 //!
 //! # What it announces
 //!
@@ -166,10 +166,11 @@
 //! announced when nothing was written: input refused, or a record changed or gone since it was read.
 //!
 //! ```
-//! # use bails::{ComponentExt, Container, Keyed};
+//! # use bails::{ComponentExt, Container};
+//! # use bails::data::Identifiable;
 //! # use antilia_widgets::crud::Changed;
 //! # #[derive(Clone)] struct Product { id: u64, name: String }
-//! # impl Keyed for Product { type Key = u64; fn key(&self) -> u64 { self.id } }
+//! # impl Identifiable for Product { type Id = u64; fn id(&self) -> Option<u64> { Some(self.id) } }
 //! # struct Shop { last: String }
 //! let summary = Container::empty().on_announce(|changed: &Changed<Product>, shop: &mut Shop, cx| {
 //!     shop.last = match changed {
@@ -202,11 +203,10 @@
 
 use std::borrow::Borrow;
 use std::future::ready;
-use std::str::FromStr;
 use std::sync::Arc;
 
 use bails::asset::Asset;
-use bails::data::{KeyOf, Records, Versioned, Written};
+use bails::data::{CrudProvider, IdOf, Identifiable, Saved, Versioned, Written};
 use bails::form::{
     FeedbackPanel, Field, FormHandler, FormPart, Level, Submitter, TEXT_FIELD_MAX_LENGTH, ValidationError, Validator,
 };
@@ -323,25 +323,25 @@ pub(crate) fn navigation_search_style() -> &'static Asset {
 /// [What it announces](self#what-it-announces).
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
-pub enum Changed<R: Keyed> {
+pub enum Changed<R: Identifiable> {
     /// A new record, as it was inserted, and the key its records gave it.
     Added {
         /// The key the records gave the new record.
-        key: R::Key,
+        key: R::Id,
         /// The record, as the dialog's form left it.
         record: R,
     },
     /// A record, as it was updated.
     Saved {
         /// The record's key.
-        key: R::Key,
+        key: R::Id,
         /// The record, as the dialog's form left it.
         record: R,
     },
     /// A record deleted.
     Deleted {
         /// The key of the record deleted.
-        key: R::Key,
+        key: R::Id,
     },
 }
 
@@ -426,8 +426,7 @@ impl<R> CrudState<R> {
     /// ([`Crud::rows_per_page`]): what the page's [`load`](bails::DataPage::load) keeps in its data for the panel.
     pub async fn rows<P>(&self, records: &P, per_page: u64, cx: &PageContext<'_>) -> Result<TableData<R>>
     where
-        P: Records<Row = R, Filter = String>,
-        R: Keyed,
+        P: CrudProvider<Row = R, Filter = String>,
     {
         Reading::new().per_page(per_page).load(records, &self.table, cx).await
     }
@@ -494,7 +493,7 @@ where
 }
 
 /// The CRUD panel: see the [module](self).
-pub struct Crud<T, P: Records, K = ()> {
+pub struct Crud<T, P: CrudProvider, K = ()> {
     records: P,
     state: Arc<dyn Lens<T, Target = CrudState<P::Row>>>,
     rows: Arc<RowsOf<T, P::Row>>,
@@ -516,7 +515,7 @@ pub struct Crud<T, P: Records, K = ()> {
 impl<T, P> Crud<T, P>
 where
     T: 'static,
-    P: Records<Filter = String> + Clone + 'static,
+    P: CrudProvider<Filter = String> + Clone + 'static,
 {
     /// A panel of `records`, which keeps what it shows in the [`CrudState`] `state` points at, and shows the rows
     /// `rows` reads from the tree's state, those the page's [`load`](bails::DataPage::load) read with
@@ -556,7 +555,7 @@ where
     }
 }
 
-impl<T, P: Records, K> Crud<T, P, K> {
+impl<T, P: CrudProvider, K> Crud<T, P, K> {
     /// The same panel, with the parts of its element: the struct that the `#[template]` macro writes for it, with
     /// the [`Columns`] of the table at its element `columns` and the form's fields at its element `form`, in a
     /// [`Container`] or [`Fields`].
@@ -622,7 +621,7 @@ impl<T, P: Records, K> Crud<T, P, K> {
     /// ([`JsonRows::poll`]) or the first time ([`JsonRows::lazy`]).
     pub fn json_rows<C>(mut self, configure: C) -> Self
     where
-        P: Records<Filter = String> + Clone + 'static,
+        P: CrudProvider<Filter = String> + Clone + 'static,
         C: FnOnce(JsonRows<P>) -> JsonRows<P>,
     {
         let rows = configure(JsonRows::new(
@@ -697,7 +696,7 @@ impl<T, P: Records, K> Crud<T, P, K> {
 }
 
 /// The parts of the panel's element are the struct that the `#[template]` macro writes for it.
-impl<T, P: Records, K> WithChildren for Crud<T, P, K> {
+impl<T, P: CrudProvider, K> WithChildren for Crud<T, P, K> {
     type Children = K;
 }
 
@@ -837,9 +836,8 @@ enum Act {
 impl<T, P, K> Crud<T, P, K>
 where
     T: Send + Sync + 'static,
-    P: Records<Filter = String> + Clone + 'static,
+    P: CrudProvider<Filter = String> + Clone + 'static,
     P::Row: Clone + Default + Serialize + 'static,
-    KeyOf<P>: FromStr,
     K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
     /// The parts of the panel in its element `markup`: the elements of the columns and of the form, and the form's
@@ -878,11 +876,11 @@ where
         crud: &ComponentPath,
     ) -> Result<()> {
         // Only the key of a row of the page the state shows, as the page read them for this event.
-        let shown = (self.rows)(state).find(key).map(Keyed::key);
+        let shown = (self.rows)(state).find(key).and_then(Identifiable::id);
         let found = match shown {
             Some(key) => self
                 .records
-                .get(&key, &cx.page_context())
+                .find(&key, &cx.page_context())
                 .await?
                 .map(|versioned| (key, versioned)),
             None => None,
@@ -922,44 +920,51 @@ where
         let Some(editing) = self.crud(state)?.editing.clone() else {
             return Ok(());
         };
-        let (key, written) = match &editing.key {
-            None => (
-                self.records.insert(&editing.draft, &cx.page_context()).await?,
-                Written::Done,
-            ),
-            Some(key) => {
-                let key = parse_key::<P>(key)?;
-                let written = self
-                    .records
-                    .update(&key, editing.version, &editing.draft, &cx.page_context())
-                    .await?;
-                (key, written)
-            }
+        // The record keeps the id it was read with: a new one has none, an edited one the key the state keeps.
+        let id = editing.draft.id();
+        let kept = match &editing.key {
+            None => id.is_none(),
+            Some(key) => id.is_some_and(|id| id.to_string() == *key),
         };
-        match written {
-            Written::Done => {
+        if !kept {
+            return Err(Error::new(
+                ErrorKind::BadRequest,
+                "the record the CRUD panel edits has another id than the one it was read with",
+            ));
+        }
+        let version = editing.key.as_ref().map(|_| editing.version);
+        let saved = self.records.save(&editing.draft, version, &cx.page_context()).await?;
+        let key = match saved {
+            Saved::Inserted(key) => key,
+            Saved::Updated => parse_key::<P>(editing.key.as_deref().unwrap_or_default())?,
+            Saved::Stale
+                if self
+                    .records
+                    .find_of(&editing.draft, &cx.page_context())
+                    .await?
+                    .is_none() =>
+            {
                 close_edit(self.crud_mut(state)?, cx, crud);
-                let done = if editing.key.is_none() { ADDED } else { SAVED };
-                let text = named(cx, done, self.name_of(&editing.draft).as_deref())?;
-                say(cx, crud, Level::Success, text);
-                refresh(cx, crud);
-                let record = editing.draft;
-                cx.announce(match editing.key {
-                    None => Changed::Added { key, record },
-                    Some(_) => Changed::Saved { key, record },
-                });
+                return gone(cx, crud);
             }
-            Written::Changed => {
+            Saved::Stale => {
                 let form = path_below(crud, &[EDIT, EDIT_FORM]);
                 let text = cx.text(CHANGED)?;
                 cx.message_for(form.clone(), Level::Error, text);
                 cx.add(form.as_str());
+                return Ok(());
             }
-            Written::Gone => {
-                close_edit(self.crud_mut(state)?, cx, crud);
-                gone(cx, crud)?;
-            }
-        }
+        };
+        close_edit(self.crud_mut(state)?, cx, crud);
+        let done = if editing.key.is_none() { ADDED } else { SAVED };
+        let text = named(cx, done, self.name_of(&editing.draft).as_deref())?;
+        say(cx, crud, Level::Success, text);
+        refresh(cx, crud);
+        let record = editing.draft;
+        cx.announce(match editing.key {
+            None => Changed::Added { key, record },
+            Some(_) => Changed::Saved { key, record },
+        });
         Ok(())
     }
 
@@ -1176,9 +1181,8 @@ where
 impl<T, P, K> Component<T> for Crud<T, P, K>
 where
     T: Send + Sync + 'static,
-    P: Records<Filter = String> + Clone + 'static,
+    P: CrudProvider<Filter = String> + Clone + 'static,
     P::Row: Clone + Default + Serialize + 'static,
-    KeyOf<P>: FromStr,
     K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
     fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
@@ -1295,10 +1299,9 @@ fn ancestor(path: &ComponentPath, up: usize) -> ComponentPath {
 }
 
 /// The key the panel's state keeps, as the records take it.
-fn parse_key<P>(key: &str) -> Result<KeyOf<P>>
+fn parse_key<P>(key: &str) -> Result<IdOf<P>>
 where
-    P: Records,
-    KeyOf<P>: FromStr,
+    P: CrudProvider,
 {
     key.parse().map_err(|_| {
         Error::new(
@@ -1365,14 +1368,13 @@ fn close_edit<R>(panel: &mut CrudState<R>, cx: &mut EventContext<'_>, crud: &Com
 }
 
 /// The data table of Advanced Widgets in the panel, with the column of the rows' actions; the panel answers those.
-struct Listed<'a, T, P: Records, K>(&'a Crud<T, P, K>);
+struct Listed<'a, T, P: CrudProvider, K>(&'a Crud<T, P, K>);
 
 impl<T, P, K> Component<T> for Listed<'_, T, P, K>
 where
     T: Send + Sync + 'static,
-    P: Records<Filter = String> + Clone + 'static,
+    P: CrudProvider<Filter = String> + Clone + 'static,
     P::Row: Clone + Default + Serialize + 'static,
-    KeyOf<P>: FromStr,
     K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
     fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
@@ -1489,12 +1491,12 @@ where
 }
 
 /// The title of the dialog that edits: a new record, or one edited.
-struct Title<'a, T, P: Records, K>(&'a Crud<T, P, K>);
+struct Title<'a, T, P: CrudProvider, K>(&'a Crud<T, P, K>);
 
 impl<T, P, K> Component<T> for Title<'_, T, P, K>
 where
     T: Send + Sync,
-    P: Records,
+    P: CrudProvider,
     K: Send + Sync,
 {
     fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
@@ -1513,7 +1515,7 @@ where
 
 /// The form of the dialog that edits, made anew for each render and each event: its messages, the application's
 /// fields, «Save» and «Cancel».
-struct EditForm<'a, T, P: Records, K> {
+struct EditForm<'a, T, P: CrudProvider, K> {
     crud: &'a Crud<T, P, K>,
     form: Box<dyn Component<T> + 'a>,
 }
@@ -1521,9 +1523,8 @@ struct EditForm<'a, T, P: Records, K> {
 impl<'a, T, P, K> EditForm<'a, T, P, K>
 where
     T: Send + Sync + 'static,
-    P: Records<Filter = String> + Clone + 'static,
+    P: CrudProvider<Filter = String> + Clone + 'static,
     P::Row: Clone + Default + Serialize + 'static,
-    KeyOf<P>: FromStr,
     K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
     fn new(crud: &'a Crud<T, P, K>, markup: &'a Markup, fields: &'a dyn Component<P::Row>) -> Self {
@@ -1558,16 +1559,15 @@ where
 }
 
 /// The form's elements are those of the panel's template; the struct names them for the template's check.
-impl<T, P: Records, K> WithChildren for EditForm<'_, T, P, K> {
+impl<T, P: CrudProvider, K> WithChildren for EditForm<'_, T, P, K> {
     type Children = crud_view::edit::Form<(), (), (), ()>;
 }
 
 impl<T, P, K> Component<T> for EditForm<'_, T, P, K>
 where
     T: Send + Sync + 'static,
-    P: Records<Filter = String> + Clone + 'static,
+    P: CrudProvider<Filter = String> + Clone + 'static,
     P::Row: Clone + Default + Serialize + 'static,
-    KeyOf<P>: FromStr,
     K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
     fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
@@ -1619,9 +1619,8 @@ where
 impl<T, P, K> FormHandler<T> for EditForm<'_, T, P, K>
 where
     T: Send + Sync + 'static,
-    P: Records<Filter = String> + Clone + 'static,
+    P: CrudProvider<Filter = String> + Clone + 'static,
     P::Row: Clone + Default + Serialize + 'static,
-    KeyOf<P>: FromStr,
     K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
     /// The panel's validators, their paths from the form's element.
@@ -1959,7 +1958,7 @@ impl<T: Send + Sync, R: Send + Sync + 'static> Submitter<T> for OnDraft<'_, T, R
 }
 
 /// The form of the dialog that asks whether to delete a record: the question, «Delete» and «Cancel».
-struct ConfirmForm<'a, T, P: Records, K> {
+struct ConfirmForm<'a, T, P: CrudProvider, K> {
     crud: &'a Crud<T, P, K>,
     form: Box<dyn Component<T> + 'a>,
 }
@@ -1967,9 +1966,8 @@ struct ConfirmForm<'a, T, P: Records, K> {
 impl<'a, T, P, K> ConfirmForm<'a, T, P, K>
 where
     T: Send + Sync + 'static,
-    P: Records<Filter = String> + Clone + 'static,
+    P: CrudProvider<Filter = String> + Clone + 'static,
     P::Row: Clone + Default + Serialize + 'static,
-    KeyOf<P>: FromStr,
     K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
     fn new(crud: &'a Crud<T, P, K>) -> Self {
@@ -2000,16 +1998,15 @@ where
 }
 
 /// The form's elements are those of the panel's template; the struct names them for the template's check.
-impl<T, P: Records, K> WithChildren for ConfirmForm<'_, T, P, K> {
+impl<T, P: CrudProvider, K> WithChildren for ConfirmForm<'_, T, P, K> {
     type Children = crud_view::delete::Confirm<(), (), ()>;
 }
 
 impl<T, P, K> Component<T> for ConfirmForm<'_, T, P, K>
 where
     T: Send + Sync + 'static,
-    P: Records<Filter = String> + Clone + 'static,
+    P: CrudProvider<Filter = String> + Clone + 'static,
     P::Row: Clone + Default + Serialize + 'static,
-    KeyOf<P>: FromStr,
     K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
     fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
@@ -2061,9 +2058,8 @@ where
 impl<T, P, K> FormHandler<T> for ConfirmForm<'_, T, P, K>
 where
     T: Send + Sync + 'static,
-    P: Records<Filter = String> + Clone + 'static,
+    P: CrudProvider<Filter = String> + Clone + 'static,
     P::Row: Clone + Default + Serialize + 'static,
-    KeyOf<P>: FromStr,
     K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
     fn validate(&self, _state: &T) -> Vec<ValidationError> {
@@ -2079,12 +2075,12 @@ where
 }
 
 /// The question before deleting a record, which names it if the panel names records.
-struct Question<'a, T, P: Records, K>(&'a Crud<T, P, K>);
+struct Question<'a, T, P: CrudProvider, K>(&'a Crud<T, P, K>);
 
 impl<T, P, K> Component<T> for Question<'_, T, P, K>
 where
     T: Send + Sync,
-    P: Records,
+    P: CrudProvider,
     K: Send + Sync,
 {
     fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {

@@ -7,7 +7,7 @@ use antilia_widgets::fields;
 use antilia_widgets::table::{
     ACTION_EVENT, AntiliaTable, Column, NEXT_PAGE_ACTION, Reading, RowsPush, TableData, TableState,
 };
-use bails::data::MemoryRecords;
+use bails::data::MemoryCrud;
 use bails::push::{Audience, PUSH_EVENT};
 use bails::{App, Component, DataPage, InState, Keyed, Loaded, Mode, PageContext, Result, Texts, lens, template};
 use bails_test::{StatusCode, Tester};
@@ -29,14 +29,14 @@ impl Keyed for Person {
     }
 }
 
-static PEOPLE: LazyLock<MemoryRecords<Person>> = LazyLock::new(|| {
+static PEOPLE: LazyLock<MemoryCrud<Person>> = LazyLock::new(|| {
     let person = |name: &str, progress: Option<f64>, score: f64| Person {
         name: name.into(),
         progress,
         score,
         ..Person::default()
     };
-    MemoryRecords::builder(|person: &mut Person, id| person.id = id)
+    MemoryCrud::builder(|person: &mut Person, id| person.id = id)
         .record(person("Ana", Some(40.4), 7.5))
         .record(person("Ben", None, 104.0))
         .record(person("Cid", Some(100.0), 3.0))
