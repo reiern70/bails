@@ -21,14 +21,17 @@ export class Busy {
 	#held = false;
 	/** Whether a call of the queue wants the page's veil, not one of its own. */
 	#wanted = false;
+	readonly #lowered: () => void;
 
 	/**
 	 * @param document the page
 	 * @param delay the milliseconds before the veil shows
+	 * @param lowered what hears that the veil went down
 	 */
-	constructor(document: Document, delay: () => number) {
+	constructor(document: Document, delay: () => number, lowered: () => void = () => {}) {
 		this.#document = document;
 		this.#delay = delay;
+		this.#lowered = lowered;
 	}
 
 	/** A request waits or is on its way: the page is busy, and the veil shows after a moment. */
@@ -53,7 +56,7 @@ export class Busy {
 		this.#wanted = false;
 		clearTimeout(this.#timer);
 		this.#timer = undefined;
-		this.#veil?.remove();
+		this.#lower();
 	}
 
 	/** The client stops: no timer is left, and the page is neither busy nor veiled, nor shows a message (#72). */
@@ -68,7 +71,7 @@ export class Busy {
 		this.#held = true;
 		clearTimeout(this.#timer);
 		this.#timer = undefined;
-		this.#veil?.remove();
+		this.#lower();
 	}
 
 	/** The files went, or failed to: the veil shows after a moment again while the page is busy. */
@@ -140,6 +143,13 @@ export class Busy {
 	/** Whether the veil is over the page now. */
 	veiled(): boolean {
 		return this.#veil?.isConnected === true;
+	}
+
+	#lower(): void {
+		if (this.#veil?.isConnected) {
+			this.#veil.remove();
+			this.#lowered();
+		}
 	}
 
 	#hideMessage(): void {
@@ -223,10 +233,12 @@ export class LocalVeils {
 	readonly #delay: () => number;
 	readonly #shown = new Map<string | Element, Local>();
 	#held = false;
+	readonly #lowered: () => void;
 
-	constructor(document: Document, delay: () => number) {
+	constructor(document: Document, delay: () => number, lowered: () => void = () => {}) {
 		this.#document = document;
 		this.#delay = delay;
+		this.#lowered = lowered;
 	}
 
 	/** The element a call from `source` veils, or `null` for the page's veil. */
@@ -306,8 +318,12 @@ export class LocalVeils {
 			this.#document.defaultView?.cancelAnimationFrame?.(local.frame);
 			local.frame = undefined;
 		}
-		local.veil?.remove();
+		const veil = local.veil;
 		local.veil = null;
+		if (veil?.isConnected) {
+			veil.remove();
+			this.#lowered();
+		}
 	}
 
 	#cover(key: string | Element, local: Local): void {
