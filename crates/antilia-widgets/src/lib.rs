@@ -281,6 +281,7 @@ pub mod resizable;
 pub mod rich_text;
 pub mod scrollbar;
 mod shared;
+pub mod split_panel;
 pub mod style;
 mod tables;
 pub mod theme;
@@ -334,6 +335,7 @@ pub use rich_text::{
     RichTextFeature, RichTextFormat, RichTextPolicy, RichTextState, RichTextTool, RichTextView,
 };
 pub use scrollbar::{ScrollTo, Scrollbar, ScrollbarAxis, scroll};
+pub use split_panel::{SplitOrientation, SplitPane, SplitPanel, SplitSize, SplitState};
 pub use style::{LookExt, Styled, ThemeExt, bootstrap_mode};
 pub use tabs::Tabs;
 pub use theme::{Theme, ThemeChoice, ThemeError};

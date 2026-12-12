@@ -1,0 +1,159 @@
+/*
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+.split-demo {
+	display: grid;
+	gap: 16px;
+	/* one column as wide as the page, not as its widest content: a phone does not scroll sideways */
+	grid-template-columns: minmax(0, 1fr);
+}
+
+.split-demo section {
+	padding: 16px;
+	border: 1px solid var(--border-color);
+	border-radius: var(--radius);
+	background: var(--surface);
+}
+
+.split-demo h3 {
+	margin: 0 0 12px;
+	font-size: 16px;
+}
+
+.split-demo__layout,
+.split-demo__settings {
+	height: 320px;
+}
+
+.split-demo__settings {
+	height: 200px;
+}
+
+.split-demo__layout > .antilia-split,
+.split-demo__settings > .antilia-split {
+	height: 100%;
+}
+
+/* the panes of the demo do not scroll: their bodies do, below their titles */
+.split-demo .antilia-split-pane {
+	overflow: hidden;
+}
+
+.split-demo__pane {
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+}
+
+.split-demo__title {
+	flex: none;
+	padding: 6px 10px;
+	border-bottom: 1px solid var(--antilia-theme-border, var(--border-color));
+	background: var(--antilia-theme-surface-alt, var(--surface));
+	font-size: 13px;
+	font-weight: 600;
+}
+
+/* the body, and the wrapper of its scroll bars once the script has put it in one */
+.split-demo__pane > .split-demo__body,
+.split-demo__pane > .antilia-scrollbar {
+	flex: 1 1 0;
+	min-height: 0;
+}
+
+.split-demo__body {
+	box-sizing: border-box;
+	overflow: auto;
+}
+
+.antilia-scrollbar > .split-demo__body {
+	height: 100%;
+}
+
+.split-demo__files {
+	margin: 0;
+	padding: 6px 0;
+	list-style: none;
+	font: 13px/1.7 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	white-space: pre;
+}
+
+.split-demo__files li {
+	padding: 0 10px;
+}
+
+.split-demo__code,
+.split-demo__console {
+	margin: 0;
+	padding: 8px 10px;
+	font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.split-demo__console {
+	opacity: 0.8;
+}
+
+.split-demo__text {
+	margin: 0;
+	padding: 12px;
+	font-size: 14px;
+}
+
+.split-demo__sizes {
+	margin: 12px 0 0;
+	padding: 12px 16px;
+	border-left: 4px solid var(--accent, var(--primary));
+	background: var(--surface);
+}
+
+.split-demo__checks {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0 20px;
+}
+
+.split-demo__check {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	margin-bottom: 12px;
+	font-size: 14px;
+	cursor: pointer;
+}
+
+.split-demo__checks a[aria-pressed="true"] {
+	border-color: var(--accent);
+	font-weight: 600;
+}
+
+.split-demo__checks {
+	gap: 8px;
+	margin-bottom: 12px;
+}
+
+/* stacked on a phone: the layout as high as its panes, the files as high as their list, the editor above its console */
+.split-demo__layout:has(> .antilia-split-stacked) {
+	height: auto;
+}
+
+.antilia-split-stacked > .antilia-split-pane > .split-demo__pane {
+	height: auto;
+}
+
+.antilia-split-stacked > .antilia-split-pane > .split-demo__pane > .split-demo__body {
+	flex: none;
+}
+
+.antilia-split-stacked > .antilia-split-pane > .antilia-split:only-child {
+	height: 320px;
+}

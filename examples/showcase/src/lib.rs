@@ -41,6 +41,7 @@ mod rich_text_files;
 mod rich_text_samples;
 mod rich_text_writing;
 mod scrollbar;
+mod split_panel;
 mod style;
 mod tabs;
 mod theme_editor;
@@ -58,7 +59,7 @@ use std::path::Path;
 
 use antilia_widgets::rich_text::RichTextFilesExt;
 use antilia_widgets::upload::UploadsExt;
-use antilia_widgets::{WidgetTextsExt, WidgetsExt};
+use antilia_widgets::{SplitState, WidgetTextsExt, WidgetsExt};
 use bails::form::FileTextsExt;
 use bails::table::TableTextsExt;
 use bails::{App, AppBuilder, Mode, Texts};
@@ -93,6 +94,7 @@ pub use resizable::{KeptSizes, ResizablePage};
 pub use resumable_upload::ResumableUploadPage;
 pub use rich_text_editor::{KeptArticle, RichTextEditorPage};
 pub use scrollbar::ScrollbarPage;
+pub use split_panel::SplitPanelPage;
 pub use tabs::{Chosen, TabsPage};
 pub use theme_editor::ThemeEditorPage;
 pub use tree_grid::TreeGridPage;
@@ -197,6 +199,10 @@ pub fn texts() -> Texts {
         .add_template("scrollbar", "de", include_str!("../texts/de/scrollbar.ftl"))
         .add_template("scrollbar", "es", include_str!("../texts/es/scrollbar.ftl"))
         .add_template("scrollbar", "fr", include_str!("../texts/fr/scrollbar.ftl"))
+        .add_template("split_panel", "en", include_str!("../texts/en/split_panel.ftl"))
+        .add_template("split_panel", "de", include_str!("../texts/de/split_panel.ftl"))
+        .add_template("split_panel", "es", include_str!("../texts/es/split_panel.ftl"))
+        .add_template("split_panel", "fr", include_str!("../texts/fr/split_panel.ftl"))
         .add_template("resizable", "en", include_str!("../texts/en/resizable.ftl"))
         .add_template("resizable", "de", include_str!("../texts/de/resizable.ftl"))
         .add_template("resizable", "es", include_str!("../texts/es/resizable.ftl"))
@@ -313,6 +319,9 @@ pub fn texts() -> Texts {
 pub struct Kept {
     /// The sizes of the resizable page's note and side panel.
     pub sizes: KeptSizes,
+    /// Where the divider of the split panel page's files is, and which pane is collapsed.
+    #[serde(default)]
+    pub files_split: SplitState,
     /// The code editor page's samples, as the user left them.
     pub samples: KeptSamples,
     /// The rich text editor page's article, as the user left it.
@@ -350,6 +359,7 @@ fn builder_keeping_uploads(mode: Mode, folder: &Path) -> AppBuilder {
         .mount::<ModalDialogPage>("/modal-dialog")
         .mount::<NotificationsPage>("/notifications")
         .mount::<ScrollbarPage>("/scrollbar")
+        .mount::<SplitPanelPage>("/split-panel")
         .mount::<ResizablePage>("/resizable")
         .mount::<DesktopPage>("/desktop")
         .mount::<TabsPage>("/tabs")

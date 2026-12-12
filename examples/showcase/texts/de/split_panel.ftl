@@ -1,0 +1,10 @@
+page-title = Geteiltes Panel · Antilia Widgets
+split-layout-title = Das Layout eines Editors
+split-files = Dateien
+split-console = Konsole
+split-settings-title = Nebeneinander oder übereinander
+split-vertical = Übereinander
+split-resizable = Der Trenner bewegt sich
+split-collapsible = Knöpfe blenden die Bereiche aus
+split-first = Der erste Bereich: links oder oben.
+split-second = Der zweite Bereich: rechts oder unten.

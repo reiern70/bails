@@ -146,6 +146,13 @@ pub(crate) static SCROLLBAR_JS: Asset = Asset::new(
     include_bytes!("../modules/scrollbar.js"),
 );
 
+/// `modules/split-panel.js`: the split panels' sizes, their dividers' drags, keys and buttons, and what they send.
+pub(crate) static SPLIT_PANEL_JS: Asset = Asset::new(
+    "widgets/modules/split-panel.js",
+    "text/javascript; charset=utf-8",
+    include_bytes!("../modules/split-panel.js"),
+);
+
 /// `modules/tabs.js`: the tabs' choice in place, their keys, and the menu of all tabs: the module of
 /// `@antilia/rendered` with Bails' adapter.
 pub(crate) static TABS_JS: Asset = Asset::new(
@@ -223,6 +230,7 @@ pub(crate) static ALL: &[&Asset] = &[
     &RESIZABLE_JS,
     &RICH_TEXT_EDITOR_JS,
     &SCROLLBAR_JS,
+    &SPLIT_PANEL_JS,
     &TABS_JS,
     &TREE_GRID_JS,
     &UPLOADER_JS,

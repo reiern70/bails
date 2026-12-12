@@ -206,6 +206,15 @@ antilia-infinite-list-most = Die ersten { $shown } von { $count } werden angezei
 antilia-infinite-list-empty = Nichts anzuzeigen
 antilia-infinite-list-more = Mehr anzeigen
 
+## The split panel (#115): its divider and the buttons on it.
+
+antilia-split-divider = Größe der Bereiche ändern
+antilia-split-collapse-left = Linken Bereich einklappen
+antilia-split-collapse-right = Rechten Bereich einklappen
+antilia-split-collapse-top = Oberen Bereich einklappen
+antilia-split-collapse-bottom = Unteren Bereich einklappen
+antilia-split-restore = Beide Bereiche wiederherstellen
+
 ## The resizable elements (#417): the handle.
 
 antilia-resizable-handle = Größe ändern

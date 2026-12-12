@@ -3722,3 +3722,115 @@ async fn the_json_list_is_pictured_light_and_dark() {
     assert_ne!(looks[0], looks[1], "the cards follow the theme");
     assert!(browser.take_violations().is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_split_panels_are_dragged_keyed_collapsed_reset_stacked_and_kept_by_the_server() {
+    let (_server, _browser, tab) = page("/split-panel").await;
+    let divider = |path: &str| format!("{} > .antilia-split-divider", by_path(path));
+    let files = "Math.round(document.getElementById('bails-files_split-first').getBoundingClientRect().width)";
+    let editor = "(() => { const panel = byPath('files_split:second'); \
+                  const first = panel.querySelector(':scope > .antilia-split-first'); const divider = panel.querySelector(':scope > .antilia-split-divider'); \
+                  return Math.round(first.offsetHeight / (panel.clientHeight - divider.offsetHeight) * 100); })()";
+    let known = |sizes: &str| format!("byPath('sizes').textContent === 'The files take {sizes}.'");
+    tab.wait_for(&format!("{files} === 220")).await;
+    assert_eq!(
+        tab.eval::<Vec<String>>(&format!(
+            "(() => {{ const divider = document.querySelector({:?}); return [divider.getAttribute('role'), \
+             divider.getAttribute('aria-orientation'), divider.getAttribute('aria-label'), String(divider.tabIndex), \
+             divider.querySelector('.antilia-split-collapse-first').title]; }})()",
+            divider("files_split")
+        ))
+        .await,
+        [
+            "separator",
+            "vertical",
+            "Resize the panes",
+            "0",
+            "Collapse the left pane"
+        ]
+    );
+
+    tab.drag(&divider("files_split"), 80.0, 0.0).await;
+    tab.wait_for(&format!(
+        "{files} === 300 && {}",
+        known("300px of the width, the editor 65% of the height")
+    ))
+    .await;
+
+    tab.run(&format!(
+        "document.querySelector({:?}).focus()",
+        divider("files_split:second")
+    ))
+    .await;
+    tab.press("ArrowDown").await;
+    tab.wait_for(&format!(
+        "{editor} === 70 && {}",
+        known("300px of the width, the editor 70% of the height")
+    ))
+    .await;
+    tab.press("Home").await;
+    tab.wait_for(&format!(
+        "document.querySelector({:?}).getAttribute('aria-valuenow') === '20' && {}",
+        divider("files_split:second"),
+        known("300px of the width, the editor 20% of the height")
+    ))
+    .await;
+
+    tab.click(&format!("{} > .antilia-split-collapse-first", divider("files_split")))
+        .await;
+    tab.wait_for(&format!(
+        "{files} === 0 && {}",
+        known("none of the width, the editor 20% of the height")
+    ))
+    .await;
+    assert_eq!(
+        tab.eval::<String>(&format!(
+            "document.querySelector({:?}).title",
+            format!("{} > .antilia-split-collapse-second", divider("files_split"))
+        ))
+        .await,
+        "Restore both panes"
+    );
+    tab.click(&format!("{} > .antilia-split-collapse-second", divider("files_split")))
+        .await;
+    tab.wait_for(&format!(
+        "{files} === 300 && {}",
+        known("300px of the width, the editor 20% of the height")
+    ))
+    .await;
+
+    tab.double_click(&divider("files_split")).await;
+    tab.wait_for(&format!(
+        "{files} === 220 && {}",
+        known("220px of the width, the editor 20% of the height")
+    ))
+    .await;
+    tab.drag(&divider("files_split"), 40.0, 0.0).await;
+    tab.wait_for(&known("260px of the width, the editor 20% of the height"))
+        .await;
+
+    tab.run("location.href = '/split-panel'").await;
+    started(&tab).await;
+    tab.wait_for(&format!("{files} === 260 && {editor} === 65")).await;
+
+    tab.page()
+        .execute(SetDeviceMetricsOverrideParams::new(520, 800, 1.0, false))
+        .await
+        .expect("the page 520 px wide");
+    tab.wait_for("byPath('files_split').classList.contains('antilia-split-stacked') && byPath('files_split').classList.contains('antilia-split-vertical')")
+        .await;
+    tab.page()
+        .execute(ClearDeviceMetricsOverrideParams::default())
+        .await
+        .expect("the page as wide as it was");
+    tab.wait_for("!byPath('files_split').classList.contains('antilia-split-stacked') && byPath('files_split').classList.contains('antilia-split-horizontal')")
+        .await;
+
+    tab.click(&by_path("switches:vertical")).await;
+    tab.wait_for(
+        "byPath('settings').classList.contains('antilia-split-vertical') && \
+                  byPath('settings').style.getPropertyValue('--antilia-split-first') === '50'",
+    )
+    .await;
+}

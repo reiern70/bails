@@ -59,8 +59,8 @@ const CSS = 'package/dist/css/';
 /** The folder of the style sheets' sources in the packed @antilia/rendered. */
 const STYLES = 'package/styles/';
 
-/** The style sheets in styles/ alone until dist/css has them: the code editor, the columns moved and resized (Advanced Widgets #282), the desktop, the floating panel, the infinite list, the page loading veil, the resizable elements, the rich text, the tree. */
-const STYLES_ONLY = ['code-editor.css', 'desktop.css', 'floating-panel.css', 'infinite-list.css', 'movable-columns.css', 'page-loading-veil.css', 'page-loading-veil-noscript.css', 'resizable-columns.css', 'resizable.css', 'rich-text-editor.css', 'tree.css'];
+/** The style sheets in styles/ alone until dist/css has them: the code editor, the columns moved and resized (Advanced Widgets #282), the desktop, the floating panel, the infinite list, the page loading veil, the resizable elements, the rich text, the split panel, the tree. */
+const STYLES_ONLY = ['code-editor.css', 'desktop.css', 'floating-panel.css', 'infinite-list.css', 'movable-columns.css', 'page-loading-veil.css', 'page-loading-veil-noscript.css', 'resizable-columns.css', 'resizable.css', 'rich-text-editor.css', 'split-panel.css', 'tree.css'];
 
 /** The folder of the contracts in the packed @antilia/rendered. */
 const CONTRACT = 'package/contract/';
