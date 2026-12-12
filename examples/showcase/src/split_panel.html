@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head>
+<link rel="stylesheet" bails:asset="css/SplitPanelPage.css">
+</bails:head>
+</head>
+<body>
+<bails:extend layout="demo.html">
+<div class="split-demo">
+<section>
+<h3><bails:message key="split-layout-title">An editor's layout</bails:message></h3>
+<div class="split-demo__layout">
+<div bails:id="files_split">
+<div bails:id="first" class="split-demo__pane">
+<div class="split-demo__title"><bails:message key="split-files">Files</bails:message></div>
+<div class="split-demo__body"><ul class="split-demo__files"><li>Cargo.toml</li><li>src/</li><li>  lib.rs</li><li>  split_panel.rs</li><li>  split_panel.html</li><li>tests/</li><li>  showcase.rs</li></ul></div>
+</div>
+<div bails:id="second">
+<div bails:id="first" class="split-demo__pane">
+<div class="split-demo__title">split_panel.rs</div>
+<div class="split-demo__body"><pre bails:id="code" class="split-demo__code"></pre></div>
+</div>
+<div bails:id="second" class="split-demo__pane">
+<div class="split-demo__title"><bails:message key="split-console">Console</bails:message></div>
+<div class="split-demo__body"><pre bails:id="output" class="split-demo__console"></pre></div>
+</div>
+</div>
+</div>
+</div>
+<p bails:id="sizes" class="split-demo__sizes" role="status"></p>
+</section>
+<section>
+<h3><bails:message key="split-settings-title">Side by side or one above the other</bails:message></h3>
+<div bails:id="switches" class="split-demo__checks">
+<a bails:id="vertical" class="ant-button ant-button--small"><bails:message key="split-vertical">One above the other</bails:message></a>
+<a bails:id="moves" class="ant-button ant-button--small"><bails:message key="split-resizable">The divider moves</bails:message></a>
+<a bails:id="buttons" class="ant-button ant-button--small"><bails:message key="split-collapsible">Buttons hide the panes</bails:message></a>
+</div>
+<div class="split-demo__settings">
+<div bails:id="settings">
+<div bails:id="first" class="split-demo__pane"><div class="split-demo__body"><p class="split-demo__text"><bails:message key="split-first">The first pane: on the left, or on top.</bails:message></p></div></div>
+<div bails:id="second" class="split-demo__pane"><div class="split-demo__body"><p class="split-demo__text"><bails:message key="split-second">The second pane: on the right, or below.</bails:message></p></div></div>
+</div>
+</div>
+</section>
+</div>
+</bails:extend>
+</body>
+</html>

@@ -39,8 +39,11 @@ impl FileParts for Uploads {
             session: session.to_owned(),
             owner: grant.owner,
             field: grant.field,
+            context: grant.context,
             name: file_name(part.file_name()),
             content_type: content_type(part.content_type().unwrap_or_default()),
+            told_type: content_type(part.content_type().unwrap_or_default()),
+            modified: 0,
             // Not known until its bytes ended: no piece of tus goes on with it meanwhile, nor does a field take it.
             length: u64::MAX,
             offset: 0,
@@ -78,6 +81,7 @@ impl Refusal {
         let error = ValidationError::new(self.key());
         match self {
             Self::TooMany(most) | Self::TooManyAtOnce(most) => error.with("count", most),
+            Self::TooMuchTogether(most) => error.with("total", human_size(most)),
             Self::TooMuch | Self::NoRoom => error,
         }
     }
@@ -255,8 +259,11 @@ mod tests {
             session: "ana".into(),
             owner: None,
             field: "form:file".into(),
+            context: None,
             name: "file".into(),
             content_type: "application/octet-stream".into(),
+            told_type: "application/octet-stream".into(),
+            modified: 0,
             length: u64::MAX,
             offset: 0,
             max_size: 64,

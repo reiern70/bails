@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { withoutInlineAttributes } from '../src/shared/pasted-html.ts';
+import { counted, lostOf, MOST_LOST_NAMES, withoutInlineAttributes } from '../src/shared/pasted-html.ts';
 
 test('the styles and the event handlers of the tags are taken out, each for a separator', () => {
 	assert.equal(
@@ -70,4 +70,40 @@ test('what the office suites put on the clipboard loses its inline styles only',
 		'<html><head><meta charset="utf-8"><style>p.MsoNormal { margin: 0 }</style></head><body lang=EN-US ' +
 			'/ ><!--StartFragment--><p class=MsoNormal><span / >Hi</span></p><!--EndFragment--></body></html>'
 	);
+});
+
+test('the elements and the attributes pasted are counted, the wrappers of a clipboard apart (#557)', () => {
+	const seen = counted();
+	withoutInlineAttributes(
+		'<html><head><meta charset="utf-8"></head><body class="x"><p class=a STYLE="b">c<font color=red>d</font></p></p ignored=1><P onclick=e>f</P></body></html>',
+		seen
+	);
+	assert.deepEqual([...seen.elements], [['p', 2], ['font', 1]]);
+	assert.deepEqual([...seen.attributes], [['class', 1], ['style', 1], ['color', 1], ['onclick', 1]]);
+});
+
+test('a paste lost the elements no rule reads and the attributes not written again (#557)', () => {
+	const pasted = counted();
+	withoutInlineAttributes('<p class=a style=b>c<font color=red>d</font><a href="/e" class="f">g</a></p><o:p></o:p>', pasted);
+	const written = counted();
+	written.elements.set('p', 1).set('a', 1);
+	written.attributes.set('href', 1).set('class', 1);
+	assert.deepEqual(lostOf(pasted, (name) => name === 'p' || name === 'a', written), {
+		elements: { font: 1, 'o:p': 1 },
+		attributes: { class: 1, style: 1, color: 1 }
+	});
+	const kept = counted();
+	withoutInlineAttributes('<p>a</p>', kept);
+	assert.equal(lostOf(kept, () => true, counted()), null);
+});
+
+test('a loss tells at most its number of names of each kind, those of no name left out (#557)', () => {
+	const pasted = counted();
+	for (let index = 0; index < MOST_LOST_NAMES + 5; index++) {
+		pasted.elements.set(`x${index}`, 1);
+	}
+	pasted.elements.set('9', 1);
+	const lost = lostOf(pasted, () => false, counted());
+	assert.equal(Object.keys(lost.elements).length, MOST_LOST_NAMES);
+	assert.equal(lost.elements['9'], undefined);
 });

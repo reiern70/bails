@@ -229,6 +229,9 @@
 //! | `too-small`, `too-large` | `$min`, `$max` | Name must be at least 18. |
 //! | `out-of-range` | `$min`, `$max` | Name must be between 1 and 9. |
 //! | `no-match` | `$pattern` | Name is not in the expected form. |
+//! | `not-an-email` | | Name must be an email address, such as `name@example.com`. |
+//! | `not-a-url` | `$schemes` | Name must be a web address, such as `https://example.com`. |
+//! | `not-equal` | `$other` | Repeat must be the same as Email. |
 //! | `file-too-large` | `$file`, `$size` | Photo takes files of at most 2 MB: beach.png is larger. |
 //! | `files-too-large` | `$size` | Attachments takes at most 20 MB of files together. |
 //! | `too-many-files` | `$count` | Attachments takes at most 5 files. |
@@ -300,7 +303,7 @@ pub use files::{FilePart, FileParts, FileSink};
 pub use uploaded::UploadedFile;
 #[cfg(feature = "regex")]
 pub use validate::Pattern;
-pub use validate::{Length, Range, ValidationError, Validator};
+pub use validate::{Email, Equal, EqualValue, Length, Range, Url, ValidationError, Validator};
 
 pub(crate) use file_fields::GRANT_SEPARATOR;
 pub(crate) use process::{submit, update_field, validate};

@@ -47,6 +47,17 @@ pub const RICH_TEXT_EDITOR_MAX_LENGTH: usize = 262_144;
 /// The most a position or a scroll the browser sends holds.
 pub const MOST_POSITION: u32 = 10_000_000;
 
+/// The most characters of the text selected the browser sends, which [`RichTextState::selected`] holds.
+pub const MOST_SELECTED: usize = 1000;
+
+/// The event the module sends once the editor's schema dropped elements or attributes of HTML pasted, with `lost`: a
+/// JSON object `{"elements": {"font": 2}, "attributes": {"class": 3}}`, at most 32 names of each, read into a
+/// [`CleaningReport`] for [`RichTextEditor::on_paste_cleaned`].
+pub const PASTE_CLEANED_EVENT: &str = "rich-text-paste-cleaned";
+
+/// The most bytes of what a paste lost the browser sends.
+const MOST_LOST: usize = 4096;
+
 /// The text of the error of a text refused, with `names`, what the cleaning would take away.
 pub const REJECTED_TEXT: &str = "antilia-rich-text-editor-rejected";
 
@@ -616,6 +627,9 @@ pub struct RichTextState {
     pub anchor: u32,
     /// Where the selection ends, the cursor.
     pub head: u32,
+    /// The text selected, its blocks joined by a space, at most [`MOST_SELECTED`] characters; empty for none.
+    #[serde(default)]
+    pub selected: String,
     /// The pixels scrolled down.
     pub top: u32,
     /// The pixels scrolled to the right.
@@ -643,6 +657,7 @@ impl RichTextState {
     pub fn reset(&mut self) {
         self.anchor = 0;
         self.head = 0;
+        self.selected.clear();
         self.top = 0;
         self.left = 0;
         self.cleaned = CleaningReport::default();
@@ -792,6 +807,7 @@ pub struct RichTextEditor<S, T, V> {
     on_blur: Option<Handler<S>>,
     on_save: Option<Handler<S>>,
     on_cleaned: Option<CleanedHandler<S>>,
+    on_paste_cleaned: Option<CleanedHandler<S>>,
     files: Option<RichTextFiles>,
     upload_limit: u64,
     proofreader: Option<Proofreader<S>>,
@@ -827,6 +843,7 @@ where
             on_blur: None,
             on_save: None,
             on_cleaned: None,
+            on_paste_cleaned: None,
             files: None,
             upload_limit: RichTextUploadOptions::default().most(),
             proofreader: None,
@@ -956,6 +973,17 @@ impl<S, T, V> RichTextEditor<S, T, V> {
         self
     }
 
+    /// Runs `handler` with what the editor's schema dropped of HTML the user pasted, when it dropped anything: the
+    /// elements none of its features reads, and the attributes it does not write. The server cleans the text again
+    /// as it hears it.
+    pub fn on_paste_cleaned(
+        mut self,
+        handler: impl Fn(&mut S, &mut EventContext<'_>, &CleaningReport) + Send + Sync + 'static,
+    ) -> Self {
+        self.on_paste_cleaned = Some(Arc::new(handler));
+        self
+    }
+
     /// The same editor, whose text `proofreader` checks as the user writes, the issues it finds underlined, offering
     /// their replacements: the browser posts the blocks that changed to the editor's resource, at most
     /// [`MOST_PROOFREAD_TEXTS`] of [`MOST_PROOFREAD_CHARACTERS`] in all, with the text's language. Not while the
@@ -1008,6 +1036,52 @@ fn number(cx: &EventContext<'_>, name: &str) -> Result<u32> {
         .ok()
         .filter(|number| *number <= MOST_POSITION)
         .ok_or_else(|| bad(format!("a rich text editor has no {name} `{value}`")))
+}
+
+/// What a paste lost, as the browser tells it.
+fn lost(cx: &EventContext<'_>) -> Result<CleaningReport> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Lost {
+        elements: std::collections::BTreeMap<String, u32>,
+        attributes: std::collections::BTreeMap<String, u32>,
+    }
+    let sent = cx.param::<String>("lost")?.unwrap_or_default();
+    if sent.len() > MOST_LOST {
+        return Err(bad("a rich text editor tells less of a paste"));
+    }
+    let told: Lost = serde_json::from_str(&sent).map_err(|_| bad("a rich text editor tells what a paste lost"))?;
+    let name = |name: &str| {
+        let mut chars = name.chars();
+        name.len() <= 40
+            && chars.next().is_some_and(|c| c.is_ascii_lowercase())
+            && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, ':' | '.' | '_' | '-'))
+    };
+    if told.elements.len() > 32
+        || told.attributes.len() > 32
+        || !told
+            .elements
+            .keys()
+            .chain(told.attributes.keys())
+            .all(|each| name(each))
+        || told
+            .elements
+            .values()
+            .chain(told.attributes.values())
+            .any(|times| *times == 0)
+    {
+        return Err(bad(
+            "a rich text editor tells a paste's loss by at most 32 names of each kind",
+        ));
+    }
+    let mut report = CleaningReport::default();
+    for (element, times) in &told.elements {
+        report.add_elements(element, *times);
+    }
+    for (attribute, times) in &told.attributes {
+        report.add_attributes(attribute, *times);
+    }
+    Ok(report)
 }
 
 /// What became of HTML sent, once cleaned.
@@ -1091,6 +1165,12 @@ where
         }
         let anchor = number(cx, "anchor")?;
         let head = number(cx, "head")?;
+        let selected = cx.param::<String>("selected")?.unwrap_or_default();
+        if selected.chars().count() > MOST_SELECTED || selected.chars().any(char::is_control) {
+            return Err(bad(format!(
+                "a rich text editor sends at most {MOST_SELECTED} characters selected"
+            )));
+        }
         let top = number(cx, "top")?;
         let left = number(cx, "left")?;
         let editor = self
@@ -1099,6 +1179,7 @@ where
             .ok_or_else(|| Error::new(ErrorKind::Internal, "the state of the rich text editor is not there"))?;
         editor.anchor = anchor;
         editor.head = head;
+        editor.selected = if anchor == head { String::new() } else { selected };
         editor.top = top;
         editor.left = left;
         cx.keep_page();
@@ -1267,6 +1348,16 @@ where
             }
             UPLOADED_EVENT => {
                 self.uploaded(state, cx)?;
+                return Ok(true);
+            }
+            PASTE_CLEANED_EVENT => {
+                cx.keep_page();
+                let report = lost(cx)?;
+                if let Some(handler) = &self.on_paste_cleaned
+                    && !report.is_empty()
+                {
+                    handler(state, cx, &report);
+                }
                 return Ok(true);
             }
             _ => return Ok(false),
@@ -2509,6 +2600,13 @@ where
             for event in [CHANGE_EVENT, FOCUS_EVENT, BLUR_EVENT, SAVE_EVENT] {
                 let url = cx.event_url(event);
                 cx.set_attribute(format!("{}{event}", bails::ajax::EVENT_ATTRIBUTE_PREFIX), &url);
+            }
+            if self.on_paste_cleaned.is_some() {
+                let url = cx.event_url(PASTE_CLEANED_EVENT);
+                cx.set_attribute(
+                    format!("{}{PASTE_CLEANED_EVENT}", bails::ajax::EVENT_ATTRIBUTE_PREFIX),
+                    &url,
+                );
             }
             if uploading.images.is_some() || uploading.attachments.is_some() {
                 let url = cx.event_url(UPLOADED_EVENT);

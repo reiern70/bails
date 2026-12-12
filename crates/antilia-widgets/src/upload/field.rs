@@ -6,12 +6,14 @@ use std::future::ready;
 
 use bails::form::{Field, FormPart, ValidationError};
 use bails::{
-    Args, BoxFuture, Component, Error, ErrorKind, Head, HtmlWriter, Lens, Markup, PageContext, RenderContext, Result,
+    Args, BoxFuture, Component, Error, ErrorKind, Event, EventContext, Head, HtmlWriter, Lens, Markup, PageContext,
+    RenderContext, Result,
 };
 
 use super::grant::Grant;
+use super::picker::{Design, UPLOAD_ICON};
 use super::tus::{self, StartParams, keys};
-use super::{FileType, Upload, UploadId, Uploads, now};
+use super::{FileType, Upload, UploadId, UploadRecord, Uploads, now};
 use crate::look::{Look, Part};
 use crate::{assets, modules};
 
@@ -38,18 +40,54 @@ const ENDPOINT: &str = "data-antilia-upload";
 /// again, with the files' names. When the uploader does not start, the form sends the file input's files whole, and
 /// the field takes them as the uploader's ([`Uploads`] as `FileParts`).
 ///
-/// By default it takes one file, of any type, of up to 100 MiB.
-pub struct UploadField<L> {
+/// By default it takes one file, of any type, of up to 100 MiB, starts uploading each file as it is chosen, and, as a
+/// later page of the same place loads, offers to go on with the uploads the browser left unfinished in it.
+///
+/// Its module tells the server as an upload ends: the field's handlers hear of each file uploaded
+/// ([`on_uploaded`](Self::on_uploaded)), failed ([`on_failed`](Self::on_failed)) or canceled
+/// ([`on_canceled`](Self::on_canceled)); an answer pauses or resumes its uploads with [`pause_uploads`] and
+/// [`resume_uploads`].
+pub struct UploadField<S, L> {
     lens: L,
     required: bool,
     max_files: usize,
     max_size: u64,
+    max_total: Option<u64>,
     types: Vec<FileType>,
     at_once: Option<usize>,
     owner: Option<String>,
+    context: Option<String>,
+    design: Design,
+    auto_start: bool,
+    keep_on_page: bool,
+    ask_to_resume: bool,
+    remember: bool,
+    recall: bool,
+    on_uploaded: Option<Box<UploadedHandler<S>>>,
+    on_failed: Option<Box<FailedHandler<S>>>,
+    on_canceled: Option<Box<CanceledHandler<S>>>,
 }
 
-impl<L> UploadField<L> {
+/// What hears of an upload finished: its state, the upload, and the event's context.
+type UploadedHandler<S> = dyn Fn(&mut S, &Upload, &mut EventContext<'_>) + Send + Sync;
+/// What hears of an upload failed: its state, the file's name, the key of why, and the event's context.
+type FailedHandler<S> = dyn Fn(&mut S, &str, &str, &mut EventContext<'_>) + Send + Sync;
+/// What hears of an upload canceled: its state, the file's name, and the event's context.
+type CanceledHandler<S> = dyn Fn(&mut S, &str, &mut EventContext<'_>) + Send + Sync;
+
+/// The events the module sends as an upload ends.
+const UPLOADED_EVENT: &str = "uploaded";
+const FAILED_EVENT: &str = "failed";
+const CANCELED_EVENT: &str = "canceled";
+
+/// The most files a submit gives a field that takes any number of them.
+const MOST_FILES: usize = 1000;
+/// The longest a context is.
+const MOST_CONTEXT: usize = 200;
+/// The longest key of why an upload failed, as the module sends it.
+const MOST_ERROR: usize = 64;
+
+impl<S, L> UploadField<S, L> {
     /// A field of the uploads `lens` points at.
     pub fn new(lens: L) -> Self {
         Self {
@@ -57,9 +95,20 @@ impl<L> UploadField<L> {
             required: false,
             max_files: 1,
             max_size: 100 * 1024 * 1024,
+            max_total: None,
             types: Vec::new(),
             at_once: None,
             owner: None,
+            context: None,
+            design: Design::DropZone,
+            auto_start: true,
+            keep_on_page: false,
+            ask_to_resume: true,
+            remember: true,
+            recall: true,
+            on_uploaded: None,
+            on_failed: None,
+            on_canceled: None,
         }
     }
 
@@ -75,9 +124,21 @@ impl<L> UploadField<L> {
         self
     }
 
+    /// The same field, which takes any number of files, within its owner's limits and up to a thousand a submit.
+    pub fn any_number_of_files(mut self) -> Self {
+        self.max_files = 0;
+        self
+    }
+
     /// The same field, whose files are each `bytes` large at most.
     pub fn max_size(mut self, bytes: u64) -> Self {
         self.max_size = bytes;
+        self
+    }
+
+    /// The same field, whose files are `bytes` large at most together.
+    pub fn max_total(mut self, bytes: u64) -> Self {
+        self.max_total = Some(bytes);
         self
     }
 
@@ -99,15 +160,149 @@ impl<L> UploadField<L> {
         self
     }
 
+    /// The same field, whose uploads belong to `context`, a part of the application of its own, such as the
+    /// attachments of a process: the fields of a context, on any page, offer to go on with the uploads their owner left
+    /// unfinished in it in the session, and take those finished. The context is signed into the page.
+    ///
+    /// # Panics
+    ///
+    /// When `context` is not a line of 1 to 200 characters.
+    pub fn context(mut self, context: impl Into<String>) -> Self {
+        let context = context.into();
+        assert!(
+            !context.is_empty() && context.chars().count() <= MOST_CONTEXT && !context.chars().any(char::is_control),
+            "an upload field's context is a line of 1 to {MOST_CONTEXT} characters"
+        );
+        self.context = Some(context);
+        self
+    }
+
+    /// The same field, whose picker is drawn as `design`; a zone to drop files on by default.
+    pub fn design(mut self, design: Design) -> Self {
+        self.design = design;
+        self
+    }
+
+    /// The same field, whose uploads wait until the user, or an answer with [`resume_uploads`], starts them.
+    pub fn starting_when_asked(mut self) -> Self {
+        self.auto_start = false;
+        self
+    }
+
+    /// The same field, whose page asks before the user leaves it while its uploads go on.
+    pub fn keeping_on_page(mut self) -> Self {
+        self.keep_on_page = true;
+        self
+    }
+
+    /// The same field, whose uploads go on as the network comes back without asking first.
+    pub fn resuming_without_asking(mut self) -> Self {
+        self.ask_to_resume = false;
+        self
+    }
+
+    /// The same field, whose browser does not remember its unfinished uploads, nor offers to go on with them as a
+    /// later page loads.
+    pub fn forgetting(mut self) -> Self {
+        self.remember = false;
+        self
+    }
+
+    /// The same field, which does not offer to go on with its unfinished uploads as the page loads: they go on once
+    /// the user happens to choose their files again.
+    pub fn not_recalling(mut self) -> Self {
+        self.recall = false;
+        self
+    }
+
+    /// The same field, whose `handler` hears of each file uploaded, one the field takes.
+    pub fn on_uploaded(
+        mut self,
+        handler: impl Fn(&mut S, &Upload, &mut EventContext<'_>) + Send + Sync + 'static,
+    ) -> Self {
+        self.on_uploaded = Some(Box::new(handler));
+        self
+    }
+
+    /// The same field, whose `handler` hears of each upload failed, with its file's name and the key of the text of
+    /// why: a refusal's of the server (`antilia-upload-…`) or one of the module's own (`failed`, `lost`,
+    /// `server-error`, `too-large`), as the browser tells them.
+    pub fn on_failed(
+        mut self,
+        handler: impl Fn(&mut S, &str, &str, &mut EventContext<'_>) + Send + Sync + 'static,
+    ) -> Self {
+        self.on_failed = Some(Box::new(handler));
+        self
+    }
+
+    /// The same field, whose `handler` hears of each upload the user canceled, with its file's name, as the browser
+    /// tells it.
+    pub fn on_canceled(
+        mut self,
+        handler: impl Fn(&mut S, &str, &mut EventContext<'_>) + Send + Sync + 'static,
+    ) -> Self {
+        self.on_canceled = Some(Box::new(handler));
+        self
+    }
+
     /// Whether the field at `path` takes `record` from the session `session`: finished, not expired, made by the
-    /// session for the field, and within the field's limits.
-    fn takes(&self, uploads: &Uploads, record: &super::UploadRecord, session: &str, path: &str) -> bool {
+    /// session for the field, or for a field of its context, and within the field's limits.
+    fn takes(&self, uploads: &Uploads, record: &UploadRecord, session: &str, path: &str) -> bool {
         record.is_finished()
             && record.session == session
-            && record.field == path
+            && self.reaches(record, path)
             && !uploads.expired(record, now())
             && record.length <= self.max_size
             && (self.types.is_empty() || record.detected.is_some_and(|kind| self.types.contains(&kind)))
+    }
+
+    /// Whether `record` was made for the field at `path`, or, for a field with a context, for a field of the context.
+    fn reaches(&self, record: &UploadRecord, path: &str) -> bool {
+        match &self.context {
+            Some(context) => record.context.as_ref() == Some(context),
+            None => record.context.is_none() && record.field == path,
+        }
+    }
+
+    /// The uploads unfinished the field at `path` offers to go on with as the page of `session` loads: its owner's,
+    /// made in the session for a field of its context, which the session goes on with, within the field's limits, the
+    /// earliest first. A field without a context offers those the browser remembers alone.
+    fn offered(&self, uploads: &Uploads, session: &str, path: &str) -> Vec<UploadRecord> {
+        if self.context.is_none() || !(self.remember && self.recall) {
+            return Vec::new();
+        }
+        let records = match uploads.store().records() {
+            Ok(records) => records,
+            Err(error) => {
+                tracing::warn!("the uploads to offer are not known: {error}");
+                return Vec::new();
+            }
+        };
+        let now = now();
+        let mut offered: Vec<UploadRecord> = records
+            .into_iter()
+            .filter(|record| {
+                !record.is_finished()
+                    && record.session == session
+                    && super::belongs(record, session, self.owner.as_deref())
+                    && self.reaches(record, path)
+                    && !uploads.expired(record, now)
+                    && record.length <= self.max_size
+                    && self.may_be(record)
+            })
+            .collect();
+        offered.sort_by_key(|record| record.created);
+        offered.truncate(uploads.max_unfinished());
+        offered
+    }
+
+    /// Whether `record` may be of a type the field takes: as its content shows, or, until it does, as the browser told.
+    fn may_be(&self, record: &UploadRecord) -> bool {
+        self.types.is_empty()
+            || match (record.typed, record.detected) {
+                (true, detected) => detected.is_some_and(|kind| self.types.contains(&kind)),
+                (false, _) => self.types.iter().any(|kind| kind.mime() == record.told_type),
+            }
     }
 
     /// The uploads of `ids` the field at `path` takes, in their order; `None` when it does not take one of them.
@@ -171,6 +366,12 @@ const TEXTS: Texts = &[
     ("rejected", "antilia-picker-rejected", &["file"]),
 ];
 
+/// The texts the module shows of the uploads of a field that starts them when asked, as they wait.
+const WAITING_TEXTS: Texts = &[
+    ("ready", "antilia-uploader-ready", &[]),
+    ("start", "antilia-uploader-start", &["file"]),
+];
+
 /// A size in bytes, as people read it: `512 B`, `1.5 KB`, `20 MB`.
 pub(crate) fn human_size(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
@@ -198,6 +399,8 @@ const CROSS: &str =
 
 /// The class of the picker that takes dropped files, and of it while files are dragged over it.
 const DROP_ZONE_CLASS: &str = "antilia-file-picker-drop-zone";
+/// The class of the picker drawn as a button.
+const BUTTON_CLASS: &str = "antilia-file-picker-button";
 /// The class of the picker's status, its summary and its button that clears it.
 const STATUS_CLASS: &str = "antilia-file-picker-status";
 /// The class of the file input, which the module hides once it takes the field over.
@@ -216,7 +419,10 @@ struct Drawn<'a> {
     multiple: bool,
     accept: Option<&'a str>,
     enabled: bool,
+    design: Design,
     kept: &'a [Upload],
+    /// The uploads unfinished the field offers to go on with, as the module offers those it remembers.
+    offered: &'a [UploadRecord],
     /// The texts of the module and of the refusals, as the [`Texts`] say, with their placeholders.
     texts: BTreeMap<&'static str, String>,
     errors: Vec<(&'static str, String)>,
@@ -235,6 +441,17 @@ struct Words {
     pause_all: String,
     resume_all: String,
     clear_finished: String,
+}
+
+/// An upload of the list the server writes.
+#[derive(Clone, Copy)]
+enum Item<'a> {
+    /// One the field holds, finished.
+    Done(&'a Upload),
+    /// One unfinished the field offers to go on with.
+    Offered(&'a UploadRecord),
+    /// The one the module copies for each file.
+    Template,
 }
 
 impl Drawn<'_> {
@@ -330,13 +547,43 @@ impl Drawn<'_> {
         out.markup("<div");
         let mut class = self.look.classes(&[Part::FILE_PICKER]);
         class.push(' ');
-        class.push_str(DROP_ZONE_CLASS);
+        class.push_str(if self.design == Design::DropZone {
+            DROP_ZONE_CLASS
+        } else {
+            BUTTON_CLASS
+        });
         if !self.enabled {
             class.push(' ');
             class.push_str(DISABLED_CLASS);
         }
         out.attribute("class", &class);
         out.markup(">");
+        if self.design == Design::Button {
+            self.open(
+                out,
+                "button",
+                &[
+                    Part::BUTTON,
+                    Part::BUTTON_SECONDARY,
+                    Part::BUTTON_MEDIUM,
+                    Part::FILE_PICKER_CHOOSE,
+                ],
+            );
+            out.markup(" type=\"button\"");
+            out.attribute("aria-describedby", &format!("{0}-summary {0}-error", self.id));
+            if !self.enabled {
+                out.markup(" disabled");
+            }
+            out.markup(">");
+            self.icon(out, UPLOAD_ICON);
+            self.open(out, "span", &[Part::BUTTON_LABEL]);
+            out.markup(">");
+            out.text(&words.choose);
+            out.markup("</span></button>");
+            self.status(out);
+            self.files(out);
+            return;
+        }
         self.open(out, "div", &[Part::FILE_PICKER_ZONE]);
         out.attribute("aria-disabled", if self.enabled { "false" } else { "true" });
         out.markup(">");
@@ -369,10 +616,17 @@ impl Drawn<'_> {
         out.markup("<span");
         out.attribute("class", STATUS_CLASS);
         out.markup(">");
+        self.status(out);
+        out.markup("</span></div>");
+        self.files(out);
+    }
+
+    /// The picker's summary of the files chosen, and its button that clears them.
+    fn status(&self, out: &mut HtmlWriter) {
         self.open(out, "span", &[Part::FILE_PICKER_SUMMARY]);
         out.attribute("id", &format!("{}-summary", self.id));
         out.markup(" aria-live=\"polite\">");
-        out.text(&words.none);
+        out.text(&self.words.none);
         out.markup("</span>");
         self.button(
             out,
@@ -384,10 +638,13 @@ impl Drawn<'_> {
                 Part::FILE_PICKER_CLEAR,
             ],
             Some(CROSS),
-            &words.clear,
+            &self.words.clear,
             false,
         );
-        out.markup("</span></div>");
+    }
+
+    /// The end of the picker: the list of the files chosen, and where it says which it does not take.
+    fn files(&self, out: &mut HtmlWriter) {
         self.open(out, "ul", &[Part::FILE_PICKER_FILES]);
         out.markup(" hidden></ul>");
         self.open(out, "div", &[Part::FILE_PICKER_ERROR]);
@@ -432,17 +689,20 @@ impl Drawn<'_> {
         out.markup("</div>");
     }
 
-    /// The list of the uploads, with those the field holds, finished; updates leave it, and the uploads the module
-    /// put into it, alone while the field holds the same uploads.
+    /// The list of the uploads, with those the field holds, finished, and those it offers to go on with; updates
+    /// leave it, and the uploads the module put into it, alone while the field holds the same uploads.
     fn list(&self, out: &mut HtmlWriter) {
         self.open(out, "ul", &[Part::RESUMABLE_UPLOAD_LIST]);
         out.attribute("aria-label", &self.words.list);
-        if self.kept.is_empty() {
+        if self.kept.is_empty() && self.offered.is_empty() {
             out.markup(" hidden");
         }
         out.markup(">");
         for upload in self.kept {
-            self.item(out, Some(upload));
+            self.item(out, Item::Done(upload));
+        }
+        for record in self.offered {
+            self.item(out, Item::Offered(record));
         }
         out.markup("</ul>");
     }
@@ -474,21 +734,41 @@ impl Drawn<'_> {
         filled
     }
 
-    /// An upload in the list: `upload`, finished, with the hidden input that sends it; or, for `None`, the one the
-    /// module copies for each file, with no name, empty and at its start.
-    fn item(&self, out: &mut HtmlWriter, upload: Option<&Upload>) {
-        let done = upload.is_some();
-        let name = upload.map_or("", Upload::name);
-        let size = upload.map(|upload| human_size(upload.size())).unwrap_or_default();
+    /// An upload in the list: one finished, with the hidden input that sends it; one unfinished, which waits for its
+    /// file chosen again; or the one the module copies for each file, with no name, empty and at its start.
+    fn item(&self, out: &mut HtmlWriter, item: Item<'_>) {
+        let (name, bytes, sent) = match item {
+            Item::Done(upload) => (upload.name(), upload.size(), upload.size()),
+            Item::Offered(record) => (record.name.as_str(), record.length, record.offset),
+            Item::Template => ("", 0, 0),
+        };
+        let done = matches!(item, Item::Done(_));
+        let offered = matches!(item, Item::Offered(_));
+        let named = !matches!(item, Item::Template);
+        let size = if named { human_size(bytes) } else { String::new() };
         let mut parts = vec![Part::RESUMABLE_UPLOAD_ITEM];
         if done {
             parts.push(Part::RESUMABLE_UPLOAD_ITEM_DONE);
         }
+        if offered {
+            parts.push(Part::RESUMABLE_UPLOAD_ITEM_PAUSED);
+        }
         self.open(out, "li", &parts);
-        if let Some(upload) = upload {
-            out.markup(" data-state=\"done\"");
-            out.attribute("data-upload-id", upload.id().as_str());
-            out.attribute("data-size", &upload.size().to_string());
+        match item {
+            Item::Done(upload) => {
+                out.markup(" data-state=\"done\"");
+                out.attribute("data-upload-id", upload.id().as_str());
+                out.attribute("data-size", &upload.size().to_string());
+            }
+            Item::Offered(record) => {
+                out.markup(" data-state=\"interrupted\"");
+                out.attribute("data-upload-id", record.id.as_str());
+                out.attribute("data-size", &record.length.to_string());
+                out.attribute("data-sent", &record.offset.to_string());
+                out.attribute("data-type", &record.told_type);
+                out.attribute("data-modified", &record.modified.to_string());
+            }
+            Item::Template => {}
         }
         out.markup(">");
         self.open(out, "div", &[Part::RESUMABLE_UPLOAD_HEAD]);
@@ -505,7 +785,7 @@ impl Drawn<'_> {
         out.markup(">");
         // The template's buttons are named once the client knows the file; until then, without the placeholder.
         let label = |key: &str| {
-            if done {
+            if named {
                 self.filled(key, &[name])
             } else {
                 self.filled(key, &[""]).trim().to_owned()
@@ -524,15 +804,15 @@ impl Drawn<'_> {
             out,
             &button(Part::RESUMABLE_UPLOAD_PLAY),
             Some(PLAY),
-            &label("resume"),
-            false,
+            &label(if offered { "continue-file" } else { "resume" }),
+            offered,
         );
         self.button(
             out,
             &button(Part::RESUMABLE_UPLOAD_PAUSE),
             Some(PAUSE),
             &label("pause"),
-            !done,
+            !named,
         );
         let stop = if done { "remove" } else { "cancel" };
         self.button(
@@ -543,19 +823,23 @@ impl Drawn<'_> {
             true,
         );
         out.markup("</span></div>");
-        let percent = if done { "100" } else { "0" };
+        let percent = sent
+            .saturating_mul(100)
+            .checked_div(bytes)
+            .unwrap_or(if done { 100 } else { 0 })
+            .to_string();
         self.open(out, "div", &[Part::PROGRESS, Part::PROGRESS_STILL]);
         out.markup(">");
         self.open(out, "progress", &[Part::PROGRESS_VALUE]);
         out.markup(" max=\"100\"");
-        out.attribute("value", percent);
+        out.attribute("value", &percent);
         out.attribute("aria-label", name);
         out.markup(">");
-        out.text(percent);
+        out.text(&percent);
         out.markup("%</progress>");
         self.open(out, "span", &[Part::PROGRESS_LABEL]);
         out.markup(" aria-hidden=\"true\">");
-        out.text(percent);
+        out.text(&percent);
         out.markup("%</span></div>");
         let mut parts = vec![Part::UPLOAD_STATUS];
         if done {
@@ -563,11 +847,13 @@ impl Drawn<'_> {
         }
         self.open(out, "div", &parts);
         out.markup(">");
-        if done {
-            out.text(&self.filled("done", &[&size]));
+        match item {
+            Item::Done(_) => out.text(&self.filled("done", &[&size])),
+            Item::Offered(_) => out.text(&self.filled("interrupted", &[&human_size(sent), &size])),
+            Item::Template => {}
         }
         out.markup("</div>");
-        if let Some(upload) = upload {
+        if let Item::Done(upload) = item {
             out.markup("<input type=\"hidden\"");
             out.attribute("name", self.name);
             out.attribute("value", upload.id().as_str());
@@ -580,7 +866,7 @@ impl Drawn<'_> {
     /// fills, each the text of an `<li>`, which the module reads, never as markup.
     fn parts(&self, out: &mut HtmlWriter) {
         out.markup("<template>");
-        self.item(out, None);
+        self.item(out, Item::Template);
         self.open(out, "span", &[Part::RESUMABLE_UPLOAD_QUESTION_TEXT]);
         out.markup("></span>");
         self.open(out, "span", &[Part::RESUMABLE_UPLOAD_QUESTION_ACTIONS]);
@@ -639,7 +925,7 @@ fn svg(out: &mut HtmlWriter, class: Option<&str>, path: &str) {
     out.markup("></path></svg>");
 }
 
-impl<S, L> Component<S> for UploadField<L>
+impl<S, L> Component<S> for UploadField<S, L>
 where
     L: Lens<S, Target = Vec<Upload>>,
 {
@@ -669,9 +955,11 @@ where
             field: path.clone(),
             max_size: self.max_size,
             max_files: self.max_files,
+            max_total: self.max_total,
             types: self.types.clone(),
             expires: now().saturating_add(uploads.grant_expiry().as_secs()),
             owner: self.owner.clone(),
+            context: self.context.clone(),
         };
         let kept: Vec<Upload> = match cx.input() {
             Some(input) => {
@@ -699,7 +987,17 @@ where
             (keys::NO_ROOM, Args::new()),
             (keys::LOST, Args::new()),
         ] {
-            errors.push((key, cx.text_with(key, &args)?));
+            // A field of any number of files refuses none for their number.
+            let text = if key == keys::TOO_MANY && self.max_files == 0 {
+                String::new()
+            } else {
+                cx.text_with(key, &args)?
+            };
+            errors.push((key, text));
+        }
+        if let Some(most) = self.max_total {
+            let args = Args::new().with("total", human_size(most));
+            errors.push((keys::TOO_MUCH, cx.text_with(keys::TOO_MUCH, &args)?));
         }
         let accept = (!self.types.is_empty()).then(|| {
             self.types
@@ -708,7 +1006,7 @@ where
                 .collect::<Vec<_>>()
                 .join(",")
         });
-        let multiple = self.max_files > 1;
+        let multiple = self.max_files != 1;
         let pick = |one: &str, many: &str| cx.text(if multiple { many } else { one });
         let words = Words {
             list: cx.text("antilia-uploader-list")?,
@@ -723,6 +1021,11 @@ where
         };
         let look = Look::around(cx);
         let enabled = cx.is_enabled();
+        let offered = if enabled {
+            self.offered(uploads, session.as_str(), &path)
+        } else {
+            Vec::new()
+        };
         let drawn = Drawn {
             id: &id,
             name: &name,
@@ -730,8 +1033,10 @@ where
             multiple,
             accept: accept.as_deref(),
             enabled,
+            design: self.design,
             kept: &kept,
-            texts: texts(cx)?,
+            offered: &offered,
+            texts: texts(cx, self.auto_start)?,
             errors,
             words,
         };
@@ -743,6 +1048,29 @@ where
         cx.set_attribute("data-chunk-size", &uploads.chunk_size().to_string());
         if let Some(at_once) = self.at_once {
             cx.set_attribute("data-at-once", &at_once.to_string());
+        }
+        for (name, value, set) in [
+            ("data-auto-start", "false", !self.auto_start),
+            ("data-keep-on-page", "true", self.keep_on_page),
+            ("data-ask-to-resume", "false", !self.ask_to_resume),
+            ("data-remember", "false", !self.remember),
+            ("data-recall", "false", !self.recall),
+        ] {
+            if set {
+                cx.set_attribute(name, value);
+            }
+        }
+        if enabled {
+            for (event, handled) in [
+                (UPLOADED_EVENT, self.on_uploaded.is_some()),
+                (FAILED_EVENT, self.on_failed.is_some()),
+                (CANCELED_EVENT, self.on_canceled.is_some()),
+            ] {
+                if handled {
+                    let url = cx.event_url(event);
+                    cx.set_attribute(format!("{}{event}", bails::ajax::EVENT_ATTRIBUTE_PREFIX), &url);
+                }
+            }
         }
         cx.set_attribute("data-place", &path);
         cx.set_attribute("data-locale", &cx.language().to_string());
@@ -779,6 +1107,15 @@ where
         Ok(())
     }
 
+    fn on_event<'a>(
+        &'a self,
+        event: &'a Event,
+        state: &'a mut S,
+        cx: &'a mut EventContext<'_>,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(ready(self.handle(event.name(), state, cx)))
+    }
+
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
         head.script(modules::UPLOADER_JS.url());
         for style in [
@@ -797,10 +1134,102 @@ where
     }
 }
 
-/// The texts of the module, with the placeholders `{0}`, `{1}` for their arguments, by their names in the template.
-fn texts(cx: &RenderContext<'_>) -> Result<BTreeMap<&'static str, String>> {
+impl<S, L> UploadField<S, L> {
+    /// Hands the upload the module tells of to the field's handler of it; the page stays as it is unless the
+    /// handler says otherwise.
+    fn handle(&self, name: &str, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
+        match name {
+            UPLOADED_EVENT => {
+                if let Some(handler) = &self.on_uploaded {
+                    let upload = self.told_upload(cx)?;
+                    cx.keep_page();
+                    handler(state, &upload, cx);
+                }
+            }
+            FAILED_EVENT => {
+                if let Some(handler) = &self.on_failed {
+                    let file = told_name(cx)?;
+                    let error = cx.param::<String>("error")?.unwrap_or_default();
+                    let key = !error.is_empty()
+                        && error.len() <= MOST_ERROR
+                        && error
+                            .bytes()
+                            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
+                    if !key {
+                        return Err(bad("an upload failed for no reason an upload field knows"));
+                    }
+                    cx.keep_page();
+                    handler(state, &file, &error, cx);
+                }
+            }
+            CANCELED_EVENT => {
+                if let Some(handler) = &self.on_canceled {
+                    let file = told_name(cx)?;
+                    cx.keep_page();
+                    handler(state, &file, cx);
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// The upload finished the event tells of, which the field takes.
+    fn told_upload(&self, cx: &EventContext<'_>) -> Result<Upload> {
+        let id = cx.param::<String>("id")?.unwrap_or_default();
+        let uploads = cx.extension::<Uploads>().ok_or_else(|| {
+            Error::new(
+                ErrorKind::Internal,
+                "the request has no `Uploads` in its extensions: mount them with `AppBuilder::uploads`",
+            )
+        })?;
+        let session = cx.page_context().session_key().map(|key| key.to_string());
+        let path = cx.path().to_string();
+        let record = UploadId::parse(&id)
+            .zip(session)
+            .and_then(|(id, session)| {
+                let record = uploads.store().record(&id).ok()??;
+                self.takes(uploads, &record, &session, &path).then_some(record)
+            })
+            .ok_or_else(|| {
+                bad(format!(
+                    "the upload field takes no upload `{}`",
+                    id.chars().take(64).collect::<String>()
+                ))
+            })?;
+        Ok(Upload::of(&record))
+    }
+}
+
+/// The name of the file the event tells of, as the browser told it, kept as an upload's is.
+fn told_name(cx: &EventContext<'_>) -> Result<String> {
+    Ok(tus::file_name(&cx.param::<String>("name")?.unwrap_or_default()))
+}
+
+fn bad(what: impl Into<String>) -> Error {
+    Error::new(ErrorKind::BadRequest, what.into())
+}
+
+/// Pauses the uploads of the upload field whose element has `id`, the one its markup gives or `bails-` and its path,
+/// as its Pause all button does.
+pub fn pause_uploads(cx: &mut EventContext<'_>, id: &str) {
+    cx.call("antilia.upload.pause", vec![serde_json::json!({ "id": id })]);
+}
+
+/// Starts, or resumes, the uploads of the upload field whose element has `id`, as its Resume all button does: those
+/// of a field that [starts them when asked](UploadField::starting_when_asked), those paused, or those that wait for
+/// the network.
+pub fn resume_uploads(cx: &mut EventContext<'_>, id: &str) {
+    cx.call("antilia.upload.resume", vec![serde_json::json!({ "id": id })]);
+}
+
+/// The texts of the module, with the placeholders `{0}`, `{1}` for their arguments, by their names in the template;
+/// with those of uploads that wait for the user, unless they start as they are chosen.
+fn texts(cx: &RenderContext<'_>, auto_start: bool) -> Result<BTreeMap<&'static str, String>> {
+    let waiting = if auto_start { &[][..] } else { WAITING_TEXTS };
     TEXTS
         .iter()
+        .chain(waiting)
         .map(|(name, key, names)| {
             let args = names.iter().enumerate().fold(Args::new(), |args, (index, name)| {
                 args.with(*name, format!("{{{index}}}"))
@@ -810,7 +1239,7 @@ fn texts(cx: &RenderContext<'_>) -> Result<BTreeMap<&'static str, String>> {
         .collect()
 }
 
-impl<S, L> Field<S> for UploadField<L>
+impl<S, L> Field<S> for UploadField<S, L>
 where
     L: Lens<S, Target = Vec<Upload>>,
 {
@@ -828,8 +1257,10 @@ where
                 self.lens.set(state, Vec::new());
                 Ok(())
             }
-        } else if ids.len() > self.max_files {
+        } else if self.max_files > 0 && ids.len() > self.max_files {
             Err(ValidationError::new(keys::TOO_MANY).with("count", self.max_files))
+        } else if ids.len() > MOST_FILES {
+            Err(ValidationError::new(keys::TOO_MANY).with("count", MOST_FILES))
         } else {
             let session = cx.session_key().map(|key| key.to_string());
             let path = cx.field_path().map(ToString::to_string);
@@ -837,7 +1268,12 @@ where
                 .extension::<Uploads>()
                 .zip(session.zip(path))
                 .and_then(|(uploads, (session, path))| self.uploads(uploads, &ids, &session, &path));
+            let together = |found: &[Upload]| found.iter().map(Upload::size).fold(0, u64::saturating_add);
             match found {
+                Some(found) if self.max_total.is_some_and(|most| together(&found) > most) => {
+                    let most = self.max_total.unwrap_or_default();
+                    Err(ValidationError::new(keys::TOO_MUCH).with("total", human_size(most)))
+                }
                 Some(found) => {
                     self.lens.set(state, found);
                     Ok(())

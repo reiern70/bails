@@ -28,8 +28,71 @@ function past(html: string, from: number, end: string): number {
 	return at < 0 ? html.length : at + end.length;
 }
 
-/** The HTML pasted, without the `style` and the `on…` attributes of its tags. */
-export function withoutInlineAttributes(html: string): string {
+/** The elements and the attributes of HTML, counted by their names in lowercase. */
+export interface Counted {
+	elements: Map<string, number>;
+	attributes: Map<string, number>;
+}
+
+/** What a paste lost, as the server reads it: the names of what the editor dropped, each with how many times. */
+export interface Lost {
+	elements: Record<string, number>;
+	attributes: Record<string, number>;
+}
+
+/** The most names of each kind a paste's loss tells, as the server's report keeps. */
+export const MOST_LOST_NAMES = 32;
+
+/** A name of an element or an attribute the loss of a paste tells. */
+export const LOST_NAME = /^[a-z][a-z0-9:._-]{0,39}$/;
+
+/** The elements a clipboard wraps the HTML copied in, which no paste loses. */
+const WRAPPERS = new Set(['html', 'head', 'body', 'meta']);
+
+/** Counts, in `counted`, `count` more of `name`. */
+export function countName(counted: Map<string, number>, name: string, times = 1): void {
+	counted.set(name, (counted.get(name) ?? 0) + times);
+}
+
+/** An empty count. */
+export function counted(): Counted {
+	return { elements: new Map(), attributes: new Map() };
+}
+
+/**
+ * What a paste lost: the elements no rule of the editor's schema reads, `read` telling those it does, and the
+ * attributes of the pasted HTML, `pasted`, more than the editor writes of the text it took, `written`; at most
+ * [MOST_LOST_NAMES] of each, those of a name not [LOST_NAME] left out; `null` for nothing lost.
+ */
+export function lostOf(pasted: Counted, read: (element: string) => boolean, written: Counted): Lost | null {
+	const elements: Record<string, number> = {};
+	const attributes: Record<string, number> = {};
+	let any = false;
+	let names = 0;
+	for (const [name, times] of pasted.elements) {
+		if (names < MOST_LOST_NAMES && LOST_NAME.test(name) && !read(name)) {
+			elements[name] = times;
+			names++;
+			any = true;
+		}
+	}
+	names = 0;
+	for (const [name, times] of pasted.attributes) {
+		const lost = times - (written.attributes.get(name) ?? 0);
+		if (names < MOST_LOST_NAMES && lost > 0 && LOST_NAME.test(name)) {
+			attributes[name] = lost;
+			names++;
+			any = true;
+		}
+	}
+	return any ? { elements, attributes } : null;
+}
+
+/**
+ * The HTML pasted, without the `style` and the `on…` attributes of its tags; its elements and their attributes
+ * counted into `seen`, those of the clipboard's wrappers apart.
+ */
+export function withoutInlineAttributes(html: string, seen?: Counted): string {
 	const parts: string[] = [];
 	let kept = 0;
 	let at = 0;
@@ -58,6 +121,10 @@ export function withoutInlineAttributes(html: string): string {
 			index++;
 		}
 		const name = html.slice(nameStart, index).toLowerCase();
+		const told = seen && !closing && !WRAPPERS.has(name) ? seen : undefined;
+		if (told) {
+			countName(told.elements, name);
+		}
 		for (;;) {
 			while (index < html.length && (space(html[index]) || html[index] === '/')) {
 				index++;
@@ -88,6 +155,9 @@ export function withoutInlineAttributes(html: string): string {
 					}
 					index = value;
 				}
+			}
+			if (told) {
+				countName(told.attributes, attribute.toLowerCase());
 			}
 			if (inline(attribute)) {
 				parts.push(html.slice(kept, start), '/ ');

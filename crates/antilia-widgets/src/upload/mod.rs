@@ -123,7 +123,7 @@ use std::time::{Duration, SystemTime};
 use bails::{AppBuilder, SessionKey};
 use serde::{Deserialize, Serialize};
 
-pub use field::{GRANT_SUFFIX, UploadField};
+pub use field::{GRANT_SUFFIX, UploadField, pause_uploads, resume_uploads};
 pub use picker::{CHOSEN_EVENT, ChosenFile, Design, FILES_FIELD, FilePicker, MOST_CHOSEN};
 pub use progress::UploadProgressBar;
 pub use resource::{ReceivedFile, UPLOADED_EVENT, UploadToResourceField, cancel_upload, start_upload};
@@ -341,12 +341,21 @@ impl Uploads {
             .into_iter()
             .filter(|record| !self.expired(record, now))
             .collect();
-        let fields = records
+        let field: Vec<&UploadRecord> = records
             .iter()
             .filter(|record| record.session == session && record.field == grant.field)
-            .count();
-        if fields >= grant.max_files {
+            .collect();
+        if grant.max_files > 0 && field.len() >= grant.max_files {
             return Ok(Err(Refusal::TooMany(grant.max_files)));
+        }
+        if let Some(most) = grant.max_total {
+            let together = field
+                .iter()
+                .map(|record| record.reserved())
+                .fold(length.unwrap_or(0), u64::saturating_add);
+            if together > most {
+                return Ok(Err(Refusal::TooMuchTogether(most)));
+            }
         }
         let unfinished: Vec<&UploadRecord> = records
             .iter()
@@ -446,6 +455,8 @@ pub(crate) enum Refusal {
     TooMany(usize),
     /// The owner has as many uploads unfinished as it may.
     TooManyAtOnce(usize),
+    /// The field's files would hold more bytes together than it takes.
+    TooMuchTogether(u64),
     /// The owner's unfinished uploads would hold too many bytes.
     TooMuch,
     /// All uploads would hold too many bytes.
@@ -458,6 +469,7 @@ impl Refusal {
         match self {
             Self::TooMany(_) => tus::keys::TOO_MANY,
             Self::TooManyAtOnce(_) => tus::keys::TOO_MANY_AT_ONCE,
+            Self::TooMuchTogether(_) => tus::keys::TOO_MUCH,
             Self::TooMuch | Self::NoRoom => tus::keys::NO_ROOM,
         }
     }
