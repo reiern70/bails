@@ -1,0 +1,35 @@
+[package]
+name = "bails-rocket"
+description = "Mounts a Bails application in Rocket"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+keywords = ["bails", "rocket", "web", "framework", "components"]
+categories = ["web-programming", "web-programming::http-server"]
+
+[dependencies]
+bails.workspace = true
+bytes.workspace = true
+futures-util = { workspace = true, features = ["sink"] }
+http.workspace = true
+http-body.workspace = true
+rocket.workspace = true
+tokio = { workspace = true, features = ["io-util", "sync", "time"] }
+tokio-tungstenite.workspace = true
+tower-service.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+form_urlencoded.workspace = true
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["client", "http1"] }
+hyper-util = { workspace = true, features = ["tokio"] }
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["net", "time"] }
+
+[lints]
+workspace = true

@@ -31,6 +31,8 @@ actix-ws = "0.4"
 # AWS Lambda behind API Gateway or a function URL (#683), without its default tracing setup.
 lambda_http = { version = "1", default-features = false, features = ["apigw_http", "apigw_rest"] }
 axum = "0.8"
+# The Rocket adapter (#682).
+rocket = { version = "0.5", default-features = false }
 # A sanitizer of the rich text on another library, chosen by a feature of antilia-widgets (#422).
 ammonia = "4"
 base64 = "0.23"
