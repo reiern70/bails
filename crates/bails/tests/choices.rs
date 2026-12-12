@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use bails::form::FeedbackPanel;
+use bails::form::{FeedbackPanel, LabelPosition};
 use bails::{
     App, Button, CheckBoxMultipleChoice, Component, ComponentExt, Form, Label, Mode, Page, PageContext, RadioChoice,
     Result, lens, template,
@@ -60,6 +60,7 @@ impl Page for ChoicesPage {
                     strings(&["Cheese", "Olives", "Basil"])
                 })
                 .required()
+                .label_position(LabelPosition::WrapBefore)
                 .on_update("change", |_: &mut Order, cx| cx.add("summary")),
                 sauces: CheckBoxMultipleChoice::new(lens!(Order => sauces), |_: &Order| {
                     vec![Sauce::Pesto, Sauce::Salt]
@@ -70,7 +71,8 @@ impl Page for ChoicesPage {
                         Sauce::Pesto => "Pesto".to_owned(),
                         Sauce::Salt => "Salt & pepper".to_owned(),
                     },
-                )),
+                ))
+                .label_position(LabelPosition::WrapAfter),
                 wrapping: RadioChoice::new(lens!(Order => wrapping), |_: &Order| {
                     vec![None, Some("Paper".to_owned())]
                 })
@@ -78,6 +80,7 @@ impl Page for ChoicesPage {
                     |wrapping: &Option<String>| wrapping.clone().unwrap_or_default(),
                     |wrapping: &Option<String>| wrapping.clone().unwrap_or_else(|| "No wrapping".to_owned()),
                 ))
+                .label_position(LabelPosition::Before)
                 .enabled_when(|_: &Order| false),
                 save: Button::new(|order: &mut Order, _| order.saved += 1),
             }),
@@ -123,23 +126,28 @@ async fn a_group_writes_a_box_and_a_label_for_each_choice() {
             "<input type=\"radio\" id=\"{size}.2\" name=\"size\" value=\"L\"><label for=\"{size}.2\">L</label>"
         ));
 
-    // A renderer's values and labels, the label escaped; the boxes of the collection checked.
+    // A renderer's values and labels, the label escaped and wrapping its box; the boxes of the collection checked.
     let sauces = id(&tester, "order:sauces");
     tester
         .assert_contains(&format!(
-            "<input type=\"checkbox\" id=\"{sauces}.0\" name=\"sauces\" value=\"pesto\"><label \
-             for=\"{sauces}.0\">Pesto</label>"
+            "<label class=\"bails-choice\"><input type=\"checkbox\" id=\"{sauces}.0\" name=\"sauces\" \
+             value=\"pesto\"> Pesto</label>"
         ))
         .assert_contains(&format!(
-            "<input type=\"checkbox\" id=\"{sauces}.1\" name=\"sauces\" value=\"salt\" checked><label \
-             for=\"{sauces}.1\">Salt &amp; pepper</label>"
+            "<label class=\"bails-choice\"><input type=\"checkbox\" id=\"{sauces}.1\" name=\"sauces\" \
+             value=\"salt\" checked> Salt &amp; pepper</label>"
         ));
+    let toppings = id(&tester, "order:toppings");
+    tester.assert_contains(&format!(
+        "<label class=\"bails-choice\">Cheese <input type=\"checkbox\" id=\"{toppings}.0\" name=\"toppings\" \
+         value=\"Cheese\"></label>"
+    ));
 
-    // A disabled group disables each of its boxes; the empty choice is a box too.
+    // A disabled group disables each of its boxes; the empty choice is a box too; a label before its box.
     let wrapping = id(&tester, "order:wrapping");
     tester.assert_contains(&format!(
-        "<input type=\"radio\" id=\"{wrapping}.0\" name=\"wrapping\" value=\"\" checked disabled><label \
-         for=\"{wrapping}.0\">No wrapping</label>"
+        "<span class=\"bails-choice\"><label for=\"{wrapping}.0\">No wrapping</label><input type=\"radio\" \
+         id=\"{wrapping}.0\" name=\"wrapping\" value=\"\" checked disabled></span>"
     ));
 }
 
