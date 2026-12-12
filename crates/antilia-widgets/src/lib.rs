@@ -113,6 +113,10 @@
 //!   or `type="datetime-local"`, the date shown as the page's language writes it and a calendar with its names and the
 //!   first day of the week of its region; rendered on the server, its box, its button and its calendar driven by Bails'
 //!   own module, and the browser's own `<input>` without scripts (#229).
+//! - [`time_field`]: [`TimeField`], a time of day alone over an `<input type="time">`, with the date picker's clock
+//!   (#370).
+//! - [`zoned_date_picker`]: [`ZonedDatePicker`], a moment picked on the clock of a time zone the application gives,
+//!   which shows next to it (#371).
 //! - [`autocomplete`]: [`Autocomplete`] and [`MultiAutocomplete`], one or several choices that a [`ChoiceProvider`]
 //!   finds on the server as the user types, answered at the component's resource `choices` (#27); rendered on the
 //!   server, its chips, its box and its listbox driven by Bails' own module, and a plain `<input>` of keys without
@@ -288,7 +292,9 @@ mod tables;
 pub mod theme;
 pub mod theme_editor;
 pub mod throttle;
+pub mod time_field;
 pub mod tree_grid;
+pub mod zoned_date_picker;
 
 use std::fmt;
 use std::marker::PhantomData;
@@ -342,8 +348,10 @@ pub use style::{LookExt, Styled, ThemeExt, bootstrap_mode};
 pub use tabs::Tabs;
 pub use theme::{Theme, ThemeChoice, ThemeError};
 pub use throttle::{SlowdownChanged, ThrottleButton, ThrottlePanel, ThrottleState};
+pub use time_field::TimeField;
 pub use tree_grid::{TreeGrid, TreeGridState, TreeIcons, TreeProvider};
 pub use wizard::Wizard;
+pub use zoned_date_picker::{Instant, ZonedDatePicker};
 
 /// The attribute that names the widget the browser side starts on an element: `data-antilia="<name>"`.
 pub const NAME_ATTRIBUTE: &str = "data-antilia";
@@ -533,6 +541,7 @@ pub fn assets() -> &'static [&'static Asset] {
                 &floating_panel::FRAME_CSS,
                 &theme_editor::THEME_EDITOR_CSS,
                 &throttle::THROTTLE_CSS,
+                &time_field::TIME_FIELD_CSS,
                 &tree_grid::TREE_GRID_CSS,
                 &upload::PICKER_CSS,
             ])
