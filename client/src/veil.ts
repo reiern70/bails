@@ -137,6 +137,11 @@ export class Busy {
 		}
 	}
 
+	/** Whether the veil is over the page now. */
+	veiled(): boolean {
+		return this.#veil?.isConnected === true;
+	}
+
 	#hideMessage(): void {
 		this.#message?.remove();
 	}
@@ -253,6 +258,16 @@ export class LocalVeils {
 		}
 	}
 
+	/** Whether a veil shown now covers `element`. */
+	covers(element: Element): boolean {
+		for (const local of this.#shown.values()) {
+			if (local.veil?.isConnected && local.region.contains(element)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	/** A form's files go (#177): the veils wait, as the page's does. */
 	hold(): void {
 		this.#held = true;
@@ -346,4 +361,26 @@ export class LocalVeils {
 		});
 		local.frame = this.#document.defaultView?.requestAnimationFrame?.(() => this.#follow(key, local));
 	}
+}
+
+/** The inputs whose Space types a character. */
+const TYPED = new Set(['text', 'search', 'url', 'tel', 'email', 'password', 'number']);
+
+/**
+ * Whether a veil keeps `event` from the element it goes to (#736): Enter and Space, which press a button or a link,
+ * unless they type there, Space in a text field and both in a text area or an editable element.
+ */
+export function veilDrops(event: KeyboardEvent, covered: (element: Element) => boolean): boolean {
+	const space = event.key === ' ' || event.key === 'Spacebar';
+	if (!space && event.key !== 'Enter') {
+		return false;
+	}
+	const target = event.target as HTMLElement | null;
+	if (target?.nodeType !== 1 || !covered(target)) {
+		return false;
+	}
+	if (target.localName === 'textarea' || target.isContentEditable) {
+		return false;
+	}
+	return !(space && target.localName === 'input' && TYPED.has((target as HTMLInputElement).type));
 }

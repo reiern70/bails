@@ -67,7 +67,7 @@ import {
 import { PushConnection, type OpenEvents, type OpenSocket } from './push.ts';
 import { TabGuard, tabEnvironment, tabId, type TabEnvironment, type Verdict } from './tabs.ts';
 import { Topic, Topics, type Subscriber, type Unsubscribe } from './topics.ts';
-import { Busy, Indicators, LocalVeils } from './veil.ts';
+import { Busy, Indicators, LocalVeils, veilDrops } from './veil.ts';
 
 /** The key of the session's storage that keeps when a page last loaded again because its connection was refused (#139). */
 export const REFUSED_KEY = 'bails-push-refused';
@@ -102,6 +102,9 @@ export const EVENTS = [
 
 /** The events the client listens for that do not bubble, which an element sends from itself alone (#186). */
 export const TARGET_EVENTS = ['focus', 'blur', 'mouseenter', 'mouseleave'];
+
+/** The events of the keys a veil takes (#736). */
+const KEY_EVENTS = ['keydown', 'keypress', 'keyup'];
 
 /** What the page's scripts can change. */
 export interface Options {
@@ -500,6 +503,17 @@ export class Client {
 				this.#arm(element, ticking);
 			}
 		};
+		// A veil takes the keys that press what it covers too, before any other listener (#736).
+		const keys = (event: Event): void => {
+			const covered = (element: Element): boolean => this.#busy.veiled() || this.#localVeils.covers(element);
+			if (veilDrops(event as KeyboardEvent, covered)) {
+				event.preventDefault();
+				event.stopImmediatePropagation();
+			}
+		};
+		for (const type of KEY_EVENTS) {
+			window.addEventListener(type, keys, true);
+		}
 		this.#document.addEventListener('input', edited, true);
 		this.#document.addEventListener('change', edited, true);
 		for (const type of EVENTS) {
@@ -533,6 +547,9 @@ export class Client {
 		}
 		return () => {
 			loaded = true;
+			for (const type of KEY_EVENTS) {
+				window.removeEventListener(type, keys, true);
+			}
 			this.#document.removeEventListener('input', edited, true);
 			this.#document.removeEventListener('change', edited, true);
 			for (const type of EVENTS) {

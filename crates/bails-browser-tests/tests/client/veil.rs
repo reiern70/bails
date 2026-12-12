@@ -1,6 +1,11 @@
-//! The veil, which covers the page after a moment while a request waits and takes the clicks, and what an error
-//! leaves: no veil, no requests waiting, and a message; after an error whose handler's version was saved, the next click
-//! loads that version (#176).
+//! The veil, which covers the page after a moment while a request waits and takes the clicks and the keys that press
+//! (#736), and what an error leaves: no veil, no requests waiting, and a message; after an error whose handler's version
+//! was saved, the next click loads that version (#176).
+
+use axum::Router;
+use bails::{App, Component, ComponentExt, Label, Link, Mode, Page, PageContext, Result, template};
+use bails_axum::RouterExt;
+use bails_browser_tests::{Browser, Server};
 
 use crate::board::{BoardTest, moment};
 
@@ -110,4 +115,80 @@ async fn a_request_without_an_answer_in_time_is_an_error_whose_message_a_listene
     assert!(!test.tab.eval::<bool>(BUSY).await);
     test.server.open();
     test.close().await;
+}
+
+#[template("veil_keys.html")]
+struct KeysView;
+
+struct KeysPage;
+
+impl Page for KeysPage {
+    type Params = ();
+    type State = u32;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<u32> {
+        Ok(0)
+    }
+
+    fn build(_calls: &u32) -> Box<dyn Component<u32>> {
+        Box::new(KeysView {
+            slow: Link::new(|calls: &mut u32, cx| {
+                *calls += 1;
+                cx.add("calls");
+            }),
+            calls: Label::new(|calls: &u32| *calls).with_markup_id(),
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_veil_takes_enter_and_space_from_a_button_but_lets_fields_type() {
+    let app = App::builder()
+        .mount::<KeysPage>("/keys")
+        .mode(Mode::Development)
+        .build();
+    let server = Server::start(Router::new().bails(app)).await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/keys")).await;
+    tab.run("Bails.configure({ veilDelay: 0 })").await;
+
+    for (key, calls) in [("Enter", 1), (" ", 2)] {
+        server.hold();
+        tab.run("document.querySelector('button').focus()").await;
+        tab.press(key).await;
+        tab.wait_for(VEILED).await;
+        tab.press(key).await;
+        moment().await;
+        server.open();
+        tab.wait_for(&format!("!({VEILED}) && !({BUSY})")).await;
+        moment().await;
+        assert_eq!(
+            server.ajax().len(),
+            calls,
+            "the server heard one call from {key:?} pressed twice"
+        );
+        assert_eq!(tab.text("#bails-calls").await, calls.to_string());
+    }
+
+    server.hold();
+    tab.run("document.querySelector('button').focus()").await;
+    tab.press("Enter").await;
+    tab.wait_for(VEILED).await;
+    tab.run("document.getElementById('field').focus()").await;
+    tab.type_text("a b").await;
+    tab.press("Enter").await;
+    tab.run("document.getElementById('notes').focus()").await;
+    tab.type_text("c d").await;
+    tab.press("Enter").await;
+    tab.type_text("e").await;
+    assert_eq!(tab.value("#field").await, "a b", "Space types in a field");
+    assert_eq!(
+        tab.value("#notes").await,
+        "c d\ne",
+        "Enter and Space type in a text area"
+    );
+    server.open();
+    moment().await;
+    assert_eq!(server.ajax().len(), 3, "Enter in the field sent nothing");
 }
