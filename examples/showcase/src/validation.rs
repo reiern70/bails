@@ -2,8 +2,8 @@
 
 use bails::form::{Email, Equal, FeedbackPanel, Length, Pattern, Range, ValidationError};
 use bails::{
-    Args, Button, CheckBox, Component, ComponentExt, Container, Form, Label, ListView, Page, PageContext, Result,
-    TextField, template,
+    Args, Button, CheckBox, Component, ComponentExt, Container, Form, Label, ListView, Page, PageContext,
+    PasswordField, Result, TextField, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -20,6 +20,9 @@ pub const TAKEN: [&str; 3] = ["admin", "root", "bails"];
 pub struct Signup {
     pub username: String,
     pub email: String,
+    #[serde(skip)]
+    pub password: String,
+    #[serde(skip)]
     pub repeat: String,
     pub age: Option<u32>,
     pub terms: bool,
@@ -79,9 +82,11 @@ impl Page for ValidationPage {
                     .required()
                     .validator(Email),
                 email_feedback: FeedbackPanel::of("email"),
-                repeat: TextField::new(bails::lens!(Validation => signup.repeat))
-                    .max_length(254)
-                    .required(),
+                password: PasswordField::new(bails::lens!(Validation => signup.password))
+                    .max_length(128)
+                    .validator(Length::min(8)),
+                password_feedback: FeedbackPanel::of("password"),
+                repeat: PasswordField::new(bails::lens!(Validation => signup.repeat)).max_length(128),
                 repeat_feedback: FeedbackPanel::of("repeat"),
                 age: TextField::new(bails::lens!(Validation => signup.age)).validator(Range::between(18, 120)),
                 age_feedback: FeedbackPanel::of("age"),
@@ -99,14 +104,11 @@ impl Page for ValidationPage {
                     cx.add("notifications");
                 }),
             })
-            .validator(
-                Equal::new(
-                    bails::lens!(Validation => signup.email),
-                    bails::lens!(Validation => signup.repeat),
-                    "repeat",
-                )
-                .ignoring_case(),
-            )
+            .validator(Equal::new(
+                bails::lens!(Validation => signup.password),
+                bails::lens!(Validation => signup.repeat),
+                "repeat",
+            ))
             .validating(|_: &mut Validation, cx| cx.add("form"))
             .on_error(|_: &mut Validation, cx| cx.add("form")),
             members: Container::new(validation_view::Members {
