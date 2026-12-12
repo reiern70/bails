@@ -1978,6 +1978,59 @@ async fn the_master_and_detail_show_their_rows_320_pixels_high_under_their_navig
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_masters_column_dragged_wider_keeps_its_width_on_the_server() {
+    drags_wider("/master-detail", "bails-tables:countries", "code").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_details_column_dragged_wider_keeps_its_width_on_the_server() {
+    drags_wider("/master-detail", "bails-tables:users", "city").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_bean_grids_column_dragged_wider_keeps_its_width_on_the_server() {
+    drags_wider("/bean-dynamic-data-table", "bails-grid:table", "address").await;
+}
+
+/// Drags the edge of the column `column` of the table with the id `table` 60 pixels right with the mouse, and sees
+/// the column that much wider once the server answered and after a reload (#735).
+async fn drags_wider(path: &str, table: &str, column: &str) {
+    let (_server, browser, tab) = page(path).await;
+    let header = format!("document.getElementById('{table}').querySelector(\"th[data-dt-column-id='{column}']\")");
+    let width = format!("{header}.getBoundingClientRect().width");
+    tab.wait_for(&format!(
+        "{header}?.querySelector(':scope > .antilia-col-resizer') != null"
+    ))
+    .await;
+    let before: f64 = tab.eval(&width).await;
+    tab.run(
+        "window.answered = 0; Bails.Event.subscribe(Bails.Event.Topic.AJAX_CALL_DONE, (_, call) => { \
+         if (call.e === 'action') { window.answered += 1; } })",
+    )
+    .await;
+    tab.drag(
+        &format!("[id='{table}'] th[data-dt-column-id='{column}'] > .antilia-col-resizer"),
+        60.0,
+        0.0,
+    )
+    .await;
+    tab.wait_for(&format!(
+        "window.answered === 1 && {IDLE} && Math.abs({width} - {before} - 60) < 3"
+    ))
+    .await;
+    let resized: f64 = tab.eval(&width).await;
+
+    tab.run("window.reloaded = false; location.reload()").await;
+    tab.wait_for("window.reloaded === undefined").await;
+    started(&tab).await;
+    tab.wait_for(&format!("Math.abs({width} - {resized}) < 3")).await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_address_book_filters_by_a_box_ticked_and_a_value_found_and_shows_a_card() {
     let (_server, browser, tab) = page("/address-book").await;
     let count = "document.querySelector('.contacts__count').textContent";
