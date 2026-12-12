@@ -145,6 +145,7 @@ antilia-notifications-info = Information
 # duration, and { $file } a file's name.
 antilia-uploader-list = Uploads
 antilia-uploader-queued = Waiting for its turn
+antilia-uploader-ready = Ready to send
 antilia-uploader-starting = Starting…
 antilia-uploader-sent = { $sent } of { $size }
 antilia-uploader-rate = { $rate }/s
@@ -166,6 +167,7 @@ antilia-uploader-too-large = Larger than { $size }, the most for a file
 # The labels of its buttons.
 antilia-uploader-pause = Pause { $file }
 antilia-uploader-resume = Resume { $file }
+antilia-uploader-start = Start { $file }
 antilia-uploader-cancel = Cancel { $file }
 antilia-uploader-remove = Remove { $file } from the list
 antilia-uploader-pause-all = Pause all
@@ -236,6 +238,14 @@ antilia-infinite-list-more = Show more
 
 antilia-breadcrumb-label = Breadcrumb
 antilia-breadcrumb-more = Show the whole path ({ $count } more)
+## The split panel (#115): its divider and the buttons on it.
+
+antilia-split-divider = Resize the panes
+antilia-split-collapse-left = Collapse the left pane
+antilia-split-collapse-right = Collapse the right pane
+antilia-split-collapse-top = Collapse the top pane
+antilia-split-collapse-bottom = Collapse the bottom pane
+antilia-split-restore = Restore both panes
 
 ## The resizable elements (#417): the handle.
 

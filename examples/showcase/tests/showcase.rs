@@ -21,7 +21,8 @@ use showcase::{
     DownloadsPage, DropdownPage, FormsPage, HomePage, JsonGridPage, JsonListPage, LANGUAGES, LabelsPage, LinksPage,
     ListsPage, LooksPage, LooksParams, MasterDetailPage, MenusPage, ModalDialogPage, NotificationsPage, PalettePage,
     PanelsPage, PartialUpdatesPage, Place, ResizablePage, ResumableUploadPage, RichTextEditorPage, ScrollbarPage,
-    TabsPage, ThemeEditorPage, TreeGridPage, UploadPage, ValidationPage, WizardPage, app, app_keeping_uploads, texts,
+    SplitPanelPage, TabsPage, ThemeEditorPage, TreeGridPage, UploadPage, ValidationPage, WizardPage, app,
+    app_keeping_uploads, texts,
 };
 use site_bar::COOKIE;
 use tower_service::Service;
@@ -178,6 +179,7 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
             "wizard",
             "double-submit",
             "scrollbar",
+            "split-panel",
             "resizable",
             "tabs",
             "menus",
@@ -225,7 +227,7 @@ async fn the_home_page_lists_every_demo_by_category() {
         }
     }
     tester
-        .assert_text("demo_count", "34")
+        .assert_text("demo_count", "35")
         .assert_text("look_count", "4")
         .assert_text("theme_count", "12")
         .assert_contains("<span class=\"index__name\">Dropdown</span></a>")
@@ -5053,6 +5055,46 @@ async fn the_rich_text_editor_keeps_the_article_in_the_session_and_says_what_the
     tester
         .fire_with(
             ARTICLE_EDITOR,
+            "rich-text-change",
+            &[("anchor", "1"), ("head", "6"), ("selected", "Hello")],
+        )
+        .await;
+    tester.assert_text(
+        ARTICLE_KNOWN,
+        "The server knows: 33 characters of HTML, 2 words; selected “Hello” from 1 to 6; auto × 300 px; changes not \
+         saved.",
+    );
+    let long = "word ".repeat(20);
+    tester
+        .fire_with(
+            ARTICLE_EDITOR,
+            "rich-text-change",
+            &[("anchor", "1"), ("head", "101"), ("selected", long.as_str())],
+        )
+        .await;
+    let shown_long = format!(
+        "The server knows: 33 characters of HTML, 2 words; selected “{}…” from 1 to 101; auto × 300 px; changes not \
+         saved.",
+        "word ".repeat(12).trim_end()
+    );
+    tester.assert_text(ARTICLE_KNOWN, &shown_long);
+    tester
+        .fire_with(
+            ARTICLE_EDITOR,
+            "rich-text-paste-cleaned",
+            &[("lost", r#"{"elements":{"font":1},"attributes":{"style":2}}"#)],
+        )
+        .await;
+    assert!(
+        shown(&tester)
+            .iter()
+            .any(|shown| shown.contains("The paste lost what the editor does not keep: <font>, style.")),
+        "{:?}",
+        shown(&tester)
+    );
+    tester
+        .fire_with(
+            ARTICLE_EDITOR,
             "rich-text-blur",
             &[("text", "<p>Hello sea</p>"), ("anchor", "3"), ("head", "3")],
         )
@@ -6127,4 +6169,61 @@ async fn the_breadcrumbs_lead_through_the_site_the_folders_and_a_long_trail() {
     tester
         .assert_updated("settings_status")
         .assert_text("settings_status", "You chose widgets, via Ajax.");
+}
+
+#[tokio::test]
+async fn the_split_panels_keep_the_files_in_the_session_and_switch_the_settings_by_ajax() {
+    let mut tester = showcase();
+    tester.start::<SplitPanelPage>(()).await;
+    tester.assert_status(StatusCode::OK).assert_text(
+        "sizes",
+        "The files take 220px of the width, the editor 65% of the height.",
+    );
+    let layout = tester.element("files_split").expect("the layout").html().to_owned();
+    assert!(
+        layout.contains(r#"data-antilia-min="140px" data-antilia-max="50%""#)
+            && layout.contains(r#"data-antilia-stack-below="600""#)
+            && layout.contains(r#"class="antilia-split-pane antilia-split-second"><div bails:id="second" class="antilia-split antilia-split-vertical"#),
+        "{layout}"
+    );
+
+    tester
+        .fire_with("files_split", "split", &[("position", "300px"), ("collapsed", "")])
+        .await;
+    tester
+        .fire_with("files_split:second", "split", &[("position", "40%"), ("collapsed", "")])
+        .await;
+    tester.assert_updated("sizes").assert_text(
+        "sizes",
+        "The files take 300px of the width, the editor 40% of the height.",
+    );
+    tester
+        .fire_with("files_split", "split", &[("position", "300px"), ("collapsed", "first")])
+        .await;
+    tester.assert_text(
+        "sizes",
+        "The files take none of the width, the editor 40% of the height.",
+    );
+
+    tester.start::<SplitPanelPage>(()).await;
+    tester.assert_text(
+        "sizes",
+        "The files take none of the width, the editor 65% of the height.",
+    );
+
+    tester.click("switches:vertical").await;
+    tester.click("switches:moves").await;
+    tester.click("switches:buttons").await;
+    let settings = tester
+        .element("settings")
+        .expect("the settings' panel")
+        .html()
+        .to_owned();
+    assert!(
+        settings.contains("antilia-split-vertical antilia-split-fixed")
+            && !settings.contains("data-bails-on-split")
+            && !settings.contains("antilia-split-collapse"),
+        "{settings}"
+    );
+    tester.assert_attribute("switches:vertical", "aria-pressed", "true");
 }

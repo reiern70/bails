@@ -3,8 +3,9 @@
 //! only editor keeps, and what is refused.
 
 use antilia_widgets::rich_text::{
-    BLUR_EVENT, CHANGE_EVENT, CleaningReport, FOCUS_EVENT, MOST_POSITION, RichTextBackground, RichTextCleaning,
-    RichTextColor, RichTextEditor, RichTextEditorOptions, RichTextState, RichTextTool, SAVE_EVENT,
+    BLUR_EVENT, CHANGE_EVENT, CleaningReport, FOCUS_EVENT, MOST_POSITION, MOST_SELECTED, PASTE_CLEANED_EVENT,
+    RichTextBackground, RichTextCleaning, RichTextColor, RichTextEditor, RichTextEditorOptions, RichTextState,
+    RichTextTool, SAVE_EVENT,
 };
 use antilia_widgets::{ResizableSize, ResizeAxis, RichTextFeature, WidgetTextsExt};
 use bails::form::FeedbackPanel;
@@ -73,6 +74,10 @@ impl Page for EditorsPage {
                     .on_change(heard("change"))
                     .on_focus(heard("focus"))
                     .on_blur(heard("blur"))
+                    .on_paste_cleaned(|articles: &mut Articles, cx, report: &CleaningReport| {
+                        articles.heard.push(format!("paste lost {report} ({:?})", report.attributes()));
+                        cx.add("known");
+                    })
                     .on_save(|articles: &mut Articles, cx| {
                         articles.saved = articles.article.clone();
                         articles.heard.push("save".to_owned());
@@ -122,7 +127,7 @@ impl Page for EditorsPage {
             known: Label::new(|articles: &Articles| {
                 let state = &articles.article_state;
                 format!(
-                    "{} | {:?} | anchor {} head {} top {} left {} | {:?} | {} | {} | notes cleaned {} | strict cleaned {} | saved {:?}",
+                    "{} | {:?} | anchor {} head {} top {} left {} | {:?} | {} | {} | notes cleaned {} | strict cleaned {} | saved {:?} | selected {:?}",
                     articles.article,
                     articles.heard,
                     state.anchor,
@@ -135,6 +140,7 @@ impl Page for EditorsPage {
                     articles.notes_state.cleaned,
                     articles.strict_state.cleaned,
                     articles.saved,
+                    state.selected,
                 )
             })
             .with_markup_id(),
@@ -384,7 +390,7 @@ async fn the_html_and_the_state_sent_are_cleaned_kept_and_heard() {
         now.starts_with(r#"<p>Saved</p> | ["focus", "change", "change", "save", "blur"] | anchor 4 head 4"#),
         "{now}"
     );
-    assert!(now.ends_with(r#"saved "<p>Saved</p>""#), "{now}");
+    assert!(now.ends_with(r#"saved "<p>Saved</p>" | selected """#), "{now}");
     tester.reload().await;
     has_all(
         &written(&tester, "form:article"),
@@ -593,4 +599,94 @@ fn the_tools_name_their_features_and_the_options_their_policy() {
         cleaned.html.as_str(),
         r#"<p><span class="antilia-color-blue">a</span><span>b</span></p>"#
     );
+}
+
+#[tokio::test]
+async fn the_text_selected_is_heard_within_its_cap_and_none_for_a_cursor() {
+    let mut tester = page().await;
+    tester
+        .fire_with(
+            "form:article",
+            CHANGE_EVENT,
+            &[("anchor", "3"), ("head", "9"), ("selected", "llo wo")],
+        )
+        .await;
+    tester.assert_status(StatusCode::OK);
+    assert!(known(&tester).ends_with(r#"| selected "llo wo""#), "{}", known(&tester));
+    tester
+        .fire_with(
+            "form:article",
+            CHANGE_EVENT,
+            &[("anchor", "4"), ("head", "4"), ("selected", "x")],
+        )
+        .await;
+    assert!(known(&tester).ends_with(r#"| selected """#), "{}", known(&tester));
+    let most = "é".repeat(MOST_SELECTED);
+    tester
+        .fire_with(
+            "form:article",
+            CHANGE_EVENT,
+            &[("anchor", "1"), ("head", "9"), ("selected", &most)],
+        )
+        .await;
+    tester.assert_status(StatusCode::OK);
+    for selected in ["é".repeat(MOST_SELECTED + 1), "a\u{0}b".to_owned()] {
+        let mut tester = page().await;
+        tester
+            .fire_with(
+                "form:article",
+                CHANGE_EVENT,
+                &[("anchor", "1"), ("head", "9"), ("selected", &selected)],
+            )
+            .await;
+        tester.assert_status(StatusCode::BAD_REQUEST);
+    }
+}
+
+#[tokio::test]
+async fn what_a_paste_lost_is_heard_by_an_editor_that_listens() {
+    let mut tester = page().await;
+    assert!(
+        written(&tester, "form:article")
+            .contains(r#"data-bails-on-rich-text-paste-cleaned="/editors?e=form:article.rich-text-paste-cleaned""#)
+    );
+    assert!(!written(&tester, "form:notes").contains("rich-text-paste-cleaned"));
+    tester
+        .fire_with(
+            "form:article",
+            PASTE_CLEANED_EVENT,
+            &[("lost", r#"{"elements":{"font":2,"o:p":1},"attributes":{"style":3}}"#)],
+        )
+        .await;
+    tester.assert_status(StatusCode::OK);
+    assert!(
+        known(&tester).contains(r#"["paste lost <font>, <o:p>, style ({\"style\": 3})"]"#),
+        "{}",
+        known(&tester)
+    );
+    let many: String = (0..33)
+        .map(|index| format!(r#""x{index}":1"#))
+        .collect::<Vec<_>>()
+        .join(",");
+    let many = format!(r#"{{"elements":{{{many}}},"attributes":{{}}}}"#);
+    let long = format!(
+        r#"{{"elements":{{"a":1}},"attributes":{{"b":1}},"c":"{}"}}"#,
+        "d".repeat(5000)
+    );
+    for lost in [
+        many.as_str(),
+        long.as_str(),
+        r#"{"elements":{"<script>":1},"attributes":{}}"#,
+        r#"{"elements":{"Font":1},"attributes":{}}"#,
+        r#"{"elements":{"font":0},"attributes":{}}"#,
+        r#"{"elements":{"font":-1},"attributes":{}}"#,
+        r#"{"elements":{},"attributes":{},"more":1}"#,
+        r#"["font"]"#,
+    ] {
+        let mut tester = page().await;
+        tester
+            .fire_with("form:article", PASTE_CLEANED_EVENT, &[("lost", lost)])
+            .await;
+        tester.assert_status(StatusCode::BAD_REQUEST);
+    }
 }

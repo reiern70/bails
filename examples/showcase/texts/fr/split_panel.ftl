@@ -1,0 +1,10 @@
+page-title = Panneau partagé · Antilia Widgets
+split-layout-title = La disposition d’un éditeur
+split-files = Fichiers
+split-console = Console
+split-settings-title = Côte à côte ou l’un au-dessus de l’autre
+split-vertical = L’un au-dessus de l’autre
+split-resizable = Le séparateur bouge
+split-collapsible = Des boutons cachent les volets
+split-first = Le premier volet : à gauche, ou en haut.
+split-second = Le second volet : à droite, ou en bas.

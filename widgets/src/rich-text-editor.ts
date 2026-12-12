@@ -55,7 +55,7 @@ import {
 	type Transaction
 } from 'tiptap';
 import { imageSize, imageType } from './shared/image-headers.ts';
-import { withoutInlineAttributes } from './shared/pasted-html.ts';
+import { countName, counted, type Counted, lostOf, withoutInlineAttributes } from './shared/pasted-html.ts';
 
 /** An editor's element, its options as JSON. */
 const HOST = '[data-antilia-rich-text-editor]';
@@ -68,6 +68,12 @@ const WAIT = 500;
 
 /** The most a position or a scroll the server takes. */
 const MOST_POSITION = 10_000_000;
+
+/** The most characters of the text selected the editor sends, as the server takes. */
+const MOST_SELECTED = 1000;
+
+/** The event telling the server what the editor's schema dropped of a paste. */
+const PASTE_CLEANED = 'rich-text-paste-cleaned';
 
 /** A class of a palette, as the server writes them. */
 const PALETTE_CLASS = /^antilia-(?:color|background)-[a-z]{1,16}$/;
@@ -177,6 +183,10 @@ interface RichEditor {
 	choosing: ((files: File[]) => void) | null;
 	/** The writing aids, those of an editor the user writes in with a proofreader or suggesters. */
 	aids: Aids | null;
+	/** The elements and the attributes of the HTML being pasted. */
+	pasted: Counted | null;
+	/** The elements a rule of the schema reads, by their names. */
+	read: Set<string> | null;
 }
 
 const editors = new Map<HTMLElement, RichEditor>();
@@ -593,6 +603,10 @@ function fieldsOf(rich: RichEditor): { fields: Record<string, string | number>; 
 		top: Math.min(Math.round(rich.content.scrollTop), MOST_POSITION),
 		left: Math.min(Math.round(rich.content.scrollLeft), MOST_POSITION)
 	};
+	if (!selection.empty) {
+		const selected = rich.editor.state.doc.textBetween(selection.from, selection.to, ' ', ' ');
+		fields.selected = Array.from(selected.replace(/\p{Cc}/gu, ' ')).slice(0, MOST_SELECTED).join('');
+	}
 	const key = JSON.stringify(fields);
 	const text = textOf(rich.editor, rich.options);
 	if (text !== rich.text) {
@@ -623,6 +637,82 @@ function later(host: HTMLElement): void {
 	if (rich) {
 		window.clearTimeout(rich.timer);
 		rich.timer = window.setTimeout(() => send(host, 'rich-text-change'), WAIT);
+	}
+}
+
+/** The pieces of the slice a paste puts into the text this module reads. */
+interface PastedNode {
+	type: { spec: { toDOM?: (node: never) => unknown } };
+	marks: readonly { type: { spec: { toDOM?: (mark: never, inline: boolean) => unknown } } }[];
+}
+
+interface PastedSlice {
+	content: { descendants(f: (node: PastedNode) => boolean | void): void };
+}
+
+/** The names of the elements the rules of the editor's schema read, from their selectors. */
+function readOf(editor: Editor): Set<string> {
+	const read = new Set<string>();
+	const types = [...Object.values(editor.schema.nodes), ...Object.values(editor.schema.marks)];
+	for (const type of types) {
+		for (const rule of type.spec.parseDOM ?? []) {
+			for (const selector of rule.tag?.split(',') ?? []) {
+				const name = /^\s*([a-z][a-z0-9-]*)/i.exec(selector)?.[1];
+				if (name) {
+					read.add(name.toLowerCase());
+				}
+			}
+		}
+	}
+	return read;
+}
+
+/** Counts into `written` the elements and the attributes of a node or a mark as the schema writes it. */
+function countWritten(spec: unknown, written: Counted): void {
+	if (Array.isArray(spec)) {
+		const [name, attributes, ...rest] = spec as unknown[];
+		if (typeof name === 'string') {
+			countName(written.elements, name.slice(name.lastIndexOf(' ') + 1).toLowerCase());
+		}
+		const plain = attributes !== null && typeof attributes === 'object' && !Array.isArray(attributes)
+			&& !(attributes instanceof Node);
+		if (plain) {
+			for (const [key, value] of Object.entries(attributes)) {
+				if (value !== null && value !== undefined) {
+					countName(written.attributes, key.toLowerCase());
+				}
+			}
+		}
+		for (const child of plain ? rest : [attributes, ...rest]) {
+			countWritten(child, written);
+		}
+	} else if (spec instanceof Element) {
+		countName(written.elements, spec.localName);
+		for (const attribute of Array.from(spec.attributes)) {
+			countName(written.attributes, attribute.name.toLowerCase());
+		}
+	} else if (spec !== null && typeof spec === 'object' && 'dom' in spec) {
+		countWritten((spec as { dom: unknown }).dom, written);
+	}
+}
+
+/** Tells the server what the editor's schema dropped of the HTML pasted, `pasted`, if anything. */
+function tellPasteLost(rich: RichEditor, pasted: Counted, slice: PastedSlice): void {
+	if (rich.options.disabled || !rich.host.closest(`[data-bails-on-${PASTE_CLEANED}]`)) {
+		return;
+	}
+	rich.read ??= readOf(rich.editor);
+	const read = rich.read;
+	const written = counted();
+	slice.content.descendants((node) => {
+		countWritten(node.type.spec.toDOM?.(node as never), written);
+		for (const mark of node.marks) {
+			countWritten(mark.type.spec.toDOM?.(mark as never, true), written);
+		}
+	});
+	const lost = lostOf(pasted, (name) => read.has(name), written);
+	if (lost) {
+		window.Bails?.fire(rich.host, PASTE_CLEANED, { lost: JSON.stringify(lost) });
 	}
 }
 
@@ -1267,7 +1357,20 @@ function draw(host: HTMLElement): void {
 				void intoText(rich, files, rich.editor.state.selection.from);
 				return true;
 			},
-			transformPastedHTML: withoutInlineAttributes
+			transformPastedHTML: (html: string) => {
+				const seen = counted();
+				if (rich) {
+					rich.pasted = seen;
+				}
+				return withoutInlineAttributes(html, seen);
+			},
+			transformPasted: (slice: PastedSlice) => {
+				if (rich?.pasted) {
+					tellPasteLost(rich, rich.pasted, slice);
+					rich.pasted = null;
+				}
+				return slice;
+			}
 		},
 		onUpdate: () => {
 			if (rich) {
@@ -1313,6 +1416,8 @@ function draw(host: HTMLElement): void {
 		dialog: null,
 		scaling: null,
 		choosing: null,
+		pasted: null,
+		read: null,
 		aids: writable && aidsOf(options)
 			? {
 				checked: new Map(),

@@ -40,6 +40,7 @@ assets! {
     style SERVER_PALETTE_CSS "server/palette.css";
     style SERVER_POPOVER_CSS "server/popover.css";
     style SERVER_UPLOADER_CSS "server/uploader.css";
+    style SPLIT_PANEL_CSS "split-panel.css";
     style TABS_CSS "tabs.css";
     style THEMES_CSS "themes.css";
     style TREE_CSS "tree.css";

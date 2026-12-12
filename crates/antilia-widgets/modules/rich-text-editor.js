@@ -250,28 +250,35 @@ const length=be16(at);if(length<2){return null;}
 if(marker>=0xc0&&marker<=0xcf&&marker!==0xc4&&marker!==0xc8&&marker!==0xcc){return[be16(at+5),be16(at+3)];}
 at+=length;}
 return null;}
-return{imageSize,imageType};})();const{withoutInlineAttributes}=(()=>{const RAW_TEXT=new Set(['iframe','noembed','noframes','script','style','textarea','title','xmp']);function space(char){return char===' '||char==='\t'||char==='\n'||char==='\f'||char==='\r';}
+return{imageSize,imageType};})();const{countName,counted,lostOf,withoutInlineAttributes}=(()=>{const RAW_TEXT=new Set(['iframe','noembed','noframes','script','style','textarea','title','xmp']);function space(char){return char===' '||char==='\t'||char==='\n'||char==='\f'||char==='\r';}
 function letter(char){return(char>='a'&&char<='z')||(char>='A'&&char<='Z');}
 function inline(name){const lower=name.toLowerCase();return lower==='style'||lower.startsWith('on');}
 function past(html,from,end){const at=html.indexOf(end,from);return at<0?html.length:at+end.length;}
-function withoutInlineAttributes(html){const parts=[];let kept=0;let at=0;while(at<html.length){const open=html.indexOf('<',at);if(open<0){break;}
+const MOST_LOST_NAMES=32;const LOST_NAME=/^[a-z][a-z0-9:._-]{0,39}$/;const WRAPPERS=new Set(['html','head','body','meta']);function countName(counted,name,times=1){counted.set(name,(counted.get(name)??0)+times);}
+function counted(){return{elements:new Map(),attributes:new Map()};}
+function lostOf(pasted,read,written){const elements={};const attributes={};let any=false;let names=0;for(const[name,times]of pasted.elements){if(names<MOST_LOST_NAMES&&LOST_NAME.test(name)&&!read(name)){elements[name]=times;names++;any=true;}}
+names=0;for(const[name,times]of pasted.attributes){const lost=times-(written.attributes.get(name)??0);if(names<MOST_LOST_NAMES&&lost>0&&LOST_NAME.test(name)){attributes[name]=lost;names++;any=true;}}
+return any?{elements,attributes}:null;}
+function withoutInlineAttributes(html,seen){const parts=[];let kept=0;let at=0;while(at<html.length){const open=html.indexOf('<',at);if(open<0){break;}
 const next=html.charAt(open+1);if(html.startsWith('<!--',open)){at=Math.min(past(html,open+2,'-->'),past(html,open+4,'--!>'));continue;}
 const closing=next==='/';if(next==='!'||next==='?'||(closing&&!letter(html.charAt(open+2)))){at=past(html,open+2,'>');continue;}
 if(!closing&&!letter(next)){at=open+1;continue;}
 let index=closing?open+2:open+1;const nameStart=index;while(index<html.length&&!space(html[index])&&html[index]!=='/'&&html[index]!=='>'){index++;}
-const name=html.slice(nameStart,index).toLowerCase();for(;;){while(index<html.length&&(space(html[index])||html[index]==='/')){index++;}
+const name=html.slice(nameStart,index).toLowerCase();const told=seen&&!closing&&!WRAPPERS.has(name)?seen:undefined;if(told){countName(told.elements,name);}
+for(;;){while(index<html.length&&(space(html[index])||html[index]==='/')){index++;}
 if(index>=html.length||html[index]==='>'){break;}
 const start=index++;while(index<html.length&&!space(html[index])&&!'/>='.includes(html[index])){index++;}
 const attribute=html.slice(start,index);let value=index;while(value<html.length&&space(html[value])){value++;}
 if(html[value]==='='){value++;while(value<html.length&&space(html[value])){value++;}
 const quote=html[value];if(quote==='"'||quote==="'"){index=past(html,value+1,quote);}else{while(value<html.length&&!space(html[value])&&html[value]!=='>'){value++;}
 index=value;}}
+if(told){countName(told.attributes,attribute.toLowerCase());}
 if(inline(attribute)){parts.push(html.slice(kept,start),'/ ');kept=index;}}
 at=index+1;if(closing){continue;}
 if(name==='plaintext'){break;}
 if(RAW_TEXT.has(name)){const end=new RegExp(`</${name}[\\t\\n\\f\\r />]`,'gi');end.lastIndex=at;at=end.exec(html)?.index??html.length;}}
 parts.push(html.slice(kept));return parts.join('');}
-return{withoutInlineAttributes};})();const HOST='[data-antilia-rich-text-editor]';const DRAWN='antilia-rich-text-editor';const WAIT=500;const MOST_POSITION=10_000_000;const PALETTE_CLASS=/^antilia-(?:color|background)-[a-z]{1,16}$/;const LANGUAGE=/^[A-Za-z][A-Za-z0-9]{0,7}(?:-[A-Za-z0-9]{1,8}){0,4}$/;const ALIGNMENTS=['center','right','justify'];const ATTACHMENT_CLASS=/^antilia-attachment(?: antilia-attachment-[a-z0-9]{1,10})?$/;const ATTACHMENT_SIZE=/^\d{1,4}(?:\.\d)? (?:B|KB|MB|GB)$/;const CODE_LANGUAGE=/^[A-Za-z0-9_+#.-]{1,40}$/;const IGNORED=/[\u0000-\u0020\u007f-\u00a0\u1680\u180e\u2000-\u2029\u205f\u3000\ufeff]/g;const editors=new Map();function parsed(element,attribute){try{const value=JSON.parse(element.getAttribute(attribute)??'');return typeof value==='object'&&value!==null&&!Array.isArray(value)
+return{countName,counted,lostOf,withoutInlineAttributes};})();const HOST='[data-antilia-rich-text-editor]';const DRAWN='antilia-rich-text-editor';const WAIT=500;const MOST_POSITION=10_000_000;const MOST_SELECTED=1000;const PASTE_CLEANED='rich-text-paste-cleaned';const PALETTE_CLASS=/^antilia-(?:color|background)-[a-z]{1,16}$/;const LANGUAGE=/^[A-Za-z][A-Za-z0-9]{0,7}(?:-[A-Za-z0-9]{1,8}){0,4}$/;const ALIGNMENTS=['center','right','justify'];const ATTACHMENT_CLASS=/^antilia-attachment(?: antilia-attachment-[a-z0-9]{1,10})?$/;const ATTACHMENT_SIZE=/^\d{1,4}(?:\.\d)? (?:B|KB|MB|GB)$/;const CODE_LANGUAGE=/^[A-Za-z0-9_+#.-]{1,40}$/;const IGNORED=/[\u0000-\u0020\u007f-\u00a0\u1680\u180e\u2000-\u2029\u205f\u3000\ufeff]/g;const editors=new Map();function parsed(element,attribute){try{const value=JSON.parse(element.getAttribute(attribute)??'');return typeof value==='object'&&value!==null&&!Array.isArray(value)
 ?(value)
 :null;}catch{return null;}}
 function strings(value,pattern){return Array.isArray(value)
@@ -315,12 +322,21 @@ if(options.format==='markdown'){extensions.push(Markdown);}
 return extensions;}
 function textOf(editor,options){if(editor.isEmpty){return'';}
 return options.format==='markdown'?editor.getMarkdown():editor.getHTML();}
-function fieldsOf(rich){const selection=rich.editor.state.selection;const fields={anchor:Math.min(selection.anchor,MOST_POSITION),head:Math.min(selection.head,MOST_POSITION),top:Math.min(Math.round(rich.content.scrollTop),MOST_POSITION),left:Math.min(Math.round(rich.content.scrollLeft),MOST_POSITION)};const key=JSON.stringify(fields);const text=textOf(rich.editor,rich.options);if(text!==rich.text){fields.text=text;}
+function fieldsOf(rich){const selection=rich.editor.state.selection;const fields={anchor:Math.min(selection.anchor,MOST_POSITION),head:Math.min(selection.head,MOST_POSITION),top:Math.min(Math.round(rich.content.scrollTop),MOST_POSITION),left:Math.min(Math.round(rich.content.scrollLeft),MOST_POSITION)};if(!selection.empty){const selected=rich.editor.state.doc.textBetween(selection.from,selection.to,' ',' ');fields.selected=Array.from(selected.replace(/\p{Cc}/gu,' ')).slice(0,MOST_SELECTED).join('');}
+const key=JSON.stringify(fields);const text=textOf(rich.editor,rich.options);if(text!==rich.text){fields.text=text;}
 return{fields,key,text};}
 function send(host,event){const rich=editors.get(host);if(!rich||rich.options.disabled){return;}
 window.clearTimeout(rich.timer);const{fields,key,text}=fieldsOf(rich);if(event==='rich-text-change'&&fields.text===undefined&&key===rich.sent){return;}
 if(window.Bails?.fire(host,event,fields)){rich.text=text;rich.sent=key;}}
 function later(host){const rich=editors.get(host);if(rich){window.clearTimeout(rich.timer);rich.timer=window.setTimeout(()=>send(host,'rich-text-change'),WAIT);}}
+function readOf(editor){const read=new Set();const types=[...Object.values(editor.schema.nodes),...Object.values(editor.schema.marks)];for(const type of types){for(const rule of type.spec.parseDOM??[]){for(const selector of rule.tag?.split(',')??[]){const name=/^\s*([a-z][a-z0-9-]*)/i.exec(selector)?.[1];if(name){read.add(name.toLowerCase());}}}}
+return read;}
+function countWritten(spec,written){if(Array.isArray(spec)){const[name,attributes,...rest]=spec;if(typeof name==='string'){countName(written.elements,name.slice(name.lastIndexOf(' ')+1).toLowerCase());}
+const plain=attributes!==null&&typeof attributes==='object'&&!Array.isArray(attributes)
+&&!(attributes instanceof Node);if(plain){for(const[key,value]of Object.entries(attributes)){if(value!==null&&value!==undefined){countName(written.attributes,key.toLowerCase());}}}
+for(const child of plain?rest:[attributes,...rest]){countWritten(child,written);}}else if(spec instanceof Element){countName(written.elements,spec.localName);for(const attribute of Array.from(spec.attributes)){countName(written.attributes,attribute.name.toLowerCase());}}else if(spec!==null&&typeof spec==='object'&&'dom'in spec){countWritten((spec).dom,written);}}
+function tellPasteLost(rich,pasted,slice){if(rich.options.disabled||!rich.host.closest(`[data-bails-on-${PASTE_CLEANED}]`)){return;}
+rich.read??=readOf(rich.editor);const read=rich.read;const written=counted();slice.content.descendants((node)=>{countWritten(node.type.spec.toDOM?.(node),written);for(const mark of node.marks){countWritten(mark.type.spec.toDOM?.(mark,true),written);}});const lost=lostOf(pasted,(name)=>read.has(name),written);if(lost){window.Bails?.fire(rich.host,PASTE_CLEANED,{lost:JSON.stringify(lost)});}}
 function nameOf(area,options){if(options.label){return options.label;}
 return Array.from(area.labels??[],(label)=>label.textContent?.trim()??'').filter((each)=>each!=='').join(' ');}
 function tools(bar){return bar?Array.from(bar.querySelectorAll('button.antilia-rich-text-tool')):[];}
@@ -414,8 +430,10 @@ let rich=null;const editor=new Editor({element:content,extensions:(writable&&aid
 :extensionsOf(options)),content:text,contentType:options.format==='markdown'?'markdown':'html',editable:writable,injectCSS:false,editorProps:{attributes,handleKeyDown:(_view,event)=>{if((event.ctrlKey||event.metaKey)&&!event.altKey&&event.key.toLowerCase()==='s'){event.preventDefault();send(host,'rich-text-save');return true;}
 return false;},handleDrop:(_view,event,_slice,moved)=>{const files=filesOf(event.dataTransfer);if(moved||!rich||!files.length||!(rich.options.images||rich.options.attachments)){return false;}
 event.preventDefault();const at=rich.editor.view.posAtCoords({left:event.clientX,top:event.clientY});void intoText(rich,files,at?.pos??rich.editor.state.selection.from);return true;},handlePaste:(_view,event)=>{const files=filesOf(event.clipboardData);if(!rich||!files.length||!(rich.options.images||rich.options.attachments)){return false;}
-event.preventDefault();void intoText(rich,files,rich.editor.state.selection.from);return true;},transformPastedHTML:withoutInlineAttributes},onUpdate:()=>{if(rich){area.value=textOf(rich.editor,rich.options);later(host);}},onSelectionUpdate:()=>later(host),onTransaction:()=>{if(rich){refresh(rich);placeBubble(rich);}}});area.classList.replace('antilia-rich-text-editor-loading','antilia-rich-text-editor-field');area.tabIndex=-1;area.setAttribute('aria-hidden','true');host.classList.add(DRAWN);const toolbar=host.querySelector(':scope > .antilia-rich-text-toolbar');const bubble=host.querySelector(':scope > .antilia-rich-text-bubble');if(toolbar){toolbar.hidden=false;}
-rich={editor,host,area,content,toolbar,bubble,status:host.querySelector(':scope > .antilia-rich-text-status'),options,text:textOf(editor,options),sent:'',timer:0,focused:false,open:null,uploads:new Set(),messageTimer:0,finding:0,found:0,dialog:null,scaling:null,choosing:null,aids:writable&&aidsOf(options)
+event.preventDefault();void intoText(rich,files,rich.editor.state.selection.from);return true;},transformPastedHTML:(html)=>{const seen=counted();if(rich){rich.pasted=seen;}
+return withoutInlineAttributes(html,seen);},transformPasted:(slice)=>{if(rich?.pasted){tellPasteLost(rich,rich.pasted,slice);rich.pasted=null;}
+return slice;}},onUpdate:()=>{if(rich){area.value=textOf(rich.editor,rich.options);later(host);}},onSelectionUpdate:()=>later(host),onTransaction:()=>{if(rich){refresh(rich);placeBubble(rich);}}});area.classList.replace('antilia-rich-text-editor-loading','antilia-rich-text-editor-field');area.tabIndex=-1;area.setAttribute('aria-hidden','true');host.classList.add(DRAWN);const toolbar=host.querySelector(':scope > .antilia-rich-text-toolbar');const bubble=host.querySelector(':scope > .antilia-rich-text-bubble');if(toolbar){toolbar.hidden=false;}
+rich={editor,host,area,content,toolbar,bubble,status:host.querySelector(':scope > .antilia-rich-text-status'),options,text:textOf(editor,options),sent:'',timer:0,focused:false,open:null,uploads:new Set(),messageTimer:0,finding:0,found:0,dialog:null,scaling:null,choosing:null,pasted:null,read:null,aids:writable&&aidsOf(options)
 ?{checked:new Map(),ignored:new Set(),timer:0,asking:false,again:false,popover:null,suggesting:null,dismissed:-1,listId:`${host.id || 'antilia-rich-text'}-suggestions`}
 :null};editors.set(host,rich);scheduleCheck(rich,0);if(shown.anchor>0||shown.head>0){const doc=editor.state.doc;const size=doc.content.size;const selection=TextSelection.between(doc.resolve(Math.min(shown.anchor,size)),doc.resolve(Math.min(shown.head,size)));editor.view.dispatch(editor.state.tr.setSelection(selection));}
 wire(rich);wireUploads(rich);refresh(rich);const drawn=rich;drawn.sent=fieldsOf(drawn).key;window.requestAnimationFrame(()=>{content.scrollTop=shown.top;content.scrollLeft=shown.left;drawn.sent=fieldsOf(drawn).key;});}

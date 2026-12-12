@@ -129,6 +129,7 @@ antilia-notifications-info = Información
 
 antilia-uploader-list = Subidas
 antilia-uploader-queued = Esperando su turno
+antilia-uploader-ready = Listo para enviar
 antilia-uploader-starting = Empezando…
 antilia-uploader-sent = { $sent } de { $size }
 antilia-uploader-rate = { $rate }/s
@@ -148,6 +149,7 @@ antilia-uploader-canceled = Cancelado
 antilia-uploader-too-large = Mayor que { $size }, el máximo para un archivo
 antilia-uploader-pause = Pausar { $file }
 antilia-uploader-resume = Reanudar { $file }
+antilia-uploader-start = Iniciar { $file }
 antilia-uploader-cancel = Cancelar { $file }
 antilia-uploader-remove = Quitar { $file } de la lista
 antilia-uploader-pause-all = Pausar todo
@@ -210,6 +212,14 @@ antilia-infinite-list-more = Mostrar más
 
 antilia-breadcrumb-label = Ruta de navegación
 antilia-breadcrumb-more = Mostrar toda la ruta ({ $count } más)
+## The split panel (#115): its divider and the buttons on it.
+
+antilia-split-divider = Cambiar el tamaño de los paneles
+antilia-split-collapse-left = Plegar el panel izquierdo
+antilia-split-collapse-right = Plegar el panel derecho
+antilia-split-collapse-top = Plegar el panel superior
+antilia-split-collapse-bottom = Plegar el panel inferior
+antilia-split-restore = Restaurar ambos paneles
 
 ## The resizable elements (#417): the handle.
 
