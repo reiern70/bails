@@ -252,6 +252,7 @@ macro_rules! assets {
 
 mod assets;
 pub mod autocomplete;
+pub mod breadcrumb;
 mod button;
 mod calendar;
 pub mod chips;
@@ -306,6 +307,7 @@ pub use autocomplete::{
     Autocomplete, AutocompleteAction, AutocompleteOptions, ChoiceItem, ChoiceProvider, FindAutocomplete,
     MultiAutocomplete, NoAction, OnAction, SearchAutocomplete,
 };
+pub use breadcrumb::{Breadcrumb, Crumb, Separator as BreadcrumbSeparator};
 pub use button::{Button, ButtonOptions, ButtonSize, ButtonVariant};
 pub use chips::{Chips, ChipsOptions, NoSuggestions};
 pub use clipboard::{Clipboard, ClipboardOptions, CopyOn, copying};

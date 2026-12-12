@@ -5,6 +5,7 @@
 
 assets! {
     style AUTOCOMPLETE_CSS "autocomplete.css";
+    style BREADCRUMB_CSS "breadcrumb.css";
     style BUTTON_CSS "button.css";
     style CLIPBOARD_CSS "clipboard.css";
     style CODE_EDITOR_CSS "code-editor.css";

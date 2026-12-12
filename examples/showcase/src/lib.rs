@@ -3,6 +3,7 @@
 mod address_book;
 mod autocomplete;
 mod bean_grid;
+mod breadcrumbs;
 pub mod catalog;
 mod code_editor;
 mod code_samples;
@@ -68,6 +69,7 @@ use serde::{Deserialize, Serialize};
 pub use address_book::AddressBookPage;
 pub use autocomplete::AutocompletePage;
 pub use bean_grid::BeanGridPage;
+pub use breadcrumbs::{BreadcrumbsPage, SitePath};
 pub use code_editor::{CodeEditorPage, KeptNotes, KeptSample, KeptSamples, KeptSettings};
 pub use date_picker::DatePickerPage;
 pub use desktop::{DesktopPage, Office};
@@ -197,6 +199,10 @@ pub fn texts() -> Texts {
         .add_template("scrollbar", "de", include_str!("../texts/de/scrollbar.ftl"))
         .add_template("scrollbar", "es", include_str!("../texts/es/scrollbar.ftl"))
         .add_template("scrollbar", "fr", include_str!("../texts/fr/scrollbar.ftl"))
+        .add_template("breadcrumbs", "en", include_str!("../texts/en/breadcrumbs.ftl"))
+        .add_template("breadcrumbs", "de", include_str!("../texts/de/breadcrumbs.ftl"))
+        .add_template("breadcrumbs", "es", include_str!("../texts/es/breadcrumbs.ftl"))
+        .add_template("breadcrumbs", "fr", include_str!("../texts/fr/breadcrumbs.ftl"))
         .add_template("resizable", "en", include_str!("../texts/en/resizable.ftl"))
         .add_template("resizable", "de", include_str!("../texts/de/resizable.ftl"))
         .add_template("resizable", "es", include_str!("../texts/es/resizable.ftl"))
@@ -350,6 +356,7 @@ fn builder_keeping_uploads(mode: Mode, folder: &Path) -> AppBuilder {
         .mount::<ModalDialogPage>("/modal-dialog")
         .mount::<NotificationsPage>("/notifications")
         .mount::<ScrollbarPage>("/scrollbar")
+        .mount::<BreadcrumbsPage>("/breadcrumbs")
         .mount::<ResizablePage>("/resizable")
         .mount::<DesktopPage>("/desktop")
         .mount::<TabsPage>("/tabs")

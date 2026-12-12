@@ -206,6 +206,11 @@ antilia-infinite-list-most = Se muestran los primeros { $shown } de { $count }
 antilia-infinite-list-empty = Nada que mostrar
 antilia-infinite-list-more = Mostrar más
 
+## The breadcrumb (#117): its name, and the button showing the crumbs hidden.
+
+antilia-breadcrumb-label = Ruta de navegación
+antilia-breadcrumb-more = Mostrar toda la ruta ({ $count } más)
+
 ## The resizable elements (#417): the handle.
 
 antilia-resizable-handle = Cambiar el tamaño

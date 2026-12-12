@@ -1,0 +1,10 @@
+page-title = Breadcrumbs · Antilia Widgets
+breadcrumbs-site-title = Site
+breadcrumbs-site-intro = Each crumb leads to this page with the parameter path, as the pages of a site would. Choose a page below to go deeper, a crumb to go back.
+breadcrumbs-folders-title = Folders
+breadcrumbs-folders-intro = Open a folder below: the server adds its crumb via Ajax. Choose a crumb to go back to its folder. Four crumbs show at most: the button … shows the others.
+breadcrumbs-empty = This folder is empty.
+breadcrumbs-settings-title = Settings
+breadcrumbs-settings-intro = A long trail: choose the separator and how many crumbs show at most.
+breadcrumbs-separator = Separator
+breadcrumbs-max-items = Crumbs shown

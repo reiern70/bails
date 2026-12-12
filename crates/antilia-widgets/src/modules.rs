@@ -12,6 +12,13 @@ pub(crate) static AUTOCOMPLETE_JS: Asset = Asset::new(
     include_bytes!("../modules/autocomplete.js"),
 );
 
+/// `modules/breadcrumb.js`: the button of a collapsed trail, which shows the crumbs hidden.
+pub(crate) static BREADCRUMB_JS: Asset = Asset::new(
+    "widgets/modules/breadcrumb.js",
+    "text/javascript; charset=utf-8",
+    include_bytes!("../modules/breadcrumb.js"),
+);
+
 /// `modules/button.js`: busy buttons ignore clicks, and one of `data-antilia-busy="call"` is busy while it calls.
 pub(crate) static BUTTON_JS: Asset = Asset::new(
     "widgets/modules/button.js",
@@ -210,6 +217,7 @@ pub(crate) static TREE_GRID_JS: Asset = Asset::new(
 /// All of them.
 pub(crate) static ALL: &[&Asset] = &[
     &AUTOCOMPLETE_JS,
+    &BREADCRUMB_JS,
     &BUTTON_JS,
     &CLIPBOARD_JS,
     &CODE_EDITOR_JS,

@@ -1,0 +1,10 @@
+page-title = Migas de pan · Antilia Widgets
+breadcrumbs-site-title = Sitio
+breadcrumbs-site-intro = Cada miga lleva a esta página con el parámetro path, como lo harían las páginas de un sitio. Elija abajo una página para bajar, una miga para volver.
+breadcrumbs-folders-title = Carpetas
+breadcrumbs-folders-intro = Abra una carpeta abajo: el servidor añade su miga por Ajax. Elija una miga para volver a su carpeta. Se muestran cuatro migas como mucho: el botón … muestra las demás.
+breadcrumbs-empty = Esta carpeta está vacía.
+breadcrumbs-settings-title = Ajustes
+breadcrumbs-settings-intro = Una ruta larga: elija el separador y cuántas migas se muestran como mucho.
+breadcrumbs-separator = Separador
+breadcrumbs-max-items = Migas mostradas
