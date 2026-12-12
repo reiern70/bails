@@ -1900,6 +1900,7 @@ async fn a_form_posted_loads_the_page_with_its_files_listed() {
         .attach("files", "notes.txt", "text/plain", b"Sunny.")
         .submit_with("submit")
         .await;
+    assert!(tester.ajax_answer().is_none(), "the page was posted whole (#471)");
     tester
         .assert_text("received:table:files:1:name", "notes.txt")
         .assert_text("received:table:files:1:way", "Form, posted");

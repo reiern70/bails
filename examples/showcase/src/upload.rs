@@ -236,10 +236,12 @@ impl Page for UploadPage {
                                 },
                             ),
                             progress: UploadProgressBar::new(),
+                            // «Post» posts the page whole, while JavaScript is on too (#471).
                             submit: Button::new(|state: &mut UploadDemo, cx| {
                                 let files = form_files(state);
                                 state.take(files, cx, Way::Form);
-                            }),
+                            })
+                            .posts_page(),
                             ajax_submit: Button::new(|state: &mut UploadDemo, cx| {
                                 let files = form_files(state);
                                 state.take(files, cx, Way::AjaxForm);

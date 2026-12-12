@@ -72,6 +72,7 @@ mod nested;
 mod no_client;
 mod notifications;
 mod page_loading_veil;
+mod page_submit;
 mod palette;
 mod panics;
 mod popover;

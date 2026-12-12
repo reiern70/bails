@@ -181,7 +181,7 @@ use std::future::{Future, poll_fn};
 use bails::ajax::{
     AJAX_HEADER, BASE_META, CALLS_META, Call, DOWNLOAD_COOKIE_PREFIX, DOWNLOAD_FAILED_EVENT, DOWNLOAD_PATH,
     DOWNLOADED_EVENT, DownloadMode, DownloadOrder, EVENT_ATTRIBUTE_PREFIX, HEAD_ATTRIBUTE, LINK_KEY_SEPARATOR,
-    PROTOCOL_VERSION, STATE_FIELD, STATUS_FIELD, TEXT_FIELD, TOKEN_FIELD, link_event_url,
+    PAGE_SUBMIT_ATTRIBUTE, PROTOCOL_VERSION, STATE_FIELD, STATUS_FIELD, TEXT_FIELD, TOKEN_FIELD, link_event_url,
 };
 use bails::head::{CrossOrigin, LinkRel, Preload};
 use bails::push::MARK_META;
@@ -1924,8 +1924,13 @@ enum ControlKind {
     /// A file input, with the files attached to it, and whether it holds several.
     File { files: Vec<Attached>, multiple: bool },
     /// A button that submits the form, which sends `value` when it does, to its `formaction` without JavaScript, when
-    /// it has one, as a button of a form inside another does (#142).
-    Button { value: String, action: Option<String> },
+    /// it has one, as a button of a form inside another does (#142); one that posts the page whole (#471) is sent so
+    /// with JavaScript too.
+    Button {
+        value: String,
+        action: Option<String>,
+        whole: bool,
+    },
 }
 
 /// A file attached to a file input.
@@ -1980,6 +1985,7 @@ impl Control {
                     ControlKind::Button {
                         value: attr("value").unwrap_or_default().to_owned(),
                         action: attr("formaction").map(str::to_owned),
+                        whole: attr(PAGE_SUBMIT_ATTRIBUTE).is_some(),
                     },
                     Vec::new(),
                 ),
@@ -2034,6 +2040,7 @@ impl Control {
                     ControlKind::Button {
                         value: attr("value").unwrap_or_default().to_owned(),
                         action: attr("formaction").map(str::to_owned),
+                        whole: attr(PAGE_SUBMIT_ATTRIBUTE).is_some(),
                     },
                     Vec::new(),
                 ),
@@ -2246,12 +2253,22 @@ impl<'t> FormTester<'t> {
             .controls
             .iter()
             .position(|control| control.path.as_deref() == Some(path.as_str()));
-        let action = at.and_then(|at| match &self.controls[at].kind {
-            ControlKind::Button { action, .. } => action.clone(),
-            _ => None,
+        let (action, whole) = at.map_or((None, false), |at| match &self.controls[at].kind {
+            ControlKind::Button { action, whole, .. } => (action.clone(), *whole),
+            _ => (None, false),
         });
+        // A button that posts the page whole (#471): the browser posts it, as without JavaScript.
+        let javascript = self.tester.javascript;
+        if whole {
+            self.tester.javascript = false;
+        }
         let fields = self.fields(at);
-        self.send(fields, action)
+        let tester = self.send(fields, action);
+        async move {
+            let tester = tester.await;
+            tester.javascript = javascript;
+            tester
+        }
     }
 
     /// The fields the form sends, its files in their inputs' places, and the name and value of the button at `button`,

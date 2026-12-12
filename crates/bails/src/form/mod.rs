@@ -669,6 +669,7 @@ impl<S, C: Children<S>> FormHandler<S> for Form<S, C> {
 pub struct Button<F, C = ()> {
     handler: F,
     validates: bool,
+    whole_page: bool,
     children: C,
 }
 
@@ -682,6 +683,7 @@ impl<F> Button<F> {
         Self {
             handler,
             validates: true,
+            whole_page: false,
             children: (),
         }
     }
@@ -695,11 +697,21 @@ impl<F, C> Button<F, C> {
         self
     }
 
+    /// The same button, which posts the page whole while the JavaScript client runs (#471), as Wicket's `Button` beside
+    /// an `AjaxButton`: the client leaves its submit to the browser, which posts the form as it does without the client,
+    /// and loads the page the answer gives. The other buttons of the form still submit it by Ajax. It writes
+    /// [`PAGE_SUBMIT_ATTRIBUTE`](crate::ajax::PAGE_SUBMIT_ATTRIBUTE).
+    pub fn posts_page(mut self) -> Self {
+        self.whole_page = true;
+        self
+    }
+
     /// The same button, with `children` for the nested ids of its element.
     pub fn with_children<D>(self, children: D) -> Button<F, D> {
         Button {
             handler: self.handler,
             validates: self.validates,
+            whole_page: self.whole_page,
             children,
         }
     }
@@ -720,6 +732,9 @@ where
         cx.set_bails_attribute("name", &name);
         if !cx.is_enabled() {
             cx.set_flag("disabled");
+        }
+        if self.whole_page {
+            cx.set_bails_attribute(crate::ajax::PAGE_SUBMIT_ATTRIBUTE, "");
         }
         cx.render_element(markup, &self.children, state)
     }
