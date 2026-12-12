@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, type Mock, test, vi } from 'vitest';
 
 import { Client, type Environment } from '../src/client.ts';
-import { COOKIE_WAIT, failureText, fileNameOf, isDownloadUrl, outcomeOf, takeCookie } from '../src/download.ts';
+import { COOKIE_WAIT, FRAME_LINGER, failureText, fileNameOf, isDownloadUrl, outcomeOf, takeCookie } from '../src/download.ts';
 import { Topic } from '../src/topics.ts';
 
 function json(answer: unknown, status = 200): Response {
@@ -229,7 +229,7 @@ describe('a blob', () => {
 });
 
 describe('a frame', () => {
-	test('is hidden, loads the URL, and goes once the cookie tells how it went', async () => {
+	test('is hidden, loads the URL, and goes a little after the cookie tells it came, so the browser keeps the file', async () => {
 		await order(keyed('frame'));
 
 		const frame = document.querySelector('iframe')!;
@@ -240,10 +240,14 @@ describe('a frame', () => {
 		document.cookie = `${COOKIE}=200; Path=/`;
 		await vi.advanceTimersByTimeAsync(100);
 
-		expect(document.querySelector('iframe')).toBeNull();
 		expect(document.cookie).not.toContain(COOKIE);
 		expect(topics.some(([name]) => name === Topic.DOWNLOAD_SUCCESS)).toBe(true);
 		expect(server.requests[1].url).toBe('/orders?e=export.downloaded');
+		expect(document.querySelector('iframe')).not.toBeNull();
+		await vi.advanceTimersByTimeAsync(FRAME_LINGER - 1);
+		expect(document.querySelector('iframe')).not.toBeNull();
+		await vi.advanceTimersByTimeAsync(1);
+		expect(document.querySelector('iframe')).toBeNull();
 	});
 
 	test('that failed tells its status and text from the cookie', async () => {
