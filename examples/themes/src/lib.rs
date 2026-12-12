@@ -69,7 +69,7 @@ impl Page for ThemesPage {
         // The theme the visitor chose on the examples' site, when the editor starts from it.
         let chosen = SiteLook::of(cx).theme;
         Ok(Studio {
-            theme: EditedTheme::starting(&chosen).unwrap_or_default(),
+            theme: EditedTheme::starting(&chosen),
             fruit: FRUITS[0].to_owned(),
             ..Studio::default()
         })

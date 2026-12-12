@@ -382,6 +382,8 @@ antilia-theme-editor-css = Your theme’s style sheet
 antilia-theme-editor-rust = Your theme in Rust
 antilia-theme-editor-download-css = Download the CSS
 antilia-theme-editor-download-rust = Download the Rust
+antilia-theme-editor-copy-css = Copy the CSS
+antilia-theme-editor-copy-rust = Copy the Rust
 # A text and its background whose contrast is below what WCAG 2 asks for, as 2.84 and 4.5.
 antilia-theme-editor-contrast = { $foreground } on { $background } has a contrast of { $ratio }:1, below the { $needed }:1 WCAG asks for.
 antilia-theme-editor-contrast-fine = Every text has the contrast WCAG asks for.

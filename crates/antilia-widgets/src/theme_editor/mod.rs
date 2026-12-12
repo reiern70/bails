@@ -1,18 +1,18 @@
-//! The theme editor, as Advanced Widgets' (#231): a user starts from a built-in [`Theme`], changes its colors, sees
-//! widgets in them, and takes the theme away as a style sheet and the Rust that makes it, [`Theme::custom`].
+//! The theme editor, as Advanced Widgets' (#231): a user starts from a [`Theme`], changes its colors, sees widgets in
+//! them, and takes the theme away as a style sheet and the Rust that makes it, [`Theme::custom`].
 //!
-//! [`ThemeEditor`] is a plain component, rendered on the server, with no script of its own. It edits an
-//! [`EditedTheme`] the page keeps in its state, through a lens:
+//! [`ThemeEditor`] is a component rendered on the server. It edits an [`EditedTheme`] the page keeps in its state,
+//! through a lens:
 //!
-//! - its settings: the built-in theme it starts from, which starts the edit again; light or dark; and the name and the
-//!   class the theme is made with;
+//! - its settings: the theme it starts from, any of [`starts`](ThemeEditor::starts), which starts the edit again;
+//!   light or dark; and the name and the class the theme is made with;
 //! - each [`Property`] of the theme, `--antilia-theme-<name>`, with what it colors, a color picker, an
 //!   `<input type="color">`, and its value as text, from the strict grammar of [colors](color) or of shadows. What
 //!   the user types is read into numbers and written back from them, so nothing typed ever reaches a style sheet; a
 //!   value the grammar refuses gets its message, and the last one it took stays;
 //! - the pairs of a text and its background whose contrast is below what WCAG 2 asks for, as warnings;
 //! - a preview, the application's own component ([`preview`](ThemeEditor::preview)), under the theme being edited;
-//! - the theme's style sheet and its Rust, to read and to download.
+//! - the theme's style sheet and its Rust, to read, to copy to the clipboard and to download.
 //!
 //! # The style sheet
 //!
@@ -21,6 +21,16 @@
 //! the editor's element, with the page's nonce. The sheet sets the theme's custom properties
 //! under a class of the editor's own ([`draft_class`]), which the preview takes; it is answered only for the version
 //! the page's state holds, and cached for a year, since its URL changes with it.
+//!
+//! # Starting from any theme
+//!
+//! The server reads the values of Advanced Widgets' themes whose values are colors. Those of [`Theme::BROWSER`], of
+//! the Bootstrap themes and of an application's own are what the browser computes for the page, as Advanced Widgets'
+//! editor reads them: while an edit [awaits them](EditedTheme::awaits_browser), the editor renders a hidden element
+//! under its start, whose values its module, `theme-editor.js`, reads and sends, each a color as `#rrggbb` or
+//! `rgba(…)`; the editor reads them through the grammar, a value it refuses keeping the one it had, and renders
+//! again. Without the client, such a start keeps the values of [`Theme::DEFAULT`], or of [`Theme::DARK`] for a dark
+//! theme.
 //!
 //! # As the user types
 //!
@@ -53,6 +63,7 @@ pub mod color;
 mod edited;
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::future::ready;
 use std::sync::Arc;
 use std::time::Duration;
@@ -72,6 +83,9 @@ use sha2::{Digest, Sha256};
 pub use color::{Length, Rgba, Shadow, ShadowLayer, Unit, ValueError};
 pub use edited::{ContrastWarning, EditedTheme, Property, VARIABLE_PREFIX};
 
+use edited::SCHEME;
+
+use crate::clipboard::Clipboard;
 use crate::dropdown::Dropdown;
 use crate::input;
 use crate::look::{Look, Part, dressed};
@@ -117,6 +131,16 @@ const PICKER: &str = "picker";
 const VALUE: &str = "value";
 const ERROR: &str = "error";
 
+/// The event of the values the browser computed for an edit's start, and its field that names the start.
+const COMPUTED_EVENT: &str = "computed";
+const START_FIELD: &str = "start";
+
+/// The attribute of the element under a start whose values the browser computes: the start's name.
+const PROBE_ATTRIBUTE: &str = "data-antilia-theme-probe";
+
+/// The attribute of the names of the values the browser reads, apart by spaces.
+const NAMES_ATTRIBUTE: &str = "data-antilia-theme-names";
+
 /// The class an editor's preview is under, whose custom properties its style sheet sets: `antilia-edit-`, then 16
 /// hexadecimal digits of the SHA-256 of the editor's path. It stays the same as the user edits, so the browser keeps
 /// the old style sheet while the new one loads; an application that puts the theme being edited on other elements
@@ -147,22 +171,33 @@ type Handler<S> = Arc<dyn Fn(&mut S, &mut EventContext<'_>) + Send + Sync>;
 /// The theme editor: see the [module](self).
 pub struct ThemeEditor<S> {
     theme: Edited<S>,
+    starts: Arc<Vec<Theme>>,
     preview: Option<Arc<dyn Component<S>>>,
     on_edit: Option<Handler<S>>,
     view: Box<dyn Component<S>>,
 }
 
 impl<S: Send + Sync + 'static> ThemeEditor<S> {
-    /// An editor of the theme `theme` points at in the page's state, without a preview.
+    /// An editor of the theme `theme` points at in the page's state, without a preview, which starts from any of
+    /// [`Theme::all`].
     pub fn new(theme: impl Lens<S, Target = EditedTheme> + 'static) -> Self {
         let theme: Edited<S> = Arc::new(theme);
-        let view = assemble(&theme, None, None);
+        let starts = Arc::new(Theme::all());
+        let view = assemble(&theme, &starts, None, None);
         ThemeEditor {
             theme,
+            starts,
             preview: None,
             on_edit: None,
             view,
         }
+    }
+
+    /// The same editor, which offers to start from `themes`, such as [`Theme::all`] and the application's own, and
+    /// from the theme the edit started from, if they lack it.
+    pub fn starts(mut self, themes: Vec<Theme>) -> Self {
+        self.starts = Arc::new(themes);
+        self.reassemble()
     }
 
     /// The same editor, which shows `preview` under the theme being edited, in its element `sample`: a panel of the
@@ -180,7 +215,7 @@ impl<S: Send + Sync + 'static> ThemeEditor<S> {
     }
 
     fn reassemble(mut self) -> Self {
-        self.view = assemble(&self.theme, self.preview.clone(), self.on_edit.clone());
+        self.view = assemble(&self.theme, &self.starts, self.preview.clone(), self.on_edit.clone());
         self
     }
 }
@@ -230,6 +265,7 @@ impl<S: Send + Sync + 'static> Component<S> for ThemeEditor<S> {
         // uploader's alone, as the CRUD panel takes them: reiern70/advanced-widgets#206.
         head.style(crate::assets::WIZARD_CSS.url());
         head.style(THEME_EDITOR_CSS.url());
+        head.script(crate::modules::THEME_EDITOR_JS.url());
         self.view.head(state, head)
     }
 }
@@ -267,9 +303,8 @@ fn edited<S>(state: &mut S, cx: &mut EventContext<'_>, on_edit: Option<&Handler<
     }
 }
 
-/// Renders the editor again after a new start, and runs the application's handler.
-fn restarted<S>(state: &mut S, cx: &mut EventContext<'_>, on_edit: Option<&Handler<S>>) {
-    let editor = editor_of(cx.path());
+/// Renders the editor at `editor` again after a new start, and runs the application's handler.
+fn restarted<S>(editor: &ComponentPath, state: &mut S, cx: &mut EventContext<'_>, on_edit: Option<&Handler<S>>) {
     cx.add(editor.as_str());
     if let Some(handler) = on_edit {
         handler(state, cx);
@@ -279,21 +314,31 @@ fn restarted<S>(state: &mut S, cx: &mut EventContext<'_>, on_edit: Option<&Handl
 /// The parts of the editor, with their components.
 fn assemble<S: Send + Sync + 'static>(
     theme: &Edited<S>,
+    starts: &Arc<Vec<Theme>>,
     preview: Option<Arc<dyn Component<S>>>,
     on_edit: Option<Handler<S>>,
 ) -> Box<dyn Component<S>> {
     let start = {
         let on_edit = on_edit.clone();
-        Dropdown::new(Start(theme.clone()), |_: &S| EditedTheme::starts())
-            .renderer(ThemeLabels)
-            .required()
-            .on_update("change", move |state: &mut S, cx: &mut EventContext<'_>| {
-                restarted(state, cx, on_edit.as_ref());
-            })
+        let (theme, starts) = (theme.clone(), starts.clone());
+        Dropdown::new(Start(theme.clone()), move |state: &S| {
+            offered(&starts, theme.get(state))
+        })
+        .renderer(ThemeLabels)
+        .required()
+        .on_update("change", move |state: &mut S, cx: &mut EventContext<'_>| {
+            restarted(&editor_of(cx.path()), state, cx, on_edit.as_ref());
+        })
     };
     let again = {
         let on_edit = on_edit.clone();
-        Button::new(move |state: &mut S, cx: &mut EventContext<'_>| restarted(state, cx, on_edit.as_ref()))
+        Button::new(move |state: &mut S, cx: &mut EventContext<'_>| {
+            restarted(&editor_of(cx.path()), state, cx, on_edit.as_ref());
+        })
+    };
+    let probe = Probe {
+        theme: theme.clone(),
+        on_edit: on_edit.clone(),
     };
     let scheme = {
         let on_edit = on_edit.clone();
@@ -352,8 +397,16 @@ fn assemble<S: Send + Sync + 'static>(
             &[Part::THEME_EDITOR_COPY],
         )
     };
+    let copy = |file: File| {
+        let theme = theme.clone();
+        dressed(
+            Clipboard::copying(move |state: &S| theme.get(state).map(|edited| file.text(edited)).unwrap_or_default()),
+            &[Part::THEME_EDITOR_COPY],
+        )
+    };
     Box::new(EditorView {
         sheet: Sheet { theme: theme.clone() },
+        probe,
         form,
         contrast: Warnings { theme: theme.clone() },
         sample: Sample {
@@ -363,11 +416,91 @@ fn assemble<S: Send + Sync + 'static>(
         export: Container::new(editor_view::Export {
             css: text(File::Css),
             css_file: download(File::Css),
+            css_copy: copy(File::Css),
             rust: text(File::Rust),
             rust_file: download(File::Rust),
+            rust_copy: copy(File::Rust),
         })
         .with_markup_id(),
     })
+}
+
+/// The themes the editor offers to start from: `starts`, and the start of `edited` if they lack it.
+fn offered(starts: &[Theme], edited: Option<&EditedTheme>) -> Vec<Theme> {
+    let mut themes = starts.to_vec();
+    if let Some(start) = edited.map(EditedTheme::start)
+        && !themes.contains(start)
+    {
+        themes.push(start.clone());
+    }
+    themes
+}
+
+/// The names of the values the browser computes for a start: its darkness, then each [`Property`]'s.
+fn computed_names() -> impl Iterator<Item = &'static str> {
+    std::iter::once(SCHEME).chain(Property::ALL.into_iter().map(Property::name))
+}
+
+/// The hidden element under the start of an edit that [awaits the browser](EditedTheme::awaits_browser), whose values
+/// the module reads and sends as [`COMPUTED_EVENT`].
+struct Probe<S> {
+    theme: Edited<S>,
+    on_edit: Option<Handler<S>>,
+}
+
+impl<S: Send + Sync> Component<S> for Probe<S> {
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        if let Some(start) = self.theme.get(state).map(EditedTheme::start) {
+            cx.append_attribute("class", &start.classes(), " ");
+            if let Some(mode) = start.bootstrap_mode() {
+                cx.set_attribute(crate::theme::BOOTSTRAP_MODE_ATTRIBUTE, mode);
+            }
+            cx.set_attribute(PROBE_ATTRIBUTE, start.name());
+        }
+        cx.set_attribute(NAMES_ATTRIBUTE, &computed_names().collect::<Vec<_>>().join(" "));
+        if cx.is_enabled() {
+            let url = cx.event_url(COMPUTED_EVENT);
+            cx.set_attribute(format!("{}{COMPUTED_EVENT}", bails::ajax::EVENT_ATTRIBUTE_PREFIX), &url);
+        }
+        cx.open_tag(markup);
+        cx.close_tag(markup);
+        Ok(())
+    }
+
+    fn is_visible(&self, state: &S) -> bool {
+        self.theme.get(state).is_some_and(EditedTheme::awaits_browser)
+    }
+
+    fn has_markup_id(&self) -> bool {
+        true
+    }
+
+    /// Takes the values the browser computed for the start it names, if the edit still awaits them: a start the user
+    /// left meanwhile is ignored.
+    fn on_event<'a>(
+        &'a self,
+        event: &'a Event,
+        state: &'a mut S,
+        cx: &'a mut EventContext<'_>,
+    ) -> BoxFuture<'a, Result<()>> {
+        if event.name() != COMPUTED_EVENT {
+            let refused = format!("a theme editor's probe takes no `{}` events", event.name());
+            return Box::pin(ready(Err(Error::new(ErrorKind::BadRequest, refused))));
+        }
+        let read = |name: &str| cx.param::<String>(name).ok().flatten();
+        let start = read(START_FIELD);
+        let computed: BTreeMap<&str, String> = computed_names().filter_map(|name| Some((name, read(name)?))).collect();
+        let Some(edited) = self.theme.get_mut(state) else {
+            return Box::pin(ready(Ok(())));
+        };
+        if !edited.awaits_browser() || start.as_deref() != Some(edited.start().name()) {
+            return Box::pin(ready(Ok(())));
+        }
+        edited.computed(|name| computed.get(name).map(String::as_str));
+        let editor = cx.path().parent().unwrap_or_default();
+        restarted(&editor, state, cx, self.on_edit.as_ref());
+        Box::pin(ready(Ok(())))
+    }
 }
 
 /// The field of the theme's name or class, checked as [`Theme::custom`] checks it, with its message in `error`.
@@ -668,7 +801,10 @@ impl<S> Lens<S> for Start<S> {
     /// Starts again from the theme, with its colors.
     fn set(&self, state: &mut S, value: Theme) -> bool {
         match self.0.get_mut(state) {
-            Some(edited) => edited.restart(&value),
+            Some(edited) => {
+                edited.restart(&value);
+                true
+            }
             None => false,
         }
     }
