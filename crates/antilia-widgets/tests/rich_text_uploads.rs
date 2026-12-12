@@ -10,12 +10,13 @@ use antilia_widgets::WidgetTextsExt;
 use antilia_widgets::rich_text::{
     CHANGE_EVENT, RichTextAttachmentFormat, RichTextAttachmentStore, RichTextDeletion, RichTextEditor,
     RichTextEditorOptions, RichTextFeature, RichTextFiles, RichTextFilesExt, RichTextImageDimensions,
-    RichTextImageStore, RichTextImageType, RichTextServedFile, RichTextState, RichTextStoredImage, RichTextTool,
-    RichTextUploadOptions, UPLOADED_EVENT,
+    RichTextImageStore, RichTextImageType, RichTextScan, RichTextScanner, RichTextServedFile, RichTextState,
+    RichTextStoredImage, RichTextTool, RichTextUploadKind, RichTextUploadOptions, RichTextUploadScanner,
+    UPLOADED_EVENT,
 };
 use bails::form::FeedbackPanel;
 use bails::text::Texts;
-use bails::{App, Button, Component, Form, Mode, Page, PageContext, Result, UploadedFile, lens, template};
+use bails::{App, Button, Component, Form, Language, Mode, Page, PageContext, Result, UploadedFile, lens, template};
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -130,6 +131,30 @@ struct Texts3 {
 
 struct UploadsPage;
 
+/// What the scanner of the tests scanned: the names and kinds.
+static SCANNED: LazyLock<Mutex<Vec<(String, RichTextUploadKind)>>> = LazyLock::new(Mutex::default);
+
+/// Refuses a file holding `EICAR`, and cannot scan one holding `BROKEN`.
+struct Antivirus;
+
+impl RichTextUploadScanner for Antivirus {
+    fn scan(&self, file: &UploadedFile, kind: RichTextUploadKind, language: &Language) -> io::Result<RichTextScan> {
+        SCANNED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push((file.file_name().to_owned(), kind));
+        let bytes = file.bytes()?;
+        if bytes.windows(6).any(|window| window == b"BROKEN") {
+            return Err(io::Error::other("the antivirus is down"));
+        }
+        Ok(if bytes.windows(5).any(|window| window == b"EICAR") {
+            RichTextScan::Refused(format!("{} holds a virus ({language}).", file.file_name()))
+        } else {
+            RichTextScan::Clean
+        })
+    }
+}
+
 fn options(deletion: RichTextDeletion, dialog: bool) -> RichTextEditorOptions {
     RichTextEditorOptions {
         features: RichTextEditorOptions::default()
@@ -176,7 +201,11 @@ impl Page for UploadsPage {
                     .options(options(RichTextDeletion::OnSave, false))
                     .files(files()),
                 instant: RichTextEditor::new(lens!(Texts3 => instant), lens!(Texts3 => instant_state))
-                    .options(options(RichTextDeletion::AtOnce, true))
+                    .options({
+                        let mut options = options(RichTextDeletion::AtOnce, true);
+                        options.uploads.scanner = Some(RichTextScanner::new(Antivirus));
+                        options
+                    })
                     .files(files()),
                 locked: RichTextEditor::new(lens!(Texts3 => locked), lens!(Texts3 => locked_state))
                     .options(RichTextEditorOptions {
@@ -560,4 +589,65 @@ fn the_upload_tools_need_their_features() {
         Some("/files/a-b_c.png")
     );
     assert_eq!(RichTextFiles::new("/files").address_of("../x"), None);
+}
+
+#[tokio::test]
+async fn the_scanner_refuses_what_it_finds_or_cannot_scan_before_the_store_keeps_it() {
+    let mut tester = page().await;
+    let mut infected = png(10, 10, 4);
+    infected.extend(b"EICAR");
+    let pdf = b"%PDF-1.4\nEICAR\n".to_vec();
+    let broken = b"%PDF-1.4\nBROKEN\n".to_vec();
+    let (status, json) = upload(&mut tester, "form:instant", "image", "clean.png", &png(10, 10, 4)).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    for (resource, name, bytes, said) in [
+        ("image", "virus.png", &infected, "virus.png holds a virus (en)."),
+        ("attachment", "virus.pdf", &pdf, "virus.pdf holds a virus (en)."),
+        (
+            "attachment",
+            "broken.pdf",
+            &broken,
+            "broken.pdf could not be checked, so the editor does not take it.",
+        ),
+    ] {
+        let (status, json) = upload(&mut tester, "form:instant", resource, name, bytes).await;
+        let error = json["error"]
+            .as_str()
+            .map(|error| error.replace(['\u{2068}', '\u{2069}'], ""));
+        assert_eq!(
+            (status, error.as_deref()),
+            (StatusCode::UNPROCESSABLE_ENTITY, Some(said)),
+            "{name}"
+        );
+        assert!(json.get("url").is_none() && json.get("grant").is_none(), "{name}");
+        let stored = kept().files.iter().any(|(_, kept, _)| kept == bytes);
+        assert!(!stored, "the store kept {name}");
+    }
+    let scanned = SCANNED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    for (name, kind) in [
+        ("clean.png", RichTextUploadKind::Image(RichTextImageType::Png)),
+        ("virus.png", RichTextUploadKind::Image(RichTextImageType::Png)),
+        (
+            "virus.pdf",
+            RichTextUploadKind::Attachment(RichTextAttachmentFormat::Pdf),
+        ),
+    ] {
+        assert!(scanned.contains(&(name.to_owned(), kind)), "{name} in {scanned:?}");
+    }
+
+    // Without a scanner, the file goes to the store; a file refused before scanning is not scanned.
+    let (status, _) = upload(&mut tester, "form:article", "image", "virus.png", &infected).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = upload(&mut tester, "form:instant", "image", "fake.png", b"GIF89a\x01\0\x01\0").await;
+    assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    assert!(
+        !SCANNED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .any(|(name, _)| name == "fake.png")
+    );
 }

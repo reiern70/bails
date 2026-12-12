@@ -555,6 +555,7 @@ antilia-rich-text-editor-upload-done = Téléversé
 antilia-rich-text-editor-upload-failed = { $name } n’a pas pu être téléversé.
 antilia-rich-text-editor-upload-too-large = { $name } dépasse { $size }.
 antilia-rich-text-editor-upload-type = { $name } n’est pas une image d’un type que l’éditeur accepte : { $types }.
+antilia-rich-text-editor-upload-unscanned = { $name } n’a pas pu être vérifié, l’éditeur ne l’accepte donc pas.
 antilia-rich-text-editor-upload-too-many = { $count } images au plus à la fois : { $left } écartées.
 antilia-rich-text-editor-upload-too-big = { $name } mesure { $size } pixels, plus que { $most }.
 antilia-rich-text-editor-attachment-type = { $name } n’est pas un fichier d’un type que l’éditeur accepte : { $types }.
