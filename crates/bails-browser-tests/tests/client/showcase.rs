@@ -2272,9 +2272,19 @@ async fn the_boxes_scroll_in_bars_dragged_paged_wheeled_and_keyed_and_the_server
     // A click on the track below the thumb pages down: nine tenths of the box.
     let track = format!("document.querySelector({:?}).parentElement", thumb("vertical", "y"));
     let below = point_in(&tab, &track, 0.5, 0.95).await;
+    // The box scrolls smoothly, and its last frames come after it is within 2 px of the end: a wheel turned
+    // meanwhile is lost to that scroll's end (#699). The test waits for the end itself.
+    tab.run(
+        "window.paged = false; byPath('vertical').addEventListener('scrollend', (event) => { \
+         if (event.target.scrollTop > 0) { window.paged = true; } })",
+    )
+    .await;
     tab.page().click(below).await.expect("a click on the track");
-    tab.wait_for("Math.abs(byPath('vertical').scrollTop - Math.round(byPath('vertical').clientHeight * 0.9)) < 2")
-        .await;
+    tab.wait_for(
+        "window.paged && \
+         Math.abs(byPath('vertical').scrollTop - Math.round(byPath('vertical').clientHeight * 0.9)) < 2",
+    )
+    .await;
 
     // The wheel and the keys scroll natively.
     // The wheel is routed by the last frame the browser drew: one sent before the frame that follows the scroll is
