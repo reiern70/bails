@@ -381,6 +381,107 @@ where
     }
 }
 
+/// A password field: an `<input type="password">` whose value is a `T` in the state, through a lens, as a
+/// [`TextField`]'s is (#495), which never writes it back into the page.
+///
+/// It writes an empty `value`, whatever the state holds; when its form refuses the submit, it keeps nothing of what
+/// it was sent, and shows empty again, with its message, whose `$input` is empty too. It is required unless
+/// [`optional`](Self::optional), and its input is not trimmed. It takes at most [`TEXT_FIELD_MAX_LENGTH`] characters,
+/// or [`max_length`](Self::max_length)'s.
+///
+/// ```
+/// # use bails::{PasswordField, form::Length, lens};
+/// # #[derive(Default)] struct Signup { password: String }
+/// let password = PasswordField::new(lens!(Signup => password)).validator(Length::min(12));
+/// # fn of<C: bails::Component<Signup>>(_: C) {}
+/// # of(password);
+/// ```
+pub struct PasswordField<L, T> {
+    input: TextInput<L, T>,
+}
+
+impl<L, T> PasswordField<L, T> {
+    /// A required password field of the place `lens` points at.
+    pub fn new(lens: L) -> Self {
+        let mut input = TextInput::new(lens, false, TEXT_FIELD_MAX_LENGTH);
+        input.required = true;
+        Self { input }
+    }
+
+    /// The same field, which may be left empty: the type's [empty value](Convert::empty).
+    pub fn optional(mut self) -> Self {
+        self.input.required = false;
+        self
+    }
+
+    /// The same field, which takes at most `max` characters, in place of [`TEXT_FIELD_MAX_LENGTH`].
+    pub fn max_length(mut self, max: usize) -> Self {
+        self.input.max_length = max;
+        self
+    }
+
+    /// The same field, which also checks its converted input with `validator`.
+    pub fn validator(mut self, validator: impl Validator<T> + 'static) -> Self {
+        self.input.validators.push(Box::new(validator));
+        self
+    }
+}
+
+impl<S, L, T> Component<S> for PasswordField<L, T>
+where
+    L: Lens<S, Target = T>,
+    T: Convert,
+{
+    fn render(&self, markup: &Markup, _state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        expect_element(markup, &["input"], "a PasswordField")?;
+        let kind = markup.element().and_then(|element| element.attribute("type"));
+        if !kind.is_some_and(|kind| kind.eq_ignore_ascii_case("password")) {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!(
+                    "a PasswordField needs an <input type=\"password\">, but {} has another type",
+                    markup.location()
+                ),
+            ));
+        }
+        let name = control_name(cx, markup)?;
+        cx.set_bails_attribute("name", &name);
+        cx.set_attribute("value", "");
+        limit_length(markup, cx, self.input.max_length);
+        mark(cx, self.input.required);
+        cx.open_tag(markup);
+        cx.close_tag(markup);
+        Ok(())
+    }
+
+    fn form_part(&self) -> Option<FormPart<'_, S>> {
+        Some(FormPart::Field(self))
+    }
+}
+
+impl<S, L, T> Field<S> for PasswordField<L, T>
+where
+    L: Lens<S, Target = T>,
+    T: Convert,
+{
+    fn update<'a>(
+        &'a self,
+        input: &'a [String],
+        state: &'a mut S,
+        cx: &'a PageContext<'_>,
+    ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
+        Box::pin(ready(self.input.update(input, state, cx.locale())))
+    }
+
+    fn max_length(&self) -> Option<usize> {
+        Some(self.input.max_length)
+    }
+
+    fn keeps_input(&self) -> bool {
+        false
+    }
+}
+
 /// A check box: an `<input type="checkbox">` whose state is a `bool` in the state, through a lens.
 ///
 /// It sets the element's `name`, and `checked` while it is checked. The browser sends a check box only when it is

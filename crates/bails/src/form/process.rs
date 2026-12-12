@@ -46,6 +46,7 @@ enum Kind {
     Field {
         files: bool,
         max_length: Option<usize>,
+        keeps_input: bool,
     },
     Button {
         validates: bool,
@@ -258,9 +259,13 @@ async fn process<S: Send + Sync>(
     for part in parts.iter().filter(read) {
         let values: Vec<String> = sent.get_all(&part.name).map(str::to_owned).collect();
         let path = path_of(&base, &part.segments)?;
-        let max_length = match part.kind {
-            Kind::Field { max_length, .. } => max_length,
-            Kind::Button { .. } => None,
+        let (max_length, keeps_input) = match part.kind {
+            Kind::Field {
+                max_length,
+                keeps_input,
+                ..
+            } => (max_length, keeps_input),
+            Kind::Button { .. } => (None, true),
         };
         let (result, keep) = match (event.refused_file(&part.name), too_long(&values, max_length)) {
             // A file the application refused as it came (#66).
@@ -277,7 +282,11 @@ async fn process<S: Send + Sync>(
                 path: path.clone(),
                 scope: part.scope.clone(),
                 error,
-                input: Some(shown_input(&values)),
+                input: Some(if keeps_input {
+                    shown_input(&values)
+                } else {
+                    String::new()
+                }),
             });
             forms.mark(&mut fields_refused, part.form);
             forms.mark(&mut refused, part.form);
@@ -285,7 +294,7 @@ async fn process<S: Send + Sync>(
         input.push(Kept {
             path,
             scope: part.scope.clone(),
-            values: if keep { values } else { Vec::new() },
+            values: if keep && keeps_input { values } else { Vec::new() },
         });
     }
     // Each form's own checks, once its fields passed, those of the forms inside it too.
@@ -396,14 +405,22 @@ pub(crate) async fn update_field<S: Send>(
         path: path.clone(),
         scope: cx.scope().clone(),
         error,
-        input: Some(shown_input(&values)),
+        input: Some(if field.keeps_input() {
+            shown_input(&values)
+        } else {
+            String::new()
+        }),
     };
     let text = message(cx, &refusal)?;
     cx.message_for(path.clone(), Level::Error, text);
     let kept = Kept {
         path,
         scope: refusal.scope.clone(),
-        values: if keep_input { values } else { Vec::new() },
+        values: if keep_input && field.keeps_input() {
+            values
+        } else {
+            Vec::new()
+        },
     };
     let input = keep(cx, vec![kept], &[refusal])?;
     cx.reject(input);
@@ -446,6 +463,7 @@ fn collect<S>(
                 Some(Kind::Field {
                     files: field.takes_files(),
                     max_length: field.max_length(),
+                    keeps_input: field.keeps_input(),
                 }),
                 false,
             ),

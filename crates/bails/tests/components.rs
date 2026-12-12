@@ -45,6 +45,27 @@ fn a_label_escapes_its_text() {
 }
 
 #[test]
+fn a_multi_line_label_writes_paragraphs_and_line_breaks_escaped() {
+    let view = CounterView {
+        count: Label::new(|shop: &Shop| shop.title.clone()).multi_line(),
+        increment: Link::new(|_: &mut Shop, _| {}),
+    };
+    let shop = Shop {
+        title: "\r\nCalle <50>\r\nPanamá\r\n  \r\n\n& co\rend\n".into(),
+        ..Shop::default()
+    };
+
+    let html = render(&view, &shop, Mode::Production);
+
+    assert!(
+        html.contains(r#"<span class="count"><p>Calle &lt;50&gt;<br>Panamá</p><p>&amp; co<br>end</p></span>"#),
+        "{html}"
+    );
+    let empty = render(&view, &Shop::default(), Mode::Production);
+    assert!(empty.contains(r#"<span class="count"></span>"#), "{empty}");
+}
+
+#[test]
 fn a_trusted_label_writes_its_html_as_it_is() {
     let view = CounterView {
         count: TrustedLabel::new(Constant(TrustedHtml::trust("<b>5</b>"))),

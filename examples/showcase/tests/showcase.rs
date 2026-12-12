@@ -2686,10 +2686,14 @@ async fn a_label_writes_the_state_escaped_its_texts_in_the_language_and_its_valu
         .assert_attribute("status", "class", "labels-demo__status labels-demo__status--open")
         .assert_attribute("status", "title", "Waiting for an answer");
 
-    tester.form("echo").fill("typed", "<i>hi</i>").submit_with("show").await;
+    tester
+        .form("echo")
+        .fill("typed", "<i>hi</i>\nthere\n\nbye")
+        .submit_with("show")
+        .await;
     tester
         .assert_updated("echoed")
-        .assert_text("echoed", "<i>hi</i>")
+        .assert_contains("<p>&lt;i&gt;hi&lt;/i&gt;<br>there</p><p>bye</p>")
         .assert_not_contains("<i>hi</i>");
 
     tester.click("more").await;

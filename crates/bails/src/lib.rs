@@ -79,7 +79,7 @@
 //! - [`listener`]: the application's listeners of its Ajax answers, [`AjaxRequestListener`]s, which see and add to
 //!   every answer that updates a page, as Wicket's `AjaxRequestTarget.IListener` (#152).
 //! - [`form`]: forms, with Wicket's processing order (#9): a [`Form`], its fields bound through lenses ([`TextField`],
-//!   [`TextArea`], [`CheckBox`], [`DropDownChoice`], [`RadioChoice`], [`CheckBoxMultipleChoice`]), its [`Button`]s,
+//!   [`TextArea`], [`PasswordField`], [`CheckBox`], [`DropDownChoice`], [`RadioChoice`], [`CheckBoxMultipleChoice`]), its [`Button`]s,
 //!   conversion, validation, and the [`FeedbackPanel`] that shows the messages.
 //! - [`session`]: what a user's visit keeps across its pages, of the application's [`SessionData`] type, and the
 //!   [`SessionStore`]s it is kept in: [`MemorySessionStore`] and [`SealedSessionStore`]; login and logout (#28).
@@ -188,8 +188,8 @@ pub use download::{Download, DownloadFailure, DownloadMode};
 pub use error::{Error, ErrorKind, Result};
 pub use event::{Event, EventContext, Params};
 pub use form::{
-    Button, CheckBox, CheckBoxMultipleChoice, DropDownChoice, FeedbackPanel, FileField, FilesField, Form, RadioChoice,
-    TextArea, TextField, UploadProgress, UploadedFile,
+    Button, CheckBox, CheckBoxMultipleChoice, DropDownChoice, FeedbackPanel, FileField, FilesField, Form,
+    PasswordField, RadioChoice, TextArea, TextField, UploadProgress, UploadedFile,
 };
 pub use given::Given;
 pub use head::{Head, HeadItem, HeadKind};

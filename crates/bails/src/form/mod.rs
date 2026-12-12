@@ -291,8 +291,8 @@ pub use choices::{CHOICE_CLASS, CheckBoxMultipleChoice, RadioChoice};
 pub use convert::Convert;
 pub use feedback::{Feedback, FeedbackPanel, Level, Message};
 pub use fields::{
-    CheckBox, ChoiceRenderer, DisplayChoices, DropDownChoice, TEXT_AREA_MAX_LENGTH, TEXT_FIELD_MAX_LENGTH, TextArea,
-    TextField,
+    CheckBox, ChoiceRenderer, DisplayChoices, DropDownChoice, PasswordField, TEXT_AREA_MAX_LENGTH,
+    TEXT_FIELD_MAX_LENGTH, TextArea, TextField,
 };
 pub use file_fields::{FileControl, FileField, FileTextsExt, FilesField, UploadProgress, file_text_languages};
 pub use file_type::FileType;
@@ -395,6 +395,12 @@ pub trait Field<S>: Send + Sync {
     /// it, and is not kept: the field shows empty. See [Input size](self#input-size).
     fn max_length(&self) -> Option<usize> {
         None
+    }
+
+    /// Whether the form keeps what the field was sent when it refuses the submit, so the field shows it again, and
+    /// gives it to its message as `$input`; `true` by default, `false` for a [`PasswordField`] (#495).
+    fn keeps_input(&self) -> bool {
+        true
     }
 }
 
