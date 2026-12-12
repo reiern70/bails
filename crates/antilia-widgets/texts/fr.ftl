@@ -212,6 +212,14 @@ antilia-infinite-list-more = Afficher plus
 
 antilia-breadcrumb-label = Fil d'Ariane
 antilia-breadcrumb-more = Afficher tout le chemin ({ $count } de plus)
+## The split panel (#115): its divider and the buttons on it.
+
+antilia-split-divider = Redimensionner les volets
+antilia-split-collapse-left = Replier le volet de gauche
+antilia-split-collapse-right = Replier le volet de droite
+antilia-split-collapse-top = Replier le volet du haut
+antilia-split-collapse-bottom = Replier le volet du bas
+antilia-split-restore = Restaurer les deux volets
 
 ## The resizable elements (#417): the handle.
 
