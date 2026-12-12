@@ -3,6 +3,7 @@
  * time, and applies the answers.
  */
 
+import { CaughtClicks } from './caught.ts';
 import { fetchDownload, type Outcome } from './download.ts';
 import { SessionWatch } from './expiry.ts';
 import { morph, parse } from './morph.ts';
@@ -382,6 +383,8 @@ export class Client {
 	readonly #environment: Environment;
 	readonly #document: Document;
 	readonly #busy: Busy;
+	/** The click a veil caught, given back once it is down (#733). */
+	readonly #caught: CaughtClicks;
 	readonly #indicators: Indicators;
 	readonly #localVeils: LocalVeils;
 	#queue: Array<Request | Pushed> = [];
@@ -429,9 +432,10 @@ export class Client {
 		this.#environment = environment;
 		this.#nonce = environment.nonce ?? '';
 		this.#document = environment.window.document;
-		this.#busy = new Busy(this.#document, () => this.#veilDelay());
+		this.#caught = new CaughtClicks(this.#document);
+		this.#busy = new Busy(this.#document, () => this.#veilDelay(), () => this.#caught.lowered());
 		this.#indicators = new Indicators(this.#document);
-		this.#localVeils = new LocalVeils(this.#document, () => this.#veilDelay());
+		this.#localVeils = new LocalVeils(this.#document, () => this.#veilDelay(), () => this.#caught.lowered());
 		this.#session = new SessionWatch(
 			environment.window,
 			(url, init) => environment.fetch(url, init),
@@ -511,6 +515,7 @@ export class Client {
 		window.addEventListener('pageshow', shown);
 		window.addEventListener('pagehide', hidden);
 		this.#document.addEventListener('visibilitychange', visibility);
+		const unfollow = this.#caught.start();
 		// The calls kept for the page are made once it has loaded, after the deferred scripts that register them; then
 		// the page connects for its pushes.
 		let loaded = false;
@@ -545,6 +550,7 @@ export class Client {
 			window.removeEventListener('pageshow', shown);
 			window.removeEventListener('pagehide', hidden);
 			this.#document.removeEventListener('visibilitychange', visibility);
+			unfollow();
 			this.#tabs?.stop();
 			this.#tabs = null;
 			this.#checking = false;

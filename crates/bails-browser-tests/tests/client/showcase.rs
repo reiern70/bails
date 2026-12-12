@@ -4062,3 +4062,45 @@ async fn a_control_of_the_article_changed_while_the_editor_s_change_is_on_its_wa
     let violations = browser.take_violations();
     assert!(violations.is_empty(), "{violations:?}");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_click_the_veil_catches_between_the_press_and_the_release_goes_to_the_control_once_it_is_down() {
+    let (_server, browser, tab) = page("/rich-text-editor").await;
+    tab.wait_for(&article_shown("<h2>Field notes from the coast</h2>"))
+        .await;
+    let upload_dialog = by_path("cases:article_case:controls:upload_dialog");
+    tab.run(&holding("")).await;
+
+    // The mouse goes down on a control, a call of another one goes, and its veil comes up before the mouse goes up.
+    tab.mouse_down(&upload_dialog).await;
+    tab.run(&format!(
+        "window.Bails.configure({{ veilDelay: 0 }}); {}.click()",
+        "byPath('cases:article_case:controls:count')"
+    ))
+    .await;
+    tab.wait_for("window.held === 1 && document.querySelector('.bails-veil') !== null")
+        .await;
+    tab.mouse_up(&upload_dialog).await;
+    assert!(
+        !tab.eval::<bool>(&format!(
+            "{}.checked",
+            "byPath('cases:article_case:controls:upload_dialog')"
+        ))
+        .await
+    );
+
+    // The call of the other control done, the veil goes down and the control gets its click, whose call goes.
+    tab.run("window.release()").await;
+    tab.wait_for("window.held === 2 && byPath('cases:article_case:controls:upload_dialog').checked === true")
+        .await;
+    tab.run("window.release()").await;
+    let editor = by_path("cases:article_case:editor_form:editor");
+    let button = format!("{editor} > .antilia-rich-text-toolbar [data-action=\"dialog\"]");
+    tab.wait_for(&format!("document.querySelector({button:?}) !== null"))
+        .await;
+    assert_eq!(tab.eval::<u32>("window.held").await, 2);
+
+    let violations = browser.take_violations();
+    assert!(violations.is_empty(), "{violations:?}");
+}
