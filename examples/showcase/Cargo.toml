@@ -16,7 +16,7 @@ path = "src/main.rs"
 
 [dependencies]
 bails.workspace = true
-antilia-widgets.workspace = true
+antilia-widgets = { workspace = true, features = ["languagetool"] }
 bails-sqlx = { path = "../../crates/bails-sqlx", features = ["sqlite"] }
 chrono.workspace = true
 flate2.workspace = true

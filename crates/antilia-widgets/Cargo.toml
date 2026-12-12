@@ -17,12 +17,15 @@ default = ["font-awesome"]
 font-awesome = []
 # The rich text cleaned by ammonia, in place of the crate's own sanitizer.
 ammonia = ["dep:ammonia"]
+# LanguageTool asked by the proofreader over plain HTTP to a server of the application's (#570).
+languagetool = ["dep:bytes", "dep:http-body-util", "dep:hyper", "dep:hyper-util", "dep:tokio"]
 
 [dependencies]
 ammonia = { workspace = true, optional = true }
 # The date picker's first day of the week and clock are the locale's, which bails tells with `formats` (#375).
 bails = { workspace = true, features = ["formats"] }
 base64.workspace = true
+bytes = { workspace = true, optional = true }
 # The time field's times and the zoned date picker's moments and zones (#370, #371).
 chrono.workspace = true
 rust_xlsxwriter.workspace = true
@@ -31,11 +34,15 @@ scraper.workspace = true
 getrandom.workspace = true
 hmac.workspace = true
 http.workspace = true
+http-body-util = { workspace = true, optional = true }
 httpdate.workspace = true
+hyper = { workspace = true, features = ["client", "http1"], optional = true }
+hyper-util = { workspace = true, features = ["tokio"], optional = true }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tracing.workspace = true
+tokio = { workspace = true, features = ["net", "rt", "time"], optional = true }
 web_atoms.workspace = true
 
 [dev-dependencies]
@@ -43,7 +50,7 @@ bails-test.workspace = true
 chrono-tz.workspace = true
 http-body-util.workspace = true
 postcard.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["io-util", "net", "time"] }
 tower-service.workspace = true
 zip.workspace = true
 

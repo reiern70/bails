@@ -3481,6 +3481,12 @@ async fn the_article_uploads_pictures_and_files_by_its_forms_and_its_dialog_scal
     ))
     .await;
 
+    // The server hears the text before the control changes, so that the editor's change does not race it (#733).
+    tab.wait_for(
+        "byPath('cases:article_case:known')?.textContent.includes(\
+         `${[...document.getElementById('rich-text-article-text').value].length} characters`)",
+    )
+    .await;
     tab.click(&by_path("cases:article_case:controls:upload_dialog")).await;
     let button = format!("{editor} > .antilia-rich-text-toolbar [data-action=\"dialog\"]");
     tab.wait_for(&format!("document.querySelector({button:?}) !== null"))

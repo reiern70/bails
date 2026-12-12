@@ -38,6 +38,6 @@ writing_case = Writing: spelling, mentions, completions
 spellcheck = Spell check of the browser
 text-language = Language of the text
 proofreading = Proofreader
-writing-explanation = The browser checks the spelling as it does, or not, in the language of the text. The proofreader on the server underlines what it finds: click a word underlined, or press Ctrl+. for the next one, to choose a replacement or ignore it. Type @ and a name to mention someone, # and a topic, or the start of a word and Ctrl+Space for the terms that complete it: the server answers each list as you type.
+writing-explanation = The browser checks the spelling as it does, or not, in the language of the text. The proofreader on the server underlines what it finds: click a word underlined, or press Ctrl+. for the next one, to choose a replacement or ignore it. Type @ and a name to mention someone, # and a topic, or the start of a word and Ctrl+Space for the terms that complete it: the server answers each list as you type. With the environment variable BAILS_LANGUAGETOOL giving the address of the /v2/check of a LanguageTool server, a third proofreader asks it.
 writing-label = Text
 as-typed = The text as a page shows it

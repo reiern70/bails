@@ -272,6 +272,7 @@ rich-text-text-language-es = Espagnol
 rich-text-text-language-fr = Français
 rich-text-proofreading-none = Aucun
 rich-text-proofreading-demo = Celui de la page
+rich-text-proofreading-languagetool = LanguageTool
 rich-text-writing-label = Texte
 rich-text-writing-start = Pas encore enregistré.
 rich-text-writing-saved = Enregistré.

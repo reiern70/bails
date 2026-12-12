@@ -7,9 +7,10 @@
 use std::sync::Arc;
 
 use antilia_widgets::rich_text::{
-    CleaningReport, RichTextBackground, RichTextCleaning, RichTextColor, RichTextDeletion, RichTextEditor,
-    RichTextEditorOptions, RichTextExtension, RichTextFeature, RichTextFormat, RichTextMention, RichTextPolicy,
-    RichTextProofreader, RichTextState, RichTextTool, RichTextUploadOptions, RichTextView,
+    CleaningReport, LanguageTool, LanguageToolHttp, LanguageToolProofreader, RichTextBackground, RichTextCleaning,
+    RichTextColor, RichTextDeletion, RichTextEditor, RichTextEditorOptions, RichTextExtension, RichTextFeature,
+    RichTextFormat, RichTextMention, RichTextPolicy, RichTextProofreader, RichTextState, RichTextTool,
+    RichTextUploadOptions, RichTextView,
 };
 use antilia_widgets::{Dropdown, MarkdownPreview, MultiDropdown, NotifyExt, ResizableSize, Tabs};
 use bails::form::Level;
@@ -106,8 +107,36 @@ const SPELLCHECKS: [&str; 3] = ["browser", "on", "off"];
 /// The languages of the writing: the page's, or one of these.
 const LANGUAGES: [&str; 6] = ["page", "en-GB", "en-US", "de", "es", "fr"];
 
-/// The proofreaders: none, or the page's own.
-const PROOFREADINGS: [&str; 2] = ["none", "demo"];
+/// The proofreaders: none, the page's own, or LanguageTool when [`LANGUAGETOOL`] gives its address.
+const PROOFREADINGS: [&str; 3] = ["none", "demo", "languagetool"];
+
+/// The environment variable giving the address of the `/v2/check` of a server of LanguageTool's, of plain HTTP:
+/// `http://localhost:8081/v2/check`.
+const LANGUAGETOOL: &str = "BAILS_LANGUAGETOOL";
+
+/// LanguageTool as a proofreader, when [`LANGUAGETOOL`] gives the address of its server.
+fn languagetool() -> Option<&'static Arc<dyn RichTextProofreader>> {
+    static TOOL: std::sync::OnceLock<Option<Arc<dyn RichTextProofreader>>> = std::sync::OnceLock::new();
+    TOOL.get_or_init(|| {
+        std::env::var(LANGUAGETOOL)
+            .ok()
+            .filter(|url| url.starts_with("http://"))
+            .map(|url| {
+                Arc::new(LanguageToolProofreader::new(LanguageTool::new(url), LanguageToolHttp))
+                    as Arc<dyn RichTextProofreader>
+            })
+    })
+    .as_ref()
+}
+
+/// The proofreaders offered: LanguageTool only when it is configured.
+fn proofreadings() -> &'static [&'static str] {
+    if languagetool().is_some() {
+        &PROOFREADINGS
+    } else {
+        &PROOFREADINGS[..2]
+    }
+}
 
 /// The article as the user left it, kept in the session.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -474,7 +503,11 @@ impl RichTextDemo {
 
     /// The proofreader chosen, if any.
     fn proofreader(&self) -> Option<Arc<dyn RichTextProofreader>> {
-        (self.proofreading == "demo").then(|| Arc::new(rich_text_writing::proofreader) as Arc<dyn RichTextProofreader>)
+        match self.proofreading.as_str() {
+            "demo" => Some(Arc::new(rich_text_writing::proofreader) as Arc<dyn RichTextProofreader>),
+            "languagetool" => languagetool().cloned(),
+            _ => None,
+        }
     }
 
     /// The mentions the server reads in the writing, or that there are none.
@@ -1043,7 +1076,7 @@ impl Page for RichTextEditorPage {
                             ),
                             proofreading: choice(
                                 bails::lens!(RichTextDemo => proofreading),
-                                &PROOFREADINGS,
+                                proofreadings(),
                                 "proofreading",
                             ),
                         }),

@@ -38,6 +38,6 @@ writing_case = Schreiben: Rechtschreibung, Erwähnungen, Ergänzungen
 spellcheck = Rechtschreibprüfung des Browsers
 text-language = Sprache des Textes
 proofreading = Korrektur
-writing-explanation = Der Browser prüft die Rechtschreibung wie gewohnt oder gar nicht, in der Sprache des Textes. Die Korrektur auf dem Server unterstreicht, was sie findet: Klicken Sie auf ein unterstrichenes Wort oder drücken Sie Strg+. für das nächste, um einen Ersatz zu wählen oder es zu ignorieren. Tippen Sie @ und einen Namen, um jemanden zu erwähnen, # und ein Thema, oder den Anfang eines Wortes und Strg+Leertaste für die Begriffe, die es ergänzen: Der Server beantwortet jede Liste, während Sie tippen.
+writing-explanation = Der Browser prüft die Rechtschreibung wie gewohnt oder gar nicht, in der Sprache des Textes. Die Korrektur auf dem Server unterstreicht, was sie findet: Klicken Sie auf ein unterstrichenes Wort oder drücken Sie Strg+. für das nächste, um einen Ersatz zu wählen oder es zu ignorieren. Tippen Sie @ und einen Namen, um jemanden zu erwähnen, # und ein Thema, oder den Anfang eines Wortes und Strg+Leertaste für die Begriffe, die es ergänzen: Der Server beantwortet jede Liste, während Sie tippen. Gibt die Umgebungsvariable BAILS_LANGUAGETOOL die Adresse des /v2/check eines Servers von LanguageTool an, fragt ihn ein dritter Korrektor.
 writing-label = Text
 as-typed = Der Text, wie eine Seite ihn zeigt
