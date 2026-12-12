@@ -9,9 +9,11 @@ use serde::{Deserialize, Serialize};
 pub use crate::head::{HeadItem, HeadKind};
 pub use attributes::{AjaxAttributes, Channel, ChannelKind, EventPropagation, Throttle};
 pub use timer::{SHORTEST_TIMER_INTERVAL, Timer};
+pub use veil::Veil;
 
 mod attributes;
 mod timer;
+mod veil;
 
 /// The version of the protocol, the `v` of every answer.
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -80,6 +82,10 @@ pub const PAGE_META: &str = "bails-page";
 /// application's home page or the page's bookmarkable URL, as [`DuplicateTabs`](crate::DuplicateTabs) says. Written with
 /// [`PAGE_META`], and only with it.
 pub const AWAY_META: &str = "bails-away";
+
+/// The name of the `<meta>` element of the page's veil (#462): the milliseconds before it shows while a request waits,
+/// or `none`, as [`Veil`] says. A page without one veils after the client's `veilDelay`.
+pub const VEIL_META: &str = "bails-veil";
 
 /// The name of the `<meta>` element, with the content `1`, of a page whose events bring the browser tab's id (#576), in
 /// [`TAB_FIELD`]: the application keeps state [per tab](crate::AppBuilder::state_per_tab). Other pages have none.

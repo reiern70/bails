@@ -3,10 +3,11 @@
 use std::thread;
 use std::time::Duration;
 
+use bails::ajax::Veil;
 use bails::form::Range;
 use bails::{
-    Args, Button, Component, ComponentExt, Container, Form, Label, ListView, Page, PageContext, Result, TextField,
-    template,
+    Args, Button, Component, ComponentExt, Container, Form, Label, Link, ListView, Markup, Page, PageContext,
+    RenderContext, Result, TextField, template,
 };
 use rust_decimal::{Decimal, RoundingStrategy};
 use serde::{Deserialize, Serialize};
@@ -36,6 +37,9 @@ pub struct Invoices {
     #[serde(with = "rust_decimal::serde::str_option")]
     pub amount: Option<Decimal>,
     pub issued: Vec<Invoice>,
+    /// Whether the page shows no veil while a request runs (#462).
+    #[serde(default)]
+    pub unveiled: bool,
 }
 
 impl Framed for Invoices {
@@ -65,6 +69,18 @@ impl Invoices {
     }
 }
 
+/// The switch of the page's veil (#462): it says whether the veil is on, and takes it off the page's render when not.
+struct VeilSwitch(Box<dyn Component<Invoices>>);
+
+impl Component<Invoices> for VeilSwitch {
+    fn render(&self, markup: &Markup, invoices: &Invoices, cx: &mut RenderContext<'_>) -> Result<()> {
+        if invoices.unveiled {
+            cx.page_veil(Veil::Off);
+        }
+        self.0.render(markup, invoices, cx)
+    }
+}
+
 /// The double submits' page.
 pub struct DoubleSubmitPage;
 
@@ -84,6 +100,20 @@ impl Page for DoubleSubmitPage {
     fn build(invoices: &Invoices) -> Box<dyn Component<Invoices>> {
         Box::new(DoubleSubmitView {
             layout: demo(invoices.frame.notifications, Demo::shown_by("double_submit.rs")),
+            // The page loaded anew, with its veil or without: the spent render still refuses the second click.
+            veiling: Link::new(|invoices: &mut Invoices, cx| {
+                invoices.unveiled = !invoices.unveiled;
+                cx.add("");
+            })
+            .with_children(double_submit_view::Veiling {
+                switch: VeilSwitch(Box::new(Label::new(|invoices: &Invoices| {
+                    text(if invoices.unveiled {
+                        "double-veil-off"
+                    } else {
+                        "double-veil-on"
+                    })
+                }))),
+            }),
             form: Form::new(double_submit_view::Form {
                 customer: TextField::new(bails::lens!(Invoices => customer))
                     .max_length(100)

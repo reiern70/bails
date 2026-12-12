@@ -153,6 +153,8 @@ export interface CallAttributes {
 	f?: boolean;
 	/** The id of the element, `hidden` meanwhile, that shows the calls wait or are on their way, in place of the veil. */
 	i?: string;
+	/** Whether the calls neither mark the page busy nor show a veil, the page's or a region's (#487). */
+	nv?: boolean;
 }
 
 /**
@@ -172,6 +174,12 @@ export const PAGE_META = 'bails-page';
 
 /** The meta element of where the page goes when a second tab shows it (#180): a URL of the page's own origin. */
 export const AWAY_META = 'bails-away';
+
+/**
+ * The meta element of the page's veil (#462): the milliseconds before it shows while a request waits, or `none` for a
+ * page that shows none; without it, the `veilDelay` option.
+ */
+export const VEIL_META = 'bails-veil';
 
 /** The meta element, with the content `1`, of a page whose events bring the tab's id, in {@link TAB_FIELD} (#576). */
 export const TAB_STATE_META = 'bails-tab-state';

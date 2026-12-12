@@ -882,6 +882,8 @@ pub struct RenderContext<'r> {
     /// The attributes the components give the page's `<html>` (#262), when a whole page renders; `None` in an Ajax
     /// update and outside an application.
     html: Option<HtmlAttributes>,
+    /// The veil of the page rendered whole, when a component chose it (#462).
+    veil: Option<crate::ajax::Veil>,
     /// How long the files of a template are not looked at again in [`Mode::Development`] (#255).
     poll: std::time::Duration,
 }
@@ -969,6 +971,7 @@ impl<'r> RenderContext<'r> {
             enclosed: Vec::new(),
             given: Gifts::new(),
             html: None,
+            veil: None,
             poll: crate::reread::POLL_INTERVAL,
         }
     }
@@ -1023,6 +1026,11 @@ impl<'r> RenderContext<'r> {
     pub(crate) fn whole_page(mut self) -> Self {
         self.html = Some(HtmlAttributes::default());
         self
+    }
+
+    /// The veil a component chose for the page rendered whole (#462).
+    pub(crate) fn take_veil(&mut self) -> Option<crate::ajax::Veil> {
+        self.veil.take()
     }
 
     /// The attributes the components rendered so far gave the page's `<html>` (#262).
@@ -2065,6 +2073,16 @@ impl<'r> RenderContext<'r> {
             html.set(name, value, self.mode);
         }
         Ok(())
+    }
+
+    /// Sets the page's veil while its requests wait or are on their way (#462), in place of the application's
+    /// ([`AppBuilder::veil`](crate::AppBuilder::veil)): as Wicket's page that adds a `PageVeilBehavior` or leaves it
+    /// out. When two components set it, the last wins. It applies when the whole page renders, to that render alone;
+    /// in an Ajax answer the call does nothing.
+    pub fn page_veil(&mut self, veil: crate::ajax::Veil) {
+        if self.html.is_some() {
+            self.veil = Some(veil);
+        }
     }
 
     /// Appends `value` to the attribute `name` of the page's `<html>`, after `separator`, as
