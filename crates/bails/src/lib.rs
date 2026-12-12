@@ -47,6 +47,27 @@
 //! with other frameworks, the Ajax protocol and the benchmarks. Bails is young: 0.x versions may change interfaces in
 //! a minor version, and the changelog says what changed.
 //!
+//! # Serving it without an adapter
+//!
+//! Any server that calls a `tower` service can serve the application; Hyper with `hyper-util` serves it without an
+//! adapter crate (#678), as the example `examples/plain-hyper` does. Calling the application answers each request, and
+//! these few things are the server's, which `bails-axum` does for Axum:
+//!
+//! - Give it the runtime's [timer](push::Timer) with [`App::set_timer`], and put the timer into each request's
+//!   extensions: the heartbeats of the pages' connections (#13) and the idle timeout of request bodies (#178) need it.
+//! - Run [`App::sweeping`] on a task of its own, when the application has session listeners (#181), and call
+//!   [`App::stop`] once the server answers no more requests.
+//! - Put the connection's peer into each request's extensions as an [`app::PeerAddress`]: an application in
+//!   [development mode](Mode::Development) answers only near peers (#272).
+//! - Run each request that may send an event, a `POST` or a `GET` with `e=` in its query, on a task of its own with an
+//!   [`app::Detach`] in its extensions, and cancel the task when its answer is no longer awaited unless the application
+//!   detached it (#176). Served without, an event ends with its connection.
+//! - For [WebSockets](AppBuilder::websockets) (#14), a request to [`socket::SOCKET_PATH`] that the server can upgrade
+//!   gets [`socket::Upgrades`] in its extensions. When the application answers it with `101 Switching Protocols`, the
+//!   server takes the [`socket::Socket`] from its [`socket::Accepted`], completes the handshake with the application's
+//!   headers on its answer, and passes the text frames both ways until either side closes, frames past
+//!   [`Socket::max_frame`](socket::Socket::max_frame) refused. Without it, pages keep to server-sent events.
+//!
 //! The modules, each with the issues that made it:
 //!
 //! - [`component`]: the [`Component`] trait, the [`Markup`] it renders into and the [`RenderContext`] (#2, #3).
