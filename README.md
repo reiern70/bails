@@ -55,7 +55,9 @@ Dropped:
 
 ## Design
 
-- The core is a `tower::Service` over the `http` crate's types; `bails-axum` mounts it in [Axum](https://github.com/tokio-rs/axum).
+- The core is a `tower::Service` over the `http` crate's types. `bails-axum` mounts it in
+  [Axum](https://github.com/tokio-rs/axum) and `bails-actix` in [actix-web](https://actix.rs); Hyper and AWS Lambda
+  serve it without an adapter crate ([Servers](#servers)).
 - Storing state is a trait, `StateStore`: in memory, signed (and optionally encrypted) in the page itself, in a SQL
   database (SQLite, PostgreSQL, MySQL and MariaDB), or in Redis, with an optional cache in the server's memory in front
   that writes through (`CachedStore`). Small state makes running several servers behind one load balancer easy, and
@@ -82,6 +84,7 @@ Dropped:
 - `bails-macros`: the compile-time template, asset and lens macros.
 - `bails-template`: the template reader the macros use at compile time, and `bails` again in development.
 - `bails-axum`: the Axum adapter.
+- `bails-actix`: the actix-web adapter (#679).
 - `bails-test`: the headless tester, and the test suite every state store passes.
 - `bails-sqlx`: the state store in a SQL database, through `sqlx`: SQLite, PostgreSQL, and MySQL and MariaDB, a feature
   each; and an application's records in a table of SQLite or PostgreSQL, which a screen lists and edits (#155).
@@ -150,6 +153,10 @@ Bails 0.1 is built: its milestone, [0.1 Minimal framework](https://github.com/re
 its release is being prepared ([#33](https://github.com/reiern70/bails/issues/33)). It is not on crates.io yet; until
 it is, an application depends on the repository (`bails = { git = "https://github.com/reiern70/bails" }`). Bails is
 young: 0.x versions may change interfaces in a minor version, and [the changelog](CHANGELOG.md) says what changed.
+Axum is the server Bails is built and tested with first; actix-web, Hyper alone and AWS Lambda serve it too
+([Servers](#servers)). Adapters for Rocket ([#682](https://github.com/reiern70/bails/issues/682)), Poem
+([#680](https://github.com/reiern70/bails/issues/680)) and Salvo ([#681](https://github.com/reiern70/bails/issues/681))
+are in progress and not merged.
 What works:
 
 - **Templates** read at compile time (`#[template]`), which extend layouts and add to the page's head
@@ -299,6 +306,90 @@ makes Bails known, in [#33](https://github.com/reiern70/bails/issues/33). Each i
 The shared interfaces (the `Component` trait and its render context, `ComponentPath`, `Model` and `Lens`, `StateStore`,
 `Page` and `DataPage`, `DataProvider`, the application's service and the Ajax protocol) change only through a pull
 request of their own, merged before the lanes that need the change go on.
+
+## Servers
+
+A Bails application (`bails::App`) is a `tower` service over the `http` crate's types that never fails: it answers
+every request with a page, the answer to an event, a resource such as the JavaScript client, or an error page. A
+server calls it; besides that, the server gives it Tokio's timer, the peer's address, a task per event, the sweep of
+the sessions and, for WebSockets, the upgrade. The adapters do that; Bails' crate documentation lists it under
+"Serving it without an adapter".
+
+### Axum
+
+`bails-axum` makes the application the router's fallback, so the router's own routes come first, and Tower
+middleware added with `Router::layer` after `bails` wraps the application too. It upgrades the pages' WebSockets when
+the application takes them.
+
+```rust
+use axum::Router;
+use axum::routing::get;
+use bails_axum::RouterExt;
+
+let router = Router::new().route("/health", get(|| async { "ok" })).bails(app);
+let listener = tokio::net::TcpListener::bind("127.0.0.1:3000").await?;
+axum::serve(listener, router).await
+```
+
+An application built with `.base_path("/shop")` is mounted with `.bails_at_base_path(shop)`, next to others in one
+router. `cargo run -p bails-axum --example hello` serves a first page; the examples above all run on Axum.
+
+### actix-web
+
+`bails-actix` (#679) makes the application actix-web's `default_service`, so the application's own routes come first:
+
+```rust
+use actix_web::{HttpServer, web};
+
+HttpServer::new(move || {
+    actix_web::App::new()
+        .route("/health", web::get().to(|| async { "ok" }))
+        .default_service(bails_actix::service(app.clone()))
+})
+.bind("127.0.0.1:3000")?
+.run()
+.await
+```
+
+An application under a base path is mounted with `.service(bails_actix::at_base_path(app))`. Stop the application
+with `app.stop().await` once the server stopped. It upgrades WebSockets with `actix-ws`. Two differences from Axum:
+actix-web answers `Expect: 100-continue` itself, so a client that waits for it sends the body of a request the
+application then refuses unread (#746), and it does not cancel a request whose connection dropped, so an event past
+`detached_events` runs to its end (#747). There is no example yet; the crate's tests in `crates/bails-actix/tests/`
+show its use.
+
+### Hyper, without an adapter
+
+[`examples/plain-hyper`](examples/plain-hyper/) (#678) serves an application with `hyper` and `hyper-util` alone, over
+HTTP/1.1 and HTTP/2, with its pages' WebSockets through `tokio-tungstenite`, and a graceful shutdown. Its `serve`
+function is the code to copy:
+
+```rust
+let listener = TcpListener::bind("127.0.0.1:3000").await?;
+plain_hyper::serve(listener, app, async {
+    let _ = tokio::signal::ctrl_c().await;
+})
+.await;
+```
+
+`cargo run --example plain-hyper`, then open <http://127.0.0.1:3000/> in two tabs: a link in one pushes to both.
+
+### AWS Lambda
+
+[`examples/serverless-lambda`](examples/serverless-lambda/) (#683) serves an application through `lambda_http`,
+behind API Gateway or a function URL. No process lives past its requests, so its `stateless` function keeps the page
+states and the sessions in the browser, sealed and encrypted under keys drawn from one secret, and every instance of
+the function given that secret reads what any other wrote. Each answer is sent whole; server-sent events and
+WebSockets are refused with `501 Not Implemented`, so pages keep to their events and there is no server push. The
+sessions are not swept, as nothing runs between requests.
+
+```rust
+let app = serverless_lambda::stateless(App::builder().mount::<CounterPage>("/"), secret).build();
+serverless_lambda::serve(app).await
+```
+
+Build it with `cargo lambda build --release --example serverless-lambda`, and give the function a random
+`BAILS_SECRET` of 64 hexadecimal digits.
 
 ## Contributing
 
