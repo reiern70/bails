@@ -2851,6 +2851,65 @@ const ARTICLE_TOOLS: &str = "[...byPath('cases:article_case:editor_form:editor')
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_rich_text_editor_highlights_the_code_in_the_language_its_menu_chooses() {
+    let (_server, browser, tab) = page("/rich-text-editor").await;
+    let code = format!("{ARTICLE}.querySelector('.antilia-rich-text-content pre')");
+    tab.wait_for(&format!(
+        "{code}?.dataset.antiliaLanguage === 'java' && {code}.querySelector('.tok-keyword')?.textContent === 'record' \
+         && {code}.querySelector('.tok-comment')?.textContent === '/** A bird we saw, and how many. */' \
+         && byPath('cases:article_case:saved:view')?.querySelector('pre .tok-typeName')?.textContent === 'Sighting'"
+    ))
+    .await;
+    tab.click(&format!(
+        "{} .antilia-rich-text-content pre",
+        by_path("cases:article_case:editor_form:editor")
+    ))
+    .await;
+    let tool = format!(
+        "{} > .antilia-rich-text-toolbar [data-tool=\"codeBlock\"]",
+        by_path("cases:article_case:editor_form:editor")
+    );
+    tab.click(&tool).await;
+    tab.wait_for(&format!(
+        "{ARTICLE}.querySelector('[data-language=\"java\"]')?.getAttribute('aria-checked') === 'true'"
+    ))
+    .await;
+    tab.click(&format!(
+        "{} [data-language=\"json\"]",
+        by_path("cases:article_case:editor_form:editor")
+    ))
+    .await;
+    tab.wait_for(&format!(
+        "{code}?.dataset.antiliaLanguage === 'json' && {code}.querySelector('.tok-keyword') === null && \
+         {code}.firstElementChild?.className === 'language-json'"
+    ))
+    .await;
+    tab.click(&tool).await;
+    tab.click(&format!(
+        "{} [data-language=\"\"]",
+        by_path("cases:article_case:editor_form:editor")
+    ))
+    .await;
+    tab.wait_for(&format!(
+        "{code} !== null && !('antiliaLanguage' in {code}.dataset) && {code}.querySelector('[class^=\"tok-\"]') === null"
+    ))
+    .await;
+
+    tab.wait_for(&article_known("changes not saved.")).await;
+    tab.click(&by_path("cases:article_case:controls:highlight")).await;
+    tab.wait_for(&format!(
+        "!{ARTICLE}.dataset.antiliaRichTextEditor.includes('\"highlight\"') && \
+         {ARTICLE}.classList.contains('antilia-rich-text-editor') && {code} !== null && \
+         {code}.querySelector('[class^=\"tok-\"]') === null && \
+         !{ARTICLE}.querySelector('[data-tool=\"codeBlock\"]').hasAttribute('aria-haspopup')"
+    ))
+    .await;
+    let violations = browser.take_violations();
+    assert!(violations.is_empty(), "{violations:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_rich_text_editor_formats_the_article_and_the_server_keeps_cleans_and_shows_it() {
     let (_server, browser, tab) = page("/rich-text-editor").await;
     tab.wait_for(&format!(
@@ -2878,7 +2937,7 @@ async fn the_rich_text_editor_formats_the_article_and_the_server_keeps_cleans_an
         "{}?.textContent === 'Curlew' && \
          {ARTICLE}.querySelectorAll('.antilia-rich-text-content .antilia-text-center').length === 2 && {}",
         cell("td.antilia-text-center"),
-        article_known("1882 characters of HTML")
+        article_known("1904 characters of HTML")
     ))
     .await;
     tab.click(&content).await;
@@ -2905,7 +2964,7 @@ async fn the_rich_text_editor_formats_the_article_and_the_server_keeps_cleans_an
     .await;
     tab.run("document.activeElement.blur()").await;
     tab.wait_for(&article_heard(
-        "The server heard you left the article, with its text changed: 1854 characters before, 33 now.",
+        "The server heard you left the article, with its text changed: 1876 characters before, 33 now.",
     ))
     .await;
 

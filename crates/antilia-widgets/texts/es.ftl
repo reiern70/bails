@@ -481,6 +481,7 @@ antilia-rich-text-editor-tool-clear-formatting = Quitar formato
 antilia-rich-text-editor-tool-undo = Deshacer
 antilia-rich-text-editor-tool-redo = Rehacer
 antilia-rich-text-editor-paragraph = Párrafo
+antilia-rich-text-editor-plain-code = Texto sin formato
 antilia-rich-text-editor-heading = Encabezado { $level }
 antilia-rich-text-editor-default-color = Color predeterminado
 antilia-rich-text-editor-no-background = Sin resaltado

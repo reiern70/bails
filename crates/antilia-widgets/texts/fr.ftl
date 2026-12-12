@@ -481,6 +481,7 @@ antilia-rich-text-editor-tool-clear-formatting = Effacer la mise en forme
 antilia-rich-text-editor-tool-undo = Annuler
 antilia-rich-text-editor-tool-redo = Rétablir
 antilia-rich-text-editor-paragraph = Paragraphe
+antilia-rich-text-editor-plain-code = Texte brut
 antilia-rich-text-editor-heading = Titre { $level }
 antilia-rich-text-editor-default-color = Couleur par défaut
 antilia-rich-text-editor-no-background = Sans surlignage

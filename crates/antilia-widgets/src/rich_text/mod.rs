@@ -6,6 +6,7 @@ mod ammonia_sanitizer;
 mod clean;
 mod editor;
 mod files;
+mod highlight;
 mod markdown;
 mod view;
 mod writing;
@@ -27,6 +28,7 @@ pub use files::{
     RichTextImageStore, RichTextImageType, RichTextKnownFiles, RichTextServedFile, RichTextStoredImage,
     RichTextUploads,
 };
+pub use highlight::{HIGHLIGHTED_LANGUAGES, Piece as CodePiece, highlight as highlight_code, highlight_html};
 pub use markdown::{CleanedMarkdown, MarkdownPolicy, MarkdownSanitizer};
 pub use view::RichTextView;
 pub use writing::{
@@ -255,7 +257,7 @@ fn checked(value: &str) -> bool {
     value.is_empty() || value.eq_ignore_ascii_case("checked")
 }
 
-fn language_class(value: &str) -> bool {
+pub(crate) fn language_class(value: &str) -> bool {
     value.strip_prefix("language-").is_some_and(|language| {
         (1..=40).contains(&language.len())
             && language

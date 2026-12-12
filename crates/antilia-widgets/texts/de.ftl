@@ -481,6 +481,7 @@ antilia-rich-text-editor-tool-clear-formatting = Formatierung entfernen
 antilia-rich-text-editor-tool-undo = Rückgängig
 antilia-rich-text-editor-tool-redo = Wiederholen
 antilia-rich-text-editor-paragraph = Absatz
+antilia-rich-text-editor-plain-code = Klartext
 antilia-rich-text-editor-heading = Überschrift { $level }
 antilia-rich-text-editor-default-color = Standardfarbe
 antilia-rich-text-editor-no-background = Keine Hervorhebung

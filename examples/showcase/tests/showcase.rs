@@ -4992,7 +4992,7 @@ async fn the_rich_text_editor_keeps_the_article_in_the_session_and_says_what_the
         .assert_status(StatusCode::OK)
         .assert_text(
             ARTICLE_KNOWN,
-            "The server knows: 1854 characters of HTML, 132 words; the cursor at 0; the size the page gives it; all \
+            "The server knows: 1876 characters of HTML, 132 words; the cursor at 0; the size the page gives it; all \
              saved.",
         )
         .assert_text(
@@ -5101,7 +5101,7 @@ async fn the_rich_text_editor_keeps_the_article_in_the_session_and_says_what_the
         .await;
     tester.assert_text(
         ARTICLE_HEARD,
-        "The server heard you left the article, with its text changed: 1854 characters before, 16 now.",
+        "The server heard you left the article, with its text changed: 1876 characters before, 16 now.",
     );
     tester
         .fire_with(ARTICLE_EDITOR, "rich-text-save", &[("anchor", "3"), ("head", "3")])
@@ -5453,7 +5453,7 @@ async fn the_rich_text_editors_options_are_chosen_above_it() {
         .await;
     tester.assert_text(
         ARTICLE_KNOWN,
-        "The server knows: 1854 characters of HTML, 132 words; the cursor at 0; the size the page gives it; all saved.",
+        "The server knows: 1876 characters of HTML, 132 words; the cursor at 0; the size the page gives it; all saved.",
     );
 }
 
@@ -5547,25 +5547,25 @@ async fn the_rich_text_editor_page_speaks_the_language_asked() {
             "en",
             "Rich Text Editor · Antilia Widgets",
             "An article in HTML, cleaned on the server",
-            "The server knows: 1854 characters of HTML, 132 words",
+            "The server knows: 1876 characters of HTML, 132 words",
         ),
         (
             "de",
             "Rich-Text-Editor · Antilia Widgets",
             "Ein Artikel in HTML, auf dem Server bereinigt",
-            "Der Server weiß: 1854 Zeichen HTML, 132 Wörter",
+            "Der Server weiß: 1876 Zeichen HTML, 132 Wörter",
         ),
         (
             "es",
             "Editor de texto enriquecido · Antilia Widgets",
             "Un artículo en HTML, limpiado en el servidor",
-            "El servidor sabe: 1854 caracteres de HTML, 132 palabras",
+            "El servidor sabe: 1876 caracteres de HTML, 132 palabras",
         ),
         (
             "fr",
             "Éditeur de texte riche · Antilia Widgets",
             "Un article en HTML, nettoyé sur le serveur",
-            "Le serveur sait : 1854 caractères de HTML, 132 mots",
+            "Le serveur sait : 1876 caractères de HTML, 132 mots",
         ),
     ] {
         let mut tester = showcase();
