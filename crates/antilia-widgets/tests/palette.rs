@@ -11,12 +11,13 @@ mod markup_contract;
 
 use std::collections::BTreeSet;
 
-use antilia_widgets::{Palette, PaletteMatch, WidgetTextsExt, WidgetsExt};
+use antilia_widgets::{Palette, PaletteMatch, PaletteMatcher, WidgetTextsExt, WidgetsExt};
+use bails::asset::Asset;
 use bails::{
     App, Button, Component, ComponentExt, FeedbackPanel, Form, Label, Link, Mode, Page, PageContext, Result, Texts,
     lens, template,
 };
-use bails_test::Tester;
+use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
 
 /// The colours of the palettes, by their values and labels: black disabled.
@@ -212,6 +213,63 @@ impl Page for ContractPage {
     }
 }
 
+/// A matcher of the page's own: the initials of the label's words.
+static INITIALS_JS: Asset = Asset::new(
+    "tests/palette-initials.js",
+    "text/javascript; charset=utf-8",
+    b"window.antiliaPaletteMatchers ??= new Map();\n",
+);
+
+#[derive(Default, Serialize, Deserialize)]
+struct Matched {
+    countries: Vec<String>,
+}
+
+#[template("templates/palette_matcher.html")]
+struct MatcherView;
+
+/// A palette whose filter matches by the matcher `name` of the page's own.
+fn matcher_view(name: &'static str) -> Box<dyn Component<Matched>> {
+    Box::new(MatcherView {
+        form: Form::new(matcher_view::Form {
+            countries: Palette::new(lens!(Matched => countries), values(&COUNTRIES))
+                .renderer(shown(&COUNTRIES))
+                .configure(|options| options.matches = PaletteMatch::End)
+                .matcher(PaletteMatcher::new(name, &INITIALS_JS)),
+        }),
+    })
+}
+
+struct MatcherPage;
+
+impl Page for MatcherPage {
+    type Params = ();
+    type State = Matched;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Matched> {
+        Ok(Matched::default())
+    }
+
+    fn build(_matched: &Matched) -> Box<dyn Component<Matched>> {
+        matcher_view("initials")
+    }
+}
+
+struct NamelessMatcherPage;
+
+impl Page for NamelessMatcherPage {
+    type Params = ();
+    type State = Matched;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Matched> {
+        Ok(Matched::default())
+    }
+
+    fn build(_matched: &Matched) -> Box<dyn Component<Matched>> {
+        matcher_view("<initials>")
+    }
+}
+
 fn app() -> App {
     let texts = Texts::builder()
         .add("en", "")
@@ -222,6 +280,8 @@ fn app() -> App {
     App::builder()
         .mount::<ReportPage>("/report")
         .mount::<ContractPage>("/contract")
+        .mount::<MatcherPage>("/matcher")
+        .mount::<NamelessMatcherPage>("/nameless-matcher")
         .texts(texts)
         .widgets()
         .mode(Mode::Development)
@@ -375,6 +435,27 @@ async fn the_page_loads_the_module_and_the_style_sheets_but_no_widget_script() {
             .any(|url| url.contains("/widgets/palette-") && url.ends_with(".js")),
         "the browser draws no palette: {urls:?}"
     );
+}
+
+#[tokio::test]
+async fn a_matcher_of_ones_own_names_the_filter_and_loads_its_module() {
+    let mut tester = Tester::new(app());
+    tester.start::<MatcherPage>(()).await;
+
+    let countries = written(&tester, "form:countries");
+    assert!(countries.contains(r#" data-match="initials" "#), "{countries}");
+    let urls: Vec<String> = tester.head().iter().map(|item| item.url.clone()).collect();
+    let palette = urls.iter().position(|url| url.contains("/widgets/modules/palette-"));
+    let matcher = urls.iter().position(|url| url == INITIALS_JS.url());
+    assert!(palette.is_some() && matcher.is_some(), "{urls:?}");
+}
+
+#[tokio::test]
+async fn a_matcher_of_a_name_the_contract_refuses_is_an_error() {
+    let mut tester = Tester::new(app());
+    tester.start::<NamelessMatcherPage>(()).await;
+
+    tester.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
 }
 
 // What the server takes.
