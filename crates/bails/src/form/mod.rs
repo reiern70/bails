@@ -287,7 +287,7 @@ use crate::{
     WithChildren,
 };
 
-pub use choices::{CHOICE_CLASS, CheckBoxMultipleChoice, RadioChoice};
+pub use choices::{CHOICE_CLASS, CheckBoxMultipleChoice, LabelPosition, RadioChoice};
 pub use convert::Convert;
 pub use feedback::{Feedback, FeedbackPanel, Level, Message};
 pub use fields::{

@@ -1,7 +1,7 @@
 //! The modal dialog, `/modal-dialog`.
 
 use antilia_widgets::{Dialog, DialogSize, DialogState, Dropdown};
-use bails::form::{Level, Pattern, ValidationError};
+use bails::form::{LabelPosition, Level, Pattern, ValidationError};
 use bails::{
     Args, Button, CheckBox, Component, ComponentExt, ComponentPath, Container, EventContext, FeedbackPanel, Form,
     Label, Link, ListView, Page, PageContext, RadioChoice, Result, Text, TextField, template,
@@ -247,6 +247,7 @@ impl Page for ModalDialogPage {
                     |size: &String| size.clone(),
                     |size: &String| text(&format!("options-size-{size}")),
                 ))
+                .label_position(LabelPosition::WrapAfter)
                 .required()
                 .on_update("change", kept),
                 width: TextField::new(bails::lens!(Staff => options.width))

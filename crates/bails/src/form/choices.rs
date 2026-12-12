@@ -5,7 +5,7 @@ use std::future::ready;
 
 use super::fields::{control_name, expect_element};
 use super::{ChoiceRenderer, DisplayChoices, Field, FormPart, INVALID_CLASS, ValidationError};
-use crate::{BoxFuture, Component, Lens, Markup, Model, PageContext, RenderContext, Result};
+use crate::{BoxFuture, Component, HtmlWriter, Lens, Markup, Model, PageContext, RenderContext, Result};
 
 /// The class of each choice of a group: its control and its label.
 pub const CHOICE_CLASS: &str = "bails-choice";
@@ -19,8 +19,8 @@ const GROUP_ELEMENTS: [&str; 3] = ["div", "fieldset", "span"];
 /// Its element, a `<div>`, a `<fieldset>` or a `<span>`, gets `role="radiogroup"`, unless it has a role of its own,
 /// and its body is replaced with a `<span class="bails-choice">` for each choice: its radio button, of the id
 /// `<the element's id>.<n>`, the choice's value and checked when it is the state's, and its `<label for>`, the
-/// choice's label. The `<legend>` of a `<fieldset>` goes around it: `<fieldset><legend>Size</legend><div
-/// bails:id="size"></div></fieldset>`. [`ChoiceRenderer`] gives each choice's value and label, as for a
+/// choice's label, or as its [`label_position`](Self::label_position) says. The `<legend>` of a `<fieldset>` goes
+/// around it: `<fieldset><legend>Size</legend><div bails:id="size"></div></fieldset>`. [`ChoiceRenderer`] gives each choice's value and label, as for a
 /// [`DropDownChoice`](super::DropDownChoice), and so do the conversion and the messages: input that is none of the
 /// choices is the error `not-a-choice`, and a [required](Self::required) one refuses no choice, or the choice of value
 /// `""`. A choice that may be left empty is an `Option`, with `None` among the choices.
@@ -48,6 +48,7 @@ pub struct RadioChoice<L, M, R = DisplayChoices> {
     choices: M,
     renderer: R,
     required: bool,
+    position: LabelPosition,
 }
 
 impl<L, M> RadioChoice<L, M> {
@@ -58,6 +59,7 @@ impl<L, M> RadioChoice<L, M> {
             choices,
             renderer: DisplayChoices,
             required: false,
+            position: LabelPosition::default(),
         }
     }
 }
@@ -70,7 +72,14 @@ impl<L, M, R> RadioChoice<L, M, R> {
             choices: self.choices,
             renderer,
             required: self.required,
+            position: self.position,
         }
+    }
+
+    /// The same radio buttons, each label where `position` says (#464): after its control by default.
+    pub fn label_position(mut self, position: LabelPosition) -> Self {
+        self.position = position;
+        self
     }
 
     /// The same radio buttons, which refuse no choice, and the choice of value `""`.
@@ -105,6 +114,7 @@ where
                 kind: "radio",
                 role: "radiogroup",
                 required: self.required,
+                position: self.position,
             },
             choices.iter().map(|choice| (self.renderer.value(choice), choice)),
             &chosen,
@@ -192,6 +202,7 @@ pub struct CheckBoxMultipleChoice<L, M, R = DisplayChoices> {
     choices: M,
     renderer: R,
     required: bool,
+    position: LabelPosition,
 }
 
 impl<L, M> CheckBoxMultipleChoice<L, M> {
@@ -202,6 +213,7 @@ impl<L, M> CheckBoxMultipleChoice<L, M> {
             choices,
             renderer: DisplayChoices,
             required: false,
+            position: LabelPosition::default(),
         }
     }
 }
@@ -214,7 +226,14 @@ impl<L, M, R> CheckBoxMultipleChoice<L, M, R> {
             choices: self.choices,
             renderer,
             required: self.required,
+            position: self.position,
         }
+    }
+
+    /// The same check boxes, each label where `position` says (#464): after its control by default.
+    pub fn label_position(mut self, position: LabelPosition) -> Self {
+        self.position = position;
+        self
     }
 
     /// The same check boxes, of which one at least must be checked.
@@ -250,6 +269,7 @@ where
                 kind: "checkbox",
                 role: "group",
                 required: false,
+                position: self.position,
             },
             choices.iter().map(|choice| (self.renderer.value(choice), choice)),
             &chosen,
@@ -321,6 +341,24 @@ struct Group {
     role: &'static str,
     /// Whether it is marked `aria-required`.
     required: bool,
+    /// Where each choice's label goes.
+    position: LabelPosition,
+}
+
+/// Where a [`RadioChoice`]'s or a [`CheckBoxMultipleChoice`]'s label of each choice goes, as Wicket's `LabelPosition`
+/// (#464): beside its control, in a `<span class="bails-choice">` with it, the label's `for` naming the control; or
+/// around it, the `<label class="bails-choice">` the choice's element.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LabelPosition {
+    /// `<span class="bails-choice"><label for="…">Text</label><input id="…"></span>`.
+    Before,
+    /// `<span class="bails-choice"><input id="…"><label for="…">Text</label></span>`, the default.
+    #[default]
+    After,
+    /// `<label class="bails-choice">Text <input id="…"></label>`.
+    WrapBefore,
+    /// `<label class="bails-choice"><input id="…"> Text</label>`.
+    WrapAfter,
 }
 
 /// Writes the group's element, `markup`'s, with a control and its label for each of `choices`, each a value and the
@@ -357,25 +395,68 @@ fn render_group<'c, T: 'c, R: ChoiceRenderer<T>>(
     let out = cx.out();
     for (index, (value, label)) in options.iter().enumerate() {
         let control = format!("{id}.{index}");
-        out.markup("<span");
+        let wrapped = matches!(group.position, LabelPosition::WrapBefore | LabelPosition::WrapAfter);
+        out.markup(if wrapped { "<label" } else { "<span" });
         out.attribute("class", CHOICE_CLASS);
-        out.markup("><input");
-        out.attribute("type", group.kind);
-        out.attribute("id", &control);
-        out.attribute("name", &name);
-        out.attribute("value", value);
-        if chosen.contains(value) {
-            out.markup(" checked");
-        }
-        if !enabled {
-            out.markup(" disabled");
-        }
-        out.markup("><label");
-        out.attribute("for", &control);
         out.markup(">");
-        out.text(label);
-        out.markup("</label></span>");
+        match group.position {
+            LabelPosition::Before => {
+                write_label(out, &control, label);
+                write_control(out, group.kind, &control, &name, value, chosen.contains(value), enabled);
+                out.markup("</span>");
+            }
+            LabelPosition::After => {
+                write_control(out, group.kind, &control, &name, value, chosen.contains(value), enabled);
+                write_label(out, &control, label);
+                out.markup("</span>");
+            }
+            LabelPosition::WrapBefore => {
+                out.text(label);
+                out.markup(" ");
+                write_control(out, group.kind, &control, &name, value, chosen.contains(value), enabled);
+                out.markup("</label>");
+            }
+            LabelPosition::WrapAfter => {
+                write_control(out, group.kind, &control, &name, value, chosen.contains(value), enabled);
+                out.markup(" ");
+                out.text(label);
+                out.markup("</label>");
+            }
+        }
     }
     cx.close_tag(markup);
     Ok(())
+}
+
+/// A choice's `<input>`, of the id `control`.
+fn write_control(
+    out: &mut HtmlWriter,
+    kind: &str,
+    control: &str,
+    name: &str,
+    value: &str,
+    checked: bool,
+    enabled: bool,
+) {
+    out.markup("<input");
+    out.attribute("type", kind);
+    out.attribute("id", control);
+    out.attribute("name", name);
+    out.attribute("value", value);
+    if checked {
+        out.markup(" checked");
+    }
+    if !enabled {
+        out.markup(" disabled");
+    }
+    out.markup(">");
+}
+
+/// A choice's `<label>` beside its control, of the id `control`.
+fn write_label(out: &mut HtmlWriter, control: &str, label: &str) {
+    out.markup("<label");
+    out.attribute("for", control);
+    out.markup(">");
+    out.text(label);
+    out.markup("</label>");
 }
