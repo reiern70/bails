@@ -29,6 +29,8 @@ actix-http = { version = "3", default-features = false, features = ["ws"] }
 actix-web = { version = "4", default-features = false }
 actix-ws = "0.4"
 axum = "0.8"
+# The Rocket adapter (#682).
+rocket = { version = "0.5", default-features = false }
 # A sanitizer of the rich text on another library, chosen by a feature of antilia-widgets (#422).
 ammonia = "4"
 base64 = "0.23"
