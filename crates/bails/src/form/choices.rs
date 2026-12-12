@@ -23,7 +23,8 @@ const GROUP_ELEMENTS: [&str; 3] = ["div", "fieldset", "span"];
 /// around it: `<fieldset><legend>Size</legend><div bails:id="size"></div></fieldset>`. [`ChoiceRenderer`] gives each
 /// choice's value and label, as for a [`DropDownChoice`](super::DropDownChoice), and so do the conversion and the
 /// messages: input that is none of the choices is the error `not-a-choice`, and a [required](Self::required) one
-/// refuses no choice, or the choice of value `""`. A choice that may be left empty is an `Option`, with `None` among the choices.
+/// refuses no choice, or the choice of value `""`. A choice that may be left empty is an `Option`, with `None` among
+/// the choices.
 ///
 /// Required, the group gets `aria-required="true"`; with an error message, `aria-invalid="true"` and the class
 /// `bails-invalid`; disabled, each button gets `disabled`. With [`on_update`](crate::ComponentExt::on_update) or
