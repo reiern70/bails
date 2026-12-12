@@ -25,7 +25,7 @@ use serde::de::DeserializeOwned;
 use tokio::sync::{Semaphore, SemaphorePermit};
 use tokio::task::JoinHandle;
 
-use crate::{PATIENCE, eventually};
+use crate::eventually;
 
 /// What a test says when it finds no browser.
 const NO_BROWSER: &str = "the browser tests need Chrome or Chromium: install one, or set CHROME to its path";
@@ -38,9 +38,6 @@ static PROFILES: AtomicUsize = AtomicUsize::new(0);
 
 /// How long [`Tab::wait_for`] waits for one look at its condition: a page that navigates meanwhile may never answer it.
 const LOOK: Duration = Duration::from_secs(2);
-
-/// What the protocol answers for a node that is no longer there.
-const NODE_GONE: &str = "Could not find node with given id";
 
 /// The function through which a page tells the test what its Content Security Policy refused (#183).
 const VIOLATION_BINDING: &str = "cspViolation";
@@ -428,7 +425,7 @@ impl Tab {
     ///
     /// # Panics
     ///
-    /// When there is no such element, or it has no box to click.
+    /// When there is no such element with a box within [`PATIENCE`](crate::PATIENCE).
     pub async fn click(&self, selector: &str) {
         self.click_at(self.middle(selector).await, 1).await;
     }
@@ -437,7 +434,7 @@ impl Tab {
     ///
     /// # Panics
     ///
-    /// When there is no such element, or it has no box to click.
+    /// When there is no such element with a box within [`PATIENCE`](crate::PATIENCE).
     pub async fn double_click(&self, selector: &str) {
         let point = self.middle(selector).await;
         self.click_at(point, 1).await;
@@ -463,7 +460,7 @@ impl Tab {
     ///
     /// # Panics
     ///
-    /// When there is no such element, or it has no box to press.
+    /// When there is no such element with a box within [`PATIENCE`](crate::PATIENCE).
     pub async fn drag(&self, selector: &str, x: f64, y: f64) {
         const MOVES: u32 = 5;
         let from = self.middle(selector).await;
@@ -497,25 +494,39 @@ impl Tab {
     }
 
     async fn middle(&self, selector: &str) -> Point {
-        let deadline = tokio::time::Instant::now() + PATIENCE;
-        let element = loop {
-            match self.page.find_element(selector).await {
-                Ok(element) => break element,
-                // The document or the node changed between the protocol's two steps of finding it (#616).
-                Err(error) if error.to_string().contains(NODE_GONE) && tokio::time::Instant::now() < deadline => {
-                    tokio::time::sleep(Duration::from_millis(10)).await;
+        let quoted = serde_json::to_string(selector).expect("a string is JSON");
+        let script = format!(
+            "(() => {{ const e = document.querySelector({quoted}); if (!e) return 'there is no such element'; \
+             e.scrollIntoViewIfNeeded(true); const r = e.getBoundingClientRect(); \
+             if (r.width <= 0 || r.height <= 0) return 'it has no box yet'; \
+             const l = Math.max(r.left, 0), t = Math.max(r.top, 0); \
+             const w = Math.min(r.right, innerWidth) - l, h = Math.min(r.bottom, innerHeight) - t; \
+             if (w <= 0 || h <= 0) return 'it is not in the window'; \
+             return [l + w / 2, t + h / 2]; }})()"
+        );
+        let last = Mutex::new(String::from("it was never read"));
+        eventually(
+            &format!("an element `{selector}` with a box to press"),
+            || async {
+                match tokio::time::timeout(LOOK, self.try_eval(&script)).await {
+                    Ok(Ok(serde_json::Value::Array(at))) => match at.as_slice() {
+                        [serde_json::Value::Number(x), serde_json::Value::Number(y)] => {
+                            return Some(Point {
+                                x: x.as_f64()?,
+                                y: y.as_f64()?,
+                            });
+                        }
+                        _ => *last.lock().unwrap() = format!("it was {at:?}"),
+                    },
+                    Ok(Ok(value)) => *last.lock().unwrap() = format!("{value}"),
+                    Ok(Err(error)) => *last.lock().unwrap() = format!("it failed: {error}"),
+                    Err(_) => *last.lock().unwrap() = format!("it was not answered within {LOOK:?}"),
                 }
-                Err(error) => panic!("no element `{selector}`: {error}"),
-            }
-        };
-        element
-            .scroll_into_view()
-            .await
-            .unwrap_or_else(|error| panic!("cannot scroll to `{selector}`: {error}"));
-        element
-            .clickable_point()
-            .await
-            .unwrap_or_else(|error| panic!("cannot click `{selector}`: {error}"))
+                None
+            },
+            || last.lock().unwrap().clone(),
+        )
+        .await
     }
 
     async fn click_at(&self, point: Point, count: i64) {

@@ -6054,7 +6054,8 @@ async fn the_json_list_works_without_javascript() {
     tester.get(&more).await;
     tester.reload().await;
     assert_eq!(card_keys(&tester).len(), 48);
-    let first = card_keys(&tester)[0].clone();
+    // The last card: a user no test adds or deletes, as the first is where the `<b>Quill</b>` another test adds sorts (#687).
+    let first = card_keys(&tester).last().expect("a card").clone();
     let html = tester.html().to_owned();
     let edit = html
         .split(&format!("e=users:entries:{first}.action-65646974-"))
