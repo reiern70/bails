@@ -386,6 +386,80 @@ impl RichTextServedFile {
     }
 }
 
+/// What a [scanner](RichTextUploadScanner) scans: an image, of the type its bytes say, or a file attached, of the
+/// format its name and type say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RichTextUploadKind {
+    /// An image.
+    Image(RichTextImageType),
+    /// A file attached.
+    Attachment(RichTextAttachmentFormat),
+}
+
+/// What a [scanner](RichTextUploadScanner) says of a file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RichTextScan {
+    /// The store may keep it.
+    Clean,
+    /// The store may not: the message telling the user why, in their language.
+    Refused(String),
+}
+
+/// Scans each image and file a user uploads into a rich text editor, checked already by its bytes, type, size and
+/// dimensions, before its store keeps it: an antivirus, or the application's own rules. A refusal is answered as the
+/// editor's own refusals are, its message shown to the user; a file the scanner could not scan is refused too.
+///
+/// ```
+/// use std::io;
+///
+/// use antilia_widgets::rich_text::{RichTextScan, RichTextUploadKind, RichTextUploadScanner};
+/// use bails::{Language, UploadedFile};
+///
+/// struct NoEicar;
+///
+/// impl RichTextUploadScanner for NoEicar {
+///     fn scan(&self, file: &UploadedFile, _kind: RichTextUploadKind, _language: &Language) -> io::Result<RichTextScan> {
+///         let found = file.bytes()?.windows(5).any(|window| window == b"EICAR");
+///         Ok(if found { RichTextScan::Refused("A virus.".to_owned()) } else { RichTextScan::Clean })
+///     }
+/// }
+/// ```
+pub trait RichTextUploadScanner: Send + Sync + 'static {
+    /// Scans `file`, of `kind`, uploaded by a user reading `language`. Its name and its type are the browser's, not
+    /// to be trusted.
+    fn scan(
+        &self,
+        file: &UploadedFile,
+        kind: RichTextUploadKind,
+        language: &bails::Language,
+    ) -> io::Result<RichTextScan>;
+}
+
+/// A [scanner](RichTextUploadScanner) of the options of an editor, the same as another when it is the same one.
+#[derive(Clone)]
+pub struct RichTextScanner(pub Arc<dyn RichTextUploadScanner>);
+
+impl RichTextScanner {
+    /// The scanner `scanner`.
+    pub fn new(scanner: impl RichTextUploadScanner) -> Self {
+        Self(Arc::new(scanner))
+    }
+}
+
+impl fmt::Debug for RichTextScanner {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("RichTextScanner")
+    }
+}
+
+impl PartialEq for RichTextScanner {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for RichTextScanner {}
+
 /// Keeps the images users upload into rich text editors, and tells the address each is served at, which the image of
 /// the text takes: in a folder, a database or a store of files, served by [the resource of the
 /// uploads](RichTextFilesExt::rich_text_files) or by the application's own. It deletes those the users took out of

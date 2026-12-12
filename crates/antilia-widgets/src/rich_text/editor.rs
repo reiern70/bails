@@ -12,7 +12,7 @@ use bails::markup::ElementKind;
 use bails::multipart::{Files, Multipart, MultipartLimits};
 use bails::{
     Answer, Arg, Args, BoxFuture, Component, Error, ErrorKind, Event, EventContext, Head, HtmlWriter, Lens, Markup,
-    Mode, PageContext, Params, RenderContext, ResourceBody, ResourceContext, Result, TrustedHtml,
+    Mode, PageContext, Params, RenderContext, ResourceBody, ResourceContext, Result, TrustedHtml, UploadedFile,
 };
 use http::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
@@ -23,7 +23,8 @@ use super::{
     CleaningReport, HtmlSanitizer, MOST_PROOFREAD_CHARACTERS, MOST_PROOFREAD_TEXTS, MOST_SUGGEST_QUERY,
     MOST_SUGGESTIONS, MarkdownPolicy, MarkdownSanitizer, RichTextAttachmentFormat, RichTextBackground, RichTextColor,
     RichTextExtension, RichTextFeature, RichTextFiles, RichTextFormat, RichTextImageDimensions, RichTextImageType,
-    RichTextPolicy, RichTextProofreader, RichTextSuggester, RichTextSuggestionInsert, RichTextUploads,
+    RichTextPolicy, RichTextProofreader, RichTextScan, RichTextScanner, RichTextSuggester, RichTextSuggestionInsert,
+    RichTextUploadKind, RichTextUploads,
 };
 use crate::resizable::{self, Bounds, RESIZE_EVENT};
 use crate::{ResizableSize, ResizeAxis, assets, modules, scrollbar};
@@ -512,6 +513,8 @@ pub struct RichTextUploadOptions {
     pub attachment_dialog: bool,
     /// When the files taken out of the text are deleted; as the images by default.
     pub attachment_deletion: Option<RichTextDeletion>,
+    /// What scans each image and file once checked, before its store keeps it; none by default.
+    pub scanner: Option<RichTextScanner>,
 }
 
 impl Default for RichTextUploadOptions {
@@ -530,6 +533,7 @@ impl Default for RichTextUploadOptions {
             attachment_max_count: None,
             attachment_dialog: false,
             attachment_deletion: None,
+            scanner: None,
         }
     }
 }
@@ -1467,6 +1471,35 @@ fn extension_event_name(name: &str) -> bool {
         && bytes.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b':'))
 }
 
+/// The most characters of the message of a scanner's refusal.
+const MOST_SCAN_MESSAGE: usize = 500;
+
+/// The refusal of an upload by the scanner of `limits`, if it has one: its message, or that the file could not be
+/// scanned.
+fn scanned(
+    limits: &RichTextUploadOptions,
+    file: &UploadedFile,
+    kind: RichTextUploadKind,
+    name: &str,
+    cx: &ResourceContext<'_>,
+) -> Result<Option<Answer>> {
+    let Some(scanner) = &limits.scanner else {
+        return Ok(None);
+    };
+    let said = match scanner.0.scan(file, kind, cx.language()) {
+        Ok(RichTextScan::Clean) => return Ok(None),
+        Ok(RichTextScan::Refused(said)) => said.chars().take(MOST_SCAN_MESSAGE).collect(),
+        Err(error) => {
+            tracing::warn!("a file uploaded into a rich text could not be scanned: {error}");
+            cx.text_with(
+                "antilia-rich-text-editor-upload-unscanned",
+                &Args::new().with("name", name),
+            )?
+        }
+    };
+    refused(said, StatusCode::UNPROCESSABLE_ENTITY).map(Some)
+}
+
 /// What an upload's resource answers a refusal with: its words, and its status.
 fn refused(said: String, status: StatusCode) -> Result<Answer> {
     Answer::json(&serde_json::json!({ "error": said })).map(|answer| answer.with_status(status))
@@ -1585,6 +1618,9 @@ where
                 return refused(said, StatusCode::PAYLOAD_TOO_LARGE);
             }
         }
+        if let Some(refusal) = scanned(limits, file, RichTextUploadKind::Image(kind), &name, cx)? {
+            return Ok(refusal);
+        }
         let url = store
             .store(file, kind)
             .map_err(|error| Error::internal("the store did not keep an image", error))?;
@@ -1622,6 +1658,9 @@ where
             )?;
             return refused(said, StatusCode::UNSUPPORTED_MEDIA_TYPE);
         };
+        if let Some(refusal) = scanned(limits, file, RichTextUploadKind::Attachment(format), &name, cx)? {
+            return Ok(refusal);
+        }
         let url = store
             .store(file, format)
             .map_err(|error| Error::internal("the store did not keep a file", error))?;

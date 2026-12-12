@@ -596,6 +596,7 @@ antilia-rich-text-editor-upload-done = Uploaded
 antilia-rich-text-editor-upload-failed = { $name } could not be uploaded.
 antilia-rich-text-editor-upload-too-large = { $name } is larger than { $size }.
 antilia-rich-text-editor-upload-type = { $name } is not an image of a type the editor takes: { $types }.
+antilia-rich-text-editor-upload-unscanned = { $name } could not be checked, so the editor does not take it.
 antilia-rich-text-editor-upload-too-many = { $count } images at most at a time: { $left } left out.
 antilia-rich-text-editor-upload-too-big = { $name } is { $size } pixels, larger than { $most }.
 antilia-rich-text-editor-attachment-type = { $name } is not a file of a type the editor takes: { $types }.
