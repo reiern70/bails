@@ -35,7 +35,6 @@ claims = { path = "../../examples/claims" }
 contacts = { path = "../../examples/contacts" }
 counter = { path = "../../examples/counter" }
 coupons = { path = "../../examples/coupons" }
-crud = { path = "../../examples/crud" }
 guestbook = { path = "../../examples/guestbook" }
 notes = { path = "../../examples/notes" }
 people = { path = "../../examples/people" }

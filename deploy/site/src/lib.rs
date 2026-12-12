@@ -1,14 +1,14 @@
-//! Bails' examples online (#175): one process that serves each example at a host of its own, `crud.bails.<domain>`,
+//! Bails' examples online (#175): one process that serves each example at a host of its own, `people.bails.<domain>`,
 //! and the showcase, whose home links them, at every other host, `bails.<domain>` (#505).
 //!
 //! A host per example, rather than a path, because a Bails application writes its URLs from the site's root (its
 //! assets and the client's paths under `/_bails/`, its cookies at `Path=/`): until it can run under a base path
 //! (#199), two applications cannot share one host. The site picks the example by the first label of the request's
-//! `Host`, so it runs the same on `crud.localhost:3000` as behind Caddy at `crud.bails.<domain>`.
+//! `Host`, so it runs the same on `people.localhost:3000` as behind Caddy at `people.bails.<domain>`.
 //!
 //! Each example is the application its crate builds, in [`Mode::Production`], with stores bounded for a server of
 //! little memory ([`Settings`]): its pages' states and its sessions in memory, reset at every start, and its secret
-//! made anew at every start, so the site needs no key. The guestbook, the CRUD example and the tasks keep what visitors
+//! made anew at every start, so the site needs no key. The guestbook, the showcase's CRUD demo and the tasks keep what visitors
 //! write: each visitor gets a copy of its own ([`visitors`]), so nothing one writes reaches another, and the copies are
 //! bounded too. The tasks push what a visitor does to the other pages open on the same list: each visitor's board has
 //! a topic of its own (#200), so a push reaches that visitor's pages alone. Each address gets a limited number of
@@ -32,7 +32,7 @@ use std::time::Duration;
 use antilia_widgets::upload::{DiskStore, Uploads};
 use axum::Router;
 use axum::extract::{Request, State};
-use axum::middleware::from_fn_with_state;
+use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use bails::state::{BackedStore, Backing, FileBacking, FileLimits, MemoryStoreLimits, Queued};
@@ -53,8 +53,7 @@ pub const SHOWCASE: &str = "showcase";
 
 /// The other examples the site serves, each at a host of its own and linked from the showcase's home (#505), by their
 /// hosts' first labels.
-pub const EXAMPLES: [&str; 13] = [
-    "crud",
+pub const EXAMPLES: [&str; 12] = [
     "people",
     "guestbook",
     "booking",
@@ -77,7 +76,7 @@ const REDIRECTED_PATH: usize = 2048;
 pub struct Settings {
     /// What each address may ask.
     pub allowance: Allowance,
-    /// Visitors whose copy of the data the guestbook, the CRUD example and the tasks keep, each.
+    /// Visitors whose copy of the data the guestbook, the showcase's CRUD demo and the tasks keep, each.
     pub visitors: usize,
     /// Visitors whose folder the album and the claims keep, each (#200); [`FORMS_WITH_FILES`] more folders, of
     /// visitors gone whose requests still run, may be there, and past those a new one keeps nothing.
@@ -158,7 +157,7 @@ pub const DEFAULT_DOMAIN: &str = "localhost:3000";
 /// How many entries each visitor's guestbook keeps.
 const GUESTBOOK_ENTRIES: usize = 50;
 
-/// How many pages of 4 KiB each visitor's database of the CRUD example may grow to: 512 KiB, some thousands of
+/// How many pages of 4 KiB each visitor's database of the showcase's CRUD demo may grow to: 512 KiB, some thousands of
 /// products; past it, SQLite refuses to add any.
 const CRUD_PAGES: u32 = 128;
 
@@ -418,26 +417,20 @@ pub async fn site_and_pages(settings: Settings) -> io::Result<(Router, Queued<Fi
         ),
     );
 
-    // The application's own products, which no request uses, as each brings its visitor's.
-    let unused = crud::product::products(crud::product::database_with(&[]).await);
+    // The showcase's own products, which no request to its CRUD demo uses, as each brings its visitor's.
+    let unused = showcase::product::products(showcase::product::database_with(&[]).await);
     let catalogues = Arc::new(Visitors::new(settings.visitors, Arc::clone(&limits), || async {
-        crud::product::products(crud_database().await)
+        showcase::product::products(crud_database().await)
     }));
-    hosts.insert(
-        "crud",
-        example(
-            Router::new()
-                .bails(bounded(crud::builder(Mode::Production, unused)))
-                .layer(from_fn_with_state(catalogues, visit::<crud::product::Products>)),
-        ),
-    );
 
     let sites = Arc::new(Sites {
         hosts,
         showcase: served(
-            Router::new().bails(bounded(
-                showcase::builder(Mode::Production).extension(SiteExamples(&EXAMPLES)),
-            )),
+            Router::new()
+                .bails(bounded(
+                    showcase::builder_with_products(Mode::Production, unused).extension(SiteExamples(&EXAMPLES)),
+                ))
+                .layer(from_fn_with_state(catalogues, visit_crud)),
             SHOWCASE_ROBOTS,
         ),
         domain: settings.index.domain().to_owned(),
@@ -473,10 +466,27 @@ fn write_pages(pages: &Queued<FileBacking>) -> io::Result<()> {
     Ok(())
 }
 
-/// A database of the CRUD example with its catalogue, which may grow to 128 pages of 4 KiB, some thousands of
+/// The path of the showcase's CRUD demo, whose page and events alone bring a visitor's products.
+pub const CRUD_PATH: &str = "/crud";
+
+/// Puts the visitor's products into a request for the showcase's CRUD demo, as [`visit`] does; the showcase's other
+/// pages make no visitor.
+async fn visit_crud(
+    visitors: State<Arc<Visitors<showcase::product::Products>>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if request.uri().path() == CRUD_PATH {
+        visit(visitors, request, next).await
+    } else {
+        next.run(request).await
+    }
+}
+
+/// A database of the showcase's CRUD demo with its catalogue, which may grow to 128 pages of 4 KiB, some thousands of
 /// products; past it, SQLite refuses to add any.
 pub async fn crud_database() -> sqlx::SqlitePool {
-    let pool = crud::product::database().await;
+    let pool = showcase::product::database().await;
     // The pool's one connection holds the database, so the pragma holds for as long as it.
     sqlx::query(&format!("PRAGMA max_page_count = {CRUD_PAGES}"))
         .execute(&pool)

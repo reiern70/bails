@@ -1,25 +1,13 @@
 <!DOCTYPE html>
 <html>
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
-<link rel="icon" href="/favicon-16.png" sizes="16x16" type="image/png">
-<link rel="icon" href="/icon-512.png" sizes="512x512" type="image/png">
-<link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<title><bails:message key="title">Products</bails:message></title>
+<bails:head>
+<link rel="stylesheet" bails:asset="css/CrudPage.css">
+</bails:head>
 </head>
 <body>
-<div bails:id="site_bar"></div>
-<header>
-<h1><bails:message key="title">Products</bails:message></h1>
-<nav bails:id="languages"><a href="#" bails:id="en" lang="en">English</a> ·
-<a href="#" bails:id="es" lang="es">Español</a> ·
-<a href="#" bails:id="fr" lang="fr">Français</a> ·
-<a href="#" bails:id="de" lang="de">Deutsch</a></nav>
-</header>
-<div bails:id="notifications"></div>
+<bails:extend layout="demo.html">
+<div class="crud-demo">
 <p bails:id="changes" class="changes" role="status"></p>
 <div bails:id="products">
   <table bails:id="columns">
@@ -39,6 +27,7 @@
       <input type="date" bails:id="added"></div>
   </div>
 </div>
-<footer><bails:message key="footer">An example of Bails: the products are kept in SQLite, in memory.</bails:message></footer>
+</div>
+</bails:extend>
 </body>
 </html>

@@ -1,6 +1,6 @@
 [package]
 name = "showcase"
-description = "A Bails example: every widget of antilia-widgets, page by page, as Advanced Widgets' own demo shows them, with a section of Bails' basics"
+description = "A Bails example: every widget of antilia-widgets, page by page, as Advanced Widgets' own demo shows them, the CRUD panel on products in SQLite, with a section of Bails' basics"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -17,6 +17,7 @@ path = "src/main.rs"
 [dependencies]
 bails.workspace = true
 antilia-widgets.workspace = true
+bails-sqlx = { path = "../../crates/bails-sqlx", features = ["sqlite"] }
 chrono.workspace = true
 flate2.workspace = true
 frameworks.workspace = true
