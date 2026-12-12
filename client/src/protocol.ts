@@ -187,6 +187,9 @@ export const TAB_STATE_META = 'bails-tab-state';
 /** The field of an event that holds the id of the tab it comes from (#576), the one the tab's storage keeps (#180). */
 export const TAB_FIELD = 'bails-tab';
 
+/** The attribute of a form's button whose submit the client leaves to the browser, which posts the page whole (#471). */
+export const PAGE_SUBMIT_ATTRIBUTE = 'data-bails-page-submit';
+
 /** The attribute of an element whose content a component draws itself: `data-bails-widget="<version>"`. */
 export const WIDGET_ATTRIBUTE = 'data-bails-widget';
 

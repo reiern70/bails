@@ -95,6 +95,10 @@ pub const TAB_STATE_META: &str = "bails-tab-state";
 /// tab's `sessionStorage` (#180), on a page with [`TAB_STATE_META`].
 pub const TAB_FIELD: &str = "bails-tab";
 
+/// The attribute of a form's button whose submit the JavaScript client leaves to the browser (#471), which posts the
+/// page whole: [`Button::posts_page`](crate::Button::posts_page).
+pub const PAGE_SUBMIT_ATTRIBUTE: &str = "data-bails-page-submit";
+
 /// The attribute of an element whose content a component draws itself in the browser (#23):
 /// `data-bails-widget="<version>"`. An update leaves the element alone while the version stays the same, and replaces it
 /// whole when the version changes; it never morphs it.

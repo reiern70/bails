@@ -8,6 +8,7 @@ import { SessionWatch } from './expiry.ts';
 import { morph, parse } from './morph.ts';
 import {
 	AJAX_ATTRIBUTE,
+	PAGE_SUBMIT_ATTRIBUTE,
 	AJAX_HEADER,
 	AWAY_META,
 	BASE_META,
@@ -820,7 +821,7 @@ export class Client {
 			this.#enter(event as KeyboardEvent);
 		}
 		const target = event.target;
-		if (!isElement(target) || event.defaultPrevented) {
+		if (!isElement(target) || event.defaultPrevented || postsPage(event)) {
 			return;
 		}
 		const attribute = EVENT_ATTRIBUTE_PREFIX + type;
@@ -2261,6 +2262,12 @@ function sourceOf(event: Event, target: Element, attribute: string): Element | n
 		return inner;
 	}
 	return target.closest(`[${attribute}]`);
+}
+
+/** Whether `event` is the submit of a button that posts the page whole (#471), which the browser makes. */
+function postsPage(event: Event): boolean {
+	const submitter = event.type === 'submit' ? (event as SubmitEvent).submitter : null;
+	return !!submitter?.hasAttribute(PAGE_SUBMIT_ATTRIBUTE);
 }
 
 /** Whether the element submits its form. */

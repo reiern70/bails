@@ -220,6 +220,28 @@ describe('events', () => {
 		]);
 	});
 
+	test('a button that posts the page leaves its submit to the browser, the others still go by Ajax (#471)', () => {
+		page(
+			'<form action="/p" method="post" data-bails-on-submit="/p?e=form.submit"><input name="name" value="Ana">' +
+				'<button name="post" data-bails-page-submit="">Post</button><button name="send">Send</button></form>'
+		);
+		const prevented: boolean[] = [];
+		const record = (event: Event): void => {
+			prevented.push(event.defaultPrevented);
+			event.preventDefault();
+		};
+		window.addEventListener('submit', record);
+
+		click('button[name="post"]');
+		expect(prevented).toEqual([false]);
+		expect(server.requests).toHaveLength(0);
+
+		click('button[name="send"]');
+		window.removeEventListener('submit', record);
+		expect(prevented).toEqual([false, true]);
+		expect(server.requests).toHaveLength(1);
+	});
+
 	/** A form with a form inside it, which renders as a `<div>` (#142); the outer form's button comes first. */
 	const NESTED =
 		'<form data-bails-on-submit="/p?e=outer.submit">' +
