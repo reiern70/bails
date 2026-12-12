@@ -1,0 +1,32 @@
+[package]
+name = "serverless-lambda"
+description = "A Bails example: an application served by AWS Lambda, without a long-lived process"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+# `src/main.rs` is the example `serverless-lambda`, run with `cargo run --example serverless-lambda`, not a binary of its own.
+autobins = false
+
+[[example]]
+name = "serverless-lambda"
+path = "src/main.rs"
+
+[dependencies]
+bails.workspace = true
+bytes.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+lambda_http.workspace = true
+serde.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+tower-service.workspace = true
+
+[dev-dependencies]
+form_urlencoded.workspace = true
+
+[lints]
+workspace = true

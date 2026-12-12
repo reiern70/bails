@@ -27,8 +27,8 @@ const OFF_SITE: [&str; 2] = ["lifecycle", "workshop"];
 
 /// The crates in `examples/` that are not applications: the favicon's files, the style sheets of the frameworks of
 /// CSS that the widgets' looks are made of (#223), the bar the site puts on top of every example (#222), and the
-/// application served by Hyper alone, which shows a server's setup rather than Bails (#678).
-const NOT_EXAMPLES: &[&str] = &["favicon", "frameworks", "plain-hyper", "site-bar"];
+/// applications served by Hyper alone (#678) and by AWS Lambda (#683), which show a server's setup rather than Bails.
+const NOT_EXAMPLES: &[&str] = &["favicon", "frameworks", "plain-hyper", "serverless-lambda", "site-bar"];
 
 fn examples() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples")
