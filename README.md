@@ -15,6 +15,9 @@ over plain HTTP, a headless tester, and no inline JavaScript, so pages work unde
 developers](docs/for-wicket-developers.md) maps each Wicket idea to Bails, and [Bails compared](docs/comparison.md)
 sets it beside Leptos, Dioxus, htmx, LiveView and Wicket, with where it is worse.
 
+The examples run online: <https://bails.antiliacode.com> is the showcase of the widgets, and links the other
+examples, each at a host of its own (<https://people.bails.antiliacode.com>, …).
+
 It is not a port of Wicket. It keeps the ideas that work well in Rust and drops the machinery that does not.
 
 Kept:
