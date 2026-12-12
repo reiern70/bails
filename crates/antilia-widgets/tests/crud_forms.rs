@@ -6,12 +6,12 @@
 use antilia_widgets::crud::{Columns, Crud, CrudState, EDIT_ACTION};
 use antilia_widgets::table::{ACTION_EVENT, Column, TableData};
 use antilia_widgets::{Notifications, WidgetTextsExt, WidgetsExt, fields};
-use bails::data::{InRequest, MemoryRecords};
+use bails::data::{Identifiable, InRequest, MemoryCrud};
 use bails::form::{FeedbackPanel, Length};
 use bails::table::TableTextsExt;
 use bails::{
-    App, Button, Component, Container, DataPage, FileField, Form, InState, Keyed, Label, Loaded, Mode, PageContext,
-    Result, TextField, Texts, UploadedFile, lens, template,
+    App, Button, Component, Container, DataPage, FileField, Form, InState, Label, Loaded, Mode, PageContext, Result,
+    TextField, Texts, UploadedFile, lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
@@ -27,17 +27,17 @@ struct Member {
     note: String,
 }
 
-impl Keyed for Member {
-    type Key = u64;
+impl Identifiable for Member {
+    type Id = u64;
 
-    fn key(&self) -> u64 {
-        self.id
+    fn id(&self) -> Option<u64> {
+        (self.id != 0).then_some(self.id)
     }
 }
 
 /// The club's records: Ana, without a photo, as number 1.
-fn store() -> MemoryRecords<Member> {
-    MemoryRecords::builder(|member: &mut Member, id| member.id = id)
+fn store() -> MemoryCrud<Member> {
+    MemoryCrud::builder(|member: &mut Member, id| member.id = id)
         .filter(|member: &Member, text: &String| member.name.contains(text.as_str()))
         .records([Member {
             id: 1,
@@ -47,7 +47,7 @@ fn store() -> MemoryRecords<Member> {
         .build()
 }
 
-const MEMBERS: InRequest<MemoryRecords<Member>> = InRequest::new();
+const MEMBERS: InRequest<MemoryCrud<Member>> = InRequest::new();
 
 #[template("templates/members.html")]
 struct MembersView;
@@ -115,7 +115,7 @@ impl DataPage for ClubPage {
     }
 }
 
-async fn club() -> (Tester, MemoryRecords<Member>) {
+async fn club() -> (Tester, MemoryCrud<Member>) {
     let texts = Texts::builder()
         .add("en", "name = Name")
         .widget_texts(&["en"])
@@ -140,7 +140,7 @@ async fn club() -> (Tester, MemoryRecords<Member>) {
 }
 
 /// The member with `id`, as the store has it.
-fn stored(store: &MemoryRecords<Member>, id: u64) -> Member {
+fn stored(store: &MemoryCrud<Member>, id: u64) -> Member {
     store
         .all()
         .into_iter()

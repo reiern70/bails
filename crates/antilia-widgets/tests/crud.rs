@@ -9,12 +9,12 @@
 use antilia_widgets::crud::{Changed, Columns, Crud, CrudState, DELETE_ACTION, EDIT_ACTION, NEW_ACTION};
 use antilia_widgets::table::{ACTION_EVENT, Column, ROWS_PER_PAGE_ACTION, Selection, TOP_CALL, TableData, link_event};
 use antilia_widgets::{Icon, Notifications, Placement, WidgetTextsExt, WidgetsExt, fields};
-use bails::data::{InRequest, MemoryRecords, Versioned};
+use bails::data::{Identifiable, InRequest, MemoryCrud, Versioned};
 use bails::form::ValidationError;
 use bails::table::TableTextsExt;
 use bails::{
-    App, Button, Component, ComponentExt, Container, DataPage, EventContext, Form, InState, Keyed, Label, Link, Loaded,
-    Mode, PageContext, Result, TextField, Texts, lens, template,
+    App, Button, Component, ComponentExt, Container, DataPage, EventContext, Form, InState, Label, Link, Loaded, Mode,
+    PageContext, Result, TextField, Texts, lens, template,
 };
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
@@ -31,11 +31,11 @@ struct Product {
     hidden: bool,
 }
 
-impl Keyed for Product {
-    type Key = u64;
+impl Identifiable for Product {
+    type Id = u64;
 
-    fn key(&self) -> u64 {
-        self.id
+    fn id(&self) -> Option<u64> {
+        (self.id != 0).then_some(self.id)
     }
 }
 
@@ -51,8 +51,8 @@ fn product(id: u64) -> Product {
 }
 
 /// The shop's records, which the application puts into the requests' extensions, as it would a database pool.
-fn store() -> MemoryRecords<Product> {
-    MemoryRecords::builder(|product: &mut Product, id| product.id = id)
+fn store() -> MemoryCrud<Product> {
+    MemoryCrud::builder(|product: &mut Product, id| product.id = id)
         .filter(|product: &Product, text: &String| product.name.to_lowercase().contains(&text.to_lowercase()))
         .sort("name", |a: &Product, b: &Product| a.name.cmp(&b.name))
         .sort("price", |a: &Product, b: &Product| a.price.cmp(&b.price))
@@ -62,7 +62,7 @@ fn store() -> MemoryRecords<Product> {
 }
 
 /// The records of the request's store, as the panel and the page hold them.
-const PRODUCTS: InRequest<MemoryRecords<Product>> = InRequest::new();
+const PRODUCTS: InRequest<MemoryCrud<Product>> = InRequest::new();
 
 // The page.
 
@@ -384,14 +384,14 @@ fn app() -> App {
 }
 
 /// A tester of the shop's page, with the client, and the store it shares with any other tester of it.
-async fn shop() -> (Tester, MemoryRecords<Product>) {
+async fn shop() -> (Tester, MemoryCrud<Product>) {
     let store = store();
     let tester = shop_of(&store).await;
     (tester, store)
 }
 
 /// Another browser on the same store.
-async fn shop_of(store: &MemoryRecords<Product>) -> Tester {
+async fn shop_of(store: &MemoryCrud<Product>) -> Tester {
     let mut tester = Tester::new(app()).with_extension(store.clone());
     tester.start::<ShopPage>(()).await;
     tester.assert_status(StatusCode::OK);
@@ -399,7 +399,7 @@ async fn shop_of(store: &MemoryRecords<Product>) -> Tester {
 }
 
 /// The record of the store with `id`, if there is one, with its version.
-fn stored(store: &MemoryRecords<Product>, id: u64) -> Option<Versioned<Product>> {
+fn stored(store: &MemoryCrud<Product>, id: u64) -> Option<Versioned<Product>> {
     store.all().into_iter().find(|versioned| versioned.record.id == id)
 }
 

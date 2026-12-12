@@ -83,17 +83,17 @@
 //! # Records
 //!
 //! A screen that creates, edits and deletes the rows it lists, as the CRUD panel of a widgets crate (#155), reads and
-//! writes [`Records`]: a provider that also gives one record with its version, inserts, and updates and deletes a
-//! record at the version it was read at, refusing to overwrite what was written since. Every one of its methods keeps
-//! to the records the user may see. [`MemoryRecords`] are held in memory, for tests and examples; `bails-sqlx` has
-//! records in a table of a SQL database.
+//! writes [`Identifiable`] records through a [`CrudProvider`]: a provider that also finds one record with its version,
+//! saves one, and deletes one at the version it was read at, refusing to overwrite what was written since. Every one of
+//! its methods keeps to the records the user may see. [`MemoryCrud`] holds them in memory, for tests and examples;
+//! `bails-sqlx` has records in a table of a SQL database.
 //!
 //! A page builds its components without a request, and records over a database hold its pool, which the application
 //! puts into the requests' extensions: [`InRequest`] stands for the provider or the records of each request.
 
+mod crud;
 mod in_request;
 mod memory;
-mod records;
 
 use std::fmt;
 use std::future::Future;
@@ -102,9 +102,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Keyed, PageContext, Result};
 
+pub use crud::{CrudProvider, IdOf, Identifiable, Saved, Versioned, Written};
 pub use in_request::InRequest;
-pub use memory::{MemoryRecords, MemoryRecordsBuilder};
-pub use records::{KeyOf, Records, Versioned, Written};
+pub use memory::{MemoryCrud, MemoryCrudBuilder};
 
 /// The rows of a table, read a page at a time, sorted and filtered: see the [module](self).
 ///

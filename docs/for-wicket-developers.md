@@ -72,7 +72,7 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | `AjaxDownloadBehavior` | `EventContext::download` with a `Download`, `ComponentExt::on_downloaded`, `on_download_failed` |
 | `ListView`, `RepeatingView` | `ListView` (rows by key), `RepeatingView` |
 | `DataTable`, `SortableDataProvider`, `FilterToolbar` | `bails::table::DataTable`, `DataProvider`, `Toolbar::Filters` |
-| A `DataTable` with a `ModalDialog` to create, edit and delete, wired by hand | `antilia_widgets::crud::Crud` over `Records` |
+| A `DataTable` with a `ModalDialog` to create, edit and delete, wired by hand | `antilia_widgets::crud::Crud` over a `CrudProvider` |
 | Advanced Widgets' `ThemeEditorPanel` | `antilia_widgets::theme_editor::ThemeEditor`, rendered on the server with no script, the theme in the page state |
 | `TabbedPanel`, `AjaxTabbedPanel` and its `ITab`s | `antilia_widgets::Tabs`, a panel per child of its element, the tab chosen in the state and the URL; `lazy()` for `AjaxTabbedPanel`'s panels rendered when chosen. A handler of the tab chosen, as `onAjaxUpdate`, is #285 |
 | `.properties` and `<wicket:message>` | Fluent `.ftl` bundles and `<bails:message>` |
@@ -1708,9 +1708,9 @@ add(new AjaxLink<Void>("new") {
 // or a confirmation, for its row; the version check is the application's.
 ```
 
-In Bails it is one panel of `antilia-widgets`, [`Crud`](crud.md), over [`Records`](../crates/bails/src/data/records.rs):
+In Bails it is one panel of `antilia-widgets`, [`Crud`](crud.md), over [`CrudProvider`](../crates/bails/src/data/crud.rs):
 a provider that also reads a record with its version and writes one at that version, in memory or in a table of
-SQLite or PostgreSQL (`bails-sqlx`'s `SqlRecords`). The page's HTML writes the columns and the form's fields, and the
+SQLite or PostgreSQL (`bails-sqlx`'s `SqlCrud`). The page's HTML writes the columns and the form's fields, and the
 panel the rest:
 
 ```rust

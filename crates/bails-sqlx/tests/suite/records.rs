@@ -4,8 +4,8 @@
 
 use std::sync::Arc;
 
-use bails::data::{Query, Records, Sort, Written};
-use bails::{Answer, App, BoxFuture, Error, ErrorKind, Keyed, Mode, PageContext, Resource, ResourceContext, Result};
+use bails::data::{CrudProvider, Identifiable, Query, Saved, Sort, Written};
+use bails::{Answer, App, BoxFuture, Error, ErrorKind, Mode, PageContext, Resource, ResourceContext, Result};
 use bails_test::Tester;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -19,11 +19,11 @@ pub struct Note {
     pub rank: i64,
 }
 
-impl Keyed for Note {
-    type Key = i64;
+impl Identifiable for Note {
+    type Id = i64;
 
-    fn key(&self) -> i64 {
-        self.id
+    fn id(&self) -> Option<i64> {
+        (self.id != 0).then_some(self.id)
     }
 }
 
@@ -65,7 +65,7 @@ pub trait Ops: Send + Sync {
     fn run<'a>(&'a self, op: &'a Op, cx: &'a PageContext<'a>) -> BoxFuture<'a, Result<Value>>;
 }
 
-impl<T: Records<Row = Note, Filter = String>> Ops for T {
+impl<T: CrudProvider<Row = Note, Filter = String>> Ops for T {
     fn run<'a>(&'a self, op: &'a Op, cx: &'a PageContext<'a>) -> BoxFuture<'a, Result<Value>> {
         Box::pin(async move {
             let note = Note {
@@ -74,6 +74,10 @@ impl<T: Records<Row = Note, Filter = String>> Ops for T {
                 rank: op.rank,
             };
             let written = |written: Written| json!(format!("{written:?}"));
+            let saved = |saved: Saved<i64>| match saved {
+                Saved::Inserted(id) => json!(id),
+                other => json!(format!("{other:?}")),
+            };
             Ok(match op.op.as_str() {
                 "count" => json!(self.count(&op.text, cx).await?),
                 "rows" => {
@@ -87,9 +91,9 @@ impl<T: Records<Row = Note, Filter = String>> Ops for T {
                     json!(rows.iter().map(|note| note.id).collect::<Vec<_>>())
                 }
                 "row" => json!(self.row(&op.key, cx).await?),
-                "get" => json!(self.get(&op.key, cx).await?),
-                "insert" => json!(self.insert(&note, cx).await?),
-                "update" => written(self.update(&op.key, op.version, &note, cx).await?),
+                "find" => json!(self.find(&op.key, cx).await?),
+                "insert" => saved(self.save(&Note { id: 0, ..note }, None, cx).await?),
+                "update" => saved(self.save(&note, Some(op.version), cx).await?),
                 "delete" => written(self.delete(&op.key, op.version, cx).await?),
                 other => return Err(Error::new(ErrorKind::BadRequest, format!("no operation `{other}`"))),
             })
@@ -185,10 +189,8 @@ pub async fn check(scoped: Arc<dyn Ops>, everyone: Arc<dyn Ops>) {
     let mut ana = tester(&scoped, Some(1));
     let mut bob = tester(&scoped, Some(2));
 
-    // Inserts, each with the key the database gives it, whatever key the record had.
-    let mut pear = insert("pear", 3);
-    pear.key = 42;
-    assert_eq!(run(&mut ana, pear).await, json!(1));
+    // Inserts, each with the id the database gives it.
+    assert_eq!(run(&mut ana, insert("pear", 3)).await, json!(1));
     assert_eq!(run(&mut ana, insert("apple", 1)).await, json!(2));
     assert_eq!(run(&mut ana, insert("plum", 2)).await, json!(3));
     assert_eq!(run(&mut ana, insert("Apple pie", 1)).await, json!(4));
@@ -230,14 +232,14 @@ pub async fn check(scoped: Arc<dyn Ops>, everyone: Arc<dyn Ops>) {
 
     // One record, with its version; another user's is not there.
     assert_eq!(
-        run(&mut ana, keyed("get", 2, 0)).await,
+        run(&mut ana, keyed("find", 2, 0)).await,
         json!({ "record": { "id": 2, "text": "apple", "rank": 1 }, "version": 1 })
     );
     assert_eq!(
         run(&mut ana, keyed("row", 2, 0)).await,
         json!({ "id": 2, "text": "apple", "rank": 1 })
     );
-    assert_eq!(run(&mut ana, keyed("get", 5, 0)).await, Value::Null);
+    assert_eq!(run(&mut ana, keyed("find", 5, 0)).await, Value::Null);
     assert_eq!(run(&mut ana, keyed("row", 5, 0)).await, Value::Null);
 
     // An update at the version read writes, keeps the key and changes the version; one at an older version writes
@@ -245,39 +247,39 @@ pub async fn check(scoped: Arc<dyn Ops>, everyone: Arc<dyn Ops>) {
     let mut apricot = keyed("update", 2, 1);
     apricot.text = "apricot".to_owned();
     apricot.rank = 7;
-    assert_eq!(run(&mut ana, apricot.clone()).await, json!("Done"));
+    assert_eq!(run(&mut ana, apricot.clone()).await, json!("Updated"));
     assert_eq!(
-        run(&mut ana, keyed("get", 2, 0)).await,
+        run(&mut ana, keyed("find", 2, 0)).await,
         json!({ "record": { "id": 2, "text": "apricot", "rank": 7 }, "version": 2 })
     );
     let mut stale = keyed("update", 2, 1);
     stale.text = "apple".to_owned();
-    assert_eq!(run(&mut ana, stale).await, json!("Changed"));
+    assert_eq!(run(&mut ana, stale).await, json!("Stale"));
     assert_eq!(run(&mut ana, keyed("delete", 2, 1)).await, json!("Changed"));
     assert_eq!(
-        run(&mut ana, keyed("get", 2, 0)).await,
+        run(&mut ana, keyed("find", 2, 0)).await,
         json!({ "record": { "id": 2, "text": "apricot", "rank": 7 }, "version": 2 })
     );
 
     // A delete at the version read deletes; then the record is gone, as one that never was.
     assert_eq!(run(&mut ana, keyed("delete", 2, 2)).await, json!("Done"));
-    assert_eq!(run(&mut ana, keyed("get", 2, 0)).await, Value::Null);
-    assert_eq!(run(&mut ana, keyed("update", 2, 2)).await, json!("Gone"));
+    assert_eq!(run(&mut ana, keyed("find", 2, 0)).await, Value::Null);
+    assert_eq!(run(&mut ana, keyed("update", 2, 2)).await, json!("Stale"));
     assert_eq!(run(&mut ana, keyed("delete", 2, 2)).await, json!("Gone"));
-    assert_eq!(run(&mut ana, keyed("update", 99, 1)).await, json!("Gone"));
+    assert_eq!(run(&mut ana, keyed("update", 99, 1)).await, json!("Stale"));
     assert_eq!(
         run(&mut ana, keyed("update", 1, u64::MAX)).await,
-        json!("Changed"),
+        json!("Stale"),
         "a version no record can have"
     );
 
     // Another user's record cannot be updated nor deleted, at its very version: the same answer as for none.
     let mut mine = keyed("update", 5, 1);
     mine.text = "mine now".to_owned();
-    assert_eq!(run(&mut ana, mine).await, json!("Gone"));
+    assert_eq!(run(&mut ana, mine).await, json!("Stale"));
     assert_eq!(run(&mut ana, keyed("delete", 5, 1)).await, json!("Gone"));
     assert_eq!(
-        run(&mut bob, keyed("get", 5, 0)).await,
+        run(&mut bob, keyed("find", 5, 0)).await,
         json!({ "record": { "id": 5, "text": "fig", "rank": 5 }, "version": 1 }),
         "nothing was written"
     );

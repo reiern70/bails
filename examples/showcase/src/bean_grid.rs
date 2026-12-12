@@ -150,7 +150,7 @@ impl BeanGrid {
         let name = name_of(&draft);
         let written = match self.editing {
             None => records.add(&draft).map(|id| (id, "grid-added")),
-            Some((id, version)) => match records.save(id, version, &draft) {
+            Some((id, version)) => match records.update(id, version, &draft) {
                 Written::Done => Some((id, "grid-saved")),
                 Written::Changed => {
                     cx.warning(text("grid-changed"));

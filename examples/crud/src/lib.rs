@@ -3,7 +3,7 @@
 //! one created and one edited in a dialog with the application's form, and one deleted after a question.
 //!
 //! The products are rows of a table of SQLite ([`product`]), read and written by `bails-sqlx`'s
-//! [`SqlRecords`](bails_sqlx::records::SqlRecords): each at the version it was read at, so that an edit does not
+//! [`SqlCrud`](bails_sqlx::records::SqlCrud): each at the version it was read at, so that an edit does not
 //! overwrite what another user saved since. The records hold the database's pool, which the application puts into
 //! every request's extensions; the page's components hold [`PRODUCTS`], an [`InRequest`] that finds them in each
 //! request.
