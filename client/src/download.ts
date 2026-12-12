@@ -16,6 +16,12 @@ export const COOKIE_POLL = 100;
  */
 export const COOKIE_WAIT = 65_000;
 
+/**
+ * How long a frame whose download came stays, in milliseconds (#704): its cookie can come before the browser has
+ * handed the answer to its downloads, and a frame removed before that saves nothing.
+ */
+export const FRAME_LINGER = 1_000;
+
 /** The name of a file saved without one. */
 export const DEFAULT_FILE_NAME = 'download';
 
@@ -86,10 +92,16 @@ export async function fetchDownload(environment: DownloadEnvironment, download: 
 			// Its source before it joins the page, so it adds no entry to the history.
 			frame.src = url;
 			document.body.append(frame);
+			let outcome: Outcome | undefined;
 			try {
-				return await cookieOutcome(document, key, signal);
+				outcome = await cookieOutcome(document, key, signal);
+				return outcome;
 			} finally {
-				frame.remove();
+				if (outcome?.ok) {
+					setTimeout(() => frame.remove(), FRAME_LINGER);
+				} else {
+					frame.remove();
+				}
 			}
 		}
 		case 'new-window': {

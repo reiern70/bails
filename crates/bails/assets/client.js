@@ -139,12 +139,12 @@ this.#receive(push,socket);}
 #end(){this.close();this.#ended=true;}
 #retry(failed=true){const wait=Math.min(LONGEST_WAIT,FIRST_WAIT*2**this.#failures);if(failed){this.#failures++;}
 const delay=wait/2+Math.random()*(wait/2);this.#timer=setTimeout(()=>{this.#timer=undefined;this.#connect();},delay);}}
-const COOKIE_POLL=100;const COOKIE_WAIT=65_000;const DEFAULT_FILE_NAME='download';function isDownloadUrl(url,base=''){return typeof url==='string'&&base!==null&&url.startsWith(`${base}${DOWNLOAD_PATH}?`);}
+const COOKIE_POLL=100;const COOKIE_WAIT=65_000;const FRAME_LINGER=1_000;const DEFAULT_FILE_NAME='download';function isDownloadUrl(url,base=''){return typeof url==='string'&&base!==null&&url.startsWith(`${base}${DOWNLOAD_PATH}?`);}
 async function fetchDownload(environment,download,signal){const url=download.url;const base=basePathOf(environment.window.document);if(base===null){throw new Error(`the page's ${BASE_META} is not a base path, so no download is fetched`);}
 if(!isDownloadUrl(url,base)){throw new Error(`the download's URL, ${JSON.stringify(url)}, is not under ${base}${DOWNLOAD_PATH}`);}
 const mode=download.mode??'blob';if(mode==='blob'){return fetchBlob(environment,url,signal);}
 const key=download.key;if(typeof key!=='string'||!/^[0-9a-f]{16}$/.test(key)){throw new Error(`the download in mode ${String(mode)} has no key for its cookie`);}
-const document=environment.window.document;switch(mode){case'frame':{const frame=document.createElement('iframe');frame.hidden=true;frame.style.display='none';frame.tabIndex=-1;frame.setAttribute('aria-hidden','true');frame.src=url;document.body.append(frame);try{return await cookieOutcome(document,key,signal);}finally{frame.remove();}}
+const document=environment.window.document;switch(mode){case'frame':{const frame=document.createElement('iframe');frame.hidden=true;frame.style.display='none';frame.tabIndex=-1;frame.setAttribute('aria-hidden','true');frame.src=url;document.body.append(frame);let outcome;try{outcome=await cookieOutcome(document,key,signal);return outcome;}finally{if(outcome?.ok){setTimeout(()=>frame.remove(),FRAME_LINGER);}else{frame.remove();}}}
 case'new-window':{const opened=environment.open?environment.open(url):openWindow(environment.window,url);if(!opened){return{ok:false,status:0,text:'the browser opened no window'};}
 const outcome=await cookieOutcome(document,key,signal);if(!outcome.ok){opened.close();}
 return outcome;}

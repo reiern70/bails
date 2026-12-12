@@ -115,7 +115,8 @@ async fn each_mode_saves_the_file_and_the_page_stays_and_hears_it() {
             ["/download/before", "/download/success"],
             "{link}"
         );
-        assert!(!tab.has("iframe").await, "{link}: the frame went");
+        // A frame stays a little after its download came, so the browser keeps the file (#704).
+        tab.wait_for("document.querySelector('iframe') === null").await;
         assert!(
             !tab.eval::<bool>("document.cookie.includes('bails-download-')").await,
             "{link}: the client took its cookie"
