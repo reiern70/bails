@@ -278,12 +278,19 @@ async fn a_product_saved_since_in_another_tab_is_not_overwritten_and_a_key_not_g
     browser.close().await;
 }
 
+/// Whether `path` is the style sheet of the showcase's veil over a page loading, which only the widgets' scripts lift:
+/// a browser without JavaScript reads its `<noscript>` sheet, which lifts it, but one whose scripts are blocked does
+/// not, so these tests answer it `404` as well.
+fn veil(path: &str) -> bool {
+    path.starts_with("/_bails/widgets/page-loading-veil-") && path.ends_with(".css")
+}
+
 /// `router`, whose widgets' scripts are answered `404`, as when they do not load: the client starts, Advanced Widgets
 /// does not.
 fn without_widgets(router: Router) -> Router {
     router.layer(from_fn(|request: Request, next: Next| async move {
         let path = request.uri().path();
-        if path.starts_with("/_bails/widgets/") && path.ends_with(".js") {
+        if (path.starts_with("/_bails/widgets/") && path.ends_with(".js")) || veil(path) {
             return StatusCode::NOT_FOUND.into_response();
         }
         let response: Response = next.run(request).await;
@@ -330,6 +337,9 @@ async fn with_the_widgets_scripts_blocked_the_table_works_by_its_links() {
 /// `router`, whose pages let no script run, as a browser without JavaScript: neither the client nor the widgets.
 fn without_scripts(router: Router) -> Router {
     router.layer(from_fn(|request: Request, next: Next| async move {
+        if veil(request.uri().path()) {
+            return StatusCode::NOT_FOUND.into_response();
+        }
         let mut response: Response = next.run(request).await;
         response
             .headers_mut()
