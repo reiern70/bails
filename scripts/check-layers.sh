@@ -6,7 +6,7 @@ set -eu
 
 cd "$(dirname "$0")/.."
 
-CORE="bails bails-template bails-macros bails-axum bails-test bails-sqlx bails-redis"
+CORE="bails bails-template bails-macros bails-axum bails-actix bails-test bails-sqlx bails-redis"
 failed=0
 
 for crate in $CORE; do

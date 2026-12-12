@@ -24,6 +24,10 @@ favicon = { path = "examples/favicon" }
 frameworks = { path = "examples/frameworks" }
 # The bar on top of every example the site serves, and the look a visitor chose for all of them (#222).
 site-bar = { path = "examples/site-bar" }
+# The actix-web adapter (#679): actix-web, and its WebSockets without actors.
+actix-http = { version = "3", default-features = false, features = ["ws"] }
+actix-web = { version = "4", default-features = false }
+actix-ws = "0.4"
 axum = "0.8"
 # A sanitizer of the rich text on another library, chosen by a feature of antilia-widgets (#422).
 ammonia = "4"
