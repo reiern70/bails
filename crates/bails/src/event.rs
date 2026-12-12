@@ -1030,6 +1030,14 @@ impl<'r> EventContext<'r> {
         self.session.page_key(instance)
     }
 
+    /// The full URL of `url` (#475), a path such as `url_of` and `url_of_resource` write, with the scheme, the host and
+    /// the port the browsers reach the application at, [`AppBuilder::public_origin`](crate::AppBuilder::public_origin)
+    /// or the request's: `https://example.com/files/countries.json`, as Wicket's `UrlRenderer.renderFullUrl`. A full
+    /// URL already, or anything that is no path, is given as it is; so is a path when the request has no host.
+    pub fn full_url(&self, url: &str) -> String {
+        crate::origin::full_url(&self.parts.extensions, url)
+    }
+
     /// The URL of resource `R` with `params` (#26), as [`App::url_of_resource`](crate::App::url_of_resource) gives it.
     ///
     /// An error of kind [`Internal`](crate::ErrorKind::Internal) when `R` is not mounted or `params` do not fit its

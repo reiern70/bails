@@ -73,6 +73,9 @@ use crate::app::PeerAddress;
 /// The request header `X-Forwarded-Proto`.
 const X_FORWARDED_PROTO: HeaderName = HeaderName::from_static("x-forwarded-proto");
 
+/// The request header `X-Forwarded-Host`.
+const X_FORWARDED_HOST: HeaderName = HeaderName::from_static("x-forwarded-host");
+
 /// The text of the answer to a request over plain HTTP that is not a `GET` or a `HEAD`.
 pub(crate) const REFUSED: &str = "Forbidden: this page is served over HTTPS only.\n";
 
@@ -154,6 +157,25 @@ impl Https {
             return false;
         };
         self.proxies.contains(&peer.ip().to_canonical()) && forwarded_https(request.headers())
+    }
+
+    /// The host and port a trusted proxy says the request came to (#475), from the last value of `X-Forwarded-Host`,
+    /// or of `Forwarded: host=` when there is none: `None` from a peer that is no trusted proxy, or without either.
+    pub(crate) fn forwarded_host<B>(&self, request: &Request<B>) -> Option<String> {
+        let PeerAddress(peer) = request.extensions().get::<PeerAddress>()?;
+        if !self.proxies.contains(&peer.ip().to_canonical()) {
+            return None;
+        }
+        let headers = request.headers();
+        if let Some(host) = last(headers, &X_FORWARDED_HOST)? {
+            return Some(host.to_owned());
+        }
+        last(headers, &FORWARDED)??.split(';').find_map(|pair| {
+            let (key, value) = pair.split_once('=')?;
+            key.trim()
+                .eq_ignore_ascii_case("host")
+                .then(|| value.trim().trim_matches('"').to_owned())
+        })
     }
 
     /// Whether `Strict-Transport-Security` may be sent: not to `localhost` nor a name under it.

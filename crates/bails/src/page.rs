@@ -1037,6 +1037,14 @@ impl<'r> PageContext<'r> {
         &self.parts.headers
     }
 
+    /// The full URL of `url` (#475), a path such as `url_of` and `url_of_resource` write, with the scheme, the host and
+    /// the port the browsers reach the application at, [`AppBuilder::public_origin`](crate::AppBuilder::public_origin)
+    /// or the request's: `https://example.com/files/countries.json`, as Wicket's `UrlRenderer.renderFullUrl`. A full
+    /// URL already, or anything that is no path, is given as it is; so is a path when the request has no host.
+    pub fn full_url(&self, url: &str) -> String {
+        crate::origin::full_url(&self.parts.extensions, url)
+    }
+
     /// A value the application put into the request's extensions, such as a database pool added with a `tower`
     /// layer; `None` when there is none of type `T`.
     pub fn extension<T: Send + Sync + 'static>(&self) -> Option<&'r T> {
