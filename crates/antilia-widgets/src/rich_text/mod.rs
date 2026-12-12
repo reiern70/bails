@@ -8,6 +8,7 @@ mod editor;
 mod extension;
 mod files;
 mod highlight;
+mod languagetool;
 mod markdown;
 mod view;
 mod writing;
@@ -32,6 +33,11 @@ pub use files::{
     RichTextStoredImage, RichTextUploadKind, RichTextUploadScanner, RichTextUploads,
 };
 pub use highlight::{HIGHLIGHTED_LANGUAGES, Piece as CodePiece, highlight as highlight_code, highlight_html};
+#[cfg(feature = "languagetool")]
+pub use languagetool::LanguageToolHttp;
+pub use languagetool::{
+    LANGUAGETOOL_PUBLIC_API, LanguageTool, LanguageToolClient, LanguageToolForm, LanguageToolProofreader,
+};
 pub use markdown::{CleanedMarkdown, MarkdownPolicy, MarkdownSanitizer};
 pub use view::RichTextView;
 pub use writing::{

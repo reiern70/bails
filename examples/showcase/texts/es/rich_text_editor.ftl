@@ -38,6 +38,6 @@ writing_case = Escritura: ortografía, menciones, completado
 spellcheck = Corrector del navegador
 text-language = Idioma del texto
 proofreading = Corrector
-writing-explanation = El navegador revisa la ortografía como suele, o no, en el idioma del texto. El corrector del servidor subraya lo que encuentra: haga clic en una palabra subrayada, o pulse Ctrl+. para la siguiente, para elegir una sustitución o ignorarla. Escriba @ y un nombre para mencionar a alguien, # y un tema, o el principio de una palabra y Ctrl+Espacio para los términos que la completan: el servidor responde cada lista mientras escribe.
+writing-explanation = El navegador revisa la ortografía como suele, o no, en el idioma del texto. El corrector del servidor subraya lo que encuentra: haga clic en una palabra subrayada, o pulse Ctrl+. para la siguiente, para elegir una sustitución o ignorarla. Escriba @ y un nombre para mencionar a alguien, # y un tema, o el principio de una palabra y Ctrl+Espacio para los términos que la completan: el servidor responde cada lista mientras escribe. Si la variable de entorno BAILS_LANGUAGETOOL da la dirección del /v2/check de un servidor de LanguageTool, un tercer corrector le pregunta.
 writing-label = Texto
 as-typed = El texto como lo muestra una página
