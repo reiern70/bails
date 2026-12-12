@@ -23,8 +23,9 @@ fn write(dir: &Crate, file: &str, source: &str) {
 
 #[test]
 fn each_application_has_a_topic_of_its_own() {
-    let one = LiveReload::new();
-    let other = LiveReload::new();
+    let texts = Shelf::new(Texts::default());
+    let one = LiveReload::new(&texts);
+    let other = LiveReload::new(&texts);
     assert!(one.topic.as_str().starts_with("bails-development:"), "{:?}", one.topic);
     assert_eq!(one.topic.as_str().len(), "bails-development:".len() + 16);
     assert_ne!(one.topic, other.topic);
@@ -47,7 +48,7 @@ fn a_file_of_the_texts_that_comes_changes_or_goes_is_a_change_once() {
     let dir = Crate::new();
     write(&dir, "en.ftl", "greeting = Hello\n");
     let texts = Shelf::new(Texts::builder().dir(&dir.dir).build().unwrap());
-    let live = LiveReload::new();
+    let live = LiveReload::new(&texts);
     let start = Instant::now();
     assert!(
         !changed(&live, &texts, step(start, 0)),
@@ -69,11 +70,23 @@ fn a_file_of_the_texts_that_comes_changes_or_goes_is_a_change_once() {
 }
 
 #[test]
+fn a_file_of_the_texts_that_a_request_read_again_before_the_first_look_is_a_change() {
+    let dir = Crate::new();
+    write(&dir, "en.ftl", "greeting = Hello\n");
+    let texts = Shelf::new(Texts::builder().dir(&dir.dir).build().unwrap());
+    let live = LiveReload::new(&texts);
+    write(&dir, "en.ftl", "greeting = Hi\n");
+    // A request, as the check of a page's connection, reads the texts again before the live reload looks (#514).
+    texts.current(Some(Duration::ZERO));
+    assert!(changed(&live, &texts, Instant::now()));
+}
+
+#[test]
 fn a_poll_interval_longer_than_100_ms_spaces_the_looks() {
     let dir = Crate::new();
     write(&dir, "en.ftl", "greeting = Hello\n");
     let texts = Shelf::new(Texts::builder().dir(&dir.dir).build().unwrap());
-    let live = LiveReload::new();
+    let live = LiveReload::new(&texts);
     let second = Duration::from_secs(1);
     let look = |at: Instant| live.looked_at(second, at, || (Vec::new(), texts.watched()));
     let start = Instant::now();
@@ -86,7 +99,7 @@ fn a_poll_interval_longer_than_100_ms_spaces_the_looks() {
 #[test]
 fn texts_without_a_directory_never_change() {
     let texts = Shelf::new(Texts::builder().add("en", "greeting = Hello\n").build().unwrap());
-    let live = LiveReload::new();
+    let live = LiveReload::new(&texts);
     assert!(!changed(&live, &texts, Instant::now()));
 }
 
@@ -100,12 +113,13 @@ fn a_file_of_a_template_or_an_asset_is_a_change_from_when_development_read_it() 
     let look = |live: &LiveReload, steps: u32| {
         live.looked_at(Duration::ZERO, step(start, steps), || (vec![(file, read)], None))
     };
-    let live = LiveReload::new();
+    let none = Shelf::new(Texts::default());
+    let live = LiveReload::new(&none);
     assert!(!look(&live, 0), "as development read it");
 
     // Changed before the live reload looked at it for the first time, but after development read it.
     write(&dir, "page.html", "<p>Hi</p>");
-    let other = LiveReload::new();
+    let other = LiveReload::new(&none);
     assert!(look(&other, 0));
     assert!(!look(&other, 1), "a change is told once");
 

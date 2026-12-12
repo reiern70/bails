@@ -53,12 +53,17 @@ struct Watch {
 }
 
 impl LiveReload {
-    /// A live reload whose topic's random part comes from the operating system, as the session ids'.
-    pub(crate) fn new() -> Self {
+    /// A live reload whose topic's random part comes from the operating system, as the session ids'. The files of
+    /// `texts`' directories are taken as the texts were read, so a change that a request reads before the first look
+    /// is still a change (#514).
+    pub(crate) fn new(texts: &Shelf) -> Self {
         let random = crate::state::random_bytes::<8>();
         Self {
             topic: Topic::new(format!("bails-development:{}", crate::state::hex(&random))),
-            watch: Mutex::default(),
+            watch: Mutex::new(Watch {
+                texts: texts.watched().map(|(_, seen)| seen),
+                ..Watch::default()
+            }),
         }
     }
 

@@ -1828,6 +1828,8 @@ impl AppBuilder {
                 })));
             page
         });
+        let texts = Shelf::new(self.texts);
+        let live_reload = (self.mode == Mode::Development && self.live_reload).then(|| LiveReload::new(&texts));
         let app = App {
             inner: Arc::new(Inner {
                 session_end,
@@ -1840,7 +1842,7 @@ impl AppBuilder {
                 mode: self.mode,
                 development: development::Guard::new(self.mode == Mode::Development, self.development_from_anywhere),
                 poll_interval: self.poll_interval,
-                live_reload: (self.mode == Mode::Development && self.live_reload).then(LiveReload::new),
+                live_reload,
                 debug,
                 secret,
                 state_ttl: self.state_ttl,
@@ -1866,7 +1868,7 @@ impl AppBuilder {
                 duplicate_tabs,
                 state_per_tab: self.state_per_tab,
                 veil: self.veil,
-                texts: Shelf::new(self.texts),
+                texts,
                 assets: self.assets,
                 extensions: self.extensions,
                 file_parts: self.file_parts,
