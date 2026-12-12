@@ -29,6 +29,8 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
+      - name: The lock is up to date
+        run: cargo metadata --locked --format-version 1 > /dev/null
       # The benchmark (bench/) is a workspace of its own, not built here; its lock must still follow the crates' (#221).
       - name: The benchmark's lock is up to date
         run: cargo metadata --locked --format-version 1 --manifest-path bench/Cargo.toml > /dev/null
