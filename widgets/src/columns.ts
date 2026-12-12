@@ -22,6 +22,12 @@ const MOVER = 'button.antilia-col-mover';
 /** The edge that resizes a column. */
 const RESIZER = '.antilia-col-resizer';
 
+/** The class of the empty cell that ends each row. */
+const FILLER = 'ant-data-table-filler';
+
+/** The narrowest the empty cell that ends each row gets, in pixels, as the server's 48px. */
+const FILLER_LEAST = 48;
+
 /** The attribute of a header cell naming its column. */
 const COLUMN_ID = 'data-dt-column-id';
 
@@ -394,22 +400,48 @@ function colgroupOf(table: HTMLTableElement, count: number): Element {
 	return colgroup;
 }
 
-/** Gives the table's columns `widths`, the table as wide as them but when it keeps its width. */
+/** The room the borders between and around `count` columns take across the table, in pixels. */
+function spacingOf(table: HTMLTableElement, count: number): number {
+	const style = table.ownerDocument.defaultView?.getComputedStyle(table);
+	if (!style || style.borderCollapse === 'collapse') {
+		return 0;
+	}
+	return (parseFloat(style.borderSpacing) || 0) * (count + 1);
+}
+
+/** Whether the table's last header cell is the empty one that ends each row. */
+function endsWithFiller(table: HTMLTableElement): boolean {
+	return headerCells(table).at(-1)?.classList.contains(FILLER) ?? false;
+}
+
+/**
+ * Gives the table's columns `widths`, the table as wide as them but when it keeps its width. A table as wide as its
+ * parent whose columns stretch it stays at least that wide: its empty last column takes what the others leave.
+ */
 function apply(table: HTMLTableElement, widths: number[]): void {
 	const cols = Array.from(colgroupOf(table, widths.length).children) as HTMLElement[];
 	if (cols.length !== widths.length) {
 		return;
 	}
+	const filling = table.hasAttribute(FILL) && !fits(table) && endsWithFiller(table);
 	cols.forEach((col, index) => {
+		if (filling && index === cols.length - 1) {
+			col.removeAttribute(WIDTH);
+			col.style.removeProperty('width');
+			return;
+		}
 		const width = `${Math.round(widths[index])}px`;
 		col.setAttribute(WIDTH, width);
 		col.style.width = width;
 	});
 	table.style.tableLayout = 'fixed';
-	if (!fits(table)) {
+	if (!fits(table) && !filling) {
 		table.removeAttribute(FILL);
 	}
-	if (!table.hasAttribute(FILL)) {
+	if (filling) {
+		const others = widths.slice(0, -1).reduce((sum, width) => sum + width, 0);
+		table.style.width = `max(100%, ${Math.round(others + FILLER_LEAST + spacingOf(table, widths.length))}px)`;
+	} else if (!table.hasAttribute(FILL)) {
 		table.style.width = `${Math.round(widths.reduce((sum, width) => sum + width, 0))}px`;
 	}
 	labelled(table);

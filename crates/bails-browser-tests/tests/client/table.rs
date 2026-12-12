@@ -592,21 +592,48 @@ impl DataPage for ResizedPage {
     }
 
     fn build(_page: &Loaded<Shown, Shows>) -> Box<dyn Component<Loaded<Shown, Shows>>> {
-        Box::new(TableContractView {
-            people: AntiliaTable::new(InState(lens!(Shown => people)), |page: &Loaded<Shown, Shows>| {
-                &page.data().people
-            })
-            .page_links(0)
-            .column_chooser()
-            .resizable_columns(Some(Resizing::Stretch))
-            .columns(table_contract_view::People {
-                name: Column::new(fields!(Person: name)).hideable(),
-                id: Column::new(fields!(Person: id)).header("number").hideable(),
-                greet: Column::new(fields!(Person: name)),
-            })
-            .action("greet", |_: &mut Loaded<Shown, Shows>, _: &Person, _| {}),
-        })
+        resized_table(false)
     }
+}
+
+/// [`ResizedPage`]'s table as wide as its parent (#762).
+struct FilledPage;
+
+impl DataPage for FilledPage {
+    type Params = ();
+    type State = Shown;
+    type Data = Shows;
+
+    async fn init(params: (), cx: &PageContext<'_>) -> bails::Result<Shown> {
+        ContractPage::init(params, cx).await
+    }
+
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> bails::Result<Shows> {
+        ContractPage::load(shown, cx).await
+    }
+
+    fn build(_page: &Loaded<Shown, Shows>) -> Box<dyn Component<Loaded<Shown, Shows>>> {
+        resized_table(true)
+    }
+}
+
+/// The contract's table with columns that stretch it, as wide as its parent when `fill`.
+fn resized_table(fill: bool) -> Box<dyn Component<Loaded<Shown, Shows>>> {
+    Box::new(TableContractView {
+        people: AntiliaTable::new(InState(lens!(Shown => people)), |page: &Loaded<Shown, Shows>| {
+            &page.data().people
+        })
+        .page_links(0)
+        .column_chooser()
+        .full_width(fill)
+        .resizable_columns(Some(Resizing::Stretch))
+        .columns(table_contract_view::People {
+            name: Column::new(fields!(Person: name)).hideable(),
+            id: Column::new(fields!(Person: id)).header("number").hideable(),
+            greet: Column::new(fields!(Person: name)),
+        })
+        .action("greet", |_: &mut Loaded<Shown, Shows>, _: &Person, _| {}),
+    })
 }
 
 /// The JavaScript expression of the widths the table's `colgroup` sets, by comma.
@@ -639,6 +666,10 @@ async fn choose(tab: &Tab, id: &str) {
 }
 
 async fn resized_page() -> (bails_browser_tests::Server, Browser, Tab) {
+    page_of::<ResizedPage>().await
+}
+
+async fn page_of<P: DataPage + 'static>() -> (bails_browser_tests::Server, Browser, Tab) {
     let texts = Texts::builder()
         .add("en", TEXTS)
         .widget_texts(&["en"])
@@ -646,7 +677,7 @@ async fn resized_page() -> (bails_browser_tests::Server, Browser, Tab) {
         .build()
         .expect("the texts read");
     let app = App::builder()
-        .mount::<ResizedPage>("/people")
+        .mount::<P>("/people")
         .texts(texts)
         .widgets()
         .mode(Mode::Development)
@@ -701,6 +732,55 @@ async fn widths_the_keys_gave_go_before_a_call_that_draws_the_table_again() {
         .await;
     tab.wait_for(&format!("Math.abs({} - {widened}) < 1.5", width("name")))
         .await;
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_table_as_wide_as_its_parent_keeps_that_width_its_empty_last_column_taking_the_rest() {
+    let (_server, browser, tab) = page_of::<FilledPage>().await;
+    const TABLE: &str = "document.querySelector('#bails-people')";
+    let gap = format!("{TABLE}.parentElement.clientWidth - {TABLE}.getBoundingClientRect().width");
+    let filler = format!("{TABLE}.querySelector('th.ant-data-table-filler').getBoundingClientRect().width");
+    let before = tab.eval::<f64>(&filler).await;
+    tab.run("document.querySelector('#bails-people th[data-dt-column-id=\"name\"] .antilia-col-resizer').focus()")
+        .await;
+    for _ in 0..3 {
+        tab.press("ArrowLeft").await;
+    }
+    tab.wait_for(&format!("{filler} > {before} + 20")).await;
+    assert!(
+        tab.eval::<f64>(&gap).await.abs() < 1.5,
+        "the table is as wide as its parent"
+    );
+
+    tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+    tab.run("location.reload()").await;
+    tab.wait_for("window.Bails !== undefined && document.querySelector('#bails-people > colgroup') !== null")
+        .await;
+    tab.wait_for(&format!("{filler} > {before} + 20")).await;
+    assert!(
+        tab.eval::<f64>(&gap).await.abs() < 1.5,
+        "the table drawn again is as wide as its parent"
+    );
+
+    // Wider than its parent, the empty column keeps its own width.
+    tab.run("document.querySelector('#bails-people th[data-dt-column-id=\"name\"] .antilia-col-resizer').focus()")
+        .await;
+    for _ in 0..150 {
+        tab.press("ArrowRight").await;
+    }
+    tab.wait_for(&format!("{gap} < -10")).await;
+    let kept = tab.eval::<f64>(&filler).await;
+    assert!(kept >= 47.5, "the empty column keeps its width: {kept}");
+
+    tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+    tab.run("location.reload()").await;
+    tab.wait_for("window.Bails !== undefined && document.querySelector('#bails-people > colgroup') !== null")
+        .await;
+    tab.wait_for(&format!("{gap} < -10")).await;
+    let kept = tab.eval::<f64>(&filler).await;
+    assert!(kept >= 47.5, "the empty column drawn again keeps its width: {kept}");
     browser.close().await;
 }
 

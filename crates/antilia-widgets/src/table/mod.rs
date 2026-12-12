@@ -1649,14 +1649,22 @@ where
                 percent(&pixels.iter().map(|pixels| f64::from(*pixels)).collect::<Vec<_>>()),
                 true,
             ),
-            Some(pixels) => (pixels.iter().map(|pixels| Some(format!("{pixels}px"))).collect(), false),
+            // Stretched, a table as wide as its parent stays so, its empty last column taking what the others leave (#762).
+            Some(pixels) => (
+                pixels.iter().map(|pixels| Some(format!("{pixels}px"))).collect(),
+                fill && self.has_filler(cells),
+            ),
             None if shared => (percent(&shares), fill),
             None => (vec![None; ids.len()], fill),
         };
         let sized = widths.iter().any(Option::is_some);
         if self.has_filler(cells) {
-            let pixels = pixels && !fill;
-            widths.push(Some(if pixels { FILLER_PIXELS } else { FILLER_WIDTH }.to_owned()));
+            let stretched = pixels && self.arranging.resizing == Some(Resizing::Stretch);
+            widths.push(match (stretched, pixels && !fill) {
+                (true, false) => None,
+                (_, true) => Some(FILLER_PIXELS.to_owned()),
+                (false, false) => Some(FILLER_WIDTH.to_owned()),
+            });
         }
         let mut chooser = Vec::new();
         if self.arranging.chooser {
