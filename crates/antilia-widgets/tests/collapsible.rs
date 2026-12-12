@@ -137,6 +137,11 @@ async fn a_remembering_panel_takes_the_toggles_the_browser_reports() {
     let remembered = written(&tester, "remembered");
     assert!(remembered.contains(r#"data-antilia-expanded="false""#), "{remembered}");
     assert!(remembered.contains("data-bails-on-toggle="), "{remembered}");
+    // The toggles leave the page neither busy nor veiled (#487).
+    assert!(
+        remembered.contains(r#"data-bails-ajax="{&quot;toggle&quot;:{&quot;nv&quot;:true}}""#),
+        "{remembered}"
+    );
 
     tester.fire_with("outer:inner", "toggle", &[("open", "true")]).await;
     tester.assert_text("outer:inner:toggles", "1");

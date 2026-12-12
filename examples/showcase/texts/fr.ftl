@@ -442,6 +442,9 @@ dialog-close = Fermer
 
 # La démo des doubles envois.
 double-hint = Émettre une facture prend une seconde au serveur, vérifier un montant un peu moins. Double-cliquez sur « Émettre la facture », appuyez deux fois sur Entrée dessus, ou changez le montant et cliquez aussitôt sur le bouton : chaque fois une seule facture est émise.
+double-veil = Voiler la page pendant une requête
+double-veil-on = oui
+double-veil-off = non
 double-customer = Client
 double-customer-sample = Acme SARL
 double-amount = Montant

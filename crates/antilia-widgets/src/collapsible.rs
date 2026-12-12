@@ -118,6 +118,8 @@ where
         let remembered = self.remember && cx.is_enabled();
         if remembered {
             let url = cx.event_url(TOGGLE_EVENT);
+            // The user goes on while the server hears of a toggle: the page is neither busy nor veiled (#487).
+            cx.set_ajax_attributes(TOGGLE_EVENT, bails::ajax::AjaxAttributes::new().no_veil());
             cx.set_attribute(format!("{}{TOGGLE_EVENT}", bails::ajax::EVENT_ATTRIBUTE_PREFIX), &url);
         }
         cx.open_tag(markup);

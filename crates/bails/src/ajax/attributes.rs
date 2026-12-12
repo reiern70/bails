@@ -64,6 +64,9 @@ pub struct AjaxAttributes {
     /// The id of the element that shows the calls wait or are on their way, in place of the page's veil. See
     /// [`indicator`](Self::indicator).
     pub indicator: Option<String>,
+    /// Whether the calls leave the page as it is while they wait or are on their way: neither busy nor veiled. See
+    /// [`no_veil`](Self::no_veil).
+    pub no_veil: bool,
 }
 
 impl AjaxAttributes {
@@ -239,6 +242,14 @@ impl AjaxAttributes {
         self
     }
 
+    /// The calls leave the page as it is while they wait or are on their way (#487): the client neither marks it busy
+    /// nor shows the page's veil, or a region's, as the user goes on, as for a panel that tells the server it was
+    /// expanded. As Wicket's `PageVeilBehavior.noVeil`.
+    pub fn no_veil(mut self) -> Self {
+        self.no_veil = true;
+        self
+    }
+
     /// `other`'s attributes over these: each that `other` sets wins; its parameters and functions come after these.
     pub(crate) fn merge(&mut self, other: &AjaxAttributes) {
         if other.channel.is_some() {
@@ -267,12 +278,13 @@ impl AjaxAttributes {
         if other.indicator.is_some() {
             self.indicator.clone_from(&other.indicator);
         }
+        self.no_veil |= other.no_veil;
     }
 }
 
 impl Serialize for AjaxAttributes {
     /// The short names of the client's `attrs`, after Wicket's: `ch`, `tr`, `pd`, `sp`, `rt`, `sel`, `ep` (a list of
-    /// pairs of a name and a value), `dep`, `f` and `i`; an attribute at the client's default is left out.
+    /// pairs of a name and a value), `dep`, `f`, `i` and `nv`; an attribute at the client's default is left out.
     fn serialize<Z: Serializer>(&self, serializer: Z) -> Result<Z::Ok, Z::Error> {
         let mut map = serializer.serialize_map(None)?;
         if let Some(channel) = &self.channel {
@@ -304,6 +316,9 @@ impl Serialize for AjaxAttributes {
         }
         if let Some(indicator) = &self.indicator {
             map.serialize_entry("i", indicator)?;
+        }
+        if self.no_veil {
+            map.serialize_entry("nv", &true)?;
         }
         map.end()
     }
@@ -655,6 +670,15 @@ mod tests {
     #[should_panic(expected = "no function's name")]
     fn a_function_needs_a_name() {
         let _ = AjaxAttributes::new().dynamic_params("a b");
+    }
+
+    #[test]
+    fn no_veil_is_written_and_merged() {
+        let mut attributes = AjaxAttributes::new();
+        attributes.merge(&AjaxAttributes::new().no_veil());
+        assert!(attributes.no_veil);
+        assert_eq!(serde_json::to_string(&attributes).unwrap(), r#"{"nv":true}"#);
+        assert_eq!(serde_json::to_string(&AjaxAttributes::new()).unwrap(), "{}");
     }
 
     #[test]

@@ -1385,6 +1385,60 @@ describe('errors and the veil', () => {
 		expect(document.querySelector('.bails-veil')).toBeNull();
 	});
 
+	test("the page's veil shows after the delay its meta element says (#462)", async () => {
+		page(COUNTER);
+		document.head.insertAdjacentHTML('beforeend', '<meta name="bails-veil" content="1000">');
+
+		click('#bails-increment');
+		await vi.advanceTimersByTimeAsync(999);
+		expect(document.querySelector('.bails-veil')).toBeNull();
+		await vi.advanceTimersByTimeAsync(1);
+		expect(document.querySelector('.bails-veil')).not.toBeNull();
+	});
+
+	test('a page whose meta element says none is busy but never veiled (#462)', async () => {
+		page(COUNTER);
+		document.head.insertAdjacentHTML('beforeend', '<meta name="bails-veil" content="none">');
+
+		click('#bails-increment');
+		expect(document.documentElement.classList.contains('bails-busy')).toBe(true);
+		await vi.advanceTimersByTimeAsync(10_000);
+		expect(document.querySelector('.bails-veil')).toBeNull();
+	});
+
+	test("a script's veilDelay wins over the page's (#462)", async () => {
+		page(COUNTER);
+		document.head.insertAdjacentHTML('beforeend', '<meta name="bails-veil" content="none">');
+		client.configure({ veilDelay: 50 });
+
+		click('#bails-increment');
+		await vi.advanceTimersByTimeAsync(50);
+		expect(document.querySelector('.bails-veil')).not.toBeNull();
+	});
+
+	test('a meta element that is no delay is left aside (#462)', async () => {
+		page(COUNTER);
+		document.head.insertAdjacentHTML('beforeend', '<meta name="bails-veil" content="-5">');
+
+		click('#bails-increment');
+		await vi.advanceTimersByTimeAsync(299);
+		expect(document.querySelector('.bails-veil')).toBeNull();
+		await vi.advanceTimersByTimeAsync(1);
+		expect(document.querySelector('.bails-veil')).not.toBeNull();
+	});
+
+	test('the calls whose attributes say nv neither mark the page busy nor veil it (#487)', async () => {
+		page(COUNTER);
+		document.querySelector('#bails-increment')!.setAttribute('data-bails-ajax', '{"click":{"nv":true}}');
+
+		click('#bails-increment');
+		expect(server.requests).toHaveLength(1);
+		expect(document.documentElement.classList.contains('bails-busy')).toBe(false);
+		await vi.advanceTimersByTimeAsync(10_000);
+		expect(document.querySelector('.bails-veil')).toBeNull();
+		expect(document.querySelector('.bails-local-veil')).toBeNull();
+	});
+
 	test('a quick answer shows no veil', async () => {
 		page(COUNTER);
 		client.configure({ veilDelay: 50 });

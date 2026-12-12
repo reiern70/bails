@@ -442,6 +442,9 @@ dialog-close = Close
 
 # The Double submits demo.
 double-hint = Issuing an invoice takes the server a second, checking an amount a little less. Double-click «Issue invoice», press Enter twice on it, or change the amount and click the button at once: each issues one invoice.
+double-veil = Veil the page while a request runs
+double-veil-on = on
+double-veil-off = off
 double-customer = Customer
 double-customer-sample = Acme Ltd.
 double-amount = Amount

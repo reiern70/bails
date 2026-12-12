@@ -9,6 +9,7 @@
 <bails:extend layout="demo.html">
 <div class="double-submit-demo">
 <p class="double-submit-demo__hint"><bails:message key="double-hint">Issuing an invoice takes the server a second.</bails:message></p>
+<p class="double-submit-demo__veil"><a href="#" bails:id="veiling"><bails:message key="double-veil">Veil the page while a request runs</bails:message>: <span bails:id="switch">on</span></a></p>
 <form bails:id="form" class="double-submit-demo__form">
 <div class="double-submit-demo__field"><label for="invoice-customer"><bails:message key="double-customer">Customer</bails:message></label> <input type="text" id="invoice-customer" bails:id="customer"></div>
 <div class="double-submit-demo__field"><label for="invoice-amount"><bails:message key="double-amount">Amount</bails:message></label> <input type="text" inputmode="decimal" id="invoice-amount" bails:id="amount"> <span bails:id="total" class="double-submit-demo__total">145.20 with VAT</span></div>

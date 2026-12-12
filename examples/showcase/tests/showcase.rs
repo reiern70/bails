@@ -892,6 +892,21 @@ async fn an_invoice_is_issued_once_however_it_is_sent() {
 }
 
 #[tokio::test]
+async fn the_double_submits_page_loads_anew_without_its_veil_and_with_it_again() {
+    let mut tester = showcase();
+    tester.start::<DoubleSubmitPage>(()).await;
+    tester.assert_text("veiling:switch", "on").assert_not_contains("bails-veil");
+
+    tester.click("veiling").await;
+    tester
+        .assert_text("veiling:switch", "off")
+        .assert_contains("<meta name=\"bails-veil\" content=\"none\">");
+
+    tester.click("veiling").await;
+    tester.assert_text("veiling:switch", "on").assert_not_contains("bails-veil");
+}
+
+#[tokio::test]
 async fn the_tabs_keep_the_tab_chosen_in_the_address_and_redraw_in_the_design_chosen() {
     let mut tester = showcase();
     tester.start::<TabsPage>(showcase::Chosen::default()).await;

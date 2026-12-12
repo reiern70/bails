@@ -43,6 +43,7 @@ import {
 	STATUS_FIELD,
 	TAB_FIELD,
 	TAB_STATE_META,
+	VEIL_META,
 	TEXT_FIELD,
 	TIMER_ATTRIBUTE,
 	TIMER_EVENT,
@@ -262,6 +263,8 @@ export interface Attributes {
 	readonly dep?: string[];
 	/** The id of the element that shows it waits or is on its way (#186), in place of the veil. */
 	readonly i?: string;
+	/** Whether it neither marks the page busy nor shows a veil (#487). */
+	readonly nv?: boolean;
 }
 
 /**
@@ -418,14 +421,16 @@ export class Client {
 	#wrongBase = false;
 	/** What sends the page where the server says once its session ended on its own (#577). */
 	readonly #session: SessionWatch;
+	/** Whether a script configured the `veilDelay`, which wins over the page's (#462). */
+	#veilConfigured = false;
 
 	constructor(environment: Environment) {
 		this.#environment = environment;
 		this.#nonce = environment.nonce ?? '';
 		this.#document = environment.window.document;
-		this.#busy = new Busy(this.#document, () => this.options.veilDelay);
+		this.#busy = new Busy(this.#document, () => this.#veilDelay());
 		this.#indicators = new Indicators(this.#document);
-		this.#localVeils = new LocalVeils(this.#document, () => this.options.veilDelay);
+		this.#localVeils = new LocalVeils(this.#document, () => this.#veilDelay());
 		this.#session = new SessionWatch(
 			environment.window,
 			(url, init) => environment.fetch(url, init),
@@ -768,11 +773,29 @@ export class Client {
 		this.#parameters.set(name, fn);
 	}
 
+	/**
+	 * The milliseconds before the veil shows (#462): the `veilDelay` a script configured, else the page's
+	 * {@link VEIL_META}, `none` for never, else the option's default.
+	 */
+	#veilDelay(): number {
+		if (!this.#veilConfigured) {
+			const content = meta(this.#document, VEIL_META);
+			if (content === 'none') {
+				return Number.POSITIVE_INFINITY;
+			}
+			if (/^\d{1,6}$/.test(content)) {
+				return Number(content);
+			}
+		}
+		return this.options.veilDelay;
+	}
+
 	/** Changes the options given; the others stay. */
 	configure(options: Partial<Options>): void {
 		const { veilDelay, timeout, errorText, websocket } = options ?? {};
 		if (typeof veilDelay === 'number' && !Number.isNaN(veilDelay)) {
 			this.options.veilDelay = veilDelay;
+			this.#veilConfigured = true;
 		}
 		if (typeof timeout === 'number' && timeout >= 0) {
 			this.options.timeout = timeout;
@@ -1065,7 +1088,7 @@ export class Client {
 		if (typeof indicator === 'string' && indicator !== '') {
 			this.#indicators.show(indicator, request.source);
 			request.indicated = true;
-		} else if (!request.quiet) {
+		} else if (!request.quiet && request.attrs.nv !== true) {
 			const region = request.region ?? this.#localVeils.regionOf(request.source);
 			if (region) {
 				request.veiled = this.#localVeils.show(region);
@@ -1091,7 +1114,7 @@ export class Client {
 			const dropped = this.#queue.filter(older);
 			this.#queue = this.#queue.filter((other) => !older(other));
 			this.#drop(dropped);
-		} else if (!request.indicated) {
+		} else if (!request.indicated && request.attrs.nv !== true) {
 			this.#busy.start(request.veiled === undefined);
 		}
 		if (first) {
@@ -2078,7 +2101,7 @@ function callOf(element: Element, event: string): CallAttributes {
 		return {};
 	}
 	const call: CallAttributes = {};
-	const { ch, tr, pd, sp, rt, sel, ep, dep, f, i } = own;
+	const { ch, tr, pd, sp, rt, sel, ep, dep, f, i, nv } = own;
 	if (typeof ch === 'string') {
 		call.ch = ch;
 	}
@@ -2112,6 +2135,9 @@ function callOf(element: Element, event: string): CallAttributes {
 	}
 	if (typeof i === 'string') {
 		call.i = i;
+	}
+	if (nv === true) {
+		call.nv = true;
 	}
 	return call;
 }

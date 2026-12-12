@@ -27,7 +27,7 @@ use super::{Exchange, Inner, html_response, json_response, security};
 use crate::access::{Access, AccessContext, Requested, Target};
 use crate::ajax::{
     AWAY_META, AjaxResponse, BASE_META, CALLS_META, Call, DebugSizes, LINK_KEY_SEPARATOR, PAGE_META, STATE_FIELD,
-    TAB_STATE_META, TOKEN_FIELD, VALIDATE_EVENT, client_url,
+    TAB_STATE_META, TOKEN_FIELD, VALIDATE_EVENT, VEIL_META, Veil, client_url,
 };
 use crate::component::shown;
 use crate::form::{Feedback, FormPart, Level, Message};
@@ -1453,6 +1453,7 @@ fn render<P: DataPage>(
     cx.render_root(root.as_ref(), page)?;
     let head = app.head.page(cx.take_head(), route, app.mode, exchange.nonce())?;
     let mut html_attributes = cx.take_html_attributes();
+    let veil = cx.take_veil().or(app.veil).map(Veil::content);
     // In development, the page subscribes to the application's own topic, to reload when a file changes (#255).
     if let Some(live) = &app.live_reload
         && let Some(token) = urls.push_token(&live.topic)
@@ -1487,6 +1488,7 @@ fn render<P: DataPage>(
         (
             tab.as_ref().map(|(page, away)| (page.as_str(), away.as_str())),
             app.state_per_tab,
+            veil.as_deref(),
         ),
         (&head, debug.as_deref()),
         exchange.nonce(),
@@ -1546,7 +1548,7 @@ fn debug_sizes(exchange: &Exchange, size: usize, version: u32) -> DebugSizes {
 /// Puts the page's state token, with its render's id (#176), the session's request token, the path of its WebSocket when the application takes
 /// them (#14), its push mark when it subscribes to topics (#139), the session's idle timeout when the application has a
 /// page for the sessions that end on their own (#577), the calls the page makes once loaded (#63), its public
-/// id and where a second tab that shows it goes (#180), whether its events bring the tab's id (#576), the
+/// id and where a second tab that shows it goes (#180), whether its events bring the tab's id (#576), its veil (#462), the
 /// JavaScript client's `<script>`, and the `head` items of the application (#182) and of its components (#60) with the
 /// markup of its templates' `<bails:head>`s (#36), written, into the page's `<head>`: before `</head>`; without one,
 /// after the doctype, where the browser puts them into the head it makes. The items moved to the end of the `<body>`
@@ -1562,7 +1564,7 @@ fn with_meta(
     mark: Option<&str>,
     expiry: Option<&str>,
     calls: &[Call],
-    (tab, per_tab): (Option<(&str, &str)>, bool),
+    (tab, per_tab, veil): (Option<(&str, &str)>, bool, Option<&str>),
     (head, debug): (&WrittenHead, Option<&str>),
     nonce: Option<&str>,
     base: Option<&BasePath>,
@@ -1580,6 +1582,7 @@ fn with_meta(
         (PAGE_META, tab.map(|(page, _)| page)),
         (AWAY_META, tab.map(|(_, away)| away)),
         (TAB_STATE_META, per_tab.then_some("1")),
+        (VEIL_META, veil),
     ];
     for (name, content) in metas {
         let Some(content) = content else {
@@ -1995,7 +1998,7 @@ mod tests {
             None,
             None,
             &[],
-            (None, false),
+            (None, false, None),
             (&WrittenHead::default(), None),
             None,
             None,
@@ -2021,7 +2024,7 @@ mod tests {
             Some("1f.2a.~mac"),
             None,
             &[],
-            (None, false),
+            (None, false, None),
             (&WrittenHead::default(), None),
             None,
             None,
@@ -2059,7 +2062,7 @@ mod tests {
             None,
             None,
             &calls,
-            (None, false),
+            (None, false, None),
             (&WrittenHead::default(), None),
             None,
             None,
@@ -2091,7 +2094,7 @@ mod tests {
             None,
             None,
             &[],
-            (None, false),
+            (None, false, None),
             (&head, None),
             None,
             None,
@@ -2127,7 +2130,7 @@ mod tests {
                 None,
                 None,
                 &[],
-                (None, false),
+                (None, false, None),
                 (&head, None),
                 None,
                 None
@@ -2146,7 +2149,7 @@ mod tests {
                 None,
                 None,
                 &[],
-                (None, false),
+                (None, false, None),
                 (&head, None),
                 None,
                 None
@@ -2196,7 +2199,7 @@ mod tests {
                 None,
                 None,
                 &[],
-                (None, false),
+                (None, false, None),
                 (&head, None),
                 None,
                 None,
@@ -2212,7 +2215,7 @@ mod tests {
                     None,
                     None,
                     &[],
-                    (None, false),
+                    (None, false, None),
                     (&head, None),
                     None,
                     None
@@ -2234,7 +2237,7 @@ mod tests {
                 None,
                 None,
                 &[],
-                (None, false),
+                (None, false, None),
                 (&WrittenHead::default(), None),
                 None,
                 None
@@ -2253,7 +2256,7 @@ mod tests {
                 None,
                 None,
                 &[],
-                (None, false),
+                (None, false, None),
                 (&WrittenHead::default(), None),
                 None,
                 None

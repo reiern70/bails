@@ -442,6 +442,9 @@ dialog-close = Cerrar
 
 # La demo de los envíos dobles.
 double-hint = Emitir una factura le lleva al servidor un segundo, comprobar un importe algo menos. Haga doble clic en «Emitir factura», pulse Intro dos veces sobre él, o cambie el importe y pulse el botón enseguida: cada vez se emite una sola factura.
+double-veil = Velar la página mientras corre una petición
+double-veil-on = sí
+double-veil-off = no
 double-customer = Cliente
 double-customer-sample = Acme S.L.
 double-amount = Importe

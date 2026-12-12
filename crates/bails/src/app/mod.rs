@@ -449,6 +449,7 @@ pub struct AppBuilder {
     duplicate_tabs: DuplicateTabs,
     page_duplicate_tabs: Vec<(TypeId, &'static str, DuplicateTabs)>,
     state_per_tab: bool,
+    veil: Option<crate::ajax::Veil>,
     texts: Texts,
     session_store: Option<Box<dyn SessionStore>>,
     session_type: Option<SessionType>,
@@ -561,6 +562,7 @@ impl Default for AppBuilder {
             duplicate_tabs: DuplicateTabs::default(),
             page_duplicate_tabs: Vec::new(),
             state_per_tab: false,
+            veil: None,
             texts: Texts::default(),
             session_store: None,
             session_type: None,
@@ -1263,6 +1265,14 @@ impl AppBuilder {
         self
     }
 
+    /// The pages' veil while their requests wait or are on their way (#462): after how long it shows, or none; a page's
+    /// render chooses its own with [`RenderContext::page_veil`](crate::RenderContext::page_veil). By default, the
+    /// JavaScript client's `veilDelay`, 300 milliseconds, which a page's script may configure.
+    pub fn veil(mut self, veil: crate::ajax::Veil) -> Self {
+        self.veil = Some(veil);
+        self
+    }
+
     /// Looks the texts of pages and handlers up in `texts`, in each request's language, which its `Accept-Language`
     /// header chooses among the texts' languages ([`Texts::negotiate`]) (#11). By default there are none.
     ///
@@ -1837,6 +1847,7 @@ impl AppBuilder {
                 fallback: self.fallback,
                 duplicate_tabs,
                 state_per_tab: self.state_per_tab,
+                veil: self.veil,
                 texts: Shelf::new(self.texts),
                 assets: self.assets,
                 extensions: self.extensions,
@@ -1989,6 +2000,8 @@ pub(crate) struct Inner {
     duplicate_tabs: Tabs,
     /// Whether the events bring their tab's id, for the store (#576).
     pub(crate) state_per_tab: bool,
+    /// The pages' veil, unless a page's render chose its own (#462); none for the client's `veilDelay`.
+    pub(crate) veil: Option<crate::ajax::Veil>,
     /// The application's texts, which can be read again while it runs (#255); each request answers with those of its
     /// start, [`Exchange::texts`].
     texts: Shelf,

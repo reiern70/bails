@@ -439,6 +439,9 @@ dialog-close = Schließen
 
 # Die Demo des doppelten Absendens.
 double-hint = Eine Rechnung auszustellen kostet den Server eine Sekunde, einen Betrag zu prüfen etwas weniger. Doppelklicken Sie auf „Rechnung ausstellen“, drücken Sie zweimal Enter darauf oder ändern Sie den Betrag und klicken Sie sofort auf die Schaltfläche: jedes Mal wird eine einzige Rechnung ausgestellt.
+double-veil = Seite während einer Anfrage verschleiern
+double-veil-on = ein
+double-veil-off = aus
 double-customer = Kunde
 double-customer-sample = Acme GmbH
 double-amount = Betrag
