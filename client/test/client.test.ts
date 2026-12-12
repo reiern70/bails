@@ -1493,6 +1493,42 @@ describe('errors and the veil', () => {
 
 		expect(document.querySelector('.bails-veil')).toBeNull();
 	});
+
+	test('a veil takes Enter and Space from what it covers, but not where they type (#736)', async () => {
+		page(COUNTER + '<textarea id="notes"></textarea><div id="free" data-bails-veil="free"><button id="b">B</button></div>');
+		const key = (selector: string, k: string): boolean =>
+			document.querySelector(selector)!.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+		expect(key('#bails-increment', 'Enter')).toBe(true);
+
+		click('#bails-increment');
+		await vi.advanceTimersByTimeAsync(300);
+
+		expect(key('#bails-increment', 'Enter')).toBe(false);
+		expect(key('#bails-increment', ' ')).toBe(false);
+		expect(key('#bails-increment', 'a')).toBe(true);
+		expect(key('[name="save"]', ' ')).toBe(false);
+		expect(key('#bails-form\\:name', 'Enter')).toBe(false);
+		expect(key('#bails-form\\:name', ' ')).toBe(true);
+		expect(key('#notes', 'Enter')).toBe(true);
+		expect(key('#notes', ' ')).toBe(true);
+
+		server.requests[0].answer(json({ v: 1 }));
+		await vi.advanceTimersByTimeAsync(0);
+		expect(key('#bails-increment', 'Enter')).toBe(true);
+	});
+
+	test('a local veil takes Enter and Space from its own part only (#736)', async () => {
+		page(COUNTER + '<div id="part" data-bails-veil><button id="go" data-bails-on-click="/counter?e=go.click">Go</button></div>');
+		const key = (selector: string, k: string): boolean =>
+			document.querySelector(selector)!.dispatchEvent(new KeyboardEvent('keyup', { key: k, bubbles: true, cancelable: true }));
+
+		click('#go');
+		await vi.advanceTimersByTimeAsync(300);
+
+		expect(document.querySelector('.bails-local-veil')).not.toBeNull();
+		expect(key('#go', ' ')).toBe(false);
+		expect(key('#bails-increment', 'Enter')).toBe(true);
+	});
 });
 
 describe('a stopped client', () => {
