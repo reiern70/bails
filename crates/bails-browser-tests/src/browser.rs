@@ -493,6 +493,43 @@ impl Tab {
         }
     }
 
+    /// Presses the mouse's left button on the middle of the element `selector` names, scrolled into view, and holds
+    /// it: whatever is on top there takes the press.
+    ///
+    /// # Panics
+    ///
+    /// When there is no such element with a box within [`PATIENCE`](crate::PATIENCE).
+    pub async fn mouse_down(&self, selector: &str) {
+        self.mouse_at(selector, DispatchMouseEventType::MousePressed, 1).await;
+    }
+
+    /// Releases the mouse's left button on the middle of the element `selector` names: whatever is on top there takes
+    /// the release.
+    ///
+    /// # Panics
+    ///
+    /// When there is no such element with a box within [`PATIENCE`](crate::PATIENCE).
+    pub async fn mouse_up(&self, selector: &str) {
+        self.mouse_at(selector, DispatchMouseEventType::MouseReleased, 0).await;
+    }
+
+    async fn mouse_at(&self, selector: &str, kind: DispatchMouseEventType, buttons: i64) {
+        let point = self.middle(selector).await;
+        let event = DispatchMouseEventParams::builder()
+            .r#type(kind)
+            .x(point.x)
+            .y(point.y)
+            .button(MouseButton::Left)
+            .buttons(buttons)
+            .click_count(1)
+            .build()
+            .expect("a mouse event has its type and its point");
+        self.page
+            .execute(event)
+            .await
+            .unwrap_or_else(|error| panic!("cannot press the mouse on `{selector}`: {error}"));
+    }
+
     async fn middle(&self, selector: &str) -> Point {
         let quoted = serde_json::to_string(selector).expect("a string is JSON");
         let script = format!(
