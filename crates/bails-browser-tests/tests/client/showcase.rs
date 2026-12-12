@@ -3020,7 +3020,7 @@ async fn the_rich_text_editor_formats_the_article_and_the_server_keeps_cleans_an
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
-async fn html_pasted_with_inline_styles_and_handlers_reports_no_violation_of_the_policy() {
+async fn html_pasted_tells_what_it_lost_and_reports_no_violation_of_the_policy() {
     let (_server, browser, tab) = page("/rich-text-editor").await;
     tab.wait_for(&article_shown("<h2>Field notes from the coast</h2>"))
         .await;
@@ -3029,6 +3029,9 @@ async fn html_pasted_with_inline_styles_and_handlers_reports_no_violation_of_the
         by_path("cases:article_case:editor_form:editor")
     ))
     .await;
+    tab.press_ctrl("a").await;
+    tab.wait_for(&article_known("selected “Field notes from the coast"))
+        .await;
     tab.run(&format!(
         "((view) => {{ const data = new DataTransfer(); \
          data.setData('text/html', '<p style=\"color:red\">Pasted <b onclick=\"alert(1)\" \
@@ -3042,6 +3045,11 @@ async fn html_pasted_with_inline_styles_and_handlers_reports_no_violation_of_the
     tab.wait_for(&format!(
         "{ARTICLE}.querySelector('.antilia-rich-text-content').textContent.includes('plain')"
     ))
+    .await;
+    tab.wait_for(
+        "[...document.querySelectorAll('.antilia-notification-body')].some((body) => body.textContent === 'The \
+         paste lost what the editor does not keep: onclick, onmouseover, style.')",
+    )
     .await;
     let violations = browser.take_violations();
     assert!(violations.is_empty(), "{violations:?}");

@@ -5052,6 +5052,46 @@ async fn the_rich_text_editor_keeps_the_article_in_the_session_and_says_what_the
     tester
         .fire_with(
             ARTICLE_EDITOR,
+            "rich-text-change",
+            &[("anchor", "1"), ("head", "6"), ("selected", "Hello")],
+        )
+        .await;
+    tester.assert_text(
+        ARTICLE_KNOWN,
+        "The server knows: 33 characters of HTML, 2 words; selected “Hello” from 1 to 6; auto × 300 px; changes not \
+         saved.",
+    );
+    let long = "word ".repeat(20);
+    tester
+        .fire_with(
+            ARTICLE_EDITOR,
+            "rich-text-change",
+            &[("anchor", "1"), ("head", "101"), ("selected", long.as_str())],
+        )
+        .await;
+    let shown_long = format!(
+        "The server knows: 33 characters of HTML, 2 words; selected “{}…” from 1 to 101; auto × 300 px; changes not \
+         saved.",
+        "word ".repeat(12).trim_end()
+    );
+    tester.assert_text(ARTICLE_KNOWN, &shown_long);
+    tester
+        .fire_with(
+            ARTICLE_EDITOR,
+            "rich-text-paste-cleaned",
+            &[("lost", r#"{"elements":{"font":1},"attributes":{"style":2}}"#)],
+        )
+        .await;
+    assert!(
+        shown(&tester)
+            .iter()
+            .any(|shown| shown.contains("The paste lost what the editor does not keep: <font>, style.")),
+        "{:?}",
+        shown(&tester)
+    );
+    tester
+        .fire_with(
+            ARTICLE_EDITOR,
             "rich-text-blur",
             &[("text", "<p>Hello sea</p>"), ("anchor", "3"), ("head", "3")],
         )
