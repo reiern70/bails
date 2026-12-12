@@ -430,8 +430,24 @@ function size(page, table) {
     }
   }
   if (fill2) {
-    table.style.width = "100%";
+    table.style.width = fillWidth(table, widths);
   }
+}
+var FILLER_LEAST = 48;
+function fillWidth(table, widths) {
+  const headers = headersOf(table);
+  const last = widths.length - 1;
+  if (last < 1 || widths[last] !== null || !headers[last]?.classList.contains(FILLER)) {
+    return "100%";
+  }
+  const pixels = widths.slice(0, last).map((width) => width?.match(/^(\d{1,4}(?:\.\d{1,4})?)px$/));
+  if (!pixels.every((match) => match)) {
+    return "100%";
+  }
+  const style = table.ownerDocument.defaultView.getComputedStyle(table);
+  const spacing = style.borderCollapse === "collapse" ? 0 : (parseFloat(style.borderSpacing) || 0) * (widths.length + 1);
+  const total = pixels.reduce((sum, match) => sum + Number(match[1]), 0) + FILLER_LEAST + spacing;
+  return `max(100%, ${Math.round(total)}px)`;
 }
 function layout(page, table) {
   size(page, table);
