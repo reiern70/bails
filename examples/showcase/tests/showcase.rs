@@ -2690,10 +2690,14 @@ async fn a_label_writes_the_state_escaped_its_texts_in_the_language_and_its_valu
         .assert_attribute("status", "class", "labels-demo__status labels-demo__status--open")
         .assert_attribute("status", "title", "Waiting for an answer");
 
-    tester.form("echo").fill("typed", "<i>hi</i>").submit_with("show").await;
+    tester
+        .form("echo")
+        .fill("typed", "<i>hi</i>\nthere\n\nbye")
+        .submit_with("show")
+        .await;
     tester
         .assert_updated("echoed")
-        .assert_text("echoed", "<i>hi</i>")
+        .assert_contains("<p>&lt;i&gt;hi&lt;/i&gt;<br>there</p><p>bye</p>")
         .assert_not_contains("<i>hi</i>");
 
     tester.click("more").await;
@@ -2877,7 +2881,8 @@ async fn a_field_is_checked_as_it_is_typed_and_the_form_by_its_own_rules() {
         .form("form")
         .fill("username", "admin")
         .fill("email", "ada@example")
-        .fill("repeat", "ada@example.com")
+        .fill("password", "shortpw")
+        .fill("repeat", "shortpw")
         .fill("age", "12")
         .submit_with("sign_up")
         .await;
@@ -2885,6 +2890,8 @@ async fn a_field_is_checked_as_it_is_typed_and_the_form_by_its_own_rules() {
         .assert_feedback("form:username_feedback", &["'admin' is taken."])
         .assert_feedback("form:email_feedback", &["'ada@example' is not a valid email address."])
         .assert_feedback("form:age_feedback", &["'Age' must be between 18 and 120."])
+        .assert_attribute("form:password", "value", "")
+        .assert_not_contains("shortpw")
         .assert_feedback("form:terms_feedback", &["Accept the terms to sign up."])
         .assert_visible("members:none");
 
@@ -2892,18 +2899,20 @@ async fn a_field_is_checked_as_it_is_typed_and_the_form_by_its_own_rules() {
         .form("form")
         .fill("username", "ada_l")
         .fill("email", "ada@example.com")
-        .fill("repeat", "ada@example.org")
+        .fill("password", "correct horse")
+        .fill("repeat", "correct house")
         .fill("age", "36")
         .check("terms", true)
         .submit_with("sign_up")
         .await;
-    tester.assert_feedback("form:repeat_feedback", &["The two emails differ."]);
+    tester.assert_feedback("form:repeat_feedback", &["The two passwords differ."]);
 
     tester
         .form("form")
         .fill("username", "ada_l")
         .fill("email", "ada@example.com")
-        .fill("repeat", "ADA@example.com")
+        .fill("password", "correct horse")
+        .fill("repeat", "correct horse")
         .fill("age", "36")
         .check("terms", true)
         .submit_with("sign_up")

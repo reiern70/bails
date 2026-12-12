@@ -1141,6 +1141,28 @@ describe('typed input', () => {
 		expect(document.getElementById('bails-n')!.textContent).toBe('1');
 	});
 
+	test('a password keeps what the user typed until the answer of a submit, which the server never writes (#495)', async () => {
+		const form = (value: string) =>
+			'<form id="bails-f" data-bails-on-submit="/p?e=f.submit"><input type="password" name="pw" value="' +
+			value +
+			'"><input type="checkbox" name="news" data-bails-on-change="/p?e=f:news.change"><button name="go" value="1">Go</button></form>';
+		page(form(''));
+		const password = document.querySelector<HTMLInputElement>('input[name="pw"]')!;
+		password.value = 'typed secret';
+		const box = document.querySelector<HTMLInputElement>('input[name="news"]')!;
+		box.checked = true;
+		box.dispatchEvent(new Event('change', { bubbles: true }));
+
+		server.requests[0].answer(json({ v: 1, updates: [{ id: 'bails-f', html: form('') }] }));
+		await settle();
+		expect(password.value).toBe('typed secret');
+
+		click('button[name="go"]');
+		server.requests[1].answer(json({ v: 1, updates: [{ id: 'bails-f', html: form('') }] }));
+		await settle();
+		expect(password.value).toBe('');
+	});
+
 	test('a control the user did not touch takes the server\'s value', async () => {
 		page(COUNTER);
 		const input = document.getElementById('bails-form:name') as HTMLInputElement;
