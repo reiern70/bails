@@ -51,12 +51,23 @@ pub struct UploadRecord {
     /// The owner its field named ([`UploadField::owner`](super::UploadField::owner)); `None` for its session.
     #[serde(default)]
     pub owner: Option<String>,
-    /// The path of the upload field it was made for, which alone takes it on a submit.
+    /// The path of the upload field it was made for, which alone takes it on a submit, with the fields of its
+    /// context.
     pub field: String,
+    /// The context of the application's own its field named ([`UploadField::context`](super::UploadField::context)),
+    /// whose fields go on with it and take it; `None` for none.
+    #[serde(default)]
+    pub context: Option<String>,
     /// The file's name, as the browser told it, without its folders.
     pub name: String,
     /// The file's content type, as the browser told it; the one its content shows, once it is known.
     pub content_type: String,
+    /// The file's content type as the browser told it, which the file chosen again has to have to go on with it.
+    #[serde(default)]
+    pub told_type: String,
+    /// When the file was last changed, as the browser told it, in milliseconds since 1970; zero when it did not.
+    #[serde(default)]
+    pub modified: u64,
     /// The file's size, in bytes.
     pub length: u64,
     /// The bytes received.

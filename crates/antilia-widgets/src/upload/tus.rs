@@ -32,6 +32,8 @@ pub(crate) mod keys {
     pub(crate) const TOO_LARGE: &str = "antilia-upload-too-large";
     /// A file more than the field takes.
     pub(crate) const TOO_MANY: &str = "antilia-upload-too-many";
+    /// Files that hold more bytes together than the field takes.
+    pub(crate) const TOO_MUCH: &str = "antilia-upload-too-much";
     /// More uploads unfinished at once than an owner may have.
     pub(crate) const TOO_MANY_AT_ONCE: &str = "antilia-upload-too-many-at-once";
     /// A file of a type the field does not take.
@@ -212,7 +214,7 @@ fn start(uploads: &Uploads, params: StartParams, cx: &ResourceContext<'_>) -> An
         .map_err(|error| failed(&error))?
     {
         let status = match refused {
-            Refusal::TooMuch => StatusCode::PAYLOAD_TOO_LARGE,
+            Refusal::TooMuch | Refusal::TooMuchTogether(_) => StatusCode::PAYLOAD_TOO_LARGE,
             Refusal::NoRoom => StatusCode::INSUFFICIENT_STORAGE,
             _ => StatusCode::FORBIDDEN,
         };
@@ -234,8 +236,11 @@ fn start(uploads: &Uploads, params: StartParams, cx: &ResourceContext<'_>) -> An
         session,
         owner: grant.owner,
         field: grant.field,
+        context: grant.context,
         name: file_name(named("filename").unwrap_or_default()),
         content_type: content_type(named("filetype").unwrap_or_default()),
+        told_type: content_type(named("filetype").unwrap_or_default()),
+        modified: number(named("lastmodified")).unwrap_or(0),
         length,
         offset: 0,
         max_size: grant.max_size,
