@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bails_sqlx::Sqlite;
-use bails_sqlx::records::{SqlRecords, Table, TableRecord, Values};
+use bails_sqlx::records::{SqlCrud, Table, TableRecord, Values};
 use bails_sqlx::sqlx::sqlite::{
     SqliteConnectOptions, SqliteConnection, SqliteJournalMode, SqlitePoolOptions, SqliteRow,
 };
@@ -56,8 +56,8 @@ async fn the_records_in_a_table_of_sqlite_pass_the_suite() {
         .columns(["text", "rank"])
         .searched(["text"])
         .sort("rank", "rank");
-    let scoped: SqlRecords<Sqlite, Note> = SqlRecords::new(pool.clone(), table.clone()).scope("owner", owner);
-    let everyone: SqlRecords<Sqlite, Note> = SqlRecords::new(pool, table);
+    let scoped: SqlCrud<Sqlite, Note> = SqlCrud::new(pool.clone(), table.clone()).scope("owner", owner);
+    let everyone: SqlCrud<Sqlite, Note> = SqlCrud::new(pool, table);
     suite::check(Arc::new(scoped) as Arc<dyn Ops>, Arc::new(everyone)).await;
 }
 
@@ -102,7 +102,7 @@ async fn an_insert_whose_commit_fails_is_an_error() {
     .await
     .expect("the table is created");
     let table = Table::new("note").columns(["text", "rank"]);
-    let records: Arc<dyn Ops> = Arc::new(SqlRecords::<Sqlite, Note>::new(pool.clone(), table).scope("owner", owner));
+    let records: Arc<dyn Ops> = Arc::new(SqlCrud::<Sqlite, Note>::new(pool.clone(), table).scope("owner", owner));
     let notes = || async {
         sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM note")
             .fetch_one(&pool)

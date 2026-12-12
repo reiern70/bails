@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use bails::session::{Forgotten, SessionStore};
 use bails::state::{BackingLimits, InstanceId, RenderKey, SessionId, Spend, SpentId, SpentSet, StateKey, StateStore};
-use bails_sqlx::records::{SqlRecords, Table, TableRecord, Values};
+use bails_sqlx::records::{SqlCrud, Table, TableRecord, Values};
 use bails_sqlx::sqlx::mysql::MySqlPoolOptions;
 use bails_sqlx::sqlx::postgres::PgPoolOptions;
 use bails_sqlx::sqlx::postgres::PgRow;
@@ -336,8 +336,7 @@ async fn the_records_in_a_table_of_postgres_pass_the_suite() {
         .columns(["text", "rank"])
         .searched(["text"])
         .sort("rank", "rank");
-    let scoped: SqlRecords<bails_sqlx::Postgres, Note> =
-        SqlRecords::new(pool.clone(), table.clone()).scope("owner", owner);
-    let everyone: SqlRecords<bails_sqlx::Postgres, Note> = SqlRecords::new(pool, table);
+    let scoped: SqlCrud<bails_sqlx::Postgres, Note> = SqlCrud::new(pool.clone(), table.clone()).scope("owner", owner);
+    let everyone: SqlCrud<bails_sqlx::Postgres, Note> = SqlCrud::new(pool, table);
     suite::check(Arc::new(scoped) as Arc<dyn Ops>, Arc::new(everyone)).await;
 }

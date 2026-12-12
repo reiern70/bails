@@ -46,7 +46,7 @@ Bails follows Rust's [API guidelines](https://rust-lang.github.io/api-guidelines
   `Page`, `DataProvider`, `StateStore`, `AjaxRequestListener`. Wicket's `IValidator` is `Validator` in Bails, its
   `IModel` is `Model`.
 - No `Impl` suffix on structs. An implementation is named for how it differs from the others: `MemoryStore`,
-  `SealedStore`, `CachedStore`, `MemoryRecords`, `DisplayChoices`.
+  `SealedStore`, `CachedStore`, `MemoryCrud`, `DisplayChoices`.
 - An extension trait, which adds methods to every type of another trait through a blanket implementation, ends in
   `Ext`: `ComponentExt` (`.visible_when(…)`, `.on(…)`), `RouterExt`, `NotifyExt`, `TableTextsExt`.
 - A name from Wicket is kept only where it reads as plain English in Rust and means the same thing: `Page`, `Panel`,
