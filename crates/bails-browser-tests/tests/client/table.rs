@@ -575,6 +575,135 @@ async fn on_a_phone_the_columns_keep_their_minimum_widths_and_the_table_scrolls_
     assert!(tab.eval::<f64>(&width("id")).await >= 199.5);
 }
 
+/// The contract's table, whose columns the user resizes and chooses (#719).
+struct ResizedPage;
+
+impl DataPage for ResizedPage {
+    type Params = ();
+    type State = Shown;
+    type Data = Shows;
+
+    async fn init(params: (), cx: &PageContext<'_>) -> bails::Result<Shown> {
+        ContractPage::init(params, cx).await
+    }
+
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> bails::Result<Shows> {
+        ContractPage::load(shown, cx).await
+    }
+
+    fn build(_page: &Loaded<Shown, Shows>) -> Box<dyn Component<Loaded<Shown, Shows>>> {
+        Box::new(TableContractView {
+            people: AntiliaTable::new(InState(lens!(Shown => people)), |page: &Loaded<Shown, Shows>| {
+                &page.data().people
+            })
+            .page_links(0)
+            .column_chooser()
+            .resizable_columns(Some(Resizing::Stretch))
+            .columns(table_contract_view::People {
+                name: Column::new(fields!(Person: name)).hideable(),
+                id: Column::new(fields!(Person: id)).header("number").hideable(),
+                greet: Column::new(fields!(Person: name)),
+            })
+            .action("greet", |_: &mut Loaded<Shown, Shows>, _: &Person, _| {}),
+        })
+    }
+}
+
+/// The JavaScript expression of the widths the table's `colgroup` sets, by comma.
+const COL_WIDTHS: &str = "Array.from(document.querySelectorAll('#bails-people > colgroup > col'))\
+    .map((col) => col.getAttribute('data-dt-width')).join(',')";
+
+/// Widens the name's column by the keys, ten pixels a press, `presses` times, and gives its width after.
+async fn widen_name(tab: &Tab, presses: usize) -> f64 {
+    let before = tab.eval::<f64>(&width("name")).await;
+    tab.run("document.querySelector('#bails-people th[data-dt-column-id=\"name\"] .antilia-col-resizer').focus()")
+        .await;
+    for _ in 0..presses {
+        tab.press("ArrowRight").await;
+    }
+    let after = tab.eval::<f64>(&width("name")).await;
+    assert!(
+        after > before + 5.0,
+        "the keys widened the name from {before} to {after}"
+    );
+    after
+}
+
+/// Shows or hides the column `id` by the chooser.
+async fn choose(tab: &Tab, id: &str) {
+    tab.click("#bails-people details.ant-data-table-column-chooser > summary")
+        .await;
+    tab.click(&format!("#bails-people button[data-dt-column=\"{id}\"]"))
+        .await;
+    tab.click("#bails-people button[data-dt-apply]").await;
+}
+
+async fn resized_page() -> (bails_browser_tests::Server, Browser, Tab) {
+    let texts = Texts::builder()
+        .add("en", TEXTS)
+        .widget_texts(&["en"])
+        .table_texts(&["en"])
+        .build()
+        .expect("the texts read");
+    let app = App::builder()
+        .mount::<ResizedPage>("/people")
+        .texts(texts)
+        .widgets()
+        .mode(Mode::Development)
+        .build();
+    let server = bails_browser_tests::Server::start(Router::new().bails(app)).await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/people")).await;
+    tab.wait_for("window.Bails !== undefined && document.querySelector('#bails-people .antilia-col-resizer') !== null")
+        .await;
+    (server, browser, tab)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_column_shown_again_keeps_the_widths_the_user_gave_the_others() {
+    let (_server, browser, tab) = resized_page().await;
+    choose(&tab, "id").await;
+    tab.wait_for("document.querySelector('#bails-people th[data-dt-column-id=\"id\"]') === null")
+        .await;
+    let widened = widen_name(&tab, 3).await;
+    tab.wait_for(&format!("{COL_WIDTHS}.includes('{}px')", widened.round()))
+        .await;
+    // The kept widths go to the server once the keys stop.
+    tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+
+    choose(&tab, "id").await;
+    tab.wait_for("document.querySelector('#bails-people th[data-dt-column-id=\"id\"]') !== null")
+        .await;
+    tab.wait_for(&format!("Math.abs({} - {widened}) < 1.5", width("name")))
+        .await;
+    let widths = tab.eval::<String>(COL_WIDTHS).await;
+    assert!(
+        widths.split(',').all(|width| width.ends_with("px")),
+        "every column has a width: {widths}"
+    );
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn widths_the_keys_gave_go_before_a_call_that_draws_the_table_again() {
+    let (_server, browser, tab) = resized_page().await;
+    let widened = widen_name(&tab, 4).await;
+    // At once, before the widths would go by themselves.
+    tab.click("#bails-people [data-dt-action=\"_bails-next\"]").await;
+    tab.wait_for(&format!("{KEYS}[0] === '4'")).await;
+    tab.wait_for(&format!("Math.abs({} - {widened}) < 1.5", width("name")))
+        .await;
+
+    tab.run("location.reload()").await;
+    tab.wait_for("window.Bails !== undefined && document.querySelector('#bails-people > colgroup') !== null")
+        .await;
+    tab.wait_for(&format!("Math.abs({} - {widened}) < 1.5", width("name")))
+        .await;
+    browser.close().await;
+}
+
 /// The people of the contract, but none of their rows read: what a table's JSON rows fail to load from.
 struct Failing;
 

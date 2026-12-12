@@ -495,12 +495,19 @@ function keyResize(page: Page, event: KeyboardEvent, resizer: HTMLElement): void
 	apply(table, resized(table, widths, cell.cellIndex, step));
 	const view = page.document.defaultView!;
 	view.clearTimeout(page.waiting.get(table));
-	page.waiting.set(table, view.setTimeout(() => {
-		page.waiting.delete(table);
-		if (table.isConnected) {
-			sendWidths(table);
-		}
-	}, SEND_DELAY));
+	page.waiting.set(table, view.setTimeout(() => flush(page, table), SEND_DELAY));
+}
+
+/** Sends the widths the keys gave `table`, if they wait to be sent. */
+function flush(page: Page, table: HTMLTableElement): void {
+	if (!page.waiting.has(table)) {
+		return;
+	}
+	page.document.defaultView?.clearTimeout(page.waiting.get(table));
+	page.waiting.delete(table);
+	if (table.isConnected) {
+		sendWidths(table);
+	}
 }
 
 const watched = new WeakSet<HTMLTableElement>();
@@ -650,6 +657,12 @@ function start(document: Document): void {
 	});
 	const bails = window.Bails;
 	bails?.onNodeAdded((element) => scan(element));
+	// Widths still waiting go before another call, whose answer would draw the table with those the server kept (#719).
+	bails?.Event?.subscribe(bails.Event.Topic?.AJAX_CALL_INIT ?? '/ajax/call/init', () => {
+		for (const table of [...page.waiting.keys()]) {
+			flush(page, table);
+		}
+	});
 	bails?.Event?.subscribe(bails.Event.Topic?.AJAX_CALL_DONE ?? '/ajax/call/done', () => {
 		scan(document);
 		refocus(page);
