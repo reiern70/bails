@@ -23,12 +23,14 @@ fn draft() -> String {
 }
 
 #[tokio::test]
-async fn the_editor_starts_from_the_default_theme_and_previews_the_widgets_in_it() {
+async fn the_editor_starts_from_the_browsers_theme_and_previews_the_widgets_in_it() {
     let tester = themes().await;
 
+    // The browser's values come from the browser: until then, those of the default theme.
     tester
         .assert_status(StatusCode::OK)
-        .assert_value("page:editor:form:restart:start", "default")
+        .assert_value("page:editor:form:restart:start", "browser")
+        .assert_attribute("page:editor:probe", "data-antilia-theme-probe", "browser")
         .assert_value(PRIMARY, &EditedTheme::default().value(Property::Primary))
         .assert_visible("page:whole")
         .assert_invisible("page:preview_only");
@@ -53,7 +55,7 @@ async fn the_editor_starts_from_the_theme_the_visitor_chose_on_the_site() {
     tester.set_cookie(site_bar::COOKIE, "navy.antilia");
     tester.start::<ThemesPage>(()).await;
 
-    let navy = EditedTheme::starting(&Theme::NAVY).expect("navy is a start");
+    let navy = EditedTheme::starting(&Theme::NAVY);
     tester
         .assert_value("page:editor:form:restart:start", "navy")
         .assert_value(PRIMARY, &navy.value(Property::Primary));

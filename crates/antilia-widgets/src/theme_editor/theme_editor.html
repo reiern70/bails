@@ -1,4 +1,5 @@
 <link bails:id="sheet" rel="stylesheet" href="theme.css">
+<span bails:id="probe" hidden></span>
 <form bails:id="form" class="theme-editor-properties antilia-theme-editor-form">
 <div class="antilia-theme-editor-settings">
 <form bails:id="restart" class="antilia-theme-editor-restart"><label class="antilia-theme-editor-setting"><span class="antilia-theme-editor-label"><bails:message key="antilia-theme-editor-start">Start from</bails:message></span> <select bails:id="start"></select></label> <button bails:id="again" type="submit" class="ant-button"><bails:message key="antilia-theme-editor-again">Start again</bails:message></button></form>
@@ -15,7 +16,9 @@
 <div bails:id="sample" class="antilia-theme-editor-sample"></div>
 <div bails:id="export" class="theme-editor-output">
 <div class="antilia-theme-editor-file"><label class="theme-editor-output-css"><span><bails:message key="antilia-theme-editor-css">Your theme's style sheet</bails:message></span><textarea bails:id="css" class="theme-editor-css" readonly rows="10" spellcheck="false"></textarea></label>
-<a bails:id="css_file" href="theme.css" class="ant-button theme-editor-copy"><bails:message key="antilia-theme-editor-download-css">Download the CSS</bails:message></a></div>
+<div class="antilia-theme-editor-file-buttons"><a bails:id="css_file" href="theme.css" class="ant-button theme-editor-copy"><bails:message key="antilia-theme-editor-download-css">Download the CSS</bails:message></a>
+<button bails:id="css_copy" type="button" class="ant-button theme-editor-copy"><bails:message key="antilia-theme-editor-copy-css">Copy the CSS</bails:message></button></div></div>
 <div class="antilia-theme-editor-file"><label class="theme-editor-output-css"><span><bails:message key="antilia-theme-editor-rust">Your theme in Rust</bails:message></span><textarea bails:id="rust" class="theme-editor-css" readonly rows="10" spellcheck="false"></textarea></label>
-<a bails:id="rust_file" href="theme.rs" class="ant-button theme-editor-copy"><bails:message key="antilia-theme-editor-download-rust">Download the Rust</bails:message></a></div>
+<div class="antilia-theme-editor-file-buttons"><a bails:id="rust_file" href="theme.rs" class="ant-button theme-editor-copy"><bails:message key="antilia-theme-editor-download-rust">Download the Rust</bails:message></a>
+<button bails:id="rust_copy" type="button" class="ant-button theme-editor-copy"><bails:message key="antilia-theme-editor-copy-rust">Copy the Rust</bails:message></button></div></div>
 </div>

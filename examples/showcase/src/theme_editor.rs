@@ -74,7 +74,7 @@ impl DataPage for ThemeEditorPage {
     async fn init(_params: (), cx: &PageContext<'_>) -> Result<ThemeStudio> {
         let frame = Frame::of(cx);
         Ok(ThemeStudio {
-            edited: EditedTheme::starting(&frame.theme).unwrap_or_default(),
+            edited: EditedTheme::starting(&frame.theme),
             frame,
             floating: DialogState::shown(),
             ..ThemeStudio::default()
@@ -93,9 +93,13 @@ impl DataPage for ThemeEditorPage {
         let editor = ComponentPath::parse("editor").unwrap_or_else(|_| ComponentPath::root());
         Box::new(ThemeEditorView {
             layout: demo(page.frame.notifications, Demo::shown_by("theme_editor.rs")),
-            editor: ThemeEditor::new(InState(lens!(ThemeStudio => edited))).on_edit(|_: &mut View, cx| {
-                cx.add("preview");
-            }),
+            editor: ThemeEditor::new(InState(lens!(ThemeStudio => edited)))
+                .starts(crate::frame::themes())
+                .on_edit(|_: &mut View, cx| {
+                    // The preview's stack shows its notifications again in each render: those shown go first.
+                    cx.close_notifications();
+                    cx.add("preview");
+                }),
             preview: Container::new(theme_editor_view::Preview {
                 tabs: Tabs::new("tab", InState(lens!(ThemeStudio => tab))).with_children(
                     theme_editor_view::preview::Tabs {
