@@ -28,6 +28,8 @@ site-bar = { path = "examples/site-bar" }
 actix-http = { version = "3", default-features = false, features = ["ws"] }
 actix-web = { version = "4", default-features = false }
 actix-ws = "0.4"
+# The Poem adapter (#680), with Poem's WebSockets.
+poem = { version = "3", default-features = false }
 # AWS Lambda behind API Gateway or a function URL (#683), without its default tracing setup.
 lambda_http = { version = "1", default-features = false, features = ["apigw_http", "apigw_rest"] }
 axum = "0.8"
@@ -104,6 +106,8 @@ sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio"]
 redis = { version = "1", default-features = false, features = ["cluster-async", "connection-manager", "script", "tokio-comp"] }
 # PostgreSQL, MySQL and Redis for the stores' tests (#15), in Docker.
 testcontainers-modules = { version = "0.15", default-features = false }
+# A response body that Poem takes, which must be Sync, around one that is only Send (#680).
+sync_wrapper = "1"
 syn = { version = "2", default-features = false, features = ["derive", "parsing", "printing", "proc-macro"] }
 tokio = { version = "1", features = ["macros", "rt"] }
 # A WebSocket client for the tests of the pages' sockets (#14), the one Axum's WebSockets are built on.
