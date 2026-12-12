@@ -499,7 +499,10 @@ impl Tab {
             "(() => {{ const e = document.querySelector({quoted}); if (!e) return 'there is no such element'; \
              e.scrollIntoViewIfNeeded(true); const r = e.getBoundingClientRect(); \
              if (r.width <= 0 || r.height <= 0) return 'it has no box yet'; \
-             return [r.left + r.width / 2, r.top + r.height / 2]; }})()"
+             const l = Math.max(r.left, 0), t = Math.max(r.top, 0); \
+             const w = Math.min(r.right, innerWidth) - l, h = Math.min(r.bottom, innerHeight) - t; \
+             if (w <= 0 || h <= 0) return 'it is not in the window'; \
+             return [l + w / 2, t + h / 2]; }})()"
         );
         let last = Mutex::new(String::from("it was never read"));
         eventually(
