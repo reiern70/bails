@@ -1,0 +1,425 @@
+//! Mounts a Bails application in [actix-web](https://actix.rs) (#679).
+//!
+//! A [`bails::App`] answers every request it gets with a page, the answer to an event, one of its resources such as
+//! the JavaScript client, or an error page. [`service`] makes it an actix-web service: the application's
+//! `default_service`, so its own routes come first and the Bails application answers the rest:
+//!
+//! ```no_run
+//! use actix_web::{HttpServer, web};
+//! use bails::App;
+//!
+//! # async fn serve(app: App) -> std::io::Result<()> {
+//! HttpServer::new(move || {
+//!     actix_web::App::new()
+//!         .route("/health", web::get().to(|| async { "ok" }))
+//!         .default_service(bails_actix::service(app.clone()))
+//! })
+//! .bind("127.0.0.1:3000")?
+//! .run()
+//! .await
+//! # }
+//! ```
+//!
+//! An application under a [base path](bails::AppBuilder::base_path) (#199) is mounted beside the rest of the site
+//! with [`at_base_path`], which answers the base path and below it. The application sees each request's whole path,
+//! as actix-web's scopes leave it.
+//!
+//! What this crate does as `bails-axum` does: each request that may send an event runs on a task of its own, with a
+//! [`Detach`] (#176); Tokio's timer beats the pages' connections (#13) and bounds the waits for request bodies (#178);
+//! the sweep of the sessions starts at the first request (#181); the peer goes to the application as a
+//! [`PeerAddress`] (#272); a request over a TLS listener is marked [`Tls`]; a page's socket is upgraded with
+//! `actix-ws` once the application took it (#14). Stop the application with [`App::stop`] once the server stopped.
+//!
+//! actix-web answers `Expect: 100-continue` itself, before the application sees the request: a client that waits
+//! for it sends the body of a request the application then refuses unread (#746). Nor does it cancel a request whose
+//! connection dropped, so an event past [`detached_events`](bails::AppBuilder::detached_events) runs to its end (#747).
+
+use std::convert::Infallible;
+use std::io;
+use std::pin::Pin;
+use std::task::{Context, Poll, ready};
+
+use actix_web::body::{BodySize, MessageBody};
+use actix_web::http::header::{HeaderName as ActixName, HeaderValue as ActixValue};
+use actix_web::http::{StatusCode as ActixStatus, Version as ActixVersion};
+use actix_web::{HttpRequest, HttpResponse, Resource, Route, web};
+use actix_ws::{AggregatedMessage, CloseCode, CloseReason, ProtocolError, Session};
+use bails::app::{Detach, PeerAddress};
+use bails::https::Tls;
+use bails::push::Timer;
+use bails::socket::{Accepted, Close, Outgoing, SOCKET_PATH, Socket, Upgrades};
+use bails::{App, Body};
+use bytes::Bytes;
+use futures_util::StreamExt;
+use http::{Request, Response, StatusCode};
+use http_body::{Body as _, Frame, SizeHint};
+use tokio::sync::mpsc;
+use tokio::task::AbortHandle;
+use tracing::{Instrument, Span};
+
+/// `app` as an actix-web service, for `default_service`: it answers every request the application has no route
+/// for with its pages, their events, its resources and its error pages.
+pub fn service(app: App) -> Route {
+    let bailed = Bailed::new(app);
+    web::to(move |request: HttpRequest, payload: web::Payload| bailed.clone().answer(request, payload))
+}
+
+/// `app` at its [base path](bails::AppBuilder::base_path) and below it (#199): `/shop`, `/shop/` and `/shop/…`.
+///
+/// # Panics
+///
+/// When `app` has no base path: [`service`] serves it.
+pub fn at_base_path(app: App) -> Resource {
+    let Some(base) = app.base_path().map(str::to_owned) else {
+        panic!("the application has no base path: serve it with `service`");
+    };
+    web::resource([base.clone(), format!("{base}/{{rest:.*}}")]).default_service(service(app))
+}
+
+/// An application with Tokio's timer.
+#[derive(Clone)]
+struct Bailed {
+    app: App,
+    timer: Timer,
+}
+
+impl Bailed {
+    fn new(app: App) -> Self {
+        let timer = Timer::new(|duration| Box::pin(tokio::time::sleep(duration)));
+        app.set_timer(timer.clone());
+        Self { app, timer }
+    }
+
+    async fn answer(mut self, request: HttpRequest, payload: web::Payload) -> HttpResponse {
+        // The sweep of the application's sessions, for its session listeners (#181), starts with its first request.
+        if let Some(sweeping) = self.app.sweeping() {
+            tokio::spawn(sweeping);
+        }
+        let socket = is_socket(&self.app, request.path());
+        let (body, payload) = if socket {
+            (Incoming::Empty, Some(payload))
+        } else {
+            (Incoming::stream(&request, payload.into_inner()), None)
+        };
+        let Some(mut converted) = convert(&request, body) else {
+            return HttpResponse::BadRequest().finish();
+        };
+        let extensions = converted.extensions_mut();
+        extensions.insert(self.timer.clone());
+        if let Some(peer) = request.peer_addr() {
+            extensions.insert(PeerAddress(peer));
+        }
+        if request.app_config().secure() {
+            extensions.insert(Tls);
+        }
+        if let Some(payload) = payload {
+            return upgrade(self.app, &request, converted, payload).await;
+        }
+        if !sends_event(&converted) {
+            return respond(call(&mut self.app, converted).await);
+        }
+        // An event runs on a task of its own, in the request's span, which a dropped connection cancels until the
+        // application detached it: then it runs to its end, and the next request finds the version it makes (#176).
+        let detach = Detach::new();
+        converted.extensions_mut().insert(detach.clone());
+        let task = tokio::spawn(tower_call(self.app, converted).instrument(Span::current()));
+        let guard = Attached {
+            task: task.abort_handle(),
+            detach,
+        };
+        let answer = task.await;
+        drop(guard);
+        match answer {
+            Ok(response) => respond(response),
+            // The application catches its panics itself (#156): the task ended as the runtime shuts down.
+            Err(_) => HttpResponse::ServiceUnavailable().finish(),
+        }
+    }
+}
+
+async fn tower_call(mut app: App, request: Request<Incoming>) -> Response<Body> {
+    call(&mut app, request).await
+}
+
+async fn call<B>(app: &mut App, request: Request<B>) -> Response<Body>
+where
+    B: http_body::Body<Data = Bytes> + Send + 'static,
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
+    match tower_service::Service::call(app, request).await {
+        Ok(response) => response,
+        Err(never) => match never {},
+    }
+}
+
+/// Cancels the task of a request whose answer is no longer awaited, unless the application detached it (#176).
+struct Attached {
+    task: AbortHandle,
+    detach: Detach,
+}
+
+impl Drop for Attached {
+    fn drop(&mut self) {
+        if !self.detach.is_detached() {
+            self.task.abort();
+        }
+    }
+}
+
+/// `request` with `body`, as the application takes it; `None` when a part of it does not convert.
+fn convert(request: &HttpRequest, body: Incoming) -> Option<Request<Incoming>> {
+    let version = match request.version() {
+        ActixVersion::HTTP_09 => http::Version::HTTP_09,
+        ActixVersion::HTTP_10 => http::Version::HTTP_10,
+        ActixVersion::HTTP_2 => http::Version::HTTP_2,
+        ActixVersion::HTTP_3 => http::Version::HTTP_3,
+        _ => http::Version::HTTP_11,
+    };
+    let mut converted = Request::builder()
+        .method(http::Method::from_bytes(request.method().as_str().as_bytes()).ok()?)
+        .uri(request.uri().to_string())
+        .version(version)
+        .body(body)
+        .ok()?;
+    let headers = converted.headers_mut();
+    for (name, value) in request.headers() {
+        headers.append(
+            http::HeaderName::from_bytes(name.as_str().as_bytes()).ok()?,
+            http::HeaderValue::from_bytes(value.as_bytes()).ok()?,
+        );
+    }
+    Some(converted)
+}
+
+/// The application's answer as actix-web's.
+fn respond(response: Response<Body>) -> HttpResponse {
+    let (parts, body) = response.into_parts();
+    let status = ActixStatus::from_u16(parts.status.as_u16()).unwrap_or(ActixStatus::INTERNAL_SERVER_ERROR);
+    let mut answer = HttpResponse::with_body(status, Sent(body)).map_into_boxed_body();
+    append(&mut answer, &parts.headers, false);
+    answer
+}
+
+/// Appends `headers` to `answer`'s, only those it has none of when `missing`.
+fn append(answer: &mut HttpResponse, headers: &http::HeaderMap, missing: bool) {
+    for (name, value) in headers {
+        let (Ok(name), Ok(value)) = (
+            ActixName::from_bytes(name.as_str().as_bytes()),
+            ActixValue::from_bytes(value.as_bytes()),
+        ) else {
+            continue;
+        };
+        if missing && answer.headers().contains_key(&name) {
+            continue;
+        }
+        answer.headers_mut().append(name, value);
+    }
+}
+
+/// Whether `path` is that of the socket of a page of `app`: [`SOCKET_PATH`], below its base path when it has one.
+fn is_socket(app: &App, path: &str) -> bool {
+    match app.base_path() {
+        Some(base) => path.strip_prefix(base) == Some(SOCKET_PATH),
+        None => path == SOCKET_PATH,
+    }
+}
+
+/// Whether `request` may send an event: a `POST`, or a link's `GET` with its event in the query (`e=…`).
+fn sends_event<B>(request: &Request<B>) -> bool {
+    request.method() == http::Method::POST
+        || request
+            .uri()
+            .query()
+            .is_some_and(|query| query.split('&').any(|pair| pair.starts_with("e=")))
+}
+
+/// A request's body as the application reads it: actix-web's payload, which lives on the worker's thread, read there
+/// a piece at a time, each once the application asked for it.
+enum Incoming {
+    Empty,
+    Streamed {
+        demand: mpsc::Sender<()>,
+        pieces: mpsc::Receiver<io::Result<Bytes>>,
+        asked: bool,
+        length: Option<u64>,
+    },
+}
+
+impl Incoming {
+    fn stream(request: &HttpRequest, mut payload: actix_web::dev::Payload) -> Self {
+        let length = request
+            .headers()
+            .get(actix_web::http::header::CONTENT_LENGTH)
+            .and_then(|length| length.to_str().ok()?.parse().ok());
+        if length == Some(0) {
+            return Self::Empty;
+        }
+        let (demand, mut asked) = mpsc::channel(1);
+        let (sent, pieces) = mpsc::channel(1);
+        actix_web::rt::spawn(async move {
+            while asked.recv().await.is_some() {
+                let Some(piece) = payload.next().await else {
+                    return;
+                };
+                if sent.send(piece.map_err(io::Error::other)).await.is_err() {
+                    return;
+                }
+            }
+        });
+        Self::Streamed {
+            demand,
+            pieces,
+            asked: false,
+            length,
+        }
+    }
+}
+
+impl http_body::Body for Incoming {
+    type Data = Bytes;
+    type Error = io::Error;
+
+    fn poll_frame(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<io::Result<Frame<Bytes>>>> {
+        let Self::Streamed {
+            demand, pieces, asked, ..
+        } = self.get_mut()
+        else {
+            return Poll::Ready(None);
+        };
+        if !*asked {
+            let _ = demand.try_send(());
+            *asked = true;
+        }
+        let piece = ready!(pieces.poll_recv(cx));
+        *asked = false;
+        Poll::Ready(piece.map(|piece| piece.map(Frame::data)))
+    }
+
+    fn is_end_stream(&self) -> bool {
+        matches!(self, Self::Empty)
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        match self {
+            Self::Empty => SizeHint::with_exact(0),
+            Self::Streamed {
+                length: Some(length), ..
+            } => SizeHint::with_exact(*length),
+            Self::Streamed { .. } => SizeHint::default(),
+        }
+    }
+}
+
+/// The application's body as actix-web sends it.
+struct Sent(Body);
+
+impl MessageBody for Sent {
+    type Error = Infallible;
+
+    fn size(&self) -> BodySize {
+        match self.0.size_hint().exact() {
+            Some(length) => BodySize::Sized(length),
+            None => BodySize::Stream,
+        }
+    }
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Result<Bytes, Infallible>>> {
+        loop {
+            match ready!(Pin::new(&mut self.0).poll_frame(cx)) {
+                Some(Ok(frame)) => match frame.into_data() {
+                    Ok(data) if !data.is_empty() => return Poll::Ready(Some(Ok(data))),
+                    _ => {}
+                },
+                Some(Err(never)) => match never {},
+                None => return Poll::Ready(None),
+            }
+        }
+    }
+}
+
+/// Answers a request for a page's socket: the application checks it, with [`Upgrades`] when actix-web can upgrade
+/// it, and once it takes it, the handshake is completed and its frames passed on.
+async fn upgrade(
+    mut app: App,
+    request: &HttpRequest,
+    mut converted: Request<Incoming>,
+    payload: web::Payload,
+) -> HttpResponse {
+    let upgrades = actix_http::ws::verify_handshake(request.head()).is_ok();
+    if upgrades {
+        converted.extensions_mut().insert(Upgrades);
+    }
+    let response = call(&mut app, converted).await;
+    let socket = (response.status() == StatusCode::SWITCHING_PROTOCOLS)
+        .then(|| response.extensions().get::<Accepted>().and_then(Accepted::take))
+        .flatten();
+    let (true, Some(socket)) = (upgrades, socket) else {
+        return respond(response);
+    };
+    let Ok((mut handshake, session, messages)) = actix_ws::handle(request, payload) else {
+        return HttpResponse::BadRequest().finish();
+    };
+    // The application's headers that the handshake's own answer has none of, its security headers (#188), go on it.
+    append(&mut handshake, response.headers(), true);
+    let limit = socket.max_frame();
+    let messages = messages
+        .max_frame_size(limit)
+        .aggregate_continuations()
+        .max_continuation_size(limit);
+    actix_web::rt::spawn(pass(session, messages, socket));
+    handshake
+}
+
+/// Passes the frames between the connection and `socket` until either closes.
+async fn pass(mut session: Session, mut messages: actix_ws::AggregatedMessageStream, mut socket: Socket) {
+    let close = |close: Close| {
+        Some(CloseReason {
+            code: CloseCode::from(close.code),
+            description: Some(close.reason.to_owned()),
+        })
+    };
+    loop {
+        tokio::select! {
+            received = messages.recv() => match received {
+                Some(Ok(AggregatedMessage::Text(text))) => {
+                    if let Err(refused) = socket.receive(&text) {
+                        let _ = session.close(close(refused)).await;
+                        return;
+                    }
+                }
+                Some(Ok(AggregatedMessage::Binary(_))) => {
+                    let _ = session.close(close(Close::UNSUPPORTED)).await;
+                    return;
+                }
+                Some(Ok(AggregatedMessage::Ping(bytes))) => {
+                    if session.pong(&bytes).await.is_err() {
+                        return;
+                    }
+                }
+                Some(Ok(AggregatedMessage::Pong(_))) => {}
+                Some(Err(ProtocolError::Overflow)) => {
+                    let _ = session.close(close(Close::TOO_BIG)).await;
+                    return;
+                }
+                Some(Ok(AggregatedMessage::Close(_))) => {
+                    let _ = session.close(None).await;
+                    return;
+                }
+                Some(Err(_)) | None => return,
+            },
+            outgoing = socket.next() => {
+                let sent = match outgoing {
+                    Some(Outgoing::Text(text)) => session.text(text).await,
+                    Some(Outgoing::Ping) => session.ping(b"").await,
+                    None => {
+                        let _ = session.close(Some(CloseCode::Normal.into())).await;
+                        return;
+                    }
+                };
+                if sent.is_err() {
+                    return;
+                }
+            }
+        }
+    }
+}
