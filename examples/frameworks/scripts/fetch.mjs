@@ -12,8 +12,42 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { gunzipSync } from 'node:zlib';
 
-import { untar } from '../../../widgets/scripts/assets.mjs';
+/**
+ * Reads the files of a gzipped tar archive, as npm pack writes it: ustar, with pax headers for long names.
+ *
+ * @param {Buffer} gzipped the archive
+ * @returns {Map<string, Buffer>} its files, by their paths
+ */
+function untar(gzipped) {
+	const tar = gunzipSync(gzipped);
+	const files = new Map();
+	const text = (start, length) => tar.toString('utf8', start, start + length).replace(/\0.*$/s, '');
+	let pax = {};
+	for (let offset = 0; offset + 512 <= tar.length; ) {
+		if (tar[offset] === 0) {
+			break;
+		}
+		const size = parseInt(text(offset + 124, 12).trim() || '0', 8);
+		const type = String.fromCharCode(tar[offset + 156] || 48);
+		const prefix = text(offset + 345, 155);
+		const name = pax.path ?? (prefix ? `${prefix}/${text(offset, 100)}` : text(offset, 100));
+		const body = tar.subarray(offset + 512, offset + 512 + size);
+		if (type === 'x') {
+			pax = Object.fromEntries(
+				[...body.toString('utf8').matchAll(/^\d+ ([^=]+)=(.*)$/gm)].map(([, key, value]) => [key, value])
+			);
+		} else {
+			if (type === '0' || type === '\0') {
+				files.set(name, Buffer.from(body));
+			}
+			pax = {};
+		}
+		offset += 512 + Math.ceil(size / 512) * 512;
+	}
+	return files;
+}
 
 /** Where the files go. */
 const VENDOR = join(import.meta.dirname, '../vendor');

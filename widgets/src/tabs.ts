@@ -1,11 +1,11 @@
 /*
- * The tabs of antilia-widgets in the browser (#229): the module of Advanced Widgets' @antilia/rendered (#400), which
+ * The tabs of antilia-widgets in the browser (#229): the module of widgets/src/rendered/ (#400), which
  * sends the tabs' select and hears of the server's answer, and of the elements an update brings and takes out, through
  * Bails' adapter. The page asks before it is left while a tab that asks before it closes has changes (#685).
  */
 
-import { bailsAdapter } from '@antilia/rendered/adapters/bails';
-import { startTabs } from '@antilia/rendered/tabs';
+import { bailsAdapter } from './rendered/adapters/bails.js';
+import { startTabs } from './rendered/tabs.js';
 
 import { guardPage, MODIFIED_ATTRIBUTE, modifiedIn } from './shared/unsaved.ts';
 

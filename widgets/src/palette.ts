@@ -1,7 +1,7 @@
-/* The palettes of antilia-widgets in the browser: the module of Advanced Widgets' @antilia/rendered with Bails' adapter. */
+/* The palettes of antilia-widgets in the browser: the module of widgets/src/rendered/ with Bails' adapter. */
 
-import { bailsAdapter } from '@antilia/rendered/adapters/bails';
-import { paletteMatchers, startPalettes } from '@antilia/rendered/palette';
+import { bailsAdapter } from './rendered/adapters/bails.js';
+import { paletteMatchers, startPalettes } from './rendered/palette.js';
 
 declare global {
 	interface Window {

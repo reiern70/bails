@@ -99,7 +99,7 @@ jobs:
       - run: npm test
 
   widgets:
-    name: The widgets' assets are those of the vendored tarball of a tag of Advanced Widgets, and their own modules the build of their sources
+    name: The widgets' modules are the build of their sources
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -108,7 +108,6 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: widgets/package-lock.json
-      - run: node widgets/scripts/assets.mjs --check
       # The modules of the widgets rendered on the server (#229): committed built, and failed when stale.
       - run: node --disable-warning=ExperimentalWarning widgets/scripts/build.mjs --check
       - run: npm ci

@@ -174,12 +174,9 @@
 //!
 //! # The browser side
 //!
-//! The browser side is TypeScript of Advanced Widgets, which builds it for Bails (#119): the host of `@antilia/core`
-//! backed by the Bails client, which starts each widget when the page loads or an Ajax update adds its element and
-//! destroys it when one takes the element out, and the widgets' modules. Its build, an ES module for each widget, the
-//! chunks they share and the style sheets, comes in the packed `@antilia/core` in `widgets/vendor/`, and is copied
-//! into `assets/` and committed, so building this crate needs no Node. The options each widget writes are the JSON
-//! Advanced Widgets' fixtures give, which the test `contract` checks (`widgets/README.md`).
+//! The browser side is Bails' own: the style sheets, themes and looks in `assets/`, and the modules built from
+//! `widgets/src/` into `modules/`, all committed, so building this crate needs no Node. The options each widget writes
+//! are the JSON of the fixtures in `tests/fixtures/`, which the test `contract` checks (`widgets/README.md`).
 //!
 //! # The assets
 //!
@@ -217,7 +214,7 @@ pub mod tabs;
 pub mod upload;
 pub mod wizard;
 
-/// Reads the table of the files that `widgets/scripts/assets.mjs` copies into `assets/`: each its kind, its static and
+/// Reads the table of the files in `assets/`: each its kind, its static and
 /// its file. The scripts of the widgets and their style sheets are served with a hash of their content in their URLs;
 /// the chunks the scripts share, named with such a hash by esbuild, under their own names, so the scripts that import
 /// them find them.

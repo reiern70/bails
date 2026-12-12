@@ -1,13 +1,13 @@
 /*
- * The data tables of antilia-widgets in the browser (#229): the module of Advanced Widgets' @antilia/rendered (#400),
+ * The data tables of antilia-widgets in the browser (#229): the module of widgets/src/rendered/ (#400),
  * which sends their actions as the table's event and which the server calls as `antilia-table-top({ id })`. A table's
  * question that opens takes the focus to its cancel button, so that Escape reaches it (#594). The recount of a table
  * of JSON rows tells the server how many rows it shows, and whether it still loads more, so that an infinite one's
  * state follows the rows its module loaded (#660).
  */
 
-import { bailsAdapter } from '@antilia/rendered/adapters/bails';
-import { startDataTable } from '@antilia/rendered/data-table';
+import { bailsAdapter } from './rendered/adapters/bails.js';
+import { startDataTable } from './rendered/data-table.js';
 
 const MORE = '_antilia-more';
 const RECOUNT = '_antilia-recount';

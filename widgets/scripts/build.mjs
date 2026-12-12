@@ -5,10 +5,9 @@
  * stands alone, with no import and no export: the page loads it as a head item of the widget's component. What modules
  * share is in widgets/src/shared/: a module imports from it by name, `import { a, b } from './shared/sample.ts';`,
  * and the build puts the shared file into the module in place of the import, in a function of its own whose names
- * stay its own but those imported, so the built module still stands alone. A module of @antilia/rendered (#400) is
- * imported the same way, `import { startClipboard } from '@antilia/rendered/clipboard';`: the build puts in the file of
- * the vendored tarball's dist/modules/, which carries what it imports and ends with its one export, else the build
- * fails. The built files are committed into
+ * stay its own but those imported, so the built module still stands alone. A module of widgets/src/rendered/ (#400) is
+ * imported the same way, `import { startClipboard } from './rendered/clipboard.js';`: the build puts in that file,
+ * which carries what it imports and ends with its one export, else the build fails. The built files are committed into
  * crates/antilia-widgets/modules/, so building Bails needs no Node; with --check, which CI runs, it fails unless they
  * are the build of the sources.
  *
@@ -23,7 +22,6 @@ import { pathToFileURL } from 'node:url';
 import { Script } from 'node:vm';
 
 import { minify } from '../../client/scripts/minify.mjs';
-import { tarball, untar, VENDOR } from './assets.mjs';
 
 /** The modules, each a file of widgets/src/ and of the output. */
 export const MODULES = ['autocomplete', 'breadcrumb', 'button', 'clipboard', 'code-editor', 'collapsible', 'columns', 'data-table', 'date-picker', 'desktop', 'dialog', 'dropdown', 'file-picker', 'floating-panel', 'infinite-list', 'menu', 'notifications', 'page-loading-veil', 'palette', 'popover', 'resizable', 'rich-text-editor', 'scrollbar', 'split-panel', 'tabs', 'theme-editor', 'time-field', 'tree-grid', 'uploader'];
@@ -37,8 +35,11 @@ const SHARED = 'shared';
 /** An import of shared code, once the types are stripped: its names, and the file. */
 const SHARED_IMPORT = /^[ \t]*import\s*\{([^}]*)\}\s*from\s*'\.\/shared\/([a-z][a-z0-9-]*)\.ts';?[ \t]*$/m;
 
-/** An import of a module of @antilia/rendered: its names, and the module's path in dist/modules/ without .js. */
-const PACKAGE_IMPORT = /^[ \t]*import\s*\{([^}]*)\}\s*from\s*'@antilia\/rendered\/([a-z][a-z0-9-]*(?:\/[a-z][a-z0-9-]*)*)';?[ \t]*$/m;
+/** The folder of widgets/src/ of the modules of the widgets the server renders, each standing alone but its one export. */
+const RENDERED = 'rendered';
+
+/** An import of a module of widgets/src/rendered/: its names, and the module's path there without .js. */
+const PACKAGE_IMPORT = /^[ \t]*import\s*\{([^}]*)\}\s*from\s*'\.\/rendered\/([a-z][a-z0-9-]*(?:\/[a-z][a-z0-9-]*)*)\.js';?[ \t]*$/m;
 
 /** The libraries vendored with their licenses, each bundled and minified by its script of widgets/scripts/: CodeMirror 6 (#421) and Tiptap 3 on ProseMirror (#422). */
 const VENDORED = {
@@ -55,43 +56,40 @@ const VENDORED_PLACE = '__bails_vendored__;';
 /** The one export at the end of a module of @antilia/rendered: its names, each `local` or `local as exported`. */
 const TRAILING_EXPORT = /^export\s*\{([^}]*)\};?\s*$/m;
 
-/** The folder of the modules in the packed @antilia/rendered. */
-const PACKAGE_MODULES = 'package/dist/modules/';
-
 /** A name a shared file exports. */
 const EXPORT = /^export\s+(?:async\s+)?(?:function\*?|const|let|class)\s+([A-Za-z_$][\w$]*)/gm;
 
 /**
- * The modules of the vendored @antilia/rendered, as its tarball has them in dist/modules/.
+ * The modules of widgets/src/rendered/.
  *
- * @param {string} name the tarball's name in vendor/
- * @returns {{ tarball: string, modules: Map<string, string> }} the tarball's name, and its modules by their paths in
- *   dist/modules/ without .js
+ * @param {string} folder the folder of the modules
+ * @returns {Map<string, string>} the modules by their paths in the folder without .js
  */
-export function packaged(name = tarball('rendered')) {
+export function packaged(folder = join(SOURCES, RENDERED)) {
 	const modules = new Map();
-	for (const [path, content] of untar(readFileSync(join(VENDOR, name)))) {
-		if (path.startsWith(PACKAGE_MODULES) && path.endsWith('.js')) {
-			modules.set(path.slice(PACKAGE_MODULES.length, -'.js'.length), content.toString('utf8'));
+	for (const entry of readdirSync(folder, { recursive: true, withFileTypes: true })) {
+		if (entry.isFile() && entry.name.endsWith('.js')) {
+			const path = join(entry.parentPath, entry.name).slice(folder.length + 1, -'.js'.length).replaceAll('\\', '/');
+			modules.set(path, readFileSync(join(entry.parentPath, entry.name), 'utf8'));
 		}
 	}
-	return { tarball: name, modules };
+	return modules;
 }
 
 /**
- * A module of @antilia/rendered, which a Bails module imports, in a function that gives back the names imported.
+ * A module of widgets/src/rendered/, which a Bails module imports, in a function that gives back the names imported.
  *
- * @param {{ tarball: string, modules: Map<string, string> }} rendered the modules of the vendored @antilia/rendered
+ * @param {Map<string, string>} rendered the modules of widgets/src/rendered/
  * @param {string} name the Bails module
- * @param {string} path the module's path in dist/modules/ without .js
+ * @param {string} path the module's path in widgets/src/rendered/ without .js
  * @param {string[]} names the names imported
  * @returns {string} the block that takes the import's place
  */
 function packageBlock(rendered, name, path, names) {
-	const code = rendered.modules.get(path);
-	const where = `${rendered.tarball}: dist/modules/${path}.js`;
+	const code = rendered.get(path);
+	const where = `widgets/src/${RENDERED}/${path}.js`;
 	if (code === undefined) {
-		throw new Error(`${name}.ts: ${rendered.tarball} has no dist/modules/${path}.js`);
+		throw new Error(`${name}.ts: there is no ${where}`);
 	}
 	return standingAlone(code, where, name, names);
 }
@@ -131,21 +129,20 @@ function standingAlone(code, where, name, names) {
 }
 
 /**
- * The code of the module `name` with its imports of shared code and of @antilia/rendered put in: each the file in a
+ * The code of the module `name` with its imports of shared code and of widgets/src/rendered/ put in: each the file in a
  * function that gives back the names imported.
  *
  * @param {string} sources the folder of the sources
  * @param {string} name the module
  * @param {string} code the module's code, its types stripped
- * @param {() => { tarball: string, modules: Map<string, string> }} rendered gives the modules of @antilia/rendered
- * @returns {{ code: string, rendered: string | null, vendored: { library: string, block: string } | null }} the
- *   module's code, standing alone but for a vendored library's place, the tarball of @antilia/rendered it took modules
- *   from, if any, and the vendored library it imports, if any, with the block that takes its place once the module is
- *   minified
+ * @param {() => Map<string, string>} rendered gives the modules of widgets/src/rendered/
+ * @returns {{ code: string, rendered: boolean, vendored: { library: string, block: string } | null }} the module's
+ *   code, standing alone but for a vendored library's place, whether it took modules of widgets/src/rendered/, and the
+ *   vendored library it imports, if any, with the block that takes its place once the module is minified
  */
 function inline(sources, name, code, rendered) {
 	let out = code;
-	let from = null;
+	let from = false;
 	let vendored = null;
 	const found = VENDORED_IMPORT.exec(out);
 	if (found) {
@@ -168,9 +165,8 @@ function inline(sources, name, code, rendered) {
 			.split(',')
 			.map((each) => each.trim())
 			.filter((each) => each !== '');
-		const modules = rendered();
-		from = modules.tarball;
-		const block = packageBlock(modules, name, path, names);
+		from = true;
+		const block = packageBlock(rendered(), name, path, names);
 		out = out.slice(0, found.index) + block + out.slice(found.index + whole.length);
 	}
 	for (let found = SHARED_IMPORT.exec(out); found; found = SHARED_IMPORT.exec(out)) {
@@ -203,7 +199,7 @@ export const OUTPUT = join(import.meta.dirname, '../../crates/antilia-widgets/mo
 
 /**
  * @param {string} name the module
- * @param {string | null} rendered the tarball of @antilia/rendered it took modules from, if any
+ * @param {boolean} rendered whether it took modules of widgets/src/rendered/
  * @param {string | null} vendored the vendored library it holds, if any
  */
 function banner(name, rendered, vendored) {
@@ -213,7 +209,7 @@ function banner(name, rendered, vendored) {
 		return `/* Bails' own browser side of the widgets of antilia-widgets, built from widgets/src/${name}.ts, Apache-2.0, and ${library} of ${folder}, MIT, its licenses in LICENSE there, by widgets/scripts/build.mjs. */`;
 	}
 	return rendered
-		? `/* The browser side of the widgets of antilia-widgets, built from widgets/src/${name}.ts and the modules of @antilia/rendered in widgets/vendor/${rendered} by widgets/scripts/build.mjs. Apache-2.0. */`
+		? `/* The browser side of the widgets of antilia-widgets, built from widgets/src/${name}.ts and widgets/src/${RENDERED}/ by widgets/scripts/build.mjs. Apache-2.0. */`
 		: `/* Bails' own browser side of the widgets of antilia-widgets, built from widgets/src/${name}.ts by widgets/scripts/build.mjs. Apache-2.0. */`;
 }
 
@@ -221,11 +217,10 @@ function banner(name, rendered, vendored) {
  * Builds the modules.
  *
  * @param {string} sources the folder of the sources
- * @param {() => { tarball: string, modules: Map<string, string> }} rendered gives the modules of @antilia/rendered,
- *   those of the vendored tarball unless told
+ * @param {() => Map<string, string>} rendered gives the modules of widgets/src/rendered/, those of `sources` unless told
  * @returns {Map<string, string>} the built modules, by their file names
  */
-export function build(sources = SOURCES, rendered = packaged) {
+export function build(sources = SOURCES, rendered = () => packaged(join(sources, RENDERED))) {
 	const out = new Map();
 	let modules;
 	const once = () => (modules ??= rendered());

@@ -123,7 +123,6 @@ common interfaces with the trait each one is in Bails, or the issue that will br
    cargo test -p bails-sqlx --features sqlite,postgres,mysql --locked
    BAILS_REDIS_URL=redis://127.0.0.1:6379 cargo test -p bails-redis --locked -- --include-ignored
    (cd client && npm ci && npm run check && npm test)              # npm run build after a change to its sources
-   node widgets/scripts/assets.mjs --check
    node widgets/scripts/build.mjs --check                           # node widgets/scripts/build.mjs after a change to widgets/src
    (cd widgets && npm ci && npm run check && npm test)
    cargo test -p bails-browser-tests --locked -- --ignored          # needs Chrome or Chromium
@@ -134,47 +133,13 @@ common interfaces with the trait each one is in Bails, or the issue that will br
 5. **A pull request.** Its title is the house's: one sentence that says what now works, from the user's side, ending
    with the issue's number, as `A FileField takes one file and a FilesField several, … (#177)`. The commit messages
    are written the same way. Its description starts with `Closes #<number>.` (or `Part 1 of #<number>`, with what
-   the next parts bring), then says what now works and how, and anything a reviewer should know, such as a widgets'
-   tarball packed from a local tag (below).
+   the next parts bring), then says what now works and how, and anything a reviewer should know.
 6. **Merged on green.** Once every CI job passes, the pull request is merged with a merge commit
    (`gh pr merge <number> --merge`). If `main` moved meanwhile, rebase the branch on it and let CI run again. After the
    merge, delete the worktree and the branch, local and remote.
 
 Commit messages and pull requests carry no attribution trailers of tools or AI assistants: no `Co-Authored-By` of an
 assistant, no "Generated with". The person who opens the pull request is its author and answers for it.
-
-## A change to Advanced Widgets
-
-The widgets' browser side is TypeScript of [Advanced Widgets](https://github.com/reiern70/advanced-widgets), which
-builds it for Bails; Bails holds its packed `@antilia/core` in `widgets/vendor/` and the build in
-`crates/antilia-widgets/assets/`. [widgets/README.md](widgets/README.md) explains the contract between the two. A change
-to a widget's browser side, or to its options, goes:
-
-1. **A pull request in Advanced Widgets**, with the change to the glue or the core and, for options, the widget's
-   fixture. Try it in Bails before it is merged there: `node widgets/scripts/vendor.mjs <checkout of that branch>`
-   packs it as `antilia-core-local-<commit>.tgz`, for the examples, the browser tests and the test `contract`. CI
-   refuses that tarball, so it is never merged into Bails.
-2. **A release candidate.** The owner releases Advanced Widgets' candidates, with a tag such as `v11.0.0-RC13`.
-3. **A pull request in Bails**, with `vendor.mjs` run on a checkout of the tag, which writes
-   `widgets/vendor/antilia-core-<tag>.tgz` and the assets, and the Rust side's change and its tests.
-
-Bails does not wait for a release. Until the owner releases the candidate, build it locally:
-
-1. Clone Advanced Widgets into a throwaway directory, check out the commit that has the change, merged into Advanced
-   Widgets' `master`, and tag it with the name of the next candidate, locally only; the tag is never pushed:
-
-   ```sh
-   git clone https://github.com/reiern70/advanced-widgets /tmp/aw-rc
-   git -C /tmp/aw-rc checkout <commit>
-   git -C /tmp/aw-rc tag v11.0.0-RC14
-   node widgets/scripts/vendor.mjs /tmp/aw-rc
-   ```
-
-   The tarball is `antilia-core-v11.0.0-RC14.tgz`, which CI takes as a tag's.
-2. Say so in the pull request's description: that the tarball is packed from a local tag, from which commit of
-   Advanced Widgets, and that the candidate is not released yet.
-3. When the owner releases the real candidate, run `vendor.mjs` again on a checkout of the real tag and compare: if
-   the tarball or the assets differ, a pull request brings the real ones. Delete the throwaway clone.
 
 ## Questions
 
