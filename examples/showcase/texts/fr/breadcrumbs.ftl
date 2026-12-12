@@ -1,0 +1,10 @@
+page-title = Fil d’Ariane · Antilia Widgets
+breadcrumbs-site-title = Site
+breadcrumbs-site-intro = Chaque miette mène à cette page avec le paramètre path, comme le feraient les pages d’un site. Choisissez une page ci-dessous pour descendre, une miette pour revenir.
+breadcrumbs-folders-title = Dossiers
+breadcrumbs-folders-intro = Ouvrez un dossier ci-dessous : le serveur ajoute sa miette par Ajax. Choisissez une miette pour revenir à son dossier. Quatre miettes se montrent au plus : le bouton … montre les autres.
+breadcrumbs-empty = Ce dossier est vide.
+breadcrumbs-settings-title = Réglages
+breadcrumbs-settings-intro = Un long chemin : choisissez le séparateur et combien de miettes se montrent au plus.
+breadcrumbs-separator = Séparateur
+breadcrumbs-max-items = Miettes montrées

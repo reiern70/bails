@@ -181,6 +181,7 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
             "resizable",
             "tabs",
             "menus",
+            "breadcrumbs",
             "modal-dialog",
             "desktop",
             "theme-editor",
@@ -224,7 +225,7 @@ async fn the_home_page_lists_every_demo_by_category() {
         }
     }
     tester
-        .assert_text("demo_count", "33")
+        .assert_text("demo_count", "34")
         .assert_text("look_count", "4")
         .assert_text("theme_count", "12")
         .assert_contains("<span class=\"index__name\">Dropdown</span></a>")
@@ -6071,4 +6072,58 @@ async fn the_json_list_works_without_javascript() {
     tester.reload().await;
     assert!(open(&tester, "edit_dialog"));
     tester.assert_contains("Selected user</legend>");
+}
+
+#[tokio::test]
+async fn the_breadcrumbs_lead_through_the_site_the_folders_and_a_long_trail() {
+    let mut tester = showcase();
+    tester.get("/breadcrumbs?path=products/computers").await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_text("site_heading", "Computers");
+    let site = tester
+        .element("site_trail")
+        .expect("the site's trail")
+        .html()
+        .to_owned();
+    assert!(
+        site.contains(r#"<a class="antilia-breadcrumb-link" href="/breadcrumbs?path=products">"#)
+            && site.contains(r#"<span class="antilia-breadcrumb-label">Computers</span></span></li></ol>"#),
+        "{site}"
+    );
+    tester.get("/breadcrumbs?path=products/nowhere").await;
+    tester.assert_text("site_heading", "Home");
+
+    let folders = tester
+        .element("folder_view:folder_trail")
+        .expect("the folders' trail")
+        .html()
+        .to_owned();
+    assert!(
+        folders.contains("Show the whole path (1 more)") && folders.contains("antilia-breadcrumb-slash"),
+        "{folders}"
+    );
+    tester.click("folder_view:subfolders:main:open").await;
+    tester
+        .assert_updated("folder_view")
+        .assert_text("folder_view:folder_heading", "main");
+    tester.click("folder_view:folder_trail:1").await;
+    tester.assert_text("folder_view:folder_heading", "Documents");
+
+    tester.assert_text("settings_status", "Choose a crumb.");
+    tester.click("settings:separators:arrow:choose").await;
+    tester.click("settings:counts:0:choose").await;
+    let trail = tester
+        .element("settings:settings_trail")
+        .expect("the settings' trail")
+        .html()
+        .to_owned();
+    assert!(
+        trail.contains("antilia-breadcrumb-arrow") && !trail.contains("antilia-breadcrumb-more"),
+        "{trail}"
+    );
+    tester.click("settings:settings_trail:3").await;
+    tester
+        .assert_updated("settings_status")
+        .assert_text("settings_status", "You chose widgets, via Ajax.");
 }
