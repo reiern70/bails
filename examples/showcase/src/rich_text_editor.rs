@@ -179,6 +179,9 @@ pub struct RichTextDemo {
     pub read_only: bool,
     /// Whether the characters and the words are counted.
     pub count: bool,
+    /// Whether the blocks of code show in the colors of their language.
+    #[serde(default)]
+    pub highlight: bool,
     /// Whether the forms of the images and of the files open a dialog to upload them in.
     pub upload_dialog: bool,
     /// Whether the images and the files taken out of the article are deleted at once, not once it is saved.
@@ -390,6 +393,7 @@ impl RichTextDemo {
             bubble_menu: self.bubble_menu,
             read_only: self.read_only,
             count: self.count,
+            highlight_code: self.highlight,
             uploads: RichTextUploadOptions {
                 image_max_size: IMAGE_MAX_SIZE,
                 image_max_dimensions: Some(IMAGE_MAX_DIMENSIONS),
@@ -756,6 +760,7 @@ impl Page for RichTextEditorPage {
                 .collect(),
             bubble_menu: true,
             count: true,
+            highlight: true,
             text: article.text,
             state: article.state,
             saved: article.saved,
@@ -815,6 +820,8 @@ impl Page for RichTextEditorPage {
                             read_only: CheckBox::new(bails::lens!(RichTextDemo => read_only))
                                 .on_update("change", chosen),
                             count: CheckBox::new(bails::lens!(RichTextDemo => count)).on_update("change", chosen),
+                            highlight: CheckBox::new(bails::lens!(RichTextDemo => highlight))
+                                .on_update("change", chosen),
                             upload_dialog: CheckBox::new(bails::lens!(RichTextDemo => upload_dialog))
                                 .on_update("change", chosen),
                             delete_at_once: CheckBox::new(bails::lens!(RichTextDemo => delete_at_once))
@@ -862,7 +869,8 @@ impl Page for RichTextEditorPage {
                         .with_markup_id(),
                         known: Label::new(RichTextDemo::known).with_markup_id(),
                         saved: Container::new(rich_text_editor_view::cases::article_case::Saved {
-                            view: RichTextView::new(|state: &RichTextDemo| state.saved.clone(), policy.clone()),
+                            view: RichTextView::new(|state: &RichTextDemo| state.saved.clone(), policy.clone())
+                                .highlighted(),
                             html: Label::new(|state: &RichTextDemo| state.saved.clone()),
                         })
                         .with_markup_id(),
@@ -994,7 +1002,8 @@ impl Page for RichTextEditorPage {
                         .with_markup_id(),
                     }),
                     view_case: Container::new(rich_text_editor_view::cases::ViewCase {
-                        article_view: RichTextView::new(|state: &RichTextDemo| state.saved.clone(), policy),
+                        article_view: RichTextView::new(|state: &RichTextDemo| state.saved.clone(), policy)
+                            .highlighted(),
                         notes_view: MarkdownPreview::of(|state: &RichTextDemo| state.notes_saved.clone())
                             .label("rich-text-notes-label"),
                     })

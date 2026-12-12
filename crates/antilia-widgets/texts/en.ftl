@@ -519,6 +519,7 @@ antilia-rich-text-editor-tool-undo = Undo
 antilia-rich-text-editor-tool-redo = Redo
 # The menu of the text style.
 antilia-rich-text-editor-paragraph = Paragraph
+antilia-rich-text-editor-plain-code = Plain text
 antilia-rich-text-editor-heading = Heading { $level }
 # The menus of the colors.
 antilia-rich-text-editor-default-color = Default color

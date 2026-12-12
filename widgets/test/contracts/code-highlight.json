@@ -1,0 +1,893 @@
+{
+	"cases": [
+		{
+			"name": "java class",
+			"language": "java",
+			"code": "@Override\npublic final class Hello<T> extends Base {\n\t/** A greeting. */\n\tString name = \"Bails\"; // the name\n\tint count = 0x1F + 2_000L;\n\tboolean ok = true && name != null;\n}",
+			"pieces": [
+				[
+					"tok-meta",
+					"@Override"
+				],
+				[
+					"",
+					"\n"
+				],
+				[
+					"tok-keyword",
+					"public"
+				],
+				[
+					"",
+					" "
+				],
+				[
+					"tok-keyword",
+					"final"
+				],
+				[
+					"",
+					" "
+				],
+				[
+					"tok-keyword",
+					"class"
+				],
+				[
+					"",
+					" "
+				],
+				[
+					"tok-typeName",
+					"Hello"
+				],
+				[
+					"tok-operator",
+					"<"
+				],
+				[
+					"tok-typeName",
+					"T"
+				],
+				[
+					"tok-operator",
+					">"
+				],
+				[
+					"",
+					" "
+				],
+				[
+					"tok-keyword",
+					"extends"
+				],
+				[
+					"",
+					" "
+				],
+				[
+					"tok-typeName",
+					"Base"
+				],
+				[
+					"",
+					" {\n\t"
+				],
+				[
+					"tok-comment",
+					"/** A greeting. */"
+				],
+				[
+					"",
+					"\n\t"
+				],
+				[
+					"tok-typeName",
+					"String"
+				],
+				[
+					"",
+					" name "
+				],
+				[
+					"tok-operator",
+					"="
+				],
+				[
+					"",
+					" "
+				],
+				[
+					"tok-string",
+					"\"Bails\""
+				],
+				[
+					"",
+					"; "
+				],
+				[
+					"tok-comment",
+					"// the name"
+				],
+				[
+					"",
+					"\n\t"
+				],
+				[
+					"tok-keyword",
+					"int"
+				],
+				[
+					"",
+					" count "
+				],
+				[
+					"tok-operator",
+					"="
+				],
+				[
+					"",
+					" "
+				],
+				[
+					"tok-number",
+					"0x1F"
+				],
+				[
+					"",
+					" "
+				],
+				[
+					"tok-operator",
+					"+"
+				],
+				[
+					"",
+					" "
+				],
+				[
+					"tok-number",
+					"2_000L"
+				],
+				[
+					"",
+					";\n\t"
+				],
+				[
+					"tok-keyword",
+					"boolean"
+				],
+				[
+					"",
+					" ok "
+				],
+				[
+					"tok-operator",
+					"="
+				],
+				[
+					"",
+					" "
+				],
+				[
+					"tok-bool",
+					"true"
+				],
+				[
+					"",
+					" "
+				],
+				[
+					"tok-operator",
+					"&&"
+				],
+				[
+					"",
+					" name "
+				],
+				[
+					"tok-operator",
+					"!="
+				],
+				[
+					"",
+					" "
+				],
+				[
+					"tok-atom",
+					"null"
+				],
+				[
+					"",
+					";\n}"
+				]
+			]
+		},
+		{
+			"name": "java text with an escaped quote and an unclosed string",
+			"language": "java",
+			"code": "char c = '\\'';\nString s = \"a\\\"b;\nx = 1.5e3;",
+			"pieces": [
+				[
+					"tok-keyword",
+					"char"
+				],
+				[
+					"",
+					" c "
+				],
+				[
+					"tok-operator",
+					"="
+				],
+				[
+					"",
+					" "
+				],
+				[
+					"tok-string",
+					"'\\''"
+				],
+				[
+					"",
+					";\n"
+				],
+				[
+					"tok-typeName",
+					"String"
+				],
+				[
+					"",
+					" s "
+				],
+				[
+					"tok-operator",
+					"="
+				],
+				[
+					"",
+					" "
+				],
+				[
+					"tok-string",
+					"\"a\\\"b;"
+				],
+				[
+					"",
+					"\nx "
+				],
+				[
+					"tok-operator",
+					"="
+				],
+				[
+					"",
+					" "
+				],
+				[
+					"tok-number",
+					"1.5e3"
+				],
+				[
+					"",
+					";"
+				]
+			]
+		},
+		{
+			"name": "javascript",
+			"language": "javascript",
+			"code": "export async function load(url) {\n\tconst answer = await fetch(`/api/${url}`);\n\treturn answer.ok ? undefined : null; /* not found\n*/\n}",
+			"pieces": [
+				[
+					"tok-keyword",
+					"export"
+				],
+				[
+					"",
+					" "
+				],
+				[
+					"tok-keyword",
+					"async"
+				],
+				[
+					"",
+					" "
+				],
+				[
+					"tok-keyword",
+					"function"
+				],
+				[
+					"",
+					" load(url) {\n\t"
+				],
+				[
+					"tok-keyword",
+					"const"
+				],
+				[
+					"",
+					" answer "
+				],
+				[
+					"tok-operator",
+					"="
+				],
+				[
+					"",
+					" "
+				],
+				[
+					"tok-keyword",
+					"await"
+				],
+				[
+					"",
+					" fetch("
+				],
+				[
+					"tok-string",
+					"`/api/${url}`"
+				],
+				[
+					"",
+					");\n\t"
+				],
+				[
+					"tok-keyword",
+					"return"
+				],
+				[
+					"",
+					" answer.ok "
+				],
+				[
+					"tok-operator",
+					"?"
+				],
+				[
+					"",
+					" "
+				],
+				[
+					"tok-atom",
+					"undefined"
+				],
+				[
+					"",
+					" "
+				],
+				[
+					"tok-operator",
+					":"
+				],
+				[
+					"",
+					" "
+				],
+				[
+					"tok-atom",
+					"null"
+				],
+				[
+					"",
+					"; "
+				],
+				[
+					"tok-comment",
+					"/* not found\n*/"
+				],
+				[
+					"",
+					"\n}"
+				]
+			]
+		},
+		{
+			"name": "typescript keywords JavaScript lacks",
+			"language": "typescript",
+			"code": "interface Point { readonly x: number; }\ntype Name = string | undefined;\nlet p = q as Point;",
+			"pieces": [
+				[
+					"tok-keyword",
+					"interface"
+				],
+				[
+					"",
+					" "
+				],
+				[
+					"tok-typeName",
+					"Point"
+				],
+				[
+					"",
+					" { "
+				],
+				[
+					"tok-keyword",
+					"readonly"
+				],
+				[
+					"",
+					" x"
+				],
+				[
+					"tok-operator",
+					":"
+				],
+				[
+					"",
+					" "
+				],
+				[
+					"tok-keyword",
+					"number"
+				],
+				[
+					"",
+					"; }\n"
+				],
+				[
+					"tok-keyword",
+					"type"
+				],
+				[
+					"",
+					" "
+				],
+				[
+					"tok-typeName",
+					"Name"
+				],
+				[
+					"",
+					" "
+				],
+				[
+					"tok-operator",
+					"="
+				],
+				[
+					"",
+					" "
+				],
+				[
+					"tok-keyword",
+					"string"
+				],
+				[
+					"",
+					" "
+				],
+				[
+					"tok-operator",
+					"|"
+				],
+				[
+					"",
+					" "
+				],
+				[
+					"tok-atom",
+					"undefined"
+				],
+				[
+					"",
+					";\n"
+				],
+				[
+					"tok-keyword",
+					"let"
+				],
+				[
+					"",
+					" p "
+				],
+				[
+					"tok-operator",
+					"="
+				],
+				[
+					"",
+					" q "
+				],
+				[
+					"tok-keyword",
+					"as"
+				],
+				[
+					"",
+					" "
+				],
+				[
+					"tok-typeName",
+					"Point"
+				],
+				[
+					"",
+					";"
+				]
+			]
+		},
+		{
+			"name": "javascript has no typescript keywords",
+			"language": "javascript",
+			"code": "let type = interface;",
+			"pieces": [
+				[
+					"tok-keyword",
+					"let"
+				],
+				[
+					"",
+					" type "
+				],
+				[
+					"tok-operator",
+					"="
+				],
+				[
+					"",
+					" interface;"
+				]
+			]
+		},
+		{
+			"name": "operators before comments",
+			"language": "javascript",
+			"code": "a=/* b */c;d+// e\nf",
+			"pieces": [
+				[
+					"",
+					"a"
+				],
+				[
+					"tok-operator",
+					"="
+				],
+				[
+					"tok-comment",
+					"/* b */"
+				],
+				[
+					"",
+					"c;d"
+				],
+				[
+					"tok-operator",
+					"+"
+				],
+				[
+					"tok-comment",
+					"// e"
+				],
+				[
+					"",
+					"\nf"
+				]
+			]
+		},
+		{
+			"name": "identifiers past ASCII",
+			"language": "java",
+			"code": "int größe = 3; String 名前 = \"日本\";",
+			"pieces": [
+				[
+					"tok-keyword",
+					"int"
+				],
+				[
+					"",
+					" größe "
+				],
+				[
+					"tok-operator",
+					"="
+				],
+				[
+					"",
+					" "
+				],
+				[
+					"tok-number",
+					"3"
+				],
+				[
+					"",
+					"; "
+				],
+				[
+					"tok-typeName",
+					"String"
+				],
+				[
+					"",
+					" 名前 "
+				],
+				[
+					"tok-operator",
+					"="
+				],
+				[
+					"",
+					" "
+				],
+				[
+					"tok-string",
+					"\"日本\""
+				],
+				[
+					"",
+					";"
+				]
+			]
+		},
+		{
+			"name": "json",
+			"language": "json",
+			"code": "{\n  \"name\": \"Bails\",\n  \"count\": -12.5e-3,\n  \"tags\" : [\"a\", \"b\\\"c\"],\n  \"ok\": true,\n  \"none\": null\n}",
+			"pieces": [
+				[
+					"",
+					"{\n  "
+				],
+				[
+					"tok-propertyName",
+					"\"name\""
+				],
+				[
+					"",
+					": "
+				],
+				[
+					"tok-string",
+					"\"Bails\""
+				],
+				[
+					"",
+					",\n  "
+				],
+				[
+					"tok-propertyName",
+					"\"count\""
+				],
+				[
+					"",
+					": "
+				],
+				[
+					"tok-number",
+					"-12.5e-3"
+				],
+				[
+					"",
+					",\n  "
+				],
+				[
+					"tok-propertyName",
+					"\"tags\""
+				],
+				[
+					"",
+					" : ["
+				],
+				[
+					"tok-string",
+					"\"a\""
+				],
+				[
+					"",
+					", "
+				],
+				[
+					"tok-string",
+					"\"b\\\"c\""
+				],
+				[
+					"",
+					"],\n  "
+				],
+				[
+					"tok-propertyName",
+					"\"ok\""
+				],
+				[
+					"",
+					": "
+				],
+				[
+					"tok-bool",
+					"true"
+				],
+				[
+					"",
+					",\n  "
+				],
+				[
+					"tok-propertyName",
+					"\"none\""
+				],
+				[
+					"",
+					": "
+				],
+				[
+					"tok-atom",
+					"null"
+				],
+				[
+					"",
+					"\n}"
+				]
+			]
+		},
+		{
+			"name": "markdown",
+			"language": "markdown",
+			"code": "# Title\nSome **strong** and *emphasized* text, `code` and [a link](https://example.com).\n- item\n10. tenth\n> quoted _text_\n```java\nint a = 1;\n```\n####### not a heading\n* not closed",
+			"pieces": [
+				[
+					"tok-heading",
+					"# Title"
+				],
+				[
+					"",
+					"\nSome "
+				],
+				[
+					"tok-strong",
+					"**strong**"
+				],
+				[
+					"",
+					" and "
+				],
+				[
+					"tok-emphasis",
+					"*emphasized*"
+				],
+				[
+					"",
+					" text, "
+				],
+				[
+					"tok-string",
+					"`code`"
+				],
+				[
+					"",
+					" and "
+				],
+				[
+					"tok-string2",
+					"[a link](https://example.com)"
+				],
+				[
+					"",
+					".\n"
+				],
+				[
+					"tok-keyword",
+					"-"
+				],
+				[
+					"",
+					" item\n"
+				],
+				[
+					"tok-keyword",
+					"10."
+				],
+				[
+					"",
+					" tenth\n"
+				],
+				[
+					"tok-keyword",
+					">"
+				],
+				[
+					"",
+					" quoted "
+				],
+				[
+					"tok-emphasis",
+					"_text_"
+				],
+				[
+					"",
+					"\n"
+				],
+				[
+					"tok-meta",
+					"```java\nint a = 1;\n```"
+				],
+				[
+					"",
+					"\n####### not a heading\n"
+				],
+				[
+					"tok-keyword",
+					"*"
+				],
+				[
+					"",
+					" not closed"
+				]
+			]
+		},
+		{
+			"name": "markdown fence of tildes left open",
+			"language": "markdown",
+			"code": "~~~\ncode\n```\nstill code",
+			"pieces": [
+				[
+					"tok-meta",
+					"~~~\ncode\n```\nstill code"
+				]
+			]
+		},
+		{
+			"name": "a language not highlighted",
+			"language": "python",
+			"code": "def f(): pass",
+			"pieces": [
+				[
+					"",
+					"def f(): pass"
+				]
+			]
+		},
+		{
+			"name": "characters out of the Basic Multilingual Plane",
+			"language": "json",
+			"code": "[😀, \"😀\"]",
+			"pieces": [
+				[
+					"",
+					"[😀, "
+				],
+				[
+					"tok-string",
+					"\"😀\""
+				],
+				[
+					"",
+					"]"
+				]
+			]
+		},
+		{
+			"name": "emphasis past the Basic Multilingual Plane",
+			"language": "markdown",
+			"code": "😀 *a😀* `😀`",
+			"pieces": [
+				[
+					"",
+					"😀 "
+				],
+				[
+					"tok-emphasis",
+					"*a😀*"
+				],
+				[
+					"",
+					" "
+				],
+				[
+					"tok-string",
+					"`😀`"
+				]
+			]
+		},
+		{
+			"name": "an empty text",
+			"language": "java",
+			"code": "",
+			"pieces": []
+		}
+	]
+}

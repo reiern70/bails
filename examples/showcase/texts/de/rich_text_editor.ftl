@@ -9,6 +9,7 @@ backgrounds = Hintergrundfarben
 bubble-menu = Menü über der Auswahl
 read-only = Nur lesen
 count = Wörter zählen
+highlight = Code hervorheben
 upload-dialog = Dialog zum Hochladen
 delete-at-once = Sofort löschen
 uploads-note = Bilder bis 2 MB und 2400 × 2400 Pixel, fünf auf einmal, größere auf Wunsch verkleinert, auch dauerhaft gespeichert; Dateien bis 5 MB, fünf auf einmal. Sie werden einen Tag lang aufbewahrt, zehn von jeder Art, und nur Sie sehen sie.
