@@ -101,6 +101,8 @@ impl Browser {
             .window_size(1024, 768)
             // A key or click sent before a page's first frame is painted is otherwise dropped, as on a busy machine.
             .arg("allow-pre-commit-input")
+            // The tabs take the servers' certificates, but uploads no tab makes, as the Reporting API's, need this (#438).
+            .arg("ignore-certificate-errors")
             // The launcher writes the dashes of each switch itself.
             .args(args.iter().map(|arg| arg.trim_start_matches('-')))
             .build()
