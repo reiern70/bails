@@ -1,7 +1,7 @@
 # The examples online
 
 Bails' examples run on the Amazon Lightsail instance of Advanced Widgets' demo site, beside it and at no extra cost
-(#175): the showcase at `https://bails.<domain>` (#505), linking the others, each example at a host of its own, `https://crud.bails.<domain>` and the
+(#175): the showcase at `https://bails.<domain>` (#505), linking the others, each example at a host of its own, `https://people.bails.<domain>` and the
 others. The site's Caddy serves them over HTTPS and passes their requests to one container of Bails, `deploy/site`,
 through an internal Docker network. Advanced Widgets' `deploy/` (its issue #208) has Caddy import a folder of site
 files and join that network; this folder deploys the rest.
@@ -121,7 +121,7 @@ are on disk, see [Files](#files).
 - **Requests.** Each address gets 600 requests at once and 10 more a second, then `429 Too Many Requests` with
   `Retry-After`. An IPv6 address counts by its `/64`. 10 000 addresses are remembered at most, each forgotten after 30
   minutes without a request.
-- **Visitors.** The guestbook, the CRUD example and the tasks keep what visitors write, so each visitor gets a copy
+- **Visitors.** The guestbook, the showcase's CRUD demo and the tasks keep what visitors write, so each visitor gets a copy
   of its own: a guestbook of at most 50 entries, a database of the shop's products in SQLite, in memory, which cannot
   grow past 512 KB, and a list of at most 50 tasks of 100 characters at most. A visitor is a random number, 32
   hexadecimal digits from the operating system's CSPRNG, in the cookie `bails-visitor`: host-only, `HttpOnly`,
@@ -206,8 +206,8 @@ kernel leaves, Ubuntu, Docker, containerd and SSH take some 250 to 350 MB, so wi
 instance leans on its swap for a while.
 
 Bails' container itself takes little: 3 MB idle, and at most 23 MB on the stand-in below, under 2000 requests a second
-for 30 seconds from robots without cookies, each making a session, a page's state and, for the guestbook and the CRUD
-example, a visitor. Its bounds hold it far below 128 MB: page states are some kilobytes each, the visitors' databases
+for 30 seconds from robots without cookies, each making a session, a page's state and, for the guestbook and the
+showcase's CRUD demo, a visitor. Its bounds hold it far below 128 MB: page states are some kilobytes each, the visitors' databases
 512 KB at most each, their lists of tasks some 25 KB at most each, and the tasks' 256 connections and 256 pushes kept
 some kilobytes each. The album's and the claims' files go to disk ([Files](#files)): a file of a form sent whole once
 it passes 64 KiB, and each piece of an upload, 256 KiB at most, as it comes. Past 128 MB, the kernel would end it and

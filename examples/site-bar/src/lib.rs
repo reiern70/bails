@@ -1,7 +1,7 @@
 //! The bar the examples' site puts on top of every example it serves (#222), and the look a visitor chose for all of
 //! them. It is not an example of its own.
 //!
-//! The site serves each example at a host of its own, `crud.bails.<domain>`, and the showcase, which links them, at
+//! The site serves each example at a host of its own, `people.bails.<domain>`, and the showcase, which links them, at
 //! `bails.<domain>` (#175, #505). A visitor chooses a theme and a look in the showcase or in any example's bar. The
 //! choice is kept in one cookie, [`COOKIE`], on `bails.<domain>` and the hosts under it, so it follows the visitor from
 //! host to host. The cookie's value is a [`SiteLook`]: a theme and a look, each from a fixed list. It holds nothing
@@ -191,7 +191,7 @@ impl SiteIndex {
     }
 
     /// The URL of the example `name`, a host's first label, in the scheme of the page that links it:
-    /// `//crud.bails.example.com/`.
+    /// `//people.bails.example.com/`.
     pub fn example_url(&self, name: &str) -> String {
         format!("//{name}.{}/", self.domain)
     }
@@ -326,7 +326,7 @@ type Parts<S> = bar_view::Bar<
 /// look's classes and [`LOOK_ATTRIBUTE`], and Bootstrap's color mode ([`BOOTSTRAP_MODE_ATTRIBUTE`]); and it asks for
 /// their style sheets, the frameworks' among them. A choice keeps the cookie, on the index's domain when the site gave
 /// the application its [`SiteIndex`], and loads the page anew: a page's `<html>` changes only when the whole page is
-/// written. Outside the site, as `cargo run -p crud`, the bar has no link to the index, and the cookie is the host's.
+/// written. Outside the site, as `cargo run -p people`, the bar has no link to the index, and the cookie is the host's.
 ///
 /// Its texts are those of the application, `site-bar-index`, `site-bar-theme`, `site-bar-look` and `site-bar-language`
 /// ([`SiteBarTextsExt::site_bar_texts`]), and the widgets' labels of the themes and the looks; without them, English.
@@ -808,7 +808,7 @@ mod tests {
     fn the_index_is_where_the_site_was_configured() {
         let index = SiteIndex::new("bails.example.com").unwrap();
         assert_eq!(index.url(), "//bails.example.com/");
-        assert_eq!(index.example_url("crud"), "//crud.bails.example.com/");
+        assert_eq!(index.example_url("people"), "//people.bails.example.com/");
         assert_eq!(index.cookie_domain(), Some("bails.example.com"));
 
         let local = SiteIndex::new("localhost:3000").unwrap();

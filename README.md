@@ -289,7 +289,6 @@ cargo run --example album
 cargo run --example claims
 cargo run --example tasks
 cargo run --example notes
-cargo run --example crud
 cargo run --example workshop
 cargo run --example lifecycle
 ```

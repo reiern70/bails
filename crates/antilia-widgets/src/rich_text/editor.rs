@@ -429,6 +429,14 @@ pub struct RichTextEditorOptions {
     pub bubble_menu: bool,
     /// The levels of the headings, from 1 to 6; 1 to 4 by default.
     pub heading_levels: Vec<u8>,
+    /// Whether the blocks of code show in the colors of their language, those of the code editor, for the languages
+    /// of [`HIGHLIGHTED_LANGUAGES`](super::HIGHLIGHTED_LANGUAGES); no by default. The HTML stays plain: the colors
+    /// are the editor's, and a [`RichTextView`](super::RichTextView) [highlighted](super::RichTextView::highlighted).
+    pub highlight_code: bool,
+    /// The languages of the blocks of code the menu of the tool code block offers, by the names their class holds,
+    /// `language-java`: empty for no menu, the tool then making a block without a language; `None` for those
+    /// highlighted while [`highlight_code`](Self::highlight_code), else none, as by default.
+    pub code_languages: Option<Vec<String>>,
     /// The most characters of the text, as the user reads it; none by default.
     pub limit: Option<u32>,
     /// Whether the characters and the words are counted below the text; no by default.
@@ -544,6 +552,8 @@ impl Default for RichTextEditorOptions {
                 .collect(),
             bubble_menu: false,
             heading_levels: DEFAULT_HEADING_LEVELS.to_vec(),
+            highlight_code: false,
+            code_languages: None,
             limit: None,
             count: false,
             read_only: false,
@@ -614,6 +624,22 @@ impl RichTextEditorOptions {
         levels.into_iter().collect()
     }
 
+    /// The languages of the menu of the tool code block, each once, in order.
+    fn languages(&self) -> Vec<&str> {
+        let mut languages: Vec<&str> = match &self.code_languages {
+            Some(languages) => languages
+                .iter()
+                .map(|language| language.trim())
+                .filter(|language| super::language_class(&format!("language-{language}")))
+                .collect(),
+            None if self.highlight_code => super::HIGHLIGHTED_LANGUAGES.to_vec(),
+            None => Vec::new(),
+        };
+        let mut seen = BTreeSet::new();
+        languages.retain(|language| seen.insert(*language));
+        languages
+    }
+
     fn takes_text(&self) -> bool {
         !self.read_only
     }
@@ -677,6 +703,8 @@ struct Sent<'a> {
     backgrounds: Vec<&'static str>,
     other_sites: bool,
     heading_levels: Vec<u8>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    highlight: bool,
     limit: Option<u32>,
     count: Option<String>,
     task: Option<String>,
@@ -1720,7 +1748,7 @@ fn tool(
     uploading: &Uploading,
 ) -> Result<()> {
     let name = texts.text(tool.text())?;
-    let popup = popups && tool.has_popup();
+    let popup = popups && (tool.has_popup() || (tool == RichTextTool::CodeBlock && !options.languages().is_empty()));
     if popup {
         out.markup("<span class=\"antilia-rich-text-tool-box\">");
     }
@@ -1776,6 +1804,7 @@ fn tool(
     if popup {
         match tool {
             RichTextTool::Heading => heading_menu(out, texts, options)?,
+            RichTextTool::CodeBlock => code_menu(out, texts, options)?,
             RichTextTool::TextColor => palette(
                 out,
                 texts,
@@ -1840,6 +1869,38 @@ fn heading_menu(out: &mut HtmlWriter, texts: &RenderContext<'_>, options: &RichT
     }
     out.markup("</ul>");
     Ok(())
+}
+
+/// The menu of the tool code block: a block without a language, and one in each language.
+fn code_menu(out: &mut HtmlWriter, texts: &RenderContext<'_>, options: &RichTextEditorOptions) -> Result<()> {
+    out.markup("<ul class=\"antilia-rich-text-menu\" role=\"menu\"");
+    out.attribute("aria-label", &texts.text(RichTextTool::CodeBlock.text())?);
+    out.markup(" hidden>");
+    let item = |out: &mut HtmlWriter, language: &str, label: &str| {
+        out.markup("<li role=\"none\"><button type=\"button\" role=\"menuitemradio\" class=\"antilia-rich-text-menu-item\" tabindex=\"-1\" aria-checked=\"false\"");
+        out.attribute("data-language", language);
+        out.markup(">");
+        out.text(label);
+        out.markup("</button></li>");
+    };
+    item(out, "", &texts.text("antilia-rich-text-editor-plain-code")?);
+    for language in options.languages() {
+        item(out, language, language_name(language));
+    }
+    out.markup("</ul>");
+    Ok(())
+}
+
+/// The name of a language of code as a menu shows it.
+fn language_name(language: &str) -> &str {
+    match language {
+        "java" => "Java",
+        "javascript" => "JavaScript",
+        "typescript" => "TypeScript",
+        "json" => "JSON",
+        "markdown" => "Markdown",
+        other => other,
+    }
 }
 
 fn palette(
@@ -2476,6 +2537,7 @@ where
             backgrounds: options.backgrounds.iter().map(|color| color.class()).collect(),
             other_sites: options.images_from_other_sites,
             heading_levels: options.levels(),
+            highlight: options.highlight_code,
             limit: options.limit,
             count,
             task,
@@ -2718,9 +2780,12 @@ where
         }
     }
 
-    fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
+    fn head(&self, state: &S, head: &mut Head<'_>) -> Result<()> {
         head.script(modules::RESIZABLE_JS.url());
         head.script(modules::RICH_TEXT_EDITOR_JS.url());
+        if (self.options)(state).highlight_code {
+            head.style(assets::CODE_EDITOR_CSS.url());
+        }
         scrollbar::styles(head);
         for style in [
             &assets::THEMES_CSS,

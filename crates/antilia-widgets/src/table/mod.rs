@@ -1626,9 +1626,14 @@ where
         }
         let least = |id: &str| self.column(id).and_then(Column::least_width).unwrap_or(0);
         let resized: Option<Vec<u32>> = self.arranging.resizing.and(columns.as_ref()).and_then(|columns| {
-            ids.iter()
-                .map(|id| columns.widths.get(*id).map(|width| (*width).max(least(id))))
-                .collect()
+            let kept: Vec<Option<u32>> = ids.iter().map(|id| columns.widths.get(*id).copied()).collect();
+            kept.iter().any(Option::is_some).then(|| {
+                let missing = self.missing_width(&ids, &kept);
+                ids.iter()
+                    .zip(&kept)
+                    .map(|(id, width)| width.unwrap_or_else(|| missing(id)).max(least(id)))
+                    .collect()
+            })
         });
         let percent = |values: &[f64]| -> Vec<Option<String>> {
             let total: f64 = values.iter().sum();
@@ -1672,6 +1677,28 @@ where
             fill,
             chooser,
         })
+    }
+
+    /// The width of a column shown, of `ids`, that has none of the widths `kept` since the user resized the others (a
+    /// column shown again, say): the mean of the columns of rows that have one, the narrowest a column is resized to
+    /// for the selection's and the component's own columns.
+    fn missing_width(&self, ids: &[&str], kept: &[Option<u32>]) -> impl Fn(&str) -> u32 {
+        let least = u32::from(self.arranging.min_width.unwrap_or(MIN_WIDTH));
+        let own: Vec<u32> = ids
+            .iter()
+            .zip(kept)
+            .filter(|(id, _)| **id != SELECTION_COLUMN && **id != EXTRAS_COLUMN)
+            .filter_map(|(_, width)| *width)
+            .collect();
+        let count = u32::try_from(own.len()).unwrap_or(u32::MAX);
+        let mean = own.iter().sum::<u32>().checked_div(count).unwrap_or(least);
+        move |id: &str| {
+            if id == SELECTION_COLUMN || id == EXTRAS_COLUMN {
+                least
+            } else {
+                mean.max(least)
+            }
+        }
     }
 
     /// The columns as the user arranged them before the event: those of the table's state, else those of its store

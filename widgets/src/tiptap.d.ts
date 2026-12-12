@@ -93,6 +93,7 @@ declare module 'tiptap' {
 		toggleCodeBlock(): Chain;
 		setHorizontalRule(): Chain;
 		setParagraph(): Chain;
+		setCodeBlock(attributes?: Attributes): Chain;
 		setHeading(attributes: { level: number }): Chain;
 		setMark(name: string, attributes: Attributes): Chain;
 		unsetMark(name: string): Chain;
@@ -194,6 +195,7 @@ declare module 'tiptap' {
 	const Decoration: {
 		widget(position: number, element: HTMLElement, spec?: Attributes): Decoration;
 		inline(from: number, to: number, attributes: Record<string, string>, spec?: Attributes): Decoration;
+		node(from: number, to: number, attributes: Record<string, string>, spec?: Attributes): Decoration;
 	};
 	const DecorationSet: { readonly empty: DecorationSet; create(doc: unknown, decorations: Decoration[]): DecorationSet };
 

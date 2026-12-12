@@ -1,4 +1,4 @@
-//! The shop's products, driven with the tester on a database of SQLite in memory, its own for each test: the catalogue
+//! The showcase's CRUD demo, `/crud`: a shop's products, driven with the tester on a database of SQLite in memory, its own for each test: the catalogue
 //! listed ten products a page in the panel's table, searched by name and category, sorted and paged; a new product added,
 //! one edited and one deleted in the panel's dialogs; input the form or the panel refuses, which keeps the dialog
 //! open; a product someone else changed since it was opened, which is not overwritten; keys that are not those of the
@@ -11,9 +11,10 @@ use bails::Mode;
 use bails_sqlx::sqlx::sqlite::SqlitePool;
 use bails_sqlx::sqlx::{self, FromRow, Row};
 use bails_test::{StatusCode, Tester};
-use crud::product::{CATALOGUE, database, product, products};
-use crud::{Category, Product, ShopPage, app};
 use rust_decimal::Decimal;
+use showcase::crud::CrudPage;
+use showcase::product::{CATALOGUE, Category, Product, database, product, products};
+use showcase::{app_with_products, texts};
 
 /// A tester of the shop's page, with the client, on a new database, which it gives too.
 async fn shop() -> (Tester, SqlitePool) {
@@ -24,8 +25,8 @@ async fn shop() -> (Tester, SqlitePool) {
 
 /// Another browser on the database of `pool`.
 async fn shop_of(pool: &SqlitePool) -> Tester {
-    let mut tester = Tester::new(app(Mode::Development, products(pool.clone())));
-    tester.start::<ShopPage>(()).await;
+    let mut tester = Tester::new(app_with_products(Mode::Development, products(pool.clone())));
+    tester.start::<CrudPage>(()).await;
     tester.assert_status(StatusCode::OK);
     tester
 }
@@ -151,7 +152,7 @@ async fn the_page_lists_the_catalogue_ten_products_a_page() {
     tester
         .assert_text("products:toolbar:new", "New")
         .assert_text("changes", "You have not changed any product since you opened the page.")
-        .assert_contains(&format!("<link rel=\"stylesheet\" href=\"{}\"", crud::STYLE.url()))
+        .assert_contains("href=\"/_bails/showcase/crud/css/CrudPage-")
         .assert_contains("<th class=\"date wicket_orderNone\"")
         .assert_contains(">Date added<");
     assert_eq!(label(&tester), "Showing 1 to 10 of 40");
@@ -405,18 +406,17 @@ async fn keys_not_of_the_rows_shown_get_the_same_answer() {
 
 #[tokio::test]
 async fn the_page_speaks_french_and_german_once_chosen() {
-    for (language, title, added, new, new_title) in [
-        ("fr", "Produits", "Date d’ajout", "Nouveau", "Nouveau produit"),
-        ("de", "Produkte", "Hinzugefügt am", "Neu", "Neues Produkt"),
+    for (language, added, new, new_title) in [
+        ("fr", "Date d’ajout", "Nouveau", "Nouveau produit"),
+        ("de", "Hinzugefügt am", "Neu", "Neues Produkt"),
     ] {
         let (mut tester, _pool) = shop().await;
 
-        tester.click(&format!("languages:{language}")).await;
-        tester.reload().await;
+        tester.fire_with("language", "change", &[("language", language)]).await;
 
         tester
-            .assert_contains(&format!("<html lang=\"{language}\" "))
-            .assert_contains(&format!("<title>{title}</title>"))
+            .assert_contains(&format!("<html lang=\"{language}\""))
+            .assert_contains("<title>CRUD · Antilia Widgets</title>")
             .assert_contains(&format!(">{added}<"))
             .assert_text("products:toolbar:new", new);
         tester.click("products:toolbar:new").await;
@@ -428,12 +428,11 @@ async fn the_page_speaks_french_and_german_once_chosen() {
 async fn the_page_speaks_spanish_once_chosen() {
     let (mut tester, pool) = shop().await;
 
-    tester.click("languages:es").await;
-    tester.reload().await;
+    tester.fire_with("language", "change", &[("language", "es")]).await;
 
     tester
-        .assert_contains("<html lang=\"es\" ")
-        .assert_contains("<title>Productos</title>")
+        .assert_contains("<html lang=\"es\"")
+        .assert_contains("<title>CRUD · Antilia Widgets</title>")
         .assert_contains(">Fecha de alta<")
         .assert_text("products:toolbar:new", "Nuevo")
         .assert_text("changes", "No ha cambiado ningún producto desde que abrió la página.");
@@ -484,8 +483,8 @@ async fn the_page_speaks_spanish_once_chosen() {
 }
 
 #[test]
-fn the_texts_have_the_same_keys_in_english_and_spanish() {
-    crud::texts().check().expect("the texts are complete");
+fn the_texts_have_the_same_keys_in_every_language() {
+    texts().check().expect("the texts are complete");
 }
 
 // Without JavaScript.

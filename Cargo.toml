@@ -36,6 +36,8 @@ crc32fast = "1.5"
 chromiumoxide = { version = "0.9", default-features = false }
 # Dates for form fields (#9), behind the `chrono` feature of `bails`.
 chrono = { version = "0.4", default-features = false, features = ["serde", "std"] }
+# The zones of the zoned date picker's tests, whose clocks change (#371).
+chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
 flate2 = "1"
 # Numbers, amounts and dates written as the request's language and region write them (#244), behind the `formats`
 # feature of `bails`: ICU4X's formatters, with the CLDR data compiled in.

@@ -223,6 +223,34 @@ pub async fn database_with(catalogue: &[(&str, Category, i64, &str)]) -> SqliteP
     pool
 }
 
+/// A database of SQLite in memory, made with the table of the products and the catalogue in it once the showcase first
+/// reads it: so the showcase's builder, which runs before any runtime, needs no `await`.
+pub fn lazy_database() -> SqlitePool {
+    SqlitePoolOptions::new()
+        .max_connections(1)
+        .idle_timeout(None)
+        .max_lifetime(None)
+        .after_connect(|connection, _meta| {
+            Box::pin(async move {
+                sqlx::query(SCHEMA).execute(&mut *connection).await?;
+                for &(name, category, price, added) in &CATALOGUE {
+                    sqlx::query(
+                        "INSERT INTO product (version, name, price_cents, category, added) VALUES (1, ?, ?, ?, ?)",
+                    )
+                    .bind(name)
+                    .bind(price)
+                    .bind(category.name())
+                    .bind(added)
+                    .execute(&mut *connection)
+                    .await?;
+                }
+                Ok(())
+            })
+        })
+        .connect_lazy("sqlite::memory:")
+        .expect("the address of SQLite in memory")
+}
+
 /// The products in the database of `pool`: written with their key and version, searched by name and category,
 /// sorted by name, price and the day they were added.
 pub type Products = SqlCrud<Sqlite, Product>;

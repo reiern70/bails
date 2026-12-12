@@ -2,7 +2,7 @@
 
 use bails::format::{CurrencyDisplay, Date, DateStyle, DateTime, Number, TimeStyle};
 use bails::{
-    Args, Button, Component, ComponentExt, Form, Label, Link, Page, PageContext, Result, Text, TextField, template,
+    Args, Button, Component, ComponentExt, Form, Label, Link, Page, PageContext, Result, Text, TextArea, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -58,13 +58,15 @@ impl Page for LabelsPage {
         Box::new(LabelsView {
             layout: demo(labels.frame.notifications, Demo::shown_by("labels.rs")),
             echo: Form::new(labels_view::Echo {
-                typed: TextField::new(bails::lens!(Labels => typed)).max_length(200),
+                typed: TextArea::new(bails::lens!(Labels => typed)).max_length(200),
                 show: Button::new(|labels: &mut Labels, cx| {
                     labels.echoed = labels.typed.clone();
                     cx.add("echoed");
                 }),
             }),
-            echoed: Label::new(|labels: &Labels| labels.echoed.clone()).with_markup_id(),
+            echoed: Label::new(|labels: &Labels| labels.echoed.clone())
+                .multi_line()
+                .with_markup_id(),
             messages: Label::text("labels-messages", |labels: &Labels| {
                 Args::new().with("count", labels.messages)
             })

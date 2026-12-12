@@ -1,5 +1,4 @@
 category-site-examples = Ejemplos de Bails
-example-crud = Los productos de una tienda en SQLite: listados, buscados, ordenados, paginados, creados, editados y borrados.
 example-people = Mil personas en una tabla de datos cargada como JSON, y la misma tabla generada en el servidor.
 example-guestbook = Mensajes de página en página y un formulario que los comprueba, con enlaces propios para elegir el idioma.
 example-booking = Un formulario de reserva con autocompletado, desplegables, selectores de fecha y etiquetas, en todos los temas y estilos.

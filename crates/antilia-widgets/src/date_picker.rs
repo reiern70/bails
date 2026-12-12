@@ -96,6 +96,9 @@ const NATIVE_CLASS: &str = "antilia-datepicker-native";
 /// The class of the wrapper of a picker of a day and a time, as Advanced Widgets' date picker has it.
 const TIME_CLASS: &str = "antilia-datepicker-time";
 
+/// The class of the wrapper of a zoned date picker, which shows its zone.
+const ZONED_CLASS: &str = "antilia-datepicker-zoned";
+
 /// The class of the wrapper of a disabled date picker, as Advanced Widgets' date picker has it.
 const DISABLED_CLASS: &str = "antilia-datepicker-disabled";
 
@@ -104,7 +107,7 @@ const INVALID_CLASS: &str = "antilia-datepicker-invalid";
 
 /// Asks for the date picker's module and style sheets: Advanced Widgets', the server's among them, which keeps the
 /// `<input>` out of sight, and shows it in a browser without script.
-fn styles(head: &mut Head<'_>) {
+pub(crate) fn styles(head: &mut Head<'_>) {
     head.script(modules::DATE_PICKER_JS.url());
     for style in [
         &assets::THEMES_CSS,
@@ -200,7 +203,7 @@ pub struct DatePickerOptions {
 
 impl DatePickerOptions {
     /// The options of a picker of a date, or of a date and a time, with the widgets' texts in it.
-    fn with_texts(cx: &RenderContext<'_>, time: bool) -> Result<Self> {
+    pub(crate) fn with_texts(cx: &RenderContext<'_>, time: bool) -> Result<Self> {
         let text = |key: &str| cx.text(&format!("antilia-datepicker-{key}")).map(Some);
         Ok(Self {
             time,
@@ -393,7 +396,6 @@ where
 {
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         input::expect_element(markup, &["input"], "a DatePicker")?;
-        let name = input::control_name(cx, markup)?;
         let kind = markup.element().and_then(|element| element.attribute("type"));
         let time = match kind {
             None => false,
@@ -410,41 +412,15 @@ where
             }
         };
         let options = self.configured(DatePickerOptions::with_texts(cx, time)?);
-        let (min, max) = bounds(&options, time)
-            .map_err(|problem| Error::new(ErrorKind::Internal, format!("{}: {problem}", markup.location())))?;
-        let language = cx.language().to_string();
-        let locale = cx.locale().clone();
-        let calendar = {
-            let cx = &*cx;
-            calendar_of(
-                |key, args| match args {
-                    Some(args) => cx.text_with(key, args),
-                    None => cx.text(key),
-                },
-                &locale,
-                &options,
-            )?
-        };
-        let value = match cx.input() {
-            Some(input) => input.first().cloned().unwrap_or_default(),
-            None => self.lens.get(state).map(T::to_input).unwrap_or_default(),
-        };
-        let shown = Moment::parse(&value, time).map_or_else(|| value.clone(), |moment| calendar.format(&moment, time));
-        let drawing = Drawing {
-            name,
-            value,
-            shown,
+        let picked = Picked {
             required: self.required,
             time,
-            set_type: kind.is_none(),
-            min,
-            max,
-            step: options.minute_step.unwrap_or(1).clamp(1, 59),
-            language,
-            options: &options,
-            calendar: &calendar,
+            set_type: kind.is_none().then_some("date"),
+            zone: None,
         };
-        draw(markup, &drawing, cx)
+        render_picker(markup, cx, &options, &picked, || {
+            self.lens.get(state).map(T::to_input).unwrap_or_default()
+        })
     }
 
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
@@ -455,6 +431,64 @@ where
     fn form_part(&self) -> Option<FormPart<'_, S>> {
         Some(FormPart::Field(self))
     }
+}
+
+/// What a date picker is, besides its options: whether it is required, picks a time, the type the server writes on a
+/// template's `<input>` that has none, and the zone shown next to its time.
+pub(crate) struct Picked {
+    pub(crate) required: bool,
+    pub(crate) time: bool,
+    pub(crate) set_type: Option<&'static str>,
+    pub(crate) zone: Option<String>,
+}
+
+/// Renders the date picker of `markup`'s `<input>` with `options`, its value the input sent, or else `value`'s, the
+/// state's as ISO text.
+pub(crate) fn render_picker(
+    markup: &Markup,
+    cx: &mut RenderContext<'_>,
+    options: &DatePickerOptions,
+    picked: &Picked,
+    value: impl FnOnce() -> String,
+) -> Result<()> {
+    let name = input::control_name(cx, markup)?;
+    let time = picked.time;
+    let (min, max) = bounds(options, time)
+        .map_err(|problem| Error::new(ErrorKind::Internal, format!("{}: {problem}", markup.location())))?;
+    let language = cx.language().to_string();
+    let locale = cx.locale().clone();
+    let calendar = {
+        let cx = &*cx;
+        calendar_of(
+            |key, args| match args {
+                Some(args) => cx.text_with(key, args),
+                None => cx.text(key),
+            },
+            &locale,
+            options,
+        )?
+    };
+    let value = match cx.input() {
+        Some(input) => input.first().cloned().unwrap_or_default(),
+        None => value(),
+    };
+    let shown = Moment::parse(&value, time).map_or_else(|| value.clone(), |moment| calendar.format(&moment, time));
+    let drawing = Drawing {
+        name,
+        value,
+        shown,
+        required: picked.required,
+        time,
+        set_type: picked.set_type,
+        min,
+        max,
+        step: options.minute_step.unwrap_or(1).clamp(1, 59),
+        language,
+        zone: picked.zone.as_deref(),
+        options,
+        calendar: &calendar,
+    };
+    draw(markup, &drawing, cx)
 }
 
 impl<S, L, T> Field<S> for DatePicker<L, T>
@@ -535,7 +569,7 @@ impl<L, T> DatePicker<L, T> {
 
 /// `moment` as the page's language writes it, in a message of the request being answered; ISO text where there is no
 /// request or the texts have no calendar.
-fn written(moment: &Moment, time: bool, options: &DatePickerOptions) -> String {
+pub(crate) fn written(moment: &Moment, time: bool, options: &DatePickerOptions) -> String {
     bails::current::request()
         .and_then(|request| {
             let locale = request.locale().clone();
@@ -562,14 +596,16 @@ struct Drawing<'a> {
     required: bool,
     /// Whether it picks a time too.
     time: bool,
-    /// Whether the template's `<input>` has no type, so the server writes `type="date"`.
-    set_type: bool,
+    /// The type the server writes on a template's `<input>` that has none.
+    set_type: Option<&'static str>,
     min: Option<Moment>,
     max: Option<Moment>,
     /// The minutes the minute field steps by.
     step: u32,
     /// The page's language, of the box's text.
     language: String,
+    /// The zone shown next to the time of a zoned date picker.
+    zone: Option<&'a str>,
     options: &'a DatePickerOptions,
     calendar: &'a Calendar,
 }
@@ -589,6 +625,7 @@ fn draw(markup: &Markup, drawing: &Drawing<'_>, cx: &mut RenderContext<'_>) -> R
     let mut class = look.classes(&[Part::DATEPICKER]);
     for (on, name) in [
         (drawing.time, TIME_CLASS),
+        (drawing.zone.is_some(), ZONED_CLASS),
         (!enabled, DISABLED_CLASS),
         (invalid, INVALID_CLASS),
     ] {
@@ -631,8 +668,8 @@ fn draw(markup: &Markup, drawing: &Drawing<'_>, cx: &mut RenderContext<'_>) -> R
     }
     cx.open_tag(&WRAPPER);
 
-    if drawing.set_type {
-        cx.set_attribute("type", "date");
+    if let Some(kind) = drawing.set_type {
+        cx.set_attribute("type", kind);
     }
     if let Some(min) = &drawing.min {
         cx.set_attribute("min", &min.iso(drawing.time));
@@ -678,6 +715,13 @@ impl Drawn<'_> {
     fn html(&self) -> String {
         let mut out = HtmlWriter::new();
         self.field(&mut out);
+        if let Some(zone) = self.drawing.zone {
+            out.markup("<span class=\"antilia-datepicker-zone\"");
+            out.attribute("id", &format!("{}-zone", self.id));
+            out.markup(">");
+            out.text(zone);
+            out.markup("</span>");
+        }
         self.popup(&mut out);
         self.parts(&mut out);
         out.into_string()
@@ -722,6 +766,9 @@ impl Drawn<'_> {
         out.attribute("placeholder", &placeholder);
         out.attribute("lang", &drawing.language);
         out.attribute("value", &drawing.shown);
+        if drawing.zone.is_some() {
+            out.attribute("aria-describedby", &format!("{}-zone", self.id));
+        }
         if drawing.required {
             out.markup(" aria-required=\"true\"");
         }
@@ -772,8 +819,11 @@ impl Drawn<'_> {
         }
         self.open(out, "div", &[Part::DATEPICKER_FOOTER]);
         out.markup(">");
-        let today = if drawing.time { &options.now } else { &options.today };
-        self.button(out, &[Part::DATEPICKER_TODAY], &text(today), true);
+        // Now is the browser's clock's, which a zoned date picker does not offer.
+        if drawing.zone.is_none() {
+            let today = if drawing.time { &options.now } else { &options.today };
+            self.button(out, &[Part::DATEPICKER_TODAY], &text(today), true);
+        }
         self.button(out, &[Part::DATEPICKER_CLEAR], &text(&options.clear), true);
         if drawing.time {
             self.button(out, &[Part::DATEPICKER_CLOSE], &text(&options.close), true);

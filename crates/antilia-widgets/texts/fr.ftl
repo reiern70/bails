@@ -93,6 +93,10 @@ antilia-datepicker-month-title = { $month } { $year }
 antilia-datepicker-years-title = { $first } – { $last }
 antilia-datepicker-too-early = { $label } doit être le { $min } ou après.
 antilia-datepicker-too-late = { $label } doit être le { $max } ou avant.
+antilia-timefield-too-early = { $label } doit être { $min } ou après.
+antilia-timefield-too-late = { $label } doit être { $max } ou avant.
+antilia-datepicker-twice = { $label } : { $time } a lieu deux fois dans le fuseau { $zone } au changement d’heure ; choisissez une autre heure.
+antilia-datepicker-never = { $label } : { $time } n’existe pas dans le fuseau { $zone } au changement d’heure ; choisissez une autre heure.
 
 ## The auto-complete and the chips (#64).
 
@@ -481,6 +485,7 @@ antilia-rich-text-editor-tool-clear-formatting = Effacer la mise en forme
 antilia-rich-text-editor-tool-undo = Annuler
 antilia-rich-text-editor-tool-redo = Rétablir
 antilia-rich-text-editor-paragraph = Paragraphe
+antilia-rich-text-editor-plain-code = Texte brut
 antilia-rich-text-editor-heading = Titre { $level }
 antilia-rich-text-editor-default-color = Couleur par défaut
 antilia-rich-text-editor-no-background = Sans surlignage

@@ -1,7 +1,7 @@
 use bails::markup::ElementKind;
 use bails::{Component, Error, ErrorKind, Head, Markup, Model, RenderContext, Result};
 
-use super::{HtmlSanitizer, RichTextPolicy};
+use super::{CleanHtml, HtmlSanitizer, RichTextPolicy, highlight_html};
 use crate::assets;
 
 /// A saved rich text shown as a page shows it, cleaned by its sanitizer each time, drawn by Advanced Widgets' style
@@ -20,12 +20,24 @@ use crate::assets;
 pub struct RichTextView<M, Z = RichTextPolicy> {
     html: M,
     sanitizer: Z,
+    highlighted: bool,
 }
 
 impl<M, Z> RichTextView<M, Z> {
     /// A view of the HTML `html` reads from the page state, cleaned by `sanitizer`.
     pub fn new(html: M, sanitizer: Z) -> Self {
-        Self { html, sanitizer }
+        Self {
+            html,
+            sanitizer,
+            highlighted: false,
+        }
+    }
+
+    /// The view with its blocks of code in a language highlighted, in the colors of the code editor, as an editor of
+    /// [`highlight_code`](super::RichTextEditorOptions::highlight_code) shows them.
+    pub fn highlighted(mut self) -> Self {
+        self.highlighted = true;
+        self
     }
 }
 
@@ -50,7 +62,12 @@ where
         let cleaned = self.sanitizer.clean(&self.html.get(state));
         cx.append_attribute("class", "antilia-rich-text-view", " ");
         cx.open_tag(markup);
-        cx.out().trusted(&cleaned.html.trusted());
+        if self.highlighted {
+            cx.out()
+                .trusted(&CleanHtml::trust(highlight_html(cleaned.html.as_str())).trusted());
+        } else {
+            cx.out().trusted(&cleaned.html.trusted());
+        }
         cx.close_tag(markup);
         Ok(())
     }
@@ -58,6 +75,9 @@ where
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
         head.style(assets::THEMES_CSS.url());
         head.style(assets::RICH_TEXT_EDITOR_CSS.url());
+        if self.highlighted {
+            head.style(assets::CODE_EDITOR_CSS.url());
+        }
         Ok(())
     }
 }

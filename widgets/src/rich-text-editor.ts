@@ -54,6 +54,7 @@ import {
 	type EditorView,
 	type Transaction
 } from 'tiptap';
+import { highlight } from './shared/code-highlight.ts';
 import { imageSize, imageType } from './shared/image-headers.ts';
 import { countName, counted, type Counted, lostOf, withoutInlineAttributes } from './shared/pasted-html.ts';
 
@@ -105,6 +106,8 @@ interface Options {
 	backgrounds: string[];
 	otherSites: boolean;
 	headingLevels: number[];
+	/** Whether the blocks of code show in the colors of their language. */
+	highlight: boolean;
 	limit: number | null;
 	count: string | null;
 	task: string | null;
@@ -226,6 +229,7 @@ function optionsOf(host: HTMLElement): Options | null {
 		headingLevels: Array.isArray(raw.headingLevels)
 			? raw.headingLevels.filter((level): level is number => Number.isInteger(level) && level >= 1 && level <= 6)
 			: [],
+		highlight: flag('highlight'),
 		limit: typeof limit === 'number' && Number.isInteger(limit) && limit > 0 ? limit : null,
 		count: text('count'),
 		task: text('task'),
@@ -548,6 +552,9 @@ function extensionsOf(options: Options): unknown[] {
 							rendered: false
 						}
 					};
+				},
+				addProseMirrorPlugins() {
+					return [codeColors(options.highlight)];
 				}
 			}).configure({ languageClassPrefix: 'language-' })
 		);
@@ -848,6 +855,13 @@ function refresh(rich: RichEditor): void {
 			if (label && current) {
 				label.textContent = current.textContent;
 			}
+		} else if (tool === 'codeBlock' && button.hasAttribute('aria-haspopup')) {
+			const inBlock = editor.isActive('codeBlock');
+			const language = inBlock ? String(editor.getAttributes('codeBlock').language ?? '') : null;
+			for (const item of button.parentElement?.querySelectorAll<HTMLElement>('[data-language]') ?? []) {
+				item.setAttribute('aria-checked', String(item.dataset.language === language));
+			}
+			button.classList.toggle('antilia-rich-text-tool-active', inBlock);
 		} else if (tool === 'textColor' || tool === 'textBackground') {
 			const color = colorAt(rich, tool);
 			const bar = button.querySelector('.antilia-rich-text-tool-bar');
@@ -1090,6 +1104,16 @@ function choose(rich: RichEditor, item: HTMLElement): void {
 		const color = item.dataset.color ?? '';
 		const palette = tool === 'textColor' ? rich.options.colors : rich.options.backgrounds;
 		(palette.includes(color) ? chain.setMark(tool, { color }) : chain.unsetMark(tool)).run();
+	} else if (tool === 'codeBlock') {
+		const language = item.dataset.language ?? '';
+		const attributes = { language: CODE_LANGUAGE.test(language) ? language : null };
+		if (item.getAttribute('aria-checked') === 'true') {
+			chain.setParagraph().run();
+		} else if (rich.editor.isActive('codeBlock')) {
+			chain.updateAttributes('codeBlock', attributes).run();
+		} else {
+			chain.setCodeBlock(attributes).run();
+		}
 	} else if (tool === 'table') {
 		tableCommand(chain, item.dataset.command ?? '')?.run();
 	}
@@ -1910,6 +1934,48 @@ function uploadInto(rich: RichEditor, kind: Kind, files: File[], position: numbe
 				flush(rich, batch);
 			}
 		});
+	});
+}
+
+const CODE_COLORS = new PluginKey('antiliaCodeColors');
+
+/** The decorations of the blocks of code: the name of the language in a corner, and the colors of its pieces when `colored`. */
+function codeDecorations(doc: EditorState['doc'], colored: boolean): DecorationSet {
+	const decorations: Decoration[] = [];
+	doc.descendants((node, position) => {
+		if (node.type.name !== 'codeBlock') {
+			return true;
+		}
+		const language = typeof node.attrs.language === 'string' ? node.attrs.language : '';
+		if (language) {
+			decorations.push(Decoration.node(position, position + node.nodeSize, { 'data-antilia-language': language }));
+		}
+		if (colored && language) {
+			let at = position + 1;
+			for (const [kind, text] of highlight(language, node.textContent)) {
+				if (kind) {
+					decorations.push(Decoration.inline(at, at + text.length, { class: kind }));
+				}
+				at += text.length;
+			}
+		}
+		return false;
+	});
+	return DecorationSet.create(doc, decorations);
+}
+
+/** The plugin decorating the blocks of code, again as the text changes. */
+function codeColors(colored: boolean): Plugin {
+	return new Plugin({
+		key: CODE_COLORS,
+		state: {
+			init: (_config: unknown, state: EditorState) => codeDecorations(state.doc, colored),
+			apply: (tr: Transaction, set: DecorationSet, _old: EditorState, state: EditorState) =>
+				tr.docChanged ? codeDecorations(state.doc, colored) : set
+		},
+		props: {
+			decorations: (state: EditorState) => CODE_COLORS.getState(state)
+		}
 	});
 }
 

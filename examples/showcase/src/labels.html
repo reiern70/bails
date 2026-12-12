@@ -12,10 +12,10 @@
 <h3><bails:message key="labels-escaped-title">Text from the state</bails:message></h3>
 <p class="basics-demo__hint"><bails:message key="labels-escaped-hint">Whatever is typed is written escaped: its tags show as text.</bails:message></p>
 <form bails:id="echo" class="basics-demo__row">
-<label class="basics-demo__field"><bails:message key="labels-escaped-typed">Message</bails:message> <input type="text" bails:id="typed"></label>
+<label class="basics-demo__field"><bails:message key="labels-escaped-typed">Message</bails:message> <textarea rows="3" bails:id="typed"></textarea></label>
 <button class="ant-button ant-button--primary" bails:id="show"><bails:message key="labels-escaped-show">Show</bails:message></button>
 </form>
-<p class="basics-demo__output"><span bails:id="echoed">&lt;b&gt;Bails&lt;/b&gt;</span></p>
+<div class="basics-demo__output" bails:id="echoed"><p>&lt;b&gt;Bails&lt;/b&gt;</p></div>
 </section>
 <section class="basics-demo__card">
 <h3><bails:message key="labels-texts-title">Texts in the page's language</bails:message></h3>

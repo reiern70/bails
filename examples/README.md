@@ -64,13 +64,6 @@ rest of the workspace's.
   enabled while the note has changes, the look chosen in «View» is the current one, and the administration's
   drop-down shows once the user signed in as an administrator. Without JavaScript the bar's links and events work as
   links. In English, Spanish, French and German: the menus' items and what each command says it did.
-- [`crud`](crud/): a shop's products in a table of SQLite, in the CRUD panel of `antilia-widgets`
-  ([docs](../docs/crud.md)): listed ten a page in the data table of Advanced Widgets, searched by name or category,
-  sorted by any column and paged; a new one created and one edited in a dialog with the application's form, its
-  drop-down and date picker, and one deleted after a question. Each is saved at the version it was read at, so an edit does not overwrite what
-  another user saved since; refused input keeps the dialog open; and the panel takes keys only from the rows it
-  showed. Without JavaScript, Bails' own table shows the same products, and its links and the dialogs' forms do the
-  rest. In English, Spanish, French and German.
 - [`themes`](themes/): the theme editor of `antilia-widgets` (#231): a theme made from a built-in one, light or dark,
   by changing its colors, each with a color picker and its value as text, which the server reads through a strict
   grammar of colors and refuses with a message when it reads none. The widgets of a preview, its tabs, a drop-down,
@@ -105,7 +98,7 @@ Each is a crate of the workspace, in a folder of its own: the application in `sr
 `src/main.rs` serving it on Axum, and its tests, which drive it with the tester (`bails-test`), in `tests/`. Their pages
 extend one layout, [`layout.html`](layout.html), which writes the `<html>` and the `<head>` with the favicon's links
 (`<bails:extend layout="../../layout.html">`, see [Layouts](../docs/layouts.md)); each page's `<bails:head>` gives its
-title. The layout's `<html>` has no `lang`, nor do the guestbook's and the CRUD example's own: Bails writes the `lang` of
+title. The layout's `<html>` has no `lang`, nor does the guestbook's own: Bails writes the `lang` of
 the language each request is answered in (#252), in an application with texts. Each example's texts are in its
 `texts/` folder, the same files and keys for each language, which the site's tests check, with the `lang` of each
 example's page in each language. Run one from the workspace's root:
@@ -121,7 +114,6 @@ cargo run --example account
 cargo run --example album
 cargo run --example claims
 cargo run --example notes
-cargo run --example crud
 cargo run --example workshop
 cargo run --example lifecycle
 ```
@@ -129,16 +121,15 @@ cargo run --example lifecycle
 Then open <http://127.0.0.1:3000/>. `BAILS_ADDR` changes the address, such as `BAILS_ADDR=127.0.0.1:3010`. Their tests:
 
 ```sh
-cargo test -p counter -p guestbook -p coupons -p people -p contacts -p booking -p account -p album -p claims -p notes -p crud \
-  -p lifecycle
+cargo test -p counter -p guestbook -p coupons -p people -p contacts -p booking -p account -p album -p claims -p notes -p lifecycle
 ```
 
 The JavaScript client's tests in a browser (`crates/bails-browser-tests`) click through them too, in a real Chrome or
 Chromium.
 
 Each example's `app` is built from its `builder`, which [`deploy/site`](../deploy/site/) takes to serve the examples
-in one process, each at a host of its own (`crud.localhost:3000`), with its own stores and limits, each visitor with a
-copy of its own of the guestbook and of the products (#175):
+in one process, each at a host of its own (`people.localhost:3000`), with its own stores and limits, each visitor with a
+copy of its own of the guestbook and of the showcase's products (#175):
 
 ```sh
 cargo run -p bails-site

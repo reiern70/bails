@@ -118,11 +118,12 @@ fn the_texts_are_complete() {
 fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
     let ids: Vec<&str> = DEMOS.iter().map(|demo| demo.id).collect();
     assert_eq!(
-        ids[..33],
+        ids[..34],
         [
             "address-book",
             "json-grid",
             "bean-grid",
+            "crud",
             "json-infinite-list",
             "tree",
             "tree-grid",
@@ -155,7 +156,7 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
             "looks",
         ]
     );
-    assert!(DEMOS[33..].iter().all(|demo| demo.category == Category::Basics));
+    assert!(DEMOS[34..].iter().all(|demo| demo.category == Category::Basics));
     let shown: Vec<&str> = Demo::shown().map(|demo| demo.id).collect();
     assert_eq!(
         shown,
@@ -163,6 +164,7 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
             "address-book",
             "json-grid",
             "bean-grid",
+            "crud",
             "json-infinite-list",
             "tree-grid",
             "master-detail",
@@ -227,7 +229,7 @@ async fn the_home_page_lists_every_demo_by_category() {
         }
     }
     tester
-        .assert_text("demo_count", "35")
+        .assert_text("demo_count", "36")
         .assert_text("look_count", "4")
         .assert_text("theme_count", "12")
         .assert_contains("<span class=\"index__name\">Dropdown</span></a>")
@@ -2688,10 +2690,14 @@ async fn a_label_writes_the_state_escaped_its_texts_in_the_language_and_its_valu
         .assert_attribute("status", "class", "labels-demo__status labels-demo__status--open")
         .assert_attribute("status", "title", "Waiting for an answer");
 
-    tester.form("echo").fill("typed", "<i>hi</i>").submit_with("show").await;
+    tester
+        .form("echo")
+        .fill("typed", "<i>hi</i>\nthere\n\nbye")
+        .submit_with("show")
+        .await;
     tester
         .assert_updated("echoed")
-        .assert_text("echoed", "<i>hi</i>")
+        .assert_contains("<p>&lt;i&gt;hi&lt;/i&gt;<br>there</p><p>bye</p>")
         .assert_not_contains("<i>hi</i>");
 
     tester.click("more").await;
@@ -2875,7 +2881,8 @@ async fn a_field_is_checked_as_it_is_typed_and_the_form_by_its_own_rules() {
         .form("form")
         .fill("username", "admin")
         .fill("email", "ada@example")
-        .fill("repeat", "ada@example.com")
+        .fill("password", "shortpw")
+        .fill("repeat", "shortpw")
         .fill("age", "12")
         .submit_with("sign_up")
         .await;
@@ -2883,6 +2890,8 @@ async fn a_field_is_checked_as_it_is_typed_and_the_form_by_its_own_rules() {
         .assert_feedback("form:username_feedback", &["'admin' is taken."])
         .assert_feedback("form:email_feedback", &["'ada@example' is not a valid email address."])
         .assert_feedback("form:age_feedback", &["'Age' must be between 18 and 120."])
+        .assert_attribute("form:password", "value", "")
+        .assert_not_contains("shortpw")
         .assert_feedback("form:terms_feedback", &["Accept the terms to sign up."])
         .assert_visible("members:none");
 
@@ -2890,18 +2899,20 @@ async fn a_field_is_checked_as_it_is_typed_and_the_form_by_its_own_rules() {
         .form("form")
         .fill("username", "ada_l")
         .fill("email", "ada@example.com")
-        .fill("repeat", "ada@example.org")
+        .fill("password", "correct horse")
+        .fill("repeat", "correct house")
         .fill("age", "36")
         .check("terms", true)
         .submit_with("sign_up")
         .await;
-    tester.assert_feedback("form:repeat_feedback", &["The two emails differ."]);
+    tester.assert_feedback("form:repeat_feedback", &["The two passwords differ."]);
 
     tester
         .form("form")
         .fill("username", "ada_l")
         .fill("email", "ada@example.com")
-        .fill("repeat", "ADA@example.com")
+        .fill("password", "correct horse")
+        .fill("repeat", "correct horse")
         .fill("age", "36")
         .check("terms", true)
         .submit_with("sign_up")
@@ -4992,7 +5003,7 @@ async fn the_rich_text_editor_keeps_the_article_in_the_session_and_says_what_the
         .assert_status(StatusCode::OK)
         .assert_text(
             ARTICLE_KNOWN,
-            "The server knows: 1854 characters of HTML, 132 words; the cursor at 0; the size the page gives it; all \
+            "The server knows: 1876 characters of HTML, 132 words; the cursor at 0; the size the page gives it; all \
              saved.",
         )
         .assert_text(
@@ -5101,7 +5112,7 @@ async fn the_rich_text_editor_keeps_the_article_in_the_session_and_says_what_the
         .await;
     tester.assert_text(
         ARTICLE_HEARD,
-        "The server heard you left the article, with its text changed: 1854 characters before, 16 now.",
+        "The server heard you left the article, with its text changed: 1876 characters before, 16 now.",
     );
     tester
         .fire_with(ARTICLE_EDITOR, "rich-text-save", &[("anchor", "3"), ("head", "3")])
@@ -5453,7 +5464,7 @@ async fn the_rich_text_editors_options_are_chosen_above_it() {
         .await;
     tester.assert_text(
         ARTICLE_KNOWN,
-        "The server knows: 1854 characters of HTML, 132 words; the cursor at 0; the size the page gives it; all saved.",
+        "The server knows: 1876 characters of HTML, 132 words; the cursor at 0; the size the page gives it; all saved.",
     );
 }
 
@@ -5547,25 +5558,25 @@ async fn the_rich_text_editor_page_speaks_the_language_asked() {
             "en",
             "Rich Text Editor · Antilia Widgets",
             "An article in HTML, cleaned on the server",
-            "The server knows: 1854 characters of HTML, 132 words",
+            "The server knows: 1876 characters of HTML, 132 words",
         ),
         (
             "de",
             "Rich-Text-Editor · Antilia Widgets",
             "Ein Artikel in HTML, auf dem Server bereinigt",
-            "Der Server weiß: 1854 Zeichen HTML, 132 Wörter",
+            "Der Server weiß: 1876 Zeichen HTML, 132 Wörter",
         ),
         (
             "es",
             "Editor de texto enriquecido · Antilia Widgets",
             "Un artículo en HTML, limpiado en el servidor",
-            "El servidor sabe: 1854 caracteres de HTML, 132 palabras",
+            "El servidor sabe: 1876 caracteres de HTML, 132 palabras",
         ),
         (
             "fr",
             "Éditeur de texte riche · Antilia Widgets",
             "Un article en HTML, nettoyé sur le serveur",
-            "Le serveur sait : 1854 caractères de HTML, 132 mots",
+            "Le serveur sait : 1876 caractères de HTML, 132 mots",
         ),
     ] {
         let mut tester = showcase();

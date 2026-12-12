@@ -375,7 +375,11 @@ async fn the_widths_the_columns_were_resized_to_size_them_stretching_the_table()
         StatusCode::OK
     );
     tester.reload().await;
-    assert!(widths(&tester).is_empty(), "the city's width is not known");
+    assert_eq!(
+        widths(&tester),
+        ["40px", "60px", "200px", "146px", "180px", "48px"],
+        "the city, whose width is not known, takes the mean of the others'"
+    );
 }
 
 #[tokio::test]

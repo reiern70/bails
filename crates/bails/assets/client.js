@@ -346,7 +346,7 @@ answer=await response.json();}catch(error){if(this.#current===request){hideBars(
 return;}finally{clearTimeout(timer);}
 hideBars(bars);this.#busy.release();this.#localVeils.release();await this.#answered(request,answer,since,controller,status);}
 async#answered(request,answer,since,controller,status){if(this.#current!==request){return;}
-try{await this.#apply(answer,since,controller.signal);}catch(error){if(this.#current===request){this.#fail(request,status,error);}
+try{await this.#apply(answer,since,controller.signal,request.event==='submit');}catch(error){if(this.#current===request){this.#fail(request,status,error);}
 return;}
 const download=isAnswer(answer)&&!this.#leaving?answer.download:undefined;let outcome=null;if(this.#current===request&&download&&typeof download==='object'){outcome=await this.#download(request,download,controller.signal);}
 if(this.#current===request){this.#moment('success',request,answer,status);this.#moment('complete',request,status);this.#moment('done',request);}
@@ -391,7 +391,7 @@ const url=new URL(path,this.#environment.window.location.href);url.protocol=url.
 #fail(request,status,error){console.error(`Bails: the request failed (${status})`,error);if(request.ticking){request.ticking.failed=true;}
 const dropped=this.#queue;this.#queue=[];this.#current=null;this.#controller=null;this.#busy.stop();this.#moment('failure',request,error,status);const window=this.#environment.window;const event=new window.CustomEvent('bails:error',{detail:{status},cancelable:true});if(this.#document.dispatchEvent(event)){this.#busy.showMessage(this.options.errorText);}
 this.#moment('complete',request,status);this.#moment('done',request);this.#drop(dropped);}
-async#apply(answer,since,signal){if(!isAnswer(answer)){this.#leave();this.#environment.reload();return;}
+async#apply(answer,since,signal,submitted=false){if(!isAnswer(answer)){this.#leave();this.#environment.reload();return;}
 if(typeof answer.redirect==='string'){if(isProtocolRelative(answer.redirect)){console.error(`Bails: the answer sends the browser to "${answer.redirect}", another host's URL without a scheme, so the page stays`,);return;}
 const target=webUrl(answer.redirect,this.#document.baseURI);if(target===null){console.error(`Bails: the answer sends the browser to "${answer.redirect}", which is not the URL of a page, so the page stays`,);return;}
 if(target.origin!==this.#environment.window.location.origin){sendNoReferrer(this.#document);}
@@ -402,7 +402,7 @@ if(typeof answer.mark==='string'&&meta(this.#document,MARK_META)===''){setMeta(t
 if(typeof answer.url==='string'){const history=this.#environment.window.history;history.replaceState(history.state,'',answer.url);}
 await this.#head(list(answer.head),signal);if(signal.aborted){return;}
 for(const call of list(answer.prepend)){this.#call(call);}
-const focus=saveFocus(this.#document);for(const update of list(answer.updates)){this.#update(update,since);}
+const focus=saveFocus(this.#document);for(const update of list(answer.updates)){this.#update(update,since,submitted);}
 restoreFocus(this.#document,focus);if(typeof answer.focus==='string'){(this.#document.getElementById(answer.focus))?.focus();}
 for(const call of list(answer.calls)){this.#call(call);}}
 async#head(items,signal){const has=new Set();for(const element of this.#document.querySelectorAll(`[${HEAD_ATTRIBUTE}]`)){has.add(element.getAttribute(HEAD_ATTRIBUTE)??'');}
@@ -413,13 +413,13 @@ const parent=item.body===true?this.#document.body:this.#document.head;(parent??t
 if(loading.length===0){return;}
 const timeout=this.options.timeout;let timer;const late=new Promise((resolve)=>{signal.addEventListener('abort',()=>{clearTimeout(timer);resolve();},{once:true});if(timeout>0){timer=setTimeout(()=>{console.error('Bails: the scripts and style sheets of the answer did not load in time');resolve();},timeout);}});await Promise.race([Promise.all(loading),late]);clearTimeout(timer);}
 #leave(){this.#leaving=true;this.#release();this.#stopTimers();this.#push?.close();this.#session.stop();const dropped=this.#queue;this.#queue=[];this.#busy.showVeil();this.#drop(dropped);}
-#update(update,since){if(typeof update?.id!=='string'||typeof update.html!=='string'){return;}
+#update(update,since,submitted=false){if(typeof update?.id!=='string'||typeof update.html!=='string'){return;}
 const target=this.#document.getElementById(update.id);if(!target){this.#place(update);return;}
 const next=parse(update.html,update.id,this.#document);if(!next){return;}
-const added=[];morph(target,next,{removing:(element)=>this.#publish(Topic.DOM_NODE_REMOVING,element),added:(element)=>added.push(element),keeps:(control)=>this.#keeps(control,since)});for(const element of added){if(element.isConnected){this.#publish(Topic.DOM_NODE_ADDED,element);}}}
+const added=[];morph(target,next,{removing:(element)=>this.#publish(Topic.DOM_NODE_REMOVING,element),added:(element)=>added.push(element),keeps:(control)=>this.#keeps(control,since,submitted)});for(const element of added){if(element.isConnected){this.#publish(Topic.DOM_NODE_ADDED,element);}}}
 #place(update){const place=update.place;const into=typeof place?.into==='string'?this.#document.getElementById(place.into):null;const next=into&&parse(update.html,update.id,this.#document);if(!into||!next){return;}
 const before=typeof place?.before==='string'?this.#document.getElementById(place.before):null;into.insertBefore(next,before?.parentElement===into?before:null);this.#publish(Topic.DOM_NODE_ADDED,next);}
-#keeps(control,since){const typing=control===this.#document.activeElement&&isTyped(control);return typing||(this.#edits.get(control)??0)>since;}
+#keeps(control,since,submitted){const typing=control===this.#document.activeElement&&isTyped(control);const secret=!submitted&&control.localName==='input'&&(control).type==='password';return typing||secret||(this.#edits.get(control)??0)>since;}
 #pageCalls(){const content=meta(this.#document,CALLS_META);if(content===''){return;}
 let calls;try{calls=JSON.parse(content);}catch(error){console.error('Bails: the calls of the page are not JSON',error);return;}
 for(const call of list(calls)){this.#call(call);}}

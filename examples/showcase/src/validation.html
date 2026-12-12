@@ -24,8 +24,13 @@
 <div bails:id="email_feedback"></div>
 </div>
 <div class="basics-demo__field">
-<label for="signup-repeat"><bails:message key="validation-repeat">Email again</bails:message></label>
-<input type="email" id="signup-repeat" autocomplete="off" bails:id="repeat">
+<label for="signup-password"><bails:message key="validation-password">Password, 8 characters or more</bails:message></label>
+<input type="password" id="signup-password" autocomplete="new-password" bails:id="password">
+<div bails:id="password_feedback"></div>
+</div>
+<div class="basics-demo__field">
+<label for="signup-repeat"><bails:message key="validation-repeat">Password again</bails:message></label>
+<input type="password" id="signup-repeat" autocomplete="new-password" bails:id="repeat">
 <div bails:id="repeat_feedback"></div>
 </div>
 <div class="basics-demo__field">

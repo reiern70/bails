@@ -106,6 +106,10 @@ antilia-datepicker-years-title = { $first } – { $last }
 # A date before the first that can be chosen, or after the last.
 antilia-datepicker-too-early = { $label } must be { $min } or later.
 antilia-datepicker-too-late = { $label } must be { $max } or earlier.
+antilia-timefield-too-early = { $label } must be { $min } or later.
+antilia-timefield-too-late = { $label } must be { $max } or earlier.
+antilia-datepicker-twice = { $label }: { $time } happens twice in the time zone { $zone }, as the clocks change; choose another time.
+antilia-datepicker-never = { $label }: { $time } does not happen in the time zone { $zone }, as the clocks change; choose another time.
 
 ## The auto-complete and the chips (#64).
 
@@ -515,6 +519,7 @@ antilia-rich-text-editor-tool-undo = Undo
 antilia-rich-text-editor-tool-redo = Redo
 # The menu of the text style.
 antilia-rich-text-editor-paragraph = Paragraph
+antilia-rich-text-editor-plain-code = Plain text
 antilia-rich-text-editor-heading = Heading { $level }
 # The menus of the colors.
 antilia-rich-text-editor-default-color = Default color

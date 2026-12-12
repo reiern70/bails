@@ -51,13 +51,44 @@ pub(crate) fn needs_body(markup: &Markup, what: &str) -> Result<()> {
 /// `Label::new(|order: &Order| Number::from(order.total).currency("USD"))`.
 pub struct Label<M> {
     model: M,
+    multi_line: bool,
 }
 
 impl<M> Label<M> {
     /// A label showing `model`'s value: a closure over the state, a lens, or a [`Constant`].
     pub fn new(model: M) -> Self {
-        Self { model }
+        Self {
+            model,
+            multi_line: false,
+        }
     }
+
+    /// Writes the lines of the text as they were typed (#494): each run of lines between blank lines a `<p>`, each line
+    /// break inside one a `<br>`, every line escaped; `\r\n` and `\r` count as line breaks. A text without line
+    /// breaks is one `<p>`, an empty one nothing.
+    pub fn multi_line(mut self) -> Self {
+        self.multi_line = true;
+        self
+    }
+}
+
+/// `text`'s paragraphs, each its lines: blank lines part paragraphs, and lines of blanks alone count as blank.
+fn paragraphs(text: &str) -> Vec<Vec<&str>> {
+    let mut paragraphs = Vec::new();
+    let mut lines = Vec::new();
+    for line in text.split("\r\n").flat_map(|line| line.split(['\r', '\n'])) {
+        if line.trim().is_empty() {
+            if !lines.is_empty() {
+                paragraphs.push(std::mem::take(&mut lines));
+            }
+        } else {
+            lines.push(line);
+        }
+    }
+    if !lines.is_empty() {
+        paragraphs.push(lines);
+    }
+    paragraphs
 }
 
 impl Label<()> {
@@ -86,7 +117,20 @@ where
             .into_label(cx)
             .map_err(|error| at(markup, "the label's text", error))?;
         cx.open_tag(markup);
-        cx.out().text(&text);
+        if self.multi_line {
+            for paragraph in paragraphs(&text) {
+                cx.out().markup("<p>");
+                for (index, line) in paragraph.iter().enumerate() {
+                    if index > 0 {
+                        cx.out().markup("<br>");
+                    }
+                    cx.out().text(line);
+                }
+                cx.out().markup("</p>");
+            }
+        } else {
+            cx.out().text(&text);
+        }
         cx.close_tag(markup);
         Ok(())
     }

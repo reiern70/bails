@@ -1409,7 +1409,7 @@ export class Client {
 			return;
 		}
 		try {
-			await this.#apply(answer, since, controller.signal);
+			await this.#apply(answer, since, controller.signal, request.event === 'submit');
 		} catch (error) {
 			if (this.#current === request) {
 				this.#fail(request, status, error);
@@ -1748,7 +1748,7 @@ export class Client {
 		this.#drop(dropped);
 	}
 
-	async #apply(answer: unknown, since: number, signal: AbortSignal): Promise<void> {
+	async #apply(answer: unknown, since: number, signal: AbortSignal, submitted = false): Promise<void> {
 		if (!isAnswer(answer)) {
 			this.#leave();
 			this.#environment.reload();
@@ -1805,7 +1805,7 @@ export class Client {
 		}
 		const focus = saveFocus(this.#document);
 		for (const update of list<Update>(answer.updates)) {
-			this.#update(update, since);
+			this.#update(update, since, submitted);
 		}
 		restoreFocus(this.#document, focus);
 		if (typeof answer.focus === 'string') {
@@ -1881,7 +1881,7 @@ export class Client {
 		this.#drop(dropped);
 	}
 
-	#update(update: Update, since: number): void {
+	#update(update: Update, since: number, submitted = false): void {
 		if (typeof update?.id !== 'string' || typeof update.html !== 'string') {
 			return;
 		}
@@ -1898,7 +1898,7 @@ export class Client {
 		morph(target, next, {
 			removing: (element) => this.#publish(Topic.DOM_NODE_REMOVING, element),
 			added: (element) => added.push(element),
-			keeps: (control) => this.#keeps(control, since)
+			keeps: (control) => this.#keeps(control, since, submitted)
 		});
 		for (const element of added) {
 			if (element.isConnected) {
@@ -1920,10 +1920,14 @@ export class Client {
 		this.#publish(Topic.DOM_NODE_ADDED, next);
 	}
 
-	/** A control keeps its value while the user types into it, or when they changed it after the request went. */
-	#keeps(control: Element, since: number): boolean {
+	/**
+	 * A control keeps its value while the user types into it, or when they changed it after the request went; a
+	 * password, which the server never writes back (#495), until the answer of a submit.
+	 */
+	#keeps(control: Element, since: number, submitted: boolean): boolean {
 		const typing = control === this.#document.activeElement && isTyped(control);
-		return typing || (this.#edits.get(control) ?? 0) > since;
+		const secret = !submitted && control.localName === 'input' && (control as HTMLInputElement).type === 'password';
+		return typing || secret || (this.#edits.get(control) ?? 0) > since;
 	}
 
 	/**

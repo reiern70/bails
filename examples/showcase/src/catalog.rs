@@ -122,10 +122,11 @@ const fn coming(id: &'static str, category: Category, issue: u32) -> Demo {
 }
 
 /// Every demo, in order.
-pub const DEMOS: [Demo; 40] = [
+pub const DEMOS: [Demo; 41] = [
     scripted("address-book", Category::Examples, "/address-book", "address_book.rs"),
     shown("json-grid", Category::Data, "/dynamic-data-table", "json_grid.rs"),
     shown("bean-grid", Category::Data, "/bean-dynamic-data-table", "bean_grid.rs"),
+    shown("crud", Category::Data, "/crud", "crud.rs"),
     shown(
         "json-infinite-list",
         Category::Data,
@@ -363,8 +364,11 @@ mod tests {
         let tree_grid = Demo::of("tree-grid").unwrap();
         let master_detail = Demo::of("master-detail").unwrap();
         let json_list = Demo::of("json-infinite-list").unwrap();
-        assert_eq!(bean_grid.next(), Some(json_list));
-        assert_eq!(json_list.previous(), Some(bean_grid));
+        let crud = Demo::of("crud").unwrap();
+        assert_eq!(bean_grid.next(), Some(crud));
+        assert_eq!(crud.previous(), Some(bean_grid));
+        assert_eq!(crud.next(), Some(json_list));
+        assert_eq!(json_list.previous(), Some(crud));
         assert_eq!(json_list.next(), Some(tree_grid));
         assert_eq!(tree_grid.previous(), Some(json_list));
         assert_eq!(tree_grid.next(), Some(master_detail));

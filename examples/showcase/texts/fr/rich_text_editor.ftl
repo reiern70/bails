@@ -9,6 +9,7 @@ backgrounds = Couleurs de fond
 bubble-menu = Menu au-dessus de la sélection
 read-only = Lecture seule
 count = Compter les mots
+highlight = Colorer le code
 upload-dialog = Dialogue de téléversement
 delete-at-once = Supprimer aussitôt
 uploads-note = Les images se téléversent jusqu’à 2 Mo et 2400 × 2400 pixels, cinq à la fois, les plus grandes réduites si vous le dites, et peuvent être enregistrées durablement ; les fichiers se joignent jusqu’à 5 Mo, cinq à la fois. Ils sont gardés un jour, dix de chaque sorte, et vous seul les voyez.
