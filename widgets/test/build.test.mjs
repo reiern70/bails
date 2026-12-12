@@ -224,7 +224,7 @@ for (const [name, start, adapter = 'bailsAdapter()'] of [
 		const built = build().get(`${name}.js`);
 		assert.match(built, new RegExp(`^/\\* The browser side of the widgets of antilia-widgets, built from widgets/src/${name}\\.ts and the modules of @antilia/rendered in widgets/vendor/antilia-rendered-v[^ ]+\\.tgz by widgets/scripts/build\\.mjs\\. Apache-2\\.0\\. \\*/\n`));
 		assert.match(built, /const\{bailsAdapter\}=\(\(\)=>\{/);
-		assert.match(built, new RegExp(`const\\{${start}\\}=\\(\\(\\)=>\\{`));
+		assert.match(built, new RegExp(`const\\{(?:\\w+,)*${start}\\}=\\(\\(\\)=>\\{`));
 		assert.match(built, new RegExp(`${start}\\(${adapter.replace(/[()]/g, '\\$&')}\\);\n$`));
 		assert.doesNotMatch(built, /window\.Bails\?\./);
 	});

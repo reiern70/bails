@@ -199,6 +199,14 @@ pub(crate) static RESIZABLE_JS: Asset = Asset::new(
     include_bytes!("../modules/resizable.js"),
 );
 
+/// `modules/theme-editor.js`: the values the browser computes for the theme a theme editor starts from, when the
+/// server does not read them, sent to the editor (#479).
+pub(crate) static THEME_EDITOR_JS: Asset = Asset::new(
+    "widgets/modules/theme-editor.js",
+    "text/javascript; charset=utf-8",
+    include_bytes!("../modules/theme-editor.js"),
+);
+
 /// `modules/tree-grid.js`: the tree grids' toggles and selection by Ajax, their keys, and the indent of their rows.
 pub(crate) static TREE_GRID_JS: Asset = Asset::new(
     "widgets/modules/tree-grid.js",
@@ -232,6 +240,7 @@ pub(crate) static ALL: &[&Asset] = &[
     &SCROLLBAR_JS,
     &SPLIT_PANEL_JS,
     &TABS_JS,
+    &THEME_EDITOR_JS,
     &TREE_GRID_JS,
     &UPLOADER_JS,
 ];

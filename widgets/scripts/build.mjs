@@ -26,7 +26,7 @@ import { minify } from '../../client/scripts/minify.mjs';
 import { tarball, untar, VENDOR } from './assets.mjs';
 
 /** The modules, each a file of widgets/src/ and of the output. */
-export const MODULES = ['autocomplete', 'button', 'clipboard', 'code-editor', 'collapsible', 'columns', 'data-table', 'date-picker', 'desktop', 'dialog', 'dropdown', 'file-picker', 'floating-panel', 'infinite-list', 'menu', 'notifications', 'page-loading-veil', 'palette', 'popover', 'resizable', 'rich-text-editor', 'scrollbar', 'split-panel', 'tabs', 'tree-grid', 'uploader'];
+export const MODULES = ['autocomplete', 'button', 'clipboard', 'code-editor', 'collapsible', 'columns', 'data-table', 'date-picker', 'desktop', 'dialog', 'dropdown', 'file-picker', 'floating-panel', 'infinite-list', 'menu', 'notifications', 'page-loading-veil', 'palette', 'popover', 'resizable', 'rich-text-editor', 'scrollbar', 'split-panel', 'tabs', 'theme-editor', 'tree-grid', 'uploader'];
 
 /** Where the sources are. */
 export const SOURCES = join(import.meta.dirname, '../src');
