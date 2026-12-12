@@ -118,11 +118,12 @@ fn the_texts_are_complete() {
 fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
     let ids: Vec<&str> = DEMOS.iter().map(|demo| demo.id).collect();
     assert_eq!(
-        ids[..33],
+        ids[..34],
         [
             "address-book",
             "json-grid",
             "bean-grid",
+            "crud",
             "json-infinite-list",
             "tree",
             "tree-grid",
@@ -155,7 +156,7 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
             "looks",
         ]
     );
-    assert!(DEMOS[33..].iter().all(|demo| demo.category == Category::Basics));
+    assert!(DEMOS[34..].iter().all(|demo| demo.category == Category::Basics));
     let shown: Vec<&str> = Demo::shown().map(|demo| demo.id).collect();
     assert_eq!(
         shown,
@@ -163,6 +164,7 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
             "address-book",
             "json-grid",
             "bean-grid",
+            "crud",
             "json-infinite-list",
             "tree-grid",
             "master-detail",

@@ -1737,7 +1737,7 @@ panel the rest:
         .describe(|product: &Product| product.name.clone()),
 ```
 
-From [`examples/crud/src/lib.rs`](../examples/crud/src/lib.rs), the products of a shop in SQLite, in English and
+From [`examples/showcase/src/crud.rs`](../examples/showcase/src/crud.rs), the products of a shop in SQLite, in English and
 Spanish.
 
 What Wicket leaves to the application, the panel does:
@@ -1869,7 +1869,7 @@ A field the user types into as text is made `localized()` (#244):
                         .required()
 ```
 
-From [`examples/crud/src/lib.rs`](../examples/crud/src/lib.rs). It shows its value with `Convert::to_text` and reads
+From [`examples/showcase/src/crud.rs`](../examples/showcase/src/crud.rs). It shows its value with `Convert::to_text` and reads
 it with `Convert::from_text`, in the request's locale with its region; Bails' integers, floats, decimals, dates, times
 and dates with times have their own, and a type of the application's own may write them, which otherwise default to
 `to_input` and `from_input`. Where `NumberFormat.parse` reads what it can and drops the rest, so that `1.5` in Germany

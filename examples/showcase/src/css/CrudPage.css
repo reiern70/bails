@@ -1,34 +1,11 @@
-/* The page of the products, its colors those of the theme its body is under (antilia_widgets::Theme). */
-body {
-	max-width: 60em;
-	margin: 1.5em auto;
-	padding: 0 1em;
-	font-family: system-ui, sans-serif;
-}
-
-header {
-	display: flex;
-	align-items: baseline;
-	justify-content: space-between;
-	gap: 1em;
-}
-
-header h1 {
-	margin: 0 0 0.6em;
-	font-size: 1.6em;
-}
-
-a {
-	color: var(--antilia-theme-accent, LinkText);
-}
-
-.changes {
+/* The CRUD demo's products, its colors those of the theme its body is under (antilia_widgets::Theme). */
+.crud-demo .changes {
 	margin: 0 0 1em;
 	color: var(--antilia-theme-muted, #5b6474);
 }
 
-table.ant-data-table td.number,
-table.ant-data-table th.number {
+.crud-demo table.ant-data-table td.number,
+.crud-demo table.ant-data-table th.number {
 	text-align: right;
 	font-variant-numeric: tabular-nums;
 }
@@ -53,10 +30,4 @@ table.ant-data-table th.number {
 	color: var(--antilia-theme-text, FieldText);
 	font: inherit;
 	font-weight: normal;
-}
-
-footer {
-	margin-top: 2em;
-	color: var(--antilia-theme-muted, #5b6474);
-	font-size: 0.9em;
 }

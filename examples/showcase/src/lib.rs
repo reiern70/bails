@@ -8,6 +8,7 @@ pub mod catalog;
 mod code_editor;
 mod code_samples;
 mod contacts;
+pub mod crud;
 mod date_picker;
 mod desktop;
 mod double_submit;
@@ -33,6 +34,7 @@ mod notifications;
 mod palette;
 mod panels;
 mod partial_updates;
+pub mod product;
 pub mod progress;
 mod report;
 mod resizable;
@@ -67,11 +69,14 @@ use bails::{App, AppBuilder, Mode, Texts};
 use frameworks::FrameworksExt;
 use serde::{Deserialize, Serialize};
 
+use product::Products;
+
 pub use address_book::AddressBookPage;
 pub use autocomplete::AutocompletePage;
 pub use bean_grid::BeanGridPage;
 pub use breadcrumbs::{BreadcrumbsPage, SitePath};
 pub use code_editor::{CodeEditorPage, KeptNotes, KeptSample, KeptSamples, KeptSettings};
+pub use crud::CrudPage;
 pub use date_picker::DatePickerPage;
 pub use desktop::{DesktopPage, Office};
 pub use double_submit::DoubleSubmitPage;
@@ -115,6 +120,11 @@ pub fn app(mode: Mode) -> App {
 /// The application in `mode`, keeping its resumable uploads in `folder`.
 pub fn app_keeping_uploads(mode: Mode, folder: &Path) -> App {
     builder_keeping_uploads(mode, folder).build()
+}
+
+/// The application in `mode`, its CRUD demo on `products`.
+pub fn app_with_products(mode: Mode, products: Products) -> App {
+    builder_with_products(mode, products).build()
 }
 
 /// The texts in English, German, Spanish and French.
@@ -297,6 +307,10 @@ pub fn texts() -> Texts {
         .add_template("bean_grid", "de", include_str!("../texts/de/bean_grid.ftl"))
         .add_template("bean_grid", "es", include_str!("../texts/es/bean_grid.ftl"))
         .add_template("bean_grid", "fr", include_str!("../texts/fr/bean_grid.ftl"))
+        .add_template("crud", "en", include_str!("../texts/en/crud.ftl"))
+        .add_template("crud", "de", include_str!("../texts/de/crud.ftl"))
+        .add_template("crud", "es", include_str!("../texts/es/crud.ftl"))
+        .add_template("crud", "fr", include_str!("../texts/fr/crud.ftl"))
         .add_template("master_detail", "en", include_str!("../texts/en/master_detail.ftl"))
         .add_template("master_detail", "de", include_str!("../texts/de/master_detail.ftl"))
         .add_template("master_detail", "es", include_str!("../texts/es/master_detail.ftl"))
@@ -345,18 +359,29 @@ pub struct Kept {
     pub visitor: String,
 }
 
-/// The application, to be built.
+/// The application, to be built, its CRUD demo on a database of SQLite in memory that every visitor shares.
 pub fn builder(mode: Mode) -> AppBuilder {
-    builder_keeping_uploads(mode, &std::env::temp_dir().join("bails-showcase-uploads"))
+    builder_with_products(mode, product::products(product::lazy_database()))
+}
+
+/// The application, to be built, its CRUD demo on `products`, unless a layer puts others into the request.
+pub fn builder_with_products(mode: Mode, products: Products) -> AppBuilder {
+    builder_of(mode, &std::env::temp_dir().join("bails-showcase-uploads"), products)
 }
 
 fn builder_keeping_uploads(mode: Mode, folder: &Path) -> AppBuilder {
+    builder_of(mode, folder, product::products(product::lazy_database()))
+}
+
+fn builder_of(mode: Mode, folder: &Path, products: Products) -> AppBuilder {
     App::builder()
         .mount::<HomePage>("/")
         .mount::<AddressBookPage>("/address-book")
         .mount::<JsonGridPage>("/dynamic-data-table")
         .mount_resource::<antilia_widgets::table::JsonRowsResource<json_grid::UsersRows>>("/api/users")
         .mount::<BeanGridPage>("/bean-dynamic-data-table")
+        .mount::<CrudPage>("/crud")
+        .extension(products)
         .mount::<JsonListPage>("/json-infinite-list")
         .mount::<TreeGridPage>("/tree-grid")
         .mount::<MasterDetailPage>("/master-detail")

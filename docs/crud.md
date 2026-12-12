@@ -4,7 +4,7 @@ The screen a Wicket developer builds first lists the records of one type, search
 edits one in a dialog, and deletes one after a question. In `antilia-widgets` that screen is one component,
 [`Crud`](../crates/antilia-widgets/src/crud/mod.rs) (#155), drawn with the widgets of
 [Advanced Widgets](https://github.com/reiern70/advanced-widgets): its data table, its dialogs, its notifications and,
-in the application's own form, its inputs. [`examples/crud`](../examples/crud/) shows it on the products of a shop, in a
+in the application's own form, its inputs. The showcase's CRUD demo, [`examples/showcase/src/crud.rs`](../examples/showcase/src/crud.rs), shows it on the products of a shop, in a
 table of SQLite:
 
 ```sh
@@ -277,7 +277,7 @@ antilia-crud-delete-title = Delete product
 
 The headers of the columns are the texts of their ids, `name`; the label a field's message names it by is the text
 `label` of the field, at its path in the panel: `products-edit-form-fields-name-label = Name`. The example has its
-texts in English, Spanish, French and German, in [`examples/crud/texts/`](../examples/crud/texts/), and the messages
+texts in English, Spanish, French and German, in `examples/showcase/texts/<language>/crud.ftl`, and the messages
 of its form's checks worded for the shop.
 
 ## Testing
@@ -298,7 +298,7 @@ tester
     .await;
 ```
 
-[`examples/crud/tests/crud.rs`](../examples/crud/tests/crud.rs) drives the example so, with and without the client,
+[`examples/showcase/tests/crud.rs`](../examples/showcase/tests/crud.rs) drives the demo so, with and without the client,
 on a database of SQLite in memory of its own for each test; the browser tests, in
 [`crates/bails-browser-tests/tests/client/crud_panel.rs`](../crates/bails-browser-tests/tests/client/crud_panel.rs),
 click through it in Chrome, with the widgets, with their scripts blocked and without JavaScript.

@@ -1,4 +1,4 @@
-//! The CRUD panel (#155) in a browser, on the crud example's products in SQLite: the data table of Advanced Widgets,
+//! The CRUD panel (#155) in a browser, on the showcase's products in SQLite, `/crud`: the data table of Advanced Widgets,
 //! rendered on the server (#229), shows them, with rows and with none, and searches, sorts and pages them by Ajax; the
 //! dialogs create, edit and delete a product, keep a refused form open, refuse to overwrite a product saved since in
 //! another tab, and a key the browser was not given gets a warning. With the widgets' scripts blocked the table's
@@ -13,9 +13,8 @@ use axum::response::{IntoResponse, Response};
 use bails::Mode;
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id, by_path};
-use crud::Products;
-use crud::product::{database, database_with, products};
 use http::{HeaderValue, StatusCode};
+use showcase::product::{Products, database, database_with, products};
 
 use crate::no_client::{next_version, open, take_refused_scripts};
 
@@ -43,14 +42,14 @@ async fn changes(tab: &Tab, text: &str) {
         .await;
 }
 
-/// The application on `products`, as its `main.rs` serves it.
+/// The showcase on `products`.
 fn shop(products: Products) -> Router {
-    Router::new().bails(crud::app(Mode::Development, products))
+    Router::new().bails(showcase::app_with_products(Mode::Development, products))
 }
 
 /// Opens the shop of `server`, once the client and the widgets started.
 async fn started(browser: &Browser, server: &Server) -> Tab {
-    let tab = browser.open(&server.url("/")).await;
+    let tab = browser.open(&server.url("/crud")).await;
     tab.wait_for("window.Bails !== undefined && document.querySelector('.antilia-notifications') !== null")
         .await;
     tab
@@ -297,7 +296,7 @@ fn without_widgets(router: Router) -> Router {
 async fn with_the_widgets_scripts_blocked_the_table_works_by_its_links() {
     let server = Server::start(without_widgets(shop(products(database().await)))).await;
     let browser = Browser::launch().await;
-    let tab = browser.open(&server.url("/")).await;
+    let tab = browser.open(&server.url("/crud")).await;
     tab.wait_for("window.Bails !== undefined && document.readyState === 'complete'")
         .await;
     assert_eq!(
@@ -343,7 +342,7 @@ fn without_scripts(router: Router) -> Router {
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn without_javascript_the_table_edits_and_deletes_with_links_and_posts() {
     let server = Server::start(without_scripts(shop(products(database().await)))).await;
-    let (browser, tab) = open(&server, "/").await;
+    let (browser, tab) = open(&server, "/crud").await;
     assert_eq!(tab.eval::<Vec<String>>(KEYS).await.len(), 10);
     let first = tab.eval::<String>("location.href").await;
 

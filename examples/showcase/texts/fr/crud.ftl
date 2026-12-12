@@ -1,7 +1,6 @@
-# The texts of page.html in French.
+page-title = CRUD · Antilia Widgets
 
-title = Produits
-footer = Un exemple de Bails : les produits sont conservés dans SQLite, en mémoire.
+# The texts of crud.html in French.
 
 # The line above the panel: what the user changed since opening the page, as the panel announced it.
 changes = { $changes ->
@@ -25,3 +24,12 @@ products-edit-form-fields-added-label = Date d’ajout
 antilia-crud-new-title = Nouveau produit
 antilia-crud-edit-title = Modifier le produit
 antilia-crud-delete-title = Supprimer le produit
+
+# The messages of the form's checks, worded for the shop.
+required = Le champ « { $label } » est obligatoire.
+not-a-number = « { $label } » doit être un nombre, par exemple { $example }.
+out-of-range = « { $label } » doit être compris entre { $min } et { $max }.
+cents = « { $label } » admet au plus deux décimales.
+not-a-date = « { $label } » doit être une date, par exemple 2026-12-31.
+not-a-choice = « { $label } » doit être l’un des choix proposés.
+toy-too-expensive = Un jouet coûte au plus { $max }.

@@ -121,7 +121,7 @@ async fn the_showcase_answers_at_the_sites_own_host_and_links_every_other_exampl
 
     let local = bails_site::site(settings()).await.unwrap();
     let home = get(&local, "localhost:3000", "/", "203.0.113.1", &[]).await;
-    assert!(home.body.contains("href=\"//crud.localhost:3000/\""), "{}", home.body);
+    assert!(home.body.contains("href=\"//people.localhost:3000/\""), "{}", home.body);
 }
 
 #[tokio::test]
@@ -175,7 +175,7 @@ async fn each_example_answers_at_its_host_and_keeps_robots_out() {
 #[tokio::test]
 async fn a_new_visitor_gets_a_random_host_only_cookie() {
     let site = site(settings()).await.unwrap();
-    let page = get(&site, "crud.bails.example.com", "/", "203.0.113.3", &[]).await;
+    let page = get(&site, "bails.example.com", "/crud", "203.0.113.3", &[]).await;
     let cookie = page
         .headers
         .get_all(SET_COOKIE)
@@ -194,13 +194,18 @@ async fn a_new_visitor_gets_a_random_host_only_cookie() {
         "the catalogue"
     );
 
-    let again = get(&site, "crud.bails.example.com", "/", "203.0.113.3", &page.cookies()).await;
+    let again = get(&site, "bails.example.com", "/crud", "203.0.113.3", &page.cookies()).await;
     assert!(
         !again
             .cookies()
             .iter()
             .any(|cookie| cookie.starts_with("bails-visitor=")),
         "a known visitor gets no new cookie"
+    );
+    let home = get(&site, "bails.example.com", "/", "203.0.113.3", &[]).await;
+    assert!(
+        !home.cookies().iter().any(|cookie| cookie.starts_with("bails-visitor=")),
+        "the showcase's other pages make no visitor"
     );
     let client = page
         .body
@@ -212,7 +217,7 @@ async fn a_new_visitor_gets_a_random_host_only_cookie() {
         .unwrap();
     let asset = get(
         &site,
-        "crud.bails.example.com",
+        "bails.example.com",
         &format!("/_bails/{client}"),
         "203.0.113.4",
         &[],
@@ -800,12 +805,12 @@ async fn an_address_past_its_new_visitors_waits() {
     })
     .await
     .unwrap();
-    let first = get(&site, "crud.bails.example.com", "/", "203.0.113.9", &[]).await;
+    let first = get(&site, "bails.example.com", "/crud", "203.0.113.9", &[]).await;
     get(&site, "guestbook.bails.example.com", "/", "203.0.113.9", &[]).await;
-    let refused = get(&site, "crud.bails.example.com", "/", "203.0.113.9", &[]).await;
+    let refused = get(&site, "bails.example.com", "/crud", "203.0.113.9", &[]).await;
     assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS);
     assert!(refused.headers.contains_key(RETRY_AFTER));
-    let known = get(&site, "crud.bails.example.com", "/", "203.0.113.9", &first.cookies()).await;
+    let known = get(&site, "bails.example.com", "/crud", "203.0.113.9", &first.cookies()).await;
     assert_eq!(known.status, StatusCode::OK, "a known visitor goes on");
     let counter = get(&site, "counter.bails.example.com", "/", "203.0.113.9", &[]).await;
     assert_eq!(
