@@ -137,7 +137,13 @@ declare module 'tiptap' {
 		extend(config: Config): Configurable;
 	}
 
+	/** A type of node or mark of the schema, with the rules reading it and how it is written. */
+	interface SchemaType {
+		readonly spec: { readonly parseDOM?: readonly { readonly tag?: string }[] };
+	}
+
 	class Editor {
+		readonly schema: { readonly nodes: Record<string, SchemaType>; readonly marks: Record<string, SchemaType> };
 		constructor(options: {
 			element: Element;
 			extensions: Extensionish[];

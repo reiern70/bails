@@ -517,12 +517,17 @@ impl RichTextDemo {
         let selection = if state.is_cursor() {
             text_with("rich-text-cursor-at", &Args::new().with("position", state.head))
         } else {
-            text_with(
-                "rich-text-selected",
-                &Args::new()
-                    .with("from", state.anchor.min(state.head))
-                    .with("to", state.anchor.max(state.head)),
-            )
+            let args = Args::new()
+                .with("from", state.anchor.min(state.head))
+                .with("to", state.anchor.max(state.head));
+            if state.selected.trim().is_empty() {
+                text_with("rich-text-selected", &args)
+            } else {
+                text_with(
+                    "rich-text-selected-text",
+                    &args.with("text", shown_selection(&state.selected)),
+                )
+            }
         };
         let size = if state.size.width.is_none() && state.size.height.is_none() {
             text("rich-text-size-of-page")
@@ -543,6 +548,20 @@ impl RichTextDemo {
                 }),
             );
         text_with("rich-text-known", &args)
+    }
+}
+
+/// The most characters of the text selected the page shows.
+const MOST_SHOWN_SELECTED: usize = 60;
+
+/// The text selected as the page shows it: at most [`MOST_SHOWN_SELECTED`] characters, `…` for the rest.
+fn shown_selection(selected: &str) -> String {
+    let selected = selected.trim();
+    if selected.chars().count() > MOST_SHOWN_SELECTED {
+        let shown: String = selected.chars().take(MOST_SHOWN_SELECTED - 1).collect();
+        format!("{}…", shown.trim_end())
+    } else {
+        selected.to_owned()
     }
 }
 
@@ -687,6 +706,14 @@ fn removed(cx: &mut EventContext<'_>, report: &CleaningReport) {
     );
 }
 
+/// Tells what the editor's schema dropped of what the user pasted.
+fn paste_lost(_state: &mut RichTextDemo, cx: &mut EventContext<'_>, report: &CleaningReport) {
+    cx.notify(
+        Level::Warning,
+        text_with("rich-text-paste-lost", &Args::new().with("names", report.to_string())),
+    );
+}
+
 /// The page.
 pub struct RichTextEditorPage;
 
@@ -827,6 +854,7 @@ impl Page for RichTextEditorPage {
                                 let now = state.text.chars().count();
                                 hear(state, Heard::Blur(state.focused, now), cx);
                             })
+                            .on_paste_cleaned(paste_lost)
                             .on_save(save),
                             save: Button::new(save),
                             heard: Label::new(RichTextDemo::heard).with_markup_id(),

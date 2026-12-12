@@ -350,12 +350,26 @@ impl CleaningReport {
         Self::count(&mut self.attributes, name);
     }
 
+    /// Tells `times` elements `name` taken away.
+    pub(crate) fn add_elements(&mut self, name: &str, times: u32) {
+        Self::count_times(&mut self.elements, name, times);
+    }
+
+    /// Tells `times` attributes `name` taken away.
+    pub(crate) fn add_attributes(&mut self, name: &str, times: u32) {
+        Self::count_times(&mut self.attributes, name, times);
+    }
+
     fn count(names: &mut BTreeMap<String, u32>, name: &str) {
+        Self::count_times(names, name, 1);
+    }
+
+    fn count_times(names: &mut BTreeMap<String, u32>, name: &str, times: u32) {
         let name: String = name.chars().take(MAX_NAME).collect();
         if let Some(count) = names.get_mut(&name) {
-            *count = count.saturating_add(1);
+            *count = count.saturating_add(times);
         } else if names.len() < MAX_NAMES {
-            names.insert(name, 1);
+            names.insert(name, times);
         }
     }
 }
