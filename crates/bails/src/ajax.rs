@@ -97,6 +97,11 @@ pub const TAB_STATE_META: &str = "bails-tab-state";
 /// tab's `sessionStorage` (#180), on a page with [`TAB_STATE_META`].
 pub const TAB_FIELD: &str = "bails-tab";
 
+/// The field, with the value `1`, of a call the client sends beside an Ajax submit's upload on its way (#811), as
+/// [`AjaxAttributes::beside_upload`](crate::ajax::AjaxAttributes::beside_upload) asks: it spends no render and makes no
+/// version, so the upload's answer, which does, keeps all of the page's state.
+pub const BESIDE_FIELD: &str = "bails-beside";
+
 /// The attribute of a form's button whose submit the JavaScript client leaves to the browser (#471), which posts the
 /// page whole: [`Button::posts_page`](crate::Button::posts_page).
 pub const PAGE_SUBMIT_ATTRIBUTE: &str = "data-bails-page-submit";

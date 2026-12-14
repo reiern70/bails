@@ -275,6 +275,11 @@ impl AjaxAttributes {
     /// answer takes away the form of the upload, or its element, the upload is aborted, as with
     /// [`cancels_upload`](Self::cancels_upload). The upload's answer, when it comes, is made from the page's state the
     /// submit went with, and its state follows.
+    ///
+    /// Such a call spends no render and makes no version of the page (#811): its handler must leave the page's state,
+    /// its messages and its session as they were, changing only what lies outside, such as the application's data, and
+    /// adding the components that show it. One that changes them is an error in
+    /// [`Mode::Development`](crate::Mode::Development); in production the change is not kept.
     pub fn beside_upload(mut self) -> Self {
         self.beside_upload = true;
         self

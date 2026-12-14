@@ -2,7 +2,7 @@
 //! and without it, the handler persists what it keeps, and a file the field refuses, as too large or of another kind,
 //! is its error and leaves nothing on the server's disk. With the client, the form's `UploadProgress` and the topic
 //! `/ajax/call/progress` show how much of the files went, and the veil waits for the last byte; a call beside the
-//! upload goes meanwhile, and a cancel aborts it (#804).
+//! upload goes meanwhile, and a cancel aborts it (#804); the upload's answer then keeps the page's state (#811).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -21,6 +21,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::no_client::{text_of, without_client};
 use crate::uploads::throttle;
+
+/// How many times the claim page's star was clicked, kept out of its state: a call beside an upload changes none (#811).
+static STARS: AtomicUsize = AtomicUsize::new(0);
 
 #[template("claim.html")]
 struct ClaimView;
@@ -84,12 +87,13 @@ impl Page for ClaimPage {
                     .ajax_attributes("click", AjaxAttributes::new().cancels_upload()),
             }),
             star: Label::new(|_: &Claim| "Star".to_owned())
-                .on("click", |claim: &mut Claim, cx| {
-                    claim.said = "starred".to_owned();
-                    cx.add("said");
+                .on("click", |_: &mut Claim, cx| {
+                    STARS.fetch_add(1, Ordering::SeqCst);
+                    cx.add("stars");
                 })
                 .ajax_attributes("click", AjaxAttributes::new().beside_upload()),
             said: Label::new(|claim: &Claim| claim.said.clone()).with_markup_id(),
+            stars: Label::new(|_: &Claim| STARS.load(Ordering::SeqCst).to_string()).with_markup_id(),
         })
     }
 }
@@ -365,8 +369,9 @@ async fn a_call_beside_the_upload_goes_meanwhile_and_a_cancel_aborts_it() {
     tab.click(&by_path("form:save")).await;
     tab.wait_for("sent > 0").await;
 
+    let stars = tab.eval::<String>(&text_of("stars")).await;
     tab.click(&by_path("star")).await;
-    tab.wait_for(&format!("{} === 'starred'", text_of("said"))).await;
+    tab.wait_for(&format!("{} !== {stars:?}", text_of("stars"))).await;
     assert!(
         !tab.eval::<bool>(&format!("{BAR}.hidden")).await,
         "the upload still goes"
@@ -385,5 +390,54 @@ async fn a_call_beside_the_upload_goes_meanwhile_and_a_cancel_aborts_it() {
         "a cancel is no error"
     );
     assert_eq!(tab.eval::<String>(&text_of("got")).await, "");
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_upload_after_a_call_beside_it_runs_and_the_page_goes_on() {
+    let scratch = Scratch::new();
+    let server = Server::start(Router::new().bails(app(&scratch))).await;
+    let (browser, tab) = open(&server, true).await;
+
+    throttle(&tab, Some(200_000.0)).await;
+    tab.run(
+        "(() => {
+            window.failed = [];
+            window.sent = 0;
+            Bails.Event.subscribe(Bails.Event.Topic.AJAX_CALL_PROGRESS, (_event, _attrs, loaded) => { sent = loaded; });
+            Bails.Event.subscribe(Bails.Event.Topic.AJAX_CALL_FAILURE, (_event, attrs, _error, status) => {
+                failed.push([attrs.e, status]);
+            });
+            const chosen = new DataTransfer();
+            chosen.items.add(new File([new Uint8Array(600000).fill(97)], 'large.txt', { type: 'text/plain' }));
+            byPath('form:attachments').files = chosen.files;
+        })()",
+    )
+    .await;
+    tab.click(&by_path("form:save")).await;
+    tab.wait_for("sent > 0").await;
+
+    let stars = tab.eval::<String>(&text_of("stars")).await;
+    tab.click(&by_path("star")).await;
+    tab.wait_for(&format!("{} !== {stars:?}", text_of("stars"))).await;
+    // The upload's handler runs once its bytes came, though the call beside it came first.
+    tab.wait_for(&format!("{} === ' | large.txt 600000'", text_of("got")))
+        .await;
+
+    // The page goes on from the upload's version: a cancel, an event of its own, runs and keeps what the upload made.
+    throttle(&tab, None).await;
+    tab.click(&by_path("form:cancel")).await;
+    tab.wait_for(&format!("{} === 'cancelled'", text_of("said"))).await;
+    assert_eq!(tab.eval::<String>(&text_of("got")).await, " | large.txt 600000");
+    assert_eq!(
+        tab.eval::<Vec<(String, u16)>>("failed").await,
+        Vec::<(String, u16)>::new()
+    );
+    assert!(
+        tab.eval::<bool>("document.querySelector('.bails-error') === null")
+            .await,
+        "no error"
+    );
     browser.close().await;
 }
