@@ -140,7 +140,7 @@ the browser download without leaving the page (#179). The names are constants in
   [Under a base path](#under-a-base-path)). A page at the site's root has no such element.
 - A page that has calls to make once it has loaded, those an event kept for the next page the browser shows (#63), holds
   them after the tokens as JSON, `<meta name="bails-calls" content="[{&quot;name&quot;: ...}]">`, the same
-  `{ "name", "args" }` objects as an answer's `calls`: data, not code. A page without such calls has no such element.
+  `{ "name", "args" }` objects as an answer's `append`: data, not code. A page without such calls has no such element.
 - A page whose second tab goes elsewhere (#180, `AppBuilder::duplicate_tabs`) holds `<meta name="bails-page"
   content="<public id>">`, its instance's public id, and `<meta name="bails-away" content="<url>">`, where the client
   sends a second tab that shows it (see [A page in a second tab](#a-page-in-a-second-tab)). A page whose duplicates
@@ -308,14 +308,14 @@ the browser download without leaving the page (#179). The names are constants in
   page has. It waits until each script and style sheet has loaded, or failed to, before it goes on. It skips an item
   of a kind it does not know, and one whose URL is not `http` or `https` as the page's address resolves it.
 - `prepend` (array of `{ "name", "args" }`): before the updates are applied, once the `head` items have loaded, call
-  these functions in order, as `calls` (#186, `EventContext::prepend_call`), while the elements the updates replace
+  these functions in order, as `prepend` (#186, `EventContext::prepend_call`), while the elements the updates replace
   are still in the page: what a list was scrolled to, an animation that starts before an element goes.
 - `updates` (array of `{ "id", "html" }`): in order, the element with markup id `id` becomes `html`, its new outer
   HTML with the same id. The client morphs the element into it, keeping the focus, the caret and typed input where the
   element stays. An id that is not in the page is skipped. Elements are matched by their `id`, and otherwise by their
   place and tag; the `data-bails-widget` elements as the markup says.
 - `focus` (string): the markup id of the element to focus once the updates are applied.
-- `calls` (array of `{ "name", "args" }`): once the updates are applied, in order, call the functions the application
+- `append` (array of `{ "name", "args" }`): once the updates are applied, in order, call the functions the application
   registered with the client under these names, with these arguments (`args` may be missing: no arguments). The server
   never sends JavaScript to run, which a strict Content Security Policy would block.
 - `download` (object `{ "url", "mode", "id", "key" }`): once the calls are made, download the file at `url`, a one-time
@@ -326,12 +326,12 @@ the browser download without leaving the page (#179). The names are constants in
   client applies nothing of it.
 
 The client applies them in this order: `redirect` or `reload`; then `state` and `url`; then `head`, waiting for its
-items to load; then `prepend`, `updates`, `focus` and `calls`, so the components find their scripts and style sheets;
+items to load; then `prepend`, `updates`, `focus` and `append`, so the components find their scripts and style sheets;
 then `download`.
 
 The server (#10) answers an event whose handler adds components, moves the focus, calls a function, or is an Ajax
 behavior (`ComponentExt::on`) with `state`, `url` and those `updates`, the `head` items of the components they render,
-`focus` and `calls`: the rest of the page stays as it is.
+`focus` and `append`: the rest of the page stays as it is.
 
 A handler may also ask for a call that follows the browser to the next page it shows (#63,
 `EventContext::call_on_next_page`), such as a notification of what it did. An answer that keeps the page makes it with
@@ -518,7 +518,7 @@ The page's own scripts reach the client as `window.Bails`:
   It returns whether the client took the event: not when no element has the attribute, as when the component is
   disabled, or when the page is going away. An event it took goes as the element's Ajax attributes say (#186): its
   throttle may hold it, and its channel drop it. A widget sends its events so (#23), as a data table its row actions (#62).
-- `Bails.register(name, fn)`: the function an answer's `calls`, or the page's, name `name`; it gets the call's `args`.
+- `Bails.register(name, fn)`: the function an answer's `append`, or the page's, name `name`; it gets the call's `args`.
 - `Bails.parameters(name, fn)`: the function whose parameters the calls of the elements that name `name` in their
   `dep` send (#186, see [Markup](#markup)), in place of the one registered under the name before: `fn(attrs)` returns
   an object of names and values, each a string or a list of strings. The name is of ASCII letters, digits, `-`, `_`
@@ -768,7 +768,7 @@ call whose element names a listener that no script registered logs it, and goes 
 |---|---|
 | `AjaxRequestTarget.IListener` | `AjaxRequestListener` |
 | `onBeforeRespond(map, target)` | `on_before_respond(&self, cx)`, with `cx.updates()` and `cx.add(path)` |
-| `onAfterRespond(map, response)` | `on_after_respond(&self, cx, answer)`, with `answer.calls` |
+| `onAfterRespond(map, response)` | `on_after_respond(&self, cx, answer)`, with `answer.append` |
 | `updateAjaxAttributes(behavior, attributes)` | `update_ajax_attributes(&self, cx, attributes)`, with `cx.event()` and `cx.path()` |
 | `AjaxRequestAttributes`, a behavior's `updateAjaxAttributes(attributes)` | `bails::ajax::AjaxAttributes`, `ComponentExt::ajax_attributes(events, attributes)`, and `RenderContext::set_ajax_attributes` for a component's own events |
 | `AjaxChannel(name, Type.QUEUE)`, `DROP`, `ACTIVE`; `attrs.ch` | `Channel::queue(name)`, `Channel::drop(name)`, `Channel::active(name)`; `attrs.ch`, `<name>\|<kind>`. All of a page's channels share its one queue: no two calls go at once (#176) |
@@ -790,7 +790,7 @@ call whose element names a listener that no script registered logs it, and goes 
 | `AjaxFormChoiceComponentUpdatingBehavior` | `on_update` or `on_change` on a `RadioChoice` or a `CheckBoxMultipleChoice`: the client sends every box of the group that is checked |
 | `RadioChoice`, `CheckBoxMultipleChoice` | the same names, with a `ChoiceRenderer`, as `DropDownChoice`; each box has its `<label for>` |
 | `target.prependJavaScript("…")` | `EventContext::prepend_call(name, args)`, `AjaxAnswerContext::prepend_call`, `Push::prepend_call`: the answer's `prepend`, calls of functions the page's scripts registered, made before the updates; never a string of script |
-| `target.appendJavaScript("…")`, `target.getHeaderResponse().render(OnDomReadyHeaderItem…)` | `EventContext::call(name, args)`, `AjaxAnswerContext::call`, `Push::call`: the answer's `calls`, made after the updates and the focus |
+| `target.appendJavaScript("…")`, `target.getHeaderResponse().render(OnDomReadyHeaderItem…)` | `EventContext::call(name, args)`, `AjaxAnswerContext::call`, `Push::call`: the answer's `append`, made after the updates and the focus |
 | `AjaxClientInfoBehavior`, its `onClientInfo(target, clientInfo)` | `ComponentExt::on_client_info(handler)`, with `EventContext::client_info()`: the client sends the event `client-info` once the page shows the element, without the veil |
 | `WebClientInfo`, `ClientProperties`, `Session.getClientInfo()` | `bails::client_info::ClientInfo`, typed and bounded, in the session; `EventContext::client_info()`, `PageContext::client_info()`. The user agent is the request's `User-Agent`; Bails adds the languages, the window, the colour scheme, reduced motion and touch |
 | `setGatherExtendedBrowserInfo(true)`, `BrowserInfoPage` | none: no page stands between the browser and the first one asked for; a page that needs the client's information asks by Ajax |
@@ -948,7 +948,7 @@ besides; all but `v` may be missing:
 
 The page applies a push in order with the answers to its requests, once the request on its way, and those that wait
 before the push came, are done: `redirect` or `reload`; then `head`, waiting for its items; then `updates`, `focus`
-and `calls`; then `messages`; then `fire`. A push shows no veil, nor do the events of the topics it fires, and one that cannot be applied is logged and dropped.
+and `append`; then `messages`; then `fire`. A push shows no veil, nor do the events of the topics it fires, and one that cannot be applied is logged and dropped.
 A push of another `v` ends the connection.
 
 A push to a topic goes to every page of every session subscribed to it, the same push to all: its updates and calls are
@@ -960,7 +960,7 @@ the topic `people`:
 ```json
 {
   "v": 1,
-  "calls": [
+  "append": [
     { "name": "widgets.notify", "args": [{ "level": "info", "text": "Ana added Bob." }] }
   ],
   "messages": [
@@ -1174,12 +1174,12 @@ These send events only through the client, and do nothing without it:
   themselves in the browser (`data-bails-widget`, #23).
 - Pushes (#13) and the WebSocket (#14): their connections, the `push` events they fire, and the events the client
   sends over the socket.
-- Calls (`calls`, `bails-calls`), focus and the veil.
+- Calls (`append`, `bails-calls`), focus and the veil.
 - Timers (#186): without the client no tick goes, and the page shows what it rendered until it is loaded again.
 - A validating form and `on_change` (#186): without the client nothing is checked or taken as the user types; the form
   checks the input when it is submitted. A group of choices (#211) is sent with its form, as the browser sends it.
 - What the browser tells of itself (#186): without the client nothing is sent, and the session keeps nothing; a page
-  reads `None`. The calls of `prepend`, as those of `calls`, are made by the client alone.
+  reads `None`. The calls of `prepend`, as those of `append`, are made by the client alone.
 - The Ajax attributes (#186), `data-bails-ajax`: without the client nothing holds, drops, delays nor times out an event,
   the browser's default actions are its own, an element's child selector takes nothing, no parameter of `ep` or `dep`
   goes, so `EventContext::param` gives `None` and a handler does without, and no indicator shows: the browser shows
@@ -1368,7 +1368,7 @@ The files in [`ajax/`](ajax/) are the protocol's fixtures. The server's tests re
     { "id": "bails-form:name", "html": "<input id=\"bails-form:name\" name=\"name\" value=\"Ana\" aria-invalid=\"true\">" }
   ],
   "focus": "bails-form:name",
-  "calls": [
+  "append": [
     { "name": "scrollToTop" },
     { "name": "highlight", "args": ["bails-count", 300] }
   ]
@@ -1390,7 +1390,7 @@ and its module:
   "updates": [
     { "id": "bails-orders", "html": "<div id=\"bails-orders\" class=\"table\" data-bails-widget=\"1\"></div>" }
   ],
-  "calls": [
+  "append": [
     { "name": "highlight", "args": ["bails-orders", 300] }
   ]
 }

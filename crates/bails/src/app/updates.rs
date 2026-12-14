@@ -195,7 +195,7 @@ impl Wanted {
             prepend: self.prepended,
             updates,
             focus,
-            calls: self.calls,
+            append: self.calls,
             ..AjaxResponse::default()
         }))
     }

@@ -113,7 +113,7 @@ export function shownAnswer(answer: unknown): unknown {
 			isObject(update) && typeof update.html === 'string' ? { ...update, html: `(${update.html.length} characters)` } : update
 		);
 	}
-	for (const key of ['prepend', 'calls']) {
+	for (const key of ['prepend', 'append']) {
 		const calls = shown[key];
 		if (Array.isArray(calls)) {
 			shown[key] = calls.map((call: unknown) =>
@@ -146,7 +146,7 @@ export function summary(answer: unknown): string {
 	};
 	const parts = [
 		count('updates', 'update', 'updates'),
-		count('calls', 'call', 'calls'),
+		count('append', 'call', 'calls'),
 		isObject(answer.download) ? 'a download' : null
 	].filter((part) => part !== null);
 	return parts.length > 0 ? parts.join(', ') : 'nothing to apply';

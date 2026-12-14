@@ -137,6 +137,7 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   change the state and update themselves. Hidden and disabled components hear nothing; listeners that announce again
   are held to 8 deep and 64 announcements an event. The CRUD panel announces what it wrote, `crud::Changed`, which
   the crud example's line above the panel counts.
+- **Ajax answer** (#770): its `calls` are now `append`, the pair of `prepend`; the JSON key changed, with no alias.
 - **Forms** (#9): conversion, validation, form validators, several buttons, feedback per field, refused input shown
   again; fields that update by Ajax (#64), as the user changes them (`.on_change`), and forms that check their input
   as the user types, taking none of it (`Form::validating`) (#186); groups of radio buttons and of check boxes

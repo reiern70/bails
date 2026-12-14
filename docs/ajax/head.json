@@ -9,7 +9,7 @@
   "updates": [
     { "id": "bails-orders", "html": "<div id=\"bails-orders\" class=\"table\" data-bails-widget=\"1\"></div>" }
   ],
-  "calls": [
+  "append": [
     { "name": "highlight", "args": ["bails-orders", 300] }
   ]
 }

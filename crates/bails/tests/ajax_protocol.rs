@@ -43,7 +43,7 @@ fn an_answer_with_updates_focus_and_calls() {
     assert_eq!(answer.updates.len(), 2);
     assert_eq!(answer.focus.as_deref(), Some("bails-form:name"));
     assert_eq!(
-        answer.calls,
+        answer.append,
         [
             Call {
                 name: "scrollToTop".into(),
@@ -74,7 +74,7 @@ fn an_answer_with_the_scripts_and_style_sheets_of_what_it_updates() {
     );
     assert_eq!(answer.updates.len(), 1);
     assert_eq!(answer.updates[0].id, "bails-orders");
-    assert_eq!(answer.calls.len(), 1);
+    assert_eq!(answer.append.len(), 1);
     assert_round_trip(HEAD);
 }
 
@@ -160,7 +160,7 @@ fn a_push_is_an_answer_with_messages_and_topics_to_fire() {
     let push: bails::push::Push = serde_json::from_str(PUSH).expect("the fixture is a push of the protocol");
 
     assert_eq!(push.answer.version, PROTOCOL_VERSION);
-    assert_eq!(push.answer.calls[0].name, "widgets.notify");
+    assert_eq!(push.answer.append[0].name, "widgets.notify");
     assert_eq!(
         push.messages,
         [json!({ "tableId": "bails-people", "typeId": "reload" })]
