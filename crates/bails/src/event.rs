@@ -1199,6 +1199,11 @@ impl<'r> EventContext<'r> {
         self.destination.take()
     }
 
+    /// The calls the components' presence hooks made (#766): the Ajax answer makes them when it keeps the page.
+    pub(crate) fn hooks_called(&mut self, calls: Vec<Call>) {
+        self.calls.extend(calls.into_iter().map(|call| (call, false)));
+    }
+
     /// What the Ajax answer is to hold, when the handler keeps the page.
     pub(crate) fn take_requested(&mut self) -> Option<Requested> {
         self.keep.then(|| Requested {

@@ -1481,6 +1481,18 @@ impl<S> Component<S> for Panel<'_, S> {
         self.inner.component().configure(state, configure);
     }
 
+    fn hears_presence(&self) -> bool {
+        self.inner.component().hears_presence()
+    }
+
+    fn presence(&self, state: &S, presence: bails::hooks::Presence, cx: &mut bails::hooks::HookContext<'_>) {
+        self.inner.component().presence(state, presence, cx);
+    }
+
+    fn rendering(&self, state: &S, stage: bails::hooks::Stage, cx: &mut bails::RenderContext<'_>) {
+        self.inner.component().rendering(state, stage, cx);
+    }
+
     fn placeholder(&self) -> bool {
         self.inner.component().placeholder()
     }

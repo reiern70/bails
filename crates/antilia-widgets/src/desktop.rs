@@ -1629,6 +1629,18 @@ impl<S> Component<S> for Slot<'_, S> {
         self.placed.content.component().configure(state, configure);
     }
 
+    fn hears_presence(&self) -> bool {
+        self.placed.content.component().hears_presence()
+    }
+
+    fn presence(&self, state: &S, presence: bails::hooks::Presence, cx: &mut bails::hooks::HookContext<'_>) {
+        self.placed.content.component().presence(state, presence, cx);
+    }
+
+    fn rendering(&self, state: &S, stage: bails::hooks::Stage, cx: &mut bails::RenderContext<'_>) {
+        self.placed.content.component().rendering(state, stage, cx);
+    }
+
     /// The content carries the path's id, so that its window can be updated by Ajax.
     fn has_markup_id(&self) -> bool {
         true

@@ -199,6 +199,8 @@ async fn a_page_s_code_reads_the_current_request_without_a_context() {
             "init: page ShopPage route /shop component - event - resource - ajax false language und",
             "spawned: none true, carried /shop",
             "load: page ShopPage route /shop component - event - resource - ajax false language und",
+            // Once to initialize the page's components (#766), once to render them.
+            "build: page ShopPage route /shop component - event - resource - ajax false language und",
             "build: page ShopPage route /shop component - event - resource - ajax false language und",
             "render: page ShopPage route /shop component - event - resource - ajax false language und",
         ]

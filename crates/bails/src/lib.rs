@@ -169,6 +169,7 @@ pub mod format;
 pub mod given;
 pub mod head;
 pub mod headers;
+pub mod hooks;
 pub mod html;
 mod html_attributes;
 pub mod https;
