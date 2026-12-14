@@ -133,6 +133,17 @@ impl ComponentPath {
         std::iter::successors(Some(self.clone()), ComponentPath::parent)
     }
 
+    /// The path of its ancestor at `depth`, as text; the whole path when it is not as deep.
+    pub(crate) fn prefix(&self, depth: usize) -> &str {
+        if depth == 0 {
+            return "";
+        }
+        match self.text.match_indices(Self::SEPARATOR).nth(depth - 1) {
+            Some((at, _)) => &self.text[..at],
+            None => &self.text,
+        }
+    }
+
     /// The path as text, `form:name`; empty for the root.
     pub fn as_str(&self) -> &str {
         &self.text

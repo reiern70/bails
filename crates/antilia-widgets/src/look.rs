@@ -435,6 +435,10 @@ impl<S, C: Component<S>> Component<S> for Dressed<C> {
         self.inner.is_enabled(state)
     }
 
+    fn configure(&self, state: &S, configure: &mut bails::configure::Configure) {
+        self.inner.configure(state, configure);
+    }
+
     fn placeholder(&self) -> bool {
         self.inner.placeholder()
     }

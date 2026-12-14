@@ -385,6 +385,10 @@ impl<S, D, C: Component<S>> Component<Loaded<S, D>> for InState<C> {
         self.0.is_enabled(&page.state)
     }
 
+    fn configure(&self, page: &Loaded<S, D>, configure: &mut crate::configure::Configure) {
+        self.0.configure(&page.state, configure);
+    }
+
     fn placeholder(&self) -> bool {
         self.0.placeholder()
     }
@@ -553,6 +557,10 @@ impl<S> Component<S> for Held<'_, S> {
 
     fn is_enabled(&self, state: &S) -> bool {
         self.0.component().is_enabled(state)
+    }
+
+    fn configure(&self, state: &S, configure: &mut crate::configure::Configure) {
+        self.0.component().configure(state, configure);
     }
 
     fn placeholder(&self) -> bool {

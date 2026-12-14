@@ -495,6 +495,10 @@ impl<S> Component<S> for Attributed<'_, S> {
         self.inner.is_enabled(state)
     }
 
+    fn configure(&self, state: &S, configure: &mut crate::configure::Configure) {
+        self.inner.configure(state, configure);
+    }
+
     fn head(&self, state: &S, head: &mut crate::Head<'_>) -> Result<()> {
         self.inner.head(state, head)
     }

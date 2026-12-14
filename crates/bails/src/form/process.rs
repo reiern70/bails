@@ -4,7 +4,7 @@ use std::cmp::Reverse;
 use std::future::ready;
 
 use super::{Field, FormHandler, FormPart, Level, Message, ValidationError, default_message};
-use crate::component::shown;
+use crate::component::{below, shown};
 use crate::given::{Gifts, Given};
 use crate::state::encoded_len;
 use crate::text::Scope;
@@ -218,6 +218,7 @@ async fn process<S: Send + Sync>(
     let mut way = Way {
         at: &mut at,
         from: outermost,
+        root: base.prefix(outermost),
         scope: &form_scope,
         within: 0,
         given: &mut given,
@@ -433,6 +434,8 @@ struct Way<'w> {
     at: &'w mut Vec<String>,
     /// The depth of the path `at` starts at.
     from: usize,
+    /// The path down to that depth, as text.
+    root: &'w str,
     scope: &'w Scope,
     within: usize,
     given: &'w mut Gifts,
@@ -451,9 +454,12 @@ fn collect<S>(
     forms: &mut Forms<'_, S>,
     parts: &mut Vec<Part>,
 ) -> Result<()> {
+    let here = way.at.iter().fold(way.root.to_owned(), |path, id| below(&path, id));
     component.for_each_child(markup, state, &mut |id, child| {
         let inner = child.component();
-        if !inner.is_visible(state) || !inner.is_enabled(state) || !shown(component, markup, child.markup(), state) {
+        if !crate::configure::usable(inner, &below(&here, id), state)
+            || !shown(component, &here, markup, child.markup(), state)
+        {
             return Ok(());
         }
         let (kind, is_form) = match inner.form_part() {
@@ -506,6 +512,7 @@ fn collect<S>(
         let mut inside = Way {
             at: &mut *way.at,
             from: way.from,
+            root: way.root,
             scope: &scope,
             within: holder,
             given: &mut *way.given,

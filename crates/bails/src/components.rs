@@ -20,6 +20,7 @@ use crate::ajax::{
 };
 use crate::client_info::CLIENT_INFO_EVENT;
 use crate::component::{ChangeKind, child_of, for_each_child_of, no_such_event};
+use crate::configure::Configure;
 use crate::form::FormPart;
 use crate::format::{Date, DateTime, Number};
 use crate::html::escape_owned;
@@ -631,6 +632,11 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         Decorated::new(self).enabled_when(enabled)
     }
 
+    /// Runs `configure` once per request tree (#765), as Wicket's `onConfigure`; what it sets holds for every check.
+    fn on_configure(self, configure: impl Fn(&S, &mut Configure) + Send + Sync + 'static) -> Decorated<S, Self> {
+        Decorated::new(self).on_configure(configure)
+    }
+
     /// Shown, disabled or hidden as the application's [access rule](crate::access::AccessRule::component) answers for
     /// `need` (#160), besides what shows it already: a role of the application's, say. Hidden or disabled, it refuses
     /// its events and its resources, as with [`visible_when`](Self::visible_when) and
@@ -1111,6 +1117,7 @@ pub struct Decorated<S, C> {
     inner: C,
     visible: Option<Box<dyn Model<S, Value = bool>>>,
     enabled: Option<Box<dyn Model<S, Value = bool>>>,
+    configures: Vec<Box<ConfigureFn<S>>>,
     /// What it needs of the access rule (#160).
     needs: Vec<Box<dyn Needed>>,
     placeholder: bool,
@@ -1132,6 +1139,9 @@ pub struct Decorated<S, C> {
     /// Its timer, and what runs at each tick (#186).
     timer: Option<(Timer<S>, Box<HandlerFn<S>>)>,
 }
+
+/// What [`ComponentExt::on_configure`] runs.
+type ConfigureFn<S> = dyn Fn(&S, &mut Configure) + Send + Sync;
 
 /// What [`ComponentExt::on_download_failed`] runs when a download failed.
 type FailedHandler<S> = dyn Fn(&mut S, &mut EventContext<'_>, &DownloadFailure) + Send + Sync;
@@ -1181,6 +1191,7 @@ impl<S, C> Decorated<S, C> {
             inner,
             visible: None,
             enabled: None,
+            configures: Vec::new(),
             needs: Vec::new(),
             placeholder: false,
             markup_id: false,
@@ -1205,6 +1216,12 @@ impl<S, C> Decorated<S, C> {
     /// Takes events only while `enabled` gives `true`.
     pub fn enabled_when(mut self, enabled: impl Model<S, Value = bool> + 'static) -> Self {
         self.enabled = Some(Box::new(enabled));
+        self
+    }
+
+    /// Runs `configure` in its configure step, after those given before: see [`ComponentExt::on_configure`].
+    pub fn on_configure(mut self, configure: impl Fn(&S, &mut Configure) + Send + Sync + 'static) -> Self {
+        self.configures.push(Box::new(configure));
         self
     }
 
@@ -1703,6 +1720,13 @@ impl<S: Send, C: Component<S>> Component<S> for Decorated<S, C> {
         self.enabled.as_ref().is_none_or(|enabled| enabled.get(state))
             && self.needs.iter().all(|need| need.shown() == Shown::Visible)
             && self.inner.is_enabled(state)
+    }
+
+    fn configure(&self, state: &S, configure: &mut Configure) {
+        self.inner.configure(state, configure);
+        for own in &self.configures {
+            own(state, configure);
+        }
     }
 
     fn placeholder(&self) -> bool {

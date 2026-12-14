@@ -458,6 +458,8 @@ fn deliver_all<S>(
                 }
                 Hearer::Component(path) => deliver_to(root, state, cx, &path, payload)?,
             }
+            // The listener may have changed what the configure steps hang on (#765).
+            crate::configure::forget();
         }
     }
     Ok(())
@@ -528,18 +530,25 @@ fn within<S>(
     found: &mut Vec<Hearer>,
 ) -> Result<()> {
     let segments: Vec<&str> = path.segments().collect();
-    find(root, Markup::empty(), state, &segments, &mut |component, markup| {
-        walk(
-            component,
-            markup,
-            state,
-            path,
-            payload,
-            Order::OuterFirst,
-            itself,
-            found,
-        )
-    })
+    find(
+        root,
+        Markup::empty(),
+        state,
+        path,
+        &segments,
+        &mut |component, markup| {
+            walk(
+                component,
+                markup,
+                state,
+                path,
+                payload,
+                Order::OuterFirst,
+                itself,
+                found,
+            )
+        },
+    )
     .unwrap_or(Ok(()))
 }
 
@@ -549,10 +558,12 @@ fn find<S, R>(
     component: &dyn Component<S>,
     markup: &Markup,
     state: &S,
+    path: &ComponentPath,
     rest: &[&str],
     f: &mut dyn FnMut(&dyn Component<S>, &Markup) -> R,
 ) -> Option<R> {
-    if !component.is_visible(state) || !component.is_enabled(state) {
+    let here = path.prefix(path.depth() - rest.len());
+    if !crate::configure::usable(component, here, state) {
         return None;
     }
     match rest.split_first() {
@@ -560,8 +571,8 @@ fn find<S, R>(
         Some((id, rest)) => {
             let child = component
                 .child(markup, state, id)
-                .filter(|child| shown(component, markup, child.markup(), state))?;
-            find(child.component(), child.markup(), state, rest, f)
+                .filter(|child| shown(component, here, markup, child.markup(), state))?;
+            find(child.component(), child.markup(), state, path, rest, f)
         }
     }
 }
@@ -579,7 +590,7 @@ fn walk<S>(
     itself: bool,
     found: &mut Vec<Hearer>,
 ) -> Result<()> {
-    if !component.is_visible(state) || !component.is_enabled(state) {
+    if !crate::configure::usable(component, path.as_str(), state) {
         return Ok(());
     }
     let hears = itself && {
@@ -591,7 +602,7 @@ fn walk<S>(
         found.push(Hearer::Component(path.clone()));
     }
     component.for_each_child(markup, state, &mut |id, child| {
-        if !shown(component, markup, child.markup(), state) {
+        if !shown(component, path.as_str(), markup, child.markup(), state) {
             return Ok(());
         }
         let path = path
@@ -634,6 +645,7 @@ fn deliver_to<S>(
         root,
         Markup::empty(),
         state,
+        path,
         &segments,
         &mut way,
         &mut |component, state, way| {
@@ -670,11 +682,13 @@ fn reach<S>(
     component: &dyn Component<S>,
     markup: &Markup,
     state: &mut S,
+    path: &ComponentPath,
     rest: &[&str],
     way: &mut Way,
     f: &mut Reached<'_, S>,
 ) -> Result<()> {
-    if !component.is_visible(state) || !component.is_enabled(state) {
+    let here = path.prefix(path.depth() - rest.len());
+    if !crate::configure::usable(component, here, state) {
         return Ok(());
     }
     component.provide(state, &mut Given::new(&mut way.given, way.depth));
@@ -692,7 +706,7 @@ fn reach<S>(
         Some((id, rest)) => {
             let Some(child) = component
                 .child(markup, state, id)
-                .filter(|child| shown(component, markup, child.markup(), state))
+                .filter(|child| shown(component, here, markup, child.markup(), state))
             else {
                 return Ok(());
             };
@@ -701,7 +715,7 @@ fn reach<S>(
             }
             way.scope.down(markup, child.markup());
             way.depth += 1;
-            reach(child.component(), child.markup(), state, rest, way, f)
+            reach(child.component(), child.markup(), state, path, rest, way, f)
         }
     }
 }

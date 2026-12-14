@@ -40,6 +40,10 @@ impl<C: Component<Note>> Component<Note> for Around<C> {
         self.0.is_enabled(state)
     }
 
+    fn configure(&self, state: &Note, configure: &mut bails::configure::Configure) {
+        self.0.configure(state, configure);
+    }
+
     fn child<'a>(&'a self, markup: &'a Markup, state: &Note, id: &str) -> Option<Child<'a, Note>> {
         self.0.child(markup, state, id)
     }
