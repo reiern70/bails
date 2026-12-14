@@ -164,10 +164,22 @@ impl DataPage for CrudPage {
             .rows_per_page(PER_PAGE)
             .with_children(crud_view::Products {
                 columns: Columns::new(crud_view::products::Columns {
-                    name: Column::new(fields!(Product: name)).sortable("name"),
-                    category: Column::new(fields!(Product: category)).sortable("category"),
-                    price: Column::new(fields!(Product: price)).sortable("price"),
-                    added: Column::new(fields!(Product: added)).sortable("added"),
+                    name: Column::new(fields!(Product: name))
+                        .sortable("name")
+                        .hideable()
+                        .movable(),
+                    category: Column::new(fields!(Product: category))
+                        .sortable("category")
+                        .hideable()
+                        .movable(),
+                    price: Column::new(fields!(Product: price))
+                        .sortable("price")
+                        .hideable()
+                        .movable(),
+                    added: Column::new(fields!(Product: added))
+                        .sortable("added")
+                        .hideable()
+                        .movable(),
                 }),
                 form: Container::new(crud_view::products::Form {
                     name: TextField::new(lens!(Product => name)).required(),
