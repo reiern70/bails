@@ -70,6 +70,7 @@ type View = Loaded<BeanGrid, Shown>;
 impl Settings for BeanGrid {
     const GRID: &'static str = "grid";
     const COLUMNS_KEY: &'static str = COLUMNS_KEY;
+    const DIALOGS: [&'static str; 2] = ["user_dialog", "delete_dialog"];
 
     fn options(&self) -> &GridOptions {
         &self.options
@@ -81,6 +82,14 @@ impl Settings for BeanGrid {
 
     fn table_mut(&mut self) -> &mut TableState<String> {
         &mut self.users
+    }
+
+    fn placement(&self) -> &Placement {
+        &self.placement
+    }
+
+    fn placement_mut(&mut self) -> &mut Placement {
+        &mut self.placement
     }
 }
 
@@ -250,18 +259,6 @@ impl DataPage for BeanGridPage {
             }),
             options: Form::new(bean_grid_view::Options {
                 settings: grid_options::panel(),
-                overlay: Dropdown::new(InState(lens!(BeanGrid => placement)), |_: &View| {
-                    vec![Placement::Container, Placement::Page]
-                })
-                .renderer((
-                    |placement: &Placement| placement_name(*placement).to_owned(),
-                    |placement: &Placement| text(&format!("grid-option-overlay-{}", placement_name(*placement))),
-                ))
-                .required()
-                .on_update("change", |_: &mut View, cx: &mut EventContext<'_>| {
-                    cx.add("user_dialog");
-                    cx.add("delete_dialog");
-                }),
             }),
             grid: Container::new(bean_grid_view::Grid {
                 table: users_grid::grid(
@@ -356,14 +353,6 @@ impl DataPage for BeanGridPage {
             }),
             details: user_details::details(|page: &View| page.shown),
         })
-    }
-}
-
-/// The name of a place of the form and the question, as their option's texts end.
-pub(crate) fn placement_name(placement: Placement) -> &'static str {
-    match placement {
-        Placement::Container => "table",
-        Placement::Page => "page",
     }
 }
 

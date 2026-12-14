@@ -3436,7 +3436,7 @@ async fn the_json_grids_options_draw_its_actions_as_icons_of_font_awesome() {
     assert!(drawn(&tester, JCARD).ends_with(">jCard"));
 
     tester
-        .fire_with("options:icons", "change", &[("icons", "icons-svg")])
+        .fire_with("options:settings:icons", "change", &[("settings:icons", "icons-svg")])
         .await;
     tester.assert_status(StatusCode::OK).assert_updated("users");
     for action in ACTIONS {
@@ -3445,7 +3445,7 @@ async fn the_json_grids_options_draw_its_actions_as_icons_of_font_awesome() {
     }
 
     tester
-        .fire_with("options:icons", "change", &[("icons", "icons-font")])
+        .fire_with("options:settings:icons", "change", &[("settings:icons", "icons-font")])
         .await;
     for (action, classes) in ACTIONS.into_iter().zip([
         "fa-solid fa-user-plus",
@@ -3469,7 +3469,11 @@ async fn the_json_grids_options_draw_its_actions_as_icons_of_font_awesome() {
     );
 
     tester
-        .fire_with("options:icons", "change", &[("icons", "icons-built-in")])
+        .fire_with(
+            "options:settings:icons",
+            "change",
+            &[("settings:icons", "icons-built-in")],
+        )
         .await;
     assert!(drawn(&tester, EDIT_ACTION).ends_with(">Edit"));
 }
@@ -3500,7 +3504,11 @@ async fn the_json_grids_rows_come_from_the_page_or_as_json_from_its_resource_nev
         .await;
 
     tester
-        .fire_with("options:rows", "change", &[("rows", "rows-json")])
+        .fire_with(
+            "options:settings:rows_option:rows",
+            "change",
+            &[("settings:rows_option:rows", "rows-json")],
+        )
         .await;
     tester
         .assert_status(StatusCode::OK)
@@ -3533,7 +3541,7 @@ async fn the_json_grids_rows_come_from_the_page_or_as_json_from_its_resource_nev
         .await;
     tester
         .assert_status(StatusCode::OK)
-        .assert_updated("options:rows")
+        .assert_updated("options:settings:rows_option:rows")
         .assert_contains("<option value=\"rows-page\" selected>the page</option>")
         .assert_contains("antilia-progress-bar")
         .assert_not_contains("data-dt-rows");
@@ -3545,7 +3553,11 @@ async fn the_json_grids_rows_come_from_a_mounted_resource_with_the_sort_and_filt
     tester.start::<JsonGridPage>(()).await;
     tester.assert_contains("<option value=\"rows-mounted\">a mounted resource</option>");
     tester
-        .fire_with("options:rows", "change", &[("rows", "rows-mounted")])
+        .fire_with(
+            "options:settings:rows_option:rows",
+            "change",
+            &[("settings:rows_option:rows", "rows-mounted")],
+        )
         .await;
     tester.assert_status(StatusCode::OK).assert_updated("users");
     let html = tester.html();
@@ -3676,7 +3688,11 @@ async fn the_json_grid_adds_edits_and_deletes_a_user_in_its_floating_panels() {
     tester.fire("users:edit", "close").await;
     assert!(!floating(&tester, "users:edit"));
 
-    tester.form("options").select("overlay", "table").submit().await;
+    tester
+        .form("options")
+        .select("settings:overlay", "overlay-table")
+        .submit()
+        .await;
     grid_act(&mut tester, NEW_ACTION, "").await;
     assert!(floating(&tester, "users:edit"));
     assert!(!over_page(&tester, "users:edit"));
@@ -3773,7 +3789,11 @@ async fn the_bean_grid_renders_each_cell_as_a_component_and_edits_in_its_floatin
     tester.click("user_dialog:user_form:cancel").await;
     assert!(!floating(&tester, "user_dialog"));
 
-    tester.form("options").select("overlay", "table").submit().await;
+    tester
+        .form("options")
+        .select("settings:overlay", "overlay-table")
+        .submit()
+        .await;
     bean_act(&mut tester, "new", &[("key", "")]).await;
     assert!(floating(&tester, "user_dialog"));
     assert!(!over_page(&tester, "user_dialog"));
@@ -3902,6 +3922,9 @@ async fn the_bean_grid_pages_selects_and_arranges_its_columns_as_the_json_grid()
 async fn the_bean_grid_is_set_by_the_settings_panel_of_the_json_grid() {
     let mut tester = showcase();
     tester.start::<BeanGridPage>(()).await;
+    assert!(tester.element("options:settings:icons").is_some());
+    assert!(tester.element("options:settings:overlay").is_some());
+    assert!(tester.element("options:settings:rows_option").is_none());
     for (id, value) in [
         ("navigation", "both"),
         ("infinite", "infinite-off"),
