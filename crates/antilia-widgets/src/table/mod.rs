@@ -75,7 +75,7 @@ pub use columns::{
 pub use export::{Export, ExportFormat, ExportValue};
 pub use json::{ANSWER_MOST, JsonRows, MOST_ROWS_ASKED, RECOUNT_ACTION, ROWS_CALL};
 pub use mounted::{JsonRowsResource, MountedRows, RowsQuery};
-pub use navigation::{BodyHeight, PLUS, Place, ToolbarAction};
+pub use navigation::{BIN, BodyHeight, DOWNLOAD, PENCIL, PLUS, Place, ToolbarAction};
 pub use push::{MOST_PUSHED_KEYS, RowsPush};
 pub use state::{AsTableState, TableState};
 
@@ -185,8 +185,23 @@ const SELECTION_SHARE: f64 = 0.4;
 const FILLER_WIDTH: &str = "3em";
 /// [`FILLER_WIDTH`] among columns resized in pixels, the only unit the columns' module restores.
 const FILLER_PIXELS: &str = "48px";
-/// The share of the table's width of the column a component adds, the CRUD panel's actions, when its columns have shares.
-const EXTRAS_SHARE: f64 = 1.1;
+/// The share of the table's width of the column a component adds, the CRUD panel's actions, when its columns have shares,
+/// for each of its icon buttons, and the least.
+const EXTRAS_SHARE: (f64, f64) = (0.55, 1.1);
+
+/// The narrowest the column a component adds is, in pixels, for each of its icon buttons and around them.
+const EXTRAS_LEAST: (u32, u32) = (32, 16);
+
+/// How many icon buttons the cells of `template` hold.
+fn buttons(template: &str) -> u32 {
+    u32::try_from(template.matches("data-dt-action=").count()).unwrap_or(u32::MAX)
+}
+
+/// The narrowest the column a component adds, of the cells' `template`, is, so that its buttons show side by side.
+fn extras_least(template: &str) -> u32 {
+    let (each, around) = EXTRAS_LEAST;
+    each.saturating_mul(buttons(template)).saturating_add(around)
+}
 
 /// The most rows an infinite table shows when the reading is not told otherwise.
 const MOST_ROWS: u64 = 500;
@@ -275,6 +290,8 @@ pub(crate) struct Extras<'a, S> {
     /// A column after those of the table's HTML: its CSS class, the text of its header and the template of its
     /// cells.
     pub(crate) column: (&'static str, String, String),
+    /// The column of the table's HTML that column follows, if shown; else it comes first, or last when `None`.
+    pub(crate) after: Option<&'a str>,
     /// What the navigation shows before its paging, the table's child of that id, with its element.
     pub(crate) prefix: Option<(&'a str, &'a dyn Component<S>, &'a Markup)>,
 }
@@ -1523,7 +1540,8 @@ where
         let data = (self.rows)(state);
         let session = cx.page_context().and_then(|page| page.session_key());
         let columns = self.columns_state(kept, session.as_ref());
-        let cells = self.arrange(self.cells(markup, extras, cx)?, columns.as_ref());
+        let after = extras.and_then(|extras| extras.after);
+        let cells = self.arrange(self.cells(markup, extras, cx)?, columns.as_ref(), after);
         let layout = self.layout(&cells, columns, cx)?;
         let look = self.look.get(state, cx);
         cx.append_attribute("class", &look.classes(&[Part::TABLE]), " ");
@@ -1587,9 +1605,14 @@ where
         facts
     }
 
-    /// The columns of the table's HTML, `cells`, shown and in the order `columns` gives them, then the one a component
-    /// adds.
-    fn arrange<'m>(&self, cells: Vec<Cells<'m, R>>, columns: Option<&ColumnsState>) -> Vec<Cells<'m, R>> {
+    /// The columns of the table's HTML, `cells`, shown and in the order `columns` gives them, and the one a component
+    /// adds after the column `after`, or last.
+    fn arrange<'m>(
+        &self,
+        cells: Vec<Cells<'m, R>>,
+        columns: Option<&ColumnsState>,
+        after: Option<&str>,
+    ) -> Vec<Cells<'m, R>> {
         let (own, extra): (Vec<_>, Vec<_>) = cells.into_iter().partition(|cells| cells.header.is_some());
         let facts: Vec<Facts<'m>> = own
             .iter()
@@ -1598,7 +1621,13 @@ where
         let shown = columns::shown(&facts, columns);
         let mut slots: Vec<Option<Cells<'m, R>>> = own.into_iter().map(Some).collect();
         let mut arranged: Vec<Cells<'m, R>> = shown.iter().filter_map(|index| slots[*index].take()).collect();
-        arranged.extend(extra);
+        let place = after.map_or(arranged.len(), |after| {
+            arranged
+                .iter()
+                .position(|cells| cells.header.is_some_and(|(markup, _)| markup.id() == after))
+                .map_or(0, |place| place + 1)
+        });
+        arranged.splice(place..place, extra);
         arranged
     }
 
@@ -1620,11 +1649,21 @@ where
                 }
                 None => {
                     ids.push(EXTRAS_COLUMN);
-                    shares.push(EXTRAS_SHARE);
+                    let (each, least) = EXTRAS_SHARE;
+                    shares.push((each * f64::from(buttons(&cells.source))).max(least));
                 }
             }
         }
-        let least = |id: &str| self.column(id).and_then(Column::least_width).unwrap_or(0);
+        let extras = cells
+            .iter()
+            .find(|cells| cells.header.is_none())
+            .map_or(0, |cells| extras_least(&cells.source));
+        let least = |id: &str| {
+            if id == EXTRAS_COLUMN {
+                return extras;
+            }
+            self.column(id).and_then(Column::least_width).unwrap_or(0)
+        };
         let resized: Option<Vec<u32>> = self.arranging.resizing.and(columns.as_ref()).and_then(|columns| {
             let kept: Vec<Option<u32>> = ids.iter().map(|id| columns.widths.get(*id).copied()).collect();
             kept.iter().any(Option::is_some).then(|| {
@@ -2629,20 +2668,25 @@ where
             Vec::new()
         };
         let headers = Headers::new(self.sort_of(kept.table()).cloned(), links).with_tools(tools);
-        for (column_markup, column) in cells.iter().filter_map(|cells| cells.header) {
-            cx.render_child(column_markup.id(), column, column_markup, &headers)?;
-        }
-        if let Some(Extras {
-            column: (class, header, _),
-            ..
-        }) = extras
-        {
+        for cells in cells {
+            if let Some((column_markup, column)) = cells.header {
+                cx.render_child(column_markup.id(), column, column_markup, &headers)?;
+                continue;
+            }
+            let Some(Extras {
+                column: (class, header, _),
+                ..
+            }) = extras
+            else {
+                continue;
+            };
             let out = cx.out();
             out.markup("<th");
             out.attribute("class", class);
             if named {
                 out.attribute("data-dt-column-id", EXTRAS_COLUMN);
             }
+            out.attribute("data-min-width", &extras_least(&cells.source).to_string());
             out.markup("><div class=\"ant-data-table-header\"><span class=\"ant-data-table-sort-title\">");
             out.text(header);
             out.markup("</span></div></th>");

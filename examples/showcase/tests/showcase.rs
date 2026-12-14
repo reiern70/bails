@@ -3195,6 +3195,7 @@ async fn the_json_grids_columns_are_chosen_moved_resized_kept_in_the_session_and
     let first = [
         "_selection",
         "number",
+        "_actions",
         "id",
         "first_name",
         "last_name",
@@ -3202,7 +3203,6 @@ async fn the_json_grids_columns_are_chosen_moved_resized_kept_in_the_session_and
         "address",
         "phones",
         "progress",
-        "_actions",
     ];
     assert_eq!(grid_headers(&tester), first);
     assert_eq!(tester.html().matches("class=\"antilia-col-mover\"").count(), 6);
@@ -3218,13 +3218,13 @@ async fn the_json_grids_columns_are_chosen_moved_resized_kept_in_the_session_and
     let arranged = [
         "_selection",
         "number",
+        "_actions",
         "id",
         "city",
         "first_name",
         "last_name",
         "born",
         "address",
-        "_actions",
     ];
     assert_eq!(grid_headers(&tester), arranged);
 
@@ -3238,7 +3238,7 @@ async fn the_json_grids_columns_are_chosen_moved_resized_kept_in_the_session_and
             &[("settings:proportions", "proportions-set")],
         )
         .await;
-    tester.assert_contains("data-dt-width=\"4.7059%\"");
+    tester.assert_contains("data-dt-width=\"4.4199%\"");
     tester
         .fire_with(
             "options:settings:resize",
@@ -3432,8 +3432,17 @@ async fn the_json_grids_options_draw_its_actions_as_icons_of_font_awesome() {
     tester
         .assert_contains("<option value=\"icons-built-in\" selected>built in</option>")
         .assert_contains("widgets/font-awesome/all");
-    assert!(drawn(&tester, EDIT_ACTION).ends_with(">Edit"));
-    assert!(drawn(&tester, JCARD).ends_with(">jCard"));
+    for (action, path) in [
+        (EDIT_ACTION, "M4.5 19.5h4l11-11-4-4-11 11z"),
+        (DELETE_ACTION, "M4 7h16"),
+        (JCARD, "M12 3v12"),
+    ] {
+        let drawn = drawn(&tester, action);
+        assert!(
+            drawn.contains(" title=\"") && drawn.contains(&format!("<path d=\"{path}")),
+            "{drawn}"
+        );
+    }
 
     tester
         .fire_with("options:icons", "change", &[("icons", "icons-svg")])
@@ -3471,7 +3480,7 @@ async fn the_json_grids_options_draw_its_actions_as_icons_of_font_awesome() {
     tester
         .fire_with("options:icons", "change", &[("icons", "icons-built-in")])
         .await;
-    assert!(drawn(&tester, EDIT_ACTION).ends_with(">Edit"));
+    assert!(drawn(&tester, EDIT_ACTION).contains("<path d=\"M4.5 19.5h4"));
 }
 
 /// The first element of the action `action` of the JSON grid, up to its first closing tag.
@@ -3845,6 +3854,7 @@ async fn the_bean_grid_pages_selects_and_arranges_its_columns_as_the_json_grid()
     let first = [
         "_selection",
         "number",
+        "actions",
         "id",
         "first_name",
         "last_name",
@@ -3852,7 +3862,6 @@ async fn the_bean_grid_pages_selects_and_arranges_its_columns_as_the_json_grid()
         "address",
         "phones",
         "progress",
-        "actions",
     ];
     assert_eq!(grid_headers(&tester), first);
 
@@ -3874,18 +3883,18 @@ async fn the_bean_grid_pages_selects_and_arranges_its_columns_as_the_json_grid()
         &[("value", "first_name,last_name,born,address,city")],
     )
     .await;
-    bean_act(&mut tester, "_antilia-move-column", &[("value", "6,2")]).await;
+    bean_act(&mut tester, "_antilia-move-column", &[("value", "7,3")]).await;
     bean_act(&mut tester, "_antilia-resize-columns", &[("value", "first_name:240")]).await;
     let arranged = [
         "_selection",
         "number",
+        "actions",
         "id",
         "city",
         "first_name",
         "last_name",
         "born",
         "address",
-        "actions",
     ];
     assert_eq!(grid_headers(&tester), arranged);
     let first_row = format!("grid:table:rows:{}", bean_keys(&tester)[0]);

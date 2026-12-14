@@ -279,7 +279,8 @@ impl DataPage for BeanGridPage {
                                 .header("grid-actions")
                                 .fixed_width()
                                 .not_exported()
-                                .proportion(share(1.1)),
+                                .proportion(share(1.65))
+                                .min_width(112),
                             home_phone: users_grid::home_phone(share(1.1)),
                             cell_phone: users_grid::cell_phone(share(1.1)),
                             city: users_grid::city(share(1.0)),
@@ -405,12 +406,16 @@ fn actions(user: &User) -> impl Component<View> + use<> {
     let edit_name = name.clone();
     let card_name = name.clone();
     BeanActions {
-        edit: Link::new(move |page: &mut View, cx| page.edit(id, cx)).set_attribute("aria-label", move |_: &View| {
-            text_with("grid-edit-user", &Args::new().with("name", edit_name.clone()))
-        }),
-        delete: Link::new(move |page: &mut View, cx| page.ask(id, cx)).set_attribute("aria-label", move |_: &View| {
-            text_with("grid-delete-user", &Args::new().with("name", name.clone()))
-        }),
+        edit: Link::new(move |page: &mut View, cx| page.edit(id, cx))
+            .set_attribute("aria-label", move |_: &View| {
+                text_with("grid-edit-user", &Args::new().with("name", edit_name.clone()))
+            })
+            .set_attribute("title", |_: &View| text("grid-edit")),
+        delete: Link::new(move |page: &mut View, cx| page.ask(id, cx))
+            .set_attribute("aria-label", move |_: &View| {
+                text_with("grid-delete-user", &Args::new().with("name", name.clone()))
+            })
+            .set_attribute("title", |_: &View| text("grid-delete")),
         jcard: Link::new(move |_: &mut View, cx: &mut EventContext<'_>| {
             let path = cx.path().as_str().to_owned();
             users_grid::download_jcard(&path, id, cx);
@@ -418,6 +423,7 @@ fn actions(user: &User) -> impl Component<View> + use<> {
         .with_resource(users_grid::JCARD, |params, _: &mut View, _| users_grid::jcard(params))
         .set_attribute("aria-label", move |_: &View| {
             text_with("grid-jcard-user", &Args::new().with("name", card_name.clone()))
-        }),
+        })
+        .set_attribute("title", |_: &View| text("grid-jcard")),
     }
 }

@@ -1260,7 +1260,7 @@ const GRID_COLUMNS: &str = "[...document.querySelectorAll('tr.ant-data-table-hea
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_json_grids_columns_are_moved_resized_chosen_kept_and_reset() {
     let (_server, browser, tab) = page("/dynamic-data-table").await;
-    let first = "_selection,number,id,first_name,last_name,born,address,phones,progress,_actions";
+    let first = "_selection,number,_actions,id,first_name,last_name,born,address,phones,progress";
     tab.wait_for(&format!("{GRID_COLUMNS} === '{first}'")).await;
     tab.run(
         "window.answered = 0; Bails.Event.subscribe(Bails.Event.Topic.AJAX_CALL_DONE, (_, call) => { \
@@ -1278,7 +1278,7 @@ async fn the_json_grids_columns_are_moved_resized_chosen_kept_and_reset() {
     .await;
     tab.press("ArrowRight").await;
     tab.wait_for(&format!(
-        "{GRID_COLUMNS} === '_selection,number,id,last_name,first_name,born,address,phones,progress,_actions' && \
+        "{GRID_COLUMNS} === '_selection,number,_actions,id,last_name,first_name,born,address,phones,progress' && \
          document.activeElement.closest('th')?.getAttribute('data-dt-column-id') === 'first_name' && \
          window.answered === 1 && {IDLE}"
     ))
@@ -1294,7 +1294,7 @@ async fn the_json_grids_columns_are_moved_resized_chosen_kept_and_reset() {
         .await;
     tab.drag(born, distance, 0.0).await;
     tab.wait_for(&format!(
-        "{GRID_COLUMNS} === '_selection,number,id,born,last_name,first_name,address,phones,progress,_actions' && \
+        "{GRID_COLUMNS} === '_selection,number,_actions,id,born,last_name,first_name,address,phones,progress' && \
          !document.querySelector('.antilia-col-drop-marker, .antilia-col-move-ghost') && \
          window.answered === 2 && {IDLE}"
     ))
@@ -1313,7 +1313,7 @@ async fn the_json_grids_columns_are_moved_resized_chosen_kept_and_reset() {
     tab.click("details.ant-data-table-column-chooser > summary").await;
     tab.click("[data-dt-column='city']").await;
     tab.click("[data-dt-apply]").await;
-    let arranged = "_selection,number,id,born,last_name,first_name,address,phones,progress,city,_actions";
+    let arranged = "_selection,number,_actions,id,born,last_name,first_name,address,phones,progress,city";
     tab.wait_for(&format!("{GRID_COLUMNS} === '{arranged}' && {IDLE}"))
         .await;
 
@@ -1364,15 +1364,23 @@ async fn a_rows_action_of_either_grid_downloads_its_user_as_a_jcard() {
         let key: String = tab.eval(&format!("{row}.dataset.key")).await;
         let shown: String = tab.eval(&format!("{row}.textContent")).await;
 
-        assert!(
-            tab.eval::<bool>(&format!(
-                "(() => {{ const cell = {row}.lastElementChild.matches('.ant-data-table-filler') \
-                 ? {row}.lastElementChild.previousElementSibling : {row}.lastElementChild; \
-                 const right = cell.getBoundingClientRect().right; const buttons = [...cell.querySelectorAll('a.ant-button')]; \
-                 return buttons.length === 3 && buttons.every((a) => a.getBoundingClientRect().right <= right); }})()"
+        // As in Advanced Widgets: the actions right after the row's number, icon buttons on one line, named (#785).
+        let actions: String = tab
+            .eval(&format!(
+                "(() => {{ const cell = {row}.cells[2]; const box = cell.getBoundingClientRect(); \
+                 const buttons = [...cell.querySelectorAll('a.ant-data-table-action.ant-data-table-icon-action')]; \
+                 const top = buttons[0]?.getBoundingClientRect().top; \
+                 return buttons.map((a) => {{ const own = a.getBoundingClientRect(); \
+                 return [own.left >= box.left - 1 && own.right <= box.right + 1, Math.abs(own.top - top) < 1, \
+                 a.querySelector('svg') !== null, a.title !== '' && a.getAttribute('aria-label') !== '', \
+                 a.textContent.trim() === ''].join(); }}).join(' '); }})()"
             ))
-            .await,
-            "{path}: every action of the row shows"
+            .await;
+        let each = "true,true,true,true,true";
+        assert_eq!(
+            actions,
+            [each; 3].join(" "),
+            "{path}: the row's actions are icons after its number"
         );
         tab.click(&format!("tr[data-key=\"{key}\"] {button}")).await;
         let file = saved(&folder, &format!("user-{key}.json")).await;
@@ -1810,9 +1818,9 @@ const GRID_LOOK: &str = r#"(() => {
     const colors = ['color', 'background-color', 'border-bottom-color', 'border-bottom-width', 'font-family',
         'font-size', 'font-weight'];
     const spacing = ['padding-top', 'padding-left'];
-    const header = table.querySelector('tr.ant-data-table-headers > th:nth-last-child(2)');
+    const header = table.querySelector('tr.ant-data-table-headers > th:nth-child(3)');
     const title = header.querySelector('.ant-data-table-sort-title');
-    const buttons = [...table.querySelectorAll('.ant-data-table-rows tr[data-key]:nth-child(2) a.ant-button')];
+    const buttons = [...table.querySelectorAll('.ant-data-table-rows tr[data-key]:nth-child(2) a.ant-data-table-icon-action')];
     const navigation = table.querySelector('.ant-data-table-navigation');
     return [
         `the table: ${Math.round(box(table).width)} px wide, its navigation's parts \
@@ -1830,11 +1838,11 @@ ${[...navigation.children].map((part) => Math.round(box(part).width)).join(', ')
         look('.ant-data-table-rows tr[data-key]:nth-child(2)', ['background-color']),
         look('.ant-data-table-rows tr[data-key]:nth-child(2) > td:nth-child(4)', [...colors, ...spacing]),
         look('.ant-data-table-rows tr[data-key]:nth-child(2) > td:nth-child(7)', ['white-space', 'text-align']),
-        look('.ant-data-table-rows tr[data-key]:nth-child(2) a.ant-button', [...colors, ...spacing, 'height']),
+        look('.ant-data-table-rows tr[data-key]:nth-child(2) a.ant-data-table-icon-action', [...colors, ...spacing, 'height']),
         look('tr.ant-data-table-footer > td:nth-child(4)', [...colors, ...spacing, 'height']),
         `the actions' header: ${title.textContent}, ${Math.round(box(header).right - box(title).right)} px from its \
 right, ${header.querySelector('.antilia-col-resizer') ? 'resized' : 'not resized'}`,
-        `the actions: ${buttons.map((button) => button.textContent).join(' and ')}, on \
+        `the actions: ${buttons.map((button) => button.title).join(' and ')}, on \
 ${new Set(buttons.map((button) => Math.round(box(button).top))).size} line, \
 to the ${getComputedStyle(buttons[0].parentElement).textAlign}`,
     ].join('\n');
