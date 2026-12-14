@@ -1,1 +1,1 @@
-page-title = Beschriftungen · Antilia Widgets
+page-title = Beschriftungen · Bails Widgets (BW)

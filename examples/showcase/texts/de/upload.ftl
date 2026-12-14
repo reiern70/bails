@@ -1,4 +1,4 @@
-page-title = Hochladen · Antilia Widgets
+page-title = Hochladen · Bails Widgets (BW)
 form_case = Formular
 resource_case = Upload an eine Ressource
 drop_case = Ziehen und Ablegen

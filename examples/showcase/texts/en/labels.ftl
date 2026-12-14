@@ -1,1 +1,1 @@
-page-title = Labels · Antilia Widgets
+page-title = Labels · Bails Widgets (BW)

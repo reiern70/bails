@@ -1,4 +1,4 @@
-page-title = Subida de archivos · Antilia Widgets
+page-title = Subida de archivos · Bails Widgets (BW)
 form_case = Formulario
 resource_case = Subida a un recurso
 drop_case = Arrastrar y soltar

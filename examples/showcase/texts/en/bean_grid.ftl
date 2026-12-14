@@ -1,1 +1,1 @@
-page-title = Bean Grid · Antilia Widgets
+page-title = Bean Grid · Bails Widgets (BW)

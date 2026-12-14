@@ -1,4 +1,4 @@
-page-title = Wizard · Antilia Widgets
+page-title = Wizard · Bails Widgets (BW)
 key-title = A key of mosquitoes
 key-intro = Two answers to each question, each leading to the next question or to a mosquito: the steps branch.
 disclaimer = A simplified key of the adult females of five mosquitoes of the Americas, made for this demo: not for identifying mosquitoes.

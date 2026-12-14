@@ -1,4 +1,4 @@
-page-title = Panel dividido · Antilia Widgets
+page-title = Panel dividido · Bails Widgets (BW)
 split-layout-title = El diseño de un editor
 split-files = Archivos
 split-console = Consola

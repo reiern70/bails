@@ -1,4 +1,4 @@
-page-title = Bildlaufleiste · Antilia Widgets
+page-title = Bildlaufleiste · Bails Widgets (BW)
 scrollbar-native = Leiste des Browsers
 scrollbar-vertical = Senkrecht
 scrollbar-horizontal = Waagrecht

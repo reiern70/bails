@@ -1,4 +1,4 @@
-page-title = Assistant · Antilia Widgets
+page-title = Assistant · Bails Widgets (BW)
 key-title = Une clé des moustiques
 key-intro = Deux réponses à chaque question, chacune menant à la question suivante ou à un moustique : les étapes se ramifient.
 disclaimer = Une clé simplifiée des femelles adultes de cinq moustiques des Amériques, faite pour cette démo : elle ne sert pas à identifier des moustiques.

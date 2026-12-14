@@ -1,4 +1,4 @@
-page-title = Desktop · Antilia Widgets
+page-title = Desktop · Bails Widgets (BW)
 taskbar = Taskleiste
 filter = Filter
 filter-placeholder = Vor- oder Nachname

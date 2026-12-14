@@ -1,4 +1,4 @@
-page-title = Grille JSON · Antilia Widgets
+page-title = Grille JSON · Bails Widgets (BW)
 users-edit-form-fields-first_name-label = Prénom
 users-edit-form-fields-last_name-label = Nom
 users-edit-form-fields-country-label = Pays

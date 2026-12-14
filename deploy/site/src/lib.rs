@@ -432,6 +432,7 @@ pub async fn site_and_pages(settings: Settings) -> io::Result<(Router, Queued<Fi
                 ))
                 .layer(from_fn_with_state(catalogues, visit_crud)),
             SHOWCASE_ROBOTS,
+            favicon::widgets_routes(),
         ),
         domain: settings.index.domain().to_owned(),
     });
@@ -503,12 +504,12 @@ const SHOWCASE_ROBOTS: &str = "User-agent: *\nAllow: /$\nDisallow: /\n";
 
 /// An example's router: the favicon's files and the robots' file, [`ROBOTS`], and `app` for the rest.
 fn example(app: Router) -> Router {
-    served(app, ROBOTS)
+    served(app, ROBOTS, favicon::routes())
 }
 
-/// The favicon's files and the robots' file, `robots`, and `app` for the rest.
-fn served(app: Router, robots: &'static str) -> Router {
-    favicon::routes()
+/// The favicon's files, `icons`, the robots' file, `robots`, and `app` for the rest.
+fn served(app: Router, robots: &'static str, icons: Router) -> Router {
+    icons
         .route("/robots.txt", get(move || async move { text(robots) }))
         .fallback_service(app)
 }

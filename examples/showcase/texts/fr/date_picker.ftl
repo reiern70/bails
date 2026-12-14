@@ -1,1 +1,1 @@
-page-title = Sélecteurs de date et d’heure · Antilia Widgets
+page-title = Sélecteurs de date et d’heure · Bails Widgets (BW)

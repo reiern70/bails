@@ -1,4 +1,4 @@
-page-title = Größenänderung · Antilia Widgets
+page-title = Größenänderung · Bails Widgets (BW)
 resizable-note-title = Eine Notiz: ihre Höhe
 resizable-note-text = Ziehen Sie die Leiste am unteren Rand dieser Notiz, oder geben Sie ihr mit Tab den Fokus und drücken Sie die Pfeiltasten. Ein Doppelklick auf die Leiste bringt die Notiz auf die Höhe zurück, die die Seite ihr gibt. Der Server behält die Höhe in der Sitzung.
 resizable-side-title = Eine Seitenleiste: ihre Breite

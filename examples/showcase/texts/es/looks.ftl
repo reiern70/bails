@@ -1,5 +1,5 @@
-page-title = Aspectos · Antilia Widgets
-intro = Los mismos componentes en los aspectos de Antilia Widgets, con el tema elegido en la barra superior. El tema da los colores, el aspecto las clases CSS de cada parte: con los aspectos de Bootstrap y daisyUI los botones, diálogos, menús, tablas, paneles y notificaciones toman las clases del framework, pero su comportamiento sigue siendo el suyo, pues solo la hoja de estilos del framework está en la página, nunca un script. Cualquier tema de los componentes da también sus colores al framework.
+page-title = Aspectos · Bails Widgets (BW)
+intro = Los mismos componentes en los aspectos de Bails Widgets (BW), con el tema elegido en la barra superior. El tema da los colores, el aspecto las clases CSS de cada parte: con los aspectos de Bootstrap y daisyUI los botones, diálogos, menús, tablas, paneles y notificaciones toman las clases del framework, pero su comportamiento sigue siendo el suyo, pues solo la hoja de estilos del framework está en la página, nunca un script. Cualquier tema de los componentes da también sus colores al framework.
 frameworks = Framework
 antilia = Aspecto Antilia
 antilia-help = Las hojas de estilos propias de los componentes, aquí en una página que también tiene la del framework.

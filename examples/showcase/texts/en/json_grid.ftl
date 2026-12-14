@@ -1,4 +1,4 @@
-page-title = JSON Grid · Antilia Widgets
+page-title = JSON Grid · Bails Widgets (BW)
 users-edit-form-fields-first_name-label = First name
 users-edit-form-fields-last_name-label = Last name
 users-edit-form-fields-country-label = Country

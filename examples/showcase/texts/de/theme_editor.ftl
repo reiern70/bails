@@ -1,4 +1,4 @@
-page-title = Farbschema-Editor · Antilia Widgets
+page-title = Farbschema-Editor · Bails Widgets (BW)
 progress_tab = Fortschritt
 json_grid = JSON-Grid
 bean_grid = Bean-Grid

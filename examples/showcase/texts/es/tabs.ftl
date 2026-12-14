@@ -1,1 +1,1 @@
-page-title = Pestañas · Antilia Widgets
+page-title = Pestañas · Bails Widgets (BW)

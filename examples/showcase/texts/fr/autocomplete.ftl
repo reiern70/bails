@@ -1,4 +1,4 @@
-page-title = Saisie semi-automatique · Antilia Widgets
+page-title = Saisie semi-automatique · Bails Widgets (BW)
 single = Une valeur
 multiple = Plusieurs valeurs
 owner = Responsable (obligatoire)

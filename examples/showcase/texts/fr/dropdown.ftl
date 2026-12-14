@@ -1,1 +1,1 @@
-page-title = Liste déroulante · Antilia Widgets
+page-title = Liste déroulante · Bails Widgets (BW)

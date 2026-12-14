@@ -1,4 +1,4 @@
-page-title = CRUD · Antilia Widgets
+page-title = CRUD · Bails Widgets (BW)
 
 # The texts of crud.html in English.
 

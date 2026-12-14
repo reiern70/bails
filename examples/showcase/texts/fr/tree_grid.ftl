@@ -1,4 +1,4 @@
-page-title = Grille arborescente · Antilia Widgets
+page-title = Grille arborescente · Bails Widgets (BW)
 resize = Colonnes redimensionnables
 resize-none = non
 resize-fit = en gardant la largeur du tableau

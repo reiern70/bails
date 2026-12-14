@@ -1,4 +1,4 @@
-page-title = Baumraster · Antilia Widgets
+page-title = Baumraster · Bails Widgets (BW)
 resize = Anpassbare Spalten
 resize-none = nicht
 resize-fit = Tabellenbreite bleibt
