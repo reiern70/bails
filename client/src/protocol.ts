@@ -155,7 +155,12 @@ export interface CallAttributes {
 	i?: string;
 	/** Whether the calls neither mark the page busy nor show a veil, the page's or a region's (#487). */
 	nv?: boolean;
+	/** The ids of the elements the calls veil in place of the page (#784), at most {@link VEILS_LIMIT}. */
+	v?: string[];
 }
+
+/** The most elements a call veils by id (#784). */
+export const VEILS_LIMIT = 16;
 
 /**
  * The attribute of a form's `<progress>` elements that show how much of the files of its Ajax submit went (#177): the

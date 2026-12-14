@@ -507,6 +507,7 @@ double-total = { $total } con IVA
 double-money = { $amount }
 double-issue = Emitir factura
 double-issued = Facturas emitidas
+double-filter = Filtrar por cliente
 double-none = Aún no se ha emitido ninguna factura.
 double-number = Número
 

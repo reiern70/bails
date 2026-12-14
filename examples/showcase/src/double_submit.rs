@@ -3,7 +3,7 @@
 use std::thread;
 use std::time::Duration;
 
-use bails::ajax::Veil;
+use bails::ajax::{Filter, Veil};
 use bails::form::Range;
 use bails::{
     Args, Button, Component, ComponentExt, Container, Form, Label, Link, ListView, Markup, Page, PageContext,
@@ -40,6 +40,9 @@ pub struct Invoices {
     /// Whether the page shows no veil while a request runs (#462).
     #[serde(default)]
     pub unveiled: bool,
+    /// What the customers of the invoices shown hold (#784).
+    #[serde(default)]
+    pub filter: String,
 }
 
 impl Framed for Invoices {
@@ -62,6 +65,16 @@ impl Invoices {
             }
             None => String::new(),
         }
+    }
+
+    /// The numbers of the invoices whose customer holds the filter.
+    fn shown(&self) -> Vec<usize> {
+        let filter = self.filter.trim().to_lowercase();
+        self.issued
+            .iter()
+            .filter(|invoice| invoice.customer.to_lowercase().contains(&filter))
+            .map(|invoice| invoice.number)
+            .collect()
     }
 
     fn invoice(&self, number: usize) -> Option<&Invoice> {
@@ -153,11 +166,19 @@ impl Page for DoubleSubmitPage {
                 cx.add("notifications");
             }),
             issued: Container::new(double_submit_view::Issued {
+                // Asks once the user paused, and veils the table it fills, not the page, nor the field (#784).
+                search: Form::new(double_submit_view::issued::Search {
+                    filter: TextField::new(bails::lens!(Invoices => filter))
+                        .max_length(100)
+                        .on_filter(&Filter::new().veil("issued:table"), |_: &mut Invoices, cx| {
+                            thread::sleep(CHECKING);
+                            cx.add("issued:table");
+                        }),
+                }),
                 none: Container::empty().visible_when(|invoices: &Invoices| invoices.issued.is_empty()),
                 table: Container::new(double_submit_view::issued::Table {
-                    invoices: ListView::new(
-                        |invoices: &Invoices| invoices.issued.iter().map(|invoice| invoice.number).collect::<Vec<_>>(),
-                        |number: usize| double_submit_view::issued::table::Invoices {
+                    invoices: ListView::new(Invoices::shown, |number: usize| {
+                        double_submit_view::issued::table::Invoices {
                             number: Label::new(move |_: &Invoices| number.to_string()),
                             customer: Label::new(move |invoices: &Invoices| {
                                 invoices
@@ -173,10 +194,11 @@ impl Page for DoubleSubmitPage {
                                     })
                                     .unwrap_or_default()
                             }),
-                        },
-                    ),
+                        }
+                    }),
                 })
-                .visible_when(|invoices: &Invoices| !invoices.issued.is_empty()),
+                .visible_when(|invoices: &Invoices| !invoices.issued.is_empty())
+                .with_markup_id(),
             })
             .with_markup_id(),
         })

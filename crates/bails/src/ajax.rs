@@ -7,11 +7,13 @@
 use serde::{Deserialize, Serialize};
 
 pub use crate::head::{HeadItem, HeadKind};
-pub use attributes::{AjaxAttributes, Channel, ChannelKind, EventPropagation, Throttle};
+pub use attributes::{AjaxAttributes, Channel, ChannelKind, EventPropagation, Throttle, VEILS_LIMIT};
+pub use filter::Filter;
 pub use timer::{SHORTEST_TIMER_INTERVAL, Timer};
-pub use veil::Veil;
+pub use veil::{PageVeil, Veil};
 
 mod attributes;
+mod filter;
 mod timer;
 mod veil;
 
@@ -118,6 +120,11 @@ pub const CALL_LISTENERS_ATTRIBUTE: &str = "data-bails-call-listeners";
 /// ([`ComponentExt::ajax_attributes`](crate::ComponentExt::ajax_attributes)), and the application's
 /// ([`AjaxRequestListener::update_ajax_attributes`](crate::AjaxRequestListener::update_ajax_attributes)).
 pub const AJAX_ATTRIBUTE: &str = "data-bails-ajax";
+
+/// The attribute of an element whose own calls, and those of the elements inside it, veil it in place of the page
+/// (#601, #784): empty for itself, or the id of the element they veil. See
+/// [`ComponentExt::local_veil`](crate::ComponentExt::local_veil).
+pub const LOCAL_VEIL_ATTRIBUTE: &str = "data-bails-veil";
 
 /// The field of an Ajax call that holds the id of the child whose event an element took through its
 /// [child selector](AjaxAttributes::child_selector) (#186): the client's own, read by

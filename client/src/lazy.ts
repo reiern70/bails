@@ -20,6 +20,12 @@ export const LAZY_RETRY_ATTRIBUTE = 'data-bails-lazy-retry';
 /** The attribute of a placeholder that names its spinner: `ring`, `dots` or `bar`. */
 export const LAZY_SPINNER_ATTRIBUTE = 'data-bails-lazy-spinner';
 
+/** The attribute of a placeholder that holds the milliseconds before its veil and spinner show (#800). */
+export const LAZY_DELAY_ATTRIBUTE = 'data-bails-lazy-delay';
+
+/** The milliseconds before a placeholder's veil and spinner show, unless its attribute says otherwise (#800). */
+export const LAZY_VEIL_DELAY = 300;
+
 /** How often a load is asked for again because the page's version changed while it was on its way. */
 export const LAZY_TRIES = 3;
 
@@ -185,6 +191,12 @@ export function contentUrl(document: Document, url: string, state: string): stri
 	return parsed.href;
 }
 
+/** The milliseconds before the veil of the placeholder `element` shows: its attribute's, of up to six digits. */
+function delayOf(element: Element): number {
+	const value = element.getAttribute(LAZY_DELAY_ATTRIBUTE);
+	return value !== null && /^\d{1,6}$/.test(value) ? Number(value) : LAZY_VEIL_DELAY;
+}
+
 /** Styles the placeholder `element`, its veil, spinner and status, unless it was styled. */
 function styleLazy(element: Element): void {
 	if (!(element instanceof element.ownerDocument.defaultView!.HTMLElement) || element.dataset.bailsLazyStyled) {
@@ -209,6 +221,14 @@ function styleLazy(element: Element): void {
 			cursor: 'wait',
 			zIndex: '1'
 		});
+		const delay = delayOf(element);
+		if (delay > 0) {
+			// A quick load flashes nothing: the veil and its spinner show once the delay is over (#800).
+			veil.style.visibility = 'hidden';
+			window.setTimeout(() => {
+				veil.style.visibility = '';
+			}, delay);
+		}
 	}
 	const status = element.querySelector<HTMLElement>(':scope > .bails-lazy-status');
 	if (status) {

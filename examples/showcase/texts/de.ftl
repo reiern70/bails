@@ -504,6 +504,7 @@ double-total = { $total } mit MwSt.
 double-money = { $amount }
 double-issue = Rechnung ausstellen
 double-issued = Ausgestellte Rechnungen
+double-filter = Nach Kunde filtern
 double-none = Noch keine Rechnung ausgestellt.
 double-number = Nummer
 
