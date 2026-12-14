@@ -1,1 +1,1 @@
-page-title = Grille Bean · Antilia Widgets
+page-title = Grille Bean · Bails Widgets (BW)

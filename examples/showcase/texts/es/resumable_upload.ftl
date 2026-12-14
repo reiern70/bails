@@ -1,4 +1,4 @@
-page-title = Subida reanudable · Antilia Widgets
+page-title = Subida reanudable · Bails Widgets (BW)
 hint = Elija o arrastre archivos grandes: páuselos, reanúdelos, recargue la página y siga con ellos.
 breaking = El servidor corta un trozo de vez en cuando
 received = Lo que recibió el servidor

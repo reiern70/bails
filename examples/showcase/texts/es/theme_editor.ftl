@@ -1,4 +1,4 @@
-page-title = Editor de temas · Antilia Widgets
+page-title = Editor de temas · Bails Widgets (BW)
 progress_tab = Progreso
 json_grid = Grid JSON
 bean_grid = Grid Bean

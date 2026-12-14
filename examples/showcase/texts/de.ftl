@@ -1,6 +1,6 @@
 # Der Rahmen jeder Seite.
-brand = Antilia Widgets
-page-title = Antilia Widgets
+brand = Bails Widgets (BW)
+page-title = Bails Widgets (BW)
 theme = Farbschema
 look = Aussehen
 language = Sprache
@@ -10,6 +10,7 @@ what-runs-where = Was wo läuft
 source-code = Code auf GitHub
 issues = Issues
 powered-by = Betrieben mit
+footer-brand = Bails Widgets (BW)
 antilia-theme-teal = Petrol (eigenes der Demo)
 look-antilia = Antilia
 look-bootstrap = Bootstrap

@@ -374,7 +374,7 @@ async fn the_language_chosen_loads_the_page_in_it() {
     tester
         .assert_contains("<html lang=\"de\"")
         .assert_text("demo_title", "Auswahlliste")
-        .assert_contains("<title>Auswahlliste · Antilia Widgets</title>");
+        .assert_contains("<title>Auswahlliste · Bails Widgets (BW)</title>");
 
     tester.get("/").await;
     tester
@@ -385,17 +385,17 @@ async fn the_language_chosen_loads_the_page_in_it() {
 #[tokio::test]
 async fn every_page_speaks_the_language_asked() {
     for (language, title, demo_title, back) in [
-        ("en", "Dropdown · Antilia Widgets", "Dropdown", "All demos"),
-        ("de", "Auswahlliste · Antilia Widgets", "Auswahlliste", "Alle Demos"),
+        ("en", "Dropdown · Bails Widgets (BW)", "Dropdown", "All demos"),
+        ("de", "Auswahlliste · Bails Widgets (BW)", "Auswahlliste", "Alle Demos"),
         (
             "es",
-            "Lista desplegable · Antilia Widgets",
+            "Lista desplegable · Bails Widgets (BW)",
             "Lista desplegable",
             "Todas las demos",
         ),
         (
             "fr",
-            "Liste déroulante · Antilia Widgets",
+            "Liste déroulante · Bails Widgets (BW)",
             "Liste déroulante",
             "Toutes les démos",
         ),
@@ -410,6 +410,26 @@ async fn every_page_speaks_the_language_asked() {
             .assert_contains(&format!("{back}</a>"));
     }
     assert_eq!(LANGUAGES, ["en", "de", "es", "fr"]);
+}
+
+#[tokio::test]
+async fn every_page_shows_it_is_bails_widgets_in_its_title_header_and_footer() {
+    let paths = DEMOS.iter().filter_map(|demo| match demo.status {
+        Status::Shown { path, .. } => Some(path),
+        Status::Coming { .. } => None,
+    });
+    for path in std::iter::once("/").chain(paths) {
+        for language in ["en", "de", "es"] {
+            let mut tester = showcase();
+            tester.set_header(ACCEPT_LANGUAGE, language);
+            tester.get(path).await;
+            tester
+                .assert_status(StatusCode::OK)
+                .assert_contains("Bails Widgets (BW)</title>")
+                .assert_contains("</svg>\n<span>Bails Widgets (BW)</span>")
+                .assert_contains("<span class=\"footer__brand\">Bails Widgets (BW)</span>");
+        }
+    }
 }
 
 #[tokio::test]
@@ -582,7 +602,7 @@ async fn the_palettes_are_told_below_the_form_and_sent() {
     tester.set_header(ACCEPT_LANGUAGE, "fr");
     tester.start::<PalettePage>(()).await;
     tester
-        .assert_contains("<title>Palette · Antilia Widgets</title>")
+        .assert_contains("<title>Palette · Bails Widgets (BW)</title>")
         .assert_contains(">Dans n’importe quel ordre<")
         .assert_text("form:countries_chosen", "3 choisis : Allemagne, Espagne, Uruguay.");
 }
@@ -2615,7 +2635,7 @@ async fn the_auto_completes_suggest_users_and_countries_and_show_the_disabled_va
     tester.set_header(ACCEPT_LANGUAGE, "es");
     tester.start::<AutocompletePage>(()).await;
     tester
-        .assert_contains("<title>Autocompletado · Antilia Widgets</title>")
+        .assert_contains("<title>Autocompletado · Bails Widgets (BW)</title>")
         .assert_contains(">Un valor<");
     let countries = suggested(&mut tester, "form:countries", "esp").await;
     assert_eq!(countries, r#"[{"id":"ES","label":"España"}]"#);
@@ -5636,25 +5656,25 @@ async fn the_rich_text_editor_page_speaks_the_language_asked() {
     for (language, title, case, known) in [
         (
             "en",
-            "Rich Text Editor · Antilia Widgets",
+            "Rich Text Editor · Bails Widgets (BW)",
             "An article in HTML, cleaned on the server",
             "The server knows: 1876 characters of HTML, 132 words",
         ),
         (
             "de",
-            "Rich-Text-Editor · Antilia Widgets",
+            "Rich-Text-Editor · Bails Widgets (BW)",
             "Ein Artikel in HTML, auf dem Server bereinigt",
             "Der Server weiß: 1876 Zeichen HTML, 132 Wörter",
         ),
         (
             "es",
-            "Editor de texto enriquecido · Antilia Widgets",
+            "Editor de texto enriquecido · Bails Widgets (BW)",
             "Un artículo en HTML, limpiado en el servidor",
             "El servidor sabe: 1876 caracteres de HTML, 132 palabras",
         ),
         (
             "fr",
-            "Éditeur de texte riche · Antilia Widgets",
+            "Éditeur de texte riche · Bails Widgets (BW)",
             "Un article en HTML, nettoyé sur le serveur",
             "Le serveur sait : 1876 caractères de HTML, 132 mots",
         ),

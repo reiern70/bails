@@ -1,2 +1,2 @@
-page-title = Panneaux · Antilia Widgets
+page-title = Panneaux · Bails Widgets (BW)
 form-text-label = Note

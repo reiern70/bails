@@ -1,4 +1,4 @@
-page-title = Validación · Antilia Widgets
+page-title = Validación · Bails Widgets (BW)
 form-username-label = Nombre de usuario
 form-email-label = Correo
 form-repeat-label = Correo otra vez

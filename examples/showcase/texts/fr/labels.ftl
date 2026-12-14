@@ -1,1 +1,1 @@
-page-title = Libellés · Antilia Widgets
+page-title = Libellés · Bails Widgets (BW)

@@ -1,4 +1,4 @@
-page-title = Fortsetzbarer Upload · Antilia Widgets
+page-title = Fortsetzbarer Upload · Bails Widgets (BW)
 hint = Wählen oder ziehen Sie große Dateien: halten Sie sie an, setzen Sie sie fort, laden Sie die Seite neu und machen Sie mit ihnen weiter.
 breaking = Der Server bricht ab und zu ein Stück ab
 received = Was der Server erhielt

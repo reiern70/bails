@@ -1,1 +1,1 @@
-page-title = Enlaces · Antilia Widgets
+page-title = Enlaces · Bails Widgets (BW)

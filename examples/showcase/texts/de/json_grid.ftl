@@ -1,4 +1,4 @@
-page-title = JSON-Tabelle · Antilia Widgets
+page-title = JSON-Tabelle · Bails Widgets (BW)
 users-edit-form-fields-first_name-label = Vorname
 users-edit-form-fields-last_name-label = Nachname
 users-edit-form-fields-country-label = Land

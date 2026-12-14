@@ -1,4 +1,4 @@
-page-title = Bureau · Antilia Widgets
+page-title = Bureau · Bails Widgets (BW)
 taskbar = Barre des tâches
 filter = Filtre
 filter-placeholder = prénom ou nom

@@ -1,5 +1,5 @@
-page-title = Aussehen · Antilia Widgets
-intro = Dieselben Komponenten in den Aussehen von Antilia Widgets, im Farbschema aus der oberen Leiste. Das Farbschema gibt die Farben, das Aussehen die CSS-Klassen jedes Teils: in den Aussehen von Bootstrap und daisyUI bekommen Schaltflächen, Dialoge, Menüs, Tabellen, Panels und Benachrichtigungen die Klassen des Frameworks, ihr Verhalten bleibt aber ihr eigenes, denn nur das Stylesheet des Frameworks ist auf der Seite, nie ein Skript. Jedes Farbschema der Komponenten gibt seine Farben auch dem Framework.
+page-title = Aussehen · Bails Widgets (BW)
+intro = Dieselben Komponenten in den Aussehen von Bails Widgets (BW), im Farbschema aus der oberen Leiste. Das Farbschema gibt die Farben, das Aussehen die CSS-Klassen jedes Teils: in den Aussehen von Bootstrap und daisyUI bekommen Schaltflächen, Dialoge, Menüs, Tabellen, Panels und Benachrichtigungen die Klassen des Frameworks, ihr Verhalten bleibt aber ihr eigenes, denn nur das Stylesheet des Frameworks ist auf der Seite, nie ein Skript. Jedes Farbschema der Komponenten gibt seine Farben auch dem Framework.
 frameworks = Framework
 antilia = Antilia-Aussehen
 antilia-help = Die eigenen Stylesheets der Komponenten, hier auf einer Seite, die auch das des Frameworks hat.

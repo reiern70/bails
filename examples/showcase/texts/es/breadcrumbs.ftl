@@ -1,4 +1,4 @@
-page-title = Migas de pan · Antilia Widgets
+page-title = Migas de pan · Bails Widgets (BW)
 breadcrumbs-site-title = Sitio
 breadcrumbs-site-intro = Cada miga lleva a esta página con el parámetro path, como lo harían las páginas de un sitio. Elija abajo una página para bajar, una miga para volver.
 breadcrumbs-folders-title = Carpetas

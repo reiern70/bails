@@ -1,4 +1,4 @@
-page-title = Wizard · Antilia Widgets
+page-title = Wizard · Bails Widgets (BW)
 key-title = Una clave de mosquitos
 key-intro = Dos respuestas a cada pregunta, cada una lleva a la pregunta siguiente o a un mosquito: los pasos se ramifican.
 disclaimer = Una clave simplificada de las hembras adultas de cinco mosquitos de América, hecha para esta demo: no sirve para identificar mosquitos.

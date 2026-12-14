@@ -1,1 +1,1 @@
-page-title = Mises à jour partielles · Antilia Widgets
+page-title = Mises à jour partielles · Bails Widgets (BW)

@@ -1,4 +1,4 @@
-page-title = Brotkrümelnavigation · Antilia Widgets
+page-title = Brotkrümelnavigation · Bails Widgets (BW)
 breadcrumbs-site-title = Website
 breadcrumbs-site-intro = Jeder Krümel führt zu dieser Seite mit dem Parameter path, wie die Seiten einer Website es täten. Wählen Sie unten eine Seite, um tiefer zu gehen, einen Krümel, um zurückzugehen.
 breadcrumbs-folders-title = Ordner

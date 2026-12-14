@@ -1,1 +1,1 @@
-page-title = Dropdown · Antilia Widgets
+page-title = Dropdown · Bails Widgets (BW)

@@ -1,2 +1,2 @@
-page-title = Panels · Antilia Widgets
+page-title = Panels · Bails Widgets (BW)
 form-text-label = Notiz

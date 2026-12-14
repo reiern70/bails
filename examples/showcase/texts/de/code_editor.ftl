@@ -1,4 +1,4 @@
-page-title = Code-Editor · Antilia Widgets
+page-title = Code-Editor · Bails Widgets (BW)
 editor_case = Jede Sprache, auf dem Server gehalten
 language = Sprache
 resize = Größe ändern

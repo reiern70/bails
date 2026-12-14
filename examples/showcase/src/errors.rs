@@ -50,7 +50,7 @@ impl ErrorPages for ShowcaseErrors {
         let (title_key, message_key, title, message) = texts_of(page);
         let title = text(title_key, title);
         let message = text(message_key, message);
-        let brand = text("brand", "Antilia Widgets");
+        let brand = text("brand", "Bails Widgets (BW)");
         let home = text("error-home", "Back to the demos");
         let language = current::request().map_or_else(|| "en".to_owned(), |request| request.language().to_string());
 

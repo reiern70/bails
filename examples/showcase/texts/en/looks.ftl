@@ -1,5 +1,5 @@
-page-title = Looks · Antilia Widgets
-intro = The same components in the looks of Antilia Widgets, in the theme chosen in the top bar. A theme gives the colors, a look the CSS classes of every part: in the looks of Bootstrap and daisyUI the buttons, dialogs, menus, tables, panels and notifications get the framework's classes, while their behavior stays their own, as only the framework's style sheet is on the page, never a script. Any theme of the components gives its colors to the framework as well.
+page-title = Looks · Bails Widgets (BW)
+intro = The same components in the looks of Bails Widgets (BW), in the theme chosen in the top bar. A theme gives the colors, a look the CSS classes of every part: in the looks of Bootstrap and daisyUI the buttons, dialogs, menus, tables, panels and notifications get the framework's classes, while their behavior stays their own, as only the framework's style sheet is on the page, never a script. Any theme of the components gives its colors to the framework as well.
 frameworks = Framework
 antilia = Antilia look
 antilia-help = The components' own style sheets, here on a page that has the framework's too.

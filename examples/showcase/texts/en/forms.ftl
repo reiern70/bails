@@ -1,4 +1,4 @@
-page-title = Forms and fields · Antilia Widgets
+page-title = Forms and fields · Bails Widgets (BW)
 form-name-label = Name
 form-age-label = Age
 form-born-label = Born

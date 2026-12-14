@@ -1,1 +1,1 @@
-page-title = Auswahlliste · Antilia Widgets
+page-title = Auswahlliste · Bails Widgets (BW)

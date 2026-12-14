@@ -1,4 +1,4 @@
-page-title = Menus · Antilia Widgets
+page-title = Menus · Bails Widgets (BW)
 application_case = Application menu
 navigation_case = Site navigation
 sidebar_case = Side bar

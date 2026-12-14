@@ -1,4 +1,4 @@
-page-title = Wizard · Antilia Widgets
+page-title = Wizard · Bails Widgets (BW)
 key-title = Ein Schlüssel der Stechmücken
 key-intro = Zwei Antworten auf jede Frage, jede führt zur nächsten Frage oder zu einer Stechmücke: Die Schritte verzweigen sich.
 disclaimer = Ein vereinfachter Schlüssel der erwachsenen Weibchen von fünf Stechmücken Amerikas, für diese Demo gemacht: nicht zum Bestimmen von Stechmücken.

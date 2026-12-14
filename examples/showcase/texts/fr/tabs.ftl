@@ -1,1 +1,1 @@
-page-title = Onglets · Antilia Widgets
+page-title = Onglets · Bails Widgets (BW)

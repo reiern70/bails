@@ -1,4 +1,4 @@
-page-title = Upload · Antilia Widgets
+page-title = Upload · Bails Widgets (BW)
 form_case = Form
 resource_case = Upload to a resource
 drop_case = Drag and drop

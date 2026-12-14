@@ -1,4 +1,4 @@
-page-title = Autocompletado · Antilia Widgets
+page-title = Autocompletado · Bails Widgets (BW)
 single = Un valor
 multiple = Varios valores
 owner = Responsable (obligatorio)

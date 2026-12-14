@@ -1,4 +1,4 @@
-page-title = Fil d’Ariane · Antilia Widgets
+page-title = Fil d’Ariane · Bails Widgets (BW)
 breadcrumbs-site-title = Site
 breadcrumbs-site-intro = Chaque miette mène à cette page avec le paramètre path, comme le feraient les pages d’un site. Choisissez une page ci-dessous pour descendre, une miette pour revenir.
 breadcrumbs-folders-title = Dossiers
