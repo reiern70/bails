@@ -1,13 +1,15 @@
 //! Bails' own file fields (#177) in a real browser: a `FileField` and a `FilesField` post their files with the client
 //! and without it, the handler persists what it keeps, and a file the field refuses, as too large or of another kind,
 //! is its error and leaves nothing on the server's disk. With the client, the form's `UploadProgress` and the topic
-//! `/ajax/call/progress` show how much of the files went, and the veil waits for the last byte.
+//! `/ajax/call/progress` show how much of the files went, and the veil waits for the last byte; a call beside the
+//! upload goes meanwhile, and a cancel aborts it (#804).
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use axum::Router;
+use bails::ajax::AjaxAttributes;
 use bails::form::{FeedbackPanel, FileType, FilesField, UploadedFile};
 use bails::{
     App, Button, Component, ComponentExt, FileField, Form, Label, Mode, Page, PageContext, TextField, UploadProgress,
@@ -29,6 +31,7 @@ pub(crate) struct Claim {
     photo: Option<UploadedFile>,
     attachments: Vec<UploadedFile>,
     got: String,
+    said: String,
 }
 
 /// Where the handler keeps the photos it takes.
@@ -73,7 +76,20 @@ impl Page for ClaimPage {
                     // The page stays, so that what its scripts heard stays too.
                     cx.add("got");
                 }),
+                cancel: Label::new(|_: &Claim| "Cancel".to_owned())
+                    .on("click", |claim: &mut Claim, cx| {
+                        claim.said = "cancelled".to_owned();
+                        cx.add("said");
+                    })
+                    .ajax_attributes("click", AjaxAttributes::new().cancels_upload()),
             }),
+            star: Label::new(|_: &Claim| "Star".to_owned())
+                .on("click", |claim: &mut Claim, cx| {
+                    claim.said = "starred".to_owned();
+                    cx.add("said");
+                })
+                .ajax_attributes("click", AjaxAttributes::new().beside_upload()),
+            said: Label::new(|claim: &Claim| claim.said.clone()).with_markup_id(),
         })
     }
 }
@@ -319,5 +335,55 @@ async fn the_bar_and_the_progress_topic_show_how_much_of_the_files_went_and_the_
     assert!(tab.eval::<bool>(&format!("{BAR}.hidden")).await, "hidden again");
     assert!(tab.eval::<bool>("document.querySelector('.bails-veil') === null").await);
     assert_eq!(scratch.uploaded(), Vec::<PathBuf>::new());
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_call_beside_the_upload_goes_meanwhile_and_a_cancel_aborts_it() {
+    let scratch = Scratch::new();
+    let server = Server::start(Router::new().bails(app(&scratch))).await;
+    let (browser, tab) = open(&server, true).await;
+    const BAR: &str = "document.querySelector('[data-bails-upload-progress]')";
+
+    // The bytes go slowly enough for the user to act while they go.
+    throttle(&tab, Some(200_000.0)).await;
+    tab.run(
+        "(() => {
+            window.failed = [];
+            window.sent = 0;
+            Bails.Event.subscribe(Bails.Event.Topic.AJAX_CALL_PROGRESS, (_event, _attrs, loaded) => { sent = loaded; });
+            Bails.Event.subscribe(Bails.Event.Topic.AJAX_CALL_FAILURE, (_event, attrs, _error, status) => {
+                failed.push([attrs.e, status]);
+            });
+            const chosen = new DataTransfer();
+            chosen.items.add(new File([new Uint8Array(3000000).fill(97)], 'large.txt', { type: 'text/plain' }));
+            byPath('form:attachments').files = chosen.files;
+        })()",
+    )
+    .await;
+    tab.click(&by_path("form:save")).await;
+    tab.wait_for("sent > 0").await;
+
+    tab.click(&by_path("star")).await;
+    tab.wait_for(&format!("{} === 'starred'", text_of("said"))).await;
+    assert!(
+        !tab.eval::<bool>(&format!("{BAR}.hidden")).await,
+        "the upload still goes"
+    );
+
+    tab.click(&by_path("form:cancel")).await;
+    tab.wait_for(&format!("{} === 'cancelled'", text_of("said"))).await;
+    assert_eq!(
+        tab.eval::<Vec<(String, u16)>>("failed").await,
+        vec![("submit".to_owned(), 0)]
+    );
+    assert!(tab.eval::<bool>(&format!("{BAR}.hidden")).await, "hidden again");
+    assert!(
+        tab.eval::<bool>("document.querySelector('.bails-error') === null")
+            .await,
+        "a cancel is no error"
+    );
+    assert_eq!(tab.eval::<String>(&text_of("got")).await, "");
     browser.close().await;
 }

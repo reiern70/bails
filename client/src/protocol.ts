@@ -157,6 +157,10 @@ export interface CallAttributes {
 	nv?: boolean;
 	/** The ids of the elements the calls veil in place of the page (#784), at most {@link VEILS_LIMIT}. */
 	v?: string[];
+	/** Whether a call aborts the form's upload on its way, then goes first (#804). */
+	cu?: boolean;
+	/** Whether a call goes beside a form's upload on its way, without waiting or a veil (#804). */
+	bu?: boolean;
 }
 
 /** The most elements a call veils by id (#784). */

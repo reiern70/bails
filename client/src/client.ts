@@ -282,6 +282,10 @@ export interface Attributes {
 	readonly nv?: boolean;
 	/** The ids of the elements it veils in place of the page (#784). */
 	readonly v?: string[];
+	/** Whether it aborts the form's upload on its way, then goes first (#804). */
+	readonly cu?: boolean;
+	/** Whether it goes beside a form's upload on its way, without waiting or a veil (#804). */
+	readonly bu?: boolean;
 }
 
 /**
@@ -347,6 +351,10 @@ interface Request {
 	veiled?: Array<string | Element>;
 	/** The timer whose tick it is (#186), armed again once it is done. */
 	ticking?: Ticking;
+	/** Whether its files are on their way (#804), until its answer came or it failed. */
+	uploading?: boolean;
+	/** Whether it was aborted on its way (#804): its `failure` runs, but no error shows and the queue goes on. */
+	cancelled?: boolean;
 }
 
 /** A timer of an element (#186): its ticks are its element's event `timer`, one at a time. */
@@ -1119,6 +1127,13 @@ export class Client {
 		if (this.#leaving || this.#stopped) {
 			return;
 		}
+		// Beside a form's upload on its way, a call may abort it and go first, or go at once out of the queue (#804).
+		if (request.attrs.cu === true && this.#cancelUpload()) {
+			first = true;
+		} else if (request.attrs.bu === true && this.#uploading() && !hasFiles(request)) {
+			void this.#sendBeside(request);
+			return;
+		}
 		// Every channel goes through the page's one queue, so no call goes with the state another one went with (#176);
 		// a channel chooses which of its calls are dropped before they go (#186).
 		const [channel, kind] = channelOf(request.attrs.ch);
@@ -1358,32 +1373,8 @@ export class Client {
 		const token = meta(this.#document, TOKEN_FIELD);
 		const tab = this.#tabId();
 		const fields = sentFields(request.attrs.ep);
-		// A submit whose form holds a file goes as multipart/form-data (#66), the tokens first, so the server knows
-		// where it comes from before the files' bytes; the browser writes its Content-Type, with the boundary.
 		const files = fields.some(([, value]) => typeof value !== 'string');
-		let body: URLSearchParams | FormData;
-		if (files) {
-			const window = this.#document.defaultView;
-			body = window ? new window.FormData() : new FormData();
-			body.append(STATE_FIELD, state);
-			body.append(TOKEN_FIELD, token);
-			if (tab !== '') {
-				body.append(TAB_FIELD, tab);
-			}
-			for (const [name, value] of fields) {
-				body.append(name, value);
-			}
-		} else {
-			body = new URLSearchParams();
-			body.append(STATE_FIELD, state);
-			body.append(TOKEN_FIELD, token);
-			if (tab !== '') {
-				body.append(TAB_FIELD, tab);
-			}
-			for (const [name, value] of fields) {
-				body.append(name, value as string);
-			}
-		}
+		const body = bodyOf(this.#document, fields, [state, token, tab]);
 		// Over the page's socket when it takes the events (#14), but a submit with a file, which goes as multipart.
 		const push = this.#push;
 		const socket = push?.events === true && !files;
@@ -1445,6 +1436,7 @@ export class Client {
 		// The session is held while files go, so that it neither ends nor warns before they went (#793).
 		const letGo = upload ? this.#session.hold() : null;
 		let fetching: Promise<Response>;
+		request.uploading = files;
 		try {
 			if (upload) {
 				if (bars.length > 0) {
@@ -1478,20 +1470,31 @@ export class Client {
 			}
 			answer = await response.json();
 		} catch (error) {
+			request.uploading = false;
 			if (this.#current === request) {
 				hideBars(bars);
 				this.#busy.release();
 				this.#localVeils.release();
-				this.#fail(request, status, error);
+				if (request.cancelled) {
+					this.#cancelled(request, error);
+				} else {
+					this.#fail(request, status, error);
+				}
 			}
 			return;
 		} finally {
 			clearTimeout(timer);
 			letGo?.();
 		}
+		request.uploading = false;
 		hideBars(bars);
 		this.#busy.release();
 		this.#localVeils.release();
+		// An upload whose form a call beside it took away applies nothing of its answer (#804).
+		if (files && this.#current === request && !uploadShown(request)) {
+			this.#cancelled(request, new DOMException('The form of the upload left the page', 'AbortError'));
+			return;
+		}
 		await this.#answered(request, answer, since, controller, status);
 	}
 
@@ -1821,6 +1824,110 @@ export class Client {
 		this.#indicators.end();
 			this.#localVeils.end();
 		this.#stopTimers();
+	}
+
+	/** The request whose files are on their way (#804), if one is. */
+	#uploading(): Request | null {
+		const current = this.#current;
+		return isRequest(current) && current.uploading === true ? current : null;
+	}
+
+	/**
+	 * Aborts the request whose files are on their way (#804), if one is: once its fetch gives up, its `failure`,
+	 * `complete` and `done` run, and the requests that wait go on.
+	 *
+	 * @returns whether one was on its way
+	 */
+	#cancelUpload(): boolean {
+		const request = this.#uploading();
+		if (!request) {
+			return false;
+		}
+		request.cancelled = true;
+		this.#controller?.abort();
+		return true;
+	}
+
+	/**
+	 * Sends `request` beside the upload on its way (#804), out of the queue and without a veil: its `before`, its
+	 * preconditions, its `beforeSend` and `after`, then its answer is applied, then its `success`, `complete` and
+	 * `done`; a failure runs its `failure`, `complete` and `done`, and drops nothing. An answer that took the upload's
+	 * form away aborts the upload.
+	 */
+	async #sendBeside(request: Request): Promise<void> {
+		this.#moment('before', request);
+		if (!this.#moment('precondition', request)) {
+			this.#moment('done', request);
+			return;
+		}
+		const state = meta(this.#document, STATE_FIELD);
+		const token = meta(this.#document, TOKEN_FIELD);
+		const body = bodyOf(this.#document, sentFields(request.attrs.ep), [state, token, this.#tabId()]);
+		request.attrs.socket = false;
+		this.#moment('beforeSend', request);
+		const since = this.#editCount;
+		const controller = new AbortController();
+		const timeout = this.#timeout(request);
+		const timer = timeout > 0 ? setTimeout(() => controller.abort(), timeout) : undefined;
+		let status = 0;
+		let answer: unknown;
+		let fetching: Promise<Response>;
+		try {
+			fetching = this.#environment.fetch(request.url, {
+				method: 'POST',
+				headers: {
+					[AJAX_HEADER]: '1',
+					'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+					Accept: 'application/json'
+				},
+				body: body.toString(),
+				credentials: 'same-origin',
+				signal: controller.signal
+			});
+		} catch (error) {
+			fetching = Promise.reject(error);
+		}
+		this.#moment('after', request);
+		try {
+			const response = await fetching;
+			status = response.status;
+			if (status !== 200 || !isJson(response)) {
+				throw new Error(`the answer is ${status}, not JSON`);
+			}
+			answer = await response.json();
+			if (this.#stopped || this.#leaving) {
+				return;
+			}
+			await this.#apply(answer, since, controller.signal);
+		} catch (error) {
+			console.error(`Bails: the request beside the upload failed (${status})`, error);
+			this.#moment('failure', request, error, status);
+			this.#moment('complete', request, status);
+			this.#moment('done', request);
+			return;
+		} finally {
+			clearTimeout(timer);
+		}
+		this.#moment('success', request, answer, status);
+		this.#moment('complete', request, status);
+		this.#moment('done', request);
+		const upload = this.#uploading();
+		if (upload && !uploadShown(upload)) {
+			this.#cancelUpload();
+		}
+	}
+
+	/**
+	 * `request` was aborted on its way (#804): its `failure` runs, with status 0, then its `complete` and `done`, and
+	 * the requests that wait go on, with no error shown.
+	 */
+	#cancelled(request: Request, error: unknown): void {
+		this.#current = null;
+		this.#controller = null;
+		this.#moment('failure', request, error, 0);
+		this.#moment('complete', request, 0);
+		this.#moment('done', request);
+		this.#next();
 	}
 
 	/**
@@ -2213,7 +2320,7 @@ function callOf(element: Element, event: string): CallAttributes {
 		return {};
 	}
 	const call: CallAttributes = {};
-	const { ch, tr, pd, sp, rt, sel, ep, dep, f, i, nv, v } = own;
+	const { ch, tr, pd, sp, rt, sel, ep, dep, f, i, nv, v, cu, bu } = own;
 	if (typeof ch === 'string') {
 		call.ch = ch;
 	}
@@ -2253,6 +2360,12 @@ function callOf(element: Element, event: string): CallAttributes {
 	}
 	if (Array.isArray(v)) {
 		call.v = v.filter((id): id is string => typeof id === 'string' && id !== '').slice(0, VEILS_LIMIT);
+	}
+	if (cu === true) {
+		call.cu = true;
+	}
+	if (bu === true) {
+		call.bu = true;
 	}
 	return call;
 }
@@ -2737,6 +2850,44 @@ function hideBars(bars: HTMLProgressElement[]): void {
 		bar.hidden = true;
 		bar.removeAttribute('value');
 	}
+}
+
+/**
+ * The body of a call that sends `fields` after the page's `tokens`, its state, its token and its tab's id when it has
+ * one. One with a file goes as multipart/form-data (#66), the tokens first, so the server knows where it comes from
+ * before the files' bytes; the browser writes its Content-Type, with the boundary.
+ */
+function bodyOf(
+	document: Document,
+	fields: Array<[string, string | Blob]>,
+	[state, token, tab]: [string, string, string]
+): URLSearchParams | FormData {
+	const files = fields.some(([, value]) => typeof value !== 'string');
+	const window = document.defaultView;
+	const body = files ? (window ? new window.FormData() : new FormData()) : new URLSearchParams();
+	body.append(STATE_FIELD, state);
+	body.append(TOKEN_FIELD, token);
+	if (tab !== '') {
+		body.append(TAB_FIELD, tab);
+	}
+	for (const [name, value] of fields) {
+		if (body instanceof URLSearchParams) {
+			body.append(name, value as string);
+		} else {
+			body.append(name, value);
+		}
+	}
+	return body;
+}
+
+/** Whether the element of `request`, and its form, are still in the page. */
+function uploadShown(request: Request): boolean {
+	return request.source.isConnected && (request.form === null || request.form.isConnected);
+}
+
+/** Whether `request` sends a file. */
+function hasFiles(request: Request): boolean {
+	return request.attrs.ep.some((field) => isBlob(field.value));
 }
 
 function isJson(response: Response): boolean {
