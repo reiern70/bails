@@ -733,7 +733,7 @@ async fn the_dialogs_stack_three_deep_and_choose_what_they_created() {
     tester
         .form("new_warehouse:edit:form")
         .fill("fields:name", "Airport")
-        .fill("fields:city", "Tocumen")
+        .select("fields:city", "Santiago")
         .submit_with("save")
         .await;
     assert!(!is_open(&tester, "new_warehouse:edit"));

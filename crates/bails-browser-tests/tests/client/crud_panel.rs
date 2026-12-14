@@ -81,7 +81,12 @@ async fn choose_category(tab: &Tab, text: &str) {
 
 /// Chooses the category `text` in the drop-down of the form of the panel at `panel`.
 async fn choose_category_in(tab: &Tab, panel: &str, text: &str) {
-    let wrapper = by_path(&format!("{panel}:edit:form:fields:category"));
+    choose(tab, &format!("{panel}:edit:form:fields:category"), text).await;
+}
+
+/// Chooses `text` in the drop-down of Advanced Widgets at `path`.
+async fn choose(tab: &Tab, path: &str, text: &str) {
+    let wrapper = by_path(path);
     tab.click(&format!("{wrapper} > button")).await;
     let options = format!(
         "Array.from(document.querySelectorAll('{} [role=\"option\"]'))",
@@ -553,7 +558,7 @@ async fn the_dialogs_that_create_stack_over_the_order_and_choose_what_they_creat
     tab.click(&by_path("new_product:edit:form:fields:new_warehouse")).await;
     tab.wait_for(&format!("{SHOWN} === 3")).await;
     set(&tab, "bails-new_warehouse:edit:form:fields:name", "Airport").await;
-    set(&tab, "bails-new_warehouse:edit:form:fields:city", "Tocumen").await;
+    choose(&tab, "new_warehouse:edit:form:fields:city", "Santiago").await;
     tab.click(&by_path("new_warehouse:edit:form:save")).await;
     tab.wait_for(&format!("{SHOWN} === 2")).await;
     chosen(&tab, "new_product:edit:form:fields:warehouse", "Airport").await;
