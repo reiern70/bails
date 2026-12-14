@@ -4243,3 +4243,150 @@ async fn the_bean_grids_column_dragged_wider_keeps_its_width_while_a_repaint_sen
     assert!(resize.is_some(), "the new widths went to the server");
     assert!(browser.take_violations().is_empty());
 }
+
+/// Saves the page, 1024 px wide and as high as it is, at twice the pixels, as `<name>-light.png` and `<name>-dark.png`
+/// in the folder `name` of the test's target folder, after a click on `click`, if any, and once `ready` holds, in each
+/// theme.
+async fn pictures_in_both_themes(tab: &Tab, name: &str, click: Option<&str>, ready: &str) {
+    let pictures = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    std::fs::create_dir_all(&pictures).expect("a folder for the pictures");
+    for (theme, choice, class) in [("light", "Default", "default"), ("dark", "Dark", "dark")] {
+        choose(tab, "theme", choice).await;
+        tab.wait_for(&format!(
+            "document.documentElement.classList.contains('antilia-theme-{class}')"
+        ))
+        .await;
+        started(tab).await;
+        if let Some(selector) = click {
+            tab.click(selector).await;
+        }
+        tab.wait_for(ready).await;
+        let metrics = |height: i64, scale: f64| SetDeviceMetricsOverrideParams::new(1024, height, scale, false);
+        tab.page()
+            .execute(metrics(768, 1.0))
+            .await
+            .expect("the page 1024 px wide");
+        let height: i64 = tab.eval("document.documentElement.scrollHeight").await;
+        tab.page()
+            .execute(metrics(height, 2.0))
+            .await
+            .expect("the page as high as it is");
+        tab.wait_for(ready).await;
+        let picture = tab
+            .page()
+            .screenshot(ScreenshotParams::builder().build())
+            .await
+            .expect("a picture of the page");
+        std::fs::write(pictures.join(format!("{name}-{theme}.png")), picture).expect("the picture saved");
+        tab.page()
+            .execute(ClearDeviceMetricsOverrideParams::default())
+            .await
+            .expect("the page as the window is");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_button_clicked_is_told_and_a_disabled_one_tells_nothing() {
+    let (_server, browser, tab) = page("/buttons").await;
+    tab.click(&by_path("matrix:variants:danger:cells:large:icon")).await;
+    tab.wait_for("byPath('clicked').textContent === 'Clicked: Danger · Large · Delete'")
+        .await;
+    tab.click(&by_path("matrix:variants:ghost:cells:small:text")).await;
+    tab.wait_for("byPath('clicked').textContent === 'Clicked: Ghost · Small · Settings'")
+        .await;
+    assert!(
+        tab.eval::<bool>("byPath('disabled:each:primary:button').disabled")
+            .await,
+        "the disabled button is disabled"
+    );
+
+    pictures_in_both_themes(
+        &tab,
+        "buttons",
+        None,
+        "byPath('clicked').textContent.startsWith('Clicked')",
+    )
+    .await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_progress_bar_advances_by_the_servers_pushes_pauses_and_resets() {
+    let (_server, browser, tab) = page("/progress-bar").await;
+    let value = "byPath('bar').querySelector('progress').value";
+    tab.wait_for("document.documentElement.hasAttribute('data-bails-connected')")
+        .await;
+    assert_eq!(tab.eval::<f64>(value).await, 0.0);
+    tab.click(&by_path("toggle")).await;
+    tab.wait_for(&format!("{value} >= 15 && byPath('toggle').textContent === 'Pause'"))
+        .await;
+    tab.click(&by_path("toggle")).await;
+    tab.wait_for(&format!("byPath('toggle').textContent === 'Start' && {IDLE}"))
+        .await;
+    let paused: f64 = tab.eval(value).await;
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    assert_eq!(tab.eval::<f64>(value).await, paused, "a paused bar stays");
+    assert_eq!(
+        tab.eval::<f64>("byPath('still').querySelector('progress').value").await,
+        paused,
+        "the still bar follows"
+    );
+    assert!(
+        !tab.eval::<bool>("byPath('unknown').querySelector('progress').hasAttribute('value')")
+            .await,
+        "the bar of unknown progress has no value"
+    );
+
+    pictures_in_both_themes(
+        &tab,
+        "progress-bar",
+        None,
+        &format!("byPath('bar').querySelector('progress').value === {paused}"),
+    )
+    .await;
+
+    tab.click(&by_path("reset")).await;
+    tab.wait_for(&format!("{value} === 0")).await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_popover_opens_where_asked_closes_by_escape_and_renames_the_project() {
+    let (_server, browser, tab) = page("/popovers").await;
+    let open = |path: &str| {
+        format!(
+            "(() => {{ const bubble = byPath({path:?})?.querySelector(':scope > .antilia-popover'); \
+             return bubble != null && bubble.matches(':popover-open') && bubble.hasAttribute('data-side') && \
+             bubble.getAnimations().length === 0; }})()"
+        )
+    };
+    tab.click(&by_path("placements:right-bottom:button")).await;
+    tab.wait_for(&open("placed")).await;
+    tab.wait_for("byPath('placed').textContent.includes('Opened right bottom')")
+        .await;
+    tab.press("Escape").await;
+    tab.wait_for(&format!("!{}", open("placed"))).await;
+
+    tab.click(&by_path("ask")).await;
+    tab.wait_for(&open("status")).await;
+    tab.wait_for("byPath('status:opened').textContent === 'Once'").await;
+    tab.press("Escape").await;
+    tab.wait_for(&format!("!{}", open("status"))).await;
+
+    tab.click(&by_path("rename_open")).await;
+    tab.wait_for(&open("rename")).await;
+    tab.run("byPath('rename:rename_form:name').value = 'Rails'").await;
+    tab.click(&by_path("rename:rename_form:save")).await;
+    tab.wait_for(&format!(
+        "byPath('project').textContent === 'Rails' && !{}",
+        open("rename")
+    ))
+    .await;
+
+    let bottom = by_path("placements:bottom-center:button");
+    pictures_in_both_themes(&tab, "popovers", Some(&bottom), &open("placed")).await;
+    assert!(browser.take_violations().is_empty());
+}

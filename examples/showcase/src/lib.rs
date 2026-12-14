@@ -4,6 +4,7 @@ mod address_book;
 mod autocomplete;
 mod bean_grid;
 mod breadcrumbs;
+mod buttons;
 pub mod catalog;
 mod code_editor;
 mod code_samples;
@@ -34,8 +35,10 @@ mod notifications;
 mod palette;
 mod panels;
 mod partial_updates;
+mod popovers;
 pub mod product;
 pub mod progress;
+mod progress_bar;
 mod report;
 mod resizable;
 mod resumable_upload;
@@ -76,6 +79,7 @@ pub use address_book::AddressBookPage;
 pub use autocomplete::AutocompletePage;
 pub use bean_grid::BeanGridPage;
 pub use breadcrumbs::{BreadcrumbsPage, SitePath};
+pub use buttons::ButtonsPage;
 pub use code_editor::{CodeEditorPage, KeptNotes, KeptSample, KeptSamples, KeptSettings};
 pub use crud::CrudPage;
 pub use date_picker::DatePickerPage;
@@ -98,6 +102,8 @@ pub use notifications::NotificationsPage;
 pub use palette::PalettePage;
 pub use panels::PanelsPage;
 pub use partial_updates::PartialUpdatesPage;
+pub use popovers::PopoversPage;
+pub use progress_bar::ProgressBarPage;
 pub use resizable::{KeptSizes, ResizablePage};
 pub use resumable_upload::ResumableUploadPage;
 pub use rich_text_editor::{KeptArticle, RichTextEditorPage};
@@ -281,6 +287,18 @@ pub fn texts() -> Texts {
         .add_template("labels", "de", include_str!("../texts/de/labels.ftl"))
         .add_template("labels", "es", include_str!("../texts/es/labels.ftl"))
         .add_template("labels", "fr", include_str!("../texts/fr/labels.ftl"))
+        .add_template("buttons", "en", include_str!("../texts/en/buttons.ftl"))
+        .add_template("buttons", "de", include_str!("../texts/de/buttons.ftl"))
+        .add_template("buttons", "es", include_str!("../texts/es/buttons.ftl"))
+        .add_template("buttons", "fr", include_str!("../texts/fr/buttons.ftl"))
+        .add_template("progress_bar", "en", include_str!("../texts/en/progress_bar.ftl"))
+        .add_template("progress_bar", "de", include_str!("../texts/de/progress_bar.ftl"))
+        .add_template("progress_bar", "es", include_str!("../texts/es/progress_bar.ftl"))
+        .add_template("progress_bar", "fr", include_str!("../texts/fr/progress_bar.ftl"))
+        .add_template("popovers", "en", include_str!("../texts/en/popovers.ftl"))
+        .add_template("popovers", "de", include_str!("../texts/de/popovers.ftl"))
+        .add_template("popovers", "es", include_str!("../texts/es/popovers.ftl"))
+        .add_template("popovers", "fr", include_str!("../texts/fr/popovers.ftl"))
         .add_template("links", "en", include_str!("../texts/en/links.ftl"))
         .add_template("links", "de", include_str!("../texts/de/links.ftl"))
         .add_template("links", "es", include_str!("../texts/es/links.ftl"))
@@ -422,6 +440,9 @@ fn builder_of(mode: Mode, folder: &Path, products: Products) -> AppBuilder {
         .rich_text_files(rich_text_files::files_of())
         .mount::<DatePickerPage>("/date-picker")
         .mount::<LabelsPage>("/labels")
+        .mount::<ButtonsPage>("/buttons")
+        .mount::<ProgressBarPage>("/progress-bar")
+        .mount::<PopoversPage>("/popovers")
         .mount::<LinksPage>("/links")
         .mount::<FormsPage>("/forms")
         .mount::<ValidationPage>("/validation")

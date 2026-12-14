@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head>
+<link rel="stylesheet" bails:asset="css/PopoversPage.css">
+</bails:head>
+</head>
+<body>
+<bails:extend layout="demo.html">
+<div class="popovers-demo">
+<section>
+<h3><bails:message key="popovers-placements-title">Where it opens</bails:message></h3>
+<p class="popovers-demo__text"><bails:message key="popovers-placements-text">Each button opens a popover on its side of the target.</bails:message></p>
+<form bails:id="controls" class="popovers-demo__controls">
+<label class="popovers-demo__control"><bails:message key="popovers-design">Design</bails:message> <select bails:id="design"></select></label>
+<label class="popovers-demo__control"><bails:message key="popovers-variant">Variant</bails:message> <select bails:id="variant"></select></label>
+</form>
+<div class="popovers-demo__compass">
+<div class="popovers-demo__target" aria-hidden="true"></div>
+<bails:container bails:id="placements"><button bails:id="button">Top left</button></bails:container>
+</div>
+</section>
+<section>
+<h3><bails:message key="popovers-rich-title">Components in a popover</bails:message></h3>
+<div class="popovers-demo__rich">
+<button bails:id="ask">Ask the server</button>
+<p class="popovers-demo__project"><bails:message key="popovers-project">Project</bails:message> <strong bails:id="project">Bails</strong> <button bails:id="rename_open">Rename the project</button></p>
+</div>
+</section>
+<section>
+<h3><bails:message key="popovers-fields-title">Help on the fields of a form</bails:message></h3>
+<div class="popovers-demo__fields">
+<div class="popovers-demo__field" bails:id="fields">
+<div class="popovers-demo__label"><label bails:id="label">User name</label><button bails:id="help_button">Help</button></div>
+<input type="text" class="popovers-demo__input" bails:id="input">
+</div>
+</div>
+</section>
+</div>
+<div bails:id="placed"></div>
+<div bails:id="status"><p><bails:message key="popovers-status-text">Rendered just now, as the popover opened:</bails:message></p><dl class="popovers-demo__facts">
+<dt><bails:message key="popovers-fact-time">Time</bails:message></dt><dd bails:id="time">12:00:00</dd>
+<dt><bails:message key="popovers-fact-version">Bails</bails:message></dt><dd bails:id="version">0.1.0</dd>
+<dt><bails:message key="popovers-fact-language">Language</bails:message></dt><dd bails:id="language">en</dd>
+<dt><bails:message key="popovers-fact-opened">Opened</bails:message></dt><dd bails:id="opened">Once</dd>
+</dl></div>
+<div bails:id="rename"><form bails:id="rename_form" class="popovers-demo__rename">
+<label class="popovers-demo__rename-field"><bails:message key="popovers-name">Name</bails:message> <input type="text" class="popovers-demo__input" bails:id="name"></label>
+<p class="popovers-demo__error" role="alert" bails:id="name_missing"></p>
+<div class="popovers-demo__actions"><button type="submit" class="ant-button ant-button--primary ant-button--small" bails:id="save"><bails:message key="popovers-save">Save</bails:message></button><button class="ant-button ant-button--ghost ant-button--small" bails:id="cancel"><bails:message key="popovers-cancel">Cancel</bails:message></button></div>
+</form></div>
+<div bails:id="help"></div>
+</bails:extend>
+</body>
+</html>

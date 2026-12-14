@@ -1,0 +1,16 @@
+page-title = Popovers · Bails Widgets (BW)
+popovers-placements-title = Dónde se abre
+popovers-placements-text = Cada botón abre un popover en su lado del objetivo: desde un borde, centrado o desde el otro borde; el del centro se abre donde hay más sitio.
+popovers-design = Diseño
+popovers-variant = Variante
+popovers-rich-title = Componentes en un popover
+popovers-project = Proyecto
+popovers-fields-title = Ayuda en los campos de un formulario
+popovers-status-text = Dibujado justo ahora, al abrirse el popover:
+popovers-fact-time = Hora
+popovers-fact-version = Bails
+popovers-fact-language = Idioma
+popovers-fact-opened = Abierto
+popovers-name = Nombre
+popovers-save = Guardar
+popovers-cancel = Cancelar

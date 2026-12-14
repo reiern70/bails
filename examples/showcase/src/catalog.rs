@@ -136,19 +136,19 @@ pub const DEMOS: [Demo; 41] = [
     shown("tree", Category::Data, "/tree", "tree.rs"),
     shown("tree-grid", Category::Data, "/tree-grid", "tree_grid.rs"),
     scripted("master-detail", Category::Data, "/master-detail", "master_detail.rs"),
-    coming("progress-bar", Category::Feedback, 401),
+    scripted("progress-bar", Category::Feedback, "/progress-bar", "progress_bar.rs"),
     scripted(
         "notifications",
         Category::Feedback,
         "/notifications",
         "notifications.rs",
     ),
-    coming("popovers", Category::Feedback, 402),
+    scripted("popovers", Category::Feedback, "/popovers", "popovers.rs"),
     shown("dropdown", Category::Forms, "/dropdown", "dropdown.rs"),
     scripted("autocomplete", Category::Forms, "/autocomplete", "autocomplete.rs"),
     shown("palette", Category::Forms, "/palette", "palette.rs"),
     shown("date-picker", Category::Forms, "/date-picker", "date_picker.rs"),
-    coming("buttons", Category::Forms, 404),
+    scripted("buttons", Category::Forms, "/buttons", "buttons.rs"),
     shown("downloads", Category::Forms, "/downloads", "downloads.rs"),
     shown("upload", Category::Forms, "/upload", "upload.rs"),
     scripted(
@@ -230,7 +230,9 @@ impl Demo {
             "tree" => 3,
             "tree-grid" => 3,
             "master-detail" => 2,
+            "progress-bar" => 2,
             "notifications" => 3,
+            "popovers" => 3,
             "modal-dialog" => 3,
             "double-submit" => 3,
             "scrollbar" => 2,
@@ -252,6 +254,7 @@ impl Demo {
             "autocomplete" => 3,
             "palette" => 4,
             "date-picker" => 2,
+            "buttons" => 3,
             "labels" => 2,
             "links" => 2,
             "forms" => 2,
@@ -376,14 +379,22 @@ mod tests {
         assert_eq!(tree.next(), Some(tree_grid));
         assert_eq!(tree_grid.previous(), Some(tree));
         assert_eq!(tree_grid.next(), Some(master_detail));
-        assert_eq!(master_detail.next(), Some(notifications));
-        assert_eq!(notifications.previous(), Some(master_detail));
-        assert_eq!(notifications.next(), Some(dropdown));
-        assert_eq!(dropdown.previous(), Some(notifications));
+        let progress_bar = Demo::of("progress-bar").unwrap();
+        let popovers = Demo::of("popovers").unwrap();
+        assert_eq!(master_detail.next(), Some(progress_bar));
+        assert_eq!(progress_bar.previous(), Some(master_detail));
+        assert_eq!(progress_bar.next(), Some(notifications));
+        assert_eq!(notifications.previous(), Some(progress_bar));
+        assert_eq!(notifications.next(), Some(popovers));
+        assert_eq!(popovers.next(), Some(dropdown));
+        assert_eq!(dropdown.previous(), Some(popovers));
         assert_eq!(dropdown.next(), Some(autocomplete));
         assert_eq!(autocomplete.next(), Some(palette));
         assert_eq!(palette.next(), Some(date_picker));
         assert_eq!(date_picker.previous(), Some(palette));
+        let buttons = Demo::of("buttons").unwrap();
+        assert_eq!(date_picker.next(), Some(buttons));
+        assert_eq!(buttons.next(), Demo::of("downloads"));
         let desktop = Demo::of("desktop").unwrap();
         assert_eq!(modal_dialog.next(), Some(desktop));
         assert_eq!(desktop.next(), Some(theme_editor));
@@ -399,8 +410,8 @@ mod tests {
             Some("https://github.com/reiern70/bails/blob/main/examples/showcase/src/dropdown.rs")
         );
         assert_eq!(
-            Demo::of("progress-bar").unwrap().issue_url().as_deref(),
-            Some("https://github.com/reiern70/bails/issues/401")
+            Demo::of("ckeditor").unwrap().issue_url().as_deref(),
+            Some("https://github.com/reiern70/bails/issues/423")
         );
     }
 }
