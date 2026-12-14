@@ -24,6 +24,7 @@ use crate::configure::Configure;
 use crate::form::FormPart;
 use crate::format::{Date, DateTime, Number};
 use crate::html::escape_owned;
+use crate::load::{Loader, Loads};
 use crate::path::key_search;
 use crate::push::{DATA_FIELD, PUSH_ATTRIBUTE, PUSH_EVENT, TOPIC_FIELD, Topic};
 use crate::{
@@ -637,6 +638,12 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         Decorated::new(self).on_configure(configure)
     }
 
+    /// Loads what `loader` loads, for each request it renders in, before the render (#769): read it with a
+    /// [`Load`](crate::load::Load) model.
+    fn loads(self, loader: impl Loader<S>) -> Decorated<S, Self> {
+        Decorated::new(self).loads(loader)
+    }
+
     /// Shown, disabled or hidden as the application's [access rule](crate::access::AccessRule::component) answers for
     /// `need` (#160), besides what shows it already: a role of the application's, say. Hidden or disabled, it refuses
     /// its events and its resources, as with [`visible_when`](Self::visible_when) and
@@ -1118,6 +1125,7 @@ pub struct Decorated<S, C> {
     visible: Option<Box<dyn Model<S, Value = bool>>>,
     enabled: Option<Box<dyn Model<S, Value = bool>>>,
     configures: Vec<Box<ConfigureFn<S>>>,
+    loaders: Vec<Box<LoadersFn<S>>>,
     /// What it needs of the access rule (#160).
     needs: Vec<Box<dyn Needed>>,
     placeholder: bool,
@@ -1142,6 +1150,9 @@ pub struct Decorated<S, C> {
 
 /// What [`ComponentExt::on_configure`] runs.
 type ConfigureFn<S> = dyn Fn(&S, &mut Configure) + Send + Sync;
+
+/// What [`ComponentExt::loads`] declares.
+type LoadersFn<S> = dyn Fn(&S, &mut Loads<'_>) + Send + Sync;
 
 /// What [`ComponentExt::on_download_failed`] runs when a download failed.
 type FailedHandler<S> = dyn Fn(&mut S, &mut EventContext<'_>, &DownloadFailure) + Send + Sync;
@@ -1192,6 +1203,7 @@ impl<S, C> Decorated<S, C> {
             visible: None,
             enabled: None,
             configures: Vec::new(),
+            loaders: Vec::new(),
             needs: Vec::new(),
             placeholder: false,
             markup_id: false,
@@ -1222,6 +1234,14 @@ impl<S, C> Decorated<S, C> {
     /// Runs `configure` in its configure step, after those given before: see [`ComponentExt::on_configure`].
     pub fn on_configure(mut self, configure: impl Fn(&S, &mut Configure) + Send + Sync + 'static) -> Self {
         self.configures.push(Box::new(configure));
+        self
+    }
+
+    /// Loads what `loader` loads for each request it renders in, besides the loaders given before (#769).
+    pub fn loads(mut self, loader: impl Loader<S>) -> Self {
+        self.loaders.push(Box::new(move |state: &S, loads: &mut Loads<'_>| {
+            loads.load(&loader, state)
+        }));
         self
     }
 
@@ -1726,6 +1746,13 @@ impl<S: Send, C: Component<S>> Component<S> for Decorated<S, C> {
         self.inner.configure(state, configure);
         for own in &self.configures {
             own(state, configure);
+        }
+    }
+
+    fn loaders(&self, state: &S, loads: &mut Loads<'_>) {
+        self.inner.loaders(state, loads);
+        for own in &self.loaders {
+            own(state, loads);
         }
     }
 

@@ -389,6 +389,10 @@ impl<S, D, C: Component<S>> Component<Loaded<S, D>> for InState<C> {
         self.0.configure(&page.state, configure);
     }
 
+    fn loaders(&self, page: &Loaded<S, D>, loads: &mut crate::load::Loads<'_>) {
+        self.0.loaders(&page.state, loads);
+    }
+
     fn placeholder(&self) -> bool {
         self.0.placeholder()
     }
@@ -561,6 +565,10 @@ impl<S> Component<S> for Held<'_, S> {
 
     fn configure(&self, state: &S, configure: &mut crate::configure::Configure) {
         self.0.component().configure(state, configure);
+    }
+
+    fn loaders(&self, state: &S, loads: &mut crate::load::Loads<'_>) {
+        self.0.component().loaders(state, loads);
     }
 
     fn placeholder(&self) -> bool {

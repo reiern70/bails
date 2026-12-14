@@ -479,6 +479,10 @@ where
         self.field.is_enabled(state)
     }
 
+    fn loaders(&self, state: &S, loads: &mut bails::load::Loads<'_>) {
+        self.field.loaders(state, loads);
+    }
+
     fn configure(&self, state: &S, configure: &mut bails::configure::Configure) {
         self.field.configure(state, configure);
     }

@@ -309,6 +309,10 @@ where
         self.inner.is_enabled(state)
     }
 
+    fn loaders(&self, state: &S, loads: &mut bails::load::Loads<'_>) {
+        self.inner.loaders(state, loads);
+    }
+
     fn configure(&self, state: &S, configure: &mut bails::configure::Configure) {
         self.inner.configure(state, configure);
     }
