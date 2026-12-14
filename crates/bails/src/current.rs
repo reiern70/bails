@@ -94,6 +94,7 @@ pub(crate) struct Scope {
     pub(crate) answering: Option<Answering>,
     /// What the access rule answered for its components' needs (#160), kept for the request alone.
     answers: Answers,
+    configured: crate::configure::Configured,
     /// The style of the session's pages when the request started (#245).
     style: Option<crate::Style>,
 }
@@ -110,6 +111,7 @@ impl Scope {
             exchange,
             answering,
             answers: Answers::default(),
+            configured: crate::configure::Configured::default(),
             style,
         })
     }
@@ -117,6 +119,10 @@ impl Scope {
     /// What the access rule answered for the request's components' needs (#160).
     pub(crate) fn answers(&self) -> &Answers {
         &self.answers
+    }
+
+    pub(crate) fn configured(&self) -> &crate::configure::Configured {
+        &self.configured
     }
 
     /// The application, and what its access rule reads of the request (#160).

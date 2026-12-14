@@ -1625,6 +1625,10 @@ impl<S> Component<S> for Slot<'_, S> {
         self.placed.content.component().is_enabled(state)
     }
 
+    fn configure(&self, state: &S, configure: &mut bails::configure::Configure) {
+        self.placed.content.component().configure(state, configure);
+    }
+
     /// The content carries the path's id, so that its window can be updated by Ajax.
     fn has_markup_id(&self) -> bool {
         true

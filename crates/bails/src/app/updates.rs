@@ -357,7 +357,7 @@ fn focus<S>(root: &dyn Component<S>, state: &S, target: &Target, mode: Mode) -> 
     let mut problem = None;
     walk(root, state, target, false, false, &mut |reached| {
         if let Reached::Leaf(leaf) = reached
-            && leaf.component.is_visible(state)
+            && crate::configure::visible(leaf.component, path.as_str(), state)
         {
             let own = leaf
                 .markup
@@ -512,11 +512,12 @@ impl<S> Way<'_, S> {
         here: &[&str],
         found: &mut dyn FnMut(Reached<'_, S>) -> Result<()>,
     ) -> Result<()> {
-        if !component.is_visible(self.state) {
+        let depth = self.path.depth() - here.len();
+        let configured = crate::configure::configured(component, self.path.prefix(depth), self.state);
+        if !configured.is_visible() {
             return found(Reached::Nowhere);
         }
-        self.enabled = self.enabled && component.is_enabled(self.state);
-        let depth = self.path.depth() - here.len();
+        self.enabled = self.enabled && configured.is_enabled();
         if let Some(given) = &mut self.given {
             component.provide(self.state, &mut Given::new(given, depth));
         }
@@ -566,7 +567,7 @@ impl<S> Way<'_, S> {
                     given: self.given.unwrap_or_default(),
                 }));
             }
-            if !shows(component, markup, enclosure, self.state) {
+            if !shows(component, self.path.prefix(depth), markup, enclosure, self.state) {
                 return found(Reached::Nowhere);
             }
         }

@@ -398,6 +398,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             tell::<P>(app, route, exchange, opened, &page.state, |listener, info| {
                 listener.loaded(info)
             });
+            crate::configure::forget();
             let root = P::build(&page);
             let segments: Vec<&str> = target.segments().collect();
             // An event refused here, for a target that is not there, is hidden or is disabled, spends nothing (#176).
@@ -467,6 +468,8 @@ impl<P: DataPage> PageHandler for PageType<P> {
             if let Some(error) = cx.take_failure() {
                 return Err(error);
             }
+            // The handler may have changed what the components' configure steps hang on (#765).
+            crate::configure::forget();
             // What the handler announced, its listeners hear (#185).
             crate::announce::deliver(root.as_ref(), &mut page, &mut cx, &app.hears)?;
             if let Some(error) = cx.take_failure() {
@@ -636,6 +639,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 listener.on_before_respond(&mut listened);
             }
             let wanted = listened.take_wanted()?;
+            crate::configure::forget();
             let root = P::build(&page);
             let pushed = PushPage::of::<P>(route, &page.state)?;
             let urls = PageUrls::new(&base, token.as_str(), &exchange.session, key.instance, pushed)?;
@@ -732,6 +736,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 let heard = EventInfo::new(&target, name, true);
                 ask_pages(&app.page_listeners, |listener| listener.handling(&info, &heard))?;
             }
+            crate::configure::forget();
             let root = P::build(&page);
             let segments: Vec<&str> = target.segments().collect();
             let mut cx = ResourceContext::new(
@@ -853,7 +858,8 @@ fn dispatch<'a, S: Send + Sync>(
     state: &'a mut S,
     cx: &'a mut EventContext<'_>,
 ) -> BoxFuture<'a, Result<()>> {
-    if !component.is_visible(state) || !component.is_enabled(state) {
+    let here = path.prefix(path.depth() - rest.len());
+    if !crate::configure::usable(component, here, state) {
         let error = Error::new(
             ErrorKind::Forbidden,
             format!("the component at `{path}`, or one of its parents, is hidden or disabled"),
@@ -878,7 +884,7 @@ fn dispatch<'a, S: Send + Sync>(
             _ => component.on_event(event, state, cx),
         },
         Some((id, rest)) => match component.child(markup, state, id) {
-            Some(child) if !shown(component, markup, child.markup(), state) => {
+            Some(child) if !shown(component, here, markup, child.markup(), state) => {
                 Box::pin(ready(Err(hidden_enclosure(path))))
             }
             Some(child) => {
@@ -907,7 +913,8 @@ fn locate<S: Send + Sync>(
     rest: &[&str],
     state: &S,
 ) -> Result<()> {
-    if !component.is_visible(state) || !component.is_enabled(state) {
+    let here = path.prefix(path.depth() - rest.len());
+    if !crate::configure::usable(component, here, state) {
         return Err(Error::new(
             ErrorKind::Forbidden,
             format!("the component at `{path}`, or one of its parents, is hidden or disabled"),
@@ -916,7 +923,7 @@ fn locate<S: Send + Sync>(
     match rest.split_first() {
         None => Ok(()),
         Some((id, rest)) => match component.child(markup, state, id) {
-            Some(child) if !shown(component, markup, child.markup(), state) => Err(hidden_enclosure(path)),
+            Some(child) if !shown(component, here, markup, child.markup(), state) => Err(hidden_enclosure(path)),
             Some(child) => locate(child.component(), child.markup(), path, rest, state),
             None => Err(Error::new(ErrorKind::NotFound, format!("no component at `{path}`"))),
         },
@@ -1028,7 +1035,8 @@ fn dispatch_resource<'a, S: Send + Sync>(
     state: &'a mut S,
     cx: &'a mut ResourceContext<'_>,
 ) -> BoxFuture<'a, Result<Answer>> {
-    if !component.is_visible(state) || !component.is_enabled(state) {
+    let here = path.prefix(path.depth() - rest.len());
+    if !crate::configure::usable(component, here, state) {
         let error = Error::new(
             ErrorKind::Forbidden,
             format!("the component at `{path}`, or one of its parents, is hidden or disabled"),
@@ -1051,7 +1059,7 @@ fn dispatch_resource<'a, S: Send + Sync>(
             component.on_resource(name, &params, state, cx).await
         }),
         Some((id, rest)) => match component.child(markup, state, id) {
-            Some(child) if !shown(component, markup, child.markup(), state) => {
+            Some(child) if !shown(component, here, markup, child.markup(), state) => {
                 Box::pin(ready(Err(hidden_enclosure(path))))
             }
             Some(child) => {
@@ -1430,6 +1438,7 @@ fn render<P: DataPage>(
     tell::<P>(app, route, exchange, at, &page.state, |listener, info| {
         listener.render_started(info, Rendered::Page);
     });
+    crate::configure::forget();
     let root = P::build(page);
     let base = base_url::<P>(app, route, exchange, &page.state)?;
     let urls = PageUrls::new(

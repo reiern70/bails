@@ -154,6 +154,7 @@ pub mod body;
 pub mod client_info;
 pub mod component;
 pub mod components;
+pub mod configure;
 pub mod cookie;
 pub mod current;
 pub mod data;

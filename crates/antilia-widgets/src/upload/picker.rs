@@ -479,6 +479,10 @@ where
         self.field.is_enabled(state)
     }
 
+    fn configure(&self, state: &S, configure: &mut bails::configure::Configure) {
+        self.field.configure(state, configure);
+    }
+
     fn has_markup_id(&self) -> bool {
         true
     }

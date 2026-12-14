@@ -68,6 +68,11 @@ pub trait Component<S>: Send + Sync {
         true
     }
 
+    /// The configure step (#765), once per component per request tree, after `is_visible` and `is_enabled`.
+    fn configure(&self, state: &S, configure: &mut crate::configure::Configure) {
+        let _ = (state, configure);
+    }
+
     /// Whether the component, while invisible, renders a placeholder with its id, so an Ajax update can show it later
     /// (#10).
     fn placeholder(&self) -> bool {
@@ -429,6 +434,10 @@ where
         self.inner.is_enabled(state)
     }
 
+    fn configure(&self, state: &S, configure: &mut crate::configure::Configure) {
+        self.inner.configure(state, configure);
+    }
+
     fn placeholder(&self) -> bool {
         self.inner.placeholder()
     }
@@ -524,6 +533,10 @@ impl<S> Component<S> for Box<dyn Component<S> + '_> {
 
     fn is_enabled(&self, state: &S) -> bool {
         (**self).is_enabled(state)
+    }
+
+    fn configure(&self, state: &S, configure: &mut crate::configure::Configure) {
+        (**self).configure(state, configure);
     }
 
     fn placeholder(&self) -> bool {
@@ -622,13 +635,19 @@ pub fn for_each_child_of<S>(
 ///
 /// An item of a repeater renders into its repeater's own markup, which sits in the enclosures the repeater does: they
 /// show, since the repeater does.
-pub(crate) fn shown<S>(parent: &dyn Component<S>, parent_markup: &Markup, child: &Markup, state: &S) -> bool {
+pub(crate) fn shown<S>(
+    parent: &dyn Component<S>,
+    parent_path: &str,
+    parent_markup: &Markup,
+    child: &Markup,
+    state: &S,
+) -> bool {
     if std::ptr::eq(parent_markup, child) {
         return true;
     }
     let mut enclosure = child.enclosure();
     while let Some(around) = enclosure {
-        if !shows(parent, parent_markup, around, state) {
+        if !shows(parent, parent_path, parent_markup, around, state) {
             return false;
         }
         enclosure = around.outer();
@@ -638,27 +657,48 @@ pub(crate) fn shown<S>(parent: &dyn Component<S>, parent_markup: &Markup, child:
 
 /// Whether `enclosure`, at the level of `parent`, whose markup is `markup`, shows: its child is there and visible, and
 /// so is every component on the way to it (#158).
-pub(crate) fn shows<S>(parent: &dyn Component<S>, markup: &Markup, enclosure: &Enclosure, state: &S) -> bool {
+pub(crate) fn shows<S>(
+    parent: &dyn Component<S>,
+    parent_path: &str,
+    markup: &Markup,
+    enclosure: &Enclosure,
+    state: &S,
+) -> bool {
     let Some((first, rest)) = enclosure.child().split_first() else {
         return false;
     };
     parent
         .child(markup, state, first)
-        .and_then(|child| path_shows(child, rest, state))
+        .and_then(|child| path_shows(None, child, &below(parent_path, first), rest, state))
         .unwrap_or(false)
+}
+
+/// The path of the child `id` of the component at `parent`, as text.
+pub(crate) fn below(parent: &str, id: &str) -> String {
+    if parent.is_empty() {
+        id.to_owned()
+    } else {
+        format!("{parent}{}{id}", ComponentPath::SEPARATOR)
+    }
 }
 
 /// Whether `child` is visible, and the components at `rest` below it; `None` when one of them is not there, below
 /// components that are visible.
-fn path_shows<S>(child: Child<'_, S>, rest: &[&str], state: &S) -> Option<bool> {
-    if !child.component().is_visible(state) {
+fn path_shows<S>(
+    local: Option<&std::cell::RefCell<crate::configure::Local>>,
+    child: Child<'_, S>,
+    path: &str,
+    rest: &[&str],
+    state: &S,
+) -> Option<bool> {
+    if !crate::configure::configured_in(local, child.component(), path, state).is_visible() {
         return Some(false);
     }
     match rest.split_first() {
         None => Some(true),
         Some((id, rest)) => {
             let next = child.component().child(child.markup(), state, id)?;
-            path_shows(next, rest, state)
+            path_shows(local, next, &below(path, id), rest, state)
         }
     }
 }
@@ -816,6 +856,8 @@ pub trait EventUrls: Send + Sync {
 /// Later issues add what they need, each through a pull request of its own.
 pub struct RenderContext<'r> {
     path: ComponentPath,
+    /// The configure answers of a render outside a request (#765).
+    configured: std::cell::RefCell<crate::configure::Local>,
     mode: Mode,
     urls: &'r dyn EventUrls,
     out: HtmlWriter,
@@ -969,6 +1011,7 @@ impl<'r> RenderContext<'r> {
             component: "",
             refused: None,
             enclosed: Vec::new(),
+            configured: Default::default(),
             given: Gifts::new(),
             html: None,
             veil: None,
@@ -1173,6 +1216,11 @@ impl<'r> RenderContext<'r> {
         // The templates' structs give their forms in the page's language while it renders (#245).
         let _chosen = crate::markup::choosing(self.locale(), self.style());
         self.head.set_locale(self.locale().clone(), self.style().cloned());
+        let configured = crate::configure::configured_in(Some(&self.configured), root, self.path.as_str(), state);
+        if !configured.is_visible() {
+            return Ok(());
+        }
+        self.enabled = self.enabled && configured.is_enabled();
         root.head(state, &mut self.head)?;
         let around = self.given.len();
         root.provide(state, &mut Given::new(&mut self.given, 0));
@@ -1561,7 +1609,8 @@ impl<'r> RenderContext<'r> {
         let address = address(markup);
         self.scope.push(address == self.markup);
         let parent = std::mem::replace(&mut self.markup, address);
-        let visible = (!self.enclosed.is_empty() && self.enclosed.contains(&self.path)) || component.is_visible(state);
+        let configured = crate::configure::configured_in(Some(&self.configured), component, self.path.as_str(), state);
+        let visible = (!self.enclosed.is_empty() && self.enclosed.contains(&self.path)) || configured.is_visible();
         let wanted =
             component.has_markup_id() || matches!(component.form_part(), Some(FormPart::Form(_) | FormPart::Field(_)));
         let result = if visible {
@@ -1572,7 +1621,7 @@ impl<'r> RenderContext<'r> {
             );
             self.tag_written = false;
             let enabled = self.enabled;
-            self.enabled = enabled && component.is_enabled(state);
+            self.enabled = enabled && configured.is_enabled();
             if let Some(FormPart::Button(_)) = component.form_part()
                 && let Some(action) = self.inner_form_action()
             {
@@ -1932,7 +1981,15 @@ impl<'r> RenderContext<'r> {
         let (first, rest) = enclosure.child().split_first().ok_or_else(missing)?;
         let markup = enclosure.find(first).ok_or_else(missing)?;
         let component = children.get(first).ok_or_else(missing)?;
-        path_shows(Child::borrowed(component, markup), rest, state).ok_or_else(missing)
+        let path = below(self.path.as_str(), first);
+        path_shows(
+            Some(&self.configured),
+            Child::borrowed(component, markup),
+            &path,
+            rest,
+            state,
+        )
+        .ok_or_else(missing)
     }
 
     /// The `id` of the element of `enclosure`: the template's, when it wrote one, else the markup id of its child's
@@ -2004,7 +2061,7 @@ impl<'r> RenderContext<'r> {
     ) -> Result<(String, String, Vec<HeadItem>)> {
         let mut held = Held::default();
         held.collect(enclosure.body(), holder, markup, state);
-        let shows = shows(holder, markup, enclosure, state);
+        let shows = shows(holder, self.path.as_str(), markup, enclosure, state);
         let id = self
             .render_enclosure(enclosure, &held, state, Some(shows))?
             .ok_or_else(|| {
