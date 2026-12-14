@@ -7,7 +7,7 @@ kept=pair.slice(0,key);events+=1;}
 url+=(first?'?':'&')+kept;first=false;}
 return events===1?url:null;}
 const CALL_LISTENERS_ATTRIBUTE='data-bails-call-listeners';const AJAX_ATTRIBUTE='data-bails-ajax';const CHILD_FIELD='bails-child';const TIMER_EVENT='timer';const TIMER_ATTRIBUTE='data-bails-timer';const CLIENT_INFO_EVENT='client-info';const ClientInfoField={timeZone:'time-zone',utcOffset:'utc-offset',language:'language',screenWidth:'screen-width',screenHeight:'screen-height',windowWidth:'window-width',windowHeight:'window-height',pixelRatio:'pixel-ratio',dark:'dark',reducedMotion:'reduced-motion',touch:'touch',};const CLIENT_INFO_LANGUAGES=8;const SHORTEST_TIMER_INTERVAL=100;const PARAM_VALUE_LIMIT=4096;const DYNAMIC_PARAMS_LIMIT=32;function isReservedParam(name){return name.startsWith('bails-')||['e','s','k','r','t','c'].includes(name)||name.includes(LINK_KEY_SEPARATOR);}
-const VEILS_LIMIT=16;const UPLOAD_PROGRESS_ATTRIBUTE='data-bails-upload-progress';const CALLS_META='bails-calls';const PAGE_META='bails-page';const AWAY_META='bails-away';const VEIL_META='bails-veil';const TAB_STATE_META='bails-tab-state';const TAB_FIELD='bails-tab';const BESIDE_FIELD='bails-beside';const PAGE_SUBMIT_ATTRIBUTE='data-bails-page-submit';const WIDGET_ATTRIBUTE='data-bails-widget';const HEAD_ATTRIBUTE='data-bails-head';const DOWNLOAD_PATH='/_bails/download';const DOWNLOAD_COOKIE_PREFIX='bails-download-';const DOWNLOADED_EVENT='downloaded';const DOWNLOAD_FAILED_EVENT='download-failed';const STATUS_FIELD='status';const TEXT_FIELD='text';const FAILURE_TEXT_LIMIT=1024;const PUSH_PATH='/_bails/push';const PUSH_ATTRIBUTE='data-bails-push';const CONNECTED_ATTRIBUTE='data-bails-connected';const PUSH_EVENT='push';const TOPIC_FIELD='topic';const DATA_FIELD='data';const TOKEN_PARAM='t';const LAST_PARAM='last';const MARK_PARAM='mark';const MARK_META='bails-push-mark';const EXPIRY_META='bails-session-expiry';const SESSION_PATH='/_bails/session';const MAX_PUSH_TOKENS=64;const SOCKET_META='bails-socket';const COOKIE_PATH='/_bails/cookie';const COOKIE_FIELD='c';const BASE_META='bails-base';const MAX_BASE_LENGTH=256;function basePath(content){if(content===''){return'';}
+const VEILS_LIMIT=16;const UPLOAD_PROGRESS_ATTRIBUTE='data-bails-upload-progress';const CALLS_META='bails-calls';const PAGE_META='bails-page';const AWAY_META='bails-away';const VEIL_META='bails-veil';const TAB_STATE_META='bails-tab-state';const TAB_FIELD='bails-tab';const BESIDE_FIELD='bails-beside';const PAGE_SUBMIT_ATTRIBUTE='data-bails-page-submit';const WIDGET_ATTRIBUTE='data-bails-widget';const HEAD_ATTRIBUTE='data-bails-head';const DOWNLOAD_PATH='/_bails/download';const DOWNLOAD_COOKIE_PREFIX='bails-download-';const DOWNLOADED_EVENT='downloaded';const DOWNLOAD_FAILED_EVENT='download-failed';const STATUS_FIELD='status';const TEXT_FIELD='text';const FAILURE_TEXT_LIMIT=1024;const PUSH_PATH='/_bails/push';const PUSH_ATTRIBUTE='data-bails-push';const CONNECTED_ATTRIBUTE='data-bails-connected';const PUSH_EVENT='push';const TOPIC_FIELD='topic';const DATA_FIELD='data';const TOKEN_PARAM='t';const LAST_PARAM='last';const MARK_PARAM='mark';const MARK_META='bails-push-mark';const EXPIRY_META='bails-session-expiry';const WARNING_META='bails-session-warning';const SESSION_PATH='/_bails/session';const MAX_PUSH_TOKENS=64;const SOCKET_META='bails-socket';const COOKIE_PATH='/_bails/cookie';const COOKIE_FIELD='c';const BASE_META='bails-base';const MAX_BASE_LENGTH=256;function basePath(content){if(content===''){return'';}
 if(content.length>MAX_BASE_LENGTH||!/^(?:\/[A-Za-z0-9_-]+)+$/.test(content)){return null;}
 return content==='/_bails'||content.startsWith('/_bails/')?null:content;}
 function basePathOf(document){return basePath(document.querySelector(`meta[name="${BASE_META}"]`)?.getAttribute('content')??'');}
@@ -226,17 +226,51 @@ try{receive(JSON.parse(event.newValue));}catch{}};window.addEventListener('stora
 function tabEnvironment(window,open){try{if(window.parent!==window){return null;}
 const storage=window.sessionStorage;if(!storage){return null;}
 return{storage,open:open??((receive)=>openLine(window,receive)),born:window.performance.timeOrigin,random:()=>randomId(window.crypto)};}catch{return null;}}
-const EXPIRY_MARGIN=2_000;const RETRY_WAIT=60_000;const LONGEST_TIMER=2_147_483_647;class SessionWatch{#window;#ask;#go;#timer=null;#asking=null;constructor(window,ask,go){this.#window=window;this.#ask=ask;this.#go=go;}
-arm(url,seconds){this.stop();const wait=Math.min(seconds*1_000+EXPIRY_MARGIN,LONGEST_TIMER);this.#timer=setTimeout(()=>void this.#check(url),wait);}
-stop(){if(this.#timer!==null){clearTimeout(this.#timer);this.#timer=null;}
+const WARNING_CLASS='bails-session-warning';const COUNT_CLASS='bails-session-count';const KEEP_CLASS='bails-session-keep';const WARNING_TOP='2147483647';const MAX_WARNING_TEXT=500;function readWarning(content){if(content===null||content===''){return null;}
+let told;try{told=JSON.parse(content);}catch{return null;}
+if(told===null||typeof told!=='object'){return null;}
+const{seconds,title,message,keep}=told;if(typeof seconds!=='number'||!Number.isInteger(seconds)||seconds<1){return null;}
+const text=(value)=>(typeof value==='string'?value.slice(0,MAX_WARNING_TEXT):'');return{seconds,title:text(title),message:text(message),keep:text(keep)};}
+function warningClock(seconds){const left=Math.max(0,Math.floor(seconds));return`${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;}
+class SessionWarning{#document;#dialog=null;#count=null;#status=null;#button=null;#timer=null;#focused=null;#end=0;#told=-1;constructor(document){this.#document=document;}
+get shown(){return this.#dialog!==null;}
+show(texts,seconds,keep){if(this.#dialog!==null){this.#start(seconds);return;}
+const document=this.#document;const dialog=document.createElement('dialog');dialog.className=WARNING_CLASS;dialog.setAttribute('role','alertdialog');dialog.setAttribute('aria-modal','true');const id=`${WARNING_CLASS}-${Math.random().toString(36).slice(2)}`;const title=document.createElement('h2');title.id=`${id}-title`;title.textContent=texts.title;const message=document.createElement('p');message.id=`${id}-message`;message.textContent=texts.message;dialog.setAttribute('aria-labelledby',title.id);dialog.setAttribute('aria-describedby',message.id);const count=document.createElement('p');count.className=COUNT_CLASS;count.setAttribute('role','timer');count.setAttribute('aria-hidden','true');const status=document.createElement('p');status.setAttribute('role','status');status.setAttribute('aria-live','polite');hideFromEye(status);const button=document.createElement('button');button.type='button';button.className=KEEP_CLASS;button.textContent=texts.keep;button.addEventListener('click',()=>{button.disabled=true;keep();});dialog.append(title,message,count,status,button);dialog.addEventListener('cancel',(event)=>event.preventDefault());dialog.addEventListener('keydown',(event)=>{if(event.key==='Tab'){event.preventDefault();button.focus();}});lookOfWarning(dialog,count,button);this.#focused=document.activeElement;document.body.append(dialog);if(typeof dialog.showModal==='function'){try{dialog.showModal();}catch{dialog.setAttribute('open','');}}else{dialog.setAttribute('open','');}
+this.#dialog=dialog;this.#count=count;this.#status=status;this.#button=button;button.focus();this.#start(seconds);}
+failed(){if(this.#button!==null){this.#button.disabled=false;this.#button.focus();}}
+hide(){if(this.#timer!==null){clearInterval(this.#timer);this.#timer=null;}
+const dialog=this.#dialog;if(dialog===null){return;}
+this.#dialog=null;this.#count=null;this.#status=null;this.#button=null;this.#told=-1;if(typeof dialog.close==='function'&&dialog.open){try{dialog.close();}catch{}}
+dialog.remove();const focused=this.#focused;this.#focused=null;if(focused instanceof HTMLElement&&focused.isConnected){focused.focus();}}
+#start(seconds){this.#end=Date.now()+seconds*1_000;this.#tick();if(this.#timer===null){this.#timer=setInterval(()=>this.#tick(),1_000);}}
+#tick(){const left=Math.max(0,Math.ceil((this.#end-Date.now())/1_000));if(this.#count!==null){this.#count.textContent=warningClock(left);}
+const tell=this.#told<0||(left%30===0&&left!==this.#told)||(left===10&&this.#told!==10);if(tell&&this.#status!==null){this.#status.textContent=warningClock(left);this.#told=left;}
+if(left===0&&this.#timer!==null){clearInterval(this.#timer);this.#timer=null;}}}
+function lookOfWarning(dialog,count,button){const style=dialog.style;style.setProperty('color-scheme','light dark');style.setProperty('background','Canvas');style.setProperty('color','CanvasText');style.setProperty('border','1px solid GrayText');style.setProperty('border-radius','8px');style.setProperty('padding','1.5em');style.setProperty('max-width','28em');style.setProperty('font','16px/1.4 system-ui, sans-serif');style.setProperty('z-index',WARNING_TOP);style.setProperty('box-shadow','0 8px 32px rgba(0, 0, 0, 0.35)');count.style.setProperty('font-size','2em');count.style.setProperty('font-variant-numeric','tabular-nums');count.style.setProperty('margin','0.5em 0');button.style.setProperty('font','inherit');button.style.setProperty('padding','0.5em 1.2em');button.style.setProperty('cursor','pointer');}
+function hideFromEye(element){const style=element.style;style.setProperty('position','absolute');style.setProperty('width','1px');style.setProperty('height','1px');style.setProperty('overflow','hidden');style.setProperty('clip','rect(0 0 0 0)');style.setProperty('white-space','nowrap');style.setProperty('margin','-1px');}
+const EXPIRY_MARGIN=2_000;const RETRY_WAIT=60_000;const LONGEST_TIMER=2_147_483_647;class SessionWatch{#window;#ask;#go;#warning;#timer=null;#asking=null;#url='';#texts=null;#holds=0;constructor(window,ask,go){this.#window=window;this.#ask=ask;this.#go=go;this.#warning=new SessionWarning(window.document);}
+arm(url,seconds,texts=null){this.stop();this.#url=url;this.#texts=texts;this.#wait(seconds);}
+stop(){this.#clear();this.#warning.hide();}
+hold(){this.#holds++;if(this.#warning.shown){void this.#keep();}
+let held=true;return()=>{if(held){held=false;this.#holds--;}};}
+get held(){return this.#holds>0;}
+#clear(){if(this.#timer!==null){clearTimeout(this.#timer);this.#timer=null;}
 this.#asking?.abort();this.#asking=null;}
-async#check(url){this.#timer=null;const asking=new AbortController();this.#asking=asking;let answer;try{const response=await this.#ask(url,{credentials:'same-origin',cache:'no-store',signal:asking.signal});if(response.status===403||response.status===404){return;}
-answer=response.ok?await response.json():null;}catch{answer=null;}
+#wait(seconds){const texts=this.#texts;if(texts===null){this.#after(seconds*1_000+EXPIRY_MARGIN,()=>this.#check());return;}
+if(seconds>texts.seconds){this.#warning.hide();this.#after((seconds-texts.seconds)*1_000,()=>this.#check());return;}
+if(this.#holds>0){void this.#keep();return;}
+this.#warning.show(texts,seconds,()=>void this.#keep());this.#after(seconds*1_000+EXPIRY_MARGIN,()=>this.#check());}
+#after(wait,then){this.#timer=setTimeout(()=>{this.#timer=null;then();},Math.min(wait,LONGEST_TIMER));}
+async#check(keep=false){this.#clear();const asking=new AbortController();this.#asking=asking;let answer;let refused=false;try{const init={credentials:'same-origin',cache:'no-store',signal:asking.signal};if(keep){init.method='POST';}
+const response=await this.#ask(this.#url,init);refused=response.status===403||response.status===404;answer=response.ok?await response.json():null;}catch{answer=null;}
 if(this.#asking!==asking){return;}
-this.#asking=null;const told=answer!==null&&typeof answer==='object'?(answer):{};if(typeof told.redirect==='string'){const target=ownPage(this.#window,told.redirect);if(target===null){console.error(`Bails: the session ended, but "${told.redirect}" is not a page of the site, so the page stays`);}else{this.#go(target);}
+this.#asking=null;if(refused){this.#warning.hide();return;}
+const told=answer!==null&&typeof answer==='object'?(answer):{};if(typeof told.redirect==='string'){const target=ownPage(this.#window,told.redirect);if(target===null){console.error(`Bails: the session ended, but "${told.redirect}" is not a page of the site, so the page stays`);}else{this.#warning.hide();this.#go(target);}
 return;}
-if(typeof told.left==='number'&&Number.isInteger(told.left)&&told.left>=0){this.arm(url,told.left);return;}
-this.arm(url,(RETRY_WAIT-EXPIRY_MARGIN)/1_000);}}
+if(typeof told.left==='number'&&Number.isInteger(told.left)&&told.left>=0){this.#wait(told.left);return;}
+if(keep){this.#warning.failed();}
+this.#after(RETRY_WAIT,()=>this.#check(keep&&this.#holds>0));}
+#keep(){return this.#check(true);}}
 function ownPage(window,url){if(!url.startsWith('/')||url.startsWith('//')||url.startsWith('/\\')){return null;}
 try{const target=new URL(url,window.location.href);return target.origin===window.location.origin?url:null;}catch{return null;}}
 const LAZY_ATTRIBUTE='data-bails-lazy';const LAZY_FAILURE_ATTRIBUTE='data-bails-lazy-failure';const LAZY_RETRY_ATTRIBUTE='data-bails-lazy-retry';const LAZY_SPINNER_ATTRIBUTE='data-bails-lazy-spinner';const LAZY_DELAY_ATTRIBUTE='data-bails-lazy-delay';const LAZY_VEIL_DELAY=300;const LAZY_TRIES=3;class LazyPanels{#host;#loads=new Map();constructor(host){this.#host=host;}
@@ -294,7 +328,7 @@ this.#next();}
 #duplicate(away){if(this.#duplicated){return;}
 this.#duplicated=true;this.#checking=false;this.#afterCheck=[];this.#leaving=true;this.#release();this.#stopTimers();this.#push?.close();const dropped=this.#queue;this.#queue=[];this.#drop(dropped);const url=sameOrigin(this.#environment.window,away);if(url===null){console.error('Bails: a second tab shows the page, which has no URL of its origin to go to');}
 const go=!this.#stopped&&this.topics.publish(Topic.TAB_DUPLICATE,url)&&url!==null;if(go){this.#busy.showVeil();const environment=this.#environment;if(environment.replace){environment.replace(url);}else{environment.assign(url);}}else{this.#busy.stop();this.#indicators.end();this.#localVeils.end();}}
-api(){const topics=this.topics;const base=()=>this.#base()??'';return Object.freeze({fire:(element,event,fields,veil)=>this.fire(element,event,fields,veil),register:(name,fn)=>this.register(name,fn),ajaxCallListener:(name,listener)=>this.ajaxCallListener(name,listener),parameters:(name,fn)=>this.parameters(name,fn),onNodeAdded:(listener)=>this.#alias([Topic.DOM_NODE_ADDED],listener,'the elements added'),onNodeRemoving:(listener)=>this.#alias([Topic.DOM_NODE_REMOVING],listener,'the elements removed'),onMessage:(listener)=>this.#alias([Topic.PUSH_MESSAGE,Topic.WEBSOCKET_MESSAGE],listener,'the messages'),configure:(options)=>this.configure(options),nonce:this.#nonce,get base(){return base();},Event:Object.freeze({Topic,subscribe:(topic,subscriber)=>topics.subscribe(topic,subscriber),unsubscribe:(topic,subscriber)=>topics.unsubscribe(topic,subscriber),publish:(topic,...args)=>{if(typeof topic!=='string'||topic===''){throw new TypeError('Bails: publish a topic');}
+api(){const topics=this.topics;const base=()=>this.#base()??'';return Object.freeze({fire:(element,event,fields,veil)=>this.fire(element,event,fields,veil),register:(name,fn)=>this.register(name,fn),ajaxCallListener:(name,listener)=>this.ajaxCallListener(name,listener),parameters:(name,fn)=>this.parameters(name,fn),onNodeAdded:(listener)=>this.#alias([Topic.DOM_NODE_ADDED],listener,'the elements added'),onNodeRemoving:(listener)=>this.#alias([Topic.DOM_NODE_REMOVING],listener,'the elements removed'),onMessage:(listener)=>this.#alias([Topic.PUSH_MESSAGE,Topic.WEBSOCKET_MESSAGE],listener,'the messages'),configure:(options)=>this.configure(options),nonce:this.#nonce,get base(){return base();},holdSession:()=>this.#session.hold(),Event:Object.freeze({Topic,subscribe:(topic,subscriber)=>topics.subscribe(topic,subscriber),unsubscribe:(topic,subscriber)=>topics.unsubscribe(topic,subscriber),publish:(topic,...args)=>{if(typeof topic!=='string'||topic===''){throw new TypeError('Bails: publish a topic');}
 topics.publish(topic,...args);}})});}
 #alias(names,listener,what){if(typeof listener!=='function'){throw new TypeError(`Bails: a listener of ${what} is a function`);}
 const stops=names.map((topic)=>this.topics.subscribe(topic,(_event,value)=>(listener)(value)));return()=>{for(const stop of stops){stop();}};}
@@ -397,12 +431,12 @@ return;}finally{clearTimeout(timer);}
 await this.#answered(request,answer,since,controller,status);return;}
 const init={method:'POST',headers:files
 ?{[AJAX_HEADER]:'1',Accept:'application/json'}
-:{[AJAX_HEADER]:'1','Content-Type':'application/x-www-form-urlencoded;charset=UTF-8',Accept:'application/json'},body:files?body:body.toString(),credentials:'same-origin',signal:controller.signal};const upload=files?this.#environment.upload:undefined;const bars=upload?progressBars(request.form):[];let fetching;request.uploading=files;try{if(upload){if(bars.length>0){this.#busy.hold();this.#localVeils.hold();showBars(bars);}
+:{[AJAX_HEADER]:'1','Content-Type':'application/x-www-form-urlencoded;charset=UTF-8',Accept:'application/json'},body:files?body:body.toString(),credentials:'same-origin',signal:controller.signal};const upload=files?this.#environment.upload:undefined;const bars=upload?progressBars(request.form):[];const letGo=upload?this.#session.hold():null;let fetching;request.uploading=files;try{if(upload){if(bars.length>0){this.#busy.hold();this.#localVeils.hold();showBars(bars);}
 fetching=upload.call(this.#environment,request.url,init,(loaded,total)=>{if(this.#current!==request||controller.signal.aborted){return;}
 fillBars(bars,loaded,total);this.#moment('progress',request,loaded,total);if(total>0&&loaded>=total){this.#busy.release();this.#localVeils.release();}});}else{fetching=this.#environment.fetch(request.url,init);}}catch(error){fetching=Promise.reject(error);}
 this.#moment('after',request);try{const response=await fetching;status=response.status;if(status!==200||!isJson(response)){throw new Error(`the answer is ${status}, not JSON`);}
 answer=await response.json();}catch(error){request.uploading=false;if(this.#current===request){hideBars(bars);this.#busy.release();this.#localVeils.release();if(request.cancelled){this.#cancelled(request,error);}else{this.#fail(request,status,error);}}
-return;}finally{clearTimeout(timer);}
+return;}finally{clearTimeout(timer);letGo?.();}
 request.uploading=false;hideBars(bars);this.#busy.release();this.#localVeils.release();if(files&&this.#current===request&&!uploadShown(request)){this.#cancelled(request,new DOMException('The form of the upload left the page','AbortError'));return;}
 await this.#answered(request,answer,since,controller,status);}
 async#answered(request,answer,since,controller,status){if(this.#current!==request){return;}
@@ -425,6 +459,7 @@ if(!outcome.ok){const window=this.#environment.window;const error=new window.Cus
 async#setCookies(sealed,token,signal){const body=new URLSearchParams();body.append(COOKIE_FIELD,sealed);body.append(TOKEN_FIELD,token);const base=this.#base();if(base===null){throw new Error(`the page's ${BASE_META} is not a base path, so the cookies of the answer were not set`);}
 const response=await this.#environment.fetch(`${base}${COOKIE_PATH}`,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8'},body:body.toString(),credentials:'same-origin',signal});if(response.status!==204){throw new Error(`the cookies of the answer were not set (${response.status})`);}}
 #pushed(push,socket){if(this.#leaving||this.#stopped){return;}
+if(push.sessionEnd===true&&meta(this.#document,EXPIRY_META)===''){return;}
 this.#queue.push({push,since:this.#editCount,socket});this.#next();}
 async#applyPush(item){const controller=new AbortController();this.#controller=controller;const push=item.push;try{await this.#apply({...push,state:undefined,url:undefined,mark:undefined},item.since,controller.signal);if(this.#current===item&&!this.#leaving){const topic=item.socket?Topic.WEBSOCKET_MESSAGE:Topic.PUSH_MESSAGE;for(const message of list(push.messages)){this.#publish(topic,message);}
 for(const fire of list(push.fire)){this.#fire(fire);}}}catch(error){console.error('Bails: a push could not be applied',error);}
@@ -438,7 +473,7 @@ const base=this.#base();if(base===null){this.#push.update([]);return;}
 this.#push.update(tokens,this.#socketUrl(),meta(this.#document,MARK_META),base);}
 #watchSession(){if(this.#stopped||this.#leaving||this.#duplicated){return;}
 const seconds=Number(meta(this.#document,EXPIRY_META));const base=this.#base();if(!Number.isInteger(seconds)||seconds<1||base===null){this.#session.stop();return;}
-this.#session.arm(`${base}${SESSION_PATH}`,seconds);}
+this.#session.arm(`${base}${SESSION_PATH}`,seconds,readWarning(meta(this.#document,WARNING_META)));}
 async#refused(url){this.#probe?.abort();const probe=new AbortController();this.#probe=probe;let status;try{const response=await this.#environment.fetch(url,{headers:{Accept:'text/event-stream'},credentials:'same-origin',signal:probe.signal});status=response.status;}catch{return;}finally{probe.abort();if(this.#probe===probe){this.#probe=null;}}
 if(status!==403||this.#stopped||this.#leaving){return;}
 if(!mayLoadAgain(this.#environment.window)){console.error('Bails: the server refused the connection for pushes, so the page gets none');return;}

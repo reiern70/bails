@@ -40,7 +40,7 @@ use crate::load::Focus;
 use crate::push::{MARK_META, PUSH_ATTRIBUTE, Topic};
 use crate::request_body::Taken;
 use crate::resource::{Arrived, STATE_HEADER};
-use crate::session::{EXPIRY_META, SessionCell};
+use crate::session::{EXPIRY_META, SessionCell, WARNING_META};
 use crate::socket::{SOCKET_META, SOCKET_PATH};
 use crate::state::{PAGE_STATE_FORMAT, encode_after, encoded_len, try_random_bytes};
 use crate::{
@@ -1663,7 +1663,10 @@ async fn render<P: DataPage>(
     let calls = exchange.session.lock().take_calls();
     let socket = app.push.sockets.then(|| exchange.based(SOCKET_PATH));
     let mark = signed_mark(app, exchange, &urls, mark);
-    let expiry = app.session_end.as_ref().map(|page| page.meta.as_str());
+    // A page that switched the session guard off neither watches its session nor warns (#793).
+    let guard = app.session_end.as_ref().filter(|_| !cx.unguarded());
+    let expiry = guard.map(|page| page.meta.as_str());
+    let warning = guard.and_then(|page| page.warning_meta(&exchange.texts, &exchange.language));
     let tab = tab_metas::<P>(app, exchange, at.0, &base);
     let mut html = with_html_attributes(cx.finish(), &html_attributes);
     tell::<P>(app, route, exchange, at, &page.state, |listener, info| {
@@ -1682,7 +1685,7 @@ async fn render<P: DataPage>(
         &urls.request,
         socket.as_deref(),
         mark.as_deref(),
-        expiry,
+        (expiry, warning.as_deref()),
         &calls,
         (
             tab.as_ref().map(|(page, away)| (page.as_str(), away.as_str())),
@@ -1761,7 +1764,7 @@ fn with_meta(
     request_token: &str,
     socket: Option<&str>,
     mark: Option<&str>,
-    expiry: Option<&str>,
+    (expiry, warning): (Option<&str>, Option<&str>),
     calls: &[Call],
     (tab, per_tab, veil): (Option<(&str, &str)>, bool, Option<&str>),
     (head, debug): (&WrittenHead, Option<&str>),
@@ -1777,6 +1780,7 @@ fn with_meta(
         (BASE_META, base.map(BasePath::as_str)),
         (MARK_META, mark),
         (EXPIRY_META, expiry),
+        (WARNING_META, warning),
         (CALLS_META, calls.as_deref()),
         (PAGE_META, tab.map(|(page, _)| page)),
         (AWAY_META, tab.map(|(_, away)| away)),
@@ -2245,7 +2249,7 @@ mod tests {
             "t&k",
             None,
             None,
-            None,
+            (None, None),
             &[],
             (None, false, None),
             (&WrittenHead::default(), None),
@@ -2271,7 +2275,7 @@ mod tests {
             "t",
             Some(SOCKET_PATH),
             Some("1f.2a.~mac"),
-            None,
+            (None, None),
             &[],
             (None, false, None),
             (&WrittenHead::default(), None),
@@ -2309,7 +2313,7 @@ mod tests {
             "t",
             None,
             None,
-            None,
+            (None, None),
             &calls,
             (None, false, None),
             (&WrittenHead::default(), None),
@@ -2341,7 +2345,7 @@ mod tests {
             "t",
             None,
             None,
-            None,
+            (None, None),
             &[],
             (None, false, None),
             (&head, None),
@@ -2377,12 +2381,12 @@ mod tests {
                 "t",
                 None,
                 None,
-                None,
+                (None, None),
                 &[],
                 (None, false, None),
                 (&head, None),
                 None,
-                None
+                None,
             ),
             format!(
                 "<html><head>{meta}{}{style}</head><BODY><p>&lt;/body&gt;</p></body>{item}</BODY></html>",
@@ -2396,12 +2400,12 @@ mod tests {
                 "t",
                 None,
                 None,
-                None,
+                (None, None),
                 &[],
                 (None, false, None),
                 (&head, None),
                 None,
-                None
+                None,
             ),
             format!("{meta}{}{style}<p>x</p>{item}", script()),
             "without a </body>, at the end"
@@ -2446,7 +2450,7 @@ mod tests {
                 "t",
                 None,
                 None,
-                None,
+                (None, None),
                 &[],
                 (None, false, None),
                 (&head, None),
@@ -2462,12 +2466,12 @@ mod tests {
                     "t",
                     None,
                     None,
-                    None,
+                    (None, None),
                     &[],
                     (None, false, None),
                     (&head, None),
                     None,
-                    None
+                    None,
                 ),
                 format!("{}{meta}{}", &page[..at], &page[at..]),
                 "{page:?}"
@@ -2484,12 +2488,12 @@ mod tests {
                 "t",
                 None,
                 None,
-                None,
+                (None, None),
                 &[],
                 (None, false, None),
                 (&WrittenHead::default(), None),
                 None,
-                None
+                None,
             ),
             format!(
                 "\n<!doctype html><meta name=\"bails-state\" content=\"1\"><meta name=\"bails-token\" content=\"t\">{}<p>x</p>",
@@ -2503,12 +2507,12 @@ mod tests {
                 "t",
                 None,
                 None,
-                None,
+                (None, None),
                 &[],
                 (None, false, None),
                 (&WrittenHead::default(), None),
                 None,
-                None
+                None,
             ),
             format!(
                 "<meta name=\"bails-state\" content=\"1\"><meta name=\"bails-token\" content=\"t\">{}<p>x</p>",

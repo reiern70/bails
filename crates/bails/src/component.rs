@@ -980,6 +980,8 @@ pub struct RenderContext<'r> {
     html: Option<HtmlAttributes>,
     /// The veil of the page rendered whole, when a component chose it (#462).
     veil: Option<crate::ajax::Veil>,
+    /// Whether a component switched the session guard off for the page rendered whole (#793).
+    unguarded: bool,
     /// How long the files of a template are not looked at again in [`Mode::Development`] (#255).
     poll: std::time::Duration,
     /// The path of the lazy panel whose content the render loads (#771).
@@ -1071,6 +1073,7 @@ impl<'r> RenderContext<'r> {
             given: Gifts::new(),
             html: None,
             veil: None,
+            unguarded: false,
             poll: crate::reread::POLL_INTERVAL,
             lazy: None,
         }
@@ -1143,6 +1146,11 @@ impl<'r> RenderContext<'r> {
     /// The veil a component chose for the page rendered whole (#462).
     pub(crate) fn take_veil(&mut self) -> Option<crate::ajax::Veil> {
         self.veil.take()
+    }
+
+    /// Whether a component switched the session guard off for the page rendered whole (#793).
+    pub(crate) fn unguarded(&self) -> bool {
+        self.unguarded
     }
 
     /// The attributes the components rendered so far gave the page's `<html>` (#262).
@@ -2228,6 +2236,15 @@ impl<'r> RenderContext<'r> {
     pub fn page_veil(&mut self, veil: crate::ajax::Veil) {
         if self.html.is_some() {
             self.veil = Some(veil);
+        }
+    }
+
+    /// Switches the application's [session guard](crate::AppBuilder::session_guard) off for the page (#793): it
+    /// neither watches its session, nor warns before it ends, nor follows the push of its end, as a login page or the
+    /// page a session that ended goes to. It applies when the whole page renders; in an Ajax answer it does nothing.
+    pub fn session_guard_off(&mut self) {
+        if self.html.is_some() {
+            self.unguarded = true;
         }
     }
 

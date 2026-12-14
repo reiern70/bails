@@ -1,11 +1,11 @@
 //! The lifecycle, driven with the tester: what the listeners heard of each request, in order, with JavaScript and
 //! without it; the sessions they counted; the event they refuse; the test ids they give in development; and the
-//! application's start and stop.
+//! application's start and stop; and the page a session that ended goes to, which signs in again (#793).
 
 use bails::Mode;
 use bails::lifecycle::{Outcome, Resolved};
 use bails_test::{StatusCode, Tester};
-use lifecycle::{Journal, LifecyclePage, app, builder};
+use lifecycle::{Journal, LifecyclePage, LoggedOutPage, USER, app, builder};
 
 /// A tester of the application in development, and its journal.
 fn tester() -> (Tester, Journal) {
@@ -252,4 +252,18 @@ async fn the_application_listener_hears_the_start_and_the_stop() {
 
     app.stop().await;
     assert!(journal.counts().stopped);
+}
+
+#[tokio::test]
+async fn the_pages_are_guarded_but_the_logged_out_page_which_signs_in_again() {
+    let (mut tester, _journal) = tester();
+    tester.start::<LifecyclePage>(()).await;
+    assert!(tester.html().contains("bails-session-warning"));
+
+    tester.start::<LoggedOutPage>(()).await;
+    assert!(!tester.html().contains("bails-session-expiry"));
+    assert!(!tester.html().contains("bails-session-warning"));
+    tester.click("page:sign_in").await;
+    assert_eq!(tester.url(), "/");
+    assert!(tester.html().contains(USER));
 }
