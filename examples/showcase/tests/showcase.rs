@@ -21,8 +21,8 @@ use showcase::{
     DownloadsPage, DropdownPage, FormsPage, HomePage, JsonGridPage, JsonListPage, LANGUAGES, LabelsPage, LazyPanelPage,
     LinksPage, ListsPage, LooksPage, LooksParams, MasterDetailPage, MenusPage, ModalDialogPage, NotificationsPage,
     PalettePage, PanelsPage, PartialUpdatesPage, Place, ResizablePage, ResumableUploadPage, RichTextEditorPage,
-    ScrollbarPage, SplitPanelPage, TabsPage, ThemeEditorPage, TreeGridPage, UploadPage, ValidationPage, WizardPage,
-    app, app_keeping_uploads, texts,
+    ScrollbarPage, SplitPanelPage, TabsPage, ThemeEditorPage, TreeGridPage, TreePage, UploadPage, ValidationPage,
+    WizardPage, app, app_keeping_uploads, texts,
 };
 use site_bar::COOKIE;
 use tower_service::Service;
@@ -167,6 +167,7 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
             "bean-grid",
             "crud",
             "json-infinite-list",
+            "tree",
             "tree-grid",
             "master-detail",
             "notifications",
@@ -231,7 +232,7 @@ async fn the_home_page_lists_every_demo_by_category() {
         }
     }
     tester
-        .assert_text("demo_count", "37")
+        .assert_text("demo_count", "38")
         .assert_text("look_count", "4")
         .assert_text("theme_count", "12")
         .assert_contains("<span class=\"index__name\">Dropdown</span></a>")
@@ -282,12 +283,12 @@ async fn what_runs_where_opens_from_the_home_page_and_the_footer() {
             .assert_text("runs_where:support:dropdown:bails", "Yes")
             .assert_text("runs_where:support:dropdown:without_javascript", "Yes")
             .assert_attribute("runs_where:support:dropdown:bails", "class", "support support--yes")
-            .assert_text("runs_where:support:tree:bails", "Coming")
-            .assert_attribute("runs_where:support:tree:bails", "class", "support support--no")
+            .assert_text("runs_where:support:progress-bar:bails", "Coming")
+            .assert_attribute("runs_where:support:progress-bar:bails", "class", "support support--no")
             .assert_attribute(
-                "runs_where:support:tree:link",
+                "runs_where:support:progress-bar:link",
                 "href",
-                "https://github.com/reiern70/bails/issues/114",
+                "https://github.com/reiern70/bails/issues/401",
             );
     }
 }
@@ -3197,6 +3198,7 @@ async fn the_json_grids_columns_are_chosen_moved_resized_kept_in_the_session_and
     let first = [
         "_selection",
         "number",
+        "_actions",
         "id",
         "first_name",
         "last_name",
@@ -3204,7 +3206,6 @@ async fn the_json_grids_columns_are_chosen_moved_resized_kept_in_the_session_and
         "address",
         "phones",
         "progress",
-        "_actions",
     ];
     assert_eq!(grid_headers(&tester), first);
     assert_eq!(tester.html().matches("class=\"antilia-col-mover\"").count(), 6);
@@ -3220,13 +3221,13 @@ async fn the_json_grids_columns_are_chosen_moved_resized_kept_in_the_session_and
     let arranged = [
         "_selection",
         "number",
+        "_actions",
         "id",
         "city",
         "first_name",
         "last_name",
         "born",
         "address",
-        "_actions",
     ];
     assert_eq!(grid_headers(&tester), arranged);
 
@@ -3240,7 +3241,7 @@ async fn the_json_grids_columns_are_chosen_moved_resized_kept_in_the_session_and
             &[("settings:proportions", "proportions-set")],
         )
         .await;
-    tester.assert_contains("data-dt-width=\"4.7059%\"");
+    tester.assert_contains("data-dt-width=\"4.4199%\"");
     tester
         .fire_with(
             "options:settings:resize",
@@ -3434,11 +3435,20 @@ async fn the_json_grids_options_draw_its_actions_as_icons_of_font_awesome() {
     tester
         .assert_contains("<option value=\"icons-built-in\" selected>built in</option>")
         .assert_contains("widgets/font-awesome/all");
-    assert!(drawn(&tester, EDIT_ACTION).ends_with(">Edit"));
-    assert!(drawn(&tester, JCARD).ends_with(">jCard"));
+    for (action, path) in [
+        (EDIT_ACTION, "M4.5 19.5h4l11-11-4-4-11 11z"),
+        (DELETE_ACTION, "M4 7h16"),
+        (JCARD, "M12 3v12"),
+    ] {
+        let drawn = drawn(&tester, action);
+        assert!(
+            drawn.contains(" title=\"") && drawn.contains(&format!("<path d=\"{path}")),
+            "{drawn}"
+        );
+    }
 
     tester
-        .fire_with("options:icons", "change", &[("icons", "icons-svg")])
+        .fire_with("options:settings:icons", "change", &[("settings:icons", "icons-svg")])
         .await;
     tester.assert_status(StatusCode::OK).assert_updated("users");
     for action in ACTIONS {
@@ -3447,7 +3457,7 @@ async fn the_json_grids_options_draw_its_actions_as_icons_of_font_awesome() {
     }
 
     tester
-        .fire_with("options:icons", "change", &[("icons", "icons-font")])
+        .fire_with("options:settings:icons", "change", &[("settings:icons", "icons-font")])
         .await;
     for (action, classes) in ACTIONS.into_iter().zip([
         "fa-solid fa-user-plus",
@@ -3471,9 +3481,13 @@ async fn the_json_grids_options_draw_its_actions_as_icons_of_font_awesome() {
     );
 
     tester
-        .fire_with("options:icons", "change", &[("icons", "icons-built-in")])
+        .fire_with(
+            "options:settings:icons",
+            "change",
+            &[("settings:icons", "icons-built-in")],
+        )
         .await;
-    assert!(drawn(&tester, EDIT_ACTION).ends_with(">Edit"));
+    assert!(drawn(&tester, EDIT_ACTION).contains("<path d=\"M4.5 19.5h4"));
 }
 
 /// The first element of the action `action` of the JSON grid, up to its first closing tag.
@@ -3502,7 +3516,11 @@ async fn the_json_grids_rows_come_from_the_page_or_as_json_from_its_resource_nev
         .await;
 
     tester
-        .fire_with("options:rows", "change", &[("rows", "rows-json")])
+        .fire_with(
+            "options:settings:rows_option:rows",
+            "change",
+            &[("settings:rows_option:rows", "rows-json")],
+        )
         .await;
     tester
         .assert_status(StatusCode::OK)
@@ -3535,7 +3553,7 @@ async fn the_json_grids_rows_come_from_the_page_or_as_json_from_its_resource_nev
         .await;
     tester
         .assert_status(StatusCode::OK)
-        .assert_updated("options:rows")
+        .assert_updated("options:settings:rows_option:rows")
         .assert_contains("<option value=\"rows-page\" selected>the page</option>")
         .assert_contains("antilia-progress-bar")
         .assert_not_contains("data-dt-rows");
@@ -3547,7 +3565,11 @@ async fn the_json_grids_rows_come_from_a_mounted_resource_with_the_sort_and_filt
     tester.start::<JsonGridPage>(()).await;
     tester.assert_contains("<option value=\"rows-mounted\">a mounted resource</option>");
     tester
-        .fire_with("options:rows", "change", &[("rows", "rows-mounted")])
+        .fire_with(
+            "options:settings:rows_option:rows",
+            "change",
+            &[("settings:rows_option:rows", "rows-mounted")],
+        )
         .await;
     tester.assert_status(StatusCode::OK).assert_updated("users");
     let html = tester.html();
@@ -3678,7 +3700,11 @@ async fn the_json_grid_adds_edits_and_deletes_a_user_in_its_floating_panels() {
     tester.fire("users:edit", "close").await;
     assert!(!floating(&tester, "users:edit"));
 
-    tester.form("options").select("overlay", "table").submit().await;
+    tester
+        .form("options")
+        .select("settings:overlay", "overlay-table")
+        .submit()
+        .await;
     grid_act(&mut tester, NEW_ACTION, "").await;
     assert!(floating(&tester, "users:edit"));
     assert!(!over_page(&tester, "users:edit"));
@@ -3775,7 +3801,11 @@ async fn the_bean_grid_renders_each_cell_as_a_component_and_edits_in_its_floatin
     tester.click("user_dialog:user_form:cancel").await;
     assert!(!floating(&tester, "user_dialog"));
 
-    tester.form("options").select("overlay", "table").submit().await;
+    tester
+        .form("options")
+        .select("settings:overlay", "overlay-table")
+        .submit()
+        .await;
     bean_act(&mut tester, "new", &[("key", "")]).await;
     assert!(floating(&tester, "user_dialog"));
     assert!(!over_page(&tester, "user_dialog"));
@@ -3847,6 +3877,7 @@ async fn the_bean_grid_pages_selects_and_arranges_its_columns_as_the_json_grid()
     let first = [
         "_selection",
         "number",
+        "actions",
         "id",
         "first_name",
         "last_name",
@@ -3854,7 +3885,6 @@ async fn the_bean_grid_pages_selects_and_arranges_its_columns_as_the_json_grid()
         "address",
         "phones",
         "progress",
-        "actions",
     ];
     assert_eq!(grid_headers(&tester), first);
 
@@ -3876,18 +3906,18 @@ async fn the_bean_grid_pages_selects_and_arranges_its_columns_as_the_json_grid()
         &[("value", "first_name,last_name,born,address,city")],
     )
     .await;
-    bean_act(&mut tester, "_antilia-move-column", &[("value", "6,2")]).await;
+    bean_act(&mut tester, "_antilia-move-column", &[("value", "7,3")]).await;
     bean_act(&mut tester, "_antilia-resize-columns", &[("value", "first_name:240")]).await;
     let arranged = [
         "_selection",
         "number",
+        "actions",
         "id",
         "city",
         "first_name",
         "last_name",
         "born",
         "address",
-        "actions",
     ];
     assert_eq!(grid_headers(&tester), arranged);
     let first_row = format!("grid:table:rows:{}", bean_keys(&tester)[0]);
@@ -3904,6 +3934,9 @@ async fn the_bean_grid_pages_selects_and_arranges_its_columns_as_the_json_grid()
 async fn the_bean_grid_is_set_by_the_settings_panel_of_the_json_grid() {
     let mut tester = showcase();
     tester.start::<BeanGridPage>(()).await;
+    assert!(tester.element("options:settings:icons").is_some());
+    assert!(tester.element("options:settings:overlay").is_some());
+    assert!(tester.element("options:settings:rows_option").is_none());
     for (id, value) in [
         ("navigation", "both"),
         ("infinite", "infinite-off"),
@@ -4562,6 +4595,115 @@ async fn the_tree_grid_speaks_the_language_asked() {
         }
         tester.fire_with("taxa", "select", &[("key", "dodo")]).await;
         tester.assert_text("details:species:lived", until);
+    }
+}
+
+/// The keys of the nodes of the tree at `path`, in their order.
+fn nodes(tester: &Tester, path: &str) -> Vec<String> {
+    let html = tester.element(path).expect("the tree is there").html().to_owned();
+    html.split("data-key=\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .map(str::to_owned)
+        .collect()
+}
+
+#[tokio::test]
+async fn the_trees_show_the_tree_of_life_open_to_the_dinosaurs_and_the_card_of_what_is_selected() {
+    let mut tester = showcase();
+    tester.start::<TreePage>(()).await;
+    tester.assert_status(StatusCode::OK);
+    let open = [
+        "fungi",
+        "animals",
+        "ediacaran",
+        "cambrian",
+        "arthropods",
+        "vertebrates",
+        "fish",
+        "amphibians",
+        "synapsids",
+        "reptiles",
+        "ichthyosaurus",
+        "plesiosaurus",
+        "pterosaurs",
+        "dinosaurs",
+        "theropods",
+        "sauropodomorphs",
+        "ornithischians",
+        "plants",
+    ];
+    assert_eq!(nodes(&tester, "server"), open);
+    assert_eq!(nodes(&tester, "json"), open);
+    tester
+        .assert_contains(r#"aria-label="Tree of life""#)
+        .assert_contains(r#"data-antilia-height="480""#)
+        .assert_contains(r#"data-antilia-tree-children="/tree?r=json.children""#)
+        .assert_visible("details:none")
+        .assert_invisible("details:group")
+        .assert_invisible("details:species");
+
+    tester.fire_with("server", "toggle", &[("key", "theropods")]).await;
+    tester.assert_updated("server");
+    assert!(nodes(&tester, "server").contains(&"tyrannosaurus".to_owned()));
+
+    tester.fire_with("server", "select", &[("key", "tyrannosaurus")]).await;
+    tester
+        .assert_updated("details")
+        .assert_invisible("details:none")
+        .assert_text("details:group:name", "Theropods")
+        .assert_text("details:species:name", "Tyrannosaurus rex")
+        .assert_text("details:species:lived", "68–66 Ma")
+        .assert_attribute("details:lineage:taxa:tyrannosaurus:name", "aria-current", "true");
+
+    tester
+        .fire_with("json", "toggle", &[("key", "theropods"), ("expanded", "true")])
+        .await;
+    tester.assert_not_updated("json");
+    tester.fire_with("json", "select", &[("key", "tyrannosaurus")]).await;
+    tester
+        .assert_not_updated("json")
+        .assert_text("details:species:name", "Tyrannosaurus rex");
+    tester.fire_with("json", "select", &[("key", "pterosaurs")]).await;
+    tester
+        .assert_text("details:group:name", "Pterosaurs")
+        .assert_invisible("details:species");
+    tester.reload().await;
+    let json = nodes(&tester, "json");
+    assert!(
+        json.contains(&"tyrannosaurus".to_owned()) && json.contains(&"pteranodon".to_owned()),
+        "the JSON tree keeps what opened: {json:?}"
+    );
+}
+
+#[tokio::test]
+async fn the_json_tree_gives_a_groups_children_and_both_trees_change_their_icons() {
+    let mut tester = showcase();
+    tester.start::<TreePage>(()).await;
+    let html = tester.html().to_owned();
+    const META: &str = "<meta name=\"bails-state\" content=\"";
+    let start = html.find(META).expect("the page has its state") + META.len();
+    let state = &html[start..start + html[start..].find('"').expect("the meta element ends")];
+    let fetched = tester
+        .fetch_url(format!(
+            "/tree?r=json.children&key=animals&key=vertebrates&key=reptiles&key=dinosaurs&key=theropods&s={state}"
+        ))
+        .await;
+    assert_eq!(fetched.status(), StatusCode::OK);
+    assert!(
+        fetched.text().contains(r#""key":"tyrannosaurus","leaf":true"#),
+        "{}",
+        fetched.text()
+    );
+
+    tester.fire_with("options:icons", "change", &[("icons", "font")]).await;
+    tester.assert_updated("server").assert_updated("json");
+    for path in ["server", "json"] {
+        let tree = tester.element(path).unwrap().html().to_owned();
+        assert!(
+            tree.contains(r#"<i class="fa-solid fa-folder-open" aria-hidden="true"></i>"#),
+            "{tree}"
+        );
     }
 }
 

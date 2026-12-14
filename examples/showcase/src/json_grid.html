@@ -11,18 +11,6 @@
 <span bails:id="font_awesome"></span>
 <form bails:id="options" class="ant-dataview-options">
 <bails:container bails:id="settings"></bails:container>
-<div class="ant-dataview-option">
-<span class="ant-dataview-option-title"><label for="grid-option-overlay"><bails:message key="grid-option-overlay">Edit form and confirmation</bails:message></label><span class="ant-dataview-help" tabindex="0"><span aria-hidden="true">i</span><span class="ant-dataview-tooltip" role="tooltip"><bails:message key="grid-option-overlay-help">Where the edit form and the delete confirmation are shown: over the table only, or over the whole page.</bails:message></span></span></span>
-<select bails:id="overlay" id="grid-option-overlay"></select>
-</div>
-<div class="ant-dataview-option">
-<span class="ant-dataview-option-title"><label for="grid-option-icons"><bails:message key="grid-option-icons">Icons</bails:message></label><span class="ant-dataview-help" tabindex="0"><span aria-hidden="true">i</span><span class="ant-dataview-tooltip" role="tooltip"><bails:message key="grid-option-icons-help">Which icons the actions show: the panel’s own, Font Awesome’s as inline SVG, or the same icons drawn by its font.</bails:message></span></span></span>
-<select bails:id="icons" id="grid-option-icons"></select>
-</div>
-<div class="ant-dataview-option">
-<span class="ant-dataview-option-title"><label for="grid-option-rows"><bails:message key="grid-option-rows">Rows from</bails:message></label><span class="ant-dataview-help" tabindex="0"><span aria-hidden="true">i</span><span class="ant-dataview-tooltip" role="tooltip"><bails:message key="grid-option-rows-help">Where the rows come from.</bails:message></span></span></span>
-<select bails:id="rows" id="grid-option-rows"></select>
-</div>
 </form>
 <div class="ant-button-bar ant-dataview-actions">
 <a class="ant-button ant-button--small" bails:id="reset_columns"><bails:message key="grid-reset-columns">Reset the columns</bails:message></a>
@@ -30,7 +18,7 @@
 <span class="grid-no-connection" role="status"><bails:message key="grid-no-connection">The page has no open connection for pushes.</bails:message></span>
 </div>
 <div bails:id="users">
-<table bails:id="columns" class="ant-dataview" cellspacing="0">
+<table bails:id="columns" cellspacing="0">
 <td bails:id="number">{{@number}}</td>
 <td bails:id="id">{{id}}</td>
 <td bails:id="first_name" data-footer="{{users}}">{{first_name}}</td>

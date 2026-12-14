@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use antilia_widgets::crud::{Changed, Columns, Crud, CrudState, DELETE_ACTION, EDIT_ACTION, NEW_ACTION};
 use antilia_widgets::table::{
-    BodyHeight, FileColumnStore, JsonRows, KeptColumns, MountedRows, Place, Reading, Resizing, Selection,
+    BodyHeight, DOWNLOAD, FileColumnStore, JsonRows, KeptColumns, MountedRows, Place, Reading, Resizing, Selection,
     SessionColumnStore, TableData, TableState,
 };
 use antilia_widgets::{Dropdown, Icon, Placement, font_awesome};
@@ -17,9 +17,8 @@ use bails::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::bean_grid::placement_name;
 use crate::catalog::Demo;
-use crate::frame::{Frame, Framed, demo, text};
+use crate::frame::{Frame, Framed, demo};
 use crate::grid_options::{self, Settings};
 use crate::names;
 use crate::progress;
@@ -326,6 +325,8 @@ type View = Loaded<JsonGrid, Shown>;
 impl Settings for JsonGrid {
     const GRID: &'static str = "users";
     const COLUMNS_KEY: &'static str = COLUMNS_KEY;
+    const DIALOGS: [&'static str; 2] = ["users:edit", "users:delete"];
+    const ROWS_FROM: bool = true;
 
     fn options(&self) -> &GridOptions {
         &self.options
@@ -339,10 +340,18 @@ impl Settings for JsonGrid {
         self.users.table_mut()
     }
 
+    fn placement(&self) -> &Placement {
+        &self.placement
+    }
+
+    fn placement_mut(&mut self) -> &mut Placement {
+        &mut self.placement
+    }
+
     fn infinite_chosen(&mut self, cx: &mut EventContext<'_>) {
         if self.options.infinite && self.options.rows != RowsFrom::Page {
             self.options.rows = RowsFrom::Page;
-            cx.add("options:rows");
+            cx.add("options:settings:rows_option:rows");
         }
     }
 }
@@ -434,7 +443,8 @@ impl DataPage for JsonGridPage {
         })
         .in_navigation()
         .table(move |table| users_grid::grid(table, &options, options.kept.columns()).pushed_rows(progress::TOPIC))
-        .row_action(JCARD_ACTION, |_: &mut View, user: &User, cx| {
+        .actions_after("number")
+        .row_action(JCARD_ACTION, DOWNLOAD, |_: &mut View, user: &User, cx| {
             users_grid::download_jcard("users", user.id, cx);
         })
         .on_edit(|page: &mut View, user: &User, cx| {
@@ -465,37 +475,6 @@ impl DataPage for JsonGridPage {
             font_awesome: FontAwesomeStyle,
             options: Form::new(json_grid_view::Options {
                 settings: grid_options::panel(),
-                overlay: Dropdown::new(InState(lens!(JsonGrid => placement)), |_: &View| {
-                    vec![Placement::Container, Placement::Page]
-                })
-                .renderer((
-                    |placement: &Placement| placement_name(*placement).to_owned(),
-                    |placement: &Placement| text(&format!("grid-option-overlay-{}", placement_name(*placement))),
-                ))
-                .required()
-                .on_update("change", |_: &mut View, cx: &mut EventContext<'_>| {
-                    cx.add("users:edit");
-                    cx.add("users:delete");
-                }),
-                icons: grid_options::choice(
-                    InState(lens!(JsonGrid => options.icons)),
-                    ActionIcons::ALL.to_vec(),
-                    |icons: &ActionIcons| icons.name(),
-                )
-                .on_update("change", |_: &mut View, cx: &mut EventContext<'_>| cx.add("users")),
-                rows: grid_options::choice(
-                    InState(lens!(JsonGrid => options.rows)),
-                    vec![RowsFrom::Page, RowsFrom::Json, RowsFrom::Mounted],
-                    |rows: &RowsFrom| rows.name(),
-                )
-                .on_update("change", |page: &mut View, cx: &mut EventContext<'_>| {
-                    if page.options.rows != RowsFrom::Page && page.options.infinite {
-                        page.options.infinite = false;
-                        page.users.table_mut().set_page(0);
-                        cx.add("options:settings:infinite");
-                    }
-                    cx.add("users");
-                }),
             }),
             reset_columns: Link::new(|page: &mut View, cx: &mut EventContext<'_>| {
                 page.options.kept.columns().reset(page.users.table_mut(), cx);

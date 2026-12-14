@@ -1,0 +1,772 @@
+//! The tree of Advanced Widgets (#114), in the markup its `tree.css` draws: a WAI-ARIA tree whose nodes a
+//! [`TreeProvider`] gives, rendered on the server, or loaded as JSON in the browser the first time a branch opens.
+//!
+//! The tree's HTML is the template of a node: `{{name}}` is the node's field `name`, escaped, `{{{html}}}` the field
+//! as it is, `{{@key}}` the node's key and `{{@level}}` its level, 1 for a root.
+//!
+//! ```html
+//! <div bails:id="taxa">{{name}} <small>{{rank}}</small></div>
+//! ```
+//!
+//! A [`TreeState`], which the tree reaches through a lens, keeps the branches open and the node selected.
+//!
+//! # Rendered on the server or from JSON
+//!
+//! By default a branch's toggle sends the tree's event [`TOGGLE_EVENT`] and the tree is rendered again with the
+//! branch open or closed. A tree made [`json`](Tree::json) is rendered on the server as the page is, then its module
+//! opens a branch in the browser: it reads the branch's children the first time from the tree's resource
+//! [`CHILDREN_RESOURCE`], `?r=<path>.children&key=<root>&key=…&key=<branch>`, each key of the branch's lineage, and
+//! builds their items from the template, filling its fields as text alone. It tells the server what the user opened
+//! or closed by the same toggle, with [`EXPANDED_FIELD`], which renders nothing again.
+//!
+//! # Events
+//!
+//! A node sends [`SELECT_EVENT`] when the user selects it, and [`ACTION_EVENT`] with [`ACTION_FIELD`] when they click
+//! an element of its template with `data-antilia-tree-action`; each with the node's key in [`KEY_FIELD`]. Without
+//! JavaScript the toggle and the selection are links. The tree finds the node among those it shows, never from the
+//! key alone, and refuses a node it does not show, a leaf's toggle, an action it was not given, and the selection of a
+//! branch unless [`select_branches`](Tree::select_branches) lets it. Its module moves the focus among the nodes by the
+//! keys of a WAI-ARIA tree: Up, Down, Right, Left, Home, End, Enter and Space.
+
+use std::borrow::Cow;
+use std::collections::{BTreeSet, HashSet};
+use std::fmt;
+use std::future::ready;
+use std::sync::Arc;
+
+use bails::ajax::{AjaxAttributes, EVENT_ATTRIBUTE_PREFIX};
+use bails::resource::Answer;
+use bails::{
+    BoxFuture, Component, Error, ErrorKind, Event, EventContext, Head, HtmlWriter, Lens, Markup, Params, RenderContext,
+    ResourceContext, Result, TrustedHtml,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::table::template::fill;
+use crate::tree_grid::{TreeIcons, TreeProvider};
+use crate::{assets, modules};
+
+/// The event a branch's toggle sends, with [`KEY_FIELD`] and, from a tree made [`json`](Tree::json),
+/// [`EXPANDED_FIELD`].
+pub const TOGGLE_EVENT: &str = "toggle";
+
+/// The event a node sends when the user selects it, with [`KEY_FIELD`].
+pub const SELECT_EVENT: &str = "select";
+
+/// The event of a node's action, with [`KEY_FIELD`] and [`ACTION_FIELD`].
+pub const ACTION_EVENT: &str = "action";
+
+/// The field of a node's key.
+pub const KEY_FIELD: &str = "key";
+
+/// The field of a toggle that says whether the branch is open now, `true` or `false`.
+pub const EXPANDED_FIELD: &str = "expanded";
+
+/// The field of the name of an action.
+pub const ACTION_FIELD: &str = "action";
+
+/// The resource of a branch's children, as JSON.
+pub const CHILDREN_RESOURCE: &str = "children";
+
+/// The most bytes a node's key has.
+pub const MOST_KEY: usize = 200;
+
+/// The most bytes an action's name has.
+pub const MOST_ACTION: usize = 64;
+
+/// The most branches a tree keeps open.
+pub const MOST_OPEN: usize = 1000;
+
+/// The most nodes a tree shows, or a branch's children read as JSON.
+pub const MOST_NODES: usize = 5000;
+
+/// The deepest level a tree shows.
+pub const MOST_LEVEL: usize = 64;
+
+/// The highest a tree is, in pixels.
+pub const MOST_HEIGHT: u32 = 10_000;
+
+/// The attribute of a tree's element, which its module finds it by.
+const TREE_ATTRIBUTE: &str = "data-antilia-tree";
+
+/// The attribute of the URL of a JSON tree's children.
+const CHILDREN_ATTRIBUTE: &str = "data-antilia-tree-children";
+
+/// The attribute of a tree's height in pixels, which its module sets.
+const HEIGHT_ATTRIBUTE: &str = "data-antilia-height";
+
+/// The attribute of a tree that opens a branch as it selects it.
+const OPEN_ON_SELECT_ATTRIBUTE: &str = "data-antilia-tree-open-on-select";
+
+/// The class of the template of a node, of the icons and of the texts a JSON tree's module builds items from.
+const TEMPLATE_CLASS: &str = "antilia-tree-template";
+
+/// The tree's style sheet, `tree.css`, this crate's own: the indent of each level without JavaScript and its links.
+pub(crate) static TREE_OWN_CSS: bails::asset::Asset = bails::asset::Asset::new(
+    "widgets/tree.css",
+    "text/css; charset=utf-8",
+    include_bytes!("tree.css"),
+);
+
+/// What a [`Tree`] keeps in the page's state: the branches open and the node selected.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TreeState {
+    #[serde(default)]
+    expanded: BTreeSet<String>,
+    #[serde(default)]
+    selected: Option<String>,
+}
+
+impl TreeState {
+    /// A state whose branches `keys` are open.
+    pub fn expanded<K: Into<String>>(keys: impl IntoIterator<Item = K>) -> Self {
+        Self {
+            expanded: keys.into_iter().map(Into::into).collect(),
+            selected: None,
+        }
+    }
+
+    /// Whether the branch `key` is open.
+    pub fn is_expanded(&self, key: &str) -> bool {
+        self.expanded.contains(key)
+    }
+
+    /// Opens the branch `key`.
+    pub fn expand(&mut self, key: impl Into<String>) {
+        self.expanded.insert(key.into());
+    }
+
+    /// Closes the branch `key`.
+    pub fn collapse(&mut self, key: &str) {
+        self.expanded.remove(key);
+    }
+
+    /// The key of the node selected.
+    pub fn selected(&self) -> Option<&str> {
+        self.selected.as_deref()
+    }
+
+    /// Selects the node `key`, or none.
+    pub fn select(&mut self, key: Option<String>) {
+        self.selected = key;
+    }
+}
+
+type NodeHandler<S, N> = Arc<dyn Fn(&mut S, &N, &mut EventContext<'_>) + Send + Sync>;
+
+type Actions<S, N> = Vec<(Cow<'static, str>, NodeHandler<S, N>)>;
+
+/// The tree: see the [module](self).
+pub struct Tree<S, P: TreeProvider<S>, L> {
+    state: L,
+    provider: P,
+    label: Option<Cow<'static, str>>,
+    select_branches: bool,
+    open_on_select: bool,
+    json: bool,
+    height: Option<u32>,
+    icons: Box<dyn Fn(&S) -> TreeIcons + Send + Sync>,
+    on_select: Option<NodeHandler<S, P::Node>>,
+    actions: Actions<S, P::Node>,
+}
+
+impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeState>> Tree<S, P, L> {
+    /// A tree of the nodes `provider` gives, which keeps what it shows in the [`TreeState`] `state` reaches.
+    pub fn new(state: L, provider: P) -> Self {
+        Self {
+            state,
+            provider,
+            label: None,
+            select_branches: false,
+            open_on_select: false,
+            json: false,
+            height: None,
+            icons: Box::new(|_| TreeIcons::BUILT_IN),
+            on_select: None,
+            actions: Vec::new(),
+        }
+    }
+
+    /// The same tree, whose branches open in the browser, their children loaded as JSON the first time.
+    pub fn json(mut self) -> Self {
+        self.json = true;
+        self
+    }
+
+    /// The same tree, labelled by its text `key` for assistive technologies.
+    pub fn label(mut self, key: impl Into<Cow<'static, str>>) -> Self {
+        self.label = Some(key.into());
+        self
+    }
+
+    /// The same tree, whose branches are selected too, not its leaves alone.
+    pub fn select_branches(mut self) -> Self {
+        self.select_branches = true;
+        self
+    }
+
+    /// The same tree, which opens a branch as the user selects it.
+    pub fn open_on_select(mut self) -> Self {
+        self.open_on_select = true;
+        self
+    }
+
+    /// The same tree, `pixels` high, whose nodes scroll in Advanced Widgets' scroll bars.
+    pub fn height(mut self, pixels: u32) -> Self {
+        self.height = Some(pixels.min(MOST_HEIGHT));
+        self
+    }
+
+    /// The same tree with the icons `icons` gives for the state.
+    pub fn icons(mut self, icons: impl Fn(&S) -> TreeIcons + Send + Sync + 'static) -> Self {
+        self.icons = Box::new(icons);
+        self
+    }
+
+    /// The same tree, which runs `handler` with the node the user selected, once the state keeps it.
+    pub fn on_select(
+        mut self,
+        handler: impl Fn(&mut S, &P::Node, &mut EventContext<'_>) + Send + Sync + 'static,
+    ) -> Self {
+        self.on_select = Some(Arc::new(handler));
+        self
+    }
+
+    /// The same tree, which runs `handler` with the node whose element `data-antilia-tree-action="<name>"` the user
+    /// clicked.
+    pub fn action(
+        mut self,
+        name: impl Into<Cow<'static, str>>,
+        handler: impl Fn(&mut S, &P::Node, &mut EventContext<'_>) + Send + Sync + 'static,
+    ) -> Self {
+        self.actions.push((name.into(), Arc::new(handler)));
+        self
+    }
+
+    fn tree<'s>(&self, state: &'s S) -> Result<&'s TreeState> {
+        self.state
+            .get(state)
+            .ok_or_else(|| Error::new(ErrorKind::Internal, "the state of the tree is not there"))
+    }
+
+    /// The nodes the tree shows, in order: each root and, after each branch open, its children's.
+    fn shown_nodes(&self, state: &S, tree: &TreeState) -> Result<Vec<Shown<P::Node>>> {
+        let mut shown = Vec::new();
+        let mut seen = HashSet::new();
+        self.walk(state, tree, self.provider.roots(state)?, 1, &mut seen, &mut shown)?;
+        Ok(shown)
+    }
+
+    fn walk(
+        &self,
+        state: &S,
+        tree: &TreeState,
+        nodes: Vec<P::Node>,
+        level: usize,
+        seen: &mut HashSet<String>,
+        shown: &mut Vec<Shown<P::Node>>,
+    ) -> Result<()> {
+        for node in nodes {
+            if shown.len() >= MOST_NODES {
+                break;
+            }
+            let key = self.provider.key(&node);
+            if key.is_empty() || key.len() > MOST_KEY || !seen.insert(key.clone()) {
+                continue;
+            }
+            let branch = self.provider.has_children(state, &node);
+            let expanded = branch && level < MOST_LEVEL && tree.expanded.contains(&key);
+            let children = if expanded {
+                self.provider.children(state, &node)?
+            } else {
+                Vec::new()
+            };
+            shown.push(Shown {
+                node,
+                key,
+                level,
+                branch,
+                expanded,
+            });
+            if expanded {
+                self.walk(state, tree, children, level + 1, seen, shown)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn is_selectable(&self, branch: bool) -> bool {
+        self.select_branches || !branch
+    }
+
+    /// The node an event names by its key, among those the tree shows.
+    fn find(&self, key: &str, state: &S) -> Result<Shown<P::Node>> {
+        let refused = || Error::new(ErrorKind::BadRequest, "the tree shows no such node");
+        if key.is_empty() || key.len() > MOST_KEY {
+            return Err(refused());
+        }
+        let tree = self.tree(state)?;
+        self.shown_nodes(state, tree)?
+            .into_iter()
+            .find(|shown| shown.key == key)
+            .ok_or_else(refused)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn write_item(
+        &self,
+        shown: &Shown<P::Node>,
+        template: &str,
+        tree: &TreeState,
+        icons: &TreeIcons,
+        texts: &Texts,
+        focused: bool,
+        cx: &mut RenderContext<'_>,
+    ) -> Result<()> {
+        let data = serde_json::to_value(&shown.node)
+            .map_err(|error| Error::new(ErrorKind::Internal, format!("a node of the tree: {error}")))?;
+        let meta = json!({ "key": shown.key, "level": shown.level });
+        let enabled = cx.is_enabled();
+        let selectable = self.is_selectable(shown.branch);
+        let selected = selectable && tree.selected.as_deref() == Some(shown.key.as_str());
+        let toggle = (enabled && shown.branch).then(|| cx.link_url(&link_event(TOGGLE_EVENT, &shown.key)));
+        let select = (enabled && selectable).then(|| cx.link_url(&link_event(SELECT_EVENT, &shown.key)));
+        let content = TrustedHtml::trust(fill(template, &data, &meta));
+        let out = cx.out();
+        let mut class = String::from("antilia-tree-item");
+        if !shown.branch {
+            class.push_str(" antilia-tree-item--leaf");
+        }
+        if selected {
+            class.push_str(" antilia-tree-item--selected");
+        }
+        out.markup("<li");
+        out.attribute("class", &class);
+        out.markup(" role=\"treeitem\"");
+        out.attribute("data-key", &shown.key);
+        out.attribute("aria-level", &shown.level.to_string());
+        if shown.branch {
+            out.attribute("aria-expanded", if shown.expanded { "true" } else { "false" });
+        }
+        if selectable {
+            out.attribute("aria-selected", if selected { "true" } else { "false" });
+        }
+        out.attribute("tabindex", if focused { "0" } else { "-1" });
+        out.markup("><div class=\"antilia-tree-row\">");
+        match toggle {
+            Some(url) => {
+                out.markup("<a class=\"antilia-tree-toggle\"");
+                out.attribute("href", &url);
+                out.attribute(
+                    "aria-label",
+                    if shown.expanded { &texts.collapse } else { &texts.expand },
+                );
+                out.markup(">");
+                icons.toggle.write(out);
+                out.markup("</a>");
+            }
+            None if shown.branch => {
+                out.markup("<span class=\"antilia-tree-toggle\" aria-hidden=\"true\">");
+                icons.toggle.write(out);
+                out.markup("</span>");
+            }
+            None => out.markup("<span class=\"antilia-tree-toggle\" aria-hidden=\"true\"></span>"),
+        }
+        out.markup("<span class=\"antilia-tree-icon\" aria-hidden=\"true\">");
+        match (shown.branch, shown.expanded) {
+            (false, _) => icons.leaf.write(out),
+            (true, false) => icons.folder.write(out),
+            (true, true) => icons.folder_open.write(out),
+        }
+        out.markup("</span>");
+        match select {
+            Some(url) => {
+                out.markup("<a class=\"antilia-tree-content\"");
+                out.attribute("href", &url);
+                out.markup(">");
+                out.trusted(&content);
+                out.markup("</a>");
+            }
+            None => {
+                out.markup("<span class=\"antilia-tree-content\">");
+                out.trusted(&content);
+                out.markup("</span>");
+            }
+        }
+        out.markup("</div>");
+        Ok(())
+    }
+
+    /// The templates a JSON tree's module builds items from: the node's, unfilled, and the icons.
+    fn write_templates(&self, template: &str, icons: &TreeIcons, out: &mut HtmlWriter) {
+        out.markup("<template");
+        out.attribute("class", TEMPLATE_CLASS);
+        out.markup(" data-antilia-tree-part=\"node\">");
+        out.trusted(&TrustedHtml::trust(template.to_owned()));
+        out.markup("</template>");
+        for (part, icon) in [
+            ("toggle", &icons.toggle),
+            ("folder", &icons.folder),
+            ("folder-open", &icons.folder_open),
+            ("leaf", &icons.leaf),
+        ] {
+            out.markup("<template");
+            out.attribute("class", TEMPLATE_CLASS);
+            out.attribute("data-antilia-tree-part", part);
+            out.markup(">");
+            icon.write(out);
+            out.markup("</template>");
+        }
+    }
+
+    fn handle(&self, event: &Event, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
+        let (name, key) = requested(event, cx)?;
+        let shown = self.find(&key, state)?;
+        if name == ACTION_EVENT {
+            let action = cx.param::<String>(ACTION_FIELD)?.unwrap_or_default();
+            let handler = self
+                .actions
+                .iter()
+                .find(|(own, _)| action.len() <= MOST_ACTION && own == &action)
+                .map(|(_, handler)| Arc::clone(handler))
+                .ok_or_else(|| Error::new(ErrorKind::BadRequest, "the tree has no such action"))?;
+            handler(state, &shown.node, cx);
+            return Ok(());
+        }
+        let expanded = match cx.param::<String>(EXPANDED_FIELD)?.as_deref() {
+            None => None,
+            Some("true") => Some(true),
+            Some("false") => Some(false),
+            Some(_) => return Err(Error::new(ErrorKind::BadRequest, "a toggle of the tree is open or not")),
+        };
+        let open_on_select = self.open_on_select && name == SELECT_EVENT && shown.branch;
+        let tree = self
+            .state
+            .get_mut(state)
+            .ok_or_else(|| Error::new(ErrorKind::Internal, "the state of the tree is not there"))?;
+        if name == TOGGLE_EVENT || open_on_select {
+            if !shown.branch {
+                return Err(Error::new(ErrorKind::BadRequest, "a leaf of the tree has no toggle"));
+            }
+            let open = if name == TOGGLE_EVENT {
+                expanded.unwrap_or(!shown.expanded)
+            } else {
+                true
+            };
+            if !open {
+                tree.expanded.remove(&key);
+            } else if !tree.expanded.contains(&key) {
+                if tree.expanded.len() >= MOST_OPEN {
+                    return Err(Error::new(ErrorKind::BadRequest, "the tree has too many branches open"));
+                }
+                tree.expanded.insert(key.clone());
+            }
+        }
+        if name == SELECT_EVENT {
+            if !self.is_selectable(shown.branch) {
+                return Err(Error::new(
+                    ErrorKind::BadRequest,
+                    "the tree does not select its branches",
+                ));
+            }
+            tree.selected = Some(key);
+        }
+        cx.keep_page();
+        if !self.json {
+            let path = cx.path().to_string();
+            cx.add(path);
+        }
+        if name == SELECT_EVENT
+            && let Some(handler) = &self.on_select
+        {
+            handler(state, &shown.node, cx);
+        }
+        Ok(())
+    }
+
+    /// The children of the branch whose lineage, root first, `params` give in [`KEY_FIELD`], as JSON: each node's
+    /// key, whether it is a leaf, its fields and, for a branch open, its own children.
+    fn children(&self, params: &Params, state: &S) -> Result<Answer> {
+        let refused = || Error::new(ErrorKind::BadRequest, "the tree has no such branch");
+        let lineage: Vec<&str> = params.get_all(KEY_FIELD).take(MOST_LEVEL).collect();
+        if lineage.is_empty() || lineage.len() >= MOST_LEVEL || lineage.iter().any(|key| key.len() > MOST_KEY) {
+            return Err(refused());
+        }
+        let tree = self.tree(state)?;
+        let mut nodes = self.provider.roots(state)?;
+        let mut branch = None;
+        for (at, key) in lineage.iter().enumerate() {
+            let node = nodes
+                .into_iter()
+                .find(|node| self.provider.key(node) == *key)
+                .filter(|node| self.provider.has_children(state, node))
+                .ok_or_else(refused)?;
+            nodes = self.provider.children(state, &node)?;
+            if at + 1 == lineage.len() {
+                branch = Some(node);
+            }
+        }
+        branch.ok_or_else(refused)?;
+        let mut count = 0;
+        let mut seen = HashSet::new();
+        let nodes = self.to_json(state, tree, nodes, lineage.len() + 1, &mut count, &mut seen)?;
+        Answer::json(&json!({ "nodes": nodes }))
+    }
+
+    fn to_json(
+        &self,
+        state: &S,
+        tree: &TreeState,
+        nodes: Vec<P::Node>,
+        level: usize,
+        count: &mut usize,
+        seen: &mut HashSet<String>,
+    ) -> Result<Vec<Value>> {
+        let mut out = Vec::new();
+        for node in nodes {
+            if *count >= MOST_NODES {
+                break;
+            }
+            let key = self.provider.key(&node);
+            if key.is_empty() || key.len() > MOST_KEY || !seen.insert(key.clone()) {
+                continue;
+            }
+            *count += 1;
+            let leaf = !self.provider.has_children(state, &node);
+            let data = serde_json::to_value(&node)
+                .map_err(|error| Error::new(ErrorKind::Internal, format!("a node of the tree: {error}")))?;
+            let mut entry = json!({ "key": key, "leaf": leaf, "data": data });
+            if !leaf && level < MOST_LEVEL && tree.expanded.contains(&key) {
+                let children = self.provider.children(state, &node)?;
+                entry["children"] = Value::Array(self.to_json(state, tree, children, level + 1, count, seen)?);
+            }
+            out.push(entry);
+        }
+        Ok(out)
+    }
+}
+
+/// A node the tree shows.
+struct Shown<N> {
+    node: N,
+    key: String,
+    level: usize,
+    branch: bool,
+    expanded: bool,
+}
+
+/// The texts of a branch's toggle.
+struct Texts {
+    expand: String,
+    collapse: String,
+}
+
+/// The name of the event a link of the tree sends without JavaScript: `<event>-<key>`, the key in the hexadecimal
+/// digits of its bytes, as an event's name holds letters, digits and `-` alone.
+fn link_event(event: &str, key: &str) -> String {
+    let mut name = String::with_capacity(event.len() + 1 + 2 * key.len());
+    name.push_str(event);
+    name.push('-');
+    for byte in key.bytes() {
+        name.push_str(&format!("{byte:02x}"));
+    }
+    name
+}
+
+/// The event `event` is, toggle, select or action, and the key it names; an error of kind
+/// [`BadRequest`](ErrorKind::BadRequest) for an event the tree does not take.
+fn requested(event: &Event, cx: &EventContext<'_>) -> Result<(&'static str, String)> {
+    let refused = || {
+        Error::new(
+            ErrorKind::BadRequest,
+            format!("the tree takes no `{}` events", event.name()),
+        )
+    };
+    let name = event.name();
+    for known in [TOGGLE_EVENT, SELECT_EVENT, ACTION_EVENT] {
+        if name == known {
+            let key = cx
+                .param::<String>(KEY_FIELD)?
+                .ok_or_else(|| Error::new(ErrorKind::BadRequest, format!("a {known} has no `{KEY_FIELD}`")))?;
+            return Ok((known, key));
+        }
+        if known != ACTION_EVENT
+            && let Some(hex) = name.strip_prefix(known).and_then(|rest| rest.strip_prefix('-'))
+        {
+            return Ok((known, decode(hex).ok_or_else(refused)?));
+        }
+    }
+    Err(refused())
+}
+
+fn decode(hex: &str) -> Option<String> {
+    if hex.is_empty() || !hex.len().is_multiple_of(2) || hex.len() > 2 * MOST_KEY {
+        return None;
+    }
+    let bytes = (0..hex.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(hex.get(at..at + 2)?, 16).ok())
+        .collect::<Option<Vec<_>>>()?;
+    String::from_utf8(bytes).ok()
+}
+
+impl<S, P, L> Component<S> for Tree<S, P, L>
+where
+    S: Send + Sync,
+    P: TreeProvider<S>,
+    L: Lens<S, Target = TreeState>,
+{
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        if cx.markup_id(markup).is_none() || markup.element().is_none() {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!("a Tree needs an element of its own, at {}", markup.location()),
+            ));
+        }
+        let tree = self.tree(state)?;
+        let template = crate::table::template(markup, cx)?;
+        let shown = self.shown_nodes(state, tree)?;
+        let icons = (self.icons)(state);
+        let texts = Texts {
+            expand: cx.text("antilia-tree-expand")?,
+            collapse: cx.text("antilia-tree-collapse")?,
+        };
+        let label = self.label.as_deref().map(|key| cx.text(key)).transpose()?;
+        let empty = cx.text("antilia-tree-empty")?;
+        let loading = cx.text("antilia-tree-loading")?;
+        cx.append_attribute("class", "antilia-tree", " ");
+        cx.set_attribute(TREE_ATTRIBUTE, "");
+        if let Some(height) = self.height {
+            cx.append_attribute("class", "antilia-tree--scrolling", " ");
+            cx.set_attribute(HEIGHT_ATTRIBUTE, &height.to_string());
+            cx.set_attribute(crate::scrollbar::SCROLLBAR_ATTRIBUTE, "");
+        }
+        if self.open_on_select {
+            cx.set_attribute(OPEN_ON_SELECT_ATTRIBUTE, "");
+        }
+        if self.select_branches {
+            cx.set_attribute("data-antilia-tree-select-branches", "");
+        }
+        if self.json {
+            cx.set_attribute("data-antilia-tree-expand", &texts.expand);
+            cx.set_attribute("data-antilia-tree-collapse", &texts.collapse);
+        }
+        if cx.is_enabled() {
+            for event in [TOGGLE_EVENT, SELECT_EVENT, ACTION_EVENT] {
+                let url = cx.event_url(event);
+                cx.set_attribute(format!("{EVENT_ATTRIBUTE_PREFIX}{event}"), &url);
+            }
+            if self.json {
+                let url = crate::input::without_state(&cx.resource_url(CHILDREN_RESOURCE));
+                cx.set_attribute(CHILDREN_ATTRIBUTE, &url);
+                cx.set_ajax_attributes(TOGGLE_EVENT, AjaxAttributes::new().no_veil());
+            }
+        }
+        cx.open_tag(markup);
+        let out = cx.out();
+        out.markup("<ul class=\"antilia-tree-group\" role=\"tree\"");
+        if let Some(label) = &label {
+            out.attribute("aria-label", label);
+        }
+        out.markup(">");
+        let focused = shown
+            .iter()
+            .position(|each| self.is_selectable(each.branch) && tree.selected.as_deref() == Some(each.key.as_str()))
+            .unwrap_or(0);
+        for (index, each) in shown.iter().enumerate() {
+            self.write_item(each, &template, tree, &icons, &texts, index == focused, cx)?;
+            let next = shown.get(index + 1).map_or(1, |next| next.level);
+            let out = cx.out();
+            if next > each.level {
+                out.markup("<ul class=\"antilia-tree-group\" role=\"group\">");
+            } else {
+                out.markup("</li>");
+                for _ in next..each.level {
+                    out.markup("</ul></li>");
+                }
+            }
+        }
+        let out = cx.out();
+        out.markup("</ul><p class=\"antilia-tree-status\"");
+        out.attribute("data-antilia-tree-empty", &empty);
+        out.attribute("data-antilia-tree-loading", &loading);
+        if !shown.is_empty() {
+            out.markup(" hidden");
+        }
+        out.markup(">");
+        out.text(&empty);
+        out.markup("</p>");
+        if self.json {
+            self.write_templates(&template, &icons, out);
+        }
+        cx.close_tag(markup);
+        Ok(())
+    }
+
+    fn has_markup_id(&self) -> bool {
+        true
+    }
+
+    fn on_event<'a>(
+        &'a self,
+        event: &'a Event,
+        state: &'a mut S,
+        cx: &'a mut EventContext<'_>,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(ready(self.handle(event, state, cx)))
+    }
+
+    fn on_resource<'a>(
+        &'a self,
+        name: &'a str,
+        params: &'a Params,
+        state: &'a mut S,
+        _cx: &'a ResourceContext<'_>,
+    ) -> BoxFuture<'a, Result<Answer>> {
+        let answer = if self.json && name == CHILDREN_RESOURCE {
+            self.children(params, state)
+        } else {
+            Err(Error::new(
+                ErrorKind::NotFound,
+                format!("the tree has no resource `{name}`"),
+            ))
+        };
+        Box::pin(ready(answer))
+    }
+
+    fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
+        head.script(modules::TREE_JS.url());
+        if self.height.is_some() {
+            crate::scrollbar::styles(head);
+        }
+        for style in [&assets::THEMES_CSS, &assets::TREE_CSS, &TREE_OWN_CSS] {
+            head.style(style.url());
+        }
+        Ok(())
+    }
+}
+
+impl<S, P: TreeProvider<S>, L> fmt::Debug for Tree<S, P, L> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Tree")
+            .field("json", &self.json)
+            .field("select_branches", &self.select_branches)
+            .field("open_on_select", &self.open_on_select)
+            .field("height", &self.height)
+            .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_links_event_names_its_key_in_hexadecimal_and_back() {
+        assert_eq!(link_event(SELECT_EVENT, "a/b"), "select-612f62");
+        assert_eq!(decode("612f62").as_deref(), Some("a/b"));
+        assert_eq!(decode("6"), None);
+        assert_eq!(decode(&"61".repeat(MOST_KEY + 1)), None);
+    }
+}

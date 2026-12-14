@@ -221,6 +221,14 @@ pub(crate) static TIME_FIELD_JS: Asset = Asset::new(
     include_bytes!("../modules/time-field.js"),
 );
 
+/// `modules/tree.js`: the trees' toggles, selection and actions, their keys, the indent of their nodes, and the
+/// children of a JSON tree's branch built from its template.
+pub(crate) static TREE_JS: Asset = Asset::new(
+    "widgets/modules/tree.js",
+    "text/javascript; charset=utf-8",
+    include_bytes!("../modules/tree.js"),
+);
+
 /// `modules/tree-grid.js`: the tree grids' toggles and selection by Ajax, their keys, and the indent of their rows.
 pub(crate) static TREE_GRID_JS: Asset = Asset::new(
     "widgets/modules/tree-grid.js",
@@ -257,6 +265,7 @@ pub(crate) static ALL: &[&Asset] = &[
     &TABS_JS,
     &THEME_EDITOR_JS,
     &TIME_FIELD_JS,
+    &TREE_JS,
     &TREE_GRID_JS,
     &UPLOADER_JS,
 ];

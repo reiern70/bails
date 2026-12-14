@@ -70,6 +70,7 @@ type View = Loaded<BeanGrid, Shown>;
 impl Settings for BeanGrid {
     const GRID: &'static str = "grid";
     const COLUMNS_KEY: &'static str = COLUMNS_KEY;
+    const DIALOGS: [&'static str; 2] = ["user_dialog", "delete_dialog"];
 
     fn options(&self) -> &GridOptions {
         &self.options
@@ -81,6 +82,14 @@ impl Settings for BeanGrid {
 
     fn table_mut(&mut self) -> &mut TableState<String> {
         &mut self.users
+    }
+
+    fn placement(&self) -> &Placement {
+        &self.placement
+    }
+
+    fn placement_mut(&mut self) -> &mut Placement {
+        &mut self.placement
     }
 }
 
@@ -250,18 +259,6 @@ impl DataPage for BeanGridPage {
             }),
             options: Form::new(bean_grid_view::Options {
                 settings: grid_options::panel(),
-                overlay: Dropdown::new(InState(lens!(BeanGrid => placement)), |_: &View| {
-                    vec![Placement::Container, Placement::Page]
-                })
-                .renderer((
-                    |placement: &Placement| placement_name(*placement).to_owned(),
-                    |placement: &Placement| text(&format!("grid-option-overlay-{}", placement_name(*placement))),
-                ))
-                .required()
-                .on_update("change", |_: &mut View, cx: &mut EventContext<'_>| {
-                    cx.add("user_dialog");
-                    cx.add("delete_dialog");
-                }),
             }),
             grid: Container::new(bean_grid_view::Grid {
                 table: users_grid::grid(
@@ -279,7 +276,8 @@ impl DataPage for BeanGridPage {
                                 .header("grid-actions")
                                 .fixed_width()
                                 .not_exported()
-                                .proportion(share(1.1)),
+                                .proportion(share(1.65))
+                                .min_width(112),
                             home_phone: users_grid::home_phone(share(1.1)),
                             cell_phone: users_grid::cell_phone(share(1.1)),
                             city: users_grid::city(share(1.0)),
@@ -359,14 +357,6 @@ impl DataPage for BeanGridPage {
     }
 }
 
-/// The name of a place of the form and the question, as their option's texts end.
-pub(crate) fn placement_name(placement: Placement) -> &'static str {
-    match placement {
-        Placement::Container => "table",
-        Placement::Page => "page",
-    }
-}
-
 /// A row's last name, a link that edits the user.
 fn last_name(user: &User) -> impl Component<View> + use<> {
     let id = user.id;
@@ -405,12 +395,16 @@ fn actions(user: &User) -> impl Component<View> + use<> {
     let edit_name = name.clone();
     let card_name = name.clone();
     BeanActions {
-        edit: Link::new(move |page: &mut View, cx| page.edit(id, cx)).set_attribute("aria-label", move |_: &View| {
-            text_with("grid-edit-user", &Args::new().with("name", edit_name.clone()))
-        }),
-        delete: Link::new(move |page: &mut View, cx| page.ask(id, cx)).set_attribute("aria-label", move |_: &View| {
-            text_with("grid-delete-user", &Args::new().with("name", name.clone()))
-        }),
+        edit: Link::new(move |page: &mut View, cx| page.edit(id, cx))
+            .set_attribute("aria-label", move |_: &View| {
+                text_with("grid-edit-user", &Args::new().with("name", edit_name.clone()))
+            })
+            .set_attribute("title", |_: &View| text("grid-edit")),
+        delete: Link::new(move |page: &mut View, cx| page.ask(id, cx))
+            .set_attribute("aria-label", move |_: &View| {
+                text_with("grid-delete-user", &Args::new().with("name", name.clone()))
+            })
+            .set_attribute("title", |_: &View| text("grid-delete")),
         jcard: Link::new(move |_: &mut View, cx: &mut EventContext<'_>| {
             let path = cx.path().as_str().to_owned();
             users_grid::download_jcard(&path, id, cx);
@@ -418,6 +412,7 @@ fn actions(user: &User) -> impl Component<View> + use<> {
         .with_resource(users_grid::JCARD, |params, _: &mut View, _| users_grid::jcard(params))
         .set_attribute("aria-label", move |_: &View| {
             text_with("grid-jcard-user", &Args::new().with("name", card_name.clone()))
-        }),
+        })
+        .set_attribute("title", |_: &View| text("grid-jcard")),
     }
 }

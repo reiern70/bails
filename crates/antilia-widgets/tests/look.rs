@@ -193,10 +193,14 @@ fn written(tester: &Tester) -> String {
     html
 }
 
-/// The address of the table's link `action` of the product `1`, whose classes are `classes`.
-fn link(tester: &Tester, classes: &str, action: &str) -> String {
+/// The address of the table's link `action` of the product `1`, an icon button of the data table in every look.
+fn link(tester: &Tester, action: &str) -> String {
     let html = tester.html();
-    let start = format!("class=\"{classes} {action}\" data-dt-action=\"{action}\" href=\"");
+    let start = format!(
+        "class=\"{ROW_BUTTON} {action}\" data-dt-action=\"{action}\" title=\"{}\" aria-label=\"{}\" href=\"",
+        title(action),
+        title(action)
+    );
     let target = format!("e=products:table.{}~", link_event(action, Some("1")));
     html.match_indices(&start)
         .map(|(at, _)| {
@@ -204,8 +208,16 @@ fn link(tester: &Tester, classes: &str, action: &str) -> String {
             &rest[..rest.find('"').expect("the link's href ends")]
         })
         .find(|href| href.contains(&target))
-        .unwrap_or_else(|| panic!("no link {action} of the product 1 with the classes {classes}"))
+        .unwrap_or_else(|| panic!("no link {action} of the product 1"))
         .replace("&amp;", "&")
+}
+
+/// The classes of a row's action.
+const ROW_BUTTON: &str = "ant-data-table-action ant-data-table-icon-action";
+
+/// The title of the row's action `action`.
+fn title(action: &str) -> &'static str {
+    if action == EDIT_ACTION { "Edit" } else { "Delete" }
 }
 
 /// Shows the next step of the wizard, its first step's name filled.
@@ -220,13 +232,13 @@ async fn next(tester: &mut Tester) {
 
 /// Each step of the desk the tests go through: as it starts, with the dialog that edits open, with the one that asks
 /// before deleting open, and at the wizard's last step.
-async fn steps<const LOOK: u8>(button: &str) -> Vec<String> {
+async fn steps<const LOOK: u8>() -> Vec<String> {
     let mut tester = desk::<LOOK>().await;
     let mut shown = vec![written(&tester)];
     tester.click("products:toolbar:new").await;
     tester.assert_status(StatusCode::OK);
     shown.push(written(&tester));
-    let delete = link(&tester, button, DELETE_ACTION);
+    let delete = link(&tester, DELETE_ACTION);
     tester.get(&delete).await;
     tester.assert_status(StatusCode::OK);
     shown.push(written(&tester));
@@ -237,9 +249,8 @@ async fn steps<const LOOK: u8>(button: &str) -> Vec<String> {
 
 #[tokio::test]
 async fn without_a_look_and_in_antilias_the_page_is_written_as_before() {
-    let antilia_button = "ant-button ant-button--small";
-    let before = steps::<NONE>(antilia_button).await;
-    let antilia = steps::<ANTILIA>(antilia_button).await;
+    let before = steps::<NONE>().await;
+    let antilia = steps::<ANTILIA>().await;
     assert_eq!(before.len(), antilia.len());
     for (step, (before, antilia)) in before.iter().zip(&antilia).enumerate() {
         assert_eq!(before, antilia, "step {step} is written as without a look");
@@ -253,7 +264,8 @@ async fn without_a_look_and_in_antilias_the_page_is_written_as_before() {
         "class=\"ant-data-table antilia-crud-table\"",
         "<div class=\"navigatorLabel\"><div data-bails-navigation=\"label\" role=\"status\">Showing 1 to ",
         "<div class=\"navigator\"><div><a class=\"first\"",
-        "class=\"ant-button ant-button--small antilia-crud-edit\" data-dt-action=\"antilia-crud-edit\" href=\"",
+        "class=\"ant-data-table-action ant-data-table-icon-action antilia-crud-edit\" \
+         data-dt-action=\"antilia-crud-edit\" title=\"Edit\" aria-label=\"Edit\" href=\"",
         "class=\"ant-button ant-button--primary antilia-wizard-next\"",
     ] {
         assert!(start.contains(part), "the page has {part}");
@@ -278,9 +290,8 @@ async fn without_a_look_and_in_antilias_the_page_is_written_as_before() {
 
 #[tokio::test]
 async fn the_widgets_own_look_wins_over_the_applications() {
-    let antilia_button = "ant-button ant-button--small";
-    let before = steps::<NONE>(antilia_button).await;
-    let own = steps::<ANTILIA_IN_APP>(antilia_button).await;
+    let before = steps::<NONE>().await;
+    let own = steps::<ANTILIA_IN_APP>().await;
     assert_eq!(before.len(), own.len());
     for (step, (before, own)) in before.iter().zip(&own).enumerate() {
         assert_eq!(before, own, "step {step} is written in Antilia's look");
@@ -289,9 +300,8 @@ async fn the_widgets_own_look_wins_over_the_applications() {
 
 #[tokio::test]
 async fn in_the_applications_look_the_page_is_written_as_in_the_widgets_own() {
-    let button = "ant-button btn ant-button--small btn-sm";
-    let own = steps::<BOOTSTRAP>(button).await;
-    let app = steps::<APP>(button).await;
+    let own = steps::<BOOTSTRAP>().await;
+    let app = steps::<APP>().await;
     assert_eq!(own.len(), app.len());
     for (step, (own, app)) in own.iter().zip(&app).enumerate() {
         assert_eq!(own, app, "step {step} is written as in the widgets' own Bootstrap look");
@@ -331,10 +341,9 @@ async fn bootstraps<const LOOK: u8>() -> Tester {
         )
         .assert_contains("<div class=\"navigatorLabel text-body-secondary\">")
         .assert_contains("<div class=\"pagination pagination-sm\"><a class=\"first page-link\"");
-    let small = "ant-button btn ant-button--small btn-sm";
     assert!(
-        tester.html().contains(&format!("{small} {EDIT_ACTION}")),
-        "the rows' actions are Bootstrap's small buttons"
+        tester.html().contains(&format!("{ROW_BUTTON} {EDIT_ACTION}")),
+        "the rows' actions are the data table's icon buttons in every look"
     );
 
     tester.click("products:toolbar:new").await;
@@ -347,7 +356,7 @@ async fn bootstraps<const LOOK: u8>() -> Tester {
         )
         .assert_attribute("products:edit:form:cancel", "class", "ant-button btn");
 
-    let delete = link(&tester, small, DELETE_ACTION);
+    let delete = link(&tester, DELETE_ACTION);
     tester.get(&delete).await;
     tester
         .assert_attribute(

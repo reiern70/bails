@@ -177,3 +177,14 @@
 		position: static;
 	}
 }
+
+/* the tree page: the options above both trees, and the title of each */
+.tree-demo__options--wide {
+	grid-column: 1 / -1;
+}
+
+.tree-demo__title {
+	margin: 0 0 0.5em;
+	font-size: 1rem;
+	font-weight: 600;
+}

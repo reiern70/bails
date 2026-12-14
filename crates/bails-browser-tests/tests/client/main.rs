@@ -94,6 +94,7 @@ mod theme_editor;
 mod throttle;
 mod time_field;
 mod timers;
+mod tree;
 mod tree_grid;
 mod uploads;
 mod validating;

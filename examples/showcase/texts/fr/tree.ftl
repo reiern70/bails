@@ -1,0 +1,13 @@
+page-title = Arbre · Antilia Widgets
+section-server = rendu sur le serveur
+section-json = chargé en JSON
+icons = Icônes
+icons-built-in = intégrées
+icons-svg = Font Awesome, SVG en ligne
+icons-font = Font Awesome, police
+tree-of-life = Arbre du vivant
+selected = Sélection
+lineage = Lignée
+period = Période
+lived = A vécu
+none-selected = Sélectionnez un groupe ou une espèce dans un arbre pour voir ici sa fiche.

@@ -49,6 +49,7 @@ mod split_panel;
 mod style;
 mod tabs;
 mod theme_editor;
+mod tree;
 mod tree_grid;
 mod tree_of_life;
 mod units;
@@ -106,6 +107,7 @@ pub use scrollbar::ScrollbarPage;
 pub use split_panel::SplitPanelPage;
 pub use tabs::{Chosen, TabsPage};
 pub use theme_editor::ThemeEditorPage;
+pub use tree::TreePage;
 pub use tree_grid::TreeGridPage;
 pub use upload::UploadPage;
 pub use validation::ValidationPage;
@@ -149,6 +151,10 @@ pub fn texts() -> Texts {
         .add("de", include_str!("../texts/de/tree_of_life.ftl"))
         .add("es", include_str!("../texts/es/tree_of_life.ftl"))
         .add("fr", include_str!("../texts/fr/tree_of_life.ftl"))
+        .add_template("tree", "en", include_str!("../texts/en/tree.ftl"))
+        .add_template("tree", "de", include_str!("../texts/de/tree.ftl"))
+        .add_template("tree", "es", include_str!("../texts/es/tree.ftl"))
+        .add_template("tree", "fr", include_str!("../texts/fr/tree.ftl"))
         .add_template("tree_grid", "en", include_str!("../texts/en/tree_grid.ftl"))
         .add_template("tree_grid", "de", include_str!("../texts/de/tree_grid.ftl"))
         .add_template("tree_grid", "es", include_str!("../texts/es/tree_grid.ftl"))
@@ -389,6 +395,7 @@ fn builder_of(mode: Mode, folder: &Path, products: Products) -> AppBuilder {
         .mount::<CrudPage>("/crud")
         .extension(products)
         .mount::<JsonListPage>("/json-infinite-list")
+        .mount::<TreePage>("/tree")
         .mount::<TreeGridPage>("/tree-grid")
         .mount::<MasterDetailPage>("/master-detail")
         .mount::<WizardPage>("/wizard")

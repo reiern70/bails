@@ -19,7 +19,7 @@
 	font-weight: 600;
 }
 
-.product-form input[type="text"] {
+.product-form input[type="text"]:not(.antilia-datepicker-text) {
 	box-sizing: border-box;
 	width: 100%;
 	margin-top: 0.25em;
@@ -30,4 +30,15 @@
 	color: var(--antilia-theme-text, FieldText);
 	font: inherit;
 	font-weight: normal;
+}
+
+.product-form .antilia-datepicker {
+	display: block;
+	width: 100%;
+	margin-top: 0.25em;
+	font-weight: normal;
+}
+
+.product-form .antilia-datepicker-text {
+	padding: 0.35em 0.5em;
 }

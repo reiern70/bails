@@ -101,8 +101,25 @@ pub const PLUS: Icon = Icon::svg(
      M5 12h14\"></path></svg>",
 );
 
-/// A bin, the icon of the button that clears the selection.
-pub(super) const CLEAR: Icon = Icon::svg(
+/// A pencil, the icon of a row's action that edits it.
+pub const PENCIL: Icon = Icon::svg(
+    "<svg aria-hidden=\"true\" focusable=\"false\" viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" \
+     stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4.5 19.5h4l11-11-4-4-11 \
+     11z M14 6l4 4\"></path></svg>",
+);
+
+/// An arrow down onto a line, the icon of a row's action that downloads a file.
+pub const DOWNLOAD: Icon = Icon::svg(
+    "<svg aria-hidden=\"true\" focusable=\"false\" viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" \
+     stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 3v12 M7 10l5 \
+     5 5-5 M5 20h14\"></path></svg>",
+);
+
+/// The button that clears the selection draws a bin.
+pub(super) const CLEAR: Icon = BIN;
+
+/// A bin, the icon of a row's action that deletes it.
+pub const BIN: Icon = Icon::svg(
     "<svg aria-hidden=\"true\" focusable=\"false\" viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" \
      stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 7h16 \
      M9 7V4h6v3 M6 7l1 13h10l1-13 M10 11v6 M14 11v6\"></path></svg>",

@@ -221,7 +221,9 @@ use serde::{Deserialize, Serialize};
 use crate::dialog::{Dialog, DialogSize, DialogState};
 use crate::floating_panel::{FloatingPanel, Placement};
 use crate::look::{self, Look, Part, WidgetLook};
-use crate::table::{self, AntiliaTable, Column, Extras, JsonRows, PLUS, Reading, TableData, TableState, ToolbarAction};
+use crate::table::{
+    self, AntiliaTable, BIN, Column, Extras, JsonRows, PENCIL, PLUS, Reading, TableData, TableState, ToolbarAction,
+};
 use crate::{Icon, NotifyExt, assets};
 
 #[bails::template("crud.html")]
@@ -262,8 +264,8 @@ pub const EDIT_ACTION: &str = "antilia-crud-edit";
 /// The row's action of the data table that asks whether to delete its record, and the text of its button.
 pub const DELETE_ACTION: &str = "antilia-crud-delete";
 
-/// The parts of a row's action, a small button.
-const ROW_BUTTON: [Part; 2] = [Part::BUTTON, Part::BUTTON_SMALL];
+/// The CSS classes of a row's action, an icon button as Advanced Widgets' data table draws one.
+const ROW_BUTTON: &str = "ant-data-table-action ant-data-table-icon-action";
 
 /// The column of the rows' actions: its id in the server's table, its CSS class and the text of its header.
 const ACTIONS: &str = "antilia-crud-actions";
@@ -502,6 +504,7 @@ pub struct Crud<T, P: CrudProvider, K = ()> {
     parts: Arc<K>,
     per_page: u64,
     in_navigation: bool,
+    actions_after: Option<&'static str>,
     row_actions: Vec<&'static str>,
     icons: Vec<(&'static str, Icon)>,
     on_edit: Option<Box<EditOf<T, P::Row>>>,
@@ -543,8 +546,9 @@ where
             parts,
             per_page: ROWS_PER_PAGE,
             in_navigation: false,
+            actions_after: None,
             row_actions: Vec::new(),
-            icons: Vec::new(),
+            icons: vec![(EDIT_ACTION, PENCIL), (DELETE_ACTION, BIN)],
             on_edit: None,
             size: DialogSize::Medium,
             floating: None,
@@ -570,6 +574,7 @@ impl<T, P: CrudProvider, K> Crud<T, P, K> {
             parts,
             per_page: self.per_page,
             in_navigation: self.in_navigation,
+            actions_after: self.actions_after,
             row_actions: self.row_actions,
             icons: self.icons,
             on_edit: self.on_edit,
@@ -642,19 +647,28 @@ impl<T, P: CrudProvider, K> Crud<T, P, K> {
         self
     }
 
-    /// A row's action of the application's after «Edit» and «Delete», whose button reads the text `action`, run as
-    /// [`AntiliaTable::action`] runs it.
+    /// A row's action of the application's after «Edit» and «Delete», a button of `icon` whose title and accessible
+    /// name are the text `action`, run as [`AntiliaTable::action`] runs it.
     ///
     /// # Panics
     ///
     /// As [`AntiliaTable::action`].
-    pub fn row_action<H>(mut self, action: &'static str, handler: H) -> Self
+    pub fn row_action<H>(mut self, action: &'static str, icon: Icon, handler: H) -> Self
     where
         H: Fn(&mut T, &P::Row, &mut EventContext<'_>) + Send + Sync + 'static,
     {
         self.table = self.table.action(action, handler);
         self.row_actions.retain(|other| *other != action);
         self.row_actions.push(action);
+        self.icons.retain(|(other, _)| *other != action);
+        self.icons.push((action, icon));
+        self
+    }
+
+    /// Shows the column of the rows' actions right after the column `column` of the table's HTML, as Advanced
+    /// Widgets' demo shows it after the rows' numbers; first when that column is hidden. Last by default.
+    pub fn actions_after(mut self, column: &'static str) -> Self {
+        self.actions_after = Some(column);
         self
     }
 
@@ -1000,9 +1014,9 @@ where
     }
 
     /// Draws the action `action` as `icon`, with its text as its title and its accessible name: «Edit»
-    /// ([`EDIT_ACTION`]), «Delete» ([`DELETE_ACTION`]), a [row's action](Self::row_action) of the application's, or
-    /// «New» ([`NEW_ACTION`]) in the [navigation](Self::in_navigation), else [`PLUS`]. Rows' actions are words without
-    /// one.
+    /// ([`EDIT_ACTION`]), else [`PENCIL`], «Delete» ([`DELETE_ACTION`]), else [`BIN`], a
+    /// [row's action](Self::row_action) of the application's, or «New» ([`NEW_ACTION`]) in the
+    /// [navigation](Self::in_navigation), else [`PLUS`].
     pub fn action_icon(mut self, action: &'static str, icon: Icon) -> Self {
         self.icons.retain(|(other, _)| *other != action);
         self.icons.push((action, icon));
@@ -1378,36 +1392,25 @@ where
     K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
     fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
-        let button = self.0.look.get(state, cx).classes(&ROW_BUTTON);
         let mut buttons = HtmlWriter::new();
         let own = self.0.row_actions.iter().copied();
-        for (index, action) in [EDIT_ACTION, DELETE_ACTION].into_iter().chain(own).enumerate() {
-            if index > 0 {
-                buttons.markup(" ");
-            }
+        for action in [EDIT_ACTION, DELETE_ACTION].into_iter().chain(own) {
             // Links, which work without JavaScript too (#131), drawn as buttons.
             buttons.markup("<a role=\"button\"");
-            buttons.attribute("class", &format!("{button} {action}"));
+            buttons.attribute("class", &format!("{ROW_BUTTON} {action}"));
             buttons.attribute("data-dt-action", action);
             let text = cx.text(action)?;
-            match self.0.icon_of(action) {
-                Some(icon) => {
-                    buttons.attribute("title", &text);
-                    buttons.attribute("aria-label", &text);
-                    buttons.markup(">");
-                    icon.write(&mut buttons);
-                }
-                None => {
-                    buttons.markup(">");
-                    buttons.text(&text);
-                }
-            }
+            buttons.attribute("title", &text);
+            buttons.attribute("aria-label", &text);
+            buttons.markup(">");
+            self.0.icon_of(action).unwrap_or(PLUS).write(&mut buttons);
             buttons.markup("</a>");
         }
         let search = self.0.prefix();
         let extras = Extras {
             class: TABLE_CLASS,
             column: (ACTIONS, cx.text(ACTIONS)?, buttons.into_string()),
+            after: self.0.actions_after,
             prefix: self
                 .0
                 .in_navigation

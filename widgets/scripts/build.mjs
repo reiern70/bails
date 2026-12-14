@@ -24,7 +24,7 @@ import { Script } from 'node:vm';
 import { minify } from '../../client/scripts/minify.mjs';
 
 /** The modules, each a file of widgets/src/ and of the output. */
-export const MODULES = ['autocomplete', 'breadcrumb', 'button', 'clipboard', 'code-editor', 'collapsible', 'columns', 'data-table', 'date-picker', 'desktop', 'dialog', 'dropdown', 'file-picker', 'floating-panel', 'infinite-list', 'menu', 'notifications', 'page-loading-veil', 'palette', 'popover', 'resizable', 'rich-text-editor', 'scrollbar', 'split-panel', 'tabs', 'theme-editor', 'time-field', 'tree-grid', 'uploader'];
+export const MODULES = ['autocomplete', 'breadcrumb', 'button', 'clipboard', 'code-editor', 'collapsible', 'columns', 'data-table', 'date-picker', 'desktop', 'dialog', 'dropdown', 'file-picker', 'floating-panel', 'infinite-list', 'menu', 'notifications', 'page-loading-veil', 'palette', 'popover', 'resizable', 'rich-text-editor', 'scrollbar', 'split-panel', 'tabs', 'theme-editor', 'time-field', 'tree', 'tree-grid', 'uploader'];
 
 /** Where the sources are. */
 export const SOURCES = join(import.meta.dirname, '../src');

@@ -1,12 +1,12 @@
 //! The panel of the settings of the users' grid, the same on the JSON grid and the Bean grid (#593).
 
-use antilia_widgets::Dropdown;
 use antilia_widgets::table::{Place, Resizing, Selection, TableState};
+use antilia_widgets::{Dropdown, Placement};
 use bails::form::Range;
-use bails::{Component, ComponentExt, EventContext, InState, Lens, Loaded, TextField, lens, template};
+use bails::{Component, ComponentExt, Container, EventContext, InState, Lens, Loaded, TextField, lens, template};
 
 use crate::frame::text;
-use crate::json_grid::{GridOptions, HeightUnit, KeptIn, MOST_HEIGHT};
+use crate::json_grid::{ActionIcons, GridOptions, HeightUnit, KeptIn, MOST_HEIGHT, RowsFrom};
 
 #[template("grid_options.html")]
 struct GridOptionsPanel;
@@ -17,10 +17,16 @@ pub trait Settings: Send + Sync + 'static {
     const GRID: &'static str;
     /// The key the grid's columns are kept under.
     const COLUMNS_KEY: &'static str;
+    /// The ids of the edit form and of the delete confirmation, drawn again when their place changes.
+    const DIALOGS: [&'static str; 2];
+    /// Whether the rows may come from elsewhere than the page, as JSON.
+    const ROWS_FROM: bool = false;
 
     fn options(&self) -> &GridOptions;
     fn options_mut(&mut self) -> &mut GridOptions;
     fn table_mut(&mut self) -> &mut TableState<String>;
+    fn placement(&self) -> &Placement;
+    fn placement_mut(&mut self) -> &mut Placement;
 
     /// Follows the choice of infinite scroll, which the page's other options may not take; nothing by default.
     fn infinite_chosen(&mut self, _cx: &mut EventContext<'_>) {}
@@ -38,6 +44,21 @@ impl<S: Settings> Lens<S> for Options {
 
     fn get_mut<'s>(&self, state: &'s mut S) -> Option<&'s mut GridOptions> {
         Some(state.options_mut())
+    }
+}
+
+/// Where the page's edit form and delete confirmation show.
+struct Overlay;
+
+impl<S: Settings> Lens<S> for Overlay {
+    type Target = Placement;
+
+    fn get<'s>(&self, state: &'s S) -> Option<&'s Placement> {
+        Some(state.placement())
+    }
+
+    fn get_mut<'s>(&self, state: &'s mut S) -> Option<&'s mut Placement> {
+        Some(state.placement_mut())
     }
 }
 
@@ -70,6 +91,23 @@ where
             page.infinite_chosen(cx);
             cx.add(S::GRID);
         }),
+        rows_option: Container::new(grid_options_panel::RowsOption {
+            rows: choice(
+                setting(lens!(GridOptions => rows)),
+                vec![RowsFrom::Page, RowsFrom::Json, RowsFrom::Mounted],
+                |rows: &RowsFrom| rows.name(),
+            )
+            .on_update("change", |page: &mut Loaded<S, D>, cx: &mut EventContext<'_>| {
+                let options = page.options_mut();
+                if options.rows != RowsFrom::Page && options.infinite {
+                    options.infinite = false;
+                    page.table_mut().set_page(0);
+                    cx.add("options:settings:infinite");
+                }
+                cx.add(S::GRID);
+            }),
+        })
+        .visible_when(|_: &Loaded<S, D>| S::ROWS_FROM),
         selection: choice(
             setting(lens!(GridOptions => selection)),
             SELECTIONS.to_vec(),
@@ -137,6 +175,25 @@ where
             },
         )
         .on_update("change", resized::<S, D>),
+        overlay: choice(
+            InState(Overlay),
+            vec![Placement::Container, Placement::Page],
+            |placement: &Placement| match placement {
+                Placement::Container => "overlay-table",
+                Placement::Page => "overlay-page",
+            },
+        )
+        .on_update("change", |_: &mut Loaded<S, D>, cx: &mut EventContext<'_>| {
+            for dialog in S::DIALOGS {
+                cx.add(dialog);
+            }
+        }),
+        icons: choice(
+            setting(lens!(GridOptions => icons)),
+            ActionIcons::ALL.to_vec(),
+            |icons: &ActionIcons| icons.name(),
+        )
+        .on_update("change", redrawn::<S, D>),
         state: choice(
             setting(lens!(GridOptions => kept)),
             vec![KeptIn::Session, KeptIn::File],
