@@ -165,6 +165,22 @@ describe('lazy panels', () => {
 		expect(document.getElementById('a')!.textContent).toBe('B');
 	});
 
+	test('a placeholder rendered anew while its load is on its way is styled at once and loads again (#801)', async () => {
+		page(placeholder('a') + placeholder('b'));
+		await start();
+		const a = document.getElementById('a')!;
+		await server.answer(1, json({ v: 1, updates: [{ id: 'b', html: '<p id="b">B</p>' }, { id: 'a', html: placeholder('a') }] }));
+		expect(document.getElementById('a')).toBe(a);
+		expect(a.dataset.bailsLazyStyled).toBe('1');
+		expect(a.querySelector<HTMLElement>('.bails-lazy-veil')!.style.position).toBe('absolute');
+		expect((server.requests[0].init.signal as AbortSignal).aborted).toBe(true);
+		expect(server.requests).toHaveLength(3);
+		expect(new URL(server.requests[2].url).searchParams.get('r')).toBe('a.bails-lazy');
+		await server.answer(2, json({ v: 1, updates: [{ id: 'a', html: '<p id="a">A</p>' }] }));
+		expect(a.textContent).toBe('A');
+		expect(server.requests).toHaveLength(3);
+	});
+
 	test('names only URLs of the page’s own origin', () => {
 		expect(contentUrl(document, 'https://elsewhere.example/p?r=a.bails-lazy', '1.2')).toBeNull();
 		expect(contentUrl(document, '', '1.2')).toBeNull();

@@ -240,7 +240,7 @@ this.arm(url,(RETRY_WAIT-EXPIRY_MARGIN)/1_000);}}
 function ownPage(window,url){if(!url.startsWith('/')||url.startsWith('//')||url.startsWith('/\\')){return null;}
 try{const target=new URL(url,window.location.href);return target.origin===window.location.origin?url:null;}catch{return null;}}
 const LAZY_ATTRIBUTE='data-bails-lazy';const LAZY_FAILURE_ATTRIBUTE='data-bails-lazy-failure';const LAZY_RETRY_ATTRIBUTE='data-bails-lazy-retry';const LAZY_SPINNER_ATTRIBUTE='data-bails-lazy-spinner';const LAZY_DELAY_ATTRIBUTE='data-bails-lazy-delay';const LAZY_VEIL_DELAY=300;const LAZY_TRIES=3;class LazyPanels{#host;#loads=new Map();constructor(host){this.#host=host;}
-scan(){for(const[element,load]of this.#loads){if(!element.isConnected){load.controller.abort();this.#loads.delete(element);}}
+scan(){for(const[element,load]of this.#loads){if(!element.isConnected||(element instanceof element.ownerDocument.defaultView.HTMLElement&&!element.dataset.bailsLazyStyled)){load.controller.abort();this.#loads.delete(element);}}
 for(const element of this.#host.document.querySelectorAll(`[${LAZY_ATTRIBUTE}]`)){if(!this.#loads.has(element)){this.#start(element);}}}
 stop(){for(const load of this.#loads.values()){load.controller.abort();}
 this.#loads.clear();}
