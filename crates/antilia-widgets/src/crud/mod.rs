@@ -195,6 +195,15 @@
 //! and fields' the application's, as for any table and form. A record is named in its messages by what
 //! [`describe`](Crud::describe) gives, «“Garden hose” was saved», or else as «the record».
 //!
+//! # Creating from elsewhere
+//!
+//! A panel that [only creates](Crud::creates_only) shows its dialog alone, without a toolbar or a table: the dialog
+//! that creates a record of its type from anywhere on the page, such as from a field of another panel's form, over
+//! that panel's dialog. Any component asks it to open by announcing a [`Create`] of its records' type; once it saved
+//! the record, it announces [`Changed::Added`] as any panel does, which the component that asked hears to choose the
+//! new record. Its element holds the form's element alone, as the other panels' do; the dialogs stack in the order
+//! of the page, so it comes after the panels it opens over.
+//!
 //! # Paths
 //!
 //! The panel's parts are at `<panel>:toolbar:search`, `<panel>:toolbar:new`, `<panel>:messages`, `<panel>:table` (the
@@ -203,6 +212,7 @@
 
 use std::borrow::Borrow;
 use std::future::ready;
+use std::marker::PhantomData;
 use std::sync::Arc;
 
 use bails::asset::Asset;
@@ -319,6 +329,23 @@ pub(crate) fn navigation_search_markup() -> &'static Markup {
 /// The style sheet of [`navigation_search`].
 pub(crate) fn navigation_search_style() -> &'static Asset {
     &CRUD_CSS
+}
+
+/// What asks the panels of `R` that [only create](Crud::creates_only) to open their dialog on a new record, announced
+/// to the whole page ([`EventContext::announce`]).
+pub struct Create<R>(PhantomData<fn() -> R>);
+
+impl<R> Create<R> {
+    /// The request to create an `R`.
+    pub fn new() -> Self {
+        Self(PhantomData)
+    }
+}
+
+impl<R> Default for Create<R> {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// What the panel announces to the whole page once it wrote a record (#185): see
@@ -504,6 +531,7 @@ pub struct Crud<T, P: CrudProvider, K = ()> {
     parts: Arc<K>,
     per_page: u64,
     in_navigation: bool,
+    creates_only: bool,
     actions_after: Option<&'static str>,
     row_actions: Vec<&'static str>,
     icons: Vec<(&'static str, Icon)>,
@@ -546,6 +574,7 @@ where
             parts,
             per_page: ROWS_PER_PAGE,
             in_navigation: false,
+            creates_only: false,
             actions_after: None,
             row_actions: Vec::new(),
             icons: vec![(EDIT_ACTION, PENCIL), (DELETE_ACTION, BIN)],
@@ -574,6 +603,7 @@ impl<T, P: CrudProvider, K> Crud<T, P, K> {
             parts,
             per_page: self.per_page,
             in_navigation: self.in_navigation,
+            creates_only: self.creates_only,
             actions_after: self.actions_after,
             row_actions: self.row_actions,
             icons: self.icons,
@@ -678,6 +708,13 @@ impl<T, P: CrudProvider, K> Crud<T, P, K> {
         H: Fn(&mut T, &P::Row, &mut EventContext<'_>) + Send + Sync + 'static,
     {
         self.on_edit = Some(Box::new(handler));
+        self
+    }
+
+    /// The same panel, showing only its dialog, which opens on a new record when a [`Create`] of its records' type is
+    /// announced: see [Creating from elsewhere](self#creating-from-elsewhere). Its rows are not shown.
+    pub fn creates_only(mut self) -> Self {
+        self.creates_only = true;
         self
     }
 
@@ -817,7 +854,8 @@ impl<R: 'static, K: EachChild<dyn CrudPart<R>>> EachChild<Column<R>> for PartCol
 
 /// The panel's parts in its element: see [`Crud::elements`].
 struct Elements<'s, 'm, R> {
-    columns: &'m Markup,
+    /// The columns' element; none in a panel that only creates.
+    columns: Option<&'m Markup>,
     form: &'m Markup,
     fields: &'s dyn Component<R>,
 }
@@ -870,8 +908,9 @@ where
             }
         });
         let find = |id: &str| markup.children().find(|child| child.id() == id);
-        match (columns.and_then(find), form) {
-            (Some(columns), Some((id, fields))) => match find(id) {
+        let columns = columns.and_then(find);
+        match form {
+            Some((id, fields)) if columns.is_some() || self.creates_only => match find(id) {
                 Some(form) => Ok(Elements { columns, form, fields }),
                 None => Err(parts_missing(markup)),
             },
@@ -973,7 +1012,9 @@ where
         let done = if editing.key.is_none() { ADDED } else { SAVED };
         let text = named(cx, done, self.name_of(&editing.draft).as_deref())?;
         say(cx, crud, Level::Success, text);
-        refresh(cx, crud);
+        if !self.creates_only {
+            refresh(cx, crud);
+        }
         let record = editing.draft;
         cx.announce(match editing.key {
             None => Changed::Added { key, record },
@@ -1174,11 +1215,15 @@ where
     /// The panel's part `id`, its element in `markup`, the panel's.
     fn part<'a>(&'a self, markup: &'a Markup, id: &str) -> Result<Option<Child<'a, T>>> {
         let parts = self.elements(markup)?;
-        let columns = parts.columns;
+        if self.creates_only && id != MESSAGES && id != EDIT {
+            return Ok(None);
+        }
         Ok(match id {
             TOOLBAR => Some(Child::owned(Box::new(self.toolbar()), part_markup(TOOLBAR))),
             MESSAGES => Some(Child::owned(Box::new(FeedbackPanel::of("")), part_markup(MESSAGES))),
-            TABLE => Some(Child::owned(Box::new(Listed(self)), columns)),
+            TABLE => parts
+                .columns
+                .map(|columns| Child::owned(Box::new(Listed(self)), columns)),
             EDIT => {
                 let (edit, markup) = self.edit_dialog(&parts);
                 Some(Child::owned(edit, markup))
@@ -1207,7 +1252,18 @@ where
             ));
         }
         let parts = self.elements(markup)?;
-        let columns = parts.columns;
+        if self.creates_only {
+            cx.append_attribute("class", CLASS, " ");
+            cx.open_tag(markup);
+            cx.render_child(MESSAGES, &FeedbackPanel::of(""), part_markup(MESSAGES), state)?;
+            let (edit, edit_markup) = self.edit_dialog(&parts);
+            cx.render_child(EDIT, &*edit, edit_markup, state)?;
+            cx.close_tag(markup);
+            return Ok(());
+        }
+        let Some(columns) = parts.columns else {
+            return Err(parts_missing(markup));
+        };
         let shown = (self.rows)(state);
         if shown.per_page() != self.per_page && !self.table.offers(shown.per_page()) {
             return Err(Error::new(
@@ -1246,6 +1302,17 @@ where
 
     fn child<'a>(&'a self, markup: &'a Markup, _state: &T, id: &str) -> Option<Child<'a, T>> {
         self.part(markup, id).ok().flatten()
+    }
+
+    /// A panel that only creates opens its dialog on a new record when a [`Create`] of its records' type is announced.
+    fn on_announcement(&self, announcement: &mut Announcement<'_, T>) {
+        if self.creates_only {
+            announcement.hear(|_: &Create<P::Row>, state: &mut T, cx: &mut EventContext<'_>| {
+                let crud = cx.path().clone();
+                open_new(&*self.state, state, cx, &crud);
+                Ok(())
+            });
+        }
     }
 
     fn for_each_child(

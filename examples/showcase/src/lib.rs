@@ -49,6 +49,7 @@ mod rich_text_samples;
 mod rich_text_writing;
 mod scrollbar;
 mod split_panel;
+pub mod store;
 mod style;
 mod tabs;
 mod theme_editor;

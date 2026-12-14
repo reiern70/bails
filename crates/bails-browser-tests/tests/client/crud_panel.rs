@@ -16,18 +16,16 @@ use bails_browser_tests::{Browser, Server, Tab, by_id, by_path};
 use http::StatusCode;
 use showcase::product::{Products, database, database_with, products};
 
-use crate::no_client::next_version;
-
 /// The selector of the data table of Advanced Widgets.
-const TABLE: &str = "[id=\"bails-products:table\"]";
+const TABLE: &str = "[id=\"bails-tabs:products:crud:table\"]";
 
 /// The JavaScript expression of the keys of the rows the data table of Advanced Widgets shows, in order.
-const KEYS: &str = "Array.from(document.querySelectorAll('[id=\"bails-products:table\"] tbody tr[data-key]'), \
+const KEYS: &str = "Array.from(document.querySelectorAll('[id=\"bails-tabs:products:crud:table\"] tbody tr[data-key]'), \
                     (row) => row.dataset.key)";
 
 /// The JavaScript expression of the text of the navigation of the data table of Advanced Widgets.
 const LABEL: &str =
-    "document.querySelector('[id=\"bails-products:table\"] [data-bails-navigation=\"label\"]')?.textContent";
+    "document.querySelector('[id=\"bails-tabs:products:crud:table\"] [data-bails-navigation=\"label\"]')?.textContent";
 
 /// The JavaScript expression of the number of dialogs shown: their overlays in the page, not hidden.
 const SHOWN: &str =
@@ -49,7 +47,7 @@ fn shop(products: Products) -> Router {
 
 /// Opens the shop of `server`, once the client and the widgets started.
 async fn started(browser: &Browser, server: &Server) -> Tab {
-    let tab = browser.open(&server.url("/crud")).await;
+    let tab = browser.open(&server.url("/crud?tab=products")).await;
     tab.wait_for("window.Bails !== undefined && document.querySelector('.antilia-notifications') !== null")
         .await;
     tab
@@ -78,7 +76,12 @@ async fn set(tab: &Tab, id: &str, value: &str) {
 
 /// Chooses the category `text` in the drop-down of Advanced Widgets of the dialog's form.
 async fn choose_category(tab: &Tab, text: &str) {
-    let wrapper = by_path("products:edit:form:fields:category");
+    choose_category_in(tab, "tabs:products:crud", text).await;
+}
+
+/// Chooses the category `text` in the drop-down of the form of the panel at `panel`.
+async fn choose_category_in(tab: &Tab, panel: &str, text: &str) {
+    let wrapper = by_path(&format!("{panel}:edit:form:fields:category"));
     tab.click(&format!("{wrapper} > button")).await;
     let options = format!(
         "Array.from(document.querySelectorAll('{} [role=\"option\"]'))",
@@ -92,6 +95,23 @@ async fn choose_category(tab: &Tab, text: &str) {
         "{options}.find((option) => option.textContent.trim() === '{text}').click()"
     ))
     .await;
+}
+
+/// Waits until the browser loaded another version of the page than the one at `before`, at its tab, and gives its URL.
+async fn next_version(tab: &Tab, before: &str) -> String {
+    tab.wait_for(&format!(
+        "document.readyState === 'complete' && new URLSearchParams(location.search).has('s') && location.href !== '{before}'"
+    ))
+    .await;
+    tab.eval("location.href").await
+}
+
+/// Closes the notifications shown, by their crosses, which may cover the rows' actions at the grid's right.
+async fn dismiss(tab: &Tab) {
+    tab.run("document.querySelectorAll('.antilia-notification-close').forEach((close) => close.click())")
+        .await;
+    tab.wait_for("document.querySelector('.antilia-notification') === null")
+        .await;
 }
 
 /// The selector of the button of the action `action` of the row with key `key` of the data table.
@@ -112,8 +132,9 @@ async fn the_table_shows_the_products_and_searches_sorts_and_pages_them() {
     tab.run("window.marker = 'kept'").await;
 
     // The search keeps the products of the garden, and «The Patient Gardener».
-    tab.type_into(&by_path("products:toolbar:search:text"), "garden").await;
-    tab.click(&by_path("products:toolbar:search:find")).await;
+    tab.type_into(&by_path("tabs:products:crud:toolbar:search:text"), "garden")
+        .await;
+    tab.click(&by_path("tabs:products:crud:toolbar:search:find")).await;
     tab.wait_for(&format!("{LABEL} === 'Showing 1 to 10 of 11'")).await;
     shows(&tab, 10, "2").await;
 
@@ -157,15 +178,17 @@ async fn the_grid_fills_its_rows_from_json_and_the_date_picker_is_one_field() {
     // A row's «Edit» opens the dialog; its date picker is one field as high as the price's.
     tab.click(&row_button("11", "antilia-crud-edit")).await;
     tab.wait_for(&format!("{SHOWN} === 1")).await;
-    tab.wait_for("byPath('products:edit:form:fields:added')?.querySelector('.antilia-datepicker-field') != null")
-        .await;
+    tab.wait_for(
+        "byPath('tabs:products:crud:edit:form:fields:added')?.querySelector('.antilia-datepicker-field') != null",
+    )
+    .await;
     let look: Vec<f64> = tab
         .eval(
-            "(() => { const picker = byPath('products:edit:form:fields:added'); \
+            "(() => { const picker = byPath('tabs:products:crud:edit:form:fields:added'); \
              const field = picker.querySelector('.antilia-datepicker-field').getBoundingClientRect(); \
              const text = getComputedStyle(picker.querySelector('.antilia-datepicker-text')); \
              const toggle = picker.querySelector('.antilia-datepicker-toggle').getBoundingClientRect(); \
-             const price = document.getElementById('bails-products:edit:form:fields:price').getBoundingClientRect(); \
+             const price = document.getElementById('bails-tabs:products:crud:edit:form:fields:price').getBoundingClientRect(); \
              return [parseFloat(text.borderTopWidth), parseFloat(text.borderLeftWidth), \
                toggle.right <= field.right && toggle.top >= field.top && toggle.bottom <= field.bottom ? 1 : 0, \
                Math.abs(field.height - price.height), Math.abs(field.width - price.width)]; })()",
@@ -197,9 +220,9 @@ async fn with_no_rows_the_table_shows_none() {
     let browser = Browser::launch().await;
     let tab = started(&browser, &server).await;
     shows(&tab, 10, "1").await;
-    tab.type_into(&by_path("products:toolbar:search:text"), "nothing like it")
+    tab.type_into(&by_path("tabs:products:crud:toolbar:search:text"), "nothing like it")
         .await;
-    tab.click(&by_path("products:toolbar:search:find")).await;
+    tab.click(&by_path("tabs:products:crud:toolbar:search:find")).await;
     tab.wait_for(&format!("{KEYS}.length === 0")).await;
     assert!(tab.has(TABLE).await);
     browser.close().await;
@@ -213,24 +236,29 @@ async fn the_dialogs_create_edit_and_delete_a_product_and_keep_a_refused_form_op
     let tab = started(&browser, &server).await;
     shows(&tab, 10, "1").await;
     tab.run("window.marker = 'kept'").await;
-    changes(&tab, "You have not changed any product since you opened the page.").await;
+    changes(&tab, "You have not changed anything since you opened the page.").await;
 
     // New: an empty dialog, its drop-down and date picker drawn by the server.
-    tab.click(&by_path("products:toolbar:new")).await;
+    tab.click(&by_path("tabs:products:crud:toolbar:new")).await;
     tab.wait_for(&format!("{SHOWN} === 1")).await;
-    assert_eq!(tab.text(&by_path("products:edit:title")).await, "New product");
-    tab.wait_for("byPath('products:edit:form:fields:category')?.querySelector(':scope > button') != null")
+    assert_eq!(tab.text(&by_path("tabs:products:crud:edit:title")).await, "New product");
+    tab.wait_for("byPath('tabs:products:crud:edit:form:fields:category')?.querySelector(':scope > button') != null")
         .await;
-    set(&tab, "bails-products:edit:form:fields:name", "Flower pot").await;
-    set(&tab, "bails-products:edit:form:fields:price", "12.90").await;
+    set(&tab, "bails-tabs:products:crud:edit:form:fields:name", "Flower pot").await;
+    set(&tab, "bails-tabs:products:crud:edit:form:fields:price", "12.90").await;
     choose_category(&tab, "Garden").await;
     assert_eq!(
-        tab.value(&by_id("bails-products:edit:form:fields:category-control"))
+        tab.value(&by_id("bails-tabs:products:crud:edit:form:fields:category-control"))
             .await,
         "Garden"
     );
-    set(&tab, "bails-products:edit:form:fields:added-control", "2026-12-01").await;
-    tab.click(&by_path("products:edit:form:save")).await;
+    set(
+        &tab,
+        "bails-tabs:products:crud:edit:form:fields:added-control",
+        "2026-12-01",
+    )
+    .await;
+    tab.click(&by_path("tabs:products:crud:edit:form:save")).await;
     notified(&tab, "“Flower pot” was added.").await;
     tab.wait_for(&format!("{SHOWN} === 0")).await;
     tab.wait_for(&format!("{LABEL} === 'Showing 1 to 10 of 41'")).await;
@@ -239,17 +267,20 @@ async fn the_dialogs_create_edit_and_delete_a_product_and_keep_a_refused_form_op
     // Edit: refused, the dialog stays open with the message; then saved.
     tab.click(&row_button("8", "antilia-crud-edit")).await;
     tab.wait_for(&format!("{SHOWN} === 1")).await;
-    assert_eq!(tab.value(&by_path("products:edit:form:fields:name")).await, "Kite");
-    set(&tab, "bails-products:edit:form:fields:price", "0").await;
-    tab.click(&by_path("products:edit:form:save")).await;
+    assert_eq!(
+        tab.value(&by_path("tabs:products:crud:edit:form:fields:name")).await,
+        "Kite"
+    );
+    set(&tab, "bails-tabs:products:crud:edit:form:fields:price", "0").await;
+    tab.click(&by_path("tabs:products:crud:edit:form:save")).await;
     tab.wait_for(
-        "byPath('products:edit:form:messages')?.textContent\
+        "byPath('tabs:products:crud:edit:form:messages')?.textContent\
          .includes('Price must be between 0.01 and 99,999.99.')",
     )
     .await;
     assert_eq!(tab.eval::<usize>(SHOWN).await, 1, "the dialog stays open");
-    set(&tab, "bails-products:edit:form:fields:price", "17.50").await;
-    tab.click(&by_path("products:edit:form:save")).await;
+    set(&tab, "bails-tabs:products:crud:edit:form:fields:price", "17.50").await;
+    tab.click(&by_path("tabs:products:crud:edit:form:save")).await;
     notified(&tab, "“Kite” was saved.").await;
     tab.wait_for(&format!("{SHOWN} === 0")).await;
     tab.wait_for(&format!(
@@ -259,13 +290,14 @@ async fn the_dialogs_create_edit_and_delete_a_product_and_keep_a_refused_form_op
     .await;
 
     // Delete: asked, then deleted.
+    dismiss(&tab).await;
     tab.click(&row_button("3", "antilia-crud-delete")).await;
     tab.wait_for(&format!("{SHOWN} === 1")).await;
     assert_eq!(
-        tab.text(&by_path("products:delete:confirm:question")).await,
+        tab.text(&by_path("tabs:products:crud:delete:confirm:question")).await,
         "Delete “Chef's knife”?"
     );
-    tab.click(&by_path("products:delete:confirm:yes")).await;
+    tab.click(&by_path("tabs:products:crud:delete:confirm:yes")).await;
     notified(&tab, "“Chef's knife” was deleted.").await;
     tab.wait_for(&format!("{SHOWN} === 0 && !{KEYS}.includes('3')")).await;
     tab.wait_for(&format!("{LABEL} === 'Showing 1 to 10 of 40'")).await;
@@ -290,8 +322,8 @@ async fn a_product_saved_since_in_another_tab_is_not_overwritten_and_a_key_not_g
     shows(&theirs, 10, "1").await;
     theirs.click(&row_button("5", "antilia-crud-edit")).await;
     theirs.wait_for(&format!("{SHOWN} === 1")).await;
-    set(&theirs, "bails-products:edit:form:fields:price", "9.99").await;
-    theirs.click(&by_path("products:edit:form:save")).await;
+    set(&theirs, "bails-tabs:products:crud:edit:form:fields:price", "9.99").await;
+    theirs.click(&by_path("tabs:products:crud:edit:form:save")).await;
     notified(&theirs, "“Bread Baking Basics” was saved.").await;
 
     // Back in the first tab, which the browser draws again once it is in front.
@@ -299,15 +331,15 @@ async fn a_product_saved_since_in_another_tab_is_not_overwritten_and_a_key_not_g
         .bring_to_front()
         .await
         .expect("the first tab comes to the front");
-    set(&mine, "bails-products:edit:form:fields:price", "30.00").await;
-    mine.click(&by_path("products:edit:form:save")).await;
+    set(&mine, "bails-tabs:products:crud:edit:form:fields:price", "30.00").await;
+    mine.click(&by_path("tabs:products:crud:edit:form:save")).await;
     mine.wait_for(
-        "byPath('products:edit:form:messages')?.textContent\
+        "byPath('tabs:products:crud:edit:form:messages')?.textContent\
          .includes('Someone else changed this record since you opened it')",
     )
     .await;
     assert_eq!(mine.eval::<usize>(SHOWN).await, 1, "the dialog stays open");
-    mine.click(&by_path("products:edit:form:cancel")).await;
+    mine.click(&by_path("tabs:products:crud:edit:form:cancel")).await;
     mine.wait_for(&format!("{SHOWN} === 0")).await;
 
     // A row whose key the page changed asks for a product the server did not give it.
@@ -352,7 +384,7 @@ fn without_widgets(router: Router) -> Router {
 async fn with_the_widgets_scripts_blocked_the_table_works_by_its_links() {
     let server = Server::start(without_widgets(shop(products(database().await)))).await;
     let browser = Browser::launch().await;
-    let tab = browser.open(&server.url("/crud")).await;
+    let tab = browser.open(&server.url("/crud?tab=products")).await;
     tab.wait_for("window.Bails !== undefined && document.readyState === 'complete'")
         .await;
     assert_eq!(
@@ -372,8 +404,9 @@ async fn with_the_widgets_scripts_blocked_the_table_works_by_its_links() {
 
     // The toolbar searches by Ajax, and the table is rendered again.
     tab.run("window.marker = 'kept'").await;
-    tab.type_into(&by_path("products:toolbar:search:text"), "kitchen").await;
-    tab.click(&by_path("products:toolbar:search:find")).await;
+    tab.type_into(&by_path("tabs:products:crud:toolbar:search:text"), "kitchen")
+        .await;
+    tab.click(&by_path("tabs:products:crud:toolbar:search:find")).await;
     tab.wait_for(&format!(
         "{KEYS}.length === 10 && {KEYS}.every((key) => \
          ['3', '7', '11', '15', '19', '23', '27', '31', '35', '37', '39'].includes(key))"
@@ -410,7 +443,7 @@ mod without_javascript {
     #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
     async fn without_javascript_the_table_edits_and_deletes_with_links_and_posts() {
         let server = Server::start(without_scripts(shop(products(database().await)))).await;
-        let (browser, tab) = open(&server, "/crud").await;
+        let (browser, tab) = open(&server, "/crud?tab=products").await;
         assert_eq!(tab.eval::<Vec<String>>(KEYS).await.len(), 10);
         let first = tab.eval::<String>("location.href").await;
 
@@ -419,25 +452,25 @@ mod without_javascript {
         let opened = next_version(&tab, &first).await;
         tab.wait_for(&format!("{SHOWN} === 1")).await;
         assert_eq!(
-            tab.value(&by_path("products:edit:form:fields:name")).await,
+            tab.value(&by_path("tabs:products:crud:edit:form:fields:name")).await,
             "Garden hose"
         );
 
         // Refused, the dialog is open again with the message; then saved, the message is in the panel.
-        set(&tab, "bails-products:edit:form:fields:price", "0").await;
-        tab.click(&by_path("products:edit:form:save")).await;
+        set(&tab, "bails-tabs:products:crud:edit:form:fields:price", "0").await;
+        tab.click(&by_path("tabs:products:crud:edit:form:save")).await;
         let refused = next_version(&tab, &opened).await;
         tab.wait_for(
-            "byPath('products:edit:form:messages')?.textContent\
+            "byPath('tabs:products:crud:edit:form:messages')?.textContent\
              .includes('Price must be between 0.01 and 99,999.99.')",
         )
         .await;
         assert_eq!(tab.eval::<usize>(SHOWN).await, 1);
-        set(&tab, "bails-products:edit:form:fields:price", "29.99").await;
-        tab.click(&by_path("products:edit:form:save")).await;
+        set(&tab, "bails-tabs:products:crud:edit:form:fields:price", "29.99").await;
+        tab.click(&by_path("tabs:products:crud:edit:form:save")).await;
         let saved = next_version(&tab, &refused).await;
         tab.wait_for(&format!(
-            "{SHOWN} === 0 && byPath('products:messages')?.textContent\
+            "{SHOWN} === 0 && byPath('tabs:products:crud:messages')?.textContent\
              .includes('“Garden hose” was saved.')"
         ))
         .await;
@@ -450,9 +483,9 @@ mod without_javascript {
         tab.click(&row_button("3", "antilia-crud-delete")).await;
         let asked = next_version(&tab, &saved).await;
         tab.wait_for(&format!("{SHOWN} === 1")).await;
-        tab.click(&by_path("products:delete:confirm:yes")).await;
+        tab.click(&by_path("tabs:products:crud:delete:confirm:yes")).await;
         next_version(&tab, &asked).await;
-        tab.wait_for("byPath('products:messages')?.textContent.includes('“Chef\\'s knife” was deleted.')")
+        tab.wait_for("byPath('tabs:products:crud:messages')?.textContent.includes('“Chef\\'s knife” was deleted.')")
             .await;
         assert!(!tab.eval::<Vec<String>>(KEYS).await.contains(&"3".to_owned()));
         changes(&tab, "Since you opened the page: added 0, saved 1, deleted 1.").await;
@@ -460,4 +493,86 @@ mod without_javascript {
         take_refused_scripts(&browser);
         browser.close().await;
     }
+}
+
+/// The JavaScript expression of whether the dialog of the panel at `panel` is the one on top: the element in the
+/// middle of its frame is its own.
+fn on_top(panel: &str) -> String {
+    format!(
+        "(() => {{ const dialog = byPath('{panel}:edit')?.querySelector('.modal-dialog'); if (!dialog) return false; \
+         const box = dialog.getBoundingClientRect(); \
+         return dialog.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)); }})()"
+    )
+}
+
+/// Waits until the auto-complete of the order's or product's form at `path` shows `name` chosen.
+async fn chosen(tab: &Tab, path: &str, name: &str) {
+    tab.wait_for(&format!("byPath('{path}')?.textContent.includes({name:?})"))
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_dialogs_that_create_stack_over_the_order_and_choose_what_they_created() {
+    let server = Server::start(shop(products(database().await))).await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/crud?tab=orders")).await;
+    tab.wait_for("window.Bails !== undefined && document.querySelector('.antilia-notifications') !== null")
+        .await;
+    let order = "tabs:orders:crud";
+
+    tab.click(&by_path(&format!("{order}:toolbar:new"))).await;
+    tab.wait_for(&format!("{SHOWN} === 1")).await;
+    assert_eq!(tab.text(&by_path(&format!("{order}:edit:title"))).await, "New order");
+
+    // Level two: the user's plus, over the order.
+    tab.click(&by_path(&format!("{order}:edit:form:fields:new_customer")))
+        .await;
+    tab.wait_for(&format!("{SHOWN} === 2")).await;
+    tab.wait_for(&on_top("new_customer")).await;
+    set(&tab, "bails-new_customer:edit:form:fields:name", "Iris Novak").await;
+    set(&tab, "bails-new_customer:edit:form:fields:email", "iris@example.com").await;
+    tab.click(&by_path("new_customer:edit:form:save")).await;
+    tab.wait_for(&format!("{SHOWN} === 1")).await;
+    chosen(&tab, &format!("{order}:edit:form:fields:customer"), "Iris Novak").await;
+
+    // Level three: the product's plus, then the warehouse's over it; Escape and Cancel close the one on top alone.
+    tab.click(&by_path(&format!("{order}:edit:form:fields:new_product")))
+        .await;
+    tab.wait_for(&format!("{SHOWN} === 2")).await;
+    tab.click(&by_path("new_product:edit:form:fields:new_warehouse")).await;
+    tab.wait_for(&format!("{SHOWN} === 3")).await;
+    tab.wait_for(&on_top("new_warehouse")).await;
+    tab.press("Escape").await;
+    tab.wait_for(&format!("{SHOWN} === 2")).await;
+    tab.wait_for(&on_top("new_product")).await;
+    tab.click(&by_path("new_product:edit:form:fields:new_warehouse")).await;
+    tab.wait_for(&format!("{SHOWN} === 3")).await;
+    tab.click(&by_path("new_warehouse:edit:form:cancel")).await;
+    tab.wait_for(&format!("{SHOWN} === 2")).await;
+    tab.click(&by_path("new_product:edit:form:fields:new_warehouse")).await;
+    tab.wait_for(&format!("{SHOWN} === 3")).await;
+    set(&tab, "bails-new_warehouse:edit:form:fields:name", "Airport").await;
+    set(&tab, "bails-new_warehouse:edit:form:fields:city", "Tocumen").await;
+    tab.click(&by_path("new_warehouse:edit:form:save")).await;
+    tab.wait_for(&format!("{SHOWN} === 2")).await;
+    chosen(&tab, "new_product:edit:form:fields:warehouse", "Airport").await;
+
+    tab.wait_for("byPath('new_product:edit:form:fields:category')?.querySelector(':scope > button') != null")
+        .await;
+    set(&tab, "bails-new_product:edit:form:fields:name", "Lantern").await;
+    set(&tab, "bails-new_product:edit:form:fields:price", "19.90").await;
+    choose_category_in(&tab, "new_product", "Garden").await;
+    set(&tab, "bails-new_product:edit:form:fields:added-control", "2026-12-10").await;
+    tab.click(&by_path("new_product:edit:form:save")).await;
+    tab.wait_for(&format!("{SHOWN} === 1")).await;
+    tab.wait_for(&on_top(order)).await;
+    chosen(&tab, &format!("{order}:edit:form:fields:product"), "Lantern").await;
+
+    set(&tab, &format!("bails-{order}:edit:form:fields:quantity"), "3").await;
+    tab.click(&by_path(&format!("{order}:edit:form:save"))).await;
+    tab.wait_for(&format!("{SHOWN} === 0")).await;
+    notified(&tab, "“Lantern × 3” was added.").await;
+    changes(&tab, "Since you opened the page: added 4, saved 0, deleted 0.").await;
+    browser.close().await;
 }

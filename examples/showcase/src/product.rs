@@ -12,6 +12,8 @@ use chrono::NaiveDate;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
+use crate::store::{self, Pick};
+
 /// The category of a product, one of four. Its name is the shop's data, as a product's name is: not translated.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Category {
@@ -70,6 +72,8 @@ pub struct Product {
     pub category: Option<Category>,
     /// The day it was added to the shop.
     pub added: Option<NaiveDate>,
+    /// The warehouse it is stored in, if any (#536).
+    pub warehouse: Option<Pick>,
 }
 
 impl Identifiable for Product {
@@ -95,6 +99,11 @@ impl FromRow<'_, SqliteRow> for Product {
             price: Some(Decimal::new(row.try_get("price_cents")?, 2)),
             category: Some(Category::named(&category).ok_or_else(|| decode("category", category.clone()))?),
             added: Some(added.parse().map_err(|_| decode("added", added.clone()))?),
+            warehouse: {
+                let id: Option<i64> = row.try_get("warehouse_id")?;
+                let name: Option<String> = row.try_get("warehouse_name")?;
+                id.zip(name).map(|(id, name)| Pick { id, name })
+            },
         })
     }
 }
@@ -113,7 +122,9 @@ impl TableRecord<sqlx::Sqlite> for Product {
             .add(self.name.as_str())
             .add(self.price.and_then(cents))
             .add(self.category.map(Category::name))
-            .add(self.added.map(|added| added.to_string()));
+            .add(self.added.map(|added| added.to_string()))
+            .add(self.warehouse.as_ref().map(|pick| pick.id))
+            .add(self.warehouse.as_ref().map(|pick| pick.name.as_str()));
     }
 }
 
@@ -125,7 +136,9 @@ pub const SCHEMA: &str = "CREATE TABLE product (
     name TEXT NOT NULL,
     price_cents BIGINT NOT NULL,
     category TEXT NOT NULL,
-    added TEXT NOT NULL
+    added TEXT NOT NULL,
+    warehouse_id BIGINT,
+    warehouse_name TEXT
 )";
 
 /// The products the shop starts with: their names, categories, prices in cents and the days they were added.
@@ -181,6 +194,7 @@ pub fn product(id: i64) -> Option<Product> {
         price: Some(Decimal::new(*price, 2)),
         category: Some(*category),
         added: Some(added.parse().expect("a date of the catalogue")),
+        warehouse: None,
     })
 }
 
@@ -220,6 +234,10 @@ pub async fn database_with(catalogue: &[(&str, Category, i64, &str)]) -> SqliteP
             .await
             .expect("a product of the catalogue is added");
     }
+    let mut connection = pool.acquire().await.expect("SQLite gives its connection");
+    store::create(&mut connection)
+        .await
+        .expect("the shop's other tables are created");
     pool
 }
 
@@ -244,7 +262,7 @@ pub fn lazy_database() -> SqlitePool {
                     .execute(&mut *connection)
                     .await?;
                 }
-                Ok(())
+                store::create(connection).await
             })
         })
         .connect_lazy("sqlite::memory:")
@@ -259,11 +277,19 @@ pub type Products = SqlCrud<Sqlite, Product>;
 /// whose users see only some keeps them with [`SqlCrud::scope`].
 pub fn products(pool: SqlitePool) -> Products {
     let table = Table::new("product")
-        .columns(["name", "price_cents", "category", "added"])
-        .searched(["name", "category"])
+        .columns([
+            "name",
+            "price_cents",
+            "category",
+            "added",
+            "warehouse_id",
+            "warehouse_name",
+        ])
+        .searched(["name", "category", "warehouse_name"])
         .sort("name", "name")
         .sort("price", "price_cents")
         .sort("category", "category")
-        .sort("added", "added");
+        .sort("added", "added")
+        .sort("warehouse", "warehouse_name");
     SqlCrud::new(pool, table)
 }

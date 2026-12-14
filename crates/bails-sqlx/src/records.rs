@@ -387,6 +387,11 @@ impl<D: Dialect, R> SqlCrud<D, R> {
         }
     }
 
+    /// The pool of the database the records are in.
+    pub fn pool(&self) -> &Pool<D::Database> {
+        &self.pool
+    }
+
     /// The same records, kept to those whose column `column` holds the value `value` gives for the request, such as
     /// the id of the tenant or of the user it is made for: every statement binds it, and an insert writes it. An error
     /// of `value` is the method's, as `Forbidden` when nobody is logged in.
