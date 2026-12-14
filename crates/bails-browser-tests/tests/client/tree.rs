@@ -227,7 +227,8 @@ async fn the_keys_move_the_focus_open_and_close_branches_and_select_on_a_tree_re
     tab.wait_for(&format!("{CHOSEN} === 'Cat'")).await;
     tab.wait_for("document.querySelector('#bails-taxa li[data-key=cat]').getAttribute('aria-selected') === 'true'")
         .await;
-    assert!(browser.take_violations().is_empty());
+    let violations = browser.take_violations();
+    assert!(violations.is_empty(), "{violations:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -255,12 +256,12 @@ async fn a_json_tree_loads_a_branchs_children_once_builds_them_as_text_and_the_s
     assert_eq!(
         tab.eval::<String>(&format!(
             "[{rose}.querySelector('b') === null, {rose}.querySelector('small').className, \
-             {rose}.querySelector('small').hasAttribute('onclick'), {rose}.getAttribute('aria-level'), \
+             {rose}.querySelector('small').hasAttribute('lang'), {rose}.getAttribute('aria-level'), \
              {rose}.querySelector('.antilia-tree-icon svg') !== null].join()"
         ))
         .await,
         "true,rank-genus,false,3,true",
-        "the fields are filled as text, never as markup or a handler"
+        "the fields are filled as text, never as markup or an attribute it may not fill"
     );
     let ajax = server.wait_for_answers(1).await;
     assert_eq!(ajax[0].event().as_deref(), Some("json.toggle"));
@@ -325,5 +326,6 @@ async fn a_json_tree_loads_a_branchs_children_once_builds_them_as_text_and_the_s
         "plants,flowers,rose,ferns,animals,cat",
         "the server renders what opened"
     );
-    assert!(browser.take_violations().is_empty());
+    let violations = browser.take_violations();
+    assert!(violations.is_empty(), "{violations:?}");
 }
