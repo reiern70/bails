@@ -1,0 +1,13 @@
+page-title = Tree · Antilia Widgets
+section-server = rendered on the server
+section-json = loaded as JSON
+icons = Icons
+icons-built-in = built in
+icons-svg = Font Awesome, inline SVG
+icons-font = Font Awesome, font
+tree-of-life = Tree of life
+selected = Selected
+lineage = Lineage
+period = Period
+lived = Lived
+none-selected = Select a group or a species in a tree to see its card here.

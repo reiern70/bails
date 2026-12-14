@@ -1,0 +1,13 @@
+page-title = Baum · Antilia Widgets
+section-server = auf dem Server gerendert
+section-json = als JSON geladen
+icons = Symbole
+icons-built-in = eingebaut
+icons-svg = Font Awesome, Inline-SVG
+icons-font = Font Awesome, Schriftart
+tree-of-life = Stammbaum des Lebens
+selected = Auswahl
+lineage = Abstammung
+period = Periode
+lived = Lebte
+none-selected = Wählen Sie in einem Baum eine Gruppe oder eine Art, um hier ihren Steckbrief zu sehen.

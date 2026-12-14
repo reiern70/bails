@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head>
+<link rel="stylesheet" bails:asset="css/TreeGridPage.css">
+</bails:head>
+</head>
+<body>
+<bails:extend layout="demo.html">
+<div class="tree-demo">
+<form bails:id="options" class="tree-demo__options tree-demo__options--wide">
+<label><bails:message key="icons">Icons</bails:message> <select bails:id="icons"></select></label>
+</form>
+<section>
+<h2 class="tree-demo__title"><code>Tree</code> · <bails:message key="section-server">rendered on the server</bails:message></h2>
+<div bails:id="server" class="tree-demo__box">{{name}}</div>
+</section>
+<section>
+<h2 class="tree-demo__title"><code>Tree::json</code> · <bails:message key="section-json">loaded as JSON</bails:message></h2>
+<div bails:id="json" class="tree-demo__box">{{name}}</div>
+</section>
+<aside class="tree-demo__details">
+<section bails:id="details" class="tree-demo-taxon" aria-live="polite">
+<h2 class="tree-demo-taxon__title"><bails:message key="selected">Selected</bails:message></h2>
+<ol bails:id="lineage" class="tree-demo-taxon__lineage" bails:message-aria-label="lineage">
+<li bails:id="taxa"><span bails:id="name"></span></li>
+</ol>
+<article bails:id="group" class="tree-demo-card tree-demo-card--group">
+<p bails:id="rank" class="tree-demo-card__rank"></p>
+<h3 bails:id="name" class="tree-demo-card__name"></h3>
+<p bails:id="scientific" class="tree-demo-card__scientific"></p>
+<p bails:id="description" class="tree-demo-card__description"></p>
+<dl class="tree-demo-card__facts">
+<dt><bails:message key="period">Period</bails:message></dt><dd bails:id="period"></dd>
+<dt><bails:message key="lived">Lived</bails:message></dt><dd bails:id="lived"></dd>
+</dl>
+</article>
+<article bails:id="species" class="tree-demo-card tree-demo-card--species">
+<p bails:id="rank" class="tree-demo-card__rank"></p>
+<h3 bails:id="name" class="tree-demo-card__name"></h3>
+<p bails:id="scientific" class="tree-demo-card__scientific"></p>
+<p bails:id="description" class="tree-demo-card__description"></p>
+<dl class="tree-demo-card__facts">
+<dt><bails:message key="period">Period</bails:message></dt><dd bails:id="period"></dd>
+<dt><bails:message key="lived">Lived</bails:message></dt><dd bails:id="lived"></dd>
+</dl>
+</article>
+<p bails:id="none" class="tree-demo-taxon__none"><bails:message key="none-selected">Select a group or a species in a tree to see its card here.</bails:message></p>
+</section>
+</aside>
+</div>
+<div bails:id="font_awesome"></div>
+</bails:extend>
+</body>
+</html>

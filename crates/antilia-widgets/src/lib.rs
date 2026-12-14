@@ -291,6 +291,7 @@ pub mod theme;
 pub mod theme_editor;
 pub mod throttle;
 pub mod time_field;
+pub mod tree;
 pub mod tree_grid;
 pub mod zoned_date_picker;
 
@@ -347,6 +348,7 @@ pub use tabs::Tabs;
 pub use theme::{Theme, ThemeChoice, ThemeError};
 pub use throttle::{SlowdownChanged, ThrottleButton, ThrottlePanel, ThrottleState};
 pub use time_field::TimeField;
+pub use tree::{Tree, TreeState};
 pub use tree_grid::{TreeGrid, TreeGridState, TreeIcons, TreeProvider};
 pub use wizard::Wizard;
 pub use zoned_date_picker::{Instant, ZonedDatePicker};
@@ -541,6 +543,7 @@ pub fn assets() -> &'static [&'static Asset] {
                 &theme_editor::THEME_EDITOR_CSS,
                 &throttle::THROTTLE_CSS,
                 &time_field::TIME_FIELD_CSS,
+                &tree::TREE_OWN_CSS,
                 &tree_grid::TREE_GRID_CSS,
                 &upload::PICKER_CSS,
             ])

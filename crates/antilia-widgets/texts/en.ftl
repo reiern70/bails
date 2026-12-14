@@ -224,11 +224,12 @@ antilia-tabs-close = Close
 antilia-tabs-close-tab = Close { $tab }
 antilia-tabs-modified = Changes not saved
 
-## The tree grid (#416): a branch's toggle, and a grid of no rows.
+## The tree (#114) and the tree grid (#416): a branch's toggle, no nodes, and children on their way.
 
 antilia-tree-expand = Expand
 antilia-tree-collapse = Collapse
 antilia-tree-empty = Nothing to show
+antilia-tree-loading = Loading…
 
 ## The infinite list (#116): its status below the entries, and the link to the next ones.
 
