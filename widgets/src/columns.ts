@@ -633,40 +633,81 @@ function natural(table: HTMLTableElement, cells: HTMLTableCellElement[]): number
 
 /**
  * The widths the columns of the table take by their content, as its rows take them too: those of a table of a height
- * are in a table of their own, inside its body.
+ * are in a table of their own, inside its body, whose rows may come later: `rows` tells whether they were measured.
  */
-function measured(table: HTMLTableElement): number[] {
+function measured(table: HTMLTableElement): { widths: number[]; rows: boolean } {
 	const headers = natural(table, headerCells(table));
 	const body = Array.from(table.querySelectorAll(BODY)).find((each) => tableOf(each) === table);
 	const rows = body?.querySelector<HTMLTableElement>(ROWS);
 	const first = rows ? Array.from(rows.tBodies).flatMap((each) => Array.from(each.rows))
 		.find((row) => row.cells.length === headers.length) : undefined;
 	if (!rows || !first || headers.length === 0) {
-		return headers;
+		return { widths: headers, rows: !rows };
 	}
 	const own = natural(rows, Array.from(first.cells));
-	return own.length === headers.length ? headers.map((width, index) => Math.max(width, own[index])) : headers;
+	return own.length === headers.length
+		? { widths: headers.map((width, index) => Math.max(width, own[index])), rows: true }
+		: { widths: headers, rows: false };
+}
+
+/**
+ * The widths `base` scaled to share `total` pixels, as Advanced Widgets' ResizableColumns shares them: a column the
+ * scale would make narrower than its `least` gets that, and the others share what is left.
+ */
+function within(base: number[], total: number, least: number[]): number[] {
+	const fixed = base.map(() => false);
+	const widths = base.slice();
+	for (;;) {
+		let room = total;
+		let shares = 0;
+		base.forEach((width, index) => {
+			if (fixed[index]) {
+				room -= least[index];
+			} else {
+				shares += width;
+			}
+		});
+		base.forEach((width, index) => {
+			widths[index] = fixed[index] ? least[index] : shares > 0 ? Math.max(room, 0) * width / shares : 0;
+		});
+		let changed = false;
+		base.forEach((_, index) => {
+			if (!fixed[index] && widths[index] < least[index]) {
+				fixed[index] = true;
+				changed = true;
+			}
+		});
+		if (!changed) {
+			return widths;
+		}
+	}
 }
 
 /**
  * The widths of the columns of the table laid out by their content `content`: as they are, or, for a table as wide as
  * its parent, scaled to its width, but for the selection's and the actions' columns, which keep theirs, and the empty
- * one that ends each row, which gets the least it takes. None gets narrower than its content on one line: a parent too
- * narrow for them leaves the table wider than it, as Advanced Widgets' fixed columns do.
+ * one that ends each row, which gets the least it takes. A column gets no narrower than its content or the narrowest a
+ * column is resized to, whichever is less; a parent too narrow for those leaves the table wider than it.
  */
 function fitted(table: HTMLTableElement, content: Content): number[] {
 	const { widths, columns } = content;
 	if (!content.fill) {
 		return widths.slice();
 	}
+	const cells = headerCells(table);
 	const filler = endsWithFiller(table) ? widths.length - 1 : -1;
 	const kept = columns.map((id, index) => index === filler || id === null || id.startsWith('_'));
 	const room = roomOf(table) - spacingOf(table, widths.length)
 		- widths.reduce((sum, width, index) => sum + (kept[index] && index !== filler ? width : 0), 0)
 		- (filler >= 0 ? FILLER_LEAST : 0);
-	const shared = widths.reduce((sum, width, index) => sum + (kept[index] ? 0 : width), 0);
-	const scale = shared > 0 ? Math.max(1, room / shared) : 1;
-	return whole(widths.map((width, index) => index === filler ? FILLER_LEAST : kept[index] ? width : width * scale));
+	const shared = widths.filter((_, index) => !kept[index]);
+	if (room <= 0 || shared.length === 0) {
+		return whole(widths.map((width, index) => index === filler ? FILLER_LEAST : width));
+	}
+	const least = widths.map((width, index) => Math.max(ownLeast(cells[index]), Math.min(width, leastOf(table))))
+		.filter((_, index) => !kept[index]);
+	const scaled = within(shared, room, least);
+	return whole(widths.map((width, index) => index === filler ? FILLER_LEAST : kept[index] ? width : scaled.shift()!));
 }
 
 /** The widths `widths` in whole pixels that add up to their sum, rounded. */
@@ -699,12 +740,13 @@ function layOut(page: Page, table: HTMLTableElement): void {
 		if (table.getClientRects().length === 0) {
 			return;
 		}
-		const widths = measured(table);
+		const { widths, rows } = measured(table);
 		if (widths.length !== columns.length || widths.length === 0) {
 			return;
 		}
 		content = { columns, widths, fill: table.hasAttribute(FILL) };
-		if (table.id) {
+		// Without its rows yet, it is measured again once they come and make it taller.
+		if (table.id && rows) {
 			page.contents.set(table.id, content);
 		}
 	}

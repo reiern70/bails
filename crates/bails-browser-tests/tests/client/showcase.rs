@@ -1943,26 +1943,29 @@ async fn columns_stretching_the_grid_are_laid_out_by_their_content_and_fixed() {
     .await;
     let width =
         |id: &str| format!("{table}.querySelector('th[data-dt-column-id=\"{id}\"]').getBoundingClientRect().width");
-    assert!(
-        tab.eval::<f64>(&width("address")).await > tab.eval::<f64>(&width("born")).await * 1.5,
-        "the addresses take more room than the dates"
-    );
+    // Once the rows came, which the JSON grid loads after the page.
+    // In a parent with room for them, as the demo's at 1600 pixels.
+    tab.run(&format!("{table}.parentElement.style.width = '1568px'")).await;
+    tab.wait_for(&format!("{} > {} * 1.5", width("address"), width("born")))
+        .await;
     assert!(
         tab.eval::<f64>(&format!(
             "{table}.getBoundingClientRect().width - {table}.parentElement.clientWidth"
         ))
         .await
-            > -1.5,
-        "at least as wide as its parent"
+        .abs()
+            < 1.5,
+        "as wide as its parent"
     );
     let address = format!(
         "document.querySelector('.ant-data-table-rows tr[data-key]').cells[{table}\
          .querySelector('th[data-dt-column-id=\"address\"]').cellIndex]"
     );
-    assert!(
-        tab.eval::<bool>(&format!("{address}.scrollWidth <= {address}.clientWidth"))
+    assert_eq!(
+        tab.eval::<String>(&format!("getComputedStyle({address}).whiteSpace"))
             .await,
-        "an address on one line, whole"
+        "nowrap",
+        "an address on one line"
     );
     assert!(browser.take_violations().is_empty());
 }
