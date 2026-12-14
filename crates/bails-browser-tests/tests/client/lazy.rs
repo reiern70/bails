@@ -1,7 +1,7 @@
 //! Lazy panels (#771) in a browser: two panels load at once, beside the queue of events, with a spinner and a veil
 //! meanwhile; one that fails shows its failure and a button that tries again.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use axum::Router;
 use bails::{
@@ -20,18 +20,15 @@ struct Counter {
     count: u32,
 }
 
-/// How many loads of the flaky panel fail before one renders.
-static FAILURES: AtomicU32 = AtomicU32::new(1);
+/// Whether the flaky panel failed its first load.
+static FAILED: AtomicBool = AtomicBool::new(false);
 
-/// A content that fails while [`FAILURES`] says.
+/// A content whose first load fails.
 struct Flaky;
 
 impl Component<Counter> for Flaky {
     fn render(&self, markup: &Markup, _counter: &Counter, cx: &mut RenderContext<'_>) -> Result<()> {
-        if FAILURES
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1))
-            .is_ok()
-        {
+        if !FAILED.swap(true, Ordering::SeqCst) {
             return Err(Error::new(ErrorKind::Internal, "the flaky panel fails"));
         }
         cx.open_tag(markup);
@@ -54,10 +51,12 @@ impl Page for LazyPage {
     fn build(_counter: &Counter) -> Box<dyn Component<Counter>> {
         Box::new(LazyView {
             count: Label::new(|counter: &Counter| counter.count).with_markup_id(),
-            increment: Container::empty().on("click", |counter: &mut Counter, cx| {
-                counter.count += 1;
-                cx.add("count");
-            }),
+            increment: Container::empty()
+                .with_markup_id()
+                .on("click", |counter: &mut Counter, cx| {
+                    counter.count += 1;
+                    cx.add("count");
+                }),
             first: LazyPanel::new(Label::new(|counter: &Counter| format!("First {}", counter.count))),
             second: LazyPanel::new(Label::new(|counter: &Counter| format!("Second {}", counter.count)))
                 .spinner(Spinner::Dots)
@@ -100,7 +99,7 @@ async fn the_panels_load_at_once_beside_the_events_with_a_spinner_and_a_veil() {
                  return panel.getAttribute('aria-busy') === 'true' && veil !== null \
                  && getComputedStyle(veil).position === 'absolute' && veil.offsetWidth > 0 \
                  && panel.querySelector('[role=status]') !== null \
-                 && panel.querySelector('.bails-lazy-spinner').getAnimations().length > 0; }})()"
+                 && panel.querySelector('.bails-lazy-spinner').getAnimations({{ subtree: true }}).length > 0; }})()"
             ))
             .await;
         assert!(busy, "{id} shows its veil and its turning spinner while it loads");
