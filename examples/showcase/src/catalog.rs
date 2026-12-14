@@ -133,7 +133,7 @@ pub const DEMOS: [Demo; 41] = [
         "/json-infinite-list",
         "json_list.rs",
     ),
-    coming("tree", Category::Data, 114),
+    shown("tree", Category::Data, "/tree", "tree.rs"),
     shown("tree-grid", Category::Data, "/tree-grid", "tree_grid.rs"),
     scripted("master-detail", Category::Data, "/master-detail", "master_detail.rs"),
     coming("progress-bar", Category::Feedback, 401),
@@ -227,6 +227,7 @@ impl Demo {
             "json-grid" => 3,
             "bean-grid" => 2,
             "json-infinite-list" => 3,
+            "tree" => 3,
             "tree-grid" => 3,
             "master-detail" => 2,
             "notifications" => 3,
@@ -369,8 +370,11 @@ mod tests {
         assert_eq!(crud.previous(), Some(bean_grid));
         assert_eq!(crud.next(), Some(json_list));
         assert_eq!(json_list.previous(), Some(crud));
-        assert_eq!(json_list.next(), Some(tree_grid));
-        assert_eq!(tree_grid.previous(), Some(json_list));
+        let tree = Demo::of("tree").unwrap();
+        assert_eq!(json_list.next(), Some(tree));
+        assert_eq!(tree.previous(), Some(json_list));
+        assert_eq!(tree.next(), Some(tree_grid));
+        assert_eq!(tree_grid.previous(), Some(tree));
         assert_eq!(tree_grid.next(), Some(master_detail));
         assert_eq!(master_detail.next(), Some(notifications));
         assert_eq!(notifications.previous(), Some(master_detail));
@@ -395,8 +399,8 @@ mod tests {
             Some("https://github.com/reiern70/bails/blob/main/examples/showcase/src/dropdown.rs")
         );
         assert_eq!(
-            Demo::of("tree").unwrap().issue_url().as_deref(),
-            Some("https://github.com/reiern70/bails/issues/114")
+            Demo::of("progress-bar").unwrap().issue_url().as_deref(),
+            Some("https://github.com/reiern70/bails/issues/401")
         );
     }
 }

@@ -21,7 +21,7 @@ use showcase::{
     DownloadsPage, DropdownPage, FormsPage, HomePage, JsonGridPage, JsonListPage, LANGUAGES, LabelsPage, LinksPage,
     ListsPage, LooksPage, LooksParams, MasterDetailPage, MenusPage, ModalDialogPage, NotificationsPage, PalettePage,
     PanelsPage, PartialUpdatesPage, Place, ResizablePage, ResumableUploadPage, RichTextEditorPage, ScrollbarPage,
-    SplitPanelPage, TabsPage, ThemeEditorPage, TreeGridPage, UploadPage, ValidationPage, WizardPage, app,
+    SplitPanelPage, TabsPage, ThemeEditorPage, TreeGridPage, TreePage, UploadPage, ValidationPage, WizardPage, app,
     app_keeping_uploads, texts,
 };
 use site_bar::COOKIE;
@@ -166,6 +166,7 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
             "bean-grid",
             "crud",
             "json-infinite-list",
+            "tree",
             "tree-grid",
             "master-detail",
             "notifications",
@@ -229,7 +230,7 @@ async fn the_home_page_lists_every_demo_by_category() {
         }
     }
     tester
-        .assert_text("demo_count", "36")
+        .assert_text("demo_count", "37")
         .assert_text("look_count", "4")
         .assert_text("theme_count", "12")
         .assert_contains("<span class=\"index__name\">Dropdown</span></a>")
@@ -280,12 +281,12 @@ async fn what_runs_where_opens_from_the_home_page_and_the_footer() {
             .assert_text("runs_where:support:dropdown:bails", "Yes")
             .assert_text("runs_where:support:dropdown:without_javascript", "Yes")
             .assert_attribute("runs_where:support:dropdown:bails", "class", "support support--yes")
-            .assert_text("runs_where:support:tree:bails", "Coming")
-            .assert_attribute("runs_where:support:tree:bails", "class", "support support--no")
+            .assert_text("runs_where:support:progress-bar:bails", "Coming")
+            .assert_attribute("runs_where:support:progress-bar:bails", "class", "support support--no")
             .assert_attribute(
-                "runs_where:support:tree:link",
+                "runs_where:support:progress-bar:link",
                 "href",
-                "https://github.com/reiern70/bails/issues/114",
+                "https://github.com/reiern70/bails/issues/401",
             );
     }
 }
@@ -4560,6 +4561,115 @@ async fn the_tree_grid_speaks_the_language_asked() {
         }
         tester.fire_with("taxa", "select", &[("key", "dodo")]).await;
         tester.assert_text("details:species:lived", until);
+    }
+}
+
+/// The keys of the nodes of the tree at `path`, in their order.
+fn nodes(tester: &Tester, path: &str) -> Vec<String> {
+    let html = tester.element(path).expect("the tree is there").html().to_owned();
+    html.split("data-key=\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .map(str::to_owned)
+        .collect()
+}
+
+#[tokio::test]
+async fn the_trees_show_the_tree_of_life_open_to_the_dinosaurs_and_the_card_of_what_is_selected() {
+    let mut tester = showcase();
+    tester.start::<TreePage>(()).await;
+    tester.assert_status(StatusCode::OK);
+    let open = [
+        "fungi",
+        "animals",
+        "ediacaran",
+        "cambrian",
+        "arthropods",
+        "vertebrates",
+        "fish",
+        "amphibians",
+        "synapsids",
+        "reptiles",
+        "ichthyosaurus",
+        "plesiosaurus",
+        "pterosaurs",
+        "dinosaurs",
+        "theropods",
+        "sauropodomorphs",
+        "ornithischians",
+        "plants",
+    ];
+    assert_eq!(nodes(&tester, "server"), open);
+    assert_eq!(nodes(&tester, "json"), open);
+    tester
+        .assert_contains(r#"aria-label="Tree of life""#)
+        .assert_contains(r#"data-antilia-height="480""#)
+        .assert_contains(r#"data-antilia-tree-children="/tree?r=json.children""#)
+        .assert_visible("details:none")
+        .assert_invisible("details:group")
+        .assert_invisible("details:species");
+
+    tester.fire_with("server", "toggle", &[("key", "theropods")]).await;
+    tester.assert_updated("server");
+    assert!(nodes(&tester, "server").contains(&"tyrannosaurus".to_owned()));
+
+    tester.fire_with("server", "select", &[("key", "tyrannosaurus")]).await;
+    tester
+        .assert_updated("details")
+        .assert_invisible("details:none")
+        .assert_text("details:group:name", "Theropods")
+        .assert_text("details:species:name", "Tyrannosaurus rex")
+        .assert_text("details:species:lived", "68–66 Ma")
+        .assert_attribute("details:lineage:taxa:tyrannosaurus:name", "aria-current", "true");
+
+    tester
+        .fire_with("json", "toggle", &[("key", "theropods"), ("expanded", "true")])
+        .await;
+    tester.assert_not_updated("json");
+    tester.fire_with("json", "select", &[("key", "tyrannosaurus")]).await;
+    tester
+        .assert_not_updated("json")
+        .assert_text("details:species:name", "Tyrannosaurus rex");
+    tester.fire_with("json", "select", &[("key", "pterosaurs")]).await;
+    tester
+        .assert_text("details:group:name", "Pterosaurs")
+        .assert_invisible("details:species");
+    tester.reload().await;
+    let json = nodes(&tester, "json");
+    assert!(
+        json.contains(&"tyrannosaurus".to_owned()) && json.contains(&"pteranodon".to_owned()),
+        "the JSON tree keeps what opened: {json:?}"
+    );
+}
+
+#[tokio::test]
+async fn the_json_tree_gives_a_groups_children_and_both_trees_change_their_icons() {
+    let mut tester = showcase();
+    tester.start::<TreePage>(()).await;
+    let html = tester.html().to_owned();
+    const META: &str = "<meta name=\"bails-state\" content=\"";
+    let start = html.find(META).expect("the page has its state") + META.len();
+    let state = &html[start..start + html[start..].find('"').expect("the meta element ends")];
+    let fetched = tester
+        .fetch_url(format!(
+            "/tree?r=json.children&key=animals&key=vertebrates&key=reptiles&key=dinosaurs&key=theropods&s={state}"
+        ))
+        .await;
+    assert_eq!(fetched.status(), StatusCode::OK);
+    assert!(
+        fetched.text().contains(r#""key":"tyrannosaurus","leaf":true"#),
+        "{}",
+        fetched.text()
+    );
+
+    tester.fire_with("options:icons", "change", &[("icons", "font")]).await;
+    tester.assert_updated("server").assert_updated("json");
+    for path in ["server", "json"] {
+        let tree = tester.element(path).unwrap().html().to_owned();
+        assert!(
+            tree.contains(r#"<i class="fa-solid fa-folder-open" aria-hidden="true"></i>"#),
+            "{tree}"
+        );
     }
 }
 

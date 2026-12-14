@@ -19,7 +19,7 @@ struct TreeGridView;
 
 const RESIZING: [&str; 3] = ["none", "fit", "stretch"];
 
-const ICONS: [&str; 3] = ["built-in", "svg", "font"];
+pub(crate) const ICONS: [&str; 3] = ["built-in", "svg", "font"];
 
 pub const HEIGHT: u32 = 384;
 
@@ -81,7 +81,7 @@ fn resizing(key: &str) -> Option<Resizing> {
     }
 }
 
-fn icons(key: &str) -> TreeIcons {
+pub(crate) fn icons(key: &str) -> TreeIcons {
     match key {
         "svg" => TreeIcons {
             toggle: font_awesome::CHEVRON_RIGHT,
@@ -100,7 +100,7 @@ fn icons(key: &str) -> TreeIcons {
 }
 
 /// The choices of a drop-down, labelled by the texts `<prefix><choice>`.
-struct Labels(&'static str);
+pub(crate) struct Labels(pub(crate) &'static str);
 
 impl ChoiceRenderer<String> for Labels {
     fn value(&self, choice: &String) -> String {

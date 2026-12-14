@@ -205,6 +205,7 @@ antilia-tabs-modified = Cambios sin guardar
 antilia-tree-expand = Expandir
 antilia-tree-collapse = Contraer
 antilia-tree-empty = Nada que mostrar
+antilia-tree-loading = Cargando…
 
 antilia-infinite-list-loading = Cargando…
 antilia-infinite-list-end = Se muestran los { $count }
