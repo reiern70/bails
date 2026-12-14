@@ -3,7 +3,10 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use axum::Router;
+use axum::http::StatusCode;
+use axum::routing::get;
 use bails::Mode;
+use bails::socket::SOCKET_PATH;
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id, by_path, eventually, saved};
 use chromiumoxide::cdp::browser_protocol::emulation::{
@@ -4175,4 +4178,60 @@ async fn the_click_the_veil_catches_between_the_press_and_the_release_goes_to_th
 
     let violations = browser.take_violations();
     assert!(violations.is_empty(), "{violations:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_bean_grids_column_dragged_wider_keeps_its_width_while_a_repaint_sent_before_comes_late() {
+    // A proxy that refuses WebSockets, so the events go by Ajax, which the test server holds as a slow network would.
+    let refused = Router::new()
+        .route(SOCKET_PATH, get(|| async { StatusCode::FORBIDDEN }))
+        .bails(showcase::app(Mode::Development));
+    let server = Server::start(refused).await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/bean-dynamic-data-table")).await;
+    started(&tab).await;
+    server.wait_for_connections(1).await;
+    let header = "document.getElementById('bails-grid:table').querySelector(\"th[data-dt-column-id='address']\")";
+    let width = format!("{header}.getBoundingClientRect().width");
+    tab.wait_for(&format!(
+        "{header}?.querySelector(':scope > .antilia-col-resizer') != null"
+    ))
+    .await;
+    let before: f64 = tab.eval(&width).await;
+
+    // The rows' progress, pushed, sends an event that renders the grid again; it is on its way when the column is
+    // dropped, and its answer, rendered before the server heard of the new width, comes after the drop.
+    let sent = server.ajax().len();
+    server.hold();
+    server.wait_for_ajax(sent + 1).await;
+    tab.drag(
+        "[id='bails-grid:table'] th[data-dt-column-id='address'] > .antilia-col-resizer",
+        60.0,
+        0.0,
+    )
+    .await;
+    tab.wait_for(&format!("Math.abs({width} - {before} - 60) < 3")).await;
+    tab.run(&format!(
+        "window.widths = []; window.sampling = setInterval(() => window.widths.push({width}), 20)"
+    ))
+    .await;
+    server.release(1);
+    server.wait_for_answers(sent + 1).await;
+    tab.wait_for("window.widths.length >= 50").await;
+    server.open();
+    server.wait_for_answers(sent + 2).await;
+    tab.wait_for(&format!("{IDLE} && window.widths.length >= 100")).await;
+    tab.run("clearInterval(window.sampling)").await;
+    let widths: Vec<f64> = tab.eval("window.widths").await;
+    assert!(
+        widths.iter().all(|shown| (shown - before - 60.0).abs() < 3.0),
+        "wider all along, never back at {before}: {widths:?}"
+    );
+    let resize = server
+        .ajax()
+        .into_iter()
+        .find(|exchange| exchange.field("action") == Some("_antilia-resize-columns"));
+    assert!(resize.is_some(), "the new widths went to the server");
+    assert!(browser.take_violations().is_empty());
 }

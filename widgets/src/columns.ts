@@ -128,6 +128,23 @@ interface Page {
 	refocus: { table: string; column: string; from: number } | null;
 	/** The widths waiting to be sent, by table. */
 	waiting: Map<HTMLTableElement, number>;
+	/** The widths sent and not answered yet, by the table's id. */
+	sent: Map<string, Sent>;
+	/** The widths being sent, whose call the next call begun is. */
+	firing: Sent | null;
+}
+
+/**
+ * Widths sent to the server, which a table drawn again before the server answered gets back (#764): an answer to a call
+ * sent before, such as a push's, draws it with the widths the server had.
+ */
+interface Sent {
+	/** The columns' ids, null for a column without one. */
+	columns: Array<string | null>;
+	/** The columns' widths. */
+	widths: number[];
+	/** The call that sends them, once begun. */
+	call: unknown;
 }
 
 const started = new WeakSet<Document>();
@@ -447,14 +464,25 @@ function apply(table: HTMLTableElement, widths: number[]): void {
 	labelled(table);
 }
 
-/** Sends the widths of the table's header cells. */
-function sendWidths(table: HTMLTableElement): void {
-	const value = headerCells(table)
+/** Sends the widths of the table's header cells, and keeps them until the server answered. */
+function sendWidths(page: Page, table: HTMLTableElement): void {
+	const cells = headerCells(table);
+	const sent: Sent = {
+		columns: cells.map((cell) => cell.getAttribute(COLUMN_ID)),
+		widths: cells.map((cell) => cell.getBoundingClientRect().width),
+		call: null,
+	};
+	const value = cells
 		.map((cell) => [cell.getAttribute(COLUMN_ID), Math.round(cell.getBoundingClientRect().width)] as const)
 		.filter(([id, width]) => id !== null && ID_PATTERN.test(id) && width > 0)
 		.map(([id, width]) => `${id}:${Math.min(MOST, width)}`)
 		.join(',');
+	page.firing = sent;
 	send(table, RESIZE_ACTION, value);
+	page.firing = null;
+	if (table.id && sent.call !== null) {
+		page.sent.set(table.id, sent);
+	}
 }
 
 function startResize(page: Page, event: PointerEvent, resizer: HTMLElement): void {
@@ -510,7 +538,7 @@ function endResize(page: Page, drop: boolean): void {
 	resize.table.classList.remove('antilia-resizing');
 	if (drop && resize.next.some((width, index) => width !== resize.widths[index])) {
 		apply(resize.table, resize.next);
-		sendWidths(resize.table);
+		sendWidths(page, resize.table);
 	}
 }
 
@@ -538,7 +566,7 @@ function flush(page: Page, table: HTMLTableElement): void {
 	page.document.defaultView?.clearTimeout(page.waiting.get(table));
 	page.waiting.delete(table);
 	if (table.isConnected) {
-		sendWidths(table);
+		sendWidths(page, table);
 	}
 }
 
@@ -590,7 +618,7 @@ function labelled(table: HTMLTableElement): void {
  * Holds the columns of the tables in `root` at their minimum widths, and makes those whose columns are resized to the
  * pixels of their columns as wide as them.
  */
-function scan(root: ParentNode): void {
+function scan(page: Page, root: ParentNode): void {
 	const tables = [
 		...(root instanceof Element && root.matches(TABLE) ? [root as HTMLTableElement] : []),
 		...Array.from(root.querySelectorAll<HTMLTableElement>(TABLE)),
@@ -611,6 +639,14 @@ function scan(root: ParentNode): void {
 			});
 			table.style.tableLayout = 'fixed';
 			table.style.width = `${widths.reduce((sum, width) => sum + Number(width![1]), 0)}px`;
+		}
+		const sent = page.sent.get(table.id);
+		if (sent && page.resize?.table !== table) {
+			const columns = headerCells(table).map((cell) => cell.getAttribute(COLUMN_ID));
+			if (columns.length === sent.columns.length && columns.every((id, index) => id === sent.columns[index])) {
+				apply(table, sent.widths);
+				continue;
+			}
 		}
 		labelled(table);
 	}
@@ -643,7 +679,8 @@ function start(document: Document): void {
 		return;
 	}
 	started.add(document);
-	const page: Page = { document, move: null, resize: null, refocus: null, waiting: new Map() };
+	const page: Page = { document, move: null, resize: null, refocus: null, waiting: new Map(),
+		sent: new Map(), firing: null };
 	document.addEventListener('pointerdown', (event) => {
 		const target = event.target instanceof Element ? event.target : null;
 		if (event.button !== 0 || !target || page.move || page.resize) {
@@ -688,18 +725,26 @@ function start(document: Document): void {
 		}
 	});
 	const bails = window.Bails;
-	bails?.onNodeAdded((element) => scan(element));
+	bails?.onNodeAdded((element) => scan(page, element));
 	// Widths still waiting go before another call, whose answer would draw the table with those the server kept (#719).
-	bails?.Event?.subscribe(bails.Event.Topic?.AJAX_CALL_INIT ?? '/ajax/call/init', () => {
+	bails?.Event?.subscribe(bails.Event.Topic?.AJAX_CALL_INIT ?? '/ajax/call/init', (_, call: unknown) => {
+		if (page.firing && page.firing.call === null) {
+			page.firing.call = call;
+		}
 		for (const table of [...page.waiting.keys()]) {
 			flush(page, table);
 		}
 	});
-	bails?.Event?.subscribe(bails.Event.Topic?.AJAX_CALL_DONE ?? '/ajax/call/done', () => {
-		scan(document);
+	bails?.Event?.subscribe(bails.Event.Topic?.AJAX_CALL_DONE ?? '/ajax/call/done', (_, call: unknown) => {
+		for (const [id, sent] of page.sent) {
+			if (sent.call === call) {
+				page.sent.delete(id);
+			}
+		}
+		scan(page, document);
 		refocus(page);
 	});
-	scan(document);
+	scan(page, document);
 }
 
 start(document);
