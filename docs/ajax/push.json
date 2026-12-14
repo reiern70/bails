@@ -1,6 +1,6 @@
 {
   "v": 1,
-  "calls": [
+  "append": [
     { "name": "widgets.notify", "args": [{ "level": "info", "text": "Ana added Bob." }] }
   ],
   "messages": [

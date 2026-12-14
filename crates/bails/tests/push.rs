@@ -385,7 +385,7 @@ async fn a_push_to_a_topic_reaches_every_page_subscribed_and_fires_its_handlers(
     ana.receive().await;
     ana.assert_text("notes:count", "1");
     ana.receive().await;
-    assert_eq!(ana.pushed().unwrap().answer.calls[0].name, "posted");
+    assert_eq!(ana.pushed().unwrap().answer.append[0].name, "posted");
     ana.assert_no_push();
     bea.assert_no_push();
 }
@@ -446,9 +446,9 @@ async fn a_push_to_a_session_reaches_its_pages_alone() {
     tab.click("hello").await;
 
     ana.receive().await;
-    assert_eq!(ana.pushed().unwrap().answer.calls[0].name, "hello");
+    assert_eq!(ana.pushed().unwrap().answer.append[0].name, "hello");
     tab.receive().await;
-    assert_eq!(tab.pushed().unwrap().answer.calls[0].name, "hello");
+    assert_eq!(tab.pushed().unwrap().answer.append[0].name, "hello");
     bea.assert_no_push();
 }
 

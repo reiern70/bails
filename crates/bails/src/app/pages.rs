@@ -682,12 +682,12 @@ impl<P: DataPage> PageHandler for PageType<P> {
             answer.head = app.head.ajax(std::mem::take(&mut answer.head), route, app.mode)?;
             // The page stays, so it makes the calls kept for the next page it shows, before the handler's (#63).
             let mut calls = exchange.session.lock().take_calls();
-            calls.append(&mut answer.calls);
+            calls.append(&mut answer.append);
             let mut answer = AjaxResponse {
                 state: Some(urls.events.clone()),
                 url: Some(url),
                 mark: signed_mark(app, exchange, &urls, &mark),
-                calls,
+                append: calls,
                 ..answer
             };
             if let Some(download) = &download {

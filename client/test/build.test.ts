@@ -61,7 +61,7 @@ describe('the built client', () => {
 		document.body.innerHTML =
 			'<span id="bails-count">4</span><a id="go" href="/c?e=go.click" data-bails-on-click="/c?e=go.click">+1</a>';
 		const fetch = vi.fn(async () =>
-			new Response(JSON.stringify({ v: 1, state: '2', updates: [{ id: 'bails-count', html: '<span id="bails-count">5</span>' }], calls: [{ name: 'done', args: ['ok'] }] }), {
+			new Response(JSON.stringify({ v: 1, state: '2', updates: [{ id: 'bails-count', html: '<span id="bails-count">5</span>' }], append: [{ name: 'done', args: ['ok'] }] }), {
 				headers: { 'Content-Type': 'application/json' }
 			})
 		);

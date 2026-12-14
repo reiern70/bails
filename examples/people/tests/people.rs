@@ -76,7 +76,7 @@ fn link(tester: &Tester, action: &str) -> String {
 /// The functions of the client the last Ajax answer calls, by name.
 fn calls(tester: &Tester) -> Vec<String> {
     let answer = tester.ajax_answer().expect("an Ajax answer");
-    answer.calls.iter().map(|call| call.name.clone()).collect()
+    answer.append.iter().map(|call| call.name.clone()).collect()
 }
 
 #[tokio::test]

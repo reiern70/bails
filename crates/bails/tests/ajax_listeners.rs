@@ -141,10 +141,10 @@ impl AjaxRequestListener for Feedback {
 
     fn on_after_respond(&self, cx: &AjaxAnswerContext<'_>, answer: &mut AjaxResponse) {
         let updates: Vec<&str> = answer.updates.iter().map(|update| update.id.as_str()).collect();
-        let calls: Vec<&str> = answer.calls.iter().map(|call| call.name.as_str()).collect();
+        let calls: Vec<&str> = answer.append.iter().map(|call| call.name.as_str()).collect();
         self.log
             .note(format!("after {}: updates {updates:?}, calls {calls:?}", cx.event()));
-        answer.calls.push(Call {
+        answer.append.push(Call {
             name: "listened".into(),
             args: Vec::new(),
         });

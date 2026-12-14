@@ -460,13 +460,13 @@ await this.#head(list(answer.head),signal);if(signal.aborted){return;}
 for(const call of list(answer.prepend)){this.#call(call);}
 const focus=saveFocus(this.#document);for(const update of list(answer.updates)){this.#update(update,since,submitted);}
 restoreFocus(this.#document,focus);if(typeof answer.focus==='string'){(this.#document.getElementById(answer.focus))?.focus();}
-for(const call of list(answer.calls)){this.#call(call);}}
+for(const call of list(answer.append)){this.#call(call);}}
 async#applyLazy(answer,since,signal){if(this.#stopped||this.#leaving){return;}
 if(!isAnswer(answer)||typeof answer.redirect==='string'||answer.reload===true){await this.#apply(answer,since,signal);return;}
 await this.#head(list(answer.head),signal);if(signal.aborted||this.#leaving){return;}
 for(const call of list(answer.prepend)){this.#call(call);}
 const focus=saveFocus(this.#document);for(const update of list(answer.updates)){this.#update(update,since);}
-restoreFocus(this.#document,focus);for(const call of list(answer.calls)){this.#call(call);}
+restoreFocus(this.#document,focus);for(const call of list(answer.append)){this.#call(call);}
 this.#subscribe();this.#syncTimers();}
 async#head(items,signal){const has=new Set();for(const element of this.#document.querySelectorAll(`[${HEAD_ATTRIBUTE}]`)){has.add(element.getAttribute(HEAD_ATTRIBUTE)??'');}
 const loading=[];for(const item of items){const key=headKey(item);if(key===null||has.has(key)){continue;}

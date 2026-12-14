@@ -268,7 +268,7 @@ export interface Answer {
 	prepend?: Call[];
 	updates?: Update[];
 	focus?: string;
-	calls?: Call[];
+	append?: Call[];
 	/** The file to download once the calls are made (#179). */
 	download?: Download;
 }

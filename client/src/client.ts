@@ -1872,7 +1872,7 @@ export class Client {
 		if (typeof answer.focus === 'string') {
 			(this.#document.getElementById(answer.focus) as HTMLElement | null)?.focus();
 		}
-		for (const call of list<Call>(answer.calls)) {
+		for (const call of list<Call>(answer.append)) {
 			this.#call(call);
 		}
 	}
@@ -1901,7 +1901,7 @@ export class Client {
 			this.#update(update, since);
 		}
 		restoreFocus(this.#document, focus);
-		for (const call of list<Call>(answer.calls)) {
+		for (const call of list<Call>(answer.append)) {
 			this.#call(call);
 		}
 		this.#subscribe();

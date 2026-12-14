@@ -242,7 +242,7 @@ impl From<PageKey> for Audience {
 /// topics to fire. Sent as JSON, one object of the protocol (`docs/ajax-protocol.md`, "Push").
 ///
 /// The page applies it in this order, in order with the answers to its requests: `redirect` or `reload`; then the
-/// answer's `head`, `updates`, `focus` and `calls`; then the `messages`, to the `Bails.onMessage` listeners; then the
+/// answer's `head`, `updates`, `focus` and `append`; then the `messages`, to the `Bails.onMessage` listeners; then the
 /// topics of `fire`, whose elements send their events.
 ///
 /// A push to a topic, or to a session, is the same for every page it reaches: what depends on the page or the user goes
@@ -301,7 +301,7 @@ impl Push {
 
     /// The same push, which also calls the function the page's scripts registered under `name`, with `args`.
     pub fn call(mut self, name: impl Into<String>, args: Vec<serde_json::Value>) -> Self {
-        self.answer.calls.push(Call {
+        self.answer.append.push(Call {
             name: name.into(),
             args,
         });
@@ -638,7 +638,7 @@ mod tests {
             json!({
                 "v": 1,
                 "prepend": [{ "name": "remember" }],
-                "calls": [{ "name": "notify", "args": ["Saved."] }],
+                "append": [{ "name": "notify", "args": ["Saved."] }],
                 "messages": [{ "tableId": "people", "typeId": "reload" }],
                 "fire": [{ "topic": "people", "data": { "added": "Bob" } }, { "topic": "count" }]
             })
