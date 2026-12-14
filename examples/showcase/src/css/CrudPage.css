@@ -1,4 +1,4 @@
-/* The CRUD demo's products, its colors those of the theme its body is under (antilia_widgets::Theme). */
+/* The CRUD demo's shop, its colors those of the theme its body is under (antilia_widgets::Theme). */
 .crud-demo .changes {
 	margin: 0 0 1em;
 	color: var(--antilia-theme-muted, #5b6474);
@@ -10,16 +10,17 @@
 	font-variant-numeric: tabular-nums;
 }
 
-.product-form .field {
+.shop-form .field {
 	margin: 0 0 0.9em;
 }
 
-.product-form label {
+.shop-form label {
 	display: block;
 	font-weight: 600;
 }
 
-.product-form input[type="text"]:not(.antilia-datepicker-text) {
+.shop-form input[type="text"]:not(.antilia-datepicker-text),
+.shop-form input[type="email"] {
 	box-sizing: border-box;
 	width: 100%;
 	margin-top: 0.25em;
@@ -32,13 +33,29 @@
 	font-weight: normal;
 }
 
-.product-form .antilia-datepicker {
+.shop-form .antilia-datepicker {
 	display: block;
 	width: 100%;
 	margin-top: 0.25em;
 	font-weight: normal;
 }
 
-.product-form .antilia-datepicker-text {
+.shop-form .antilia-datepicker-text {
 	padding: 0.35em 0.5em;
+}
+
+.shop-pick {
+	display: flex;
+	gap: 0.4em;
+	align-items: flex-start;
+	margin-top: 0.25em;
+}
+
+.shop-pick .antilia-autocomplete {
+	flex: 1;
+	min-width: 0;
+}
+
+.shop-new {
+	flex: none;
 }

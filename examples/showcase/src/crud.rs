@@ -1,33 +1,33 @@
-//! The CRUD panel on a shop's products in SQLite, `/crud` (#155, #456): listed a page at a time in the JSON grid of
-//! Advanced Widgets (#790), its rows filled from JSON, its columns chosen, moved and resized; searched by name or
-//! category, sorted by name, category, price or the day they were added; a new one created and one edited in a dialog
-//! with the application's form, and one deleted after a question.
+//! The CRUD panels of a shop in SQLite, `/crud` (#155, #456, #536): its users, orders and products, each in a tab,
+//! listed a page at a time in the JSON grid of Advanced Widgets (#790), searched, sorted, created and edited in a
+//! dialog with the application's form, and deleted after a question; all with the same generic [`Crud`].
 //!
-//! The products are rows of a table of SQLite ([`product`](crate::product)), read and written by `bails-sqlx`'s
-//! [`SqlCrud`](bails_sqlx::records::SqlCrud): each at the version it was read at, so that an edit does not
-//! overwrite what another user saved since. The records hold the database's pool, which the application puts into
-//! every request's extensions; the page's components hold [`PRODUCTS`], an [`InRequest`] that finds them in each
-//! request.
+//! The records are rows of tables of SQLite ([`product`](crate::product), [`store`](crate::store)), read and written
+//! by `bails-sqlx`'s [`SqlCrud`](bails_sqlx::records::SqlCrud) at the version they were read at, so that an edit does
+//! not overwrite what another user saved since. The products hold the database's pool, which the application puts into
+//! every request's extensions; the page's components hold an [`InRequest`] that finds them in each request, and
+//! [`BesideProducts`](crate::store::BesideProducts) for the other tables of their database.
 //!
-//! The form is the application's own: a text field for the name, required; a text field for the price, a decimal
-//! number of cents above zero; the drop-down of Advanced Widgets for the category; and its date picker for the day the
-//! product was added. The panel checks the whole product too: a toy costs at most 200.00.
+//! An order's user and product, and a product's warehouse, are auto-completes that ask the server for the records
+//! whose names hold what was typed, or whose key it is ([`Picks`]). The plus next to each opens a dialog over the
+//! order's, which creates a user, a product or a warehouse; a product's has a plus of its own, so the dialogs stack
+//! three deep. Each is a panel that [only creates](Crud::creates_only), opened by a [`Create`] the plus announces;
+//! once it saved the record, the auto-complete hears the panel's [`Changed::Added`] and chooses it.
 //!
-//! Above the panel, a line counts the products the user added, saved and deleted since opening the page: once the
-//! panel wrote a product, it announces a [`Changed`] to the page (#185), and the line hears it with
-//! [`on_announce`](bails::ComponentExt::on_announce), counts it and has itself rendered again.
+//! Above the tabs, a line counts the records the user added, saved and deleted since opening the page: it hears what
+//! the panels announce with [`on_announce`](bails::ComponentExt::on_announce), counts it and has itself rendered again.
 //!
-//! Without JavaScript, the server writes the same products, and the dialogs are forms the browser posts; the rows'
-//! actions wait for their links (#792).
+//! Without JavaScript, the server writes the same records, the tabs are links, and the dialogs are forms the browser
+//! posts.
 
-use antilia_widgets::crud::{Changed, Columns, Crud, CrudState};
-use antilia_widgets::table::{Column, Resizing, TableData};
-use antilia_widgets::{DatePicker, Dropdown, fields};
-use bails::data::InRequest;
+use antilia_widgets::crud::{Changed, Columns, Create, Crud, CrudState};
+use antilia_widgets::table::{self, Column, Resizing, TableData};
+use antilia_widgets::{Autocomplete, DatePicker, Dropdown, Tabs, fields};
+use bails::data::{CrudProvider, Identifiable, InRequest};
 use bails::form::{Range, ValidationError};
 use bails::{
-    Args, Component, ComponentExt, Container, DataPage, InState, Loaded, Markup, PageContext, RenderContext, Result,
-    TextField, lens, template,
+    Args, Component, ComponentExt, Container, DataPage, EventContext, InState, Lens, Link, Loaded, Markup, PageContext,
+    RenderContext, Result, TextField, lens, template,
 };
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -35,6 +35,7 @@ use serde::{Deserialize, Serialize};
 use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo};
 use crate::product::{Category, Product, Products};
+use crate::store::{CUSTOMERS, Customer, MOST_PICKS, ORDERS, Order, Pick, Picks, WAREHOUSES, Warehouse};
 
 #[template("crud.html")]
 struct CrudView;
@@ -42,43 +43,65 @@ struct CrudView;
 /// The products of the request: those the application puts into its extensions, over the database's pool.
 pub const PRODUCTS: InRequest<Products> = InRequest::new();
 
-/// How many products a page of the table shows.
+/// How many records a page of a table shows.
 pub const PER_PAGE: u64 = 10;
 
-/// The products a page of the grid may show, as the user chooses them.
+/// The records a page of a grid may show, as the user chooses them.
 pub const ROWS_PER_PAGE: [u64; 3] = [10, 25, 50];
+
+/// The most of a product an order takes.
+pub const MOST_ORDERED: u32 = 999;
 
 /// The highest price of a toy.
 pub fn toy_price_limit() -> Decimal {
     Decimal::new(20_000, 2)
 }
 
-/// What the page keeps between requests: its frame, the table's page, sort and search, the product the dialog edits, and what the
-/// user changed since opening the page. Never a page of products.
+/// What the page keeps between requests: its frame, the tab shown, each panel's state, and what the user changed since
+/// opening the page. Never a page of records.
 #[derive(Default, Serialize, Deserialize)]
 pub struct Shop {
     /// The demo's frame.
     pub frame: Frame,
-    /// The panel's state.
+    /// The tab shown.
+    pub tab: String,
+    /// The users' panel.
+    pub customers: CrudState<Customer>,
+    /// The orders' panel.
+    pub orders: CrudState<Order>,
+    /// The products' panel.
     pub products: CrudState<Product>,
-    /// What the user changed since opening the page, as the panel announced it.
+    /// The dialog that creates a user over another one.
+    pub new_customer: CrudState<Customer>,
+    /// The dialog that creates a product over another one.
+    pub new_product: CrudState<Product>,
+    /// The dialog that creates a warehouse over another one.
+    pub new_warehouse: CrudState<Warehouse>,
+    /// What the user changed since opening the page, as the panels announced it.
     pub changes: Changes,
 }
 
-/// How many products the user added, saved and deleted since opening the page.
+/// The tab chosen, kept in the page's address.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Chosen {
+    /// The tab shown.
+    pub tab: Option<String>,
+}
+
+/// How many records the user added, saved and deleted since opening the page.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Changes {
-    /// The products added.
+    /// The records added.
     pub added: u32,
-    /// The products saved.
+    /// The records saved.
     pub saved: u32,
-    /// The products deleted.
+    /// The records deleted.
     pub deleted: u32,
 }
 
 impl Changes {
-    /// Counts what the panel announced it wrote.
-    pub fn count(&mut self, changed: &Changed<Product>) {
+    /// Counts what a panel announced it wrote.
+    pub fn count<R: Identifiable>(&mut self, changed: &Changed<R>) {
         match changed {
             Changed::Added { .. } => self.added += 1,
             Changed::Saved { .. } => self.saved += 1,
@@ -108,13 +131,19 @@ impl Component<View> for ChangesLine {
     }
 }
 
-/// What the page loads for each request: the page of products its table shows.
+/// What the page loads for each request: the page of each tab's table.
 pub struct Shown {
+    /// The users of the page shown.
+    pub customers: TableData<Customer>,
+    /// The orders of the page shown.
+    pub orders: TableData<Order>,
     /// The products of the page shown.
     pub products: TableData<Product>,
+    /// No warehouses: they have no tab, only the dialog that creates one.
+    pub warehouses: TableData<Warehouse>,
 }
 
-/// What the page's tree reads: its state, with the products loaded for it.
+/// What the page's tree reads: its state, with the records loaded for it.
 pub type View = Loaded<Shop, Shown>;
 
 impl Framed for View {
@@ -127,94 +156,326 @@ impl Framed for View {
     }
 }
 
-/// The page of the products, at `/crud`.
+/// The tables of the tabs, which a record added from another tab's dialog changes.
+const USERS_TABLE: &str = "tabs:users:crud:table";
+const PRODUCTS_TABLE: &str = "tabs:products:crud:table";
+
+/// Counts what a panel of `R` wrote, and shows its tab's `table` again when another panel added to it.
+fn heard<R: Identifiable>(changed: &Changed<R>, page: &mut View, cx: &mut EventContext<'_>, table: Option<&str>) {
+    page.changes.count(changed);
+    cx.add(cx.path().clone());
+    if let (Changed::Added { .. }, Some(table)) = (changed, table)
+        && cx.is_ajax()
+    {
+        table::reload(cx, table);
+    }
+}
+
+/// An auto-complete of the records of `records`, named by `name`, into the field `lens` points at: it chooses the
+/// record a panel of them added, which `set` writes.
+fn pick<R, L, P>(
+    lens: L,
+    records: P,
+    name: fn(&P::Row) -> String,
+    set: fn(&mut R, Pick),
+    required: bool,
+) -> impl Component<R>
+where
+    R: Send + Sync + 'static,
+    L: Lens<R, Target = Option<Pick>> + 'static,
+    P: CrudProvider<Filter = String> + Clone + 'static,
+    P::Row: Identifiable<Id = i64> + 'static,
+{
+    let field = Autocomplete::new(lens, Picks::new(records, name)).max_choices(MOST_PICKS);
+    let field = if required { field.required() } else { field };
+    field.on_announce(move |changed: &Changed<P::Row>, record: &mut R, cx| {
+        if let Changed::Added { key, record: added } = changed {
+            set(
+                record,
+                Pick {
+                    id: *key,
+                    name: name(added),
+                },
+            );
+            cx.add(cx.path().clone());
+        }
+    })
+}
+
+/// The plus that asks the panel that only creates `R`s to open its dialog.
+fn new<S: Send + Sync + 'static, R: Send + Sync + 'static>() -> impl Component<S> {
+    Link::new(|_: &mut S, cx: &mut EventContext<'_>| cx.announce(Create::<R>::new()))
+}
+
+fn customer_name(customer: &Customer) -> String {
+    customer.name.clone()
+}
+
+fn product_name(product: &Product) -> String {
+    product.name.clone()
+}
+
+fn warehouse_name(warehouse: &Warehouse) -> String {
+    warehouse.name.clone()
+}
+
+/// The fields of a user, in the template's struct `$form`.
+macro_rules! customer_form {
+    ($($form:ident)::+) => {
+        Container::new($($form)::+ {
+            name: TextField::new(lens!(Customer => name)).required(),
+            email: TextField::new(lens!(Customer => email)).required(),
+        })
+    };
+}
+
+/// The fields of a warehouse, in the template's struct `$form`.
+macro_rules! warehouse_form {
+    ($($form:ident)::+) => {
+        Container::new($($form)::+ {
+            name: TextField::new(lens!(Warehouse => name)).required(),
+            city: TextField::new(lens!(Warehouse => city)).required(),
+        })
+    };
+}
+
+/// The fields of a product, in the template's struct `$form`.
+macro_rules! product_form {
+    ($($form:ident)::+) => {
+        Container::new($($form)::+ {
+            name: TextField::new(lens!(Product => name)).required(),
+            // The price as people type it in the request's locale: 12,50 in Spain (#244).
+            price: TextField::new(lens!(Product => price))
+                .localized()
+                .required()
+                .validator(Range::between(Decimal::new(1, 2), Decimal::new(9_999_999, 2)))
+                .validator(|price: &Option<Decimal>| match price {
+                    Some(price) if price.normalize().scale() > 2 => Err(ValidationError::new("cents")),
+                    _ => Ok(()),
+                }),
+            category: Dropdown::new(lens!(Product => category), categories)
+                .renderer((category_name, category_name))
+                .required(),
+            added: DatePicker::new(lens!(Product => added)).required(),
+            warehouse: pick(
+                lens!(Product => warehouse),
+                WAREHOUSES,
+                warehouse_name,
+                |product: &mut Product, pick| product.warehouse = Some(pick),
+                false,
+            ),
+            new_warehouse: new::<Product, Warehouse>(),
+        })
+    };
+}
+
+/// A product the panel checks whole: a toy costs at most 200.00.
+fn toy_price(product: &Product) -> std::result::Result<(), ValidationError> {
+    match (product.category, product.price) {
+        (Some(Category::Toys), Some(price)) if price > toy_price_limit() => {
+            Err(ValidationError::new("toy-too-expensive")
+                .with("max", toy_price_limit())
+                .at("price"))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// A grid of the JSON rows of a panel: the rows a page shows chosen, its columns chosen, moved and resized.
+fn grid<T, P, K>(crud: Crud<T, P, K>) -> Crud<T, P, K>
+where
+    T: Send + Sync + 'static,
+    P: CrudProvider<Filter = String> + Clone + 'static,
+{
+    crud.table(|table| {
+        table
+            .rows_per_page(ROWS_PER_PAGE)
+            .column_chooser()
+            .movable_columns()
+            .resizable_columns(Some(Resizing::Stretch))
+    })
+    .json_rows(|rows| rows)
+}
+
+/// The page of the shop, at `/crud`.
 pub struct CrudPage;
 
 impl DataPage for CrudPage {
-    type Params = ();
+    type Params = Chosen;
     type State = Shop;
     type Data = Shown;
 
-    async fn init(_params: (), cx: &PageContext<'_>) -> Result<Shop> {
+    async fn init(chosen: Chosen, cx: &PageContext<'_>) -> Result<Shop> {
         Ok(Shop {
             frame: Frame::of(cx),
+            tab: chosen.tab.unwrap_or_default(),
             ..Shop::default()
+        })
+    }
+
+    fn params(shop: &Shop) -> Option<Chosen> {
+        Some(Chosen {
+            tab: Some(shop.tab.clone()).filter(|tab| !tab.is_empty()),
         })
     }
 
     async fn load(shop: &Shop, cx: &PageContext<'_>) -> Result<Shown> {
         Ok(Shown {
+            customers: shop.customers.rows(&CUSTOMERS, PER_PAGE, cx).await?,
+            orders: shop.orders.rows(&ORDERS, PER_PAGE, cx).await?,
             products: shop.products.rows(&PRODUCTS, PER_PAGE, cx).await?,
+            warehouses: TableData::default(),
         })
     }
 
     fn build(page: &View) -> Box<dyn Component<View>> {
+        use crud_view::tabs;
         Box::new(CrudView {
             layout: demo(page.frame.notifications, Demo::shown_by("crud.rs")),
-            // Hears what the panel announces once it wrote a product, and has itself rendered again.
             changes: ChangesLine
                 .with_markup_id()
+                .on_announce(|changed: &Changed<Customer>, page: &mut View, cx| {
+                    heard(changed, page, cx, Some(USERS_TABLE));
+                })
+                .on_announce(|changed: &Changed<Order>, page: &mut View, cx| heard(changed, page, cx, None))
                 .on_announce(|changed: &Changed<Product>, page: &mut View, cx| {
-                    page.changes.count(changed);
-                    cx.add(cx.path().clone());
+                    heard(changed, page, cx, Some(PRODUCTS_TABLE));
+                })
+                .on_announce(|changed: &Changed<Warehouse>, page: &mut View, cx| heard(changed, page, cx, None)),
+            tabs: Tabs::new("tab", InState(lens!(Shop => tab))).with_children(crud_view::Tabs {
+                users: Container::new(tabs::Users {
+                    crud: grid(
+                        Crud::new(CUSTOMERS, InState(lens!(Shop => customers)), |page: &View| {
+                            &page.data().customers
+                        })
+                        .rows_per_page(PER_PAGE)
+                        .with_children(tabs::users::Crud {
+                            columns: Columns::new(tabs::users::crud::Columns {
+                                name: Column::new(fields!(Customer: name))
+                                    .sortable("name")
+                                    .hideable()
+                                    .movable(),
+                                email: Column::new(fields!(Customer: email))
+                                    .sortable("email")
+                                    .hideable()
+                                    .movable(),
+                            }),
+                            form: customer_form!(tabs::users::crud::Form),
+                        }),
+                    )
+                    .describe(customer_name),
                 }),
-            products: Crud::new(PRODUCTS, InState(lens!(Shop => products)), |page: &View| {
+                orders: Container::new(tabs::Orders {
+                    crud: grid(
+                        Crud::new(ORDERS, InState(lens!(Shop => orders)), |page: &View| {
+                            &page.data().orders
+                        })
+                        .rows_per_page(PER_PAGE)
+                        .with_children(tabs::orders::Crud {
+                            columns: Columns::new(tabs::orders::crud::Columns {
+                                customer: Column::new(fields!(Order: customer))
+                                    .sortable("customer")
+                                    .hideable()
+                                    .movable(),
+                                product: Column::new(fields!(Order: product))
+                                    .sortable("product")
+                                    .hideable()
+                                    .movable(),
+                                quantity: Column::new(fields!(Order: quantity))
+                                    .sortable("quantity")
+                                    .hideable()
+                                    .movable(),
+                            }),
+                            form: Container::new(tabs::orders::crud::Form {
+                                customer: pick(
+                                    lens!(Order => customer),
+                                    CUSTOMERS,
+                                    customer_name,
+                                    |order: &mut Order, pick| order.customer = Some(pick),
+                                    true,
+                                ),
+                                new_customer: new::<Order, Customer>(),
+                                product: pick(
+                                    lens!(Order => product),
+                                    PRODUCTS,
+                                    product_name,
+                                    |order: &mut Order, pick| order.product = Some(pick),
+                                    true,
+                                ),
+                                new_product: new::<Order, Product>(),
+                                quantity: TextField::new(lens!(Order => quantity))
+                                    .required()
+                                    .validator(Range::between(1, MOST_ORDERED)),
+                            }),
+                        }),
+                    )
+                    .describe(|order: &Order| {
+                        let name =
+                            |pick: &Option<Pick>| pick.as_ref().map(|pick| pick.name.clone()).unwrap_or_default();
+                        format!("{} × {}", name(&order.product), order.quantity.unwrap_or_default())
+                    }),
+                }),
+                products: Container::new(tabs::Products {
+                    crud: grid(
+                        Crud::new(PRODUCTS, InState(lens!(Shop => products)), |page: &View| {
+                            &page.data().products
+                        })
+                        .rows_per_page(PER_PAGE)
+                        .with_children(tabs::products::Crud {
+                            columns: Columns::new(tabs::products::crud::Columns {
+                                name: Column::new(fields!(Product: name))
+                                    .sortable("name")
+                                    .hideable()
+                                    .movable(),
+                                category: Column::new(fields!(Product: category))
+                                    .sortable("category")
+                                    .hideable()
+                                    .movable(),
+                                price: Column::new(fields!(Product: price))
+                                    .sortable("price")
+                                    .hideable()
+                                    .movable(),
+                                added: Column::new(fields!(Product: added))
+                                    .sortable("added")
+                                    .hideable()
+                                    .movable(),
+                                warehouse: Column::new(fields!(Product: warehouse))
+                                    .sortable("warehouse")
+                                    .hideable()
+                                    .movable(),
+                            }),
+                            form: product_form!(tabs::products::crud::Form),
+                        }),
+                    )
+                    .describe(product_name)
+                    .validator(toy_price),
+                }),
+            }),
+            new_customer: Crud::new(CUSTOMERS, InState(lens!(Shop => new_customer)), |page: &View| {
+                &page.data().customers
+            })
+            .creates_only()
+            .with_children(crud_view::NewCustomer {
+                form: customer_form!(crud_view::new_customer::Form),
+            })
+            .describe(customer_name),
+            new_product: Crud::new(PRODUCTS, InState(lens!(Shop => new_product)), |page: &View| {
                 &page.data().products
             })
-            .rows_per_page(PER_PAGE)
-            .with_children(crud_view::Products {
-                columns: Columns::new(crud_view::products::Columns {
-                    name: Column::new(fields!(Product: name))
-                        .sortable("name")
-                        .hideable()
-                        .movable(),
-                    category: Column::new(fields!(Product: category))
-                        .sortable("category")
-                        .hideable()
-                        .movable(),
-                    price: Column::new(fields!(Product: price))
-                        .sortable("price")
-                        .hideable()
-                        .movable(),
-                    added: Column::new(fields!(Product: added))
-                        .sortable("added")
-                        .hideable()
-                        .movable(),
-                }),
-                form: Container::new(crud_view::products::Form {
-                    name: TextField::new(lens!(Product => name)).required(),
-                    // The price as people type it in the request's locale: 12,50 in Spain (#244).
-                    price: TextField::new(lens!(Product => price))
-                        .localized()
-                        .required()
-                        .validator(Range::between(Decimal::new(1, 2), Decimal::new(9_999_999, 2)))
-                        .validator(|price: &Option<Decimal>| match price {
-                            Some(price) if price.normalize().scale() > 2 => Err(ValidationError::new("cents")),
-                            _ => Ok(()),
-                        }),
-                    category: Dropdown::new(lens!(Product => category), categories)
-                        .renderer((category_name, category_name))
-                        .required(),
-                    added: DatePicker::new(lens!(Product => added)).required(),
-                }),
+            .creates_only()
+            .with_children(crud_view::NewProduct {
+                form: product_form!(crud_view::new_product::Form),
             })
-            .table(|table| {
-                table
-                    .rows_per_page(ROWS_PER_PAGE)
-                    .column_chooser()
-                    .movable_columns()
-                    .resizable_columns(Some(Resizing::Stretch))
+            .describe(product_name)
+            .validator(toy_price),
+            new_warehouse: Crud::new(WAREHOUSES, InState(lens!(Shop => new_warehouse)), |page: &View| {
+                &page.data().warehouses
             })
-            .json_rows(|rows| rows)
-            .describe(|product: &Product| product.name.clone())
-            .validator(|product: &Product| match (product.category, product.price) {
-                (Some(Category::Toys), Some(price)) if price > toy_price_limit() => {
-                    Err(ValidationError::new("toy-too-expensive")
-                        .with("max", toy_price_limit())
-                        .at("price"))
-                }
-                _ => Ok(()),
-            }),
+            .creates_only()
+            .with_children(crud_view::NewWarehouse {
+                form: warehouse_form!(crud_view::new_warehouse::Form),
+            })
+            .describe(warehouse_name),
         })
     }
 }

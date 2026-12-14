@@ -12,7 +12,7 @@ use bails_sqlx::sqlx::sqlite::SqlitePool;
 use bails_sqlx::sqlx::{self, FromRow, Row};
 use bails_test::{StatusCode, Tester};
 use rust_decimal::Decimal;
-use showcase::crud::CrudPage;
+use showcase::crud::{Chosen, CrudPage};
 use showcase::product::{CATALOGUE, Category, Product, database, product, products};
 use showcase::{app_with_products, texts};
 
@@ -26,7 +26,7 @@ async fn shop() -> (Tester, SqlitePool) {
 /// Another browser on the database of `pool`.
 async fn shop_of(pool: &SqlitePool) -> Tester {
     let mut tester = Tester::new(app_with_products(Mode::Development, products(pool.clone())));
-    tester.start::<CrudPage>(()).await;
+    tester.start::<CrudPage>(Chosen::default()).await;
     tester.assert_status(StatusCode::OK);
     tester
 }
@@ -59,7 +59,7 @@ fn is_open(tester: &Tester, path: &str) -> bool {
 
 /// The keys of the rows the panel's table shows, in their order.
 fn keys(tester: &Tester) -> Vec<i64> {
-    const ROW: &str = "<tr id=\"bails-products:table-row-";
+    const ROW: &str = "<tr id=\"bails-tabs:products:crud:table-row-";
     let html = tester.html();
     html.match_indices(ROW)
         .map(|(at, _)| {
@@ -75,14 +75,21 @@ fn keys(tester: &Tester) -> Vec<i64> {
 fn label(tester: &Tester) -> String {
     const LABEL: &str = "<div data-bails-navigation=\"label\" role=\"status\">";
     let html = tester.html();
-    let start = html.find(LABEL).expect("the table has its navigation") + LABEL.len();
+    let table = html
+        .find("id=\"bails-tabs:products:crud:table\"")
+        .expect("the products' tab has its table");
+    let start = table + html[table..].find(LABEL).expect("the table has its navigation") + LABEL.len();
     html[start..start + html[start..].find('<').expect("the label ends")].to_owned()
 }
 
 /// Sends the data table the row action `action` of the row with `key`, as a click on its button does.
 async fn act(tester: &mut Tester, action: &str, key: &str) {
     tester
-        .fire_with("products:table", ACTION_EVENT, &[("action", action), ("key", key)])
+        .fire_with(
+            "tabs:products:crud:table",
+            ACTION_EVENT,
+            &[("action", action), ("key", key)],
+        )
         .await;
 }
 
@@ -94,7 +101,7 @@ fn link(tester: &Tester, action: &str, key: &str) -> String {
 
 /// The link of the action `action`, of the row with `key` or of the table, in the panel's table.
 fn link_of(tester: &Tester, action: &str, key: Option<&str>) -> String {
-    let target = format!("e=products:table.{}~", link_event(action, key));
+    let target = format!("e=tabs:products:crud:table.{}~", link_event(action, key));
     let html = tester.html();
     html.match_indices("href=\"")
         .map(|(at, _)| {
@@ -124,11 +131,10 @@ fn notified(tester: &Tester) -> Vec<(String, String)> {
 
 /// Whether the last answer renders the panel's table again.
 fn reloads(tester: &Tester) -> bool {
-    tester.assert_updated("products:table");
-    tester
-        .calls()
-        .iter()
-        .any(|call| call.name == TOP_CALL && call.args[0] == serde_json::json!({ "id": "bails-products:table" }))
+    tester.assert_updated("tabs:products:crud:table");
+    tester.calls().iter().any(|call| {
+        call.name == TOP_CALL && call.args[0] == serde_json::json!({ "id": "bails-tabs:products:crud:table" })
+    })
 }
 
 /// The product of the catalogue with `id`.
@@ -150,15 +156,15 @@ async fn the_page_lists_the_catalogue_ten_products_a_page() {
     let (tester, _pool) = shop().await;
 
     tester
-        .assert_text("products:toolbar:new", "New")
-        .assert_text("changes", "You have not changed any product since you opened the page.")
+        .assert_text("tabs:products:crud:toolbar:new", "New")
+        .assert_text("changes", "You have not changed anything since you opened the page.")
         .assert_contains("href=\"/_bails/showcase/crud/css/CrudPage-")
         .assert_contains("<th class=\"date wicket_orderNone\"")
         .assert_contains(">Date added<");
     assert_eq!(label(&tester), "Showing 1 to 10 of 40");
     assert_eq!(keys(&tester), (1..=10).collect::<Vec<_>>());
     tester.assert_contains(
-        "<tr id=\"bails-products:table-row-1\" data-key=\"1\" data-number=\"1\" class=\"even\">\
+        "<tr id=\"bails-tabs:products:crud:table-row-1\" data-key=\"1\" data-number=\"1\" class=\"even\">\
          <td data-dt-field=\"name\">A Field Guide to Birds</td>\
          <td data-dt-field=\"category\">Books</td><td class=\"number\" data-dt-field=\"price\">24.50</td>\
          <td class=\"date\" data-dt-field=\"added\">2026-01-08</td>",
@@ -171,7 +177,7 @@ async fn the_search_finds_products_by_name_and_by_category() {
     let (mut tester, _pool) = shop().await;
 
     tester
-        .form("products:toolbar:search")
+        .form("tabs:products:crud:toolbar:search")
         .fill("text", "garden")
         .submit_with("find")
         .await;
@@ -220,15 +226,15 @@ async fn the_table_sorts_by_price_and_by_date_and_pages() {
 async fn new_adds_a_product() {
     let (mut tester, pool) = shop().await;
 
-    tester.click("products:toolbar:new").await;
-    assert!(is_open(&tester, "products:edit"));
+    tester.click("tabs:products:crud:toolbar:new").await;
+    assert!(is_open(&tester, "tabs:products:crud:edit"));
     tester
-        .assert_text("products:edit:title", "New product")
-        .assert_value("products:edit:form:fields:name", "")
-        .assert_value("products:edit:form:fields:price", "");
+        .assert_text("tabs:products:crud:edit:title", "New product")
+        .assert_value("tabs:products:crud:edit:form:fields:name", "")
+        .assert_value("tabs:products:crud:edit:form:fields:price", "");
 
     tester
-        .form("products:edit:form")
+        .form("tabs:products:crud:edit:form")
         .fill("fields:name", "Flower pot")
         .fill("fields:price", "12.90")
         .select("fields:category", "Garden")
@@ -236,7 +242,7 @@ async fn new_adds_a_product() {
         .submit_with("save")
         .await;
 
-    assert!(!is_open(&tester, "products:edit"));
+    assert!(!is_open(&tester, "tabs:products:crud:edit"));
     assert_eq!(
         notified(&tester),
         [("success".to_owned(), "“Flower pot” was added.".to_owned())]
@@ -251,6 +257,7 @@ async fn new_adds_a_product() {
             price: price(1290),
             category: Some(Category::Garden),
             added: "2026-12-01".parse().ok(),
+            warehouse: None,
         }
     );
     assert_eq!(version, 1);
@@ -264,11 +271,11 @@ async fn new_adds_a_product() {
 async fn input_the_form_or_the_panel_refuses_keeps_the_dialog_open() {
     let (mut tester, pool) = shop().await;
     act(&mut tester, EDIT_ACTION, "8").await;
-    assert!(is_open(&tester, "products:edit"));
+    assert!(is_open(&tester, "tabs:products:crud:edit"));
     tester
-        .assert_text("products:edit:title", "Edit product")
-        .assert_value("products:edit:form:fields:name", "Kite")
-        .assert_value("products:edit:form:fields:price", "15.75");
+        .assert_text("tabs:products:crud:edit:title", "Edit product")
+        .assert_value("tabs:products:crud:edit:form:fields:name", "Kite")
+        .assert_value("tabs:products:crud:edit:form:fields:price", "15.75");
 
     for (field, input, message) in [
         ("name", "", "Name is required."),
@@ -283,7 +290,7 @@ async fn input_the_form_or_the_panel_refuses_keeps_the_dialog_open() {
         ("added", "yesterday", "Date added must be a date, such as 2026-12-31."),
     ] {
         let mut form = tester
-            .form("products:edit:form")
+            .form("tabs:products:crud:edit:form")
             .fill("fields:name", "Kite")
             .fill("fields:price", "15.75")
             .select("fields:category", "Toys")
@@ -294,9 +301,9 @@ async fn input_the_form_or_the_panel_refuses_keeps_the_dialog_open() {
         };
         form.submit_with("save").await;
         tester
-            .assert_updated("products:edit:form")
-            .assert_feedback("products:edit:form:messages", &[message]);
-        assert!(is_open(&tester, "products:edit"), "{field} {input:?}");
+            .assert_updated("tabs:products:crud:edit:form")
+            .assert_feedback("tabs:products:crud:edit:form:messages", &[message]);
+        assert!(is_open(&tester, "tabs:products:crud:edit"), "{field} {input:?}");
     }
     assert_eq!(stored(&pool, 8).await, Some((catalogued(8), 1)), "nothing was written");
     assert!(notified(&tester).is_empty());
@@ -308,12 +315,12 @@ async fn edit_saves_the_product_at_the_version_it_read() {
     act(&mut tester, EDIT_ACTION, "8").await;
 
     tester
-        .form("products:edit:form")
+        .form("tabs:products:crud:edit:form")
         .fill("fields:price", "17.50")
         .submit_with("save")
         .await;
 
-    assert!(!is_open(&tester, "products:edit"));
+    assert!(!is_open(&tester, "tabs:products:crud:edit"));
     assert_eq!(
         notified(&tester),
         [("success".to_owned(), "“Kite” was saved.".to_owned())]
@@ -330,14 +337,17 @@ async fn delete_asks_first_and_deletes_the_product() {
     let (mut tester, pool) = shop().await;
     act(&mut tester, DELETE_ACTION, "3").await;
 
-    assert!(is_open(&tester, "products:delete"));
+    assert!(is_open(&tester, "tabs:products:crud:delete"));
     tester
         .assert_contains(">Delete product<")
-        .assert_text("products:delete:confirm:question", "Delete “Chef's knife”?");
+        .assert_text("tabs:products:crud:delete:confirm:question", "Delete “Chef's knife”?");
 
-    tester.form("products:delete:confirm").submit_with("yes").await;
+    tester
+        .form("tabs:products:crud:delete:confirm")
+        .submit_with("yes")
+        .await;
 
-    assert!(!is_open(&tester, "products:delete"));
+    assert!(!is_open(&tester, "tabs:products:crud:delete"));
     assert_eq!(
         notified(&tester),
         [("success".to_owned(), "“Chef's knife” was deleted.".to_owned())]
@@ -357,20 +367,20 @@ async fn a_product_changed_since_it_was_opened_is_not_overwritten() {
     let mut other = shop_of(&pool).await;
     act(&mut other, EDIT_ACTION, "5").await;
     other
-        .form("products:edit:form")
+        .form("tabs:products:crud:edit:form")
         .fill("fields:price", "9.99")
         .submit_with("save")
         .await;
 
     tester
-        .form("products:edit:form")
+        .form("tabs:products:crud:edit:form")
         .fill("fields:price", "30.00")
         .submit_with("save")
         .await;
 
-    assert!(is_open(&tester, "products:edit"), "the dialog stays open");
+    assert!(is_open(&tester, "tabs:products:crud:edit"), "the dialog stays open");
     tester.assert_feedback(
-        "products:edit:form:messages",
+        "tabs:products:crud:edit:form:messages",
         &[
             "Someone else changed this record since you opened it, so it was not saved. Close it and open it again to \
              see their changes.",
@@ -378,7 +388,7 @@ async fn a_product_changed_since_it_was_opened_is_not_overwritten() {
     );
     let (kept, version) = stored(&pool, 5).await.unwrap();
     assert_eq!((kept.price, version), (price(999), 2), "theirs");
-    tester.assert_text("changes", "You have not changed any product since you opened the page.");
+    tester.assert_text("changes", "You have not changed anything since you opened the page.");
     other.assert_text("changes", "Since you opened the page: added 0, saved 1, deleted 0.");
 }
 
@@ -396,8 +406,8 @@ async fn keys_not_of_the_rows_shown_get_the_same_answer() {
                 "{action} {key:?}"
             );
             assert!(reloads(&tester), "{action} {key:?}");
-            assert!(!is_open(&tester, "products:edit"), "{action} {key:?}");
-            assert!(!is_open(&tester, "products:delete"), "{action} {key:?}");
+            assert!(!is_open(&tester, "tabs:products:crud:edit"), "{action} {key:?}");
+            assert!(!is_open(&tester, "tabs:products:crud:delete"), "{action} {key:?}");
         }
     }
     assert_eq!(stored(&pool, 11).await, Some((catalogued(11), 1)));
@@ -419,9 +429,9 @@ async fn the_page_speaks_french_and_german_once_chosen() {
             .assert_contains(&format!("<html lang=\"{language}\""))
             .assert_contains("<title>CRUD · Bails Widgets (BW)</title>")
             .assert_contains(&format!(">{added}<"))
-            .assert_text("products:toolbar:new", new);
-        tester.click("products:toolbar:new").await;
-        tester.assert_text("products:edit:title", new_title);
+            .assert_text("tabs:products:crud:toolbar:new", new);
+        tester.click("tabs:products:crud:toolbar:new").await;
+        tester.assert_text("tabs:products:crud:edit:title", new_title);
     }
 }
 
@@ -435,12 +445,12 @@ async fn the_page_speaks_spanish_once_chosen() {
         .assert_contains("<html lang=\"es\"")
         .assert_contains("<title>CRUD · Bails Widgets (BW)</title>")
         .assert_contains(">Fecha de alta<")
-        .assert_text("products:toolbar:new", "Nuevo")
-        .assert_text("changes", "No ha cambiado ningún producto desde que abrió la página.");
-    tester.click("products:toolbar:new").await;
-    tester.assert_text("products:edit:title", "Nuevo producto");
+        .assert_text("tabs:products:crud:toolbar:new", "Nuevo")
+        .assert_text("changes", "No ha cambiado nada desde que abrió la página.");
+    tester.click("tabs:products:crud:toolbar:new").await;
+    tester.assert_text("tabs:products:crud:edit:title", "Nuevo producto");
     tester
-        .form("products:edit:form")
+        .form("tabs:products:crud:edit:form")
         .fill("fields:name", "")
         .fill("fields:price", "0")
         .select("fields:category", "Toys")
@@ -448,7 +458,7 @@ async fn the_page_speaks_spanish_once_chosen() {
         .submit_with("save")
         .await;
     tester.assert_feedback(
-        "products:edit:form:messages",
+        "tabs:products:crud:edit:form:messages",
         &[
             "El campo «Nombre» es obligatorio.",
             "«Precio» debe estar entre 0,01 y 99.999,99.",
@@ -458,17 +468,17 @@ async fn the_page_speaks_spanish_once_chosen() {
     // The price is typed as Spain writes it (#244): 7.25 would be seven thousand and twenty-five, which the
     // field refuses rather than guess.
     tester
-        .form("products:edit:form")
+        .form("tabs:products:crud:edit:form")
         .fill("fields:name", "Peonza")
         .fill("fields:price", "7.25")
         .submit_with("save")
         .await;
     tester.assert_feedback(
-        "products:edit:form:messages",
+        "tabs:products:crud:edit:form:messages",
         &["«Precio» debe ser un número, como 1234,56."],
     );
     tester
-        .form("products:edit:form")
+        .form("tabs:products:crud:edit:form")
         .fill("fields:price", "7,25")
         .submit_with("save")
         .await;
@@ -496,14 +506,14 @@ async fn without_javascript_the_table_searches_sorts_and_pages() {
     tester.set_javascript(false);
 
     tester
-        .form("products:toolbar:search")
+        .form("tabs:products:crud:toolbar:search")
         .fill("text", "kitchen")
         .submit_with("find")
         .await;
     assert_eq!(keys(&tester), [3, 7, 11, 15, 19, 23, 27, 31, 35, 37]);
 
     tester
-        .form("products:toolbar:search")
+        .form("tabs:products:crud:toolbar:search")
         .fill("text", "")
         .submit_with("find")
         .await;
@@ -524,47 +534,50 @@ async fn without_javascript_the_links_of_the_rows_edit_and_delete_and_the_dialog
 
     tester.get(&link(&tester, EDIT_ACTION, "2")).await;
     tester.assert_status(StatusCode::OK);
-    assert!(is_open(&tester, "products:edit"));
-    tester.assert_value("products:edit:form:fields:name", "Garden hose");
+    assert!(is_open(&tester, "tabs:products:crud:edit"));
+    tester.assert_value("tabs:products:crud:edit:form:fields:name", "Garden hose");
 
     tester
-        .form("products:edit:form")
+        .form("tabs:products:crud:edit:form")
         .fill("fields:price", "0")
         .submit_with("save")
         .await;
-    assert!(is_open(&tester, "products:edit"));
+    assert!(is_open(&tester, "tabs:products:crud:edit"));
     tester.assert_feedback(
-        "products:edit:form:messages",
+        "tabs:products:crud:edit:form:messages",
         &["Price must be between 0.01 and 99,999.99."],
     );
 
     tester
-        .form("products:edit:form")
+        .form("tabs:products:crud:edit:form")
         .fill("fields:price", "29.99")
         .submit_with("save")
         .await;
-    assert!(!is_open(&tester, "products:edit"));
-    tester.assert_feedback("products:messages", &["“Garden hose” was saved."]);
+    assert!(!is_open(&tester, "tabs:products:crud:edit"));
+    tester.assert_feedback("tabs:products:crud:messages", &["“Garden hose” was saved."]);
     assert_eq!(stored(&pool, 2).await.unwrap().0.price, price(2999));
     assert!(notified(&tester).is_empty(), "notifications need the client");
 
     tester.get(&link(&tester, DELETE_ACTION, "3")).await;
-    assert!(is_open(&tester, "products:delete"));
-    tester.form("products:delete:confirm").submit_with("yes").await;
-    tester.assert_feedback("products:messages", &["“Chef's knife” was deleted."]);
+    assert!(is_open(&tester, "tabs:products:crud:delete"));
+    tester
+        .form("tabs:products:crud:delete:confirm")
+        .submit_with("yes")
+        .await;
+    tester.assert_feedback("tabs:products:crud:messages", &["“Chef's knife” was deleted."]);
     assert!(stored(&pool, 3).await.is_none());
     assert_eq!(keys(&tester)[..3], [1, 2, 4]);
 
-    tester.click("products:toolbar:new").await;
+    tester.click("tabs:products:crud:toolbar:new").await;
     tester
-        .form("products:edit:form")
+        .form("tabs:products:crud:edit:form")
         .fill("fields:name", "Flower pot")
         .fill("fields:price", "12.90")
         .select("fields:category", "Garden")
         .fill("fields:added", "2026-12-01")
         .submit_with("save")
         .await;
-    tester.assert_feedback("products:messages", &["“Flower pot” was added."]);
+    tester.assert_feedback("tabs:products:crud:messages", &["“Flower pot” was added."]);
     assert!(stored(&pool, 41).await.is_some());
     tester.assert_text("changes", "Since you opened the page: added 1, saved 1, deleted 1.");
 }
@@ -582,4 +595,193 @@ async fn without_javascript_a_link_to_a_key_the_panel_did_not_write_is_refused()
         tester.assert_status(StatusCode::FORBIDDEN);
     }
     assert_eq!(stored(&pool, 11).await, Some((catalogued(11), 1)));
+}
+
+/// The orders of the database: their users' and products' keys and names, and how many, in the order of their keys.
+async fn orders(pool: &SqlitePool) -> Vec<(i64, String, i64, String, i64)> {
+    sqlx::query("SELECT customer_id, customer_name, product_id, product_name, quantity FROM shop_order ORDER BY id")
+        .fetch_all(pool)
+        .await
+        .expect("SQLite answers")
+        .iter()
+        .map(|row| (row.get(0), row.get(1), row.get(2), row.get(3), row.get(4)))
+        .collect()
+}
+
+/// What the auto-complete at `path` answers for `term`, as its module asks for it.
+async fn suggested(tester: &mut Tester, path: &str, term: &str) -> Vec<(String, String)> {
+    let url = tester
+        .element(path)
+        .expect("the auto-complete")
+        .attribute("data-url")
+        .expect("the URL of its choices")
+        .to_owned();
+    const STATE: &str = "<meta name=\"bails-state\" content=\"";
+    let html = tester.html();
+    let start = html.find(STATE).expect("the page's state") + STATE.len();
+    let state = html[start..start + html[start..].find('"').expect("the state ends")].to_owned();
+    let answer: Vec<serde_json::Value> = tester.fetch_url(format!("{url}&term={term}&s={state}")).await.json();
+    answer
+        .iter()
+        .map(|choice| {
+            (
+                choice["id"].as_str().unwrap().to_owned(),
+                choice["label"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn the_tabs_show_users_orders_and_products_on_one_page() {
+    let (mut tester, _pool) = shop().await;
+    tester
+        .assert_contains(">Users<")
+        .assert_contains(">Orders<")
+        .assert_contains(">Products<")
+        .assert_contains(">Ana Morales<")
+        .assert_contains(">bruno@example.com<")
+        .assert_contains(">Garden hose<");
+    tester.get("/crud?tab=orders").await;
+    tester.assert_status(StatusCode::OK);
+    assert_eq!(tester.params::<CrudPage>().tab.as_deref(), Some("orders"));
+}
+
+#[tokio::test]
+async fn an_order_picks_its_user_and_product_by_name_or_key() {
+    let (mut tester, pool) = shop().await;
+    tester.click("tabs:orders:crud:toolbar:new").await;
+    assert!(is_open(&tester, "tabs:orders:crud:edit"));
+    tester.assert_text("tabs:orders:crud:edit:title", "New order");
+
+    let user = "tabs:orders:crud:edit:form:fields:customer";
+    assert_eq!(
+        suggested(&mut tester, user, "grace").await,
+        [("7".into(), "Grace Liu".into())]
+    );
+    assert_eq!(
+        suggested(&mut tester, user, "3").await,
+        [("3".into(), "Chloé Martin".into())]
+    );
+    let product = "tabs:orders:crud:edit:form:fields:product";
+    assert_eq!(
+        suggested(&mut tester, product, "kite").await,
+        [("8".into(), "Kite".into())]
+    );
+    // At most ten, whatever the records hold.
+    assert_eq!(suggested(&mut tester, product, "e").await.len(), 10);
+
+    // Neither field takes a key it was not offered, and both are required.
+    tester
+        .form("tabs:orders:crud:edit:form")
+        .fill("fields:customer", "999")
+        .fill("fields:quantity", "2")
+        .submit_with("save")
+        .await;
+    assert!(is_open(&tester, "tabs:orders:crud:edit"));
+    tester.assert_feedback(
+        "tabs:orders:crud:edit:form:messages",
+        &["User must be one of the choices.", "Product is required."],
+    );
+    assert_eq!(orders(&pool).await.len(), 6);
+
+    tester
+        .form("tabs:orders:crud:edit:form")
+        .fill("fields:customer", "7")
+        .fill("fields:product", "8")
+        .fill("fields:quantity", "2")
+        .submit_with("save")
+        .await;
+    assert!(!is_open(&tester, "tabs:orders:crud:edit"));
+    assert_eq!(orders(&pool).await[6], (7, "Grace Liu".into(), 8, "Kite".into(), 2));
+}
+
+#[tokio::test]
+async fn the_dialogs_stack_three_deep_and_choose_what_they_created() {
+    let (mut tester, pool) = shop().await;
+    tester.click("tabs:orders:crud:toolbar:new").await;
+
+    // The plus next to the user opens the dialog that creates one, over the order's.
+    tester.click("tabs:orders:crud:edit:form:fields:new_customer").await;
+    assert!(is_open(&tester, "tabs:orders:crud:edit"));
+    assert!(is_open(&tester, "new_customer:edit"));
+    tester.assert_text("new_customer:edit:title", "New user");
+    tester
+        .form("new_customer:edit:form")
+        .fill("fields:name", "Iris Novak")
+        .fill("fields:email", "iris@example.com")
+        .submit_with("save")
+        .await;
+    assert!(!is_open(&tester, "new_customer:edit"));
+    assert!(is_open(&tester, "tabs:orders:crud:edit"));
+    tester
+        .assert_updated("tabs:orders:crud:edit:form:fields:customer")
+        .assert_contains(">Iris Novak<");
+
+    // The product's plus, then the warehouse's in the product's dialog: three dialogs.
+    tester.click("tabs:orders:crud:edit:form:fields:new_product").await;
+    assert!(is_open(&tester, "new_product:edit"));
+    tester.click("new_product:edit:form:fields:new_warehouse").await;
+    assert!(is_open(&tester, "new_warehouse:edit"));
+    assert!(is_open(&tester, "new_product:edit") && is_open(&tester, "tabs:orders:crud:edit"));
+
+    // Cancel closes the one on top alone, back to the one beneath; the plus opens it anew.
+    tester.click("new_warehouse:edit:form:cancel").await;
+    assert!(!is_open(&tester, "new_warehouse:edit"));
+    assert!(is_open(&tester, "new_product:edit"));
+    tester.click("new_product:edit:form:fields:new_warehouse").await;
+    tester
+        .form("new_warehouse:edit:form")
+        .fill("fields:name", "Airport")
+        .fill("fields:city", "Tocumen")
+        .submit_with("save")
+        .await;
+    assert!(!is_open(&tester, "new_warehouse:edit"));
+    tester.assert_updated("new_product:edit:form:fields:warehouse");
+
+    tester
+        .form("new_product:edit:form")
+        .fill("fields:name", "Lantern")
+        .fill("fields:price", "19.90")
+        .select("fields:category", "Garden")
+        .fill("fields:added", "2026-12-10")
+        .submit_with("save")
+        .await;
+    assert!(!is_open(&tester, "new_product:edit"));
+    let (lantern, _) = stored(&pool, 41).await.expect("the product was added");
+    assert_eq!(
+        lantern.warehouse.map(|pick| (pick.id, pick.name)),
+        Some((4, "Airport".into()))
+    );
+    tester.assert_updated("tabs:orders:crud:edit:form:fields:product");
+
+    tester
+        .form("tabs:orders:crud:edit:form")
+        .fill("fields:quantity", "3")
+        .submit_with("save")
+        .await;
+    assert!(!is_open(&tester, "tabs:orders:crud:edit"));
+    assert_eq!(
+        orders(&pool).await[6],
+        (9, "Iris Novak".into(), 41, "Lantern".into(), 3)
+    );
+    tester.assert_text("changes", "Since you opened the page: added 4, saved 0, deleted 0.");
+}
+
+#[tokio::test]
+async fn cancelling_a_dialog_over_the_order_leaves_the_order_as_it_was() {
+    let (mut tester, pool) = shop().await;
+    tester.click("tabs:orders:crud:toolbar:new").await;
+    tester.click("tabs:orders:crud:edit:form:fields:new_customer").await;
+    tester.click("new_customer:edit:form:cancel").await;
+    assert!(!is_open(&tester, "new_customer:edit"));
+    assert!(is_open(&tester, "tabs:orders:crud:edit"));
+    tester.click("tabs:orders:crud:edit:form:cancel").await;
+    assert!(!is_open(&tester, "tabs:orders:crud:edit"));
+    let customers: i64 = sqlx::query("SELECT COUNT(*) FROM customer")
+        .fetch_one(&pool)
+        .await
+        .expect("SQLite answers")
+        .get(0);
+    assert_eq!(customers, 8);
 }
