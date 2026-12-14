@@ -124,6 +124,15 @@ pub fn app(prefix: &str) -> App {
     app_in(prefix, Mode::Development)
 }
 
+/// The counter of [`app`], whose Ajax answers Bails compresses whatever their size (#768).
+pub fn compressing_app() -> App {
+    App::builder()
+        .mount::<CounterPage>("/counter")
+        .mode(Mode::Development)
+        .compression(bails::Compression::on().threshold(0))
+        .build()
+}
+
 /// The application of [`app`], in `mode`.
 pub fn app_in(prefix: &str, mode: Mode) -> App {
     let home = if prefix.is_empty() { "/" } else { prefix };

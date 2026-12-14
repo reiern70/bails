@@ -13,7 +13,10 @@ categories = ["web-programming", "development-tools::testing"]
 
 [dependencies]
 bails.workspace = true
+# The answers a test asks compressed, which it reads as a browser does (#768).
+brotli.workspace = true
 bytes.workspace = true
+flate2.workspace = true
 form_urlencoded.workspace = true
 http.workspace = true
 http-body.workspace = true

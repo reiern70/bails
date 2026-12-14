@@ -331,6 +331,8 @@ pub struct Tester {
     current: Option<Answer>,
     /// The Ajax answer of the last step, when it sent an event by Ajax and the answer was one.
     ajax: Option<AjaxResponse>,
+    /// The bytes of the last answer's body as the application sent it, compressed or not (#768).
+    sent_bytes: usize,
     /// The current page's connection, through which the server pushes to it (#13).
     push: Option<push::Connection>,
     /// The id of the last push the current page got, which it tells the server when it connects again.
@@ -440,6 +442,7 @@ impl Tester {
             javascript: true,
             current: None,
             ajax: None,
+            sent_bytes: 0,
             push: None,
             push_last: None,
             pushed: None,
@@ -1725,7 +1728,15 @@ impl Tester {
             Ok(collected) => collected.to_bytes(),
             Err(never) => match never {},
         };
-        (parts.status, parts.headers, body.to_vec())
+        self.sent_bytes = body.len();
+        let body = decoded(&parts.headers, &body).unwrap_or_else(|| panic!("the answer to `{url}` does not decode"));
+        (parts.status, parts.headers, body)
+    }
+
+    /// The bytes of the body of the last answer to a page's request or event, as the application sent it: compressed,
+    /// when it compressed it for the `Accept-Encoding` the test [set](Self::set_header) (#768).
+    pub fn sent_bytes(&self) -> usize {
+        self.sent_bytes
     }
 
     /// A request to `url`, as the browser sends it: to the tester's host, with the headers the test set and the
@@ -3051,6 +3062,21 @@ impl Element {
     pub fn html(&self) -> &str {
         &self.html
     }
+}
+
+/// `body` decoded as its answer's `Content-Encoding` says, as a browser does (#768): gzip or brotli; `None` when it does
+/// not decode, or with another coding.
+fn decoded(headers: &HeaderMap, body: &[u8]) -> Option<Vec<u8>> {
+    use std::io::Read;
+
+    let mut read = Vec::new();
+    match headers.get(http::header::CONTENT_ENCODING).map(HeaderValue::as_bytes) {
+        None => return Some(body.to_vec()),
+        Some(b"gzip") => flate2::read::GzDecoder::new(body).read_to_end(&mut read).ok()?,
+        Some(b"br") => brotli::Decompressor::new(body, 4096).read_to_end(&mut read).ok()?,
+        Some(_) => return None,
+    };
+    Some(read)
 }
 
 #[cfg(test)]
