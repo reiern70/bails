@@ -17,8 +17,8 @@ use crate::ajax::{STATE_FIELD, TOKEN_FIELD};
 use crate::request_body::{BodyStream, Taken, check_encoding};
 use crate::resource::{Arrived, TOKEN_HEADER};
 use crate::{
-    Answer, Body, BoxFuture, Callers, Error, ErrorKind, Params, Resource, ResourceBody, ResourceContext, Result,
-    StateToken,
+    Answer, Body, BoxFuture, Callers, ComponentPath, Error, ErrorKind, Params, Resource, ResourceBody, ResourceContext,
+    Result, StateToken,
 };
 
 /// A mounted resource type, with its types erased, so the routes can hold resources of any type.
@@ -190,6 +190,9 @@ impl Inner {
     {
         let parts = &exchange.parts;
         let (target, name) = parse_target(resource, "resource")?;
+        if name == crate::lazy::LAZY_RESOURCE {
+            return self.lazy(page, route, exchange, query, target).await;
+        }
         let methods = &[Method::GET, Method::POST];
         if !takes(methods, &parts.method) {
             return Err(Failure::method_not_allowed(allow(methods)));
@@ -236,6 +239,43 @@ impl Inner {
         Ok(page
             .resource(self, route, exchange, stored, target, name, params, arrived)
             .await?)
+    }
+
+    /// Answers the request of a lazy panel's placeholder for its content (#771): a `GET` by the client, from the page's
+    /// own site, with the version of the page's state the query's `s` names.
+    async fn lazy(
+        &self,
+        page: &dyn PageHandler,
+        route: &Route,
+        exchange: &Exchange,
+        query: &[(String, String)],
+        target: ComponentPath,
+    ) -> Result<Response<Body>, Failure> {
+        let methods = &[Method::GET];
+        if !takes(methods, &exchange.parts.method) {
+            return Err(Failure::method_not_allowed(allow(methods)));
+        }
+        if !exchange.ajax {
+            return Err(Error::new(
+                ErrorKind::BadRequest,
+                "a lazy panel's content comes to the client alone",
+            )
+            .into());
+        }
+        self.guard(exchange)?;
+        let token = query
+            .iter()
+            .find(|(name, _)| name == STATE_PARAM)
+            .map(|(_, value)| StateToken::new(security::without_render(value)))
+            .ok_or_else(|| Error::new(ErrorKind::BadRequest, "the request brought no state token"))?;
+        let stored = self.load(exchange, &token).await?;
+        if exchange
+            .instance
+            .is_some_and(|instance| instance != stored.key.instance)
+        {
+            return Err(Error::new(ErrorKind::Forbidden, "the state token is of another page").into());
+        }
+        Ok(page.lazy(self, route, exchange, stored, token, target).await?)
     }
 
     /// Checks what a request that changes things from the application's pages needs before anything of its body: that

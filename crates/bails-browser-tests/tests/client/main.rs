@@ -60,6 +60,7 @@ mod init_redirect;
 mod input_size;
 mod inputs;
 mod intercept;
+mod lazy;
 mod links;
 mod listeners;
 mod look_ajax;

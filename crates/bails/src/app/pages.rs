@@ -170,6 +170,19 @@ pub(crate) trait PageHandler: Send + Sync {
         params: Params,
         body: Arrived,
     ) -> BoxFuture<'a, Result<Response<Body>>>;
+
+    /// The content of the lazy panel at `target` (#771), loaded by its placeholder: the version's state with its data
+    /// loaded, the panel rendered alone with its content, as an Ajax answer that changes nothing. It makes no version
+    /// and spends no render, so the page's panels load at once, beside its queue of events.
+    fn lazy<'a>(
+        &'a self,
+        app: &'a Inner,
+        route: &'a Route,
+        exchange: &'a Exchange,
+        stored: StoredState,
+        token: StateToken,
+        target: ComponentPath,
+    ) -> BoxFuture<'a, Result<Response<Body>>>;
 }
 
 /// The [`PageHandler`] of page `P`.
@@ -655,6 +668,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 components: &app.component_listeners,
                 forward_panics: app.forward_panics,
                 poll: app.poll_interval,
+                lazy: None,
             };
             tell::<P>(app, route, exchange, made, &page.state, |listener, info| {
                 listener.render_started(info, Rendered::Ajax);
@@ -702,6 +716,64 @@ impl<P: DataPage> PageHandler for PageType<P> {
             if made.1 != stored.key.version && answer.url.is_some() && answer.redirect.is_none() && !answer.reload {
                 app.replaced(&stored.key).await;
             }
+            Ok(json_response(&answer))
+        })
+    }
+
+    fn lazy<'a>(
+        &'a self,
+        app: &'a Inner,
+        route: &'a Route,
+        exchange: &'a Exchange,
+        stored: StoredState,
+        token: StateToken,
+        target: ComponentPath,
+    ) -> BoxFuture<'a, Result<Response<Body>>> {
+        Box::pin(async move {
+            let (state, feedback, _) = open::<P>(app, route, &stored.state)?;
+            let own = P::params(&state);
+            if let Some(answer) = admit::<P>(app, route, exchange, own.as_ref(), Requested::ComponentResource)? {
+                return Ok(answer);
+            }
+            let page = load::<P>(state, &PageContext::new(exchange, &app.routes)).await?;
+            let at = (stored.key.instance, stored.key.version);
+            tell::<P>(app, route, exchange, at, &page.state, |listener, info| {
+                listener.loaded(info)
+            });
+            let root = P::build(&page);
+            let base = base_url::<P>(app, route, exchange, &page.state)?;
+            let pushed = PushPage::of::<P>(route, &page.state)?;
+            let urls = PageUrls::new(&base, token.as_str(), &exchange.session, stored.key.instance, pushed)?;
+            let rendering = Rendering {
+                mode: app.mode,
+                urls: &urls,
+                routes: &app.routes,
+                texts: &exchange.texts,
+                language: &exchange.language,
+                feedback: &feedback,
+                page: PageContext::new(exchange, &app.routes),
+                listeners: &app.ajax_listeners,
+                components: &app.component_listeners,
+                forward_panics: app.forward_panics,
+                poll: app.poll_interval,
+                lazy: Some(&target),
+            };
+            let mut wanted = Wanted::default();
+            wanted.add(target.clone(), false);
+            tell::<P>(app, route, exchange, at, &page.state, |listener, info| {
+                listener.render_started(info, Rendered::Ajax);
+            });
+            let answer = wanted.answer(root.as_ref(), &page, &rendering)?;
+            tell::<P>(app, route, exchange, at, &page.state, |listener, info| {
+                listener.render_finished(info, Rendered::Ajax);
+            });
+            let Some(mut answer) = answer else {
+                return Err(Error::new(
+                    ErrorKind::Internal,
+                    format!("the lazy panel at `{target}` cannot be rendered alone"),
+                ));
+            };
+            answer.head = app.head.ajax(std::mem::take(&mut answer.head), route, app.mode)?;
             Ok(json_response(&answer))
         })
     }
@@ -1867,6 +1939,18 @@ impl PageHandler for () {
         _: ComponentPath,
         _: Event,
         _: EventRender,
+    ) -> BoxFuture<'a, Result<Response<Body>>> {
+        unreachable!("a route of the routes' tests")
+    }
+
+    fn lazy<'a>(
+        &'a self,
+        _: &'a Inner,
+        _: &'a Route,
+        _: &'a Exchange,
+        _: StoredState,
+        _: StateToken,
+        _: ComponentPath,
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         unreachable!("a route of the routes' tests")
     }

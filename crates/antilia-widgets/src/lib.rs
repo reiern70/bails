@@ -271,6 +271,7 @@ pub mod font_awesome;
 mod icon;
 pub mod infinite_list;
 mod input;
+pub mod lazy_panel;
 pub mod look;
 pub mod markdown_preview;
 mod modules;
@@ -536,6 +537,7 @@ pub fn assets() -> &'static [&'static Asset] {
             .chain([
                 &crud::CRUD_CSS,
                 &floating_panel::FRAME_CSS,
+                &lazy_panel::LAZY_PANEL_CSS,
                 &theme_editor::THEME_EDITOR_CSS,
                 &throttle::THROTTLE_CSS,
                 &time_field::TIME_FIELD_CSS,

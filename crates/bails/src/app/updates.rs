@@ -45,6 +45,8 @@ pub(crate) struct Rendering<'a> {
     pub(crate) forward_panics: bool,
     /// How often, at most, the files of a template are looked at in development mode (#255).
     pub(crate) poll: std::time::Duration,
+    /// The lazy panel whose content the answer loads (#771).
+    pub(crate) lazy: Option<&'a ComponentPath>,
 }
 
 /// What a handler, and the application's Ajax listeners (#152), asked the answer for, with its paths read.
@@ -239,6 +241,7 @@ fn update<S>(root: &dyn Component<S>, state: &S, target: &Target, rendering: &Re
                 .with_component_listeners(rendering.components, rendering.forward_panics)
                 .with_feedback(rendering.feedback)
                 .with_page(rendering.page)
+                .with_lazy(rendering.lazy)
         };
         match reached {
             Reached::Nowhere => {}
