@@ -97,7 +97,8 @@ fn crud_shown(per_page: u64, grid: bool) -> Box<dyn Component<View>> {
     crud_built(per_page, grid, None, false, false)
 }
 
-/// The panel, floating as `floating` says, its rows JSON (#455) when `json`, «Edit» and «New» icons when `icons`.
+/// The panel, floating as `floating` says, its rows JSON (#455) when `json`, «Edit» and «New» icons and the actions
+/// after the name when `icons`.
 fn crud_built(
     per_page: u64,
     grid: bool,
@@ -141,7 +142,10 @@ fn crud_built(
         shop.products = shop.products.json_rows(|rows| rows);
     }
     if icons {
-        shop.products = shop.products.action_icon(EDIT_ACTION, Icon::font("fa-solid fa-pen"));
+        shop.products = shop
+            .products
+            .action_icon(EDIT_ACTION, Icon::font("fa-solid fa-pen"))
+            .actions_after("name");
     }
     if grid {
         shop.products = shop.products.in_navigation().table(|table| {
@@ -516,7 +520,8 @@ async fn the_panel_writes_its_toolbar_its_table_and_its_closed_dialogs() {
     tester.assert_contains(&format!(
         "<tr id=\"bails-products:table-row-1\" data-key=\"1\" data-number=\"1\" class=\"even\"><td>Product 01</td>\
          <td class=\"number\">38</td><td class=\"antilia-crud-actions\"><a role=\"button\" \
-         class=\"ant-button ant-button--small {EDIT_ACTION}\" data-dt-action=\"{EDIT_ACTION}\" href=\"{}\">Edit</a> ",
+         class=\"ant-data-table-action ant-data-table-icon-action {EDIT_ACTION}\" data-dt-action=\"{EDIT_ACTION}\" \
+         title=\"Edit\" aria-label=\"Edit\" href=\"{}\"><svg ",
         edit.replace('&', "&amp;")
     ));
     assert!(edit.contains("e=products:table.action-"), "{edit}");
@@ -690,10 +695,21 @@ async fn the_panels_actions_drawn_as_icons_are_named_by_their_texts_in_its_rows_
         "{template}"
     );
     assert!(
-        template.contains(&format!("data-dt-action=\"{DELETE_ACTION}\">Delete</a>")),
+        template.contains(&format!(
+            "data-dt-action=\"{DELETE_ACTION}\" title=\"Delete\" aria-label=\"Delete\"><svg "
+        )),
         "{template}"
     );
     assert_eq!(html.matches(&edit).count(), PER_PAGE as usize + 1);
+    assert!(
+        template.contains("<td data-dt-field=\"name\"></td><td class=\"antilia-crud-actions\"><a "),
+        "the actions follow the name: {template}"
+    );
+    let header = |class: &str| html.find(&format!("<th class=\"{class}")).expect(class);
+    assert!(
+        header("antilia-crud-actions") < header("number"),
+        "and so does their header"
+    );
     tester.assert_contains(&format!(
         "data-dt-action=\"{NEW_ACTION}\" title=\"New record\" aria-label=\"New record\">\
          <i class=\"fa-solid fa-star\" aria-hidden=\"true\"></i></button>"

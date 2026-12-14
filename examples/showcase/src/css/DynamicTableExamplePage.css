@@ -213,29 +213,10 @@ table.ant-dataview tr.ant-data-table-selection-toolbar a {
 	white-space: nowrap;
 }
 
-/* the bean grid's actions, as the CRUD panel's: on one line at the right, the buttons in the text's color */
+/* the bean grid's actions, as the CRUD panel's: icons on one line */
 .bean-grid-area th[data-dt-column-id="actions"],
 .bean-grid-area td:has(> span > .bean-grid-actions) {
 	white-space: nowrap;
-	text-align: right;
-}
-
-.bean-grid-actions a.ant-button {
-	color: inherit;
-	text-decoration: none;
-}
-
-/* three buttons wrap in a narrow column rather than being cut off */
-.antilia-crud tbody td.antilia-crud-actions,
-.bean-grid-area tbody td:has(> span > .bean-grid-actions) {
-	white-space: normal;
-	padding-inline: 2px;
-	text-overflow: clip;
-}
-
-.antilia-crud td.antilia-crud-actions a.ant-button,
-.bean-grid-actions a.ant-button {
-	margin-block: 1px;
 }
 
 /* the footer's texts keep one line, however wide the fonts */

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use antilia_widgets::crud::{Changed, Columns, Crud, CrudState, DELETE_ACTION, EDIT_ACTION, NEW_ACTION};
 use antilia_widgets::table::{
-    BodyHeight, FileColumnStore, JsonRows, KeptColumns, MountedRows, Place, Reading, Resizing, Selection,
+    BodyHeight, DOWNLOAD, FileColumnStore, JsonRows, KeptColumns, MountedRows, Place, Reading, Resizing, Selection,
     SessionColumnStore, TableData, TableState,
 };
 use antilia_widgets::{Dropdown, Icon, Placement, font_awesome};
@@ -434,7 +434,8 @@ impl DataPage for JsonGridPage {
         })
         .in_navigation()
         .table(move |table| users_grid::grid(table, &options, options.kept.columns()).pushed_rows(progress::TOPIC))
-        .row_action(JCARD_ACTION, |_: &mut View, user: &User, cx| {
+        .actions_after("number")
+        .row_action(JCARD_ACTION, DOWNLOAD, |_: &mut View, user: &User, cx| {
             users_grid::download_jcard("users", user.id, cx);
         })
         .on_edit(|page: &mut View, user: &User, cx| {
