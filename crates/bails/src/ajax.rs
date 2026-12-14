@@ -226,7 +226,7 @@ pub fn client_url() -> &'static str {
 /// The answer to an Ajax request, sent as JSON with `Content-Type: application/json`.
 ///
 /// The client applies it in this order: `redirect` or `reload`, which end it; then `state` and `url`; then `head`,
-/// whose items it waits for; then `prepend`, `updates`, `focus` and `calls`; then `download`.
+/// whose items it waits for; then `prepend`, `updates`, `focus` and `append`; then `download`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AjaxResponse {
     /// The protocol version, [`PROTOCOL_VERSION`].
@@ -247,7 +247,7 @@ pub struct AjaxResponse {
     pub mark: Option<String>,
 
     /// The scripts and style sheets of the components the answer updates (#60), each URL once: the client adds those
-    /// the page lacks and waits for them to load before it applies the updates and the calls.
+    /// the page lacks and waits for them to load before it applies the updates and the appended calls.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub head: Vec<HeadItem>,
 
@@ -266,7 +266,7 @@ pub struct AjaxResponse {
 
     /// The functions to call once the updates are applied, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub calls: Vec<Call>,
+    pub append: Vec<Call>,
 
     /// The file the browser downloads once the calls are made, without leaving the page (#179). A push brings none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -312,7 +312,7 @@ impl Default for AjaxResponse {
             prepend: Vec::new(),
             updates: Vec::new(),
             focus: None,
-            calls: Vec::new(),
+            append: Vec::new(),
             download: None,
             redirect: None,
             reload: false,

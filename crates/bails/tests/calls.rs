@@ -125,7 +125,7 @@ async fn an_ajax_answer_that_keeps_the_page_makes_the_calls_in_their_order() {
     tester.assert_updated("count").assert_text("count", "1");
     let names: Vec<_> = tester.calls().into_iter().map(|call| call.name).collect();
     assert_eq!(names, ["highlight", "notify", "scrollToTop"]);
-    assert_eq!(tester.ajax_answer().unwrap().calls[1], notify("Saved."));
+    assert_eq!(tester.ajax_answer().unwrap().append[1], notify("Saved."));
 
     tester.reload().await;
     assert_eq!(tester.calls(), [], "the answer made it: the session keeps nothing");

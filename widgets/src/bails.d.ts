@@ -8,7 +8,7 @@ type Unsubscribe = () => void;
 
 /** The part of window.Bails the widgets' modules use. */
 interface BailsClient {
-	/** The function an answer's `calls`, or the page's, name `name`; it gets the call's `args`. */
+	/** The function an answer's `append`, or the page's, name `name`; it gets the call's `args`. */
 	register(name: string, fn: (...args: never[]) => unknown): void;
 
 	/** `listener(element)` is called once an update has put `element` into the page. */

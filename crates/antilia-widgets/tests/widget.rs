@@ -163,7 +163,7 @@ async fn the_version_changes_with_the_options() {
         same, first,
         "the same options keep the version, so the client leaves the widget alone"
     );
-    let calls = &tester.ajax_answer().unwrap().calls;
+    let calls = &tester.ajax_answer().unwrap().append;
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].name, "antilia.copy.flash");
     assert_eq!(calls[0].args, ["bails-copy"]);

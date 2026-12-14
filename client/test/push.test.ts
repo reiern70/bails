@@ -322,7 +322,7 @@ describe('the connection', () => {
 		page(BOARD);
 		await settle();
 
-		events().push({ v: 2, calls: [{ name: 'x' }] });
+		events().push({ v: 2, append: [{ name: 'x' }] });
 		await settle();
 
 		expect(events().closed).toBe(true);
@@ -476,7 +476,7 @@ describe('a push', () => {
 			{
 				v: 1,
 				updates: [{ id: 'bails-count', html: '<span id="bails-count">1</span>' }],
-				calls: [{ name: 'notify', args: ['Ana posted'] }],
+				append: [{ name: 'notify', args: ['Ana posted'] }],
 				messages: [{ reload: 'table' }],
 				fire: [{ topic: 'news', data: { from: 'Ana' } }, { topic: 'other' }]
 			},

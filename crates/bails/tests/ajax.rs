@@ -235,7 +235,7 @@ async fn a_click_that_adds_components_updates_just_them() {
         answer.state.as_deref().map(without_renders),
         Some(token(&url).to_owned())
     );
-    assert_eq!((answer.focus, answer.calls, answer.redirect), (None, vec![], None));
+    assert_eq!((answer.focus, answer.append, answer.redirect), (None, vec![], None));
     tester.assert_contains(&format!("<meta name=\"bails-state\" content=\"{}~", token(&url)));
 
     // The next event goes with the new version's state, and a component shown by an update can be updated again.
@@ -315,7 +315,7 @@ async fn an_ajax_behavior_keeps_the_page_and_updates_what_it_adds() {
     let answer = tester.ajax_answer().unwrap();
     assert_eq!(answer.focus.as_deref(), Some("search"), "the template's own id");
     assert_eq!(
-        answer.calls,
+        answer.append,
         [
             Call {
                 name: "highlight".into(),

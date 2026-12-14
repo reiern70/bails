@@ -28,7 +28,7 @@
 //! component of its own, such as the data table, writes the attributes with [`mark`] before it opens its element, and
 //! asks for the assets with [`head`] in its [`Component::head`].
 //!
-//! The browser side registers the functions an Ajax answer's `calls` may name (#10) under `antilia.<widget>.<what>`
+//! The browser side registers the functions an Ajax answer's `append` may name (#10) under `antilia.<widget>.<what>`
 //! ([`function_name`]), as `antilia.data-table.reload`; a handler asks for one with [`call`].
 //!
 //! ```

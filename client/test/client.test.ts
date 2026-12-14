@@ -526,7 +526,7 @@ describe('answers', () => {
 				v: 1,
 				prepend: [{ name: 'before', args: ['first'] }, { name: 'missing' }, { name: 'before', args: ['second'] }],
 				updates: [{ id: 'bails-count', html: '<span id="bails-count">5</span>' }],
-				calls: [{ name: 'after' }],
+				append: [{ name: 'after' }],
 			}),
 		);
 		await settle();
@@ -732,7 +732,7 @@ describe('answers', () => {
 		client.register('last', () => ran.push('last'));
 
 		click('#bails-increment');
-		server.requests[0].answer(json({ v: 1, calls: [{ name: 'first' }, { name: 'missing' }, { name: 'last' }] }));
+		server.requests[0].answer(json({ v: 1, append: [{ name: 'first' }, { name: 'missing' }, { name: 'last' }] }));
 		await settle();
 
 		expect(ran).toEqual(['first', 'last']);
@@ -1077,7 +1077,7 @@ describe('the queue', () => {
 		});
 
 		click('#bails-increment');
-		server.requests[0].answer(json({ v: 1, state: '7f3a.4', calls: [{ name: 'clickAgain' }] }));
+		server.requests[0].answer(json({ v: 1, state: '7f3a.4', append: [{ name: 'clickAgain' }] }));
 		await settle();
 
 		expect(sentDuringCall).toEqual([1]);

@@ -13,7 +13,7 @@ function shownAnswer(answer){if(!isObject(answer)){return answer;}
 const shown={...answer};for(const key of['state','mark']){if(typeof shown[key]==='string'){shown[key]=cut(shown[key]);}}
 for(const key of['url','redirect']){if(typeof shown[key]==='string'){shown[key]=cutTokens(shown[key]);}}
 if(Array.isArray(shown.updates)){shown.updates=shown.updates.map((update)=>isObject(update)&&typeof update.html==='string'?{...update,html:`(${update.html.length} characters)`}:update);}
-for(const key of['prepend','calls']){const calls=shown[key];if(Array.isArray(calls)){shown[key]=calls.map((call)=>isObject(call)&&Array.isArray(call.args)
+for(const key of['prepend','append']){const calls=shown[key];if(Array.isArray(calls)){shown[key]=calls.map((call)=>isObject(call)&&Array.isArray(call.args)
 ?{...call,args:call.args.map((arg)=>(typeof arg==='string'?cutTokens(arg):arg))}
 :call);}}
 if(isObject(shown.download)&&typeof shown.download.url==='string'){shown.download={...shown.download,url:cutTokens(shown.download.url)};}
@@ -21,7 +21,7 @@ return shown;}
 function summary(answer){if(!isObject(answer)){return'no answer of the protocol';}
 if(typeof answer.redirect==='string'){return'redirect';}
 if(answer.reload===true){return'reload';}
-const count=(key,one,many)=>{const items=answer[key];return Array.isArray(items)&&items.length>0?`${items.length} ${items.length === 1 ? one : many}`:null;};const parts=[count('updates','update','updates'),count('calls','call','calls'),isObject(answer.download)?'a download':null].filter((part)=>part!==null);return parts.length>0?parts.join(', '):'nothing to apply';}
+const count=(key,one,many)=>{const items=answer[key];return Array.isArray(items)&&items.length>0?`${items.length} ${items.length === 1 ? one : many}`:null;};const parts=[count('updates','update','updates'),count('append','call','calls'),isObject(answer.download)?'a download':null].filter((part)=>part!==null);return parts.length>0?parts.join(', '):'nothing to apply';}
 function label(attrs){if(attrs.c){return`${attrs.e} #${attrs.c}`;}
 const path=componentOf(attrs.u);return`${attrs.e} ${path ? `of ${path}` : 'of the page'}`;}
 function componentOf(url){const query=url.indexOf('?');if(query<0){return null;}

@@ -867,7 +867,7 @@ impl Tester {
             .as_ref()
             .filter(|ajax| ajax.redirect.is_none() && !ajax.reload)
         {
-            return ajax.calls.clone();
+            return ajax.append.clone();
         }
         let document = Html::parse_document(self.html());
         let content = document

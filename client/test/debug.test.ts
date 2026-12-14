@@ -113,7 +113,7 @@ describe('the tokens', () => {
 			url: '/orders/7?s=7f3a9c21.5',
 			mark: 'MARKMARKMARK',
 			updates: [{ id: 'bails-count', html: '<a href="/orders/7?s=7f3a9c21.5&amp;e=add.click~KEYKEY">1</a>' }],
-			calls: [{ name: 'go', args: ['/orders/7?s=7f3a9c21.5', 3] }],
+			append: [{ name: 'go', args: ['/orders/7?s=7f3a9c21.5', 3] }],
 			download: { url: '/_bails/download?t=TICKETTICKET', name: 'a.csv' },
 			debug: { state: 120, session: 0, version: 5 }
 		};
@@ -126,7 +126,7 @@ describe('the tokens', () => {
 			url: '/orders/7?s=7f3a…',
 			mark: 'MARK…',
 			updates: [{ id: 'bails-count', html: '(61 characters)' }],
-			calls: [{ name: 'go', args: ['/orders/7?s=7f3a…', 3] }],
+			append: [{ name: 'go', args: ['/orders/7?s=7f3a…', 3] }],
 			download: { url: '/_bails/download?t=TICK…', name: 'a.csv' },
 			debug: { state: 120, session: 0, version: 5 }
 		});
@@ -146,7 +146,7 @@ describe('the log', () => {
 		]);
 
 		topics.publish(Topic.AJAX_CALL_BEFORE_SEND, call);
-		topics.publish(Topic.AJAX_CALL_SUCCESS, call, { v: 1, state: '7f3a9c21.5', updates: [{ id: 'a', html: '<p>1</p>' }], calls: [] }, 200);
+		topics.publish(Topic.AJAX_CALL_SUCCESS, call, { v: 1, state: '7f3a9c21.5', updates: [{ id: 'a', html: '<p>1</p>' }], append: [] }, 200);
 		topics.publish(Topic.AJAX_CALL_SUCCESS, { ...call, c: '' }, { v: 1, reload: true }, 200);
 		topics.publish(Topic.AJAX_CALL_SUCCESS, { ...call, c: '', u: '/orders/7' }, { v: 1, reload: true }, 200);
 		topics.publish(Topic.AJAX_CALL_FAILURE, call, new Error('the answer is 500: at /orders/7?s=7f3a9c21.4'), 500);
@@ -157,7 +157,7 @@ describe('the log', () => {
 			'log fields [{"name":"bails-state","value":"7f3a…"},{"name":"secret","value":"•••"}]',
 			'end ',
 			'group Bails ◂ 200 click #go: 1 update',
-			'log answer {"v":1,"state":"7f3a…","updates":[{"id":"a","html":"(8 characters)"}],"calls":[]}',
+			'log answer {"v":1,"state":"7f3a…","updates":[{"id":"a","html":"(8 characters)"}],"append":[]}',
 			'end ',
 			'group Bails ◂ 200 click of go: reload',
 			'log answer {"v":1,"reload":true}',
@@ -172,7 +172,7 @@ describe('the log', () => {
 
 	test('says what each answer does in a few words', () => {
 		expect(summary({ v: 1, redirect: '/x' })).toBe('redirect');
-		expect(summary({ v: 1, updates: [{}, {}], calls: [{}], download: {} })).toBe('2 updates, 1 call, a download');
+		expect(summary({ v: 1, updates: [{}, {}], append: [{}], download: {} })).toBe('2 updates, 1 call, a download');
 		expect(summary({ v: 1 })).toBe('nothing to apply');
 		expect(summary('<html>')).toBe('no answer of the protocol');
 	});

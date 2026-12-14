@@ -7,7 +7,7 @@
     { "id": "bails-form:name", "html": "<input id=\"bails-form:name\" name=\"name\" value=\"Ana\" aria-invalid=\"true\">" }
   ],
   "focus": "bails-form:name",
-  "calls": [
+  "append": [
     { "name": "scrollToTop" },
     { "name": "highlight", "args": ["bails-count", 300] }
   ]
