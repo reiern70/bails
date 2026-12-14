@@ -1,4 +1,4 @@
-page-title = Tree · Antilia Widgets
+page-title = Tree · Bails Widgets (BW)
 section-server = rendered on the server
 section-json = loaded as JSON
 icons = Icons
