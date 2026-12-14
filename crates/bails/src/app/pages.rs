@@ -778,7 +778,12 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 ));
             };
             answer.head = app.head.ajax(std::mem::take(&mut answer.head), route, app.mode)?;
-            Ok(json_response(&answer))
+            let compression = app
+                .page_compression
+                .get(&TypeId::of::<P>())
+                .copied()
+                .unwrap_or(app.compression);
+            Ok(compressed_json(&answer, compression, &exchange.parts.headers))
         })
     }
 
