@@ -6,6 +6,7 @@
 import { CaughtClicks } from './caught.ts';
 import { fetchDownload, type Outcome } from './download.ts';
 import { SessionWatch } from './expiry.ts';
+import { LazyPanels } from './lazy.ts';
 import { morph, parse } from './morph.ts';
 import {
 	AJAX_ATTRIBUTE,
@@ -390,6 +391,8 @@ export class Client {
 	readonly #caught: CaughtClicks;
 	readonly #indicators: Indicators;
 	readonly #localVeils: LocalVeils;
+	/** The lazy panels' loads (#771). */
+	readonly #lazy: LazyPanels;
 	#queue: Array<Request | Pushed> = [];
 	#current: Request | Pushed | null = null;
 	/** Aborts the request on its way, its timer and the wait for its answer's head items. */
@@ -439,6 +442,14 @@ export class Client {
 		this.#busy = new Busy(this.#document, () => this.#veilDelay(), () => this.#caught.lowered());
 		this.#indicators = new Indicators(this.#document);
 		this.#localVeils = new LocalVeils(this.#document, () => this.#veilDelay(), () => this.#caught.lowered());
+		this.#lazy = new LazyPanels({
+			document: this.#document,
+			fetch: (url, init) => this.#environment.fetch(url, init),
+			state: () => meta(this.#document, STATE_FIELD),
+			timeout: () => this.options.timeout,
+			edits: () => this.#editCount,
+			apply: (answer, since, signal) => this.#applyLazy(answer, since, signal)
+		});
 		this.#session = new SessionWatch(
 			environment.window,
 			(url, init) => environment.fetch(url, init),
@@ -941,6 +952,8 @@ export class Client {
 				this.#timers.delete(element);
 			}
 		}
+		// The lazy panels the page shows now load (#771).
+		this.#lazy.scan();
 	}
 
 	/**
@@ -997,6 +1010,7 @@ export class Client {
 			clearTimeout(ticking.timeout);
 		}
 		this.#timers.clear();
+		this.#lazy.stop();
 	}
 
 	/** Lets go of the events the throttles hold, unsent: they had no `init`, so they have no `done`. */
@@ -1861,6 +1875,37 @@ export class Client {
 		for (const call of list<Call>(answer.calls)) {
 			this.#call(call);
 		}
+	}
+
+	/**
+	 * Applies the answer of a lazy panel's load (#771): its head items, updates and calls; one that sends the browser
+	 * elsewhere, or reloads the page, as any answer. Then the timers, subscriptions and panels of its content start.
+	 */
+	async #applyLazy(answer: Answer, since: number, signal: AbortSignal): Promise<void> {
+		if (this.#stopped || this.#leaving) {
+			return;
+		}
+		if (!isAnswer(answer) || typeof answer.redirect === 'string' || answer.reload === true) {
+			await this.#apply(answer, since, signal);
+			return;
+		}
+		await this.#head(list<HeadItem>(answer.head), signal);
+		if (signal.aborted || this.#leaving) {
+			return;
+		}
+		for (const call of list<Call>(answer.prepend)) {
+			this.#call(call);
+		}
+		const focus = saveFocus(this.#document);
+		for (const update of list<Update>(answer.updates)) {
+			this.#update(update, since);
+		}
+		restoreFocus(this.#document, focus);
+		for (const call of list<Call>(answer.calls)) {
+			this.#call(call);
+		}
+		this.#subscribe();
+		this.#syncTimers();
 	}
 
 	/**

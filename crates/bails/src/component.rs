@@ -886,6 +886,8 @@ pub struct RenderContext<'r> {
     veil: Option<crate::ajax::Veil>,
     /// How long the files of a template are not looked at again in [`Mode::Development`] (#255).
     poll: std::time::Duration,
+    /// The path of the lazy panel whose content the render loads (#771).
+    lazy: Option<ComponentPath>,
 }
 
 /// A form being rendered (#124).
@@ -973,6 +975,7 @@ impl<'r> RenderContext<'r> {
             html: None,
             veil: None,
             poll: crate::reread::POLL_INTERVAL,
+            lazy: None,
         }
     }
 
@@ -1005,6 +1008,18 @@ impl<'r> RenderContext<'r> {
     }
 
     /// Renders for the request `page` describes, as the application does (#66).
+    /// Renders the content of the lazy panel at `path` in place of its placeholder (#771).
+    pub(crate) fn with_lazy(mut self, path: Option<&ComponentPath>) -> Self {
+        self.lazy = path.cloned();
+        self
+    }
+
+    /// Whether this render loads the content of the component being rendered, a [`LazyPanel`](crate::LazyPanel)
+    /// (#771): its placeholder asked for it.
+    pub fn loads_lazily(&self) -> bool {
+        self.lazy.as_ref() == Some(&self.path)
+    }
+
     pub(crate) fn with_page(mut self, page: PageContext<'r>) -> Self {
         self.style = page.style();
         self.page = Some(page);
