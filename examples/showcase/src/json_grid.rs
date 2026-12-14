@@ -4,7 +4,7 @@
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-use antilia_widgets::crud::{Changed, Columns, Crud, CrudState, DELETE_ACTION, EDIT_ACTION, NEW_ACTION};
+use antilia_widgets::crud::{Changed, Columns, Crud, CrudState, DELETE_ACTION, EDIT_ACTION, NEW_ACTION, SearchLook};
 use antilia_widgets::table::{
     BodyHeight, DOWNLOAD, FileColumnStore, JsonRows, KeptColumns, MountedRows, Place, Reading, Resizing, Selection,
     SessionColumnStore, TableData, TableState,
@@ -442,6 +442,7 @@ impl DataPage for JsonGridPage {
             }),
         })
         .in_navigation()
+        .search_look(search_look())
         .table(move |table| users_grid::grid(table, &options, options.kept.columns()).pushed_rows(progress::TOPIC))
         .actions_after("number")
         .row_action(JCARD_ACTION, DOWNLOAD, |_: &mut View, user: &User, cx| {
@@ -522,4 +523,12 @@ impl<S> Component<S> for Copying {
         antilia_widgets::copying(head);
         Ok(())
     }
+}
+
+/// The search of the grids, a «Filter» without a button, as Advanced Widgets' demo has it.
+pub(crate) fn search_look() -> SearchLook {
+    SearchLook::new()
+        .label("grid-filter")
+        .placeholder("grid-filter-placeholder")
+        .without_button()
 }

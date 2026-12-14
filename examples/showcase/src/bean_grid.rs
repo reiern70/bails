@@ -286,7 +286,7 @@ impl DataPage for BeanGridPage {
                         .component_cells("last_name", last_name)
                         .component_cells("phones", phones)
                         .component_cells("actions", actions)
-                        .search(MAX_SEARCH)
+                        .search_with(MAX_SEARCH, crate::json_grid::search_look())
                         .pushed_rows(progress::TOPIC)
                         .toolbar_action(
                             ToolbarAction::new(NEW_ACTION, "grid-new", PLUS),

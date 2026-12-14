@@ -210,7 +210,7 @@
 //! data table), `<panel>:edit` (the dialog), `<panel>:edit:form`, whose fields are at `<panel>:edit:form:fields:<id>`,
 //! and `<panel>:delete:confirm`. The actions of the rows are the data table's events, which the panel answers.
 
-use std::borrow::Borrow;
+use std::borrow::{Borrow, Cow};
 use std::future::ready;
 use std::marker::PhantomData;
 use std::sync::Arc;
@@ -222,9 +222,9 @@ use bails::form::{
 };
 
 use bails::{
-    Announcement, Answer, Args, BoxFuture, Button, Child, Children, Component, ComponentPath, Container, EachChild,
-    Error, ErrorKind, Event, EventContext, Form, Head, HtmlWriter, Keyed, Lens, Link, Markup, Model, PageContext,
-    Params, RenderContext, ResourceContext, Result, Template, TextField, WithChildren,
+    Announcement, Answer, Args, BoxFuture, Button, Child, Children, Component, ComponentPath, Constant, Container,
+    EachChild, Error, ErrorKind, Event, EventContext, Form, Head, HtmlWriter, Keyed, Label, Lens, Link, Markup, Model,
+    PageContext, Params, RenderContext, ResourceContext, Result, Template, Text, TextField, WithChildren,
 };
 use serde::{Deserialize, Serialize};
 
@@ -303,21 +303,140 @@ fn part_markup(id: &str) -> &'static Markup {
         .unwrap_or_else(|| panic!("crud.html has no `{id}`"))
 }
 
+/// The text of the label of a search in a table's navigation, which only assistive technologies tell by default.
+const SEARCH_LABEL: &str = "antilia-crud-search-label";
+/// The CSS class of the label of a search shown ([`SearchLook::label`]), and of one only heard.
+const SEARCH_CAPTION_CLASS: &str = "antilia-crud-search-caption";
+const HIDDEN_CLASS: &str = "antilia-crud-hidden";
+
+/// How a search in a table's navigation looks (#797), as Advanced Widgets' navigation shows a «Filter» with a
+/// placeholder and no button: by default its label is only heard, its field has no placeholder and a button searches.
+#[derive(Clone, Debug)]
+pub struct SearchLook {
+    label: Option<Cow<'static, str>>,
+    placeholder: Option<Cow<'static, str>>,
+    button: bool,
+}
+
+impl Default for SearchLook {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SearchLook {
+    /// The look of a search by default: the label only heard, no placeholder, a button.
+    pub fn new() -> Self {
+        Self {
+            label: None,
+            placeholder: None,
+            button: true,
+        }
+    }
+
+    /// The label shown before the field, the text `key`.
+    pub fn label(mut self, key: impl Into<Cow<'static, str>>) -> Self {
+        self.label = Some(key.into());
+        self
+    }
+
+    /// The placeholder of the field, the text `key`.
+    pub fn placeholder(mut self, key: impl Into<Cow<'static, str>>) -> Self {
+        self.placeholder = Some(key.into());
+        self
+    }
+
+    /// Without the button: Enter in the field searches.
+    pub fn without_button(mut self) -> Self {
+        self.button = false;
+        self
+    }
+}
+
+/// The value of the attribute an [`Attributed`] sets: as it is, or the text of a key.
+enum AttributeValueOf {
+    Plain(&'static str),
+    Localized(Cow<'static, str>),
+}
+
+use AttributeValueOf::{Localized, Plain};
+
+/// A part of the search with the attribute `name` set to `value`.
+struct Attributed<C> {
+    inner: C,
+    name: &'static str,
+    value: AttributeValueOf,
+}
+
+impl<S, C: Component<S>> Component<S> for Attributed<C> {
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        let value = match &self.value {
+            Plain(value) => (*value).to_owned(),
+            Localized(key) => cx.text(key)?,
+        };
+        cx.set_attribute(self.name, &value);
+        self.inner.render(markup, state, cx)
+    }
+
+    fn form_part(&self) -> Option<FormPart<'_, S>> {
+        self.inner.form_part()
+    }
+}
+
+/// A part of the search left out, its button for one without it.
+struct Absent;
+
+impl<S> Component<S> for Absent {
+    fn render(&self, _: &Markup, _: &S, _: &mut RenderContext<'_>) -> Result<()> {
+        Ok(())
+    }
+
+    fn is_visible(&self, _: &S) -> bool {
+        false
+    }
+}
+
 /// A search in a table's navigation, before its paging: the field of `text`, which takes at most `max_chars`
-/// characters, and its button, whose form `submitted` handles. The panel's, and a table's of its own (#542).
-pub(crate) fn navigation_search<T, L, H>(text: L, max_chars: usize, submitted: H) -> impl Component<T>
+/// characters, its label and its button as `look` has them, its form handled by `submitted`. The panel's, and a
+/// table's of its own (#542).
+pub(crate) fn navigation_search<T, L, H>(text: L, max_chars: usize, look: SearchLook, submitted: H) -> impl Component<T>
 where
     T: 'static,
     L: Lens<T, Target = String> + 'static,
     H: Fn(&mut T, &mut EventContext<'_>) + Send + Sync + 'static,
 {
+    let caption = Attributed {
+        inner: Label::new(Constant(Text::new(
+            look.label.clone().unwrap_or(Cow::Borrowed(SEARCH_LABEL)),
+        ))),
+        name: "class",
+        value: Plain(if look.label.is_some() {
+            SEARCH_CAPTION_CLASS
+        } else {
+            HIDDEN_CLASS
+        }),
+    };
+    let field = TextField::new(text).max_length(max_chars);
+    let text: Box<dyn Component<T>> = match look.placeholder {
+        Some(key) => Box::new(Attributed {
+            inner: field,
+            name: "placeholder",
+            value: Localized(key),
+        }),
+        None => Box::new(field),
+    };
+    let find: Box<dyn Component<T>> = if look.button {
+        Box::new(look::dressed(
+            Button::new(|_: &mut T, _: &mut EventContext<'_>| {}),
+            &[Part::BUTTON],
+        ))
+    } else {
+        Box::new(Absent)
+    };
     Container::new(crud_view::Prefix {
-        search: Form::new(crud_view::prefix::Search {
-            text: TextField::new(text).max_length(max_chars),
-            find: look::dressed(Button::new(|_: &mut T, _: &mut EventContext<'_>| {}), &[Part::BUTTON]),
-        })
-        .independent()
-        .on_submit(submitted),
+        search: Form::new(crud_view::prefix::Search { caption, text, find })
+            .independent()
+            .on_submit(submitted),
     })
 }
 
@@ -531,6 +650,7 @@ pub struct Crud<T, P: CrudProvider, K = ()> {
     parts: Arc<K>,
     per_page: u64,
     in_navigation: bool,
+    search_look: SearchLook,
     creates_only: bool,
     actions_after: Option<&'static str>,
     row_actions: Vec<&'static str>,
@@ -574,6 +694,7 @@ where
             parts,
             per_page: ROWS_PER_PAGE,
             in_navigation: false,
+            search_look: SearchLook::new(),
             creates_only: false,
             actions_after: None,
             row_actions: Vec::new(),
@@ -603,6 +724,7 @@ impl<T, P: CrudProvider, K> Crud<T, P, K> {
             parts,
             per_page: self.per_page,
             in_navigation: self.in_navigation,
+            search_look: self.search_look,
             creates_only: self.creates_only,
             actions_after: self.actions_after,
             row_actions: self.row_actions,
@@ -1054,6 +1176,13 @@ where
         self.new_in_navigation()
     }
 
+    /// Gives the search in the table's [navigation](Self::in_navigation) the label, placeholder and button `look` has
+    /// (#797).
+    pub fn search_look(mut self, look: SearchLook) -> Self {
+        self.search_look = look;
+        self
+    }
+
     /// Draws the action `action` as `icon`, with its text as its title and its accessible name: «Edit»
     /// ([`EDIT_ACTION`]), else [`PENCIL`], «Delete» ([`DELETE_ACTION`]), else [`BIN`], a
     /// [row's action](Self::row_action) of the application's, or «New» ([`NEW_ACTION`]) in the
@@ -1096,6 +1225,7 @@ where
         navigation_search(
             text,
             TEXT_FIELD_MAX_LENGTH,
+            self.search_look.clone(),
             move |state: &mut T, cx: &mut EventContext<'_>| {
                 if let Some(crud) = search.get_mut(state) {
                     let text = crud.search.trim().to_owned();

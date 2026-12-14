@@ -63,6 +63,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::ProgressOptions;
+use crate::crud::SearchLook;
 use crate::look::{Look, Part, WidgetLook};
 use crate::progress_bar::{bar_classes, write_bar};
 use crate::{assets, crud, modules};
@@ -1395,12 +1396,19 @@ impl<S: 'static, R, C> AntiliaTable<S, R, String, C> {
     /// [navigation](crate::crud::Crud::in_navigation) (#542): the text typed, trimmed, becomes the table's filter, and
     /// the table shows its first page of the rows it keeps. A text longer than `max_chars` characters is refused on the
     /// server, and leaves the filter as it was.
-    pub fn search(mut self, max_chars: usize) -> Self {
+    pub fn search(self, max_chars: usize) -> Self {
+        self.search_with(max_chars, SearchLook::new())
+    }
+
+    /// The same table, with a search in its navigation as [`search`](Self::search) has it, its label, placeholder and
+    /// button as `look` has them (#797).
+    pub fn search_with(mut self, max_chars: usize, look: SearchLook) -> Self {
         let state = Arc::clone(&self.state);
         let filter = Searched(Arc::clone(&self.state));
         self.search = Some(Box::new(crud::navigation_search(
             filter,
             max_chars,
+            look,
             move |page: &mut S, cx: &mut EventContext<'_>| {
                 if let Some(kept) = state.get_mut(page) {
                     kept.table_mut().set_page(0);
@@ -1719,8 +1727,14 @@ where
                 }
             }
         }
+        // Stretched without widths, the columns get a colgroup all the same, which the module lays out by their content
+        // and an update morphs in place (#797).
+        let by_content = !sized && self.arranging.resizing == Some(Resizing::Stretch);
+        if by_content {
+            widths.iter_mut().for_each(|width| *width = None);
+        }
         Ok(Layout {
-            widths: sized.then_some(widths),
+            widths: (sized || by_content).then_some(widths),
             fill,
             chooser,
         })

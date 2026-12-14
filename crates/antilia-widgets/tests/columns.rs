@@ -280,7 +280,10 @@ async fn the_headers_carry_the_handles_that_move_and_the_edges_that_resize_their
     assert_eq!(edge.attr("role"), Some("separator"));
     assert_eq!(edge.attr("tabindex"), Some("0"));
     assert_eq!(edge.attr("aria-label"), Some("Resize column"));
-    assert!(widths(&tester).is_empty(), "the columns are as wide as their content");
+    assert!(
+        widths(&tester).iter().all(String::is_empty),
+        "the columns are as wide as their content, which the module measures (#797)"
+    );
     let head: Vec<String> = tester.head().iter().map(|item| format!("{item:?}")).collect();
     for asset in ["/modules/columns-", "/movable-columns-", "/resizable-columns-"] {
         assert!(head.iter().any(|item| item.contains(asset)), "{asset} in {head:?}");

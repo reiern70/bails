@@ -57,3 +57,7 @@
 .antilia-crud-floating {
 	position: relative;
 }
+
+.antilia-crud-search-caption {
+	white-space: nowrap;
+}
