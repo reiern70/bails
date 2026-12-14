@@ -276,7 +276,9 @@ describe('the actions beside an upload on its way (#804)', () => {
 
 		expect(server.fetched.map((sent) => sent.url)).toEqual(['/claim?e=star.click']);
 		expect(String(server.fetched[0].init.body)).toContain('bails-state=7f3a.3');
-		server.fetched[0].answer(json({ v: 1, state: '7f3a.4', updates: [{ id: 'side', html: '<div id="side">Starred</div>' }] }));
+		// It spends no render and makes no version, so the upload's answer keeps the page's whole state (#811).
+		expect(String(server.fetched[0].init.body)).toContain('bails-beside=1');
+		server.fetched[0].answer(json({ v: 1, updates: [{ id: 'side', html: '<div id="side">Starred</div>' }] }));
 		await vi.advanceTimersByTimeAsync(0);
 		expect(document.getElementById('side')!.textContent).toBe('Starred');
 		expect(veiled()).toBe(false);
@@ -312,6 +314,7 @@ describe('the actions beside an upload on its way (#804)', () => {
 		server.fetched[0].answer(json({ v: 1 }));
 		await vi.advanceTimersByTimeAsync(0);
 		expect(server.fetched.map((sent) => sent.url)).toEqual(['/claim?e=plain.click', '/claim?e=star.click']);
+		expect(String(server.fetched[1].init.body)).not.toContain('bails-beside');
 		server.fetched[1].answer(json({ v: 1 }));
 		await vi.advanceTimersByTimeAsync(0);
 	});

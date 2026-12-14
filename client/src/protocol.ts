@@ -196,6 +196,9 @@ export const TAB_STATE_META = 'bails-tab-state';
 /** The field of an event that holds the id of the tab it comes from (#576), the one the tab's storage keeps (#180). */
 export const TAB_FIELD = 'bails-tab';
 
+/** The field, with the value `1`, of a call sent beside an upload on its way (#811): it spends no render, makes no version. */
+export const BESIDE_FIELD = 'bails-beside';
+
 /** The attribute of a form's button whose submit the client leaves to the browser, which posts the page whole (#471). */
 export const PAGE_SUBMIT_ATTRIBUTE = 'data-bails-page-submit';
 

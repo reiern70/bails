@@ -15,6 +15,7 @@ import {
 	AJAX_HEADER,
 	AWAY_META,
 	BASE_META,
+	BESIDE_FIELD,
 	CALL_LISTENERS_ATTRIBUTE,
 	CHILD_FIELD,
 	CALLS_META,
@@ -1863,6 +1864,8 @@ export class Client {
 		const state = meta(this.#document, STATE_FIELD);
 		const token = meta(this.#document, TOKEN_FIELD);
 		const body = bodyOf(this.#document, sentFields(request.attrs.ep), [state, token, this.#tabId()]);
+		// The upload spent the render already: this call spends none and makes no version, so the upload's keeps all (#811).
+		body.append(BESIDE_FIELD, '1');
 		request.attrs.socket = false;
 		this.#moment('beforeSend', request);
 		const since = this.#editCount;

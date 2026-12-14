@@ -204,7 +204,7 @@ pub use tabs::DuplicateTabs;
 use tabs::Tabs;
 
 use crate::access::{self, AccessRule, Requested, SignInPage};
-use crate::ajax::{AJAX_HEADER, DOWNLOAD_PATH, LINK_KEY_SEPARATOR, STATE_FIELD, TAB_FIELD, TOKEN_FIELD};
+use crate::ajax::{AJAX_HEADER, BESIDE_FIELD, DOWNLOAD_PATH, LINK_KEY_SEPARATOR, STATE_FIELD, TAB_FIELD, TOKEN_FIELD};
 use crate::announce::AppListener;
 use crate::asset::{Asset, Assets, Bundle, Minifier};
 use crate::cookie::{self, AnswerCookies, LanguageCookie};
@@ -3148,10 +3148,14 @@ impl Inner {
                         .as_deref()
                         .ok_or_else(|| Error::new(ErrorKind::BadRequest, "the request brought no state token"))?;
                     let (token, render) = self.open_render(exchange, token)?;
-                    (
-                        self.load(exchange, &token).await?,
-                        pages::EventRender::Unspent(render, token),
-                    )
+                    // A call beside an upload spends nothing: the upload spent the render, or will (#811).
+                    let stored = self.load(exchange, &token).await?;
+                    let render = if exchange.ajax && field(BESIDE_FIELD) == Some("1") {
+                        pages::EventRender::Beside(token)
+                    } else {
+                        pages::EventRender::Unspent(render, token)
+                    };
+                    (stored, render)
                 }
             };
             if instances.iter().any(|instance| *instance != stored.key.instance) {

@@ -56,6 +56,9 @@ pub(crate) enum EventRender {
     Unspent(u64, StateToken),
     /// Spent already, as a submit with files spends it before their bytes come (#177); with its version's token.
     Spent(Spent, StateToken),
+    /// Beside an Ajax submit's upload on its way (#811), which spent the render or will: spent by none, and the event
+    /// makes no version, so it must leave the page's state as it was. With the token of the version it is of.
+    Beside(StateToken),
 }
 
 /// What the event that made a version did besides its state (#176), sealed after the state: kept only when it did one
@@ -413,8 +416,12 @@ impl<P: DataPage> PageHandler for PageType<P> {
                     };
                 }
                 EventRender::Spent(Spent::Clashed, token) => return own::<P>(app, route, exchange, &stored, token),
-                EventRender::Spent(Spent::First(_), _) | EventRender::Unspent(..) => {}
+                EventRender::Spent(Spent::First(_), _) | EventRender::Unspent(..) | EventRender::Beside(_) => {}
             }
+            let beside = match &render {
+                EventRender::Beside(token) => Some(token.clone()),
+                _ => None,
+            };
             let mut page = load::<P>(state, &PageContext::new(exchange, &app.routes)).await?;
             let opened = (stored.key.instance, stored.key.version);
             tell::<P>(app, route, exchange, opened, &page.state, |listener, info| {
@@ -436,6 +443,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let version = match render {
                 EventRender::Spent(Spent::First(version), _) => version,
                 EventRender::Spent(Spent::Again(_) | Spent::Clashed, _) => unreachable!("answered above"),
+                EventRender::Beside(_) => stored.key.version,
                 EventRender::Unspent(id, token) => {
                     let (version, render) = match app.spend(&stored.key, id).await? {
                         Spent::First(version) => {
@@ -566,7 +574,10 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 // The request listeners commit the event's work before anything of it is written (#181): should they
                 // fail, it fails as its handler would, and its render's next event runs again (#176).
                 app.completing(exchange).await?;
-                app.save_made(exchange, &key, sealed, Some(&url)).await?;
+                // A call beside an upload saves nothing: the browser leaves the page and its upload (#811).
+                if beside.is_none() {
+                    app.save_made(exchange, &key, sealed, Some(&url)).await?;
+                }
                 tell::<P>(app, route, exchange, made, &page.state, |listener, info| {
                     listener.saved(info)
                 });
@@ -596,6 +607,26 @@ impl<P: DataPage> PageHandler for PageType<P> {
             // version (#405); and after a login, a logout or a change of the language, a new version is saved, under
             // the session's id.
             let unchanged = !anew && feedback.tells_nothing() && sealed == stored.state;
+            // A call beside an upload makes no version (#811): what it changed would be lost once the upload's answer
+            // comes, made from the state the two went with.
+            if beside.is_some() && !unchanged {
+                if app.mode == crate::Mode::Development {
+                    return Err(Error::new(
+                        ErrorKind::Internal,
+                        format!(
+                            "the handler of `{}` on `{target}`, a call beside an upload, changed the page's state, its \
+                             messages or its session: such a call must leave them as they were (#811)",
+                            event.name()
+                        ),
+                    ));
+                }
+                tracing::warn!(
+                    event = event.name(),
+                    target = %target,
+                    "a call beside an upload changed the page's state, its messages or its session: the change is \
+                     not kept (#811)"
+                );
+            }
             let mut made = (key.instance, version);
             if listening(app) && !unchanged {
                 let changed = changed(
@@ -610,7 +641,9 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 });
             }
             app.completing(exchange).await?;
-            let kept = if unchanged {
+            let kept = if let Some(token) = &beside {
+                Some(token.clone())
+            } else if unchanged {
                 app.keep_made(exchange).await?
             } else {
                 None
@@ -704,9 +737,10 @@ impl<P: DataPage> PageHandler for PageType<P> {
             // The page stays, so it makes the calls kept for the next page it shows, before the handler's (#63).
             let mut calls = exchange.session.lock().take_calls();
             calls.append(&mut answer.append);
+            // A call beside an upload leaves the page on its version, which the upload's answer moves on (#811).
             let mut answer = AjaxResponse {
-                state: Some(urls.events.clone()),
-                url: Some(url),
+                state: beside.is_none().then(|| urls.events.clone()),
+                url: beside.is_none().then_some(url),
                 mark: signed_mark(app, exchange, &urls, &mark),
                 append: calls,
                 ..answer
