@@ -1922,10 +1922,48 @@ async fn a_table_is_measured_again_once_what_holds_it_changes_its_width() {
     let (_server, browser, tab) = page("/dynamic-data-table").await;
     let table = "document.querySelector('table[data-antilia-table]')";
     let wider = format!("{table}.classList.contains('antilia-resizable-columns-wider')");
-    for (width, is_wider) in [("1200px", false), ("300px", true), ("1200px", false)] {
+    // Laid out by their content, the columns take theirs on one line (#797): a parent wider than the window has room.
+    for (width, is_wider) in [("2400px", false), ("300px", true), ("2400px", false)] {
         tab.run(&format!("{table}.parentElement.style.width = '{width}'")).await;
         tab.wait_for(&format!("{wider} === {is_wider}")).await;
     }
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn columns_stretching_the_grid_are_laid_out_by_their_content_and_fixed() {
+    let (_server, browser, tab) = page("/dynamic-data-table").await;
+    let table = "document.querySelector('table[data-antilia-table]')";
+    tab.wait_for(&format!(
+        "{table}.classList.contains('antilia-resizable-columns-stretch') \
+         && {table}.classList.contains('antilia-resizable-columns-laid-out') \
+         && getComputedStyle({table}).tableLayout === 'fixed'"
+    ))
+    .await;
+    let width =
+        |id: &str| format!("{table}.querySelector('th[data-dt-column-id=\"{id}\"]').getBoundingClientRect().width");
+    assert!(
+        tab.eval::<f64>(&width("address")).await > tab.eval::<f64>(&width("born")).await * 1.5,
+        "the addresses take more room than the dates"
+    );
+    assert!(
+        tab.eval::<f64>(&format!(
+            "{table}.getBoundingClientRect().width - {table}.parentElement.clientWidth"
+        ))
+        .await
+            > -1.5,
+        "at least as wide as its parent"
+    );
+    let address = format!(
+        "document.querySelector('.ant-data-table-rows tr[data-key]').cells[{table}\
+         .querySelector('th[data-dt-column-id=\"address\"]').cellIndex]"
+    );
+    assert!(
+        tab.eval::<bool>(&format!("{address}.scrollWidth <= {address}.clientWidth"))
+            .await,
+        "an address on one line, whole"
+    );
     assert!(browser.take_violations().is_empty());
 }
 

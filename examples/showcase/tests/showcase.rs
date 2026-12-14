@@ -3317,7 +3317,7 @@ async fn the_json_grid_sorts_pages_and_finds_the_users_with_their_footer() {
     tester
         .form("users:table:crud_search:search")
         .fill("text", "yusuf")
-        .submit_with("find")
+        .submit()
         .await;
     let found = row_keys(&tester, "users:table");
     assert!(!found.is_empty());
@@ -3661,7 +3661,7 @@ async fn the_json_grid_exports_the_users_found_or_selected_as_csv_and_excel() {
     tester
         .form("users:table:crud_search:search")
         .fill("text", "yusuf")
-        .submit_with("find")
+        .submit()
         .await;
     let found = row_keys(&tester, "users:table");
 
@@ -3749,7 +3749,7 @@ async fn the_json_grid_adds_edits_and_deletes_a_user_in_its_floating_panels() {
     tester
         .form("users:table:crud_search:search")
         .fill("text", "jsongrid")
-        .submit_with("find")
+        .submit()
         .await;
     let keys = row_keys(&tester, "users:table");
     assert_eq!(keys.len(), 1);
@@ -3851,7 +3851,7 @@ async fn the_bean_grid_renders_each_cell_as_a_component_and_edits_in_its_floatin
     tester
         .form("grid:table:search:search")
         .fill("text", "beangrid")
-        .submit_with("find")
+        .submit()
         .await;
     tester.assert_updated("grid:table");
     let keys = bean_keys(&tester);
@@ -4052,13 +4052,13 @@ async fn the_bean_grid_reads_each_page_sort_and_search_from_the_server_which_che
     tester
         .form("grid:table:search:search")
         .fill("text", &long)
-        .submit_with("find")
+        .submit()
         .await;
     tester.assert_contains("Showing 26 to 50 of");
     tester
         .form("grid:table:search:search")
         .fill("text", "  yusuf ")
-        .submit_with("find")
+        .submit()
         .await;
     tester.assert_updated("grid:table");
     tester.assert_value("grid:table:search:search:text", "yusuf");
@@ -4438,7 +4438,7 @@ async fn shows_progress_and_takes_pushed_rows(tester: &mut Tester, table: &str, 
     assert!(html.contains(">Progress<"), "the header of the column");
 
     // Users the other tests leave as they are, which the grid shows while the pushed order comes.
-    tester.form(search).fill("text", "yusuf").submit_with("find").await;
+    tester.form(search).fill("text", "yusuf").submit().await;
     let keys = row_keys(tester, table);
     assert!(keys.len() > 1);
     tester.connect().await;

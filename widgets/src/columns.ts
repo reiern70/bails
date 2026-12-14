@@ -64,6 +64,14 @@ const WIDER = 'antilia-resizable-columns-wider';
 /** The property of a table wider than its parent that holds the parent's width. */
 const PARENT_WIDTH = '--antilia-resizable-columns-parent-width';
 
+/** The class of a table whose columns stretch it, and of one whose columns it laid out by their content (#797). */
+const STRETCH = 'antilia-resizable-columns-stretch';
+const LAID_OUT = 'antilia-resizable-columns-laid-out';
+
+/** The body of a table of a height, which scrolls its rows, and the table of those rows. */
+const BODY = '.ant-data-table-body';
+const ROWS = 'table.ant-data-table-rows';
+
 /** The table's event. */
 const EVENT = 'action';
 
@@ -132,6 +140,17 @@ interface Page {
 	sent: Map<string, Sent>;
 	/** The widths being sent, whose call the next call begun is. */
 	firing: Sent | null;
+	/** The widths by their content of the columns of the tables laid out so, by the table's id (#797). */
+	contents: Map<string, Content>;
+}
+
+/** The widths a table's columns take by their content, which it keeps as the server draws it again. */
+interface Content {
+	/** The columns' ids, null for a column without one. */
+	columns: Array<string | null>;
+	widths: number[];
+	/** Whether the table is as wide as its parent. */
+	fill: boolean;
 }
 
 /**
@@ -465,7 +484,14 @@ function apply(table: HTMLTableElement, widths: number[]): void {
 }
 
 /** Sends the widths of the table's header cells, and keeps them until the server answered. */
+/** Forgets the widths by content of the table's columns, which the user resizes. */
+function forget(page: Page, table: HTMLTableElement): void {
+	page.contents.delete(table.id);
+	refits.delete(table);
+}
+
 function sendWidths(page: Page, table: HTMLTableElement): void {
+	forget(page, table);
 	const cells = headerCells(table);
 	const sent: Sent = {
 		columns: cells.map((cell) => cell.getAttribute(COLUMN_ID)),
@@ -492,6 +518,7 @@ function startResize(page: Page, event: PointerEvent, resizer: HTMLElement): voi
 		return;
 	}
 	event.preventDefault();
+	forget(page, table);
 	resizer.focus();
 	resizer.setPointerCapture?.(event.pointerId);
 	const widths = headerCells(table).map((each) => each.getBoundingClientRect().width);
@@ -550,6 +577,7 @@ function keyResize(page: Page, event: KeyboardEvent, resizer: HTMLElement): void
 		return;
 	}
 	event.preventDefault();
+	forget(page, table);
 	const step = (event.shiftKey ? 1 : STEP) * (event.key === 'ArrowLeft' ? -1 : 1);
 	const widths = headerCells(table).map((each) => each.getBoundingClientRect().width);
 	apply(table, resized(table, widths, cell.cellIndex, step));
@@ -572,6 +600,136 @@ function flush(page: Page, table: HTMLTableElement): void {
 
 const watched = new WeakSet<HTMLTableElement>();
 
+/** What lays a table out by its content again once it or what holds it changes its size. */
+const refits = new WeakMap<HTMLTableElement, () => void>();
+
+/** The width of the content box of the table's parent, in pixels. */
+function roomOf(table: HTMLTableElement): number {
+	const parent = table.parentElement;
+	const style = parent ? table.ownerDocument.defaultView?.getComputedStyle(parent) : null;
+	if (!parent || !style) {
+		return 0;
+	}
+	return parent.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
+}
+
+/** The widths `cells` take by their content in `table`, laid out as wide as that content; [] when hidden. */
+function natural(table: HTMLTableElement, cells: HTMLTableCellElement[]): number[] {
+	const cols = Array.from(table.children).filter((each) => each.matches('colgroup'))
+		.flatMap((colgroup) => Array.from(colgroup.children) as HTMLElement[]);
+	const saved = cols.map((col) => col.style.width);
+	const { width, tableLayout } = table.style;
+	cols.forEach((col) => col.style.removeProperty('width'));
+	table.style.width = 'max-content';
+	table.style.tableLayout = 'auto';
+	const widths = cells.map((cell) => cell.getBoundingClientRect().width);
+	table.style.width = width;
+	table.style.tableLayout = tableLayout;
+	cols.forEach((col, index) => {
+		col.style.width = saved[index];
+	});
+	return widths.every((each) => each > 0) ? widths : [];
+}
+
+/**
+ * The widths the columns of the table take by their content, as its rows take them too: those of a table of a height
+ * are in a table of their own, inside its body.
+ */
+function measured(table: HTMLTableElement): number[] {
+	const headers = natural(table, headerCells(table));
+	const body = Array.from(table.querySelectorAll(BODY)).find((each) => tableOf(each) === table);
+	const rows = body?.querySelector<HTMLTableElement>(ROWS);
+	const first = rows ? Array.from(rows.tBodies).flatMap((each) => Array.from(each.rows))
+		.find((row) => row.cells.length === headers.length) : undefined;
+	if (!rows || !first || headers.length === 0) {
+		return headers;
+	}
+	const own = natural(rows, Array.from(first.cells));
+	return own.length === headers.length ? headers.map((width, index) => Math.max(width, own[index])) : headers;
+}
+
+/**
+ * The widths of the columns of the table laid out by their content `content`: as they are, or, for a table as wide as
+ * its parent, scaled to its width, but for the selection's and the actions' columns, which keep theirs, and the empty
+ * one that ends each row, which gets the least it takes. None gets narrower than its content on one line: a parent too
+ * narrow for them leaves the table wider than it, as Advanced Widgets' fixed columns do.
+ */
+function fitted(table: HTMLTableElement, content: Content): number[] {
+	const { widths, columns } = content;
+	if (!content.fill) {
+		return widths.slice();
+	}
+	const filler = endsWithFiller(table) ? widths.length - 1 : -1;
+	const kept = columns.map((id, index) => index === filler || id === null || id.startsWith('_'));
+	const room = roomOf(table) - spacingOf(table, widths.length)
+		- widths.reduce((sum, width, index) => sum + (kept[index] && index !== filler ? width : 0), 0)
+		- (filler >= 0 ? FILLER_LEAST : 0);
+	const shared = widths.reduce((sum, width, index) => sum + (kept[index] ? 0 : width), 0);
+	const scale = shared > 0 ? Math.max(1, room / shared) : 1;
+	return whole(widths.map((width, index) => index === filler ? FILLER_LEAST : kept[index] ? width : width * scale));
+}
+
+/** The widths `widths` in whole pixels that add up to their sum, rounded. */
+function whole(widths: number[]): number[] {
+	let sum = 0;
+	let rounded = 0;
+	return widths.map((width) => {
+		sum += width;
+		const next = Math.round(sum);
+		const each = next - rounded;
+		rounded = next;
+		return each;
+	});
+}
+
+/**
+ * Lays the columns of a table whose columns stretch it, and which the server gave no widths, out by their content, as
+ * Advanced Widgets lays those of its JSON grid out (#797): measured as the table is laid out by its content, then
+ * fixed, the table as wide as its parent when it is. The table keeps those widths as the server draws it again.
+ */
+function layOut(page: Page, table: HTMLTableElement): void {
+	table.classList.add(STRETCH);
+	refits.set(table, () => layOut(page, table));
+	const columns = headerCells(table).map((cell) => cell.getAttribute(COLUMN_ID));
+	const kept = page.contents.get(table.id);
+	let content: Content;
+	if (kept && kept.columns.length === columns.length && kept.columns.every((id, index) => id === columns[index])) {
+		content = kept;
+	} else {
+		if (table.getClientRects().length === 0) {
+			return;
+		}
+		const widths = measured(table);
+		if (widths.length !== columns.length || widths.length === 0) {
+			return;
+		}
+		content = { columns, widths, fill: table.hasAttribute(FILL) };
+		if (table.id) {
+			page.contents.set(table.id, content);
+		}
+	}
+	if (content.fill && table.getClientRects().length === 0) {
+		return;
+	}
+	if (content.fill) {
+		table.setAttribute(FILL, '');
+	}
+	apply(table, fitted(table, content));
+	table.classList.add(LAID_OUT);
+}
+
+/** Whether the columns of the table stretch it and the server gave them no widths, or this module laid them out. */
+function byContent(table: HTMLTableElement): boolean {
+	if (fits(table)) {
+		return false;
+	}
+	if (table.classList.contains(LAID_OUT)) {
+		return refits.has(table);
+	}
+	const colgroup = Array.from(table.children).find((each) => each.matches(COLGROUP));
+	return !colgroup || Array.from(colgroup.children).every((col) => !col.hasAttribute(WIDTH));
+}
+
 /** Measures the table again once it or what holds it changes its size. */
 function watch(table: HTMLTableElement, parent: Element): void {
 	const view = table.ownerDocument.defaultView;
@@ -580,7 +738,10 @@ function watch(table: HTMLTableElement, parent: Element): void {
 	}
 	watched.add(table);
 	// In the next frame, as what it writes may resize what is observed.
-	const observer = new view.ResizeObserver(() => view.requestAnimationFrame(() => widened(table)));
+	const observer = new view.ResizeObserver(() => view.requestAnimationFrame(() => {
+		refits.get(table)?.();
+		widened(table);
+	}));
 	observer.observe(table);
 	observer.observe(parent);
 }
@@ -648,6 +809,9 @@ function scan(page: Page, root: ParentNode): void {
 				continue;
 			}
 		}
+		if (!sent && byContent(table)) {
+			layOut(page, table);
+		}
 		labelled(table);
 	}
 }
@@ -680,7 +844,7 @@ function start(document: Document): void {
 	}
 	started.add(document);
 	const page: Page = { document, move: null, resize: null, refocus: null, waiting: new Map(),
-		sent: new Map(), firing: null };
+		sent: new Map(), firing: null, contents: new Map() };
 	document.addEventListener('pointerdown', (event) => {
 		const target = event.target instanceof Element ? event.target : null;
 		if (event.button !== 0 || !target || page.move || page.resize) {

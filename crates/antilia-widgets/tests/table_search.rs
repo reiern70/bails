@@ -1,6 +1,7 @@
 //! The data table's own search (#542): in its navigation, before its paging, as the CRUD panel's; the text typed,
 //! trimmed, becomes the table's filter, read on the server from the first page, and a text too long is refused.
 
+use antilia_widgets::crud::SearchLook;
 use antilia_widgets::table::{AntiliaTable, Column, Reading, TableData, TableState};
 use antilia_widgets::{WidgetTextsExt, fields};
 use bails::data::{DataProvider, Query};
@@ -95,15 +96,49 @@ impl DataPage for SearchPage {
     }
 }
 
+/// The same page, its search a «Filter» with a placeholder and no button (#797).
+struct FilterPage;
+
+impl DataPage for FilterPage {
+    type Params = ();
+    type State = Shown;
+    type Data = Data;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shown> {
+        Ok(Shown::default())
+    }
+
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> Result<Data> {
+        SearchPage::load(shown, cx).await
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        Box::new(SearchPeopleView {
+            people: AntiliaTable::new(InState(lens!(Shown => people)), |page: &View| &page.data().people)
+                .columns(search_people_view::People {
+                    name: Column::new(fields!(Person: name)).header("name"),
+                })
+                .search_with(
+                    10,
+                    SearchLook::new()
+                        .label("filter")
+                        .placeholder("filter-hint")
+                        .without_button(),
+                ),
+        })
+    }
+}
+
 fn tester() -> Tester {
     let texts = Texts::builder()
-        .add("en", "name = Name\n")
+        .add("en", "name = Name\nfilter = Filter\nfilter-hint = a name\n")
         .widget_texts(&["en"])
         .table_texts(&["en"])
         .build()
         .expect("the texts read");
     let app = App::builder()
         .mount::<SearchPage>("/people")
+        .mount::<FilterPage>("/filter")
         .texts(texts)
         .mode(Mode::Development)
         .build();
@@ -118,6 +153,8 @@ async fn the_search_is_in_the_navigation_and_filters_the_rows_from_the_first_pag
         .assert_status(StatusCode::OK)
         .assert_contains("-rows\"><div bails:id=\"prefix\" class=\"antilia-crud-prefix\"")
         .assert_contains("maxlength=\"10\"")
+        .assert_contains("class=\"antilia-crud-hidden\" bails:path=\"people:search:search:caption\">Search</span>")
+        .assert_contains("bails:id=\"find\"")
         .assert_contains("/_bails/widgets/crud-")
         .assert_contains("Showing 1 to 10 of 30");
 
@@ -156,4 +193,27 @@ async fn a_search_longer_than_the_table_takes_is_refused_and_leaves_the_filter()
         .assert_status(StatusCode::OK)
         .assert_contains("Showing 11 to 20 of 30")
         .assert_contains(">Person 11<");
+}
+
+#[tokio::test]
+async fn a_search_shows_its_label_and_placeholder_and_searches_without_a_button() {
+    let mut tester = tester();
+    tester.start::<FilterPage>(()).await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_contains(
+            "class=\"antilia-crud-search-caption\" bails:path=\"people:search:search:caption\">Filter</span>",
+        )
+        .assert_contains("placeholder=\"a name\"")
+        .assert_not_contains("bails:id=\"find\"");
+
+    tester
+        .form("people:search:search")
+        .fill("text", "Person 2")
+        .submit()
+        .await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_contains("Showing 1 to 10 of 11")
+        .assert_not_contains(">Person 3<");
 }
