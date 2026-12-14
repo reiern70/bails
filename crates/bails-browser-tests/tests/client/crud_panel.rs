@@ -1,5 +1,5 @@
-//! The CRUD panel (#155) in a browser, on the showcase's products in SQLite, `/crud`: the data table of Advanced Widgets,
-//! rendered on the server (#229), shows them, with rows and with none, and searches, sorts and pages them by Ajax; the
+//! The CRUD panel (#155) in a browser, on the showcase's products in SQLite, `/crud`: the JSON grid of Advanced Widgets
+//! (#790) shows them, with rows and with none, and searches, sorts and pages them by Ajax; the
 //! dialogs create, edit and delete a product, keep a refused form open, refuse to overwrite a product saved since in
 //! another tab, and a key the browser was not given gets a warning. With the widgets' scripts blocked the table's
 //! links sort and page it, and the search still goes by Ajax; without JavaScript its links and the dialogs' forms do it
@@ -129,6 +129,55 @@ async fn the_table_shows_the_products_and_searches_sorts_and_pages_them() {
         "kept",
         "the page was not loaded again"
     );
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_grid_fills_its_rows_from_json_and_the_date_picker_is_one_field() {
+    let server = Server::start(shop(products(database().await))).await;
+    let browser = Browser::launch().await;
+    let tab = started(&browser, &server).await;
+    shows(&tab, 10, "1").await;
+    assert!(tab.has(&format!("{TABLE} [data-dt-rows]")).await);
+    assert!(tab.has(&format!("{TABLE} .ant-data-table-column-chooser")).await);
+    tab.run("window.marker = 'kept'").await;
+
+    // The next page comes as JSON, its cells filled by the module.
+    tab.click(&format!("{TABLE} [data-dt-action=\"_bails-next\"]")).await;
+    tab.wait_for(&format!("{LABEL} === 'Showing 11 to 20 of 40'")).await;
+    shows(&tab, 10, "11").await;
+    tab.wait_for(&format!(
+        "document.querySelector('{} td[data-dt-field=\"name\"]')?.textContent !== ''",
+        format!("{TABLE} tbody tr[data-key=\"11\"]").replace('\'', "\\'")
+    ))
+    .await;
+    assert_eq!(tab.eval::<String>("window.marker").await, "kept");
+
+    // A row's «Edit» opens the dialog; its date picker is one field as high as the price's.
+    tab.click(&row_button("11", "antilia-crud-edit")).await;
+    tab.wait_for(&format!("{SHOWN} === 1")).await;
+    tab.wait_for("byPath('products:edit:form:fields:added')?.querySelector('.antilia-datepicker-field') != null")
+        .await;
+    let look: Vec<f64> = tab
+        .eval(
+            "(() => { const picker = byPath('products:edit:form:fields:added'); \
+             const field = picker.querySelector('.antilia-datepicker-field').getBoundingClientRect(); \
+             const text = getComputedStyle(picker.querySelector('.antilia-datepicker-text')); \
+             const toggle = picker.querySelector('.antilia-datepicker-toggle').getBoundingClientRect(); \
+             const price = document.getElementById('bails-products:edit:form:fields:price').getBoundingClientRect(); \
+             return [parseFloat(text.borderTopWidth), parseFloat(text.borderLeftWidth), \
+               toggle.right <= field.right && toggle.top >= field.top && toggle.bottom <= field.bottom ? 1 : 0, \
+               Math.abs(field.height - price.height), Math.abs(field.width - price.width)]; })()",
+        )
+        .await;
+    assert_eq!(
+        look[..3],
+        [0.0, 0.0, 1.0],
+        "one border, the calendar's button inside it"
+    );
+    assert!(look[3] <= 1.0, "as high as the price, {} px apart", look[3]);
+    assert!(look[4] <= 1.0, "as wide as the price, {} px apart", look[4]);
     browser.close().await;
 }
 

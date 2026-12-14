@@ -1,6 +1,7 @@
-//! The CRUD panel on a shop's products in SQLite, `/crud` (#155, #456): listed a page at a time in the data table of
-//! Advanced Widgets, searched by name or category, sorted by name, category, price or the day they were added; a new
-//! one created and one edited in a dialog with the application's form, and one deleted after a question.
+//! The CRUD panel on a shop's products in SQLite, `/crud` (#155, #456): listed a page at a time in the JSON grid of
+//! Advanced Widgets (#790), its rows filled from JSON, its columns chosen, moved and resized; searched by name or
+//! category, sorted by name, category, price or the day they were added; a new one created and one edited in a dialog
+//! with the application's form, and one deleted after a question.
 //!
 //! The products are rows of a table of SQLite ([`product`](crate::product)), read and written by `bails-sqlx`'s
 //! [`SqlCrud`](bails_sqlx::records::SqlCrud): each at the version it was read at, so that an edit does not
@@ -16,11 +17,11 @@
 //! panel wrote a product, it announces a [`Changed`] to the page (#185), and the line hears it with
 //! [`on_announce`](bails::ComponentExt::on_announce), counts it and has itself rendered again.
 //!
-//! Without JavaScript, Bails' own table shows the same products, its rows' links edit and delete them, and the dialogs
-//! are forms the browser posts.
+//! Without JavaScript, the server writes the same products, and the dialogs are forms the browser posts; the rows'
+//! actions wait for their links (#792).
 
 use antilia_widgets::crud::{Changed, Columns, Crud, CrudState};
-use antilia_widgets::table::{Column, TableData};
+use antilia_widgets::table::{Column, Resizing, TableData};
 use antilia_widgets::{DatePicker, Dropdown, fields};
 use bails::data::InRequest;
 use bails::form::{Range, ValidationError};
@@ -43,6 +44,9 @@ pub const PRODUCTS: InRequest<Products> = InRequest::new();
 
 /// How many products a page of the table shows.
 pub const PER_PAGE: u64 = 10;
+
+/// The products a page of the grid may show, as the user chooses them.
+pub const ROWS_PER_PAGE: [u64; 3] = [10, 25, 50];
 
 /// The highest price of a toy.
 pub fn toy_price_limit() -> Decimal {
@@ -182,6 +186,14 @@ impl DataPage for CrudPage {
                     added: DatePicker::new(lens!(Product => added)).required(),
                 }),
             })
+            .table(|table| {
+                table
+                    .rows_per_page(ROWS_PER_PAGE)
+                    .column_chooser()
+                    .movable_columns()
+                    .resizable_columns(Some(Resizing::Stretch))
+            })
+            .json_rows(|rows| rows)
             .describe(|product: &Product| product.name.clone())
             .validator(|product: &Product| match (product.category, product.price) {
                 (Some(Category::Toys), Some(price)) if price > toy_price_limit() => {
