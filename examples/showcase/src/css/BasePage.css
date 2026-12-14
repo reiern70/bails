@@ -114,17 +114,17 @@ a { color: var(--accent, var(--primary)); }
 	gap: 10px;
 	font-weight: 600;
 }
-/* the logo: three cogs in the colors of the theme */
+/* the logo: three cogs on the Bails shield, cut in the colour of the bar */
 .logo { flex: none; }
-.logo__cog--solid { fill: var(--primary); }
+.logo__shield { fill: #F27F1B; }
+.logo__cog--solid { fill: var(--surface); }
 .logo__cog--outline {
 	fill: none;
-	stroke: var(--accent, var(--primary));
-	stroke-width: 1.4;
+	stroke: var(--surface);
+	stroke-width: 2;
 	stroke-linejoin: round;
 }
-.logo__cog--toned { fill: color-mix(in srgb, var(--text) 45%, transparent); }
-.logo__hub { fill: var(--primary-dark); }
+.logo__cog--toned { fill: color-mix(in srgb, var(--surface) 60%, transparent); }
 .ws-status {
 	display: inline-flex;
 	align-items: center;
