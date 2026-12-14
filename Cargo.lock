@@ -604,11 +604,13 @@ dependencies = [
  "bails-template",
  "bails-test",
  "base64 0.23.1",
+ "brotli",
  "bytes",
  "chacha20poly1305",
  "chrono",
  "crc32fast",
  "fixed_decimal",
+ "flate2",
  "fluent-bundle",
  "fluent-langneg",
  "fluent-syntax",
@@ -887,7 +889,9 @@ name = "bails-test"
 version = "0.1.0"
 dependencies = [
  "bails",
+ "brotli",
  "bytes",
+ "flate2",
  "form_urlencoded",
  "http 1.6.0",
  "http-body 1.1.0",

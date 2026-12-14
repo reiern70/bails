@@ -298,6 +298,8 @@ pub struct EventContext<'r> {
     /// The bytes the feedback may take when a form refuses its input, within the page state's limit (#379); no limit
     /// when unknown.
     room: Option<usize>,
+    /// How the Ajax answer is compressed, when the handler says (#768).
+    compression: Option<crate::Compression>,
 }
 
 /// The component a context acted for, which it acts for again once a listener heard an announcement (#185).
@@ -366,6 +368,7 @@ impl<'r> EventContext<'r> {
             instance: None,
             pushes: Vec::new(),
             download: None,
+            compression: None,
             announcements: Announcements::default(),
             failure: None,
             given: Gifts::new(),
@@ -744,6 +747,12 @@ impl<'r> EventContext<'r> {
             into.as_ref().to_owned(),
             before.map(str::to_owned),
         ));
+    }
+
+    /// Compresses the Ajax answer to the event as `compression` says (#768), in place of what the page or the
+    /// application says; see [`compression`](crate::compression).
+    pub fn compression(&mut self, compression: crate::Compression) {
+        self.compression = Some(compression);
     }
 
     /// Moves the focus to the element of the component at `path` once an Ajax answer is applied, and
@@ -1202,6 +1211,11 @@ impl<'r> EventContext<'r> {
                 .map(|(call, _)| call)
                 .collect(),
         })
+    }
+
+    /// How the handler asked the Ajax answer to be compressed (#768).
+    pub(crate) fn compression_asked(&self) -> Option<crate::Compression> {
+        self.compression
     }
 
     /// The download the handler ordered (#179).

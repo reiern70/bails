@@ -23,7 +23,7 @@ use super::renders::{Again, Made, Spent, new_render};
 use super::routes::{EVENT_PARAM, MountId, RESOURCE_PARAM, Route, STATE_PARAM, push_param, with_param};
 use super::security::{AnswerLinkKeys, LINK_NONCE_LEN, MAX_PUSH_PARAMS, REQUEST_PAD_LEN};
 use super::updates::{Rendering, Wanted};
-use super::{Exchange, Inner, html_response, json_response, security};
+use super::{Exchange, Inner, compressed_json, html_response, security};
 use crate::access::{Access, AccessContext, Requested, Target};
 use crate::ajax::{
     AWAY_META, AjaxResponse, BASE_META, CALLS_META, Call, DebugSizes, LINK_KEY_SEPARATOR, PAGE_META, STATE_FIELD,
@@ -502,6 +502,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let mut feedback = cx.take_feedback();
             let pushes = cx.take_pushes();
             let download = cx.take_download();
+            let compression = cx.compression_asked();
             drop(cx);
             drop(root);
 
@@ -716,7 +717,10 @@ impl<P: DataPage> PageHandler for PageType<P> {
             if made.1 != stored.key.version && answer.url.is_some() && answer.redirect.is_none() && !answer.reload {
                 app.replaced(&stored.key).await;
             }
-            Ok(json_response(&answer))
+            let compression = compression
+                .or_else(|| app.page_compression.get(&TypeId::of::<P>()).copied())
+                .unwrap_or(app.compression);
+            Ok(compressed_json(&answer, compression, &exchange.parts.headers))
         })
     }
 
@@ -774,7 +778,12 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 ));
             };
             answer.head = app.head.ajax(std::mem::take(&mut answer.head), route, app.mode)?;
-            Ok(json_response(&answer))
+            let compression = app
+                .page_compression
+                .get(&TypeId::of::<P>())
+                .copied()
+                .unwrap_or(app.compression);
+            Ok(compressed_json(&answer, compression, &exchange.parts.headers))
         })
     }
 

@@ -175,7 +175,7 @@ pub(crate) mod updates;
 
 use std::any::TypeId;
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::fmt;
 use std::sync::Arc;
@@ -188,7 +188,7 @@ use http::header::{
     ACCEPT, ACCEPT_LANGUAGE, ALLOW, CACHE_CONTROL, CONTENT_TYPE, LOCATION, REFERRER_POLICY, RETRY_AFTER, SET_COOKIE,
 };
 use http::request::Parts;
-use http::{HeaderValue, Method, Request, Response, StatusCode};
+use http::{HeaderMap, HeaderValue, Method, Request, Response, StatusCode};
 use http_body_util::LengthLimitError;
 use tower_service::Service;
 
@@ -449,6 +449,8 @@ pub struct AppBuilder {
     /// Where a page a second tab shows goes (#180), in the application and for each page that says otherwise.
     duplicate_tabs: DuplicateTabs,
     page_duplicate_tabs: Vec<(TypeId, &'static str, DuplicateTabs)>,
+    compression: crate::Compression,
+    page_compression: Vec<(TypeId, crate::Compression)>,
     state_per_tab: bool,
     veil: Option<crate::ajax::Veil>,
     texts: Texts,
@@ -563,6 +565,8 @@ impl Default for AppBuilder {
             fallback: None,
             duplicate_tabs: DuplicateTabs::default(),
             page_duplicate_tabs: Vec::new(),
+            compression: crate::Compression::off(),
+            page_compression: Vec::new(),
             state_per_tab: false,
             veil: None,
             texts: Texts::default(),
@@ -1270,6 +1274,22 @@ impl AppBuilder {
         self
     }
 
+    /// How the Ajax answers are compressed (#768), unless a page or a handler says otherwise: by default not at all.
+    /// See [`compression`](crate::compression) before turning it on.
+    pub fn compression(mut self, compression: crate::Compression) -> Self {
+        self.compression = compression;
+        self
+    }
+
+    /// How the Ajax answers of page `P` are compressed, in place of what [`compression`](Self::compression) says for
+    /// the application; set again, the last one counts.
+    pub fn compression_of<P: DataPage>(mut self, compression: crate::Compression) -> Self {
+        let type_id = TypeId::of::<P>();
+        self.page_compression.retain(|(other, _)| *other != type_id);
+        self.page_compression.push((type_id, compression));
+        self
+    }
+
     /// Whether the pages' events bring the id of the browser tab they come from (#576), the one the JavaScript client
     /// keeps for each tab (#180), and the application gives it to the state store with each version they make
     /// ([`StateKey::tab`](crate::StateKey::tab)): a store with limits per tab, as
@@ -1866,6 +1886,8 @@ impl AppBuilder {
                 public_origin: self.public_origin,
                 fallback: self.fallback,
                 duplicate_tabs,
+                compression: self.compression,
+                page_compression: self.page_compression.into_iter().collect(),
                 state_per_tab: self.state_per_tab,
                 veil: self.veil,
                 texts,
@@ -2030,6 +2052,9 @@ pub(crate) struct Inner {
     fallback: Option<Fallback>,
     /// Where a page a second tab shows goes (#180).
     duplicate_tabs: Tabs,
+    /// How the Ajax answers are compressed (#768), and how those of the pages that say otherwise.
+    pub(crate) compression: crate::Compression,
+    pub(crate) page_compression: HashMap<TypeId, crate::Compression>,
     /// Whether the events bring their tab's id, for the store (#576).
     pub(crate) state_per_tab: bool,
     /// The pages' veil, unless a page's render chose its own (#462); none for the client's `veilDelay`.
@@ -3568,11 +3593,22 @@ pub(crate) fn html_response(status: StatusCode, html: String) -> Response<Body> 
 }
 
 pub(crate) fn json_response(answer: &AjaxResponse) -> Response<Body> {
+    compressed_json(answer, crate::Compression::off(), &HeaderMap::new())
+}
+
+/// The Ajax answer `answer`, compressed as `compression` says for a request with `headers` (#768).
+pub(crate) fn compressed_json(
+    answer: &AjaxResponse,
+    compression: crate::Compression,
+    headers: &HeaderMap,
+) -> Response<Body> {
     let json = serde_json::to_vec(answer).expect("an Ajax answer is JSON");
-    let mut response = Response::new(Body::from(json));
-    let headers = response.headers_mut();
-    headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-    headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    let mut response = Response::new(Body::empty());
+    let answered = response.headers_mut();
+    answered.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    answered.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    let json = compression.apply(headers, answered, json);
+    *response.body_mut() = Body::from(json);
     response
 }
 

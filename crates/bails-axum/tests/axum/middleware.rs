@@ -7,7 +7,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::Body;
 use axum::http::header::{ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_LENGTH};
-use axum::http::{Request, StatusCode};
+use axum::http::{HeaderName, Request, StatusCode};
 use axum::response::Response;
 use bails_axum::RouterExt;
 use flate2::read::GzDecoder;
@@ -18,7 +18,7 @@ use tower_http::trace::TraceLayer;
 use tracing::Span;
 
 use crate::browser::Browser;
-use crate::pages::app;
+use crate::pages::{app, compressing_app};
 
 #[tokio::test]
 async fn tracing_sees_the_application_s_answers() {
@@ -50,6 +50,29 @@ async fn pages_are_compressed_for_the_browsers_that_take_it() {
     let mut html = String::new();
     GzDecoder::new(&page.body[..]).read_to_string(&mut html).unwrap();
     assert!(html.contains(">0</span>"), "{html}");
+}
+
+#[tokio::test]
+async fn an_ajax_answer_bails_compressed_is_not_compressed_again() {
+    let mut browser = Browser::new(Router::new().bails(compressing_app()).layer(CompressionLayer::new()));
+    let page = browser.get("/counter").await;
+    let (state, token) = (page.meta("bails-state"), page.meta("bails-token"));
+
+    let answer = browser
+        .post(
+            "/counter?e=increment.click",
+            &[("bails-state", &state), ("bails-token", &token)],
+            &[(ACCEPT_ENCODING, "gzip"), (HeaderName::from_static("bails-ajax"), "1")],
+        )
+        .await;
+
+    assert_eq!(
+        answer.headers.get_all(CONTENT_ENCODING).iter().collect::<Vec<_>>(),
+        ["gzip"]
+    );
+    let mut json = String::new();
+    GzDecoder::new(&answer.body[..]).read_to_string(&mut json).unwrap();
+    assert!(json.starts_with("{\"v\":1"), "{json}");
 }
 
 #[tokio::test(start_paused = true)]
