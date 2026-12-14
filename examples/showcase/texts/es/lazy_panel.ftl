@@ -1,1 +1,1 @@
-page-title = Panel de carga diferida · Antilia Widgets
+page-title = Panel de carga diferida · Bails Widgets (BW)

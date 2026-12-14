@@ -6516,7 +6516,7 @@ async fn the_lazy_panels_load_after_the_page_one_fails_and_one_in_a_tab_loads_wh
     tester.set_header(ACCEPT_LANGUAGE, "es");
     tester.start::<LazyPanelPage>(Default::default()).await;
     tester
-        .assert_contains("<title>Panel de carga diferida · Antilia Widgets</title>")
+        .assert_contains("<title>Panel de carga diferida · Bails Widgets (BW)</title>")
         .assert_contains("Cargando el informe…")
         .assert_contains("Cargando el archivo…")
         .assert_attribute("archive", bails::lazy::LAZY_SPINNER_ATTRIBUTE, "dots")

@@ -1,1 +1,1 @@
-page-title = Lazy geladenes Panel · Antilia Widgets
+page-title = Lazy geladenes Panel · Bails Widgets (BW)

@@ -1,1 +1,1 @@
-page-title = Panneau à chargement différé · Antilia Widgets
+page-title = Panneau à chargement différé · Bails Widgets (BW)
