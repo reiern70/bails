@@ -355,6 +355,7 @@ return requestOf(url,source,event.type,[],{cause:event});}
 #enqueue(request,first=false){if(request.event==='submit'&&request.form){const same=(other)=>isRequest(other)&&other.event==='submit'&&other.form===request.form&&other.source===request.source;if(same(this.#current)||this.#queue.some(same)){return;}}
 for(const name of request.listeners){if(!this.#callListeners.has(name)){console.error(`Bails: no Ajax call listener is registered as "${name}"`);}}
 this.#addParameters(request);this.#moment('init',request);if(this.#leaving||this.#stopped){return;}
+if(request.attrs.cu===true&&this.#cancelUpload()){first=true;}else if(request.attrs.bu===true&&this.#uploading()&&!hasFiles(request)){void this.#sendBeside(request);return;}
 const[channel,kind]=channelOf(request.attrs.ch);if(channel!==''){const same=(other)=>isRequest(other)&&channelOf(other.attrs.ch)[0]===channel;if(kind==='active'&&(same(this.#current)||this.#queue.some(same))){this.#moment('done',request);return;}
 if(kind==='drop'){const dropped=this.#queue.filter(same);this.#queue=this.#queue.filter((other)=>!same(other));this.#drop(dropped);}}
 const indicator=request.attrs.i;if(typeof indicator==='string'&&indicator!==''){this.#indicators.show(indicator,request.source);request.indicated=true;}else if(!request.quiet&&request.attrs.nv!==true){const regions=this.#regionsOf(request);if(regions.length>0||Array.isArray(request.attrs.v)){request.veiled=regions.map((region)=>this.#localVeils.show(region));}}
@@ -388,10 +389,7 @@ this.#moment('before',request);if(this.#current!==request){return;}
 if(!this.#moment('precondition',request)){this.#moment('done',request);if(this.#current===request){this.#current=null;this.#next();}
 return;}
 if(this.#current!==request){return;}
-const state=meta(this.#document,STATE_FIELD);const token=meta(this.#document,TOKEN_FIELD);const tab=this.#tabId();const fields=sentFields(request.attrs.ep);const files=fields.some(([,value])=>typeof value!=='string');let body;if(files){const window=this.#document.defaultView;body=window?new window.FormData():new FormData();body.append(STATE_FIELD,state);body.append(TOKEN_FIELD,token);if(tab!==''){body.append(TAB_FIELD,tab);}
-for(const[name,value]of fields){body.append(name,value);}}else{body=new URLSearchParams();body.append(STATE_FIELD,state);body.append(TOKEN_FIELD,token);if(tab!==''){body.append(TAB_FIELD,tab);}
-for(const[name,value]of fields){body.append(name,value);}}
-const push=this.#push;const socket=push?.events===true&&!files;request.attrs.socket=socket;this.#moment('beforeSend',request);if(this.#current!==request){return;}
+const state=meta(this.#document,STATE_FIELD);const token=meta(this.#document,TOKEN_FIELD);const tab=this.#tabId();const fields=sentFields(request.attrs.ep);const files=fields.some(([,value])=>typeof value!=='string');const body=bodyOf(this.#document,fields,[state,token,tab]);const push=this.#push;const socket=push?.events===true&&!files;request.attrs.socket=socket;this.#moment('beforeSend',request);if(this.#current!==request){return;}
 const since=this.#editCount;const controller=new AbortController();this.#controller=controller;const timeout=this.#timeout(request);const timer=timeout>0?setTimeout(()=>controller.abort(),timeout):undefined;controller.signal.addEventListener('abort',()=>clearTimeout(timer),{once:true});let status=0;let answer;if(socket&&push){const sending=push.send(request.url,body.toString(),controller.signal);this.#moment('after',request);try{const reply=await sending;if(typeof reply.cookie==='string'){await this.#setCookies(reply.cookie,token,controller.signal);}
 if(typeof reply.error==='number'){status=reply.error;throw new Error(`the answer is ${status}: ${String(reply.text ?? '')}`);}
 status=200;answer=reply.answer;}catch(error){if(this.#current===request){this.#fail(request,status,error);}
@@ -399,13 +397,14 @@ return;}finally{clearTimeout(timer);}
 await this.#answered(request,answer,since,controller,status);return;}
 const init={method:'POST',headers:files
 ?{[AJAX_HEADER]:'1',Accept:'application/json'}
-:{[AJAX_HEADER]:'1','Content-Type':'application/x-www-form-urlencoded;charset=UTF-8',Accept:'application/json'},body:files?body:body.toString(),credentials:'same-origin',signal:controller.signal};const upload=files?this.#environment.upload:undefined;const bars=upload?progressBars(request.form):[];let fetching;try{if(upload){if(bars.length>0){this.#busy.hold();this.#localVeils.hold();showBars(bars);}
+:{[AJAX_HEADER]:'1','Content-Type':'application/x-www-form-urlencoded;charset=UTF-8',Accept:'application/json'},body:files?body:body.toString(),credentials:'same-origin',signal:controller.signal};const upload=files?this.#environment.upload:undefined;const bars=upload?progressBars(request.form):[];let fetching;request.uploading=files;try{if(upload){if(bars.length>0){this.#busy.hold();this.#localVeils.hold();showBars(bars);}
 fetching=upload.call(this.#environment,request.url,init,(loaded,total)=>{if(this.#current!==request||controller.signal.aborted){return;}
 fillBars(bars,loaded,total);this.#moment('progress',request,loaded,total);if(total>0&&loaded>=total){this.#busy.release();this.#localVeils.release();}});}else{fetching=this.#environment.fetch(request.url,init);}}catch(error){fetching=Promise.reject(error);}
 this.#moment('after',request);try{const response=await fetching;status=response.status;if(status!==200||!isJson(response)){throw new Error(`the answer is ${status}, not JSON`);}
-answer=await response.json();}catch(error){if(this.#current===request){hideBars(bars);this.#busy.release();this.#localVeils.release();this.#fail(request,status,error);}
+answer=await response.json();}catch(error){request.uploading=false;if(this.#current===request){hideBars(bars);this.#busy.release();this.#localVeils.release();if(request.cancelled){this.#cancelled(request,error);}else{this.#fail(request,status,error);}}
 return;}finally{clearTimeout(timer);}
-hideBars(bars);this.#busy.release();this.#localVeils.release();await this.#answered(request,answer,since,controller,status);}
+request.uploading=false;hideBars(bars);this.#busy.release();this.#localVeils.release();if(files&&this.#current===request&&!uploadShown(request)){this.#cancelled(request,new DOMException('The form of the upload left the page','AbortError'));return;}
+await this.#answered(request,answer,since,controller,status);}
 async#answered(request,answer,since,controller,status){if(this.#current!==request){return;}
 try{await this.#apply(answer,since,controller.signal,request.event==='submit');}catch(error){if(this.#current===request){this.#fail(request,status,error);}
 return;}
@@ -449,6 +448,16 @@ return base;}
 #socketUrl(){const path=this.options.websocket?meta(this.#document,SOCKET_META):'';if(path===''){return'';}
 const url=new URL(path,this.#environment.window.location.href);url.protocol=url.protocol==='https:'?'wss:':'ws:';url.search='';url.hash='';return url.href;}
 #halt(){this.#stopped=true;this.#release();this.#push?.close();this.#session.stop();this.#probe?.abort();this.#probe=null;this.#queue=[];this.#current=null;const controller=this.#controller;this.#controller=null;controller?.abort();this.#busy.end();this.#indicators.end();this.#localVeils.end();this.#stopTimers();}
+#uploading(){const current=this.#current;return isRequest(current)&&current.uploading===true?current:null;}
+#cancelUpload(){const request=this.#uploading();if(!request){return false;}
+request.cancelled=true;this.#controller?.abort();return true;}
+async#sendBeside(request){this.#moment('before',request);if(!this.#moment('precondition',request)){this.#moment('done',request);return;}
+const state=meta(this.#document,STATE_FIELD);const token=meta(this.#document,TOKEN_FIELD);const body=bodyOf(this.#document,sentFields(request.attrs.ep),[state,token,this.#tabId()]);request.attrs.socket=false;this.#moment('beforeSend',request);const since=this.#editCount;const controller=new AbortController();const timeout=this.#timeout(request);const timer=timeout>0?setTimeout(()=>controller.abort(),timeout):undefined;let status=0;let answer;let fetching;try{fetching=this.#environment.fetch(request.url,{method:'POST',headers:{[AJAX_HEADER]:'1','Content-Type':'application/x-www-form-urlencoded;charset=UTF-8',Accept:'application/json'},body:body.toString(),credentials:'same-origin',signal:controller.signal});}catch(error){fetching=Promise.reject(error);}
+this.#moment('after',request);try{const response=await fetching;status=response.status;if(status!==200||!isJson(response)){throw new Error(`the answer is ${status}, not JSON`);}
+answer=await response.json();if(this.#stopped||this.#leaving){return;}
+await this.#apply(answer,since,controller.signal);}catch(error){console.error(`Bails: the request beside the upload failed (${status})`,error);this.#moment('failure',request,error,status);this.#moment('complete',request,status);this.#moment('done',request);return;}finally{clearTimeout(timer);}
+this.#moment('success',request,answer,status);this.#moment('complete',request,status);this.#moment('done',request);const upload=this.#uploading();if(upload&&!uploadShown(upload)){this.#cancelUpload();}}
+#cancelled(request,error){this.#current=null;this.#controller=null;this.#moment('failure',request,error,0);this.#moment('complete',request,0);this.#moment('done',request);this.#next();}
 #fail(request,status,error){console.error(`Bails: the request failed (${status})`,error);if(request.ticking){request.ticking.failed=true;}
 const dropped=this.#queue;this.#queue=[];this.#current=null;this.#controller=null;this.#busy.stop();this.#moment('failure',request,error,status);const window=this.#environment.window;const event=new window.CustomEvent('bails:error',{detail:{status},cancelable:true});if(this.#document.dispatchEvent(event)){this.#busy.showMessage(this.options.errorText);}
 this.#moment('complete',request,status);this.#moment('done',request);this.#drop(dropped);}
@@ -506,7 +515,7 @@ function topicOf(request){return request.attrs.ep.find((field)=>field?.name===TO
 function requestOf(url,source,event,fields,more={}){const{ep=[],f:whole,...call}=callOf(source,event);const attrs={u:url,e:event,c:source.id,...(more.form?{f:more.form.id}:{}),ep:[...fields,...ep].map(([name,value])=>({name,value})),element:source,...(more.cause?{event:more.cause}:{}),...call};return{url,source,event,form:more.form??null,control:more.control??null,quiet:more.quiet===true,attrs,listeners:listenersOf(source)};}
 function callOf(element,event){const json=element.getAttribute(AJAX_ATTRIBUTE);if(!json){return{};}
 let own;try{own=Object(Object(JSON.parse(json))[event]);}catch(error){console.error('Bails: the Ajax attributes of an element are not JSON',error);return{};}
-const call={};const{ch,tr,pd,sp,rt,sel,ep,dep,f,i,nv,v}=own;if(typeof ch==='string'){call.ch=ch;}
+const call={};const{ch,tr,pd,sp,rt,sel,ep,dep,f,i,nv,v,cu,bu}=own;if(typeof ch==='string'){call.ch=ch;}
 if(typeof tr==='object'&&tr!==null&&typeof(tr).d==='number'){const{id,d,p}=tr;call.tr={...(typeof id==='string'?{id}:{}),d,p:p===true};}
 if(pd===true){call.pd=true;}
 if(typeof sp==='string'){call.sp=sp;}
@@ -518,6 +527,8 @@ if(f===true){call.f=true;}
 if(typeof i==='string'){call.i=i;}
 if(nv===true){call.nv=true;}
 if(Array.isArray(v)){call.v=v.filter((id)=>typeof id==='string'&&id!=='').slice(0,VEILS_LIMIT);}
+if(cu===true){call.cu=true;}
+if(bu===true){call.bu=true;}
 return call;}
 function channelOf(ch){if(typeof ch!=='string'||ch===''){return['','queue'];}
 const at=ch.lastIndexOf('|');return at<0?[ch,'queue']:[ch.slice(0,at),ch.slice(at+1)];}
@@ -592,6 +603,11 @@ function showBars(bars){for(const bar of bars){bar.removeAttribute('value');bar.
 function fillBars(bars,loaded,total){if(total<=0){return;}
 for(const bar of bars){bar.max=total;bar.value=Math.min(loaded,total);}}
 function hideBars(bars){for(const bar of bars){bar.hidden=true;bar.removeAttribute('value');}}
+function bodyOf(document,fields,[state,token,tab]){const files=fields.some(([,value])=>typeof value!=='string');const window=document.defaultView;const body=files?(window?new window.FormData():new FormData()):new URLSearchParams();body.append(STATE_FIELD,state);body.append(TOKEN_FIELD,token);if(tab!==''){body.append(TAB_FIELD,tab);}
+for(const[name,value]of fields){if(body instanceof URLSearchParams){body.append(name,value);}else{body.append(name,value);}}
+return body;}
+function uploadShown(request){return request.source.isConnected&&(request.form===null||request.form.isConnected);}
+function hasFiles(request){return request.attrs.ep.some((field)=>isBlob(field.value));}
 function isJson(response){const type=response.headers.get('Content-Type')??'';return type.split(';')[0].trim().toLowerCase()==='application/json';}
 function isAnswer(answer){return typeof answer==='object'&&answer!==null&&(answer).v===PROTOCOL_VERSION;}
 function list(value){return Array.isArray(value)?(value):[];}
