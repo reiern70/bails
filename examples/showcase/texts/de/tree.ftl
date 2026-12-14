@@ -1,4 +1,4 @@
-page-title = Baum · Antilia Widgets
+page-title = Baum · Bails Widgets (BW)
 section-server = auf dem Server gerendert
 section-json = als JSON geladen
 icons = Symbole
