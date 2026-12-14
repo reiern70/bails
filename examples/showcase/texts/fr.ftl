@@ -506,6 +506,7 @@ double-total = { $total } TTC
 double-money = { $amount }
 double-issue = Émettre la facture
 double-issued = Factures émises
+double-filter = Filtrer par client
 double-none = Aucune facture émise pour l’instant.
 double-number = Numéro
 

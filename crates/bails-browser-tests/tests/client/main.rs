@@ -98,5 +98,6 @@ mod tree_grid;
 mod uploads;
 mod validating;
 mod veil;
+mod veils;
 mod widgets;
 mod wizard;

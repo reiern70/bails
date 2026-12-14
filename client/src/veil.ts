@@ -1,6 +1,6 @@
 /*
- * What the page shows while it waits for the server: the class bails-busy on <html>, the veil over the page after a
- * moment, and the message of an error. Their look is set through the CSSOM, which a strict Content Security Policy
+ * What the page shows while it waits for the server: the class bails-busy on <html>, the veil over the page and its
+ * spinner after a moment (#800), and the message of an error. Their look is set through the CSSOM, which a strict Content Security Policy
  * allows; a page restyles them with !important.
  */
 
@@ -100,9 +100,13 @@ export class Busy {
 				bottom: '0',
 				left: '0',
 				zIndex: TOP,
+				display: 'flex',
+				alignItems: 'center',
+				justifyContent: 'center',
 				cursor: 'wait',
 				background: 'rgba(128, 128, 128, 0.25)'
 			});
+			veil.append(spinnerOf(this.#document, `${VEIL_CLASS}-spinner`));
 			this.#veil = veil;
 		}
 		if (!this.#veil.isConnected) {
@@ -341,19 +345,7 @@ export class LocalVeils {
 			cursor: 'wait',
 			background: 'rgba(128, 128, 128, 0.25)'
 		});
-		const spinner = this.#document.createElement('div');
-		spinner.className = `${LOCAL_CLASS}-spinner`;
-		Object.assign(spinner.style, {
-			width: '2rem',
-			height: '2rem',
-			flex: 'none',
-			boxSizing: 'border-box',
-			borderRadius: '50%',
-			border: '0.25rem solid rgba(128, 128, 128, 0.4)',
-			borderTopColor: '#555'
-		});
-		spinner.animate?.([{ transform: 'rotate(0)' }, { transform: 'rotate(360deg)' }], { duration: 800, iterations: Infinity });
-		veil.append(spinner);
+		veil.append(spinnerOf(this.#document, `${LOCAL_CLASS}-spinner`));
 		local.veil = veil;
 		(this.#document.body ?? this.#document.documentElement).append(veil);
 		this.#follow(key, local);
@@ -377,6 +369,23 @@ export class LocalVeils {
 		});
 		local.frame = this.#document.defaultView?.requestAnimationFrame?.(() => this.#follow(key, local));
 	}
+}
+
+/** A ring that turns in the middle of a veil, of the class `name`. */
+function spinnerOf(document: Document, name: string): HTMLElement {
+	const spinner = document.createElement('div');
+	spinner.className = name;
+	Object.assign(spinner.style, {
+		width: '2rem',
+		height: '2rem',
+		flex: 'none',
+		boxSizing: 'border-box',
+		borderRadius: '50%',
+		border: '0.25rem solid rgba(128, 128, 128, 0.4)',
+		borderTopColor: '#555'
+	});
+	spinner.animate?.([{ transform: 'rotate(0)' }, { transform: 'rotate(360deg)' }], { duration: 800, iterations: Infinity });
+	return spinner;
 }
 
 /** The inputs whose Space types a character. */

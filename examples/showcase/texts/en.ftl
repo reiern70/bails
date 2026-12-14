@@ -506,6 +506,7 @@ double-total = { $total } with VAT
 double-money = { $amount }
 double-issue = Issue invoice
 double-issued = Invoices issued
+double-filter = Filter by customer
 double-none = No invoice issued yet.
 double-number = Number
 

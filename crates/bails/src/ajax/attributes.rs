@@ -67,7 +67,13 @@ pub struct AjaxAttributes {
     /// Whether the calls leave the page as it is while they wait or are on their way: neither busy nor veiled. See
     /// [`no_veil`](Self::no_veil).
     pub no_veil: bool,
+    /// The ids of the elements the calls veil in place of the page, at most [`VEILS_LIMIT`]. See
+    /// [`veil`](Self::veil).
+    pub veils: Vec<String>,
 }
+
+/// The most elements an element's calls veil by id (#784).
+pub const VEILS_LIMIT: usize = 16;
 
 impl AjaxAttributes {
     /// No attributes: every one is the client's default.
@@ -250,6 +256,37 @@ impl AjaxAttributes {
         self
     }
 
+    /// The calls veil the element of `id` while they wait or are on their way (#784), in place of the page's veil, as
+    /// Advanced Widgets' `LocalVeilBehavior`: a veil over that element alone, with a spinner, after the page's delay.
+    /// Each call adds one; the client veils those the page has, and shows the page's veil for none. A component's
+    /// element gets the id with [`ComponentExt::with_markup_id`](crate::ComponentExt::with_markup_id).
+    ///
+    /// ```
+    /// use bails::ajax::AjaxAttributes;
+    ///
+    /// // A filter's calls veil the rows they fill and the button that deletes the selected ones.
+    /// let filter = AjaxAttributes::new().veil("rows").veil("delete");
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// When `id` is empty, longer than 128 bytes or holds white space, or past [`VEILS_LIMIT`]: a mistake of the code.
+    pub fn veil(mut self, id: impl Into<String>) -> Self {
+        let id = id.into();
+        assert!(
+            !id.is_empty() && id.len() <= 128 && !id.contains(char::is_whitespace),
+            "`{id}` is no element's id: 1 to 128 bytes, without white space"
+        );
+        assert!(
+            self.veils.len() < VEILS_LIMIT,
+            "an element's calls veil at most {VEILS_LIMIT} elements"
+        );
+        if !self.veils.contains(&id) {
+            self.veils.push(id);
+        }
+        self
+    }
+
     /// `other`'s attributes over these: each that `other` sets wins; its parameters and functions come after these.
     pub(crate) fn merge(&mut self, other: &AjaxAttributes) {
         if other.channel.is_some() {
@@ -279,12 +316,17 @@ impl AjaxAttributes {
             self.indicator.clone_from(&other.indicator);
         }
         self.no_veil |= other.no_veil;
+        for id in &other.veils {
+            if !self.veils.contains(id) && self.veils.len() < VEILS_LIMIT {
+                self.veils.push(id.clone());
+            }
+        }
     }
 }
 
 impl Serialize for AjaxAttributes {
     /// The short names of the client's `attrs`, after Wicket's: `ch`, `tr`, `pd`, `sp`, `rt`, `sel`, `ep` (a list of
-    /// pairs of a name and a value), `dep`, `f`, `i` and `nv`; an attribute at the client's default is left out.
+    /// pairs of a name and a value), `dep`, `f`, `i`, `nv` and `v`; an attribute at the client's default is left out.
     fn serialize<Z: Serializer>(&self, serializer: Z) -> Result<Z::Ok, Z::Error> {
         let mut map = serializer.serialize_map(None)?;
         if let Some(channel) = &self.channel {
@@ -319,6 +361,9 @@ impl Serialize for AjaxAttributes {
         }
         if self.no_veil {
             map.serialize_entry("nv", &true)?;
+        }
+        if !self.veils.is_empty() {
+            map.serialize_entry("v", &self.veils)?;
         }
         map.end()
     }
@@ -670,6 +715,31 @@ mod tests {
     #[should_panic(expected = "no function's name")]
     fn a_function_needs_a_name() {
         let _ = AjaxAttributes::new().dynamic_params("a b");
+    }
+
+    #[test]
+    fn veils_are_written_and_merged_once_each() {
+        let mut attributes = AjaxAttributes::new().veil("rows");
+        attributes.merge(&AjaxAttributes::new().veil("rows").veil("delete"));
+        assert_eq!(attributes.veils, ["rows", "delete"]);
+        assert_eq!(
+            serde_json::to_string(&attributes).unwrap(),
+            r#"{"v":["rows","delete"]}"#
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "no element's id")]
+    fn a_veil_s_id_has_no_white_space() {
+        let _ = AjaxAttributes::new().veil("two words");
+    }
+
+    #[test]
+    #[should_panic(expected = "at most 16")]
+    fn the_veils_are_capped() {
+        (0..=VEILS_LIMIT).fold(AjaxAttributes::new(), |attributes, index| {
+            attributes.veil(format!("e{index}"))
+        });
     }
 
     #[test]

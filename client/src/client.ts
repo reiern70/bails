@@ -47,6 +47,7 @@ import {
 	TAB_FIELD,
 	TAB_STATE_META,
 	VEIL_META,
+	VEILS_LIMIT,
 	TEXT_FIELD,
 	TIMER_ATTRIBUTE,
 	TIMER_EVENT,
@@ -271,6 +272,8 @@ export interface Attributes {
 	readonly i?: string;
 	/** Whether it neither marks the page busy nor shows a veil (#487). */
 	readonly nv?: boolean;
+	/** The ids of the elements it veils in place of the page (#784). */
+	readonly v?: string[];
 }
 
 /**
@@ -332,8 +335,8 @@ interface Request {
 	indicated?: boolean;
 	/** The element its script has it veil (#601), in place of the one around its source. */
 	region?: Element;
-	/** The veil of its own it shows (#601), until it is done. */
-	veiled?: string | Element;
+	/** The veils of its own it shows (#601, #784), until it is done. */
+	veiled?: Array<string | Element>;
 	/** The timer whose tick it is (#186), armed again once it is done. */
 	ticking?: Ticking;
 }
@@ -1127,9 +1130,9 @@ export class Client {
 			this.#indicators.show(indicator, request.source);
 			request.indicated = true;
 		} else if (!request.quiet && request.attrs.nv !== true) {
-			const region = request.region ?? this.#localVeils.regionOf(request.source);
-			if (region) {
-				request.veiled = this.#localVeils.show(region);
+			const regions = this.#regionsOf(request);
+			if (regions.length > 0 || Array.isArray(request.attrs.v)) {
+				request.veiled = regions.map((region) => this.#localVeils.show(region));
 			}
 		}
 		const last = this.#queue[this.#queue.length - 1];
@@ -1217,6 +1220,26 @@ export class Client {
 	}
 
 	/**
+	 * The elements `request` veils in place of the page (#601, #784): those its script gave, else those of the ids its
+	 * attributes name in `v` that the page has, else the one around its source.
+	 */
+	#regionsOf(request: Request): Element[] {
+		if (request.region) {
+			return [request.region];
+		}
+		const ids = request.attrs.v;
+		if (Array.isArray(ids) && ids.length > 0) {
+			return ids
+				.slice(0, VEILS_LIMIT)
+				.filter((id): id is string => typeof id === 'string' && id !== '')
+				.map((id) => this.#document.getElementById(id))
+				.filter((element): element is HTMLElement => element !== null);
+		}
+		const region = this.#localVeils.regionOf(request.source);
+		return region ? [region] : [];
+	}
+
+	/**
 	 * Runs the handlers of `moment` of the Ajax call listeners of `request`'s element, then publishes its topic, with
 	 * the call's attributes and `args` (#152), as Wicket does; nothing once the client stopped. One that throws is
 	 * logged and stops none of the others.
@@ -1225,7 +1248,7 @@ export class Client {
 	 */
 	#moment(moment: Moment, request: Request, ...args: unknown[]): boolean {
 		if (moment === 'done' && request.veiled !== undefined) {
-			this.#localVeils.hide(request.veiled);
+			request.veiled.forEach((key) => this.#localVeils.hide(key));
 			request.veiled = undefined;
 		}
 		if (moment === 'done' && request.indicated) {
@@ -2174,7 +2197,7 @@ function callOf(element: Element, event: string): CallAttributes {
 		return {};
 	}
 	const call: CallAttributes = {};
-	const { ch, tr, pd, sp, rt, sel, ep, dep, f, i, nv } = own;
+	const { ch, tr, pd, sp, rt, sel, ep, dep, f, i, nv, v } = own;
 	if (typeof ch === 'string') {
 		call.ch = ch;
 	}
@@ -2211,6 +2234,9 @@ function callOf(element: Element, event: string): CallAttributes {
 	}
 	if (nv === true) {
 		call.nv = true;
+	}
+	if (Array.isArray(v)) {
+		call.v = v.filter((id): id is string => typeof id === 'string' && id !== '').slice(0, VEILS_LIMIT);
 	}
 	return call;
 }

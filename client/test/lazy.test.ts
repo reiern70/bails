@@ -104,6 +104,30 @@ describe('lazy panels', () => {
 		expect(server.requests).toHaveLength(2);
 	});
 
+	test('show the veil and its spinner once the delay is over, 300 ms unless the placeholder says (#800)', async () => {
+		page(placeholder('a') + placeholder('b').replace('<p id="b"', '<p id="b" data-bails-lazy-delay="1000"'));
+		await start();
+		const veil = (id: string): HTMLElement => document.querySelector<HTMLElement>(`#${id} > .bails-lazy-veil`)!;
+		expect(veil('a').style.visibility).toBe('hidden');
+		await vi.advanceTimersByTimeAsync(299);
+		expect(veil('a').style.visibility).toBe('hidden');
+		await vi.advanceTimersByTimeAsync(1);
+		expect(veil('a').style.visibility).toBe('');
+		expect(veil('b').style.visibility).toBe('hidden');
+		await vi.advanceTimersByTimeAsync(700);
+		expect(veil('b').style.visibility).toBe('');
+	});
+
+	test('a placeholder whose delay is no number of milliseconds takes 300 ms (#800)', async () => {
+		page(placeholder('a').replace('<p id="a"', '<p id="a" data-bails-lazy-delay="-5"'));
+		await start();
+		const veil = document.querySelector<HTMLElement>('#a > .bails-lazy-veil')!;
+		await vi.advanceTimersByTimeAsync(299);
+		expect(veil.style.visibility).toBe('hidden');
+		await vi.advanceTimersByTimeAsync(1);
+		expect(veil.style.visibility).toBe('');
+	});
+
 	test('ask again when the page’s version changed meanwhile', async () => {
 		page(placeholder('a'));
 		await start();

@@ -892,6 +892,47 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         Decorated::new(self).ajax_attributes(events, attributes)
     }
 
+    /// Veils the component's element alone while the calls of its own and of the components inside it wait or are on
+    /// their way (#784), in place of the page's veil, as Advanced Widgets' `LocalVeilBehavior`: nothing for the page's
+    /// delay, then a veil with a spinner over the element, which takes the clicks and keys meant for it. The element
+    /// gets its markup id and [`LOCAL_VEIL_ATTRIBUTE`](crate::ajax::LOCAL_VEIL_ATTRIBUTE). The calls of another
+    /// element veil it with [`AjaxAttributes::veil`].
+    ///
+    /// ```
+    /// # use bails::{ComponentExt, Container, Decorated};
+    /// let panel: Decorated<(), Container<()>> = Container::empty().local_veil();
+    /// ```
+    fn local_veil(self) -> Decorated<S, Self>
+    where
+        S: 'static,
+    {
+        Decorated::new(self).local_veil()
+    }
+
+    /// Sends the field's input by Ajax as `filter` says, which the field takes before `handler` runs, as Advanced
+    /// Widgets' `FilterBehavior` (#784): once the user paused, without the page's veil, veiling the elements
+    /// `filter` names while the field stays usable. `handler` [adds](EventContext::add) what the filter fills. As
+    /// [`on_update`](Self::on_update) otherwise.
+    ///
+    /// ```no_run
+    /// # use bails::{ComponentExt, TextField, lens};
+    /// # use bails::ajax::Filter;
+    /// # struct Search { text: String }
+    /// let field = TextField::new(lens!(Search => text))
+    ///     .on_filter(&Filter::new().veil("rows"), |_: &mut Search, cx| cx.add("rows"));
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// As [`on_update`](Self::on_update).
+    fn on_filter<F>(self, filter: &crate::ajax::Filter, handler: F) -> Decorated<S, Self>
+    where
+        S: 'static,
+        F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        Decorated::new(self).on_filter(filter, handler)
+    }
+
     /// Runs `handler` at each tick of `timer` (#186), as Wicket's `AbstractAjaxTimerBehavior`: the client sends the
     /// event [`TIMER_EVENT`] from the component's element every [interval](Timer::every),
     /// while the page shows the element, the browser shows the page, the component is enabled and the timer
@@ -1474,6 +1515,27 @@ impl<S, C> Decorated<S, C> {
             debounced: false,
         });
         self
+    }
+
+    /// Veils the component's element alone while its calls wait: see [`ComponentExt::local_veil`].
+    pub fn local_veil(self) -> Self
+    where
+        S: 'static,
+    {
+        self.with_markup_id()
+            .set_attribute(crate::ajax::LOCAL_VEIL_ATTRIBUTE, crate::Constant(String::new()))
+    }
+
+    /// Sends the field's input as `filter` says, which the field takes before `handler` runs: see
+    /// [`ComponentExt::on_filter`].
+    pub fn on_filter<F>(self, filter: &crate::ajax::Filter, handler: F) -> Self
+    where
+        S: 'static,
+        F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        let event = filter.event().to_owned();
+        self.on_update(event.clone(), handler)
+            .ajax_attributes(&event, filter.attributes())
     }
 
     /// Sets the attributes of the Ajax calls of `events` of the component's element: see
