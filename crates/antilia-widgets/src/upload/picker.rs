@@ -487,6 +487,18 @@ where
         self.field.configure(state, configure);
     }
 
+    fn hears_presence(&self) -> bool {
+        self.field.hears_presence()
+    }
+
+    fn presence(&self, state: &S, presence: bails::hooks::Presence, cx: &mut bails::hooks::HookContext<'_>) {
+        self.field.presence(state, presence, cx);
+    }
+
+    fn rendering(&self, state: &S, stage: bails::hooks::Stage, cx: &mut bails::RenderContext<'_>) {
+        self.field.rendering(state, stage, cx);
+    }
+
     fn has_markup_id(&self) -> bool {
         true
     }

@@ -23,6 +23,7 @@ use crate::component::{ChangeKind, child_of, for_each_child_of, no_such_event};
 use crate::configure::Configure;
 use crate::form::FormPart;
 use crate::format::{Date, DateTime, Number};
+use crate::hooks::{HookContext, Presence, Stage};
 use crate::html::escape_owned;
 use crate::load::{Loader, Loads};
 use crate::path::key_search;
@@ -644,6 +645,33 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         Decorated::new(self).loads(loader)
     }
 
+    /// Runs `hook` when the component is first in the page (#766), as Wicket's `onInitialize`: as the page is made,
+    /// or after the event that brought it. See [`hooks`](crate::hooks).
+    fn on_initialize(self, hook: impl Fn(&S, &mut HookContext<'_>) + Send + Sync + 'static) -> Decorated<S, Self> {
+        Decorated::new(self).on_initialize(hook)
+    }
+
+    /// Runs `hook` when an event took the component out of the page (#766), as Wicket's `onRemove`, with the state
+    /// before the event: a script's object made for it can go with it.
+    fn on_remove(self, hook: impl Fn(&S, &mut HookContext<'_>) + Send + Sync + 'static) -> Decorated<S, Self> {
+        Decorated::new(self).on_remove(hook)
+    }
+
+    /// Runs `hook` when an event brought the component back after an earlier one took it out (#766).
+    fn on_readded(self, hook: impl Fn(&S, &mut HookContext<'_>) + Send + Sync + 'static) -> Decorated<S, Self> {
+        Decorated::new(self).on_readded(hook)
+    }
+
+    /// Runs `hook` before each render of the component while it is visible (#766), as Wicket's `onBeforeRender`.
+    fn on_before_render(self, hook: impl Fn(&S, &mut RenderContext<'_>) + Send + Sync + 'static) -> Decorated<S, Self> {
+        Decorated::new(self).on_before_render(hook)
+    }
+
+    /// Runs `hook` after each render of the component while it is visible (#766), as Wicket's `onAfterRender`.
+    fn on_after_render(self, hook: impl Fn(&S, &mut RenderContext<'_>) + Send + Sync + 'static) -> Decorated<S, Self> {
+        Decorated::new(self).on_after_render(hook)
+    }
+
     /// Shown, disabled or hidden as the application's [access rule](crate::access::AccessRule::component) answers for
     /// `need` (#160), besides what shows it already: a role of the application's, say. Hidden or disabled, it refuses
     /// its events and its resources, as with [`visible_when`](Self::visible_when) and
@@ -1126,6 +1154,10 @@ pub struct Decorated<S, C> {
     enabled: Option<Box<dyn Model<S, Value = bool>>>,
     configures: Vec<Box<ConfigureFn<S>>>,
     loaders: Vec<Box<LoadersFn<S>>>,
+    /// Its presence hooks (#766), each with the presence it runs for.
+    presences: Vec<(Presence, Box<PresenceFn<S>>)>,
+    /// Its render hooks (#766), each with the stage it runs at.
+    stages: Vec<(Stage, Box<StageFn<S>>)>,
     /// What it needs of the access rule (#160).
     needs: Vec<Box<dyn Needed>>,
     placeholder: bool,
@@ -1153,6 +1185,11 @@ type ConfigureFn<S> = dyn Fn(&S, &mut Configure) + Send + Sync;
 
 /// What [`ComponentExt::loads`] declares.
 type LoadersFn<S> = dyn Fn(&S, &mut Loads<'_>) + Send + Sync;
+/// What [`ComponentExt::on_initialize`], [`ComponentExt::on_remove`] and [`ComponentExt::on_readded`] run.
+type PresenceFn<S> = dyn Fn(&S, &mut HookContext<'_>) + Send + Sync;
+
+/// What [`ComponentExt::on_before_render`] and [`ComponentExt::on_after_render`] run.
+type StageFn<S> = dyn Fn(&S, &mut RenderContext<'_>) + Send + Sync;
 
 /// What [`ComponentExt::on_download_failed`] runs when a download failed.
 type FailedHandler<S> = dyn Fn(&mut S, &mut EventContext<'_>, &DownloadFailure) + Send + Sync;
@@ -1204,6 +1241,8 @@ impl<S, C> Decorated<S, C> {
             enabled: None,
             configures: Vec::new(),
             loaders: Vec::new(),
+            presences: Vec::new(),
+            stages: Vec::new(),
             needs: Vec::new(),
             placeholder: false,
             markup_id: false,
@@ -1242,6 +1281,36 @@ impl<S, C> Decorated<S, C> {
         self.loaders.push(Box::new(move |state: &S, loads: &mut Loads<'_>| {
             loads.load(&loader, state)
         }));
+        self
+    }
+
+    /// Runs `hook` when it is initialized, after those given before: see [`ComponentExt::on_initialize`].
+    pub fn on_initialize(mut self, hook: impl Fn(&S, &mut HookContext<'_>) + Send + Sync + 'static) -> Self {
+        self.presences.push((Presence::Initialized, Box::new(hook)));
+        self
+    }
+
+    /// Runs `hook` when it is removed, after those given before: see [`ComponentExt::on_remove`].
+    pub fn on_remove(mut self, hook: impl Fn(&S, &mut HookContext<'_>) + Send + Sync + 'static) -> Self {
+        self.presences.push((Presence::Removed, Box::new(hook)));
+        self
+    }
+
+    /// Runs `hook` when it is readded, after those given before: see [`ComponentExt::on_readded`].
+    pub fn on_readded(mut self, hook: impl Fn(&S, &mut HookContext<'_>) + Send + Sync + 'static) -> Self {
+        self.presences.push((Presence::Readded, Box::new(hook)));
+        self
+    }
+
+    /// Runs `hook` before it renders, after those given before: see [`ComponentExt::on_before_render`].
+    pub fn on_before_render(mut self, hook: impl Fn(&S, &mut RenderContext<'_>) + Send + Sync + 'static) -> Self {
+        self.stages.push((Stage::Before, Box::new(hook)));
+        self
+    }
+
+    /// Runs `hook` after it renders, after those given before: see [`ComponentExt::on_after_render`].
+    pub fn on_after_render(mut self, hook: impl Fn(&S, &mut RenderContext<'_>) + Send + Sync + 'static) -> Self {
+        self.stages.push((Stage::After, Box::new(hook)));
         self
     }
 
@@ -1753,6 +1822,28 @@ impl<S: Send, C: Component<S>> Component<S> for Decorated<S, C> {
         self.inner.loaders(state, loads);
         for own in &self.loaders {
             own(state, loads);
+        }
+    }
+
+    fn hears_presence(&self) -> bool {
+        !self.presences.is_empty() || self.inner.hears_presence()
+    }
+
+    fn presence(&self, state: &S, presence: Presence, cx: &mut HookContext<'_>) {
+        self.inner.presence(state, presence, cx);
+        for (when, own) in &self.presences {
+            if *when == presence {
+                own(state, cx);
+            }
+        }
+    }
+
+    fn rendering(&self, state: &S, stage: Stage, cx: &mut RenderContext<'_>) {
+        self.inner.rendering(state, stage, cx);
+        for (when, own) in &self.stages {
+            if *when == stage {
+                own(state, cx);
+            }
         }
     }
 

@@ -503,6 +503,18 @@ impl<S> Component<S> for Attributed<'_, S> {
         self.inner.loaders(state, loads);
     }
 
+    fn hears_presence(&self) -> bool {
+        self.inner.hears_presence()
+    }
+
+    fn presence(&self, state: &S, presence: crate::hooks::Presence, cx: &mut crate::hooks::HookContext<'_>) {
+        self.inner.presence(state, presence, cx);
+    }
+
+    fn rendering(&self, state: &S, stage: crate::hooks::Stage, cx: &mut crate::RenderContext<'_>) {
+        self.inner.rendering(state, stage, cx);
+    }
+
     fn head(&self, state: &S, head: &mut crate::Head<'_>) -> Result<()> {
         self.inner.head(state, head)
     }

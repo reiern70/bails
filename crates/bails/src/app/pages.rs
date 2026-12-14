@@ -33,6 +33,7 @@ use crate::component::shown;
 use crate::form::{Feedback, FormPart, Level, Message};
 use crate::given::Given;
 use crate::head::WrittenHead;
+use crate::hooks::Seen;
 use crate::html_attributes::{self, HtmlAttributes, Value};
 use crate::lifecycle::{EventInfo, PageInfo, PageListener, PageStart, Rendered, ask_pages, tell_pages};
 use crate::load::Focus;
@@ -281,9 +282,14 @@ impl<P: DataPage> PageHandler for PageType<P> {
                     listener.made(info);
                 },
             );
+            // Every component of the page is initialized (#766); the page's render makes their calls.
+            crate::configure::forget();
+            let mut calls = Vec::new();
+            let seen = crate::hooks::made(P::build(&page).as_ref(), &page, &mut calls)?;
+            exchange.session.lock().keep_calls(calls);
             // The request's work is done: the request listeners commit it before its state is written (#181).
             app.completing(exchange).await?;
-            let sealed = seal::<P>(app, route, &page.state, &mut Feedback::new(), None)?;
+            let sealed = seal::<P>(app, route, &page.state, &seen, &mut Feedback::new(), None)?;
             let size = sealed.len();
             let token = app.save(&key, sealed).await?;
             tell::<P>(
@@ -336,7 +342,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         Box::pin(async move {
             let mark = app.hub.mark();
-            let (state, feedback, _) = open::<P>(app, route, &stored.state)?;
+            let (state, _, feedback, _) = open::<P>(app, route, &stored.state)?;
             // The page and the application's rule are asked again, with the parameters of the stored state (#160).
             if let Some(answer) = admit::<P>(app, route, exchange, P::params(&state).as_ref(), Requested::Version)? {
                 return Ok(answer);
@@ -390,7 +396,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
         render: EventRender,
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         Box::pin(async move {
-            let (state, before_feedback, before_outcome) = open::<P>(app, route, &stored.state)?;
+            let (state, mut seen, before_feedback, before_outcome) = open::<P>(app, route, &stored.state)?;
             // The page and the application's rule are asked before the page's data loads and before its component is
             // looked for, so a refused request learns nothing of them, and before the render is spent (#160).
             if let Some(answer) = admit::<P>(app, route, exchange, P::params(&state).as_ref(), Requested::Event)? {
@@ -419,6 +425,8 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let segments: Vec<&str> = target.segments().collect();
             // An event refused here, for a target that is not there, is hidden or is disabled, spends nothing (#176).
             locate(root.as_ref(), Markup::empty(), &target, &segments, &page)?;
+            // The components the page holds before the event, which the event may remove (#766).
+            let before = crate::hooks::paths(root.as_ref(), &page)?;
             // The page listeners may refuse the event before its handler runs and before it spends its render (#181).
             if listening(app) {
                 let info = PageInfo::new::<P>(route.pattern(), opened, &page.state, &exchange.parts.extensions);
@@ -495,6 +503,11 @@ impl<P: DataPage> PageHandler for PageType<P> {
             if let Some(scope) = crate::current::answered() {
                 scope.answers().forget();
             }
+            // The components the event removed, added or brought back hear it (#766), unless the state goes back.
+            if !cx.is_rejected() {
+                let calls = presences::<P>(app, route, exchange, &stored, &before, &page, &mut seen).await?;
+                cx.hooks_called(calls);
+            }
             let redirect = cx.take_redirect();
             let destination = cx.take_destination();
             let kept_calls = cx.kept_calls();
@@ -536,7 +549,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                     tab: exchange.tab(),
                 };
                 let went = Outcome::Went(url.clone());
-                let sealed = seal::<P>(app, route, &page.state, &mut feedback, Some(&went))?;
+                let sealed = seal::<P>(app, route, &page.state, &seen, &mut feedback, Some(&went))?;
                 let made = (key.instance, version);
                 if listening(app) {
                     let changed = changed(
@@ -574,7 +587,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 version,
                 tab: exchange.tab(),
             };
-            let sealed = seal::<P>(app, route, &page.state, &mut feedback, None)?;
+            let sealed = seal::<P>(app, route, &page.state, &seen, &mut feedback, None)?;
             let size = sealed.len();
             // An event that left the page's state as it was and told nothing, on a page that shows no message, makes
             // no new version (#218): the store keeps the one it came from, as if it had just been saved, and the page
@@ -737,7 +750,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
         target: ComponentPath,
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         Box::pin(async move {
-            let (state, feedback, _) = open::<P>(app, route, &stored.state)?;
+            let (state, _, feedback, _) = open::<P>(app, route, &stored.state)?;
             let own = P::params(&state);
             if let Some(answer) = admit::<P>(app, route, exchange, own.as_ref(), Requested::ComponentResource)? {
                 return Ok(answer);
@@ -803,7 +816,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         Box::pin(async move {
             // The page the browser shows stays as it is, so the version a `POST` makes keeps its feedback (#9).
-            let (state, mut feedback, _) = open::<P>(app, route, &stored.state)?;
+            let (state, mut seen, mut feedback, _) = open::<P>(app, route, &stored.state)?;
             // The page and the application's rule are asked before the page's data loads (#160).
             let own = P::params(&state);
             if let Some(answer) = admit::<P>(app, route, exchange, own.as_ref(), Requested::ComponentResource)? {
@@ -834,6 +847,13 @@ impl<P: DataPage> PageHandler for PageType<P> {
             )
             .at(target.clone())
             .arrived(body, app.body_limit as u64);
+            // A `POST` may change the state, and so the components the page holds (#766).
+            let posted = exchange.parts.method == Method::POST;
+            let before = if posted {
+                crate::hooks::paths(root.as_ref(), &page)?
+            } else {
+                Default::default()
+            };
             let answer = dispatch_resource(
                 root.as_ref(),
                 Markup::empty(),
@@ -849,7 +869,9 @@ impl<P: DataPage> PageHandler for PageType<P> {
             drop(root);
 
             let mut response = answer.into_response(&exchange.parts, app.routes.sites())?;
-            if exchange.parts.method == Method::POST {
+            if posted {
+                // The resource's answer updates no part of the page: what the hooks call is not made.
+                presences::<P>(app, route, exchange, &stored, &before, &page, &mut seen).await?;
                 app.completing(exchange).await?;
                 // A number of its own (#176): a resource's `POST` spends no render of the page, which may post again.
                 let key = StateKey {
@@ -859,7 +881,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                     tab: exchange.tab(),
                 };
                 let token = app
-                    .save(&key, seal::<P>(app, route, &page.state, &mut feedback, None)?)
+                    .save(&key, seal::<P>(app, route, &page.state, &seen, &mut feedback, None)?)
                     .await?;
                 tell::<P>(
                     app,
@@ -1054,7 +1076,7 @@ async fn stale<P: DataPage>(
             return Ok(Stale::Answered(own::<P>(app, route, exchange, stored, token)?));
         }
         Some(Made::Version(token, made)) => {
-            let (state, _, outcome) = open::<P>(app, route, &made.state)?;
+            let (state, _, _, outcome) = open::<P>(app, route, &made.state)?;
             match outcome {
                 Some(Outcome::Went(url)) => return Ok(Stale::Answered(app.redirect(exchange, &url)?)),
                 // A version of the number of the one the event came from is never what its render's first event left.
@@ -1065,7 +1087,7 @@ async fn stale<P: DataPage>(
             }
         }
         None => {
-            let (state, mut feedback, _) = open::<P>(app, route, &stored.state)?;
+            let (state, seen, mut feedback, _) = open::<P>(app, route, &stored.state)?;
             let text = exchange
                 .texts
                 .try_find(
@@ -1085,7 +1107,7 @@ async fn stale<P: DataPage>(
                 tab: exchange.tab(),
             };
             let token = app
-                .save(&key, seal::<P>(app, route, &state, &mut feedback, None)?)
+                .save(&key, seal::<P>(app, route, &state, &seen, &mut feedback, None)?)
                 .await?;
             (state, token)
         }
@@ -1103,7 +1125,7 @@ fn own<P: DataPage>(
     stored: &StoredState,
     token: &StateToken,
 ) -> Result<Response<Body>> {
-    let (state, _, _) = open::<P>(app, route, &stored.state)?;
+    let (state, _, _, _) = open::<P>(app, route, &stored.state)?;
     let base = base_url::<P>(app, route, exchange, &state)?;
     app.redirect(exchange, &with_param(&base, STATE_PARAM, token.as_str()))
 }
@@ -1227,6 +1249,33 @@ fn changed(
     state_part(before, before_rest) != state_part(after, after_rest)
 }
 
+/// Runs the presence hooks of the components an event removed from the page, added to it or brought back to it (#766):
+/// `before` the paths of the components of the `stored` version, `page` the page after the event. The paths it held
+/// so far go into `seen`; what the hooks call is returned. The tree of the stored version is built again, with its
+/// data loaded again, only when a component left.
+async fn presences<P: DataPage>(
+    app: &Inner,
+    route: &Route,
+    exchange: &Exchange,
+    stored: &StoredState,
+    before: &std::collections::BTreeSet<String>,
+    page: &Loaded<P::State, P::Data>,
+    seen: &mut Seen,
+) -> Result<Vec<Call>> {
+    crate::configure::forget();
+    let root = P::build(page);
+    let changed = crate::hooks::Changed::between(before, &crate::hooks::paths(root.as_ref(), page)?);
+    let mut calls = Vec::new();
+    if changed.removes() {
+        let (state, ..) = open::<P>(app, route, &stored.state)?;
+        let old = load::<P>(state, &PageContext::new(exchange, &app.routes)).await?;
+        changed.remove(P::build(&old).as_ref(), &old, exchange.ajax, &mut calls)?;
+    }
+    changed.add(root.as_ref(), page, seen, exchange.ajax, &mut calls)?;
+    crate::configure::forget();
+    Ok(calls)
+}
+
 /// A version of the page's state, as its store keeps it, in the format the application writes (#233): see
 /// [`PAGE_STATE_FORMAT`].
 ///
@@ -1237,6 +1286,7 @@ fn seal<P: DataPage>(
     app: &Inner,
     route: &Route,
     state: &P::State,
+    seen: &Seen,
     feedback: &mut Feedback,
     outcome: Option<&Outcome>,
 ) -> Result<Bytes> {
@@ -1244,7 +1294,7 @@ fn seal<P: DataPage>(
         seal_state(
             app.page_state_format,
             route.pattern(),
-            state,
+            (state, seen),
             (feedback, outcome),
             app.state_limit,
         )
@@ -1277,15 +1327,18 @@ fn feedback_room(limit: usize, stored: usize, feedback: &Feedback, outcome: Opti
 fn seal_state<S: Serialize>(
     format: u8,
     pattern: &str,
-    state: &S,
+    (state, seen): (&S, &Seen),
     (feedback, outcome): (&Feedback, Option<&Outcome>),
     limit: usize,
 ) -> Result<Bytes> {
     debug_assert!((1..=PAGE_STATE_FORMAT).contains(&format), "format {format}");
-    // Format 1, the only one so far: the format's number, then the route, the state, the feedback and the outcome.
-    match outcome {
-        None => encode_after(vec![format], &(pattern, state, feedback), limit),
-        Some(outcome) => encode_after(vec![format], &(pattern, state, feedback, outcome), limit),
+    // The format's number, then the route, the state, from format 2 the paths the page held (#766), the feedback and
+    // the outcome.
+    match (format, outcome) {
+        (1, None) => encode_after(vec![format], &(pattern, state, feedback), limit),
+        (1, Some(outcome)) => encode_after(vec![format], &(pattern, state, feedback, outcome), limit),
+        (_, None) => encode_after(vec![format], &(pattern, state, seen, feedback), limit),
+        (_, Some(outcome)) => encode_after(vec![format], &(pattern, state, seen, feedback, outcome), limit),
     }
 }
 
@@ -1300,7 +1353,7 @@ pub(crate) fn failed(sealed: &[u8]) -> Result<Bytes> {
 /// The state, the feedback and what else the event that made it did, that [`seal`] stored; an error of kind
 /// [`Expired`](ErrorKind::Expired) when they belong to another page, no longer fit the page's state, or are of a
 /// newer format than this version of Bails reads (#233), which is logged once.
-fn open<P: DataPage>(app: &Inner, route: &Route, bytes: &[u8]) -> Result<(P::State, Feedback, Option<Outcome>)> {
+fn open<P: DataPage>(app: &Inner, route: &Route, bytes: &[u8]) -> Result<Opened<P::State>> {
     let opened = unseal::<P::State>(route.pattern(), bytes);
     if let Err(Unsealed::Newer(format)) = &opened
         && !app.newer_page_found.swap(true, Ordering::Relaxed)
@@ -1344,24 +1397,32 @@ impl Unsealed {
 
 /// The state of type `S`, the feedback and the outcome of the version `bytes` of the page of route `pattern`, of any
 /// format this version of Bails knows (#233); a version of a newer format is not read at all.
-fn unseal<S: DeserializeOwned>(pattern: &str, bytes: &[u8]) -> Result<(S, Feedback, Option<Outcome>), Unsealed> {
-    let rest = match bytes.split_first() {
+fn unseal<S: DeserializeOwned>(pattern: &str, bytes: &[u8]) -> Result<Opened<S>, Unsealed> {
+    let (format, rest) = match bytes.split_first() {
         None | Some((0, _)) => return Err(Unsealed::Other),
         Some((&format, _)) if format > PAGE_STATE_FORMAT => return Err(Unsealed::Newer(format)),
-        Some((_, rest)) => rest,
+        Some((&format, rest)) => (format, rest),
     };
     let (page, rest): (&str, &[u8]) = postcard::take_from_bytes(rest).map_err(|_| Unsealed::Other)?;
     if page != pattern {
         return Err(Unsealed::Other);
     }
-    let ((state, feedback), outcome): ((S, Feedback), &[u8]) =
-        postcard::take_from_bytes(rest).map_err(Unsealed::Unfit)?;
+    let ((state, seen, feedback), outcome): ((S, Seen, Feedback), &[u8]) = if format == 1 {
+        let ((state, feedback), outcome): ((S, Feedback), &[u8]) =
+            postcard::take_from_bytes(rest).map_err(Unsealed::Unfit)?;
+        ((state, Seen::default(), feedback), outcome)
+    } else {
+        postcard::take_from_bytes(rest).map_err(Unsealed::Unfit)?
+    };
     let outcome = match outcome {
         [] => None,
         outcome => Some(postcard::from_bytes(outcome).map_err(Unsealed::Unfit)?),
     };
-    Ok((state, feedback, outcome))
+    Ok((state, seen, feedback, outcome))
 }
+
+/// A version's state, the paths its page held (#766), its feedback and its outcome.
+type Opened<S> = (S, Seen, Feedback, Option<Outcome>);
 
 /// The event URLs of a page: its URL with the component's path and the event, `/counter?e=increment.click`. The
 /// state token goes in the request's body (`bails-state`), so it is not repeated in every URL of the page.
@@ -2015,15 +2076,18 @@ mod tests {
     fn a_version_of_every_format_reads_and_is_written_again_as_it_was() {
         let cart: Cart = (7, vec!["pears".into(), "figs".into()]);
         let went = Outcome::Went("/orders/7".into());
+        let seen = Seen(vec![3, 1 << 40]);
         for format in 1..=PAGE_STATE_FORMAT {
-            let written = seal_state(format, "/cart/{id}", &cart, (&feedback(), Some(&went)), 1024).unwrap();
+            let written = seal_state(format, "/cart/{id}", (&cart, &seen), (&feedback(), Some(&went)), 1024).unwrap();
             let kept = crate::fixtures::kept(&format!("page-state-{format}.bin"), &written);
 
             assert_eq!(kept[0], format);
-            let (state, read, outcome) = unseal::<Cart>("/cart/{id}", &kept).unwrap();
+            let (state, read_seen, read, outcome) = unseal::<Cart>("/cart/{id}", &kept).unwrap();
+            // Format 1 keeps no paths (#766).
+            let seen = if format == 1 { Seen::default() } else { seen.clone() };
             assert_eq!(
-                (state, read, outcome),
-                (cart.clone(), feedback(), Some(Outcome::Went("/orders/7".into())))
+                (state, read_seen, read, outcome),
+                (cart.clone(), seen, feedback(), Some(Outcome::Went("/orders/7".into())))
             );
             assert_eq!(&written[..], kept, "format {format}: a change to it needs a new format");
         }
@@ -2041,17 +2105,38 @@ mod tests {
         );
         assert_eq!(left.left_for_answer("other").count(), 0);
 
-        let written = seal_state(PAGE_STATE_FORMAT, "/cart/{id}", &cart, (&left, None), 1024).unwrap();
-        let plain = seal_state(PAGE_STATE_FORMAT, "/cart/{id}", &cart, (&feedback(), None), 1024).unwrap();
+        let written = seal_state(
+            PAGE_STATE_FORMAT,
+            "/cart/{id}",
+            (&cart, &Seen::default()),
+            (&left, None),
+            1024,
+        )
+        .unwrap();
+        let plain = seal_state(
+            PAGE_STATE_FORMAT,
+            "/cart/{id}",
+            (&cart, &Seen::default()),
+            (&feedback(), None),
+            1024,
+        )
+        .unwrap();
         assert_eq!(written, plain);
-        let (_, read, _) = unseal::<Cart>("/cart/{id}", &written).unwrap();
+        let (_, _, read, _) = unseal::<Cart>("/cart/{id}", &written).unwrap();
         assert_eq!(read.left_for_answer("note").count(), 0);
         assert_eq!(read, feedback());
     }
 
     #[test]
     fn a_version_of_a_newer_format_is_not_read() {
-        let sealed = seal_state(PAGE_STATE_FORMAT, "/cart", &(1u32,), (&Feedback::new(), None), 64).unwrap();
+        let sealed = seal_state(
+            PAGE_STATE_FORMAT,
+            "/cart",
+            (&(1u32,), &Seen::default()),
+            (&Feedback::new(), None),
+            64,
+        )
+        .unwrap();
         let mut newer = sealed.to_vec();
         newer[0] = PAGE_STATE_FORMAT + 1;
 
@@ -2074,11 +2159,25 @@ mod tests {
     #[test]
     fn a_failed_version_and_whether_the_state_changed_read_past_the_format() {
         let feedback = Feedback::new();
-        let sealed = seal_state(PAGE_STATE_FORMAT, "/cart", &(1u32,), (&feedback, None), 64).unwrap();
-        let other = seal_state(PAGE_STATE_FORMAT, "/cart", &(2u32,), (&feedback, None), 64).unwrap();
+        let sealed = seal_state(
+            PAGE_STATE_FORMAT,
+            "/cart",
+            (&(1u32,), &Seen::default()),
+            (&feedback, None),
+            64,
+        )
+        .unwrap();
+        let other = seal_state(
+            PAGE_STATE_FORMAT,
+            "/cart",
+            (&(2u32,), &Seen::default()),
+            (&feedback, None),
+            64,
+        )
+        .unwrap();
 
         let failed = failed(&sealed).unwrap();
-        let (state, _, outcome) = unseal::<(u32,)>("/cart", &failed).unwrap();
+        let (state, _, _, outcome) = unseal::<(u32,)>("/cart", &failed).unwrap();
         assert_eq!((state, outcome), ((1,), Some(Outcome::Failed)));
         assert!(!changed(
             &sealed,

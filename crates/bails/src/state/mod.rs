@@ -450,7 +450,9 @@ pub trait StateStore: Send + Sync {
 /// this version of Bails reads has expired for it. See [rolling deploys](crate::session#rolling-deploys).
 ///
 /// - 1: the page's route, its state, its feedback, and what the event that made it did besides (#176), when it did.
-pub const PAGE_STATE_FORMAT: u8 = 1;
+/// - 2: as 1, with the hashed paths of the components the page held so far after its state (#766), so a component
+///   that comes back is readded, not initialized again.
+pub const PAGE_STATE_FORMAT: u8 = 2;
 
 /// Encodes a page's state for a [`StateStore`], with `postcard`; an error when it is larger than `limit` bytes.
 pub fn encode<T: Serialize + ?Sized>(state: &T, limit: usize) -> Result<Bytes> {

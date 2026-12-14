@@ -78,6 +78,23 @@ pub trait Component<S>: Send + Sync {
         let _ = (state, loads);
     }
 
+    /// Whether it has [`presence`](Self::presence) hooks (#766): only such components are tracked from version to
+    /// version, so a list of many rows that hear nothing costs nothing. A component that overrides `presence` says
+    /// `true`.
+    fn hears_presence(&self) -> bool {
+        false
+    }
+
+    /// The component was initialized, removed or readded (#766): see [`hooks`](crate::hooks).
+    fn presence(&self, state: &S, presence: crate::hooks::Presence, cx: &mut crate::hooks::HookContext<'_>) {
+        let _ = (state, presence, cx);
+    }
+
+    /// Runs before and after the component renders, while it is visible (#766).
+    fn rendering(&self, state: &S, stage: crate::hooks::Stage, cx: &mut RenderContext<'_>) {
+        let _ = (state, stage, cx);
+    }
+
     /// Whether the component, while invisible, renders a placeholder with its id, so an Ajax update can show it later
     /// (#10).
     fn placeholder(&self) -> bool {
@@ -447,6 +464,18 @@ where
         self.inner.loaders(state, loads);
     }
 
+    fn hears_presence(&self) -> bool {
+        self.inner.hears_presence()
+    }
+
+    fn presence(&self, state: &S, presence: crate::hooks::Presence, cx: &mut crate::hooks::HookContext<'_>) {
+        self.inner.presence(state, presence, cx);
+    }
+
+    fn rendering(&self, state: &S, stage: crate::hooks::Stage, cx: &mut crate::RenderContext<'_>) {
+        self.inner.rendering(state, stage, cx);
+    }
+
     fn placeholder(&self) -> bool {
         self.inner.placeholder()
     }
@@ -550,6 +579,18 @@ impl<S> Component<S> for Box<dyn Component<S> + '_> {
 
     fn loaders(&self, state: &S, loads: &mut crate::load::Loads<'_>) {
         (**self).loaders(state, loads);
+    }
+
+    fn hears_presence(&self) -> bool {
+        (**self).hears_presence()
+    }
+
+    fn presence(&self, state: &S, presence: crate::hooks::Presence, cx: &mut crate::hooks::HookContext<'_>) {
+        (**self).presence(state, presence, cx);
+    }
+
+    fn rendering(&self, state: &S, stage: crate::hooks::Stage, cx: &mut crate::RenderContext<'_>) {
+        (**self).rendering(state, stage, cx);
     }
 
     fn placeholder(&self) -> bool {
@@ -1249,10 +1290,14 @@ impl<'r> RenderContext<'r> {
             return Ok(());
         }
         self.enabled = self.enabled && configured.is_enabled();
+        root.rendering(state, crate::hooks::Stage::Before, self);
         root.head(state, &mut self.head)?;
         let around = self.given.len();
         root.provide(state, &mut Given::new(&mut self.given, 0));
         let rendered = root.render(Markup::empty(), state, self);
+        if rendered.is_ok() {
+            root.rendering(state, crate::hooks::Stage::After, self);
+        }
         self.given.truncate(around);
         rendered?;
         // A start tag a component listener changed outside any component's render (#181).
@@ -1658,6 +1703,7 @@ impl<'r> RenderContext<'r> {
             // What it gives holds while it renders (#287); nothing is kept when it gives nothing.
             let around = self.given.len();
             component.provide(state, &mut Given::new(&mut self.given, self.path.depth()));
+            component.rendering(state, crate::hooks::Stage::Before, self);
             let result = if self.components.is_empty() {
                 component
                     .head(state, &mut self.head)
@@ -1665,6 +1711,9 @@ impl<'r> RenderContext<'r> {
             } else {
                 self.render_heard(component, markup, state)
             };
+            if result.is_ok() {
+                component.rendering(state, crate::hooks::Stage::After, self);
+            }
             self.given.truncate(around);
             self.enabled = enabled;
             let late = self.late_id.get();

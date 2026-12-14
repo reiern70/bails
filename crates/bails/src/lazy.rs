@@ -177,6 +177,14 @@ impl<S, C: Component<S>> Component<S> for LazyPanel<C> {
         }
     }
 
+    fn hears_presence(&self) -> bool {
+        self.inner.hears_presence()
+    }
+
+    fn presence(&self, state: &S, presence: crate::hooks::Presence, cx: &mut crate::hooks::HookContext<'_>) {
+        self.inner.presence(state, presence, cx);
+    }
+
     fn placeholder(&self) -> bool {
         self.inner.placeholder()
     }

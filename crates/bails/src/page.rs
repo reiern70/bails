@@ -393,6 +393,18 @@ impl<S, D, C: Component<S>> Component<Loaded<S, D>> for InState<C> {
         self.0.loaders(&page.state, loads);
     }
 
+    fn hears_presence(&self) -> bool {
+        self.0.hears_presence()
+    }
+
+    fn presence(&self, page: &Loaded<S, D>, presence: crate::hooks::Presence, cx: &mut crate::hooks::HookContext<'_>) {
+        self.0.presence(&page.state, presence, cx);
+    }
+
+    fn rendering(&self, page: &Loaded<S, D>, stage: crate::hooks::Stage, cx: &mut crate::RenderContext<'_>) {
+        self.0.rendering(&page.state, stage, cx);
+    }
+
     fn placeholder(&self) -> bool {
         self.0.placeholder()
     }
@@ -569,6 +581,18 @@ impl<S> Component<S> for Held<'_, S> {
 
     fn loaders(&self, state: &S, loads: &mut crate::load::Loads<'_>) {
         self.0.component().loaders(state, loads);
+    }
+
+    fn hears_presence(&self) -> bool {
+        self.0.component().hears_presence()
+    }
+
+    fn presence(&self, state: &S, presence: crate::hooks::Presence, cx: &mut crate::hooks::HookContext<'_>) {
+        self.0.component().presence(state, presence, cx);
+    }
+
+    fn rendering(&self, state: &S, stage: crate::hooks::Stage, cx: &mut crate::RenderContext<'_>) {
+        self.0.component().rendering(state, stage, cx);
     }
 
     fn placeholder(&self) -> bool {

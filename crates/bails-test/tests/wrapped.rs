@@ -44,6 +44,18 @@ impl<C: Component<Note>> Component<Note> for Around<C> {
         self.0.configure(state, configure);
     }
 
+    fn hears_presence(&self) -> bool {
+        self.0.hears_presence()
+    }
+
+    fn presence(&self, state: &Note, presence: bails::hooks::Presence, cx: &mut bails::hooks::HookContext<'_>) {
+        self.0.presence(state, presence, cx);
+    }
+
+    fn rendering(&self, state: &Note, stage: bails::hooks::Stage, cx: &mut bails::RenderContext<'_>) {
+        self.0.rendering(state, stage, cx);
+    }
+
     fn child<'a>(&'a self, markup: &'a Markup, state: &Note, id: &str) -> Option<Child<'a, Note>> {
         self.0.child(markup, state, id)
     }

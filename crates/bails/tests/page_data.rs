@@ -393,8 +393,8 @@ async fn the_stored_state_does_not_grow_with_the_data() {
     let db = Db::default();
     db.put(42, "Ana", 1);
     db.put(43, "Luis", 5000);
-    // 32 bytes, and the format's (#233).
-    let (mut tester, states) = tester(&db, 33);
+    // 32 bytes, the format's (#233) and the empty list of the components that hear their presence (#766).
+    let (mut tester, states) = tester(&db, 34);
 
     tester.start::<CustomerPage>(customer(42)).await;
     tester.assert_status(StatusCode::OK);
@@ -412,7 +412,7 @@ async fn the_stored_state_does_not_grow_with_the_data() {
 
     tester.click("mark").await;
     tester.assert_text("seen", "5000");
-    assert!(states.saved().iter().all(|state| state.len() <= 33));
+    assert!(states.saved().iter().all(|state| state.len() <= 34));
 }
 
 #[tokio::test]
