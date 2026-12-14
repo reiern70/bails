@@ -122,7 +122,7 @@ const fn coming(id: &'static str, category: Category, issue: u32) -> Demo {
 }
 
 /// Every demo, in order.
-pub const DEMOS: [Demo; 41] = [
+pub const DEMOS: [Demo; 42] = [
     scripted("address-book", Category::Examples, "/address-book", "address_book.rs"),
     shown("json-grid", Category::Data, "/dynamic-data-table", "json_grid.rs"),
     shown("bean-grid", Category::Data, "/bean-dynamic-data-table", "bean_grid.rs"),
@@ -171,6 +171,7 @@ pub const DEMOS: [Demo; 41] = [
     scripted("split-panel", Category::Layout, "/split-panel", "split_panel.rs"),
     scripted("resizable", Category::Layout, "/resizable", "resizable.rs"),
     shown("tabs", Category::Layout, "/tabs", "tabs.rs"),
+    shown("lazy-panel", Category::Layout, "/lazy-panel", "lazy_panel.rs"),
     shown("menus", Category::Layout, "/menus", "menus.rs"),
     scripted("breadcrumbs", Category::Layout, "/breadcrumbs", "breadcrumbs.rs"),
     shown("modal-dialog", Category::Layout, "/modal-dialog", "modal_dialog.rs"),
@@ -240,6 +241,7 @@ impl Demo {
             "rich-text-editor" => 3,
             "desktop" => 5,
             "tabs" => 3,
+            "lazy-panel" => 2,
             "menus" => 3,
             "wizard" => 3,
             "downloads" => 4,

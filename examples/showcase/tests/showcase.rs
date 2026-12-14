@@ -18,11 +18,11 @@ use http_body_util::BodyExt;
 use showcase::catalog::{Category, DEMOS, Demo, Status};
 use showcase::{
     AddressBookPage, AutocompletePage, BeanGridPage, CodeEditorPage, DatePickerPage, DesktopPage, DoubleSubmitPage,
-    DownloadsPage, DropdownPage, FormsPage, HomePage, JsonGridPage, JsonListPage, LANGUAGES, LabelsPage, LinksPage,
-    ListsPage, LooksPage, LooksParams, MasterDetailPage, MenusPage, ModalDialogPage, NotificationsPage, PalettePage,
-    PanelsPage, PartialUpdatesPage, Place, ResizablePage, ResumableUploadPage, RichTextEditorPage, ScrollbarPage,
-    SplitPanelPage, TabsPage, ThemeEditorPage, TreeGridPage, UploadPage, ValidationPage, WizardPage, app,
-    app_keeping_uploads, texts,
+    DownloadsPage, DropdownPage, FormsPage, HomePage, JsonGridPage, JsonListPage, LANGUAGES, LabelsPage, LazyPanelPage,
+    LinksPage, ListsPage, LooksPage, LooksParams, MasterDetailPage, MenusPage, ModalDialogPage, NotificationsPage,
+    PalettePage, PanelsPage, PartialUpdatesPage, Place, ResizablePage, ResumableUploadPage, RichTextEditorPage,
+    ScrollbarPage, SplitPanelPage, TabsPage, ThemeEditorPage, TreeGridPage, UploadPage, ValidationPage, WizardPage,
+    app, app_keeping_uploads, texts,
 };
 use site_bar::COOKIE;
 use tower_service::Service;
@@ -118,7 +118,7 @@ fn the_texts_are_complete() {
 fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
     let ids: Vec<&str> = DEMOS.iter().map(|demo| demo.id).collect();
     assert_eq!(
-        ids[..34],
+        ids[..35],
         [
             "address-book",
             "json-grid",
@@ -148,6 +148,7 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
             "split-panel",
             "resizable",
             "tabs",
+            "lazy-panel",
             "menus",
             "breadcrumbs",
             "modal-dialog",
@@ -156,7 +157,7 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
             "looks",
         ]
     );
-    assert!(DEMOS[34..].iter().all(|demo| demo.category == Category::Basics));
+    assert!(DEMOS[35..].iter().all(|demo| demo.category == Category::Basics));
     let shown: Vec<&str> = Demo::shown().map(|demo| demo.id).collect();
     assert_eq!(
         shown,
@@ -184,6 +185,7 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
             "split-panel",
             "resizable",
             "tabs",
+            "lazy-panel",
             "menus",
             "breadcrumbs",
             "modal-dialog",
@@ -229,7 +231,7 @@ async fn the_home_page_lists_every_demo_by_category() {
         }
     }
     tester
-        .assert_text("demo_count", "36")
+        .assert_text("demo_count", "37")
         .assert_text("look_count", "4")
         .assert_text("theme_count", "12")
         .assert_contains("<span class=\"index__name\">Dropdown</span></a>")
@@ -6322,4 +6324,68 @@ async fn the_split_panels_keep_the_files_in_the_session_and_switch_the_settings_
         "{settings}"
     );
     tester.assert_attribute("switches:vertical", "aria-pressed", "true");
+}
+
+/// The URL a lazy panel's placeholder at `path` loads its content from.
+fn lazy_url(tester: &Tester, path: &str) -> String {
+    let panel = tester.element(path).expect("the lazy panel");
+    assert_eq!(panel.attribute("aria-busy"), Some("true"), "{path}");
+    panel
+        .attribute(bails::lazy::LAZY_ATTRIBUTE)
+        .expect("the URL of its content")
+        .to_owned()
+}
+
+/// The HTML of the content a lazy panel's placeholder at `path` loads, or the status of a failed load.
+async fn lazy_content(tester: &mut Tester, path: &str) -> std::result::Result<String, StatusCode> {
+    let url = lazy_url(tester, path);
+    tester.set_header(http::header::HeaderName::from_static("bails-ajax"), "1");
+    let loaded = tester.fetch_url(url).await;
+    if loaded.status() != StatusCode::OK {
+        return Err(loaded.status());
+    }
+    let answer: serde_json::Value = loaded.json();
+    Ok(answer["updates"][0]["html"].as_str().expect("the content").to_owned())
+}
+
+#[tokio::test]
+async fn the_lazy_panels_load_after_the_page_one_fails_and_one_in_a_tab_loads_when_chosen() {
+    let mut tester = showcase();
+    tester.set_header(ACCEPT_LANGUAGE, "es");
+    tester.start::<LazyPanelPage>(Default::default()).await;
+    tester
+        .assert_contains("<title>Panel de carga diferida · Antilia Widgets</title>")
+        .assert_contains("Cargando el informe…")
+        .assert_contains("Cargando el archivo…")
+        .assert_attribute("archive", bails::lazy::LAZY_SPINNER_ATTRIBUTE, "dots")
+        .assert_attribute(
+            "archive",
+            bails::lazy::LAZY_FAILURE_ATTRIBUTE,
+            "No se pudo cargar el archivo.",
+        )
+        .assert_attribute("archive", bails::lazy::LAZY_RETRY_ATTRIBUTE, "Intentar de nuevo");
+    assert!(
+        !tester.html().contains("pedidos este mes"),
+        "the report waits for its load"
+    );
+    assert!(
+        tester.element("tabs:history:loaded").is_none(),
+        "the history waits for its tab"
+    );
+
+    let report = lazy_content(&mut tester, "report").await.expect("the report loads");
+    assert!(report.contains("pedidos este mes, cargados a las"), "{report}");
+    assert!(!report.contains("bails-lazy"), "{report}");
+    assert!(lazy_content(&mut tester, "archive").await.is_err(), "the archive fails");
+
+    tester.click("again").await;
+    tester.assert_updated("report");
+    lazy_url(&tester, "report");
+
+    tester.get("/lazy-panel?tab=history").await;
+    tester.assert_attribute("tabs:history:loaded", bails::lazy::LAZY_SPINNER_ATTRIBUTE, "bar");
+    let history = lazy_content(&mut tester, "tabs:history:loaded")
+        .await
+        .expect("the history loads");
+    assert!(history.contains("El historial, cargado a las"), "{history}");
 }

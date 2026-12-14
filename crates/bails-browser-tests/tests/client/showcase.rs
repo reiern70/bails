@@ -4235,3 +4235,123 @@ async fn the_bean_grids_column_dragged_wider_keeps_its_width_while_a_repaint_sen
     assert!(resize.is_some(), "the new widths went to the server");
     assert!(browser.take_violations().is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_lazy_panels_load_after_the_page_one_fails_and_one_in_a_tab_loads_when_chosen() {
+    let (_server, browser, tab) = page("/lazy-panel").await;
+    let busy = |path: &str| {
+        format!(
+            "(() => {{ const panel = byPath('{path}'); const veil = panel?.querySelector('.bails-lazy-veil'); \
+             return panel?.getAttribute('aria-busy') === 'true' && veil != null && veil.offsetWidth > 0 \
+             && getComputedStyle(veil).position === 'absolute' \
+             && panel.querySelector('[role=status]') !== null; }})()"
+        )
+    };
+
+    // The page shows at once, the report and the archive behind their veils.
+    assert!(
+        tab.eval::<bool>(&busy("report")).await,
+        "the report loads behind its veil"
+    );
+    assert_eq!(
+        tab.eval::<u32>("byPath('archive').querySelectorAll('.bails-lazy-spinner > span').length")
+            .await,
+        3,
+        "the archive's dots"
+    );
+    let local: bool = tab
+        .eval(
+            "['report', 'archive'].every((path) => { const panel = byPath(path); \
+             const veil = panel.querySelector('.bails-lazy-veil'); \
+             return veil.offsetWidth === panel.clientWidth && veil.offsetHeight === panel.clientHeight; }) \
+             && document.querySelectorAll('.bails-lazy-veil').length === 2",
+        )
+        .await;
+    assert!(local, "each panel is blocked by a veil of its own, over it alone");
+    // The two load together: the archive fails after three seconds while the report, four, still loads, and the
+    // report is in well before the seven seconds of one load after the other.
+    tab.wait_for("byPath('archive').querySelector('[role=alert]')?.textContent === 'The archive could not be loaded.'")
+        .await;
+    assert!(tab.eval::<bool>(&busy("report")).await, "the report still loads");
+    tab.wait_for("byPath('report').textContent.includes('orders this month, loaded at')")
+        .await;
+    let report_end: f64 = tab
+        .eval(
+            "performance.getEntriesByType('resource').find((entry) => entry.name.includes('report.bails-lazy')) \
+             .responseEnd",
+        )
+        .await;
+    assert!(
+        report_end < 6000.0,
+        "the report and the archive load in parallel: {report_end} ms"
+    );
+
+    // The archive fails again when tried again; the report loads again when asked.
+    tab.click(&format!("{} .bails-lazy-retry", by_path("archive"))).await;
+    tab.wait_for(&busy("archive")).await;
+    tab.wait_for("byPath('archive').querySelector('[role=alert]')?.textContent === 'The archive could not be loaded.'")
+        .await;
+    tab.click(&by_path("again")).await;
+    tab.wait_for(&busy("report")).await;
+    tab.wait_for("byPath('report').textContent.includes('orders this month, loaded at')")
+        .await;
+
+    // The history loads when its tab is chosen, behind a bar.
+    tab.click("[data-tab=\"history\"] > [role=\"tab\"]").await;
+    tab.wait_for("byPath('tabs:history:loaded')?.textContent.startsWith('The history, loaded at') === true")
+        .await;
+    tab.wait_for("location.search.includes('tab=history')").await;
+
+    // In a light theme and in the dark one, the report loading and the archive failed; each saved as a picture.
+    let pictures = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("lazy-panel");
+    std::fs::create_dir_all(&pictures).expect("a folder for the pictures");
+    for (theme, choice, class) in [("light", "Default", "default"), ("dark", "Dark", "dark")] {
+        choose(&tab, "theme", choice).await;
+        tab.wait_for(&format!(
+            "document.documentElement.classList.contains('antilia-theme-{class}')"
+        ))
+        .await;
+        started(&tab).await;
+        tab.wait_for("byPath('archive').querySelector('[role=alert]') !== null")
+            .await;
+        tab.wait_for(&format!("{IDLE} && !{}", busy("tabs:history:loaded")))
+            .await;
+        let metrics = |height: i64, scale: f64| SetDeviceMetricsOverrideParams::new(1024, height, scale, false);
+        tab.page()
+            .execute(metrics(768, 1.0))
+            .await
+            .expect("the page 1024 px wide");
+        let height: i64 = tab.eval("document.documentElement.scrollHeight").await;
+        tab.page()
+            .execute(metrics(height, 2.0))
+            .await
+            .expect("the page as high as it is");
+        // Rendered again while its load is on its way, the placeholder would wait unstyled (#801).
+        tab.wait_for("byPath('report').textContent.includes('orders this month, loaded at')")
+            .await;
+        tab.click(&by_path("again")).await;
+        tab.wait_for(&format!(
+            "{} && byPath('report').dataset.bailsLazyStyled === '1'",
+            busy("report")
+        ))
+        .await;
+        let picture = tab
+            .page()
+            .screenshot(ScreenshotParams::builder().build())
+            .await
+            .expect("a picture of the page");
+        std::fs::write(pictures.join(format!("lazy-panel-{theme}.png")), picture).expect("the picture saved");
+        assert!(
+            tab.eval::<bool>(&busy("report")).await,
+            "the picture shows the report loading"
+        );
+        tab.page()
+            .execute(ClearDeviceMetricsOverrideParams::default())
+            .await
+            .expect("the page as the window is");
+        tab.wait_for("byPath('report').textContent.includes('orders this month, loaded at')")
+            .await;
+    }
+    assert!(browser.take_violations().is_empty());
+}
