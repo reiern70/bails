@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html>
+<body>
+<bails:extend layout="demo.html">
+<div class="progress-demo">
+<h3><bails:message key="progress-known">Known progress</bails:message></h3>
+<div bails:id="bar"></div>
+<p><a href="#" bails:id="toggle"><span bails:id="toggle_text">Start</span></a> | <a href="#" bails:id="reset"><bails:message key="progress-reset">Reset</bails:message></a></p>
+<h3><bails:message key="progress-still">The same, still, for a figure</bails:message></h3>
+<div bails:id="still"></div>
+<h3><bails:message key="progress-finished">Finished</bails:message></h3>
+<div bails:id="finished"></div>
+<h3><bails:message key="progress-unknown">Unknown progress</bails:message></h3>
+<div bails:id="unknown"></div>
+</div>
+</bails:extend>
+</body>
+</html>

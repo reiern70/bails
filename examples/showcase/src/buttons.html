@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head>
+<link rel="stylesheet" bails:asset="css/ButtonsPage.css">
+</bails:head>
+</head>
+<body>
+<bails:extend layout="demo.html">
+<div class="buttons-demo">
+<form bails:id="options" class="buttons-demo__options">
+<label><bails:message key="buttons-icons">Icons</bails:message> <select bails:id="icons"></select></label>
+</form>
+<p class="buttons-demo__clicked" role="status" bails:id="clicked">Click a button.</p>
+<div class="buttons-demo__scroll" bails:id="matrix">
+<table class="buttons-demo__matrix">
+<thead>
+<tr>
+<th scope="col"><bails:message key="buttons-variant">Variant</bails:message></th>
+<th scope="col" bails:id="sizes"><span bails:id="size">Small</span></th>
+</tr>
+</thead>
+<tbody>
+<tr bails:id="variants">
+<th scope="row" bails:id="variant">Primary</th>
+<td bails:id="cells">
+<div class="ant-button-bar">
+<button bails:id="text">Save</button>
+<button bails:id="icon_text">Save</button>
+<button bails:id="icon">Save</button>
+</div>
+</td>
+</tr>
+</tbody>
+</table>
+</div>
+<h3><bails:message key="buttons-disabled">Disabled</bails:message></h3>
+<div class="ant-button-bar" bails:id="disabled"><bails:container bails:id="each"><button bails:id="button">Save</button></bails:container></div>
+<h3><bails:message key="buttons-as-link">A link drawn as a button</bails:message></h3>
+<p><a href="#buttons-as-links" id="buttons-as-links" bails:id="link">Read more</a></p>
+<div bails:id="font_awesome"></div>
+</div>
+</bails:extend>
+</body>
+</html>

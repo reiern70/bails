@@ -17,12 +17,12 @@ use http::{Method, Request};
 use http_body_util::BodyExt;
 use showcase::catalog::{Category, DEMOS, Demo, Status};
 use showcase::{
-    AddressBookPage, AutocompletePage, BeanGridPage, CodeEditorPage, DatePickerPage, DesktopPage, DoubleSubmitPage,
-    DownloadsPage, DropdownPage, FormsPage, HomePage, JsonGridPage, JsonListPage, LANGUAGES, LabelsPage, LazyPanelPage,
-    LinksPage, ListsPage, LooksPage, LooksParams, MasterDetailPage, MenusPage, ModalDialogPage, NotificationsPage,
-    PalettePage, PanelsPage, PartialUpdatesPage, Place, ResizablePage, ResumableUploadPage, RichTextEditorPage,
-    ScrollbarPage, SplitPanelPage, TabsPage, ThemeEditorPage, TreeGridPage, TreePage, UploadPage, ValidationPage,
-    WizardPage, app, app_keeping_uploads, texts,
+    AddressBookPage, AutocompletePage, BeanGridPage, ButtonsPage, CodeEditorPage, DatePickerPage, DesktopPage,
+    DoubleSubmitPage, DownloadsPage, DropdownPage, FormsPage, HomePage, JsonGridPage, JsonListPage, LANGUAGES,
+    LabelsPage, LazyPanelPage, LinksPage, ListsPage, LooksPage, LooksParams, MasterDetailPage, MenusPage,
+    ModalDialogPage, NotificationsPage, PalettePage, PanelsPage, PartialUpdatesPage, Place, PopoversPage,
+    ProgressBarPage, ResizablePage, ResumableUploadPage, RichTextEditorPage, ScrollbarPage, SplitPanelPage, TabsPage,
+    ThemeEditorPage, TreeGridPage, TreePage, UploadPage, ValidationPage, WizardPage, app, app_keeping_uploads, texts,
 };
 use site_bar::COOKIE;
 use tower_service::Service;
@@ -170,11 +170,14 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
             "tree",
             "tree-grid",
             "master-detail",
+            "progress-bar",
             "notifications",
+            "popovers",
             "dropdown",
             "autocomplete",
             "palette",
             "date-picker",
+            "buttons",
             "downloads",
             "upload",
             "resumable-upload",
@@ -232,7 +235,7 @@ async fn the_home_page_lists_every_demo_by_category() {
         }
     }
     tester
-        .assert_text("demo_count", "38")
+        .assert_text("demo_count", "41")
         .assert_text("look_count", "4")
         .assert_text("theme_count", "12")
         .assert_contains("<span class=\"index__name\">Dropdown</span></a>")
@@ -261,12 +264,12 @@ async fn the_details_of_a_demo_open_in_a_dialog() {
         .assert_contains("Dropdown and MultiDropdown of antilia-widgets are drop-downs")
         .assert_contains("href=\"/dropdown\"");
 
-    tester.click("categories:forms:demos:buttons:details_open").await;
+    tester.click("categories:forms:demos:ckeditor:details_open").await;
     tester
-        .assert_text("details:details_title", "Buttons")
+        .assert_text("details:details_title", "CKEditor 5")
         .assert_text("details:details_badge", "Coming: its issue tells how far it is")
-        .assert_contains("See issue #404 &rarr;")
-        .assert_contains("href=\"https://github.com/reiern70/bails/issues/404\"");
+        .assert_contains("See issue #423 &rarr;")
+        .assert_contains("href=\"https://github.com/reiern70/bails/issues/423\"");
 }
 
 #[tokio::test]
@@ -283,12 +286,12 @@ async fn what_runs_where_opens_from_the_home_page_and_the_footer() {
             .assert_text("runs_where:support:dropdown:bails", "Yes")
             .assert_text("runs_where:support:dropdown:without_javascript", "Yes")
             .assert_attribute("runs_where:support:dropdown:bails", "class", "support support--yes")
-            .assert_text("runs_where:support:progress-bar:bails", "Coming")
-            .assert_attribute("runs_where:support:progress-bar:bails", "class", "support support--no")
+            .assert_text("runs_where:support:ckeditor:bails", "Coming")
+            .assert_attribute("runs_where:support:ckeditor:bails", "class", "support support--no")
             .assert_attribute(
-                "runs_where:support:progress-bar:link",
+                "runs_where:support:ckeditor:link",
                 "href",
-                "https://github.com/reiern70/bails/issues/401",
+                "https://github.com/reiern70/bails/issues/423",
             );
     }
 }
@@ -446,8 +449,8 @@ async fn a_demo_links_its_neighbours_and_its_code_and_tells_what_it_is_about() {
             "href",
             "https://github.com/reiern70/bails/blob/main/examples/showcase/src/dropdown.rs",
         )
-        .assert_attribute("previous", "href", "/notifications")
-        .assert_text("previous", "‹ Notifications");
+        .assert_attribute("previous", "href", "/popovers")
+        .assert_text("previous", "‹ Popovers");
 
     tester.click("about_open").await;
     tester
@@ -459,13 +462,13 @@ async fn a_demo_links_its_neighbours_and_its_code_and_tells_what_it_is_about() {
     tester
         .assert_attribute("previous", "href", "/palette")
         .assert_text("previous", "‹ Palette")
-        .assert_attribute("next", "href", "/downloads")
-        .assert_text("next", "Downloads ›");
+        .assert_attribute("next", "href", "/buttons")
+        .assert_text("next", "Buttons ›");
 
     let tester = toasts().await;
     tester
-        .assert_attribute("previous", "href", "/master-detail")
-        .assert_text("previous", "‹ Master and Detail");
+        .assert_attribute("previous", "href", "/progress-bar")
+        .assert_text("previous", "‹ Progress Bar");
     let tester = team().await;
     tester
         .assert_attribute("next", "href", "/desktop")
@@ -6486,6 +6489,241 @@ async fn the_split_panels_keep_the_files_in_the_session_and_switch_the_settings_
         "{settings}"
     );
     tester.assert_attribute("switches:vertical", "aria-pressed", "true");
+}
+
+#[tokio::test]
+async fn the_buttons_come_in_every_variant_and_size_and_tell_which_was_clicked() {
+    let mut tester = showcase();
+    tester.start::<ButtonsPage>(()).await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_text("clicked", "Click a button.")
+        .assert_text("matrix:sizes:large:size", "Large")
+        .assert_text("matrix:variants:ghost:variant", "Ghost")
+        .assert_text("matrix:variants:primary:cells:small:text", "Save")
+        .assert_attribute(
+            "matrix:variants:danger:cells:large:icon",
+            "class",
+            "ant-button ant-button--danger ant-button--large ant-button--icon-only",
+        )
+        .assert_attribute("matrix:variants:danger:cells:large:icon", "aria-label", "Delete")
+        .assert_attribute("matrix:variants:danger:cells:large:icon", "title", "Delete")
+        .assert_attribute("disabled:each:secondary:button", "disabled", "disabled")
+        .assert_attribute("link", "href", "#buttons-as-links")
+        .assert_text("link", "Read more");
+    let svg = tester
+        .element("matrix:variants:primary:cells:medium:icon_text")
+        .expect("a button with an icon and a text")
+        .html()
+        .to_owned();
+    assert!(svg.contains("<svg"), "{svg}");
+
+    tester.click("matrix:variants:danger:cells:large:icon").await;
+    tester
+        .assert_updated("clicked")
+        .assert_text("clicked", "Clicked: Danger · Large · Delete");
+
+    tester.fire_with("options:icons", "change", &[("icons", "font")]).await;
+    tester.assert_updated("matrix").assert_updated("disabled");
+    let font = tester
+        .element("matrix:variants:primary:cells:medium:icon_text")
+        .expect("a button with an icon and a text")
+        .html()
+        .to_owned();
+    assert!(
+        font.contains("fa-solid fa-floppy-disk") && !font.contains("<svg"),
+        "{font}"
+    );
+}
+
+#[tokio::test]
+async fn the_buttons_speak_the_language_asked() {
+    for (language, clicked, large) in [
+        ("de", "Klicken Sie eine Schaltfläche.", "Groß"),
+        ("es", "Pulse un botón.", "Grande"),
+        ("fr", "Cliquez sur un bouton.", "Grande"),
+    ] {
+        let mut tester = showcase();
+        tester.set_header(ACCEPT_LANGUAGE, language);
+        tester.start::<ButtonsPage>(()).await;
+        tester
+            .assert_text("clicked", clicked)
+            .assert_text("matrix:sizes:large:size", large);
+    }
+}
+
+#[tokio::test]
+async fn the_progress_bar_advances_by_the_pushes_it_gets_until_it_is_full() {
+    let mut tester = showcase();
+    tester.start::<ProgressBarPage>(()).await;
+    tester.assert_status(StatusCode::OK).assert_text("toggle", "Start");
+    assert!(
+        tester
+            .element("bar")
+            .is_some_and(|bar| bar.attribute("data-bails-push").is_some())
+    );
+    let bar = |tester: &Tester, path: &str| tester.element(path).expect("a bar").html().to_owned();
+    assert!(bar(&tester, "bar").contains(r#"value="0""#), "{}", bar(&tester, "bar"));
+    assert!(
+        bar(&tester, "finished").contains(r#"value="100""#),
+        "{}",
+        bar(&tester, "finished")
+    );
+    assert!(
+        !bar(&tester, "unknown").contains("value="),
+        "{}",
+        bar(&tester, "unknown")
+    );
+    assert!(bar(&tester, "still").contains("still"), "{}", bar(&tester, "still"));
+
+    // A push while the bar is not running, or of another run, is left alone.
+    tester
+        .fire_with("bar", "push", &[("topic", "progress-bar-tick"), ("data", "1")])
+        .await;
+    tester.assert_not_updated("bar");
+
+    tester.click("toggle").await;
+    tester.assert_updated("toggle").assert_text("toggle", "Pause");
+    tester
+        .fire_with("bar", "push", &[("topic", "progress-bar-tick"), ("data", "0")])
+        .await;
+    tester.assert_not_updated("bar");
+    for _ in 0..34 {
+        tester
+            .fire_with("bar", "push", &[("topic", "progress-bar-tick"), ("data", "1")])
+            .await;
+    }
+    assert!(
+        bar(&tester, "bar").contains(r#"value="100""#),
+        "{}",
+        bar(&tester, "bar")
+    );
+    assert!(
+        bar(&tester, "still").contains(r#"value="100""#),
+        "{}",
+        bar(&tester, "still")
+    );
+    tester.assert_text("toggle", "Start");
+
+    tester.click("reset").await;
+    tester.assert_updated("bar").assert_updated("still");
+    assert!(bar(&tester, "bar").contains(r#"value="0""#), "{}", bar(&tester, "bar"));
+}
+
+#[tokio::test]
+async fn the_progress_bar_speaks_the_language_asked() {
+    for (language, start, unknown) in [
+        ("de", "Starten", "Unbekannter Fortschritt"),
+        ("es", "Iniciar", "Progreso desconocido"),
+        ("fr", "Démarrer", "Progression inconnue"),
+    ] {
+        let mut tester = showcase();
+        tester.set_header(ACCEPT_LANGUAGE, language);
+        tester.start::<ProgressBarPage>(()).await;
+        tester.assert_text("toggle", start).assert_contains(unknown);
+    }
+}
+
+#[tokio::test]
+async fn a_popover_opens_at_the_button_clicked_in_the_design_and_variant_chosen() {
+    let mut tester = showcase();
+    tester.start::<PopoversPage>(()).await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_text("placements:top-left:button", "Top left")
+        .assert_text("placements:auto:button", "Auto")
+        .assert_attribute(
+            "placements:left-center:button",
+            "class",
+            "ant-button ant-button--secondary ant-button--small popovers-demo__place popovers-demo__place--left-center",
+        );
+    let placed = |tester: &Tester| tester.element("placed").expect("the popover").html().to_owned();
+    assert!(!placed(&tester).contains("data-trigger"), "{}", placed(&tester));
+
+    tester
+        .fire_with("controls:design", "change", &[("design", "neon")])
+        .await;
+    tester
+        .fire_with("controls:variant", "change", &[("variant", "warning")])
+        .await;
+    tester.click("placements:right-bottom:button").await;
+    tester.assert_updated("placed");
+    let html = placed(&tester);
+    for expected in [
+        r#"data-trigger="bails-placements:right-bottom:button""#,
+        r#"data-placement="right-bottom""#,
+        "Right bottom",
+        "Opened right bottom, in the design and the variant chosen above.",
+        "neon",
+        "warning",
+    ] {
+        assert!(html.contains(expected), "{expected}: {html}");
+    }
+
+    // The same button again closes it.
+    tester.click("placements:right-bottom:button").await;
+    assert!(!placed(&tester).contains("data-trigger"), "{}", placed(&tester));
+}
+
+#[tokio::test]
+async fn the_server_fills_its_popovers_and_renames_the_project_in_one() {
+    let mut tester = showcase();
+    tester.start::<PopoversPage>(()).await;
+    tester.assert_text("project", "Bails");
+
+    tester.click("ask").await;
+    tester
+        .assert_updated("status")
+        .assert_text("status:opened", "Once")
+        .assert_text("status:language", "en");
+    let status = tester.element("status").expect("the popover").html().to_owned();
+    assert!(status.contains(r#"data-trigger="bails-ask""#), "{status}");
+    tester.click("ask").await;
+    tester.click("ask").await;
+    tester.assert_text("status:opened", "2 times");
+
+    tester.click("rename_open").await;
+    tester
+        .assert_updated("rename")
+        .assert_value("rename:rename_form:name", "Bails");
+    tester
+        .form("rename:rename_form")
+        .fill("name", "  ")
+        .submit_with("save")
+        .await;
+    tester.assert_text("rename:rename_form:name_missing", "Give the project a name.");
+    tester
+        .form("rename:rename_form")
+        .fill("name", "<Rails>")
+        .submit_with("save")
+        .await;
+    tester
+        .assert_text("project", "<Rails>")
+        .assert_contains("&lt;Rails&gt;");
+    let rename = tester.element("rename").expect("the popover").html().to_owned();
+    assert!(!rename.contains("data-trigger"), "{rename}");
+
+    tester.click("fields:password:help_button").await;
+    tester.assert_updated("help");
+    let help = tester.element("help").expect("the popover").html().to_owned();
+    assert!(help.contains("At least 12 characters."), "{help}");
+    tester.assert_attribute("fields:password:help_button", "aria-label", "Help on Password");
+}
+
+#[tokio::test]
+async fn the_popovers_speak_the_language_asked() {
+    for (language, auto, ask) in [
+        ("de", "Automatisch", "Den Server fragen"),
+        ("es", "Automático", "Preguntar al servidor"),
+        ("fr", "Automatique", "Demander au serveur"),
+    ] {
+        let mut tester = showcase();
+        tester.set_header(ACCEPT_LANGUAGE, language);
+        tester.start::<PopoversPage>(()).await;
+        tester
+            .assert_text("placements:auto:button", auto)
+            .assert_text("ask", ask);
+    }
 }
 
 /// The URL a lazy panel's placeholder at `path` loads its content from.
