@@ -175,6 +175,7 @@ pub mod https;
 pub mod lazy;
 pub mod lifecycle;
 pub mod listener;
+pub mod load;
 pub mod markup;
 pub mod model;
 pub mod multipart;

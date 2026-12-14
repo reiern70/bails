@@ -499,6 +499,10 @@ impl<S> Component<S> for Attributed<'_, S> {
         self.inner.configure(state, configure);
     }
 
+    fn loaders(&self, state: &S, loads: &mut crate::load::Loads<'_>) {
+        self.inner.loaders(state, loads);
+    }
+
     fn head(&self, state: &S, head: &mut crate::Head<'_>) -> Result<()> {
         self.inner.head(state, head)
     }

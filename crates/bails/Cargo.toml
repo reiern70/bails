@@ -28,7 +28,7 @@ fluent-langneg.workspace = true
 fluent-syntax.workspace = true
 form_urlencoded.workspace = true
 # The `Stream` a streamed request body is (#178).
-futures-util.workspace = true
+futures-util = { workspace = true, features = ["alloc"] }
 getrandom.workspace = true
 hmac.workspace = true
 http.workspace = true

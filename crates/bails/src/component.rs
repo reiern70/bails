@@ -73,6 +73,11 @@ pub trait Component<S>: Send + Sync {
         let _ = (state, configure);
     }
 
+    /// Declares what it loads for the request, before the render, when it will render (#769).
+    fn loaders(&self, state: &S, loads: &mut crate::load::Loads<'_>) {
+        let _ = (state, loads);
+    }
+
     /// Whether the component, while invisible, renders a placeholder with its id, so an Ajax update can show it later
     /// (#10).
     fn placeholder(&self) -> bool {
@@ -438,6 +443,10 @@ where
         self.inner.configure(state, configure);
     }
 
+    fn loaders(&self, state: &S, loads: &mut crate::load::Loads<'_>) {
+        self.inner.loaders(state, loads);
+    }
+
     fn placeholder(&self) -> bool {
         self.inner.placeholder()
     }
@@ -537,6 +546,10 @@ impl<S> Component<S> for Box<dyn Component<S> + '_> {
 
     fn configure(&self, state: &S, configure: &mut crate::configure::Configure) {
         (**self).configure(state, configure);
+    }
+
+    fn loaders(&self, state: &S, loads: &mut crate::load::Loads<'_>) {
+        (**self).loaders(state, loads);
     }
 
     fn placeholder(&self) -> bool {

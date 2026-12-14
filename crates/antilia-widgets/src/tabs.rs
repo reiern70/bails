@@ -1473,6 +1473,10 @@ impl<S> Component<S> for Panel<'_, S> {
         self.inner.component().is_enabled(state)
     }
 
+    fn loaders(&self, state: &S, loads: &mut bails::load::Loads<'_>) {
+        self.inner.component().loaders(state, loads);
+    }
+
     fn configure(&self, state: &S, configure: &mut bails::configure::Configure) {
         self.inner.component().configure(state, configure);
     }

@@ -35,6 +35,7 @@ use crate::given::Given;
 use crate::head::WrittenHead;
 use crate::html_attributes::{self, HtmlAttributes, Value};
 use crate::lifecycle::{EventInfo, PageInfo, PageListener, PageStart, Rendered, ask_pages, tell_pages};
+use crate::load::Focus;
 use crate::push::{MARK_META, PUSH_ATTRIBUTE, Topic};
 use crate::request_body::Taken;
 use crate::resource::{Arrived, STATE_HEADER};
@@ -321,6 +322,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 &feedback,
                 &mark,
             )
+            .await
         })
     }
 
@@ -373,6 +375,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 &feedback,
                 &mark,
             )
+            .await
         })
     }
 
@@ -411,8 +414,8 @@ impl<P: DataPage> PageHandler for PageType<P> {
             tell::<P>(app, route, exchange, opened, &page.state, |listener, info| {
                 listener.loaded(info)
             });
-            crate::configure::forget();
-            let root = P::build(&page);
+            let targets = [target.clone()];
+            let root = built::<P>(&page, &PageContext::new(exchange, &app.routes), Focus::Paths(&targets)).await?;
             let segments: Vec<&str> = target.segments().collect();
             // An event refused here, for a target that is not there, is hidden or is disabled, spends nothing (#176).
             locate(root.as_ref(), Markup::empty(), &target, &segments, &page)?;
@@ -653,8 +656,8 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 listener.on_before_respond(&mut listened);
             }
             let wanted = listened.take_wanted()?;
-            crate::configure::forget();
-            let root = P::build(&page);
+            let updated: Vec<ComponentPath> = wanted.updates().cloned().collect();
+            let root = built::<P>(&page, &PageContext::new(exchange, &app.routes), Focus::Paths(&updated)).await?;
             let pushed = PushPage::of::<P>(route, &page.state)?;
             let urls = PageUrls::new(&base, token.as_str(), &exchange.session, key.instance, pushed)?;
             let rendering = Rendering {
@@ -744,7 +747,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             tell::<P>(app, route, exchange, at, &page.state, |listener, info| {
                 listener.loaded(info)
             });
-            let root = P::build(&page);
+            let root = built::<P>(&page, &PageContext::new(exchange, &app.routes), Focus::Lazy(&target)).await?;
             let base = base_url::<P>(app, route, exchange, &page.state)?;
             let pushed = PushPage::of::<P>(route, &page.state)?;
             let urls = PageUrls::new(&base, token.as_str(), &exchange.session, stored.key.instance, pushed)?;
@@ -817,8 +820,8 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 let heard = EventInfo::new(&target, name, true);
                 ask_pages(&app.page_listeners, |listener| listener.handling(&info, &heard))?;
             }
-            crate::configure::forget();
-            let root = P::build(&page);
+            let targets = [target.clone()];
+            let root = built::<P>(&page, &PageContext::new(exchange, &app.routes), Focus::Paths(&targets)).await?;
             let segments: Vec<&str> = target.segments().collect();
             let mut cx = ResourceContext::new(
                 &exchange.parts,
@@ -915,6 +918,18 @@ fn base_url<P: DataPage>(app: &Inner, route: &Route, exchange: &Exchange, state:
 /// Where a page about to be shown sent the browser instead (#270, #296), if it did.
 fn sent(going: &std::sync::Mutex<Option<String>>) -> Option<String> {
     going.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
+}
+
+/// The tree for `page`, with what its components in `focus` load for the request (#769).
+async fn built<P: DataPage>(
+    page: &Loaded<P::State, P::Data>,
+    cx: &PageContext<'_>,
+    focus: Focus<'_>,
+) -> Result<Box<dyn Component<Loaded<P::State, P::Data>>>> {
+    crate::configure::forget();
+    let root = P::build(page);
+    crate::load::run(root.as_ref(), page, cx, focus).await?;
+    Ok(root)
 }
 
 /// The page's data for `state`, loaded for this request, with the state.
@@ -1506,7 +1521,7 @@ impl<'a> PushPage<'a> {
 /// Renders the page, whose push mark is `mark` (#139), taken before it read its data: its version `at`, which the store
 /// keeps in `size` bytes.
 #[allow(clippy::too_many_arguments)]
-fn render<P: DataPage>(
+async fn render<P: DataPage>(
     app: &Inner,
     route: &Route,
     exchange: &Exchange,
@@ -1519,8 +1534,7 @@ fn render<P: DataPage>(
     tell::<P>(app, route, exchange, at, &page.state, |listener, info| {
         listener.render_started(info, Rendered::Page);
     });
-    crate::configure::forget();
-    let root = P::build(page);
+    let root = built::<P>(page, &PageContext::new(exchange, &app.routes), Focus::Page).await?;
     let base = base_url::<P>(app, route, exchange, &page.state)?;
     let urls = PageUrls::new(
         &base,

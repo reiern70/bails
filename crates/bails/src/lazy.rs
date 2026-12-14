@@ -168,6 +168,15 @@ impl<S, C: Component<S>> Component<S> for LazyPanel<C> {
         self.inner.is_enabled(state)
     }
 
+    /// Its content loads with it, in its own request.
+    fn loaders(&self, state: &S, loads: &mut crate::load::Loads<'_>) {
+        if loads.lazily() {
+            self.inner.loaders(state, loads);
+        } else {
+            loads.skip_children();
+        }
+    }
+
     fn placeholder(&self) -> bool {
         self.inner.placeholder()
     }
