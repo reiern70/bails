@@ -211,6 +211,112 @@ describe('the progress of a submit with files (#177)', () => {
 	});
 });
 
+describe('the actions beside an upload on its way (#804)', () => {
+	/** The claim's form, with a bar, a cancel button, and outside it a star beside the upload and one in the queue. */
+	function claimWithActions(): void {
+		claim(true);
+		document.getElementById('claim')!.insertAdjacentHTML(
+			'beforeend',
+			'<button type="button" id="cancel" data-bails-on-click="/claim?e=cancel.click" data-bails-ajax=\'{"click":{"cu":true}}\'>Cancel</button>'
+		);
+		document.body.insertAdjacentHTML(
+			'beforeend',
+			'<div id="side"><a id="star" href="#" data-bails-on-click="/claim?e=star.click" data-bails-ajax=\'{"click":{"bu":true}}\'>Star</a></div>' +
+				'<a id="plain" href="#" data-bails-on-click="/claim?e=plain.click">Plain</a>'
+		);
+	}
+
+	function click(id: string): void {
+		document.getElementById(id)!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+	}
+
+	test('a cancel aborts the upload, runs its failure and done, then goes first', async () => {
+		claimWithActions();
+		const failed: number[] = [];
+		client.api().Event.subscribe(Topic.AJAX_CALL_FAILURE, (_event, attrs: Attributes, _error: unknown, status: number) => {
+			failed.push(status);
+			told.push(`failure ${attrs.e}`);
+		});
+		save();
+		server.uploaded[0].progress(10, 400);
+		click('plain');
+		expect(server.fetched).toHaveLength(0);
+
+		click('cancel');
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(failed).toEqual([0]);
+		expect(told).toEqual(['listener 10/400', 'topic submit 10/400', 'failure submit', 'done']);
+		expect(bar().hidden).toBe(true);
+		expect(document.querySelector('.bails-error')).toBeNull();
+		expect(server.fetched.map((sent) => sent.url)).toEqual(['/claim?e=cancel.click']);
+		server.fetched[0].answer(json({ v: 1 }));
+		await vi.advanceTimersByTimeAsync(0);
+		expect(server.fetched.map((sent) => sent.url)).toEqual(['/claim?e=cancel.click', '/claim?e=plain.click']);
+		server.fetched[1].answer(json({ v: 1 }));
+		await vi.advanceTimersByTimeAsync(0);
+	});
+
+	test('a cancel without an upload on its way waits its turn', async () => {
+		claimWithActions();
+
+		click('cancel');
+
+		expect(server.fetched.map((sent) => sent.url)).toEqual(['/claim?e=cancel.click']);
+		server.fetched[0].answer(json({ v: 1 }));
+		await vi.advanceTimersByTimeAsync(0);
+	});
+
+	test('a call beside the upload goes at once, without a veil, and its answer is applied', async () => {
+		claimWithActions();
+		save();
+		server.uploaded[0].progress(10, 400);
+
+		click('star');
+
+		expect(server.fetched.map((sent) => sent.url)).toEqual(['/claim?e=star.click']);
+		expect(String(server.fetched[0].init.body)).toContain('bails-state=7f3a.3');
+		server.fetched[0].answer(json({ v: 1, state: '7f3a.4', updates: [{ id: 'side', html: '<div id="side">Starred</div>' }] }));
+		await vi.advanceTimersByTimeAsync(0);
+		expect(document.getElementById('side')!.textContent).toBe('Starred');
+		expect(veiled()).toBe(false);
+		expect(bar().hidden).toBe(false);
+
+		server.uploaded[0].answer(json({ v: 1 }));
+		await vi.advanceTimersByTimeAsync(0);
+		expect(told).toEqual(['listener 10/400', 'topic submit 10/400', 'done']);
+		expect(bar().hidden).toBe(true);
+	});
+
+	test('a call beside that takes the form away aborts the upload, whose answer is not applied', async () => {
+		claimWithActions();
+		save();
+
+		click('star');
+		server.fetched[0].answer(json({ v: 1, updates: [{ id: 'claim', html: '<p id="claim">Gone</p>' }] }));
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(server.uploaded[0].init.signal?.aborted).toBe(true);
+		expect(told).toEqual(['done']);
+		expect(document.querySelector('.bails-error')).toBeNull();
+		expect(document.documentElement.classList.contains('bails-busy')).toBe(false);
+	});
+
+	test('without an upload on its way a call beside waits its turn', async () => {
+		claimWithActions();
+		click('plain');
+
+		click('star');
+
+		expect(server.fetched.map((sent) => sent.url)).toEqual(['/claim?e=plain.click']);
+		server.fetched[0].answer(json({ v: 1 }));
+		await vi.advanceTimersByTimeAsync(0);
+		expect(server.fetched.map((sent) => sent.url)).toEqual(['/claim?e=plain.click', '/claim?e=star.click']);
+		server.fetched[1].answer(json({ v: 1 }));
+		await vi.advanceTimersByTimeAsync(0);
+	});
+});
+
 /** An XMLHttpRequest the test drives: its upload's events, its answer, its failure. */
 class FakeXhr extends EventTarget {
 	static made: FakeXhr[] = [];

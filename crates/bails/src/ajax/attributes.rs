@@ -70,6 +70,11 @@ pub struct AjaxAttributes {
     /// The ids of the elements the calls veil in place of the page, at most [`VEILS_LIMIT`]. See
     /// [`veil`](Self::veil).
     pub veils: Vec<String>,
+    /// Whether a call aborts the form's upload on its way before it goes. See [`cancels_upload`](Self::cancels_upload).
+    pub cancels_upload: bool,
+    /// Whether a call goes beside a form's upload on its way, without waiting for it. See
+    /// [`beside_upload`](Self::beside_upload).
+    pub beside_upload: bool,
 }
 
 /// The most elements an element's calls veil by id (#784).
@@ -256,6 +261,25 @@ impl AjaxAttributes {
         self
     }
 
+    /// A call aborts the Ajax submit whose files are on their way (#804), then goes first: the submit's `failure`,
+    /// `complete` and `done` run with status 0, its progress bars hide, and no answer of it is applied. Without an
+    /// upload on its way, the call goes as any other. For a form's cancel button, which the progress bars leave
+    /// uncovered.
+    pub fn cancels_upload(mut self) -> Self {
+        self.cancels_upload = true;
+        self
+    }
+
+    /// While an Ajax submit's files are on their way, a call goes at once beside it (#804), out of the page's queue and
+    /// without a veil, and its answer is applied when it comes; without one it waits its turn as any other. When its
+    /// answer takes away the form of the upload, or its element, the upload is aborted, as with
+    /// [`cancels_upload`](Self::cancels_upload). The upload's answer, when it comes, is made from the page's state the
+    /// submit went with, and its state follows.
+    pub fn beside_upload(mut self) -> Self {
+        self.beside_upload = true;
+        self
+    }
+
     /// The calls veil the element of `id` while they wait or are on their way (#784), in place of the page's veil, as
     /// Advanced Widgets' `LocalVeilBehavior`: a veil over that element alone, with a spinner, after the page's delay.
     /// Each call adds one; the client veils those the page has, and shows the page's veil for none. A component's
@@ -321,12 +345,14 @@ impl AjaxAttributes {
                 self.veils.push(id.clone());
             }
         }
+        self.cancels_upload |= other.cancels_upload;
+        self.beside_upload |= other.beside_upload;
     }
 }
 
 impl Serialize for AjaxAttributes {
     /// The short names of the client's `attrs`, after Wicket's: `ch`, `tr`, `pd`, `sp`, `rt`, `sel`, `ep` (a list of
-    /// pairs of a name and a value), `dep`, `f`, `i`, `nv` and `v`; an attribute at the client's default is left out.
+    /// pairs of a name and a value), `dep`, `f`, `i`, `nv`, `v`, `cu` and `bu`; an attribute at the client's default is left out.
     fn serialize<Z: Serializer>(&self, serializer: Z) -> Result<Z::Ok, Z::Error> {
         let mut map = serializer.serialize_map(None)?;
         if let Some(channel) = &self.channel {
@@ -364,6 +390,12 @@ impl Serialize for AjaxAttributes {
         }
         if !self.veils.is_empty() {
             map.serialize_entry("v", &self.veils)?;
+        }
+        if self.cancels_upload {
+            map.serialize_entry("cu", &true)?;
+        }
+        if self.beside_upload {
+            map.serialize_entry("bu", &true)?;
         }
         map.end()
     }
@@ -740,6 +772,15 @@ mod tests {
         (0..=VEILS_LIMIT).fold(AjaxAttributes::new(), |attributes, index| {
             attributes.veil(format!("e{index}"))
         });
+    }
+
+    #[test]
+    fn the_upload_attributes_are_written_and_merged() {
+        let mut attributes = AjaxAttributes::new();
+        attributes.merge(&AjaxAttributes::new().cancels_upload());
+        attributes.merge(&AjaxAttributes::new().beside_upload());
+        assert!(attributes.cancels_upload && attributes.beside_upload);
+        assert_eq!(serde_json::to_string(&attributes).unwrap(), r#"{"cu":true,"bu":true}"#);
     }
 
     #[test]
