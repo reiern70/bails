@@ -61,7 +61,8 @@ export class LazyPanels {
 	/** Starts the load of each placeholder of the page that has none on its way. */
 	scan(): void {
 		for (const [element, load] of this.#loads) {
-			if (!element.isConnected) {
+			// An update that rendered the placeholder anew morphs it in place and drops its look: its load starts again.
+			if (!element.isConnected || (element instanceof element.ownerDocument.defaultView!.HTMLElement && !element.dataset.bailsLazyStyled)) {
 				load.controller.abort();
 				this.#loads.delete(element);
 			}
