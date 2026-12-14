@@ -1,6 +1,6 @@
 # The frame of every page.
-brand = Antilia Widgets
-page-title = Antilia Widgets
+brand = Bails Widgets (BW)
+page-title = Bails Widgets (BW)
 theme = Theme
 look = Look
 language = Language
@@ -10,6 +10,7 @@ what-runs-where = What runs where
 source-code = Code on GitHub
 issues = Issues
 powered-by = Powered by
+footer-brand = Bails Widgets (BW)
 antilia-theme-teal = Teal (the demo's own)
 look-antilia = Antilia
 look-bootstrap = Bootstrap
@@ -506,6 +507,7 @@ double-total = { $total } with VAT
 double-money = { $amount }
 double-issue = Issue invoice
 double-issued = Invoices issued
+double-filter = Filter by customer
 double-none = No invoice issued yet.
 double-number = Number
 

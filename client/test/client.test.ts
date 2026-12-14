@@ -1421,12 +1421,56 @@ describe('errors and the veil', () => {
 		expect(document.querySelector('.bails-veil')).toBeNull();
 		await vi.advanceTimersByTimeAsync(1);
 		expect(document.querySelector('.bails-veil')).not.toBeNull();
+		expect(document.querySelector('.bails-veil > .bails-veil-spinner')).not.toBeNull();
 
 		server.requests[0].answer(json({ v: 1 }));
 		await vi.advanceTimersByTimeAsync(0);
 
 		expect(document.documentElement.classList.contains('bails-busy')).toBe(false);
 		expect(document.querySelector('.bails-veil')).toBeNull();
+	});
+
+	test("a request that fails takes the page's veil and its spinner away (#800)", async () => {
+		page(COUNTER);
+
+		click('#bails-increment');
+		await vi.advanceTimersByTimeAsync(300);
+		expect(document.querySelector('.bails-veil-spinner')).not.toBeNull();
+
+		server.requests[0].fail(new TypeError('offline'));
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(document.querySelector('.bails-veil')).toBeNull();
+		expect(document.querySelector('.bails-veil-spinner')).toBeNull();
+	});
+
+	test('the calls whose attributes name elements in v veil each of them, not the page (#784)', async () => {
+		page(COUNTER + '<div id="rows">Rows</div><button id="delete">Delete</button><input id="filter">');
+		document.querySelector('#bails-increment')!.setAttribute('data-bails-ajax', '{"click":{"v":["rows","delete","gone"]}}');
+
+		click('#bails-increment');
+		await vi.advanceTimersByTimeAsync(299);
+		expect(document.querySelector('.bails-local-veil')).toBeNull();
+		await vi.advanceTimersByTimeAsync(1);
+
+		expect(document.querySelectorAll('.bails-local-veil')).toHaveLength(2);
+		expect(document.querySelector('.bails-veil')).toBeNull();
+
+		server.requests[0].answer(json({ v: 1 }));
+		await vi.advanceTimersByTimeAsync(0);
+
+		expect(document.querySelector('.bails-local-veil')).toBeNull();
+	});
+
+	test('the calls whose ids in v name no element show no veil at all (#784)', async () => {
+		page(COUNTER);
+		document.querySelector('#bails-increment')!.setAttribute('data-bails-ajax', '{"click":{"v":["gone"]}}');
+
+		click('#bails-increment');
+		await vi.advanceTimersByTimeAsync(10_000);
+
+		expect(document.querySelector('.bails-veil')).toBeNull();
+		expect(document.querySelector('.bails-local-veil')).toBeNull();
 	});
 
 	test("the page's veil shows after the delay its meta element says (#462)", async () => {

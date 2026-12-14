@@ -1,1 +1,1 @@
-page-title = JSON-Endlosliste · Antilia Widgets
+page-title = JSON-Endlosliste · Bails Widgets (BW)

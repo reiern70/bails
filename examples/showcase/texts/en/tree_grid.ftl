@@ -1,4 +1,4 @@
-page-title = Tree Grid · Antilia Widgets
+page-title = Tree Grid · Bails Widgets (BW)
 resize = Resizable columns
 resize-none = not
 resize-fit = keeping the table's width

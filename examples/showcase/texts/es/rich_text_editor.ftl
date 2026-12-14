@@ -1,4 +1,4 @@
-page-title = Editor de texto enriquecido · Antilia Widgets
+page-title = Editor de texto enriquecido · Bails Widgets (BW)
 article_case = Un artículo en HTML, limpiado en el servidor
 notes_case = Notas en Markdown
 cleaning_case = La limpieza en el servidor

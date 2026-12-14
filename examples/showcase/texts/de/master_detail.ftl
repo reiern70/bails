@@ -1,1 +1,1 @@
-page-title = Master- und Detailtabelle · Antilia Widgets
+page-title = Master- und Detailtabelle · Bails Widgets (BW)

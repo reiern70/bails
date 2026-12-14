@@ -1,4 +1,4 @@
-page-title = Envoi reprenable · Antilia Widgets
+page-title = Envoi reprenable · Bails Widgets (BW)
 hint = Choisissez ou déposez de gros fichiers : mettez-les en pause, reprenez-les, rechargez la page et continuez avec eux.
 breaking = Le serveur coupe un morceau de temps en temps
 received = Ce que le serveur a reçu

@@ -1,4 +1,4 @@
-page-title = Cuadrícula en árbol · Antilia Widgets
+page-title = Cuadrícula en árbol · Bails Widgets (BW)
 resize = Columnas redimensionables
 resize-none = no
 resize-fit = conservando el ancho de la tabla

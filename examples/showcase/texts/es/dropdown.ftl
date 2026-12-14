@@ -1,1 +1,1 @@
-page-title = Lista desplegable · Antilia Widgets
+page-title = Lista desplegable · Bails Widgets (BW)

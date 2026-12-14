@@ -1,4 +1,4 @@
-page-title = Envoi de fichiers · Antilia Widgets
+page-title = Envoi de fichiers · Bails Widgets (BW)
 form_case = Formulaire
 resource_case = Envoi vers une ressource
 drop_case = Glisser-déposer

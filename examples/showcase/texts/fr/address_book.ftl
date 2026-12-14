@@ -1,1 +1,1 @@
-page-title = Carnet d'adresses · Antilia Widgets
+page-title = Carnet d'adresses · Bails Widgets (BW)

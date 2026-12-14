@@ -1,4 +1,4 @@
-page-title = Downloads · Antilia Widgets
+page-title = Downloads · Bails Widgets (BW)
 ajax_case = Via Ajax
 links_case = Links
 form_case = After a form

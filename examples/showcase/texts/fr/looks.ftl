@@ -1,5 +1,5 @@
-page-title = Apparences · Antilia Widgets
-intro = Les mêmes composants dans les apparences d’Antilia Widgets, dans le thème choisi dans la barre du haut. Le thème donne les couleurs, l’apparence les classes CSS de chaque partie : dans les apparences de Bootstrap et de daisyUI, les boutons, dialogues, menus, tableaux, panneaux et notifications prennent les classes du framework, tandis que leur comportement reste le leur, car seule la feuille de style du framework est sur la page, jamais un script. Tout thème des composants donne aussi ses couleurs au framework.
+page-title = Apparences · Bails Widgets (BW)
+intro = Les mêmes composants dans les apparences de Bails Widgets (BW), dans le thème choisi dans la barre du haut. Le thème donne les couleurs, l’apparence les classes CSS de chaque partie : dans les apparences de Bootstrap et de daisyUI, les boutons, dialogues, menus, tableaux, panneaux et notifications prennent les classes du framework, tandis que leur comportement reste le leur, car seule la feuille de style du framework est sur la page, jamais un script. Tout thème des composants donne aussi ses couleurs au framework.
 frameworks = Framework
 antilia = Apparence Antilia
 antilia-help = Les feuilles de style propres aux composants, ici sur une page qui a aussi celle du framework.

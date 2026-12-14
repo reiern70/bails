@@ -1,1 +1,1 @@
-page-title = Adressbuch · Antilia Widgets
+page-title = Adressbuch · Bails Widgets (BW)

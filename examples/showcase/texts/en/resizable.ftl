@@ -1,4 +1,4 @@
-page-title = Resizable · Antilia Widgets
+page-title = Resizable · Bails Widgets (BW)
 resizable-note-title = A note: its height
 resizable-note-text = Drag the bar along the bottom of this note, or give it the focus with Tab and press the arrow keys. A double click on the bar takes the note back to the height the page gives it. The server keeps the height in the session.
 resizable-side-title = A side panel: its width

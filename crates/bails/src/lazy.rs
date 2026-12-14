@@ -53,6 +53,10 @@ pub const LAZY_RETRY_ATTRIBUTE: &str = "data-bails-lazy-retry";
 /// The attribute of a placeholder that names its [`Spinner`].
 pub const LAZY_SPINNER_ATTRIBUTE: &str = "data-bails-lazy-spinner";
 
+/// The attribute of a placeholder that holds the milliseconds before its veil and spinner show (#800); without it,
+/// 300.
+pub const LAZY_DELAY_ATTRIBUTE: &str = "data-bails-lazy-delay";
+
 /// The spinner of a [`LazyPanel`]'s placeholder.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Spinner {
@@ -84,6 +88,7 @@ pub struct LazyPanel<C> {
     failure: Cow<'static, str>,
     retry: Cow<'static, str>,
     styles: Vec<&'static Asset>,
+    delay: Option<std::time::Duration>,
 }
 
 impl<C> LazyPanel<C> {
@@ -96,12 +101,21 @@ impl<C> LazyPanel<C> {
             failure: Cow::Borrowed("The content could not be loaded."),
             retry: Cow::Borrowed("Try again"),
             styles: Vec::new(),
+            delay: None,
         }
     }
 
     /// Shows `spinner` while the content loads.
     pub fn spinner(mut self, spinner: Spinner) -> Self {
         self.spinner = spinner;
+        self
+    }
+
+    /// Shows the veil and the spinner once the content took `delay` to load (#800), as the page's veil, so that a quick
+    /// load flashes nothing: [`Veil::DEFAULT_DELAY`](crate::ajax::Veil::DEFAULT_DELAY) unless set, at most 999 999
+    /// milliseconds, zero for at once.
+    pub fn veil_delay(mut self, delay: std::time::Duration) -> Self {
+        self.delay = Some(delay);
         self
     }
 
@@ -145,6 +159,9 @@ impl<S, C: Component<S>> Component<S> for LazyPanel<C> {
         cx.set_attribute(LAZY_SPINNER_ATTRIBUTE, self.spinner.name());
         cx.set_attribute(LAZY_FAILURE_ATTRIBUTE, &self.failure);
         cx.set_attribute(LAZY_RETRY_ATTRIBUTE, &self.retry);
+        if let Some(delay) = self.delay {
+            cx.set_attribute(LAZY_DELAY_ATTRIBUTE, &delay.as_millis().min(999_999).to_string());
+        }
         cx.set_attribute("aria-busy", "true");
         cx.append_attribute("class", "bails-lazy", " ");
         cx.open_tag(markup);

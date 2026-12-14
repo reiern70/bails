@@ -1,4 +1,4 @@
-page-title = Rich Text Editor · Antilia Widgets
+page-title = Rich Text Editor · Bails Widgets (BW)
 article_case = An article in HTML, cleaned on the server
 notes_case = Notes in Markdown
 cleaning_case = The cleaning on the server

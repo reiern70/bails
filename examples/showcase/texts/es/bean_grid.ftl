@@ -1,1 +1,1 @@
-page-title = Tabla Bean · Antilia Widgets
+page-title = Tabla Bean · Bails Widgets (BW)

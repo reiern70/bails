@@ -1,4 +1,4 @@
-page-title = Resumable upload · Antilia Widgets
+page-title = Resumable upload · Bails Widgets (BW)
 hint = Choose or drop large files: pause them, resume them, reload the page and go on with them.
 breaking = The server breaks off a chunk now and then
 received = What the server received

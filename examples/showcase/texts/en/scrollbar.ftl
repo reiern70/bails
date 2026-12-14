@@ -1,4 +1,4 @@
-page-title = Scrollbar · Antilia Widgets
+page-title = Scrollbar · Bails Widgets (BW)
 scrollbar-native = Browser scroll bar
 scrollbar-vertical = Vertical
 scrollbar-horizontal = Horizontal

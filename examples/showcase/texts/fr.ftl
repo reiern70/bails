@@ -1,6 +1,6 @@
 # Le cadre de chaque page.
-brand = Antilia Widgets
-page-title = Antilia Widgets
+brand = Bails Widgets (BW)
+page-title = Bails Widgets (BW)
 theme = Thème
 look = Apparence
 language = Langue
@@ -10,6 +10,7 @@ what-runs-where = Ce qui fonctionne où
 source-code = Code sur GitHub
 issues = Tickets
 powered-by = Propulsé par
+footer-brand = Bails Widgets (BW)
 antilia-theme-teal = Bleu canard (propre à la démo)
 look-antilia = Antilia
 look-bootstrap = Bootstrap
@@ -506,6 +507,7 @@ double-total = { $total } TTC
 double-money = { $amount }
 double-issue = Émettre la facture
 double-issued = Factures émises
+double-filter = Filtrer par client
 double-none = Aucune facture émise pour l’instant.
 double-number = Numéro
 

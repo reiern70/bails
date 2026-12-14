@@ -1,4 +1,4 @@
-page-title = Paleta · Antilia Widgets
+page-title = Paleta · Bails Widgets (BW)
 unordered = En cualquier orden
 filterable = Con filtro
 skills = Conocimientos

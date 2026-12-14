@@ -417,7 +417,7 @@ async fn the_page_speaks_french_and_german_once_chosen() {
 
         tester
             .assert_contains(&format!("<html lang=\"{language}\""))
-            .assert_contains("<title>CRUD · Antilia Widgets</title>")
+            .assert_contains("<title>CRUD · Bails Widgets (BW)</title>")
             .assert_contains(&format!(">{added}<"))
             .assert_text("products:toolbar:new", new);
         tester.click("products:toolbar:new").await;
@@ -433,7 +433,7 @@ async fn the_page_speaks_spanish_once_chosen() {
 
     tester
         .assert_contains("<html lang=\"es\"")
-        .assert_contains("<title>CRUD · Antilia Widgets</title>")
+        .assert_contains("<title>CRUD · Bails Widgets (BW)</title>")
         .assert_contains(">Fecha de alta<")
         .assert_text("products:toolbar:new", "Nuevo")
         .assert_text("changes", "No ha cambiado ningún producto desde que abrió la página.");

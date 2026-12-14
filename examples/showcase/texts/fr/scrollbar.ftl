@@ -1,4 +1,4 @@
-page-title = Barre de défilement · Antilia Widgets
+page-title = Barre de défilement · Bails Widgets (BW)
 scrollbar-native = Barre du navigateur
 scrollbar-vertical = Verticale
 scrollbar-horizontal = Horizontale

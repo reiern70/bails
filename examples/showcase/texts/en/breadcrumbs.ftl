@@ -1,4 +1,4 @@
-page-title = Breadcrumbs · Antilia Widgets
+page-title = Breadcrumbs · Bails Widgets (BW)
 breadcrumbs-site-title = Site
 breadcrumbs-site-intro = Each crumb leads to this page with the parameter path, as the pages of a site would. Choose a page below to go deeper, a crumb to go back.
 breadcrumbs-folders-title = Folders

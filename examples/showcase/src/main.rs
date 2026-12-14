@@ -7,7 +7,7 @@ use bails_axum::RouterExt;
 
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
-    let router = favicon::routes().bails(showcase::app(Mode::Development));
+    let router = favicon::widgets_routes().bails(showcase::app(Mode::Development));
 
     let address = std::env::var("BAILS_ADDR").unwrap_or_else(|_| "127.0.0.1:3000".into());
     let listener = tokio::net::TcpListener::bind(&address).await?;

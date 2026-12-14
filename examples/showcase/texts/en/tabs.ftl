@@ -1,1 +1,1 @@
-page-title = Tabs · Antilia Widgets
+page-title = Tabs · Bails Widgets (BW)
