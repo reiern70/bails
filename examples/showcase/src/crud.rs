@@ -35,7 +35,7 @@ use serde::{Deserialize, Serialize};
 use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo};
 use crate::product::{Category, Product, Products};
-use crate::store::{CUSTOMERS, Customer, MOST_PICKS, ORDERS, Order, Pick, Picks, WAREHOUSES, Warehouse};
+use crate::store::{CITIES, CUSTOMERS, Customer, MOST_PICKS, ORDERS, Order, Pick, Picks, WAREHOUSES, Warehouse};
 
 #[template("crud.html")]
 struct CrudView;
@@ -234,7 +234,7 @@ macro_rules! warehouse_form {
     ($($form:ident)::+) => {
         Container::new($($form)::+ {
             name: TextField::new(lens!(Warehouse => name)).required(),
-            city: TextField::new(lens!(Warehouse => city)).required(),
+            city: Dropdown::new(lens!(Warehouse => city), cities).required(),
         })
     };
 }
@@ -481,6 +481,13 @@ impl DataPage for CrudPage {
 }
 
 /// The choices of the category's drop-down: none, which the form refuses, then each category.
+/// The choices of a warehouse's city: none, which is refused, or one of [`CITIES`].
+fn cities(_warehouse: &Warehouse) -> Vec<String> {
+    let mut cities = vec![String::new()];
+    cities.extend(CITIES.map(str::to_owned));
+    cities
+}
+
 fn categories(_product: &Product) -> Vec<Option<Category>> {
     let mut categories = vec![None];
     categories.extend(Category::ALL.map(Some));

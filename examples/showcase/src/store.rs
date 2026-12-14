@@ -185,6 +185,9 @@ pub const STARTING_CUSTOMERS: [(&str, &str); 8] = [
     ("Hugo Lambert", "hugo@example.com"),
 ];
 
+/// The cities a warehouse can be in, those it starts in among them.
+pub const CITIES: [&str; 6] = ["Boquete", "Chitré", "Colón", "David", "Panamá", "Santiago"];
+
 /// The warehouses the shop starts with: their names and cities, their keys from `1`.
 pub const STARTING_WAREHOUSES: [(&str, &str); 3] = [("Central", "Panamá"), ("North", "David"), ("Harbour", "Colón")];
 
