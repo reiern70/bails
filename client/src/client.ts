@@ -6,6 +6,7 @@
 import { CaughtClicks } from './caught.ts';
 import { fetchDownload, type Outcome } from './download.ts';
 import { SessionWatch } from './expiry.ts';
+import { readWarning } from './warning.ts';
 import { LazyPanels } from './lazy.ts';
 import { morph, parse } from './morph.ts';
 import {
@@ -30,6 +31,7 @@ import {
 	EVENT_ATTRIBUTE_PREFIX,
 	EVENT_PARAM,
 	EXPIRY_META,
+	WARNING_META,
 	HEAD_ATTRIBUTE,
 	LINK_KEY_SEPARATOR,
 	MARK_META,
@@ -201,6 +203,12 @@ export interface Api {
 	 * a URL of the application's, `${Bails.base}/orders.json`. Empty too when the page's meta holds no base path.
 	 */
 	readonly base: string;
+	/**
+	 * Holds the page's session (#793) while work that must not be cut off goes on, such as a long upload of a script's
+	 * own: the page keeps the session meanwhile, and the session guard does not warn. The function returned lets it go;
+	 * call it when the work ends or fails.
+	 */
+	holdSession(): () => void;
 	Event: EventApi;
 }
 
@@ -725,6 +733,7 @@ export class Client {
 			get base(): string {
 				return base();
 			},
+			holdSession: () => this.#session.hold(),
 			Event: Object.freeze({
 				Topic,
 				subscribe: (topic: string, subscriber: Subscriber) => topics.subscribe(topic, subscriber),
@@ -1424,6 +1433,8 @@ export class Client {
 		// the veil leaves uncovered until the last byte went.
 		const upload = files ? this.#environment.upload : undefined;
 		const bars = upload ? progressBars(request.form) : [];
+		// The session is held while files go, so that it neither ends nor warns before they went (#793).
+		const letGo = upload ? this.#session.hold() : null;
 		let fetching: Promise<Response>;
 		request.uploading = files;
 		try {
@@ -1473,6 +1484,7 @@ export class Client {
 			return;
 		} finally {
 			clearTimeout(timer);
+			letGo?.();
 		}
 		request.uploading = false;
 		hideBars(bars);
@@ -1633,6 +1645,10 @@ export class Client {
 		if (this.#leaving || this.#stopped) {
 			return;
 		}
+		// A page that switched the session guard off does not follow the push of its session's end (#793).
+		if (push.sessionEnd === true && meta(this.#document, EXPIRY_META) === '') {
+			return;
+		}
 		this.#queue.push({ push, since: this.#editCount, socket });
 		this.#next();
 	}
@@ -1725,7 +1741,7 @@ export class Client {
 			this.#session.stop();
 			return;
 		}
-		this.#session.arm(`${base}${SESSION_PATH}`, seconds);
+		this.#session.arm(`${base}${SESSION_PATH}`, seconds, readWarning(meta(this.#document, WARNING_META)));
 	}
 
 	/**

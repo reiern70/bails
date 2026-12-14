@@ -276,6 +276,11 @@ pub struct Push {
     /// Whether the connection ends here: the page does not open it again, as when its session ended.
     #[serde(default, skip_serializing_if = "is_false")]
     pub end: bool,
+
+    /// Whether the push tells that the page's session ended (#793): a page that switched the session guard off
+    /// ([`RenderContext::session_guard_off`](crate::RenderContext::session_guard_off)) ignores it.
+    #[serde(default, rename = "sessionEnd", skip_serializing_if = "is_false")]
+    pub session_end: bool,
 }
 
 impl Push {

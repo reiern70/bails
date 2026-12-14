@@ -375,6 +375,19 @@ describe('the connection', () => {
 		expect(document.querySelector<HTMLMetaElement>('meta[name="referrer"]')?.content).toBe('no-referrer');
 	});
 
+	test('the end of the session is followed by a guarded page alone (#793)', async () => {
+		page(BOARD);
+		await settle();
+		events().push({ v: 1, redirect: '/logged-out', sessionEnd: true });
+		await settle();
+		expect(environment.assign).not.toHaveBeenCalled();
+
+		document.head.append(Object.assign(document.createElement('meta'), { name: 'bails-session-expiry', content: '600' }));
+		events().push({ v: 1, redirect: '/logged-out', sessionEnd: true });
+		await settle();
+		expect(environment.assign).toHaveBeenCalledWith('/logged-out');
+	});
+
 	test('is closed by a push that leaves the page', async () => {
 		page(BOARD);
 		await settle();
