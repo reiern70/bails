@@ -204,7 +204,9 @@ use std::pin::Pin;
 
 pub use ajax::AjaxResponse;
 pub use announce::{Announcement, Reach};
-pub use app::{App, AppBuilder, DefaultErrorPages, DuplicateTabs, ErrorPage, ErrorPages, ExpiredPages};
+pub use app::{
+    App, AppBuilder, DefaultErrorPages, DuplicateTabs, ErrorPage, ErrorPages, ExpiredPages, SessionEndGuard,
+};
 pub use bails_macros::{asset, lens, template};
 pub use body::Body;
 pub use component::{

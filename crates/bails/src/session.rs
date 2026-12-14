@@ -207,6 +207,10 @@ pub const SESSION_PATH: &str = "/_bails/session";
 /// [`session_end_page`](crate::AppBuilder::session_end_page) (#577).
 pub const EXPIRY_META: &str = "bails-session-expiry";
 
+/// The meta element whose content is the session guard's warning (#793), as JSON: the seconds before the end it
+/// shows, and its texts.
+pub const WARNING_META: &str = "bails-session-warning";
+
 /// What a session keeps: a type of the application's own, given with
 /// [`AppBuilder::session`](crate::AppBuilder::session). Any `serde` struct with `Default` is one; a session starts
 /// with the default, and is kept only once it holds something else.
@@ -1023,6 +1027,8 @@ pub(crate) struct RequestSession {
     /// Whether the request remembered the destination as it failed, as a refusal mapped to an intercept does: the
     /// session keeps it whatever the answer, as the session was before with the destination besides.
     remembers: bool,
+    /// Whether the request renews the session even when nothing changed, as the session guard's keep-alive (#793).
+    touched: bool,
 }
 
 impl RequestSession {
@@ -1053,7 +1059,18 @@ impl RequestSession {
             client: None,
             destination: None,
             remembers: false,
+            touched: false,
         }
+    }
+
+    /// Renews the session at the end of the request, even when nothing changed in it (#793).
+    pub(crate) fn touch(&mut self) {
+        self.touched = true;
+    }
+
+    /// Whether the request found a record of the session that lives.
+    pub(crate) fn found(&self) -> bool {
+        self.found
     }
 
     /// The session's id, which a login or a logout changes.
@@ -1644,6 +1661,15 @@ impl Sessions {
         Duration::from_millis(end.saturating_sub(now))
     }
 
+    /// How long a session renewed at `now` has left: the idle timeout, or less when its absolute timeout comes first.
+    pub(crate) fn left_renewed(&self, session: &RequestSession, now: u64) -> Duration {
+        let created = session.stored.as_ref().map_or(now, |record| record.created);
+        let end = now
+            .saturating_add(millis(self.idle))
+            .min(created.saturating_add(millis(self.absolute)));
+        Duration::from_millis(end.saturating_sub(now))
+    }
+
     fn expired(&self, record: &Record, now: u64) -> bool {
         now >= record.seen.saturating_add(millis(self.idle))
             || now >= record.created.saturating_add(millis(self.absolute))
@@ -1773,6 +1799,7 @@ impl Sessions {
                     // A format before 3 writes no destination, whatever the record kept.
                     || kept.destination.as_ref().filter(|_| self.format >= 3) != record.destination.as_ref()
                     || now.saturating_sub(kept.seen) >= self.renew_every()
+                    || session.touched
                     // A record of an older format is written again in the one the application writes (#233).
                     || session.stored_format < self.format
             });

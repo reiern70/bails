@@ -27,8 +27,8 @@ use bails::component::{child_of, for_each_child_of};
 use bails::lifecycle::{Rendered, Resolved};
 use bails::{
     App, AppBuilder, Args, Child, Children, Component, ComponentExt, Container, DataPage, Error, ErrorKind, Head,
-    Label, Link, ListView, Loaded, Markup, Mode, PageContext, RenderContext, Result, Text, Texts, WithChildren,
-    current, template,
+    Label, Link, ListView, Loaded, Markup, Mode, Page, PageContext, RenderContext, Result, SessionEndGuard, Text,
+    Texts, WithChildren, current, template,
 };
 use serde::{Deserialize, Serialize};
 use site_bar::{SiteBar, SiteBarExt, SiteBarTextsExt};
@@ -339,6 +339,71 @@ impl<C: Children<View>> Component<View> for Body<C> {
     }
 }
 
+#[template("logged_out.html")]
+struct LoggedOutView;
+
+/// The page a session that ended on its own goes to (#793), at `/logged-out`, with a link that signs in again. It
+/// switches the session guard off, as it shows no session's pages.
+pub struct LoggedOutPage;
+
+impl Page for LoggedOutPage {
+    type Params = ();
+    type State = ();
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<()> {
+        Ok(())
+    }
+
+    fn build(_state: &()) -> Box<dyn Component<()>> {
+        Box::new(LoggedOutView {
+            page: Unguarded(logged_out_view::Page {
+                sign_in: Link::new(|_state: &mut (), cx| {
+                    if let Ok(mut visit) = cx.session::<Visit>() {
+                        visit.user = Some(USER.to_owned());
+                    }
+                    cx.renew_session();
+                    if let Err(error) = cx.redirect::<LifecyclePage>(()) {
+                        cx.fail(error);
+                    }
+                }),
+            }),
+        })
+    }
+}
+
+/// The `<body>` of the page a session that ended goes to: it switches the session guard off, and asks for the style
+/// sheet.
+struct Unguarded<C>(C);
+
+impl<C> WithChildren for Unguarded<C> {
+    type Children = C;
+}
+
+impl<C: Children<()>> Component<()> for Unguarded<C> {
+    fn render(&self, markup: &Markup, state: &(), cx: &mut RenderContext<'_>) -> Result<()> {
+        cx.session_guard_off();
+        cx.render_element(markup, &self.0, state)
+    }
+
+    fn child<'a>(&'a self, markup: &'a Markup, _state: &(), id: &str) -> Option<Child<'a, ()>> {
+        child_of(markup, &self.0, id)
+    }
+
+    fn for_each_child(
+        &self,
+        markup: &Markup,
+        _state: &(),
+        visit: &mut dyn FnMut(&str, Child<'_, ()>) -> Result<()>,
+    ) -> Result<()> {
+        for_each_child_of(markup, &self.0, visit)
+    }
+
+    fn head(&self, _state: &(), head: &mut Head<'_>) -> Result<()> {
+        head.style(STYLE.url());
+        Ok(())
+    }
+}
+
 /// The application's texts, in English, Spanish, French and German, English being the default.
 ///
 /// # Panics
@@ -356,6 +421,10 @@ pub fn texts() -> Texts {
         .add_template("page", "es", include_str!("../texts/es/page.ftl"))
         .add_template("page", "fr", include_str!("../texts/fr/page.ftl"))
         .add_template("page", "de", include_str!("../texts/de/page.ftl"))
+        .add_template("logged_out", "en", include_str!("../texts/en/logged_out.ftl"))
+        .add_template("logged_out", "es", include_str!("../texts/es/logged_out.ftl"))
+        .add_template("logged_out", "fr", include_str!("../texts/fr/logged_out.ftl"))
+        .add_template("logged_out", "de", include_str!("../texts/de/logged_out.ftl"))
         // The widgets' texts: the labels of the themes and the looks of the bar on top of the page (#222), and those
         // of the widgets, whose templates every application that links them checks.
         .widget_texts(&["en", "es", "fr", "de"])
@@ -375,7 +444,10 @@ pub fn app(mode: Mode) -> App {
 pub fn builder(mode: Mode, journal: Journal) -> AppBuilder {
     App::builder()
         .mount::<LifecyclePage>("/")
+        .mount::<LoggedOutPage>("/logged-out")
         .session::<Visit>()
+        // Every page warns two minutes before its session ends, and goes to `/logged-out` once it ended (#793).
+        .session_guard(SessionEndGuard::new("/logged-out"))
         .asset(&STYLE)
         // The journal is each of the application's listeners, which run in the order they were added, and is in every
         // request's extensions, where the page finds it.

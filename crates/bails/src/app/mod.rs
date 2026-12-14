@@ -235,6 +235,7 @@ use crate::{
 use base::BasePath;
 use csp_reports::CspReports;
 use live_reload::LiveReload;
+pub use session_end::SessionEndGuard;
 use session_end::{SessionEndPage, SessionEndPush};
 
 use crate::stats::{Counting, RequestStats, StatsSnapshot};
@@ -480,7 +481,7 @@ pub struct AppBuilder {
     component_listeners: Vec<Named<dyn ComponentListener>>,
     session_sweep: Duration,
     /// The page the browsers of a session that ended on its own go to (#577).
-    session_end_page: Option<String>,
+    session_guard: Option<SessionEndGuard>,
     stop_timeout: Duration,
     forward_panics: bool,
     security_headers: SecurityHeaders,
@@ -594,7 +595,7 @@ impl Default for AppBuilder {
             page_listeners: Vec::new(),
             component_listeners: Vec::new(),
             session_sweep: Duration::from_secs(60),
-            session_end_page: None,
+            session_guard: None,
             stop_timeout: Duration::from_secs(30),
             forward_panics: false,
             security_headers: SecurityHeaders::default(),
@@ -1536,15 +1537,17 @@ impl AppBuilder {
     /// # Panics
     ///
     /// When `page` is not a path of the application's.
-    pub fn session_end_page(mut self, page: impl Into<String>) -> Self {
-        let page = page.into();
-        if let Some(problem) = session_end::unfit(&page) {
-            panic!(
-                "`{}` cannot be the page of a session that ended: {problem}",
-                page.escape_debug()
-            );
-        }
-        self.session_end_page = Some(page);
+    pub fn session_end_page(self, page: impl Into<String>) -> Self {
+        self.session_guard(SessionEndGuard::new(page).warning(Duration::ZERO))
+    }
+
+    /// Guards the sessions of every page of the application (#793), in place of
+    /// [`session_end_page`](Self::session_end_page): the browser goes to the guard's page once the session ended on its
+    /// own, and before, the page warns with a count-down and a button that keeps the session. Work that must not be
+    /// cut off, as a form's files on their way, holds the session meanwhile: the page keeps it, and does not warn.
+    /// See [`SessionEndGuard`].
+    pub fn session_guard(mut self, guard: SessionEndGuard) -> Self {
+        self.session_guard = Some(guard);
         self
     }
 
@@ -1839,8 +1842,8 @@ impl AppBuilder {
             }
         }));
         // The page of a session that ended on its own is pushed by a session listener of its own (#577).
-        let session_end = self.session_end_page.map(|page| {
-            let page = SessionEndPage::new(&page, base.as_ref(), self.session_idle);
+        let session_end = self.session_guard.map(|guard| {
+            let page = SessionEndPage::new(&guard, base.as_ref(), self.session_idle);
             self.session_listeners
                 .push(Named::new::<SessionEndPush>(Box::new(SessionEndPush {
                     pusher: Pusher::new(bus.clone()),

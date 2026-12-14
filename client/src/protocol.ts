@@ -344,6 +344,9 @@ export const MARK_META = 'bails-push-mark';
  */
 export const EXPIRY_META = 'bails-session-expiry';
 
+/** The meta whose content is the session guard's warning (#793), as JSON. */
+export const WARNING_META = 'bails-session-warning';
+
 /**
  * The path a page asks, without renewing its session, how long it has left, or where to go once it ended (#577), below
  * the base path.
@@ -409,4 +412,6 @@ export interface Push extends Omit<Answer, 'state' | 'url' | 'mark' | 'download'
 	messages?: unknown[];
 	fire?: Fire[];
 	end?: boolean;
+	/** The push tells that the page's session ended (#793). */
+	sessionEnd?: boolean;
 }

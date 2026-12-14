@@ -162,3 +162,89 @@ describe('the end of the session', () => {
 		expect(server.urls).toEqual([]);
 	});
 });
+
+describe('the session guard (#793)', () => {
+	const WARNING =
+		'<meta name="bails-session-expiry" content="300"><meta name="bails-session-warning" ' +
+		'content=\'{"seconds":60,"title":"Ending","message":"<b>Soon</b>","keep":"Keep"}\'>';
+
+	function dialog(): HTMLDialogElement | null {
+		return document.querySelector('dialog.bails-session-warning');
+	}
+
+	test('warns the warning time before the end, with a count-down, and keeps the session when asked', async () => {
+		page(WARNING);
+		await start();
+		await pass(239);
+		expect(server.urls).toEqual([]);
+		await pass(1);
+		expect(server.urls).toEqual(['/_bails/session']);
+		await server.answer(json({ left: 60 }));
+
+		const shown = dialog()!;
+		expect(shown.getAttribute('role')).toBe('alertdialog');
+		expect(shown.querySelector('h2')!.textContent).toBe('Ending');
+		expect(shown.querySelector('p')!.textContent).toBe('<b>Soon</b>');
+		expect(shown.querySelector('b')).toBeNull();
+		const count = shown.querySelector('.bails-session-count')!;
+		expect(count.textContent).toBe('1:00');
+		const button = shown.querySelector('button')!;
+		expect(document.activeElement).toBe(button);
+		await pass(5);
+		expect(count.textContent).toBe('0:55');
+
+		button.click();
+		expect(server.requests[1].init.method).toBe('POST');
+		await server.answer(json({ left: 300 }));
+		expect(dialog()).toBeNull();
+		await pass(239);
+		expect(server.urls).toHaveLength(2);
+		await pass(1);
+		expect(server.urls).toHaveLength(3);
+		await server.answer(json({ left: 600 }));
+	});
+
+	test('goes to the page of the end once the count-down ran out', async () => {
+		page(WARNING);
+		await start();
+		await pass(240);
+		await server.answer(json({ left: 60 }));
+		await pass(60 + EXPIRY_MARGIN / 1_000);
+		expect(server.urls).toHaveLength(2);
+		expect(server.requests[1].init.method ?? 'GET').toBe('GET');
+		await server.answer(json({ redirect: '/login?ended' }));
+		expect(assign).toHaveBeenCalledWith('/login?ended');
+		expect(dialog()).toBeNull();
+	});
+
+	test('keeps the session rather than warn while a hold keeps it', async () => {
+		page(WARNING);
+		await start();
+		const letGo = client.api().holdSession();
+		await pass(240);
+		await server.answer(json({ left: 60 }));
+		expect(dialog()).toBeNull();
+		expect(server.requests[1].init.method).toBe('POST');
+		await server.answer(json({ left: 300 }));
+		letGo();
+		letGo();
+		await pass(240);
+		await server.answer(json({ left: 60 }));
+		expect(dialog()).not.toBeNull();
+		stop();
+		expect(dialog()).toBeNull();
+	});
+
+	test('a hold taken while it warns keeps the session at once', async () => {
+		page(WARNING);
+		await start();
+		await pass(240);
+		await server.answer(json({ left: 60 }));
+		expect(dialog()).not.toBeNull();
+		const letGo = client.api().holdSession();
+		expect(server.requests[1].init.method).toBe('POST');
+		await server.answer(json({ left: 300 }));
+		expect(dialog()).toBeNull();
+		letGo();
+	});
+});

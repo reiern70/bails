@@ -76,6 +76,7 @@ describe('the built client', () => {
 			'base',
 			'configure',
 			'fire',
+			'holdSession',
 			'nonce',
 			'onMessage',
 			'onNodeAdded',
