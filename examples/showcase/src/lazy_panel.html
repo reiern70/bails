@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head>
+<link rel="stylesheet" bails:asset="css/BasicsPage.css">
+<link rel="stylesheet" bails:asset="css/LazyPanelPage.css">
+</bails:head>
+</head>
+<body>
+<bails:extend layout="demo.html">
+<div class="basics-demo">
+<section class="basics-demo__card">
+<h3><bails:message key="lazy-report-title">A slow report</bails:message></h3>
+<p class="basics-demo__hint"><bails:message key="lazy-report-hint">The page shows at once; the report loads after it, behind a veil with a spinner.</bails:message></p>
+<p bails:id="report" class="lazy-demo__panel lazy-demo__text">1,284 orders this month.</p>
+<p class="basics-demo__row"><button type="button" class="ant-button ant-button--secondary ant-button--small" bails:id="again"><bails:message key="lazy-report-again">Load it again</bails:message></button></p>
+</section>
+<section class="basics-demo__card">
+<h3><bails:message key="lazy-archive-title">One that fails</bails:message></h3>
+<p class="basics-demo__hint"><bails:message key="lazy-archive-hint">The archive's service is down: the panel says so and offers to try again.</bails:message></p>
+<p bails:id="archive" class="lazy-demo__panel lazy-demo__text">The archive.</p>
+</section>
+<section class="basics-demo__card basics-demo__card--wide">
+<h3><bails:message key="lazy-tabs-title">Inside a tab</bails:message></h3>
+<p class="basics-demo__hint"><bails:message key="lazy-tabs-hint">The history loads when its tab is chosen, each time.</bails:message></p>
+<div bails:id="tabs">
+<div bails:id="today"><p class="lazy-demo__text"><bails:message key="lazy-today-text">Rendered with the page.</bails:message></p></div>
+<div bails:id="history"><p bails:id="loaded" class="lazy-demo__panel lazy-demo__text">The history.</p></div>
+</div>
+</section>
+</div>
+</bails:extend>
+</body>
+</html>

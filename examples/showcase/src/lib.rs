@@ -24,6 +24,7 @@ mod icons;
 mod json_grid;
 mod json_list;
 mod labels;
+mod lazy_panel;
 mod links;
 mod lists;
 mod looks;
@@ -92,6 +93,7 @@ pub use home::HomePage;
 pub use json_grid::JsonGridPage;
 pub use json_list::JsonListPage;
 pub use labels::LabelsPage;
+pub use lazy_panel::LazyPanelPage;
 pub use links::LinksPage;
 pub use lists::ListsPage;
 pub use looks::{LooksPage, LooksParams};
@@ -287,6 +289,10 @@ pub fn texts() -> Texts {
         .add_template("labels", "de", include_str!("../texts/de/labels.ftl"))
         .add_template("labels", "es", include_str!("../texts/es/labels.ftl"))
         .add_template("labels", "fr", include_str!("../texts/fr/labels.ftl"))
+        .add_template("lazy_panel", "en", include_str!("../texts/en/lazy_panel.ftl"))
+        .add_template("lazy_panel", "de", include_str!("../texts/de/lazy_panel.ftl"))
+        .add_template("lazy_panel", "es", include_str!("../texts/es/lazy_panel.ftl"))
+        .add_template("lazy_panel", "fr", include_str!("../texts/fr/lazy_panel.ftl"))
         .add_template("buttons", "en", include_str!("../texts/en/buttons.ftl"))
         .add_template("buttons", "de", include_str!("../texts/de/buttons.ftl"))
         .add_template("buttons", "es", include_str!("../texts/es/buttons.ftl"))
@@ -420,6 +426,7 @@ fn builder_of(mode: Mode, folder: &Path, products: Products) -> AppBuilder {
         .mount::<ResizablePage>("/resizable")
         .mount::<DesktopPage>("/desktop")
         .mount::<TabsPage>("/tabs")
+        .mount::<LazyPanelPage>("/lazy-panel")
         .mount::<MenusPage>("/menus")
         .mount::<DownloadsPage>("/downloads")
         .mount_resource::<downloads::CountriesFile>("/files/{file}")

@@ -1,0 +1,15 @@
+.basics-demo .lazy-demo__panel.lazy-demo__panel {
+	min-height: 10em !important;
+	margin: 0 0 12px;
+	border: 1px dashed var(--border-color);
+	border-radius: var(--radius);
+}
+
+.basics-demo .lazy-demo__panel.lazy-demo__panel .bails-lazy-veil {
+	background: rgba(128, 128, 128, .3) !important;
+}
+
+.lazy-demo__text {
+	margin: 0;
+	padding: 12px;
+}
