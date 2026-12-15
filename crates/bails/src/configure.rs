@@ -65,8 +65,9 @@ impl Configured {
     }
 }
 
-/// Forgets the current request's answers: the state or the tree changed.
-pub(crate) fn forget() {
+/// Forgets the current request's answers: the state or the tree changed, as a handler that asks [`of`] again after it
+/// changes the state tells.
+pub fn forget() {
     if let Some(scope) = crate::current::answered() {
         scope.configured().forget();
     }
@@ -120,6 +121,11 @@ pub(crate) fn configured_in<S>(
         (None, None) => {}
     }
     configure
+}
+
+/// The configure answer of `component`, the child of a widget at `path`, for a widget that asks of its own children.
+pub fn of<S>(component: &(impl Component<S> + ?Sized), path: &str, state: &S) -> Configure {
+    configured(component, path, state)
 }
 
 /// Whether `component`, at `path`, is visible.
