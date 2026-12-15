@@ -215,6 +215,8 @@ async fn process<S: Send + Sync>(
     let mut parts = Vec::new();
     // What the components around the form give, which those inside it add to, as the submit came (#230).
     let mut given = cx.gifts().clone();
+    let sent = event.form();
+    let unloaded: Vec<&str> = sent.get_all(crate::lazy::LAZY_FIELD).collect();
     let mut way = Way {
         at: &mut at,
         from: outermost,
@@ -222,6 +224,7 @@ async fn process<S: Send + Sync>(
         scope: &form_scope,
         within: 0,
         given: &mut given,
+        unloaded: &unloaded,
     };
     collect(form, markup, state, &mut way, &mut forms, &mut parts)?;
     forms.innermost_first.push(0);
@@ -232,7 +235,6 @@ async fn process<S: Send + Sync>(
     {
         segments.drain(..prefix);
     }
-    let sent = event.form();
     // The button is the submitted form's own: a button of a form inside it submits that form. A check as the user
     // types has none.
     let button = parts.iter().find(|part| {
@@ -439,6 +441,8 @@ struct Way<'w> {
     scope: &'w Scope,
     within: usize,
     given: &'w mut Gifts,
+    /// The names of the lazy panels whose content had not loaded (#779).
+    unloaded: &'w [&'w str],
 }
 
 /// Collects the visible and enabled fields and buttons in `component`, whose element is `markup`, `way.at` the path
@@ -460,6 +464,18 @@ fn collect<S>(
         if !crate::configure::usable(inner, &below(&here, id), state)
             || !shown(component, &here, markup, child.markup(), state)
         {
+            return Ok(());
+        }
+        if inner.is_lazy() && !way.unloaded.is_empty() && {
+            let name = way
+                .at
+                .iter()
+                .map(String::as_str)
+                .chain([id])
+                .collect::<Vec<_>>()
+                .join(":");
+            way.unloaded.contains(&name.as_str())
+        } {
             return Ok(());
         }
         let (kind, is_form) = match inner.form_part() {
@@ -516,6 +532,7 @@ fn collect<S>(
             scope: &scope,
             within: holder,
             given: &mut *way.given,
+            unloaded: way.unloaded,
         };
         let result = collect(inner, child.markup(), state, &mut inside, forms, parts);
         if is_form {

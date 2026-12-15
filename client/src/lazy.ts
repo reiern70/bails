@@ -23,6 +23,9 @@ export const LAZY_SPINNER_ATTRIBUTE = 'data-bails-lazy-spinner';
 /** The attribute of a placeholder that holds the milliseconds before its veil and spinner show (#800). */
 export const LAZY_DELAY_ATTRIBUTE = 'data-bails-lazy-delay';
 
+/** The hidden input of a placeholder in a form, which names the panel whose fields a submit leaves alone (#779). */
+export const LAZY_FIELD = 'bails-lazy';
+
 /** The milliseconds before a placeholder's veil and spinner show, unless its attribute says otherwise (#800). */
 export const LAZY_VEIL_DELAY = 300;
 
@@ -145,7 +148,8 @@ export class LazyPanels {
 	#fail(element: Element, load: Load): void {
 		const document = this.#host.document;
 		load.content = [...element.childNodes];
-		element.replaceChildren();
+		// The panel's name stays, so a submit still leaves its fields alone (#779).
+		element.replaceChildren(...load.content.filter((node) => node instanceof Element && node.matches(`input[name="${LAZY_FIELD}"]`)));
 		element.setAttribute('aria-busy', 'false');
 		const message = document.createElement('span');
 		message.className = 'bails-lazy-failure';

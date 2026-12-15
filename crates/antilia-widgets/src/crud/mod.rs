@@ -1975,6 +1975,10 @@ impl<T: Send + Sync, R: Send + Sync + 'static> Component<T> for OnDraft<'_, T, R
         self.inner().placeholder()
     }
 
+    fn is_lazy(&self) -> bool {
+        self.inner().is_lazy()
+    }
+
     fn has_markup_id(&self) -> bool {
         self.inner().has_markup_id()
     }

@@ -101,6 +101,11 @@ pub trait Component<S>: Send + Sync {
         false
     }
 
+    /// Whether the component is a [lazy panel](crate::LazyPanel), whose unloaded fields a submit leaves alone (#779).
+    fn is_lazy(&self) -> bool {
+        false
+    }
+
     /// Whether the component's element carries its markup id, `id="bails-<path>"`, so an Ajax answer can update it, the
     /// client can focus it, or another element can point at it (#140): one that renders a
     /// [placeholder](Self::placeholder), the default, or one declared with
@@ -480,6 +485,10 @@ where
         self.inner.placeholder()
     }
 
+    fn is_lazy(&self) -> bool {
+        self.inner.is_lazy()
+    }
+
     fn has_markup_id(&self) -> bool {
         self.inner.has_markup_id()
     }
@@ -595,6 +604,10 @@ impl<S> Component<S> for Box<dyn Component<S> + '_> {
 
     fn placeholder(&self) -> bool {
         (**self).placeholder()
+    }
+
+    fn is_lazy(&self) -> bool {
+        (**self).is_lazy()
     }
 
     fn has_markup_id(&self) -> bool {
@@ -1232,6 +1245,11 @@ impl<'r> RenderContext<'r> {
         self.markup = address(parent);
         self.enabled = enabled;
         self
+    }
+
+    /// Whether the component being rendered sits in a form.
+    pub(crate) fn within_form(&self) -> bool {
+        self.form.is_some()
     }
 
     /// The component renders within the forms at the depths `outermost`, whose fields are named after their paths

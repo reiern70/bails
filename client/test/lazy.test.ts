@@ -155,6 +155,18 @@ describe('lazy panels', () => {
 		expect(a.textContent).toBe('A');
 	});
 
+	test('keep the panel named in its form while its content failed to load, until it loads', async () => {
+		page(`<form>${placeholder('a').replace('</p>', '<input type="hidden" name="bails-lazy" value="a"></p>')}</form>`);
+		await start();
+		await server.answer(0, new Response('oops', { status: 500 }));
+		const form = document.querySelector('form')!;
+		expect(new FormData(form).getAll('bails-lazy')).toEqual(['a']);
+		document.querySelector<HTMLButtonElement>('.bails-lazy-retry')!.click();
+		expect(new FormData(form).getAll('bails-lazy')).toEqual(['a']);
+		await server.answer(1, json({ v: 1, updates: [{ id: 'a', html: '<p id="a"><input name="a:name" value="x"></p>' }] }));
+		expect(new FormData(form).getAll('bails-lazy')).toEqual([]);
+	});
+
 	test('load the placeholders a load brings', async () => {
 		page(placeholder('a'));
 		await start();

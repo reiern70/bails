@@ -39,6 +39,10 @@ impl Component<()> for Wrapper {
         self.shows && Component::<()>::placeholder(&self.inner)
     }
 
+    fn is_lazy(&self) -> bool {
+        self.shows && Component::<()>::is_lazy(&self.inner)
+    }
+
     fn resource_body(&self, name: &str) -> ResourceBody {
         if self.shows {
             Component::<()>::resource_body(&self.inner, name)
