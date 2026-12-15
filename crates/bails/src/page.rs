@@ -439,6 +439,10 @@ impl<S, D, C: Component<S>> Component<Loaded<S, D>> for InState<C> {
         self.0.placeholder()
     }
 
+    fn is_lazy(&self) -> bool {
+        self.0.is_lazy()
+    }
+
     fn has_markup_id(&self) -> bool {
         self.0.has_markup_id()
     }
@@ -631,6 +635,10 @@ impl<S> Component<S> for Held<'_, S> {
 
     fn placeholder(&self) -> bool {
         self.0.component().placeholder()
+    }
+
+    fn is_lazy(&self) -> bool {
+        self.0.component().is_lazy()
     }
 
     fn has_markup_id(&self) -> bool {

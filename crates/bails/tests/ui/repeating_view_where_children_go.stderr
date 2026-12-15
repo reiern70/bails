@@ -12,9 +12,9 @@ error[E0277]: the trait bound `RepeatingView<()>: WithChildren` is not satisfied
              GridCells<C>
              GridView<S, R, W, B>
              InState<C>
+             LazyPanel<C>
              Link<F, C>
              ListView<S, K, R>
-             bails::Button<F, C>
            and $N others
 note: required for `FormView<RepeatingView<()>>` to implement `Children<()>`
   --> tests/ui/repeating_view_where_children_go.rs:3:1

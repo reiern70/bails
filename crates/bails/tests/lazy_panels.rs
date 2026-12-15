@@ -1,9 +1,11 @@
 //! Lazy panels (#771): the page writes a placeholder, and the client's `GET` of its content renders the panel alone,
 //! with the page's data, making no version and spending no render.
 
-use bails::lazy::{LAZY_ATTRIBUTE, LAZY_FAILURE_ATTRIBUTE, LAZY_RETRY_ATTRIBUTE, LAZY_SPINNER_ATTRIBUTE};
+use bails::form::FeedbackPanel;
+use bails::lazy::{LAZY_ATTRIBUTE, LAZY_FAILURE_ATTRIBUTE, LAZY_FIELD, LAZY_RETRY_ATTRIBUTE, LAZY_SPINNER_ATTRIBUTE};
 use bails::{
-    App, Component, ComponentExt, Container, Label, LazyPanel, Mode, Page, PageContext, Result, Spinner, template,
+    App, Button, Component, ComponentExt, Container, Form, Label, LazyPanel, Mode, Page, PageContext, Result, Spinner,
+    TextField, lens, template,
 };
 use bails_test::Tester;
 use http::StatusCode;
@@ -45,9 +47,50 @@ impl Page for LazyPage {
     }
 }
 
+#[template("templates/lazy_form.html")]
+struct LazyFormView;
+
+#[derive(Default, Serialize, Deserialize)]
+struct Profile {
+    title: String,
+    name: String,
+    saved: u32,
+}
+
+struct LazyFormPage;
+
+impl Page for LazyFormPage {
+    type Params = ();
+    type State = Profile;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Profile> {
+        Ok(Profile {
+            title: "Dr".into(),
+            name: "Ann".into(),
+            saved: 0,
+        })
+    }
+
+    fn build(_profile: &Profile) -> Box<dyn Component<Profile>> {
+        Box::new(LazyFormView {
+            shown: Label::new(|profile: &Profile| format!("{} {}", profile.title, profile.name)),
+            saved: Label::new(|profile: &Profile| profile.saved),
+            form: Form::new(lazy_form_view::Form {
+                messages: FeedbackPanel::within_parent(),
+                title: TextField::new(lens!(Profile => title)).required(),
+                details: LazyPanel::new(Container::new(lazy_form_view::form::Details {
+                    name: TextField::new(lens!(Profile => name)).required(),
+                })),
+                save: Button::new(|profile: &mut Profile, _| profile.saved += 1),
+            }),
+        })
+    }
+}
+
 fn app() -> App {
     App::builder()
         .mount::<LazyPage>("/lazy")
+        .mount::<LazyFormPage>("/lazy-form")
         .mode(Mode::Development)
         .build()
 }
@@ -136,4 +179,34 @@ async fn a_load_is_a_get_of_the_pages_session() {
         .send()
         .await;
     assert_eq!(post.status(), StatusCode::METHOD_NOT_ALLOWED);
+}
+
+#[tokio::test]
+async fn a_placeholder_outside_a_form_names_no_panel() {
+    let mut tester = Tester::new(app());
+    tester.start::<LazyPage>(()).await;
+    tester.assert_not_contains(&format!(r#"name="{LAZY_FIELD}""#));
+}
+
+#[tokio::test]
+async fn a_submit_leaves_the_fields_of_a_panel_not_loaded_as_they_are_unchecked() {
+    let mut tester = Tester::new(app());
+    tester.start::<LazyFormPage>(()).await;
+    tester.assert_contains(&format!(r#"<input type="hidden" name="{LAZY_FIELD}" value="details">"#));
+    tester.form("form").fill("title", "Prof").submit_with("save").await;
+    tester
+        .assert_feedback("form:messages", &[])
+        .assert_text("shown", "Prof Ann")
+        .assert_text("saved", "1");
+}
+
+#[tokio::test]
+async fn a_panel_named_that_is_no_lazy_panel_is_checked_and_written() {
+    let mut tester = Tester::new(app());
+    tester.start::<LazyFormPage>(()).await;
+    tester.form("form").fill("title", "").submit_with("save").await;
+    tester
+        .assert_feedback("form:messages", &["title is required."])
+        .assert_text("shown", "Dr Ann")
+        .assert_text("saved", "0");
 }

@@ -1049,6 +1049,10 @@ impl<S: Send + Sync> Component<S> for Sample<S> {
         self.preview.as_ref().is_some_and(|preview| preview.placeholder())
     }
 
+    fn is_lazy(&self) -> bool {
+        self.preview.as_ref().is_some_and(|preview| preview.is_lazy())
+    }
+
     /// Light or dark renders it again.
     fn has_markup_id(&self) -> bool {
         true

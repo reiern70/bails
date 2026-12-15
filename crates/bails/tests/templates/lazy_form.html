@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><title>A lazy panel in a form</title></head>
+<body>
+<p bails:id="shown">name</p>
+<p bails:id="saved">0</p>
+<form bails:id="form">
+<ul bails:id="messages"></ul>
+<input bails:id="title" type="text">
+<div bails:id="details"><input bails:id="name" type="text"></div>
+<input type="hidden" name="bails-lazy" value="title">
+<button bails:id="save" type="submit">Save</button>
+</form>
+</body>
+</html>

@@ -1519,6 +1519,10 @@ impl<S> Component<S> for Panel<'_, S> {
         self.inner.component().placeholder()
     }
 
+    fn is_lazy(&self) -> bool {
+        self.inner.component().is_lazy()
+    }
+
     /// Its tab's `aria-controls` points at it, and it loads by Ajax when its tab is first chosen (#140).
     fn has_markup_id(&self) -> bool {
         true

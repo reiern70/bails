@@ -19,7 +19,7 @@ use bails::{BoxFuture, Component, EventContext, Markup, PageContext, RenderConte
 /// the first answer that is the default.
 ///
 /// Its answers, as a component, whatever the state: `false` for [`is_visible`](Component::is_visible) and
-/// [`is_enabled`](Component::is_enabled), `true` for [`placeholder`](Component::placeholder) and so for
+/// [`is_enabled`](Component::is_enabled), `true` for [`placeholder`](Component::placeholder), [`is_lazy`](Component::is_lazy) and so for
 /// [`has_markup_id`](Component::has_markup_id), and [`Probe::BODY`] for the [`resource_body`](Component::resource_body)
 /// of every name; as a form part:
 ///
@@ -100,6 +100,7 @@ impl Probe {
         self.check("Component::is_visible", wrapper.is_visible(state), false);
         self.check("Component::is_enabled", wrapper.is_enabled(state), false);
         self.check("Component::placeholder", wrapper.placeholder(), true);
+        self.check("Component::is_lazy", wrapper.is_lazy(), true);
         self.check("Component::has_markup_id", wrapper.has_markup_id(), true);
         self.check("Component::resource_body", wrapper.resource_body("upload"), Self::BODY);
         self.check("Component::type_name", wrapper.type_name(), self.name());
@@ -137,6 +138,10 @@ impl<S> Component<S> for Probe {
     }
 
     fn placeholder(&self) -> bool {
+        true
+    }
+
+    fn is_lazy(&self) -> bool {
         true
     }
 

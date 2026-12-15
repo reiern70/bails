@@ -41,6 +41,9 @@ use crate::{
 /// The attribute of a lazy panel's placeholder that holds the URL of its content: `data-bails-lazy`.
 pub const LAZY_ATTRIBUTE: &str = "data-bails-lazy";
 
+/// The hidden input of a placeholder in a form, which names the panel whose fields a submit leaves as they are (#779).
+pub const LAZY_FIELD: &str = "bails-lazy";
+
 /// The name of the resource of a lazy panel's content, Bails' own: `bails-lazy`.
 pub const LAZY_RESOURCE: &str = "bails-lazy";
 
@@ -149,6 +152,10 @@ impl<C> LazyPanel<C> {
     }
 }
 
+impl<C: crate::WithChildren> crate::WithChildren for LazyPanel<C> {
+    type Children = C::Children;
+}
+
 impl<S, C: Component<S>> Component<S> for LazyPanel<C> {
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         if cx.loads_lazily() {
@@ -173,6 +180,14 @@ impl<S, C: Component<S>> Component<S> for LazyPanel<C> {
         out.markup(r#"</span></span><span class="bails-lazy-status" role="status">"#);
         out.text(&self.loading);
         out.markup("</span>");
+        if cx.within_form() {
+            let name = cx.field_name();
+            let out = cx.out();
+            out.markup(r#"<input type="hidden""#);
+            out.attribute("name", LAZY_FIELD);
+            out.attribute("value", &name);
+            out.markup(">");
+        }
         cx.close_tag(markup);
         Ok(())
     }
@@ -208,6 +223,10 @@ impl<S, C: Component<S>> Component<S> for LazyPanel<C> {
 
     fn placeholder(&self) -> bool {
         self.inner.placeholder()
+    }
+
+    fn is_lazy(&self) -> bool {
+        true
     }
 
     /// Its content takes its place by its id.

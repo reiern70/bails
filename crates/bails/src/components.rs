@@ -1917,6 +1917,10 @@ impl<S: Send, C: Component<S>> Component<S> for Decorated<S, C> {
         self.placeholder || Component::placeholder(&self.inner)
     }
 
+    fn is_lazy(&self) -> bool {
+        Component::is_lazy(&self.inner)
+    }
+
     /// Declared with [`with_markup_id`](Self::with_markup_id), or by [`self_updating`](Self::self_updating), or with
     /// a placeholder, or with a handler of an event that finds its element by its id: a download's outcome (#179) or
     /// the client's information (#186); or as the wrapped one says.
