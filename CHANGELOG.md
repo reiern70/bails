@@ -113,6 +113,14 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   save; with one lock, on 8 cores, half the takes found it held (#821). A session's pages are all in one part, so the
   limits of a session and of a tab hold exactly; the limit of all pages holds within each part, whose least recently
   used pages go first.
+- **Presence hooks paid for where they are heard** (#842): an event walks the page's tree for the components that hear
+  their presence (`ComponentExt::on_initialize`, `on_remove`, `on_readded`, `Component::presence`) and their rows'
+  once before it and once after it, and a page made once. The walks skip a component that says neither it nor one
+  below it hears (`Component::is_deaf`), and a list whose rows' type says none of its values ever does
+  (`Component::deaf`) builds none of its rows for them: Bails' labels, links and fields, the structs of `#[template]`,
+  containers, lists, forms and data views that hold only such, and a `Decorated` without presence hooks are deaf; a
+  component of a type of one's own is walked unless its type says so. A click on a row of a page of 2,000 rows takes
+  0.57 ms of CPU, against 3.20 ms when each event walked the tree four times.
 - **Ajax** (#10, #18, #152): handlers name the components to re-render; behaviors on any event; calls of the page's
   own scripts; the application's listeners of every Ajax answer; a small client with a request queue, DOM morphing
   that keeps focus and input, and a veil, which publishes the moments of every call, the elements an update adds and
@@ -946,6 +954,10 @@ Changes to interfaces that were on `main` before this release, for applications 
   `-->`, so a `bails:id` in what the browser shows was hidden from the template. An empty comment is `<!---->`, and a
   comment ends with `-->`. `bails_template::template::read_with` and `layouts::Read::new` take `Settings`, the white
   space and the comments, and `Read::settings` holds what `Read::whitespace` held.
+
+- `ComponentExt::on_initialize`, `on_remove` and `on_readded`, and the methods of `Decorated` of the same names, give a
+  `Decorated<S, C, true>` (#842): its type says it holds presence hooks, so a list whose rows hold none is not walked
+  for them. `Decorated<S, C>` is one without; code that names the type of one with hooks writes `true`.
 
 - A file named as minified next to an asset's, `cart.min.js` beside `cart.js` or `look.min.css` beside `look.css`,
   is compiled in as the asset's minified form (#323), and served in its place in `Mode::Production`: an application

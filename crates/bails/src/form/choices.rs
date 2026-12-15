@@ -96,6 +96,14 @@ where
     M: Model<S, Value = Vec<T>>,
     R: ChoiceRenderer<T>,
 {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let chosen: Vec<String> = match cx.input() {
             Some(input) => input.iter().take(1).cloned().collect(),
@@ -252,6 +260,14 @@ where
     C: FromIterator<T>,
     for<'c> &'c C: IntoIterator<Item = &'c T>,
 {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let chosen: Vec<String> = match cx.input() {
             Some(input) => input.to_vec(),

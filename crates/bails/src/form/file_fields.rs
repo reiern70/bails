@@ -237,6 +237,14 @@ impl<S, L> Component<S> for FileField<L>
 where
     L: Lens<S, Target = Option<UploadedFile>>,
 {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, _state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         self.input.render(markup, false, "a FileField", cx)
     }
@@ -356,6 +364,14 @@ impl<S, L> Component<S> for FilesField<L>
 where
     L: Lens<S, Target = Vec<UploadedFile>>,
 {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, _state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         self.input.render(markup, true, "a FilesField", cx)
     }
@@ -457,6 +473,14 @@ impl UploadProgress {
 }
 
 impl<S> Component<S> for UploadProgress {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         expect_element(markup, &["progress"], "an UploadProgress")?;
         cx.set_flag(UPLOAD_PROGRESS_ATTRIBUTE);

@@ -8,7 +8,7 @@ error[E0277]: the trait bound `RepeatingView<()>: WithChildren` is not satisfied
    |
    = help: the following other types implement trait `WithChildren`:
              DataView<S, R, B>
-             Decorated<S, C>
+             Decorated<S, C, PRESENCE>
              GridCells<C>
              GridView<S, R, W, B>
              InState<C>

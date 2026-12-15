@@ -217,6 +217,14 @@ impl<S, C: Component<S>> Component<S> for LazyPanel<C> {
         self.inner.row_presence()
     }
 
+    fn deaf() -> bool {
+        C::deaf()
+    }
+
+    fn is_deaf(&self) -> bool {
+        self.inner.is_deaf()
+    }
+
     fn presence(&self, state: &S, presence: crate::hooks::Presence, cx: &mut crate::hooks::HookContext<'_>) {
         self.inner.presence(state, presence, cx);
     }

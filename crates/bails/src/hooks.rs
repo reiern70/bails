@@ -12,6 +12,13 @@
 //! When a page is made, each of its components is initialized. A component that is only hidden is not removed, as in
 //! Wicket. [`Component::rendering`] runs before and after each visible component renders.
 //!
+//! To find the components that hear their presence, each event walks the tree the old state built and the one the new
+//! state builds, and a list builds its rows for each walk. The walks skip a component that says that neither it nor
+//! one below it hears ([`Component::is_deaf`]), and build nothing below it (#842): a list whose rows are of
+//! [deaf](Component::deaf) types, as labels, links, fields and the containers and template structs that hold only
+//! such, decorated with no presence hooks, builds no row for them. A component of a type of one's own is walked until
+//! its type says so.
+//!
 //! The rows a widget renders itself, such as those of a server-side grid, are not components. A widget that hears
 //! their presence ([`Component::row_presence`], [`RowHooks`]) has each row at `<widget>:rows:<key>`, compared as the
 //! paths are (#782). The page's data is loaded again after the event, so the rows are those the new version shows,
@@ -234,7 +241,8 @@ fn row_path(widget: &ComponentPath, key: &str) -> Result<ComponentPath> {
         })
 }
 
-/// Calls `f` with `component`, the root, then with each component below it, outer ones first, each at its path.
+/// Calls `f` with `component`, the root, then with each component below it, outer ones first, each at its path, but
+/// those [deaf](Component::is_deaf) and what is below them (#842).
 fn visit<S>(
     component: &dyn Component<S>,
     markup: &Markup,
@@ -245,7 +253,7 @@ fn visit<S>(
 }
 
 /// Calls `f` with `component`, at `path`, then with each component below it: `path` goes down to each and back up, one
-/// path for the whole walk (#842).
+/// path for the whole walk (#842). A [deaf](Component::is_deaf) component is skipped, and nothing below it built.
 fn walk<S>(
     component: &dyn Component<S>,
     markup: &Markup,
@@ -253,6 +261,9 @@ fn walk<S>(
     path: &mut ComponentPath,
     f: &mut dyn FnMut(&ComponentPath, &dyn Component<S>) -> Result<()>,
 ) -> Result<()> {
+    if component.is_deaf() {
+        return Ok(());
+    }
     f(path, component)?;
     component.for_each_child(markup, state, &mut |id, child| {
         let len = path.as_str().len();
