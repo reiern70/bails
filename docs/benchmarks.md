@@ -707,6 +707,8 @@ taken with the patch applied and, for each run, `ROWS=25 BENCH_STORE=<store> ben
 bench/run.sh                     # everything: build, pages, startup, latency, scaling, memory, profile
 bench/run.sh build latency       # some steps only
 SERVERS="bails-memory wicket" RUNS=3 USERS="1 4" bench/run.sh latency
+bench/run.sh regress             # before a release: against bench/baseline.json, the last release's (#844)
+bench/run.sh baseline            # writes the numbers of this checkout there
 ```
 
 It needs Rust, Java 21 (`JAVA_HOME`) and Maven, and for the flame graphs
@@ -715,3 +717,11 @@ and [`flamegraph.pl`](https://github.com/brendangregg/FlameGraph) (`FLAMEGRAPH`)
 `bench/results/<date>/`, one JSON file per run and their summary, `summary.md`. The benchmarks are a Cargo workspace of
 their own, outside Bails' own, so `cargo test --workspace` and CI never build or run them. To compare a later Bails,
 check it out and run the same command: the Bails side builds against the Bails of the checkout.
+
+`regress` runs the four flows of the big page with one user, and the click on a row of a 25-row page with 16 users,
+the server on one thread of each of 8 cores and the driver on their siblings, `RUNS` runs each, into
+`bench/results/<date>/regress/`. It compares the median of each flow's server CPU time per request, and of the cheap
+click's throughput, with `bench/baseline.json` (`BASELINE`), writes the comparison into `regress.md` there, and fails
+when one is worse by more than `TOLERANCE` (0.25), or when a run had errors; a baseline of another machine is not
+compared. `baseline` runs the same flows and writes their medians there. Both build the Bails side they need, and
+need neither Java nor Maven. CONTRIBUTING.md says when to run them.
