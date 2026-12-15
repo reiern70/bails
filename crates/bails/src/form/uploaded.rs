@@ -442,6 +442,7 @@ fn make_dir(base: &Path) -> io::Result<PathBuf> {
     fs::create_dir_all(base)?;
     let dir = loop {
         let dir = base.join(format!("{DIR_PREFIX}{}", hex(&random_bytes::<12>())));
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
@@ -452,7 +453,7 @@ fn make_dir(base: &Path) -> io::Result<PathBuf> {
         }
     };
     let own = fs::symlink_metadata(&dir)?;
-    sweep(base, &dir, &own, SystemTime::now());
+    sweep(base, &dir, &own, crate::clock::system_now());
     Ok(dir)
 }
 
@@ -532,7 +533,7 @@ impl TempFile {
 
 impl Drop for TempFile {
     fn drop(&mut self) {
-        drop(self.file.take());
+        self.file = None;
         if let Err(error) = fs::remove_file(&self.path)
             && error.kind() != io::ErrorKind::NotFound
         {
@@ -543,10 +544,11 @@ impl Drop for TempFile {
 
 /// Writes what `from` reads into a new file at `to`, which must not be there; a file it began is deleted when it fails.
 fn write_new(to: &Path, from: &mut dyn Read) -> io::Result<()> {
-    let mut file = OpenOptions::new().write(true).create_new(true).open(to)?;
-    let written = io::copy(from, &mut file).and_then(|_| file.flush());
+    let written = {
+        let mut file = OpenOptions::new().write(true).create_new(true).open(to)?;
+        io::copy(from, &mut file).and_then(|_| file.flush())
+    };
     if let Err(error) = written {
-        drop(file);
         let _ = fs::remove_file(to);
         return Err(error);
     }
@@ -988,14 +990,14 @@ mod tests {
         fs::write(base.join(format!("{DIR_PREFIX}file")), b"x").unwrap();
         let owned = fs::symlink_metadata(&own).unwrap();
 
-        sweep(base, &own, &owned, SystemTime::now());
+        sweep(base, &own, &owned, crate::clock::system_now());
         assert!(old.exists(), "not old yet");
 
         sweep(
             base,
             &own,
             &owned,
-            SystemTime::now() + ABANDONED + Duration::from_secs(60),
+            crate::clock::system_now() + ABANDONED + Duration::from_secs(60),
         );
         assert!(!old.exists());
         assert!(own.exists() && other.exists() && base.join(format!("{DIR_PREFIX}file")).exists());

@@ -1,6 +1,6 @@
 //! Guards against cross-site requests: the session's request token and the `Origin` check.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -828,10 +828,7 @@ fn open_cookies_at(secret: &[u8; 32], binding: &[u8; 32], sealed: &str, now: u64
     )
 }
 
-fn now_millis() -> u64 {
-    let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-    u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
-}
+use crate::clock::now_millis;
 
 /// Whether a request that changes state may come from where it says it comes from.
 ///
