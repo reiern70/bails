@@ -635,6 +635,16 @@ impl<'r> EventContext<'r> {
         self.session.lock().renew();
     }
 
+    /// Gives the session a new id, keeping its data, as [`renew_session`](Self::renew_session) does, at the login of
+    /// `user`, the application's id of the user who logged in (#578), the same at each of their logins: with
+    /// [`AppBuilder::resumable_pages`](crate::AppBuilder::resumable_pages), the pages that `user`'s sessions left as
+    /// they ended on their own come to this one, under the URLs they had, and this one's stay for `user` in turn once
+    /// it ends on its own. The state store keeps a keyed hash of `user`, never `user` itself. Without resumable pages,
+    /// it is [`renew_session`](Self::renew_session).
+    pub fn renew_session_for(&mut self, user: &str) {
+        self.session.lock().renew_for(user);
+    }
+
     /// Ends the session: at logout (#28). Its data, the language the user chose and its pages' states go, and the
     /// browser gets a new id, with which it goes on to a page, as after [`renew_session`](Self::renew_session). What
     /// the handler puts into the session after this is kept under the new id.

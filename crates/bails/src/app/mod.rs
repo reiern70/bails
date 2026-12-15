@@ -486,6 +486,8 @@ pub struct AppBuilder {
     page_listeners: Vec<Named<dyn PageListener>>,
     component_listeners: Vec<Named<dyn ComponentListener>>,
     session_sweep: Duration,
+    /// How long the pages of a session that ended on its own are set aside for its user's next login (#578).
+    resumable_pages: Option<Duration>,
     /// The page the browsers of a session that ended on its own go to (#577).
     session_guard: Option<SessionEndGuard>,
     stop_timeout: Duration,
@@ -603,6 +605,7 @@ impl Default for AppBuilder {
             page_listeners: Vec::new(),
             component_listeners: Vec::new(),
             session_sweep: Duration::from_secs(60),
+            resumable_pages: None,
             session_guard: None,
             stop_timeout: Duration::from_secs(30),
             forward_panics: false,
@@ -1373,6 +1376,36 @@ impl AppBuilder {
         self
     }
 
+    /// Keeps the pages of a session that ended on its own, its time ran out or the session store let it go, for `ttl`
+    /// more, so the user it was the session of goes on where they were once they log in again (#578). Off by default:
+    /// the pages go with the session.
+    ///
+    /// A login names its user with [`EventContext::renew_session_for`](crate::EventContext::renew_session_for), or
+    /// [`ResourceContext::renew_session_for`](crate::ResourceContext::renew_session_for): the state store then
+    /// [claims](StateStore::claim) the session's new id for the user, which moves to it the pages that user's sessions
+    /// [set aside](StateStore::set_aside) as they ended, and its own are set aside for them in turn. The browser finds
+    /// them under the URLs they had: the address it was on, a bookmark, the back button, or the destination an
+    /// [intercept](crate::lifecycle#intercepts) remembered. A logout,
+    /// [`EventContext::end_session`](crate::EventContext::end_session), removes the session's pages as always, and so
+    /// does a session whose login named no user. See [the sessions](crate::session#resumable-pages).
+    ///
+    /// The [sweep of the sessions](Self::session_sweep) runs, so the pages of a session that ended on its own are set
+    /// aside before they expire; and a version of a page is kept at least the session's idle timeout and two of the
+    /// sweep's periods after it was made, longer than the [state's time to live](Self::state_ttl) when that is shorter,
+    /// so the sweep finds the pages a session's last request saved. A session the sweep does not see end, as one kept
+    /// in the browser by a [`SealedSessionStore`](crate::SealedSessionStore), has its pages set aside by the next
+    /// request of its browser, which finds it ended, while they last.
+    ///
+    /// # Panics
+    ///
+    /// In [`build`](Self::build), when the [state store](Self::store) [sets nothing aside](StateStore::sets_aside):
+    /// [`MemoryStore`] does, and [`BackedStore`](crate::state::BackedStore) does with Bails' backings, on disk, in SQL
+    /// and in Redis.
+    pub fn resumable_pages(mut self, ttl: Duration) -> Self {
+        self.resumable_pages = Some(ttl);
+        self
+    }
+
     /// Writes the sessions' records in `format` (#233), an older one than
     /// [`SESSION_FORMAT`], the newest, which is written by default: for the first
     /// step of a [rolling deploy](crate::session#rolling-deploys) of a version of Bails that brings a new format, so
@@ -1542,8 +1575,9 @@ impl AppBuilder {
     }
 
     /// How often the sessions that ended on their own are swept (#181), so the session listeners hear of their end:
-    /// every minute by default. The sweep runs only when the application has session listeners, or a
-    /// [`session_end_page`](Self::session_end_page) ([`App::sweep_sessions`]).
+    /// every minute by default. The sweep runs only when the application has session listeners, a
+    /// [`session_end_page`](Self::session_end_page), or [`resumable_pages`](Self::resumable_pages)
+    /// ([`App::sweep_sessions`]).
     ///
     /// # Panics
     ///
@@ -1822,6 +1856,11 @@ impl AppBuilder {
         let bus = self.push.bus.clone().unwrap_or_else(|| Arc::new(MemoryPushBus::new()));
         let hub = Arc::new(Hub::new(self.push.per_session, self.push.per_server, self.push.replay));
         let store = self.store.unwrap_or_else(|| Box::new(MemoryStore::new()));
+        assert!(
+            self.resumable_pages.is_none() || store.sets_aside(),
+            "the pages are resumable, but the state store sets no pages aside for their user's next login: see \
+             `AppBuilder::resumable_pages`"
+        );
         let renders = match self.spent_set {
             _ if store.spends_renders() => {
                 if self.spent_set.is_some() {
@@ -1893,7 +1932,13 @@ impl AppBuilder {
                 live_reload,
                 debug,
                 secret,
-                state_ttl: self.state_ttl,
+                state_ttl: match self.resumable_pages {
+                    // The sweep finds the pages of a session that ended on its own before they expire (#578).
+                    Some(_) => self
+                        .state_ttl
+                        .max(self.session_idle.saturating_add(self.session_sweep.saturating_mul(2))),
+                    None => self.state_ttl,
+                },
                 state_limit: self.state_limit,
                 page_state_format: self.page_state_format,
                 newer_page_found: AtomicBool::new(false),
@@ -1959,6 +2004,7 @@ impl AppBuilder {
                     cookies: session_cookies,
                     format: self.session_format,
                     newer_found: AtomicBool::new(false),
+                    resume: self.resumable_pages,
                 },
             }),
         };

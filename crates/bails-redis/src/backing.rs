@@ -4,7 +4,7 @@ use std::fmt;
 use std::sync::{Arc, LazyLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use bails::state::{BackedVersion, Backing, BackingLimits, Found, Record, SessionId, Spending, StateKey};
+use bails::state::{BackedVersion, Backing, BackingLimits, Found, InstanceId, Record, SessionId, Spending, StateKey};
 use bails::{BoxFuture, Error, ErrorKind};
 use bytes::Bytes;
 use redis::Script;
@@ -88,6 +88,34 @@ redis.call('DEL', KEYS[1])
 return 1
 "
     ))
+});
+
+/// Every version of a session, each with its page, its number, the stamp of its write, its bytes and its page's
+/// spending, five items each; a page's in the order of their stamps. KEYS: the session's pages. ARGV: the prefix of the
+/// session's keys.
+static PAGES: LazyLock<Script> = LazyLock::new(|| {
+    Script::new(
+        r"
+local found = {}
+for _, page in ipairs(redis.call('ZRANGE', KEYS[1], 0, -1)) do
+    local spending = redis.call('HGET', ARGV[1] .. page .. ':spent', 'spending')
+    if spending then
+        local versions = redis.call('ZRANGE', ARGV[1] .. page .. ':versions', 0, -1, 'WITHSCORES')
+        for at = 1, #versions, 2 do
+            local version = redis.call('GET', ARGV[1] .. page .. ':' .. versions[at])
+            if version then
+                table.insert(found, page)
+                table.insert(found, versions[at])
+                table.insert(found, versions[at + 1])
+                table.insert(found, version)
+                table.insert(found, spending)
+            end
+        end
+    end
+end
+return found
+",
+    )
 });
 
 /// Keeps the versions of the pages in Redis (#568), under keys that start with a prefix, `bails:backing` unless the
@@ -250,6 +278,57 @@ impl<C: ConnectionLike + Clone + Send + Sync + 'static> RedisBacking<C> {
         Ok(())
     }
 
+    /// Every version of `session` that did not expire, each page's in the order of the stamps of their writes (#578).
+    async fn pages_now(&self, session: &SessionId) -> bails::Result<Vec<Record>> {
+        let Some(keys) = self.session_keys(session) else {
+            return Ok(Vec::new());
+        };
+        let mut connection = self.connection.clone();
+        let found: Vec<Vec<u8>> = PAGES
+            .key(format!("{keys}pages"))
+            .arg(&keys)
+            .invoke_async(&mut connection)
+            .await
+            .map_err(|error| Error::internal("the Redis backing cannot read a session's pages", error))?;
+        let now = now_millis();
+        let number = |bytes: &[u8]| -> Option<u64> {
+            let text = std::str::from_utf8(bytes).ok()?;
+            text.parse::<u64>().ok().or_else(|| {
+                let float = text.parse::<f64>().ok()?;
+                // A score is a double: the stamps a page counts to stay far below 2⁵³.
+                (float.is_finite() && float >= 0.0).then_some(float as u64)
+            })
+        };
+        let mut records = Vec::new();
+        for [page, version, stamp, bytes, spending] in found.as_chunks::<5>().0 {
+            let (Some(instance), Some(version), Some(stamp)) = (number(page), number(version), number(stamp)) else {
+                continue;
+            };
+            let Some((expires, state)) = bytes.split_first_chunk::<8>() else {
+                continue;
+            };
+            let expires = u64::from_be_bytes(*expires);
+            if expires <= now {
+                continue;
+            }
+            records.push(Record {
+                key: StateKey {
+                    session: session.clone(),
+                    instance: InstanceId(instance),
+                    version: u32::try_from(version).unwrap_or_default(),
+                    tab: None,
+                },
+                state: Bytes::copy_from_slice(state),
+                expires,
+                spending: Spending {
+                    stamp,
+                    ..Spending::from_bytes(spending)?
+                },
+            });
+        }
+        Ok(records)
+    }
+
     async fn remove_session_now(&self, session: &SessionId) -> bails::Result<()> {
         let Some(keys) = self.session_keys(session) else {
             return Ok(());
@@ -285,6 +364,14 @@ impl<C: ConnectionLike + Clone + Send + Sync + 'static> Backing for RedisBacking
     /// Nothing to do: Redis lets the keys expire.
     fn clean_up(&self) -> BoxFuture<'_, bails::Result<()>> {
         Box::pin(std::future::ready(Ok(())))
+    }
+
+    fn lists_pages(&self) -> bool {
+        true
+    }
+
+    fn pages<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, bails::Result<Vec<Record>>> {
+        Box::pin(self.pages_now(session))
     }
 }
 

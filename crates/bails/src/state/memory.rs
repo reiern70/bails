@@ -11,7 +11,7 @@ use bytes::Bytes;
 
 use super::{
     InstanceId, RENDER_RANDOM_BITS, RenderKey, SessionId, Spend, Spending, SpentRender, StateKey, StateStore,
-    StateToken, StoredState, TabId, now_millis,
+    StateToken, StoredState, TabId, aside, now_millis,
 };
 use crate::{BoxFuture, Error, ErrorKind, Result};
 
@@ -57,6 +57,10 @@ impl Default for MemoryStoreLimits {
 /// remember made no later (#218). It [keeps](StateStore::keep) a version an event left as it was: the version becomes
 /// its page's newest, for a time to live from then on, and the render's later spends find it.
 ///
+/// It [sets aside](StateStore::set_aside) the pages of a session that ended on its own for the user a login
+/// [claimed](StateStore::claim) it for (#578), in memory and within its limits, as the pages of one more session: the
+/// user's next claim moves them to the session it claims.
+///
 /// It is the default store, and suits one server; with several behind a load balancer, use a store they share or
 /// [`SealedStore`](super::SealedStore).
 #[derive(Debug, Default)]
@@ -76,6 +80,8 @@ struct Inner {
     used: BTreeMap<u64, PageKey>,
     sessions: HashMap<SessionId, usize>,
     clock: u64,
+    /// The user each session was claimed for (#578), until when it is remembered.
+    claimed: HashMap<SessionId, (String, Instant)>,
 }
 
 #[derive(Debug)]
@@ -363,6 +369,49 @@ impl MemoryStore {
     }
 }
 
+/// The pages set aside for a user (#578).
+impl MemoryStore {
+    fn set_aside_now(&self, session: &SessionId, ttl: Duration) {
+        let mut inner = self.lock();
+        let now = Instant::now();
+        let user = inner
+            .claimed
+            .remove(session)
+            .filter(|(_, until)| *until > now)
+            .map(|(user, _)| user);
+        let pages = inner.pages_of(session);
+        let Some(user) = user else {
+            for page in &pages {
+                inner.remove(page);
+            }
+            return;
+        };
+        let to = aside(&user);
+        let until = now + ttl;
+        for page_key in pages {
+            if let Some(page) = inner.pages.get_mut(&page_key) {
+                for version in &mut page.versions {
+                    version.expires = version.expires.max(until);
+                }
+                page.tab = None;
+            }
+            inner.rename(&page_key, (to.clone(), page_key.1));
+        }
+        inner.limit_session(&to, self.limits.pages_per_session);
+    }
+
+    fn claim_now(&self, session: &SessionId, user: &str, ttl: Duration) {
+        let mut inner = self.lock();
+        let now = Instant::now();
+        inner.claimed.retain(|_, (_, until)| *until > now);
+        inner.claimed.insert(session.clone(), (user.to_owned(), now + ttl));
+        for page_key in inner.pages_of(&aside(user)) {
+            inner.rename(&page_key, (session.clone(), page_key.1));
+        }
+        inner.limit_session(session, self.limits.pages_per_session);
+    }
+}
+
 /// A version kept in memory, with its page's spending, for its backing to write (#568).
 pub(super) struct Written {
     pub(super) token: StateToken,
@@ -550,6 +599,47 @@ impl Inner {
             }
         }
     }
+
+    /// The pages of `session`, the least recently used first.
+    fn pages_of(&self, session: &SessionId) -> Vec<PageKey> {
+        if !self.sessions.contains_key(session) {
+            return Vec::new();
+        }
+        self.used.values().filter(|(of, _)| of == session).cloned().collect()
+    }
+
+    /// Moves the page `from` to `to`, as used as it was (#578); drops it when a page is there already.
+    fn rename(&mut self, from: &PageKey, to: PageKey) {
+        if self.pages.contains_key(&to) {
+            self.remove(from);
+            return;
+        }
+        let Some(page) = self.pages.remove(from) else {
+            return;
+        };
+        if let Some(count) = self.sessions.get_mut(&from.0) {
+            *count -= 1;
+            if *count == 0 {
+                self.sessions.remove(&from.0);
+            }
+        }
+        *self.sessions.entry(to.0.clone()).or_default() += 1;
+        self.used.insert(page.used, to.clone());
+        self.pages.insert(to, page);
+    }
+
+    /// Removes the least recently used pages of `session` until it holds `limit`.
+    fn limit_session(&mut self, session: &SessionId, limit: usize) {
+        while self.sessions.get(session).is_some_and(|count| *count > limit) {
+            let oldest = self
+                .used
+                .values()
+                .find(|(of, _)| of == session)
+                .cloned()
+                .expect("it has pages");
+            self.remove(&oldest);
+        }
+    }
 }
 
 impl StateStore for MemoryStore {
@@ -580,12 +670,27 @@ impl StateStore for MemoryStore {
 
     fn remove_session<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, Result<()>> {
         let mut inner = self.lock();
+        inner.claimed.remove(session);
         if inner.sessions.contains_key(session) {
             let pages: Vec<PageKey> = inner.pages.keys().filter(|(s, _)| s == session).cloned().collect();
             for page in &pages {
                 inner.remove(page);
             }
         }
+        Box::pin(ready(Ok(())))
+    }
+
+    fn sets_aside(&self) -> bool {
+        true
+    }
+
+    fn set_aside<'a>(&'a self, session: &'a SessionId, ttl: Duration) -> BoxFuture<'a, Result<()>> {
+        self.set_aside_now(session, ttl);
+        Box::pin(ready(Ok(())))
+    }
+
+    fn claim<'a>(&'a self, session: &'a SessionId, user: &'a str, ttl: Duration) -> BoxFuture<'a, Result<()>> {
+        self.claim_now(session, user, ttl);
         Box::pin(ready(Ok(())))
     }
 }

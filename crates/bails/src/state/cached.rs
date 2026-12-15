@@ -141,6 +141,21 @@ impl<S: StateStore> StateStore for CachedStore<S> {
             self.store.remove_session(session).await
         })
     }
+
+    fn sets_aside(&self) -> bool {
+        self.store.sets_aside()
+    }
+
+    fn set_aside<'a>(&'a self, session: &'a SessionId, ttl: Duration) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.cache.remove_session(session).await?;
+            self.store.set_aside(session, ttl).await
+        })
+    }
+
+    fn claim<'a>(&'a self, session: &'a SessionId, user: &'a str, ttl: Duration) -> BoxFuture<'a, Result<()>> {
+        self.store.claim(session, user, ttl)
+    }
 }
 
 #[cfg(test)]

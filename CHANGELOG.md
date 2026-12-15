@@ -391,6 +391,15 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   `<prefix>:{sessions}:expiries`; the sealed store cannot tell. A save of a session's id whose record expired, as when
   a browser brings back the cookie of a session that ended, tells of the session that ended. `bails-test`'s session
   store suite checks it.
+- **Resumable pages** (#578): with `AppBuilder::resumable_pages(ttl)`, off by default, a session that ended on its
+  own leaves its pages set aside for `ttl` for the user a login named with `EventContext::renew_session_for(user)`
+  (or `ResourceContext::renew_session_for`), and that user's next login moves them to its new session, under the URLs
+  they had; another user's login finds none, and a logout removes them as always. `StateStore::set_aside` and
+  `StateStore::claim` do it, with `StateStore::sets_aside`: in `MemoryStore`, and in a `BackedStore` whose `Backing`
+  lists a session's pages (`Backing::lists_pages`, `Backing::pages`), as the disk, session-file, SQL and Redis
+  backings do. The sweep of the sessions runs for it, and a version of a page is kept at least the idle timeout and
+  two sweeps. `bails_test::stores::StoreSuite::set_aside_pages` and `bails_test::backings::BackingSuite::listing`
+  check a store and a backing.
 - **Component listeners** (#181): `ComponentListener`s, added with `AppBuilder::component_listener`, hear each
   visible component start and finish rendering (`render_started`, `render_finished`), in a page and in an Ajax answer,
   with a `ComponentInfo`: its path, its type (`Component::type_name`, new, which wrappers forward) and the mode. Their
