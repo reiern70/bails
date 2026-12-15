@@ -119,7 +119,6 @@ async fn an_event_runs_to_its_end_when_the_browser_stops_waiting_for_it() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "Poem does not cancel a request whose connection dropped (#760)"]
 async fn past_the_detached_events_allowed_an_event_stops_with_its_connection() {
     // With no place free, the first click ran attached, and was cancelled with its connection before it saved its
     // version: the second waits for it in vain, and goes to a copy of the page as it was.

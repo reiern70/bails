@@ -33,7 +33,7 @@ impl Served {
 /// Serves `endpoint` on a port of its own: its address and the server.
 pub async fn serve(endpoint: impl IntoEndpoint<Endpoint: 'static> + Send + 'static) -> (SocketAddr, Served) {
     let acceptor = TcpListener::bind("127.0.0.1:0").into_acceptor().await.unwrap();
-    serve_on(acceptor, endpoint)
+    serve_on(bails_poem::watch(acceptor), endpoint)
 }
 
 /// Serves `endpoint` with the connections `acceptor` takes: its address and the server.

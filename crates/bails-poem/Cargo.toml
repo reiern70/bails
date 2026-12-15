@@ -11,6 +11,9 @@ keywords = ["bails", "poem", "web", "framework", "components"]
 categories = ["web-programming", "web-programming::http-server"]
 
 [features]
+default = ["server"]
+# `watch`: Poem's server, with its connections watched for their client closing them (#760).
+server = ["poem/server"]
 # `Compression`: Poem's compression, leaving alone the answers Bails compressed itself (#773).
 compression = ["poem/compression"]
 
@@ -23,7 +26,7 @@ http-body.workspace = true
 http-body-util.workspace = true
 poem = { workspace = true, features = ["websocket"] }
 sync_wrapper.workspace = true
-tokio = { workspace = true, features = ["time"] }
+tokio = { workspace = true, features = ["sync", "time"] }
 tower-service.workspace = true
 tracing.workspace = true
 
