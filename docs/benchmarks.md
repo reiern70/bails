@@ -667,9 +667,9 @@ load with 64 stores used 4.64. This is how a busy machine can show a server shor
 lock held 0.4% of the time, the server keeps all 8 cores busy, and it answers 10% more clicks with 16 users and 14%
 more with 64, its p99 down from 0.32 to 0.25 ms. The sealed store, which keeps no state on the server, does as well:
 the spent renders the server keeps for it (`SpentKept`, two takes a click) are the next lock in line, waited for by
-0.08 threads on average. Splitting `MemoryStore` by session would keep the limits of a session and of a tab exact, but
-the limit of all pages, and which page goes first when it is reached, would hold per part instead of over all; that is
-a change of what `MemoryStoreLimits::pages` means, for an issue of its own.
+0.08 threads on average. Splitting `MemoryStore` by session keeps the limits of a session and of a tab exact, but the
+limit of all pages, and which page goes first when it is reached, then holds per part instead of over all: that is
+[#843](https://github.com/reiern70/bails/issues/843), below.
 
 **The others are idle.** The session store's lock is found held 0.2% to 0.4% of the times, and waited for 1 to 2 ms in
 8 seconds; the push hub's under 0.1%; the benchmark's own timing about 1%; the statistics and the kept pages' shards
@@ -689,6 +689,26 @@ Every number, with each lock each run took, is in the
 busy (`server_cpus`, `driver_cpus`), so a server short of its cores while the driver is not shows in each run. They were
 taken with the patch applied and, for each run, `ROWS=25 BENCH_STORE=<store> bench-bails` on the server's CPUs and
 `bench-driver run bails row --users <n> --warmup 3 --secs 8 --pid <server>` on the driver's.
+
+## The memory store in parts (#843)
+
+Since [#843](https://github.com/reiern70/bails/issues/843), a `MemoryStore` of at least 512 pages, as the default's
+10,000, splits its sessions into parts by a hash of their ids, up to 4 for each CPU and of at least 256 pages each,
+each with a lock of its own and its share of the pages: 39 parts of 257 pages on this machine. A session's pages are
+all in one part, so its limits and its tab's hold exactly; the least recently used pages of a full part go first.
+
+The same runs as [The lock behind the ceiling](#the-lock-behind-the-ceiling-821), the Ajax click on a row of the
+25-row page on 8 cores, with the default memory store: before, #821's runs of one lock, which its patch timed; after,
+the store in parts, without the patch:
+
+| Ajax on a row, 25 rows | Users | Req/s, before | Req/s, after | Server CPUs, before | Server CPUs, after | Server p99, before | Server p99, after |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Memory store | 16 | 31,064 | 32,633 | 7.45 | 7.82 | 0.32 ms | 0.25 ms |
+| | 64 | 32,193 | 36,461 | 7.37 | 7.96 | 0.33 ms | 0.24 ms |
+
+As the 64 stores side by side of #821 did: the server keeps its 8 cores busy, answers 13% more clicks with 64 users
+(5% with 16, during which the rest of the machine kept a CPU busy), and its p99 is a quarter lower. The runs are in
+the [results](../bench/results/2026-12-15-843/).
 
 ## What this part does not cover yet
 

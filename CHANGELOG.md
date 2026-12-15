@@ -107,6 +107,12 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   a reload, the back button and a fresh visit stay. `AppBuilder::duplicate_tabs` and `duplicate_tabs_of` choose the home
   page (`DuplicateTabs::Home`, the default), a fresh visit of the page (`Recreate`) or both tabs on one instance
   (`Allow`), and the topic `/tab/duplicate` lets a page show a message in place of leaving.
+- **The memory store in parts** (#843): a `MemoryStore` of at least 512 pages, as the default's 10,000, splits its
+  sessions into parts by a hash of their ids, up to 4 for each CPU and of at least 256 pages each, each with a lock of
+  its own and its share of `MemoryStoreLimits::pages`. An event takes its store's lock three times, to load, spend and
+  save; with one lock, on 8 cores, half the takes found it held (#821). A session's pages are all in one part, so the
+  limits of a session and of a tab hold exactly; the limit of all pages holds within each part, whose least recently
+  used pages go first.
 - **Ajax** (#10, #18, #152): handlers name the components to re-render; behaviors on any event; calls of the page's
   own scripts; the application's listeners of every Ajax answer; a small client with a request queue, DOM morphing
   that keeps focus and input, and a veil, which publishes the moments of every call, the elements an update adds and
