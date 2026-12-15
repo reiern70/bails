@@ -26,6 +26,7 @@ frameworks = { path = "examples/frameworks" }
 site-bar = { path = "examples/site-bar" }
 # The actix-web adapter (#679): actix-web, and its WebSockets without actors.
 actix-http = { version = "3", default-features = false, features = ["ws"] }
+actix-tls = { version = "3", default-features = false }
 actix-web = { version = "4", default-features = false }
 actix-ws = "0.4"
 # The Poem adapter (#680), with Poem's WebSockets.

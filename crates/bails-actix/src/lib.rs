@@ -35,7 +35,7 @@
 //! for it sends the body of a request the application then refuses unread (#746). Nor does it cancel a request whose
 //! connection dropped: with [`on_connect`] on the server, an event past
 //! [`detached_events`](bails::AppBuilder::detached_events) is cancelled with its TCP connection, as in `bails-axum`
-//! (#747); without it, or over TLS (#827), it runs to its end.
+//! (#747), also over a TLS listener with the feature of its acceptor (#827); without it, it runs to its end.
 
 use std::any::Any;
 use std::convert::Infallible;
@@ -183,13 +183,31 @@ impl Drop for Attached {
 }
 
 /// Watches each TCP connection for its client closing it, for [`HttpServer::on_connect`](actix_web::HttpServer::on_connect):
-/// an event the application did not detach is then cancelled, as actix-web does not cancel it (#747).
+/// an event the application did not detach is then cancelled, as actix-web does not cancel it (#747). A connection
+/// over a TLS listener is watched with the feature of its acceptor, `rustls-0_23` or `openssl` (#827).
 pub fn on_connect(connection: &dyn Any, data: &mut Extensions) {
-    if let Some(stream) = connection.downcast_ref::<tokio::net::TcpStream>()
+    if let Some(stream) = tcp_stream(connection)
         && let Ok(copy) = duplicate(stream)
     {
         data.insert(Watched(copy));
     }
+}
+
+/// The TCP stream under `connection`, plain or behind a TLS acceptor of the features turned on.
+fn tcp_stream(connection: &dyn Any) -> Option<&tokio::net::TcpStream> {
+    if let Some(stream) = connection.downcast_ref::<tokio::net::TcpStream>() {
+        return Some(stream);
+    }
+    #[cfg(feature = "rustls-0_23")]
+    if let Some(stream) = connection.downcast_ref::<actix_tls::accept::rustls_0_23::TlsStream<tokio::net::TcpStream>>()
+    {
+        return Some(stream.get_ref().0);
+    }
+    #[cfg(feature = "openssl")]
+    if let Some(stream) = connection.downcast_ref::<actix_tls::accept::openssl::TlsStream<tokio::net::TcpStream>>() {
+        return Some(stream.get_ref());
+    }
+    None
 }
 
 /// A copy of a connection's socket, which only peeks at it.

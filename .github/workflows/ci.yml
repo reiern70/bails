@@ -45,6 +45,9 @@ jobs:
       # Poem's compression leaving Bails-compressed answers alone, a feature off by default (#773).
       - run: cargo clippy -p bails-poem --all-targets --features compression --locked -- -D warnings
       - run: cargo test -p bails-poem --features compression --locked
+      # actix-web's TLS listeners: an event over TLS cancelled with its connection, features off by default (#827).
+      - run: cargo clippy -p bails-actix --all-targets --features rustls-0_23,openssl --locked -- -D warnings
+      - run: cargo test -p bails-actix --features rustls-0_23 --locked --test actix detached
       # Font Awesome, a default feature, turned off (#657).
       - run: cargo clippy -p antilia-widgets --no-default-features --locked -- -D warnings
       - run: cargo doc --workspace --no-deps --locked
