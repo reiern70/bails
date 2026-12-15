@@ -10,6 +10,10 @@ publish.workspace = true
 keywords = ["bails", "poem", "web", "framework", "components"]
 categories = ["web-programming", "web-programming::http-server"]
 
+[features]
+# `Compression`: Poem's compression, leaving alone the answers Bails compressed itself (#773).
+compression = ["poem/compression"]
+
 [dependencies]
 bails.workspace = true
 bytes.workspace = true
