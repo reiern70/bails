@@ -85,6 +85,12 @@ pub trait Component<S>: Send + Sync {
         false
     }
 
+    /// The rows it renders itself whose presence it hears, keyed by their ids (#782): see
+    /// [`RowPresence`](crate::hooks::RowPresence). Such a component also [hears its presence](Self::hears_presence).
+    fn row_presence(&self) -> Option<&dyn crate::hooks::RowPresence<S>> {
+        None
+    }
+
     /// The component was initialized, removed or readded (#766): see [`hooks`](crate::hooks).
     fn presence(&self, state: &S, presence: crate::hooks::Presence, cx: &mut crate::hooks::HookContext<'_>) {
         let _ = (state, presence, cx);
@@ -468,6 +474,10 @@ where
         self.inner.hears_presence()
     }
 
+    fn row_presence(&self) -> Option<&dyn crate::hooks::RowPresence<S>> {
+        self.inner.row_presence()
+    }
+
     fn presence(&self, state: &S, presence: crate::hooks::Presence, cx: &mut crate::hooks::HookContext<'_>) {
         self.inner.presence(state, presence, cx);
     }
@@ -583,6 +593,10 @@ impl<S> Component<S> for Box<dyn Component<S> + '_> {
 
     fn hears_presence(&self) -> bool {
         (**self).hears_presence()
+    }
+
+    fn row_presence(&self) -> Option<&dyn crate::hooks::RowPresence<S>> {
+        (**self).row_presence()
     }
 
     fn presence(&self, state: &S, presence: crate::hooks::Presence, cx: &mut crate::hooks::HookContext<'_>) {

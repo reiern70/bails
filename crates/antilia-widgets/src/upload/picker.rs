@@ -491,6 +491,10 @@ where
         self.field.hears_presence()
     }
 
+    fn row_presence(&self) -> Option<&dyn bails::hooks::RowPresence<S>> {
+        self.field.row_presence()
+    }
+
     fn presence(&self, state: &S, presence: bails::hooks::Presence, cx: &mut bails::hooks::HookContext<'_>) {
         self.field.presence(state, presence, cx);
     }

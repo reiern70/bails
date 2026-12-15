@@ -12,6 +12,12 @@
 //! When a page is made, each of its components is initialized. A component that is only hidden is not removed, as in
 //! Wicket. [`Component::rendering`] runs before and after each visible component renders.
 //!
+//! The rows a widget renders itself, such as those of a server-side grid, are not components. A widget that hears
+//! their presence ([`Component::row_presence`], [`RowHooks`]) has each row at `<widget>:rows:<key>`, compared as the
+//! paths are (#782). The page's data is loaded again after the event, so the rows are those the new version shows,
+//! and each version keeps its rows' keys with the fields the widget keeps of them: a removed row's hook gets those,
+//! since its data cannot be loaded again as it was.
+//!
 //! ```
 //! use bails::hooks::HookContext;
 //! use bails::{ComponentExt, Label};
@@ -27,14 +33,14 @@
 //! });
 //! ```
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
 use crate::ajax::Call;
 use crate::markup::Markup;
 use crate::path::ComponentPath;
-use crate::{Component, Result};
+use crate::{Component, Keyed, Result};
 
 /// What happened to a component's place in the page (#766).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -165,9 +171,75 @@ pub(crate) fn paths<S>(root: &dyn Component<S>, state: &S) -> Result<BTreeSet<St
             if component.hears_presence() {
                 found.insert(path.as_str().to_owned());
             }
+            Ok(())
         },
     )?;
     Ok(found)
+}
+
+/// Whether a component of `root`, built with `state`, hears the presence of its rows (#782).
+pub(crate) fn hears_rows<S>(root: &dyn Component<S>, state: &S) -> Result<bool> {
+    let mut hears = false;
+    visit(
+        root,
+        Markup::empty(),
+        state,
+        &ComponentPath::root(),
+        &mut |_, component| {
+            hears |= component.row_presence().is_some();
+            Ok(())
+        },
+    )?;
+    Ok(hears)
+}
+
+/// The rows of the components of `root`, built with `state`, that hear their presence, hidden ones too (#782).
+pub(crate) fn rows<S>(root: &dyn Component<S>, state: &S) -> Result<Rows> {
+    let mut found = Vec::new();
+    visit(
+        root,
+        Markup::empty(),
+        state,
+        &ComponentPath::root(),
+        &mut |path, component| {
+            let Some(rows) = component.row_presence() else {
+                return Ok(());
+            };
+            let mut kept: Vec<KeptRow> = Vec::new();
+            rows.each_row(state, &mut |key, fields| {
+                row_path(path, key)?;
+                kept.push(KeptRow {
+                    key: key.to_owned(),
+                    fields,
+                });
+                Ok(())
+            })?;
+            kept.sort_by(|one, other| one.key.cmp(&other.key));
+            if let Some(twice) = kept.windows(2).find(|pair| pair[0].key == pair[1].key) {
+                return Err(crate::Error::new(
+                    crate::ErrorKind::Internal,
+                    format!("the key `{}` of a row at {path} comes twice", twice[0].key),
+                ));
+            }
+            found.push((path.as_str().to_owned(), kept));
+            Ok(())
+        },
+    )?;
+    found.sort_by(|one, other| one.0.cmp(&other.0));
+    Ok(Rows(found))
+}
+
+/// The path of the row of key `key` of the widget at `widget` (#782).
+fn row_path(widget: &ComponentPath, key: &str) -> Result<ComponentPath> {
+    widget
+        .child(ROWS_SEGMENT)
+        .and_then(|rows| rows.child(key))
+        .map_err(|error| {
+            crate::Error::internal(
+                format!("the key `{key}` of a row at {widget} is no path segment"),
+                error,
+            )
+        })
 }
 
 /// Calls `f` with `component`, at `path`, then with each component below it, outer ones first.
@@ -176,9 +248,9 @@ fn visit<S>(
     markup: &Markup,
     state: &S,
     path: &ComponentPath,
-    f: &mut dyn FnMut(&ComponentPath, &dyn Component<S>),
+    f: &mut dyn FnMut(&ComponentPath, &dyn Component<S>) -> Result<()>,
 ) -> Result<()> {
-    f(path, component);
+    f(path, component)?;
     component.for_each_child(markup, state, &mut |id, child| {
         let path = path
             .child(id)
@@ -202,23 +274,61 @@ fn run<S>(
         &ComponentPath::root(),
         &mut |path, component| {
             if !component.hears_presence() {
-                return;
+                return Ok(());
             }
             if let Some(presence) = wanted(path.as_str()) {
                 component.presence(state, presence, &mut HookContext::new(path, ajax, calls));
             }
+            Ok(())
         },
     )
 }
 
-/// Initializes every component of a page just made, `root` built with `state`: what it saw.
-pub(crate) fn made<S>(root: &dyn Component<S>, state: &S, calls: &mut Vec<Call>) -> Result<Seen> {
-    let mut seen = Seen::default();
+/// Runs the hooks of `rows`, by the path of their widget, on the widgets of `root`, built with `state` (#782): what
+/// is left are the rows whose widget `root` lacks.
+fn run_rows<S>(
+    root: &dyn Component<S>,
+    state: &S,
+    mut rows: BTreeMap<String, Vec<(KeptRow, Presence)>>,
+    ajax: bool,
+    calls: &mut Vec<Call>,
+) -> Result<BTreeMap<String, Vec<(KeptRow, Presence)>>> {
+    if rows.is_empty() {
+        return Ok(rows);
+    }
+    visit(
+        root,
+        Markup::empty(),
+        state,
+        &ComponentPath::root(),
+        &mut |path, component| {
+            let Some(hooks) = component.row_presence() else {
+                return Ok(());
+            };
+            for (row, presence) in rows.remove(path.as_str()).unwrap_or_default() {
+                let at = row_path(path, &row.key)?;
+                hooks.presence(state, &row, presence, &mut HookContext::new(&at, ajax, calls));
+            }
+            Ok(())
+        },
+    )?;
+    Ok(rows)
+}
+
+/// Initializes every component of a page just made, `root` built with `state`, and every row its widgets show: what
+/// it saw.
+pub(crate) fn made<S>(root: &dyn Component<S>, state: &S, calls: &mut Vec<Call>) -> Result<Kept> {
+    let mut kept = Kept {
+        rows: rows(root, state)?,
+        ..Kept::default()
+    };
     for path in paths(root, state)? {
-        seen.add(hash(&path));
+        kept.paths.add(hash(&path));
     }
     run(root, state, &|_| Some(Presence::Initialized), false, calls)?;
-    Ok(seen)
+    let changed = RowsChanged::between(&Rows::default(), &kept.rows);
+    changed.add(root, state, &mut kept.paths, false, calls)?;
+    Ok(kept)
 }
 
 /// What an event changed in a page's components: those `before` held that `now` lacks, and the others `now` holds.
@@ -273,6 +383,235 @@ impl Changed {
         };
         run(root, state, &wanted, ajax, calls)?;
         for path in &self.added {
+            seen.add(hash(path));
+        }
+        Ok(())
+    }
+}
+
+/// The segment between a widget's path and the keys of its rows (#782).
+pub const ROWS_SEGMENT: &str = "rows";
+
+/// What a component that renders rows of its own tells of them, to hear their presence (#782): each row is identified
+/// by its key, at `<component>:rows:<key>`. See [`RowHooks`], which widgets build it with.
+pub trait RowPresence<S> {
+    /// Calls `row` with the key of each row it shows with `state`, and the fields kept of it for its hooks. A key
+    /// must be a path segment: ASCII letters, digits, `_` and `-`.
+    fn each_row(&self, state: &S, row: &mut EachRow<'_>) -> Result<()>;
+
+    /// The row was initialized, removed or readded. A removed row's hook runs with the state after the event, unless
+    /// the component itself left; [`HookContext::path`] is the row's.
+    fn presence(&self, state: &S, row: &KeptRow, presence: Presence, cx: &mut HookContext<'_>);
+}
+
+/// A row as a version keeps it (#782): its key and the fields its widget keeps of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptRow {
+    key: String,
+    fields: Vec<(String, String)>,
+}
+
+impl KeptRow {
+    #[cfg(test)]
+    pub(crate) fn new(key: impl Into<String>, fields: Vec<(String, String)>) -> Self {
+        Self {
+            key: key.into(),
+            fields,
+        }
+    }
+
+    /// The row's key.
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    /// The kept field `name`.
+    pub fn field(&self, name: &str) -> Option<&str> {
+        self.fields
+            .iter()
+            .find(|(field, _)| field == name)
+            .map(|(_, value)| value.as_str())
+    }
+
+    /// The kept fields, by name.
+    pub fn fields(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.fields.iter().map(|(name, value)| (name.as_str(), value.as_str()))
+    }
+}
+
+/// What [`RowPresence::each_row`] calls with each row's key and kept fields.
+pub type EachRow<'a> = dyn FnMut(&str, Vec<(String, String)>) -> Result<()> + 'a;
+
+/// What [`RowHooks::keep`] keeps of a row.
+type FieldsFn<R> = dyn Fn(&R) -> Vec<(String, String)> + Send + Sync;
+
+/// What [`RowHooks`] runs.
+type RowFn<S> = dyn Fn(&S, &KeptRow, &mut HookContext<'_>) + Send + Sync;
+
+/// The presence hooks of the rows of type `R` of a widget (#782), with what it keeps of each: a widget holds one and
+/// answers [`Component::row_presence`] with it while it has hooks.
+pub struct RowHooks<S, R> {
+    fields: Option<Box<FieldsFn<R>>>,
+    hooks: Vec<(Presence, Box<RowFn<S>>)>,
+}
+
+impl<S, R> Default for RowHooks<S, R> {
+    fn default() -> Self {
+        Self {
+            fields: None,
+            hooks: Vec::new(),
+        }
+    }
+}
+
+impl<S, R: Keyed> RowHooks<S, R> {
+    /// Keeps `fields` of each row with the version, for the hooks of a row that leaves: its key and few short values.
+    pub fn keep(mut self, fields: impl Fn(&R) -> Vec<(String, String)> + Send + Sync + 'static) -> Self {
+        self.fields = Some(Box::new(fields));
+        self
+    }
+
+    /// Runs `hook` when a row is initialized, after those given before.
+    pub fn on_initialize(self, hook: impl Fn(&S, &KeptRow, &mut HookContext<'_>) + Send + Sync + 'static) -> Self {
+        self.on(Presence::Initialized, hook)
+    }
+
+    /// Runs `hook` when a row is removed, after those given before.
+    pub fn on_remove(self, hook: impl Fn(&S, &KeptRow, &mut HookContext<'_>) + Send + Sync + 'static) -> Self {
+        self.on(Presence::Removed, hook)
+    }
+
+    /// Runs `hook` when a row is readded, after those given before.
+    pub fn on_readded(self, hook: impl Fn(&S, &KeptRow, &mut HookContext<'_>) + Send + Sync + 'static) -> Self {
+        self.on(Presence::Readded, hook)
+    }
+
+    /// Runs `hook` for `presence`.
+    pub fn on(
+        mut self,
+        presence: Presence,
+        hook: impl Fn(&S, &KeptRow, &mut HookContext<'_>) + Send + Sync + 'static,
+    ) -> Self {
+        self.hooks.push((presence, Box::new(hook)));
+        self
+    }
+
+    /// Whether it has hooks.
+    pub fn is_empty(&self) -> bool {
+        self.hooks.is_empty()
+    }
+
+    /// Calls `row` with each of `rows`, as [`RowPresence::each_row`] does.
+    pub fn each_row<'r>(&self, rows: impl IntoIterator<Item = &'r R>, row: &mut EachRow<'_>) -> Result<()>
+    where
+        R: 'r,
+    {
+        for one in rows {
+            let fields = self.fields.as_ref().map(|fields| fields(one)).unwrap_or_default();
+            row(&one.key().to_string(), fields)?;
+        }
+        Ok(())
+    }
+
+    /// Runs its hooks for `presence`, as [`RowPresence::presence`] does.
+    pub fn presence(&self, state: &S, row: &KeptRow, presence: Presence, cx: &mut HookContext<'_>) {
+        for (when, hook) in &self.hooks {
+            if *when == presence {
+                hook(state, row, cx);
+            }
+        }
+    }
+}
+
+/// The rows the widgets of a page show, by the paths of the widgets, each widget's sorted by key (#782).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Rows(pub(crate) Vec<(String, Vec<KeptRow>)>);
+
+impl Rows {
+    /// Each row's widget, path and row.
+    fn each(&self) -> impl Iterator<Item = (&str, String, &KeptRow)> {
+        self.0.iter().flat_map(|(widget, rows)| {
+            rows.iter()
+                .map(move |row| (widget.as_str(), format!("{widget}:{ROWS_SEGMENT}:{}", row.key), row))
+        })
+    }
+}
+
+/// What a version keeps of its page's components (#766) and rows (#782).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Kept {
+    /// The hashed paths the page held so far, those of rows too.
+    pub(crate) paths: Seen,
+    /// The rows the version shows.
+    pub(crate) rows: Rows,
+}
+
+/// What an event changed in the rows of a page's widgets (#782).
+pub(crate) struct RowsChanged {
+    removed: BTreeMap<String, Vec<(KeptRow, Presence)>>,
+    added: Vec<(String, String, KeptRow)>,
+}
+
+impl RowsChanged {
+    pub(crate) fn between(before: &Rows, now: &Rows) -> Self {
+        let paths = |rows: &Rows| rows.each().map(|(_, path, _)| path).collect::<BTreeSet<_>>();
+        let (had, has) = (paths(before), paths(now));
+        let mut removed: BTreeMap<String, Vec<(KeptRow, Presence)>> = BTreeMap::new();
+        for (widget, path, row) in before.each() {
+            if !has.contains(&path) {
+                removed
+                    .entry(widget.to_owned())
+                    .or_default()
+                    .push((row.clone(), Presence::Removed));
+            }
+        }
+        let added = now
+            .each()
+            .filter(|(_, path, _)| !had.contains(path))
+            .map(|(widget, path, row)| (widget.to_owned(), path, row.clone()))
+            .collect();
+        Self { removed, added }
+    }
+
+    /// Runs the removed rows' hooks on the widgets of `root`, built with `state`: those whose widget `root` lacks are
+    /// left, for the tree before the event.
+    pub(crate) fn remove<S>(
+        &mut self,
+        root: &dyn Component<S>,
+        state: &S,
+        ajax: bool,
+        calls: &mut Vec<Call>,
+    ) -> Result<()> {
+        self.removed = run_rows(root, state, std::mem::take(&mut self.removed), ajax, calls)?;
+        Ok(())
+    }
+
+    /// Whether removed rows are left whose widget the tree after the event lacks.
+    pub(crate) fn removes(&self) -> bool {
+        !self.removed.is_empty()
+    }
+
+    /// Runs the added rows' hooks on `root`, built with `state`, and adds them to `seen`: those `seen` held are
+    /// readded, the others initialized.
+    pub(crate) fn add<S>(
+        &self,
+        root: &dyn Component<S>,
+        state: &S,
+        seen: &mut Seen,
+        ajax: bool,
+        calls: &mut Vec<Call>,
+    ) -> Result<()> {
+        let mut wanted: BTreeMap<String, Vec<(KeptRow, Presence)>> = BTreeMap::new();
+        for (widget, path, row) in &self.added {
+            let presence = if seen.holds(hash(path)) {
+                Presence::Readded
+            } else {
+                Presence::Initialized
+            };
+            wanted.entry(widget.clone()).or_default().push((row.clone(), presence));
+        }
+        run_rows(root, state, wanted, ajax, calls)?;
+        for (_, path, _) in &self.added {
             seen.add(hash(path));
         }
         Ok(())

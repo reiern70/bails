@@ -48,6 +48,10 @@ impl<C: Component<Note>> Component<Note> for Around<C> {
         self.0.hears_presence()
     }
 
+    fn row_presence(&self) -> Option<&dyn bails::hooks::RowPresence<Note>> {
+        self.0.row_presence()
+    }
+
     fn presence(&self, state: &Note, presence: bails::hooks::Presence, cx: &mut bails::hooks::HookContext<'_>) {
         self.0.presence(state, presence, cx);
     }
