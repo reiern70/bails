@@ -56,3 +56,45 @@ async fn pages_are_compressed_for_the_browsers_that_take_it() {
     assert!(html.contains(">0</span>"), "{html}");
     server.stop().await;
 }
+
+#[cfg(feature = "compression")]
+#[tokio::test]
+async fn an_ajax_answer_bails_compressed_is_not_compressed_again() {
+    use crate::pages::compressing_app;
+    use http::HeaderName;
+
+    let route = Route::new()
+        .bails(compressing_app())
+        .with(bails_poem::Compression::new());
+    let (address, server) = serve(route).await;
+    let mut browser = Browser::new(address).await;
+    let page = browser
+        .send(Request::get("/rows").header(ACCEPT_ENCODING, "gzip"), Bytes::new())
+        .await;
+    assert_eq!(page.headers[CONTENT_ENCODING], "gzip", "pages are still compressed");
+    let mut html = String::new();
+    GzDecoder::new(&page.body[..]).read_to_string(&mut html).unwrap();
+    let meta = |name: &str| {
+        let start = format!("<meta name=\"{name}\" content=\"");
+        let from = html.find(&start).unwrap() + start.len();
+        html[from..from + html[from..].find('"').unwrap()].to_owned()
+    };
+    let (state, token) = (meta("bails-state"), meta("bails-token"));
+
+    let answer = browser
+        .post(
+            "/rows?e=grow.click",
+            &[("bails-state", &state), ("bails-token", &token)],
+            &[(ACCEPT_ENCODING, "gzip"), (HeaderName::from_static("bails-ajax"), "1")],
+        )
+        .await;
+
+    assert_eq!(
+        answer.headers.get_all(CONTENT_ENCODING).iter().collect::<Vec<_>>(),
+        ["gzip"]
+    );
+    let mut json = String::new();
+    GzDecoder::new(&answer.body[..]).read_to_string(&mut json).unwrap();
+    assert!(json.contains("row 199"), "{json}");
+    server.stop().await;
+}

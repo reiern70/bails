@@ -33,8 +33,14 @@
 //! reads a body; a page's socket is upgraded with Poem's WebSockets once the application took it (#14). Stop the
 //! application with [`App::stop`] once the server stopped.
 //!
+//! With Bails' own compression of Ajax answers on, Poem's `Compression` compresses them again: `Compression`
+//! (feature `compression`) is Poem's, leaving them alone (#773).
+//!
 //! Poem does not cancel a request whose connection dropped, so an event past
 //! [`detached_events`](bails::AppBuilder::detached_events) runs to its end (#760).
+
+#[cfg(feature = "compression")]
+mod compression;
 
 use std::io;
 use std::pin::Pin;
@@ -56,6 +62,9 @@ use poem::{Addr, Endpoint, FromRequest, IntoResponse, Route};
 use sync_wrapper::SyncWrapper;
 use tokio::task::AbortHandle;
 use tracing::{Instrument, Span};
+
+#[cfg(feature = "compression")]
+pub use compression::{Compression, CompressionUnlessEncoded};
 
 /// Mounts a Bails application in a route.
 pub trait RouteExt {

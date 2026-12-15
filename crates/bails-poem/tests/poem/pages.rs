@@ -124,6 +124,54 @@ pub fn app(prefix: &str) -> App {
     app_in(prefix, Mode::Development)
 }
 
+/// A page whose link adds 200 rows to it, in an Ajax answer Bails compresses (#768, #773).
+#[cfg(feature = "compression")]
+pub fn compressing_app() -> App {
+    App::builder()
+        .mount::<RowsPage>("/rows")
+        .mode(Mode::Development)
+        .compression(bails::Compression::on())
+        .build()
+}
+
+#[cfg(feature = "compression")]
+#[template("rows.html")]
+struct RowsView;
+
+#[cfg(feature = "compression")]
+#[derive(Default, Serialize, Deserialize)]
+struct Rows {
+    rows: u32,
+}
+
+#[cfg(feature = "compression")]
+struct RowsPage;
+
+#[cfg(feature = "compression")]
+impl Page for RowsPage {
+    type Params = ();
+    type State = Rows;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Rows> {
+        Ok(Rows::default())
+    }
+
+    fn build(_state: &Rows) -> Box<dyn Component<Rows>> {
+        Box::new(RowsView {
+            rows: Label::new(|rows: &Rows| {
+                (0..rows.rows)
+                    .map(|row| format!("<tr><td>row {row}</td></tr>"))
+                    .collect::<String>()
+            })
+            .with_markup_id(),
+            grow: Link::new(|rows: &mut Rows, cx| {
+                rows.rows += 200;
+                cx.add("rows");
+            }),
+        })
+    }
+}
+
 /// The application of [`app`], in `mode`.
 pub fn app_in(prefix: &str, mode: Mode) -> App {
     let home = if prefix.is_empty() { "/" } else { prefix };
