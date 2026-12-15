@@ -1204,6 +1204,19 @@ impl<'r> EventContext<'r> {
         self.calls.extend(calls.into_iter().map(|call| (call, false)));
     }
 
+    /// Adds what was queued through [`current::target`](crate::current::target) (#781), after what the handler asked.
+    pub(crate) fn targeted(&mut self, queued: crate::current::Queued) {
+        for path in queued.updates {
+            self.add(path);
+        }
+        for call in queued.calls {
+            self.call(call.name, call.args);
+        }
+        if let Some(path) = queued.focus {
+            self.focus(path);
+        }
+    }
+
     /// What the Ajax answer is to hold, when the handler keeps the page.
     pub(crate) fn take_requested(&mut self) -> Option<Requested> {
         self.keep.then(|| Requested {

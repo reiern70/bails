@@ -486,6 +486,11 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let mut cx = EventContext::new(exchange, &app.routes, target.clone(), &event, &exchange.texts)
                 .for_page(stored.key.instance)
                 .with_room(room);
+            // The handler, its listeners and the hooks after it reach the partial page answer without a context (#781).
+            let mut scope = crate::current::answered().filter(|_| exchange.ajax);
+            if let Some(scope) = &scope {
+                scope.open_target();
+            }
             dispatch(
                 root.as_ref(),
                 Markup::empty(),
@@ -511,10 +516,16 @@ impl<P: DataPage> PageHandler for PageType<P> {
             if let Some(scope) = crate::current::answered() {
                 scope.answers().forget();
             }
+            if let Some(scope) = &scope {
+                cx.targeted(scope.take_target(false));
+            }
             // The components the event removed, added or brought back hear it (#766), unless the state goes back.
             if !cx.is_rejected() {
                 let calls = presences::<P>(app, route, exchange, &stored, &before, &page, &mut seen).await?;
                 cx.hooks_called(calls);
+            }
+            if let Some(scope) = scope.take() {
+                cx.targeted(scope.take_target(true));
             }
             let redirect = cx.take_redirect();
             let destination = cx.take_destination();

@@ -57,6 +57,16 @@
 //!
 //! A task so carried that outlives its request reads what the request had when it ended.
 //!
+//! # The partial page answer
+//!
+//! While an Ajax event is handled, [`target`] gives what its answer holds, as Wicket's `AjaxRequestTarget` found
+//! through the `RequestCycle` (#781): components to [update](CurrentTarget::update), the
+//! [focus](CurrentTarget::focus) and [calls](CurrentTarget::call) of the functions the page's scripts registered. The
+//! same for the event an [`on_push`](crate::ComponentExt::on_push) handler hears, and for the [hooks](crate::hooks)
+//! that run after an event. In a full page request, and once the answer is written, there is none. What is asked
+//! through it goes with what the [`EventContext`](crate::EventContext) or the
+//! [`HookContext`](crate::hooks::HookContext) asked for, after it.
+//!
 //! # What it does not give
 //!
 //! Only what a listener or a log may see: never the request's URL, whose query holds the page's state token and a
@@ -68,12 +78,13 @@ use std::fmt;
 use std::future::{Future, poll_fn};
 use std::ops::Deref;
 use std::pin::pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use http::header::{AUTHORIZATION, COOKIE, PROXY_AUTHORIZATION};
 use http::{HeaderName, HeaderValue};
 
 use crate::access::{AccessContext, Answers, Requested, Target};
+use crate::ajax::Call;
 use crate::app::{Exchange, Inner};
 use crate::resource::{STATE_HEADER, TOKEN_HEADER};
 use crate::session::SessionGuard;
@@ -98,6 +109,25 @@ pub(crate) struct Scope {
     loaded: crate::load::Loaded,
     /// The style of the session's pages when the request started (#245).
     style: Option<crate::Style>,
+    /// What [`target`] queued for the Ajax answer (#781): none outside an Ajax event, and once the answer is written.
+    target: Mutex<Option<Queued>>,
+}
+
+/// The most a request queues through [`target`] (#781), updates, calls and focus together: more are dropped.
+const MAX_QUEUED: usize = 1024;
+
+/// What code run for an Ajax event queued for its answer through [`target`] (#781).
+#[derive(Debug, Default)]
+pub(crate) struct Queued {
+    pub(crate) updates: Vec<String>,
+    pub(crate) focus: Option<String>,
+    pub(crate) calls: Vec<Call>,
+}
+
+impl Queued {
+    fn len(&self) -> usize {
+        self.updates.len() + self.calls.len() + usize::from(self.focus.is_some())
+    }
 }
 
 impl Scope {
@@ -115,7 +145,37 @@ impl Scope {
             configured: crate::configure::Configured::default(),
             loaded: crate::load::Loaded::default(),
             style,
+            target: Mutex::new(None),
         })
+    }
+
+    /// Opens the partial page answer of an Ajax event (#781), which [`target`] gives from now on.
+    pub(crate) fn open_target(&self) {
+        *self.target.lock().unwrap_or_else(PoisonError::into_inner) = Some(Queued::default());
+    }
+
+    /// What was queued through [`target`] so far, taken; it stays open when `close` is false.
+    pub(crate) fn take_target(&self, close: bool) -> Queued {
+        let mut target = self.target.lock().unwrap_or_else(PoisonError::into_inner);
+        if close {
+            target.take().unwrap_or_default()
+        } else {
+            target.as_mut().map(std::mem::take).unwrap_or_default()
+        }
+    }
+
+    fn target_open(&self) -> bool {
+        self.target.lock().unwrap_or_else(PoisonError::into_inner).is_some()
+    }
+
+    /// Queues with `queue`, unless the answer is written or the request queued [`MAX_QUEUED`] already.
+    fn queue(&self, queue: impl FnOnce(&mut Queued)) {
+        let mut target = self.target.lock().unwrap_or_else(PoisonError::into_inner);
+        match target.as_mut() {
+            Some(queued) if queued.len() < MAX_QUEUED => queue(queued),
+            Some(_) => tracing::warn!(max = MAX_QUEUED, "the partial page answer is full: dropped (#781)"),
+            None => tracing::debug!("the partial page answer is written already: dropped (#781)"),
+        }
     }
 
     /// What the access rule answered for the request's components' needs (#160).
@@ -264,6 +324,63 @@ pub(crate) fn development_poll() -> Option<std::time::Duration> {
 /// `tower` layer put there. `None` outside a request, or when there is none.
 pub fn extension<T: Clone + Send + Sync + 'static>() -> Option<T> {
     with(|scope| scope.exchange.parts.extensions.get::<T>().cloned())
+}
+
+/// The partial page answer of the Ajax event being handled (#781); `None` outside one, in a full page request, and once
+/// the answer is written. See [The partial page answer](self#the-partial-page-answer).
+///
+/// ```
+/// use bails::current;
+///
+/// /// A service a handler calls, which takes no context: the chart it changed shows the change.
+/// fn refreshed(chart: &str) {
+///     if let Some(target) = current::target() {
+///         target.update(chart);
+///         target.call("chart.redraw", vec![chart.into()]);
+///     }
+/// }
+///
+/// assert!(current::target().is_none());
+/// refreshed("dashboard:chart");
+/// ```
+pub fn target() -> Option<CurrentTarget> {
+    held().filter(|scope| scope.target_open()).map(CurrentTarget)
+}
+
+/// The partial page answer of the Ajax event being handled, which [`target`] gives (#781). Clones are cheap, and share
+/// the answer.
+#[derive(Clone)]
+pub struct CurrentTarget(Arc<Scope>);
+
+impl CurrentTarget {
+    /// Renders the component at `path` again in the answer, as [`EventContext::add`](crate::EventContext::add) does.
+    pub fn update(&self, path: impl AsRef<str>) {
+        let path = path.as_ref().to_owned();
+        self.0.queue(|queued| queued.updates.push(path));
+    }
+
+    /// Calls the function registered with the client under `name` with `args` once the answer is applied, as
+    /// [`EventContext::call`](crate::EventContext::call) does.
+    pub fn call(&self, name: impl Into<String>, args: Vec<serde_json::Value>) {
+        let call = Call {
+            name: name.into(),
+            args,
+        };
+        self.0.queue(|queued| queued.calls.push(call));
+    }
+
+    /// Moves the focus to the element of the component at `path`, as [`EventContext::focus`](crate::EventContext::focus)
+    /// does: the last one asked for wins.
+    pub fn focus(&self, path: impl AsRef<str>) {
+        let path = path.as_ref().to_owned();
+        self.0.queue(|queued| queued.focus = Some(path));
+    }
+}
+
+impl fmt::Debug for CurrentTarget {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("CurrentTarget").finish_non_exhaustive()
+    }
 }
 
 /// Runs `future` with the current request, or with none outside a request, as its current one: for a task the request
