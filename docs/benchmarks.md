@@ -620,6 +620,76 @@ page. Its links carry the page's state and their key in `href`, so they work wit
 gzipped, each with its answer's nonce ([#210](#keys-and-tokens-drawn-for-each-answer-210)). Wicket instead writes a script per link, 47% of its page, which a strict Content Security Policy allows only
 with its nonce.
 
+## The lock behind the ceiling (#821)
+
+[#767](https://github.com/reiern70/bails/issues/767) saw a benchmark stop near 1,220 requests a second with 5 of the
+8 cores busy, and guessed a lock the requests wait for. There is one, but not at that rate: the memory store's.
+[`MemoryStore`](../crates/bails/src/state/memory.rs) keeps every page of every session behind one `Mutex`, and each
+Ajax event takes it three times: to load the version, to spend its render (#176) and to save the next. At a few
+thousand requests a second nobody waits for it; at 30,000 a second on 8 cores, half the times a thread wants it another
+holds it, and the server loses a tenth of its threads' time waiting, more when the machine is busy with other work. No
+other lock of Bails comes near: at 1,220 requests a second none of them can keep 3 cores idle, and the big page keeps
+the server busy on all 8.
+
+**How.** The server on one thread of each of the 8 cores, the driver on their siblings, Bails at `f213b36`. To make the
+requests cheap and many, the big page with 25 rows (`ROWS=25`), whose Ajax click on a row takes 0.22 ms of CPU, beside
+the page with 2,000. A patch kept out of the code, [`locks.patch`](../bench/results/2026-12-15-821/locks.patch),
+counts, for each lock a request can take, how often it was taken, how often it was already held, and how long the
+thread waited for it: the state store's, the session store's (`MemorySessions`), the spent renders the server keeps
+when its store does not (`SpentKept`, `PageNumbers`), the push hub's and the mailboxes', the statistics', the kept
+pages' shards (#767) and the benchmark's own timing. Each is tried first, and only a lock found held has its wait
+timed. One run of 8 seconds each, the rest of the machine idle; "waiting" below is the time waited for the lock in all,
+divided by the run's: how many of the server's threads waited for it, on average.
+
+| Ajax on a row, 25 rows | Users | Req/s | Server CPUs | The lock waited for most | Taken / click | Found held | Waiting |
+|---|---:|---:|---:|---|---:|---:|---:|
+| Memory store | 16 | 31,064 | 7.45 | `MemoryStore` | 3 | 48.6% | 0.81 |
+| | 64 | 32,193 | 7.37 | `MemoryStore` | 3 | 50.6% | 0.92 |
+| 64 memory stores, by session | 16 | 34,293 | 7.94 | `MemoryStore`, each | 3 | 0.4% | 0.003 |
+| | 64 | 36,614 | 7.97 | `MemoryStore`, each | 3 | 0.9% | 0.006 |
+| Sealed store | 16 | 34,232 | 7.82 | `SpentKept` | 2 | 15.1% | 0.08 |
+| | 64 | 37,124 | 7.94 | `SpentKept` | 2 | 15.8% | 0.08 |
+| Memory store, 4 busy loops on the server's CPUs | 16 | 18,349 | 4.14 | `MemoryStore` | 3 | 23.6% | 2.51 |
+| 64 memory stores, the same busy loops | 16 | 21,096 | 4.64 | `MemoryStore`, each | 3 | 0.2% | 0.10 |
+| **The big page, 2,000 rows**, memory store | 16 | 2,022 | 7.99 | `MemoryStore` | 3 | 3.8% | 0.002 |
+
+**The memory store's lock.** Each hold is short, 3.9 µs on average, but it is taken 93,000 times a second at 31,000
+clicks, so it is held 36% of the time, and with 8 threads half of them find it held. What it does under the lock is
+more than looking up a map: the session id, a `String`, is cloned into the page's key and into the order of use on each
+spend and save, the page's entry in that order is moved, the versions past the page's ten or out of time are dropped,
+and its spent renders, up to 64, are scanned, so it allocates and frees while it holds the lock. When its holder is
+preempted, the others wait out the holder's time slice: with 4 busy loops on the server's 8 CPUs, the lock found held
+was waited for 0.19 ms on average, 2.5 threads waited for it at any time, and the server used 4.14 CPUs where the same
+load with 64 stores used 4.64. This is how a busy machine can show a server short of its cores.
+
+**Split by session, it goes.** With 64 memory stores side by side, a session's pages all in the one its id picks
+(`BENCH_STORE=memory-sharded`, for measuring only, as each keeps the default limits), the same clicks find their store's
+lock held 0.4% of the time, the server keeps all 8 cores busy, and it answers 10% more clicks with 16 users and 14%
+more with 64, its p99 down from 0.32 to 0.25 ms. The sealed store, which keeps no state on the server, does as well:
+the spent renders the server keeps for it (`SpentKept`, two takes a click) are the next lock in line, waited for by
+0.08 threads on average. Splitting `MemoryStore` by session would keep the limits of a session and of a tab exact, but
+the limit of all pages, and which page goes first when it is reached, would hold per part instead of over all; that is
+a change of what `MemoryStoreLimits::pages` means, for an issue of its own.
+
+**The others are idle.** The session store's lock is found held 0.2% to 0.4% of the times, and waited for 1 to 2 ms in
+8 seconds; the push hub's under 0.1%; the benchmark's own timing about 1%; the statistics and the kept pages' shards
+are not taken on these pages. The application's mode changes nothing here: in development, 31,371 clicks a second on
+25 rows and 2,042 on 2,000, as in production.
+
+**The big page is short of CPU, not of a lock.** On the 2,000-row page a click now takes 3.95 ms of CPU, not the
+0.21 ms of [#294](#integer-and-string-keys-compared-without-formatting-294): since the presence hooks of
+[#766](https://github.com/reiern70/bails/issues/766) and [#782](https://github.com/reiern70/bails/issues/782), each
+event builds the tree again and walks all of its 10,000 components to find those that hear their presence and their
+rows, before the event and after it, on a page none of whose components hear either. These walks are 80% of the
+samples of a click ([the profile](../bench/results/2026-12-15-821/profile/bails-row-rows2000-u1.txt)), and the
+server answers 2,022 clicks a second on all 8 cores, with the memory store's lock waited for by 0.002 threads.
+
+Every number, with each lock each run took, is in the
+[results](../bench/results/2026-12-15-821/summary.md); the driver now writes the CPUs the server and the driver kept
+busy (`server_cpus`, `driver_cpus`), so a server short of its cores while the driver is not shows in each run. They were
+taken with the patch applied and, for each run, `ROWS=25 BENCH_STORE=<store> bench-bails` on the server's CPUs and
+`bench-driver run bails row --users <n> --warmup 3 --secs 8 --pid <server>` on the driver's.
+
 ## What this part does not cover yet
 
 - A database: the data is in memory on both sides. With a real query in each request, the difference a user notices

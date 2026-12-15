@@ -11,9 +11,11 @@
 //! (`profile/start`, `profile/stop?out=<file>`, with the feature `profile`). With the feature `alloc`, `stats` also
 //! counts the bytes the process allocated, and how many allocations.
 //!
-//! `BENCH_ADDR` is the address (`127.0.0.1:8081`), `BENCH_STORE` the state store: `memory` (the default), `sealed`
-//! (signed), `sealed-encrypted`, or `file`, which writes each version of the state into a file of its own under
-//! `BENCH_FILE_DIR`, as Wicket's `DiskPageStore` writes its pages.
+//! `BENCH_ADDR` is the address (`127.0.0.1:8081`), `BENCH_STORE` the state store: `memory` (the default),
+//! `memory-sharded` (64 memory stores, a session's pages in the one its id picks, to measure what the memory store's one
+//! lock costs, #821), `sealed` (signed), `sealed-encrypted`, or `file`, which writes each version of the state into a
+//! file of its own under `BENCH_FILE_DIR`, as Wicket's `DiskPageStore` writes its pages. `BENCH_MODE` is the
+//! application's mode: `production` (the default) or `development`.
 //!
 //! `BENCH_COMPONENT_LISTENER` adds a component listener (#181), to measure what one costs: `idle`, which does nothing,
 //! or `testid`, which gives each component's element the `data-testid` of its path.
@@ -172,13 +174,18 @@ async fn main() -> std::io::Result<()> {
     let store_name = env("BENCH_STORE", "memory");
     let builder = App::builder()
         .mount::<BigPage>("/big")
-        .mode(Mode::Production)
+        .mode(match env("BENCH_MODE", "production").as_str() {
+            "production" => Mode::Production,
+            "development" => Mode::Development,
+            other => panic!("no such mode: {other}"),
+        })
         .extension(Customers(Arc::new(customers(rows))))
         // The sealed token of a page that was clicked often grows past the default; the memory store has room anyway.
         .state_limit(1024 * 1024)
         .state_ttl(Duration::from_secs(30 * 60));
     let builder = match store_name.as_str() {
         "memory" => builder.store(Counting::new(MemoryStore::new(), Arc::clone(&stats))),
+        "memory-sharded" => builder.store(Counting::new(store::Sharded::new(64), Arc::clone(&stats))),
         "sealed" => builder.store(Counting::new(SealedStore::signed(key()), Arc::clone(&stats))),
         "sealed-encrypted" => builder.store(Counting::new(SealedStore::encrypted(key()), Arc::clone(&stats))),
         "file" => {

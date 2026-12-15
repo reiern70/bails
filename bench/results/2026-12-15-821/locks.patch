@@ -1,0 +1,245 @@
+diff --git a/bench/bails/src/main.rs b/bench/bails/src/main.rs
+index 9c047797..14752e3f 100644
+--- a/bench/bails/src/main.rs
++++ b/bench/bails/src/main.rs
+@@ -208,6 +208,7 @@ async fn main() -> std::io::Result<()> {
+     let bench = Router::new()
+         .route("/bench/stats", get(store::stats))
+         .route("/bench/reset", post(store::reset))
++        .route("/bench/locks", get(|| async { bails::lockwait::report() }))
+         .with_state(Arc::clone(&stats));
+     let router = profile::routes(bench)
+         .bails(app)
+diff --git a/bench/bails/src/store.rs b/bench/bails/src/store.rs
+index 4cf4998e..e78f6250 100644
+--- a/bench/bails/src/store.rs
++++ b/bench/bails/src/store.rs
+@@ -109,6 +109,7 @@ pub async fn stats(State(stats): State<Arc<Stats>>) -> Json<serde_json::Value> {
+ /// Forgets what was counted, for the next measured run.
+ pub async fn reset(State(stats): State<Arc<Stats>>) -> Json<serde_json::Value> {
+     stats.requests.lock().unwrap().clear();
++    bails::lockwait::reset();
+     for counter in stats.counters() {
+         counter.store(0, Relaxed);
+     }
+@@ -136,7 +137,7 @@ pub async fn timing(State(stats): State<Arc<Stats>>, request: Request, next: Nex
+     let start = Instant::now();
+     let response = next.run(request).await;
+     let nanos = start.elapsed().as_nanos() as u64;
+-    stats.requests.lock().unwrap().entry(kind).or_default().push(nanos);
++    bails::lockwait::lock(&stats.requests, 8).entry(kind).or_default().push(nanos);
+     response
+ }
+ 
+diff --git a/crates/bails/src/app/host.rs b/crates/bails/src/app/host.rs
+index 05dbdb66..e8510849 100644
+--- a/crates/bails/src/app/host.rs
++++ b/crates/bails/src/app/host.rs
+@@ -59,7 +59,7 @@ impl KeptTrees {
+         if self.per_shard == 0 {
+             return;
+         }
+-        let mut shard = self.shard(&key).lock().unwrap_or_else(PoisonError::into_inner);
++        let mut shard = crate::lockwait::lock(self.shard(&key), 7);
+         shard.tick += 1;
+         let tick = shard.tick;
+         shard.trees.insert(key, (tick, Box::new(tree)));
+diff --git a/crates/bails/src/app/push.rs b/crates/bails/src/app/push.rs
+index 9236cc8e..1eb6f5c6 100644
+--- a/crates/bails/src/app/push.rs
++++ b/crates/bails/src/app/push.rs
+@@ -226,7 +226,7 @@ impl Hub {
+     }
+ 
+     fn lock(&self) -> MutexGuard<'_, HubState> {
+-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
++        crate::lockwait::lock(&self.state, 4)
+     }
+ 
+     /// Where the hub stands now (#139).
+@@ -409,7 +409,7 @@ struct MailboxState {
+ 
+ impl Mailbox {
+     fn lock(&self) -> MutexGuard<'_, MailboxState> {
+-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
++        crate::lockwait::lock(&self.state, 5)
+     }
+ 
+     /// Puts `entry` in; `false` when the connection ended, now or before. A push that ends the connection ends it.
+diff --git a/crates/bails/src/app/renders.rs b/crates/bails/src/app/renders.rs
+index 9eed3df7..ec9edaf6 100644
+--- a/crates/bails/src/app/renders.rs
++++ b/crates/bails/src/app/renders.rs
+@@ -478,7 +478,7 @@ impl MemoryRenders {
+     /// not keep, made no later than the newest one it forgot for the limits, of its page, or of a page of its session
+     /// it no longer remembers, or of a session it forgot whole, is refused as expired (#218).
+     fn spend(&self, render: &RenderKey, ttl: Duration) -> Result<Option<u32>> {
+-        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
++        let mut kept = crate::lockwait::lock(&self.kept, 2);
+         let kept = &mut *kept;
+         let now = Instant::now();
+         // The application refuses a render made before this, whatever the server remembers of it.
+@@ -549,7 +549,7 @@ impl MemoryRenders {
+         } else {
+             return;
+         };
+-        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
++        let mut kept = crate::lockwait::lock(&self.kept, 2);
+         if let Some(spent) = kept
+             .sessions
+             .get_mut(&render.session)
+@@ -560,7 +560,7 @@ impl MemoryRenders {
+     }
+ 
+     fn made_by(&self, render: &RenderKey) -> Option<Kept> {
+-        let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
++        let kept = crate::lockwait::lock(&self.kept, 2);
+         kept.sessions
+             .get(&render.session)?
+             .renders
+@@ -818,7 +818,7 @@ impl PageNumbers {
+     /// The number of the version the first event of `render` makes: higher than the version rendered and than the
+     /// last this server gave the page.
+     pub(crate) fn next(&self, render: &RenderKey) -> Result<u32> {
+-        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
++        let mut kept = crate::lockwait::lock(&self.kept, 3);
+         let kept = &mut *kept;
+         let page = (render.session.clone(), render.instance);
+         let last = kept.pages.get(&page).map_or(0, |(last, _)| *last);
+diff --git a/crates/bails/src/lib.rs b/crates/bails/src/lib.rs
+index 183a7180..47827c32 100644
+--- a/crates/bails/src/lib.rs
++++ b/crates/bails/src/lib.rs
+@@ -145,6 +145,8 @@
+ //!
+ //! The issues are those of the [repository](https://github.com/reiern70/bails/issues).
+ 
++#[doc(hidden)]
++pub mod lockwait;
+ pub mod access;
+ pub mod ajax;
+ pub mod announce;
+diff --git a/crates/bails/src/lockwait.rs b/crates/bails/src/lockwait.rs
+new file mode 100644
+index 00000000..34db9042
+--- /dev/null
++++ b/crates/bails/src/lockwait.rs
+@@ -0,0 +1,76 @@
++//! Scratch (#821): counts, for each lock, how often it was taken, how often it was already held, and the time waited.
++#![allow(missing_docs)]
++use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
++use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
++use std::time::Instant;
++
++pub const NAMES: [&str; 9] = [
++    "state::MemoryStore", "session::MemorySessions", "renders::SpentKept", "renders::Numbered", "push::Hub",
++    "push::Mailbox", "stats::Counted", "host::Shard", "bench::timing",
++];
++#[repr(align(128))]
++pub struct Slot { taken: AtomicU64, held: AtomicU64, wait_ns: AtomicU64, hold_ns: AtomicU64, hold_max: AtomicU64, long: AtomicU64 }
++#[allow(clippy::declare_interior_mutable_const)]
++const SLOT: Slot = Slot { taken: AtomicU64::new(0), held: AtomicU64::new(0), wait_ns: AtomicU64::new(0), hold_ns: AtomicU64::new(0), hold_max: AtomicU64::new(0), long: AtomicU64::new(0) };
++pub static SLOTS: [Slot; 9] = [SLOT; 9];
++
++pub fn lock<T>(mutex: &Mutex<T>, which: usize) -> MutexGuard<'_, T> {
++    let slot = &SLOTS[which];
++    slot.taken.fetch_add(1, Relaxed);
++    match mutex.try_lock() {
++        Ok(guard) => guard,
++        Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
++        Err(TryLockError::WouldBlock) => {
++            let start = Instant::now();
++            let guard = mutex.lock().unwrap_or_else(PoisonError::into_inner);
++            slot.held.fetch_add(1, Relaxed);
++            slot.wait_ns.fetch_add(start.elapsed().as_nanos() as u64, Relaxed);
++            guard
++        }
++    }
++}
++
++pub fn report() -> String {
++    let mut out = String::new();
++    for (name, slot) in NAMES.iter().zip(&SLOTS) {
++        let (t, h, w) = (slot.taken.load(Relaxed), slot.held.load(Relaxed), slot.wait_ns.load(Relaxed));
++        if t > 0 {
++            out += &format!("{name:<26} taken {t:>9} held {h:>8} ({:5.2}%) waited {:9.3} ms ({:6.2} us/held)\n",
++                100.0 * h as f64 / t as f64, w as f64 / 1e6, if h > 0 { w as f64 / h as f64 / 1e3 } else { 0.0 });
++            let hold = slot.hold_ns.load(Relaxed);
++            if hold > 0 {
++                out += &format!("{:<26} held for {:9.3} ms in all, {:6.2} us each, at most {:9.3} ms, over 100 us {}\n", "",
++                    hold as f64 / 1e6, hold as f64 / t as f64 / 1e3, slot.hold_max.load(Relaxed) as f64 / 1e6, slot.long.load(Relaxed));
++            }
++        }
++    }
++    out
++}
++
++pub fn reset() {
++    for slot in &SLOTS {
++        slot.taken.store(0, Relaxed);
++        slot.held.store(0, Relaxed);
++        slot.wait_ns.store(0, Relaxed);
++        slot.hold_ns.store(0, Relaxed);
++        slot.hold_max.store(0, Relaxed);
++        slot.long.store(0, Relaxed);
++    }
++}
++
++pub struct Timed<'a, T> { guard: MutexGuard<'a, T>, since: Instant, which: usize }
++impl<T> std::ops::Deref for Timed<'_, T> { type Target = T; fn deref(&self) -> &T { &self.guard } }
++impl<T> std::ops::DerefMut for Timed<'_, T> { fn deref_mut(&mut self) -> &mut T { &mut self.guard } }
++impl<T> Drop for Timed<'_, T> {
++    fn drop(&mut self) {
++        let held = self.since.elapsed().as_nanos() as u64;
++        let slot = &SLOTS[self.which];
++        slot.hold_ns.fetch_add(held, Relaxed);
++        slot.hold_max.fetch_max(held, Relaxed);
++        if held > 100_000 { slot.long.fetch_add(1, Relaxed); }
++    }
++}
++pub fn timed<T>(mutex: &Mutex<T>, which: usize) -> Timed<'_, T> {
++    let guard = lock(mutex, which);
++    Timed { guard, since: Instant::now(), which }
++}
+diff --git a/crates/bails/src/session.rs b/crates/bails/src/session.rs
+index 8de8041b..f5c69f8d 100644
+--- a/crates/bails/src/session.rs
++++ b/crates/bails/src/session.rs
+@@ -468,7 +468,7 @@ impl MemorySessionStore {
+ 
+     fn lock(&self) -> MutexGuard<'_, MemorySessions> {
+         // Every change completes before anything can panic, so a poisoned map is still whole.
+-        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
++        crate::lockwait::lock(&self.kept, 1)
+     }
+ 
+     fn save_now(&self, id: &SessionId, session: Bytes, ttl: Duration) -> io::Result<()> {
+diff --git a/crates/bails/src/state/memory.rs b/crates/bails/src/state/memory.rs
+index 0ca90a82..f1f09e82 100644
+--- a/crates/bails/src/state/memory.rs
++++ b/crates/bails/src/state/memory.rs
+@@ -159,9 +159,9 @@ impl MemoryStore {
+         self.len() == 0
+     }
+ 
+-    fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
++    fn lock(&self) -> crate::lockwait::Timed<'_, Inner> {
+         // A panic while holding the lock leaves consistent maps: every change completes before anything can panic.
+-        self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
++        crate::lockwait::timed(&self.inner, 0)
+     }
+ 
+     pub(super) fn save_now(&self, key: &StateKey, state: Bytes, ttl: Duration) -> StateToken {
+diff --git a/crates/bails/src/stats.rs b/crates/bails/src/stats.rs
+index 83c57af7..fadf94d4 100644
+--- a/crates/bails/src/stats.rs
++++ b/crates/bails/src/stats.rs
+@@ -148,7 +148,7 @@ impl RequestStats {
+ 
+     fn lock(&self) -> MutexGuard<'_, Counted> {
+         // Each change is whole before anything can panic, so a poisoned lock still holds whole statistics.
+-        self.counted.lock().unwrap_or_else(PoisonError::into_inner)
++        crate::lockwait::lock(&self.counted, 6)
+     }
+ 
+     /// The listeners that count, for the application.
