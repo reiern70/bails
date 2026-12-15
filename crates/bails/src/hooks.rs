@@ -254,6 +254,7 @@ fn walk<S>(
     f: &mut dyn FnMut(&ComponentPath, &dyn Component<S>) -> Result<()>,
 ) -> Result<()> {
     f(path, component)?;
+    let _asked = crate::configure::mark(markup, path.as_str());
     component.for_each_child(markup, state, &mut |id, child| {
         let len = path.as_str().len();
         path.push(id)

@@ -233,14 +233,16 @@ fn walk<S>(
             return Ok(());
         }
     }
-    component.for_each_child(markup, state, &mut |id, child| {
-        if !crate::component::shown(component, path.as_str(), markup, child.markup(), state) {
-            return Ok(());
-        }
-        let path = path
-            .child(id)
-            .map_err(|error| Error::new(ErrorKind::Internal, format!("below `{path}`: {error}")))?;
-        walk(child.component(), child.markup(), state, &path, focus, loads)
+    crate::configure::asking(markup, path.as_str(), || {
+        component.for_each_child(markup, state, &mut |id, child| {
+            if !crate::component::shown(component, path.as_str(), markup, child.markup(), state) {
+                return Ok(());
+            }
+            let path = path
+                .child(id)
+                .map_err(|error| Error::new(ErrorKind::Internal, format!("below `{path}`: {error}")))?;
+            walk(child.component(), child.markup(), state, &path, focus, loads)
+        })
     })
 }
 

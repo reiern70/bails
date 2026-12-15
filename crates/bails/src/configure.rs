@@ -138,3 +138,117 @@ pub(crate) fn usable<S>(component: &(impl Component<S> + ?Sized), path: &str, st
     let configure = configured(component, path, state);
     configure.visible && configure.enabled
 }
+
+thread_local! {
+    /// The components the framework is asking for their children on this thread, the innermost last: the address of
+    /// each one's markup, and its path.
+    static ASKING: RefCell<Vec<(usize, String)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Takes the entry [`mark`] pushed off again, also when the question panics.
+pub(crate) struct Asked;
+
+impl Drop for Asked {
+    fn drop(&mut self) {
+        let _ = ASKING.try_with(|asking| asking.borrow_mut().pop());
+    }
+}
+
+/// Marks the component at `path`, whose markup is `markup`, as asked for its children while the guard lives.
+pub(crate) fn mark(markup: &crate::Markup, path: &str) -> Option<Asked> {
+    let key = std::ptr::from_ref(markup) as usize;
+    let pushed = ASKING
+        .try_with(|asking| asking.borrow_mut().push((key, path.to_owned())))
+        .is_ok();
+    pushed.then(|| Asked)
+}
+
+/// Runs `ask`, in which the framework asks the component at `path`, whose markup is `markup`, for its children, so that
+/// the component reads its path there with [`path_of`] (#818).
+pub(crate) fn asking<R>(markup: &crate::Markup, path: &str, ask: impl FnOnce() -> R) -> R {
+    let _asked = mark(markup, path);
+    ask()
+}
+
+/// The path of the component whose markup is `markup`, while the framework asks it for its children: in
+/// [`Component::child`] and [`Component::for_each_child`], where a widget that reads its children's answers with
+/// [`of`] finds the paths they have below it. `None` when it is asked by something else, as by a widget of its own
+/// children, or outside a question (#818).
+///
+/// ```
+/// use bails::configure;
+/// use bails::{Child, Component, Markup, RenderContext, Result};
+///
+/// /// Its child `note`, while the child's configure step shows it.
+/// struct Note<C> {
+///     note: C,
+/// }
+///
+/// impl<S, C: Component<S>> Component<S> for Note<C> {
+///     fn render(&self, _markup: &Markup, _state: &S, _cx: &mut RenderContext<'_>) -> Result<()> {
+///         Ok(())
+///     }
+///
+///     fn child<'a>(&'a self, markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {
+///         let shown = match configure::path_of(markup) {
+///             Some(at) => configure::of(&self.note, at.child("note").ok()?.as_str(), state).is_visible(),
+///             // Asked without a path: the framework configures the child it reaches.
+///             None => true,
+///         };
+///         let note = markup.find("note")?;
+///         (id == "note" && shown).then(|| Child::borrowed(&self.note, note))
+///     }
+/// }
+///
+/// // Outside the framework's questions there is no path to read.
+/// assert_eq!(configure::path_of(Markup::empty()), None);
+/// ```
+pub fn path_of(markup: &crate::Markup) -> Option<crate::ComponentPath> {
+    let key = std::ptr::from_ref(markup) as usize;
+    ASKING
+        .try_with(|asking| {
+            asking
+                .borrow()
+                .iter()
+                .rev()
+                .find(|(at, _)| *at == key)
+                .and_then(|(_, path)| crate::ComponentPath::parse(path).ok())
+        })
+        .ok()
+        .flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{asking, path_of};
+    use crate::{ComponentPath, Markup};
+
+    #[test]
+    fn a_component_asked_for_its_children_reads_its_path_the_innermost_question_first() {
+        let outer = Markup::empty();
+        let inner = Markup::root(&[], "inner");
+        assert_eq!(path_of(outer), None);
+        asking(outer, "shop", || {
+            assert_eq!(path_of(outer), Some(ComponentPath::parse("shop").unwrap()));
+            assert_eq!(path_of(&inner), None, "another component's markup has no path");
+            asking(&inner, "shop:cart", || {
+                assert_eq!(path_of(&inner), Some(ComponentPath::parse("shop:cart").unwrap()));
+                assert_eq!(path_of(outer), Some(ComponentPath::parse("shop").unwrap()));
+            });
+            asking(outer, "shop:again", || {
+                assert_eq!(path_of(outer), Some(ComponentPath::parse("shop:again").unwrap()));
+            });
+            assert_eq!(path_of(outer), Some(ComponentPath::parse("shop").unwrap()));
+            assert_eq!(path_of(&inner), None);
+        });
+        assert_eq!(path_of(outer), None);
+    }
+
+    #[test]
+    fn a_question_that_panics_leaves_no_path_behind() {
+        let markup = Markup::empty();
+        let result = std::panic::catch_unwind(|| asking(markup, "shop", || panic!("the child panics")));
+        assert!(result.is_err());
+        assert_eq!(path_of(markup), None);
+    }
+}

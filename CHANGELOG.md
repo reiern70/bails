@@ -58,6 +58,12 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   once, from the root down. `provide` must be pure, from the state alone; the values live for one render and are never
   stored, and a page whose components give nothing allocates nothing for them. Components that wrap another forward
   it, as `Decorated` does.
+- **A component's path where it is asked for its children** (#818): `bails::configure::path_of(markup)` gives the
+  path of the component the framework asks in `Component::child` and `Component::for_each_child`, on every walk it
+  makes (renders, events, resources, forms, Ajax updates, announcements, loads, hooks), so a widget reads its children's
+  configure answers there with `bails::configure::of`, at the paths they have below it. The tabs so choose a panel
+  updated alone as they choose it when they render: the first tab their panels' configure steps show, when the state
+  names none.
 - **Values given to the handlers inside** (#230): `EventContext::given::<T>()` and `ResourceContext::given::<T>()` read
   what the components around a handler's component give, and the component itself, as `RenderContext::given` does:
   the dispatch asks each component on its way down, once, from the root down, and never one the request may not reach.

@@ -531,7 +531,8 @@ impl<S> Way<'_, S> {
         let Some((id, rest)) = here.split_first() else {
             return found(Reached::Nowhere);
         };
-        let Some(child) = component.child(markup, self.state, id) else {
+        let at = self.path.prefix(depth);
+        let Some(child) = crate::configure::asking(markup, at, || component.child(markup, self.state, id)) else {
             if self.lenient {
                 return found(Reached::Nowhere);
             }
