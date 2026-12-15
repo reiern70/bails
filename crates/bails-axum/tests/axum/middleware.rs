@@ -55,12 +55,12 @@ async fn pages_are_compressed_for_the_browsers_that_take_it() {
 #[tokio::test]
 async fn an_ajax_answer_bails_compressed_is_not_compressed_again() {
     let mut browser = Browser::new(Router::new().bails(compressing_app()).layer(CompressionLayer::new()));
-    let page = browser.get("/counter").await;
+    let page = browser.get("/rows").await;
     let (state, token) = (page.meta("bails-state"), page.meta("bails-token"));
 
     let answer = browser
         .post(
-            "/counter?e=increment.click",
+            "/rows?e=grow.click",
             &[("bails-state", &state), ("bails-token", &token)],
             &[(ACCEPT_ENCODING, "gzip"), (HeaderName::from_static("bails-ajax"), "1")],
         )
@@ -72,7 +72,7 @@ async fn an_ajax_answer_bails_compressed_is_not_compressed_again() {
     );
     let mut json = String::new();
     GzDecoder::new(&answer.body[..]).read_to_string(&mut json).unwrap();
-    assert!(json.starts_with("{\"v\":1"), "{json}");
+    assert!(json.contains("row 199"), "{json}");
 }
 
 #[tokio::test(start_paused = true)]

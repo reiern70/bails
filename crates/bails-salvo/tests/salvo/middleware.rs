@@ -79,12 +79,12 @@ async fn an_ajax_answer_bails_compressed_is_not_compressed_again() {
         .push(bails_salvo::router(compressing_app()));
     let (address, server) = serve_router(routes).await;
     let mut browser = Browser::open(address).await;
-    let page = browser.get("/counter").await;
+    let page = browser.get("/rows").await;
     let (state, token) = (page.meta("bails-state"), page.meta("bails-token"));
 
     let answer = browser
         .post(
-            "/counter?e=increment.click",
+            "/rows?e=grow.click",
             &[("bails-state", &state), ("bails-token", &token)],
             &[(ACCEPT_ENCODING, "gzip"), (HeaderName::from_static("bails-ajax"), "1")],
         )
@@ -96,6 +96,6 @@ async fn an_ajax_answer_bails_compressed_is_not_compressed_again() {
     );
     let mut json = String::new();
     GzDecoder::new(&answer.body[..]).read_to_string(&mut json).unwrap();
-    assert!(json.starts_with("{\"v\":1"), "{json}");
+    assert!(json.contains("row 199"), "{json}");
     server.abort();
 }
