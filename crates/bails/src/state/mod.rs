@@ -452,7 +452,9 @@ pub trait StateStore: Send + Sync {
 /// - 1: the page's route, its state, its feedback, and what the event that made it did besides (#176), when it did.
 /// - 2: as 1, with the hashed paths of the components the page held so far after its state (#766), so a component
 ///   that comes back is readded, not initialized again.
-pub const PAGE_STATE_FORMAT: u8 = 2;
+/// - 3: as 2, with the rows the page's widgets show after the hashed paths (#782): each row's key and the fields its
+///   widget keeps of it.
+pub const PAGE_STATE_FORMAT: u8 = 3;
 
 /// Encodes a page's state for a [`StateStore`], with `postcard`; an error when it is larger than `limit` bytes.
 pub fn encode<T: Serialize + ?Sized>(state: &T, limit: usize) -> Result<Bytes> {

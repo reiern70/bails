@@ -33,7 +33,7 @@ use crate::component::shown;
 use crate::form::{Feedback, FormPart, Level, Message};
 use crate::given::Given;
 use crate::head::WrittenHead;
-use crate::hooks::Seen;
+use crate::hooks::{Kept, Seen};
 use crate::html_attributes::{self, HtmlAttributes, Value};
 use crate::lifecycle::{EventInfo, PageInfo, PageListener, PageStart, Rendered, ask_pages, tell_pages};
 use crate::load::Focus;
@@ -512,8 +512,11 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 scope.answers().forget();
             }
             // The components the event removed, added or brought back hear it (#766), unless the state goes back.
+            // With the page's data loaded again when a widget hears its rows (#782), which the render then reads.
+            let mut fresh = None;
             if !cx.is_rejected() {
-                let calls = presences::<P>(app, route, exchange, &stored, &before, &page, &mut seen).await?;
+                let calls;
+                (calls, fresh) = presences::<P>(app, route, exchange, &stored, &before, &mut page, &mut seen).await?;
                 cx.hooks_called(calls);
             }
             let redirect = cx.take_redirect();
@@ -687,8 +690,16 @@ impl<P: DataPage> PageHandler for PageType<P> {
             };
 
             // Before the components read the data they render: the mark of a page that subscribes only now (#139).
-            let mark = app.hub.mark();
-            let page = load::<P>(page.state, &PageContext::new(exchange, &app.routes)).await?;
+            let (mark, page) = match fresh {
+                Some(mark) => (mark, page),
+                None => {
+                    let mark = app.hub.mark();
+                    (
+                        mark,
+                        load::<P>(page.state, &PageContext::new(exchange, &app.routes)).await?,
+                    )
+                }
+            };
             // The application's Ajax listeners see what the handler asked for, and add to it (#152).
             let mut listened = AjaxAnswerContext::new::<P>(
                 PageContext::new(exchange, &app.routes),
@@ -905,7 +916,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let mut response = answer.into_response(&exchange.parts, app.routes.sites())?;
             if posted {
                 // The resource's answer updates no part of the page: what the hooks call is not made.
-                presences::<P>(app, route, exchange, &stored, &before, &page, &mut seen).await?;
+                presences::<P>(app, route, exchange, &stored, &before, &mut page, &mut seen).await?;
                 app.completing(exchange).await?;
                 // A number of its own (#176): a resource's `POST` spends no render of the page, which may post again.
                 let key = StateKey {
@@ -1287,27 +1298,46 @@ fn changed(
 /// `before` the paths of the components of the `stored` version, `page` the page after the event. The paths it held
 /// so far go into `seen`; what the hooks call is returned. The tree of the stored version is built again, with its
 /// data loaded again, only when a component left.
+///
+/// When a widget hears the presence of its rows (#782), the page's data is loaded again first, so the rows are those
+/// the new version shows, compared with those `seen` kept: the push mark taken before is returned, and the page's
+/// data is fresh for its render.
 async fn presences<P: DataPage>(
     app: &Inner,
     route: &Route,
     exchange: &Exchange,
     stored: &StoredState,
     before: &std::collections::BTreeSet<String>,
-    page: &Loaded<P::State, P::Data>,
-    seen: &mut Seen,
-) -> Result<Vec<Call>> {
+    page: &mut Loaded<P::State, P::Data>,
+    seen: &mut Kept,
+) -> Result<(Vec<Call>, Option<Mark>)> {
     crate::configure::forget();
+    let mut fresh = None;
+    if crate::hooks::hears_rows(P::build(page).as_ref(), page)? {
+        // Before the components read the data they render: the mark of a page that subscribes only now (#139).
+        fresh = Some(app.hub.mark());
+        page.data = P::load(&page.state, &PageContext::new(exchange, &app.routes)).await?;
+        crate::configure::forget();
+    }
+    let page = &*page;
     let root = P::build(page);
     let changed = crate::hooks::Changed::between(before, &crate::hooks::paths(root.as_ref(), page)?);
+    let rows = crate::hooks::rows(root.as_ref(), page)?;
+    let mut rows_changed = crate::hooks::RowsChanged::between(&seen.rows, &rows);
     let mut calls = Vec::new();
-    if changed.removes() {
+    rows_changed.remove(root.as_ref(), page, exchange.ajax, &mut calls)?;
+    if changed.removes() || rows_changed.removes() {
         let (state, ..) = open::<P>(app, route, &stored.state)?;
         let old = load::<P>(state, &PageContext::new(exchange, &app.routes)).await?;
-        changed.remove(P::build(&old).as_ref(), &old, exchange.ajax, &mut calls)?;
+        let old_root = P::build(&old);
+        changed.remove(old_root.as_ref(), &old, exchange.ajax, &mut calls)?;
+        rows_changed.remove(old_root.as_ref(), &old, exchange.ajax, &mut calls)?;
     }
-    changed.add(root.as_ref(), page, seen, exchange.ajax, &mut calls)?;
+    changed.add(root.as_ref(), page, &mut seen.paths, exchange.ajax, &mut calls)?;
+    rows_changed.add(root.as_ref(), page, &mut seen.paths, exchange.ajax, &mut calls)?;
+    seen.rows = rows;
     crate::configure::forget();
-    Ok(calls)
+    Ok((calls, fresh))
 }
 
 /// A version of the page's state, as its store keeps it, in the format the application writes (#233): see
@@ -1320,7 +1350,7 @@ fn seal<P: DataPage>(
     app: &Inner,
     route: &Route,
     state: &P::State,
-    seen: &Seen,
+    seen: &Kept,
     feedback: &mut Feedback,
     outcome: Option<&Outcome>,
 ) -> Result<Bytes> {
@@ -1361,18 +1391,21 @@ fn feedback_room(limit: usize, stored: usize, feedback: &Feedback, outcome: Opti
 fn seal_state<S: Serialize>(
     format: u8,
     pattern: &str,
-    (state, seen): (&S, &Seen),
+    (state, seen): (&S, &Kept),
     (feedback, outcome): (&Feedback, Option<&Outcome>),
     limit: usize,
 ) -> Result<Bytes> {
     debug_assert!((1..=PAGE_STATE_FORMAT).contains(&format), "format {format}");
-    // The format's number, then the route, the state, from format 2 the paths the page held (#766), the feedback and
-    // the outcome.
+    // The format's number, then the route, the state, from format 2 the paths the page held (#766), from format 3 the
+    // rows it shows (#782), the feedback and the outcome.
+    let (paths, rows) = (&seen.paths, &seen.rows);
     match (format, outcome) {
         (1, None) => encode_after(vec![format], &(pattern, state, feedback), limit),
         (1, Some(outcome)) => encode_after(vec![format], &(pattern, state, feedback, outcome), limit),
-        (_, None) => encode_after(vec![format], &(pattern, state, seen, feedback), limit),
-        (_, Some(outcome)) => encode_after(vec![format], &(pattern, state, seen, feedback, outcome), limit),
+        (2, None) => encode_after(vec![format], &(pattern, state, paths, feedback), limit),
+        (2, Some(outcome)) => encode_after(vec![format], &(pattern, state, paths, feedback, outcome), limit),
+        (_, None) => encode_after(vec![format], &(pattern, state, paths, rows, feedback), limit),
+        (_, Some(outcome)) => encode_after(vec![format], &(pattern, state, paths, rows, feedback, outcome), limit),
     }
 }
 
@@ -1441,12 +1474,25 @@ fn unseal<S: DeserializeOwned>(pattern: &str, bytes: &[u8]) -> Result<Opened<S>,
     if page != pattern {
         return Err(Unsealed::Other);
     }
-    let ((state, seen, feedback), outcome): ((S, Seen, Feedback), &[u8]) = if format == 1 {
-        let ((state, feedback), outcome): ((S, Feedback), &[u8]) =
-            postcard::take_from_bytes(rest).map_err(Unsealed::Unfit)?;
-        ((state, Seen::default(), feedback), outcome)
-    } else {
-        postcard::take_from_bytes(rest).map_err(Unsealed::Unfit)?
+    let ((state, seen, feedback), outcome): ((S, Kept, Feedback), &[u8]) = match format {
+        1 => {
+            let ((state, feedback), outcome): ((S, Feedback), &[u8]) =
+                postcard::take_from_bytes(rest).map_err(Unsealed::Unfit)?;
+            ((state, Kept::default(), feedback), outcome)
+        }
+        2 => {
+            let ((state, paths, feedback), outcome): ((S, Seen, Feedback), &[u8]) =
+                postcard::take_from_bytes(rest).map_err(Unsealed::Unfit)?;
+            let kept = Kept {
+                paths,
+                ..Kept::default()
+            };
+            ((state, kept, feedback), outcome)
+        }
+        _ => {
+            let ((state, paths, rows, feedback), outcome) = postcard::take_from_bytes(rest).map_err(Unsealed::Unfit)?;
+            ((state, Kept { paths, rows }, feedback), outcome)
+        }
     };
     let outcome = match outcome {
         [] => None,
@@ -1455,8 +1501,8 @@ fn unseal<S: DeserializeOwned>(pattern: &str, bytes: &[u8]) -> Result<Opened<S>,
     Ok((state, seen, feedback, outcome))
 }
 
-/// A version's state, the paths its page held (#766), its feedback and its outcome.
-type Opened<S> = (S, Seen, Feedback, Option<Outcome>);
+/// A version's state, the paths its page held (#766) and the rows it shows (#782), its feedback and its outcome.
+type Opened<S> = (S, Kept, Feedback, Option<Outcome>);
 
 /// The event URLs of a page: its URL with the component's path and the event, `/counter?e=increment.click`. The
 /// state token goes in the request's body (`bails-state`), so it is not repeated in every URL of the page.
@@ -2114,15 +2160,26 @@ mod tests {
     fn a_version_of_every_format_reads_and_is_written_again_as_it_was() {
         let cart: Cart = (7, vec!["pears".into(), "figs".into()]);
         let went = Outcome::Went("/orders/7".into());
-        let seen = Seen(vec![3, 1 << 40]);
+        let row = crate::hooks::KeptRow::new("42", vec![("name".into(), "Ada".into())]);
+        let seen = Kept {
+            paths: Seen(vec![3, 1 << 40]),
+            rows: crate::hooks::Rows(vec![("people".into(), vec![row])]),
+        };
         for format in 1..=PAGE_STATE_FORMAT {
             let written = seal_state(format, "/cart/{id}", (&cart, &seen), (&feedback(), Some(&went)), 1024).unwrap();
             let kept = crate::fixtures::kept(&format!("page-state-{format}.bin"), &written);
 
             assert_eq!(kept[0], format);
             let (state, read_seen, read, outcome) = unseal::<Cart>("/cart/{id}", &kept).unwrap();
-            // Format 1 keeps no paths (#766).
-            let seen = if format == 1 { Seen::default() } else { seen.clone() };
+            // Format 1 keeps no paths (#766), format 2 no rows (#782).
+            let seen = match format {
+                1 => Kept::default(),
+                2 => Kept {
+                    paths: seen.paths.clone(),
+                    ..Kept::default()
+                },
+                _ => seen.clone(),
+            };
             assert_eq!(
                 (state, read_seen, read, outcome),
                 (cart.clone(), seen, feedback(), Some(Outcome::Went("/orders/7".into())))
@@ -2146,7 +2203,7 @@ mod tests {
         let written = seal_state(
             PAGE_STATE_FORMAT,
             "/cart/{id}",
-            (&cart, &Seen::default()),
+            (&cart, &Kept::default()),
             (&left, None),
             1024,
         )
@@ -2154,7 +2211,7 @@ mod tests {
         let plain = seal_state(
             PAGE_STATE_FORMAT,
             "/cart/{id}",
-            (&cart, &Seen::default()),
+            (&cart, &Kept::default()),
             (&feedback(), None),
             1024,
         )
@@ -2170,7 +2227,7 @@ mod tests {
         let sealed = seal_state(
             PAGE_STATE_FORMAT,
             "/cart",
-            (&(1u32,), &Seen::default()),
+            (&(1u32,), &Kept::default()),
             (&Feedback::new(), None),
             64,
         )
@@ -2200,7 +2257,7 @@ mod tests {
         let sealed = seal_state(
             PAGE_STATE_FORMAT,
             "/cart",
-            (&(1u32,), &Seen::default()),
+            (&(1u32,), &Kept::default()),
             (&feedback, None),
             64,
         )
@@ -2208,7 +2265,7 @@ mod tests {
         let other = seal_state(
             PAGE_STATE_FORMAT,
             "/cart",
-            (&(2u32,), &Seen::default()),
+            (&(2u32,), &Kept::default()),
             (&feedback, None),
             64,
         )

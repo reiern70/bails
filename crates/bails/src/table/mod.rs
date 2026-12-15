@@ -147,6 +147,7 @@ mod view;
 use std::collections::HashSet;
 
 use crate::form::Button;
+use crate::hooks::{HookContext, KeptRow, Presence, RowHooks, RowPresence};
 use crate::path::key_search;
 use crate::{
     Args, Child, Children, Component, ComponentPath, Constant, Container, Error, ErrorKind, EventContext, Keyed, Label,
@@ -296,6 +297,7 @@ pub struct DataTable<S, R, F = ()> {
     columns: Vec<Box<dyn Column<S, R>>>,
     top: Vec<Toolbar>,
     bottom: Vec<Toolbar>,
+    row_hooks: RowHooks<S, R>,
 }
 
 impl<S, R, F> DataTable<S, R, F> {
@@ -314,7 +316,15 @@ impl<S, R, F> DataTable<S, R, F> {
             columns: Vec::new(),
             top: vec![Toolbar::Navigation, Toolbar::Headers],
             bottom: vec![Toolbar::NoRecords],
+            row_hooks: RowHooks::default(),
         }
+    }
+
+    /// The same table, whose rows hear their presence with `hooks` (#782), each at `<table>:rows:<its key>`: a row an
+    /// event takes out of the page is removed, with what `hooks` keep of it, since the row may be gone from the data.
+    pub fn row_hooks(mut self, hooks: RowHooks<S, R>) -> Self {
+        self.row_hooks = hooks;
+        self
     }
 
     /// The same table, with `column` after the columns it has.
@@ -465,6 +475,14 @@ where
         true
     }
 
+    fn hears_presence(&self) -> bool {
+        !self.row_hooks.is_empty()
+    }
+
+    fn row_presence(&self) -> Option<&dyn RowPresence<S>> {
+        (!self.row_hooks.is_empty()).then_some(self as &dyn RowPresence<S>)
+    }
+
     fn child<'a>(&'a self, _markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
         let markup = table_markup().find(id)?;
         self.parts().take(id).map(|component| Child::owned(component, markup))
@@ -477,6 +495,16 @@ where
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
         visit_parts(table_markup(), &self.parts(), visit)
+    }
+}
+
+impl<S, R: Keyed, F> RowPresence<S> for DataTable<S, R, F> {
+    fn each_row(&self, state: &S, row: &mut crate::hooks::EachRow<'_>) -> Result<()> {
+        self.row_hooks.each_row((self.rows)(state).rows(), row)
+    }
+
+    fn presence(&self, state: &S, row: &KeptRow, presence: Presence, cx: &mut HookContext<'_>) {
+        self.row_hooks.presence(state, row, presence, cx);
     }
 }
 

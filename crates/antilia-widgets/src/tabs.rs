@@ -1485,6 +1485,10 @@ impl<S> Component<S> for Panel<'_, S> {
         self.inner.component().hears_presence()
     }
 
+    fn row_presence(&self) -> Option<&dyn bails::hooks::RowPresence<S>> {
+        self.inner.component().row_presence()
+    }
+
     fn presence(&self, state: &S, presence: bails::hooks::Presence, cx: &mut bails::hooks::HookContext<'_>) {
         self.inner.component().presence(state, presence, cx);
     }

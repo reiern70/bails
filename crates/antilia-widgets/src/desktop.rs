@@ -1633,6 +1633,10 @@ impl<S> Component<S> for Slot<'_, S> {
         self.placed.content.component().hears_presence()
     }
 
+    fn row_presence(&self) -> Option<&dyn bails::hooks::RowPresence<S>> {
+        self.placed.content.component().row_presence()
+    }
+
     fn presence(&self, state: &S, presence: bails::hooks::Presence, cx: &mut bails::hooks::HookContext<'_>) {
         self.placed.content.component().presence(state, presence, cx);
     }

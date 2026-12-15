@@ -220,6 +220,10 @@ where
         self.inner.hears_presence()
     }
 
+    fn row_presence(&self) -> Option<&dyn bails::hooks::RowPresence<S>> {
+        self.inner.row_presence()
+    }
+
     fn presence(&self, state: &S, presence: bails::hooks::Presence, cx: &mut bails::hooks::HookContext<'_>) {
         self.inner.presence(state, presence, cx);
     }

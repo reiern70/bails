@@ -51,6 +51,7 @@ use std::sync::Arc;
 
 use bails::ajax::EVENT_ATTRIBUTE_PREFIX;
 use bails::data::{DataProvider, Query, Sort};
+use bails::hooks::{HookContext, KeptRow, Presence, RowHooks, RowPresence};
 use bails::markup::Node;
 use bails::push::{PUSH_ATTRIBUTE, PUSH_EVENT, Topic};
 use bails::table::last_page;
@@ -809,6 +810,7 @@ pub struct AntiliaTable<S, R, F, C = ()> {
     search: Option<Box<dyn Component<S>>>,
     toolbars: Vec<PageToolbar<S>>,
     json: Option<json::Json<R, F>>,
+    row_hooks: RowHooks<S, R>,
 }
 
 impl<S: 'static, R: 'static> AntiliaTable<S, R, ()> {
@@ -839,6 +841,7 @@ impl<S: 'static, R: 'static> AntiliaTable<S, R, ()> {
             search: None,
             toolbars: Vec::new(),
             json: None,
+            row_hooks: RowHooks::default(),
         }
     }
 }
@@ -881,6 +884,7 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
             search: self.search,
             toolbars: self.toolbars,
             json: self.json,
+            row_hooks: self.row_hooks,
         }
     }
 
@@ -1274,6 +1278,14 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
     /// As [`Topic::new`], when `topic` is no topic's name: a mistake of the code.
     pub fn pushed_rows(mut self, topic: impl Into<Cow<'static, str>>) -> Self {
         self.pushed = Some(Topic::new(topic));
+        self
+    }
+
+    /// The same table, whose rows hear their presence with `hooks` (#782), each by its key, at `<table>:rows:<key>`: a
+    /// row an event takes out of the page is removed, with what `hooks` keep of it, since its data may be gone. The
+    /// keys must be path segments. Not for a table whose rows are [read as JSON](Self::json_rows), which hears none.
+    pub fn row_hooks(mut self, hooks: RowHooks<S, R>) -> Self {
+        self.row_hooks = hooks;
         self
     }
 
@@ -3578,6 +3590,16 @@ impl<S> Component<S> for Via<'_, S> {
     }
 }
 
+impl<S, R: Keyed, F, C> RowPresence<S> for AntiliaTable<S, R, F, C> {
+    fn each_row(&self, state: &S, row: &mut bails::hooks::EachRow<'_>) -> Result<()> {
+        self.row_hooks.each_row((self.rows)(state).rows(), row)
+    }
+
+    fn presence(&self, state: &S, row: &KeptRow, presence: Presence, cx: &mut HookContext<'_>) {
+        self.row_hooks.presence(state, row, presence, cx);
+    }
+}
+
 /// The rows of a table whose cells are components, each at its key, where an event finds them among those the page
 /// loaded.
 struct CellRows<'a, S, R, F, C>(&'a AntiliaTable<S, R, F, C>);
@@ -3783,6 +3805,14 @@ where
     /// The table renders itself again when its rows sort or turn (#140).
     fn has_markup_id(&self) -> bool {
         true
+    }
+
+    fn hears_presence(&self) -> bool {
+        self.row_presence().is_some()
+    }
+
+    fn row_presence(&self) -> Option<&dyn RowPresence<S>> {
+        (self.json.is_none() && !self.row_hooks.is_empty()).then_some(self as &dyn RowPresence<S>)
     }
 
     /// The components of the cells, at `rows:<key>:<column>` ([`component_cells`](Self::component_cells)), the

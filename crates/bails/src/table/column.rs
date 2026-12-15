@@ -507,6 +507,10 @@ impl<S> Component<S> for Attributed<'_, S> {
         self.inner.hears_presence()
     }
 
+    fn row_presence(&self) -> Option<&dyn crate::hooks::RowPresence<S>> {
+        self.inner.row_presence()
+    }
+
     fn presence(&self, state: &S, presence: crate::hooks::Presence, cx: &mut crate::hooks::HookContext<'_>) {
         self.inner.presence(state, presence, cx);
     }

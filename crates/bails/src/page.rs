@@ -305,7 +305,7 @@ impl<P: Page> DataPage for P {
 #[derive(Clone, Debug)]
 pub struct Loaded<S, D> {
     pub(crate) state: S,
-    data: D,
+    pub(crate) data: D,
 }
 
 impl<S, D> Loaded<S, D> {
@@ -372,6 +372,26 @@ impl<C: WithChildren> WithChildren for InState<C> {
     type Children = C::Children;
 }
 
+impl<S, D, C: Component<S>> crate::hooks::RowPresence<Loaded<S, D>> for InState<C> {
+    fn each_row(&self, page: &Loaded<S, D>, row: &mut crate::hooks::EachRow<'_>) -> Result<()> {
+        self.0
+            .row_presence()
+            .map_or(Ok(()), |rows| rows.each_row(&page.state, row))
+    }
+
+    fn presence(
+        &self,
+        page: &Loaded<S, D>,
+        row: &crate::hooks::KeptRow,
+        presence: crate::hooks::Presence,
+        cx: &mut crate::hooks::HookContext<'_>,
+    ) {
+        if let Some(rows) = self.0.row_presence() {
+            rows.presence(&page.state, row, presence, cx);
+        }
+    }
+}
+
 impl<S, D, C: Component<S>> Component<Loaded<S, D>> for InState<C> {
     fn render(&self, markup: &Markup, page: &Loaded<S, D>, cx: &mut RenderContext<'_>) -> Result<()> {
         self.0.render(markup, &page.state, cx)
@@ -395,6 +415,12 @@ impl<S, D, C: Component<S>> Component<Loaded<S, D>> for InState<C> {
 
     fn hears_presence(&self) -> bool {
         self.0.hears_presence()
+    }
+
+    fn row_presence(&self) -> Option<&dyn crate::hooks::RowPresence<Loaded<S, D>>> {
+        self.0
+            .row_presence()
+            .map(|_| self as &dyn crate::hooks::RowPresence<Loaded<S, D>>)
     }
 
     fn presence(&self, page: &Loaded<S, D>, presence: crate::hooks::Presence, cx: &mut crate::hooks::HookContext<'_>) {
@@ -585,6 +611,10 @@ impl<S> Component<S> for Held<'_, S> {
 
     fn hears_presence(&self) -> bool {
         self.0.component().hears_presence()
+    }
+
+    fn row_presence(&self) -> Option<&dyn crate::hooks::RowPresence<S>> {
+        self.0.component().row_presence()
     }
 
     fn presence(&self, state: &S, presence: crate::hooks::Presence, cx: &mut crate::hooks::HookContext<'_>) {
