@@ -19,6 +19,7 @@ macro_rules! serve {
         let address = listener.local_addr().unwrap();
         let server = actix_web::HttpServer::new($factory)
             .workers(1)
+            .on_connect(bails_actix::on_connect)
             .listen(listener)
             .unwrap()
             .run();
