@@ -18,14 +18,13 @@ look-bootstrap-color-antilia-size-antilia = Bootstrap + Antilia
 look-daisyui = daisyUI
 
 # Was wo läuft.
-support-lead = Jede Komponente von antilia-widgets in Bails, jede in jedem Farbschema und Aussehen; die noch kommenden verlinken das Issue, das sie bringt.
+support-lead = Jede Komponente von antilia-widgets in Bails, jede in jedem Farbschema und Aussehen; die noch kommenden verlinken das Issue, das sie bringt. Komponenten laufen normalerweise mit JavaScript und aktualisieren sich an Ort und Stelle; die Fallback-Spalte sagt, ob einfache Links und Formulare mit vollständigem Neuladen der Seite noch funktionieren, wenn JavaScript aus ist oder fehlschlägt.
 support-component = Komponente
 support-category = Kategorie
-support-without-javascript = Ohne JavaScript
+support-without-javascript = Fallback ohne JavaScript
 support-themes = Farbschemas
 supported = Ja
 not-supported = Nein
-coming = Kommt
 
 # Der Kopf einer Demo.
 back-to-home = Alle Demos
