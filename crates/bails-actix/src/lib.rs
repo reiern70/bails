@@ -14,6 +14,7 @@
 //!         .route("/health", web::get().to(|| async { "ok" }))
 //!         .default_service(bails_actix::service(app.clone()))
 //! })
+//! .on_connect(bails_actix::on_connect)
 //! .bind("127.0.0.1:3000")?
 //! .run()
 //! .await
@@ -32,14 +33,19 @@
 //!
 //! actix-web answers `Expect: 100-continue` itself, before the application sees the request: a client that waits
 //! for it sends the body of a request the application then refuses unread (#746). Nor does it cancel a request whose
-//! connection dropped, so an event past [`detached_events`](bails::AppBuilder::detached_events) runs to its end (#747).
+//! connection dropped: with [`on_connect`] on the server, an event past
+//! [`detached_events`](bails::AppBuilder::detached_events) is cancelled with its TCP connection, as in `bails-axum`
+//! (#747); without it, or over TLS (#827), it runs to its end.
 
+use std::any::Any;
 use std::convert::Infallible;
 use std::io;
-use std::pin::Pin;
+use std::pin::{Pin, pin};
 use std::task::{Context, Poll, ready};
+use std::time::Duration;
 
 use actix_web::body::{BodySize, MessageBody};
+use actix_web::dev::Extensions;
 use actix_web::http::header::{HeaderName as ActixName, HeaderValue as ActixValue};
 use actix_web::http::{StatusCode as ActixStatus, Version as ActixVersion};
 use actix_web::{HttpRequest, HttpResponse, Resource, Route, web};
@@ -51,6 +57,7 @@ use bails::socket::{Accepted, Close, Outgoing, SOCKET_PATH, Socket, Upgrades};
 use bails::{App, Body};
 use bytes::Bytes;
 use futures_util::StreamExt;
+use futures_util::future::{Either, select};
 use http::{Request, Response, StatusCode};
 use http_body::{Body as _, Frame, SizeHint};
 use tokio::sync::mpsc;
@@ -127,7 +134,16 @@ impl Bailed {
             task: task.abort_handle(),
             detach,
         };
-        let answer = task.await;
+        let answer = match request.conn_data::<Watched>() {
+            Some(watched) => match select(task, pin!(watched.closed())).await {
+                Either::Left((answer, _)) => answer,
+                Either::Right(((), _)) => {
+                    drop(guard);
+                    return HttpResponse::ServiceUnavailable().finish();
+                }
+            },
+            None => task.await,
+        };
         drop(guard);
         match answer {
             Ok(response) => respond(response),
@@ -164,6 +180,61 @@ impl Drop for Attached {
             self.task.abort();
         }
     }
+}
+
+/// Watches each TCP connection for its client closing it, for [`HttpServer::on_connect`](actix_web::HttpServer::on_connect):
+/// an event the application did not detach is then cancelled, as actix-web does not cancel it (#747).
+pub fn on_connect(connection: &dyn Any, data: &mut Extensions) {
+    if let Some(stream) = connection.downcast_ref::<tokio::net::TcpStream>()
+        && let Ok(copy) = duplicate(stream)
+    {
+        data.insert(Watched(copy));
+    }
+}
+
+/// A copy of a connection's socket, which only peeks at it.
+struct Watched(std::net::TcpStream);
+
+impl Watched {
+    /// Ends once the client closed or reset the connection.
+    async fn closed(&self) {
+        let Some(stream) = self
+            .0
+            .try_clone()
+            .and_then(|copy| {
+                copy.set_nonblocking(true)?;
+                tokio::net::TcpStream::from_std(copy)
+            })
+            .ok()
+        else {
+            return std::future::pending().await;
+        };
+        let mut byte = [0; 1];
+        loop {
+            match stream.peek(&mut byte).await {
+                Ok(0) | Err(_) => return,
+                // A next request waits for actix-web to read it.
+                Ok(_) => tokio::time::sleep(Duration::from_millis(100)).await,
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+fn duplicate(stream: &tokio::net::TcpStream) -> io::Result<std::net::TcpStream> {
+    use std::os::fd::AsFd;
+    Ok(stream.as_fd().try_clone_to_owned()?.into())
+}
+
+#[cfg(windows)]
+fn duplicate(stream: &tokio::net::TcpStream) -> io::Result<std::net::TcpStream> {
+    use std::os::windows::io::AsSocket;
+    Ok(stream.as_socket().try_clone_to_owned()?.into())
+}
+
+#[cfg(not(any(unix, windows)))]
+fn duplicate(_stream: &tokio::net::TcpStream) -> io::Result<std::net::TcpStream> {
+    Err(io::ErrorKind::Unsupported.into())
 }
 
 /// `request` with `body`, as the application takes it; `None` when a part of it does not convert.
