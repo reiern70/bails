@@ -31,7 +31,7 @@ fn builder() -> AppBuilder {
     App::builder().mount::<PlainPage>("/")
 }
 
-const ENGLISH: &str = "<body><noscript><p class=\"bails-noscript\" role=\"alert\">JavaScript is turned off in your \
+const ENGLISH: &str = "<body><noscript id=\"bails~noscript\"><p class=\"bails-noscript\" role=\"alert\">JavaScript is turned off in your \
                        browser. Parts of this page may not work as they should, and what you type may be lost.</p>\
                        </noscript><p>This application has no texts.</p>";
 

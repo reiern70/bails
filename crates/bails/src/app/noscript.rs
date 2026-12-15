@@ -8,6 +8,11 @@ use crate::{ComponentPath, HtmlWriter, Language, Texts};
 /// The key of the notice's text, in the application's texts and in Bails' own.
 pub(crate) const NOSCRIPT_KEY: &str = "bails-noscript";
 
+/// The `id` of the notice's `<noscript>`, which no component's can be, as a path segment has no `~`. An Ajax update of
+/// a `<body>` that is a component brings no notice: the client's morph takes out an old child whose id the update
+/// lacks, so the notice does not stand in the place of the body's first child, and the body's elements are kept.
+const NOSCRIPT_ID: &str = "bails~noscript";
+
 /// Bails' own notice in each language it is written in, English first.
 const TEXTS: &[(&str, &str)] = &[
     ("en", include_str!("../../texts/noscript/en.ftl")),
@@ -45,7 +50,9 @@ pub(crate) fn notice(texts: &Texts, language: &Language) -> String {
         .or_else(|| find(&DEFAULTS, &DEFAULTS.speaks(language).unwrap_or_default()))
         .unwrap_or_default();
     let mut html = HtmlWriter::new();
-    html.markup("<noscript><p class=\"bails-noscript\" role=\"alert\">");
+    html.markup("<noscript");
+    html.attribute("id", NOSCRIPT_ID);
+    html.markup("><p class=\"bails-noscript\" role=\"alert\">");
     html.text(&text);
     html.markup("</p></noscript>");
     html.into_string()
@@ -147,7 +154,9 @@ mod tests {
     fn the_notice_is_in_the_page_language_and_the_application_may_word_it() {
         let none = Texts::default();
         let english = notice(&none, &Language::default());
-        assert!(english.starts_with("<noscript><p class=\"bails-noscript\" role=\"alert\">JavaScript is turned off"));
+        assert!(english.starts_with(
+            "<noscript id=\"bails~noscript\"><p class=\"bails-noscript\" role=\"alert\">JavaScript is turned off"
+        ));
         assert!(english.ends_with("</p></noscript>"));
         assert!(notice(&none, &Language::parse("es-PA").unwrap()).contains("JavaScript está desactivado"));
         assert!(notice(&none, &Language::parse("de").unwrap()).contains("JavaScript ist in Ihrem Browser"));
