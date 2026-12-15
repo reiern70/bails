@@ -1,6 +1,5 @@
 //! Uploads on a real socket (#178): a request the application refuses before it reads its body is refused, and one it
-//! takes is read. Rocket reads the start of every body before the application sees the request, so a client that
-//! waits for `100 Continue` sends the body of a request that is then refused unread (#754).
+//! takes is read, and `100 Continue` is sent only once the application reads the body (#754).
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -97,23 +96,16 @@ async fn expect_continue(address: SocketAddr, path: &str, length: usize) -> Stri
     String::from_utf8_lossy(&answered).into_owned()
 }
 
-/// The final answer in `answered`, past a `100 Continue` sent as Rocket reads the body before the application sees the
-/// request (#754).
-fn final_answer(answered: &str) -> &str {
-    answered
-        .strip_prefix("HTTP/1.1 100 Continue\r\n\r\n")
-        .unwrap_or(answered)
-}
-
 #[tokio::test]
 async fn a_body_the_application_refuses_unread_is_refused() {
     let (address, server) = serve_uploads().await;
 
+    // A body refused unread is never asked for.
     let too_large = expect_continue(address, "/hook", 1_000_000).await;
-    assert!(final_answer(&too_large).starts_with("HTTP/1.1 413 "), "{too_large}");
+    assert!(too_large.starts_with("HTTP/1.1 413 "), "{too_large}");
 
     let no_token = expect_continue(address, "/upload", 10).await;
-    assert!(final_answer(&no_token).starts_with("HTTP/1.1 403 "), "{no_token}");
+    assert!(no_token.starts_with("HTTP/1.1 403 "), "{no_token}");
 
     // A body the resource takes is asked for, and read.
     let taken = expect_continue(address, "/hook", 10).await;
