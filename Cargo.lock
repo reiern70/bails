@@ -652,6 +652,7 @@ name = "bails-actix"
 version = "0.1.0"
 dependencies = [
  "actix-http",
+ "actix-service",
  "actix-web",
  "actix-ws",
  "bails",

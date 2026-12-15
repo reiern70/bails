@@ -356,10 +356,12 @@ HttpServer::new(move || {
 
 An application under a base path is mounted with `.service(bails_actix::at_base_path(app))`. Stop the application
 with `app.stop().await` once the server stopped. It upgrades WebSockets with `actix-ws`. Two differences from Axum:
-actix-web answers `Expect: 100-continue` itself, so a client that waits for it sends the body of a request the
-application then refuses unread (#746), and it does not cancel a request whose connection dropped, so an event past
-`detached_events` runs to its end (#747). There is no example yet; the crate's tests in `crates/bails-actix/tests/`
-show its use.
+actix-web does not cancel a request whose connection dropped, so an event past `detached_events` runs to its end
+unless the server has `.on_connect(bails_actix::on_connect)` (#747); and `HttpServer` sends `100 Continue` to a client
+that waits for it (`Expect: 100-continue`) before the application sees the request, so that client sends the body of
+a request the application then refuses unread. A server built with actix-http's `HttpService` and the services
+`bails_actix::continue_on_read` makes sends it only once the body is read, as Hyper does (#746); the crate's
+documentation shows it. There is no example yet; the crate's tests in `crates/bails-actix/tests/` show its use.
 
 ### Hyper, without an adapter
 
