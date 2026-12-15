@@ -421,9 +421,6 @@ async fn with_the_widgets_scripts_blocked_the_table_works_by_its_links() {
     browser.close().await;
 }
 
-// LATER #792: the JSON grid writes its rows' actions without links for browsers without JavaScript. The browser tests
-// run with `--ignored`, so this test is left out of the build until then.
-#[cfg(any())]
 mod without_javascript {
     use http::HeaderValue;
 

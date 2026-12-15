@@ -669,12 +669,14 @@ fn push(out: &mut String, name: &str, value: Option<&str>) {
 
 /// What fills a row template, or the footer's row.
 pub(super) enum Filling<'e> {
-    /// A row, with its classes when it is selected, and the markup id of its element.
+    /// A row, with its classes when it is selected, the markup id of its element, and the URL of the link of each
+    /// of its actions for browsers without JavaScript (#792); none in a disabled table.
     Row {
         entry: &'e Entry,
         index: usize,
         selected: &'e [&'e str],
         id: Option<&'e str>,
+        link: Option<&'e dyn Fn(&str) -> String>,
     },
     /// The footer, of these values.
     Footer(&'e Value),
@@ -692,6 +694,13 @@ impl Filling<'_> {
         match self {
             Self::Row { entry, .. } => Some(entry),
             Self::Footer(_) => None,
+        }
+    }
+
+    fn link(&self, action: &str) -> Option<String> {
+        match self {
+            Self::Row { link: Some(link), .. } => Some(link(action)),
+            _ => None,
         }
     }
 }
@@ -887,6 +896,7 @@ fn write_row(attributes: &[Attribute], filling: &Filling<'_>, out: &mut String) 
         index,
         selected,
         id,
+        ..
     } = filling
     else {
         return;
@@ -969,6 +979,14 @@ fn start(
         if !reason.is_empty() {
             written.set("title", reason);
             written.set("aria-description", reason);
+        }
+    }
+    if tag == "a"
+        && let Some(action) = action.as_deref()
+    {
+        match filling.link(action).filter(|_| reason.is_none()) {
+            Some(url) => written.set("href", &url),
+            None => written.remove("href"),
         }
     }
     written.write(tag, self_closing, out);
@@ -1103,6 +1121,7 @@ mod tests {
                 index: 1,
                 selected: &["selected"],
                 id: Some("t-row-7"),
+                link: None,
             },
         );
         assert_eq!(
@@ -1128,6 +1147,7 @@ mod tests {
             index: 0,
             selected: &[],
             id: None,
+            link: None,
         };
         assert_eq!(
             fill(
@@ -1148,6 +1168,7 @@ mod tests {
             index: 0,
             selected: &[],
             id: None,
+            link: None,
         };
         assert_eq!(
             fill(
@@ -1155,6 +1176,38 @@ mod tests {
                 &filling
             ),
             "<tr data-key=\"7\" data-number=\"3\" class=\"even\"><td>Drop <b data-dt-field=\"name\">Ana &lt;A&gt;</b></td></tr>"
+        );
+    }
+
+    #[test]
+    fn a_rows_link_takes_the_url_of_its_action_unless_it_is_disabled() {
+        let entry = entry();
+        let link = |action: &str| format!("/?e={action}-{}&a=1", entry.key);
+        let template = "<tr><td><a href=\"#\" data-dt-action=\"edit\">Edit</a><a data-dt-action=\"greet\" href=\"#\">Greet</a>\
+                        <button data-dt-action=\"pay\">Pay</button></td></tr>";
+        let linked = Filling::Row {
+            entry: &entry,
+            index: 0,
+            selected: &[],
+            id: None,
+            link: Some(&link),
+        };
+        assert_eq!(
+            fill(template, &linked),
+            "<tr data-key=\"7\" data-number=\"3\" class=\"even\"><td><a href=\"/?e=edit-7&amp;a=1\" data-dt-action=\"edit\">Edit</a>\
+             <a data-dt-action=\"greet\" aria-disabled=\"true\" class=\"ant-data-table-action-disabled\" title=\"Busy now\" \
+             aria-description=\"Busy now\">Greet</a><button data-dt-action=\"pay\">Pay</button></td></tr>"
+        );
+        let unlinked = Filling::Row {
+            entry: &entry,
+            index: 0,
+            selected: &[],
+            id: None,
+            link: None,
+        };
+        assert!(
+            !fill(template, &unlinked).contains("href"),
+            "a disabled table writes no links"
         );
     }
 
