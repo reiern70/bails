@@ -183,7 +183,9 @@ What works:
   component (`.on("change", …)`), the application's listeners of every Ajax answer, which add components and calls to
   it (`.ajax_request_listener(…)`), and calls of the functions the page's scripts registered, made by the Ajax answer
   or, kept in the session, by the next page the browser loads (`cx.call_on_next_page`). The JavaScript client sends the
-  pages' events and applies the answers, tested in a real browser; without it, links and forms still work. It
+  pages' events and applies the answers, tested in a real browser; without it, links and forms still work, and a
+  `<noscript>` notice at the top of every page warns that parts of it may not, which an application built on page
+  loads alone turns off (`AppBuilder::noscript_notice(false)`). It
   publishes the moments of every call, the elements an update adds and takes out, and the page's connection as topics
   with Wicket's names, which the page's scripts subscribe to (`Bails.Event.subscribe`), and runs the handlers of the
   Ajax call listeners an element names (`.ajax_call_listener(…)`). Each call has Wicket's Ajax attributes, set by its

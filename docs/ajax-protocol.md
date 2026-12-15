@@ -1096,6 +1096,10 @@ and forms send their events as a browser sends any link and form, and the answer
 (post/redirect/get), or to the page the handler sent the browser to, which the browser loads whole. A refused input
 shows on that version, with its messages, as after an Ajax submit that adds nothing.
 
+A link carries none of a form's fields, so what was typed and not posted is lost when the user follows one. A page's
+`<body>` starts with `<noscript><p class="bails-noscript" role="alert">…</p></noscript>`, which says so in the page's
+language (#835); `AppBuilder::noscript_notice(false)` leaves it out.
+
 ### Forms
 
 A form's `<form>` has `action` set to the URL of its `submit` event and `method="post"`, and its first children are
