@@ -130,6 +130,11 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   component (`.ajax_attributes("input", …)`) and for the whole application
   (`AjaxRequestListener::update_ajax_attributes`); behaviors of several events (`.on("click keyup", …)`), and the
   mouse's, the context menu's, the clipboard's, `reset`, `focus` and `blur` heard.
+- **A notice when JavaScript is off** (#835): every page starts its `<body>` with a `<noscript>` that says JavaScript
+  is off and parts of the page may not work, as a link loses what a form holds and was not posted, and a field that
+  sends itself on `change` cannot be sent. Its text, `bails-noscript`, is Bails' own in English, German, Spanish and
+  French, which the application's texts override; a `<p class="bails-noscript" role="alert">`, with no inline script
+  or style. `AppBuilder::noscript_notice(false)` turns it off, for an application built on page loads alone.
 - **Announcements** (#185): a handler announces a payload of a type of the application's to the whole page, the
   components around it, those inside it or inside another one, or one component (`cx.announce`, `cx.announce_to`,
   `Reach`), and the components that listen for that type (`ComponentExt::on_announce`, `Component::on_announcement`),

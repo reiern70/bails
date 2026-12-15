@@ -1992,6 +1992,15 @@ hidden fields; the answer sends the browser to the page's new version ([pages wi
 client](ajax-protocol.md#pages-without-the-client)). Behaviors on other events (`change`, `input`, keys), pushes and
 the widgets drawn in the browser need the client, as Wicket's `AjaxEventBehavior` needs JavaScript.
 
+A link is a `GET` that carries none of a form's fields, so what the user typed or picked and did not post with a
+button is lost when they follow one, a table's sort or page link among them; and a field that sends itself on `change`
+cannot be sent at all. So every page starts its `<body>` with a notice in a `<noscript>`, which a browser shows only
+when it runs no script: JavaScript is off, and parts of the page may not work (#835). Its text is the key
+`bails-noscript`: the application's, when its texts have it, else Bails' own in the page's language, English, German,
+Spanish or French, else in English. It is a `<p class="bails-noscript" role="alert">`, with no inline script or style,
+which the application's style sheet styles. An application built on page loads alone, whose pages lose nothing
+without the client, turns it off with `AppBuilder::noscript_notice(false)`.
+
 ## Security headers
 
 A Wicket application's security headers usually come from outside Wicket. The servlet container sends them, as

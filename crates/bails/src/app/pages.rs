@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use super::base::{self, BasePath};
 use super::downloads::ScriptlessDownload;
 use super::host::KeptTree;
+use super::noscript;
 use super::push::Mark;
 use super::renders::{Again, Made, Spent, new_render};
 use super::routes::{EVENT_PARAM, MountId, RESOURCE_PARAM, Route, STATE_PARAM, push_param, with_param};
@@ -1762,6 +1763,9 @@ async fn render<P: DataPage>(
     });
     if exchange.texts.default_language().is_some() {
         html = with_language(html, &exchange.language);
+    }
+    if app.noscript_notice {
+        html = noscript::with_notice(html, &noscript::notice(&exchange.texts, &exchange.language));
     }
     // The development aids (#184), never in production.
     let debug = app
