@@ -3484,6 +3484,7 @@ where
         }
         let classes = look.classes(&[Part::TABLE_ROW_SELECTED]);
         let classes: Vec<&str> = classes.split_ascii_whitespace().collect();
+        let enabled = cx.is_enabled();
         let mut body = String::new();
         for (index, shown) in ordered(data.rows(), order).into_iter().enumerate() {
             let number = data
@@ -3492,6 +3493,7 @@ where
                 .saturating_add(1);
             let entry = self.entry(shown, number, selected(shown), &|key| cx.text(key))?;
             let element = format!("{id}-row-{}", entry.key);
+            let link = |action: &str| cx.link_url(&link_event(action, Some(&entry.key)));
             body.push_str(&json::fill(
                 &row,
                 &json::Filling::Row {
@@ -3499,6 +3501,7 @@ where
                     index,
                     selected: &classes,
                     id: Some(&element),
+                    link: enabled.then_some(&link as &dyn Fn(&str) -> String),
                 },
             ));
         }

@@ -527,7 +527,6 @@ async fn without_javascript_the_table_searches_sorts_and_pages() {
 }
 
 #[tokio::test]
-#[ignore = "LATER #792: the JSON grid writes its rows' actions without links for browsers without JavaScript"]
 async fn without_javascript_the_links_of_the_rows_edit_and_delete_and_the_dialogs_post() {
     let (mut tester, pool) = shop().await;
     tester.set_javascript(false);
@@ -583,7 +582,6 @@ async fn without_javascript_the_links_of_the_rows_edit_and_delete_and_the_dialog
 }
 
 #[tokio::test]
-#[ignore = "LATER #792: the JSON grid writes its rows' actions without links for browsers without JavaScript"]
 async fn without_javascript_a_link_to_a_key_the_panel_did_not_write_is_refused() {
     let (mut tester, pool) = shop().await;
     tester.set_javascript(false);
