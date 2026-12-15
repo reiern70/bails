@@ -124,13 +124,47 @@ pub fn app(prefix: &str) -> App {
     app_in(prefix, Mode::Development)
 }
 
-/// The counter of [`app`], whose Ajax answers Bails compresses whatever their size (#768).
+/// A page whose link adds 200 rows to it, in an Ajax answer Bails compresses (#768, #773).
 pub fn compressing_app() -> App {
     App::builder()
-        .mount::<CounterPage>("/counter")
+        .mount::<RowsPage>("/rows")
         .mode(Mode::Development)
-        .compression(bails::Compression::on().threshold(0))
+        .compression(bails::Compression::on())
         .build()
+}
+
+#[template("rows.html")]
+struct RowsView;
+
+#[derive(Default, Serialize, Deserialize)]
+struct Rows {
+    rows: u32,
+}
+
+struct RowsPage;
+
+impl Page for RowsPage {
+    type Params = ();
+    type State = Rows;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Rows> {
+        Ok(Rows::default())
+    }
+
+    fn build(_state: &Rows) -> Box<dyn Component<Rows>> {
+        Box::new(RowsView {
+            rows: Label::new(|rows: &Rows| {
+                (0..rows.rows)
+                    .map(|row| format!("<tr><td>row {row}</td></tr>"))
+                    .collect::<String>()
+            })
+            .with_markup_id(),
+            grow: Link::new(|rows: &mut Rows, cx| {
+                rows.rows += 200;
+                cx.add("rows");
+            }),
+        })
+    }
 }
 
 /// The application of [`app`], in `mode`.
