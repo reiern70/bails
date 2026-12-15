@@ -22,8 +22,8 @@
 //!
 //! `run` warms up for `--warmup` seconds (not counted), resets the server's counts, measures for `--secs` seconds, and
 //! prints one JSON object: the latencies the users saw, the throughput, the server's CPU time per request (from
-//! `/proc/<pid>/stat`, all its threads), the server's own times and store counts (`/bench/stats`), and the load of
-//! the machine; it fails when no request of the measured ones succeeded. `sessions` opens `count` sessions, each
+//! `/proc/<pid>/stat`, all its threads), the CPUs the server and the driver kept busy, the server's own times and
+//! store counts (`/bench/stats`), and the load of the machine; it fails when no request of the measured ones succeeded. `sessions` opens `count` sessions, each
 //! holding the page after one Ajax click, and keeps them. `ready` waits for the page's first answer and prints the time
 //! since `--since-ns`. `check` follows each scenario once and fails, with why, when the page no longer answers as the
 //! driver expects, so that `run.sh` stops before it measures anything (#348). `quiet` prints how many CPUs the machine
@@ -571,6 +571,10 @@ async fn run(target: Target, scenario: Scenario, options: Options) -> Result<Val
         })),
         "cpu_ms": cpu_ms,
         "cpu_ms_per_request": cpu_ms.map(|ms| ms / requests.max(1) as f64),
+        // The CPUs the server and the driver kept busy, on average: a server short of its CPUs while the driver is
+        // not short of its own waits on something other than them (#821).
+        "server_cpus": cpu_ms.map(|ms| ms / 1000.0 / elapsed),
+        "driver_cpus": own as f64 / 100.0 / elapsed,
         "rss_kib": options.pid.and_then(rss_kib),
         "server": server,
         // What else used the machine's CPUs during the run, in CPUs: all of them busy, less the server and the driver.

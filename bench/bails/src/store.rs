@@ -255,3 +255,54 @@ impl StateStore for FileStore {
         })
     }
 }
+
+/// Memory stores side by side, each with a lock of its own, a session's pages all in the one its id picks (#821): what
+/// the memory store would do with its pages split by session, to measure what its one lock costs. The limits are each
+/// store's, so it keeps `shards` times as many pages in all; it is for measuring, not for running.
+pub struct Sharded(Box<[bails::MemoryStore]>);
+
+impl Sharded {
+    /// `shards` memory stores with the default limits.
+    pub fn new(shards: usize) -> Self {
+        Self((0..shards).map(|_| bails::MemoryStore::new()).collect())
+    }
+
+    /// The store of `session`'s pages, by a hash of its id (FNV-1a).
+    fn of(&self, session: &SessionId) -> &bails::MemoryStore {
+        let hash = session.as_str().bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        });
+        &self.0[(hash % self.0.len() as u64) as usize]
+    }
+}
+
+impl StateStore for Sharded {
+    fn save<'a>(&'a self, key: &'a StateKey, state: Bytes, ttl: Duration) -> BoxFuture<'a, Result<StateToken>> {
+        self.of(&key.session).save(key, state, ttl)
+    }
+
+    fn load<'a>(&'a self, session: &'a SessionId, token: &'a StateToken) -> BoxFuture<'a, Result<Option<StoredState>>> {
+        self.of(session).load(session, token)
+    }
+
+    fn remove_session<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, Result<()>> {
+        self.of(session).remove_session(session)
+    }
+
+    fn spends_renders(&self) -> bool {
+        true
+    }
+
+    fn spend<'a>(&'a self, render: &'a RenderKey, ttl: Duration) -> BoxFuture<'a, Result<Spend>> {
+        self.of(&render.session).spend(render, ttl)
+    }
+
+    fn keep<'a>(
+        &'a self,
+        render: &'a RenderKey,
+        token: &'a StateToken,
+        ttl: Duration,
+    ) -> BoxFuture<'a, Result<Option<StateToken>>> {
+        self.of(&render.session).keep(render, token, ttl)
+    }
+}
