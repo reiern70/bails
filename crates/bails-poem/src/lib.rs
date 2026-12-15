@@ -8,7 +8,7 @@
 //! ```no_run
 //! use bails::App;
 //! use bails_poem::RouteExt;
-//! use poem::listener::TcpListener;
+//! use poem::listener::{Listener, TcpListener};
 //! use poem::{Route, Server, get, handler};
 //!
 //! #[handler]
@@ -18,7 +18,8 @@
 //!
 //! # async fn serve(app: App) -> std::io::Result<()> {
 //! let route = Route::new().at("/health", get(health)).bails(app);
-//! Server::new(TcpListener::bind("127.0.0.1:3000")).run(route).await
+//! let acceptor = TcpListener::bind("127.0.0.1:3000").into_acceptor().await?;
+//! Server::new_with_acceptor(bails_poem::watch(acceptor)).run(route).await
 //! # }
 //! ```
 //!
@@ -36,14 +37,17 @@
 //! With Bails' own compression of Ajax answers on, Poem's `Compression` compresses them again: `Compression`
 //! (feature `compression`) is Poem's, leaving them alone (#773).
 //!
-//! Poem does not cancel a request whose connection dropped, so an event past
-//! [`detached_events`](bails::AppBuilder::detached_events) runs to its end (#760).
+//! Poem does not cancel a request whose connection dropped: with its connections taken by [`watch`], an event past
+//! [`detached_events`](bails::AppBuilder::detached_events) is cancelled with its connection, as in `bails-axum` (#760);
+//! without it, it runs to its end.
 
 #[cfg(feature = "compression")]
 mod compression;
+#[cfg(feature = "server")]
+mod watch;
 
 use std::io;
-use std::pin::Pin;
+use std::pin::{Pin, pin};
 use std::task::{Context, Poll, ready};
 
 use bails::app::{Detach, PeerAddress};
@@ -52,19 +56,28 @@ use bails::push::Timer;
 use bails::socket::{Accepted, Close, Outgoing, SOCKET_PATH, Socket, Upgrades};
 use bails::{App, Body};
 use bytes::Bytes;
+use futures_util::future::{Either, select};
 use futures_util::{SinkExt, StreamExt};
 use http::{Request, Response, StatusCode};
 use http_body::{Body as _, Frame, SizeHint};
 use http_body_util::combinators::BoxBody;
 use poem::http::uri::Scheme;
 use poem::web::websocket::{CloseCode, Message, WebSocket, WebSocketConfig, WebSocketStream};
+#[cfg(not(feature = "server"))]
+use poem::web::{LocalAddr, RemoteAddr};
 use poem::{Addr, Endpoint, FromRequest, IntoResponse, Route};
 use sync_wrapper::SyncWrapper;
+#[cfg(not(feature = "server"))]
+use tokio::sync::watch as signal;
 use tokio::task::AbortHandle;
 use tracing::{Instrument, Span};
 
 #[cfg(feature = "compression")]
 pub use compression::{Compression, CompressionUnlessEncoded};
+#[cfg(feature = "server")]
+use watch::closed;
+#[cfg(feature = "server")]
+pub use watch::{Watch, Watched, watch};
 
 /// Mounts a Bails application in a route.
 pub trait RouteExt {
@@ -128,6 +141,7 @@ impl Endpoint for Bails {
             Addr::SocketAddr(peer) => Some(peer),
             _ => None,
         };
+        let closed = closed(request.local_addr(), request.remote_addr());
         let tls = request.scheme() == &Scheme::HTTPS;
         let mut converted = Request::<Incoming>::from(request);
         let extensions = converted.extensions_mut();
@@ -154,7 +168,16 @@ impl Endpoint for Bails {
             task: task.abort_handle(),
             detach,
         };
-        let answer = task.await;
+        let answer = match closed {
+            Some(mut closed) => match select(task, pin!(closed.wait_for(|closed| *closed))).await {
+                Either::Left((answer, _)) => answer,
+                Either::Right(_) => {
+                    drop(guard);
+                    return Ok(StatusCode::SERVICE_UNAVAILABLE.into_response());
+                }
+            },
+            None => task.await,
+        };
         drop(guard);
         Ok(match answer {
             Ok(response) => respond(response),
@@ -183,6 +206,12 @@ impl Drop for Attached {
             self.task.abort();
         }
     }
+}
+
+/// The signal of the client closing the connection of a request, when [`watch`] took it.
+#[cfg(not(feature = "server"))]
+fn closed(_local: &LocalAddr, _remote: &RemoteAddr) -> Option<signal::Receiver<bool>> {
+    None
 }
 
 /// Whether `path` is that of the socket of a page of `app`: [`SOCKET_PATH`], below its base path when it has one.
