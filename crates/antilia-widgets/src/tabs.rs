@@ -677,6 +677,16 @@ impl Design {
     }
 }
 
+/// Whether `component`, the tabs' child `id`, is visible: as configured below the tabs' path `at`, when it is known.
+fn visible<S>(component: &dyn Component<S>, at: Option<&ComponentPath>, id: &str, state: &S) -> bool {
+    match at {
+        Some(at) => {
+            bails::configure::of(component, &format!("{at}{}{id}", ComponentPath::SEPARATOR), state).is_visible()
+        }
+        None => component.is_visible(state),
+    }
+}
+
 /// A tab the tabs show: its key, and its panel's component and markup.
 struct Tab<'a, S> {
     key: String,
@@ -684,14 +694,15 @@ struct Tab<'a, S> {
 }
 
 impl<S, C: Children<S>> Tabs<S, C> {
-    /// The tabs shown, in the order of the markup, each list's rows in its place.
-    fn shown<'a>(&'a self, markup: &'a Markup, state: &S) -> Vec<Tab<'a, S>> {
+    /// The tabs shown, in the order of the markup, each list's rows in its place: as configured when the tabs' path `at`
+    /// is known, else as the children answer, which the framework configures before it reaches them.
+    fn shown<'a>(&'a self, at: Option<&ComponentPath>, markup: &'a Markup, state: &S) -> Vec<Tab<'a, S>> {
         let mut shown = Vec::new();
         for child in markup.children() {
             let Some(component) = self.children.get(child.id()) else {
                 continue;
             };
-            if !component.is_visible(state) {
+            if !visible(component, at, child.id(), state) {
                 continue;
             }
             if !self.listed.contains(&child.id()) {
@@ -710,7 +721,7 @@ impl<S, C: Children<S>> Tabs<S, C> {
             for key in keys {
                 if let Some(row) = component
                     .child(child, state, &key)
-                    .filter(|row| row.component().is_visible(state))
+                    .filter(|row| visible(row.component(), at, &key, state))
                 {
                     shown.push(Tab { key, panel: row });
                 }
@@ -822,22 +833,23 @@ impl<S, C: Children<S>> Tabs<S, C> {
                 .is_some_and(|at_once| (at_once.at_once)(state, key))
     }
 
-    fn shows(&self, key: &str, state: &S) -> bool {
+    fn shows(&self, at: &ComponentPath, key: &str, state: &S) -> bool {
+        let at = Some(at);
         let listed = |id: &str| self.listed.contains(&id);
         if !listed(key)
             && self
                 .children
                 .get(key)
-                .is_some_and(|component| component.is_visible(state))
+                .is_some_and(|component| visible(component, at, key, state))
         {
             return true;
         }
-        self.listed.iter().any(|list| {
-            self.children.get(list).is_some_and(|list| {
-                list.is_visible(state)
+        self.listed.iter().any(|id| {
+            self.children.get(id).is_some_and(|list| {
+                visible(list, at, id, state)
                     && list
                         .child(Markup::empty(), state, key)
-                        .is_some_and(|row| row.component().is_visible(state))
+                        .is_some_and(|row| visible(row.component(), at, key, state))
             })
         })
     }
@@ -855,7 +867,7 @@ impl<S, C: Children<S>> Component<S> for Tabs<S, C> {
             ));
         }
         let look = self.look.get(state, cx);
-        let shown = self.shown(markup, state);
+        let shown = self.shown(Some(cx.path()), markup, state);
         self.check(markup, &shown)?;
         let chosen = self.chosen(&shown, state).map(str::to_owned);
 
@@ -909,7 +921,7 @@ impl<S, C: Children<S>> Component<S> for Tabs<S, C> {
         if id == LIST {
             return Some(Child::owned(Box::new(List { tabs: self, markup }), markup));
         }
-        let shown = self.shown(markup, state);
+        let shown = self.shown(None, markup, state);
         let chosen = self.chosen(&shown, state).map(str::to_owned);
         if let Some(tab) = shown.into_iter().find(|tab| tab.key == id) {
             return Some(self.panel_of(tab, markup, chosen.as_deref(), state));
@@ -927,7 +939,7 @@ impl<S, C: Children<S>> Component<S> for Tabs<S, C> {
         state: &S,
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
-        let shown = self.shown(markup, state);
+        let shown = self.shown(None, markup, state);
         let chosen = self.chosen(&shown, state).map(str::to_owned);
         for tab in shown {
             let key = tab.key.clone();
@@ -998,7 +1010,7 @@ impl<S, C: Children<S>> Component<S> for List<'_, S, C> {
         let path = cx.path().parent().unwrap_or_else(ComponentPath::root);
         let id = tabs_id(self.markup, &path);
         let look = tabs.look.get(state, cx);
-        let shown = tabs.shown(self.markup, state);
+        let shown = tabs.shown(Some(&path), self.markup, state);
         let chosen = tabs.chosen(&shown, state);
         let mut written = Vec::with_capacity(shown.len());
         for tab in &shown {
@@ -1316,7 +1328,8 @@ impl<S, C: Children<S>> Tabs<S, C> {
         let key = fields
             .get(TAB_FIELD)
             .ok_or_else(|| Error::new(ErrorKind::BadRequest, "the tabs' event names no tab"))?;
-        if !self.shows(key, state) {
+        let at = cx.path().clone();
+        if !self.shows(&at, key, state) {
             return Err(Error::new(ErrorKind::NotFound, format!("the tabs show no tab `{key}`")));
         }
         // The tab shown before: the state's, or else the one the browser says, which the first render chose.
@@ -1324,8 +1337,8 @@ impl<S, C: Children<S>> Tabs<S, C> {
             .chosen
             .get(state)
             .map(String::as_str)
-            .filter(|kept| self.shows(kept, state))
-            .or_else(|| fields.get(FROM_FIELD).filter(|from| self.shows(from, state)))
+            .filter(|kept| self.shows(&at, kept, state))
+            .or_else(|| fields.get(FROM_FIELD).filter(|from| self.shows(&at, from, state)))
             .map(str::to_owned);
         let chosen = self
             .chosen
@@ -1365,15 +1378,17 @@ impl<S, C: Children<S>> Tabs<S, C> {
             .get(TAB_FIELD)
             .ok_or_else(|| Error::new(ErrorKind::BadRequest, "the tabs' event names no tab"))?
             .to_owned();
-        if !self.shows(&key, state) || !self.closes_at_once(&key, state) {
+        let at = cx.path().clone();
+        if !self.shows(&at, &key, state) || !self.closes_at_once(&key, state) {
             return Err(Error::new(
                 ErrorKind::NotFound,
                 format!("the tabs close no tab `{key}` at once"),
             ));
         }
         (at_once.closed)(state, cx, &key);
-        let tabs = cx.path().as_str().to_owned();
-        if self.shows(&key, state) {
+        bails::configure::forget();
+        let tabs = at.as_str().to_owned();
+        if self.shows(&at, &key, state) {
             TabsAt::new(&tabs).update_list(cx);
         } else {
             TabsAt::new(&tabs).remove(cx, &key);
@@ -1390,7 +1405,8 @@ impl<S, C: Children<S>> Tabs<S, C> {
             .child()
             .ok_or_else(|| Error::new(ErrorKind::BadRequest, "the tabs' action names no button"))?
             .to_owned();
-        let found = self.shown(markup, state).into_iter().find_map(|tab| {
+        let at = cx.path().parent().unwrap_or_else(ComponentPath::root);
+        let found = self.shown(Some(&at), markup, state).into_iter().find_map(|tab| {
             self.actions
                 .iter()
                 .position(|action| action_id(list, &tab.key, &action.key) == child && (action.offered)(state, &tab.key))
@@ -1417,7 +1433,8 @@ impl<S, C: Children<S>> Tabs<S, C> {
             .get(TAB_FIELD)
             .ok_or_else(|| Error::new(ErrorKind::BadRequest, "the tabs' event names no tab"))?
             .to_owned();
-        if !self.shows(&key, state) || !(closer.closable)(state, &key) {
+        let at = cx.path().clone();
+        if !self.shows(&at, &key, state) || !(closer.closable)(state, &key) {
             return Err(Error::new(
                 ErrorKind::NotFound,
                 format!("the tabs close no tab `{key}`"),
@@ -1425,8 +1442,9 @@ impl<S, C: Children<S>> Tabs<S, C> {
         }
         let modified = fields.get(MODIFIED_FIELD) == Some("true");
         (closer.closing)(state, cx, Closing { tab: &key, modified });
-        if !self.shows(&key, state) {
-            let tabs = cx.path().as_str().to_owned();
+        bails::configure::forget();
+        if !self.shows(&at, &key, state) {
+            let tabs = at.as_str().to_owned();
             TabsAt::new(&tabs).remove(cx, &key);
         }
         Ok(())

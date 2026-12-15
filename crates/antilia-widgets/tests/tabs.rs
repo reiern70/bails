@@ -13,6 +13,7 @@ use std::collections::BTreeSet;
 
 use antilia_widgets::tabs::{Design, Orientation};
 use antilia_widgets::{Icon, Look, LookExt, Tabs, WidgetTextsExt, WidgetsExt};
+use bails::configure::Configure;
 use bails::{
     App, AppBuilder, Component, ComponentExt, Container, Label, Link, Markup, Mode, Page, PageContext, RenderContext,
     Result, Texts, lens, template,
@@ -107,6 +108,40 @@ impl Page for SettingsPage {
                     })
                     .visible_when(|settings: &Settings| settings.visits > 0),
                 }),
+        })
+    }
+}
+
+// The settings again, the profile and the history hidden by their configure steps until there were visits (#777).
+
+struct ConfiguredPage;
+
+impl Page for ConfiguredPage {
+    type Params = Tab;
+    type State = Settings;
+
+    async fn init(params: Tab, cx: &PageContext<'_>) -> Result<Settings> {
+        SettingsPage::init(params, cx).await
+    }
+
+    fn build(_settings: &Settings) -> Box<dyn Component<Settings>> {
+        let visited = |settings: &Settings, configure: &mut Configure| configure.set_visible(settings.visits > 0);
+        Box::new(SettingsView {
+            heading: Label::new(|settings: &Settings| settings.tab.clone()),
+            tabs: Tabs::new("tab", lens!(Settings => tab)).with_children(settings_view::Tabs {
+                profile: Container::new(settings_view::tabs::Profile {
+                    name: Label::new(|_: &Settings| "Ana"),
+                })
+                .on_configure(visited),
+                billing: Container::new(settings_view::tabs::Billing {
+                    plan: Label::new(|settings: &Settings| settings.plan.clone()),
+                    upgrade: Link::new(|settings: &mut Settings, _| settings.visits += 1),
+                }),
+                history: Container::new(settings_view::tabs::History {
+                    visits: Label::new(|settings: &Settings| settings.visits),
+                })
+                .on_configure(visited),
+            }),
         })
     }
 }
@@ -372,6 +407,7 @@ fn app() -> AppBuilder {
         .expect("the texts read");
     App::builder()
         .mount::<SettingsPage>("/settings")
+        .mount::<ConfiguredPage>("/configured")
         .mount::<ReportsPage>("/reports")
         .mount::<LooksPage>("/looks")
         .mount::<EditorPage>("/editor")
@@ -387,6 +423,13 @@ async fn settings(tab: Option<&str>) -> Tester {
             tab: tab.map(str::to_owned),
         })
         .await;
+    tester.assert_status(StatusCode::OK);
+    tester
+}
+
+async fn configured() -> Tester {
+    let mut tester = tester();
+    tester.start::<ConfiguredPage>(Tab::default()).await;
     tester.assert_status(StatusCode::OK);
     tester
 }
@@ -811,6 +854,33 @@ async fn a_tab_shown_once_the_state_says_so_is_chosen_as_any() {
     tester.reload().await;
     assert_eq!(chosen(&tester, "tabs"), "history");
     tester.assert_text("tabs:history:visits", "1");
+}
+
+#[tokio::test]
+async fn the_tabs_list_and_choose_only_the_tabs_their_configure_steps_show() {
+    let mut tester = configured().await;
+
+    tester
+        .assert_not_contains("Your profile")
+        .assert_not_contains("History");
+    assert_eq!(chosen(&tester, "tabs"), "billing", "the first tab shown is chosen");
+    assert!(tester.element("tabs:profile").is_none(), "a hidden tab has no panel");
+
+    tester.fire_with("tabs", "select", &[("tab", "history")]).await;
+
+    tester.assert_status(StatusCode::NOT_FOUND);
+
+    let mut tester = configured().await;
+    tester.click("tabs:billing:upgrade").await;
+    tester.reload().await;
+    tester
+        .assert_contains("<span class=\"antilia-tab-title\">Your profile</span>")
+        .assert_contains("<span class=\"antilia-tab-title\">History</span>");
+    tester.fire_with("tabs", "select", &[("tab", "history")]).await;
+
+    tester.assert_status(StatusCode::OK);
+    tester.reload().await;
+    assert_eq!(chosen(&tester, "tabs"), "history");
 }
 
 #[tokio::test]
