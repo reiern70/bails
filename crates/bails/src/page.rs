@@ -318,6 +318,10 @@ impl<S, D> Loaded<S, D> {
     pub fn data(&self) -> &D {
         &self.data
     }
+
+    pub(crate) fn into_data(self) -> D {
+        self.data
+    }
 }
 
 impl<S, D> Deref for Loaded<S, D> {

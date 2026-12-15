@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use super::base::{self, BasePath};
 use super::downloads::ScriptlessDownload;
+use super::host::KeptTree;
 use super::push::Mark;
 use super::renders::{Again, Made, Spent, new_render};
 use super::routes::{EVENT_PARAM, MountId, RESOURCE_PARAM, Route, STATE_PARAM, push_param, with_param};
@@ -321,17 +322,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                     .unwrap_or_else(|| RECREATED.to_owned());
                 feedback.push(Message::new(ComponentPath::root(), Level::Warning, text));
             }
-            render::<P>(
-                app,
-                route,
-                exchange,
-                &page,
-                &token,
-                ((key.instance, 0), size),
-                &feedback,
-                &mark,
-            )
-            .await
+            render::<P>(app, route, exchange, page, &token, (&key, size), &feedback, &mark).await
         })
     }
 
@@ -378,9 +369,9 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 app,
                 route,
                 exchange,
-                &page,
+                page,
                 &token,
-                (at, stored.state.len()),
+                (&stored.key, stored.state.len()),
                 &feedback,
                 &mark,
             )
@@ -422,13 +413,13 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 EventRender::Beside(token) => Some(token.clone()),
                 _ => None,
             };
-            let mut page = load::<P>(state, &PageContext::new(exchange, &app.routes)).await?;
+            let targets = [target.clone()];
+            let cx = PageContext::new(exchange, &app.routes);
+            let (mut page, root) = hosted::<P>(app, &stored.key, state, &cx, Focus::Paths(&targets)).await?;
             let opened = (stored.key.instance, stored.key.version);
             tell::<P>(app, route, exchange, opened, &page.state, |listener, info| {
                 listener.loaded(info)
             });
-            let targets = [target.clone()];
-            let root = built::<P>(&page, &PageContext::new(exchange, &app.routes), Focus::Paths(&targets)).await?;
             let segments: Vec<&str> = target.segments().collect();
             // An event refused here, for a target that is not there, is hidden or is disabled, spends nothing (#176).
             locate(root.as_ref(), Markup::empty(), &target, &segments, &page)?;
@@ -767,6 +758,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             if made.1 != stored.key.version && answer.url.is_some() && answer.redirect.is_none() && !answer.reload {
                 app.replaced(&stored.key).await;
             }
+            keep::<P>(app, &StateKey { version: made.1, ..key }, page, root);
             let compression = compression
                 .or_else(|| app.page_compression.get(&TypeId::of::<P>()).copied())
                 .unwrap_or(app.compression);
@@ -986,6 +978,43 @@ async fn built<P: DataPage>(
     let root = P::build(page);
     crate::load::run(root.as_ref(), page, cx, focus).await?;
     Ok(root)
+}
+
+/// Keeps the tree and data of version `key` of a [kept](crate::PageHost::Kept) page (#767).
+fn keep<P: DataPage>(
+    app: &Inner,
+    key: &StateKey,
+    page: Loaded<P::State, P::Data>,
+    root: Box<dyn Component<Loaded<P::State, P::Data>>>,
+) {
+    if app.kept.contains(&TypeId::of::<P>()) {
+        let data = page.into_data();
+        app.kept_trees.put::<P>(key.clone(), KeptTree { data, root });
+    }
+}
+
+/// The page and tree of version `key`: kept ones when there are (#767), else loaded and built anew.
+async fn hosted<P: DataPage>(
+    app: &Inner,
+    key: &StateKey,
+    state: P::State,
+    cx: &PageContext<'_>,
+    focus: Focus<'_>,
+) -> Result<(Loaded<P::State, P::Data>, Box<dyn Component<Loaded<P::State, P::Data>>>)> {
+    let kept = app
+        .kept
+        .contains(&TypeId::of::<P>())
+        .then(|| app.kept_trees.take::<P>(key))
+        .flatten();
+    let Some(KeptTree { data, root }) = kept else {
+        let page = load::<P>(state, cx).await?;
+        let root = built::<P>(&page, cx, focus).await?;
+        return Ok((page, root));
+    };
+    let page = Loaded::new(state, data);
+    crate::configure::forget();
+    crate::load::run(root.as_ref(), &page, cx, focus).await?;
+    Ok((page, root))
 }
 
 /// The page's data for `state`, loaded for this request, with the state.
@@ -1620,12 +1649,14 @@ async fn render<P: DataPage>(
     app: &Inner,
     route: &Route,
     exchange: &Exchange,
-    page: &Loaded<P::State, P::Data>,
+    loaded: Loaded<P::State, P::Data>,
     token: &StateToken,
-    (at, size): ((InstanceId, u32), usize),
+    (key, size): (&StateKey, usize),
     feedback: &Feedback,
     mark: &Mark,
 ) -> Result<Response<Body>> {
+    let at = (key.instance, key.version);
+    let page = &loaded;
     tell::<P>(app, route, exchange, at, &page.state, |listener, info| {
         listener.render_started(info, Rendered::Page);
     });
@@ -1697,6 +1728,7 @@ async fn render<P: DataPage>(
         app.base.as_ref(),
     );
     route.rendered(html.len());
+    keep::<P>(app, key, loaded, root);
     Ok(html_response(StatusCode::OK, html))
 }
 

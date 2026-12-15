@@ -156,6 +156,7 @@ mod downloads;
 mod errors;
 mod expired;
 mod hooks;
+mod host;
 pub(crate) mod live_reload;
 mod multipart;
 mod pages;
@@ -196,6 +197,7 @@ pub use detach::Detach;
 pub use development::PeerAddress;
 pub use errors::{DefaultErrorPages, ErrorPage, ErrorPages};
 pub use expired::ExpiredPages;
+pub use host::PageHost;
 use pages::PageType;
 use panics::Panic;
 use resources::ResourceType;
@@ -452,6 +454,8 @@ pub struct AppBuilder {
     page_duplicate_tabs: Vec<(TypeId, &'static str, DuplicateTabs)>,
     compression: crate::Compression,
     page_compression: Vec<(TypeId, crate::Compression)>,
+    page_hosts: Vec<TypeId>,
+    kept_pages: usize,
     state_per_tab: bool,
     veil: Option<crate::ajax::Veil>,
     texts: Texts,
@@ -568,6 +572,8 @@ impl Default for AppBuilder {
             page_duplicate_tabs: Vec::new(),
             compression: crate::Compression::off(),
             page_compression: Vec::new(),
+            page_hosts: Vec::new(),
+            kept_pages: 1000,
             state_per_tab: false,
             veil: None,
             texts: Texts::default(),
@@ -1291,6 +1297,23 @@ impl AppBuilder {
         self
     }
 
+    /// Where the requests of page `P` get its component tree (#767): by default, built anew for each.
+    pub fn host_of<P: DataPage>(mut self, host: PageHost) -> Self {
+        let type_id = TypeId::of::<P>();
+        self.page_hosts.retain(|other| *other != type_id);
+        if host == PageHost::Kept {
+            self.page_hosts.push(type_id);
+        }
+        self
+    }
+
+    /// How many trees of [kept](PageHost::Kept) pages the application keeps at most, for all sessions (#767): 1000
+    /// by default.
+    pub fn kept_pages(mut self, limit: usize) -> Self {
+        self.kept_pages = limit;
+        self
+    }
+
     /// Whether the pages' events bring the id of the browser tab they come from (#576), the one the JavaScript client
     /// keeps for each tab (#180), and the application gives it to the state store with each version they make
     /// ([`StateKey::tab`](crate::StateKey::tab)): a store with limits per tab, as
@@ -1891,6 +1914,8 @@ impl AppBuilder {
                 duplicate_tabs,
                 compression: self.compression,
                 page_compression: self.page_compression.into_iter().collect(),
+                kept: self.page_hosts.into_iter().collect(),
+                kept_trees: host::KeptTrees::new(self.kept_pages),
                 state_per_tab: self.state_per_tab,
                 veil: self.veil,
                 texts,
@@ -2058,6 +2083,9 @@ pub(crate) struct Inner {
     /// How the Ajax answers are compressed (#768), and how those of the pages that say otherwise.
     pub(crate) compression: crate::Compression,
     pub(crate) page_compression: HashMap<TypeId, crate::Compression>,
+    /// The pages whose trees are kept between requests (#767), and the trees.
+    pub(crate) kept: HashSet<TypeId>,
+    pub(crate) kept_trees: host::KeptTrees,
     /// Whether the events bring their tab's id, for the store (#576).
     pub(crate) state_per_tab: bool,
     /// The pages' veil, unless a page's render chose its own (#462); none for the client's `veilDelay`.
