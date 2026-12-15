@@ -1,19 +1,26 @@
 //! A Bails application behind `lambda_http` (#683), called as Lambda calls it: each request answered whole by
 //! whichever instance of the function gets it, the peer read from API Gateway's context (#272), and a page's live
-//! connections refused, as they would outlive the invocation.
+//! connections refused, as they would outlive the invocation; streamed (#753), a page's server-sent events open until
+//! just before the invocation's deadline, bringing what any instance pushes through the bus they share.
 
-use bails::push::PUSH_PATH;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use bails::push::{Audience, MemoryPushBus, PUSH_ATTRIBUTE, PUSH_PATH, Push, TOKEN_PARAM};
 use bails::socket::SOCKET_PATH;
-use bails::{App, Component, Label, Link, Mode, Page, PageContext, Result, template};
+use bails::{App, Component, ComponentExt, Container, Label, Link, Mode, Page, PageContext, Result, template};
+use bytes::Bytes;
 use http::header::{CONTENT_TYPE, COOKIE, HOST, LOCATION, ORIGIN, SET_COOKIE};
 use http::{Request, Response, StatusCode, request};
+use http_body_util::BodyExt;
 use lambda_http::aws_lambda_events::apigw::{
     ApiGatewayV2httpRequestContext, ApiGatewayV2httpRequestContextHttpDescription,
 };
 use lambda_http::request::RequestContext;
-use lambda_http::{Body, RequestExt};
+use lambda_http::{Body, Context, RequestExt};
 use serde::{Deserialize, Serialize};
-use serverless_lambda::{Served, stateless};
+use serde_json::json;
+use serverless_lambda::{DEADLINE_MARGIN, Served, Streamed, stateless};
 
 #[template("counter.html")]
 struct CounterView;
@@ -41,11 +48,50 @@ impl Page for CounterPage {
     }
 }
 
+#[template("talk.html")]
+struct TalkView;
+
+/// A page subscribed to the topic `talk`, whose link pushes to it.
+struct TalkPage;
+
+impl Page for TalkPage {
+    type Params = ();
+    type State = Counter;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Counter> {
+        Ok(Counter::default())
+    }
+
+    fn build(_state: &Counter) -> Box<dyn Component<Counter>> {
+        Box::new(TalkView {
+            talk: Container::new(talk_view::Talk {
+                count: Label::new(|counter: &Counter| counter.count),
+            })
+            .subscribe("talk")
+            .with_markup_id(),
+            say: Link::new(|counter: &mut Counter, cx| {
+                counter.count += 1;
+                cx.push(Audience::topic("talk"), Push::new().message(json!("said")));
+            }),
+        })
+    }
+}
+
 const SECRET: [u8; 32] = [7; 32];
 
 /// A fresh instance of the function, as a cold start makes, with the counter at `/counter`.
 fn instance(secret: [u8; 32], mode: Mode) -> Served {
     Served::new(stateless(App::builder().mount::<CounterPage>("/counter").mode(mode), secret).build())
+}
+
+/// A fresh instance of the function with the talk at `/talk`, its pushes carried by `bus` to every instance.
+fn talking(bus: &Arc<MemoryPushBus>) -> Served {
+    let builder = App::builder()
+        .mount::<TalkPage>("/talk")
+        .mode(Mode::Production)
+        .push_heartbeat(Duration::from_secs(60))
+        .push_bus(Arc::clone(bus));
+    Served::new(stateless(builder, SECRET).build())
 }
 
 /// A browser that keeps its session's cookie, behind API Gateway at `source_ip`.
@@ -63,6 +109,25 @@ impl Browser {
     }
 
     async fn send(&mut self, served: &Served, request: request::Builder, body: Body) -> Response<Body> {
+        let response = served.answer(self.request(request, body)).await;
+        if let Some(cookie) = response.headers().get(SET_COOKIE) {
+            self.cookie = Some(cookie.to_str().unwrap().split(';').next().unwrap().to_owned());
+        }
+        response
+    }
+
+    /// Opens `url` on `served` streaming, in an invocation whose deadline is `left` away.
+    async fn stream(&self, served: &Served, url: &str, left: Duration) -> Response<Streamed> {
+        let deadline = SystemTime::now().duration_since(UNIX_EPOCH).unwrap() + left;
+        let mut context = Context::default();
+        context.deadline = u64::try_from(deadline.as_millis()).unwrap();
+        let request = self
+            .request(Request::get(url), Body::Empty)
+            .with_lambda_context(context);
+        served.stream(request).await
+    }
+
+    fn request(&self, request: request::Builder, body: Body) -> lambda_http::Request {
         let mut request = request.header(HOST, "app.test");
         if let Some(cookie) = &self.cookie {
             request = request.header(COOKIE, cookie);
@@ -71,15 +136,10 @@ impl Browser {
         http.source_ip = Some(self.source_ip.to_owned());
         let mut context = ApiGatewayV2httpRequestContext::default();
         context.http = http;
-        let request = request
+        request
             .body(body)
             .unwrap()
-            .with_request_context(RequestContext::ApiGatewayV2(context));
-        let response = served.answer(request).await;
-        if let Some(cookie) = response.headers().get(SET_COOKIE) {
-            self.cookie = Some(cookie.to_str().unwrap().split(';').next().unwrap().to_owned());
-        }
-        response
+            .with_request_context(RequestContext::ApiGatewayV2(context))
     }
 
     async fn get(&mut self, served: &Served, url: &str) -> Response<Body> {
@@ -106,6 +166,23 @@ fn text(response: &Response<Body>) -> &str {
         Body::Binary(_) => panic!("a binary body"),
         _ => panic!("an unknown body"),
     }
+}
+
+/// The URL of the server-sent events of `page`, with its subscription's token.
+fn events(page: &Response<Body>) -> String {
+    let start = format!("{PUSH_ATTRIBUTE}=\"");
+    let text = text(page);
+    let from = text.find(&start).unwrap_or_else(|| panic!("no subscription in {text}")) + start.len();
+    format!("{PUSH_PATH}?{TOKEN_PARAM}={}", text[from..].split('"').next().unwrap())
+}
+
+/// The next frame of `body` as text, `None` once it ended, at most `wait` away.
+async fn next(body: &mut Streamed, wait: Duration) -> Option<String> {
+    let frame = tokio::time::timeout(wait, body.frame())
+        .await
+        .expect("a frame in time")?;
+    let data: Bytes = frame.unwrap().into_data().unwrap();
+    Some(String::from_utf8(data.to_vec()).unwrap())
 }
 
 /// The content of the `<meta name="…">` element of `page`.
@@ -149,6 +226,57 @@ async fn a_page_s_live_connections_are_refused() {
         let answer = Browser::new("203.0.113.9").get(&served, url).await;
         assert_eq!(answer.status(), StatusCode::NOT_IMPLEMENTED, "{url}");
     }
+}
+
+#[tokio::test]
+async fn a_push_one_instance_makes_reaches_the_events_another_streams() {
+    let bus = Arc::new(MemoryPushBus::new());
+    let mut browser = Browser::new("203.0.113.9");
+    let page = browser.get(&talking(&bus), "/talk").await;
+    let listening = talking(&bus);
+    let response = browser
+        .stream(&listening, &events(&page), Duration::from_secs(900))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[CONTENT_TYPE], "text/event-stream");
+    let mut body = response.into_body();
+
+    let answer = browser.click(&talking(&bus), &page, "/talk", "say").await;
+    assert_eq!(answer.status(), StatusCode::SEE_OTHER, "{}", text(&answer));
+    loop {
+        let event = next(&mut body, Duration::from_secs(1))
+            .await
+            .expect("the push before the end");
+        if event.contains(r#""messages":["said"]"#) {
+            break;
+        }
+    }
+}
+
+#[tokio::test]
+async fn streamed_events_end_before_the_invocation_s_deadline() {
+    let bus = Arc::new(MemoryPushBus::new());
+    let mut browser = Browser::new("203.0.113.9");
+    let page = browser.get(&talking(&bus), "/talk").await;
+    let response = browser
+        .stream(
+            &talking(&bus),
+            &events(&page),
+            DEADLINE_MARGIN + Duration::from_millis(300),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut body = response.into_body();
+    while next(&mut body, Duration::from_secs(2)).await.is_some() {}
+}
+
+#[tokio::test]
+async fn a_streamed_page_s_socket_is_refused() {
+    let served = instance(SECRET, Mode::Production);
+    let answer = Browser::new("203.0.113.9")
+        .stream(&served, SOCKET_PATH, Duration::from_secs(900))
+        .await;
+    assert_eq!(answer.status(), StatusCode::NOT_IMPLEMENTED);
 }
 
 #[tokio::test]

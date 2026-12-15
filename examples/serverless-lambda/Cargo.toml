@@ -18,6 +18,7 @@ path = "src/main.rs"
 bails.workspace = true
 bytes.workspace = true
 http.workspace = true
+http-body.workspace = true
 http-body-util.workspace = true
 lambda_http.workspace = true
 serde.workspace = true
@@ -27,6 +28,7 @@ tower-service.workspace = true
 
 [dev-dependencies]
 form_urlencoded.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

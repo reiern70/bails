@@ -1,6 +1,7 @@
 //! A Bails application served by AWS Lambda (#683): a counter whose clicks any instance of the function answers, as
 //! its state travels sealed with the page. Build it with `cargo lambda build --release --example serverless-lambda`
-//! and give the function a random `BAILS_SECRET` of 64 hexadecimal digits.
+//! and give the function a random `BAILS_SECRET` of 64 hexadecimal digits; `BAILS_STREAMING=1` streams its answers,
+//! for a function URL or an API Gateway integration that streams responses (#753).
 
 use bails::{App, Component, Label, Link, Page, PageContext, Result, template};
 use serde::{Deserialize, Serialize};
@@ -50,5 +51,9 @@ async fn main() -> std::result::Result<(), lambda_http::Error> {
         .and_then(|hex| secret(&hex))
         .ok_or("BAILS_SECRET: 64 hexadecimal digits")?;
     let app = serverless_lambda::stateless(App::builder().mount::<CounterPage>("/"), secret).build();
-    serverless_lambda::serve(app).await
+    if std::env::var("BAILS_STREAMING").is_ok_and(|value| value == "1") {
+        serverless_lambda::serve_streaming(app).await
+    } else {
+        serverless_lambda::serve(app).await
+    }
 }
