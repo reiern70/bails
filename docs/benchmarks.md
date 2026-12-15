@@ -682,7 +682,8 @@ are not taken on these pages. The application's mode changes nothing here: in de
 event builds the tree again and walks all of its 10,000 components to find those that hear their presence and their
 rows, before the event and after it, on a page none of whose components hear either. These walks are 80% of the
 samples of a click ([the profile](../bench/results/2026-12-15-821/profile/bails-row-rows2000-u1.txt)), and the
-server answers 2,022 clicks a second on all 8 cores, with the memory store's lock waited for by 0.002 threads.
+server answers 2,022 clicks a second on all 8 cores, with the memory store's lock waited for by 0.002 threads. Half of
+these walks are gone since [#842](#fewer-walks-for-the-presence-hooks-842).
 
 Every number, with each lock each run took, is in the
 [results](../bench/results/2026-12-15-821/summary.md); the driver now writes the CPUs the server and the driver kept
@@ -709,6 +710,35 @@ the store in parts, without the patch:
 As the 64 stores side by side of #821 did: the server keeps its 8 cores busy, answers 13% more clicks with 64 users
 (5% with 16, during which the rest of the machine kept a CPU busy), and its p99 is a quarter lower. The runs are in
 the [results](../bench/results/2026-12-15-843/).
+
+## Fewer walks for the presence hooks (#842)
+
+Since #766 and #782, an event walked the page's tree four times for the presence hooks: once before it, for the paths
+of the components that hear their presence, and three times after it, for whether a widget hears its rows, for the
+paths and for the rows; a page made walked it three times, for the rows, the paths and the hooks. Each walk builds every
+row of a list again, and made a path for every component it went through. Since
+[#842](https://github.com/reiern70/bails/issues/842), an event walks the tree once before it and once after it, for
+the paths and whether a widget hears its rows, and once more only when one does, after its data is loaded again; a page
+made walks it once, running the hooks and finding the paths and the rows as it goes. A walk goes down and up one path,
+which it makes once.
+
+`tests/hook_walks.rs` counts the rows a list of 50 builds: made, 150, once to load what its components load (#769), once
+for the hooks and once for the render, against 250 before; a click that updates no row, 100, against 200. A walk more
+fails it, in CI, before a release would show it here.
+
+| One user, memory store | CPU / req, before | CPU / req, after | Server p50, before | Server p50, after | Req/s, before | Req/s, after |
+|---|---:|---:|---:|---:|---:|---:|
+| A click on a row, 2,000 rows | 3.20 ms | 1.18 ms | 3.14 ms | 1.11 ms | 302 | 795 |
+| The page made, 2,000 rows | 12.34 ms | 9.29 ms | 11.39 ms | 8.88 ms | 75 | 99 |
+| A click on a row, 25 rows | 0.173 ms | 0.144 ms | 0.124 ms | 0.094 ms | 4,280 | 4,813 |
+
+A click on the big page still takes more than the 0.21 ms of #294: the walks before and after the event go through all
+of its 10,000 components, on a page none of which hear their presence. Skipping a part of the tree no component of which
+hears needs each component to tell so, which changes `Component`, for a change of its own; the walk before the event
+could go too, should each version keep the paths it holds, which changes what a version keeps (#233).
+
+Before is `9384ae6` (#843, whose hooks are those of `main` at `b782491`), after is #842 on `main`; two runs of 8
+seconds each, the averages above, each run in the [results](../bench/results/2026-12-15-842/summary.md).
 
 ## What this part does not cover yet
 

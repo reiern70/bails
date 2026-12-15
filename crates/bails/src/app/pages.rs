@@ -1354,16 +1354,20 @@ async fn presences<P: DataPage>(
 ) -> Result<(Vec<Call>, Option<Mark>)> {
     crate::configure::forget();
     let mut fresh = None;
-    if crate::hooks::hears_rows(P::build(page).as_ref(), page)? {
+    // One walk of the tree after the event finds what it holds (#842), unless a widget hears its rows: their data is
+    // loaded again, and the tree walked again.
+    let mut now = crate::hooks::present(P::build(page).as_ref(), page, false)?;
+    if now.hears_rows {
         // Before the components read the data they render: the mark of a page that subscribes only now (#139).
         fresh = Some(app.hub.mark());
         page.data = P::load(&page.state, &PageContext::new(exchange, &app.routes)).await?;
         crate::configure::forget();
+        now = crate::hooks::present(P::build(page).as_ref(), page, true)?;
     }
     let page = &*page;
     let root = P::build(page);
-    let changed = crate::hooks::Changed::between(before, &crate::hooks::paths(root.as_ref(), page)?);
-    let rows = crate::hooks::rows(root.as_ref(), page)?;
+    let changed = crate::hooks::Changed::between(before, &now.paths);
+    let rows = now.rows;
     let mut rows_changed = crate::hooks::RowsChanged::between(&seen.rows, &rows);
     let mut calls = Vec::new();
     rows_changed.remove(root.as_ref(), page, exchange.ajax, &mut calls)?;
