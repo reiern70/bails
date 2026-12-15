@@ -27,6 +27,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - name: The lock is up to date
@@ -45,6 +46,8 @@ jobs:
       # Poem's compression leaving Bails-compressed answers alone, a feature off by default (#773).
       - run: cargo clippy -p bails-poem --all-targets --features compression --locked -- -D warnings
       - run: cargo test -p bails-poem --features compression --locked
+      # The framework on Cloudflare Workers, whose wasm32-unknown-unknown has no clock of its own (#752).
+      - run: cargo clippy -p bails -p serverless-workers --target wasm32-unknown-unknown --locked -- -D warnings
       # Font Awesome, a default feature, turned off (#657).
       - run: cargo clippy -p antilia-widgets --no-default-features --locked -- -D warnings
       - run: cargo doc --workspace --no-deps --locked

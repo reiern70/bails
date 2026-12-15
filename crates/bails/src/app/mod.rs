@@ -182,7 +182,9 @@ use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::task::{Context, Poll};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use crate::clock::Instant;
 
 use bytes::Bytes;
 use http::header::{
@@ -1925,7 +1927,7 @@ impl AppBuilder {
                 file_limit: self.file_limit,
                 file_count_limit: self.file_count_limit,
                 uploads: TempStore::new(
-                    self.upload_dir.unwrap_or_else(std::env::temp_dir),
+                    self.upload_dir.unwrap_or_else(default_upload_dir),
                     self.upload_memory_limit,
                 )
                 .with_room(
@@ -1962,6 +1964,16 @@ impl AppBuilder {
         };
         app.started();
         app
+    }
+}
+
+/// The system's temporary directory; on `wasm32-unknown-unknown`, which has no file system and panics when asked for
+/// it, none, so that uploads larger than the memory limit fail there (#752).
+fn default_upload_dir() -> std::path::PathBuf {
+    if cfg!(all(target_arch = "wasm32", target_os = "unknown")) {
+        std::path::PathBuf::new()
+    } else {
+        std::env::temp_dir()
     }
 }
 

@@ -9,7 +9,9 @@
 //! texts on the shelf did not have: then they stay as they were, and, in development, the problem is logged.
 
 use std::sync::{Arc, Mutex, PoisonError, RwLock, TryLockError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use crate::clock::Instant;
 
 use super::{Files, Texts};
 use crate::Result;

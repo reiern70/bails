@@ -30,7 +30,9 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
+
+use crate::clock::Instant;
 
 use http::StatusCode;
 
@@ -122,7 +124,7 @@ impl RequestStats {
 
     /// A copy of the statistics as they are now.
     pub fn snapshot(&self) -> StatsSnapshot {
-        self.snapshot_at(Instant::now(), SystemTime::now())
+        self.snapshot_at(Instant::now(), crate::clock::system_now())
     }
 
     fn snapshot_at(&self, now: Instant, wall: SystemTime) -> StatsSnapshot {
@@ -131,7 +133,7 @@ impl RequestStats {
 
     /// Counts a request that `resolved`, answered with `status` after `duration`, now.
     pub(crate) fn request(&self, resolved: &Resolved, status: StatusCode, duration: Duration) {
-        self.request_at(resolved, status, duration, Instant::now(), SystemTime::now());
+        self.request_at(resolved, status, duration, Instant::now(), crate::clock::system_now());
     }
 
     fn request_at(&self, resolved: &Resolved, status: StatusCode, duration: Duration, now: Instant, wall: SystemTime) {
@@ -141,7 +143,7 @@ impl RequestStats {
 
     /// Counts a version of the state of the page of `route` written in `bytes`.
     pub(crate) fn state(&self, route: &Arc<str>, bytes: usize) {
-        self.lock().state(route, bytes, SystemTime::now());
+        self.lock().state(route, bytes, crate::clock::system_now());
     }
 
     fn lock(&self) -> MutexGuard<'_, Counted> {
@@ -494,7 +496,7 @@ mod tests {
     #[test]
     fn each_route_and_kind_has_its_count_average_and_slowest() {
         let stats = RequestStats::new();
-        let (start, wall) = (Instant::now(), SystemTime::now());
+        let (start, wall) = (Instant::now(), crate::clock::system_now());
 
         stats.request_at(&page("/a/{id}"), StatusCode::OK, 10 * MS, start, wall);
         stats.request_at(
@@ -536,7 +538,7 @@ mod tests {
     #[test]
     fn the_seconds_of_the_last_minute_are_counted_and_the_older_forgotten() {
         let stats = RequestStats::new();
-        let (start, wall) = (Instant::now(), SystemTime::now());
+        let (start, wall) = (Instant::now(), crate::clock::system_now());
         let at = |seconds: u64| start + Duration::from_secs(seconds);
         for second in [0, 0, 0, 1, 59, 60, 60] {
             stats.request_at(&Resolved::Asset, StatusCode::OK, MS, at(second), wall);
@@ -560,7 +562,7 @@ mod tests {
     #[test]
     fn the_ten_slowest_requests_are_kept_the_slowest_first() {
         let stats = RequestStats::new();
-        let (now, wall) = (Instant::now(), SystemTime::now());
+        let (now, wall) = (Instant::now(), crate::clock::system_now());
         for millis in [5, 50, 1, 40, 30, 20, 10, 60, 70, 80, 90, 100, 2] {
             stats.request_at(&page("/p"), StatusCode::OK, millis * MS, now, wall);
         }

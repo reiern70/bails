@@ -57,6 +57,10 @@ tracing.workspace = true
 unic-langid.workspace = true
 url.workspace = true
 
+# Cloudflare Workers and other wasm32-unknown-unknown hosts take their random bytes from Web Crypto (#752).
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+getrandom = { workspace = true, features = ["wasm_js"] }
+
 [features]
 default = ["chrono", "decimal", "formats", "regex"]
 # Form fields of dates and times: `chrono::NaiveDate`, `NaiveTime` and `NaiveDateTime` (#9).
