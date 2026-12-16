@@ -203,6 +203,12 @@ async fn main() -> std::io::Result<()> {
         "testid" => builder.component_listener(TestIds),
         other => panic!("no such component listener: {other}"),
     };
+    let builder = match env("BENCH_COMPRESSION", "off").as_str() {
+        "off" => builder,
+        "on" => builder.compression(bails::Compression::on()),
+        "gzip" => builder.compression(bails::Compression::on().brotli(false)),
+        other => panic!("no such compression: {other}"),
+    };
     let app = builder.build();
 
     let bench = Router::new()
