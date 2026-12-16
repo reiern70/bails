@@ -1,0 +1,11 @@
+Bails at f213b36, the Ajax click on a row of the 2,000-row page, 1 user, the server
+on 4 cores, 8 s: 7,740 ms of CPU, 2,221 clicks, 3.48 ms each. Sampled 999 times a second of CPU time by
+bench-bails --features profile, which leaves out the time in libc (malloc, free, memcpy): 4,462 samples.
+The share of the samples in which each function is on the stack:
+
+ 80.3%  visit       crates/bails/src/hooks.rs: the walks of the presence hooks (#766, #782), all three below
+ 40.3%  paths       hooks::paths, the paths of the components before and after the event (#766), twice
+ 19.7%  hears_rows  hooks::hears_rows, whether a widget hears its rows (#782), on a tree built again
+ 20.3%  rows        hooks::rows, the rows of the widgets that hear them (#782)
+ 14.2%  walk        load::walk and updates::walk, the component loaders and the update's components
+ 17.5%  drop_glue   dropping the trees built again

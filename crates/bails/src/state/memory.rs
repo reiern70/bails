@@ -2,7 +2,9 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::future::ready;
-use std::sync::Mutex;
+use std::hash::{BuildHasher, RandomState};
+use std::num::NonZeroUsize;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use crate::clock::Instant;
@@ -18,10 +20,18 @@ use crate::{BoxFuture, Error, ErrorKind, Result};
 /// How many spent renders a page instance remembers (#176); those spent longest ago are forgotten first.
 pub(crate) const RENDERS_PER_PAGE: usize = 64;
 
+/// The fewest pages a part of a [`MemoryStore`] keeps (#843): a store of fewer than twice as many is one part.
+const PAGES_PER_PART: usize = 256;
+
+/// The most parts of a [`MemoryStore`] for each CPU (#843).
+const PARTS_PER_CPU: usize = 4;
+
 /// How much a [`MemoryStore`] keeps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MemoryStoreLimits {
-    /// Page instances in all, over all sessions; the least recently used go first.
+    /// Page instances in all, over all sessions; the least recently used go first. A [`MemoryStore`] of at least 512
+    /// splits its sessions into parts, each with its share of them and a lock of its own (#843): the least recently
+    /// used of a part go first, when the part is full.
     pub pages: usize,
     /// Page instances of one session; its least recently used go first.
     pub pages_per_session: usize,
@@ -51,24 +61,42 @@ impl Default for MemoryStoreLimits {
 /// within each session, and each instance keeps its last versions. Its tokens are `<instance>.<version>`, looked up
 /// within the session that asks.
 ///
-/// It spends the renders of its pages (#176) under the same lock: each instance remembers its last 64 spent renders,
-/// for as long as a version is kept, and the highest number it gave a version, so a new one is always higher. It
-/// remembers too when the newest render it forgot past the 64 was made, and refuses as expired a render it does not
+/// It spends the renders of its pages (#176) under the lock of their session: each instance remembers its last 64 spent
+/// renders, for as long as a version is kept, and the highest number it gave a version, so a new one is always higher.
+/// It remembers too when the newest render it forgot past the 64 was made, and refuses as expired a render it does not
 /// remember made no later (#218). It [keeps](StateStore::keep) a version an event left as it was: the version becomes
 /// its page's newest, for a time to live from then on, and the render's later spends find it.
 ///
+/// Each event takes its store's lock three times, to load, to spend and to save: with one lock for all sessions, a
+/// server on several cores would wait for it (#821). So a store of at least 512 pages splits its sessions into parts,
+/// up to 4 for each CPU and of at least 256 pages each, by a hash of the session's id, and each part has its own lock
+/// and its share of [`pages`](MemoryStoreLimits::pages) (#843). A session's pages are all in one part, so the limits
+/// of a session and of a tab hold exactly; the limit of all pages holds within each part, whose least recently used
+/// pages go first.
+///
 /// It [sets aside](StateStore::set_aside) the pages of a session that ended on its own for the user a login
 /// [claimed](StateStore::claim) it for (#578), in memory and within its limits, as the pages of one more session: the
-/// user's next claim moves them to the session it claims.
+/// user's next claim moves them to the session it claims, from one part to another.
 ///
 /// It is the default store, and suits one server; with several behind a load balancer, use a store they share or
 /// [`SealedStore`](super::SealedStore).
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct MemoryStore {
     limits: MemoryStoreLimits,
+    /// The pages each part keeps: its share of `limits.pages`.
+    part_pages: usize,
     /// Whether a backing keeps the pages too (#568): a page made here is then not known whole until restored.
     backed: bool,
-    inner: Mutex<Inner>,
+    /// The parts, each the pages of its sessions (#843).
+    parts: Box<[Mutex<Inner>]>,
+    /// Picks a session's part.
+    hasher: RandomState,
+}
+
+impl Default for MemoryStore {
+    fn default() -> Self {
+        Self::with_limits(MemoryStoreLimits::default())
+    }
 }
 
 type PageKey = (SessionId, InstanceId);
@@ -140,10 +168,15 @@ impl MemoryStore {
             versions_per_page: limits.versions_per_page.max(1),
             pages_per_tab: limits.pages_per_tab.max(1),
         };
+        let parts = (PARTS_PER_CPU * std::thread::available_parallelism().map_or(1, NonZeroUsize::get))
+            .min(limits.pages / PAGES_PER_PART)
+            .max(1);
         Self {
             limits,
+            part_pages: limits.pages.div_ceil(parts),
             backed: false,
-            inner: Mutex::default(),
+            parts: (0..parts).map(|_| Mutex::default()).collect(),
+            hasher: RandomState::new(),
         }
     }
 
@@ -157,7 +190,7 @@ impl MemoryStore {
 
     /// The number of page instances kept.
     pub fn len(&self) -> usize {
-        self.lock().pages.len()
+        self.parts.iter().map(|part| lock(part).pages.len()).sum()
     }
 
     /// Whether it keeps nothing.
@@ -165,13 +198,23 @@ impl MemoryStore {
         self.len() == 0
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
-        // A panic while holding the lock leaves consistent maps: every change completes before anything can panic.
-        self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    /// The part of `session`'s pages, locked.
+    fn lock(&self, session: &SessionId) -> MutexGuard<'_, Inner> {
+        let part = match self.parts.len() {
+            1 => 0,
+            parts => (self.hasher.hash_one(session.as_str()) % parts as u64) as usize,
+        };
+        lock(&self.parts[part])
+    }
+
+    /// How many parts it has (#843).
+    #[cfg(test)]
+    fn parts(&self) -> usize {
+        self.parts.len()
     }
 
     pub(super) fn save_now(&self, key: &StateKey, state: Bytes, ttl: Duration) -> StateToken {
-        self.save_in(&mut self.lock(), key, state, ttl)
+        self.save_in(&mut self.lock(&key.session), key, state, ttl)
     }
 
     fn save_in(&self, inner: &mut Inner, key: &StateKey, state: Bytes, ttl: Duration) -> StateToken {
@@ -191,7 +234,7 @@ impl MemoryStore {
 
     /// Spends `render` (#176), in one step under the store's lock.
     pub(super) fn spend_now(&self, render: &RenderKey, ttl: Duration) -> Result<Spend> {
-        self.spend_in(&mut self.lock(), render, ttl)
+        self.spend_in(&mut self.lock(&render.session), render, ttl)
     }
 
     fn spend_in(&self, inner: &mut Inner, render: &RenderKey, ttl: Duration) -> Result<Spend> {
@@ -235,7 +278,7 @@ impl MemoryStore {
     /// the most recently used; the render, while it is remembered, names it from now on. `None` when the version is
     /// gone.
     pub(super) fn keep_now(&self, render: &RenderKey, ttl: Duration) -> Option<StateToken> {
-        self.keep_in(&mut self.lock(), render, ttl)
+        self.keep_in(&mut self.lock(&render.session), render, ttl)
     }
 
     fn keep_in(&self, inner: &mut Inner, render: &RenderKey, ttl: Duration) -> Option<StateToken> {
@@ -311,7 +354,7 @@ impl MemoryStore {
                     .expect("it has pages");
                 inner.remove(&oldest);
             }
-            while inner.pages.len() > self.limits.pages {
+            while inner.pages.len() > self.part_pages {
                 let oldest = inner.used.values().next().cloned().expect("there are pages");
                 inner.remove(&oldest);
             }
@@ -323,7 +366,7 @@ impl MemoryStore {
         let (instance, version) = parse(token)?;
         let page_key = (session.clone(), instance);
 
-        let mut inner = self.lock();
+        let mut inner = self.lock(session);
         let page = inner.pages.get_mut(&page_key)?;
         let now = Instant::now();
         page.versions.retain(|version| version.expires > now);
@@ -358,7 +401,7 @@ impl MemoryStore {
     /// Forgets the version `key` names, and its page when it was the last.
     pub(super) fn forget(&self, key: &StateKey) {
         let page_key = (key.session.clone(), key.instance);
-        let mut inner = self.lock();
+        let mut inner = self.lock(&key.session);
         let Some(page) = inner.pages.get_mut(&page_key) else {
             return;
         };
@@ -372,43 +415,43 @@ impl MemoryStore {
 /// The pages set aside for a user (#578).
 impl MemoryStore {
     fn set_aside_now(&self, session: &SessionId, ttl: Duration) {
-        let mut inner = self.lock();
         let now = Instant::now();
-        let user = inner
-            .claimed
-            .remove(session)
-            .filter(|(_, until)| *until > now)
-            .map(|(user, _)| user);
-        let pages = inner.pages_of(session);
+        let (user, pages) = {
+            let mut inner = self.lock(session);
+            let user = inner
+                .claimed
+                .remove(session)
+                .filter(|(_, until)| *until > now)
+                .map(|(user, _)| user);
+            (user, inner.take_session(session))
+        };
         let Some(user) = user else {
-            for page in &pages {
-                inner.remove(page);
-            }
             return;
         };
-        let to = aside(&user);
         let until = now + ttl;
-        for page_key in pages {
-            if let Some(page) = inner.pages.get_mut(&page_key) {
+        let pages = pages
+            .into_iter()
+            .map(|(instance, mut page)| {
                 for version in &mut page.versions {
                     version.expires = version.expires.max(until);
                 }
                 page.tab = None;
-            }
-            inner.rename(&page_key, (to.clone(), page_key.1));
-        }
-        inner.limit_session(&to, self.limits.pages_per_session);
+                (instance, page)
+            })
+            .collect();
+        let to = aside(&user);
+        self.lock(&to)
+            .put_session(&to, pages, self.limits.pages_per_session, self.part_pages);
     }
 
     fn claim_now(&self, session: &SessionId, user: &str, ttl: Duration) {
-        let mut inner = self.lock();
         let now = Instant::now();
+        let from = aside(user);
+        let pages = self.lock(&from).take_session(&from);
+        let mut inner = self.lock(session);
         inner.claimed.retain(|_, (_, until)| *until > now);
         inner.claimed.insert(session.clone(), (user.to_owned(), now + ttl));
-        for page_key in inner.pages_of(&aside(user)) {
-            inner.rename(&page_key, (session.clone(), page_key.1));
-        }
-        inner.limit_session(session, self.limits.pages_per_session);
+        inner.put_session(session, pages, self.limits.pages_per_session, self.part_pages);
     }
 }
 
@@ -426,7 +469,7 @@ impl MemoryStore {
     /// Merges `spending`, what the backing keeps of the page's, into the page, now known whole; a page known whole
     /// already keeps its own, which is newer.
     pub(super) fn restore(&self, session: &SessionId, instance: InstanceId, spending: &Spending) {
-        let mut inner = self.lock();
+        let mut inner = self.lock(session);
         let page = self.used_page(&mut inner, &(session.clone(), instance));
         if page.known {
             return;
@@ -465,7 +508,7 @@ impl MemoryStore {
 
     /// Puts a version the backing kept into memory, unless one of its number is there.
     pub(super) fn put(&self, key: &StateKey, state: Bytes, expires: Instant) {
-        let mut inner = self.lock();
+        let mut inner = self.lock(&key.session);
         let page = self.used_page(&mut inner, &(key.session.clone(), key.instance));
         if page.versions.iter().any(|version| version.number == key.version) {
             return;
@@ -482,7 +525,7 @@ impl MemoryStore {
     }
 
     pub(super) fn save_known(&self, key: &StateKey, state: Bytes, ttl: Duration) -> Option<Written> {
-        let mut inner = self.lock();
+        let mut inner = self.lock(&key.session);
         let page_key = (key.session.clone(), key.instance);
         inner.pages.get(&page_key).filter(|page| page.known)?;
         let token = self.save_in(&mut inner, key, state.clone(), ttl);
@@ -496,7 +539,7 @@ impl MemoryStore {
     }
 
     pub(super) fn spend_known(&self, render: &RenderKey, ttl: Duration) -> Option<Result<Spend>> {
-        let mut inner = self.lock();
+        let mut inner = self.lock(&render.session);
         inner
             .pages
             .get(&(render.session.clone(), render.instance))
@@ -506,7 +549,7 @@ impl MemoryStore {
 
     /// `Some(None)` when the page is known whole but the version is not in memory.
     pub(super) fn keep_known(&self, render: &RenderKey, ttl: Duration) -> Option<Option<Written>> {
-        let mut inner = self.lock();
+        let mut inner = self.lock(&render.session);
         let page_key = (render.session.clone(), render.instance);
         inner.pages.get(&page_key).filter(|page| page.known)?;
         let Some(token) = self.keep_in(&mut inner, render, ttl) else {
@@ -551,6 +594,12 @@ impl Page {
     }
 }
 
+/// `part`, locked.
+fn lock(part: &Mutex<Inner>) -> MutexGuard<'_, Inner> {
+    // A panic while holding the lock leaves consistent maps: every change completes before anything can panic.
+    part.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 fn millis(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
@@ -588,16 +637,20 @@ impl Inner {
     }
 
     fn remove(&mut self, key: &PageKey) {
-        if let Some(page) = self.pages.remove(key) {
-            self.used.remove(&page.used);
-            let session = &key.0;
-            if let Some(count) = self.sessions.get_mut(session) {
-                *count -= 1;
-                if *count == 0 {
-                    self.sessions.remove(session);
-                }
+        self.take(key);
+    }
+
+    fn take(&mut self, key: &PageKey) -> Option<Page> {
+        let page = self.pages.remove(key)?;
+        self.used.remove(&page.used);
+        let session = &key.0;
+        if let Some(count) = self.sessions.get_mut(session) {
+            *count -= 1;
+            if *count == 0 {
+                self.sessions.remove(session);
             }
         }
+        Some(page)
     }
 
     /// The pages of `session`, the least recently used first.
@@ -608,24 +661,38 @@ impl Inner {
         self.used.values().filter(|(of, _)| of == session).cloned().collect()
     }
 
-    /// Moves the page `from` to `to`, as used as it was (#578); drops it when a page is there already.
-    fn rename(&mut self, from: &PageKey, to: PageKey) {
-        if self.pages.contains_key(&to) {
-            self.remove(from);
-            return;
-        }
-        let Some(page) = self.pages.remove(from) else {
-            return;
-        };
-        if let Some(count) = self.sessions.get_mut(&from.0) {
-            *count -= 1;
-            if *count == 0 {
-                self.sessions.remove(&from.0);
+    /// Takes the pages of `session` out, the least recently used first (#578).
+    fn take_session(&mut self, session: &SessionId) -> Vec<(InstanceId, Page)> {
+        let keys = self.pages_of(session);
+        keys.into_iter()
+            .filter_map(|key| self.take(&key).map(|page| (key.1, page)))
+            .collect()
+    }
+
+    /// Puts `pages` in as `session`'s, the most recently used, in their order (#578): one whose instance is there
+    /// already is dropped, and the least recently used go past `per_session` in the session and `part_pages` in all.
+    fn put_session(
+        &mut self,
+        session: &SessionId,
+        pages: Vec<(InstanceId, Page)>,
+        per_session: usize,
+        part_pages: usize,
+    ) {
+        for (instance, mut page) in pages {
+            let key = (session.clone(), instance);
+            if self.pages.contains_key(&key) {
+                continue;
             }
+            page.used = self.tick();
+            self.used.insert(page.used, key.clone());
+            *self.sessions.entry(session.clone()).or_default() += 1;
+            self.pages.insert(key, page);
         }
-        *self.sessions.entry(to.0.clone()).or_default() += 1;
-        self.used.insert(page.used, to.clone());
-        self.pages.insert(to, page);
+        self.limit_session(session, per_session);
+        while self.pages.len() > part_pages {
+            let oldest = self.used.values().next().cloned().expect("there are pages");
+            self.remove(&oldest);
+        }
     }
 
     /// Removes the least recently used pages of `session` until it holds `limit`.
@@ -669,7 +736,7 @@ impl StateStore for MemoryStore {
     }
 
     fn remove_session<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, Result<()>> {
-        let mut inner = self.lock();
+        let mut inner = self.lock(session);
         inner.claimed.remove(session);
         if inner.sessions.contains_key(session) {
             let pages: Vec<PageKey> = inner.pages.keys().filter(|(s, _)| s == session).cloned().collect();
@@ -1050,6 +1117,102 @@ mod tests {
             store.spend(&render(&session, 5), HOUR).await.unwrap(),
             Spend::First { version: 2 }
         );
+    }
+
+    #[tokio::test]
+    async fn a_store_of_fewer_than_512_pages_is_one_part() {
+        assert_eq!(
+            MemoryStore::with_limits(MemoryStoreLimits {
+                pages: 511,
+                ..MemoryStoreLimits::default()
+            })
+            .parts(),
+            1
+        );
+        assert_eq!(
+            MemoryStore::with_limits(MemoryStoreLimits {
+                pages: 2,
+                ..MemoryStoreLimits::default()
+            })
+            .parts(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn a_large_store_splits_its_sessions_into_parts_each_with_its_share_of_the_pages() {
+        let store = MemoryStore::with_limits(MemoryStoreLimits {
+            pages: 512,
+            ..MemoryStoreLimits::default()
+        });
+        assert_eq!(
+            store.parts(),
+            2,
+            "two parts of 256 pages, on a machine of one CPU or more"
+        );
+        let sessions: Vec<SessionId> = (0..2000).map(|_| SessionId::generate()).collect();
+        let mut tokens = Vec::new();
+        for session in &sessions {
+            tokens.push(store.save(&key(session, 1, 1), state("x"), HOUR).await.unwrap());
+        }
+
+        assert_eq!(store.len(), 512, "each part keeps its 256");
+        assert!(
+            load(&store, &sessions[1999], &tokens[1999]).await.is_some(),
+            "the newest page is kept"
+        );
+        assert_eq!(
+            load(&store, &sessions[0], &tokens[0]).await,
+            None,
+            "the oldest page went"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_default_store_has_parts_and_keeps_the_limit_of_each_session() {
+        let store = MemoryStore::new();
+        assert!(store.parts() > 1, "10,000 pages are split");
+        let sessions: Vec<SessionId> = (0..50).map(|_| SessionId::generate()).collect();
+        for session in &sessions {
+            for instance in 0..25 {
+                store.save(&key(session, instance, 1), state("x"), HOUR).await.unwrap();
+            }
+        }
+
+        assert_eq!(
+            store.len(),
+            50 * 20,
+            "each session keeps its 20 pages, whatever its part"
+        );
+        for session in &sessions {
+            assert_eq!(
+                load(&store, session, &token(InstanceId(4), 1)).await,
+                None,
+                "its oldest went"
+            );
+            assert!(load(&store, session, &token(InstanceId(5), 1)).await.is_some());
+        }
+        for session in &sessions {
+            store.remove_session(session).await.unwrap();
+        }
+        assert!(store.is_empty(), "each session's pages went from its part");
+    }
+
+    #[tokio::test]
+    async fn a_render_is_spent_once_in_its_sessions_part() {
+        let store = MemoryStore::new();
+        let session = SessionId::generate();
+        store.save(&key(&session, 1, 1), state("x"), HOUR).await.unwrap();
+        let render = made(&session, 1, 1, 7);
+
+        assert!(matches!(
+            store.spend(&render, HOUR).await.unwrap(),
+            Spend::First { version: 2 }
+        ));
+        assert!(matches!(
+            store.spend(&render, HOUR).await.unwrap(),
+            Spend::Spent { version: 2, .. }
+        ));
     }
 
     #[tokio::test]

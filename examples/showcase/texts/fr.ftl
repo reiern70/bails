@@ -18,14 +18,13 @@ look-bootstrap-color-antilia-size-antilia = Bootstrap + Antilia
 look-daisyui = daisyUI
 
 # Ce qui fonctionne où.
-support-lead = Chaque composant d’antilia-widgets dans Bails, chacun dans chaque thème et chaque apparence ; ceux qui arrivent encore renvoient au ticket qui les apporte.
+support-lead = Chaque composant d’antilia-widgets dans Bails, chacun dans chaque thème et chaque apparence ; ceux qui arrivent encore renvoient au ticket qui les apporte. Les composants fonctionnent normalement avec JavaScript, en se mettant à jour sur place ; la colonne de repli indique si les liens et formulaires simples, avec rechargement complet de la page, fonctionnent encore quand JavaScript est désactivé ou échoue.
 support-component = Composant
 support-category = Catégorie
-support-without-javascript = Sans JavaScript
+support-without-javascript = Solution de repli sans JavaScript
 support-themes = Thèmes
 supported = Oui
 not-supported = Non
-coming = Bientôt
 
 # L’en-tête d’une démo.
 back-to-home = Toutes les démos

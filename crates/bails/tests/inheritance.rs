@@ -101,6 +101,8 @@ fn app(mode: Mode) -> App {
         .mount::<OrdersPage>("/orders")
         .texts(texts())
         .mode(mode)
+        // The tests compare the whole body, without the notice a page shows when JavaScript is off (#835).
+        .noscript_notice(false)
         .build()
 }
 

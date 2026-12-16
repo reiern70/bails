@@ -107,6 +107,12 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   a reload, the back button and a fresh visit stay. `AppBuilder::duplicate_tabs` and `duplicate_tabs_of` choose the home
   page (`DuplicateTabs::Home`, the default), a fresh visit of the page (`Recreate`) or both tabs on one instance
   (`Allow`), and the topic `/tab/duplicate` lets a page show a message in place of leaving.
+- **The memory store in parts** (#843): a `MemoryStore` of at least 512 pages, as the default's 10,000, splits its
+  sessions into parts by a hash of their ids, up to 4 for each CPU and of at least 256 pages each, each with a lock of
+  its own and its share of `MemoryStoreLimits::pages`. An event takes its store's lock three times, to load, spend and
+  save; with one lock, on 8 cores, half the takes found it held (#821). A session's pages are all in one part, so the
+  limits of a session and of a tab hold exactly; the limit of all pages holds within each part, whose least recently
+  used pages go first.
 - **Ajax** (#10, #18, #152): handlers name the components to re-render; behaviors on any event; calls of the page's
   own scripts; the application's listeners of every Ajax answer; a small client with a request queue, DOM morphing
   that keeps focus and input, and a veil, which publishes the moments of every call, the elements an update adds and
@@ -130,6 +136,11 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   component (`.ajax_attributes("input", …)`) and for the whole application
   (`AjaxRequestListener::update_ajax_attributes`); behaviors of several events (`.on("click keyup", …)`), and the
   mouse's, the context menu's, the clipboard's, `reset`, `focus` and `blur` heard.
+- **A notice when JavaScript is off** (#835): every page starts its `<body>` with a `<noscript>` that says JavaScript
+  is off and parts of the page may not work, as a link loses what a form holds and was not posted, and a field that
+  sends itself on `change` cannot be sent. Its text, `bails-noscript`, is Bails' own in English, German, Spanish and
+  French, which the application's texts override; a `<p class="bails-noscript" role="alert">`, with no inline script
+  or style. `AppBuilder::noscript_notice(false)` turns it off, for an application built on page loads alone.
 - **Announcements** (#185): a handler announces a payload of a type of the application's to the whole page, the
   components around it, those inside it or inside another one, or one component (`cx.announce`, `cx.announce_to`,
   `Reach`), and the components that listen for that type (`ComponentExt::on_announce`, `Component::on_announcement`),
