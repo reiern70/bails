@@ -735,6 +735,8 @@ pub struct PageContext<'r> {
     going: Option<Going<'r>>,
     /// The application's pages, for their URLs (#296); none in a context made outside a request.
     routes: Option<&'r Routes>,
+    /// The row of a master panel whose details are read (#888), checked to be one its records give the user.
+    master: Option<&'r crate::data::Master>,
 }
 
 /// What a page about to be shown needs to send the browser elsewhere (#270, #296): where to, once it does; the page's
@@ -798,6 +800,7 @@ impl<'r> PageContext<'r> {
             files: None,
             going: None,
             routes: None,
+            master: None,
         }
     }
 
@@ -837,6 +840,22 @@ impl<'r> PageContext<'r> {
             files: Some(files),
             ..self
         }
+    }
+
+    /// The same context, in which the records of a detail read their master's row from `master` (#888).
+    pub(crate) fn with_master<'p>(self, master: &'p crate::data::Master) -> PageContext<'p>
+    where
+        'r: 'p,
+    {
+        PageContext {
+            master: Some(master),
+            ..self
+        }
+    }
+
+    /// The master's row the records of a detail are read for (#888), if they are.
+    pub(crate) fn master(&self) -> Option<&'r crate::data::Master> {
+        self.master
     }
 
     /// The file of id `id` the request brought for a file field (#177), in [`Field::update`]: Bails keeps each file of
