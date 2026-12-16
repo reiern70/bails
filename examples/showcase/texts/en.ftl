@@ -18,14 +18,13 @@ look-bootstrap-color-antilia-size-antilia = Bootstrap + Antilia
 look-daisyui = daisyUI
 
 # What runs where.
-support-lead = Every component of antilia-widgets in Bails, each in every theme and look; those still coming link the issue that brings them.
+support-lead = Every component of antilia-widgets in Bails, each in every theme and look; those still coming link the issue that brings them. Components normally run with JavaScript, updating in place; the fallback column says whether plain links and forms with a full page reload still work when JavaScript is off or fails.
 support-component = Component
 support-category = Category
-support-without-javascript = Without JavaScript
+support-without-javascript = Fallback without JavaScript
 support-themes = Themes
 supported = Yes
 not-supported = No
-coming = Coming
 
 # The header of a demo.
 back-to-home = All demos

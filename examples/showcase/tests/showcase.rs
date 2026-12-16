@@ -283,11 +283,7 @@ async fn what_runs_where_opens_from_the_home_page_and_the_footer() {
         }
         tester
             .assert_attribute("runs_where:support:dropdown:link", "href", "/dropdown")
-            .assert_text("runs_where:support:dropdown:bails", "Yes")
             .assert_text("runs_where:support:dropdown:without_javascript", "Yes")
-            .assert_attribute("runs_where:support:dropdown:bails", "class", "support support--yes")
-            .assert_text("runs_where:support:ckeditor:bails", "Coming")
-            .assert_attribute("runs_where:support:ckeditor:bails", "class", "support support--no")
             .assert_attribute(
                 "runs_where:support:ckeditor:link",
                 "href",
