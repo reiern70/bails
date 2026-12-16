@@ -75,11 +75,32 @@
 //! DELETE FROM note WHERE id = ? AND owner = ? AND version = ?
 //! ```
 //!
-//! An update that changed no row is [`Saved::Stale`]. A delete that changed none reads the record's version again, in
+//! An update that changed no row is [`Saved::Stale`]. A delete that changed none counts the records with its key, in
 //! the scope: there is none, the record is [`Written::Gone`]; there is one, it is [`Written::Changed`]. The search keeps the records any of whose searched
 //! columns hold the text the user typed, trimmed, whatever its case (on SQLite, the case of ASCII letters), its `%`,
 //! `_` and `\` taken as they are; an empty text keeps them all. A sort by a key the [`Table`] does not name keeps
 //! the order of the keys; ties of a sort are in the order of the keys too, so the pages do not overlap.
+//!
+//! # Tables without a version
+//!
+//! A table of a database the application did not design, without a version column, is [`Table::without_version`].
+//! On PostgreSQL, the system column `xmin`, which each write of a row changes, is its version:
+//!
+//! ```sql
+//! SELECT *, CAST(CAST(xmin AS TEXT) AS BIGINT) AS bails_version FROM note WHERE id = $1 AND owner = $2
+//! UPDATE note SET text = $1 WHERE id = $2 AND owner = $3 AND CAST(CAST(xmin AS TEXT) AS BIGINT) = $4
+//! ```
+//!
+//! Elsewhere the version is a hash of the values of the columns the records write, as text, and an update or a delete
+//! reads them again, checks their hash, and writes only where they are still those values:
+//!
+//! ```sql
+//! SELECT *, CAST(text AS TEXT) AS bails_value_0 FROM note WHERE id = ? AND owner = ?
+//! SELECT id, CAST(text AS TEXT) AS bails_value_0 FROM note WHERE id = ? AND owner = ?
+//! UPDATE note SET text = ? WHERE id = ? AND owner = ? AND CAST(text AS TEXT) IS ?
+//! ```
+//!
+//! A write that leaves those values as they were is not seen there: only a change of them makes a record stale.
 
 use std::fmt;
 use std::marker::PhantomData;
@@ -97,6 +118,12 @@ pub trait RecordsDialect: Dialect {
     /// The condition that the text of `column` holds the pattern bound at `parameter`, whatever its case, with `\`
     /// escaping `%`, `_` and itself.
     fn holds(column: &str, parameter: &str) -> String;
+
+    /// The condition that `left` is the value bound at `parameter`, both `NULL` included.
+    fn same(left: &str, parameter: &str) -> String;
+
+    /// The version of a row of a table without a version column, if the database keeps one, as a `BIGINT`.
+    fn row_version() -> Option<&'static str>;
 }
 
 #[cfg(feature = "sqlite")]
@@ -105,12 +132,29 @@ impl RecordsDialect for crate::Sqlite {
     fn holds(column: &str, parameter: &str) -> String {
         format!("CAST({column} AS TEXT) LIKE {parameter} ESCAPE '\\'")
     }
+
+    fn same(left: &str, parameter: &str) -> String {
+        format!("{left} IS {parameter}")
+    }
+
+    fn row_version() -> Option<&'static str> {
+        None
+    }
 }
 
 #[cfg(feature = "postgres")]
 impl RecordsDialect for crate::Postgres {
     fn holds(column: &str, parameter: &str) -> String {
         format!("CAST({column} AS TEXT) ILIKE {parameter} ESCAPE '\\'")
+    }
+
+    fn same(left: &str, parameter: &str) -> String {
+        format!("{left} IS NOT DISTINCT FROM {parameter}")
+    }
+
+    /// `xmin`, the transaction that wrote the row, which each update changes.
+    fn row_version() -> Option<&'static str> {
+        Some("CAST(CAST(xmin AS TEXT) AS BIGINT)")
     }
 }
 
@@ -120,7 +164,7 @@ impl RecordsDialect for crate::Postgres {
 pub struct Table {
     name: &'static str,
     key: &'static str,
-    version: &'static str,
+    version: Option<&'static str>,
     columns: Vec<&'static str>,
     searched: Vec<&'static str>,
     sorts: Vec<(&'static str, &'static str)>,
@@ -138,7 +182,7 @@ impl Table {
         Self {
             name: checked(name),
             key: "id",
-            version: "version",
+            version: Some("version"),
             columns: Vec::new(),
             searched: Vec::new(),
             sorts: Vec::new(),
@@ -154,7 +198,15 @@ impl Table {
 
     /// The same table, with the version of its rows in the column `column`, a `BIGINT`.
     pub fn version(mut self, column: &'static str) -> Self {
-        self.version = checked(column);
+        self.version = Some(checked(column));
+        self
+    }
+
+    /// The same table, without a version column, as one of a database the application did not design: on PostgreSQL
+    /// the version of a row is its `xmin`; elsewhere a hash of the values of the columns the records write, which an
+    /// update or a delete compares with those it finds (see the [module](self)).
+    pub fn without_version(mut self) -> Self {
+        self.version = None;
         self
     }
 
@@ -272,6 +324,9 @@ pub trait RecordsSql: Database {
     fn first_number(row: &Self::Row) -> sqlx::Result<i64>;
 
     #[doc(hidden)]
+    fn text(row: &Self::Row, column: &str) -> sqlx::Result<Option<String>>;
+
+    #[doc(hidden)]
     fn key<K>(row: &Self::Row, column: &str) -> sqlx::Result<K>
     where
         K: for<'r> Decode<'r, Self> + Type<Self>;
@@ -319,6 +374,10 @@ macro_rules! records_sql {
 
             fn first_number(row: &Self::Row) -> sqlx::Result<i64> {
                 row.try_get(0)
+            }
+
+            fn text(row: &Self::Row, column: &str) -> sqlx::Result<Option<String>> {
+                row.try_get(column)
             }
 
             fn key<K>(row: &Self::Row, column: &str) -> sqlx::Result<K>
@@ -411,7 +470,7 @@ impl<D: Dialect, R> SqlCrud<D, R> {
         let column = checked(column);
         let table = &self.table;
         assert!(
-            column != table.key && column != table.version && !table.columns.contains(&column),
+            column != table.key && Some(column) != table.version && !table.columns.contains(&column),
             "the scope's column `{column}` is the key, the version or a column the records write"
         );
         self.scope = Some(Arc::new(Scope {
@@ -483,24 +542,89 @@ where
         Some(format!("({})", held.join(" OR ")))
     }
 
-    /// The version of the record whose key is `key`, in the scope, if there is one.
-    async fn version_of(&self, key: &R::Id, cx: &PageContext<'_>) -> Result<Option<i64>>
+    /// Whether there is a record whose key is `key`, in the scope.
+    async fn exists(&self, key: &R::Id, cx: &PageContext<'_>) -> Result<bool>
     where
         R::Id: for<'q> Encode<'q, D::Database> + Type<D::Database>,
     {
         let mut values = Values::new();
         let conditions = self.conditions(Some(key), cx, &mut values)?;
         let sql = numbered::<D>(&format!(
-            "SELECT {} FROM {} WHERE {}",
-            self.table.version,
+            "SELECT COUNT(*) FROM {}{}",
             self.table.name,
-            conditions.join(" AND ")
+            where_clause(&conditions)
         ));
         let row = D::Database::fetch_first(&self.pool, sql, values.into_arguments()?)
             .await
             .map_err(failed)?;
-        row.map(|row| D::Database::first_number(&row).map_err(failed))
-            .transpose()
+        Ok(match row {
+            Some(row) => D::Database::first_number(&row).map_err(failed)? > 0,
+            None => false,
+        })
+    }
+
+    /// How the version of a record is kept.
+    fn versioning(&self) -> Versioning {
+        match (self.table.version, D::row_version()) {
+            (Some(column), _) => Versioning::Column(column),
+            (None, Some(expression)) => Versioning::Expression(expression),
+            (None, None) => Versioning::Values,
+        }
+    }
+
+    /// The columns the records write, as text, each named as its value is read back.
+    fn texts(&self) -> Vec<String> {
+        self.table
+            .columns
+            .iter()
+            .enumerate()
+            .map(|(n, column)| format!("CAST({column} AS TEXT) AS {VALUE}{n}"))
+            .collect()
+    }
+
+    /// The values of the columns the records write, as text, of the record whose key is `key`, in the scope, if
+    /// there is one.
+    async fn values_of(&self, key: &R::Id, cx: &PageContext<'_>) -> Result<Option<Vec<Option<String>>>>
+    where
+        R::Id: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+    {
+        let mut values = Values::new();
+        let conditions = self.conditions(Some(key), cx, &mut values)?;
+        let mut selected = vec![self.table.key.to_owned()];
+        selected.extend(self.texts());
+        let sql = numbered::<D>(&format!(
+            "SELECT {} FROM {}{}",
+            selected.join(", "),
+            self.table.name,
+            where_clause(&conditions)
+        ));
+        let row = D::Database::fetch_first(&self.pool, sql, values.into_arguments()?)
+            .await
+            .map_err(failed)?;
+        row.map(|row| self.read_values(&row)).transpose()
+    }
+
+    /// The values of the columns the records write, as text, that `row` holds.
+    fn read_values(&self, row: &<D::Database as Database>::Row) -> Result<Vec<Option<String>>> {
+        (0..self.table.columns.len())
+            .map(|n| D::Database::text(row, &format!("{VALUE}{n}")).map_err(failed))
+            .collect()
+    }
+
+    /// The conditions that the columns the records write still hold `read`, with their values bound into `values`.
+    fn unchanged<'q>(&self, read: &'q [Option<String>], values: &mut Values<'q, D::Database>) -> Vec<String>
+    where
+        Option<String>: Encode<'q, D::Database> + Type<D::Database>,
+    {
+        self.table
+            .columns
+            .iter()
+            .zip(read)
+            .map(|(column, value)| {
+                values.add(value.clone());
+                D::same(&format!("CAST({column} AS TEXT)"), "?")
+            })
+            .collect()
     }
 
     /// What came of an update or a delete of the record whose key is `key` that changed `changed` rows.
@@ -511,11 +635,50 @@ where
         if changed > 0 {
             return Ok(Written::Done);
         }
-        Ok(match self.version_of(key, cx).await? {
-            Some(_) => Written::Changed,
-            None => Written::Gone,
+        Ok(if self.exists(key, cx).await? {
+            Written::Changed
+        } else {
+            Written::Gone
         })
     }
+}
+
+/// The prefix of the names under which the values of a record of a table without a version are read.
+const VALUE: &str = "bails_value_";
+
+/// The name under which the version of a record of a table whose database keeps one is read.
+const VERSION: &str = "bails_version";
+
+/// How [`SqlCrud`] keeps the version of a record.
+enum Versioning {
+    /// In a column of the table.
+    Column(&'static str),
+    /// In an expression the database gives for each row, as PostgreSQL's `xmin`.
+    Expression(&'static str),
+    /// As a hash of the values of the columns the records write.
+    Values,
+}
+
+/// The version of a record whose columns hold `values`, as text: the same in every process, as the FNV-1a hash.
+fn hash(values: &[Option<String>]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut eat = |bytes: &[u8]| {
+        for byte in bytes {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+    };
+    for value in values {
+        match value {
+            None => eat(&[0]),
+            Some(text) => {
+                eat(&[1]);
+                eat(&(text.len() as u64).to_le_bytes());
+                eat(text.as_bytes());
+            }
+        }
+    }
+    hash
 }
 
 fn failed(error: sqlx::Error) -> Error {
@@ -544,6 +707,7 @@ where
     R::Id: for<'q> Encode<'q, D::Database> + Type<D::Database> + for<'r> Decode<'r, D::Database>,
     i64: for<'q> Encode<'q, D::Database> + Type<D::Database>,
     String: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+    Option<String>: for<'q> Encode<'q, D::Database> + Type<D::Database>,
 {
     type Row = R;
     type Filter = String;
@@ -607,12 +771,21 @@ where
     R::Id: for<'q> Encode<'q, D::Database> + Type<D::Database> + for<'r> Decode<'r, D::Database>,
     i64: for<'q> Encode<'q, D::Database> + Type<D::Database>,
     String: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+    Option<String>: for<'q> Encode<'q, D::Database> + Type<D::Database>,
 {
     async fn find(&self, key: &R::Id, cx: &PageContext<'_>) -> Result<Option<Versioned<R>>> {
         let mut values = Values::new();
         let conditions = self.conditions(Some(key), cx, &mut values)?;
+        let versioning = self.versioning();
+        let mut selected = vec!["*".to_owned()];
+        match versioning {
+            Versioning::Column(_) => {}
+            Versioning::Expression(expression) => selected.push(format!("{expression} AS {VERSION}")),
+            Versioning::Values => selected.extend(self.texts()),
+        }
         let sql = numbered::<D>(&format!(
-            "SELECT * FROM {}{}",
+            "SELECT {} FROM {}{}",
+            selected.join(", "),
             self.table.name,
             where_clause(&conditions)
         ));
@@ -622,7 +795,16 @@ where
         let Some(row) = row else {
             return Ok(None);
         };
-        let version = D::Database::number(&row, self.table.version).map_err(failed)?;
+        let version = match versioning {
+            Versioning::Column(column) => D::Database::number(&row, column).map_err(failed)?,
+            Versioning::Expression(_) => D::Database::number(&row, VERSION).map_err(failed)?,
+            Versioning::Values => {
+                return Ok(Some(Versioned {
+                    record: R::from_row(&row).map_err(failed)?,
+                    version: hash(&self.read_values(&row)?),
+                }));
+            }
+        };
         Ok(Some(Versioned {
             record: R::from_row(&row).map_err(failed)?,
             version: u64::try_from(version)
@@ -639,13 +821,27 @@ where
     }
 
     async fn delete(&self, key: &R::Id, version: u64, cx: &PageContext<'_>) -> Result<Written> {
-        let Ok(at) = i64::try_from(version) else {
-            return self.written(0, key, cx).await;
+        let versioning = self.versioning();
+        let read = match versioning {
+            Versioning::Values => match self.values_of(key, cx).await? {
+                None => return Ok(Written::Gone),
+                Some(read) if hash(&read) == version => read,
+                Some(_) => return Ok(Written::Changed),
+            },
+            _ => Vec::new(),
         };
         let mut values = Values::new();
         let mut conditions = self.conditions(Some(key), cx, &mut values)?;
-        conditions.push(format!("{} = ?", self.table.version));
-        values.add(at);
+        match versioning {
+            Versioning::Column(expression) | Versioning::Expression(expression) => {
+                let Ok(at) = i64::try_from(version) else {
+                    return self.written(0, key, cx).await;
+                };
+                conditions.push(format!("{expression} = ?"));
+                values.add(at);
+            }
+            Versioning::Values => conditions.extend(self.unchanged(&read, &mut values)),
+        }
         let sql = numbered::<D>(&format!("DELETE FROM {}{}", self.table.name, where_clause(&conditions)));
         let changed = D::Database::execute(&self.pool, sql, values.into_arguments()?)
             .await
@@ -661,6 +857,7 @@ where
     R: TableRecord<D::Database> + 'static,
     R::Id: for<'q> Encode<'q, D::Database> + Type<D::Database> + for<'r> Decode<'r, D::Database>,
     i64: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+    Option<String>: for<'q> Encode<'q, D::Database> + Type<D::Database>,
 {
     /// Inserts `record` at version 1, and gives the id the database chose.
     async fn insert(&self, record: &R, cx: &PageContext<'_>) -> Result<R::Id> {
@@ -669,8 +866,10 @@ where
         record.bind(&mut values);
         let mut columns = table.columns.clone();
         let mut written: Vec<&str> = vec!["?"; columns.len()];
-        columns.push(table.version);
-        written.push("1");
+        if let Some(version) = table.version {
+            columns.push(version);
+            written.push("1");
+        }
         if let Some(scope) = &self.scope {
             columns.push(scope.column);
             written.push("?");
@@ -692,17 +891,37 @@ where
 
     /// Writes `record` over the record whose id is `key`, when it is at `version`.
     async fn update(&self, key: &R::Id, version: u64, record: &R, cx: &PageContext<'_>) -> Result<Saved<R::Id>> {
-        let Ok(at) = i64::try_from(version) else {
-            return Ok(Saved::Stale);
+        let versioning = self.versioning();
+        let read = match versioning {
+            Versioning::Values => match self.values_of(key, cx).await? {
+                Some(read) if hash(&read) == version => read,
+                _ => return Ok(Saved::Stale),
+            },
+            _ => Vec::new(),
         };
         let table = &*self.table;
         let mut values = Values::new();
         record.bind(&mut values);
         let mut set: Vec<String> = table.columns.iter().map(|column| format!("{column} = ?")).collect();
-        set.push(format!("{0} = {0} + 1", table.version));
         let mut conditions = self.conditions(Some(key), cx, &mut values)?;
-        conditions.push(format!("{} = ?", table.version));
-        values.add(at);
+        match versioning {
+            Versioning::Column(column) => {
+                let Ok(at) = i64::try_from(version) else {
+                    return Ok(Saved::Stale);
+                };
+                set.push(format!("{column} = {column} + 1"));
+                conditions.push(format!("{column} = ?"));
+                values.add(at);
+            }
+            Versioning::Expression(expression) => {
+                let Ok(at) = i64::try_from(version) else {
+                    return Ok(Saved::Stale);
+                };
+                conditions.push(format!("{expression} = ?"));
+                values.add(at);
+            }
+            Versioning::Values => conditions.extend(self.unchanged(&read, &mut values)),
+        }
         let sql = numbered::<D>(&format!(
             "UPDATE {} SET {}{}",
             table.name,
