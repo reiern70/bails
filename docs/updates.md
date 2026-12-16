@@ -99,10 +99,6 @@ Each has an issue, and a browser test in `morphing.rs` that shows it as it is to
   then loads an `<iframe>` in it again, its scroll positions go back to the top, its CSS animations start again, and a
   focused field in it fires `blur` and `focus`, as the client gives it back the focus and the caret. `moveBefore()`,
   where the browser has it, keeps all of that: #855.
-- **The open state of `<details>` and `<dialog>`** follows the update's `open` attribute: a `<details>` the user opened
-  closes when the server wrote it closed, and a dialog a script opened with `showModal()` loses `open` but stays modal,
-  hidden, with the page behind it inert. Until #856, a dialog of the page's own markup goes into a widget, as Antilia
-  Widgets' dialog does, or outside the elements the server updates.
 - **Rows without ids** are matched by their place: when a row is inserted above the one the user types into, each row
   below becomes the next one, and the typed text stays at its place, in a field that now has another row's name. The
   rows of a `ListView` and a `RepeatingView` write no id: #857.
