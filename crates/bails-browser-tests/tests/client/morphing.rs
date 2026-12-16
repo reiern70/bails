@@ -233,7 +233,7 @@ async fn a_moved_iframe_loads_again_and_a_moved_box_scrolls_back_to_the_top() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
-async fn an_update_closes_a_details_the_user_opened_and_takes_open_from_a_modal_dialog() {
+async fn a_details_the_user_opened_and_a_modal_dialog_a_script_opened_stay_open_through_an_update() {
     let mut test = MorphTest::open(
         r#"<div id="panel"><details id="more"><summary>More</summary><p>Inside</p></details><dialog id="ask"><p>Sure?</p></dialog></div>"#,
     )
@@ -241,24 +241,38 @@ async fn an_update_closes_a_details_the_user_opened_and_takes_open_from_a_modal_
     test.tab.click("#more summary").await;
     test.tab.run("document.getElementById('ask').showModal()").await;
 
+    // The server writes both closed, as it first did: the page's state stays (#856).
     test.update(&[(
         "panel",
         r#"<div id="panel"><details id="more"><summary>More</summary><p>Inside, again</p></details><dialog id="ask"><p>Sure?</p></dialog></div>"#,
     )])
     .await;
-
-    // The server wrote both closed, as it first did, and the update took their `open` (#856).
-    let state: Value = test
-        .eval(
-            "(() => { const ask = document.getElementById('ask');
-               return { details: document.getElementById('more').open, dialog: ask.open, modal: ask.matches(':modal'),
-                        shown: getComputedStyle(ask).display !== 'none' }; })()",
-        )
-        .await;
+    let state = || {
+        "(() => { const ask = document.getElementById('ask');
+           return { details: document.getElementById('more').open, dialog: ask.open, modal: ask.matches(':modal'),
+                    shown: getComputedStyle(ask).display !== 'none' }; })()"
+    };
     assert_eq!(
-        state,
-        json!({ "details": false, "dialog": false, "modal": true, "shown": false }),
-        "the dialog is still modal, and shows nothing"
+        test.eval::<Value>(state()).await,
+        json!({ "details": true, "dialog": true, "modal": true, "shown": true }),
+        "the details and the modal dialog stay open"
+    );
+
+    // The server writes both open, then closed: they follow, and the dialog closes as `close()` closes it.
+    test.update(&[(
+        "panel",
+        r#"<div id="panel"><details id="more" open><summary>More</summary><p>Inside</p></details><dialog id="ask" open><p>Sure?</p></dialog></div>"#,
+    )])
+    .await;
+    test.update(&[(
+        "panel",
+        r#"<div id="panel"><details id="more"><summary>More</summary><p>Inside</p></details><dialog id="ask"><p>Sure?</p></dialog></div>"#,
+    )])
+    .await;
+    assert_eq!(
+        test.eval::<Value>(state()).await,
+        json!({ "details": false, "dialog": false, "modal": false, "shown": false }),
+        "the server's change of markup closes them"
     );
     test.tab
         .run("window.clicks = 0; document.getElementById('elsewhere').addEventListener('click', () => window.clicks += 1)")
@@ -266,8 +280,8 @@ async fn an_update_closes_a_details_the_user_opened_and_takes_open_from_a_modal_
     test.tab.click("#elsewhere").await;
     assert_eq!(
         test.eval::<u32>("window.clicks").await,
-        0,
-        "the page behind it is inert"
+        1,
+        "the page behind the closed dialog is not inert"
     );
     test.close().await;
 }
