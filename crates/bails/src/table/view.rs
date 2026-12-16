@@ -71,6 +71,14 @@ where
     B: Fn(&R) -> C + Send + Sync,
     C: Children<S> + 'static,
 {
+    fn deaf() -> bool {
+        <C as Children<S>>::all_deaf()
+    }
+
+    fn is_deaf(&self) -> bool {
+        <C as Children<S>>::all_deaf()
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         needs_body(markup, "a DataView")?;
         let rows = (self.rows)(state).rows();
@@ -165,6 +173,14 @@ where
     C: Children<S> + 'static,
     T: Children<S> + 'static,
 {
+    fn deaf() -> bool {
+        <T as Children<S>>::all_deaf()
+    }
+
+    fn is_deaf(&self) -> bool {
+        <T as Children<S>>::all_deaf()
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         needs_body(markup, "a GridView")?;
         let rows = (self.rows)(state).rows();
@@ -217,6 +233,14 @@ impl<S, C> Component<S> for GridCells<C>
 where
     C: Children<S>,
 {
+    fn deaf() -> bool {
+        <C as Children<S>>::all_deaf()
+    }
+
+    fn is_deaf(&self) -> bool {
+        <C as Children<S>>::all_deaf()
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         for (key, item) in &self.items {
             cx.render_child(key, item, markup, state)?;

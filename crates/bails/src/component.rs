@@ -91,6 +91,27 @@ pub trait Component<S>: Send + Sync {
         None
     }
 
+    /// Whether no component of this type, nor one below it, ever hears its presence or its rows', whatever the state
+    /// (#842): what a list asks of the type of its rows, whose rows it then need not build to ask them.
+    ///
+    /// The default, `false`, does not know. The components of Bails that hear nothing say `true`, as do a template's
+    /// structs whose components all do, a [`Container`](crate::Container) and a [`ListView`](crate::ListView) whose
+    /// children do, and a [`Decorated`](crate::Decorated) without presence hooks around one that does. A type that says
+    /// `true` never hears, or its hooks are missed.
+    fn deaf() -> bool
+    where
+        Self: Sized,
+    {
+        false
+    }
+
+    /// Whether neither this component nor one below it hears its presence or its rows' (#842): the walks that find the
+    /// components that hear their presence then skip it, and build nothing below it, as a list's rows. The default,
+    /// `false`, walks it; a component that answers `true` never hears, nor do those below it.
+    fn is_deaf(&self) -> bool {
+        false
+    }
+
     /// The component was initialized, removed or readded (#766): see [`hooks`](crate::hooks).
     fn presence(&self, state: &S, presence: crate::hooks::Presence, cx: &mut crate::hooks::HookContext<'_>) {
         let _ = (state, presence, cx);
@@ -276,6 +297,15 @@ pub(crate) fn no_such_resource(name: &str) -> Error {
 pub trait Children<S>: Send + Sync {
     /// The component for the nested `bails:id` `id`.
     fn get(&self, id: &str) -> Option<&dyn Component<S>>;
+
+    /// Whether all its components are of [deaf](Component::deaf) types (#842), which the `#[template]` macro tells.
+    /// The default, `false`, does not know.
+    fn all_deaf() -> bool
+    where
+        Self: Sized,
+    {
+        false
+    }
 }
 
 /// No children, for elements without nested ids.
@@ -283,6 +313,10 @@ impl<S> Children<S> for () {
     fn get(&self, id: &str) -> Option<&dyn Component<S>> {
         let _ = id;
         None
+    }
+
+    fn all_deaf() -> bool {
+        true
     }
 }
 
@@ -372,6 +406,14 @@ where
 {
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         render_template(self, T::markup(), None, markup, state, cx)
+    }
+
+    fn deaf() -> bool {
+        <T as Children<S>>::all_deaf()
+    }
+
+    fn is_deaf(&self) -> bool {
+        <T as Children<S>>::all_deaf()
     }
 
     fn child<'a>(&'a self, _markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
@@ -481,6 +523,14 @@ where
 
     fn row_presence(&self) -> Option<&dyn crate::hooks::RowPresence<S>> {
         self.inner.row_presence()
+    }
+
+    fn deaf() -> bool {
+        <T as Component<S>>::deaf()
+    }
+
+    fn is_deaf(&self) -> bool {
+        self.inner.is_deaf()
     }
 
     fn presence(&self, state: &S, presence: crate::hooks::Presence, cx: &mut crate::hooks::HookContext<'_>) {
@@ -606,6 +656,15 @@ impl<S> Component<S> for Box<dyn Component<S> + '_> {
 
     fn row_presence(&self) -> Option<&dyn crate::hooks::RowPresence<S>> {
         (**self).row_presence()
+    }
+
+    /// What it holds is known only when the tree is built: [`is_deaf`](Component::is_deaf) asks it.
+    fn deaf() -> bool {
+        false
+    }
+
+    fn is_deaf(&self) -> bool {
+        (**self).is_deaf()
     }
 
     fn presence(&self, state: &S, presence: crate::hooks::Presence, cx: &mut crate::hooks::HookContext<'_>) {
