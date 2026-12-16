@@ -740,6 +740,33 @@ could go too, should each version keep the paths it holds, which changes what a 
 Before is `9384ae6` (#843, whose hooks are those of `main` at `b782491`), after is #842 on `main`; two runs of 8
 seconds each, the averages above, each run in the [results](../bench/results/2026-12-15-842/summary.md).
 
+## Lists of rows that hear nothing are not walked (#842)
+
+After [Fewer walks for the presence hooks](#fewer-walks-for-the-presence-hooks-842), an event still walked the big
+page's tree twice, before it and after it, building each of its 2,000 rows and going through its 10,000 components,
+none of which hears its presence. Now a component tells whether neither it nor one below it hears
+(`Component::is_deaf`), and its type whether none of its values ever does (`Component::deaf`): the walks skip such a
+component and build nothing below it. A list asks the type of its rows, which it need not build to ask. Bails' labels,
+links and fields say they are deaf; the structs of `#[template]`, and the containers, lists, forms and data views, say
+so when all they hold do; so does a `Decorated` without presence hooks, whose type tells (one with them is a
+`Decorated<S, C, true>`). The big page's rows, three labels, one of them with `.with_markup_id()`, and a link, are
+deaf: an event walks none of them, and a page made builds them twice, to load and to render, not three times.
+
+`tests/hook_walks.rs` counts it: a list of 50 deaf rows builds them 100 times when made, and not once for a click that
+updates no row; rows in a box, whose type does not say, and rows that hear, 150 and 100, as before.
+
+| One user, memory store | CPU / req, before | CPU / req, after | Server p50, before | Server p50, after | Req/s, before | Req/s, after |
+|---|---:|---:|---:|---:|---:|---:|
+| A click on a row, 2,000 rows | 1.16 ms | 0.57 ms | 1.10 ms | 0.52 ms | 813 | 1,565 |
+| The page made, 2,000 rows | 8.68 ms | 8.36 ms | 8.41 ms | 8.06 ms | 105 | 109 |
+| A click on a row, 25 rows | 0.135 ms | 0.127 ms | 0.090 ms | 0.082 ms | 5,200 | 5,455 |
+
+A click on the big page still takes more than the 0.21 ms of #294: to run the loaders of the components it reaches
+(#769), the event goes down to its target through the list, which builds its 2,000 rows to find the one on the way.
+
+Before is `dc878aa` (#846, the first part of #842, on `main`), after is this part on it; two runs of 8 seconds each, the
+averages above, each run in the [results](../bench/results/2026-12-15-842-deaf/summary.md).
+
 ## What this part does not cover yet
 
 - A database: the data is in memory on both sides. With a real query in each request, the difference a user notices

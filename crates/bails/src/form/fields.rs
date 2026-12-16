@@ -244,6 +244,14 @@ where
     L: Lens<S, Target = T>,
     T: Convert,
 {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         expect_element(markup, &["input"], "a TextField")?;
         if self.input.localized {
@@ -340,6 +348,14 @@ where
     L: Lens<S, Target = T>,
     T: Convert,
 {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         expect_element(markup, &["textarea"], "a TextArea")?;
         let name = control_name(cx, markup)?;
@@ -432,6 +448,14 @@ where
     L: Lens<S, Target = T>,
     T: Convert,
 {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, _state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         expect_element(markup, &["input"], "a PasswordField")?;
         let kind = markup.element().and_then(|element| element.attribute("type"));
@@ -508,6 +532,14 @@ impl<S, L> Component<S> for CheckBox<L>
 where
     L: Lens<S, Target = bool>,
 {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         expect_element(markup, &["input"], "a CheckBox")?;
         let name = control_name(cx, markup)?;
@@ -672,6 +704,14 @@ where
     M: Model<S, Value = Vec<T>>,
     R: ChoiceRenderer<T>,
 {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         expect_element(markup, &["select"], "a DropDownChoice")?;
         let name = control_name(cx, markup)?;

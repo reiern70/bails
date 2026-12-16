@@ -67,6 +67,7 @@ impl<'b, B: Backing + ?Sized> BackingSuite<'b, B> {
         self.removal().await;
         self.limits().await;
         self.places().await;
+        self.listing().await;
         self.expiry().await;
     }
 
@@ -353,6 +354,71 @@ impl<'b, B: Backing + ?Sized> BackingSuite<'b, B> {
             Some(&b"long"[..]),
             "{CHECK}: cleaning up removed a version written for an hour"
         );
+    }
+
+    /// A backing that [lists the pages](Backing::lists_pages) of a session (#578) gives every version of the session
+    /// that did not expire, each with its page's spending under the stamp of its own write, a page's in the order they
+    /// were written; none of another session, nor of a session it keeps nothing of.
+    pub async fn listing(&self) {
+        const CHECK: &str = "listing";
+        if !self.backing.lists_pages() {
+            return;
+        }
+        let session = SessionId::generate();
+        let first = record(&session, 1, 1, Bytes::from_static(b"one"), 1);
+        let second = record(&session, 1, 2, Bytes::from_static(b"two"), 2);
+        let other = record(&session, 2, 7, Bytes::from_static(b"other"), 1);
+        let mut expired = record(&session, 3, 1, Bytes::from_static(b"old"), 1);
+        expired.expires = now_millis() - 1;
+        for written in [&first, &second, &other, &expired] {
+            self.write(CHECK, written.clone()).await;
+        }
+        self.write(
+            CHECK,
+            record(&SessionId::generate(), 1, 1, Bytes::from_static(b"else"), 1),
+        )
+        .await;
+
+        let mut pages = self.pages(CHECK, &session).await;
+        // The pages in any order, the versions of each in theirs.
+        pages.sort_by_key(|listed| listed.key.instance);
+        let listed: Vec<_> = pages
+            .iter()
+            .map(|listed| {
+                (
+                    listed.key.instance.0,
+                    listed.key.version,
+                    listed.state.clone(),
+                    listed.expires,
+                    listed.spending.clone(),
+                )
+            })
+            .collect();
+        let with_stamp = |stamp: u64| Spending { stamp, ..spending(2) };
+        assert_eq!(
+            listed,
+            [
+                (1, 1, first.state.clone(), first.expires, with_stamp(1)),
+                (1, 2, second.state.clone(), second.expires, with_stamp(2)),
+                (2, 7, other.state.clone(), other.expires, spending(1)),
+            ],
+            "{CHECK}: the versions of a session were not listed as they were written"
+        );
+        assert!(
+            pages.iter().all(|listed| listed.key.session == session),
+            "{CHECK}: a version was listed under another session"
+        );
+        assert!(
+            self.pages(CHECK, &SessionId::generate()).await.is_empty(),
+            "{CHECK}: a session kept nothing of had pages"
+        );
+    }
+
+    async fn pages(&self, check: &str, session: &SessionId) -> Vec<Record> {
+        self.backing
+            .pages(session)
+            .await
+            .unwrap_or_else(|error| panic!("{check}: listing a session's pages failed: {error}"))
     }
 
     async fn write(&self, check: &str, record: Record) {

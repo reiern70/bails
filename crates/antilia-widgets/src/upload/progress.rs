@@ -47,6 +47,14 @@ impl UploadProgressBar {
 }
 
 impl<S> Component<S> for UploadProgressBar {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, _state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         crate::input::expect_element(markup, &["div"], "an UploadProgressBar")?;
         if cx.markup_id(markup).is_none() {

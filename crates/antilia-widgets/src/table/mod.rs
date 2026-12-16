@@ -3588,6 +3588,14 @@ pub(crate) struct Via<'a, S> {
 }
 
 impl<S> Component<S> for Via<'_, S> {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         cx.render_child(self.id, self.inner, markup, state)
     }

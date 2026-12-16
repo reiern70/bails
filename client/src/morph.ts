@@ -1,10 +1,11 @@
 /*
  * Morphing: an element of the page becomes the HTML of an update while keeping the nodes that stay, so the focus, the
  * caret and what the user typed survive. Children are matched by their id, and otherwise by their place and tag. An
- * element with data-bails-widget is left alone while its version stays the same, and replaced whole when it changes.
+ * element with data-bails-widget is left alone while its version stays the same, and replaced whole when it changes;
+ * one with data-bails-replace="1" is replaced whole (#852).
  */
 
-import { WIDGET_ATTRIBUTE } from './protocol.ts';
+import { REPLACE_ATTRIBUTE, WIDGET_ATTRIBUTE } from './protocol.ts';
 
 /** What a morph tells the client, and what it asks it. */
 export interface MorphContext {
@@ -20,6 +21,12 @@ export interface MorphContext {
 
 const ELEMENT_NODE = 1;
 const HTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
+
+/** The elements whose `open` is the page's state as much as the server's markup (#856). */
+const OPENABLE = 'details, dialog';
+
+/** The `open` the server last wrote of each <details> and <dialog>. */
+const written = new WeakMap<Element, boolean>();
 
 /** The start of an update's HTML whose element is the page's <body>. */
 const BODY_START = /^\s*<body[\s/>]/i;
@@ -45,14 +52,79 @@ export function parse(html: string, id: string, document: Document): Element | n
 }
 
 /**
- * Makes an element of the page into another one, which is taken from where it is.
+ * Whether an update replaces its element whole instead of morphing it (#852): as the update's element says with
+ * data-bails-replace, `1` or `0`, else as the page does.
+ *
+ * @param next the update's element
+ * @param byDefault whether the page's updates replace
+ */
+export function replaces(next: Element, byDefault: boolean): boolean {
+	const value = next.getAttribute(REPLACE_ATTRIBUTE);
+	return value === '1' || (value !== '0' && byDefault);
+}
+
+/**
+ * Makes an element of the page into another one, which is taken from where it is: morphed, or replaced whole.
  *
  * @param target the element of the page
  * @param next what it becomes
  * @param cx the client
+ * @param whole whether `next` takes the place of `target` whole (#852)
  */
-export function morph(target: Element, next: Element, cx: MorphContext): void {
-	morphNode(target, next, cx);
+export function morph(target: Element, next: Element, cx: MorphContext, whole = false): void {
+	if (whole) {
+		replace(target, next, cx);
+	} else {
+		morphNode(target, next, cx);
+	}
+}
+
+/**
+ * Remembers the `open` the server wrote of the <details> and <dialog> in `root` that are not known yet: the page's
+ * markup, before the user opens one, or an element an update put in.
+ *
+ * @param root the page, or an element put into it
+ */
+export function remember(root: ParentNode): void {
+	const elements = Array.from(root.querySelectorAll(OPENABLE));
+	if (root instanceof Element && isOpenable(root)) {
+		elements.push(root);
+	}
+	for (const element of elements) {
+		if (!written.has(element)) {
+			written.set(element, element.hasAttribute('open'));
+		}
+	}
+}
+
+function isOpenable(element: Element): boolean {
+	return element.namespaceURI === HTML_NAMESPACE && (element.localName === 'details' || element.localName === 'dialog');
+}
+
+/**
+ * An update that writes the `open` the server last wrote leaves the element as the page has it; one that writes
+ * another opens or closes it. A dialog is opened with `show()` and closed with `close()`, so a modal one never stays
+ * modal and hidden.
+ */
+function morphOpen(element: Element, next: Element): void {
+	const open = next.hasAttribute('open');
+	const before = written.get(element);
+	written.set(element, open);
+	if (before === open || element.hasAttribute('open') === open) {
+		return;
+	}
+	if (element.localName === 'dialog') {
+		const dialog = element as HTMLDialogElement;
+		if (open) {
+			dialog.show();
+		} else {
+			dialog.close();
+		}
+	} else if (open) {
+		element.setAttribute('open', '');
+	} else {
+		element.removeAttribute('open');
+	}
 }
 
 function morphNode(from: ChildNode, to: ChildNode, cx: MorphContext): void {
@@ -68,7 +140,7 @@ function morphNode(from: ChildNode, to: ChildNode, cx: MorphContext): void {
 	}
 	const element = from as Element;
 	const next = to as Element;
-	if (!sameTag(element, next)) {
+	if (!sameTag(element, next) || next.getAttribute(REPLACE_ATTRIBUTE) === '1') {
 		replace(element, next, cx);
 		return;
 	}
@@ -84,7 +156,11 @@ function morphNode(from: ChildNode, to: ChildNode, cx: MorphContext): void {
 }
 
 function morphElement(from: Element, to: Element, cx: MorphContext): void {
-	syncAttributes(from, to);
+	const openable = isOpenable(from);
+	syncAttributes(from, to, openable);
+	if (openable) {
+		morphOpen(from, to);
+	}
 	const tag = from.namespaceURI === HTML_NAMESPACE ? from.localName : '';
 	if (tag === 'template') {
 		if (from.innerHTML !== to.innerHTML) {
@@ -104,15 +180,15 @@ function morphElement(from: Element, to: Element, cx: MorphContext): void {
 	}
 }
 
-function syncAttributes(from: Element, to: Element): void {
+function syncAttributes(from: Element, to: Element, openable: boolean): void {
 	for (const attribute of Array.from(from.attributes)) {
-		const keeps = isNonce(attribute) || holdsFocus(from, attribute);
+		const keeps = isNonce(attribute) || holdsFocus(from, attribute) || (openable && isOpen(attribute));
 		if (!keeps && !to.hasAttributeNS(attribute.namespaceURI, attribute.localName)) {
 			from.removeAttributeNS(attribute.namespaceURI, attribute.localName);
 		}
 	}
 	for (const attribute of Array.from(to.attributes)) {
-		if (!isNonce(attribute) && from.getAttributeNS(attribute.namespaceURI, attribute.localName) !== attribute.value) {
+		if (!isNonce(attribute) && !(openable && isOpen(attribute)) && from.getAttributeNS(attribute.namespaceURI, attribute.localName) !== attribute.value) {
 			// An attribute without a namespace by its name: one with a colon, as development's `bails:path`, is no
 			// prefix there, which `setAttributeNS` would refuse.
 			if (attribute.namespaceURI === null) {
@@ -122,6 +198,10 @@ function syncAttributes(from: Element, to: Element): void {
 			}
 		}
 	}
+}
+
+function isOpen(attribute: Attr): boolean {
+	return attribute.namespaceURI === null && attribute.localName === 'open';
 }
 
 /** Whether `attribute` is what lets a script's focus stay on `element` (#572), which an update that has none keeps. */
@@ -214,13 +294,14 @@ function morphChildren(from: Element, to: Element, cx: MorphContext): void {
 		if (match === null) {
 			from.insertBefore(next, cursor);
 			if (next.nodeType === ELEMENT_NODE) {
+				remember(next as Element);
 				cx.added(next as Element);
 			}
 		} else {
 			if (match === cursor) {
 				cursor = cursor.nextSibling;
 			} else {
-				from.insertBefore(match, cursor);
+				move(from, match, cursor);
 			}
 			morphNode(match, next, cx);
 		}
@@ -232,6 +313,22 @@ function morphChildren(from: Element, to: Element, cx: MorphContext): void {
 		cursor = cursor.nextSibling;
 		remove(gone, cx);
 	}
+}
+
+type Mover = { moveBefore?(node: Node, child: Node | null): void };
+
+/** Moves `node` before `child` with `moveBefore`, which keeps its frames, scroll, focus and animations, where it can. */
+function move(parent: Node, node: ChildNode, child: Node | null): void {
+	const mover = parent as Node & Mover;
+	if (typeof mover.moveBefore === 'function') {
+		try {
+			mover.moveBefore(node, child);
+			return;
+		} catch {
+			// moveBefore refuses some moves (a node from another document, or across a shadow root): insert it then.
+		}
+	}
+	parent.insertBefore(node, child);
 }
 
 function hasId(node: Node): boolean {
@@ -256,6 +353,7 @@ function replace(from: ChildNode, to: ChildNode, cx: MorphContext): void {
 	}
 	from.replaceWith(to);
 	if (to.nodeType === ELEMENT_NODE) {
+		remember(to as Element);
 		cx.added(to as Element);
 	}
 }

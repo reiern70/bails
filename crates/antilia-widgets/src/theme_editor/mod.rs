@@ -449,6 +449,14 @@ struct Probe<S> {
 }
 
 impl<S: Send + Sync> Component<S> for Probe<S> {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         if let Some(start) = self.theme.get(state).map(EditedTheme::start) {
             cx.append_attribute("class", &start.classes(), " ");
@@ -668,6 +676,14 @@ struct Typed<S, T: 'static> {
 }
 
 impl<S: Send + Sync, T: Send + Sync + 'static> Component<S> for Typed<S, T> {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         input::expect_element(markup, &["input"], "a theme editor's field")?;
         let name = input::control_name(cx, markup)?;
@@ -832,6 +848,14 @@ impl ChoiceRenderer<bool> for SchemeLabels {
 struct Message(Cow<'static, str>);
 
 impl<S> Component<S> for Message {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, _state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let text = cx.text(&self.0)?;
         cx.open_tag(markup);
@@ -849,6 +873,14 @@ struct Picker<S> {
 }
 
 impl<S: Send + Sync> Component<S> for Picker<S> {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         input::expect_element(markup, &["input"], "a theme editor's picker")?;
         let name = input::control_name(cx, markup)?;
@@ -926,6 +958,14 @@ struct Sheet<S> {
 }
 
 impl<S: Send + Sync> Component<S> for Sheet<S> {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         input::expect_element(markup, &["link"], "a theme editor's style sheet")?;
         let version = self.theme.get(state).map(EditedTheme::version).unwrap_or_default();
@@ -979,6 +1019,14 @@ struct Warnings<S> {
 }
 
 impl<S: Send + Sync> Component<S> for Warnings<S> {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let warnings = self.theme.get(state).map(EditedTheme::contrast).unwrap_or_default();
         let mut texts = Vec::with_capacity(warnings.len());
@@ -1175,6 +1223,14 @@ struct Download<S> {
 }
 
 impl<S: Send + Sync> Component<S> for Download<S> {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         input::expect_element(markup, &["a"], "a theme editor's download")?;
         let name = self

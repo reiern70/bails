@@ -1209,6 +1209,8 @@ fn level(
     let mut fields: Vec<(Ident, Ident)> = Vec::new();
     let mut ids: Vec<&str> = Vec::new();
     let mut bounds = Vec::new();
+    // Whether each of the level's components is of a deaf type (#842).
+    let mut deaf = Vec::new();
     let mut extra_generics = Vec::new();
     let mut module_items = Vec::new();
     if let Some(layout) = layout {
@@ -1216,6 +1218,7 @@ fn level(
         let key = layout.key;
         fields.push((format_ident!("layout"), generic.clone()));
         bounds.push(quote!(#generic: ::bails::Children<__S> + ::bails::markup::LayoutOf<#key>));
+        deaf.push(quote!(<#generic as ::bails::Children<__S>>::all_deaf()));
     }
     let own = usize::from(layout.is_some());
 
@@ -1276,6 +1279,7 @@ fn level(
         } else {
             bounds.push(quote!(#generic: ::bails::Component<__S>));
         }
+        deaf.push(quote!(<#generic as ::bails::Component<__S>>::deaf()));
         ids.push(&child.id);
         fields.push((field, generic));
     }
@@ -1310,6 +1314,10 @@ fn level(
         {
             fn get(&self, id: &str) -> ::core::option::Option<&dyn ::bails::Component<__S>> {
                 #body
+            }
+
+            fn all_deaf() -> bool {
+                true #(&& #deaf)*
             }
         }
     });

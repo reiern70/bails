@@ -313,7 +313,8 @@ the browser download without leaving the page (#179). The names are constants in
 - `updates` (array of `{ "id", "html" }`): in order, the element with markup id `id` becomes `html`, its new outer
   HTML with the same id. The client morphs the element into it, keeping the focus, the caret and typed input where the
   element stays. An id that is not in the page is skipped. Elements are matched by their `id`, and otherwise by their
-  place and tag; the `data-bails-widget` elements as the markup says.
+  place and tag; the `data-bails-widget` elements as the markup says. [How an Ajax answer updates the
+  page](updates.md) says what an update keeps and what it does not, and how it compares with Wicket's replacement.
 - `focus` (string): the markup id of the element to focus once the updates are applied.
 - `append` (array of `{ "name", "args" }`): once the updates are applied, in order, call the functions the application
   registered with the client under these names, with these arguments (`args` may be missing: no arguments). The server

@@ -46,6 +46,14 @@ where
     M: Model<S, Value = String>,
     Z: HtmlSanitizer,
 {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let holds = markup
             .element()

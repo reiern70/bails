@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
-import { morph, parse, type MorphContext } from '../src/morph.ts';
+import { morph, parse, remember, replaces, type MorphContext } from '../src/morph.ts';
 
 /** A morph context that records what it is told, and keeps the controls in `kept`. */
 function context(kept: Element[] = []) {
@@ -153,6 +153,52 @@ describe('morph', () => {
 		expect(log).toEqual(['removing #b in', 'added #d']);
 	});
 
+	describe('with moveBefore', () => {
+		const original = Object.getOwnPropertyDescriptor(Element.prototype, 'moveBefore');
+		let moves: string[];
+
+		beforeEach(() => {
+			moves = [];
+			Object.defineProperty(Element.prototype, 'moveBefore', {
+				configurable: true,
+				value(this: Element, node: Element, child: Node | null) {
+					if (node.id === 'refused') throw new DOMException('refused', 'HierarchyRequestError');
+					moves.push(node.id);
+					this.insertBefore(node, child);
+				}
+			});
+		});
+
+		afterEach(() => {
+			if (original) Object.defineProperty(Element.prototype, 'moveBefore', original);
+			else delete (Element.prototype as { moveBefore?: unknown }).moveBefore;
+		});
+
+		test('moves the children with ids with it', () => {
+			const { cx } = context();
+			document.body.innerHTML = '<ul id="l"><li id="a">a</li><li id="b">b</li><li id="c">c</li></ul>';
+			const list = document.getElementById('l')!;
+			const [a, b, c] = Array.from(list.children);
+
+			morph(list, parse('<ul id="l"><li id="c">c</li><li id="a">a</li><li id="b">b</li></ul>', 'l', document)!, cx);
+
+			expect(moves).toEqual(['c']);
+			expect(Array.from(list.children)).toEqual([c, a, b]);
+		});
+
+		test('inserts a child it refuses to move', () => {
+			const { cx } = context();
+			document.body.innerHTML = '<ul id="l"><li id="a">a</li><li id="refused">r</li></ul>';
+			const list = document.getElementById('l')!;
+			const [a, refused] = Array.from(list.children);
+
+			morph(list, parse('<ul id="l"><li id="refused">r</li><li id="a">a</li></ul>', 'l', document)!, cx);
+
+			expect(moves).toEqual([]);
+			expect(Array.from(list.children)).toEqual([refused, a]);
+		});
+	});
+
 	test('does not let a child that goes away stand in the way of those after it', () => {
 		const { cx } = context();
 		document.body.innerHTML = '<div id="d"><p id="gone">x</p><span>keep</span></div>';
@@ -188,6 +234,109 @@ describe('morph', () => {
 
 		expect(after.outerHTML).toBe('<p id="bails-x">x</p>');
 		expect(log).toEqual(['removing #bails-x in', 'added #bails-x']);
+	});
+});
+
+describe('open', () => {
+	/** What the page did to its dialogs: jsdom has no show() nor close(), which set `open` as a browser's do. */
+	let calls: string[] = [];
+
+	beforeEach(() => {
+		calls = [];
+		const prototype = window.HTMLElement.prototype as unknown as Record<string, unknown>;
+		prototype.show = function (this: HTMLElement) {
+			calls.push(`show #${this.id}`);
+			this.setAttribute('open', '');
+		};
+		prototype.close = function (this: HTMLElement) {
+			calls.push(`close #${this.id}`);
+			this.removeAttribute('open');
+		};
+	});
+
+	afterEach(() => {
+		const prototype = window.HTMLElement.prototype as unknown as Record<string, unknown>;
+		delete prototype.show;
+		delete prototype.close;
+	});
+
+	/** Puts `html` into the page, as it loads. */
+	function load(html: string): void {
+		document.body.innerHTML = html;
+		remember(document);
+	}
+
+	function to(html: string): void {
+		const { cx } = context();
+		morph(document.getElementById('t')!, parse(html, 't', document)!, cx);
+	}
+
+	test('a <details> the user opened stays open through an update that writes it closed as before', () => {
+		load('<div id="t"><details id="d"><summary>s</summary>a</details></div>');
+		const details = document.getElementById('d') as HTMLDetailsElement;
+		details.open = true;
+
+		to('<div id="t"><details id="d" class="c"><summary>s</summary>b</details></div>');
+
+		expect(details.open).toBe(true);
+		expect(details.className).toBe('c');
+		expect(details.textContent).toBe('sb');
+	});
+
+	test('a <details> closes when the server writes it closed after it wrote it open, and opens the other way', () => {
+		load('<div id="t"><details id="d" open></details></div>');
+		const details = document.getElementById('d') as HTMLDetailsElement;
+
+		to('<div id="t"><details id="d"></details></div>');
+		expect(details.open).toBe(false);
+
+		details.open = true;
+		to('<div id="t"><details id="d"></details></div>');
+		expect(details.open).toBe(true);
+
+		details.open = false;
+		to('<div id="t"><details id="d" open></details></div>');
+		expect(details.open).toBe(true);
+	});
+
+	test('a dialog a script opened stays open through an update that writes it closed as before', () => {
+		load('<div id="t"><dialog id="d"></dialog></div>');
+		const dialog = document.getElementById('d')!;
+		dialog.setAttribute('open', '');
+
+		to('<div id="t"><dialog id="d"><p>b</p></dialog></div>');
+
+		expect(dialog.hasAttribute('open')).toBe(true);
+		expect(calls).toEqual([]);
+	});
+
+	test('a dialog is opened with show() and closed with close(), never by its attribute alone', () => {
+		load('<div id="t"><dialog id="d"></dialog></div>');
+
+		to('<div id="t"><dialog id="d" open></dialog></div>');
+		to('<div id="t"><dialog id="d"></dialog></div>');
+
+		expect(calls).toEqual(['show #d', 'close #d']);
+		expect(document.getElementById('d')!.hasAttribute('open')).toBe(false);
+	});
+
+	test('an element an update puts in is remembered as the update wrote it', () => {
+		load('<div id="t"></div>');
+
+		to('<div id="t"><details id="d"></details></div>');
+		const details = document.getElementById('d') as HTMLDetailsElement;
+		details.open = true;
+		to('<div id="t"><details id="d"></details></div>');
+
+		expect(details.open).toBe(true);
+	});
+
+	test('an element the client does not know follows the update', () => {
+		document.body.innerHTML = '<div id="t"><details id="d" open></details></div>';
+
+		to('<div id="t"><details id="d"></details></div>');
+
+		expect((document.getElementById('d') as HTMLDetailsElement).open).toBe(false);
 	});
 });
 
@@ -304,5 +453,41 @@ describe('form controls', () => {
 
 		expect(editor.textContent).toBe('typed');
 		expect(editor.className).toBe('x');
+	});
+});
+
+describe('replacing whole (#852)', () => {
+	test('an element is replaced whole when asked, and the page and the widgets in it hear of both', () => {
+		document.body.innerHTML = '<div id="d"><input id="i" value="typed"><table id="w" data-bails-widget="1"></table></div>';
+		const target = document.getElementById('d')!;
+		const { cx, log } = context();
+
+		morph(target, parse('<div id="d"><input id="i" value="x"><table id="w" data-bails-widget="1"></table></div>', 'd', document)!, cx, true);
+
+		expect(document.getElementById('d')).not.toBe(target);
+		expect((document.getElementById('i') as HTMLInputElement).value).toBe('x');
+		expect(log).toEqual(['removing #d in', 'added #d']);
+	});
+
+	test('a child that asks to be replaced is replaced whole inside a morph', () => {
+		document.body.innerHTML = '<div id="d"><p id="p" class="scripted">a</p><span id="s">b</span></div>';
+		const paragraph = document.getElementById('p');
+		const span = document.getElementById('s');
+		const { cx, log } = context();
+
+		morph(document.getElementById('d')!, parse('<div id="d"><p id="p" data-bails-replace="1">a</p><span id="s">c</span></div>', 'd', document)!, cx);
+
+		expect(document.getElementById('p')).not.toBe(paragraph);
+		expect(document.getElementById('p')!.className).toBe('');
+		expect(document.getElementById('s')).toBe(span);
+		expect(log).toEqual(['removing #p in', 'added #p']);
+	});
+
+	test('the element chooses, else the page', () => {
+		const element = (attribute: string) => parse(`<div id="d"${attribute}></div>`, 'd', document)!;
+		expect(replaces(element(''), false)).toBe(false);
+		expect(replaces(element(''), true)).toBe(true);
+		expect(replaces(element(' data-bails-replace="1"'), false)).toBe(true);
+		expect(replaces(element(' data-bails-replace="0"'), true)).toBe(false);
 	});
 });

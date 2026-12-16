@@ -1494,6 +1494,10 @@ fn pixels(cx: &mut RenderContext<'_>, name: &'static str, value: Option<u32>) {
 }
 
 impl<S> Component<S> for Slot<'_, S> {
+    fn is_deaf(&self) -> bool {
+        self.placed.content.component().is_deaf()
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let Placed {
             key,
@@ -1719,6 +1723,14 @@ where
     L: Lens<S, Target = DesktopState>,
     C: Children<S>,
 {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let desktop = self.desktop;
         let _ = cx.markup_id(markup);

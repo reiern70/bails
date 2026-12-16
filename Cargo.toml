@@ -28,6 +28,7 @@ site-bar = { path = "examples/site-bar" }
 # configuration with actix-service (#746).
 actix-http = { version = "3", default-features = false, features = ["ws"] }
 actix-service = "2"
+actix-tls = { version = "3", default-features = false }
 actix-web = { version = "4", default-features = false }
 actix-ws = "0.4"
 # The Poem adapter (#680), with Poem's WebSockets.
@@ -41,7 +42,7 @@ salvo_core = { version = "0.85", default-features = false }
 salvo-compression = { version = "0.85", default-features = false }
 axum = "0.8"
 # The Rocket adapter (#682).
-rocket = { version = "0.5", default-features = false }
+rocket = { version = "=0.6.0-rc.1", default-features = false }
 # A sanitizer of the rich text on another library, chosen by a feature of antilia-widgets (#422).
 ammonia = "4"
 base64 = "0.23"

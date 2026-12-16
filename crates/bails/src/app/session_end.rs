@@ -217,8 +217,8 @@ impl Inner {
         let (mut session, opened) = self.sessions.open(&parts.headers).await;
         if let Some((id, end)) = session.take_found_ended() {
             self.tell_ended(&id, end, Some(&parts.extensions));
-            if let Err(error) = self.store.remove_session(&id).await {
-                tracing::warn!("the states of the pages of a session that ended were not removed: {error}");
+            if let Err(error) = self.sessions.let_go(self.store.as_ref(), &id).await {
+                tracing::warn!("the states of the pages of a session that ended were not let go: {error}");
             }
         }
         if let Err(error) = opened {

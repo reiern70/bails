@@ -441,6 +441,14 @@ where
     S: Send + Sync,
     F: Component<S> + FileControl,
 {
+    fn deaf() -> bool {
+        <F as Component<S>>::deaf()
+    }
+
+    fn is_deaf(&self) -> bool {
+        self.field.is_deaf()
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         crate::input::expect_element(markup, &["input"], "a FilePicker")?;
         let id = cx

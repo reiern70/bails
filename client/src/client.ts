@@ -8,7 +8,7 @@ import { fetchDownload, type Outcome } from './download.ts';
 import { SessionWatch } from './expiry.ts';
 import { readWarning } from './warning.ts';
 import { LazyPanels } from './lazy.ts';
-import { morph, parse } from './morph.ts';
+import { morph, parse, remember, replaces } from './morph.ts';
 import {
 	AJAX_ATTRIBUTE,
 	PAGE_SUBMIT_ATTRIBUTE,
@@ -50,6 +50,7 @@ import {
 	TAB_FIELD,
 	TAB_STATE_META,
 	VEIL_META,
+	REPLACE_META,
 	VEILS_LIMIT,
 	TEXT_FIELD,
 	TIMER_ATTRIBUTE,
@@ -567,6 +568,7 @@ export class Client {
 		const load = (): void => {
 			if (!loaded) {
 				loaded = true;
+				remember(this.#document);
 				this.#whenChecked(() => {
 					this.#pageCalls();
 					this.#subscribe();
@@ -2136,11 +2138,17 @@ export class Client {
 			return;
 		}
 		const added: Element[] = [];
-		morph(target, next, {
-			removing: (element) => this.#publish(Topic.DOM_NODE_REMOVING, element),
-			added: (element) => added.push(element),
-			keeps: (control) => this.#keeps(control, since, submitted)
-		});
+		const whole = replaces(next, meta(this.#document, REPLACE_META) === '1');
+		morph(
+			target,
+			next,
+			{
+				removing: (element) => this.#publish(Topic.DOM_NODE_REMOVING, element),
+				added: (element) => added.push(element),
+				keeps: (control) => this.#keeps(control, since, submitted)
+			},
+			whole
+		);
 		for (const element of added) {
 			if (element.isConnected) {
 				this.#publish(Topic.DOM_NODE_ADDED, element);
@@ -2158,17 +2166,22 @@ export class Client {
 		}
 		const before = typeof place?.before === 'string' ? this.#document.getElementById(place.before) : null;
 		into.insertBefore(next, before?.parentElement === into ? before : null);
+		remember(next);
 		this.#publish(Topic.DOM_NODE_ADDED, next);
 	}
 
 	/**
 	 * A control keeps its value while the user types into it, or when they changed it after the request went; a
-	 * password, which the server never writes back (#495), until the answer of a submit.
+	 * password, which the server never writes back (#495), until the answer of a submit. A radio button keeps its
+	 * checkedness when the user changed any button of its group (#858).
 	 */
 	#keeps(control: Element, since: number, submitted: boolean): boolean {
 		const typing = control === this.#document.activeElement && isTyped(control);
-		const secret = !submitted && control.localName === 'input' && (control as HTMLInputElement).type === 'password';
-		return typing || secret || (this.#edits.get(control) ?? 0) > since;
+		const input = control as HTMLInputElement;
+		const secret = !submitted && control.localName === 'input' && input.type === 'password';
+		const changed = (element: Element): boolean => (this.#edits.get(element) ?? 0) > since;
+		const radio = control.localName === 'input' && input.type === 'radio';
+		return typing || secret || changed(control) || (radio && groupOf(input).some(changed));
 	}
 
 	/**
@@ -2906,6 +2919,12 @@ function list<T>(value: unknown): T[] {
 	return Array.isArray(value) ? (value as T[]) : [];
 }
 
+/** Whether a field that took another's place is of its kind, whose caret it can take. */
+function ofKind(was: Element, now: Element): boolean {
+	const type = (element: Element) => (element as HTMLInputElement).type;
+	return was === now || (was.localName === now.localName && type(was) === type(now));
+}
+
 function saveFocus(document: Document): Focus | null {
 	const element = document.activeElement;
 	if (!element || element === document.body || element === document.documentElement) {
@@ -2923,7 +2942,10 @@ function saveFocus(document: Document): Focus | null {
 	return { element, start, end };
 }
 
-/** Gives the focus back to the element that had it, or to the one that took its place, with its caret. */
+/**
+ * Gives the focus back to the element that had it, or to the one with its id that took its place, with its caret where
+ * that is a field of the same kind (#852).
+ */
 function restoreFocus(document: Document, focus: Focus | null): void {
 	if (!focus) {
 		return;
@@ -2937,9 +2959,10 @@ function restoreFocus(document: Document, focus: Focus | null): void {
 		return;
 	}
 	(element as HTMLElement).focus({ preventScroll: true });
-	if (focus.start !== null && focus.end !== null && document.activeElement === element) {
+	const caret = focus.start !== null && focus.end !== null && ofKind(focus.element, element);
+	if (caret && document.activeElement === element) {
 		try {
-			(element as HTMLInputElement).setSelectionRange(focus.start, focus.end);
+			(element as HTMLInputElement).setSelectionRange(focus.start as number, focus.end as number);
 		} catch {
 			// The control has no caret.
 		}

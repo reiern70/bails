@@ -233,15 +233,59 @@ fn walk<S>(
             return Ok(());
         }
     }
-    component.for_each_child(markup, state, &mut |id, child| {
+    if !within && reach(component, markup, state, path, focus, loads)? {
+        return Ok(());
+    }
+    crate::configure::asking(markup, path.as_str(), || {
+        component.for_each_child(markup, state, &mut |id, child| {
+            if !crate::component::shown(component, path.as_str(), markup, child.markup(), state) {
+                return Ok(());
+            }
+            let path = path
+                .child(id)
+                .map_err(|error| Error::new(ErrorKind::Internal, format!("below `{path}`: {error}")))?;
+            walk(child.component(), child.markup(), state, &path, focus, loads)
+        })
+    })
+}
+
+/// Walks from `component`, on the way to the targets of `focus`, down to each with [`Component::child`], which builds
+/// only the components on the way (#851): a list builds the target's row, not all its rows. Whether it could; when
+/// `component` answers no child for an id, its children are walked one by one, as before.
+fn reach<S>(
+    component: &dyn Component<S>,
+    markup: &Markup,
+    state: &S,
+    path: &ComponentPath,
+    focus: Focus<'_>,
+    loads: &mut Loads<'_>,
+) -> Result<bool> {
+    let mut ids: Vec<&str> = Vec::new();
+    for target in focus.targets() {
+        if let Some(id) = target.segments().nth(path.depth())
+            && target.is_within(path)
+            && !ids.contains(&id)
+        {
+            ids.push(id);
+        }
+    }
+    let mut children = Vec::with_capacity(ids.len());
+    for id in ids {
+        match crate::configure::asking(markup, path.as_str(), || component.child(markup, state, id)) {
+            Some(child) => children.push((id, child)),
+            None => return Ok(false),
+        }
+    }
+    for (id, child) in children {
         if !crate::component::shown(component, path.as_str(), markup, child.markup(), state) {
-            return Ok(());
+            continue;
         }
         let path = path
             .child(id)
             .map_err(|error| Error::new(ErrorKind::Internal, format!("below `{path}`: {error}")))?;
-        walk(child.component(), child.markup(), state, &path, focus, loads)
-    })
+        walk(child.component(), child.markup(), state, &path, focus, loads)?;
+    }
+    Ok(true)
 }
 
 #[cfg(test)]

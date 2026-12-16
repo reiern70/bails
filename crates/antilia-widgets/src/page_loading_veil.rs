@@ -15,6 +15,14 @@ pub const NO_SCRIPT_MEDIA: &str = "(scripting: none)";
 pub struct PageLoadingVeil;
 
 impl<S> Component<S> for PageLoadingVeil {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, _markup: &Markup, _state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         cx.append_html_attribute("class", CSS_CLASS, " ")
     }

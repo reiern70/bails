@@ -427,6 +427,14 @@ impl<S, D, C: Component<S>> Component<Loaded<S, D>> for InState<C> {
             .map(|_| self as &dyn crate::hooks::RowPresence<Loaded<S, D>>)
     }
 
+    fn deaf() -> bool {
+        C::deaf()
+    }
+
+    fn is_deaf(&self) -> bool {
+        self.0.is_deaf()
+    }
+
     fn presence(&self, page: &Loaded<S, D>, presence: crate::hooks::Presence, cx: &mut crate::hooks::HookContext<'_>) {
         self.0.presence(&page.state, presence, cx);
     }
@@ -623,6 +631,10 @@ impl<S> Component<S> for Held<'_, S> {
 
     fn row_presence(&self) -> Option<&dyn crate::hooks::RowPresence<S>> {
         self.0.component().row_presence()
+    }
+
+    fn is_deaf(&self) -> bool {
+        self.0.component().is_deaf()
     }
 
     fn presence(&self, state: &S, presence: crate::hooks::Presence, cx: &mut crate::hooks::HookContext<'_>) {

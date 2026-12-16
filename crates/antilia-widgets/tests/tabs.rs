@@ -134,7 +134,8 @@ impl Page for ConfiguredPage {
                 })
                 .on_configure(visited),
                 billing: Container::new(settings_view::tabs::Billing {
-                    plan: Label::new(|settings: &Settings| settings.plan.clone()),
+                    plan: Label::new(|settings: &Settings| settings.plan.clone())
+                        .on("click", |_: &mut Settings, cx| cx.add("tabs:billing")),
                     upgrade: Link::new(|settings: &mut Settings, _| settings.visits += 1),
                 }),
                 history: Container::new(settings_view::tabs::History {
@@ -881,6 +882,21 @@ async fn the_tabs_list_and_choose_only_the_tabs_their_configure_steps_show() {
     tester.assert_status(StatusCode::OK);
     tester.reload().await;
     assert_eq!(chosen(&tester, "tabs"), "history");
+}
+
+#[tokio::test]
+async fn a_panel_updated_alone_is_chosen_as_the_tabs_configure_steps_choose_it() {
+    let mut tester = configured().await;
+    assert_eq!(attribute(&tester, "tabs:billing", "hidden"), None);
+
+    tester.fire("tabs:billing:plan", "click").await;
+
+    tester.assert_status(StatusCode::OK).assert_updated("tabs:billing");
+    assert_eq!(
+        attribute(&tester, "tabs:billing", "hidden"),
+        None,
+        "the first tab shown, not the hidden first one, is chosen (#818)"
+    );
 }
 
 #[tokio::test]

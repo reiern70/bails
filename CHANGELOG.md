@@ -58,6 +58,12 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   once, from the root down. `provide` must be pure, from the state alone; the values live for one render and are never
   stored, and a page whose components give nothing allocates nothing for them. Components that wrap another forward
   it, as `Decorated` does.
+- **A component's path where it is asked for its children** (#818): `bails::configure::path_of(markup)` gives the
+  path of the component the framework asks in `Component::child` and `Component::for_each_child`, on every walk it
+  makes (renders, events, resources, forms, Ajax updates, announcements, loads, hooks), so a widget reads its children's
+  configure answers there with `bails::configure::of`, at the paths they have below it. The tabs so choose a panel
+  updated alone as they choose it when they render: the first tab their panels' configure steps show, when the state
+  names none.
 - **Values given to the handlers inside** (#230): `EventContext::given::<T>()` and `ResourceContext::given::<T>()` read
   what the components around a handler's component give, and the component itself, as `RenderContext::given` does:
   the dispatch asks each component on its way down, once, from the root down, and never one the request may not reach.
@@ -113,9 +119,18 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   save; with one lock, on 8 cores, half the takes found it held (#821). A session's pages are all in one part, so the
   limits of a session and of a tab hold exactly; the limit of all pages holds within each part, whose least recently
   used pages go first.
+- **Presence hooks paid for where they are heard** (#842): an event walks the page's tree for the components that hear
+  their presence (`ComponentExt::on_initialize`, `on_remove`, `on_readded`, `Component::presence`) and their rows'
+  once before it and once after it, and a page made once. The walks skip a component that says neither it nor one
+  below it hears (`Component::is_deaf`), and a list whose rows' type says none of its values ever does
+  (`Component::deaf`) builds none of its rows for them: Bails' labels, links and fields, the structs of `#[template]`,
+  containers, lists, forms and data views that hold only such, and a `Decorated` without presence hooks are deaf; a
+  component of a type of one's own is walked unless its type says so. A click on a row of a page of 2,000 rows takes
+  0.57 ms of CPU, against 3.20 ms when each event walked the tree four times.
 - **Ajax** (#10, #18, #152): handlers name the components to re-render; behaviors on any event; calls of the page's
   own scripts; the application's listeners of every Ajax answer; a small client with a request queue, DOM morphing
-  that keeps focus and input, and a veil, which publishes the moments of every call, the elements an update adds and
+  that keeps focus and input (`docs/updates.md` says what an update keeps and what it does not, compared with
+  Wicket's replacement, #840), and a veil, which publishes the moments of every call, the elements an update adds and
   takes out, and the page's connection as topics with Wicket's names (`Bails.Event.subscribe`), and runs the Ajax call
   listeners an element names (`.ajax_call_listener(…)`, `Bails.ajaxCallListener`). Links and forms work without it
   (#131); a link's URL is written once, in its `href`, from which the client takes its event's (#140). A page writes a
@@ -402,6 +417,15 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   `<prefix>:{sessions}:expiries`; the sealed store cannot tell. A save of a session's id whose record expired, as when
   a browser brings back the cookie of a session that ended, tells of the session that ended. `bails-test`'s session
   store suite checks it.
+- **Resumable pages** (#578): with `AppBuilder::resumable_pages(ttl)`, off by default, a session that ended on its
+  own leaves its pages set aside for `ttl` for the user a login named with `EventContext::renew_session_for(user)`
+  (or `ResourceContext::renew_session_for`), and that user's next login moves them to its new session, under the URLs
+  they had; another user's login finds none, and a logout removes them as always. `StateStore::set_aside` and
+  `StateStore::claim` do it, with `StateStore::sets_aside`: in `MemoryStore`, and in a `BackedStore` whose `Backing`
+  lists a session's pages (`Backing::lists_pages`, `Backing::pages`), as the disk, session-file, SQL and Redis
+  backings do. The sweep of the sessions runs for it, and a version of a page is kept at least the idle timeout and
+  two sweeps. `bails_test::stores::StoreSuite::set_aside_pages` and `bails_test::backings::BackingSuite::listing`
+  check a store and a backing.
 - **Component listeners** (#181): `ComponentListener`s, added with `AppBuilder::component_listener`, hear each
   visible component start and finish rendering (`render_started`, `render_finished`), in a page and in an Ajax answer,
   with a `ComponentInfo`: its path, its type (`Component::type_name`, new, which wrappers forward) and the mode. Their
@@ -947,6 +971,10 @@ Changes to interfaces that were on `main` before this release, for applications 
   comment ends with `-->`. `bails_template::template::read_with` and `layouts::Read::new` take `Settings`, the white
   space and the comments, and `Read::settings` holds what `Read::whitespace` held.
 
+- `ComponentExt::on_initialize`, `on_remove` and `on_readded`, and the methods of `Decorated` of the same names, give a
+  `Decorated<S, C, true>` (#842): its type says it holds presence hooks, so a list whose rows hold none is not walked
+  for them. `Decorated<S, C>` is one without; code that names the type of one with hooks writes `true`.
+
 - A file named as minified next to an asset's, `cart.min.js` beside `cart.js` or `look.min.css` beside `look.css`,
   is compiled in as the asset's minified form (#323), and served in its place in `Mode::Production`: an application
   whose tree holds such files serves them from now on. They are the application's to keep in step with their sources,
@@ -962,6 +990,11 @@ Changes to interfaces that were on `main` before this release, for applications 
   session ends (#297).
 - The tokens Bails gives the pages, as the download tickets, have no formats of their own yet, though servers of two
   versions read them in a rolling deploy (#281).
+- Morphing moves an element with `insertBefore`, so a moved iframe loads again and a moved box scrolls to the top
+  (#855); an update takes the `open` of a `<details>` the user opened and of a modal `<dialog>` (#856); rows without
+  ids, such as a `ListView`'s, are matched by their place (#857); a radio button the user chose while the answer was on
+  its way gives way to the update's (#858); and a focused field keeps its text against the answer of its own submit
+  (#859). `docs/updates.md` lists them.
 - Renders of one page that two servers make in the same millisecond share an id with a chance of 1 in 2²⁰ for each
   pair: the second's event is taken for a double submit of the first, and goes to what the first's made (#390).
 

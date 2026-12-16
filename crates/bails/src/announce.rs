@@ -569,8 +569,7 @@ fn find<S, R>(
     match rest.split_first() {
         None => Some(f(component, markup)),
         Some((id, rest)) => {
-            let child = component
-                .child(markup, state, id)
+            let child = crate::configure::asking(markup, here, || component.child(markup, state, id))
                 .filter(|child| shown(component, here, markup, child.markup(), state))?;
             find(child.component(), child.markup(), state, path, rest, f)
         }
@@ -601,23 +600,25 @@ fn walk<S>(
     if hears && order == Order::OuterFirst {
         found.push(Hearer::Component(path.clone()));
     }
-    component.for_each_child(markup, state, &mut |id, child| {
-        if !shown(component, path.as_str(), markup, child.markup(), state) {
-            return Ok(());
-        }
-        let path = path
-            .child(id)
-            .map_err(|error| Error::new(ErrorKind::Internal, format!("below `{path}`: {error}")))?;
-        walk(
-            child.component(),
-            child.markup(),
-            state,
-            &path,
-            payload,
-            order,
-            true,
-            found,
-        )
+    crate::configure::asking(markup, path.as_str(), || {
+        component.for_each_child(markup, state, &mut |id, child| {
+            if !shown(component, path.as_str(), markup, child.markup(), state) {
+                return Ok(());
+            }
+            let path = path
+                .child(id)
+                .map_err(|error| Error::new(ErrorKind::Internal, format!("below `{path}`: {error}")))?;
+            walk(
+                child.component(),
+                child.markup(),
+                state,
+                &path,
+                payload,
+                order,
+                true,
+                found,
+            )
+        })
     })?;
     if hears && order == Order::InnerFirst {
         found.push(Hearer::Component(path.clone()));
@@ -704,8 +705,7 @@ fn reach<S>(
             },
         ),
         Some((id, rest)) => {
-            let Some(child) = component
-                .child(markup, state, id)
+            let Some(child) = crate::configure::asking(markup, here, || component.child(markup, state, id))
                 .filter(|child| shown(component, here, markup, child.markup(), state))
             else {
                 return Ok(());

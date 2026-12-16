@@ -266,6 +266,14 @@ where
     L: Lens<S>,
     L::Target: AsTableState,
 {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         if let Some((shared, row, number)) = self.rendered {
             return self.list.write_entry(Some(markup), shared, row, number, cx);
