@@ -5,7 +5,7 @@ use std::fmt;
 
 use bails::data::Identifiable;
 use bails_sqlx::Sqlite;
-use bails_sqlx::records::{SqlCrud, Table, TableRecord, Values};
+use bails_sqlx::records::{Filtered, SqlCrud, Table, TableRecord, Values};
 use bails_sqlx::sqlx::sqlite::{SqlitePool, SqlitePoolOptions, SqliteRow};
 use bails_sqlx::sqlx::{self, FromRow, Row};
 use chrono::NaiveDate;
@@ -290,6 +290,10 @@ pub fn products(pool: SqlitePool) -> Products {
         .sort("price", "price_cents")
         .sort("category", "category")
         .sort("added", "added")
-        .sort("warehouse", "warehouse_name");
+        .sort("warehouse", "warehouse_name")
+        .filter("name", "name", Filtered::Text)
+        .filter("category", "category", Filtered::Values)
+        .filter("added", "added", Filtered::Date)
+        .filter("warehouse", "warehouse_id", Filtered::Reference);
     SqlCrud::new(pool, table)
 }

@@ -194,6 +194,41 @@ async fn the_search_finds_products_by_name_and_by_category() {
 }
 
 #[tokio::test]
+async fn the_filters_keep_the_products_of_a_category_added_between_two_days() {
+    let (mut tester, _pool) = shop().await;
+
+    tester
+        .form("tabs:products:crud:filters:form")
+        .select_many("fields:category:choices", &["Garden", "Toys"])
+        .fill("fields:added:from", "2026-02-01")
+        .fill("fields:added:to", "2026-03-31")
+        .submit_with("apply")
+        .await;
+
+    let expected: Vec<i64> = (1..=40)
+        .filter(|&id| {
+            let (_, category, _, added) = CATALOGUE[usize::try_from(id - 1).unwrap()];
+            matches!(category.name(), "Garden" | "Toys") && ("2026-02-01"..="2026-03-31").contains(&added)
+        })
+        .collect();
+    assert!(!expected.is_empty());
+    assert_eq!(keys(&tester), expected);
+
+    tester
+        .form("tabs:products:crud:filters:form")
+        .fill("fields:name:value", "kite")
+        .submit_with("apply")
+        .await;
+    assert_eq!(keys(&tester), [8]);
+
+    tester
+        .form("tabs:products:crud:filters:form")
+        .submit_with("clear")
+        .await;
+    assert_eq!(keys(&tester), (1..=10).collect::<Vec<_>>());
+}
+
+#[tokio::test]
 async fn the_table_sorts_by_price_and_by_date_and_pages() {
     let (mut tester, _pool) = shop().await;
 

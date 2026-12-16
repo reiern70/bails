@@ -331,6 +331,13 @@ antilia-wizard-steps = Steps
 # The search of the toolbar, its field's label for screen readers and its button, and the button of a new record.
 antilia-crud-search-label = Search
 antilia-crud-search = Search
+antilia-crud-filter = Filter
+antilia-crud-filter-clear = Clear
+antilia-crud-filter-from = From
+antilia-crud-filter-to = To
+antilia-crud-filter-any = Any
+antilia-crud-filter-yes = Yes
+antilia-crud-filter-no = No
 antilia-crud-new = New
 # The column of the rows' actions, and the actions.
 antilia-crud-actions = Actions

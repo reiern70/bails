@@ -61,3 +61,38 @@
 .antilia-crud-search-caption {
 	white-space: nowrap;
 }
+
+.antilia-crud-filters-form {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	gap: 0.5em 1em;
+	margin: 0 0 0.75em;
+}
+
+.antilia-crud-filters-fields {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	gap: 0.5em 1em;
+}
+
+.antilia-crud-filter {
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+.antilia-crud-filter-caption {
+	font-weight: 600;
+	padding: 0;
+}
+
+.antilia-crud-filter-bound {
+	white-space: nowrap;
+}
+
+.antilia-crud-filter-values label {
+	margin-right: 0.5em;
+	white-space: nowrap;
+}
