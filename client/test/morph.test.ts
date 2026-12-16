@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
-import { morph, parse, replaces, type MorphContext } from '../src/morph.ts';
+import { morph, parse, remember, replaces, type MorphContext } from '../src/morph.ts';
 
 /** A morph context that records what it is told, and keeps the controls in `kept`. */
 function context(kept: Element[] = []) {
@@ -188,6 +188,109 @@ describe('morph', () => {
 
 		expect(after.outerHTML).toBe('<p id="bails-x">x</p>');
 		expect(log).toEqual(['removing #bails-x in', 'added #bails-x']);
+	});
+});
+
+describe('open', () => {
+	/** What the page did to its dialogs: jsdom has no show() nor close(), which set `open` as a browser's do. */
+	let calls: string[] = [];
+
+	beforeEach(() => {
+		calls = [];
+		const prototype = window.HTMLElement.prototype as unknown as Record<string, unknown>;
+		prototype.show = function (this: HTMLElement) {
+			calls.push(`show #${this.id}`);
+			this.setAttribute('open', '');
+		};
+		prototype.close = function (this: HTMLElement) {
+			calls.push(`close #${this.id}`);
+			this.removeAttribute('open');
+		};
+	});
+
+	afterEach(() => {
+		const prototype = window.HTMLElement.prototype as unknown as Record<string, unknown>;
+		delete prototype.show;
+		delete prototype.close;
+	});
+
+	/** Puts `html` into the page, as it loads. */
+	function load(html: string): void {
+		document.body.innerHTML = html;
+		remember(document);
+	}
+
+	function to(html: string): void {
+		const { cx } = context();
+		morph(document.getElementById('t')!, parse(html, 't', document)!, cx);
+	}
+
+	test('a <details> the user opened stays open through an update that writes it closed as before', () => {
+		load('<div id="t"><details id="d"><summary>s</summary>a</details></div>');
+		const details = document.getElementById('d') as HTMLDetailsElement;
+		details.open = true;
+
+		to('<div id="t"><details id="d" class="c"><summary>s</summary>b</details></div>');
+
+		expect(details.open).toBe(true);
+		expect(details.className).toBe('c');
+		expect(details.textContent).toBe('sb');
+	});
+
+	test('a <details> closes when the server writes it closed after it wrote it open, and opens the other way', () => {
+		load('<div id="t"><details id="d" open></details></div>');
+		const details = document.getElementById('d') as HTMLDetailsElement;
+
+		to('<div id="t"><details id="d"></details></div>');
+		expect(details.open).toBe(false);
+
+		details.open = true;
+		to('<div id="t"><details id="d"></details></div>');
+		expect(details.open).toBe(true);
+
+		details.open = false;
+		to('<div id="t"><details id="d" open></details></div>');
+		expect(details.open).toBe(true);
+	});
+
+	test('a dialog a script opened stays open through an update that writes it closed as before', () => {
+		load('<div id="t"><dialog id="d"></dialog></div>');
+		const dialog = document.getElementById('d')!;
+		dialog.setAttribute('open', '');
+
+		to('<div id="t"><dialog id="d"><p>b</p></dialog></div>');
+
+		expect(dialog.hasAttribute('open')).toBe(true);
+		expect(calls).toEqual([]);
+	});
+
+	test('a dialog is opened with show() and closed with close(), never by its attribute alone', () => {
+		load('<div id="t"><dialog id="d"></dialog></div>');
+
+		to('<div id="t"><dialog id="d" open></dialog></div>');
+		to('<div id="t"><dialog id="d"></dialog></div>');
+
+		expect(calls).toEqual(['show #d', 'close #d']);
+		expect(document.getElementById('d')!.hasAttribute('open')).toBe(false);
+	});
+
+	test('an element an update puts in is remembered as the update wrote it', () => {
+		load('<div id="t"></div>');
+
+		to('<div id="t"><details id="d"></details></div>');
+		const details = document.getElementById('d') as HTMLDetailsElement;
+		details.open = true;
+		to('<div id="t"><details id="d"></details></div>');
+
+		expect(details.open).toBe(true);
+	});
+
+	test('an element the client does not know follows the update', () => {
+		document.body.innerHTML = '<div id="t"><details id="d" open></details></div>';
+
+		to('<div id="t"><details id="d"></details></div>');
+
+		expect((document.getElementById('d') as HTMLDetailsElement).open).toBe(false);
 	});
 });
 

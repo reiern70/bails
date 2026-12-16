@@ -8,7 +8,7 @@ import { fetchDownload, type Outcome } from './download.ts';
 import { SessionWatch } from './expiry.ts';
 import { readWarning } from './warning.ts';
 import { LazyPanels } from './lazy.ts';
-import { morph, parse, replaces } from './morph.ts';
+import { morph, parse, remember, replaces } from './morph.ts';
 import {
 	AJAX_ATTRIBUTE,
 	PAGE_SUBMIT_ATTRIBUTE,
@@ -568,6 +568,7 @@ export class Client {
 		const load = (): void => {
 			if (!loaded) {
 				loaded = true;
+				remember(this.#document);
 				this.#whenChecked(() => {
 					this.#pageCalls();
 					this.#subscribe();
@@ -2165,6 +2166,7 @@ export class Client {
 		}
 		const before = typeof place?.before === 'string' ? this.#document.getElementById(place.before) : null;
 		into.insertBefore(next, before?.parentElement === into ? before : null);
+		remember(next);
 		this.#publish(Topic.DOM_NODE_ADDED, next);
 	}
 
