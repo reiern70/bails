@@ -911,7 +911,11 @@ async fn the_states_the_module_leaves_keep_the_contract_of_advanced_widgets() {
     let browser = Browser::launch().await;
     let contract = markup_contract::contract("date-picker");
     let check = |state: &str, fixture: &str, html: &str| {
-        let element = if state == "time-open" { "#departure" } else { "#arrival" };
+        let element = match state {
+            "time-open" => "#departure",
+            "unreadable" => "#birthday",
+            _ => "#arrival",
+        };
         markup_contract::check(&contract, state, fixture, html, element)
     };
     let view =
@@ -976,5 +980,24 @@ async fn the_states_the_module_leaves_keep_the_contract_of_advanced_widgets() {
         .await;
     let html = unplaced(&tab).await;
     assert_eq!(check("outside", "outside.html", &html), Vec::<String>::new(), "{html}");
+
+    // Text that is no date, typed: the module keeps it in the box, marked invalid, and the server takes no date.
+    let tab = contract_tab(&browser, &server).await;
+    tab.run("(() => { const box = document.getElementById('birthday-control-text'); box.focus(); box.value = ''; })()")
+        .await;
+    tab.type_text("someday").await;
+    tab.press("Tab").await;
+    tab.wait_for(
+        "document.getElementById('birthday').classList.contains('antilia-datepicker-invalid') \
+         && document.getElementById('birthday-control-text').value === 'someday' \
+         && document.getElementById('birthday-control').value === ''",
+    )
+    .await;
+    let html = unplaced(&tab).await;
+    assert_eq!(
+        check("unreadable", "unreadable.html", &html),
+        Vec::<String>::new(),
+        "{html}"
+    );
     browser.close().await;
 }
