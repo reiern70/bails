@@ -1,15 +1,12 @@
 //! The shop's users, warehouses and orders, next to its [products](crate::product), in the same database of SQLite
 //! (#536): what each is, how it reads itself from a row and binds the columns it writes, the tables' schemas, the rows
-//! they start with, their records, and the choices of an auto-complete of any of them.
+//! they start with, and their records.
 //!
 //! An order names a user and a product, and a product the warehouse it is stored in, as a [`Pick`]: the key and the
 //! name it had when it was chosen, which the row keeps, as an order keeps what was ordered.
 
-use std::fmt;
-
-use antilia_widgets::ChoiceProvider;
-use bails::data::{CrudProvider, DataProvider, IdOf, Identifiable, Query, Saved, Versioned, Written};
-use bails::{BoxFuture, Error, ErrorKind, Keyed, PageContext, Result};
+use bails::data::{CrudProvider, DataProvider, IdOf, Identifiable, Query, Reference, Saved, Versioned, Written};
+use bails::{Error, ErrorKind, Keyed, PageContext, Result};
 use bails_sqlx::Sqlite;
 use bails_sqlx::records::{SqlCrud, Table, TableRecord, Values};
 use bails_sqlx::sqlx::sqlite::SqliteRow;
@@ -19,27 +16,13 @@ use serde::{Deserialize, Serialize};
 use crate::product::Products;
 
 /// A record another one names: its key and its name, as they were when it was chosen.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Pick {
-    /// The key of the record.
-    pub id: i64,
-    /// Its name.
-    pub name: String,
-}
+pub type Pick = Reference<i64>;
 
-impl fmt::Display for Pick {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.name)
-    }
-}
-
-impl Pick {
-    /// The pick of the columns `id` and `name` of `row`, when the row names one.
-    fn of_row(row: &SqliteRow, id: &str, name: &str) -> std::result::Result<Option<Self>, sqlx::Error> {
-        let id: Option<i64> = row.try_get(id)?;
-        let name: Option<String> = row.try_get(name)?;
-        Ok(id.zip(name).map(|(id, name)| Pick { id, name }))
-    }
+/// The pick of the columns `id` and `name` of `row`, when the row names one.
+fn pick_of_row(row: &SqliteRow, id: &str, name: &str) -> std::result::Result<Option<Pick>, sqlx::Error> {
+    let id: Option<i64> = row.try_get(id)?;
+    let name: Option<String> = row.try_get(name)?;
+    Ok(id.zip(name).map(|(id, name)| Pick::new(id, name)))
 }
 
 /// A user of the shop, a row of the table `customer`.
@@ -128,8 +111,8 @@ impl FromRow<'_, SqliteRow> for Order {
         let quantity: i64 = row.try_get("quantity")?;
         Ok(Self {
             id: row.try_get("id")?,
-            customer: Pick::of_row(row, "customer_id", "customer_name")?,
-            product: Pick::of_row(row, "product_id", "product_name")?,
+            customer: pick_of_row(row, "customer_id", "customer_name")?,
+            product: pick_of_row(row, "product_id", "product_name")?,
             quantity: u32::try_from(quantity).ok(),
         })
     }
@@ -141,9 +124,9 @@ impl TableRecord<sqlx::Sqlite> for Order {
         let product = self.product.as_ref();
         values
             .add(customer.map(|pick| pick.id))
-            .add(customer.map(|pick| pick.name.as_str()))
+            .add(customer.map(|pick| pick.label.as_str()))
             .add(product.map(|pick| pick.id))
-            .add(product.map(|pick| pick.name.as_str()))
+            .add(product.map(|pick| pick.label.as_str()))
             .add(self.quantity.map(i64::from));
     }
 }
@@ -342,80 +325,3 @@ pub fn orders(pool: sqlx::SqlitePool) -> SqlCrud<Sqlite, Order> {
 
 /// The most choices an auto-complete of records shows.
 pub const MOST_PICKS: usize = 10;
-
-/// The choices of an auto-complete of the records of `P` in the request, by their names or their keys: the record
-/// whose key is the number typed, if any, then those whose names hold the text, at most as many as it asks for.
-pub struct Picks<P: CrudProvider + 'static> {
-    records: P,
-    name: fn(&P::Row) -> String,
-}
-
-impl<P: CrudProvider + 'static> Picks<P> {
-    /// The choices of `records`, each named by `name`.
-    pub const fn new(records: P, name: fn(&P::Row) -> String) -> Self {
-        Self { records, name }
-    }
-
-    fn pick(&self, record: &P::Row) -> Option<Pick>
-    where
-        P::Row: Identifiable<Id = i64>,
-    {
-        Some(Pick {
-            id: record.id()?,
-            name: (self.name)(record),
-        })
-    }
-}
-
-impl<S, P> ChoiceProvider<S> for Picks<P>
-where
-    S: Sync,
-    P: CrudProvider<Filter = String> + 'static,
-    P::Row: Identifiable<Id = i64>,
-{
-    type Choice = Pick;
-
-    fn search<'a>(
-        &'a self,
-        term: &'a str,
-        max: usize,
-        _state: &'a S,
-        cx: &'a PageContext<'_>,
-    ) -> BoxFuture<'a, Result<Vec<Pick>>> {
-        Box::pin(async move {
-            let mut picks = Vec::new();
-            if let Ok(id) = term.parse::<IdOf<P>>()
-                && let Some(Versioned { record, .. }) = self.records.find(&id, cx).await?
-            {
-                picks.extend(self.pick(&record));
-            }
-            let filter = term.to_owned();
-            let most = u64::try_from(max).unwrap_or(u64::MAX);
-            for record in self.records.rows(&Query::new(0, most, None, &filter), cx).await? {
-                if let Some(pick) = self.pick(&record)
-                    && !picks.contains(&pick)
-                {
-                    picks.push(pick);
-                }
-            }
-            picks.truncate(max);
-            Ok(picks)
-        })
-    }
-
-    fn key(&self, choice: &Pick) -> String {
-        choice.id.to_string()
-    }
-
-    fn label(&self, choice: &Pick) -> String {
-        choice.name.clone()
-    }
-
-    fn choice<'a>(&'a self, key: &'a str, _state: &'a S, cx: &'a PageContext<'_>) -> BoxFuture<'a, Option<Pick>> {
-        Box::pin(async move {
-            let id = key.parse::<IdOf<P>>().ok()?;
-            let Versioned { record, .. } = self.records.find(&id, cx).await.ok()??;
-            self.pick(&record)
-        })
-    }
-}

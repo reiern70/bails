@@ -102,7 +102,7 @@ impl FromRow<'_, SqliteRow> for Product {
             warehouse: {
                 let id: Option<i64> = row.try_get("warehouse_id")?;
                 let name: Option<String> = row.try_get("warehouse_name")?;
-                id.zip(name).map(|(id, name)| Pick { id, name })
+                id.zip(name).map(|(id, name)| Pick::new(id, name))
             },
         })
     }
@@ -124,7 +124,7 @@ impl TableRecord<sqlx::Sqlite> for Product {
             .add(self.category.map(Category::name))
             .add(self.added.map(|added| added.to_string()))
             .add(self.warehouse.as_ref().map(|pick| pick.id))
-            .add(self.warehouse.as_ref().map(|pick| pick.name.as_str()));
+            .add(self.warehouse.as_ref().map(|pick| pick.label.as_str()));
     }
 }
 
