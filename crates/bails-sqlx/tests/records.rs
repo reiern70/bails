@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bails_sqlx::Sqlite;
-use bails_sqlx::records::{CompositeKey, NotAKey, SqlCrud, Table, TableRecord, Values};
+use bails_sqlx::records::{CompositeKey, Join, NotAKey, SqlCrud, Table, TableRecord, Values};
 use bails_sqlx::sqlx::sqlite::{
     SqliteConnectOptions, SqliteConnection, SqliteJournalMode, SqlitePoolOptions, SqliteRow,
 };
@@ -220,6 +220,46 @@ async fn the_records_of_sqlite_match_every_column_of_a_composite_key() {
         .columns(["role"]);
     let cast: SqlCrud<Sqlite, keys::Cast> = SqlCrud::new(pool, table);
     keys::check_composite(Arc::new(keys::Casts(cast))).await;
+}
+
+impl FromRow<'_, SqliteRow> for keys::Price {
+    fn from_row(row: &SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            code: row.try_get("code")?,
+            currency: row.try_get("currency")?,
+            currency_name: row.try_get("currency_name")?,
+            amount: row.try_get("amount")?,
+        })
+    }
+}
+
+impl TableRecord<sqlx::Sqlite> for keys::Price {
+    fn bind<'q>(&'q self, values: &mut Values<'q, sqlx::Sqlite>) {
+        values.add(self.currency.as_deref()).add(self.amount);
+    }
+}
+
+#[tokio::test]
+async fn the_records_of_sqlite_read_the_label_of_a_reference() {
+    let pool = memory(keys::CURRENCY).await;
+    for sql in [keys::PRICE, keys::CURRENCIES] {
+        sqlx::query(sql).execute(&pool).await.expect("the prices are ready");
+    }
+    let table = Table::new("price")
+        .written_key(["code"])
+        .columns(["currency", "amount"])
+        .join(Join::new("currency", "currency", "name").key("code"))
+        .sort("currency", "currency_name");
+    let prices: SqlCrud<Sqlite, keys::Price> = SqlCrud::new(pool, table);
+    keys::check_labels(Arc::new(keys::Prices(prices))).await;
+}
+
+#[test]
+#[should_panic(expected = "is read as the key")]
+fn a_label_is_never_read_as_a_written_column() {
+    let _ = Table::new("price")
+        .columns(["currency"])
+        .join(Join::new("currency", "currency", "name").read_as("currency"));
 }
 
 #[test]
