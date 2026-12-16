@@ -5,12 +5,15 @@
 #[path = "suite/records.rs"]
 mod suite;
 
+#[path = "suite/keys.rs"]
+mod keys;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use bails_sqlx::Sqlite;
-use bails_sqlx::records::{SqlCrud, Table, TableRecord, Values};
+use bails_sqlx::records::{CompositeKey, Filtered, Join, NotAKey, SqlCrud, Table, TableRecord, Values};
 use bails_sqlx::sqlx::sqlite::{
     SqliteConnectOptions, SqliteConnection, SqliteJournalMode, SqlitePoolOptions, SqliteRow,
 };
@@ -55,10 +58,40 @@ async fn the_records_in_a_table_of_sqlite_pass_the_suite() {
     let table = Table::new("note")
         .columns(["text", "rank"])
         .searched(["text"])
-        .sort("rank", "rank");
+        .sort("rank", "rank")
+        .filter("name", "text", Filtered::Text)
+        .filter("kind", "text", Filtered::Values)
+        .filter("rank", "rank", Filtered::Number)
+        .filter("same", "id", Filtered::Reference);
     let scoped: SqlCrud<Sqlite, Note> = SqlCrud::new(pool.clone(), table.clone()).scope("owner", owner);
-    let everyone: SqlCrud<Sqlite, Note> = SqlCrud::new(pool, table);
+    let everyone: SqlCrud<Sqlite, Note> = SqlCrud::new(pool.clone(), table);
+    let pool_events = pool;
     suite::check(Arc::new(scoped) as Arc<dyn Ops>, Arc::new(everyone)).await;
+
+    sqlx::query(
+        "CREATE TABLE event (id INTEGER PRIMARY KEY, version BIGINT NOT NULL, owner BIGINT NOT NULL, text TEXT NOT NULL, rank BIGINT NOT NULL, day TEXT NOT NULL, done BOOLEAN NOT NULL)",
+    )
+    .execute(&pool_events)
+    .await
+    .expect("the table is created");
+    for (day, done) in [
+        ("2024-02-28", true),
+        ("2024-02-29 23:59:59", false),
+        ("2024-03-01", true),
+        ("2025-01-01", false),
+    ] {
+        sqlx::query("INSERT INTO event (version, owner, text, rank, day, done) VALUES (1, 1, 'e', 0, ?, ?)")
+            .bind(day)
+            .bind(done)
+            .execute(&pool_events)
+            .await
+            .expect("an event is inserted");
+    }
+    let events = Table::new("event")
+        .filter("day", "day", Filtered::Date)
+        .filter("done", "done", Filtered::YesNo);
+    let events: SqlCrud<Sqlite, Note> = SqlCrud::new(pool_events, events).scope("owner", owner);
+    suite::check_kinds(Arc::new(events)).await;
 }
 
 #[tokio::test]
@@ -154,4 +187,119 @@ async fn an_insert_whose_commit_fails_is_an_error() {
 #[should_panic(expected = "letters, digits and underscores")]
 fn a_column_is_a_name_never_sql() {
     let _ = Table::new("note").sort("rank", "rank; DROP TABLE note");
+}
+
+impl FromRow<'_, SqliteRow> for keys::Currency {
+    fn from_row(row: &SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            code: row.try_get("code")?,
+            name: row.try_get("name")?,
+        })
+    }
+}
+
+impl TableRecord<sqlx::Sqlite> for keys::Currency {
+    fn bind<'q>(&'q self, values: &mut Values<'q, sqlx::Sqlite>) {
+        values.add(self.name.as_str());
+    }
+}
+
+impl FromRow<'_, SqliteRow> for keys::Cast {
+    fn from_row(row: &SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            actor_id: row.try_get("actor_id")?,
+            film_id: row.try_get("film_id")?,
+            role: row.try_get("role")?,
+        })
+    }
+}
+
+impl TableRecord<sqlx::Sqlite> for keys::Cast {
+    fn bind<'q>(&'q self, values: &mut Values<'q, sqlx::Sqlite>) {
+        values.add(self.role.as_str());
+    }
+}
+
+/// One connection to SQLite in memory, with the table `schema`.
+async fn memory(schema: &str) -> sqlx::SqlitePool {
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .idle_timeout(None)
+        .max_lifetime(None)
+        .connect("sqlite::memory:")
+        .await
+        .expect("SQLite opens");
+    sqlx::query(schema).execute(&pool).await.expect("the table is created");
+    pool
+}
+
+#[tokio::test]
+async fn the_records_of_sqlite_write_the_keys_the_user_types() {
+    let pool = memory(keys::CURRENCY).await;
+    let table = Table::new("currency").written_key(["code"]).columns(["name"]);
+    let currencies: SqlCrud<Sqlite, keys::Currency> = SqlCrud::new(pool, table);
+    keys::check_written(Arc::new(keys::Currencies(currencies))).await;
+}
+
+#[tokio::test]
+async fn the_records_of_sqlite_match_every_column_of_a_composite_key() {
+    let pool = memory(keys::FILM_ACTOR).await;
+    let table = Table::new("film_actor")
+        .written_key(["actor_id", "film_id"])
+        .without_version()
+        .columns(["role"]);
+    let cast: SqlCrud<Sqlite, keys::Cast> = SqlCrud::new(pool, table);
+    keys::check_composite(Arc::new(keys::Casts(cast))).await;
+}
+
+impl FromRow<'_, SqliteRow> for keys::Price {
+    fn from_row(row: &SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            code: row.try_get("code")?,
+            currency: row.try_get("currency")?,
+            currency_name: row.try_get("currency_name")?,
+            amount: row.try_get("amount")?,
+        })
+    }
+}
+
+impl TableRecord<sqlx::Sqlite> for keys::Price {
+    fn bind<'q>(&'q self, values: &mut Values<'q, sqlx::Sqlite>) {
+        values.add(self.currency.as_deref()).add(self.amount);
+    }
+}
+
+#[tokio::test]
+async fn the_records_of_sqlite_read_the_label_of_a_reference() {
+    let pool = memory(keys::CURRENCY).await;
+    for sql in [keys::PRICE, keys::CURRENCIES] {
+        sqlx::query(sql).execute(&pool).await.expect("the prices are ready");
+    }
+    let table = Table::new("price")
+        .written_key(["code"])
+        .columns(["currency", "amount"])
+        .join(Join::new("currency", "currency", "name").key("code"))
+        .sort("currency", "currency_name");
+    let prices: SqlCrud<Sqlite, keys::Price> = SqlCrud::new(pool, table);
+    keys::check_labels(Arc::new(keys::Prices(prices))).await;
+}
+
+#[test]
+#[should_panic(expected = "is read as the key")]
+fn a_label_is_never_read_as_a_written_column() {
+    let _ = Table::new("price")
+        .columns(["currency"])
+        .join(Join::new("currency", "currency", "name").read_as("currency"));
+}
+
+#[test]
+fn a_composite_key_reads_back_the_text_it_writes() {
+    let key = CompositeKey(("a,b".to_owned(), "c\\d".to_owned(), 7));
+    let text = key.to_string();
+    assert_eq!(text, "a\\,b,c\\\\d,7");
+    assert_eq!(text.parse::<CompositeKey<(String, String, i64)>>(), Ok(key));
+    assert_eq!(CompositeKey((1, 2)).to_string().parse(), Ok(CompositeKey((1, 2))));
+    for wrong in ["1", "1,2,3", "1,x", "1,2\\"] {
+        assert_eq!(wrong.parse::<CompositeKey<(i32, i32)>>(), Err(NotAKey), "{wrong}");
+    }
 }

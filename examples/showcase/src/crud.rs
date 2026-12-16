@@ -23,7 +23,7 @@
 use antilia_widgets::crud::{Changed, Columns, Create, Crud, CrudState, Lookup};
 use antilia_widgets::table::{self, Column, Resizing, TableData};
 use antilia_widgets::{Autocomplete, DatePicker, Dropdown, Tabs, fields};
-use bails::data::{CrudProvider, Identifiable, InRequest};
+use bails::data::{CrudProvider, Filters, Identifiable, InRequest, Searched};
 use bails::form::{Range, ValidationError};
 use bails::{
     Args, Component, ComponentExt, Container, DataPage, EventContext, InState, Lens, Link, Loaded, Markup, PageContext,
@@ -66,17 +66,17 @@ pub struct Shop {
     /// The tab shown.
     pub tab: String,
     /// The users' panel.
-    pub customers: CrudState<Customer>,
+    pub customers: CrudState<Customer, Filters>,
     /// The orders' panel.
-    pub orders: CrudState<Order>,
+    pub orders: CrudState<Order, Filters>,
     /// The products' panel.
-    pub products: CrudState<Product>,
+    pub products: CrudState<Product, Filters>,
     /// The dialog that creates a user over another one.
-    pub new_customer: CrudState<Customer>,
+    pub new_customer: CrudState<Customer, Filters>,
     /// The dialog that creates a product over another one.
-    pub new_product: CrudState<Product>,
+    pub new_product: CrudState<Product, Filters>,
     /// The dialog that creates a warehouse over another one.
-    pub new_warehouse: CrudState<Warehouse>,
+    pub new_warehouse: CrudState<Warehouse, Filters>,
     /// What the user changed since opening the page, as the panels announced it.
     pub changes: Changes,
 }
@@ -183,7 +183,7 @@ fn pick<R, L, P>(
 where
     R: Send + Sync + 'static,
     L: Lens<R, Target = Option<Pick>> + 'static,
-    P: CrudProvider<Filter = String> + Clone + 'static,
+    P: CrudProvider<Filter: Searched> + Clone + 'static,
     P::Row: Identifiable<Id = i64> + 'static,
 {
     let field = Autocomplete::new(lens, Lookup::new(records, name)).max_choices(MOST_PICKS);
@@ -279,7 +279,7 @@ fn toy_price(product: &Product) -> std::result::Result<(), ValidationError> {
 fn grid<T, P, K>(crud: Crud<T, P, K>) -> Crud<T, P, K>
 where
     T: Send + Sync + 'static,
-    P: CrudProvider<Filter = String> + Clone + 'static,
+    P: CrudProvider<Filter: Searched> + Clone + 'static,
 {
     crud.table(|table| {
         table

@@ -1,0 +1,376 @@
+//! The suite of the records whose keys the database does not give (#867), on every database: `tests/records.rs` runs
+//! it on SQLite, and `tests/containers.rs` on PostgreSQL. A currency's key is the code the user types; a film's cast
+//! is keyed by its actor and its film, a key of two columns, in a table without a version. A price reads the name of
+//! its currency, the label of a reference, with a join (#887).
+
+use std::sync::Arc;
+
+use bails::data::{CrudProvider, Filters, Identifiable, Query, Saved, Sort, Written};
+use bails::{Answer, App, BoxFuture, Error, ErrorKind, Mode, PageContext, Resource, ResourceContext, Result};
+use bails_sqlx::records::CompositeKey;
+use bails_test::Tester;
+use http::StatusCode;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+/// The table of currencies: `code` the key, written by the insert.
+pub const CURRENCY: &str = "CREATE TABLE currency (code TEXT PRIMARY KEY, version BIGINT NOT NULL, name TEXT NOT NULL)";
+
+/// The table of a film's cast: `(actor_id, film_id)` the key, no version.
+pub const FILM_ACTOR: &str = "CREATE TABLE film_actor (actor_id INTEGER NOT NULL, film_id INTEGER NOT NULL, \
+                              role TEXT NOT NULL, PRIMARY KEY (actor_id, film_id))";
+
+/// The table of prices: `code` the key, `currency` the code of a currency or none.
+pub const PRICE: &str =
+    "CREATE TABLE price (code TEXT PRIMARY KEY, version BIGINT NOT NULL, currency TEXT, amount BIGINT NOT NULL)";
+
+/// The currencies a price refers to.
+pub const CURRENCIES: &str =
+    "INSERT INTO currency (code, version, name) VALUES ('EUR', 1, 'Euro'), ('USD', 1, 'Dollar'), ('CHF', 1, 'Franc')";
+
+/// A currency, whose key is its code.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Currency {
+    pub code: String,
+    pub name: String,
+}
+
+impl Identifiable for Currency {
+    type Id = String;
+
+    fn id(&self) -> Option<String> {
+        (!self.code.is_empty()).then(|| self.code.clone())
+    }
+}
+
+/// An actor's role in a film.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Cast {
+    pub actor_id: i32,
+    pub film_id: i32,
+    pub role: String,
+}
+
+impl Identifiable for Cast {
+    type Id = CompositeKey<(i32, i32)>;
+
+    fn id(&self) -> Option<Self::Id> {
+        Some(CompositeKey((self.actor_id, self.film_id)))
+    }
+}
+
+/// A price, with the name of its currency, which it reads and never writes.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Price {
+    pub code: String,
+    pub currency: Option<String>,
+    pub currency_name: Option<String>,
+    pub amount: i64,
+}
+
+impl Identifiable for Price {
+    type Id = String;
+
+    fn id(&self) -> Option<String> {
+        (!self.code.is_empty()).then(|| self.code.clone())
+    }
+}
+
+/// An operation on the currencies or the cast, the parameters of the resource [`Run`].
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Op {
+    pub op: String,
+    #[serde(default)]
+    pub key: String,
+    #[serde(default)]
+    pub version: Option<u64>,
+    #[serde(default)]
+    pub text: String,
+}
+
+/// Runs an operation on records, whichever they are.
+pub trait Ops: Send + Sync {
+    fn run<'a>(&'a self, op: &'a Op, cx: &'a PageContext<'a>) -> BoxFuture<'a, Result<Value>>;
+}
+
+/// The currencies of a provider.
+pub struct Currencies<T>(pub T);
+
+/// The cast of a provider.
+pub struct Casts<T>(pub T);
+
+/// The prices of a provider.
+pub struct Prices<T>(pub T);
+
+fn parsed<K: std::str::FromStr>(key: &str) -> Result<K> {
+    key.parse()
+        .map_err(|_| Error::new(ErrorKind::BadRequest, format!("`{key}` is not a key")))
+}
+
+/// Runs `op` on `records`, whose new record from `op` is `record`.
+async fn run<T, R>(records: &T, op: &Op, record: Option<R>, cx: &PageContext<'_>) -> Result<Value>
+where
+    T: CrudProvider<Row = R, Filter = Filters>,
+    R: Identifiable + Serialize,
+    R::Id: std::fmt::Debug,
+{
+    let saved = |saved: Saved<R::Id>| match saved {
+        Saved::Inserted(id) => json!(id.to_string()),
+        other => json!(format!("{other:?}")),
+    };
+    let written = |written: Written| json!(format!("{written:?}"));
+    Ok(match op.op.as_str() {
+        "count" => json!(records.count(&Filters::from(op.text.as_str()), cx).await?),
+        "rows" => {
+            let sort = Sort::ascending(op.key.clone());
+            let sort = (!op.key.is_empty()).then_some(&sort);
+            let rows = records
+                .rows(&Query::new(0, 100, sort, &Filters::from(op.text.as_str())), cx)
+                .await?;
+            json!(
+                rows.iter()
+                    .map(|row| row.id().map(|id| id.to_string()))
+                    .collect::<Vec<_>>()
+            )
+        }
+        "find" => json!(records.find(&parsed(&op.key)?, cx).await?),
+        "save" => saved(
+            records
+                .save(&record.unwrap_or_else(|| unreachable!()), op.version, cx)
+                .await?,
+        ),
+        "delete" => written(
+            records
+                .delete(&parsed(&op.key)?, op.version.unwrap_or_default(), cx)
+                .await?,
+        ),
+        other => return Err(Error::new(ErrorKind::BadRequest, format!("no operation `{other}`"))),
+    })
+}
+
+impl<T: CrudProvider<Row = Currency, Filter = Filters>> Ops for Currencies<T> {
+    fn run<'a>(&'a self, op: &'a Op, cx: &'a PageContext<'a>) -> BoxFuture<'a, Result<Value>> {
+        let currency = Currency {
+            code: op.key.clone(),
+            name: op.text.clone(),
+        };
+        Box::pin(run(&self.0, op, Some(currency), cx))
+    }
+}
+
+impl<T: CrudProvider<Row = Cast, Filter = Filters>> Ops for Casts<T> {
+    fn run<'a>(&'a self, op: &'a Op, cx: &'a PageContext<'a>) -> BoxFuture<'a, Result<Value>> {
+        Box::pin(async move {
+            let cast = match op.op.as_str() {
+                "save" => {
+                    let CompositeKey((actor_id, film_id)) = parsed(&op.key)?;
+                    Some(Cast {
+                        actor_id,
+                        film_id,
+                        role: op.text.clone(),
+                    })
+                }
+                _ => None,
+            };
+            run(&self.0, op, cast, cx).await
+        })
+    }
+}
+
+impl<T: CrudProvider<Row = Price, Filter = Filters>> Ops for Prices<T> {
+    fn run<'a>(&'a self, op: &'a Op, cx: &'a PageContext<'a>) -> BoxFuture<'a, Result<Value>> {
+        let (currency, amount) = op.text.split_once(' ').unwrap_or((&op.text, "0"));
+        let price = Price {
+            code: op.key.clone(),
+            currency: (!currency.is_empty()).then(|| currency.to_owned()),
+            currency_name: Some("never written".to_owned()),
+            amount: amount.parse().unwrap_or_default(),
+        };
+        Box::pin(run(&self.0, op, Some(price), cx))
+    }
+}
+
+/// The resource that runs an operation on the records in the request's extensions.
+pub struct Run;
+
+impl Resource for Run {
+    type Params = Op;
+
+    async fn respond(op: Op, cx: &ResourceContext<'_>) -> Result<Answer> {
+        let records = cx
+            .extension::<Arc<dyn Ops>>()
+            .ok_or_else(|| Error::new(ErrorKind::Internal, "the test adds the records"))?
+            .clone();
+        let page = cx.page_context();
+        Answer::json(&records.run(&op, &page).await?)
+    }
+}
+
+/// A tester of `records`.
+fn tester(records: Arc<dyn Ops>) -> Tester {
+    let app = App::builder()
+        .mount_resource::<Run>("/run")
+        .mode(Mode::Development)
+        .build();
+    Tester::new(app).with_extension(records)
+}
+
+fn op(op: &str, key: &str, version: Option<u64>, text: &str) -> Op {
+    Op {
+        op: op.to_owned(),
+        key: key.to_owned(),
+        version,
+        text: text.to_owned(),
+    }
+}
+
+/// Runs `op`: its status and its answer, `null` when it failed.
+async fn fetch(tester: &mut Tester, op: Op) -> (StatusCode, Value) {
+    let fetched = tester.fetch::<Run>(op).await;
+    let status = fetched.status();
+    (
+        status,
+        if status == StatusCode::OK {
+            fetched.json()
+        } else {
+            Value::Null
+        },
+    )
+}
+
+/// Runs `op`, which the test expects to be `200 OK`: its answer.
+async fn ok(tester: &mut Tester, op: Op) -> Value {
+    let what = format!("{op:?}");
+    let (status, value) = fetch(tester, op).await;
+    assert_eq!(status, StatusCode::OK, "{what}");
+    value
+}
+
+/// The version of the record `key` finds.
+async fn version_of(tester: &mut Tester, key: &str) -> Option<u64> {
+    ok(tester, op("find", key, None, "")).await["version"].as_u64()
+}
+
+/// The currencies' keys are the codes the inserts write.
+pub async fn check_written(currencies: Arc<dyn Ops>) {
+    let mut t = tester(currencies);
+    for (code, name) in [("USD", "Dollar"), ("EUR", "Euro"), ("CHF", "Franc")] {
+        assert_eq!(ok(&mut t, op("save", code, None, name)).await, json!(code));
+    }
+    assert_eq!(ok(&mut t, op("rows", "", None, "")).await, json!(["CHF", "EUR", "USD"]));
+    let (status, _) = fetch(&mut t, op("save", "EUR", None, "Euro again")).await;
+    assert_eq!(
+        status,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "a key taken is the database's error"
+    );
+    let (status, _) = fetch(&mut t, op("save", "", None, "Nothing")).await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "a record without its key is not inserted"
+    );
+    assert_eq!(ok(&mut t, op("count", "", None, "")).await, json!(3));
+
+    let found = ok(&mut t, op("find", "EUR", None, "")).await;
+    assert_eq!(found["record"], json!({"code": "EUR", "name": "Euro"}));
+    let version = found["version"].as_u64();
+    assert_eq!(
+        ok(&mut t, op("save", "EUR", version, "Euro (EU)")).await,
+        json!("Updated")
+    );
+    assert_eq!(
+        ok(&mut t, op("save", "EUR", version, "Euro, stale")).await,
+        json!("Stale")
+    );
+    assert_eq!(
+        ok(&mut t, op("find", "EUR", None, "")).await["record"]["name"],
+        json!("Euro (EU)")
+    );
+
+    let version = version_of(&mut t, "USD").await;
+    assert_eq!(ok(&mut t, op("delete", "USD", version, "")).await, json!("Done"));
+    assert_eq!(ok(&mut t, op("find", "USD", None, "")).await, Value::Null);
+    assert_eq!(ok(&mut t, op("delete", "USD", version, "")).await, json!("Gone"));
+    assert_eq!(ok(&mut t, op("rows", "", None, "")).await, json!(["CHF", "EUR"]));
+}
+
+/// The prices read the names of their currencies, sort by them, and never write them.
+pub async fn check_labels(prices: Arc<dyn Ops>) {
+    let mut t = tester(prices);
+    for (code, text) in [("tea", "USD 3"), ("cake", "EUR 5"), ("free", " 0"), ("odd", "XXX 7")] {
+        assert_eq!(ok(&mut t, op("save", code, None, text)).await, json!(code));
+    }
+    let found = ok(&mut t, op("find", "cake", None, "")).await;
+    assert_eq!(
+        found["record"],
+        json!({"code": "cake", "currency": "EUR", "currency_name": "Euro", "amount": 5})
+    );
+    for (code, name) in [("tea", json!("Dollar")), ("free", Value::Null), ("odd", Value::Null)] {
+        assert_eq!(
+            ok(&mut t, op("find", code, None, "")).await["record"]["currency_name"],
+            name,
+            "{code}"
+        );
+    }
+
+    let version = found["version"].as_u64();
+    assert_eq!(ok(&mut t, op("save", "cake", version, "CHF 6")).await, json!("Updated"));
+    assert_eq!(
+        ok(&mut t, op("find", "cake", None, "")).await["record"]["currency_name"],
+        json!("Franc"),
+        "the label follows the reference"
+    );
+
+    // Where the prices without a name go is the database's: SQLite puts them first, PostgreSQL last.
+    let rows = ok(&mut t, op("rows", "currency", None, "")).await;
+    let named: Vec<&str> = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|code| ["tea", "cake"].contains(code))
+        .collect();
+    assert_eq!(named, ["tea", "cake"], "sorted by the name of the currency: {rows}");
+    assert_eq!(ok(&mut t, op("count", "", None, "")).await, json!(4));
+}
+
+/// Every statement on the cast matches both its key's columns.
+pub async fn check_composite(cast: Arc<dyn Ops>) {
+    let mut t = tester(cast);
+    for (key, role) in [("2,10", "Sidekick"), ("1,20", "Villain"), ("1,10", "Hero")] {
+        assert_eq!(ok(&mut t, op("save", key, None, role)).await, json!(key));
+    }
+    assert_eq!(
+        ok(&mut t, op("rows", "", None, "")).await,
+        json!(["1,10", "1,20", "2,10"])
+    );
+
+    let found = ok(&mut t, op("find", "1,20", None, "")).await;
+    assert_eq!(
+        found["record"],
+        json!({"actor_id": 1, "film_id": 20, "role": "Villain"})
+    );
+    let version = found["version"].as_u64();
+    assert_eq!(
+        ok(&mut t, op("save", "1,20", version, "Mentor")).await,
+        json!("Updated")
+    );
+    assert_eq!(ok(&mut t, op("save", "1,20", version, "Stale")).await, json!("Stale"));
+    for (key, role) in [("1,10", "Hero"), ("1,20", "Mentor"), ("2,10", "Sidekick")] {
+        assert_eq!(
+            ok(&mut t, op("find", key, None, "")).await["record"]["role"],
+            json!(role),
+            "{key}"
+        );
+    }
+
+    assert_eq!(ok(&mut t, op("delete", "1,10", version, "")).await, json!("Changed"));
+    let version = version_of(&mut t, "1,10").await;
+    assert_eq!(ok(&mut t, op("delete", "1,10", version, "")).await, json!("Done"));
+    assert_eq!(ok(&mut t, op("delete", "1,10", version, "")).await, json!("Gone"));
+    assert_eq!(ok(&mut t, op("rows", "", None, "")).await, json!(["1,20", "2,10"]));
+    assert_eq!(ok(&mut t, op("find", "3,10", None, "")).await, Value::Null);
+    let (status, _) = fetch(&mut t, op("find", "1,x", None, "")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "a key that does not parse");
+}
