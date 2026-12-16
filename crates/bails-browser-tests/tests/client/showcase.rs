@@ -1126,8 +1126,8 @@ async fn the_json_grid_copies_a_phone_sorts_and_adds_a_user_in_its_floating_pane
          { configurable: true, value: async (text) => void (window.copied ??= []).push(text) })",
     )
     .await;
-    tab.double_click("[data-antilia-copy^='555-']").await;
-    tab.wait_for("window.copied?.length === 1 && window.copied[0].startsWith('555-')")
+    tab.double_click("[data-antilia-copy*='-555-']").await;
+    tab.wait_for("window.copied?.length === 1 && window.copied[0].includes('-555-')")
         .await;
 
     tab.click("th a[data-dt-action='_bails-sort:last_name']").await;
@@ -1946,8 +1946,15 @@ async fn columns_stretching_the_grid_are_laid_out_by_their_content_and_fixed() {
     // Once the rows came, which the JSON grid loads after the page.
     // In a parent with room for them, as the demo's at 1600 pixels.
     tab.run(&format!("{table}.parentElement.style.width = '1568px'")).await;
-    tab.wait_for(&format!("{} > {} * 1.5", width("address"), width("born")))
-        .await;
+    // Measured as Advanced Widgets measures them: by the rows and the headers' text, not the head's handles.
+    tab.wait_for(&format!(
+        "{} > {} * 3 && {} < {}",
+        width("address"),
+        width("born"),
+        width("born"),
+        width("first_name")
+    ))
+    .await;
     assert!(
         tab.eval::<f64>(&format!(
             "{table}.getBoundingClientRect().width - {table}.parentElement.clientWidth"
