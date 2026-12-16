@@ -10,12 +10,15 @@ mod suite;
 #[path = "suite/keys.rs"]
 mod keys;
 
+#[path = "suite/audit.rs"]
+mod audit;
+
 use std::sync::Arc;
 use std::time::Duration;
 
 use bails::session::{Forgotten, SessionStore};
 use bails::state::{BackingLimits, InstanceId, RenderKey, SessionId, Spend, SpentId, SpentSet, StateKey, StateStore};
-use bails_sqlx::records::{Join, SqlCrud, Table, TableRecord, Values};
+use bails_sqlx::records::{AuditEntry, Join, SqlCrud, Table, TableRecord, Values, audit_log_table};
 use bails_sqlx::sqlx::mysql::MySqlPoolOptions;
 use bails_sqlx::sqlx::postgres::PgPoolOptions;
 use bails_sqlx::sqlx::postgres::PgRow;
@@ -466,4 +469,30 @@ async fn the_records_of_postgres_read_the_label_of_a_reference() {
         .sort("currency", "currency_name");
     let prices: SqlCrud<bails_sqlx::Postgres, keys::Price> = SqlCrud::new(pool, table);
     keys::check_labels(Arc::new(keys::Prices(prices))).await;
+}
+
+#[tokio::test]
+async fn the_records_of_postgres_write_their_changes_into_an_audit_log() {
+    for versioned in [true, false] {
+        let version = if versioned { "version BIGINT NOT NULL, " } else { "" };
+        let schema = format!(
+            "CREATE TABLE note (id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, {version}text TEXT NOT NULL, \
+             rank BIGINT NOT NULL)"
+        );
+        let (_container, pool) = postgres(&schema).await;
+        sqlx::query(&audit_log_table::<bails_sqlx::Postgres>("audit"))
+            .execute(&pool)
+            .await
+            .expect("the log is created");
+        let mut table = Table::new("note").columns(["text", "rank"]);
+        if !versioned {
+            table = table.without_version();
+        }
+        let notes: SqlCrud<bails_sqlx::Postgres, Note> =
+            SqlCrud::new(pool.clone(), table.clone()).audited("audit", audit::who);
+        let lost: SqlCrud<bails_sqlx::Postgres, Note> =
+            SqlCrud::new(pool.clone(), table).audited("nowhere", audit::who);
+        let log: SqlCrud<bails_sqlx::Postgres, AuditEntry> = SqlCrud::new(pool, AuditEntry::table("audit"));
+        audit::check(Arc::new(notes), Arc::new(log), Arc::new(lost)).await;
+    }
 }
