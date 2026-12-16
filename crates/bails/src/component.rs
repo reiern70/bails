@@ -807,8 +807,7 @@ pub(crate) fn shows<S>(
     let Some((first, rest)) = enclosure.child().split_first() else {
         return false;
     };
-    parent
-        .child(markup, state, first)
+    crate::configure::asking(markup, parent_path, || parent.child(markup, state, first))
         .and_then(|child| path_shows(None, child, &below(parent_path, first), rest, state))
         .unwrap_or(false)
 }
@@ -837,7 +836,9 @@ fn path_shows<S>(
     match rest.split_first() {
         None => Some(true),
         Some((id, rest)) => {
-            let next = child.component().child(child.markup(), state, id)?;
+            let next = crate::configure::asking(child.markup(), path, || {
+                child.component().child(child.markup(), state, id)
+            })?;
             path_shows(local, next, &below(path, id), rest, state)
         }
     }
@@ -899,15 +900,24 @@ impl<S> Default for Held<'_, S> {
 
 impl<'a, S> Held<'a, S> {
     /// Asks `holder`, whose markup is `markup`, for the children whose ids are in `body`, inside its enclosures too.
-    fn collect(&mut self, body: &'static [Node], holder: &'a dyn Component<S>, markup: &'a Markup, state: &S) {
+    fn collect(
+        &mut self,
+        body: &'static [Node],
+        holder: &'a dyn Component<S>,
+        at: &str,
+        markup: &'a Markup,
+        state: &S,
+    ) {
         for node in body {
             match node {
                 Node::Child(child) => {
-                    if let Some(found) = holder.child(markup, state, child.id()) {
+                    if let Some(found) =
+                        crate::configure::asking(markup, at, || holder.child(markup, state, child.id()))
+                    {
                         self.children.push((child.id(), found));
                     }
                 }
-                Node::Enclosure(inner) => self.collect(inner.body(), holder, markup, state),
+                Node::Enclosure(inner) => self.collect(inner.body(), holder, at, markup, state),
                 Node::Text(_) | Node::Message(_) | Node::MessageAttribute(_) | Node::Nonce => {}
             }
         }
@@ -2236,7 +2246,7 @@ impl<'r> RenderContext<'r> {
         state: &S,
     ) -> Result<(String, String, Vec<HeadItem>)> {
         let mut held = Held::default();
-        held.collect(enclosure.body(), holder, markup, state);
+        held.collect(enclosure.body(), holder, self.path.as_str(), markup, state);
         let shows = shows(holder, self.path.as_str(), markup, enclosure, state);
         let id = self
             .render_enclosure(enclosure, &held, state, Some(shows))?

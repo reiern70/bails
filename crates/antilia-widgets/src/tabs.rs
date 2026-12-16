@@ -921,7 +921,8 @@ impl<S, C: Children<S>> Component<S> for Tabs<S, C> {
         if id == LIST {
             return Some(Child::owned(Box::new(List { tabs: self, markup }), markup));
         }
-        let shown = self.shown(None, markup, state);
+        let at = bails::configure::path_of(markup);
+        let shown = self.shown(at.as_ref(), markup, state);
         let chosen = self.chosen(&shown, state).map(str::to_owned);
         if let Some(tab) = shown.into_iter().find(|tab| tab.key == id) {
             return Some(self.panel_of(tab, markup, chosen.as_deref(), state));
@@ -939,7 +940,8 @@ impl<S, C: Children<S>> Component<S> for Tabs<S, C> {
         state: &S,
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
-        let shown = self.shown(None, markup, state);
+        let at = bails::configure::path_of(markup);
+        let shown = self.shown(at.as_ref(), markup, state);
         let chosen = self.chosen(&shown, state).map(str::to_owned);
         for tab in shown {
             let key = tab.key.clone();

@@ -122,6 +122,7 @@ impl<S> Forms<'_, S> {
         with_part(
             self.form,
             self.markup,
+            self.base.as_str(),
             state,
             &inner.segments,
             &mut |component, state| {
@@ -277,7 +278,10 @@ async fn process<S: Send + Sync>(
             (None, Some(error)) => (Some(Err(error)), false),
             (None, None) => {
                 let cx = page.for_field(&path, event.files());
-                (update(form, markup, state, &part.segments, &values, &cx).await, true)
+                (
+                    update(form, markup, base.to_string(), state, &part.segments, &values, &cx).await,
+                    true,
+                )
             }
         };
         if let Some(Err(error)) = result {
@@ -459,88 +463,90 @@ fn collect<S>(
     parts: &mut Vec<Part>,
 ) -> Result<()> {
     let here = way.at.iter().fold(way.root.to_owned(), |path, id| below(&path, id));
-    component.for_each_child(markup, state, &mut |id, child| {
-        let inner = child.component();
-        if !crate::configure::usable(inner, &below(&here, id), state)
-            || !shown(component, &here, markup, child.markup(), state)
-        {
-            return Ok(());
-        }
-        if inner.is_lazy() && !way.unloaded.is_empty() && {
-            let name = way
-                .at
-                .iter()
-                .map(String::as_str)
-                .chain([id])
-                .collect::<Vec<_>>()
-                .join(":");
-            way.unloaded.contains(&name.as_str())
-        } {
-            return Ok(());
-        }
-        let (kind, is_form) = match inner.form_part() {
-            Some(FormPart::Form(handler)) if handler.independent() => return Ok(()),
-            Some(FormPart::Form(_)) => (None, true),
-            Some(FormPart::Field(field)) => (
-                Some(Kind::Field {
-                    files: field.takes_files(),
-                    max_length: field.max_length(),
-                    keeps_input: field.keeps_input(),
-                }),
-                false,
-            ),
-            Some(FormPart::Button(button)) => (
-                Some(Kind::Button {
-                    validates: button.validates(),
-                }),
-                false,
-            ),
-            None => (None, false),
-        };
-        way.at.push(id.to_owned());
-        let mut scope = way.scope.clone();
-        scope.down(markup, child.markup());
-        let around = way.given.len();
-        inner.provide(state, &mut Given::new(way.given, way.from + way.at.len()));
-        if let Some(kind) = kind {
-            parts.push(Part {
-                segments: way.at.clone(),
-                name: way.at.join(":"),
-                scope: scope.clone(),
-                kind,
-                form: way.within,
-                given: match kind {
-                    Kind::Button { .. } => way.given.clone(),
-                    Kind::Field { .. } => Gifts::new(),
-                },
-            });
-        }
-        let mut holder = way.within;
-        if is_form {
-            forms.all.push(Processed {
-                segments: way.at.clone(),
-                scope: scope.clone(),
-                around: Some(way.within),
-                given: way.given.clone(),
-            });
-            holder = forms.all.len() - 1;
-        }
-        let mut inside = Way {
-            at: &mut *way.at,
-            from: way.from,
-            root: way.root,
-            scope: &scope,
-            within: holder,
-            given: &mut *way.given,
-            unloaded: way.unloaded,
-        };
-        let result = collect(inner, child.markup(), state, &mut inside, forms, parts);
-        if is_form {
-            forms.innermost_first.push(holder);
-        }
-        way.given.truncate(around);
-        way.at.pop();
-        result
+    crate::configure::asking(markup, &here, || {
+        component.for_each_child(markup, state, &mut |id, child| {
+            let inner = child.component();
+            if !crate::configure::usable(inner, &below(&here, id), state)
+                || !shown(component, &here, markup, child.markup(), state)
+            {
+                return Ok(());
+            }
+            if inner.is_lazy() && !way.unloaded.is_empty() && {
+                let name = way
+                    .at
+                    .iter()
+                    .map(String::as_str)
+                    .chain([id])
+                    .collect::<Vec<_>>()
+                    .join(":");
+                way.unloaded.contains(&name.as_str())
+            } {
+                return Ok(());
+            }
+            let (kind, is_form) = match inner.form_part() {
+                Some(FormPart::Form(handler)) if handler.independent() => return Ok(()),
+                Some(FormPart::Form(_)) => (None, true),
+                Some(FormPart::Field(field)) => (
+                    Some(Kind::Field {
+                        files: field.takes_files(),
+                        max_length: field.max_length(),
+                        keeps_input: field.keeps_input(),
+                    }),
+                    false,
+                ),
+                Some(FormPart::Button(button)) => (
+                    Some(Kind::Button {
+                        validates: button.validates(),
+                    }),
+                    false,
+                ),
+                None => (None, false),
+            };
+            way.at.push(id.to_owned());
+            let mut scope = way.scope.clone();
+            scope.down(markup, child.markup());
+            let around = way.given.len();
+            inner.provide(state, &mut Given::new(way.given, way.from + way.at.len()));
+            if let Some(kind) = kind {
+                parts.push(Part {
+                    segments: way.at.clone(),
+                    name: way.at.join(":"),
+                    scope: scope.clone(),
+                    kind,
+                    form: way.within,
+                    given: match kind {
+                        Kind::Button { .. } => way.given.clone(),
+                        Kind::Field { .. } => Gifts::new(),
+                    },
+                });
+            }
+            let mut holder = way.within;
+            if is_form {
+                forms.all.push(Processed {
+                    segments: way.at.clone(),
+                    scope: scope.clone(),
+                    around: Some(way.within),
+                    given: way.given.clone(),
+                });
+                holder = forms.all.len() - 1;
+            }
+            let mut inside = Way {
+                at: &mut *way.at,
+                from: way.from,
+                root: way.root,
+                scope: &scope,
+                within: holder,
+                given: &mut *way.given,
+                unloaded: way.unloaded,
+            };
+            let result = collect(inner, child.markup(), state, &mut inside, forms, parts);
+            if is_form {
+                forms.innermost_first.push(holder);
+            }
+            way.given.truncate(around);
+            way.at.pop();
+            result
+        })
     })
 }
 
@@ -622,11 +628,13 @@ fn keep(
     Ok(kept.into_iter().map(|field| (field.path, field.values)).collect())
 }
 
-/// Finds the component at `segments` from `component`, whose element is `markup`, and calls `f` with it and the
-/// state, which it may change; `None` when there is no such component, as when the state changed the tree.
+/// Finds the component at `segments` from `component`, whose element is `markup` and whose path is `at`, and calls
+/// `f` with it and the state, which it may change; `None` when there is no such component, as when the state changed
+/// the tree.
 fn with_part<S, R>(
     component: &dyn Component<S>,
     markup: &Markup,
+    at: &str,
     state: &mut S,
     segments: &[String],
     f: &mut dyn FnMut(&dyn Component<S>, &mut S) -> R,
@@ -634,18 +642,19 @@ fn with_part<S, R>(
     match segments.split_first() {
         None => Some(f(component, state)),
         Some((id, rest)) => {
-            let child = component.child(markup, state, id)?;
-            with_part(child.component(), child.markup(), state, rest, f)
+            let child = crate::configure::asking(markup, at, || component.child(markup, state, id))?;
+            with_part(child.component(), child.markup(), &below(at, id), state, rest, f)
         }
     }
 }
 
-/// Finds the field at `segments` from `component`, whose element is `markup`, and has it convert, check and write
-/// `values` into the state, with the request's context `cx`; `None` when there is no such component, as when the
-/// state changed the tree.
+/// Finds the field at `segments` from `component`, whose element is `markup` and whose path is `at`, and has it
+/// convert, check and write `values` into the state, with the request's context `cx`; `None` when there is no such
+/// component, as when the state changed the tree.
 fn update<'a, S: Send + Sync>(
     component: &'a dyn Component<S>,
     markup: &'a Markup,
+    at: String,
     state: &'a mut S,
     segments: &'a [String],
     values: &'a [String],
@@ -656,9 +665,10 @@ fn update<'a, S: Send + Sync>(
             Some(FormPart::Field(field)) => Box::pin(async move { Some(field.update(values, state, cx).await) }),
             _ => Box::pin(ready(Some(Ok(())))),
         },
-        Some((id, rest)) => match component.child(markup, state, id) {
+        Some((id, rest)) => match crate::configure::asking(markup, &at, || component.child(markup, state, id)) {
             Some(child) => {
-                Box::pin(async move { update(child.component(), child.markup(), state, rest, values, cx).await })
+                let at = below(&at, id);
+                Box::pin(async move { update(child.component(), child.markup(), at, state, rest, values, cx).await })
             }
             None => Box::pin(ready(None)),
         },
@@ -675,13 +685,20 @@ fn press<S>(
     cx: &mut EventContext<'_>,
 ) -> Result<()> {
     let path = path_of(base, &button.segments)?;
-    with_part(form, markup, state, &button.segments, &mut |component, state| {
-        if let Some(FormPart::Button(submitter)) = component.form_part() {
-            let outer = cx.enter(path.clone(), button.scope.clone(), Some(button.given.clone()));
-            submitter.submit(state, cx);
-            cx.leave(outer);
-        }
-    });
+    with_part(
+        form,
+        markup,
+        base.as_str(),
+        state,
+        &button.segments,
+        &mut |component, state| {
+            if let Some(FormPart::Button(submitter)) = component.form_part() {
+                let outer = cx.enter(path.clone(), button.scope.clone(), Some(button.given.clone()));
+                submitter.submit(state, cx);
+                cx.leave(outer);
+            }
+        },
+    );
     Ok(())
 }
 
