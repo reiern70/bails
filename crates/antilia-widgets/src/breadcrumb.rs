@@ -220,6 +220,14 @@ where
     S: Send + Sync,
     M: Model<S, Value = Vec<Crumb>>,
 {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let Some(element) = markup.element() else {
             return Err(Error::new(
@@ -418,6 +426,14 @@ struct EventCrumb<'a, S> {
 }
 
 impl<S> Component<S> for EventCrumb<'_, S> {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, _state: &S, _cx: &mut RenderContext<'_>) -> Result<()> {
         Err(Error::new(
             ErrorKind::Internal,

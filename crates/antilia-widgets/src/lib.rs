@@ -493,6 +493,14 @@ where
     M: Model<S, Value = W::Options>,
     C: Children<S>,
 {
+    fn deaf() -> bool {
+        <C as bails::Children<S>>::all_deaf()
+    }
+
+    fn is_deaf(&self) -> bool {
+        <C as bails::Children<S>>::all_deaf()
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let mut options = self.options.get(state);
         W::localize(&mut options, cx);

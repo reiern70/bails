@@ -871,6 +871,14 @@ struct Text {
 }
 
 impl<S> Component<S> for Text {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, _state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         if let Some(level) = self.level {
             cx.set_attribute("aria-level", &level.to_string());
@@ -1101,6 +1109,14 @@ struct DefaultButton<'a, S, C> {
 }
 
 impl<S, C: Children<S>> Component<S> for DefaultButton<'_, S, C> {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let last = self.wizard.shown(self.steps, state).is_some_and(|(_, last)| last);
         let default = if last { WizardButton::Finish } else { WizardButton::Next };
@@ -1187,6 +1203,14 @@ struct Button<'a, S, C> {
 }
 
 impl<S, C: Children<S>> Component<S> for Button<'_, S, C> {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let name = cx.field_name();
         cx.set_attribute("name", &name);
@@ -1384,6 +1408,14 @@ struct OwnButtonView<'a, S, C> {
 }
 
 impl<S, C: Children<S>> Component<S> for OwnButtonView<'_, S, C> {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let name = cx.field_name();
         cx.set_attribute("name", &name);

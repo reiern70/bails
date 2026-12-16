@@ -189,6 +189,14 @@ where
     L: Lens<S, Target = T>,
     T: Convert + Send + Sync,
 {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         input::expect_element(markup, &["input"], "a TimeField")?;
         let name = input::control_name(cx, markup)?;

@@ -767,6 +767,14 @@ where
     L: Lens<S, Target = TreeGridState>,
     C: EachChild<Column<P::Node>> + Send + Sync,
 {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         if cx.markup_id(markup).is_none() || markup.element().is_none() {
             return Err(Error::new(

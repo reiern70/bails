@@ -371,6 +371,14 @@ where
     R: ChoiceRenderer<T>,
     D: DisabledChoices<T>,
 {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         input::expect_element(markup, &["select"], "a Palette")?;
         let name = input::control_name(cx, markup)?;
