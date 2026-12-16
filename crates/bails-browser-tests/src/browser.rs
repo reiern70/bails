@@ -36,6 +36,12 @@ static SLOTS: Semaphore = Semaphore::const_new(4);
 /// Numbers the browsers' profiles.
 static PROFILES: AtomicUsize = AtomicUsize::new(0);
 
+/// How long a browser may take to start, before it is tried again.
+const LAUNCH_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// How many times a browser is started before the test gives up (#861).
+const LAUNCH_ATTEMPTS: u32 = 2;
+
 /// How long [`Tab::wait_for`] waits for one look at its condition: a page that navigates meanwhile may never answer it.
 const LOOK: Duration = Duration::from_secs(2);
 
@@ -88,28 +94,39 @@ impl Browser {
     /// As [`launch`](Self::launch).
     pub async fn launch_with(args: &[&str]) -> Self {
         let slot = SLOTS.acquire().await.expect("the slots are never closed");
-        let profile = std::env::temp_dir().join(format!(
-            "bails-browser-{}-{}",
-            std::process::id(),
-            PROFILES.fetch_add(1, Ordering::Relaxed)
-        ));
-        let config = BrowserConfig::builder()
-            .new_headless_mode()
-            // The tests open only their own pages, and the sandbox needs what CI's machines may not give.
-            .no_sandbox()
-            .user_data_dir(&profile)
-            .window_size(1024, 768)
-            // A key or click sent before a page's first frame is painted is otherwise dropped, as on a busy machine.
-            .arg("allow-pre-commit-input")
-            // The tabs take the servers' certificates, but uploads no tab makes, as the Reporting API's, need this (#438).
-            .arg("ignore-certificate-errors")
-            // The launcher writes the dashes of each switch itself.
-            .args(args.iter().map(|arg| arg.trim_start_matches('-')))
-            .build()
-            .unwrap_or_else(|error| panic!("{NO_BROWSER} ({error})"));
-        let (browser, mut events) = chromiumoxide::Browser::launch(config)
-            .await
-            .unwrap_or_else(|error| panic!("the browser does not start ({error}); {NO_BROWSER}"));
+        let mut attempt = 1;
+        let (browser, mut events, profile) = loop {
+            let profile = std::env::temp_dir().join(format!(
+                "bails-browser-{}-{}",
+                std::process::id(),
+                PROFILES.fetch_add(1, Ordering::Relaxed)
+            ));
+            let config = BrowserConfig::builder()
+                .new_headless_mode()
+                // The tests open only their own pages, and the sandbox needs what CI's machines may not give.
+                .no_sandbox()
+                .user_data_dir(&profile)
+                .window_size(1024, 768)
+                // Four browsers starting at once on a busy CI machine may take longer than the default 20 s (#861).
+                .launch_timeout(LAUNCH_TIMEOUT)
+                // A key or click sent before a page's first frame is painted is otherwise dropped, as on a busy machine.
+                .arg("allow-pre-commit-input")
+                // The tabs take the servers' certificates, but uploads no tab makes, as the Reporting API's, need this (#438).
+                .arg("ignore-certificate-errors")
+                // The launcher writes the dashes of each switch itself.
+                .args(args.iter().map(|arg| arg.trim_start_matches('-')))
+                .build()
+                .unwrap_or_else(|error| panic!("{NO_BROWSER} ({error})"));
+            match chromiumoxide::Browser::launch(config).await {
+                Ok((browser, events)) => break (browser, events, profile),
+                Err(error) if attempt < LAUNCH_ATTEMPTS => {
+                    eprintln!("the browser does not start ({error}), trying again (#861)");
+                    let _ = std::fs::remove_dir_all(&profile);
+                    attempt += 1;
+                }
+                Err(error) => panic!("the browser does not start ({error}); {NO_BROWSER}"),
+            }
+        };
         let handler = tokio::spawn(async move {
             while let Some(event) = events.next().await {
                 if event.is_err() {
