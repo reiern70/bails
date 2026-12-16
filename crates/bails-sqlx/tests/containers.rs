@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use bails::session::{Forgotten, SessionStore};
 use bails::state::{BackingLimits, InstanceId, RenderKey, SessionId, Spend, SpentId, SpentSet, StateKey, StateStore};
-use bails_sqlx::records::{Filtered, SqlCrud, Table, TableRecord, Values};
+use bails_sqlx::records::{Filtered, Join, SqlCrud, Table, TableRecord, Values};
 use bails_sqlx::sqlx::mysql::MySqlPoolOptions;
 use bails_sqlx::sqlx::postgres::PgPoolOptions;
 use bails_sqlx::sqlx::postgres::PgRow;
@@ -430,6 +430,23 @@ impl TableRecord<sqlx::Postgres> for keys::Cast {
     }
 }
 
+impl FromRow<'_, PgRow> for keys::Price {
+    fn from_row(row: &PgRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            code: row.try_get("code")?,
+            currency: row.try_get("currency")?,
+            currency_name: row.try_get("currency_name")?,
+            amount: row.try_get("amount")?,
+        })
+    }
+}
+
+impl TableRecord<sqlx::Postgres> for keys::Price {
+    fn bind<'q>(&'q self, values: &mut Values<'q, sqlx::Postgres>) {
+        values.add(self.currency.as_deref()).add(self.amount);
+    }
+}
+
 /// PostgreSQL in Docker, with the table `schema`: the container, kept as long as the pool.
 async fn postgres(schema: &str) -> (impl Drop, sqlx::PgPool) {
     let container = Postgres::default()
@@ -464,4 +481,19 @@ async fn the_records_of_postgres_match_every_column_of_a_composite_key() {
         .columns(["role"]);
     let cast: SqlCrud<bails_sqlx::Postgres, keys::Cast> = SqlCrud::new(pool, table);
     keys::check_composite(Arc::new(keys::Casts(cast))).await;
+}
+
+#[tokio::test]
+async fn the_records_of_postgres_read_the_label_of_a_reference() {
+    let (_container, pool) = postgres(keys::CURRENCY).await;
+    for sql in [keys::PRICE, keys::CURRENCIES] {
+        sqlx::query(sql).execute(&pool).await.expect("the prices are ready");
+    }
+    let table = Table::new("price")
+        .written_key(["code"])
+        .columns(["currency", "amount"])
+        .join(Join::new("currency", "currency", "name").key("code"))
+        .sort("currency", "currency_name");
+    let prices: SqlCrud<bails_sqlx::Postgres, keys::Price> = SqlCrud::new(pool, table);
+    keys::check_labels(Arc::new(keys::Prices(prices))).await;
 }

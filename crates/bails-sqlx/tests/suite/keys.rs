@@ -1,10 +1,11 @@
 //! The suite of the records whose keys the database does not give (#867), on every database: `tests/records.rs` runs
 //! it on SQLite, and `tests/containers.rs` on PostgreSQL. A currency's key is the code the user types; a film's cast
-//! is keyed by its actor and its film, a key of two columns, in a table without a version.
+//! is keyed by its actor and its film, a key of two columns, in a table without a version. A price reads the name of
+//! its currency, the label of a reference, with a join (#887).
 
 use std::sync::Arc;
 
-use bails::data::{CrudProvider, Filters, Identifiable, Query, Saved, Written};
+use bails::data::{CrudProvider, Filters, Identifiable, Query, Saved, Sort, Written};
 use bails::{Answer, App, BoxFuture, Error, ErrorKind, Mode, PageContext, Resource, ResourceContext, Result};
 use bails_sqlx::records::CompositeKey;
 use bails_test::Tester;
@@ -18,6 +19,14 @@ pub const CURRENCY: &str = "CREATE TABLE currency (code TEXT PRIMARY KEY, versio
 /// The table of a film's cast: `(actor_id, film_id)` the key, no version.
 pub const FILM_ACTOR: &str = "CREATE TABLE film_actor (actor_id INTEGER NOT NULL, film_id INTEGER NOT NULL, \
                               role TEXT NOT NULL, PRIMARY KEY (actor_id, film_id))";
+
+/// The table of prices: `code` the key, `currency` the code of a currency or none.
+pub const PRICE: &str =
+    "CREATE TABLE price (code TEXT PRIMARY KEY, version BIGINT NOT NULL, currency TEXT, amount BIGINT NOT NULL)";
+
+/// The currencies a price refers to.
+pub const CURRENCIES: &str =
+    "INSERT INTO currency (code, version, name) VALUES ('EUR', 1, 'Euro'), ('USD', 1, 'Dollar'), ('CHF', 1, 'Franc')";
 
 /// A currency, whose key is its code.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -50,6 +59,23 @@ impl Identifiable for Cast {
     }
 }
 
+/// A price, with the name of its currency, which it reads and never writes.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Price {
+    pub code: String,
+    pub currency: Option<String>,
+    pub currency_name: Option<String>,
+    pub amount: i64,
+}
+
+impl Identifiable for Price {
+    type Id = String;
+
+    fn id(&self) -> Option<String> {
+        (!self.code.is_empty()).then(|| self.code.clone())
+    }
+}
+
 /// An operation on the currencies or the cast, the parameters of the resource [`Run`].
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Op {
@@ -73,6 +99,9 @@ pub struct Currencies<T>(pub T);
 /// The cast of a provider.
 pub struct Casts<T>(pub T);
 
+/// The prices of a provider.
+pub struct Prices<T>(pub T);
+
 fn parsed<K: std::str::FromStr>(key: &str) -> Result<K> {
     key.parse()
         .map_err(|_| Error::new(ErrorKind::BadRequest, format!("`{key}` is not a key")))
@@ -93,8 +122,10 @@ where
     Ok(match op.op.as_str() {
         "count" => json!(records.count(&Filters::from(op.text.as_str()), cx).await?),
         "rows" => {
+            let sort = Sort::ascending(op.key.clone());
+            let sort = (!op.key.is_empty()).then_some(&sort);
             let rows = records
-                .rows(&Query::new(0, 100, None, &Filters::from(op.text.as_str())), cx)
+                .rows(&Query::new(0, 100, sort, &Filters::from(op.text.as_str())), cx)
                 .await?;
             json!(
                 rows.iter()
@@ -143,6 +174,19 @@ impl<T: CrudProvider<Row = Cast, Filter = Filters>> Ops for Casts<T> {
             };
             run(&self.0, op, cast, cx).await
         })
+    }
+}
+
+impl<T: CrudProvider<Row = Price, Filter = Filters>> Ops for Prices<T> {
+    fn run<'a>(&'a self, op: &'a Op, cx: &'a PageContext<'a>) -> BoxFuture<'a, Result<Value>> {
+        let (currency, amount) = op.text.split_once(' ').unwrap_or((&op.text, "0"));
+        let price = Price {
+            code: op.key.clone(),
+            currency: (!currency.is_empty()).then(|| currency.to_owned()),
+            currency_name: Some("never written".to_owned()),
+            amount: amount.parse().unwrap_or_default(),
+        };
+        Box::pin(run(&self.0, op, Some(price), cx))
     }
 }
 
@@ -249,6 +293,46 @@ pub async fn check_written(currencies: Arc<dyn Ops>) {
     assert_eq!(ok(&mut t, op("find", "USD", None, "")).await, Value::Null);
     assert_eq!(ok(&mut t, op("delete", "USD", version, "")).await, json!("Gone"));
     assert_eq!(ok(&mut t, op("rows", "", None, "")).await, json!(["CHF", "EUR"]));
+}
+
+/// The prices read the names of their currencies, sort by them, and never write them.
+pub async fn check_labels(prices: Arc<dyn Ops>) {
+    let mut t = tester(prices);
+    for (code, text) in [("tea", "USD 3"), ("cake", "EUR 5"), ("free", " 0"), ("odd", "XXX 7")] {
+        assert_eq!(ok(&mut t, op("save", code, None, text)).await, json!(code));
+    }
+    let found = ok(&mut t, op("find", "cake", None, "")).await;
+    assert_eq!(
+        found["record"],
+        json!({"code": "cake", "currency": "EUR", "currency_name": "Euro", "amount": 5})
+    );
+    for (code, name) in [("tea", json!("Dollar")), ("free", Value::Null), ("odd", Value::Null)] {
+        assert_eq!(
+            ok(&mut t, op("find", code, None, "")).await["record"]["currency_name"],
+            name,
+            "{code}"
+        );
+    }
+
+    let version = found["version"].as_u64();
+    assert_eq!(ok(&mut t, op("save", "cake", version, "CHF 6")).await, json!("Updated"));
+    assert_eq!(
+        ok(&mut t, op("find", "cake", None, "")).await["record"]["currency_name"],
+        json!("Franc"),
+        "the label follows the reference"
+    );
+
+    // Where the prices without a name go is the database's: SQLite puts them first, PostgreSQL last.
+    let rows = ok(&mut t, op("rows", "currency", None, "")).await;
+    let named: Vec<&str> = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|code| ["tea", "cake"].contains(code))
+        .collect();
+    assert_eq!(named, ["tea", "cake"], "sorted by the name of the currency: {rows}");
+    assert_eq!(ok(&mut t, op("count", "", None, "")).await, json!(4));
 }
 
 /// Every statement on the cast matches both its key's columns.
