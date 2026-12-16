@@ -282,34 +282,6 @@ async fn a_details_the_user_opened_and_a_modal_dialog_a_script_opened_stay_open_
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
-async fn a_focused_field_keeps_its_text_when_the_answer_clears_it() {
-    let mut test = MorphTest::open(r#"<form id="f"><input id="message" name="message"></form>"#).await;
-    test.tab.type_into("#message", "hello").await;
-
-    test.update(&[(
-        "f",
-        r#"<form id="f"><input id="message" name="message" value=""></form>"#,
-    )])
-    .await;
-
-    // The field has the focus, so it keeps its text, though the user changed nothing since the request went
-    // (#859).
-    assert_eq!(test.tab.value("#message").await, "hello");
-    assert_eq!(test.eval::<String>("document.activeElement.id").await, "message");
-
-    // Once the user left it, the next answer clears it.
-    test.tab.click("#elsewhere").await;
-    test.update(&[(
-        "f",
-        r#"<form id="f"><input id="message" name="message" value=""></form>"#,
-    )])
-    .await;
-    assert_eq!(test.tab.value("#message").await, "");
-    test.close().await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn rows_with_ids_keep_their_nodes_as_rows_come_go_and_move() {
     let mut test = MorphTest::open(
         r#"<ul id="rows"><li id="r1">One</li><li id="r2">Two</li><li id="r3">Three</li><li id="r4">Four</li></ul>"#,
@@ -912,5 +884,25 @@ async fn a_page_that_replaces_its_updates_replaces_its_widgets_too_and_runs_no_s
         test.eval::<bool>("window.panel === document.getElementById('panel')")
             .await
     );
+    test.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_focused_field_keeps_its_text_but_the_answer_of_its_own_submit_clears_it() {
+    let form = r#"<form id="f" data-bails-on-submit="/events/next"><input id="message" name="message" value=""><button>Send</button></form>"#;
+    let mut test = MorphTest::open(form).await;
+    test.tab.type_into("#message", "hello").await;
+
+    // Another element's answer, which did not send the field, leaves what the user typed.
+    test.update(&[("f", form)]).await;
+    assert_eq!(test.tab.value("#message").await, "hello");
+
+    // The answer of the form the user sent with Enter clears it, and the field keeps the focus (#859).
+    test.queue(json!({ "updates": [{ "id": "f", "html": form }] }));
+    test.tab.press("Enter").await;
+    test.applied().await;
+    assert_eq!(test.tab.value("#message").await, "");
+    assert_eq!(test.eval::<String>("document.activeElement.id").await, "message");
     test.close().await;
 }

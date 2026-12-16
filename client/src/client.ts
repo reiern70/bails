@@ -1387,6 +1387,7 @@ export class Client {
 			return;
 		}
 		const since = this.#editCount;
+		const sent = sentControl(this.#document, fields);
 		const controller = new AbortController();
 		this.#controller = controller;
 		const timeout = this.#timeout(request);
@@ -1416,7 +1417,7 @@ export class Client {
 			} finally {
 				clearTimeout(timer);
 			}
-			await this.#answered(request, answer, since, controller, status);
+			await this.#answered(request, answer, since, controller, status, sent);
 			return;
 		}
 		const init: RequestInit = {
@@ -1498,20 +1499,27 @@ export class Client {
 			this.#cancelled(request, new DOMException('The form of the upload left the page', 'AbortError'));
 			return;
 		}
-		await this.#answered(request, answer, since, controller, status);
+		await this.#answered(request, answer, since, controller, status, sent);
 	}
 
 	/**
 	 * Applies the answer to `request`, then fetches the download it orders (#179), then runs its call's `success`,
 	 * `complete` and `done` (#152), then sends the event that tells how the download went, before the next request.
 	 */
-	async #answered(request: Request, answer: unknown, since: number, controller: AbortController, status: number): Promise<void> {
+	async #answered(
+		request: Request,
+		answer: unknown,
+		since: number,
+		controller: AbortController,
+		status: number,
+		sent: Sent | null
+	): Promise<void> {
 		// A client stopped while the request was on its way applies nothing of its answer.
 		if (this.#current !== request) {
 			return;
 		}
 		try {
-			await this.#apply(answer, since, controller.signal, request.event === 'submit');
+			await this.#apply(answer, since, controller.signal, request.event === 'submit', sent);
 		} catch (error) {
 			if (this.#current === request) {
 				this.#fail(request, status, error);
@@ -1960,7 +1968,13 @@ export class Client {
 		this.#drop(dropped);
 	}
 
-	async #apply(answer: unknown, since: number, signal: AbortSignal, submitted = false): Promise<void> {
+	async #apply(
+		answer: unknown,
+		since: number,
+		signal: AbortSignal,
+		submitted = false,
+		sent: Sent | null = null
+	): Promise<void> {
 		if (!isAnswer(answer)) {
 			this.#leave();
 			this.#environment.reload();
@@ -2017,7 +2031,7 @@ export class Client {
 		}
 		const focus = saveFocus(this.#document);
 		for (const update of list<Update>(answer.updates)) {
-			this.#update(update, since, submitted);
+			this.#update(update, since, submitted, sent);
 		}
 		restoreFocus(this.#document, focus);
 		if (typeof answer.focus === 'string') {
@@ -2124,7 +2138,7 @@ export class Client {
 		this.#drop(dropped);
 	}
 
-	#update(update: Update, since: number, submitted = false): void {
+	#update(update: Update, since: number, submitted = false, sent: Sent | null = null): void {
 		if (typeof update?.id !== 'string' || typeof update.html !== 'string') {
 			return;
 		}
@@ -2145,7 +2159,7 @@ export class Client {
 			{
 				removing: (element) => this.#publish(Topic.DOM_NODE_REMOVING, element),
 				added: (element) => added.push(element),
-				keeps: (control) => this.#keeps(control, since, submitted)
+				keeps: (control) => this.#keeps(control, since, submitted, sent)
 			},
 			whole
 		);
@@ -2171,11 +2185,13 @@ export class Client {
 	}
 
 	/**
-	 * A control keeps its value while the user types into it, or when they changed it after the request went; a
-	 * password, which the server never writes back (#495), until the answer of a submit.
+	 * A control keeps its value while the user types into it, but not against the answer of the request that sent its
+	 * value (#859), or when they changed it after the request went; a password, which the server never writes back
+	 * (#495), until the answer of a submit.
 	 */
-	#keeps(control: Element, since: number, submitted: boolean): boolean {
-		const typing = control === this.#document.activeElement && isTyped(control);
+	#keeps(control: Element, since: number, submitted: boolean, sent: Sent | null): boolean {
+		const answered = control === sent?.control && (control as HTMLInputElement).value === sent.value;
+		const typing = control === this.#document.activeElement && !answered && isTyped(control);
 		const secret = !submitted && control.localName === 'input' && (control as HTMLInputElement).type === 'password';
 		return typing || secret || (this.#edits.get(control) ?? 0) > since;
 	}
@@ -2530,6 +2546,21 @@ function isNamedControl(target: EventTarget | null): target is Element {
 }
 
 /** Whether the user types the control's value, so that its caret matters. */
+/** The focused field whose value a request sent, which its answer may write while the field still holds it (#859). */
+interface Sent {
+	control: Element;
+	value: string;
+}
+
+function sentControl(document: Document, fields: Array<[string, string | Blob]>): Sent | null {
+	const control = document.activeElement;
+	if (!control || !isTyped(control)) {
+		return null;
+	}
+	const { name, value } = control as HTMLInputElement;
+	return name !== '' && fields.some(([key, sent]) => key === name && sent === value) ? { control, value } : null;
+}
+
 function isTyped(control: Element): boolean {
 	return (
 		control.localName === 'textarea' ||
@@ -2951,14 +2982,20 @@ function restoreFocus(document: Document, focus: Focus | null): void {
 		: focus.element.id
 			? document.getElementById(focus.element.id)
 			: null;
-	if (!element || document.activeElement === element) {
+	if (!element) {
 		return;
 	}
-	(element as HTMLElement).focus({ preventScroll: true });
+	if (document.activeElement !== element) {
+		(element as HTMLElement).focus({ preventScroll: true });
+	}
 	const caret = focus.start !== null && focus.end !== null && ofKind(focus.element, element);
 	if (caret && document.activeElement === element) {
+		const length = (element as HTMLInputElement).value.length;
 		try {
-			(element as HTMLInputElement).setSelectionRange(focus.start as number, focus.end as number);
+			(element as HTMLInputElement).setSelectionRange(
+				Math.min(focus.start as number, length),
+				Math.min(focus.end as number, length)
+			);
 		} catch {
 			// The control has no caret.
 		}

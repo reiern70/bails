@@ -55,11 +55,12 @@ widgets of Antilia Widgets start and stop on them.
 - **The focus.** The focused element stays focused. One that moved is focused again once the updates are applied, as is
   the element with its id when the update replaced it.
 - **The caret and the selection** of a text field or a text area, with the focus.
-- **What the user typed.** A text field or a text area that has the focus keeps its value, even against an answer
-  that clears it (#859); so does any control the user changed after the request went, which the answer cannot know of:
-  a text field, a check box, a select, a radio button (but see #858 for its group). Every other control takes the value
-  the update writes, the server's. A password keeps its value until the answer of a submit, since the server never
-  writes one back (#495). A file input is never touched: a script cannot set what it holds.
+- **What the user typed.** A text field or a text area that has the focus keeps its value, but against the answer of the
+  request that sent it while the user changed nothing since, such as the form they sent with Enter (#859); so does any
+  control the user changed after the request went, which the answer cannot know of: a text field, a check box, a select,
+  a radio button (but see #858 for its group). Every other control takes the value the update writes, the server's. A
+  password keeps its value until the answer of a submit, since the server never writes one back (#495). A file input is
+  never touched: a script cannot set what it holds.
 - **What is typed into a `contenteditable`** element while it has the focus: its children are left alone, and only
   its attributes change.
 - **Its scroll position**, and that of its children that stay in place.
@@ -100,8 +101,6 @@ Each has an issue, and a browser test in `morphing.rs` that shows it as it is to
   rows of a `ListView` and a `RepeatingView` write no id: #857.
 - **A radio button the user chose while the answer was on its way** is unchecked by an update that writes another
   button of its group checked: #858.
-- **A focused field keeps its text against the answer of its own submit**, so a handler that clears a field it took
-  the text of does not clear it when the user sent the form with Enter: #859.
 
 ## What an application does to be safe
 
@@ -131,7 +130,7 @@ replaced that element, focuses the element with the same id again. `target.focus
 | The HTML sent | the component's whole element | the same |
 | The focus | given back, by the id of the last focused element | kept; given back to a moved or replaced element, by its id |
 | The caret and the selection | lost: the field is a new one | kept |
-| What the user typed into a field the answer updates | lost, unless the server's model holds it | kept while it has the focus, or when the user changed it after the request went |
+| What the user typed into a field the answer updates | lost, unless the server's model holds it | kept while it has the focus, but against the answer of the request that sent it, or when the user changed it after the request went |
 | A field the user did not touch | the server's value | the server's value |
 | Listeners a script added, its references and properties | lost: the element is a new one, so the script binds again on `/dom/node/added` | kept |
 | Classes, attributes and children a script added | lost | lost |
