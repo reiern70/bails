@@ -110,7 +110,6 @@ Each has an issue, and a browser test in `morphing.rs` that shows it as it is to
   button of its group checked: #858.
 - **A focused field keeps its text against the answer of its own submit**, so a handler that clears a field it took
   the text of does not clear it when the user sent the form with Enter: #859.
-- **Replacing an element whole**, as Wicket does, for markup that is better replaced than morphed: #852.
 
 ## What an application does to be safe
 
@@ -123,6 +122,8 @@ Each has an issue, and a browser test in `morphing.rs` that shows it as it is to
 - Move the focus with `cx.focus("path")`, not with a script that runs after the answer.
 - Send the fields an update writes again: an event that updates a form sends its fields (a submit, or
   `AjaxAttributes::form_fields()`), so what the user typed reaches the server before the server writes it back.
+- Have markup a script or a library changes, or whose structure changes whole on each update, replaced whole with
+  `.replaced_on_update(true)`, or every update with `AppBuilder::replace_updates(true)` (#852).
 
 ## Compared with Wicket
 

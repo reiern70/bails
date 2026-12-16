@@ -462,6 +462,7 @@ pub struct AppBuilder {
     state_per_tab: bool,
     /// Whether the pages tell the user, when JavaScript is off, that they may not work (#835).
     noscript_notice: bool,
+    replace_updates: bool,
     veil: Option<crate::ajax::Veil>,
     texts: Texts,
     session_store: Option<Box<dyn SessionStore>>,
@@ -581,6 +582,7 @@ impl Default for AppBuilder {
             kept_pages: 1000,
             state_per_tab: false,
             noscript_notice: true,
+            replace_updates: false,
             veil: None,
             texts: Texts::default(),
             session_store: None,
@@ -1342,6 +1344,14 @@ impl AppBuilder {
         self
     }
 
+    /// Whether the pages' Ajax updates replace their elements whole, as Wicket does, instead of morphing them (#852):
+    /// off by default, so an update keeps the nodes that stay, with the focus, the caret and what the user typed. A
+    /// component chooses for itself with [`ComponentExt::replaced_on_update`](crate::ComponentExt::replaced_on_update).
+    pub fn replace_updates(mut self, on: bool) -> Self {
+        self.replace_updates = on;
+        self
+    }
+
     /// The pages' veil while their requests wait or are on their way (#462): after how long it shows, or none; a page's
     /// render chooses its own with [`RenderContext::page_veil`](crate::RenderContext::page_veil). By default, the
     /// JavaScript client's `veilDelay`, 300 milliseconds, which a page's script may configure.
@@ -1934,6 +1944,7 @@ impl AppBuilder {
                 kept_trees: host::KeptTrees::new(self.kept_pages),
                 state_per_tab: self.state_per_tab,
                 noscript_notice: self.noscript_notice,
+                replace_updates: self.replace_updates,
                 veil: self.veil,
                 texts,
                 assets: self.assets,
@@ -2117,6 +2128,7 @@ pub(crate) struct Inner {
     pub(crate) state_per_tab: bool,
     /// Whether the pages show a notice when JavaScript is off (#835).
     pub(crate) noscript_notice: bool,
+    pub(crate) replace_updates: bool,
     /// The pages' veil, unless a page's render chose its own (#462); none for the client's `veilDelay`.
     pub(crate) veil: Option<crate::ajax::Veil>,
     /// The application's texts, which can be read again while it runs (#255); each request answers with those of its
