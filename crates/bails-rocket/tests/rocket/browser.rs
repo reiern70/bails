@@ -10,8 +10,10 @@ use http::{HeaderMap, HeaderName, Request, StatusCode, request};
 use http_body_util::{BodyExt, Full};
 use hyper::client::conn::http1::SendRequest;
 use hyper_util::rt::TokioIo;
-use rocket::config::{Config, LogLevel, Shutdown};
+use rocket::config::{CliColors, Config, ShutdownConfig};
 use rocket::fairing::AdHoc;
+use rocket::figment::Figment;
+use rocket::listener::Endpoint;
 use rocket::{Build, Rocket};
 use tokio::net::TcpStream;
 use tokio::sync::oneshot;
@@ -20,19 +22,21 @@ use tokio::task::JoinHandle;
 /// A Rocket on a port of its own, quiet, that stops at once.
 pub fn site() -> Rocket<Build> {
     let config = Config {
-        address: Ipv4Addr::LOCALHOST.into(),
-        port: 0,
-        log_level: LogLevel::Off,
-        cli_colors: false,
-        shutdown: Shutdown {
+        log_level: None,
+        cli_colors: CliColors::Never,
+        shutdown: ShutdownConfig {
             ctrlc: false,
             grace: 0,
             mercy: 0,
-            ..Shutdown::default()
+            ..ShutdownConfig::default()
         },
         ..Config::debug_default()
     };
-    rocket::custom(config)
+    rocket::custom(
+        Figment::from(config)
+            .merge(("address", Ipv4Addr::LOCALHOST))
+            .merge(("port", 0)),
+    )
 }
 
 /// A Rocket serving `app` at its base path, or at the root.
@@ -56,19 +60,20 @@ impl Server {
 
 /// Launches `rocket` on a task of its own: its address and the handle that stops it.
 pub async fn serve(rocket: Rocket<Build>) -> (SocketAddr, Server) {
-    let (port, bound) = oneshot::channel();
-    let port = Mutex::new(Some(port));
-    let rocket = rocket.attach(AdHoc::on_liftoff("port", move |rocket| {
-        if let Some(port) = port.lock().unwrap().take() {
-            let _ = port.send((rocket.config().port, rocket.shutdown()));
+    let (address, bound) = oneshot::channel();
+    let address = Mutex::new(Some(address));
+    let rocket = rocket.attach(AdHoc::on_liftoff("address", move |rocket| {
+        if let Some(address) = address.lock().unwrap().take() {
+            let bound = rocket.endpoints().find_map(Endpoint::tcp);
+            let _ = address.send((bound.expect("Rocket listens on TCP"), rocket.shutdown()));
         }
         Box::pin(async {})
     }));
     let task = tokio::spawn(async move {
         let _ = rocket.launch().await;
     });
-    let (port, shutdown) = bound.await.expect("Rocket lifts off");
-    (SocketAddr::from((Ipv4Addr::LOCALHOST, port)), Server { shutdown, task })
+    let (address, shutdown) = bound.await.expect("Rocket lifts off");
+    (address, Server { shutdown, task })
 }
 
 /// A new HTTP/1.1 connection to `address`, its driver on a task of its own.

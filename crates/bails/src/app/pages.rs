@@ -1087,7 +1087,7 @@ fn dispatch<'a, S: Send + Sync>(
             }
             _ => component.on_event(event, state, cx),
         },
-        Some((id, rest)) => match component.child(markup, state, id) {
+        Some((id, rest)) => match crate::configure::asking(markup, here, || component.child(markup, state, id)) {
             Some(child) if !shown(component, here, markup, child.markup(), state) => {
                 Box::pin(ready(Err(hidden_enclosure(path))))
             }
@@ -1126,7 +1126,7 @@ fn locate<S: Send + Sync>(
     }
     match rest.split_first() {
         None => Ok(()),
-        Some((id, rest)) => match component.child(markup, state, id) {
+        Some((id, rest)) => match crate::configure::asking(markup, here, || component.child(markup, state, id)) {
             Some(child) if !shown(component, here, markup, child.markup(), state) => Err(hidden_enclosure(path)),
             Some(child) => locate(child.component(), child.markup(), path, rest, state),
             None => Err(Error::new(ErrorKind::NotFound, format!("no component at `{path}`"))),
@@ -1262,7 +1262,7 @@ fn dispatch_resource<'a, S: Send + Sync>(
                 .collect();
             component.on_resource(name, &params, state, cx).await
         }),
-        Some((id, rest)) => match component.child(markup, state, id) {
+        Some((id, rest)) => match crate::configure::asking(markup, here, || component.child(markup, state, id)) {
             Some(child) if !shown(component, here, markup, child.markup(), state) => {
                 Box::pin(ready(Err(hidden_enclosure(path))))
             }

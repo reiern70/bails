@@ -756,6 +756,14 @@ where
     R: ChoiceRenderer<T>,
     G: ChoiceGroups<T>,
 {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let chosen: Vec<String> = match cx.input() {
             Some(input) => input.iter().take(1).cloned().collect(),
@@ -932,6 +940,14 @@ where
     R: ChoiceRenderer<T>,
     G: ChoiceGroups<T>,
 {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let chosen: Vec<String> = match cx.input() {
             Some(input) => input.to_vec(),

@@ -571,6 +571,14 @@ impl<S, C> WithChildren for Form<S, C> {
 }
 
 impl<S, C: Children<S>> Component<S> for Form<S, C> {
+    fn deaf() -> bool {
+        <C as Children<S>>::all_deaf()
+    }
+
+    fn is_deaf(&self) -> bool {
+        <C as Children<S>>::all_deaf()
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         fields::expect_element(markup, &["form"], "a Form")?;
         let enabled = cx.is_enabled();
@@ -726,6 +734,14 @@ where
     F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync,
     C: Children<S>,
 {
+    fn deaf() -> bool {
+        <C as Children<S>>::all_deaf()
+    }
+
+    fn is_deaf(&self) -> bool {
+        <C as Children<S>>::all_deaf()
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         fields::expect_element(markup, &["button", "input"], "a Button")?;
         let name = fields::control_name(cx, markup)?;

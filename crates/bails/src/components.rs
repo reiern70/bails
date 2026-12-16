@@ -112,6 +112,14 @@ where
     M: Model<S>,
     M::Value: LabelValue,
 {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         needs_body(markup, "a Label")?;
         let text = self
@@ -204,6 +212,14 @@ impl<S, M> Component<S> for TrustedLabel<M>
 where
     M: Model<S, Value = TrustedHtml>,
 {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         needs_body(markup, "a TrustedLabel")?;
         let html = self.model.get(state);
@@ -242,6 +258,14 @@ impl<C> WithChildren for Container<C> {
 }
 
 impl<S, C: Children<S>> Component<S> for Container<C> {
+    fn deaf() -> bool {
+        <C as Children<S>>::all_deaf()
+    }
+
+    fn is_deaf(&self) -> bool {
+        <C as Children<S>>::all_deaf()
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         cx.render_element(markup, &self.children, state)
     }
@@ -306,6 +330,14 @@ where
     F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync,
     C: Children<S>,
 {
+    fn deaf() -> bool {
+        <C as Children<S>>::all_deaf()
+    }
+
+    fn is_deaf(&self) -> bool {
+        <C as Children<S>>::all_deaf()
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         if cx.is_enabled() {
             let url = cx.event_url("click");
@@ -401,6 +433,14 @@ where
     R: Fn(K) -> C + Send + Sync,
     C: Children<S> + 'static,
 {
+    fn deaf() -> bool {
+        <C as Children<S>>::all_deaf()
+    }
+
+    fn is_deaf(&self) -> bool {
+        <C as Children<S>>::all_deaf()
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         needs_body(markup, "a ListView")?;
         for key in self.keys.get(state) {
@@ -647,18 +687,21 @@ pub trait ComponentExt<S>: Component<S> + Sized {
 
     /// Runs `hook` when the component is first in the page (#766), as Wicket's `onInitialize`: as the page is made,
     /// or after the event that brought it. See [`hooks`](crate::hooks).
-    fn on_initialize(self, hook: impl Fn(&S, &mut HookContext<'_>) + Send + Sync + 'static) -> Decorated<S, Self> {
+    fn on_initialize(
+        self,
+        hook: impl Fn(&S, &mut HookContext<'_>) + Send + Sync + 'static,
+    ) -> Decorated<S, Self, true> {
         Decorated::new(self).on_initialize(hook)
     }
 
     /// Runs `hook` when an event took the component out of the page (#766), as Wicket's `onRemove`, with the state
     /// before the event: a script's object made for it can go with it.
-    fn on_remove(self, hook: impl Fn(&S, &mut HookContext<'_>) + Send + Sync + 'static) -> Decorated<S, Self> {
+    fn on_remove(self, hook: impl Fn(&S, &mut HookContext<'_>) + Send + Sync + 'static) -> Decorated<S, Self, true> {
         Decorated::new(self).on_remove(hook)
     }
 
     /// Runs `hook` when an event brought the component back after an earlier one took it out (#766).
-    fn on_readded(self, hook: impl Fn(&S, &mut HookContext<'_>) + Send + Sync + 'static) -> Decorated<S, Self> {
+    fn on_readded(self, hook: impl Fn(&S, &mut HookContext<'_>) + Send + Sync + 'static) -> Decorated<S, Self, true> {
         Decorated::new(self).on_readded(hook)
     }
 
@@ -1189,7 +1232,12 @@ impl<S, C: Component<S>> ComponentExt<S> for C {}
 
 /// A component with the additions of [`ComponentExt`]. Its own methods of the same names add to it, rather than
 /// wrapping it again.
-pub struct Decorated<S, C> {
+///
+/// `PRESENCE` says whether it holds presence hooks ([`on_initialize`](ComponentExt::on_initialize),
+/// [`on_remove`](ComponentExt::on_remove), [`on_readded`](ComponentExt::on_readded)), which give it as `true`: one
+/// without them, around a component of a [deaf](Component::deaf) type, is of a deaf type too (#842), so a list of such
+/// rows is not walked for the presence hooks.
+pub struct Decorated<S, C, const PRESENCE: bool = false> {
     inner: C,
     visible: Option<Box<dyn Model<S, Value = bool>>>,
     enabled: Option<Box<dyn Model<S, Value = bool>>>,
@@ -1298,6 +1346,54 @@ impl<S, C> Decorated<S, C> {
             timer: None,
         }
     }
+}
+
+impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
+    /// The same, with presence hooks (#842).
+    fn heard(self) -> Decorated<S, C, true> {
+        let Self {
+            inner,
+            visible,
+            enabled,
+            configures,
+            loaders,
+            presences,
+            stages,
+            needs,
+            placeholder,
+            markup_id,
+            behaviors,
+            handlers,
+            update_error,
+            resources,
+            topics,
+            download_failed,
+            hears,
+            ajax,
+            timer,
+        } = self;
+        Decorated {
+            inner,
+            visible,
+            enabled,
+            configures,
+            loaders,
+            presences,
+            stages,
+            needs,
+            placeholder,
+            markup_id,
+            behaviors,
+            handlers,
+            update_error,
+            resources,
+            topics,
+            download_failed,
+            hears,
+            ajax,
+            timer,
+        }
+    }
 
     /// Shown only while `visible` gives `true`, besides what showed it already.
     pub fn visible_when(mut self, visible: impl Model<S, Value = bool> + 'static) -> Self {
@@ -1326,21 +1422,27 @@ impl<S, C> Decorated<S, C> {
     }
 
     /// Runs `hook` when it is initialized, after those given before: see [`ComponentExt::on_initialize`].
-    pub fn on_initialize(mut self, hook: impl Fn(&S, &mut HookContext<'_>) + Send + Sync + 'static) -> Self {
-        self.presences.push((Presence::Initialized, Box::new(hook)));
-        self
+    pub fn on_initialize(
+        self,
+        hook: impl Fn(&S, &mut HookContext<'_>) + Send + Sync + 'static,
+    ) -> Decorated<S, C, true> {
+        let mut heard = self.heard();
+        heard.presences.push((Presence::Initialized, Box::new(hook)));
+        heard
     }
 
     /// Runs `hook` when it is removed, after those given before: see [`ComponentExt::on_remove`].
-    pub fn on_remove(mut self, hook: impl Fn(&S, &mut HookContext<'_>) + Send + Sync + 'static) -> Self {
-        self.presences.push((Presence::Removed, Box::new(hook)));
-        self
+    pub fn on_remove(self, hook: impl Fn(&S, &mut HookContext<'_>) + Send + Sync + 'static) -> Decorated<S, C, true> {
+        let mut heard = self.heard();
+        heard.presences.push((Presence::Removed, Box::new(hook)));
+        heard
     }
 
     /// Runs `hook` when it is readded, after those given before: see [`ComponentExt::on_readded`].
-    pub fn on_readded(mut self, hook: impl Fn(&S, &mut HookContext<'_>) + Send + Sync + 'static) -> Self {
-        self.presences.push((Presence::Readded, Box::new(hook)));
-        self
+    pub fn on_readded(self, hook: impl Fn(&S, &mut HookContext<'_>) + Send + Sync + 'static) -> Decorated<S, C, true> {
+        let mut heard = self.heard();
+        heard.presences.push((Presence::Readded, Box::new(hook)));
+        heard
     }
 
     /// Runs `hook` before it renders, after those given before: see [`ComponentExt::on_before_render`].
@@ -1763,7 +1865,7 @@ fn is_typed(markup: &Markup) -> bool {
     })
 }
 
-impl<S, C> Decorated<S, C> {
+impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
     /// Runs the handler of the topic a push fired (#13), with its data; a topic the component subscribes to without one
     /// asks for nothing. The page is kept either way.
     fn pushed(&self, event: &Event, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
@@ -1790,11 +1892,11 @@ impl<S, C> Decorated<S, C> {
     }
 }
 
-impl<S, C: WithChildren> WithChildren for Decorated<S, C> {
+impl<S, C: WithChildren, const PRESENCE: bool> WithChildren for Decorated<S, C, PRESENCE> {
     type Children = C::Children;
 }
 
-impl<S: Send, C: Component<S>> Component<S> for Decorated<S, C> {
+impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<S, C, PRESENCE> {
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         for behavior in &self.behaviors {
             if behavior.text && behavior.name.eq_ignore_ascii_case("value") {
@@ -1893,6 +1995,14 @@ impl<S: Send, C: Component<S>> Component<S> for Decorated<S, C> {
 
     fn row_presence(&self) -> Option<&dyn crate::hooks::RowPresence<S>> {
         self.inner.row_presence()
+    }
+
+    fn deaf() -> bool {
+        !PRESENCE && C::deaf()
+    }
+
+    fn is_deaf(&self) -> bool {
+        self.presences.is_empty() && self.inner.is_deaf()
     }
 
     fn presence(&self, state: &S, presence: Presence, cx: &mut HookContext<'_>) {

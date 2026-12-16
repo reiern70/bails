@@ -30,9 +30,9 @@
 //! [`PeerAddress`] (#272); a request over TLS is marked [`Tls`]; a page's socket is upgraded with Rocket's own upgrade
 //! once the application took it (#14). Stop the application with [`App::stop`] once Rocket stopped.
 //!
-//! Rocket reads the start of every request's body before routing it, so it answers `Expect: 100-continue` itself: a
-//! client that waits for it sends the body of a request the application then refuses unread (#754). And it runs each
-//! request on a task of its own that a dropped connection does not cancel, so an event past
+//! Rocket reads the start of a URL-encoded form's body before routing it, so it answers `Expect: 100-continue` itself
+//! for those alone (#754): the application asks for every other body when it reads it. And it runs each request on a
+//! task of its own that a dropped connection does not cancel, so an event past
 //! [`detached_events`](bails::AppBuilder::detached_events) runs to its end (#755).
 
 use std::future::Future;
@@ -52,6 +52,7 @@ use http::{HeaderMap, HeaderValue, StatusCode};
 use http_body::{Body as _, Frame, SizeHint};
 use rocket::data::{ByteUnit, Data, IoHandler, IoStream};
 use rocket::http::{Method, Status};
+use rocket::listener::Endpoint;
 use rocket::route::{Handler, Outcome, Route};
 use rocket::{Build, Request, Response, Rocket};
 use tokio::io::{AsyncRead, AsyncReadExt, ReadBuf};
@@ -64,7 +65,8 @@ use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
 use tokio_tungstenite::tungstenite::{Message, Utf8Bytes};
 use tracing::{Instrument, Span};
 
-/// The rank of the application's routes: after those Rocket gives a site's own routes, which come first.
+/// The rank of the application's routes, `/` one before: after those Rocket gives a site's own routes, which come
+/// first.
 pub const RANK: isize = 100;
 
 /// The most a request's body is read at once for the application.
@@ -73,11 +75,11 @@ const PIECE: usize = 16 * 1024;
 /// `rocket` with `app` mounted at its [base path](bails::AppBuilder::base_path), or at the root when it has none.
 pub fn mount(rocket: Rocket<Build>, app: App) -> Rocket<Build> {
     let base = app.base_path().unwrap_or("/").to_owned();
-    rocket.mount(base, routes(app))
+    rocket.mount(&base, routes(app))
 }
 
-/// `app`'s routes, `/<path..>` for every method at [`RANK`]: it answers every request they get with its pages, their
-/// events, its resources and its error pages.
+/// `app`'s routes, `/` and `/<path..>` for every method, from [`RANK`] `- 1`: it answers every request they get
+/// with its pages, their events, its resources and its error pages.
 pub fn routes(app: App) -> Vec<Route> {
     let bailed = Bailed::new(app);
     [
@@ -92,10 +94,13 @@ pub fn routes(app: App) -> Vec<Route> {
         Method::Connect,
     ]
     .into_iter()
-    .map(|method| {
-        let mut route = Route::ranked(RANK, method, "/<path..>", bailed.clone());
-        route.name = Some("bails".into());
-        route
+    .flat_map(|method| {
+        // `/<path..>` misses the base path itself once mounted below the root; a rank apart, they do not collide.
+        [(RANK - 1, "/"), (RANK, "/<path..>")].map(|(rank, path)| {
+            let mut route = Route::ranked(rank, method, path, bailed.clone());
+            route.name = Some("bails".into());
+            route
+        })
     })
     .collect()
 }
@@ -149,10 +154,10 @@ impl Bailed {
         };
         let extensions = converted.extensions_mut();
         extensions.insert(self.timer.clone());
-        if let Some(peer) = request.remote() {
+        if let Some(peer) = request.remote().and_then(Endpoint::socket_addr) {
             extensions.insert(PeerAddress(peer));
         }
-        if request.rocket().config().tls_enabled() {
+        if request.remote().is_some_and(Endpoint::is_tls) {
             extensions.insert(Tls);
         }
         if socket {
@@ -435,8 +440,8 @@ struct Passed {
 
 #[rocket::async_trait]
 impl IoHandler for Passed {
-    async fn io(self: Pin<Box<Self>>, io: IoStream) -> io::Result<()> {
-        let Self { socket, config } = *Pin::into_inner(self);
+    async fn io(self: Box<Self>, io: IoStream) -> io::Result<()> {
+        let Self { socket, config } = *self;
         let connection = WebSocketStream::from_raw_socket(io, Role::Server, Some(config)).await;
         pass(connection, socket).await;
         Ok(())

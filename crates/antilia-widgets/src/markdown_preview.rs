@@ -115,6 +115,14 @@ impl<S> Component<S> for MarkdownPreview<S>
 where
     S: Send + Sync,
 {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let own = markup
             .element()

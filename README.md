@@ -78,8 +78,8 @@ Dropped:
   pages get their pushes and send their events, answered in the same protocol; where a socket does not open, they keep
   to server-sent events and Ajax.
 - A small JavaScript client, which the application serves itself, applies the updates: a request queue, DOM morphing
-  that keeps focus and input, a veil, and a guard against double submits. It needs no inline JavaScript, so pages work
-  under a strict Content Security Policy.
+  that keeps focus and input ([how an Ajax answer updates the page](docs/updates.md)), a veil, and a guard against
+  double submits. It needs no inline JavaScript, so pages work under a strict Content Security Policy.
 
 ## Crates
 

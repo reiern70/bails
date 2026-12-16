@@ -369,6 +369,14 @@ struct Attributed<C> {
 }
 
 impl<S, C: Component<S>> Component<S> for Attributed<C> {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let value = match &self.value {
             Plain(value) => (*value).to_owned(),
@@ -387,6 +395,14 @@ impl<S, C: Component<S>> Component<S> for Attributed<C> {
 struct Absent;
 
 impl<S> Component<S> for Absent {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, _: &Markup, _: &S, _: &mut RenderContext<'_>) -> Result<()> {
         Ok(())
     }
@@ -1699,6 +1715,14 @@ where
     P: CrudProvider,
     K: Send + Sync,
 {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
         let new = self.0.state.get(state).is_some_and(CrudState::is_new);
         let text = cx.text(if new {
@@ -2287,6 +2311,14 @@ where
     P: CrudProvider,
     K: Send + Sync,
 {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
         let name = self
             .0

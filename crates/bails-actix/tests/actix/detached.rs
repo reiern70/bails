@@ -21,7 +21,7 @@ use hyper_util::rt::TokioIo;
 use tokio::net::TcpStream;
 use tokio::task::JoinHandle;
 
-use crate::browser::{Browser, serve};
+use crate::browser::{Answer, Browser, serve};
 use crate::pages::{Counter, CounterPage};
 
 /// A store in memory whose next save, once armed, takes a while: an event that takes long.
@@ -70,41 +70,64 @@ async fn connect(address: SocketAddr) -> (SendRequest<Full<Bytes>>, JoinHandle<(
 /// click's version is being saved, then clicks it again from the same page: the page the second click goes to.
 async fn click_dropped_then_again(detached: usize) -> String {
     let store = SlowSave::default();
-    let app = App::builder()
-        .mount::<CounterPage>("/counter")
-        .store(store.clone())
-        .stale_wait(Duration::from_secs(1))
-        .detached_events(detached)
-        .build();
+    let app = counter(store.clone(), detached);
     let (address, server) = serve!(move || actix_web::App::new().default_service(bails_actix::service(app.clone())));
     let mut browser = Browser::new(address).await;
     let page = browser.get("/counter").await;
+    let (first, driver) = connect(address).await;
+    let request = click(&page, &browser, &format!("http://{address}"));
+    drop_while_saving(&store, first, driver, request).await;
+    let shown = click_again(&mut browser, &page).await;
+    server.stop(false).await;
+    shown
+}
+
+fn counter(store: SlowSave, detached: usize) -> App {
+    App::builder()
+        .mount::<CounterPage>("/counter")
+        .store(store)
+        .stale_wait(Duration::from_secs(1))
+        .detached_events(detached)
+        .build()
+}
+
+/// A click on the counter of `page`, from `origin`, with the browser's session.
+fn click(page: &Answer, browser: &Browser, origin: &str) -> Request<Full<Bytes>> {
     let (state, token) = (page.meta("bails-state"), page.meta("bails-token"));
     let form = form_urlencoded::Serializer::new(String::new())
         .extend_pairs([("bails-state", &state), ("bails-token", &token)])
         .finish();
-
-    // The first click, on a connection of its own, which the browser closes while the event is being saved, as when the
-    // user clicks again and the browser drops the first request.
-    store.armed.store(true, Ordering::SeqCst);
-    let (mut first, driver) = connect(address).await;
-    let request = Request::post("/counter?e=increment.click")
-        .header(HOST, address.to_string())
-        .header(ORIGIN, format!("http://{address}"))
+    let host = origin.split("://").nth(1).unwrap();
+    Request::post("/counter?e=increment.click")
+        .header(HOST, host)
+        .header(ORIGIN, origin)
         .header(COOKIE, browser.cookie().unwrap())
         .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
         .body(Full::new(Bytes::from(form)))
-        .unwrap();
+        .unwrap()
+}
+
+/// Sends `request` on `first`, which the browser closes while the event is being saved, as when the user clicks again
+/// and the browser drops the first request.
+async fn drop_while_saving(
+    store: &SlowSave,
+    mut first: SendRequest<Full<Bytes>>,
+    driver: JoinHandle<()>,
+    request: Request<Full<Bytes>>,
+) {
+    store.armed.store(true, Ordering::SeqCst);
     first.ready().await.unwrap();
     let sent = tokio::time::timeout(Duration::from_millis(100), first.send_request(request)).await;
     assert!(sent.is_err(), "the first is still being saved");
     drop(first);
     driver.abort();
+}
 
-    let again = browser.click(&page, "/counter", "increment").await;
+/// The page a second click on the counter of `page` goes to.
+async fn click_again(browser: &mut Browser, page: &Answer) -> String {
+    let again = browser.click(page, "/counter", "increment").await;
     assert_eq!(again.status, StatusCode::SEE_OTHER, "{}", again.text());
     let page = browser.get(again.location()).await;
-    server.stop(false).await;
     page.text().to_owned()
 }
 
@@ -121,6 +144,104 @@ async fn past_the_detached_events_allowed_an_event_stops_with_its_connection() {
     // version: the second waits for it in vain, and goes to a copy of the page as it was.
     let shown = click_dropped_then_again(0).await;
     assert!(shown.contains(">0</span>"), "{shown}");
+}
+
+#[cfg(feature = "rustls-0_23")]
+#[actix_web::test]
+async fn past_the_detached_events_allowed_an_event_over_tls_stops_with_its_connection() {
+    // The first click comes over a TLS listener of the same server (#827), the page and the second over its plain one.
+    let store = SlowSave::default();
+    let app = counter(store.clone(), 0);
+    let plain = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let secure = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let (address, tls_address) = (plain.local_addr().unwrap(), secure.local_addr().unwrap());
+    let (server_config, client_config) = tls::configs();
+    let server =
+        actix_web::HttpServer::new(move || actix_web::App::new().default_service(bails_actix::service(app.clone())))
+            .workers(1)
+            .on_connect(bails_actix::on_connect)
+            .listen(plain)
+            .unwrap()
+            .listen_rustls_0_23(secure, server_config)
+            .unwrap()
+            .run();
+    let handle = server.handle();
+    actix_web::rt::spawn(server);
+
+    let mut browser = Browser::new(address).await;
+    let page = browser.get("/counter").await;
+    let request = click(&page, &browser, &format!("https://{tls_address}"));
+    store.armed.store(true, Ordering::SeqCst);
+    tls::close_while_saving(tls_address, client_config, request).await;
+    let shown = click_again(&mut browser, &page).await;
+    handle.stop(false).await;
+    assert!(shown.contains(">0</span>"), "{shown}");
+}
+
+#[cfg(feature = "rustls-0_23")]
+mod tls {
+    use std::net::SocketAddr;
+    use std::sync::Arc;
+
+    use bytes::Bytes;
+    use http_body_util::Full;
+    use std::time::Duration;
+
+    use http::Request;
+    use http_body_util::BodyExt;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpStream;
+    use tokio_rustls::TlsConnector;
+    use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer, ServerName};
+    use tokio_rustls::rustls::{ClientConfig, RootCertStore, ServerConfig};
+
+    /// A server's TLS with a certificate for `127.0.0.1` of its own, made now, and a client's that trusts it.
+    pub fn configs() -> (ServerConfig, ClientConfig) {
+        let certified = rcgen::generate_simple_self_signed(["127.0.0.1".to_owned()]).unwrap();
+        let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(certified.signing_key.serialize_der()));
+        // Ring's provider, without the post-quantum exchanges rustls now wants by default: the test's TLS guards nothing.
+        #[allow(deprecated)]
+        let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
+        let server = ServerConfig::builder_with_provider(Arc::clone(&provider))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![certified.cert.der().clone()], key)
+            .unwrap();
+        let mut roots = RootCertStore::empty();
+        roots.add(certified.cert.der().clone()).unwrap();
+        let client = ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        (server, client)
+    }
+
+    /// Sends `request` over a new TLS connection to `address`, which the browser closes, telling the server so, while the
+    /// event is being saved.
+    pub async fn close_while_saving(address: SocketAddr, config: ClientConfig, request: Request<Full<Bytes>>) {
+        let stream = TcpStream::connect(address).await.unwrap();
+        let name = ServerName::IpAddress(address.ip().into());
+        let mut stream = TlsConnector::from(Arc::new(config))
+            .connect(name, stream)
+            .await
+            .unwrap();
+        let (parts, body) = request.into_parts();
+        let body = body.collect().await.unwrap().to_bytes();
+        let mut head = format!("{} {} HTTP/1.1\r\n", parts.method, parts.uri);
+        for (name, value) in &parts.headers {
+            head.push_str(&format!("{name}: {}\r\n", value.to_str().unwrap()));
+        }
+        head.push_str(&format!("content-length: {}\r\n\r\n", body.len()));
+        stream.write_all(head.as_bytes()).await.unwrap();
+        stream.write_all(&body).await.unwrap();
+        stream.flush().await.unwrap();
+        let mut byte = [0; 1];
+        let read = tokio::time::timeout(Duration::from_millis(100), stream.read(&mut byte)).await;
+        assert!(read.is_err(), "the first is still being saved");
+        stream.shutdown().await.unwrap();
+    }
 }
 
 #[template("counter.html")]
