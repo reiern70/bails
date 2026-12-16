@@ -534,6 +534,29 @@ describe('answers', () => {
 		expect(made).toEqual(['first: 4', 'second: 4', 'after: 5']);
 	});
 
+	test('in development, a field matched by its place whose name changed is warned of once per update (#857)', async () => {
+		const rows = (names: string[], path: boolean) =>
+			`<ul id="bails-rows"${path ? ' bails:path="rows"' : ''}>${names.map((name) => `<li><input name="${name}"></li>`).join('')}</ul>`;
+		page(COUNTER + rows(['a', 'b'], false));
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+		click('#bails-increment');
+		server.requests[0].answer(json({ v: 1, updates: [{ id: 'bails-rows', html: rows(['n', 'a', 'b'], false) }] }));
+		await settle();
+		expect(warn).not.toHaveBeenCalled();
+
+		click('#bails-increment');
+		server.requests[1].answer(json({ v: 1, updates: [{ id: 'bails-rows', html: rows(['m', 'n', 'a', 'b'], true) }] }));
+		await settle();
+		click('#bails-increment');
+		server.requests[2].answer(json({ v: 1, updates: [{ id: 'bails-rows', html: rows(['l', 'm', 'n', 'a', 'b'], true) }] }));
+		await settle();
+
+		expect(warn).toHaveBeenCalledOnce();
+		expect(String(warn.mock.calls[0][0])).toContain('#bails-rows');
+		warn.mockRestore();
+	});
+
 	test('the fixture redirect.json goes to the URL and applies nothing else', async () => {
 		page(COUNTER);
 

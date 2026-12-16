@@ -73,7 +73,7 @@ fn board(count: u32) -> Board {
 /// The element the child `key` of the view renders, without the body: its attributes as the template wrote them,
 /// and its path.
 fn tool(key: &str) -> String {
-    format!(r#"<li class="tool" bails:id="tools" bails:path="tools:{key}""#)
+    format!(r#"<li class="tool" bails:id="tools" id="bails-tools:{key}" bails:path="tools:{key}""#)
 }
 
 #[test]
@@ -82,7 +82,7 @@ fn children_of_different_types_repeat_one_element_in_the_order_they_were_added()
 
     let label = format!("{}>1</li>", tool("count"));
     let link = concat!(
-        r#"<li class="tool" bails:id="tools" data-bails-on-click="/e/tools:add/click""#,
+        r#"<li class="tool" bails:id="tools" data-bails-on-click="/e/tools:add/click" id="bails-tools:add""#,
         r#" bails:path="tools:add">Tool</li>"#
     )
     .to_owned();
@@ -114,6 +114,15 @@ fn children_of_different_types_repeat_one_element_in_the_order_they_were_added()
         more.contains(r#"data-bails-on-click="/e/tools:reset/click""#),
         "the state asks for the reset: {more}"
     );
+}
+
+#[test]
+fn each_child_writes_its_markup_id_whose_last_segment_is_its_key() {
+    let html = render(&toolbar(&board(1)), &board(1), Mode::Production);
+
+    for key in ["count", "add", "badge", "spacer"] {
+        assert_eq!(html.matches(&format!(r#"id="bails-tools:{key}""#)).count(), 1, "{html}");
+    }
 }
 
 #[test]

@@ -159,35 +159,31 @@ impl MorphTest {
     }
 }
 
-// What morphing does not keep yet: each test shows the gap as it is, and changes with the issue that closes it.
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
-async fn a_row_without_an_id_is_morphed_by_its_place() {
+async fn a_field_of_a_row_without_an_id_whose_name_changed_takes_the_updates_value() {
     let mut test =
         MorphTest::open(r#"<ul id="rows"><li><input name="row-a"></li><li><input name="row-b"></li></ul>"#).await;
     test.tab.type_into("input[name=row-b]", "typed for b").await;
 
     test.update(&[(
         "rows",
-        r#"<ul id="rows"><li><input name="row-new"></li><li><input name="row-a"></li><li><input name="row-b"></li></ul>"#,
+        r#"<ul id="rows"><li><input name="row-new"></li><li><input name="row-a" value="a"></li><li><input name="row-b"></li></ul>"#,
     )])
     .await;
 
-    // The second field stayed where it was, with the text and the focus, and the name of another row (#857).
+    // The second field, matched by its place, became row-a's: what the user typed for b is not sent as a's (#857).
     let fields: Value = test
         .eval("[...document.querySelectorAll('#rows input')].map((input) => [input.name, input.value, input === document.activeElement])")
         .await;
     assert_eq!(
         fields,
-        json!([
-            ["row-new", "", false],
-            ["row-a", "typed for b", true],
-            ["row-b", "", false]
-        ])
+        json!([["row-new", "", false], ["row-a", "a", true], ["row-b", "", false]])
     );
     test.close().await;
 }
+
+// What morphing does not keep yet: each test shows the gap as it is, and changes with the issue that closes it.
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]

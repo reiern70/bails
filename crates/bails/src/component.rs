@@ -1789,12 +1789,15 @@ impl<'r> RenderContext<'r> {
             .map_err(|error| Error::new(ErrorKind::Internal, format!("at {}: {error}", markup.location())))?;
         self.changes.clear();
         let address = address(markup);
-        self.scope.push(address == self.markup);
+        let row = address == self.markup;
+        self.scope.push(row);
         let parent = std::mem::replace(&mut self.markup, address);
         let configured = crate::configure::configured_in(Some(&self.configured), component, self.path.as_str(), state);
         let visible = (!self.enclosed.is_empty() && self.enclosed.contains(&self.path)) || configured.is_visible();
-        let wanted =
-            component.has_markup_id() || matches!(component.form_part(), Some(FormPart::Form(_) | FormPart::Field(_)));
+        // A repeater's row writes its id, whose last segment is its key, so an update's morph follows it (#857).
+        let wanted = row
+            || component.has_markup_id()
+            || matches!(component.form_part(), Some(FormPart::Form(_) | FormPart::Field(_)));
         let result = if visible {
             let outer_id = (
                 self.id_wanted.replace(wanted),

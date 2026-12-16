@@ -242,8 +242,8 @@ fn a_page_with_a_list_of_panels() {
          <head><title>People</title><script>if (a < b) { document.write('<b bails:id=\"fake\">'); }</script></head>\n\
          <body>\n<!-- <div bails:id=\"commented\"></div> -->\n\
          <h1>Neighbours</h1>\n<ul>\
-         <li><span>Ana</span> <div><span id=\"bails-people:7:address:street\">Calle 50</span>, Panamá</div></li>\
-         <li><span>Luis &lt;3</span> <div><span id=\"bails-people:9:address:street\">Vía España</span>, Colón</div></li>\
+         <li id=\"bails-people:7\"><span>Ana</span> <div><span id=\"bails-people:7:address:street\">Calle 50</span>, Panamá</div></li>\
+         <li id=\"bails-people:9\"><span>Luis &lt;3</span> <div><span id=\"bails-people:9:address:street\">Vía España</span>, Colón</div></li>\
          </ul>\n<p>Two people</p>\n</body>\n</html>\n"
     );
 }

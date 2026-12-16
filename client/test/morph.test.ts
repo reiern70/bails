@@ -8,7 +8,8 @@ function context(kept: Element[] = []) {
 	const cx: MorphContext = {
 		removing: (element) => log.push(`removing ${named(element)} ${element.isConnected ? 'in' : 'out'}`),
 		added: (element) => log.push(`added ${named(element)}`),
-		keeps: (control) => kept.includes(control)
+		keeps: (control) => kept.includes(control),
+		renamed: (control) => log.push(`renamed ${control.getAttribute('name') ?? ''}`)
 	};
 	return { cx, log };
 }
@@ -423,6 +424,35 @@ describe('form controls', () => {
 		expect(a.getAttribute('aria-invalid')).toBe('true');
 		expect(b.checked).toBe(true);
 		expect(c.value).toBe('typed');
+	});
+
+	test('a control whose name changes takes the update\'s value, and one matched by place is told of', () => {
+		document.body.innerHTML = '<form id="f"><div><input name="row:1" value="one"></div><div><input id="i" name="row:2" value="two"><select name="pick"><option value="a">A</option><option value="b">B</option></select></div></form>';
+		const [first, second] = Array.from(document.querySelectorAll('input'));
+		const select = document.querySelector('select')!;
+		const { cx, log } = context([first, second, select]);
+		second.value = 'typed';
+		select.value = 'b';
+
+		morph(document.getElementById('f')!, parse('<form id="f"><div><input name="row:0" value=""></div><div><input id="i" name="row:9" value="nine"><select name="other"><option value="a" selected>A</option><option value="b">B</option></select></div></form>', 'f', document)!, cx);
+
+		expect(first.value).toBe('');
+		expect(second.value).toBe('nine');
+		expect(select.value).toBe('a');
+		expect(log).toEqual(['renamed row:1', 'renamed pick']);
+	});
+
+	test('rows with ids keep their fields wherever they go', () => {
+		document.body.innerHTML = '<ul id="l"><li id="bails-l-1"><input name="row:1" value="one"></li><li id="bails-l-2"><input name="row:2" value="two"></li></ul>';
+		const [, second] = Array.from(document.querySelectorAll('input'));
+		const { cx, log } = context([second]);
+		second.value = 'typed';
+
+		morph(document.getElementById('l')!, parse('<ul id="l"><li id="bails-l-0"><input name="row:0" value=""></li><li id="bails-l-1"><input name="row:1" value="one"></li><li id="bails-l-2"><input name="row:2" value="two"></li></ul>', 'l', document)!, cx);
+
+		expect(document.querySelectorAll('input')[2]).toBe(second);
+		expect(second.value).toBe('typed');
+		expect(log).toEqual(['added #bails-l-0']);
 	});
 
 	test('a select takes the update\'s choice, or keeps the user\'s', () => {

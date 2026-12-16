@@ -4,7 +4,7 @@ An event's answer lists the components it updates, each as the new outer HTML of
 ([the protocol](ajax-protocol.md#answer)). Wicket's client replaces each such element whole. Bails' client morphs it
 (#840): the element of the page becomes the update's HTML, but the nodes that stay are kept, with what the user and the
 page's scripts did to them. This document says how, what an update keeps and what it does not, what an application
-does to be safe, the known gaps, and how it compares with Wicket.
+does to be safe, and how it compares with Wicket.
 
 The server sends the same HTML either way: the component's whole element, rendered as for the page. Morphing is the
 client's work alone, and it changes nothing of what goes over the wire.
@@ -38,6 +38,9 @@ inert, and takes the element with the update's id. Then it walks the two trees t
   its siblings, and is moved to its new place when it moved. A new child without an id takes the old child at its
   place when that has the same tag and no id; the client does not look further. An old child that no new child takes
   is removed; a new child that takes none is added.
+- A form control whose `name` the update changes takes the update's value, never the one the user gave it, so what
+  the user typed is not sent under another field's name. In development mode, the client warns once per update when
+  it matched such a control by its place: the rows around it need ids (#857).
 - An element with `data-bails-widget="<version>"` (#23), whose content a component draws in the browser, is never
   morphed: it is left alone, attributes and content, while its version stays the same, and replaced whole when the
   version changes.
@@ -92,20 +95,11 @@ handler calls with `cx.call("name", args)`, or a subscriber of `Bails.onNodeAdde
 Wicket does the opposite: its client recreates each `<script>` of the new markup so that it runs, as jQuery did, and a
 component's `renderHead` adds script to run after the update. That is what Bails gives up for a strict policy.
 
-## Known gaps
-
-Each has an issue, and a browser test in `morphing.rs` that shows it as it is today.
-
-- **Rows without ids** are matched by their place: when a row is inserted above the one the user types into, each row
-  below becomes the next one, and the typed text stays at its place, in a field that now has another row's name. The
-  rows of a `ListView` and a `RepeatingView` write no id: #857.
-
 ## What an application does to be safe
 
 - Give each row of a list that changes an id that follows the row, not its index, so that morphing follows the row
   wherever it goes: a markup id does, whose path holds the row's key. The rows of a `ListView` and of a
-  `RepeatingView` write none yet (#857): a list whose rows hold fields the user fills is safest where rows come and go
-  only at its end.
+  `RepeatingView` write theirs (#857).
 - Update the smallest component that changed, not the page's whole body: the less morphed, the less reset.
 - Put markup a script draws or changes into a widget, or start the script again on `Bails.onNodeAdded`.
 - Move the focus with `cx.focus("path")`, not with a script that runs after the answer.
