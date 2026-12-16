@@ -7,6 +7,9 @@
 #[path = "suite/records.rs"]
 mod suite;
 
+#[path = "suite/keys.rs"]
+mod keys;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -364,4 +367,71 @@ async fn the_records_in_a_table_of_postgres_without_a_version_are_at_their_xmin(
     let table = Table::new("note").without_version().columns(["text", "rank"]);
     let scoped: SqlCrud<bails_sqlx::Postgres, Note> = SqlCrud::new(pool, table).scope("owner", owner);
     suite::check_without_version(Arc::new(scoped)).await;
+}
+
+impl FromRow<'_, PgRow> for keys::Currency {
+    fn from_row(row: &PgRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            code: row.try_get("code")?,
+            name: row.try_get("name")?,
+        })
+    }
+}
+
+impl TableRecord<sqlx::Postgres> for keys::Currency {
+    fn bind<'q>(&'q self, values: &mut Values<'q, sqlx::Postgres>) {
+        values.add(self.name.as_str());
+    }
+}
+
+impl FromRow<'_, PgRow> for keys::Cast {
+    fn from_row(row: &PgRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            actor_id: row.try_get("actor_id")?,
+            film_id: row.try_get("film_id")?,
+            role: row.try_get("role")?,
+        })
+    }
+}
+
+impl TableRecord<sqlx::Postgres> for keys::Cast {
+    fn bind<'q>(&'q self, values: &mut Values<'q, sqlx::Postgres>) {
+        values.add(self.role.as_str());
+    }
+}
+
+/// PostgreSQL in Docker, with the table `schema`: the container, kept as long as the pool.
+async fn postgres(schema: &str) -> (impl Drop, sqlx::PgPool) {
+    let container = Postgres::default()
+        .with_tag("17-alpine")
+        .start()
+        .await
+        .expect("PostgreSQL starts");
+    let port = container.get_host_port_ipv4(5432).await.unwrap();
+    let pool = PgPoolOptions::new()
+        .max_connections(8)
+        .connect(&format!("postgres://postgres:postgres@127.0.0.1:{port}/postgres"))
+        .await
+        .expect("PostgreSQL answers");
+    sqlx::query(schema).execute(&pool).await.expect("the table is created");
+    (container, pool)
+}
+
+#[tokio::test]
+async fn the_records_of_postgres_write_the_keys_the_user_types() {
+    let (_container, pool) = postgres(keys::CURRENCY).await;
+    let table = Table::new("currency").written_key(["code"]).columns(["name"]);
+    let currencies: SqlCrud<bails_sqlx::Postgres, keys::Currency> = SqlCrud::new(pool, table);
+    keys::check_written(Arc::new(keys::Currencies(currencies))).await;
+}
+
+#[tokio::test]
+async fn the_records_of_postgres_match_every_column_of_a_composite_key() {
+    let (_container, pool) = postgres(keys::FILM_ACTOR).await;
+    let table = Table::new("film_actor")
+        .written_key(["actor_id", "film_id"])
+        .without_version()
+        .columns(["role"]);
+    let cast: SqlCrud<bails_sqlx::Postgres, keys::Cast> = SqlCrud::new(pool, table);
+    keys::check_composite(Arc::new(keys::Casts(cast))).await;
 }
