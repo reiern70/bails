@@ -80,11 +80,14 @@
 //! columns hold the text the user typed, trimmed, whatever its case (on SQLite, the case of ASCII letters), its `%`,
 //! `_` and `\` taken as they are; an empty text keeps them all. A sort by a key the [`Table`] does not name keeps
 //! the order of the keys; ties of a sort are in the order of the keys too, so the pages do not overlap.
+//! The records' filter is [`Filters`]: with the search, a [`Criterion`] for each column [`Table::filter`] names, its
+//! values bound as parameters; a criterion of another key, or not of its column's [`Filtered`] kind, is a bad request.
 
 use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
+use bails::data::filter::{Criterion, Filters, Number};
 use bails::data::{CrudProvider, DataProvider, Identifiable, Query, Saved, SortOrder, Versioned, Written};
 use bails::{BoxFuture, Error, ErrorKind, PageContext, Result};
 use sqlx::error::BoxDynError;
@@ -97,6 +100,12 @@ pub trait RecordsDialect: Dialect {
     /// The condition that the text of `column` holds the pattern bound at `parameter`, whatever its case, with `\`
     /// escaping `%`, `_` and itself.
     fn holds(column: &str, parameter: &str) -> String;
+
+    /// The day bound at `parameter`, as `YYYY-MM-DD`, to compare with a date or a moment.
+    fn day(parameter: &str) -> String;
+
+    /// The day after the one bound at `parameter`, as `YYYY-MM-DD`, to compare with a date or a moment.
+    fn day_after(parameter: &str) -> String;
 }
 
 #[cfg(feature = "sqlite")]
@@ -105,12 +114,61 @@ impl RecordsDialect for crate::Sqlite {
     fn holds(column: &str, parameter: &str) -> String {
         format!("CAST({column} AS TEXT) LIKE {parameter} ESCAPE '\\'")
     }
+
+    /// SQLite keeps dates and moments as texts that sort as they follow each other.
+    fn day(parameter: &str) -> String {
+        format!("date({parameter})")
+    }
+
+    fn day_after(parameter: &str) -> String {
+        format!("date({parameter}, '+1 day')")
+    }
 }
 
 #[cfg(feature = "postgres")]
 impl RecordsDialect for crate::Postgres {
     fn holds(column: &str, parameter: &str) -> String {
         format!("CAST({column} AS TEXT) ILIKE {parameter} ESCAPE '\\'")
+    }
+
+    fn day(parameter: &str) -> String {
+        format!("CAST({parameter} AS DATE)")
+    }
+
+    fn day_after(parameter: &str) -> String {
+        format!("(CAST({parameter} AS DATE) + 1)")
+    }
+}
+
+/// What a column a [`Table`] filters by holds, which says the [`Criterion`] it takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Filtered {
+    /// A text: [`Criterion::Contains`].
+    Text,
+    /// A number: [`Criterion::Between`].
+    Number,
+    /// A date or a moment: [`Criterion::Dates`].
+    Date,
+    /// One of a few values, such as an enum's: [`Criterion::AnyOf`], compared as text.
+    Values,
+    /// Yes or no: [`Criterion::Is`].
+    YesNo,
+    /// The key of a row of another table: [`Criterion::Refers`], compared as text.
+    Reference,
+}
+
+impl Filtered {
+    /// Whether a column of this kind takes `criterion`.
+    fn takes(self, criterion: &Criterion) -> bool {
+        matches!(
+            (self, criterion),
+            (Self::Text, Criterion::Contains(_))
+                | (Self::Number, Criterion::Between(..))
+                | (Self::Date, Criterion::Dates(..))
+                | (Self::Values, Criterion::AnyOf(_))
+                | (Self::YesNo, Criterion::Is(_))
+                | (Self::Reference, Criterion::Refers(_))
+        )
     }
 }
 
@@ -124,6 +182,7 @@ pub struct Table {
     columns: Vec<&'static str>,
     searched: Vec<&'static str>,
     sorts: Vec<(&'static str, &'static str)>,
+    filters: Vec<(&'static str, &'static str, Filtered)>,
 }
 
 impl Table {
@@ -142,6 +201,7 @@ impl Table {
             columns: Vec::new(),
             searched: Vec::new(),
             sorts: Vec::new(),
+            filters: Vec::new(),
         }
     }
 
@@ -177,6 +237,15 @@ impl Table {
         let column = checked(column);
         self.sorts.retain(|(other, _)| *other != key);
         self.sorts.push((key, column));
+        self
+    }
+
+    /// The same table, which filters `column`, holding `kind`, by the criterion keyed `key` of [`Filters`]. In place of
+    /// a column the key had.
+    pub fn filter(mut self, key: &'static str, column: &'static str, kind: Filtered) -> Self {
+        let column = checked(column);
+        self.filters.retain(|(other, ..)| *other != key);
+        self.filters.push((key, column, kind));
         self
     }
 
@@ -453,34 +522,93 @@ where
         Ok(conditions)
     }
 
-    /// The condition of the search for `text`, if it searches, with its values bound into `values`.
-    fn search(&self, text: &str, values: &mut Values<'_, D::Database>) -> Option<String>
+    /// The conditions of `filters`, with their values bound into `values`: the search for their text, if the table
+    /// searches, and each criterion.
+    ///
+    /// # Errors
+    ///
+    /// A criterion whose key the table does not filter by, or not of the kind of its column: a mistake of the code.
+    fn filtered(&self, filters: &Filters, values: &mut Values<'_, D::Database>) -> Result<Vec<String>>
     where
         String: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+        i64: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+        f64: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+        bool: for<'q> Encode<'q, D::Database> + Type<D::Database>,
     {
-        let text = text.trim();
-        if text.is_empty() || self.table.searched.is_empty() {
-            return None;
+        let mut conditions = Vec::new();
+        let text = filters.text();
+        if !text.is_empty() && !self.table.searched.is_empty() {
+            let pattern = pattern(text);
+            let held: Vec<String> = self
+                .table
+                .searched
+                .iter()
+                .map(|column| {
+                    values.add(pattern.clone());
+                    D::holds(column, "?")
+                })
+                .collect();
+            conditions.push(format!("({})", held.join(" OR ")));
         }
-        let mut pattern = String::with_capacity(text.len() + 2);
-        pattern.push('%');
-        for c in text.chars() {
-            if matches!(c, '%' | '_' | '\\') {
-                pattern.push('\\');
+        for (key, criterion) in filters.criteria() {
+            let Some(&(_, column, kind)) = self.table.filters.iter().find(|(other, ..)| *other == key) else {
+                return Err(Error::new(
+                    ErrorKind::BadRequest,
+                    format!("the records are not filtered by {key:?}"),
+                ));
+            };
+            if !kind.takes(criterion) {
+                return Err(Error::new(
+                    ErrorKind::BadRequest,
+                    format!("{key:?} is filtered as {kind:?}"),
+                ));
             }
-            pattern.push(c);
+            let mut both = Vec::new();
+            match criterion {
+                Criterion::Contains(text) => {
+                    values.add(pattern(text));
+                    both.push(D::holds(column, "?"));
+                }
+                Criterion::Between(from, to) => {
+                    for (bound, operator) in [(from, ">="), (to, "<=")] {
+                        match bound {
+                            Some(Number::Whole(n)) => values.add(*n),
+                            Some(Number::Fraction(n)) => values.add(*n),
+                            None => continue,
+                        };
+                        both.push(format!("{column} {operator} ?"));
+                    }
+                }
+                Criterion::Dates(from, to) => {
+                    if let Some(from) = from {
+                        values.add(from.as_str().to_owned());
+                        both.push(format!("{column} >= {}", D::day("?")));
+                    }
+                    if let Some(to) = to {
+                        values.add(to.as_str().to_owned());
+                        both.push(format!("{column} < {}", D::day_after("?")));
+                    }
+                }
+                Criterion::AnyOf(any) if any.is_empty() => both.push("1 = 0".to_owned()),
+                Criterion::AnyOf(any) => {
+                    for value in any {
+                        values.add(value.clone());
+                    }
+                    let parameters = vec!["?"; any.len()].join(", ");
+                    both.push(format!("CAST({column} AS TEXT) IN ({parameters})"));
+                }
+                Criterion::Is(yes) => {
+                    values.add(*yes);
+                    both.push(format!("{column} = ?"));
+                }
+                Criterion::Refers(key) => {
+                    values.add(key.clone());
+                    both.push(format!("CAST({column} AS TEXT) = ?"));
+                }
+            }
+            conditions.extend(both);
         }
-        pattern.push('%');
-        let held: Vec<String> = self
-            .table
-            .searched
-            .iter()
-            .map(|column| {
-                values.add(pattern.clone());
-                D::holds(column, "?")
-            })
-            .collect();
-        Some(format!("({})", held.join(" OR ")))
+        Ok(conditions)
     }
 
     /// The version of the record whose key is `key`, in the scope, if there is one.
@@ -518,6 +646,20 @@ where
     }
 }
 
+/// The pattern of `LIKE` that holds `text`, its `%`, `_` and `\\` taken as they are.
+fn pattern(text: &str) -> String {
+    let mut pattern = String::with_capacity(text.len() + 2);
+    pattern.push('%');
+    for c in text.chars() {
+        if matches!(c, '%' | '_' | '\\') {
+            pattern.push('\\');
+        }
+        pattern.push(c);
+    }
+    pattern.push('%');
+    pattern
+}
+
 fn failed(error: sqlx::Error) -> Error {
     Error::internal("the database refused a statement of the records", error)
 }
@@ -544,14 +686,16 @@ where
     R::Id: for<'q> Encode<'q, D::Database> + Type<D::Database> + for<'r> Decode<'r, D::Database>,
     i64: for<'q> Encode<'q, D::Database> + Type<D::Database>,
     String: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+    f64: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+    bool: for<'q> Encode<'q, D::Database> + Type<D::Database>,
 {
     type Row = R;
-    type Filter = String;
+    type Filter = Filters;
 
-    async fn count(&self, filter: &String, cx: &PageContext<'_>) -> Result<u64> {
+    async fn count(&self, filter: &Filters, cx: &PageContext<'_>) -> Result<u64> {
         let mut values = Values::new();
         let mut conditions = self.conditions(None, cx, &mut values)?;
-        conditions.extend(self.search(filter, &mut values));
+        conditions.extend(self.filtered(filter, &mut values)?);
         let sql = numbered::<D>(&format!(
             "SELECT COUNT(*) FROM {}{}",
             self.table.name,
@@ -567,10 +711,10 @@ where
         Ok(u64::try_from(count).unwrap_or(0))
     }
 
-    async fn rows(&self, query: &Query<'_, String>, cx: &PageContext<'_>) -> Result<Vec<R>> {
+    async fn rows(&self, query: &Query<'_, Filters>, cx: &PageContext<'_>) -> Result<Vec<R>> {
         let mut values = Values::new();
         let mut conditions = self.conditions(None, cx, &mut values)?;
-        conditions.extend(self.search(query.filter, &mut values));
+        conditions.extend(self.filtered(query.filter, &mut values)?);
         let key = self.table.key;
         let order = match query
             .sort
@@ -607,6 +751,8 @@ where
     R::Id: for<'q> Encode<'q, D::Database> + Type<D::Database> + for<'r> Decode<'r, D::Database>,
     i64: for<'q> Encode<'q, D::Database> + Type<D::Database>,
     String: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+    f64: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+    bool: for<'q> Encode<'q, D::Database> + Type<D::Database>,
 {
     async fn find(&self, key: &R::Id, cx: &PageContext<'_>) -> Result<Option<Versioned<R>>> {
         let mut values = Values::new();

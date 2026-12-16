@@ -8,7 +8,9 @@
 use std::fmt;
 
 use antilia_widgets::ChoiceProvider;
-use bails::data::{CrudProvider, DataProvider, IdOf, Identifiable, Query, Saved, Versioned, Written};
+use bails::data::{
+    CrudProvider, DataProvider, Filters, IdOf, Identifiable, Query, Saved, Searched, Versioned, Written,
+};
 use bails::{BoxFuture, Error, ErrorKind, Keyed, PageContext, Result};
 use bails_sqlx::Sqlite;
 use bails_sqlx::records::{SqlCrud, Table, TableRecord, Values};
@@ -263,16 +265,16 @@ impl<R> Copy for BesideProducts<R> {}
 impl<R> DataProvider for BesideProducts<R>
 where
     R: Send + Sync + 'static,
-    SqlCrud<Sqlite, R>: CrudProvider<Row = R, Filter = String>,
+    SqlCrud<Sqlite, R>: CrudProvider<Row = R, Filter = Filters>,
 {
     type Row = R;
-    type Filter = String;
+    type Filter = Filters;
 
-    async fn count(&self, filter: &String, cx: &PageContext<'_>) -> Result<u64> {
+    async fn count(&self, filter: &Filters, cx: &PageContext<'_>) -> Result<u64> {
         self.of(cx)?.count(filter, cx).await
     }
 
-    async fn rows(&self, query: &Query<'_, String>, cx: &PageContext<'_>) -> Result<Vec<R>> {
+    async fn rows(&self, query: &Query<'_, Filters>, cx: &PageContext<'_>) -> Result<Vec<R>> {
         self.of(cx)?.rows(query, cx).await
     }
 
@@ -284,7 +286,7 @@ where
 impl<R> CrudProvider for BesideProducts<R>
 where
     R: Send + Sync + 'static,
-    SqlCrud<Sqlite, R>: CrudProvider<Row = R, Filter = String>,
+    SqlCrud<Sqlite, R>: CrudProvider<Row = R, Filter = Filters>,
 {
     async fn find(&self, id: &IdOf<Self>, cx: &PageContext<'_>) -> Result<Option<Versioned<R>>> {
         self.of(cx)?.find(id, cx).await
@@ -370,7 +372,7 @@ impl<P: CrudProvider + 'static> Picks<P> {
 impl<S, P> ChoiceProvider<S> for Picks<P>
 where
     S: Sync,
-    P: CrudProvider<Filter = String> + 'static,
+    P: CrudProvider<Filter: Searched> + 'static,
     P::Row: Identifiable<Id = i64>,
 {
     type Choice = Pick;
@@ -389,7 +391,8 @@ where
             {
                 picks.extend(self.pick(&record));
             }
-            let filter = term.to_owned();
+            let mut filter = P::Filter::default();
+            filter.search(term);
             let most = u64::try_from(max).unwrap_or(u64::MAX);
             for record in self.records.rows(&Query::new(0, most, None, &filter), cx).await? {
                 if let Some(pick) = self.pick(&record)
