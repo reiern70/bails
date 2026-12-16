@@ -38,6 +38,9 @@ inert, and takes the element with the update's id. Then it walks the two trees t
   its siblings, and is moved to its new place when it moved. A new child without an id takes the old child at its
   place when that has the same tag and no id; the client does not look further. An old child that no new child takes
   is removed; a new child that takes none is added.
+- A form control whose `name` the update changes takes the update's value, never the one the user gave it, so what
+  the user typed is not sent under another field's name. In development mode, the client warns once per update when
+  it matched such a control by its place: the rows around it need ids (#857).
 - An element with `data-bails-widget="<version>"` (#23), whose content a component draws in the browser, is never
   morphed: it is left alone, attributes and content, while its version stays the same, and replaced whole when the
   version changes.
@@ -95,9 +98,6 @@ component's `renderHead` adds script to run after the update. That is what Bails
 
 Each has an issue, and a browser test in `morphing.rs` that shows it as it is today.
 
-- **Rows without ids** are matched by their place: when a row is inserted above the one the user types into, each row
-  below becomes the next one, and the typed text stays at its place, in a field that now has another row's name. The
-  rows of a `ListView` and a `RepeatingView` write no id: #857.
 - **A focused field keeps its text against the answer of its own submit**, so a handler that clears a field it took
   the text of does not clear it when the user sent the form with Enter: #859.
 
@@ -105,8 +105,7 @@ Each has an issue, and a browser test in `morphing.rs` that shows it as it is to
 
 - Give each row of a list that changes an id that follows the row, not its index, so that morphing follows the row
   wherever it goes: a markup id does, whose path holds the row's key. The rows of a `ListView` and of a
-  `RepeatingView` write none yet (#857): a list whose rows hold fields the user fills is safest where rows come and go
-  only at its end.
+  `RepeatingView` write theirs (#857).
 - Update the smallest component that changed, not the page's whole body: the less morphed, the less reset.
 - Put markup a script draws or changes into a widget, or start the script again on `Bails.onNodeAdded`.
 - Move the focus with `cx.focus("path")`, not with a script that runs after the answer.

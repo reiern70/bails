@@ -184,7 +184,9 @@ async fn a_data_view_repeats_the_rows_of_its_page_in_the_templates_markup() {
         .assert_status(StatusCode::OK)
         .assert_text("list:people:1:name", "Person 1")
         .assert_text("list:people:5:greet", "Hello")
-        .assert_contains("<li bails:id=\"people\" bails:path=\"list:people:3\"><span bails:id=\"name\"")
+        .assert_contains(
+            "<li bails:id=\"people\" id=\"bails-list:people:3\" bails:path=\"list:people:3\"><span bails:id=\"name\"",
+        )
         .assert_text("list:navigator:label", "Showing 1 to 5 of 23")
         .assert_attribute("list:navigator:first", "aria-disabled", "true")
         .assert_attribute("list:navigator:next", "title", "Go to next page")
