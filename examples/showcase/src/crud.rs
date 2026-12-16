@@ -9,7 +9,7 @@
 //! [`BesideProducts`](crate::store::BesideProducts) for the other tables of their database.
 //!
 //! An order's user and product, and a product's warehouse, are auto-completes that ask the server for the records
-//! whose names hold what was typed, or whose key it is ([`Picks`]). The plus next to each opens a dialog over the
+//! whose names hold what was typed, or whose key it is ([`Lookup`]). The plus next to each opens a dialog over the
 //! order's, which creates a user, a product or a warehouse; a product's has a plus of its own, so the dialogs stack
 //! three deep. Each is a panel that [only creates](Crud::creates_only), opened by a [`Create`] the plus announces;
 //! once it saved the record, the auto-complete hears the panel's [`Changed::Added`] and chooses it.
@@ -20,7 +20,7 @@
 //! Without JavaScript, the server writes the same records, the tabs are links, and the dialogs are forms the browser
 //! posts.
 
-use antilia_widgets::crud::{Changed, Columns, Create, Crud, CrudState};
+use antilia_widgets::crud::{Changed, Columns, Create, Crud, CrudState, Lookup};
 use antilia_widgets::table::{self, Column, Resizing, TableData};
 use antilia_widgets::{Autocomplete, DatePicker, Dropdown, Tabs, fields};
 use bails::data::{CrudProvider, Identifiable, InRequest};
@@ -35,7 +35,7 @@ use serde::{Deserialize, Serialize};
 use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo};
 use crate::product::{Category, Product, Products};
-use crate::store::{CITIES, CUSTOMERS, Customer, MOST_PICKS, ORDERS, Order, Pick, Picks, WAREHOUSES, Warehouse};
+use crate::store::{CITIES, CUSTOMERS, Customer, MOST_PICKS, ORDERS, Order, Pick, WAREHOUSES, Warehouse};
 
 #[template("crud.html")]
 struct CrudView;
@@ -186,17 +186,11 @@ where
     P: CrudProvider<Filter = String> + Clone + 'static,
     P::Row: Identifiable<Id = i64> + 'static,
 {
-    let field = Autocomplete::new(lens, Picks::new(records, name)).max_choices(MOST_PICKS);
+    let field = Autocomplete::new(lens, Lookup::new(records, name)).max_choices(MOST_PICKS);
     let field = if required { field.required() } else { field };
     field.on_announce(move |changed: &Changed<P::Row>, record: &mut R, cx| {
         if let Changed::Added { key, record: added } = changed {
-            set(
-                record,
-                Pick {
-                    id: *key,
-                    name: name(added),
-                },
-            );
+            set(record, Pick::new(*key, name(added)));
             cx.add(cx.path().clone());
         }
     })
@@ -411,7 +405,7 @@ impl DataPage for CrudPage {
                     )
                     .describe(|order: &Order| {
                         let name =
-                            |pick: &Option<Pick>| pick.as_ref().map(|pick| pick.name.clone()).unwrap_or_default();
+                            |pick: &Option<Pick>| pick.as_ref().map(|pick| pick.label.clone()).unwrap_or_default();
                         format!("{} × {}", name(&order.product), order.quantity.unwrap_or_default())
                     }),
                 }),
