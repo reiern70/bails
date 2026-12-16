@@ -49,10 +49,12 @@ function morphChildren(from,to,cx){const wanted=new Set();for(const child of Arr
 const byId=new Map();for(const child of Array.from(from.children)){if(child.id&&wanted.has(child.id)&&!byId.has(child.id)){byId.set(child.id,child);}}
 let cursor=from.firstChild;let next=to.firstChild;while(next){const following=next.nextSibling;while(cursor&&hasId(cursor)&&byId.get((cursor).id)!==cursor){const gone=cursor;cursor=cursor.nextSibling;remove(gone,cx);}
 let match=null;if(hasId(next)){const id=(next).id;match=byId.get(id)??null;byId.delete(id);}else if(cursor&&sameKind(cursor,next)){match=cursor;}
-if(match===null){from.insertBefore(next,cursor);if(next.nodeType===ELEMENT_NODE){remember(next);cx.added(next);}}else{if(match===cursor){cursor=cursor.nextSibling;}else{from.insertBefore(match,cursor);}
+if(match===null){from.insertBefore(next,cursor);if(next.nodeType===ELEMENT_NODE){remember(next);cx.added(next);}}else{if(match===cursor){cursor=cursor.nextSibling;}else{move(from,match,cursor);}
 morphNode(match,next,cx);}
 next=following;}
 while(cursor){const gone=cursor;cursor=cursor.nextSibling;remove(gone,cx);}}
+function move(parent,node,child){const mover=parent;if(typeof mover.moveBefore==='function'){try{mover.moveBefore(node,child);return;}catch{}}
+parent.insertBefore(node,child);}
 function hasId(node){return node.nodeType===ELEMENT_NODE&&(node).id!=='';}
 function sameKind(old,next){if(old.nodeType!==next.nodeType){return false;}
 return old.nodeType!==ELEMENT_NODE||(!hasId(old)&&sameTag(old,next));}

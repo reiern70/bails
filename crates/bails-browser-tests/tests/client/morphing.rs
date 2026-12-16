@@ -191,7 +191,7 @@ async fn a_row_without_an_id_is_morphed_by_its_place() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
-async fn a_moved_iframe_loads_again_and_a_moved_box_scrolls_back_to_the_top() {
+async fn a_moved_iframe_does_not_load_again_and_a_moved_box_keeps_its_scroll() {
     let mut test = MorphTest::open(
         r#"<div id="panel"><p id="title">Title</p><div id="box"><p>1</p><p>2</p><p>3</p><p>4</p><p>5</p></div><iframe id="frame" src="/frame"></iframe></div>"#,
     )
@@ -199,7 +199,11 @@ async fn a_moved_iframe_loads_again_and_a_moved_box_scrolls_back_to_the_top() {
     test.tab
         .wait_for("document.getElementById('frame').contentDocument?.readyState === 'complete'")
         .await;
-    test.tab.run("document.getElementById('box').scrollTop = 80").await;
+    test.tab
+        .run(
+            "document.getElementById('box').scrollTop = 80; document.getElementById('frame').contentWindow.kept = true",
+        )
+        .await;
 
     test.update(&[(
         "panel",
@@ -212,22 +216,12 @@ async fn a_moved_iframe_loads_again_and_a_moved_box_scrolls_back_to_the_top() {
             .await,
         ["frame", "box", "title"]
     );
-    // Moved with insertBefore, out of the page and back (#855).
-    assert_eq!(test.eval::<u32>("document.getElementById('box').scrollTop").await, 0);
-    eventually(
-        "the frame loaded again",
-        || async {
-            let loads = test
-                .server
-                .exchanges()
-                .iter()
-                .filter(|exchange| exchange.is_for("/frame"))
-                .count();
-            (loads == 2).then_some(())
-        },
-        || "it did not".to_owned(),
-    )
-    .await;
+    // Moved with moveBefore, in the page (#855).
+    assert_eq!(test.eval::<u32>("document.getElementById('box').scrollTop").await, 80);
+    assert!(
+        test.eval::<bool>("document.getElementById('frame').contentWindow.kept === true")
+            .await
+    );
     test.close().await;
 }
 
@@ -398,7 +392,7 @@ async fn a_row_inserted_above_the_one_the_user_types_into_leaves_it_as_it_was() 
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
-async fn a_focused_field_whose_row_moves_gets_back_its_focus_and_caret() {
+async fn a_focused_field_whose_row_moves_keeps_its_focus_and_caret() {
     let mut test = MorphTest::open(
         r#"<ul id="rows"><li id="r1"><input id="q1" name="q1"></li><li id="r2"><input id="q2" name="q2"></li></ul>"#,
     )
@@ -432,9 +426,8 @@ async fn a_focused_field_whose_row_moves_gets_back_its_focus_and_caret() {
             .await,
         [4, 4]
     );
-    // Moved with insertBefore, the field lost the focus on the way and got it back: no more once moveBefore moves it
-    // (#855).
-    assert_eq!(test.eval::<Vec<String>>("window.events").await, ["blur", "focus"]);
+    // Moved with moveBefore, the field never lost the focus (#855).
+    assert!(test.eval::<Vec<String>>("window.events").await.is_empty());
     test.close().await;
 }
 

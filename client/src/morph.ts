@@ -283,7 +283,7 @@ function morphChildren(from: Element, to: Element, cx: MorphContext): void {
 			if (match === cursor) {
 				cursor = cursor.nextSibling;
 			} else {
-				from.insertBefore(match, cursor);
+				move(from, match, cursor);
 			}
 			morphNode(match, next, cx);
 		}
@@ -295,6 +295,22 @@ function morphChildren(from: Element, to: Element, cx: MorphContext): void {
 		cursor = cursor.nextSibling;
 		remove(gone, cx);
 	}
+}
+
+type Mover = { moveBefore?(node: Node, child: Node | null): void };
+
+/** Moves `node` before `child` with `moveBefore`, which keeps its frames, scroll, focus and animations, where it can. */
+function move(parent: Node, node: ChildNode, child: Node | null): void {
+	const mover = parent as Node & Mover;
+	if (typeof mover.moveBefore === 'function') {
+		try {
+			mover.moveBefore(node, child);
+			return;
+		} catch {
+			// moveBefore refuses some moves (a node from another document, or across a shadow root): insert it then.
+		}
+	}
+	parent.insertBefore(node, child);
 }
 
 function hasId(node: Node): boolean {
