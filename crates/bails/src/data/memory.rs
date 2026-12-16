@@ -5,7 +5,10 @@ use std::fmt;
 use std::future::{Future, ready};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use super::{CrudProvider, DataProvider, IdOf, Identifiable, Query, Saved, SortOrder, Versioned, Written};
+use super::facet::MAX_FACET_VALUES;
+use super::{
+    CrudProvider, DataProvider, FacetCount, Faceted, IdOf, Identifiable, Query, Saved, SortOrder, Versioned, Written,
+};
 use crate::{Error, ErrorKind, Keyed, PageContext, Result};
 
 /// Gives a new record its key, from the number of the insert.
@@ -19,6 +22,9 @@ type Compare<R> = dyn Fn(&R, &R) -> Ordering + Send + Sync;
 
 /// Whether the user of a request may see a record.
 type Sees<R> = dyn Fn(&R, &PageContext<'_>) -> bool + Send + Sync;
+
+/// The value of a facet a record holds, and its label, if it has one.
+type FacetOf<R> = dyn Fn(&R) -> Option<(String, Option<String>)> + Send + Sync;
 
 /// Rows held in memory, in the order they were inserted, for tests and examples: a clone shares them.
 ///
@@ -71,6 +77,7 @@ struct Inner<R, F> {
     assign: Box<Assign<R>>,
     filter: Option<Box<Keeps<R, F>>>,
     sorts: Vec<(String, Box<Compare<R>>)>,
+    facets: Vec<(String, Box<FacetOf<R>>)>,
     scope: Option<Box<Sees<R>>>,
 }
 
@@ -92,6 +99,7 @@ pub struct MemoryCrudBuilder<R, F = String> {
     assign: Box<Assign<R>>,
     filter: Option<Box<Keeps<R, F>>>,
     sorts: Vec<(String, Box<Compare<R>>)>,
+    facets: Vec<(String, Box<FacetOf<R>>)>,
     scope: Option<Box<Sees<R>>>,
     records: Vec<R>,
 }
@@ -104,6 +112,7 @@ impl<R, F> MemoryCrud<R, F> {
             assign: Box::new(assign),
             filter: None,
             sorts: Vec::new(),
+            facets: Vec::new(),
             scope: None,
             records: Vec::new(),
         }
@@ -152,6 +161,34 @@ impl<R, F> MemoryCrudBuilder<R, F> {
         self
     }
 
+    /// Counts the values `value` gives of the records, for the facet `key` (#875); a record it gives `None` holds no
+    /// value. In place of a facet the key had.
+    pub fn facet(self, key: impl Into<String>, value: impl Fn(&R) -> Option<String> + Send + Sync + 'static) -> Self {
+        self.facet_of(
+            key.into(),
+            Box::new(move |record| value(record).map(|value| (value, None))),
+        )
+    }
+
+    /// Counts the values `value` gives of the records, each with its label, for the facet `key`, as a reference's key
+    /// and the name of the row it refers to. In place of a facet the key had.
+    pub fn labelled_facet(
+        self,
+        key: impl Into<String>,
+        value: impl Fn(&R) -> Option<(String, String)> + Send + Sync + 'static,
+    ) -> Self {
+        self.facet_of(
+            key.into(),
+            Box::new(move |record| value(record).map(|(value, label)| (value, Some(label)))),
+        )
+    }
+
+    fn facet_of(mut self, key: String, value: Box<FacetOf<R>>) -> Self {
+        self.facets.retain(|(other, _)| *other != key);
+        self.facets.push((key, value));
+        self
+    }
+
     /// Keeps every method to the records for which `sees` is `true` with the request's context: those of the user in
     /// its session, or of a tenant in its extensions.
     pub fn scope(mut self, sees: impl Fn(&R, &PageContext<'_>) -> bool + Send + Sync + 'static) -> Self {
@@ -186,6 +223,7 @@ impl<R, F> MemoryCrudBuilder<R, F> {
                 assign: self.assign,
                 filter: self.filter,
                 sorts: self.sorts,
+                facets: self.facets,
                 scope: self.scope,
             }),
         }
@@ -288,6 +326,45 @@ where
             .find(|record| record.key() == *key && self.sees(record, cx))
             .cloned();
         ready(Ok(row))
+    }
+}
+
+impl<R, F> Faceted for MemoryCrud<R, F>
+where
+    R: Keyed + Clone + Send + Sync + 'static,
+    F: Send + Sync + 'static,
+{
+    fn facet(
+        &self,
+        key: &str,
+        filter: &F,
+        max: usize,
+        cx: &PageContext<'_>,
+    ) -> impl Future<Output = Result<Vec<FacetCount>>> + Send {
+        let Some((_, value)) = self.inner.facets.iter().find(|(other, _)| other == key) else {
+            return ready(Err(Error::new(
+                ErrorKind::BadRequest,
+                format!("the records have no facet {key:?}"),
+            )));
+        };
+        let store = self.store();
+        let mut counts: Vec<FacetCount> = Vec::new();
+        for held in &store.held {
+            let record = &held.versioned.record;
+            if !(self.sees(record, cx) && self.keeps(record, filter)) {
+                continue;
+            }
+            let Some((value, label)) = value(record) else {
+                continue;
+            };
+            match counts.iter_mut().find(|count| count.value == value) {
+                Some(count) => count.count += 1,
+                None => counts.push(FacetCount { value, label, count: 1 }),
+            }
+        }
+        counts.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.value.cmp(&b.value)));
+        counts.truncate(max.min(MAX_FACET_VALUES));
+        ready(Ok(counts))
     }
 }
 

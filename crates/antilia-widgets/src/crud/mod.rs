@@ -223,7 +223,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use bails::asset::Asset;
-use bails::data::{CrudProvider, Filters, IdOf, Identifiable, Saved, Searched, Versioned, Written};
+use bails::data::{CrudProvider, Faceted, Filters, IdOf, Identifiable, Saved, Searched, Versioned, Written};
 use bails::form::{
     FeedbackPanel, Field, FormHandler, FormPart, Level, Submitter, TEXT_FIELD_MAX_LENGTH, ValidationError, Validator,
 };
@@ -243,9 +243,11 @@ use crate::table::{
 };
 use crate::{Icon, NotifyExt, assets};
 
+mod facets;
 mod filters;
 mod lookup;
 
+pub use facets::Facet;
 pub use filters::ColumnFilter;
 pub use lookup::Lookup;
 
@@ -531,6 +533,9 @@ pub struct CrudState<R, F = String> {
     /// What the user typed or chose in the filters above the table, by the filter's key.
     #[serde(default)]
     filtering: filters::Drafts,
+    /// The values chosen in the facets at the side of the table, and the facets that show all their values.
+    #[serde(default)]
+    faceting: facets::Chosen,
     editing: Option<Editing<R>>,
     deleting: Option<Deleting>,
     edit: DialogState,
@@ -563,6 +568,7 @@ impl<R, F: Default> Default for CrudState<R, F> {
             table: TableState::default(),
             search: String::new(),
             filtering: filters::Drafts::new(),
+            faceting: facets::Chosen::default(),
             editing: None,
             deleting: None,
             edit: DialogState::default(),
@@ -688,6 +694,7 @@ pub struct Crud<T, P: CrudProvider, K = ()> {
     in_navigation: bool,
     search_look: SearchLook,
     filtering: Option<filters::Filtering<P::Filter>>,
+    faceting: Option<FacetingOf<T>>,
     creates_only: bool,
     actions_after: Option<&'static str>,
     row_actions: Vec<&'static str>,
@@ -733,6 +740,7 @@ where
             in_navigation: false,
             search_look: SearchLook::new(),
             filtering: None,
+            faceting: None,
             creates_only: false,
             actions_after: None,
             row_actions: Vec::new(),
@@ -763,6 +771,56 @@ where
     }
 }
 
+impl<T, P, K> Crud<T, P, K>
+where
+    T: Send + Sync + 'static,
+    P: CrudProvider<Filter = Filters> + Faceted + Clone + 'static,
+    P::Row: Send + Sync + 'static,
+{
+    /// The same panel, with `facet` among the facets at the side of its table, after those it has, in place of one of
+    /// the same key (#875). Each facet is a group of check boxes, a value each, with how many records hold it, which
+    /// the records count on the server under the table's filters and search, but for the facet's own criterion. A
+    /// tick writes the facet's criterion into the table's [`Filters`], under its key, by Ajax, or with the form's
+    /// button without JavaScript; the values chosen show as chips above the table. A key is either a facet's or a
+    /// [`filter`](Self::filter)'s, not both.
+    pub fn facet(mut self, facet: Facet) -> Self {
+        let state = Arc::clone(&self.state);
+        let records = self.records.clone();
+        self.faceting
+            .get_or_insert_with(|| FacetingOf {
+                faceting: facets::Faceting::new(records),
+                parts: Box::new(move |faceting: &facets::Faceting| {
+                    (
+                        Box::new(faceting.part(&state)) as Box<dyn Component<T>>,
+                        Box::new(faceting.chips(&state)) as Box<dyn Component<T>>,
+                    )
+                }),
+            })
+            .faceting
+            .push(facet);
+        self
+    }
+}
+
+/// Builds the two parts of a panel's facets: the form at the side of the table and the chips above it.
+type FacetParts<T> = dyn Fn(&facets::Faceting) -> Parts<T> + Send + Sync;
+
+/// The form of a panel's facets and their chips.
+type Parts<T> = (Box<dyn Component<T>>, Box<dyn Component<T>>);
+
+/// The facets of a panel, and how it builds their parts.
+struct FacetingOf<T> {
+    faceting: facets::Faceting,
+    parts: Box<FacetParts<T>>,
+}
+
+impl<T> FacetingOf<T> {
+    /// The parts, unless there is no facet.
+    fn parts(&self) -> Option<Parts<T>> {
+        (!self.faceting.is_empty()).then(|| (self.parts)(&self.faceting))
+    }
+}
+
 impl<T, P: CrudProvider, K> Crud<T, P, K> {
     /// The same panel, with the parts of its element: the struct that the `#[template]` macro writes for it, with
     /// the [`Columns`] of the table at its element `columns` and the form's fields at its element `form`, in a
@@ -780,6 +838,7 @@ impl<T, P: CrudProvider, K> Crud<T, P, K> {
             in_navigation: self.in_navigation,
             search_look: self.search_look,
             filtering: self.filtering,
+            faceting: self.faceting,
             creates_only: self.creates_only,
             actions_after: self.actions_after,
             row_actions: self.row_actions,
@@ -1416,6 +1475,16 @@ where
                 .as_ref()
                 .filter(|filtering| !filtering.is_empty())
                 .map(|filtering| Child::owned(Box::new(filtering.part(&self.state)), filters::markup())),
+            facets::FACETS => self
+                .faceting
+                .as_ref()
+                .and_then(FacetingOf::parts)
+                .map(|(facets, _)| Child::owned(facets, facets::markup())),
+            facets::CHIPS => self
+                .faceting
+                .as_ref()
+                .and_then(FacetingOf::parts)
+                .map(|(_, chips)| Child::owned(chips, facets::chips_markup())),
             MESSAGES => Some(Child::owned(Box::new(FeedbackPanel::of("")), part_markup(MESSAGES))),
             TABLE => parts
                 .columns
@@ -1484,8 +1553,18 @@ where
         if let Some(filtering) = self.filtering.as_ref().filter(|filtering| !filtering.is_empty()) {
             cx.render_child(filters::FILTERS, &filtering.part(&self.state), filters::markup(), state)?;
         }
+        let faceted = self.faceting.as_ref().and_then(FacetingOf::parts);
+        if let Some((facets, chips)) = &faceted {
+            cx.out().markup("<div class=\"antilia-crud-faceted\">");
+            cx.render_child(facets::FACETS, &**facets, facets::markup(), state)?;
+            cx.out().markup("<div class=\"antilia-crud-faceted-rows\">");
+            cx.render_child(facets::CHIPS, &**chips, facets::chips_markup(), state)?;
+        }
         cx.render_child(MESSAGES, &FeedbackPanel::of(""), part_markup(MESSAGES), state)?;
         cx.render_child(TABLE, &Listed(self), columns, state)?;
+        if faceted.is_some() {
+            cx.out().markup("</div></div>");
+        }
         let (edit, edit_markup) = self.edit_dialog(&parts);
         cx.render_child(EDIT, &*edit, edit_markup, state)?;
         let (delete, delete_markup) = self.delete_dialog();
@@ -1520,7 +1599,16 @@ where
         _state: &T,
         visit: &mut dyn FnMut(&str, Child<'_, T>) -> Result<()>,
     ) -> Result<()> {
-        for id in [TOOLBAR, filters::FILTERS, MESSAGES, TABLE, EDIT, DELETE] {
+        for id in [
+            TOOLBAR,
+            filters::FILTERS,
+            facets::FACETS,
+            facets::CHIPS,
+            MESSAGES,
+            TABLE,
+            EDIT,
+            DELETE,
+        ] {
             if let Some(child) = self.part(markup, id)? {
                 visit(id, child)?;
             }

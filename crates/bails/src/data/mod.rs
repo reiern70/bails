@@ -92,6 +92,7 @@
 //! puts into the requests' extensions: [`InRequest`] stands for the provider or the records of each request.
 
 mod crud;
+pub mod facet;
 pub mod filter;
 mod in_request;
 mod memory;
@@ -104,6 +105,7 @@ use serde::{Deserialize, Serialize};
 use crate::{Keyed, PageContext, Result};
 
 pub use crud::{CrudProvider, IdOf, Identifiable, Reference, Saved, Versioned, Written};
+pub use facet::{FacetCount, Faceted};
 pub use filter::{Criterion, Filters, Searched};
 pub use in_request::InRequest;
 pub use memory::{MemoryCrud, MemoryCrudBuilder};

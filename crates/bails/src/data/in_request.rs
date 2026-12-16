@@ -4,7 +4,7 @@ use std::any::type_name;
 use std::fmt;
 use std::marker::PhantomData;
 
-use super::{CrudProvider, DataProvider, IdOf, Query, Saved, Versioned, Written};
+use super::{CrudProvider, DataProvider, FacetCount, Faceted, IdOf, Query, Saved, Versioned, Written};
 use crate::{Error, ErrorKind, Keyed, PageContext, Result};
 
 /// The [`DataProvider`], or the [`CrudProvider`], `P` that the request brings in its extensions: each method reads `P`
@@ -101,6 +101,12 @@ impl<P: DataProvider + 'static> DataProvider for InRequest<P> {
 
     async fn row(&self, key: &<P::Row as Keyed>::Key, cx: &PageContext<'_>) -> Result<Option<P::Row>> {
         Self::of(cx)?.row(key, cx).await
+    }
+}
+
+impl<P: Faceted + 'static> Faceted for InRequest<P> {
+    async fn facet(&self, key: &str, filter: &P::Filter, max: usize, cx: &PageContext<'_>) -> Result<Vec<FacetCount>> {
+        Self::of(cx)?.facet(key, filter, max, cx).await
     }
 }
 

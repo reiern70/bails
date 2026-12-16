@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use bails::data::filter::{Criterion, Date, Filters, Number};
-use bails::data::{CrudProvider, Identifiable, Query, Saved, Sort, Written};
+use bails::data::{CrudProvider, Faceted, Identifiable, Query, Saved, Sort, Written};
 use bails::{Answer, App, BoxFuture, Error, ErrorKind, Mode, PageContext, Resource, ResourceContext, Result};
 use bails_test::Tester;
 use http::StatusCode;
@@ -62,6 +62,9 @@ pub struct Op {
     pub criteria: String,
     #[serde(default)]
     pub count: u64,
+    /// The key of the facet a `facet` counts.
+    #[serde(default)]
+    pub facet: String,
 }
 
 /// Runs an operation on the records, whichever they are.
@@ -69,7 +72,7 @@ pub trait Ops: Send + Sync {
     fn run<'a>(&'a self, op: &'a Op, cx: &'a PageContext<'a>) -> BoxFuture<'a, Result<Value>>;
 }
 
-impl<T: CrudProvider<Row = Note, Filter = Filters>> Ops for T {
+impl<T: CrudProvider<Row = Note, Filter = Filters> + Faceted> Ops for T {
     fn run<'a>(&'a self, op: &'a Op, cx: &'a PageContext<'a>) -> BoxFuture<'a, Result<Value>> {
         Box::pin(async move {
             let note = Note {
@@ -92,6 +95,17 @@ impl<T: CrudProvider<Row = Note, Filter = Filters>> Ops for T {
             };
             Ok(match op.op.as_str() {
                 "count" => json!(self.count(&filters, cx).await?),
+                "facet" => {
+                    let counts = self
+                        .facet(&op.facet, &filters, usize::try_from(op.count).unwrap_or(0), cx)
+                        .await?;
+                    json!(
+                        counts
+                            .iter()
+                            .map(|count| json!([count.value, count.label, count.count]))
+                            .collect::<Vec<_>>()
+                    )
+                }
                 "rows" => {
                     let sort = if op.down {
                         Sort::descending(op.sort.clone())
@@ -198,6 +212,15 @@ pub async fn check_kinds(events: Arc<dyn Ops>) {
         .await,
         json!(1)
     );
+    assert_eq!(
+        run(&mut ana, facet("done", &[], 10)).await,
+        json!([["no", null, 2], ["yes", null, 2]]),
+        "yes or no, whatever the database writes a boolean as"
+    );
+    assert_eq!(
+        run(&mut ana, facet("done", &[("day", dates(day("2024-03-01"), None))], 10)).await,
+        json!([["no", null, 1], ["yes", null, 1]])
+    );
 }
 
 fn op(name: &str) -> Op {
@@ -228,6 +251,16 @@ fn filtered(text: &str, criteria: &[(&str, Criterion)]) -> Op {
     Op {
         criteria: serde_json::to_string(criteria).expect("criteria are JSON"),
         ..count(text)
+    }
+}
+
+/// The counts of the values of the facet `key` among the records `criteria` keep, at most `max` of them.
+fn facet(key: &str, criteria: &[(&str, Criterion)], max: u64) -> Op {
+    Op {
+        op: "facet".to_owned(),
+        facet: key.to_owned(),
+        count: max,
+        ..filtered("", criteria)
     }
 }
 
@@ -331,6 +364,33 @@ pub async fn check(scoped: Arc<dyn Ops>, everyone: Arc<dyn Ops>) {
         run(&mut ana, filtered("", &[("same", Criterion::refers("3"))])).await,
         json!(1)
     );
+    assert_eq!(
+        run(&mut ana, filtered("", &[("same", Criterion::any_of(["3", "4", "5"]))])).await,
+        json!(2),
+        "one of several references"
+    );
+
+    // Facets: the values of a column among the records the other criteria keep, held most first, each counted.
+    assert_eq!(
+        run(&mut ana, facet("ranks", &[], 100)).await,
+        json!([["1", null, 2], ["2", null, 1], ["3", null, 1], ["4", null, 1]])
+    );
+    assert_eq!(
+        run(&mut ana, facet("ranks", &[("name", Criterion::contains("p"))], 2)).await,
+        json!([["1", null, 2], ["2", null, 1]]),
+        "under the criteria, at most so many"
+    );
+    let mut searched = facet("kind", &[("ranks", Criterion::any_of(["1"]))], 100);
+    searched.text = "pie".to_owned();
+    assert_eq!(
+        run(&mut ana, searched).await,
+        json!([["Apple pie", null, 1]]),
+        "under the search"
+    );
+    for wrong in ["rank", "owner"] {
+        let fetched = ana.fetch::<Run>(facet(wrong, &[], 10)).await;
+        assert_eq!(fetched.status(), StatusCode::BAD_REQUEST, "no facet of {wrong}");
+    }
     for (wrong, criterion) in [("rank", Criterion::contains("1")), ("owner", Criterion::Is(true))] {
         let fetched = ana.fetch::<Run>(filtered("", &[(wrong, criterion)])).await;
         assert_eq!(fetched.status(), StatusCode::BAD_REQUEST, "{wrong}");

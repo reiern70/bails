@@ -342,6 +342,7 @@ async fn the_records_in_a_table_of_postgres_pass_the_suite() {
         .filter("name", "text", Filtered::Text)
         .filter("kind", "text", Filtered::Values)
         .filter("rank", "rank", Filtered::Number)
+        .filter("ranks", "rank", Filtered::Values)
         .filter("same", "id", Filtered::Reference);
     let scoped: SqlCrud<bails_sqlx::Postgres, Note> = SqlCrud::new(pool.clone(), table.clone()).scope("owner", owner);
     let everyone: SqlCrud<bails_sqlx::Postgres, Note> = SqlCrud::new(pool.clone(), table);
@@ -493,7 +494,8 @@ async fn the_records_of_postgres_read_the_label_of_a_reference() {
         .written_key(["code"])
         .columns(["currency", "amount"])
         .join(Join::new("currency", "currency", "name").key("code"))
-        .sort("currency", "currency_name");
+        .sort("currency", "currency_name")
+        .filter("currency", "currency", Filtered::Reference);
     let prices: SqlCrud<bails_sqlx::Postgres, keys::Price> = SqlCrud::new(pool, table);
     keys::check_labels(Arc::new(keys::Prices(prices))).await;
 }
