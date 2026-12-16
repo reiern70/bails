@@ -4,7 +4,7 @@
 //! A [`Crud`] shows a toolbar with a search and the button «New»; the records, a page at a time, in the data table of
 //! Advanced Widgets ([`AntiliaTable`]), each row with the actions «Edit» and «Delete»; a dialog with the
 //! application's own form, which creates a record or edits one; and a dialog that asks before deleting one. The
-//! records are [`Identifiable`], and their storage a [`CrudProvider`]: a [`DataProvider`](bails::data::DataProvider)
+//! records are [`Identifiable`], and their storage a [`CrudProvider`]: a [`DataProvider`]
 //! that also finds a record with the version it is at, and saves and deletes one, such as [`MemoryCrud`](bails::data::MemoryCrud) in tests and
 //! `bails_sqlx::records::SqlCrud` over a table of SQLite or PostgreSQL. Its search is the records' filter, the text
 //! the user typed.
@@ -41,7 +41,7 @@
 //! being edited is kept, so the state stays small. The record is stored as the rest of the state is, with `serde` in
 //! a compact form that does not name its fields' types: a field whose `Deserialize` reads any form, as
 //! `rust_decimal`'s `Decimal` does by default, is read back in its `str` form
-//! (`#[serde(with = "rust_decimal::serde::str_option")]`). The panel lives in a [`DataPage`](bails::DataPage), whose
+//! (`#[serde(with = "rust_decimal::serde::str_option")]`). The panel lives in a [`DataPage`], whose
 //! [`load`](bails::DataPage::load) reads the page of rows the state asks for with [`CrudState::rows`], as many a page
 //! as the panel shows ([`Crud::rows_per_page`]), a [`TableData`], and which the panel reads with a function of the
 //! tree's state, as an [`AntiliaTable`] does.
@@ -144,7 +144,7 @@
 //!
 //! # Foreign keys
 //!
-//! A record that points at a record of other records keeps a [`Reference`](bails::data::Reference), its id and its
+//! A record that points at a record of other records keeps a [`Reference`], its id and its
 //! label, and the form chooses it with an [`Autocomplete`](crate::Autocomplete) over a [`Lookup`] of those records:
 //! the label shows in the form and, as the reference's `Display`, in the table.
 //!
@@ -222,15 +222,16 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use bails::asset::Asset;
-use bails::data::{CrudProvider, IdOf, Identifiable, Saved, Versioned, Written};
+use bails::data::{CrudProvider, DataProvider, IdOf, Identifiable, Master, Reference, Saved, Versioned, Written};
 use bails::form::{
     FeedbackPanel, Field, FormHandler, FormPart, Level, Submitter, TEXT_FIELD_MAX_LENGTH, ValidationError, Validator,
 };
 
 use bails::{
     Announcement, Answer, Args, BoxFuture, Button, Child, Children, Component, ComponentPath, Constant, Container,
-    EachChild, Error, ErrorKind, Event, EventContext, Form, Head, HtmlWriter, Keyed, Label, Lens, Link, Markup, Model,
-    PageContext, Params, RenderContext, ResourceContext, Result, Template, Text, TextField, WithChildren,
+    DataPage, EachChild, Error, ErrorKind, Event, EventContext, Form, Head, HtmlWriter, Keyed, Label, Lens, Link,
+    Markup, Model, PageContext, Params, RenderContext, ResourceContext, Result, Template, Text, TextField,
+    WithChildren,
 };
 use serde::{Deserialize, Serialize};
 
@@ -604,6 +605,51 @@ impl<R> CrudState<R> {
     {
         Reading::new().per_page(per_page).load(records, &self.table, cx).await
     }
+
+    /// Reads the rows of a detail panel ([`Crud::detail_of`]) as [`rows`](Self::rows) does, in the context of the row
+    /// of `master` whose id is `key` (#888): none while `key` is `None` or `master` gives no such row.
+    pub async fn detail_rows<P, M>(
+        &self,
+        records: &P,
+        per_page: u64,
+        master: &M,
+        key: Option<&<M::Row as Keyed>::Key>,
+        cx: &PageContext<'_>,
+    ) -> Result<TableData<R>>
+    where
+        P: CrudProvider<Row = R, Filter = String>,
+        M: DataProvider<Row: Identifiable>,
+    {
+        let master = match key {
+            Some(key) => Master::check(master, key, cx).await?,
+            None => None,
+        };
+        match master {
+            Some(master) => self.rows(records, per_page, &master.context(cx)).await,
+            None => Ok(TableData::new(Vec::new(), 0, 0, per_page)),
+        }
+    }
+
+    /// Opens the dialog on the record of `records` whose id is `id`, as a row's «Edit» does, from the page's
+    /// [`init`](bails::Page::init) or [`load`](bails::DataPage::load), as for the page a link to a record shows
+    /// ([`Crud::link_to`], #888): `false`, the dialog closed, when `records` give the user no such record.
+    pub async fn open<P>(&mut self, records: &P, id: &IdOf<P>, cx: &PageContext<'_>) -> Result<bool>
+    where
+        P: CrudProvider<Row = R>,
+    {
+        let Some(Versioned { record, version }) = records.find(id, cx).await? else {
+            return Ok(false);
+        };
+        self.deleting = None;
+        self.delete = DialogState::default();
+        self.editing = Some(Editing {
+            key: Some(id.to_string()),
+            version,
+            draft: record,
+        });
+        self.edit = DialogState::shown();
+        Ok(true)
+    }
 }
 
 /// A part of the panel's state, through the panel's lens.
@@ -656,6 +702,17 @@ type EditOf<T, R> = dyn Fn(&mut T, &R, &mut EventContext<'_>) + Send + Sync;
 /// What names a record in the panel's messages.
 type Describe<R> = dyn Fn(&R) -> String + Send + Sync;
 
+/// Reads the master's row of a detail panel from the page's state, checked by the master's records.
+type MasterOf<T> = dyn for<'a> Fn(&T, PageContext<'a>) -> BoxFuture<'a, Result<Option<Master>>> + Send + Sync;
+
+/// The context `cx`, within the row of `master` when there is one.
+fn within<'p>(master: &'p Option<Master>, cx: PageContext<'p>) -> PageContext<'p> {
+    match master {
+        Some(master) => master.context(&cx),
+        None => cx,
+    }
+}
+
 /// `rows` as the function the data table takes.
 fn rows_of<T, R>(rows: &Arc<RowsOf<T, R>>) -> impl for<'s> Fn(&'s T) -> &'s TableData<R> + Send + Sync + 'static
 where
@@ -687,6 +744,7 @@ pub struct Crud<T, P: CrudProvider, K = ()> {
     describe: Option<Box<Describe<P::Row>>>,
     validators: Vec<Box<dyn Validator<P::Row>>>,
     look: Arc<WidgetLook<T>>,
+    master: Option<Arc<MasterOf<T>>>,
 }
 
 impl<T, P> Crud<T, P>
@@ -731,6 +789,7 @@ where
             describe: None,
             validators: Vec::new(),
             look: Arc::new(WidgetLook::default()),
+            master: None,
         }
     }
 }
@@ -761,12 +820,60 @@ impl<T, P: CrudProvider, K> Crud<T, P, K> {
             describe: self.describe,
             validators: self.validators,
             look: self.look,
+            master: self.master,
         }
     }
 
     /// Shows `rows` rows a page, at least one: as many as the page's `load` reads with [`CrudState::rows`].
     pub fn rows_per_page(mut self, rows: u64) -> Self {
         self.per_page = rows.max(1);
+        self
+    }
+
+    /// The same panel, a detail of `master`'s records (#888): it lists, opens, saves and deletes its records only in a
+    /// context that holds the row of `master` whose id `key` reads from the page's state, as the row the user opened
+    /// in the master's panel, once `master` gives it ([`Master::check`]). Its records read that id with
+    /// [`Master::key`], as the value of their scope: `SqlCrud::scope("customer_id", Master::key::<i64>)`. While
+    /// `key` reads none, or `master` gives no such row, the panel opens nothing and saves nothing, and its records are
+    /// not read; the page's [`load`](bails::DataPage::load) reads its rows with [`CrudState::detail_rows`].
+    ///
+    /// Its rows are not given as JSON ([`json_rows`](Self::json_rows)): those requests hold no master.
+    pub fn detail_of<M, G>(mut self, master: M, key: G) -> Self
+    where
+        M: DataProvider<Row: Identifiable> + Clone + Send + Sync + 'static,
+        G: Fn(&T) -> Option<<M::Row as Keyed>::Key> + Send + Sync + 'static,
+    {
+        let check: Arc<MasterOf<T>> = Arc::new(move |state, cx| {
+            let key = key(state);
+            let master = master.clone();
+            Box::pin(async move {
+                match key {
+                    Some(key) => Master::check(&master, &key, &cx).await,
+                    None => Ok(None),
+                }
+            })
+        });
+        self.master = Some(check);
+        self
+    }
+
+    /// Makes the cells' elements that send the row's action `action` links to the record the row's [`Reference`]
+    /// points at (#888): a click sends the browser to page `G` with the parameters `to` gives for its id, a page that
+    /// opens it, as with [`CrudState::open`]. Nothing for a row whose `reference` gives none. A cell writes it as
+    /// `<a data-dt-action="customer">{{customer.label}}</a>`; the URL is the application's, never one of the row's.
+    pub fn link_to<G, I, F, U>(mut self, action: &'static str, reference: F, to: U) -> Self
+    where
+        G: DataPage,
+        F: Fn(&P::Row) -> Option<&Reference<I>> + Send + Sync + 'static,
+        U: Fn(&I) -> G::Params + Send + Sync + 'static,
+    {
+        self.table = self.table.action(action, move |_, row, cx| {
+            if let Some(reference) = reference(row)
+                && let Err(error) = cx.redirect::<G>(to(&reference.id))
+            {
+                tracing::error!(%error, action, "the link of a CRUD panel's row goes nowhere");
+            }
+        });
         self
     }
 
@@ -1078,10 +1185,13 @@ where
     ) -> Result<()> {
         // Only the key of a row of the page the state shows, as the page read them for this event.
         let shown = (self.rows)(state).find(key).and_then(Identifiable::id);
+        let Some(master) = self.master(state, cx).await? else {
+            return gone(cx, crud);
+        };
         let found = match shown {
             Some(key) => self
                 .records
-                .find(&key, &cx.page_context())
+                .find(&key, &within(&master, cx.page_context()))
                 .await?
                 .map(|versioned| (key, versioned)),
             None => None,
@@ -1116,6 +1226,15 @@ where
         Ok(())
     }
 
+    /// The row of the panel's master, for a detail ([`detail_of`](Self::detail_of)): `Some(None)` for a panel that
+    /// is none, and `None` for a detail without its master's row.
+    async fn master(&self, state: &T, cx: &EventContext<'_>) -> Result<Option<Option<Master>>> {
+        match &self.master {
+            None => Ok(Some(None)),
+            Some(check) => Ok(check(state, cx.page_context()).await?.map(Some)),
+        }
+    }
+
     /// Saves the record the dialog edits: see [Saving and deleting](self#saving-and-deleting).
     async fn save(&self, state: &mut T, cx: &mut EventContext<'_>, crud: &ComponentPath) -> Result<()> {
         let Some(editing) = self.crud(state)?.editing.clone() else {
@@ -1134,14 +1253,21 @@ where
             ));
         }
         let version = editing.key.as_ref().map(|_| editing.version);
-        let saved = self.records.save(&editing.draft, version, &cx.page_context()).await?;
+        let Some(master) = self.master(state, cx).await? else {
+            close_edit(self.crud_mut(state)?, cx, crud);
+            return gone(cx, crud);
+        };
+        let saved = self
+            .records
+            .save(&editing.draft, version, &within(&master, cx.page_context()))
+            .await?;
         let key = match saved {
             Saved::Inserted(key) => key,
             Saved::Updated => parse_key::<P>(editing.key.as_deref().unwrap_or_default())?,
             Saved::Stale
                 if self
                     .records
-                    .find_of(&editing.draft, &cx.page_context())
+                    .find_of(&editing.draft, &within(&master, cx.page_context()))
                     .await?
                     .is_none() =>
             {
@@ -1179,7 +1305,14 @@ where
             return Ok(());
         };
         let key = parse_key::<P>(&deleting.key)?;
-        let written = self.records.delete(&key, deleting.version, &cx.page_context()).await?;
+        let written = match self.master(state, cx).await? {
+            Some(master) => {
+                self.records
+                    .delete(&key, deleting.version, &within(&master, cx.page_context()))
+                    .await?
+            }
+            None => Written::Gone,
+        };
         self.crud_mut(state)?.delete.close(cx, below(crud, &[DELETE]));
         let (level, text) = match written {
             Written::Done => {
