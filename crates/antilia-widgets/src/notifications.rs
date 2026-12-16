@@ -1152,6 +1152,14 @@ struct Incoming {
 }
 
 impl<S> Component<S> for Incoming {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, _state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let texts = Texts::read(cx);
         let closing = match cx.inner_form_action() {

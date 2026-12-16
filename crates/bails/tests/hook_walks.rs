@@ -29,10 +29,11 @@ const ROWS: usize = 50;
 const DEAF: usize = 0;
 const BOXED: usize = 1;
 const HEARD: usize = 2;
+const LINKS: usize = 3;
 
 /// The rows each test's page built, and the rows initialized, a page per test so tests running at once count apart.
-static BUILT: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
-static INITIALIZED: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
+static BUILT: [AtomicUsize; 4] = [const { AtomicUsize::new(0) }; 4];
+static INITIALIZED: [AtomicUsize; 4] = [const { AtomicUsize::new(0) }; 4];
 
 /// The rows built and initialized since the last call.
 fn counted<const T: usize>() -> (usize, usize) {
@@ -78,6 +79,12 @@ impl<const T: usize> Page for ListPage<T> {
         match T {
             DEAF => walks::<T, _>(|key| Label::new(Constant(key)).with_markup_id()),
             BOXED => walks::<T, _>(|key| -> Box<dyn Component<Clicks>> { Box::new(Label::new(Constant(key))) }),
+            LINKS => walks::<T, _>(|_| {
+                Link::new(|clicks: &mut Clicks, cx| {
+                    clicks.clicks += 1;
+                    cx.add("clicks");
+                })
+            }),
             _ => walks::<T, _>(|key| {
                 Label::new(Constant(key)).on_initialize(|_: &Clicks, _: &mut HookContext<'_>| {
                     INITIALIZED[T].fetch_add(1, Ordering::SeqCst);
@@ -129,6 +136,21 @@ async fn rows_that_hear_their_presence_are_built_as_often_and_initialized_once()
     tester.click("count").await;
     tester.assert_updated("clicks");
     assert_eq!(counted::<HEARD>(), (2 * ROWS, 0), "an event");
+}
+
+/// The loaders of an event reach its target with `child()` (#851): a click on a row builds that row, not the list's.
+#[tokio::test]
+async fn a_click_on_a_row_builds_that_row_alone() {
+    let mut tester = list_page::<LINKS>().await;
+    assert_eq!(counted::<LINKS>(), (2 * ROWS, 0), "made");
+
+    tester.click("rows:7:name").await;
+    tester.assert_updated("clicks");
+    assert_eq!(
+        counted::<LINKS>(),
+        (3, 0),
+        "an event: to locate the row, load and dispatch"
+    );
 }
 
 /// What types say they hear nothing (#842): Bails' components without hooks, what a template's structs, containers and

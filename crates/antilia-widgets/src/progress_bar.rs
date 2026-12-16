@@ -40,6 +40,14 @@ impl<S, M> Component<S> for ProgressBar<M>
 where
     M: Model<S, Value = ProgressOptions>,
 {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let name = markup.element().map_or("", |element| element.name());
         if name != "div" || !markup.has_body() {

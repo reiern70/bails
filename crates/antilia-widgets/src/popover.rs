@@ -381,6 +381,14 @@ where
     M: Model<S, Value = PopoverOptions>,
     C: Children<S>,
 {
+    fn deaf() -> bool {
+        <C as bails::Children<S>>::all_deaf()
+    }
+
+    fn is_deaf(&self) -> bool {
+        <C as bails::Children<S>>::all_deaf()
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         if !markup.has_body() {
             let name = markup.element().map_or("", |element| element.name());

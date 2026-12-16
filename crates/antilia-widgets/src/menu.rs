@@ -894,6 +894,14 @@ impl<S> Menu<S> {
 }
 
 impl<S> Component<S> for Menu<S> {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         if !markup.has_body() || cx.markup_id(markup).is_none() {
             return Err(Error::new(
@@ -1119,6 +1127,14 @@ struct EventItem<'a, 'b, S> {
 }
 
 impl<S> Component<S> for EventItem<'_, '_, S> {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, _state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let (Some(drawn), Some(item)) = (self.drawn, self.chain.last()) else {
             return Err(Error::new(

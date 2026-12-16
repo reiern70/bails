@@ -1350,6 +1350,14 @@ where
     P: ChoiceProvider<S>,
     A: OnAction<S, P::Choice>,
 {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let current = self.lens.get(state).and_then(Option::as_ref);
         let chosen = match cx.input() {
@@ -1510,6 +1518,14 @@ where
     P: ChoiceProvider<S>,
     A: OnAction<S, P::Choice>,
 {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let current: Vec<&P::Choice> = self
             .lens
@@ -1684,6 +1700,14 @@ where
     H: Fn(&mut S, P::Choice, &mut EventContext<'_>) + Send + Sync,
     A: OnAction<S, P::Choice>,
 {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, _state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         self.choices.render(markup, Vec::new(), Kind::Pick, cx)
     }
@@ -1865,6 +1889,14 @@ where
     P: ChoiceProvider<S>,
     A: OnAction<S, P::Choice>,
 {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let text = match cx.input() {
             Some(input) => input.first().cloned().unwrap_or_default(),

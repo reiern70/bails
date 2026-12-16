@@ -86,6 +86,14 @@ impl<S> Children<S> for Body<'_, S> {
 struct Absent;
 
 impl<S> Component<S> for Absent {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, _markup: &Markup, _state: &S, _cx: &mut RenderContext<'_>) -> Result<()> {
         Ok(())
     }
@@ -102,6 +110,14 @@ where
     M: Model<S, Value = String>,
     C: Children<S>,
 {
+    fn deaf() -> bool {
+        <C as bails::Children<S>>::all_deaf()
+    }
+
+    fn is_deaf(&self) -> bool {
+        <C as bails::Children<S>>::all_deaf()
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let Some(id) = cx.markup_id(markup).filter(|_| markup.element().is_some()) else {
             return Err(Error::new(
@@ -229,6 +245,14 @@ impl<C> WithChildren for CollapsibleActions<C> {
 }
 
 impl<S: Send + Sync, C: Children<S>> Component<S> for CollapsibleActions<C> {
+    fn deaf() -> bool {
+        <C as bails::Children<S>>::all_deaf()
+    }
+
+    fn is_deaf(&self) -> bool {
+        <C as bails::Children<S>>::all_deaf()
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let look = Look::around(cx);
         cx.append_attribute("class", &look.classes(&[Part::COLLAPSIBLE_ACTIONS]), " ");
