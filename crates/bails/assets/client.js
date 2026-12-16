@@ -546,7 +546,7 @@ const added=[];const whole=replaces(next,meta(this.#document,REPLACE_META)==='1'
 this.#renamedWarned.add(id);console.warn(`Bails: an update of #${id} matched by its place a field whose name changed, from "${control.getAttribute('name') ?? ''}"; give the rows around it ids`);}
 #place(update){const place=update.place;const into=typeof place?.into==='string'?this.#document.getElementById(place.into):null;const next=into&&parse(update.html,update.id,this.#document);if(!into||!next){return;}
 const before=typeof place?.before==='string'?this.#document.getElementById(place.before):null;into.insertBefore(next,before?.parentElement===into?before:null);remember(next);this.#publish(Topic.DOM_NODE_ADDED,next);}
-#keeps(control,since,submitted){const typing=control===this.#document.activeElement&&isTyped(control);const secret=!submitted&&control.localName==='input'&&(control).type==='password';return typing||secret||(this.#edits.get(control)??0)>since;}
+#keeps(control,since,submitted){const typing=control===this.#document.activeElement&&isTyped(control);const input=control;const secret=!submitted&&control.localName==='input'&&input.type==='password';const changed=(element)=>(this.#edits.get(element)??0)>since;const radio=control.localName==='input'&&input.type==='radio';return typing||secret||changed(control)||(radio&&groupOf(input).some(changed));}
 #pageCalls(){const content=meta(this.#document,CALLS_META);if(content===''){return;}
 let calls;try{calls=JSON.parse(content);}catch(error){console.error('Bails: the calls of the page are not JSON',error);return;}
 for(const call of list(calls)){this.#call(call);}}

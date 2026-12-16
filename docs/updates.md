@@ -60,9 +60,9 @@ widgets of Antilia Widgets start and stop on them.
 - **The caret and the selection** of a text field or a text area, with the focus.
 - **What the user typed.** A text field or a text area that has the focus keeps its value, even against an answer
   that clears it (#859); so does any control the user changed after the request went, which the answer cannot know of:
-  a text field, a check box, a select, a radio button (but see #858 for its group). Every other control takes the value
-  the update writes, the server's. A password keeps its value until the answer of a submit, since the server never
-  writes one back (#495). A file input is never touched: a script cannot set what it holds.
+  a text field, a check box, a select, a radio button, whose whole group keeps the user's choice (#858). Every other
+  control takes the value the update writes, the server's. A password keeps its value until the answer of a submit,
+  since the server never writes one back (#495). A file input is never touched: a script cannot set what it holds.
 - **What is typed into a `contenteditable`** element while it has the focus: its children are left alone, and only
   its attributes change.
 - **Its scroll position**, and that of its children that stay in place.
@@ -98,8 +98,6 @@ component's `renderHead` adds script to run after the update. That is what Bails
 
 Each has an issue, and a browser test in `morphing.rs` that shows it as it is today.
 
-- **A radio button the user chose while the answer was on its way** is unchecked by an update that writes another
-  button of its group checked: #858.
 - **A focused field keeps its text against the answer of its own submit**, so a handler that clears a field it took
   the text of does not clear it when the user sent the form with Enter: #859.
 

@@ -3846,6 +3846,9 @@ async fn the_json_list_loads_cards_as_it_scrolls_moves_between_them_and_repaints
         .eval(&format!("{CARDS}[0].querySelector('.user-card__name').textContent"))
         .await;
     let first = name.split(' ').next().unwrap_or_default().to_owned();
+    // The veil of a call still on its way takes the Enter (#736), so the key waits for the page to be idle.
+    tab.wait_for(IDLE).await;
+    tab.wait_for(&format!("document.activeElement === {CARDS}[0]")).await;
     tab.press("Enter").await;
     tab.wait_for(&format!(
         "byPath('details').textContent.includes('Selected user') && byPath('details').textContent.includes({first:?})"

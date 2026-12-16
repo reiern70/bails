@@ -2187,12 +2187,16 @@ export class Client {
 
 	/**
 	 * A control keeps its value while the user types into it, or when they changed it after the request went; a
-	 * password, which the server never writes back (#495), until the answer of a submit.
+	 * password, which the server never writes back (#495), until the answer of a submit. A radio button keeps its
+	 * checkedness when the user changed any button of its group (#858).
 	 */
 	#keeps(control: Element, since: number, submitted: boolean): boolean {
 		const typing = control === this.#document.activeElement && isTyped(control);
-		const secret = !submitted && control.localName === 'input' && (control as HTMLInputElement).type === 'password';
-		return typing || secret || (this.#edits.get(control) ?? 0) > since;
+		const input = control as HTMLInputElement;
+		const secret = !submitted && control.localName === 'input' && input.type === 'password';
+		const changed = (element: Element): boolean => (this.#edits.get(element) ?? 0) > since;
+		const radio = control.localName === 'input' && input.type === 'radio';
+		return typing || secret || changed(control) || (radio && groupOf(input).some(changed));
 	}
 
 	/**
