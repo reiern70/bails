@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+<head><title>Customers</title></head>
+<body>
+<div bails:id="notifications"></div>
+<div bails:id="customers">
+  <table bails:id="columns">
+    <td bails:id="name">{{name}}</td>
+  </table>
+  <div bails:id="form">
+    <input type="text" bails:id="name">
+  </div>
+</div>
+<div bails:id="rentals">
+  <table bails:id="columns">
+    <td bails:id="film">{{film}}</td>
+    <td bails:id="customer"><a data-dt-action="customer">{{customer.label}}</a></td>
+  </table>
+  <div bails:id="form">
+    <input type="text" bails:id="film">
+  </div>
+</div>
+</body>
+</html>

@@ -8,12 +8,17 @@ mod suite;
 #[path = "suite/keys.rs"]
 mod keys;
 
+#[path = "suite/audit.rs"]
+mod audit;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use bails_sqlx::Sqlite;
-use bails_sqlx::records::{CompositeKey, Filtered, Join, NotAKey, SqlCrud, Table, TableRecord, Values};
+use bails_sqlx::records::{
+    AuditEntry, CompositeKey, Filtered, Join, NotAKey, SqlCrud, Table, TableRecord, Values, audit_log_table,
+};
 use bails_sqlx::sqlx::sqlite::{
     SqliteConnectOptions, SqliteConnection, SqliteJournalMode, SqlitePoolOptions, SqliteRow,
 };
@@ -303,5 +308,39 @@ fn a_composite_key_reads_back_the_text_it_writes() {
     assert_eq!(CompositeKey((1, 2)).to_string().parse(), Ok(CompositeKey((1, 2))));
     for wrong in ["1", "1,2,3", "1,x", "1,2\\"] {
         assert_eq!(wrong.parse::<CompositeKey<(i32, i32)>>(), Err(NotAKey), "{wrong}");
+    }
+}
+
+/// One connection of SQLite in memory, with the table `note`, without the column `owner`, and the audit log `audit`.
+async fn audited_notes(versioned: bool) -> sqlx::SqlitePool {
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .idle_timeout(None)
+        .max_lifetime(None)
+        .connect("sqlite::memory:")
+        .await
+        .expect("SQLite opens");
+    let version = if versioned { "version BIGINT NOT NULL, " } else { "" };
+    for sql in [
+        format!("CREATE TABLE note (id INTEGER PRIMARY KEY, {version}text TEXT NOT NULL, rank BIGINT NOT NULL)"),
+        audit_log_table::<Sqlite>("audit"),
+    ] {
+        sqlx::query(&sql).execute(&pool).await.expect("the tables are created");
+    }
+    pool
+}
+
+#[tokio::test]
+async fn the_records_of_sqlite_write_their_changes_into_an_audit_log() {
+    for versioned in [true, false] {
+        let pool = audited_notes(versioned).await;
+        let mut table = Table::new("note").columns(["text", "rank"]);
+        if !versioned {
+            table = table.without_version();
+        }
+        let notes: SqlCrud<Sqlite, Note> = SqlCrud::new(pool.clone(), table.clone()).audited("audit", audit::who);
+        let lost: SqlCrud<Sqlite, Note> = SqlCrud::new(pool.clone(), table).audited("nowhere", audit::who);
+        let log: SqlCrud<Sqlite, AuditEntry> = SqlCrud::new(pool, AuditEntry::table("audit"));
+        audit::check(Arc::new(notes), Arc::new(log), Arc::new(lost)).await;
     }
 }

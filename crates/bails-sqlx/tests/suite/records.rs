@@ -144,7 +144,7 @@ impl Resource for Run {
 }
 
 /// A tester of the records, for `user`, or nobody.
-fn tester(records: &Arc<dyn Ops>, user: Option<i64>) -> Tester {
+pub fn tester(records: &Arc<dyn Ops>, user: Option<i64>) -> Tester {
     let app = App::builder()
         .mount_resource::<Run>("/run")
         .mode(Mode::Development)
@@ -157,7 +157,7 @@ fn tester(records: &Arc<dyn Ops>, user: Option<i64>) -> Tester {
 }
 
 /// Runs `op` with `tester`: its answer, which the test expects to be `200 OK`.
-async fn run(tester: &mut Tester, op: Op) -> Value {
+pub async fn run(tester: &mut Tester, op: Op) -> Value {
     let what = format!("{op:?}");
     let fetched = tester.fetch::<Run>(op).await;
     assert_eq!(fetched.status(), StatusCode::OK, "{what}: {}", fetched.text());
@@ -223,7 +223,7 @@ pub async fn check_kinds(events: Arc<dyn Ops>) {
     );
 }
 
-fn op(name: &str) -> Op {
+pub fn op(name: &str) -> Op {
     Op {
         op: name.to_owned(),
         count: 100,
@@ -231,7 +231,7 @@ fn op(name: &str) -> Op {
     }
 }
 
-fn insert(text: &str, rank: i64) -> Op {
+pub fn insert(text: &str, rank: i64) -> Op {
     Op {
         text: text.to_owned(),
         rank,
@@ -272,7 +272,7 @@ fn rows(sort: &str, down: bool) -> Op {
     }
 }
 
-fn keyed(name: &str, key: i64, version: u64) -> Op {
+pub fn keyed(name: &str, key: i64, version: u64) -> Op {
     Op {
         key,
         version,
