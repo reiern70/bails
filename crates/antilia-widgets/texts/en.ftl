@@ -338,6 +338,15 @@ antilia-crud-filter-to = To
 antilia-crud-filter-any = Any
 antilia-crud-filter-yes = Yes
 antilia-crud-filter-no = No
+antilia-crud-view-name = Name of the view
+antilia-crud-view-shared = Shared with others
+antilia-crud-view-save = Save view
+antilia-crud-view-saved = The view “{ $view }” was saved.
+antilia-crud-view-not-saved = The view was not saved: sign in, give it a name, or delete one of your views first.
+antilia-crud-view-deleted = The view “{ $view }” was deleted.
+antilia-crud-view-gone = This view is no longer there.
+antilia-crud-view-shared-mark = shared
+antilia-crud-view-delete = Delete
 antilia-crud-new = New
 # The column of the rows' actions, and the actions.
 antilia-crud-actions = Actions

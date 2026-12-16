@@ -209,4 +209,11 @@ pub trait CrudProvider: DataProvider<Row: Identifiable> {
         version: u64,
         cx: &PageContext<'_>,
     ) -> impl Future<Output = Result<Written>> + Send;
+
+    /// Whether the records filter by `criterion` under the column `key` (#882): a saved view leaves out a criterion
+    /// they no longer take. Every one by default.
+    fn takes(&self, key: &str, criterion: &super::Criterion, cx: &PageContext<'_>) -> bool {
+        let _ = (key, criterion, cx);
+        true
+    }
 }

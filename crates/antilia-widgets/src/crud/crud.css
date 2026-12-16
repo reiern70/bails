@@ -96,3 +96,33 @@
 	margin-right: 0.5em;
 	white-space: nowrap;
 }
+
+/* The saved views above the table (#882). */
+.antilia-crud-views-form {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.5em 1em;
+	margin: 0 0 0.75em;
+}
+
+.antilia-crud-views-list {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.25em 1em;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.antilia-crud-view-shared {
+	font-size: 0.85em;
+	opacity: 0.7;
+}
+
+.antilia-crud-views-save {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.5em;
+}

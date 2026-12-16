@@ -248,9 +248,11 @@ use crate::{Icon, NotifyExt, assets};
 
 mod filters;
 mod lookup;
+mod views;
 
 pub use filters::ColumnFilter;
 pub use lookup::Lookup;
+pub use views::{MOST_LISTED, MOST_NAME, MOST_OWN, MemoryViewStore, SavedView, SavedViews, ViewStore};
 
 #[bails::template("crud.html")]
 struct CrudView;
@@ -534,6 +536,9 @@ pub struct CrudState<R, F = String> {
     /// What the user typed or chose in the filters above the table, by the filter's key.
     #[serde(default)]
     filtering: filters::Drafts,
+    /// The name and the choice to share typed into the form of the views (#882).
+    #[serde(default)]
+    naming: views::Naming,
     editing: Option<Editing<R>>,
     deleting: Option<Deleting>,
     edit: DialogState,
@@ -566,6 +571,7 @@ impl<R, F: Default> Default for CrudState<R, F> {
             table: TableState::default(),
             search: String::new(),
             filtering: filters::Drafts::new(),
+            naming: views::Naming::default(),
             editing: None,
             deleting: None,
             edit: DialogState::default(),
@@ -712,6 +718,9 @@ type PlacementOf<T> = dyn Fn(&T) -> Placement + Send + Sync;
 /// What runs when a row's «Edit» opens its record.
 type EditOf<T, R> = dyn Fn(&mut T, &R, &mut EventContext<'_>) + Send + Sync;
 
+/// Makes the part of the panel's views (#882).
+type ViewsOf<T> = dyn Fn() -> Box<dyn Component<T>> + Send + Sync;
+
 /// What names a record in the panel's messages.
 type Describe<R> = dyn Fn(&R) -> String + Send + Sync;
 
@@ -748,6 +757,7 @@ pub struct Crud<T, P: CrudProvider, K = ()> {
     in_navigation: bool,
     search_look: SearchLook,
     filtering: Option<filters::Filtering<P::Filter>>,
+    viewing: Option<Arc<ViewsOf<T>>>,
     creates_only: bool,
     actions_after: Option<&'static str>,
     row_actions: Vec<&'static str>,
@@ -794,6 +804,7 @@ where
             in_navigation: false,
             search_look: SearchLook::new(),
             filtering: None,
+            viewing: None,
             creates_only: false,
             actions_after: None,
             row_actions: Vec::new(),
@@ -823,6 +834,23 @@ where
             .push(filter);
         self
     }
+
+    /// The same panel, with the views of `views` above its table (#882): a link to each the user sees, which shows
+    /// its search, filters, sort and columns, and a form that saves what the panel shows as one of the user's, shared
+    /// or not. A view shows only what its reader could choose in the panel: the criteria its records take, through
+    /// their scope.
+    pub fn views(mut self, views: SavedViews) -> Self
+    where
+        T: Send + Sync + 'static,
+        P: Clone + 'static,
+        P::Row: Send + Sync + 'static,
+    {
+        let viewing = views::Viewing::new(views);
+        let records = self.records.clone();
+        let state = Arc::clone(&self.state);
+        self.viewing = Some(Arc::new(move || Box::new(viewing.part(&records, &state))));
+        self
+    }
 }
 
 impl<T, P: CrudProvider, K> Crud<T, P, K> {
@@ -842,6 +870,7 @@ impl<T, P: CrudProvider, K> Crud<T, P, K> {
             in_navigation: self.in_navigation,
             search_look: self.search_look,
             filtering: self.filtering,
+            viewing: self.viewing,
             creates_only: self.creates_only,
             actions_after: self.actions_after,
             row_actions: self.row_actions,
@@ -1552,6 +1581,10 @@ where
                 .as_ref()
                 .filter(|filtering| !filtering.is_empty())
                 .map(|filtering| Child::owned(Box::new(filtering.part(&self.state)), filters::markup())),
+            views::VIEWS => self
+                .viewing
+                .as_ref()
+                .map(|viewing| Child::owned(viewing(), views::markup())),
             MESSAGES => Some(Child::owned(Box::new(FeedbackPanel::of("")), part_markup(MESSAGES))),
             TABLE => parts
                 .columns
@@ -1617,6 +1650,9 @@ where
         if !self.in_navigation {
             cx.render_child(TOOLBAR, &self.toolbar(), part_markup(TOOLBAR), state)?;
         }
+        if let Some(viewing) = &self.viewing {
+            cx.render_child(views::VIEWS, &*viewing(), views::markup(), state)?;
+        }
         if let Some(filtering) = self.filtering.as_ref().filter(|filtering| !filtering.is_empty()) {
             cx.render_child(filters::FILTERS, &filtering.part(&self.state), filters::markup(), state)?;
         }
@@ -1656,7 +1692,7 @@ where
         _state: &T,
         visit: &mut dyn FnMut(&str, Child<'_, T>) -> Result<()>,
     ) -> Result<()> {
-        for id in [TOOLBAR, filters::FILTERS, MESSAGES, TABLE, EDIT, DELETE] {
+        for id in [TOOLBAR, views::VIEWS, filters::FILTERS, MESSAGES, TABLE, EDIT, DELETE] {
             if let Some(child) = self.part(markup, id)? {
                 visit(id, child)?;
             }

@@ -160,6 +160,27 @@ impl Criterion {
         Self::Refers(capped(key.trim()))
     }
 
+    /// The same criterion as its constructors make it, from one read from elsewhere, as a saved view (#882): texts
+    /// trimmed and cut, values cut and counted, days and numbers checked; `None` for a day or a number none writes.
+    pub fn checked(&self) -> Option<Self> {
+        let number = |number: &Option<Number>| match number {
+            Some(Number::Fraction(fraction)) if !fraction.is_finite() => Err(()),
+            other => Ok(*other),
+        };
+        let day = |day: &Option<Date>| match day {
+            Some(day) => Date::parse(&day.0).map(Some).ok_or(()),
+            None => Ok(None),
+        };
+        Some(match self {
+            Self::Contains(text) => Self::contains(text),
+            Self::Between(from, to) => Self::Between(number(from).ok()?, number(to).ok()?),
+            Self::Dates(from, to) => Self::Dates(day(from).ok()?, day(to).ok()?),
+            Self::AnyOf(values) => Self::any_of(values.iter().map(String::as_str)),
+            Self::Is(yes) => Self::Is(*yes),
+            Self::Refers(key) => Self::refers(key),
+        })
+    }
+
     /// Whether it keeps every record: an empty text or key, a range without bounds. An empty
     /// [`AnyOf`](Self::AnyOf) keeps none.
     pub fn keeps_all(&self) -> bool {
