@@ -294,6 +294,8 @@ pub fn products(pool: SqlitePool) -> Products {
         .filter("name", "name", Filtered::Text)
         .filter("category", "category", Filtered::Values)
         .filter("added", "added", Filtered::Date)
-        .filter("warehouse", "warehouse_id", Filtered::Reference);
+        .filter("warehouse", "warehouse_id", Filtered::Reference)
+        .filter("warehouse_name", "warehouse_name", Filtered::Text)
+        .filter("price", "price_cents", Filtered::Number);
     SqlCrud::new(pool, table)
 }
