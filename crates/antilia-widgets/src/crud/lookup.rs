@@ -1,7 +1,7 @@
 //! A lookup over the records of another table (#868): the [`ChoiceProvider`] of an [`Autocomplete`](crate::Autocomplete)
 //! that chooses the record a foreign key points at, as a [`Reference`] with its label.
 
-use bails::data::{CrudProvider, IdOf, Identifiable, Query, Reference, Versioned};
+use bails::data::{CrudProvider, IdOf, Identifiable, Query, Reference, Searched, Versioned};
 use bails::{BoxFuture, PageContext, Result};
 
 use crate::ChoiceProvider;
@@ -84,7 +84,7 @@ impl<P: CrudProvider> Lookup<P> {
 impl<S, P> ChoiceProvider<S> for Lookup<P>
 where
     S: Sync,
-    P: CrudProvider<Filter = String>,
+    P: CrudProvider<Filter: Searched>,
 {
     type Choice = Reference<IdOf<P>>;
 
@@ -101,7 +101,8 @@ where
             if let Some(id) = id {
                 found.extend(self.find(&id, cx).await?);
             }
-            let filter = term.to_owned();
+            let mut filter = P::Filter::default();
+            filter.search(term);
             let most = u64::try_from(max).unwrap_or(u64::MAX);
             for record in self.records.rows(&Query::new(0, most, None, &filter), cx).await? {
                 if let Some(reference) = self.reference(&record)

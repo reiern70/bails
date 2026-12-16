@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use bails::data::{CrudProvider, Identifiable, Query, Saved, Sort, Written};
+use bails::data::{CrudProvider, Filters, Identifiable, Query, Saved, Sort, Written};
 use bails::{Answer, App, BoxFuture, Error, ErrorKind, Mode, PageContext, Resource, ResourceContext, Result};
 use bails_sqlx::records::CompositeKey;
 use bails_test::Tester;
@@ -110,7 +110,7 @@ fn parsed<K: std::str::FromStr>(key: &str) -> Result<K> {
 /// Runs `op` on `records`, whose new record from `op` is `record`.
 async fn run<T, R>(records: &T, op: &Op, record: Option<R>, cx: &PageContext<'_>) -> Result<Value>
 where
-    T: CrudProvider<Row = R, Filter = String>,
+    T: CrudProvider<Row = R, Filter = Filters>,
     R: Identifiable + Serialize,
     R::Id: std::fmt::Debug,
 {
@@ -120,11 +120,13 @@ where
     };
     let written = |written: Written| json!(format!("{written:?}"));
     Ok(match op.op.as_str() {
-        "count" => json!(records.count(&op.text, cx).await?),
+        "count" => json!(records.count(&Filters::from(op.text.as_str()), cx).await?),
         "rows" => {
             let sort = Sort::ascending(op.key.clone());
             let sort = (!op.key.is_empty()).then_some(&sort);
-            let rows = records.rows(&Query::new(0, 100, sort, &op.text), cx).await?;
+            let rows = records
+                .rows(&Query::new(0, 100, sort, &Filters::from(op.text.as_str())), cx)
+                .await?;
             json!(
                 rows.iter()
                     .map(|row| row.id().map(|id| id.to_string()))
@@ -146,7 +148,7 @@ where
     })
 }
 
-impl<T: CrudProvider<Row = Currency, Filter = String>> Ops for Currencies<T> {
+impl<T: CrudProvider<Row = Currency, Filter = Filters>> Ops for Currencies<T> {
     fn run<'a>(&'a self, op: &'a Op, cx: &'a PageContext<'a>) -> BoxFuture<'a, Result<Value>> {
         let currency = Currency {
             code: op.key.clone(),
@@ -156,7 +158,7 @@ impl<T: CrudProvider<Row = Currency, Filter = String>> Ops for Currencies<T> {
     }
 }
 
-impl<T: CrudProvider<Row = Cast, Filter = String>> Ops for Casts<T> {
+impl<T: CrudProvider<Row = Cast, Filter = Filters>> Ops for Casts<T> {
     fn run<'a>(&'a self, op: &'a Op, cx: &'a PageContext<'a>) -> BoxFuture<'a, Result<Value>> {
         Box::pin(async move {
             let cast = match op.op.as_str() {
@@ -175,7 +177,7 @@ impl<T: CrudProvider<Row = Cast, Filter = String>> Ops for Casts<T> {
     }
 }
 
-impl<T: CrudProvider<Row = Price, Filter = String>> Ops for Prices<T> {
+impl<T: CrudProvider<Row = Price, Filter = Filters>> Ops for Prices<T> {
     fn run<'a>(&'a self, op: &'a Op, cx: &'a PageContext<'a>) -> BoxFuture<'a, Result<Value>> {
         let (currency, amount) = op.text.split_once(' ').unwrap_or((&op.text, "0"));
         let price = Price {

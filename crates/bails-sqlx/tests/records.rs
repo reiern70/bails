@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use bails_sqlx::Sqlite;
 use bails_sqlx::records::{
-    AuditEntry, CompositeKey, Join, NotAKey, SqlCrud, Table, TableRecord, Values, audit_log_table,
+    AuditEntry, CompositeKey, Filtered, Join, NotAKey, SqlCrud, Table, TableRecord, Values, audit_log_table,
 };
 use bails_sqlx::sqlx::sqlite::{
     SqliteConnectOptions, SqliteConnection, SqliteJournalMode, SqlitePoolOptions, SqliteRow,
@@ -63,10 +63,40 @@ async fn the_records_in_a_table_of_sqlite_pass_the_suite() {
     let table = Table::new("note")
         .columns(["text", "rank"])
         .searched(["text"])
-        .sort("rank", "rank");
+        .sort("rank", "rank")
+        .filter("name", "text", Filtered::Text)
+        .filter("kind", "text", Filtered::Values)
+        .filter("rank", "rank", Filtered::Number)
+        .filter("same", "id", Filtered::Reference);
     let scoped: SqlCrud<Sqlite, Note> = SqlCrud::new(pool.clone(), table.clone()).scope("owner", owner);
-    let everyone: SqlCrud<Sqlite, Note> = SqlCrud::new(pool, table);
+    let everyone: SqlCrud<Sqlite, Note> = SqlCrud::new(pool.clone(), table);
+    let pool_events = pool;
     suite::check(Arc::new(scoped) as Arc<dyn Ops>, Arc::new(everyone)).await;
+
+    sqlx::query(
+        "CREATE TABLE event (id INTEGER PRIMARY KEY, version BIGINT NOT NULL, owner BIGINT NOT NULL, text TEXT NOT NULL, rank BIGINT NOT NULL, day TEXT NOT NULL, done BOOLEAN NOT NULL)",
+    )
+    .execute(&pool_events)
+    .await
+    .expect("the table is created");
+    for (day, done) in [
+        ("2024-02-28", true),
+        ("2024-02-29 23:59:59", false),
+        ("2024-03-01", true),
+        ("2025-01-01", false),
+    ] {
+        sqlx::query("INSERT INTO event (version, owner, text, rank, day, done) VALUES (1, 1, 'e', 0, ?, ?)")
+            .bind(day)
+            .bind(done)
+            .execute(&pool_events)
+            .await
+            .expect("an event is inserted");
+    }
+    let events = Table::new("event")
+        .filter("day", "day", Filtered::Date)
+        .filter("done", "done", Filtered::YesNo);
+    let events: SqlCrud<Sqlite, Note> = SqlCrud::new(pool_events, events).scope("owner", owner);
+    suite::check_kinds(Arc::new(events)).await;
 }
 
 #[tokio::test]

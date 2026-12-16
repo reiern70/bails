@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use bails::data::filter::Filters;
 use bails::data::{DataProvider, Query};
 use bails::{Answer, App, BoxFuture, Error, ErrorKind, Mode, PageContext, Resource, ResourceContext, Result};
 use bails_sqlx::records::AuditEntry;
@@ -27,10 +28,10 @@ pub trait Log: Send + Sync {
     fn read<'a>(&'a self, search: &'a str, cx: &'a PageContext<'a>) -> BoxFuture<'a, Result<Value>>;
 }
 
-impl<T: DataProvider<Row = AuditEntry, Filter = String>> Log for T {
+impl<T: DataProvider<Row = AuditEntry, Filter = Filters>> Log for T {
     fn read<'a>(&'a self, search: &'a str, cx: &'a PageContext<'a>) -> BoxFuture<'a, Result<Value>> {
         Box::pin(async move {
-            let filter = search.to_owned();
+            let filter = Filters::from(search);
             let count = self.count(&filter, cx).await?;
             let rows = self.rows(&Query::new(0, 100, None, &filter), cx).await?;
             Ok(json!({ "count": count, "rows": rows }))

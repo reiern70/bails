@@ -222,7 +222,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use bails::asset::Asset;
-use bails::data::{CrudProvider, IdOf, Identifiable, Saved, Versioned, Written};
+use bails::data::{CrudProvider, IdOf, Identifiable, Saved, Searched, Versioned, Written};
 use bails::form::{
     FeedbackPanel, Field, FormHandler, FormPart, Level, Submitter, TEXT_FIELD_MAX_LENGTH, ValidationError, Validator,
 };
@@ -522,8 +522,8 @@ pub enum Changed<R: Identifiable> {
 /// What the page state keeps of a [`Crud`]: the table's page, sort and search, what the user typed into the search,
 /// and the record a dialog edits or asks to delete, with the version it was read at. Never a page of rows.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct CrudState<R> {
-    table: TableState<String>,
+pub struct CrudState<R, F = String> {
+    table: TableState<F>,
     search: String,
     editing: Option<Editing<R>>,
     deleting: Option<Deleting>,
@@ -551,7 +551,7 @@ struct Deleting {
     name: Option<String>,
 }
 
-impl<R> Default for CrudState<R> {
+impl<R, F: Default> Default for CrudState<R, F> {
     fn default() -> Self {
         Self {
             table: TableState::default(),
@@ -564,20 +564,22 @@ impl<R> Default for CrudState<R> {
     }
 }
 
-impl<R> CrudState<R> {
+impl<R, F: Default> CrudState<R, F> {
     /// A panel at its first page, in its records' own order, without a search, and no dialog open.
     pub fn new() -> Self {
         Self::default()
     }
+}
 
+impl<R, F> CrudState<R, F> {
     /// The table's page, sort and search, which Bails' table and the data table of Advanced Widgets share, with the
     /// rows selected and the rows a page shows as the user chose them.
-    pub fn table(&self) -> &TableState<String> {
+    pub fn table(&self) -> &TableState<F> {
         &self.table
     }
 
     /// The table's page, sort and search, to change, as to search from the page's code.
-    pub fn table_mut(&mut self) -> &mut TableState<String> {
+    pub fn table_mut(&mut self) -> &mut TableState<F> {
         &mut self.table
     }
 
@@ -600,24 +602,25 @@ impl<R> CrudState<R> {
     /// ([`Crud::rows_per_page`]): what the page's [`load`](bails::DataPage::load) keeps in its data for the panel.
     pub async fn rows<P>(&self, records: &P, per_page: u64, cx: &PageContext<'_>) -> Result<TableData<R>>
     where
-        P: CrudProvider<Row = R, Filter = String>,
+        P: CrudProvider<Row = R, Filter = F>,
+        F: Send + Sync,
     {
         Reading::new().per_page(per_page).load(records, &self.table, cx).await
     }
 }
 
 /// A part of the panel's state, through the panel's lens.
-struct Within<T, R, X: ?Sized> {
-    state: Arc<dyn Lens<T, Target = CrudState<R>>>,
-    get: fn(&CrudState<R>) -> Option<&X>,
-    get_mut: fn(&mut CrudState<R>) -> Option<&mut X>,
+struct Within<T, R, F, X: ?Sized> {
+    state: Arc<dyn Lens<T, Target = CrudState<R, F>>>,
+    get: fn(&CrudState<R, F>) -> Option<&X>,
+    get_mut: fn(&mut CrudState<R, F>) -> Option<&mut X>,
 }
 
-impl<T, R, X: ?Sized> Within<T, R, X> {
+impl<T, R, F, X: ?Sized> Within<T, R, F, X> {
     fn new(
-        state: &Arc<dyn Lens<T, Target = CrudState<R>>>,
-        get: fn(&CrudState<R>) -> Option<&X>,
-        get_mut: fn(&mut CrudState<R>) -> Option<&mut X>,
+        state: &Arc<dyn Lens<T, Target = CrudState<R, F>>>,
+        get: fn(&CrudState<R, F>) -> Option<&X>,
+        get_mut: fn(&mut CrudState<R, F>) -> Option<&mut X>,
     ) -> Self {
         Self {
             state: Arc::clone(state),
@@ -627,7 +630,7 @@ impl<T, R, X: ?Sized> Within<T, R, X> {
     }
 }
 
-impl<T, R: 'static, X: ?Sized> Lens<T> for Within<T, R, X> {
+impl<T, R: 'static, F: 'static, X: ?Sized> Lens<T> for Within<T, R, F, X> {
     type Target = X;
 
     fn get<'s>(&self, state: &'s T) -> Option<&'s X> {
@@ -640,7 +643,7 @@ impl<T, R: 'static, X: ?Sized> Lens<T> for Within<T, R, X> {
 }
 
 /// The lens of the table's state.
-fn table_state<T, R>(state: &Arc<dyn Lens<T, Target = CrudState<R>>>) -> Within<T, R, TableState<String>> {
+fn table_state<T, R, F>(state: &Arc<dyn Lens<T, Target = CrudState<R, F>>>) -> Within<T, R, F, TableState<F>> {
     Within::new(state, |crud| Some(&crud.table), |crud| Some(&mut crud.table))
 }
 
@@ -669,10 +672,10 @@ where
 /// The CRUD panel: see the [module](self).
 pub struct Crud<T, P: CrudProvider, K = ()> {
     records: P,
-    state: Arc<dyn Lens<T, Target = CrudState<P::Row>>>,
+    state: Arc<dyn Lens<T, Target = CrudState<P::Row, P::Filter>>>,
     rows: Arc<RowsOf<T, P::Row>>,
-    draft: Within<T, P::Row, P::Row>,
-    table: AntiliaTable<T, P::Row, String, PartColumns<K>>,
+    draft: Within<T, P::Row, P::Filter, P::Row>,
+    table: AntiliaTable<T, P::Row, P::Filter, PartColumns<K>>,
     parts: Arc<K>,
     per_page: u64,
     in_navigation: bool,
@@ -692,17 +695,17 @@ pub struct Crud<T, P: CrudProvider, K = ()> {
 impl<T, P> Crud<T, P>
 where
     T: 'static,
-    P: CrudProvider<Filter = String> + Clone + 'static,
+    P: CrudProvider<Filter: Searched> + Clone + 'static,
 {
     /// A panel of `records`, which keeps what it shows in the [`CrudState`] `state` points at, and shows the rows
     /// `rows` reads from the tree's state, those the page's [`load`](bails::DataPage::load) read with
     /// [`CrudState::rows`]: `|page: &View| &page.data().products`. Ten rows a page; no columns and no form yet.
     pub fn new<L, G>(records: P, state: L, rows: G) -> Self
     where
-        L: Lens<T, Target = CrudState<P::Row>> + 'static,
+        L: Lens<T, Target = CrudState<P::Row, P::Filter>> + 'static,
         G: for<'s> Fn(&'s T) -> &'s TableData<P::Row> + Send + Sync + 'static,
     {
-        let state: Arc<dyn Lens<T, Target = CrudState<P::Row>>> = Arc::new(state);
+        let state: Arc<dyn Lens<T, Target = CrudState<P::Row, P::Filter>>> = Arc::new(state);
         let rows: Arc<RowsOf<T, P::Row>> = Arc::new(rows);
         let parts = Arc::new(());
         let table = AntiliaTable::new(table_state(&state), rows_of(&rows)).columns(PartColumns(Arc::clone(&parts)));
@@ -804,7 +807,7 @@ impl<T, P: CrudProvider, K> Crud<T, P, K> {
     /// ([`JsonRows::poll`]) or the first time ([`JsonRows::lazy`]).
     pub fn json_rows<C>(mut self, configure: C) -> Self
     where
-        P: CrudProvider<Filter = String> + Clone + 'static,
+        P: CrudProvider<Filter: Searched> + Clone + 'static,
         C: FnOnce(JsonRows<P>) -> JsonRows<P>,
     {
         let rows = configure(JsonRows::new(
@@ -819,7 +822,9 @@ impl<T, P: CrudProvider, K> Crud<T, P, K> {
     /// bottom, its rows selected, as [`AntiliaTable`]'s builders do.
     pub fn table<C>(mut self, configure: C) -> Self
     where
-        C: FnOnce(AntiliaTable<T, P::Row, String, PartColumns<K>>) -> AntiliaTable<T, P::Row, String, PartColumns<K>>,
+        C: FnOnce(
+            AntiliaTable<T, P::Row, P::Filter, PartColumns<K>>,
+        ) -> AntiliaTable<T, P::Row, P::Filter, PartColumns<K>>,
     {
         self.table = configure(self.table);
         self
@@ -879,12 +884,12 @@ impl<T, P: CrudProvider, K> Crud<T, P, K> {
     }
 
     /// The panel's state in `state`; an internal error when the lens points at nothing.
-    fn crud<'s>(&self, state: &'s T) -> Result<&'s CrudState<P::Row>> {
+    fn crud<'s>(&self, state: &'s T) -> Result<&'s CrudState<P::Row, P::Filter>> {
         self.state.get(state).ok_or_else(missing_state)
     }
 
     /// The panel's state in `state`, to change; an internal error when the lens points at nothing.
-    fn crud_mut<'s>(&self, state: &'s mut T) -> Result<&'s mut CrudState<P::Row>> {
+    fn crud_mut<'s>(&self, state: &'s mut T) -> Result<&'s mut CrudState<P::Row, P::Filter>> {
         self.state.get_mut(state).ok_or_else(missing_state)
     }
 
@@ -1036,7 +1041,7 @@ enum Act {
 impl<T, P, K> Crud<T, P, K>
 where
     T: Send + Sync + 'static,
-    P: CrudProvider<Filter = String> + Clone + 'static,
+    P: CrudProvider<Filter: Searched> + Clone + 'static,
     P::Row: Clone + Default + Serialize + 'static,
     K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
@@ -1255,7 +1260,9 @@ where
             move |state: &mut T, cx: &mut EventContext<'_>| {
                 if let Some(crud) = search.get_mut(state) {
                     let text = crud.search.trim().to_owned();
-                    crud.table.set_filter(text);
+                    let mut filter = crud.table.filter().clone();
+                    filter.search(&text);
+                    crud.table.set_filter(filter);
                 }
                 let crud = ancestor(cx.path(), 3);
                 refresh(cx, &crud);
@@ -1282,7 +1289,9 @@ where
             .on_submit(move |state: &mut T, cx: &mut EventContext<'_>| {
                 if let Some(crud) = search.get_mut(state) {
                     let text = crud.search.trim().to_owned();
-                    crud.table.set_filter(text);
+                    let mut filter = crud.table.filter().clone();
+                    filter.search(&text);
+                    crud.table.set_filter(filter);
                 }
                 let crud = ancestor(cx.path(), 2);
                 refresh(cx, &crud);
@@ -1396,7 +1405,7 @@ where
 impl<T, P, K> Component<T> for Crud<T, P, K>
 where
     T: Send + Sync + 'static,
-    P: CrudProvider<Filter = String> + Clone + 'static,
+    P: CrudProvider<Filter: Searched> + Clone + 'static,
     P::Row: Clone + Default + Serialize + 'static,
     K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
@@ -1574,8 +1583,8 @@ fn refresh(cx: &mut EventContext<'_>, crud: &ComponentPath) {
 }
 
 /// Opens the dialog of the panel at `crud` on a new record.
-fn open_new<T, R: Keyed + Default>(
-    lens: &dyn Lens<T, Target = CrudState<R>>,
+fn open_new<T, R: Keyed + Default, F>(
+    lens: &dyn Lens<T, Target = CrudState<R, F>>,
     state: &mut T,
     cx: &mut EventContext<'_>,
     crud: &ComponentPath,
@@ -1599,7 +1608,7 @@ fn gone(cx: &mut EventContext<'_>, crud: &ComponentPath) -> Result<()> {
 }
 
 /// Closes the dialog that edits, forgetting the record.
-fn close_edit<R>(panel: &mut CrudState<R>, cx: &mut EventContext<'_>, crud: &ComponentPath) {
+fn close_edit<R, F>(panel: &mut CrudState<R, F>, cx: &mut EventContext<'_>, crud: &ComponentPath) {
     panel.editing = None;
     panel.edit.close(cx, below(crud, &[EDIT]));
 }
@@ -1610,7 +1619,7 @@ struct Listed<'a, T, P: CrudProvider, K>(&'a Crud<T, P, K>);
 impl<T, P, K> Component<T> for Listed<'_, T, P, K>
 where
     T: Send + Sync + 'static,
-    P: CrudProvider<Filter = String> + Clone + 'static,
+    P: CrudProvider<Filter: Searched> + Clone + 'static,
     P::Row: Clone + Default + Serialize + 'static,
     K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
@@ -1757,7 +1766,7 @@ struct EditForm<'a, T, P: CrudProvider, K> {
 impl<'a, T, P, K> EditForm<'a, T, P, K>
 where
     T: Send + Sync + 'static,
-    P: CrudProvider<Filter = String> + Clone + 'static,
+    P: CrudProvider<Filter: Searched> + Clone + 'static,
     P::Row: Clone + Default + Serialize + 'static,
     K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
@@ -1800,7 +1809,7 @@ impl<T, P: CrudProvider, K> WithChildren for EditForm<'_, T, P, K> {
 impl<T, P, K> Component<T> for EditForm<'_, T, P, K>
 where
     T: Send + Sync + 'static,
-    P: CrudProvider<Filter = String> + Clone + 'static,
+    P: CrudProvider<Filter: Searched> + Clone + 'static,
     P::Row: Clone + Default + Serialize + 'static,
     K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
@@ -1853,7 +1862,7 @@ where
 impl<T, P, K> FormHandler<T> for EditForm<'_, T, P, K>
 where
     T: Send + Sync + 'static,
-    P: CrudProvider<Filter = String> + Clone + 'static,
+    P: CrudProvider<Filter: Searched> + Clone + 'static,
     P::Row: Clone + Default + Serialize + 'static,
     K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
@@ -1892,13 +1901,13 @@ where
 
 /// The application's fields, in the dialog's form, writing into the record the dialog edits: its element is the
 /// panel's `form`, in the page's template.
-struct DraftFields<'a, T, R> {
-    draft: &'a Within<T, R, R>,
+struct DraftFields<'a, T, R, F> {
+    draft: &'a Within<T, R, F, R>,
     panel: &'a dyn Component<R>,
     markup: &'a Markup,
 }
 
-impl<T, R> Component<T> for DraftFields<'_, T, R>
+impl<T, R, F: 'static> Component<T> for DraftFields<'_, T, R, F>
 where
     T: Send + Sync,
     R: Send + Sync + 'static,
@@ -1969,12 +1978,12 @@ where
 }
 
 /// A component of the record, in the tree of the page: it reads and writes the record the dialog edits.
-struct OnDraft<'a, T, R> {
-    draft: &'a Within<T, R, R>,
+struct OnDraft<'a, T, R, F> {
+    draft: &'a Within<T, R, F, R>,
     child: Child<'a, R>,
 }
 
-impl<T: Send + Sync, R: Send + Sync + 'static> OnDraft<'_, T, R> {
+impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> OnDraft<'_, T, R, F> {
     fn inner(&self) -> &dyn Component<R> {
         self.child.component()
     }
@@ -1985,7 +1994,7 @@ fn no_draft() -> Error {
     Error::new(ErrorKind::NotFound, "the CRUD panel edits no record")
 }
 
-impl<T: Send + Sync, R: Send + Sync + 'static> Component<T> for OnDraft<'_, T, R> {
+impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Component<T> for OnDraft<'_, T, R, F> {
     fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
         match self.draft.get(state) {
             Some(record) => self.inner().render(markup, record, cx),
@@ -2118,7 +2127,7 @@ impl<T: Send + Sync, R: Send + Sync + 'static> Component<T> for OnDraft<'_, T, R
 
 /// A form inside the record's fields: its checks and handlers see the record, and the forms around it see what it is,
 /// one that is independent or that checks its input as the user types (#384).
-impl<T: Send + Sync, R: Send + Sync + 'static> FormHandler<T> for OnDraft<'_, T, R> {
+impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> FormHandler<T> for OnDraft<'_, T, R, F> {
     fn validate(&self, state: &T) -> Vec<ValidationError> {
         match (self.inner().form_part(), self.draft.get(state)) {
             (Some(FormPart::Form(form)), Some(record)) => form.validate(record),
@@ -2155,7 +2164,7 @@ impl<T: Send + Sync, R: Send + Sync + 'static> FormHandler<T> for OnDraft<'_, T,
 
 /// A field of the record: it writes into the record, and the forms around it see what it is, one that takes files or
 /// that takes at most so many characters (#384).
-impl<T: Send + Sync, R: Send + Sync + 'static> Field<T> for OnDraft<'_, T, R> {
+impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Field<T> for OnDraft<'_, T, R, F> {
     fn update<'b>(
         &'b self,
         input: &'b [String],
@@ -2180,7 +2189,7 @@ impl<T: Send + Sync, R: Send + Sync + 'static> Field<T> for OnDraft<'_, T, R> {
     }
 }
 
-impl<T: Send + Sync, R: Send + Sync + 'static> Submitter<T> for OnDraft<'_, T, R> {
+impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Submitter<T> for OnDraft<'_, T, R, F> {
     fn validates(&self) -> bool {
         match self.inner().form_part() {
             Some(FormPart::Button(button)) => button.validates(),
@@ -2204,7 +2213,7 @@ struct ConfirmForm<'a, T, P: CrudProvider, K> {
 impl<'a, T, P, K> ConfirmForm<'a, T, P, K>
 where
     T: Send + Sync + 'static,
-    P: CrudProvider<Filter = String> + Clone + 'static,
+    P: CrudProvider<Filter: Searched> + Clone + 'static,
     P::Row: Clone + Default + Serialize + 'static,
     K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
@@ -2243,7 +2252,7 @@ impl<T, P: CrudProvider, K> WithChildren for ConfirmForm<'_, T, P, K> {
 impl<T, P, K> Component<T> for ConfirmForm<'_, T, P, K>
 where
     T: Send + Sync + 'static,
-    P: CrudProvider<Filter = String> + Clone + 'static,
+    P: CrudProvider<Filter: Searched> + Clone + 'static,
     P::Row: Clone + Default + Serialize + 'static,
     K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
@@ -2296,7 +2305,7 @@ where
 impl<T, P, K> FormHandler<T> for ConfirmForm<'_, T, P, K>
 where
     T: Send + Sync + 'static,
-    P: CrudProvider<Filter = String> + Clone + 'static,
+    P: CrudProvider<Filter: Searched> + Clone + 'static,
     P::Row: Clone + Default + Serialize + 'static,
     K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {

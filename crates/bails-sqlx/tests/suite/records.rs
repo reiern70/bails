@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use bails::data::filter::{Criterion, Date, Filters, Number};
 use bails::data::{CrudProvider, Identifiable, Query, Saved, Sort, Written};
 use bails::{Answer, App, BoxFuture, Error, ErrorKind, Mode, PageContext, Resource, ResourceContext, Result};
 use bails_test::Tester;
@@ -56,6 +57,9 @@ pub struct Op {
     pub down: bool,
     #[serde(default)]
     pub first: u64,
+    /// The criteria of the filters, as JSON, with the text `text`.
+    #[serde(default)]
+    pub criteria: String,
     #[serde(default)]
     pub count: u64,
 }
@@ -65,7 +69,7 @@ pub trait Ops: Send + Sync {
     fn run<'a>(&'a self, op: &'a Op, cx: &'a PageContext<'a>) -> BoxFuture<'a, Result<Value>>;
 }
 
-impl<T: CrudProvider<Row = Note, Filter = String>> Ops for T {
+impl<T: CrudProvider<Row = Note, Filter = Filters>> Ops for T {
     fn run<'a>(&'a self, op: &'a Op, cx: &'a PageContext<'a>) -> BoxFuture<'a, Result<Value>> {
         Box::pin(async move {
             let note = Note {
@@ -73,13 +77,21 @@ impl<T: CrudProvider<Row = Note, Filter = String>> Ops for T {
                 text: op.text.clone(),
                 rank: op.rank,
             };
+            let mut filters = Filters::from(op.text.as_str());
+            if !op.criteria.is_empty() {
+                let criteria: Vec<(String, Criterion)> = serde_json::from_str(&op.criteria)
+                    .map_err(|error| Error::new(ErrorKind::BadRequest, error.to_string()))?;
+                for (key, criterion) in criteria {
+                    filters.set(&key, Some(criterion));
+                }
+            }
             let written = |written: Written| json!(format!("{written:?}"));
             let saved = |saved: Saved<i64>| match saved {
                 Saved::Inserted(id) => json!(id),
                 other => json!(format!("{other:?}")),
             };
             Ok(match op.op.as_str() {
-                "count" => json!(self.count(&op.text, cx).await?),
+                "count" => json!(self.count(&filters, cx).await?),
                 "rows" => {
                     let sort = if op.down {
                         Sort::descending(op.sort.clone())
@@ -87,7 +99,7 @@ impl<T: CrudProvider<Row = Note, Filter = String>> Ops for T {
                         Sort::ascending(op.sort.clone())
                     };
                     let sort = (!op.sort.is_empty()).then_some(&sort);
-                    let rows = self.rows(&Query::new(op.first, op.count, sort, &op.text), cx).await?;
+                    let rows = self.rows(&Query::new(op.first, op.count, sort, &filters), cx).await?;
                     json!(rows.iter().map(|note| note.id).collect::<Vec<_>>())
                 }
                 "row" => json!(self.row(&op.key, cx).await?),
@@ -145,6 +157,49 @@ pub async fn insert_note(records: &Arc<dyn Ops>, user: i64, text: &str, rank: i6
     (fetched.status(), fetched.text().to_owned())
 }
 
+/// Checks the criteria of dates and of yes or no on `events`: notes in a table with the columns `day`, a date, and
+/// `done`, a boolean, filtered as `day` and `done`, which hold for the user 1 the notes
+/// `(1, 2024-02-28, true)`, `(2, 2024-02-29 23:59:59 or 2024-02-29, false)`, `(3, 2024-03-01, true)` and
+/// `(4, 2025-01-01, false)`.
+#[allow(dead_code, reason = "each test file runs the checks its database has")]
+pub async fn check_kinds(events: Arc<dyn Ops>) {
+    let mut ana = tester(&events, Some(1));
+    let day = |text| Date::parse(text);
+    let dates = |from, to| Criterion::Dates(from, to);
+    assert_eq!(
+        run(&mut ana, filtered("", &[("day", dates(day("2024-02-29"), None))])).await,
+        json!(3)
+    );
+    assert_eq!(
+        run(&mut ana, filtered("", &[("day", dates(None, day("2024-02-29")))])).await,
+        json!(2),
+        "the last day whole"
+    );
+    assert_eq!(
+        run(
+            &mut ana,
+            filtered("", &[("day", dates(day("2024-02-29"), day("2024-03-01")))])
+        )
+        .await,
+        json!(2)
+    );
+    assert_eq!(
+        run(&mut ana, filtered("", &[("done", Criterion::Is(true))])).await,
+        json!(2)
+    );
+    assert_eq!(
+        run(
+            &mut ana,
+            filtered(
+                "",
+                &[("done", Criterion::Is(false)), ("day", dates(day("2024-12-31"), None))]
+            )
+        )
+        .await,
+        json!(1)
+    );
+}
+
 pub fn op(name: &str) -> Op {
     Op {
         op: name.to_owned(),
@@ -165,6 +220,14 @@ fn count(text: &str) -> Op {
     Op {
         text: text.to_owned(),
         ..op("count")
+    }
+}
+
+/// A count of the records `criteria` keep, with the text `text`.
+fn filtered(text: &str, criteria: &[(&str, Criterion)]) -> Op {
+    Op {
+        criteria: serde_json::to_string(criteria).expect("criteria are JSON"),
+        ..count(text)
     }
 }
 
@@ -213,6 +276,65 @@ pub async fn check(scoped: Arc<dyn Ops>, everyone: Arc<dyn Ops>) {
         json!(0),
         "a value, never SQL"
     );
+
+    // Filters by column, with the search, every value bound.
+    let whole = |n| Some(Number::Whole(n));
+    let between = |from, to| Criterion::Between(from, to);
+    assert_eq!(
+        run(&mut ana, filtered("", &[("rank", between(whole(2), None))])).await,
+        json!(3)
+    );
+    assert_eq!(
+        run(&mut ana, filtered("", &[("rank", between(None, whole(2)))])).await,
+        json!(3)
+    );
+    assert_eq!(
+        run(&mut ana, filtered("", &[("rank", between(whole(2), whole(3)))])).await,
+        json!(2)
+    );
+    let fraction = Criterion::Between(Some(Number::Fraction(1.5)), Some(Number::Fraction(3.5)));
+    assert_eq!(run(&mut ana, filtered("", &[("rank", fraction)])).await, json!(2));
+    assert_eq!(
+        run(&mut ana, filtered("p", &[("rank", between(whole(2), None))])).await,
+        json!(2),
+        "the search and the criterion"
+    );
+    assert_eq!(
+        run(
+            &mut ana,
+            filtered(
+                "",
+                &[
+                    ("name", Criterion::contains("PLE")),
+                    ("rank", between(whole(1), whole(1)))
+                ]
+            )
+        )
+        .await,
+        json!(2)
+    );
+    assert_eq!(
+        run(&mut ana, filtered("", &[("name", Criterion::contains("%"))])).await,
+        json!(1)
+    );
+    let kinds = Criterion::any_of(["pear", "plum", "' OR 1=1 --", "fig"]);
+    assert_eq!(
+        run(&mut ana, filtered("", &[("kind", kinds)])).await,
+        json!(2),
+        "values, another user's left out"
+    );
+    assert_eq!(
+        run(&mut ana, filtered("", &[("kind", Criterion::AnyOf(Vec::new()))])).await,
+        json!(0)
+    );
+    assert_eq!(
+        run(&mut ana, filtered("", &[("same", Criterion::refers("3"))])).await,
+        json!(1)
+    );
+    for (wrong, criterion) in [("rank", Criterion::contains("1")), ("owner", Criterion::Is(true))] {
+        let fetched = ana.fetch::<Run>(filtered("", &[(wrong, criterion)])).await;
+        assert_eq!(fetched.status(), StatusCode::BAD_REQUEST, "{wrong}");
+    }
 
     // Sorts, ties and pages in the order of the keys; a key the table does not name sorts by key.
     assert_eq!(run(&mut ana, rows("rank", false)).await, json!([2, 4, 3, 1, 6]));
