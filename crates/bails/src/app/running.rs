@@ -104,10 +104,11 @@ impl App {
     /// The server's adapter runs it on a task of its own, as `bails-axum` does at the first request.
     ///
     /// Given once: `None` after, before a [timer](Self::set_timer) was given, and when the application has no session
-    /// listeners, whom alone the sweep is for. A failure of a sweep is logged, and the next one runs.
+    /// listeners and no [resumable pages](crate::AppBuilder::resumable_pages), whom alone the sweep is for. A failure
+    /// of a sweep is logged, and the next one runs.
     pub fn sweeping(&self) -> Option<BoxFuture<'static, ()>> {
         let running = &self.inner.running;
-        if self.inner.session_listeners.is_empty() {
+        if self.inner.session_listeners.is_empty() && self.inner.sessions.resume.is_none() {
             return None;
         }
         if running.sweeping.load(Ordering::Acquire) {
@@ -146,10 +147,12 @@ impl App {
 
     /// Takes from the session store the sessions it forgot on its own (#181), whose time ran out or which it let go to
     /// keep within its limit ([`SessionStore::take_expired`](crate::SessionStore::take_expired)), tells the session
-    /// listeners of their end, and removes the states of their pages. Gives how many it took.
+    /// listeners of their end, and removes the states of their pages, or sets them aside for their user's next login
+    /// with [resumable pages](crate::AppBuilder::resumable_pages) (#578). Gives how many it took.
     ///
     /// The server's adapter runs it every [`session_sweep`](crate::AppBuilder::session_sweep) when the application has
-    /// session listeners ([`sweeping`](Self::sweeping)); an application served otherwise calls it itself. Each
+    /// session listeners or resumable pages ([`sweeping`](Self::sweeping)); an application served otherwise calls it
+    /// itself. Each
     /// session's end is taken by one sweep alone, on one of the servers that share the store. A failure to remove the
     /// states of a session's pages is logged, and they expire with their time.
     pub async fn sweep_sessions(&self) -> Result<usize> {
@@ -163,8 +166,8 @@ impl App {
             }
             for (id, forgotten) in taken {
                 inner.tell_ended(&id, SessionEnd::from(forgotten), None);
-                if let Err(error) = inner.store.remove_session(&id).await {
-                    tracing::warn!("the states of the pages of a session that ended were not removed: {error}");
+                if let Err(error) = inner.sessions.let_go(inner.store.as_ref(), &id).await {
+                    tracing::warn!("the states of the pages of a session that ended were not let go: {error}");
                 }
             }
             swept += count;

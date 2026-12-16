@@ -83,6 +83,15 @@ pub(crate) fn session_key(secret: &[u8; 32], session: &SessionId) -> String {
     URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes())
 }
 
+/// The key that names `user`, the application's id of a user who logged in, to the state store (#578): an HMAC of the
+/// id, apart from every other MAC, so the store never keeps the id itself.
+pub(crate) fn user_key(secret: &[u8; 32], user: &str) -> String {
+    let mut mac = HmacSha256::new_from_slice(secret).expect("HMAC takes keys of any length");
+    mac.update(b"bails user key\0");
+    mac.update(user.as_bytes());
+    URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes())
+}
+
 /// The purpose of the session id's cookie's MAC (#236), apart from every other MAC's.
 const SESSION_ID_PURPOSE: &[u8] = b"bails session id 1\0";
 

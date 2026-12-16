@@ -473,6 +473,37 @@ async fn controls_the_user_changed_after_the_request_went_keep_what_the_user_cho
     test.close().await;
 }
 
+/// A group of radio buttons, `S` checked, as the server writes it each time.
+const SIZES: &str = r#"<form id="sizes"><input type="radio" id="s" name="size" value="s" checked><input type="radio" id="m" name="size" value="m"></form>"#;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_radio_button_chosen_while_the_answer_was_on_its_way_stays_chosen() {
+    let mut test = MorphTest::open(SIZES).await;
+    test.server.hold();
+    test.queue(json!({ "updates": [{ "id": "sizes", "html": SIZES }] }));
+    test.send().await;
+    test.server.wait_for_ajax(1).await;
+
+    test.tab.click("#m").await;
+
+    test.server.open();
+    test.applied().await;
+
+    let state: Value = test.eval("({ s: s.checked, m: m.checked })").await;
+    assert_eq!(
+        state,
+        json!({ "s": false, "m": true }),
+        "the group keeps the user's choice against an update that checks another button"
+    );
+
+    // Chosen before the request went, the choice gives way to the server's.
+    test.update(&[("sizes", SIZES)]).await;
+    let state: Value = test.eval("({ s: s.checked, m: m.checked })").await;
+    assert_eq!(state, json!({ "s": true, "m": false }));
+    test.close().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn controls_the_user_changed_before_the_request_went_take_the_servers_values() {

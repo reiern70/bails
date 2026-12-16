@@ -1201,6 +1201,25 @@ describe('typed input', () => {
 		expect(document.getElementById('bails-n')!.textContent).toBe('1');
 	});
 
+	test('a radio button the user chose while the request was on its way stays chosen against another of its group (#858)', async () => {
+		const group = (checked: string): string =>
+			`<form id="bails-f"><input type="radio" id="s" name="size" value="s"${checked === 's' ? ' checked' : ''}><input type="radio" id="m" name="size" value="m"${checked === 'm' ? ' checked' : ''}></form>`;
+		page(group('s') + '<span id="bails-go" data-bails-on-click="/p?e=go.click"></span>');
+		document.getElementById('bails-go')!.click();
+		const [s, m] = [document.getElementById('s') as HTMLInputElement, document.getElementById('m') as HTMLInputElement];
+		m.checked = true;
+		m.dispatchEvent(new Event('change', { bubbles: true }));
+
+		server.requests[0].answer(json({ v: 1, updates: [{ id: 'bails-f', html: group('s') }] }));
+		await settle();
+		expect([s.checked, m.checked]).toEqual([false, true]);
+
+		document.getElementById('bails-go')!.click();
+		server.requests[1].answer(json({ v: 1, updates: [{ id: 'bails-f', html: group('s') }] }));
+		await settle();
+		expect([s.checked, m.checked]).toEqual([true, false]);
+	});
+
 	test('a password keeps what the user typed until the answer of a submit, which the server never writes (#495)', async () => {
 		const form = (value: string) =>
 			'<form id="bails-f" data-bails-on-submit="/p?e=f.submit"><input type="password" name="pw" value="' +

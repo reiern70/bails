@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 
 use super::memory::{Written, parse};
 use super::{
-    MemoryStore, MemoryStoreLimits, RenderKey, SessionId, Spend, StateKey, StateStore, StateToken, StoredState,
-    now_millis,
+    InstanceId, MemoryStore, MemoryStoreLimits, RenderKey, SessionId, Spend, StateKey, StateStore, StateToken,
+    StoredState, aside, claimed, now_millis,
 };
 use crate::{BoxFuture, Error, ErrorKind, Result};
 
@@ -36,6 +36,28 @@ pub trait Backing: Send + Sync {
 
     /// Removes what expired.
     fn clean_up(&self) -> BoxFuture<'_, Result<()>>;
+
+    /// Whether it [lists the pages](Self::pages) of a session (#578), as Bails' backings do: a [`BackedStore`] in
+    /// front of it then [sets aside](StateStore::set_aside) the pages of a session that ended on its own for its user.
+    /// By default it does not.
+    fn lists_pages(&self) -> bool {
+        false
+    }
+
+    /// Every version of `session` it keeps that did not expire (#578), each with its page's spending, the one of the
+    /// highest stamp written, but with the stamp of the version's own write; a page's versions in the order they were
+    /// written, the stamps of their writes rising. None for a session it keeps nothing of.
+    ///
+    /// A [`BackedStore`] writes them again, in that order, under another session, and so moves them.
+    ///
+    /// By default an error: a backing that does not [list its pages](Self::lists_pages) is never asked to.
+    fn pages<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, Result<Vec<Record>>> {
+        let _ = session;
+        Box::pin(std::future::ready(Err(Error::new(
+            ErrorKind::Internal,
+            "this backing does not list the pages of a session",
+        ))))
+    }
 }
 
 impl<B: Backing + ?Sized> Backing for Arc<B> {
@@ -57,6 +79,14 @@ impl<B: Backing + ?Sized> Backing for Arc<B> {
 
     fn clean_up(&self) -> BoxFuture<'_, Result<()>> {
         (**self).clean_up()
+    }
+
+    fn lists_pages(&self) -> bool {
+        (**self).lists_pages()
+    }
+
+    fn pages<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, Result<Vec<Record>>> {
+        (**self).pages(session)
     }
 }
 
@@ -169,6 +199,14 @@ pub struct SpentRender {
 /// backing [forgets](Backing::forget) (#591). Where the write happens is the backing's: in the request, as
 /// [`FileBacking`](super::FileBacking) does, or from a background task, behind [`Queued`](super::Queued). For one
 /// server, or several with sticky sessions; several without use a store they share.
+///
+/// In front of a backing that [lists the pages](Backing::lists_pages) of a session, as Bails' do, it
+/// [sets aside](StateStore::set_aside) the pages of a session that ended on its own for the user a login
+/// [claimed](StateStore::claim) it for (#578), in the backing: it writes them again under a session of the user's,
+/// `aside-` and a hash of the user, which the user's next claim writes again under the session it claims. Which user
+/// it claimed a session for, it keeps in the backing too, as a version of a session of its own, `claim-` and a hash of
+/// the session's id, until the time the claim was given for. So a restart, or another server with sticky sessions,
+/// finds them, and the backing's limits and cleanup hold for them as for any page.
 #[derive(Debug)]
 pub struct BackedStore<B> {
     memory: MemoryStore,
@@ -234,6 +272,29 @@ impl<B: Backing> BackedStore<B> {
         Ok(Some(version.state))
     }
 
+    /// Writes the versions `records` hold again under `session` (#578), each page's in the order they come, and no
+    /// sooner expired than `until` when there is one.
+    async fn write_under(&self, records: Vec<Record>, session: &SessionId, until: Option<u64>) -> Result<()> {
+        for mut record in records {
+            record.key.session = session.clone();
+            record.key.tab = None;
+            if let Some(until) = until {
+                record.expires = record.expires.max(until);
+            }
+            self.backing.write(record).await?;
+        }
+        Ok(())
+    }
+
+    /// The user the backing keeps that `session` was claimed for (#578), unless the claim expired.
+    async fn claimed_for(&self, session: &SessionId) -> Result<Option<String>> {
+        let found = self.backing.read(&claim_key(session)).await?;
+        Ok(found
+            .version
+            .filter(|claim| claim.expires > now_millis())
+            .and_then(|claim| String::from_utf8(claim.state.to_vec()).ok()))
+    }
+
     async fn write(&self, key: &StateKey, written: Written) -> Result<StateToken> {
         self.backing
             .write(Record {
@@ -296,7 +357,55 @@ impl<B: Backing> StateStore for BackedStore<B> {
     fn remove_session<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             self.memory.remove_session(session).await?;
-            self.backing.remove_session(session).await
+            self.backing.remove_session(session).await?;
+            if self.backing.lists_pages() {
+                self.backing.remove_session(&claimed(session)).await?;
+            }
+            Ok(())
+        })
+    }
+
+    fn sets_aside(&self) -> bool {
+        self.backing.lists_pages()
+    }
+
+    /// Reads the session's pages from the backing, which keeps every version memory does, and writes them again under
+    /// the session of the user it was claimed for, then removes them.
+    fn set_aside<'a>(&'a self, session: &'a SessionId, ttl: Duration) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            if !self.backing.lists_pages() {
+                return self.remove_session(session).await;
+            }
+            self.memory.remove_session(session).await?;
+            if let Some(user) = self.claimed_for(session).await? {
+                let until = now_millis().saturating_add(u64::try_from(ttl.as_millis()).unwrap_or(u64::MAX));
+                let records = self.backing.pages(session).await?;
+                self.write_under(records, &aside(&user), Some(until)).await?;
+            }
+            self.backing.remove_session(session).await?;
+            self.backing.remove_session(&claimed(session)).await
+        })
+    }
+
+    fn claim<'a>(&'a self, session: &'a SessionId, user: &'a str, ttl: Duration) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            if !self.backing.lists_pages() {
+                return Ok(());
+            }
+            let from = aside(user);
+            let records = self.backing.pages(&from).await?;
+            if !records.is_empty() {
+                self.write_under(records, session, None).await?;
+                self.backing.remove_session(&from).await?;
+            }
+            self.backing
+                .write(Record {
+                    key: claim_key(session),
+                    state: Bytes::copy_from_slice(user.as_bytes()),
+                    expires: now_millis().saturating_add(u64::try_from(ttl.as_millis()).unwrap_or(u64::MAX)),
+                    spending: Spending::default(),
+                })
+                .await
         })
     }
 
@@ -336,6 +445,16 @@ impl<B: Backing> StateStore for BackedStore<B> {
             }
             Err(let_go())
         })
+    }
+}
+
+/// The key of the version that keeps the user a session was claimed for (#578).
+fn claim_key(session: &SessionId) -> StateKey {
+    StateKey {
+        session: claimed(session),
+        instance: InstanceId(0),
+        version: 0,
+        tab: None,
     }
 }
 

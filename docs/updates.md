@@ -58,9 +58,9 @@ widgets of Antilia Widgets start and stop on them.
 - **What the user typed.** A text field or a text area that has the focus keeps its value, but against the answer of the
   request that sent it while the user changed nothing since, such as the form they sent with Enter (#859); so does any
   control the user changed after the request went, which the answer cannot know of: a text field, a check box, a select,
-  a radio button (but see #858 for its group). Every other control takes the value the update writes, the server's. A
-  password keeps its value until the answer of a submit, since the server never writes one back (#495). A file input is
-  never touched: a script cannot set what it holds.
+  a radio button, whose whole group keeps the user's choice (#858). Every other control takes the value the update
+  writes, the server's. A password keeps its value until the answer of a submit, since the server never writes one back
+  (#495). A file input is never touched: a script cannot set what it holds.
 - **What is typed into a `contenteditable`** element while it has the focus: its children are left alone, and only
   its attributes change.
 - **Its scroll position**, and that of its children that stay in place.
@@ -99,8 +99,6 @@ Each has an issue, and a browser test in `morphing.rs` that shows it as it is to
 - **Rows without ids** are matched by their place: when a row is inserted above the one the user types into, each row
   below becomes the next one, and the typed text stays at its place, in a field that now has another row's name. The
   rows of a `ListView` and a `RepeatingView` write no id: #857.
-- **A radio button the user chose while the answer was on its way** is unchecked by an update that writes another
-  button of its group checked: #858.
 
 ## What an application does to be safe
 
