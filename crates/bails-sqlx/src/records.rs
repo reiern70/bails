@@ -112,6 +112,16 @@
 //! INSERT INTO film_actor (role, actor_id, film_id, version) VALUES (?, ?, ?, 1)
 //! UPDATE film_actor SET role = ?, version = version + 1 WHERE actor_id = ? AND film_id = ? AND version = ?
 //! ```
+//!
+//! # Labels of references
+//!
+//! A column that holds the key of a row of another table, as `customer_id`, is a [`Join`]: the records read the
+//! column of that row which describes it, as the customer's `name`, under a name of their own, and never write it.
+//! A record whose reference is empty or points at no row reads no label:
+//!
+//! ```sql
+//! SELECT *, (SELECT bails_joined_0.name FROM customer AS bails_joined_0 WHERE bails_joined_0.id = purchase.customer_id) AS customer_name FROM purchase WHERE id = ?
+//! ```
 
 use std::fmt;
 use std::hash::Hash;
@@ -182,6 +192,7 @@ pub struct Table {
     columns: Vec<&'static str>,
     searched: Vec<&'static str>,
     sorts: Vec<(&'static str, &'static str)>,
+    joins: Vec<Join>,
 }
 
 impl Table {
@@ -201,6 +212,7 @@ impl Table {
             columns: Vec::new(),
             searched: Vec::new(),
             sorts: Vec::new(),
+            joins: Vec::new(),
         }
     }
 
@@ -261,6 +273,44 @@ impl Table {
         self
     }
 
+    /// The same table, whose records read the label of a reference with `join`. A sort may order by the name it is
+    /// read as.
+    ///
+    /// # Panics
+    ///
+    /// When that name is the key, the version, a column the records write, or the name of another label: a mistake of
+    /// the code.
+    pub fn join(mut self, join: Join) -> Self {
+        let name = join.read_as.as_str();
+        assert!(
+            !self.key.contains(&name)
+                && self.version != Some(name)
+                && !self.columns.contains(&name)
+                && self.joins.iter().all(|other| other.read_as != name),
+            "the label `{name}` of the table `{}` is read as the key, the version, a written column or another label",
+            self.name
+        );
+        self.joins.push(join);
+        self
+    }
+
+    /// The labels of the references, each a subquery named as it is read.
+    fn labels(&self) -> impl Iterator<Item = String> + '_ {
+        self.joins.iter().enumerate().map(|(n, join)| {
+            let Join {
+                column,
+                table,
+                key,
+                label,
+                read_as,
+            } = join;
+            format!(
+                "(SELECT {JOINED}{n}.{label} FROM {table} AS {JOINED}{n} WHERE {JOINED}{n}.{key} = {}.{column}) AS {read_as}",
+                self.name
+            )
+        })
+    }
+
     /// The conditions that the key's columns hold the values bound next.
     fn key_conditions(&self) -> impl Iterator<Item = String> + '_ {
         self.key.iter().map(|column| format!("{column} = ?"))
@@ -272,6 +322,49 @@ impl Table {
             .iter()
             .find(|(other, _)| *other == key)
             .map(|(_, column)| *column)
+    }
+}
+
+/// A reference of a [`Table`]: its column `column` holds the key of a row of the table `table`, whose column `label`
+/// describes it, as the name of a customer. [`SqlCrud`] reads that label with each record and never writes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Join {
+    column: &'static str,
+    table: &'static str,
+    key: &'static str,
+    label: &'static str,
+    read_as: String,
+}
+
+impl Join {
+    /// The reference of the column `column` to a row of `table`, whose key is the column `id`, described by its
+    /// column `label`, which the records read as `{table}_{label}`, as `customer_name`.
+    ///
+    /// # Panics
+    ///
+    /// When a name is not letters, digits and underscores, starting with a letter or an underscore: a mistake of the
+    /// code. So do the other methods, for the names they take.
+    pub fn new(column: &'static str, table: &'static str, label: &'static str) -> Self {
+        let (table, label) = (checked(table), checked(label));
+        Self {
+            column: checked(column),
+            table,
+            key: "id",
+            label,
+            read_as: format!("{table}_{label}"),
+        }
+    }
+
+    /// The same reference, to the row of its table whose column `column`, a unique key, holds the value.
+    pub fn key(mut self, column: &'static str) -> Self {
+        self.key = checked(column);
+        self
+    }
+
+    /// The same reference, whose label the records read as `name`.
+    pub fn read_as(mut self, name: &'static str) -> Self {
+        self.read_as = checked(name).to_owned();
+        self
     }
 }
 
@@ -639,8 +732,11 @@ impl<D: Dialect, R> SqlCrud<D, R> {
         let column = checked(column);
         let table = &self.table;
         assert!(
-            !table.key.contains(&column) && Some(column) != table.version && !table.columns.contains(&column),
-            "the scope's column `{column}` is the key, the version or a column the records write"
+            !table.key.contains(&column)
+                && Some(column) != table.version
+                && !table.columns.contains(&column)
+                && table.joins.iter().all(|join| join.read_as != column),
+            "the scope's column `{column}` is the key, the version, a column the records write or a label"
         );
         self.scope = Some(Arc::new(Scope {
             column,
@@ -822,6 +918,9 @@ where
 /// The prefix of the names under which the values of a record of a table without a version are read.
 const VALUE: &str = "bails_value_";
 
+/// The prefix of the names of the tables a label is read from.
+const JOINED: &str = "bails_joined_";
+
 /// The name under which the version of a record of a table whose database keeps one is read.
 const VERSION: &str = "bails_version";
 
@@ -922,8 +1021,11 @@ where
             None => key,
         };
         values.add(bigint(query.count)).add(bigint(query.first));
+        let mut selected = vec!["*".to_owned()];
+        selected.extend(self.table.labels());
         let sql = numbered::<D>(&format!(
-            "SELECT * FROM {}{} ORDER BY {order} LIMIT ? OFFSET ?",
+            "SELECT {} FROM {}{} ORDER BY {order} LIMIT ? OFFSET ?",
+            selected.join(", "),
             self.table.name,
             where_clause(&conditions)
         ));
@@ -955,6 +1057,7 @@ where
         let conditions = self.conditions(Some(key), cx, &mut values)?;
         let versioning = self.versioning();
         let mut selected = vec!["*".to_owned()];
+        selected.extend(self.table.labels());
         match versioning {
             Versioning::Column(_) => {}
             Versioning::Expression(expression) => selected.push(format!("{expression} AS {VERSION}")),
