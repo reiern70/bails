@@ -159,6 +159,7 @@ mod hooks;
 mod host;
 pub(crate) mod live_reload;
 mod multipart;
+mod noscript;
 mod pages;
 pub(crate) mod panics;
 pub(crate) mod prefix;
@@ -182,7 +183,9 @@ use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::task::{Context, Poll};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use crate::clock::Instant;
 
 use bytes::Bytes;
 use http::header::{
@@ -457,6 +460,8 @@ pub struct AppBuilder {
     page_hosts: Vec<TypeId>,
     kept_pages: usize,
     state_per_tab: bool,
+    /// Whether the pages tell the user, when JavaScript is off, that they may not work (#835).
+    noscript_notice: bool,
     veil: Option<crate::ajax::Veil>,
     texts: Texts,
     session_store: Option<Box<dyn SessionStore>>,
@@ -575,6 +580,7 @@ impl Default for AppBuilder {
             page_hosts: Vec::new(),
             kept_pages: 1000,
             state_per_tab: false,
+            noscript_notice: true,
             veil: None,
             texts: Texts::default(),
             session_store: None,
@@ -1326,6 +1332,16 @@ impl AppBuilder {
         self
     }
 
+    /// Whether each page tells the user, when the browser runs no JavaScript, that it is off and parts of the page may
+    /// not work (#835): a `<noscript>` at the start of the page's `<body>`, whose text is the application's text
+    /// `bails-noscript`, else Bails' own in the page's language, English, German, Spanish or French, else in English.
+    /// On by default; an application built on page loads alone, whose pages lose nothing without the client, turns it
+    /// off.
+    pub fn noscript_notice(mut self, on: bool) -> Self {
+        self.noscript_notice = on;
+        self
+    }
+
     /// The pages' veil while their requests wait or are on their way (#462): after how long it shows, or none; a page's
     /// render chooses its own with [`RenderContext::page_veil`](crate::RenderContext::page_veil). By default, the
     /// JavaScript client's `veilDelay`, 300 milliseconds, which a page's script may configure.
@@ -1917,6 +1933,7 @@ impl AppBuilder {
                 kept: self.page_hosts.into_iter().collect(),
                 kept_trees: host::KeptTrees::new(self.kept_pages),
                 state_per_tab: self.state_per_tab,
+                noscript_notice: self.noscript_notice,
                 veil: self.veil,
                 texts,
                 assets: self.assets,
@@ -1925,7 +1942,7 @@ impl AppBuilder {
                 file_limit: self.file_limit,
                 file_count_limit: self.file_count_limit,
                 uploads: TempStore::new(
-                    self.upload_dir.unwrap_or_else(std::env::temp_dir),
+                    self.upload_dir.unwrap_or_else(default_upload_dir),
                     self.upload_memory_limit,
                 )
                 .with_room(
@@ -1962,6 +1979,16 @@ impl AppBuilder {
         };
         app.started();
         app
+    }
+}
+
+/// The system's temporary directory; on `wasm32-unknown-unknown`, which has no file system and panics when asked for
+/// it, none, so that uploads larger than the memory limit fail there (#752).
+fn default_upload_dir() -> std::path::PathBuf {
+    if cfg!(all(target_arch = "wasm32", target_os = "unknown")) {
+        std::path::PathBuf::new()
+    } else {
+        std::env::temp_dir()
     }
 }
 
@@ -2088,6 +2115,8 @@ pub(crate) struct Inner {
     pub(crate) kept_trees: host::KeptTrees,
     /// Whether the events bring their tab's id, for the store (#576).
     pub(crate) state_per_tab: bool,
+    /// Whether the pages show a notice when JavaScript is off (#835).
+    pub(crate) noscript_notice: bool,
     /// The pages' veil, unless a page's render chose its own (#462); none for the client's `veilDelay`.
     pub(crate) veil: Option<crate::ajax::Veil>,
     /// The application's texts, which can be read again while it runs (#255); each request answers with those of its

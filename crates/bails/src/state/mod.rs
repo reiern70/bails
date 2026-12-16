@@ -316,13 +316,7 @@ impl Minted {
     }
 }
 
-/// The time now, in milliseconds since the Unix epoch.
-pub(crate) fn now_millis() -> u64 {
-    let since = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default();
-    u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
-}
+pub(crate) use crate::clock::now_millis;
 
 /// What [`StateStore::spend`] found.
 #[derive(Clone, Debug, PartialEq, Eq)]

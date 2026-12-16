@@ -24,8 +24,10 @@ favicon = { path = "examples/favicon" }
 frameworks = { path = "examples/frameworks" }
 # The bar on top of every example the site serves, and the look a visitor chose for all of them (#222).
 site-bar = { path = "examples/site-bar" }
-# The actix-web adapter (#679): actix-web, and its WebSockets without actors.
+# The actix-web adapter (#679): actix-web, and its WebSockets without actors; a server built by hand maps actix-web's
+# configuration with actix-service (#746).
 actix-http = { version = "3", default-features = false, features = ["ws"] }
+actix-service = "2"
 actix-tls = { version = "3", default-features = false }
 actix-web = { version = "4", default-features = false }
 actix-ws = "0.4"
@@ -33,6 +35,8 @@ actix-ws = "0.4"
 poem = { version = "3", default-features = false }
 # AWS Lambda behind API Gateway or a function URL (#683), without its default tracing setup.
 lambda_http = { version = "1", default-features = false, features = ["apigw_http", "apigw_rest"] }
+# Cloudflare Workers (#752), with the `http` crate's requests and answers.
+worker = { version = "0.9", default-features = false, features = ["http"] }
 # The Salvo adapter (#681): Salvo's core alone, at the last version that builds on the minimum supported Rust.
 salvo_core = { version = "0.85", default-features = false }
 salvo-compression = { version = "0.85", default-features = false }

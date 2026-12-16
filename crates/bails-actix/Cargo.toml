@@ -31,6 +31,7 @@ rustls-0_23 = ["dep:actix-tls", "actix-tls/accept", "actix-tls/rustls-0_23"]
 openssl = ["dep:actix-tls", "actix-tls/accept", "actix-tls/openssl"]
 
 [dev-dependencies]
+actix-service.workspace = true
 actix-web = { workspace = true, features = ["compress-gzip", "macros", "rustls-0_23"] }
 flate2.workspace = true
 form_urlencoded.workspace = true

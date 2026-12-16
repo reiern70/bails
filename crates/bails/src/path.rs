@@ -94,6 +94,13 @@ impl ComponentPath {
         }
     }
 
+    /// Goes back up to the path it was when [`as_str`](Self::as_str) was `len` bytes long, in place, keeping what it
+    /// holds for the next [`push`](Self::push): a walk of a tree goes down and up without making a path per component
+    /// (#842).
+    pub(crate) fn truncate(&mut self, len: usize) {
+        self.text.truncate(len);
+    }
+
     /// The parent's path; `None` for the root.
     pub fn parent(&self) -> Option<Self> {
         let mut parent = self.clone();

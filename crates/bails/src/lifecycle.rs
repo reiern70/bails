@@ -434,7 +434,9 @@ use std::fmt;
 use std::future::ready;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use crate::clock::Instant;
 
 use http::request::Parts;
 use http::{Extensions, HeaderName, HeaderValue, Method, StatusCode};

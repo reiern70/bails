@@ -161,72 +161,64 @@ fn hash(path: &str) -> u64 {
 
 /// The paths of the components `root` builds with `state` that hear their presence, hidden ones too.
 pub(crate) fn paths<S>(root: &dyn Component<S>, state: &S) -> Result<BTreeSet<String>> {
-    let mut found = BTreeSet::new();
-    visit(
-        root,
-        Markup::empty(),
-        state,
-        &ComponentPath::root(),
-        &mut |path, component| {
-            if component.hears_presence() {
-                found.insert(path.as_str().to_owned());
-            }
-            Ok(())
-        },
-    )?;
-    Ok(found)
+    Ok(present(root, state, false)?.paths)
 }
 
-/// Whether a component of `root`, built with `state`, hears the presence of its rows (#782).
-pub(crate) fn hears_rows<S>(root: &dyn Component<S>, state: &S) -> Result<bool> {
-    let mut hears = false;
-    visit(
-        root,
-        Markup::empty(),
-        state,
-        &ComponentPath::root(),
-        &mut |_, component| {
-            hears |= component.row_presence().is_some();
-            Ok(())
-        },
-    )?;
-    Ok(hears)
-}
-
-/// The rows of the components of `root`, built with `state`, that hear their presence, hidden ones too (#782).
-pub(crate) fn rows<S>(root: &dyn Component<S>, state: &S) -> Result<Rows> {
+/// What the components of a page, `root` built with `state`, hold: the paths of those that hear their presence and,
+/// with `rows`, the rows of those that hear their rows' presence, hidden ones too, in one walk (#842).
+pub(crate) fn present<S>(root: &dyn Component<S>, state: &S, rows: bool) -> Result<Present> {
+    let mut present = Present::default();
     let mut found = Vec::new();
-    visit(
-        root,
-        Markup::empty(),
-        state,
-        &ComponentPath::root(),
-        &mut |path, component| {
-            let Some(rows) = component.row_presence() else {
-                return Ok(());
-            };
-            let mut kept: Vec<KeptRow> = Vec::new();
-            rows.each_row(state, &mut |key, fields| {
-                row_path(path, key)?;
-                kept.push(KeptRow {
-                    key: key.to_owned(),
-                    fields,
-                });
-                Ok(())
-            })?;
-            kept.sort_by(|one, other| one.key.cmp(&other.key));
-            if let Some(twice) = kept.windows(2).find(|pair| pair[0].key == pair[1].key) {
-                return Err(crate::Error::new(
-                    crate::ErrorKind::Internal,
-                    format!("the key `{}` of a row at {path} comes twice", twice[0].key),
-                ));
+    visit(root, Markup::empty(), state, &mut |path, component| {
+        if component.hears_presence() {
+            present.paths.insert(path.as_str().to_owned());
+        }
+        if let Some(hooks) = component.row_presence() {
+            present.hears_rows = true;
+            if rows {
+                found.push(widget_rows(path, hooks, state)?);
             }
-            found.push((path.as_str().to_owned(), kept));
-            Ok(())
-        },
-    )?;
+        }
+        Ok(())
+    })?;
     found.sort_by(|one, other| one.0.cmp(&other.0));
-    Ok(Rows(found))
+    present.rows = Rows(found);
+    Ok(present)
+}
+
+/// What [`present`] found in a page.
+#[derive(Default)]
+pub(crate) struct Present {
+    /// The paths of the components that hear their presence.
+    pub(crate) paths: BTreeSet<String>,
+    /// Whether a component hears its rows' presence (#782).
+    pub(crate) hears_rows: bool,
+    /// The rows of the components that hear their rows' presence, when asked for.
+    pub(crate) rows: Rows,
+}
+
+/// The rows the widget at `path` shows with `state`, sorted by key (#782).
+fn widget_rows<S>(path: &ComponentPath, hooks: &dyn RowPresence<S>, state: &S) -> Result<(String, Vec<KeptRow>)> {
+    let mut kept: Vec<KeptRow> = Vec::new();
+    hooks.each_row(state, &mut |key, fields| {
+        if !ComponentPath::is_valid_segment(key) {
+            // The error the row's path gives.
+            row_path(path, key)?;
+        }
+        kept.push(KeptRow {
+            key: key.to_owned(),
+            fields,
+        });
+        Ok(())
+    })?;
+    kept.sort_by(|one, other| one.key.cmp(&other.key));
+    if let Some(twice) = kept.windows(2).find(|pair| pair[0].key == pair[1].key) {
+        return Err(crate::Error::new(
+            crate::ErrorKind::Internal,
+            format!("the key `{}` of a row at {path} comes twice", twice[0].key),
+        ));
+    }
+    Ok((path.as_str().to_owned(), kept))
 }
 
 /// The path of the row of key `key` of the widget at `widget` (#782).
@@ -242,20 +234,33 @@ fn row_path(widget: &ComponentPath, key: &str) -> Result<ComponentPath> {
         })
 }
 
-/// Calls `f` with `component`, at `path`, then with each component below it, outer ones first.
+/// Calls `f` with `component`, the root, then with each component below it, outer ones first, each at its path.
 fn visit<S>(
     component: &dyn Component<S>,
     markup: &Markup,
     state: &S,
-    path: &ComponentPath,
+    f: &mut dyn FnMut(&ComponentPath, &dyn Component<S>) -> Result<()>,
+) -> Result<()> {
+    walk(component, markup, state, &mut ComponentPath::root(), f)
+}
+
+/// Calls `f` with `component`, at `path`, then with each component below it: `path` goes down to each and back up, one
+/// path for the whole walk (#842).
+fn walk<S>(
+    component: &dyn Component<S>,
+    markup: &Markup,
+    state: &S,
+    path: &mut ComponentPath,
     f: &mut dyn FnMut(&ComponentPath, &dyn Component<S>) -> Result<()>,
 ) -> Result<()> {
     f(path, component)?;
     component.for_each_child(markup, state, &mut |id, child| {
-        let path = path
-            .child(id)
+        let len = path.as_str().len();
+        path.push(id)
             .map_err(|error| crate::Error::internal("a child's id makes no path", error))?;
-        visit(child.component(), child.markup(), state, &path, f)
+        let walked = walk(child.component(), child.markup(), state, path, f);
+        path.truncate(len);
+        walked
     })
 }
 
@@ -267,21 +272,15 @@ fn run<S>(
     ajax: bool,
     calls: &mut Vec<Call>,
 ) -> Result<()> {
-    visit(
-        root,
-        Markup::empty(),
-        state,
-        &ComponentPath::root(),
-        &mut |path, component| {
-            if !component.hears_presence() {
-                return Ok(());
-            }
-            if let Some(presence) = wanted(path.as_str()) {
-                component.presence(state, presence, &mut HookContext::new(path, ajax, calls));
-            }
-            Ok(())
-        },
-    )
+    visit(root, Markup::empty(), state, &mut |path, component| {
+        if !component.hears_presence() {
+            return Ok(());
+        }
+        if let Some(presence) = wanted(path.as_str()) {
+            component.presence(state, presence, &mut HookContext::new(path, ajax, calls));
+        }
+        Ok(())
+    })
 }
 
 /// Runs the hooks of `rows`, by the path of their widget, on the widgets of `root`, built with `state` (#782): what
@@ -296,36 +295,43 @@ fn run_rows<S>(
     if rows.is_empty() {
         return Ok(rows);
     }
-    visit(
-        root,
-        Markup::empty(),
-        state,
-        &ComponentPath::root(),
-        &mut |path, component| {
-            let Some(hooks) = component.row_presence() else {
-                return Ok(());
-            };
-            for (row, presence) in rows.remove(path.as_str()).unwrap_or_default() {
-                let at = row_path(path, &row.key)?;
-                hooks.presence(state, &row, presence, &mut HookContext::new(&at, ajax, calls));
-            }
-            Ok(())
-        },
-    )?;
+    visit(root, Markup::empty(), state, &mut |path, component| {
+        let Some(hooks) = component.row_presence() else {
+            return Ok(());
+        };
+        for (row, presence) in rows.remove(path.as_str()).unwrap_or_default() {
+            let at = row_path(path, &row.key)?;
+            hooks.presence(state, &row, presence, &mut HookContext::new(&at, ajax, calls));
+        }
+        Ok(())
+    })?;
     Ok(rows)
 }
 
 /// Initializes every component of a page just made, `root` built with `state`, and every row its widgets show: what
 /// it saw.
 pub(crate) fn made<S>(root: &dyn Component<S>, state: &S, calls: &mut Vec<Call>) -> Result<Kept> {
+    // One walk initializes the components and finds their paths and rows (#842); the rows' hooks need one more when a
+    // widget hears them.
+    let mut hashes = Vec::new();
+    let mut found = Vec::new();
+    visit(root, Markup::empty(), state, &mut |path, component| {
+        if component.hears_presence() {
+            hashes.push(hash(path.as_str()));
+            component.presence(state, Presence::Initialized, &mut HookContext::new(path, false, calls));
+        }
+        if let Some(hooks) = component.row_presence() {
+            found.push(widget_rows(path, hooks, state)?);
+        }
+        Ok(())
+    })?;
+    hashes.sort_unstable();
+    hashes.dedup();
+    found.sort_by(|one, other| one.0.cmp(&other.0));
     let mut kept = Kept {
-        rows: rows(root, state)?,
-        ..Kept::default()
+        paths: Seen(hashes),
+        rows: Rows(found),
     };
-    for path in paths(root, state)? {
-        kept.paths.add(hash(&path));
-    }
-    run(root, state, &|_| Some(Presence::Initialized), false, calls)?;
     let changed = RowsChanged::between(&Rows::default(), &kept.rows);
     changed.add(root, state, &mut kept.paths, false, calls)?;
     Ok(kept)

@@ -1,0 +1,6 @@
+machine: AMD Ryzen 7 5800H with Radeon Graphics, 16 CPUs, 31 GB
+kernel: 6.8.0-142-generic
+rust: rustc 1.100.1 (20ddd0171 2026-11-25)
+server: CPUs 0,2,4,6,8,10,12,14 (one thread of each of the 8 cores), driver: CPUs 1,3,5,7,9,11,13,15 (their siblings)
+warm-up: 3 s, runs of 8 s, each started when the rest of the machine kept fewer than 3 CPUs busy over 3 s
+bails: #843 on b782491f, ROWS=25, BENCH_STORE=memory

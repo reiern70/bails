@@ -3,10 +3,16 @@
 # bench/results/<date>/, one JSON file per run, and its summary, summary.md, which docs/benchmarks.md quotes.
 #
 #   bench/run.sh [build] [check] [pages] [startup] [latency] [scaling] [memory] [alloc] [profile] [charts]
+#   bench/run.sh [regress] [baseline]
 #
-# (all of them by default). `check` has the driver follow each scenario once on both servers, and stops the script, with
-# why, when a page no longer answers as the driver expects; it runs before the first step that drives the pages
-# (latency, scaling, memory, alloc, profile) even when it is not named (#348).
+# (all of the first line by default). `regress`, before a release, measures the flows of Bails' big page with one user
+# and the click on a row of a 25-row page with 16 users on 8 cores, and fails when one is worse than in BASELINE
+# (bench/baseline.json, the last release's) by more than TOLERANCE (0.25); `baseline` writes their numbers there
+# (#844). Both build the Bails side they need, so they need neither Java nor Maven.
+#
+# `check` has the driver follow each scenario once on both servers, and stops the script, with why, when a page no
+# longer answers as the driver expects; it runs before the first step that drives the pages (latency, scaling, memory,
+# alloc, profile) even when it is not named (#348).
 #
 # Before each measured run the script samples for 3 seconds how busy each CPU is, while the servers are idle, and waits
 # until the rest of the machine keeps fewer than MAX_LOAD CPUs busy. It then pins the server to the 4 least busy
@@ -36,6 +42,11 @@ BAILS_STORES=${BAILS_STORES:-memory sealed}
 ASYNC_PROFILER=${ASYNC_PROFILER:-$HOME/bench-tools/async-profiler-4.6-linux-x64}
 FLAMEGRAPH=${FLAMEGRAPH:-$HOME/bench-tools/flamegraph.pl}
 OUT=${OUT:-$BENCH/results/$(date +%Y-%m-%d)}
+BASELINE=${BASELINE:-$BENCH/baseline.json}
+# What `regress` compares a baseline's machine with: a baseline of another machine does not compare.
+MACHINE="$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | xargs), $(nproc) CPUs"
+# What `cool` asks bench/cpus.py for besides its 3 seconds: the cores of the server and of the driver.
+COOL_ARGS=
 # The builds go under the repository's target/, which git ignores.
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$BENCH/../target/bench}
 WICKET_TARGET=$BENCH/../target/bench-wicket
@@ -62,7 +73,8 @@ log() { echo "$(date +%T) $*" >&2; }
 cool() {
     while :; do
         local picked
-        read -r -a picked < <(python3 "$BENCH/cpus.py" 3)
+        # shellcheck disable=SC2086
+        read -r -a picked < <(python3 "$BENCH/cpus.py" 3 $COOL_ARGS)
         OTHER_BUSY=${picked[2]}
         if awk -v b="$OTHER_BUSY" -v m="$MAX_LOAD" 'BEGIN { exit !(b < m) }'; then
             SERVER_CPUS=${FIXED_SERVER_CPUS:-${picked[0]}}
@@ -322,6 +334,48 @@ profile() {
         "$FLAMEGRAPH" --title "Wicket: $scenario" --width 1600 "$OUT/profile/wicket-$scenario.folded" \
             >"$OUT/profile/wicket-$scenario.svg"
     done
+}
+
+# The flows `regress` and `baseline` measure, RUNS runs each, into $OUT/regress (#844): those of the big page with one
+# user, whose CPU per request a slower request shows, and the click on a row of a 25-row page with 16 users, the server
+# on one thread of each of 8 cores and the driver on their siblings, whose throughput a contended lock shows (#821).
+regress_runs() {
+    rm -rf "$OUT/regress" && mkdir -p "$OUT/regress"
+    log "building the Bails side"
+    (cd "$BENCH" && cargo build --release -p bench-driver && cargo build --release -p bench-bails)
+    cool
+    start bails-memory >/dev/null
+    if ! driver check bails >/dev/null; then
+        stop
+        log "the driver cannot follow the bails page, so nothing is measured"
+        exit 1
+    fi
+    for scenario in new row list get; do
+        for run in $(seq "$RUNS"); do
+            measure bails-memory "$scenario" 1 "$run" regress
+        done
+    done
+    stop
+    COOL_ARGS="8 4 siblings"
+    cool
+    ROWS=25 start_bails memory >/dev/null
+    for run in $(seq "$RUNS"); do
+        measure bails-rows25 row 16 "$run" regress
+    done
+    stop
+    COOL_ARGS=
+}
+
+# Before a release: fails when a flow is worse than in BASELINE by more than TOLERANCE (#844).
+regress() {
+    regress_runs
+    python3 "$BENCH/regress.py" compare "$BASELINE" "$OUT/regress" "$MACHINE" | tee "$OUT/regress/regress.md"
+}
+
+# Writes the flows' numbers into BASELINE, to be committed with the change that made them (#844).
+baseline() {
+    regress_runs
+    python3 "$BENCH/regress.py" write "$OUT/regress" "$BASELINE" "$MACHINE" "$(git -C "$BENCH" rev-parse --short HEAD)"
 }
 
 {

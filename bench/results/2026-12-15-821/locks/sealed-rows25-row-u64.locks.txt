@@ -1,0 +1,4 @@
+session::MemorySessions    taken    297132 held     1063 ( 0.36%) waited     1.713 ms (  1.61 us/held)
+renders::SpentKept         taken    594264 held    93806 (15.79%) waited   672.333 ms (  7.17 us/held)
+push::Hub                  taken    297132 held       35 ( 0.01%) waited     0.056 ms (  1.60 us/held)
+bench::timing              taken    297132 held     4025 ( 1.35%) waited    10.519 ms (  2.61 us/held)

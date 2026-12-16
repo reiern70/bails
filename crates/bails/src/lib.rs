@@ -152,6 +152,7 @@ pub mod app;
 pub mod asset;
 pub mod body;
 pub mod client_info;
+mod clock;
 pub mod component;
 pub mod components;
 pub mod compression;
@@ -209,6 +210,8 @@ pub use app::{
 };
 pub use bails_macros::{asset, lens, template};
 pub use body::Body;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+pub use clock::set_clock;
 pub use component::{
     Child, Children, Component, EachChild, EventUrls, Markup, RenderContext, Template, Varied, WithChildren,
 };

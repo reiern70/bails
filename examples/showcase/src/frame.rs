@@ -199,7 +199,6 @@ macro_rules! frame_view {
                                     impl Component<$state>,
                                     impl Component<$state>,
                                     impl Component<$state>,
-                                    impl Component<$state>,
                                 >,
                             >,
                     >,
@@ -258,7 +257,6 @@ fn framed<S: Framed>(notifications: Position, demo: bool) -> frame_view!(S) {
                             link: Label::new(move |_: &S| Text::new(demo.name_key()))
                                 .set_attribute("href", Constant(link_of(demo))),
                             category: Label::new(move |_: &S| Text::new(format!("category-{}", demo.category.key()))),
-                            bails: support(demo.path().is_some(), "supported", "coming"),
                             without_javascript: support(demo.without_javascript(), "supported", "not-supported"),
                             themes: support(demo.path().is_some(), "supported", "not-supported"),
                         }

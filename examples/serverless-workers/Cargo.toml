@@ -1,0 +1,32 @@
+[package]
+name = "serverless-workers"
+description = "A Bails example: an application served by Cloudflare Workers, on wasm32-unknown-unknown"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+bails.workspace = true
+bytes.workspace = true
+http.workspace = true
+http-body.workspace = true
+serde.workspace = true
+sha2.workspace = true
+tower-service.workspace = true
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+worker.workspace = true
+
+[dev-dependencies]
+form_urlencoded.workspace = true
+http-body-util.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "time"] }
+
+[lints]
+workspace = true

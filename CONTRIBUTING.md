@@ -141,6 +141,31 @@ common interfaces with the trait each one is in Bails, or the issue that will br
 Commit messages and pull requests carry no attribution trailers of tools or AI assistants: no `Co-Authored-By` of an
 assistant, no "Generated with". The person who opens the pull request is its author and answers for it.
 
+## Before a release
+
+CI runs no benchmark, and a change that makes a request many times slower passes every test: the presence hooks of
+#766 and #782 made a click on a row of the big page 18 times dearer, and nothing noticed until #821 (#842, #844). Two
+checks catch such a change.
+
+- **Counts, on every pull request.** A test that counts work instead of timing it holds on any machine, so CI runs it:
+  how often a request builds a page's rows, for instance (`crates/bails/tests/hook_walks.rs`, #842). A fix of a
+  slowdown brings such a test.
+- **The benchmark against the last release, before each release.** On the machine its baseline was written on:
+
+  ```sh
+  bench/run.sh regress
+  ```
+
+  measures the flows of the big page with one user, and the click on a row of a 25-row page with 16 users on 8 cores,
+  where a contended lock shows (#821). It compares each flow's server CPU time per request, and the cheap click's
+  throughput, with `bench/baseline.json`, and fails, naming the flow and by how much, when one is worse by more than
+  a quarter (`TOLERANCE=0.25`): `git bisect` with this step finds the commit. CPU time per request depends little on
+  what else the machine runs, so the check holds on a machine that is not idle. A flow found better says so:
+  `bench/run.sh baseline` writes the new numbers, committed with the change that made them. A baseline of another
+  machine is not compared; write one on this machine from the last release's commit with `bench/run.sh baseline`,
+  then come back. It needs Rust alone, not the Java and Maven of Wicket's side; the
+  [benchmarks](docs/benchmarks.md#running-it-again) say more.
+
 ## Questions
 
 Something unclear, or a rule that gets in the way? Open an issue; it is the place to ask.

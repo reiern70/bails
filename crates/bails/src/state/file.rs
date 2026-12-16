@@ -781,6 +781,7 @@ pub(super) fn make_root(path: &Path) -> io::Result<()> {
 }
 
 fn private_folder() -> DirBuilder {
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut folder = DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
@@ -789,6 +790,7 @@ fn private_folder() -> DirBuilder {
 
 /// Options that make a file for its owner alone.
 pub(super) fn private_file() -> OpenOptions {
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut options = OpenOptions::new();
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);

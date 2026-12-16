@@ -1,7 +1,9 @@
 //! A state store in memory, backed by a store for good: on disk, in a database or in Redis (#568).
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use crate::clock::Instant;
 
 use bytes::Bytes;
 use serde::{Deserialize, Serialize};

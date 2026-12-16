@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use super::base::{self, BasePath};
 use super::downloads::ScriptlessDownload;
 use super::host::KeptTree;
+use super::noscript;
 use super::push::Mark;
 use super::renders::{Again, Made, Spent, new_render};
 use super::routes::{EVENT_PARAM, MountId, RESOURCE_PARAM, Route, STATE_PARAM, push_param, with_param};
@@ -1353,16 +1354,20 @@ async fn presences<P: DataPage>(
 ) -> Result<(Vec<Call>, Option<Mark>)> {
     crate::configure::forget();
     let mut fresh = None;
-    if crate::hooks::hears_rows(P::build(page).as_ref(), page)? {
+    // One walk of the tree after the event finds what it holds (#842), unless a widget hears its rows: their data is
+    // loaded again, and the tree walked again.
+    let mut now = crate::hooks::present(P::build(page).as_ref(), page, false)?;
+    if now.hears_rows {
         // Before the components read the data they render: the mark of a page that subscribes only now (#139).
         fresh = Some(app.hub.mark());
         page.data = P::load(&page.state, &PageContext::new(exchange, &app.routes)).await?;
         crate::configure::forget();
+        now = crate::hooks::present(P::build(page).as_ref(), page, true)?;
     }
     let page = &*page;
     let root = P::build(page);
-    let changed = crate::hooks::Changed::between(before, &crate::hooks::paths(root.as_ref(), page)?);
-    let rows = crate::hooks::rows(root.as_ref(), page)?;
+    let changed = crate::hooks::Changed::between(before, &now.paths);
+    let rows = now.rows;
     let mut rows_changed = crate::hooks::RowsChanged::between(&seen.rows, &rows);
     let mut calls = Vec::new();
     rows_changed.remove(root.as_ref(), page, exchange.ajax, &mut calls)?;
@@ -1762,6 +1767,9 @@ async fn render<P: DataPage>(
     });
     if exchange.texts.default_language().is_some() {
         html = with_language(html, &exchange.language);
+    }
+    if app.noscript_notice {
+        html = noscript::with_notice(html, &noscript::notice(&exchange.texts, &exchange.language));
     }
     // The development aids (#184), never in production.
     let debug = app

@@ -31,24 +31,53 @@
 //! [`PeerAddress`] (#272); a request over a TLS listener is marked [`Tls`]; a page's socket is upgraded with
 //! `actix-ws` once the application took it (#14). Stop the application with [`App::stop`] once the server stopped.
 //!
-//! actix-web answers `Expect: 100-continue` itself, before the application sees the request: a client that waits
-//! for it sends the body of a request the application then refuses unread (#746). Nor does it cancel a request whose
-//! connection dropped: with [`on_connect`] on the server, an event past
+//! actix-web does not cancel a request whose connection dropped: with [`on_connect`] on the server, an event past
 //! [`detached_events`](bails::AppBuilder::detached_events) is cancelled with its TCP connection, as in `bails-axum`
 //! (#747), also over a TLS listener with the feature of its acceptor (#827); without it, it runs to its end.
+//!
+//! Nor does actix-web's `HttpServer` wait for the application to answer `Expect: 100-continue`: it sends
+//! `100 Continue` before the application sees the request, so a client that waits for it sends the body of a request
+//! the application then refuses unread, such as one without its token or whose `Content-Length` is past the
+//! resource's limit. A server built with actix-http's [`HttpService`](actix_http::HttpService) sends it only once
+//! the body is read, as Hyper does, with the pair of services [`continue_on_read`] makes of the site (#746):
+//!
+//! ```no_run
+//! use actix_http::HttpService;
+//! use actix_service::map_config;
+//! use actix_web::dev::{AppConfig, Extensions, Server};
+//! use bails::App;
+//! use tokio::net::TcpStream;
+//!
+//! # async fn serve(app: App) -> std::io::Result<()> {
+//! Server::build()
+//!     .bind("bails", "127.0.0.1:3000", move || {
+//!         let site = actix_web::App::new().default_service(bails_actix::service(app.clone()));
+//!         let (expect, service) = bails_actix::continue_on_read(map_config(site, |_| AppConfig::default()));
+//!         HttpService::build()
+//!             .on_connect_ext(|io: &TcpStream, data: &mut Extensions| bails_actix::on_connect(io, data))
+//!             .expect(expect)
+//!             .finish(service)
+//!             .tcp()
+//!     })?
+//!     .run()
+//!     .await
+//! # }
+//! ```
 
 use std::any::Any;
 use std::convert::Infallible;
 use std::io;
+use std::marker::PhantomData;
 use std::pin::{Pin, pin};
+use std::rc::Rc;
 use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
-use actix_web::body::{BodySize, MessageBody};
-use actix_web::dev::Extensions;
+use actix_web::body::{BodySize, BoxBody, MessageBody};
+use actix_web::dev::{Extensions, Service, ServiceFactory};
 use actix_web::http::header::{HeaderName as ActixName, HeaderValue as ActixValue};
 use actix_web::http::{StatusCode as ActixStatus, Version as ActixVersion};
-use actix_web::{HttpRequest, HttpResponse, Resource, Route, web};
+use actix_web::{HttpMessage, HttpRequest, HttpResponse, Resource, Route, web};
 use actix_ws::{AggregatedMessage, CloseCode, CloseReason, ProtocolError, Session};
 use bails::app::{Detach, PeerAddress};
 use bails::https::Tls;
@@ -56,8 +85,8 @@ use bails::push::Timer;
 use bails::socket::{Accepted, Close, Outgoing, SOCKET_PATH, Socket, Upgrades};
 use bails::{App, Body};
 use bytes::Bytes;
-use futures_util::StreamExt;
 use futures_util::future::{Either, select};
+use futures_util::{Stream, StreamExt};
 use http::{Request, Response, StatusCode};
 use http_body::{Body as _, Frame, SizeHint};
 use tokio::sync::mpsc;
@@ -253,6 +282,226 @@ fn duplicate(stream: &tokio::net::TcpStream) -> io::Result<std::net::TcpStream> 
 #[cfg(not(any(unix, windows)))]
 fn duplicate(_stream: &tokio::net::TcpStream) -> io::Result<std::net::TcpStream> {
     Err(io::ErrorKind::Unsupported.into())
+}
+
+/// `service` as the two services of a server built with actix-http's [`HttpService`](actix_http::HttpService), which
+/// send `100 Continue` to a client that waits for it (`Expect: 100-continue`) only once `service` reads the request's
+/// body, as Hyper does (#746): a request the application refuses unread, such as one without its token or whose
+/// `Content-Length` is past the resource's limit, is answered without its body ever being sent. The site's own routes
+/// are answered the same way.
+///
+/// The first is the server's [expect service](actix_http::HttpServiceBuilder::expect): it starts each request that
+/// waits for `100 Continue`, and answers it when `service` answers before it reads the body. The second is the
+/// server's service: it answers the other requests, and finishes those the first let through. `service` is actix-web's
+/// application with actix-http's configuration, as `actix_service::map_config` makes it, and `B` the body of its
+/// answers; the crate's documentation shows the whole server.
+pub fn continue_on_read<S, B>(service: S) -> (Expect<S, B>, Continued<S>)
+where
+    S: ServiceFactory<actix_http::Request, Config = ()>,
+{
+    let shared = Rc::new(Shared {
+        factory: service,
+        made: tokio::sync::OnceCell::new(),
+    });
+    (
+        Expect {
+            shared: shared.clone(),
+            body: PhantomData,
+        },
+        Continued { shared },
+    )
+}
+
+/// The factory the expect service and the service share, and the service it made for both.
+struct Shared<S: ServiceFactory<actix_http::Request>> {
+    factory: S,
+    made: tokio::sync::OnceCell<Rc<S::Service>>,
+}
+
+impl<S> Shared<S>
+where
+    S: ServiceFactory<actix_http::Request, Config = ()>,
+{
+    async fn service(&self) -> Result<Rc<S::Service>, S::InitError> {
+        self.made
+            .get_or_try_init(|| async { self.factory.new_service(()).await.map(Rc::new) })
+            .await
+            .cloned()
+    }
+}
+
+/// The expect service of [`continue_on_read`]: it starts each request that waits for `100 Continue`, which it lets
+/// through once the request's body is read, or answers when it is answered first.
+pub struct Expect<S: ServiceFactory<actix_http::Request>, B> {
+    shared: Rc<Shared<S>>,
+    body: PhantomData<fn() -> B>,
+}
+
+impl<S, B> ServiceFactory<actix_http::Request> for Expect<S, B>
+where
+    S: ServiceFactory<actix_http::Request, Config = ()> + 'static,
+    S::Service: 'static,
+    <S::Service as Service<actix_http::Request>>::Future: 'static,
+    S::Response: Into<actix_http::Response<B>> + 'static,
+    S::Error: Into<actix_http::Response<BoxBody>> + 'static,
+    B: MessageBody + 'static,
+{
+    type Response = actix_http::Request;
+    type Error = actix_http::Response<BoxBody>;
+    type Config = ();
+    type Service = Expecting<S::Service, B>;
+    type InitError = S::InitError;
+    type Future = Pin<Box<dyn Future<Output = Result<Self::Service, S::InitError>>>>;
+
+    fn new_service(&self, (): ()) -> Self::Future {
+        let shared = self.shared.clone();
+        Box::pin(async move {
+            Ok(Expecting {
+                service: shared.service().await?,
+                body: PhantomData,
+            })
+        })
+    }
+}
+
+/// The service [`Expect`] makes.
+pub struct Expecting<T, B> {
+    service: Rc<T>,
+    body: PhantomData<fn() -> B>,
+}
+
+impl<T, B> Service<actix_http::Request> for Expecting<T, B>
+where
+    T: Service<actix_http::Request> + 'static,
+    T::Future: 'static,
+    T::Response: Into<actix_http::Response<B>> + 'static,
+    T::Error: Into<actix_http::Response<BoxBody>> + 'static,
+    B: MessageBody + 'static,
+{
+    type Response = actix_http::Request;
+    type Error = actix_http::Response<BoxBody>;
+    type Future = Pin<Box<dyn Future<Output = Result<actix_http::Request, actix_http::Response<BoxBody>>>>>;
+
+    fn poll_ready(&self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        self.service.poll_ready(cx).map_err(Into::into)
+    }
+
+    fn call(&self, mut request: actix_http::Request) -> Self::Future {
+        let payload = request.take_payload();
+        if matches!(payload, actix_http::Payload::None) {
+            *request.payload() = payload;
+            return Box::pin(std::future::ready(Ok(request)));
+        }
+        let (asked, waits) = tokio::sync::oneshot::channel();
+        *request.payload() = actix_http::Payload::Stream {
+            payload: Box::pin(Asked {
+                payload,
+                asked: Some(asked),
+            }),
+        };
+        let answer: Answering<T> = Box::pin(self.service.call(request));
+        Box::pin(async move {
+            let answer = match select(answer, waits).await {
+                Either::Left((answer, _)) => answer,
+                // The body is read: the dispatcher sends `100 Continue`, and the service takes the request over.
+                Either::Right((Ok(()), answer)) => {
+                    let request = actix_http::Request::new();
+                    request.extensions_mut().insert(Started::<T>(answer));
+                    return Ok(request);
+                }
+                // The body was dropped unread.
+                Either::Right((Err(_), answer)) => answer.await,
+            };
+            Err(match answer {
+                Ok(response) => response.into().map_into_boxed_body(),
+                Err(error) => error.into(),
+            })
+        })
+    }
+}
+
+/// The answer a service gives a request.
+type Answering<T> = Pin<
+    Box<
+        dyn Future<
+            Output = Result<<T as Service<actix_http::Request>>::Response, <T as Service<actix_http::Request>>::Error>,
+        >,
+    >,
+>;
+
+/// The answer to a request [`Expecting`] let through, which [`Continuing`] awaits.
+struct Started<T: Service<actix_http::Request>>(Answering<T>);
+
+/// A request's body, which says when it is first read.
+struct Asked {
+    payload: actix_http::Payload,
+    asked: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
+impl Stream for Asked {
+    type Item = Result<Bytes, actix_http::error::PayloadError>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        if let Some(asked) = self.asked.take() {
+            let _ = asked.send(());
+        }
+        Pin::new(&mut self.payload).poll_next(cx)
+    }
+}
+
+/// The service of [`continue_on_read`]: it answers each request, and finishes those [`Expect`] let through.
+pub struct Continued<S: ServiceFactory<actix_http::Request>> {
+    shared: Rc<Shared<S>>,
+}
+
+impl<S> ServiceFactory<actix_http::Request> for Continued<S>
+where
+    S: ServiceFactory<actix_http::Request, Config = ()> + 'static,
+    S::Service: 'static,
+    <S::Service as Service<actix_http::Request>>::Future: 'static,
+{
+    type Response = S::Response;
+    type Error = S::Error;
+    type Config = ();
+    type Service = Continuing<S::Service>;
+    type InitError = S::InitError;
+    type Future = Pin<Box<dyn Future<Output = Result<Self::Service, S::InitError>>>>;
+
+    fn new_service(&self, (): ()) -> Self::Future {
+        let shared = self.shared.clone();
+        Box::pin(async move {
+            Ok(Continuing {
+                service: shared.service().await?,
+            })
+        })
+    }
+}
+
+/// The service [`Continued`] makes.
+pub struct Continuing<T> {
+    service: Rc<T>,
+}
+
+impl<T> Service<actix_http::Request> for Continuing<T>
+where
+    T: Service<actix_http::Request> + 'static,
+    T::Future: 'static,
+{
+    type Response = T::Response;
+    type Error = T::Error;
+    type Future = Either<T::Future, Answering<T>>;
+
+    fn poll_ready(&self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        self.service.poll_ready(cx)
+    }
+
+    fn call(&self, request: actix_http::Request) -> Self::Future {
+        let started = request.extensions_mut().remove::<Started<T>>();
+        match started {
+            Some(Started(answer)) => Either::Right(answer),
+            None => Either::Left(self.service.call(request)),
+        }
+    }
 }
 
 /// `request` with `body`, as the application takes it; `None` when a part of it does not convert.

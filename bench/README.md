@@ -16,4 +16,7 @@ page no longer answers as the driver expects: the driver reads each link's event
 does, and sends the events as `docs/ajax-protocol.md` says, so a change of what the page writes or of how its events go
 shows there first (#348).
 
+Before a release, `bench/run.sh regress` compares Bails' flows with those of the last release, `baseline.json`, and
+fails when one is worse by more than a quarter; `bench/run.sh baseline` writes them there (#844).
+
 The Rust side is a Cargo workspace of its own, outside Bails' workspace, so Bails' builds, tests and CI leave it out.
