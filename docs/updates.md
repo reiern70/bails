@@ -95,10 +95,6 @@ component's `renderHead` adds script to run after the update. That is what Bails
 
 Each has an issue, and a browser test in `morphing.rs` that shows it as it is today.
 
-- **An element that moves among its siblings** is taken out of the page and put back with `insertBefore`. The browser
-  then loads an `<iframe>` in it again, its scroll positions go back to the top, its CSS animations start again, and a
-  focused field in it fires `blur` and `focus`, as the client gives it back the focus and the caret. `moveBefore()`,
-  where the browser has it, keeps all of that: #855.
 - **Rows without ids** are matched by their place: when a row is inserted above the one the user types into, each row
   below becomes the next one, and the typed text stays at its place, in a field that now has another row's name. The
   rows of a `ListView` and a `RepeatingView` write no id: #857.

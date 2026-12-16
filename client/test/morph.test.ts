@@ -153,6 +153,52 @@ describe('morph', () => {
 		expect(log).toEqual(['removing #b in', 'added #d']);
 	});
 
+	describe('with moveBefore', () => {
+		const original = Object.getOwnPropertyDescriptor(Element.prototype, 'moveBefore');
+		let moves: string[];
+
+		beforeEach(() => {
+			moves = [];
+			Object.defineProperty(Element.prototype, 'moveBefore', {
+				configurable: true,
+				value(this: Element, node: Element, child: Node | null) {
+					if (node.id === 'refused') throw new DOMException('refused', 'HierarchyRequestError');
+					moves.push(node.id);
+					this.insertBefore(node, child);
+				}
+			});
+		});
+
+		afterEach(() => {
+			if (original) Object.defineProperty(Element.prototype, 'moveBefore', original);
+			else delete (Element.prototype as { moveBefore?: unknown }).moveBefore;
+		});
+
+		test('moves the children with ids with it', () => {
+			const { cx } = context();
+			document.body.innerHTML = '<ul id="l"><li id="a">a</li><li id="b">b</li><li id="c">c</li></ul>';
+			const list = document.getElementById('l')!;
+			const [a, b, c] = Array.from(list.children);
+
+			morph(list, parse('<ul id="l"><li id="c">c</li><li id="a">a</li><li id="b">b</li></ul>', 'l', document)!, cx);
+
+			expect(moves).toEqual(['c']);
+			expect(Array.from(list.children)).toEqual([c, a, b]);
+		});
+
+		test('inserts a child it refuses to move', () => {
+			const { cx } = context();
+			document.body.innerHTML = '<ul id="l"><li id="a">a</li><li id="refused">r</li></ul>';
+			const list = document.getElementById('l')!;
+			const [a, refused] = Array.from(list.children);
+
+			morph(list, parse('<ul id="l"><li id="refused">r</li><li id="a">a</li></ul>', 'l', document)!, cx);
+
+			expect(moves).toEqual([]);
+			expect(Array.from(list.children)).toEqual([refused, a]);
+		});
+	});
+
 	test('does not let a child that goes away stand in the way of those after it', () => {
 		const { cx } = context();
 		document.body.innerHTML = '<div id="d"><p id="gone">x</p><span>keep</span></div>';
