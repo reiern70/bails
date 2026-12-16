@@ -24,6 +24,7 @@ tower-service.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+actix-service.workspace = true
 actix-web = { workspace = true, features = ["compress-gzip", "macros"] }
 flate2.workspace = true
 form_urlencoded.workspace = true

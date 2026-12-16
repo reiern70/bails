@@ -1,16 +1,21 @@
 //! Uploads on a real socket (#178): a request the application refuses before it reads its body is refused, and one it
-//! takes is read. actix-web sends `100 Continue` itself before the application sees the request, so a client that waits
-//! for it sends the body of a request that is then refused unread (#746).
+//! takes is read. actix-web's `HttpServer` sends `100 Continue` itself before the application sees the request, so a
+//! client that waits for it sends the body of a request that is then refused unread; a server built with actix-http and
+//! `bails_actix::continue_on_read` sends it only once the application reads the body, so that client never sends it
+//! (#746).
 
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use actix_http::HttpService;
+use actix_service::map_config;
+use actix_web::dev::{AppConfig, Extensions, Server};
 use bails::{Answer, App, Callers, Resource, ResourceBody, ResourceContext, Result};
-use http::Method;
+use http::{Method, Request};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
-use crate::browser::serve;
+use crate::browser::{Browser, serve};
 
 /// Takes 16 bytes at most, from anyone, as they come.
 struct Hook;
@@ -43,12 +48,46 @@ impl Resource for Upload {
     }
 }
 
-fn serve_uploads() -> SocketAddr {
-    let app = App::builder()
+fn uploads() -> App {
+    App::builder()
         .mount_resource::<Hook>("/hook")
         .mount_resource::<Upload>("/upload")
-        .build();
+        .build()
+}
+
+/// Serves the uploads with actix-web's `HttpServer`.
+fn serve_uploads() -> SocketAddr {
+    let app = uploads();
     let (address, _server) = serve!(move || actix_web::App::new().default_service(bails_actix::service(app.clone())));
+    address
+}
+
+/// Serves the uploads, beside a route of actix-web's that counts the bytes of its body, with a server built by hand,
+/// which sends `100 Continue` only once the body is read, with one worker.
+fn serve_continued_uploads() -> SocketAddr {
+    let app = uploads();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = Server::build()
+        .workers(1)
+        .listen("bails", listener, move || {
+            let site = actix_web::App::new()
+                .route(
+                    "/count",
+                    actix_web::web::post()
+                        .to(|body: actix_web::web::Bytes| async move { format!("{} bytes", body.len()) }),
+                )
+                .default_service(bails_actix::service(app.clone()));
+            let (expect, service) = bails_actix::continue_on_read(map_config(site, |_| AppConfig::default()));
+            HttpService::build()
+                .on_connect_ext(|io: &TcpStream, data: &mut Extensions| bails_actix::on_connect(io, data))
+                .expect(expect)
+                .finish(service)
+                .tcp()
+        })
+        .unwrap()
+        .run();
+    actix_web::rt::spawn(server);
     address
 }
 
@@ -98,23 +137,22 @@ async fn expect_continue(address: SocketAddr, path: &str, length: usize) -> Stri
     String::from_utf8_lossy(&answered).into_owned()
 }
 
-/// The final answer in `answered`, past a `100 Continue` that actix-web sends before the application sees the
-/// request (#746).
-fn final_answer(answered: &str) -> &str {
-    answered
-        .strip_prefix("HTTP/1.1 100 Continue\r\n\r\n")
-        .unwrap_or(answered)
-}
-
 #[actix_web::test]
 async fn a_body_the_application_refuses_unread_is_refused() {
     let address = serve_uploads();
 
+    // `HttpServer` sends `100 Continue` before the application sees the request.
     let too_large = expect_continue(address, "/hook", 1_000_000).await;
-    assert!(final_answer(&too_large).starts_with("HTTP/1.1 413 "), "{too_large}");
+    assert!(
+        too_large.starts_with("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 413 "),
+        "{too_large}"
+    );
 
     let no_token = expect_continue(address, "/upload", 10).await;
-    assert!(final_answer(&no_token).starts_with("HTTP/1.1 403 "), "{no_token}");
+    assert!(
+        no_token.starts_with("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 403 "),
+        "{no_token}"
+    );
 
     // A body the resource takes is asked for, and read.
     let taken = expect_continue(address, "/hook", 10).await;
@@ -123,4 +161,38 @@ async fn a_body_the_application_refuses_unread_is_refused() {
         "{taken}"
     );
     assert!(taken.ends_with("10 bytes"), "{taken}");
+}
+
+#[actix_web::test]
+async fn a_server_built_with_continue_on_read_never_asks_for_a_body_it_refuses() {
+    let address = serve_continued_uploads();
+
+    let too_large = expect_continue(address, "/hook", 1_000_000).await;
+    assert!(too_large.starts_with("HTTP/1.1 413 "), "{too_large}");
+    assert!(!too_large.contains("100 Continue"), "{too_large}");
+
+    let no_token = expect_continue(address, "/upload", 10).await;
+    assert!(no_token.starts_with("HTTP/1.1 403 "), "{no_token}");
+    assert!(!no_token.contains("100 Continue"), "{no_token}");
+
+    // A body the resource takes is asked for, and read.
+    let taken = expect_continue(address, "/hook", 10).await;
+    assert!(
+        taken.starts_with("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 "),
+        "{taken}"
+    );
+    assert!(taken.ends_with("10 bytes"), "{taken}");
+
+    // So is one that a route of actix-web's takes.
+    let counted = expect_continue(address, "/count", 10).await;
+    assert!(
+        counted.starts_with("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 "),
+        "{counted}"
+    );
+    assert!(counted.ends_with("10 bytes"), "{counted}");
+
+    // A request that does not wait for `100 Continue` is answered as any other.
+    let mut browser = Browser::new(address).await;
+    let sent = browser.send(Request::post("/hook"), vec![b'x'; 10]).await;
+    assert_eq!(sent.text(), "10 bytes");
 }
