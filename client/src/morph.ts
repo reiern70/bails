@@ -16,6 +16,9 @@ export interface MorphContext {
 
 	/** Whether a form control keeps the value the user gave it, instead of the update's. */
 	keeps(control: Element): boolean;
+
+	/** A form control matched by its place, not by an id, got another `name` (#857). */
+	renamed(control: Element): void;
 }
 
 const ELEMENT_NODE = 1;
@@ -58,7 +61,7 @@ export function parse(html: string, id: string, document: Document): Element | n
  * @param cx the client
  */
 export function morph(target: Element, next: Element, cx: MorphContext): void {
-	morphNode(target, next, cx);
+	morphNode(target, next, cx, false);
 }
 
 /**
@@ -109,7 +112,7 @@ function morphOpen(element: Element, next: Element): void {
 	}
 }
 
-function morphNode(from: ChildNode, to: ChildNode, cx: MorphContext): void {
+function morphNode(from: ChildNode, to: ChildNode, cx: MorphContext, byPlace: boolean): void {
 	if (from.nodeType !== to.nodeType) {
 		replace(from, to, cx);
 		return;
@@ -134,10 +137,17 @@ function morphNode(from: ChildNode, to: ChildNode, cx: MorphContext): void {
 		}
 		return;
 	}
-	morphElement(element, next, cx);
+	morphElement(element, next, cx, byPlace);
 }
 
-function morphElement(from: Element, to: Element, cx: MorphContext): void {
+function morphElement(from: Element, to: Element, cx: MorphContext, byPlace: boolean): void {
+	if (isControl(from) && from.getAttribute('name') !== to.getAttribute('name')) {
+		// What the user gave another field is never sent under this one's name (#857).
+		if (byPlace) {
+			cx.renamed(from);
+		}
+		cx = { ...cx, keeps: () => false };
+	}
 	const openable = isOpenable(from);
 	syncAttributes(from, to, openable);
 	if (openable) {
@@ -285,7 +295,7 @@ function morphChildren(from: Element, to: Element, cx: MorphContext): void {
 			} else {
 				from.insertBefore(match, cursor);
 			}
-			morphNode(match, next, cx);
+			morphNode(match, next, cx, !hasId(next));
 		}
 		next = following;
 	}
@@ -295,6 +305,10 @@ function morphChildren(from: Element, to: Element, cx: MorphContext): void {
 		cursor = cursor.nextSibling;
 		remove(gone, cx);
 	}
+}
+
+function isControl(element: Element): boolean {
+	return element.namespaceURI === HTML_NAMESPACE && ['input', 'select', 'textarea'].includes(element.localName);
 }
 
 function hasId(node: Node): boolean {

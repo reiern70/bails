@@ -405,6 +405,7 @@ where
 /// come and go. Keys must therefore show as path segments: numbers, or ids of letters, digits, `_` and `-`.
 ///
 /// The list itself writes no element, only its rows: to update a list by Ajax (#10), update a [`Container`] around it.
+/// Each row's element writes its markup id, `bails-rows:42`, so an update keeps what the user typed with its row (#857).
 pub struct ListView<S, K, R> {
     keys: Box<dyn Model<S, Value = Vec<K>>>,
     row: R,
@@ -477,7 +478,8 @@ where
 ///
 /// Each child comes under a key of its own, which is the segment of its path: the child `edit` of the view `details`
 /// is `details:edit`, and events and Ajax updates find it by that path, as they find a list's rows. The children
-/// render in the order they were added, each into the view's element as the template wrote it, with its own id.
+/// render in the order they were added, each into the view's element as the template wrote it, with its own id, and
+/// each element writes its markup id, `bails-details:edit` (#857).
 ///
 /// The element holds no `bails:id`s of its own: a child that needs inner components is a panel, whose template brings
 /// them, and a view at an element with nested ids does not compile. Like a [`ListView`], the view writes no element of

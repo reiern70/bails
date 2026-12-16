@@ -150,8 +150,8 @@ fn labels_and_list_rows_bind_through_lenses() {
     assert_eq!(
         html,
         "<h1>Ana</h1><p></p><ul>\
-         <li><span id=\"bails-lines:7:product\">Pears</span> × <span>2</span></li>\
-         <li><span id=\"bails-lines:3:product\">Plums</span> × <span>5</span></li></ul>"
+         <li id=\"bails-lines:7\"><span id=\"bails-lines:7:product\">Pears</span> × <span>2</span></li>\
+         <li id=\"bails-lines:3\"><span id=\"bails-lines:3:product\">Plums</span> × <span>5</span></li></ul>"
     );
 }
 

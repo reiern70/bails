@@ -432,6 +432,8 @@ export class Client {
 	readonly #held = new Map<string, { request: Request; timer: ReturnType<typeof setTimeout> }>();
 	/** When each form control was last changed by the user, by the count of changes. */
 	readonly #edits = new WeakMap<Element, number>();
+	/** The ids of the updates whose control matched by place and renamed was warned of (#857). */
+	readonly #renamedWarned = new Set<string>();
 	#editCount = 0;
 	/** The connection for what the server pushes (#13). */
 	readonly #push: PushConnection | null;
@@ -2140,13 +2142,26 @@ export class Client {
 		morph(target, next, {
 			removing: (element) => this.#publish(Topic.DOM_NODE_REMOVING, element),
 			added: (element) => added.push(element),
-			keeps: (control) => this.#keeps(control, since, submitted)
+			keeps: (control) => this.#keeps(control, since, submitted),
+			renamed: (control) => this.#renamed(update.id, next, control)
 		});
 		for (const element of added) {
 			if (element.isConnected) {
 				this.#publish(Topic.DOM_NODE_ADDED, element);
 			}
 		}
+	}
+
+	/**
+	 * Warns in development mode, whose markup carries `bails:path`, once per update's id, of a control matched by its
+	 * place whose `name` changed: the rows around it need ids (#857).
+	 */
+	#renamed(id: string, next: Element, control: Element): void {
+		if (!next.hasAttribute('bails:path') || this.#renamedWarned.has(id)) {
+			return;
+		}
+		this.#renamedWarned.add(id);
+		console.warn(`Bails: an update of #${id} matched by its place a field whose name changed, from "${control.getAttribute('name') ?? ''}"; give the rows around it ids`);
 	}
 
 	/** Puts the element of an update that the page lacks where the update says, if it says (#409). */

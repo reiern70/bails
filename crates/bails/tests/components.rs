@@ -252,7 +252,9 @@ fn list_rows_take_their_keys_as_ids() {
 
     for key in ["apple", "pear", "fig"] {
         assert!(
-            html.contains(&format!(r#"bails:id="people" bails:path="people:{key}""#)),
+            html.contains(&format!(
+                r#"bails:id="people" id="bails-people:{key}" bails:path="people:{key}""#
+            )),
             "{html}"
         );
         assert!(
@@ -264,6 +266,19 @@ fn list_rows_take_their_keys_as_ids() {
         !html.contains("bails-footer"),
         "an invisible container without a placeholder leaves no trace: {html}"
     );
+}
+
+#[test]
+fn list_rows_write_their_markup_ids_whose_last_segment_is_the_key() {
+    let html = render(&list_page(), &shop(), Mode::Production);
+
+    for key in ["apple", "pear", "fig"] {
+        assert_eq!(
+            html.matches(&format!(r#"id="bails-people:{key}""#)).count(),
+            1,
+            "{html}"
+        );
+    }
 }
 
 #[test]
