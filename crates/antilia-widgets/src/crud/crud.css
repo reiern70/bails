@@ -96,3 +96,40 @@
 	margin-right: 0.5em;
 	white-space: nowrap;
 }
+
+/* The tabs Table and Chart (#881), and the chart's form. */
+
+.antilia-crud-views {
+	display: flex;
+	gap: 0.25em;
+	margin-bottom: 0.75em;
+	border-bottom: 1px solid var(--antilia-theme-border, ButtonBorder);
+}
+
+.antilia-crud-view {
+	padding: 0.35em 0.9em;
+	border: 1px solid transparent;
+	border-bottom: none;
+	border-radius: var(--antilia-look-radius, 0.3em) var(--antilia-look-radius, 0.3em) 0 0;
+	color: var(--antilia-theme-text, LinkText);
+	text-decoration: none;
+}
+
+.antilia-crud-view--selected {
+	border-color: var(--antilia-theme-border, ButtonBorder);
+	background: var(--antilia-theme-surface, Canvas);
+	font-weight: 600;
+}
+
+.antilia-crud-chart-form {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	gap: 0.75em;
+	margin-bottom: 0.75em;
+}
+
+.antilia-crud-chart-more {
+	font-size: 0.9em;
+	opacity: 0.8;
+}

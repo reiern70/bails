@@ -93,6 +93,7 @@
 
 mod crud;
 pub mod filter;
+pub mod group;
 mod in_request;
 mod master;
 mod memory;
@@ -106,6 +107,7 @@ use crate::{Keyed, PageContext, Result};
 
 pub use crud::{CrudProvider, IdOf, Identifiable, Reference, Saved, Versioned, Written};
 pub use filter::{Criterion, Filters, Searched};
+pub use group::{GroupedProvider, Grouping, Groups, Measure, Period};
 pub use in_request::InRequest;
 pub use master::Master;
 pub use memory::{MemoryCrud, MemoryCrudBuilder};
