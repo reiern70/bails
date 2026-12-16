@@ -1169,6 +1169,44 @@ describe('typed input', () => {
 		expect([input.selectionStart, input.selectionEnd]).toEqual([3, 3]);
 	});
 
+	test('the answer of a form sent with Enter clears the focused field it took the text of, the caret within (#859)', async () => {
+		page('<form id="bails-f" data-bails-on-submit="/p?e=f.submit"><input name="message" value=""><button>Send</button></form>');
+		const input = document.querySelector('input')!;
+		input.focus();
+		input.value = 'hello';
+		input.setSelectionRange(5, 5);
+		document.querySelector('form')!.requestSubmit();
+		expect(new URLSearchParams(server.requests[0].init.body as string).get('message')).toBe('hello');
+
+		server.requests[0].answer(
+			json({ v: 1, updates: [{ id: 'bails-f', html: '<form id="bails-f"><input name="message" value="hi"><button>Send</button></form>' }] })
+		);
+		await settle();
+
+		expect(input.value).toBe('hi');
+		expect(document.activeElement).toBe(input);
+		expect([input.selectionStart, input.selectionEnd]).toEqual([2, 2]);
+	});
+
+	test('a focused field keeps what the user typed after its own request went, or against another element\'s answer (#859)', async () => {
+		const form = '<form id="bails-f" data-bails-on-submit="/p?e=f.submit"><input name="message" value=""><button>Send</button></form>';
+		page('<span id="bails-go" data-bails-on-click="/p?e=go.click"></span>' + form);
+		const input = document.querySelector('input')!;
+		input.focus();
+		input.value = 'hello';
+		document.querySelector('form')!.requestSubmit();
+		type('input', 'hello there');
+
+		server.requests[0].answer(json({ v: 1, updates: [{ id: 'bails-f', html: form }] }));
+		await settle();
+		expect(input.value).toBe('hello there');
+
+		click('#bails-go');
+		server.requests[1].answer(json({ v: 1, updates: [{ id: 'bails-f', html: form }] }));
+		await settle();
+		expect(input.value).toBe('hello there');
+	});
+
 	test('a control the user changed while the request was on its way keeps the change', async () => {
 		page('<form id="bails-f"><input type="checkbox" name="news" data-bails-on-change="/p?e=f:news.change"><span id="bails-n">0</span></form>');
 		const box = document.querySelector('input')!;
