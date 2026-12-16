@@ -5,7 +5,9 @@
 //! An order names a user and a product, and a product the warehouse it is stored in, as a [`Pick`]: the key and the
 //! name it had when it was chosen, which the row keeps, as an order keeps what was ordered.
 
-use bails::data::{CrudProvider, DataProvider, IdOf, Identifiable, Query, Reference, Saved, Versioned, Written};
+use bails::data::{
+    CrudProvider, DataProvider, Filters, IdOf, Identifiable, Query, Reference, Saved, Versioned, Written,
+};
 use bails::{Error, ErrorKind, Keyed, PageContext, Result};
 use bails_sqlx::Sqlite;
 use bails_sqlx::records::{SqlCrud, Table, TableRecord, Values};
@@ -246,16 +248,16 @@ impl<R> Copy for BesideProducts<R> {}
 impl<R> DataProvider for BesideProducts<R>
 where
     R: Send + Sync + 'static,
-    SqlCrud<Sqlite, R>: CrudProvider<Row = R, Filter = String>,
+    SqlCrud<Sqlite, R>: CrudProvider<Row = R, Filter = Filters>,
 {
     type Row = R;
-    type Filter = String;
+    type Filter = Filters;
 
-    async fn count(&self, filter: &String, cx: &PageContext<'_>) -> Result<u64> {
+    async fn count(&self, filter: &Filters, cx: &PageContext<'_>) -> Result<u64> {
         self.of(cx)?.count(filter, cx).await
     }
 
-    async fn rows(&self, query: &Query<'_, String>, cx: &PageContext<'_>) -> Result<Vec<R>> {
+    async fn rows(&self, query: &Query<'_, Filters>, cx: &PageContext<'_>) -> Result<Vec<R>> {
         self.of(cx)?.rows(query, cx).await
     }
 
@@ -267,7 +269,7 @@ where
 impl<R> CrudProvider for BesideProducts<R>
 where
     R: Send + Sync + 'static,
-    SqlCrud<Sqlite, R>: CrudProvider<Row = R, Filter = String>,
+    SqlCrud<Sqlite, R>: CrudProvider<Row = R, Filter = Filters>,
 {
     async fn find(&self, id: &IdOf<Self>, cx: &PageContext<'_>) -> Result<Option<Versioned<R>>> {
         self.of(cx)?.find(id, cx).await
