@@ -28,8 +28,8 @@ use super::updates::{Rendering, Wanted};
 use super::{Exchange, Inner, compressed_json, html_response, security};
 use crate::access::{Access, AccessContext, Requested, Target};
 use crate::ajax::{
-    AWAY_META, AjaxResponse, BASE_META, CALLS_META, Call, DebugSizes, LINK_KEY_SEPARATOR, PAGE_META, STATE_FIELD,
-    TAB_STATE_META, TOKEN_FIELD, VALIDATE_EVENT, VEIL_META, Veil, client_url,
+    AWAY_META, AjaxResponse, BASE_META, CALLS_META, Call, DebugSizes, LINK_KEY_SEPARATOR, PAGE_META, REPLACE_META,
+    STATE_FIELD, TAB_STATE_META, TOKEN_FIELD, VALIDATE_EVENT, VEIL_META, Veil, client_url,
 };
 use crate::component::shown;
 use crate::form::{Feedback, FormPart, Level, Message};
@@ -1787,6 +1787,7 @@ async fn render<P: DataPage>(
             tab.as_ref().map(|(page, away)| (page.as_str(), away.as_str())),
             app.state_per_tab,
             veil.as_deref(),
+            app.replace_updates,
         ),
         (&head, debug.as_deref()),
         exchange.nonce(),
@@ -1847,7 +1848,7 @@ fn debug_sizes(exchange: &Exchange, size: usize, version: u32) -> DebugSizes {
 /// Puts the page's state token, with its render's id (#176), the session's request token, the path of its WebSocket when the application takes
 /// them (#14), its push mark when it subscribes to topics (#139), the session's idle timeout when the application has a
 /// page for the sessions that end on their own (#577), the calls the page makes once loaded (#63), its public
-/// id and where a second tab that shows it goes (#180), whether its events bring the tab's id (#576), its veil (#462), the
+/// id and where a second tab that shows it goes (#180), whether its events bring the tab's id (#576), its veil (#462), whether its updates replace (#852), the
 /// JavaScript client's `<script>`, and the `head` items of the application (#182) and of its components (#60) with the
 /// markup of its templates' `<bails:head>`s (#36), written, into the page's `<head>`: before `</head>`; without one,
 /// after the doctype, where the browser puts them into the head it makes. The items moved to the end of the `<body>`
@@ -1863,7 +1864,7 @@ fn with_meta(
     mark: Option<&str>,
     (expiry, warning): (Option<&str>, Option<&str>),
     calls: &[Call],
-    (tab, per_tab, veil): (Option<(&str, &str)>, bool, Option<&str>),
+    (tab, per_tab, veil, replace): (Option<(&str, &str)>, bool, Option<&str>, bool),
     (head, debug): (&WrittenHead, Option<&str>),
     nonce: Option<&str>,
     base: Option<&BasePath>,
@@ -1883,6 +1884,7 @@ fn with_meta(
         (AWAY_META, tab.map(|(_, away)| away)),
         (TAB_STATE_META, per_tab.then_some("1")),
         (VEIL_META, veil),
+        (REPLACE_META, replace.then_some("1")),
     ];
     for (name, content) in metas {
         let Some(content) = content else {
@@ -2359,7 +2361,7 @@ mod tests {
             None,
             (None, None),
             &[],
-            (None, false, None),
+            (None, false, None, false),
             (&WrittenHead::default(), None),
             None,
             None,
@@ -2385,7 +2387,7 @@ mod tests {
             Some("1f.2a.~mac"),
             (None, None),
             &[],
-            (None, false, None),
+            (None, false, None, false),
             (&WrittenHead::default(), None),
             None,
             None,
@@ -2423,7 +2425,7 @@ mod tests {
             None,
             (None, None),
             &calls,
-            (None, false, None),
+            (None, false, None, false),
             (&WrittenHead::default(), None),
             None,
             None,
@@ -2455,7 +2457,7 @@ mod tests {
             None,
             (None, None),
             &[],
-            (None, false, None),
+            (None, false, None, false),
             (&head, None),
             None,
             None,
@@ -2491,7 +2493,7 @@ mod tests {
                 None,
                 (None, None),
                 &[],
-                (None, false, None),
+                (None, false, None, false),
                 (&head, None),
                 None,
                 None,
@@ -2510,7 +2512,7 @@ mod tests {
                 None,
                 (None, None),
                 &[],
-                (None, false, None),
+                (None, false, None, false),
                 (&head, None),
                 None,
                 None,
@@ -2560,7 +2562,7 @@ mod tests {
                 None,
                 (None, None),
                 &[],
-                (None, false, None),
+                (None, false, None, false),
                 (&head, None),
                 None,
                 None,
@@ -2576,7 +2578,7 @@ mod tests {
                     None,
                     (None, None),
                     &[],
-                    (None, false, None),
+                    (None, false, None, false),
                     (&head, None),
                     None,
                     None,
@@ -2598,7 +2600,7 @@ mod tests {
                 None,
                 (None, None),
                 &[],
-                (None, false, None),
+                (None, false, None, false),
                 (&WrittenHead::default(), None),
                 None,
                 None,
@@ -2617,13 +2619,33 @@ mod tests {
                 None,
                 (None, None),
                 &[],
-                (None, false, None),
+                (None, false, None, false),
                 (&WrittenHead::default(), None),
                 None,
                 None,
             ),
             format!(
                 "<meta name=\"bails-state\" content=\"1\"><meta name=\"bails-token\" content=\"t\">{}<p>x</p>",
+                script()
+            )
+        );
+        assert_eq!(
+            with_meta(
+                "<p>x</p>".to_owned(),
+                "1",
+                "t",
+                None,
+                None,
+                (None, None),
+                &[],
+                (None, false, None, true),
+                (&WrittenHead::default(), None),
+                None,
+                None,
+            ),
+            format!(
+                "<meta name=\"bails-state\" content=\"1\"><meta name=\"bails-token\" content=\"t\"><meta \
+                 name=\"bails-replace\" content=\"1\">{}<p>x</p>",
                 script()
             )
         );

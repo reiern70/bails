@@ -954,6 +954,24 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         Decorated::new(self).local_veil()
     }
 
+    /// Has an Ajax update replace the component's element whole, `true`, as Wicket does, or morph it, `false`, whatever
+    /// the application's default, [`AppBuilder::replace_updates`](crate::AppBuilder::replace_updates), says (#852). A
+    /// replaced element loses what the user typed into it and what the page's scripts changed in it, the widgets in it
+    /// start again, and the focus returns to the element with the id of the one that had it. Its element gets
+    /// [`REPLACE_ATTRIBUTE`](crate::ajax::REPLACE_ATTRIBUTE): markup a script or a library changes, or whose structure
+    /// changes whole on each update, is better replaced.
+    ///
+    /// ```
+    /// # use bails::{ComponentExt, Container, Decorated};
+    /// let chart: Decorated<(), Container<()>> = Container::empty().with_markup_id().replaced_on_update(true);
+    /// ```
+    fn replaced_on_update(self, on: bool) -> Decorated<S, Self>
+    where
+        S: 'static,
+    {
+        Decorated::new(self).replaced_on_update(on)
+    }
+
     /// Sends the field's input by Ajax as `filter` says, which the field takes before `handler` runs, as Advanced
     /// Widgets' `FilterBehavior` (#784): once the user paused, without the page's veil, veiling the elements
     /// `filter` names while the field stays usable. `handler` [adds](EventContext::add) what the filter fills. As
@@ -1628,6 +1646,17 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
     {
         self.with_markup_id()
             .set_attribute(crate::ajax::LOCAL_VEIL_ATTRIBUTE, crate::Constant(String::new()))
+    }
+
+    /// Has an Ajax update replace the element whole or morph it: see [`ComponentExt::replaced_on_update`].
+    pub fn replaced_on_update(self, on: bool) -> Self
+    where
+        S: 'static,
+    {
+        self.set_attribute(
+            crate::ajax::REPLACE_ATTRIBUTE,
+            crate::Constant(if on { "1" } else { "0" }),
+        )
     }
 
     /// Sends the field's input as `filter` says, which the field takes before `handler` runs: see

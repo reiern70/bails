@@ -205,6 +205,15 @@ export const PAGE_SUBMIT_ATTRIBUTE = 'data-bails-page-submit';
 /** The attribute of an element whose content a component draws itself: `data-bails-widget="<version>"`. */
 export const WIDGET_ATTRIBUTE = 'data-bails-widget';
 
+/**
+ * The attribute of an element that an update replaces whole, `1`, or morphs, `0`, whatever the page's
+ * {@link REPLACE_META} says (#852).
+ */
+export const REPLACE_ATTRIBUTE = 'data-bails-replace';
+
+/** The meta element, with the content `1`, of a page whose updates replace their elements whole (#852). */
+export const REPLACE_META = 'bails-replace';
+
 /** The attribute of the page's head items (#60, #182), with each item's key: `data-bails-head="<key>"`. */
 export const HEAD_ATTRIBUTE = 'data-bails-head';
 

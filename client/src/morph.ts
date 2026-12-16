@@ -1,10 +1,11 @@
 /*
  * Morphing: an element of the page becomes the HTML of an update while keeping the nodes that stay, so the focus, the
  * caret and what the user typed survive. Children are matched by their id, and otherwise by their place and tag. An
- * element with data-bails-widget is left alone while its version stays the same, and replaced whole when it changes.
+ * element with data-bails-widget is left alone while its version stays the same, and replaced whole when it changes;
+ * one with data-bails-replace="1" is replaced whole (#852).
  */
 
-import { WIDGET_ATTRIBUTE } from './protocol.ts';
+import { REPLACE_ATTRIBUTE, WIDGET_ATTRIBUTE } from './protocol.ts';
 
 /** What a morph tells the client, and what it asks it. */
 export interface MorphContext {
@@ -54,14 +55,31 @@ export function parse(html: string, id: string, document: Document): Element | n
 }
 
 /**
- * Makes an element of the page into another one, which is taken from where it is.
+ * Whether an update replaces its element whole instead of morphing it (#852): as the update's element says with
+ * data-bails-replace, `1` or `0`, else as the page does.
+ *
+ * @param next the update's element
+ * @param byDefault whether the page's updates replace
+ */
+export function replaces(next: Element, byDefault: boolean): boolean {
+	const value = next.getAttribute(REPLACE_ATTRIBUTE);
+	return value === '1' || (value !== '0' && byDefault);
+}
+
+/**
+ * Makes an element of the page into another one, which is taken from where it is: morphed, or replaced whole.
  *
  * @param target the element of the page
  * @param next what it becomes
  * @param cx the client
+ * @param whole whether `next` takes the place of `target` whole (#852)
  */
-export function morph(target: Element, next: Element, cx: MorphContext): void {
-	morphNode(target, next, cx, false);
+export function morph(target: Element, next: Element, cx: MorphContext, whole = false): void {
+	if (whole) {
+		replace(target, next, cx);
+	} else {
+		morphNode(target, next, cx, false);
+	}
 }
 
 /**
@@ -125,7 +143,7 @@ function morphNode(from: ChildNode, to: ChildNode, cx: MorphContext, byPlace: bo
 	}
 	const element = from as Element;
 	const next = to as Element;
-	if (!sameTag(element, next)) {
+	if (!sameTag(element, next) || next.getAttribute(REPLACE_ATTRIBUTE) === '1') {
 		replace(element, next, cx);
 		return;
 	}
@@ -293,7 +311,7 @@ function morphChildren(from: Element, to: Element, cx: MorphContext): void {
 			if (match === cursor) {
 				cursor = cursor.nextSibling;
 			} else {
-				from.insertBefore(match, cursor);
+				move(from, match, cursor);
 			}
 			morphNode(match, next, cx, !hasId(next));
 		}
@@ -309,6 +327,22 @@ function morphChildren(from: Element, to: Element, cx: MorphContext): void {
 
 function isControl(element: Element): boolean {
 	return element.namespaceURI === HTML_NAMESPACE && ['input', 'select', 'textarea'].includes(element.localName);
+}
+
+type Mover = { moveBefore?(node: Node, child: Node | null): void };
+
+/** Moves `node` before `child` with `moveBefore`, which keeps its frames, scroll, focus and animations, where it can. */
+function move(parent: Node, node: ChildNode, child: Node | null): void {
+	const mover = parent as Node & Mover;
+	if (typeof mover.moveBefore === 'function') {
+		try {
+			mover.moveBefore(node, child);
+			return;
+		} catch {
+			// moveBefore refuses some moves (a node from another document, or across a shadow root): insert it then.
+		}
+	}
+	parent.insertBefore(node, child);
 }
 
 function hasId(node: Node): boolean {

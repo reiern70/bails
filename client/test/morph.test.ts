@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
-import { morph, parse, remember, type MorphContext } from '../src/morph.ts';
+import { morph, parse, remember, replaces, type MorphContext } from '../src/morph.ts';
 
 /** A morph context that records what it is told, and keeps the controls in `kept`. */
 function context(kept: Element[] = []) {
@@ -152,6 +152,52 @@ describe('morph', () => {
 		expect(a.textContent).toBe('a!');
 		expect(b.isConnected).toBe(false);
 		expect(log).toEqual(['removing #b in', 'added #d']);
+	});
+
+	describe('with moveBefore', () => {
+		const original = Object.getOwnPropertyDescriptor(Element.prototype, 'moveBefore');
+		let moves: string[];
+
+		beforeEach(() => {
+			moves = [];
+			Object.defineProperty(Element.prototype, 'moveBefore', {
+				configurable: true,
+				value(this: Element, node: Element, child: Node | null) {
+					if (node.id === 'refused') throw new DOMException('refused', 'HierarchyRequestError');
+					moves.push(node.id);
+					this.insertBefore(node, child);
+				}
+			});
+		});
+
+		afterEach(() => {
+			if (original) Object.defineProperty(Element.prototype, 'moveBefore', original);
+			else delete (Element.prototype as { moveBefore?: unknown }).moveBefore;
+		});
+
+		test('moves the children with ids with it', () => {
+			const { cx } = context();
+			document.body.innerHTML = '<ul id="l"><li id="a">a</li><li id="b">b</li><li id="c">c</li></ul>';
+			const list = document.getElementById('l')!;
+			const [a, b, c] = Array.from(list.children);
+
+			morph(list, parse('<ul id="l"><li id="c">c</li><li id="a">a</li><li id="b">b</li></ul>', 'l', document)!, cx);
+
+			expect(moves).toEqual(['c']);
+			expect(Array.from(list.children)).toEqual([c, a, b]);
+		});
+
+		test('inserts a child it refuses to move', () => {
+			const { cx } = context();
+			document.body.innerHTML = '<ul id="l"><li id="a">a</li><li id="refused">r</li></ul>';
+			const list = document.getElementById('l')!;
+			const [a, refused] = Array.from(list.children);
+
+			morph(list, parse('<ul id="l"><li id="refused">r</li><li id="a">a</li></ul>', 'l', document)!, cx);
+
+			expect(moves).toEqual([]);
+			expect(Array.from(list.children)).toEqual([refused, a]);
+		});
 	});
 
 	test('does not let a child that goes away stand in the way of those after it', () => {
@@ -437,5 +483,41 @@ describe('form controls', () => {
 
 		expect(editor.textContent).toBe('typed');
 		expect(editor.className).toBe('x');
+	});
+});
+
+describe('replacing whole (#852)', () => {
+	test('an element is replaced whole when asked, and the page and the widgets in it hear of both', () => {
+		document.body.innerHTML = '<div id="d"><input id="i" value="typed"><table id="w" data-bails-widget="1"></table></div>';
+		const target = document.getElementById('d')!;
+		const { cx, log } = context();
+
+		morph(target, parse('<div id="d"><input id="i" value="x"><table id="w" data-bails-widget="1"></table></div>', 'd', document)!, cx, true);
+
+		expect(document.getElementById('d')).not.toBe(target);
+		expect((document.getElementById('i') as HTMLInputElement).value).toBe('x');
+		expect(log).toEqual(['removing #d in', 'added #d']);
+	});
+
+	test('a child that asks to be replaced is replaced whole inside a morph', () => {
+		document.body.innerHTML = '<div id="d"><p id="p" class="scripted">a</p><span id="s">b</span></div>';
+		const paragraph = document.getElementById('p');
+		const span = document.getElementById('s');
+		const { cx, log } = context();
+
+		morph(document.getElementById('d')!, parse('<div id="d"><p id="p" data-bails-replace="1">a</p><span id="s">c</span></div>', 'd', document)!, cx);
+
+		expect(document.getElementById('p')).not.toBe(paragraph);
+		expect(document.getElementById('p')!.className).toBe('');
+		expect(document.getElementById('s')).toBe(span);
+		expect(log).toEqual(['removing #p in', 'added #p']);
+	});
+
+	test('the element chooses, else the page', () => {
+		const element = (attribute: string) => parse(`<div id="d"${attribute}></div>`, 'd', document)!;
+		expect(replaces(element(''), false)).toBe(false);
+		expect(replaces(element(''), true)).toBe(true);
+		expect(replaces(element(' data-bails-replace="1"'), false)).toBe(true);
+		expect(replaces(element(' data-bails-replace="0"'), true)).toBe(false);
 	});
 });

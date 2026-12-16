@@ -89,6 +89,11 @@ pub const AWAY_META: &str = "bails-away";
 /// or `none`, as [`Veil`] says. A page without one veils after the client's `veilDelay`.
 pub const VEIL_META: &str = "bails-veil";
 
+/// The name of the `<meta>` element, with the content `1`, of a page whose Ajax updates replace their elements whole
+/// instead of morphing them (#852): [`AppBuilder::replace_updates`](crate::AppBuilder::replace_updates). An element's
+/// [`REPLACE_ATTRIBUTE`] chooses for itself.
+pub const REPLACE_META: &str = "bails-replace";
+
 /// The name of the `<meta>` element, with the content `1`, of a page whose events bring the browser tab's id (#576), in
 /// [`TAB_FIELD`]: the application keeps state [per tab](crate::AppBuilder::state_per_tab). Other pages have none.
 pub const TAB_STATE_META: &str = "bails-tab-state";
@@ -110,6 +115,11 @@ pub const PAGE_SUBMIT_ATTRIBUTE: &str = "data-bails-page-submit";
 /// `data-bails-widget="<version>"`. An update leaves the element alone while the version stays the same, and replaces it
 /// whole when the version changes; it never morphs it.
 pub const WIDGET_ATTRIBUTE: &str = "data-bails-widget";
+
+/// The attribute of an element that an Ajax update replaces whole, `1`, or morphs, `0`, whatever the page's
+/// [`REPLACE_META`] says (#852): [`ComponentExt::replaced_on_update`](crate::ComponentExt::replaced_on_update). A
+/// replaced element loses what the user typed into it and what a script changed in it; its focus comes back by its id.
+pub const REPLACE_ATTRIBUTE: &str = "data-bails-replace";
 
 /// The attribute of an element that names the Ajax call listeners of its calls (#152), separated by spaces:
 /// `data-bails-call-listeners="confirm-delete audit"`, written by

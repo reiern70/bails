@@ -4,7 +4,7 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use bails::state::{BackedVersion, Backing, BackingLimits, Found, Record, SessionId, Spending, StateKey};
+use bails::state::{BackedVersion, Backing, BackingLimits, Found, InstanceId, Record, SessionId, Spending, StateKey};
 use bails::{BoxFuture, Error};
 use bytes::Bytes;
 use sqlx::Pool;
@@ -291,6 +291,44 @@ impl<D: Dialect> DatabaseBacking<D> {
         Ok(found)
     }
 
+    /// Every version of `session` that did not expire, each page's in the order of the stamps of their writes (#578).
+    async fn pages_now(&self, session: &SessionId) -> bails::Result<Vec<Record>> {
+        let rows = D::Database::fetch_ints_bytes(
+            &self.pool,
+            &self.statements.session_pages,
+            vec![Value::Text(session.as_str().to_owned()), Value::Int(now_millis())],
+        )
+        .await
+        .map_err(|error| Error::internal("the database backing cannot read a session's pages", error))?;
+        let mut records = Vec::new();
+        let mut page: Option<(i64, Spending)> = None;
+        // The rows of a page come together, its spending first, then its versions by the stamps of their writes.
+        for ([instance, version, expires, stamp], bytes) in rows {
+            if version == SPENDING {
+                page = Some((instance, Spending::from_bytes(&bytes)?));
+                continue;
+            }
+            let Some((_, spending)) = page.as_ref().filter(|(of, _)| *of == instance) else {
+                continue;
+            };
+            records.push(Record {
+                key: StateKey {
+                    session: session.clone(),
+                    instance: InstanceId(u64::from_ne_bytes(instance.to_ne_bytes())),
+                    version: u32::try_from(version).unwrap_or_default(),
+                    tab: None,
+                },
+                state: Bytes::from(bytes),
+                expires: u64::try_from(expires).unwrap_or(0),
+                spending: Spending {
+                    stamp: u64::try_from(stamp).unwrap_or(0),
+                    ..spending.clone()
+                },
+            });
+        }
+        Ok(records)
+    }
+
     async fn clean_up_now(&self) -> Result<(), sqlx::Error> {
         let now = now_millis();
         loop {
@@ -358,6 +396,14 @@ impl<D: Dialect> Backing for DatabaseBacking<D> {
                 .map_err(|error| Error::internal("the database backing cannot delete what expired", error))
         })
     }
+
+    fn lists_pages(&self) -> bool {
+        true
+    }
+
+    fn pages<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, bails::Result<Vec<Record>>> {
+        Box::pin(self.pages_now(session))
+    }
 }
 
 #[derive(Debug)]
@@ -373,6 +419,7 @@ struct Statements {
     forget: String,
     read: String,
     remove_session: String,
+    session_pages: String,
     delete_expired: String,
 }
 
@@ -411,6 +458,11 @@ impl Statements {
                  AND (version = {SPENDING} OR version = ?) AND expires_at > ?"
             )),
             remove_session: numbered::<D>(&format!("DELETE FROM {table} WHERE session_id = ?")),
+            // A page's spending, of version -1, comes before its versions, and expires with the last of them.
+            session_pages: numbered::<D>(&format!(
+                "SELECT instance, version, expires_at, saved_at, state FROM {table} WHERE session_id = ? \
+                 AND expires_at > ? ORDER BY instance, version = {SPENDING} DESC, saved_at, version"
+            )),
             delete_expired: numbered::<D>(&D::delete_expired(table)),
         }
     }

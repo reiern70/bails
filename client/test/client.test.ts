@@ -1238,6 +1238,71 @@ describe('typed input', () => {
 	});
 });
 
+describe('replacing an element whole (#852)', () => {
+	const go = '<a id="go" data-bails-on-click="/p?e=go.click">go</a>';
+
+	/** Answers the first request with an update of `bails-box` to `html`. */
+	async function answer(html: string): Promise<void> {
+		click('#go');
+		server.requests[0].answer(json({ v: 1, updates: [{ id: 'bails-box', html }] }));
+		await settle();
+	}
+
+	test('an element that asks to be replaced loses what the user typed and what a script changed, and gets the focus back', async () => {
+		page(`<div id="bails-box"><input id="field" value="abc"></div>${go}`);
+		const box = document.getElementById('bails-box')!;
+		box.classList.add('scripted');
+		const input = document.getElementById('field') as HTMLInputElement;
+		input.focus();
+		input.value = 'typed';
+		input.setSelectionRange(1, 2);
+		const told: string[] = [];
+		client.api().onNodeAdded((element) => told.push(`added ${element.id} ${element.isConnected}`));
+		client.api().onNodeRemoving((element) => told.push(`removing ${element.id} ${element.isConnected}`));
+
+		await answer('<div id="bails-box" data-bails-replace="1"><input id="field" value="abc"></div>');
+
+		const now = document.getElementById('field') as HTMLInputElement;
+		expect(now).not.toBe(input);
+		expect(document.getElementById('bails-box')).not.toBe(box);
+		expect(document.getElementById('bails-box')!.className).toBe('');
+		expect(now.value).toBe('abc');
+		expect(document.activeElement).toBe(now);
+		expect([now.selectionStart, now.selectionEnd]).toEqual([1, 2]);
+		expect(told).toEqual(['removing bails-box true', 'added bails-box true']);
+	});
+
+	test('the page replaces every update when its meta says so, unless the element asks to be morphed', async () => {
+		page(`<div id="bails-box"><input id="field" value="abc"></div>${go}`);
+		const meta = document.createElement('meta');
+		meta.setAttribute('name', 'bails-replace');
+		meta.setAttribute('content', '1');
+		document.head.append(meta);
+		const input = document.getElementById('field') as HTMLInputElement;
+
+		await answer('<div id="bails-box"><input id="field" value="abc"></div>');
+		expect(document.getElementById('field')).not.toBe(input);
+
+		const replaced = document.getElementById('field');
+		server.requests.length = 0;
+		await answer('<div id="bails-box" data-bails-replace="0"><input id="field" value="abc"></div>');
+		expect(document.getElementById('field')).toBe(replaced);
+	});
+
+	test('the caret comes back only into a field of the same kind', async () => {
+		page(`<div id="bails-box"><input id="field" value="abc"></div>${go}`);
+		const input = document.getElementById('field') as HTMLInputElement;
+		input.focus();
+		input.setSelectionRange(1, 2);
+
+		await answer('<div id="bails-box" data-bails-replace="1"><textarea id="field">abcdef</textarea></div>');
+
+		const now = document.getElementById('field') as HTMLTextAreaElement;
+		expect(document.activeElement).toBe(now);
+		expect([now.selectionStart, now.selectionEnd]).not.toEqual([1, 2]);
+	});
+});
+
 describe('the calls of a page', () => {
 	afterEach(() => document.querySelector('meta[name="bails-calls"]')?.remove());
 

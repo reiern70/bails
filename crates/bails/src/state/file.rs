@@ -12,8 +12,8 @@ use bytes::Bytes;
 use sha2::{Digest, Sha256};
 
 use super::{
-    BackedVersion, Backing, BackingLimits, Found, InstanceId, Record, SessionId, Spending, StateKey, hex, now_millis,
-    random_bytes,
+    BackedVersion, Backing, BackingLimits, Found, InstanceId, Record, SessionId, Spending, StateKey, TabId, hex,
+    now_millis, random_bytes,
 };
 use crate::{BoxFuture, Error, Result};
 
@@ -422,6 +422,54 @@ impl FileBacking {
         Ok(())
     }
 
+    /// Every version of `session` that did not expire, each page's in the order of the stamps of their writes (#578).
+    fn pages_now(&self, session: &SessionId) -> io::Result<Vec<Record>> {
+        let now = now_millis();
+        let mut records = Vec::new();
+        for page in folders(&self.root.join(folder(session)))? {
+            let Ok(instance) = u64::from_str_radix(&name(&page), 16) else {
+                continue;
+            };
+            let _lock = self.lock(&page);
+            let Some(spending) = read_spending(&page.join(SPENDING))? else {
+                continue;
+            };
+            let tab = read_tab(&page.join(TAB))?.and_then(|tab| TabId::parse(&tab));
+            let mut versions = Vec::new();
+            for (path, file, _) in files(&page)? {
+                let Some(number) = file.strip_prefix('v').and_then(|number| number.parse::<u32>().ok()) else {
+                    continue;
+                };
+                let bytes = match fs::read(&path) {
+                    Ok(bytes) => bytes,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                    Err(error) => return Err(error),
+                };
+                let (head, state) = version(&bytes)?;
+                if head.expires <= now {
+                    continue;
+                }
+                versions.push(Record {
+                    key: StateKey {
+                        session: session.clone(),
+                        instance: InstanceId(instance),
+                        version: number,
+                        tab: tab.clone(),
+                    },
+                    state: Bytes::copy_from_slice(state),
+                    expires: head.expires,
+                    spending: Spending {
+                        stamp: head.stamp,
+                        ..spending.clone()
+                    },
+                });
+            }
+            versions.sort_by_key(|record| (record.spending.stamp, record.key.version));
+            records.extend(versions);
+        }
+        Ok(records)
+    }
+
     fn remove_now(&self, session: &SessionId) -> io::Result<()> {
         let session = folder(session);
         self.usage().forget(&session);
@@ -713,9 +761,7 @@ fn read_spending(path: &Path) -> io::Result<Option<Spending>> {
 /// The browser tab the file at `path` names (#576); none when it is not there, or names none.
 fn read_tab(path: &Path) -> io::Result<Option<String>> {
     match fs::read(path) {
-        Ok(bytes) => Ok(String::from_utf8(bytes)
-            .ok()
-            .filter(|tab| super::TabId::parse(tab).is_some())),
+        Ok(bytes) => Ok(String::from_utf8(bytes).ok().filter(|tab| TabId::parse(tab).is_some())),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
     }
@@ -840,6 +886,17 @@ impl Backing for FileBacking {
     fn clean_up(&self) -> BoxFuture<'_, Result<()>> {
         Box::pin(ready(
             self.scan(LEFT).map_err(failed("cannot clean up the pages on disk")),
+        ))
+    }
+
+    fn lists_pages(&self) -> bool {
+        true
+    }
+
+    fn pages<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, Result<Vec<Record>>> {
+        Box::pin(ready(
+            self.pages_now(session)
+                .map_err(failed("cannot read a session's pages from disk")),
         ))
     }
 }

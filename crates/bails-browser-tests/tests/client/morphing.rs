@@ -187,7 +187,7 @@ async fn a_field_of_a_row_without_an_id_whose_name_changed_takes_the_updates_val
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
-async fn a_moved_iframe_loads_again_and_a_moved_box_scrolls_back_to_the_top() {
+async fn a_moved_iframe_does_not_load_again_and_a_moved_box_keeps_its_scroll() {
     let mut test = MorphTest::open(
         r#"<div id="panel"><p id="title">Title</p><div id="box"><p>1</p><p>2</p><p>3</p><p>4</p><p>5</p></div><iframe id="frame" src="/frame"></iframe></div>"#,
     )
@@ -195,7 +195,11 @@ async fn a_moved_iframe_loads_again_and_a_moved_box_scrolls_back_to_the_top() {
     test.tab
         .wait_for("document.getElementById('frame').contentDocument?.readyState === 'complete'")
         .await;
-    test.tab.run("document.getElementById('box').scrollTop = 80").await;
+    test.tab
+        .run(
+            "document.getElementById('box').scrollTop = 80; document.getElementById('frame').contentWindow.kept = true",
+        )
+        .await;
 
     test.update(&[(
         "panel",
@@ -208,22 +212,12 @@ async fn a_moved_iframe_loads_again_and_a_moved_box_scrolls_back_to_the_top() {
             .await,
         ["frame", "box", "title"]
     );
-    // Moved with insertBefore, out of the page and back (#855).
-    assert_eq!(test.eval::<u32>("document.getElementById('box').scrollTop").await, 0);
-    eventually(
-        "the frame loaded again",
-        || async {
-            let loads = test
-                .server
-                .exchanges()
-                .iter()
-                .filter(|exchange| exchange.is_for("/frame"))
-                .count();
-            (loads == 2).then_some(())
-        },
-        || "it did not".to_owned(),
-    )
-    .await;
+    // Moved with moveBefore, in the page (#855).
+    assert_eq!(test.eval::<u32>("document.getElementById('box').scrollTop").await, 80);
+    assert!(
+        test.eval::<bool>("document.getElementById('frame').contentWindow.kept === true")
+            .await
+    );
     test.close().await;
 }
 
@@ -394,7 +388,7 @@ async fn a_row_inserted_above_the_one_the_user_types_into_leaves_it_as_it_was() 
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
-async fn a_focused_field_whose_row_moves_gets_back_its_focus_and_caret() {
+async fn a_focused_field_whose_row_moves_keeps_its_focus_and_caret() {
     let mut test = MorphTest::open(
         r#"<ul id="rows"><li id="r1"><input id="q1" name="q1"></li><li id="r2"><input id="q2" name="q2"></li></ul>"#,
     )
@@ -428,9 +422,8 @@ async fn a_focused_field_whose_row_moves_gets_back_its_focus_and_caret() {
             .await,
         [4, 4]
     );
-    // Moved with insertBefore, the field lost the focus on the way and got it back: no more once moveBefore moves it
-    // (#855).
-    assert_eq!(test.eval::<Vec<String>>("window.events").await, ["blur", "focus"]);
+    // Moved with moveBefore, the field never lost the focus (#855).
+    assert!(test.eval::<Vec<String>>("window.events").await.is_empty());
     test.close().await;
 }
 
@@ -809,5 +802,111 @@ async fn an_svg_and_a_table_row_are_morphed_where_they_belong() {
     assert!(test.eval::<bool>("window.row === document.getElementById('row')").await);
     assert_eq!(test.tab.text("#row").await, "2");
     assert_eq!(test.eval::<String>("window.row.parentElement.id").await, "body");
+    test.close().await;
+}
+
+// Replacing whole (#852): an element that asks for it, or every element of a page that does, is replaced as Wicket
+// replaces it.
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_replaced_element_loses_what_the_user_typed_and_what_a_script_changed_and_gets_its_focus_back() {
+    let mut test = MorphTest::open(
+        r#"<form id="f"><p id="text" class="server">Text</p><input id="message" name="message" value="server"></form>"#,
+    )
+    .await;
+    test.tab
+        .run("document.getElementById('text').classList.add('mine'); window.form = document.getElementById('f');")
+        .await;
+    test.tab.type_into("#message", "typed").await;
+    test.tab
+        .run(
+            "document.getElementById('message').setSelectionRange(2, 4);
+             window.added.length = 0;
+             window.removing.length = 0;",
+        )
+        .await;
+
+    test.update(&[(
+        "f",
+        r#"<form id="f" data-bails-replace="1"><p id="text" class="server">Text</p><input id="message" name="message" value="server"></form>"#,
+    )])
+    .await;
+
+    assert!(test.eval::<bool>("window.form !== document.getElementById('f')").await);
+    assert_eq!(
+        test.eval::<String>("document.getElementById('text').className").await,
+        "server"
+    );
+    assert_eq!(test.tab.value("#message").await, "server");
+    assert_eq!(test.eval::<String>("document.activeElement.id").await, "message");
+    let caret = test
+        .eval::<[u32; 2]>("[document.activeElement.selectionStart, document.activeElement.selectionEnd]")
+        .await;
+    assert_eq!(caret, [2, 4], "the selection where it was");
+    assert_eq!(test.eval::<Vec<String>>("window.removing").await, ["f"]);
+    assert_eq!(test.eval::<Vec<String>>("window.added").await, ["f"]);
+    test.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_page_that_replaces_its_updates_replaces_its_widgets_too_and_runs_no_script() {
+    let mut test = MorphTest::open(r#"<div id="panel"><table id="w" data-bails-widget="1"></table></div>"#).await;
+    test.tab
+        .run(
+            "const meta = document.createElement('meta');
+             meta.name = 'bails-replace';
+             meta.content = '1';
+             document.head.append(meta);
+             window.widget = document.getElementById('w');
+             window.added.length = 0;
+             window.removing.length = 0;",
+        )
+        .await;
+
+    test.update(&[(
+        "panel",
+        r#"<div id="panel"><table id="w" data-bails-widget="1"></table><script>window.ran = 'script';</script><img id="broken" src="/nothing.png" alt="" onerror="window.ran = 'onerror'"></div>"#,
+    )])
+    .await;
+
+    assert!(
+        test.eval::<bool>("window.widget !== document.getElementById('w')")
+            .await
+    );
+    assert_eq!(test.eval::<Vec<String>>("window.removing").await, ["panel"]);
+    assert_eq!(test.eval::<Vec<String>>("window.added").await, ["panel"]);
+    let found = Mutex::new(Vec::new());
+    eventually(
+        "the inline handler refused",
+        || async {
+            let mut found = found.lock().unwrap();
+            found.extend(test.browser.take_violations());
+            (!found.is_empty()).then(|| found.clone())
+        },
+        || format!("they were {:?}", found.lock().unwrap()),
+    )
+    .await;
+    assert!(
+        found
+            .into_inner()
+            .unwrap()
+            .iter()
+            .all(|violation| violation.starts_with("enforce script-src-attr: inline"))
+    );
+    assert_eq!(test.eval::<Value>("window.ran ?? null").await, Value::Null);
+
+    // An element that asks to be morphed is, though the page replaces.
+    test.tab.run("window.panel = document.getElementById('panel');").await;
+    test.update(&[(
+        "panel",
+        r#"<div id="panel" data-bails-replace="0"><table id="w" data-bails-widget="1"></table></div>"#,
+    )])
+    .await;
+    assert!(
+        test.eval::<bool>("window.panel === document.getElementById('panel')")
+            .await
+    );
     test.close().await;
 }

@@ -661,8 +661,8 @@ fn a_last_date_that_is_none_is_refused_as_the_picker_is_built() {
 }
 
 /// The states the server writes, each with a fixture of the contract and the date picker of the page that is it; the
-/// others, `open`, `open-up`, `months`, `years`, `time-open` and `outside`, are the module's, which the browser test
-/// checks.
+/// others, `open`, `open-up`, `months`, `years`, `time-open`, `outside` and `unreadable`, are the module's, which the
+/// browser test checks.
 const WRITTEN: [(&str, &str, &str); 6] = [
     ("empty", "empty.html", "#birthday"),
     ("chosen", "chosen.html", "#arrival"),
@@ -673,9 +673,15 @@ const WRITTEN: [(&str, &str, &str); 6] = [
 ];
 
 /// The states the module leaves the date pickers in.
-const SHOWN: [&str; 6] = ["open", "open-up", "months", "years", "time-open", "outside"];
-/// The fixtures Bails does not check yet: typed text that is no date, kept and marked (#448).
-const NOT_YET: [&str; 1] = ["unreadable.html"];
+const SHOWN: [&str; 7] = [
+    "open",
+    "open-up",
+    "months",
+    "years",
+    "time-open",
+    "outside",
+    "unreadable",
+];
 
 /// The page of the contract's date pickers, in English.
 async fn contract_page() -> Tester {
@@ -718,7 +724,6 @@ async fn the_markup_of_each_state_the_server_writes_keeps_the_contract_of_advanc
             assert!(
                 state == "refused"
                     || SHOWN.contains(&state.as_str())
-                    || NOT_YET.contains(&fixture.as_str())
                     || written.contains(&(state.as_str(), fixture.as_str())),
                 "the contract's {state}: {fixture} is checked"
             );

@@ -92,7 +92,9 @@
 //! old id's pages expire, so the browser goes on to a page: the one the handler sends it to, or the next version of
 //! the event's page, kept under the new id. The old id's cookie finds nothing. A logout ends the session with
 //! [`EventContext::end_session`](crate::EventContext::end_session): its data, its language and its pages' states go,
-//! and the browser gets a new id.
+//! and the browser gets a new id. A login that names its user, with
+//! [`EventContext::renew_session_for`](crate::EventContext::renew_session_for), finds the pages that user's sessions
+//! left as they ended on their own, when the application [keeps them](#resumable-pages).
 //!
 //! A page the visitor may not see before they sign in sends them to the login page with an
 //! [intercept](crate::lifecycle#intercepts) (#270), which remembers in the session where they were going; the login
@@ -110,6 +112,42 @@
 //! at its next request (#236), and the states of the old id's pages go.
 //!
 //! Requests of one session at the same time each read the session as it was, and the last to end writes it.
+//!
+//! # Resumable pages
+//!
+//! The pages' states go with their session, unless the application keeps them for the user's next login with
+//! [`AppBuilder::resumable_pages`](crate::AppBuilder::resumable_pages) (#578): then a session that ended on its own,
+//! idle or past its absolute timeout, or let go by its store, leaves its pages set aside for as long as it says, for
+//! the user it was the session of, so they log in again and go on where they were. A login names its user with
+//! [`EventContext::renew_session_for`](crate::EventContext::renew_session_for) in place of `renew_session`:
+//!
+//! ```
+//! use std::time::Duration;
+//! use bails::{App, EventContext, Result};
+//! # #[derive(Default, serde::Serialize, serde::Deserialize)]
+//! # struct Visit { user: Option<String> }
+//!
+//! /// A login, which names its user, so the pages their sessions left come to this one.
+//! fn login(cx: &mut EventContext<'_>, user: &str) -> Result<()> {
+//!     cx.renew_session_for(user);
+//!     cx.session::<Visit>()?.user = Some(user.to_owned());
+//!     Ok(())
+//! }
+//!
+//! let app = App::builder()
+//!     .session::<Visit>()
+//!     .resumable_pages(Duration::from_secs(8 * 60 * 60))
+//!     .build();
+//! ```
+//!
+//! The state store [claims](crate::StateStore::claim) the session's new id for the user, a keyed hash of the id the
+//! application gives, never the id itself: the pages the user's sessions [set aside](crate::StateStore::set_aside)
+//! come to it, under the URLs they had, which the browser finds again at the address it was on, by the back button,
+//! from a bookmark or from the destination an [intercept](crate::lifecycle#intercepts) remembered; and its own pages
+//! are set aside for the user once it ends on its own in turn, by the [sweep](crate::App::sweep_sessions) or by the
+//! next request of its browser, which finds it ended. Another user's login finds none of them. A logout removes the
+//! pages as always, and so does the end of a session whose login named no user; a login of another user on the same
+//! browser sets the pages of the session before aside for the user who logged in to it.
 //!
 //! # The language
 //!
@@ -1031,6 +1069,9 @@ pub(crate) struct RequestSession {
     remembers: bool,
     /// Whether the request renews the session even when nothing changed, as the session guard's keep-alive (#793).
     touched: bool,
+    /// The user a login renewed the session for (#578), as the application names them: the store claims the new id
+    /// for them.
+    claim: Option<String>,
 }
 
 impl RequestSession {
@@ -1062,6 +1103,7 @@ impl RequestSession {
             destination: None,
             remembers: false,
             touched: false,
+            claim: None,
         }
     }
 
@@ -1143,6 +1185,12 @@ impl RequestSession {
         self.moved = true;
     }
 
+    /// A new id, with the same data, for the login of `user` (#578).
+    pub(crate) fn renew_for(&mut self, user: &str) {
+        self.renew();
+        self.claim = Some(user.to_owned());
+    }
+
     /// A new id, and nothing kept.
     pub(crate) fn end(&mut self) {
         self.renew();
@@ -1156,6 +1204,7 @@ impl RequestSession {
         self.client = None;
         self.destination = None;
         self.remembers = false;
+        self.claim = None;
     }
 
     /// The id whose record the request found ended, and took from the store, and why (#181), once.
@@ -1447,6 +1496,9 @@ pub(crate) struct Sessions {
     pub(crate) format: u8,
     /// Whether a record of a newer format was found, which is logged once (#233).
     pub(crate) newer_found: AtomicBool,
+    /// How long the pages of a session that ended on its own are set aside for its user's next login (#578), with
+    /// [`AppBuilder::resumable_pages`](crate::AppBuilder::resumable_pages).
+    pub(crate) resume: Option<Duration>,
 }
 
 /// The names of the cookies of an application's session: the id's and the data's of a session kept in the browser, with
@@ -1508,6 +1560,9 @@ pub(crate) struct Closing {
     drop_carried: bool,
     /// What the session listeners hear of the request (#181).
     told: Told,
+    /// The keyed hash of the user a login renewed the session for, with resumable pages (#578): the state store claims
+    /// the session's new id for them.
+    claim: Option<String>,
 }
 
 /// What a request did to its session that the session listeners hear (#181), once the session was written.
@@ -1700,6 +1755,7 @@ impl Sessions {
             kept: false,
             drop_carried: session.carried && session.stored.is_none() && !session.left_alone,
             told: Told::default(),
+            claim: None,
         };
         if !kept && (!(session.spends || session.remembers) || session.moved()) {
             return Ok(closing);
@@ -1825,9 +1881,25 @@ impl Sessions {
                 closing.told.logged_out = session.sent.clone();
             }
         }
+        if self.resume.is_some()
+            && session.moved()
+            && let Some(user) = &session.claim
+        {
+            let secret = self.secrets.first().expect("the application has a secret");
+            closing.claim = Some(security::user_key(secret, user));
+        }
         closing.kept = kept_now.is_some() || matches!(closing.write, Write::Save(..));
         closing.send_id = !session.adopted || session.moved() || session.resign || closing.kept != session.sent_kept;
         Ok(closing)
+    }
+
+    /// Lets go of the pages' states in `states` of `session`, which ended on its own, its time ran out or the store let
+    /// it go: sets them aside for its user's next login with resumable pages (#578), and removes them otherwise.
+    pub(crate) async fn let_go(&self, states: &dyn StateStore, session: &SessionId) -> Result<()> {
+        match self.resume {
+            Some(ttl) => states.set_aside(session, ttl).await,
+            None => states.remove_session(session).await,
+        }
     }
 
     /// Does what [`closing`](Self::closing) worked out: the session written or removed, what an ended id kept removed
@@ -1859,11 +1931,21 @@ impl Sessions {
             } else {
                 self.store.remove(ended).await?;
             }
-            states.remove_session(ended).await?;
+            if closing.claim.is_some() {
+                // A login: the pages of the session before go aside for the user it was claimed for, if one was, and
+                // come to the new id when it is the same user's (#578).
+                self.let_go(states, ended).await?;
+            } else {
+                states.remove_session(ended).await?;
+            }
         }
         if let Some(dropped) = &closing.dropped {
             // The store forgot the record, or keeps it for `take_expired`.
-            states.remove_session(dropped).await?;
+            self.let_go(states, dropped).await?;
+        }
+        if let Some(user) = &closing.claim {
+            // The session lives no longer than its absolute timeout, a login's new id included.
+            states.claim(&closing.id, user, self.absolute).await?;
         }
         match carried {
             Some(value) => {
@@ -2163,6 +2245,7 @@ mod tests {
             cookies: SessionCookies::new(false, None),
             format: SESSION_FORMAT,
             newer_found: AtomicBool::new(false),
+            resume: None,
         }
     }
 

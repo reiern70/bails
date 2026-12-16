@@ -324,6 +324,18 @@ impl<B: Backing + 'static> Backing for Queued<B> {
     fn clean_up(&self) -> BoxFuture<'_, Result<()>> {
         self.shared.backing.clean_up()
     }
+
+    fn lists_pages(&self) -> bool {
+        self.shared.backing.lists_pages()
+    }
+
+    /// Writes what is pending first, so the backing lists every version.
+    fn pages<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, Result<Vec<Record>>> {
+        Box::pin(async move {
+            self.shared.flush().await;
+            self.shared.backing.pages(session).await
+        })
+    }
 }
 
 impl<B: Backing + 'static> ApplicationListener for Queued<B> {
