@@ -748,7 +748,7 @@ async fn the_dialogs_stack_three_deep_and_choose_what_they_created() {
     assert!(!is_open(&tester, "new_product:edit"));
     let (lantern, _) = stored(&pool, 41).await.expect("the product was added");
     assert_eq!(
-        lantern.warehouse.map(|pick| (pick.id, pick.name)),
+        lantern.warehouse.map(|pick| (pick.id, pick.label)),
         Some((4, "Airport".into()))
     );
     tester.assert_updated("tabs:orders:crud:edit:form:fields:product");

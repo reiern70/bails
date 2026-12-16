@@ -142,6 +142,12 @@
 //! ([`link_event`](crate::table::link_event)), and each link has a key of its own (#131): a link to an action or a key
 //! the panel did not write is refused before the panel sees it.
 //!
+//! # Foreign keys
+//!
+//! A record that points at a record of other records keeps a [`Reference`](bails::data::Reference), its id and its
+//! label, and the form chooses it with an [`Autocomplete`](crate::Autocomplete) over a [`Lookup`] of those records:
+//! the label shows in the form and, as the reference's `Display`, in the table.
+//!
 //! # Saving and deleting
 //!
 //! «Save» checks the form's input as any form does (#9), and the panel's validators; when they refuse it, the dialog
@@ -235,6 +241,10 @@ use crate::table::{
     self, AntiliaTable, BIN, Column, Extras, JsonRows, PENCIL, PLUS, Reading, TableData, TableState, ToolbarAction,
 };
 use crate::{Icon, NotifyExt, assets};
+
+mod lookup;
+
+pub use lookup::Lookup;
 
 #[bails::template("crud.html")]
 struct CrudView;

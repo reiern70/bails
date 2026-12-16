@@ -39,6 +39,33 @@ impl<R: Identifiable> Keyed for R {
 /// The id of the records of `P`.
 pub type IdOf<P> = <<P as DataProvider>::Row as Identifiable>::Id;
 
+/// A record another one points at, as a foreign key does: its id, and the label it showed when it was chosen, such
+/// as a customer's name. A record keeps the label with the id, so a form shows its choice without reading the record
+/// it points at again; a lookup of an auto-complete chooses one.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Reference<K> {
+    /// The id of the record pointed at.
+    pub id: K,
+    /// Its label.
+    pub label: String,
+}
+
+impl<K> Reference<K> {
+    /// The reference to the record whose id is `id`, labelled `label`.
+    pub fn new(id: K, label: impl Into<String>) -> Self {
+        Self {
+            id,
+            label: label.into(),
+        }
+    }
+}
+
+impl<K> Display for Reference<K> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.label)
+    }
+}
+
 /// A record as its [`CrudProvider`] holds it, with the version it has there: what a save or a delete of it gives back,
 /// so that it is refused when the record was written since.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

@@ -103,7 +103,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Keyed, PageContext, Result};
 
-pub use crud::{CrudProvider, IdOf, Identifiable, Saved, Versioned, Written};
+pub use crud::{CrudProvider, IdOf, Identifiable, Reference, Saved, Versioned, Written};
 pub use filter::{Criterion, Filters, Searched};
 pub use in_request::InRequest;
 pub use memory::{MemoryCrud, MemoryCrudBuilder};

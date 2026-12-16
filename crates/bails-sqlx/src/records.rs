@@ -102,11 +102,24 @@
 //!
 //! A write that leaves those values as they were is not seen there: only a change of them makes a record stale.
 //!
+//! # Keys the database does not give
+//!
+//! A table whose key the user types or the application sets, as a code, is [`Table::written_key`]: an insert writes
+//! the key the record has, and a record saved without a version is new. A key of several columns, as
+//! `film_actor (actor_id, film_id)`, is a [`CompositeKey`] of their values, and every statement matches them all:
+//!
+//! ```sql
+//! INSERT INTO film_actor (role, actor_id, film_id, version) VALUES (?, ?, ?, 1)
+//! UPDATE film_actor SET role = ?, version = version + 1 WHERE actor_id = ? AND film_id = ? AND version = ?
+//! ```
+//!
 //! The records' filter is [`Filters`]: with the search, a [`Criterion`] for each column [`Table::filter`] names, its
 //! values bound as parameters; a criterion of another key, or not of its column's [`Filtered`] kind, is a bad request.
 
 use std::fmt;
+use std::hash::Hash;
 use std::marker::PhantomData;
+use std::str::FromStr;
 use std::sync::Arc;
 
 use bails::data::filter::{Criterion, Filters, Number};
@@ -222,7 +235,8 @@ impl Filtered {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Table {
     name: &'static str,
-    key: &'static str,
+    key: Vec<&'static str>,
+    written_key: bool,
     version: Option<&'static str>,
     columns: Vec<&'static str>,
     searched: Vec<&'static str>,
@@ -241,7 +255,8 @@ impl Table {
     pub fn new(name: &'static str) -> Self {
         Self {
             name: checked(name),
-            key: "id",
+            key: vec!["id"],
+            written_key: false,
             version: Some("version"),
             columns: Vec::new(),
             searched: Vec::new(),
@@ -253,7 +268,21 @@ impl Table {
     /// The same table, with its key in the column `column`, whose value its database gives each new row, as an
     /// `INTEGER PRIMARY KEY` of SQLite or an identity column of PostgreSQL.
     pub fn key(mut self, column: &'static str) -> Self {
-        self.key = checked(column);
+        self.key = vec![checked(column)];
+        self.written_key = false;
+        self
+    }
+
+    /// The same table, with its key in `columns`, whose values an insert writes from the record's id: one column, or
+    /// several for a [`CompositeKey`] of their values, in this order.
+    ///
+    /// # Panics
+    ///
+    /// When `columns` is empty, or a name is not letters, digits and underscores: a mistake of the code.
+    pub fn written_key(mut self, columns: impl IntoIterator<Item = &'static str>) -> Self {
+        self.key = columns.into_iter().map(checked).collect();
+        assert!(!self.key.is_empty(), "the table `{}` has a key of no column", self.name);
+        self.written_key = true;
         self
     }
 
@@ -300,6 +329,11 @@ impl Table {
         self.filters.retain(|(other, ..)| *other != key);
         self.filters.push((key, column, kind));
         self
+    }
+
+    /// The conditions that the key's columns hold the values bound next.
+    fn key_conditions(&self) -> impl Iterator<Item = String> + '_ {
+        self.key.iter().map(|column| format!("{column} = ?"))
     }
 
     /// The column the sort key `key` orders by, if the table names one.
@@ -359,6 +393,141 @@ impl<DB: Database> fmt::Debug for Values<'_, DB> {
 pub trait TableRecord<DB: Database>: Identifiable + for<'r> FromRow<'r, DB::Row> + Send + Sync {
     /// Adds the values of the columns the [`Table`] writes ([`Table::columns`]), in their order, to `values`.
     fn bind<'q>(&'q self, values: &mut Values<'q, DB>);
+}
+
+/// The id of a record of [`SqlCrud`] on the database `DB`, the values of its table's key columns: one value, as an
+/// `i64` or a `String`, or a [`CompositeKey`] of several. The id of another type implements it with its value or
+/// values, in the order of [`Table::key`] or [`Table::written_key`].
+pub trait Key<DB: RecordsSql>: Sized {
+    /// How many columns the key has.
+    const COLUMNS: usize;
+
+    /// Adds the key's values, in the order of its columns, to `values`.
+    fn bind<'q>(&'q self, values: &mut Values<'q, DB>);
+
+    /// The key `row` holds in `columns`, [`COLUMNS`](Self::COLUMNS) of them.
+    ///
+    /// # Errors
+    ///
+    /// When a column is not in `row` or its value is not the key's.
+    fn read(row: &DB::Row, columns: &[&str]) -> sqlx::Result<Self>;
+}
+
+/// Implements [`Key`] for types of one value.
+macro_rules! single_keys {
+    ($($single:ty),*) => {$(
+        impl<DB: RecordsSql> Key<DB> for $single
+        where
+            $single: for<'q> Encode<'q, DB> + for<'r> Decode<'r, DB> + Type<DB>,
+        {
+            const COLUMNS: usize = 1;
+
+            fn bind<'q>(&'q self, values: &mut Values<'q, DB>) {
+                values.add(self);
+            }
+
+            fn read(row: &DB::Row, columns: &[&str]) -> sqlx::Result<Self> {
+                DB::key(row, columns.first().copied().unwrap_or_default())
+            }
+        }
+    )*};
+}
+
+single_keys!(i16, i32, i64, String);
+
+/// The id of a record whose table's key has several columns: their values, as a tuple of two to four, such as
+/// `CompositeKey<(i32, i32)>` for `film_actor (actor_id, film_id)`.
+///
+/// It is written into a page as its values' texts, with `,` between them and `\` before each `,` and `\` they hold,
+/// and read back from that.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct CompositeKey<T>(pub T);
+
+/// Writes `part` with `\` before each `,` and `\` it holds.
+fn escaped(f: &mut fmt::Formatter<'_>, part: &dyn fmt::Display) -> fmt::Result {
+    for c in part.to_string().chars() {
+        if matches!(c, ',' | '\\') {
+            f.write_str("\\")?;
+        }
+        write!(f, "{c}")?;
+    }
+    Ok(())
+}
+
+/// The parts of a [`CompositeKey`]'s text, unescaped, or nothing when it does not end a part.
+fn parts(text: &str) -> Option<Vec<String>> {
+    let mut parts = vec![String::new()];
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => parts.last_mut()?.push(chars.next()?),
+            ',' => parts.push(String::new()),
+            c => parts.last_mut()?.push(c),
+        }
+    }
+    Some(parts)
+}
+
+/// The error of a text that is not a [`CompositeKey`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotAKey;
+
+impl fmt::Display for NotAKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("not the values of a key")
+    }
+}
+
+impl std::error::Error for NotAKey {}
+
+/// Implements [`Key`], `Display` and `FromStr` for a [`CompositeKey`] of a tuple.
+macro_rules! composite_keys {
+    ($($n:literal: ($($part:ident $index:tt),+);)*) => {$(
+        impl<$($part: fmt::Display),+> fmt::Display for CompositeKey<($($part,)+)> {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                $(
+                    if $index > 0 {
+                        f.write_str(",")?;
+                    }
+                    escaped(f, &self.0.$index)?;
+                )+
+                Ok(())
+            }
+        }
+
+        impl<$($part: FromStr),+> FromStr for CompositeKey<($($part,)+)> {
+            type Err = NotAKey;
+
+            fn from_str(text: &str) -> std::result::Result<Self, NotAKey> {
+                let parts = parts(text).ok_or(NotAKey)?;
+                if parts.len() != $n {
+                    return Err(NotAKey);
+                }
+                Ok(Self(($(parts[$index].parse::<$part>().map_err(|_| NotAKey)?,)+)))
+            }
+        }
+
+        impl<DB: RecordsSql, $($part),+> Key<DB> for CompositeKey<($($part,)+)>
+        where
+            $($part: for<'q> Encode<'q, DB> + for<'r> Decode<'r, DB> + Type<DB>),+
+        {
+            const COLUMNS: usize = $n;
+
+            fn bind<'q>(&'q self, values: &mut Values<'q, DB>) {
+                $(values.add(&self.0.$index);)+
+            }
+
+            fn read(row: &DB::Row, columns: &[&str]) -> sqlx::Result<Self> {
+                Ok(Self(($(DB::key::<$part>(row, columns.get($index).copied().unwrap_or_default())?,)+)))
+            }
+        }
+    )*};
+}
+
+composite_keys! {
+    2: (A 0, B 1);
+    3: (A 0, B 1, C 2);
+    4: (A 0, B 1, C 2, D 3);
 }
 
 /// What [`SqlCrud`] ask of a `sqlx` database: run a statement with its values, and read its rows' numbers and keys.
@@ -540,7 +709,7 @@ impl<D: Dialect, R> SqlCrud<D, R> {
         let column = checked(column);
         let table = &self.table;
         assert!(
-            column != table.key && Some(column) != table.version && !table.columns.contains(&column),
+            !table.key.contains(&column) && Some(column) != table.version && !table.columns.contains(&column),
             "the scope's column `{column}` is the key, the version or a column the records write"
         );
         self.scope = Some(Arc::new(Scope {
@@ -559,6 +728,7 @@ where
     D: RecordsDialect,
     D::Database: RecordsSql,
     R: Identifiable,
+    R::Id: Key<D::Database>,
 {
     /// The conditions of the scope, if there is one, and of `key`, with their values bound into `values`.
     fn conditions<'q>(
@@ -566,20 +736,35 @@ where
         key: Option<&'q R::Id>,
         cx: &PageContext<'_>,
         values: &mut Values<'q, D::Database>,
-    ) -> Result<Vec<String>>
-    where
-        R::Id: Encode<'q, D::Database> + Type<D::Database>,
-    {
+    ) -> Result<Vec<String>> {
         let mut conditions = Vec::new();
         if let Some(key) = key {
-            conditions.push(format!("{} = ?", self.table.key));
-            values.add(key);
+            self.check_key()?;
+            conditions.extend(self.table.key_conditions());
+            key.bind(values);
         }
         if let Some(scope) = &self.scope {
             conditions.push(format!("{} = ?", scope.column));
             (scope.value)(cx, values)?;
         }
         Ok(conditions)
+    }
+
+    /// An error when the table's key has not as many columns as the records' ids have values: a mistake of the code.
+    fn check_key(&self) -> Result<()> {
+        if self.table.key.len() == <R::Id as Key<D::Database>>::COLUMNS {
+            Ok(())
+        } else {
+            Err(Error::new(
+                ErrorKind::Internal,
+                format!(
+                    "the key of the table `{}` has {} columns, its records' ids {}",
+                    self.table.name,
+                    self.table.key.len(),
+                    <R::Id as Key<D::Database>>::COLUMNS
+                ),
+            ))
+        }
     }
 
     /// The conditions of `filters`, with their values bound into `values`: the search for their text, if the table
@@ -672,10 +857,7 @@ where
     }
 
     /// Whether there is a record whose key is `key`, in the scope.
-    async fn exists(&self, key: &R::Id, cx: &PageContext<'_>) -> Result<bool>
-    where
-        R::Id: for<'q> Encode<'q, D::Database> + Type<D::Database>,
-    {
+    async fn exists(&self, key: &R::Id, cx: &PageContext<'_>) -> Result<bool> {
         let mut values = Values::new();
         let conditions = self.conditions(Some(key), cx, &mut values)?;
         let sql = numbered::<D>(&format!(
@@ -713,13 +895,10 @@ where
 
     /// The values of the columns the records write, as text, of the record whose key is `key`, in the scope, if
     /// there is one.
-    async fn values_of(&self, key: &R::Id, cx: &PageContext<'_>) -> Result<Option<Vec<Option<String>>>>
-    where
-        R::Id: for<'q> Encode<'q, D::Database> + Type<D::Database>,
-    {
+    async fn values_of(&self, key: &R::Id, cx: &PageContext<'_>) -> Result<Option<Vec<Option<String>>>> {
         let mut values = Values::new();
         let conditions = self.conditions(Some(key), cx, &mut values)?;
-        let mut selected = vec![self.table.key.to_owned()];
+        let mut selected: Vec<String> = self.table.key.iter().map(|column| (*column).to_owned()).collect();
         selected.extend(self.texts());
         let sql = numbered::<D>(&format!(
             "SELECT {} FROM {}{}",
@@ -757,10 +936,7 @@ where
     }
 
     /// What came of an update or a delete of the record whose key is `key` that changed `changed` rows.
-    async fn written(&self, changed: u64, key: &R::Id, cx: &PageContext<'_>) -> Result<Written>
-    where
-        R::Id: for<'q> Encode<'q, D::Database> + Type<D::Database>,
-    {
+    async fn written(&self, changed: u64, key: &R::Id, cx: &PageContext<'_>) -> Result<Written> {
         if changed > 0 {
             return Ok(Written::Done);
         }
@@ -847,7 +1023,7 @@ where
     D: RecordsDialect,
     D::Database: RecordsSql,
     R: TableRecord<D::Database> + 'static,
-    R::Id: for<'q> Encode<'q, D::Database> + Type<D::Database> + for<'r> Decode<'r, D::Database>,
+    R::Id: Key<D::Database>,
     i64: for<'q> Encode<'q, D::Database> + Type<D::Database>,
     String: for<'q> Encode<'q, D::Database> + Type<D::Database>,
     Option<String>: for<'q> Encode<'q, D::Database> + Type<D::Database>,
@@ -880,14 +1056,15 @@ where
         let mut values = Values::new();
         let mut conditions = self.conditions(None, cx, &mut values)?;
         conditions.extend(self.filtered(query.filter, &mut values)?);
-        let key = self.table.key;
+        let key: Vec<String> = self.table.key.iter().map(|column| format!("{column} ASC")).collect();
+        let key = key.join(", ");
         let order = match query
             .sort
             .and_then(|sort| Some((self.table.sorted_by(&sort.key)?, sort.order)))
         {
-            Some((column, SortOrder::Ascending)) => format!("{column} ASC, {key} ASC"),
-            Some((column, SortOrder::Descending)) => format!("{column} DESC, {key} ASC"),
-            None => format!("{key} ASC"),
+            Some((column, SortOrder::Ascending)) => format!("{column} ASC, {key}"),
+            Some((column, SortOrder::Descending)) => format!("{column} DESC, {key}"),
+            None => key,
         };
         values.add(bigint(query.count)).add(bigint(query.first));
         let sql = numbered::<D>(&format!(
@@ -913,7 +1090,7 @@ where
     D: RecordsDialect,
     D::Database: RecordsSql,
     R: TableRecord<D::Database> + 'static,
-    R::Id: for<'q> Encode<'q, D::Database> + Type<D::Database> + for<'r> Decode<'r, D::Database>,
+    R::Id: Key<D::Database>,
     i64: for<'q> Encode<'q, D::Database> + Type<D::Database>,
     String: for<'q> Encode<'q, D::Database> + Type<D::Database>,
     Option<String>: for<'q> Encode<'q, D::Database> + Type<D::Database>,
@@ -961,9 +1138,14 @@ where
 
     async fn save(&self, record: &R, version: Option<u64>, cx: &PageContext<'_>) -> Result<Saved<R::Id>> {
         match (record.id(), version) {
-            (None, _) => self.insert(record, cx).await.map(Saved::Inserted),
             (Some(id), Some(version)) => self.update(&id, version, record, cx).await,
+            (None, _) if !self.table.written_key => self.insert(record, None, cx).await.map(Saved::Inserted),
+            (Some(id), None) if self.table.written_key => self.insert(record, Some(&id), cx).await.map(Saved::Inserted),
             (Some(_), None) => Ok(Saved::Stale),
+            (None, _) => Err(Error::new(
+                ErrorKind::BadRequest,
+                format!("a record of the table `{}` has no key", self.table.name),
+            )),
         }
     }
 
@@ -1002,16 +1184,22 @@ where
     D: RecordsDialect,
     D::Database: RecordsSql,
     R: TableRecord<D::Database> + 'static,
-    R::Id: for<'q> Encode<'q, D::Database> + Type<D::Database> + for<'r> Decode<'r, D::Database>,
+    R::Id: Key<D::Database>,
     i64: for<'q> Encode<'q, D::Database> + Type<D::Database>,
     Option<String>: for<'q> Encode<'q, D::Database> + Type<D::Database>,
 {
-    /// Inserts `record` at version 1, and gives the id the database chose.
-    async fn insert(&self, record: &R, cx: &PageContext<'_>) -> Result<R::Id> {
+    /// Inserts `record` at version 1 with the key `key` the table writes, or the one the database chooses, and gives
+    /// that key.
+    async fn insert(&self, record: &R, key: Option<&R::Id>, cx: &PageContext<'_>) -> Result<R::Id> {
         let table = &*self.table;
         let mut values = Values::new();
         record.bind(&mut values);
         let mut columns = table.columns.clone();
+        if let Some(key) = key {
+            self.check_key()?;
+            key.bind(&mut values);
+            columns.extend(&table.key);
+        }
         let mut written: Vec<&str> = vec!["?"; columns.len()];
         if let Some(version) = table.version {
             columns.push(version);
@@ -1022,18 +1210,24 @@ where
             written.push("?");
             (scope.value)(cx, &mut values)?;
         }
-        let sql = numbered::<D>(&format!(
-            "INSERT INTO {} ({}) VALUES ({}) RETURNING {}",
+        let sql = format!(
+            "INSERT INTO {} ({}) VALUES ({})",
             table.name,
             columns.join(", "),
-            written.join(", "),
-            table.key
-        ));
+            written.join(", ")
+        );
+        if let Some(key) = key {
+            D::Database::execute(&self.pool, numbered::<D>(&sql), values.into_arguments()?)
+                .await
+                .map_err(failed)?;
+            return Ok(key.clone());
+        }
+        let sql = numbered::<D>(&format!("{sql} RETURNING {}", table.key.join(", ")));
         let row = D::Database::fetch_first(&self.pool, sql, values.into_arguments()?)
             .await
             .map_err(failed)?
             .ok_or_else(|| Error::new(ErrorKind::Internal, "an insert of the records gave no key"))?;
-        D::Database::key(&row, table.key).map_err(failed)
+        R::Id::read(&row, &table.key).map_err(failed)
     }
 
     /// Writes `record` over the record whose id is `key`, when it is at `version`.
