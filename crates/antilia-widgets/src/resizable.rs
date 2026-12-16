@@ -282,6 +282,14 @@ where
     C: Component<S>,
     L: Lens<S, Target = ResizableSize>,
 {
+    fn deaf() -> bool {
+        <C as Component<S>>::deaf()
+    }
+
+    fn is_deaf(&self) -> bool {
+        self.inner.is_deaf()
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let own = markup
             .element()

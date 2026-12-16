@@ -354,6 +354,14 @@ impl<S, L> fmt::Debug for ThrottleButton<S, L> {
 struct Dot<L>(L);
 
 impl<S, L: Lens<S, Target = Slowdown>> Component<S> for Dot<L> {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let slowdown = self.0.get(state).copied().unwrap_or_default();
         let mut parts = Vec::new();

@@ -856,6 +856,14 @@ impl<S, C: Children<S>> Tabs<S, C> {
 }
 
 impl<S, C: Children<S>> Component<S> for Tabs<S, C> {
+    fn deaf() -> bool {
+        <C as bails::Children<S>>::all_deaf()
+    }
+
+    fn is_deaf(&self) -> bool {
+        <C as bails::Children<S>>::all_deaf()
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         if !markup.has_body() || cx.markup_id(markup).is_none() {
             return Err(Error::new(
@@ -991,6 +999,14 @@ struct List<'a, S, C> {
 }
 
 impl<S, C: Children<S>> Component<S> for List<'_, S, C> {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn on_event<'a>(
         &'a self,
         event: &'a Event,
@@ -1465,6 +1481,10 @@ struct Panel<'a, S> {
 }
 
 impl<S> Component<S> for Panel<'_, S> {
+    fn is_deaf(&self) -> bool {
+        self.inner.component().is_deaf()
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let tabs = cx.path().parent().unwrap_or_else(ComponentPath::root);
         let button = button_id(&tabs_id(self.tabs, &tabs), &self.key);
@@ -1620,6 +1640,14 @@ impl<S> Component<S> for Panel<'_, S> {
 struct Gone;
 
 impl<S> Component<S> for Gone {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, _markup: &Markup, _state: &S, _cx: &mut RenderContext<'_>) -> Result<()> {
         Ok(())
     }

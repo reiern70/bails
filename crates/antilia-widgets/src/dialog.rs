@@ -792,6 +792,14 @@ where
     L: Lens<S, Target = DialogState>,
     C: Children<S>,
 {
+    fn is_deaf(&self) -> bool {
+        <C as bails::Children<S>>::all_deaf()
+            && match &self.discard {
+                Discard::Asks(confirm) => confirm.is_deaf(),
+                _ => true,
+            }
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         self.render_in(markup, markup, state, cx)
     }
@@ -880,6 +888,14 @@ impl DialogClose {
 }
 
 impl<S> Component<S> for DialogClose {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let element = markup.element().filter(|element| element.is("a"));
         let dialog = cx.giver::<Around>();
@@ -1095,6 +1111,14 @@ impl<S, L> fmt::Debug for ConfirmDiscard<S, L> {
 struct DiscardButton;
 
 impl<S> Component<S> for DiscardButton {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let Some(dialog) = cx.giver::<Discarding>() else {
             return Err(Error::new(

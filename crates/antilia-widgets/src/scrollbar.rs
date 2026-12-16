@@ -182,6 +182,14 @@ where
     S: Send + Sync,
     C: Component<S>,
 {
+    fn deaf() -> bool {
+        <C as Component<S>>::deaf()
+    }
+
+    fn is_deaf(&self) -> bool {
+        self.inner.is_deaf()
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let own = markup
             .element()

@@ -929,6 +929,14 @@ impl<S, L> Component<S> for UploadField<S, L>
 where
     L: Lens<S, Target = Vec<Upload>>,
 {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         crate::input::expect_element(markup, &["div"], "an UploadField")?;
         let name = crate::input::control_name(cx, markup)?;

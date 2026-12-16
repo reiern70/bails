@@ -19,21 +19,24 @@
 //!
 //! `BENCH_COMPONENT_LISTENER` adds a component listener (#181), to measure what one costs: `idle`, which does nothing,
 //! or `testid`, which gives each component's element the `data-testid` of its path.
+//!
+//! `BENCH_WIDGETS=look` puts the table under a look of Antilia Widgets, to measure a page of them (#851).
 
 #[cfg(feature = "alloc")]
 mod alloc;
 mod store;
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
+use antilia_widgets::{Look, LookExt};
 use axum::Router;
 use axum::routing::{get, post};
 use bails::lifecycle::{ComponentInfo, ComponentListener, ComponentTag};
 use bails::{
-    App, Component, ComponentExt, Container, DataPage, Label, Link, ListView, Loaded, MemoryStore, Mode, PageContext,
-    Result, SealedStore, SealingKey, template,
+    App, Component, ComponentExt, Constant, Container, DataPage, Label, Link, ListView, Loaded, MemoryStore, Mode,
+    PageContext, Result, SealedStore, SealingKey, template,
 };
 use bails_axum::RouterExt;
 use serde::{Deserialize, Serialize};
@@ -93,6 +96,42 @@ pub struct Clicks {
 
 type View = Loaded<Clicks, Arc<Vec<Customer>>>;
 
+/// Whether the table is under a look of Antilia Widgets: `BENCH_WIDGETS=look`.
+static LOOK: LazyLock<bool> = LazyLock::new(|| env("BENCH_WIDGETS", "off") == "look");
+
+/// The table of the customers, a row each: a macro, as the template's struct asks for the type of its children.
+macro_rules! table {
+    () => {
+        Container::new(page_view::Table {
+            rows: ListView::new(
+                |page: &View| {
+                    let rows = 0..page.data().len();
+                    if page.descending {
+                        rows.rev().collect()
+                    } else {
+                        rows.collect::<Vec<_>>()
+                    }
+                },
+                |index: usize| page_view::table::Rows {
+                    name: Label::new(move |page: &View| page.data()[index].name.clone()),
+                    city: Label::new(move |page: &View| page.data()[index].city),
+                    clicks: Label::new(move |page: &View| {
+                        let id = page.data()[index].id;
+                        page.by_customer.get(&id).copied().unwrap_or(0)
+                    })
+                    .with_markup_id(),
+                    click: Link::new(move |page: &mut View, cx| {
+                        let id = page.data()[index].id;
+                        *page.by_customer.entry(id).or_default() += 1;
+                        cx.add(format!("table:rows:{index}:clicks"));
+                    }),
+                },
+            ),
+        })
+        .with_markup_id()
+    };
+}
+
 /// The page, at `/big`.
 struct BigPage;
 
@@ -111,39 +150,21 @@ impl DataPage for BigPage {
     }
 
     fn build(_page: &View) -> Box<dyn Component<View>> {
-        Box::new(PageView {
-            reverse: Link::new(|page: &mut View, cx| {
-                page.descending = !page.descending;
-                cx.add("table");
-            }),
-            table: Container::new(page_view::Table {
-                rows: ListView::new(
-                    |page: &View| {
-                        let rows = 0..page.data().len();
-                        if page.descending {
-                            rows.rev().collect()
-                        } else {
-                            rows.collect::<Vec<_>>()
-                        }
-                    },
-                    |index: usize| page_view::table::Rows {
-                        name: Label::new(move |page: &View| page.data()[index].name.clone()),
-                        city: Label::new(move |page: &View| page.data()[index].city),
-                        clicks: Label::new(move |page: &View| {
-                            let id = page.data()[index].id;
-                            page.by_customer.get(&id).copied().unwrap_or(0)
-                        })
-                        .with_markup_id(),
-                        click: Link::new(move |page: &mut View, cx| {
-                            let id = page.data()[index].id;
-                            *page.by_customer.entry(id).or_default() += 1;
-                            cx.add(format!("table:rows:{index}:clicks"));
-                        }),
-                    },
-                ),
+        let reverse = Link::new(|page: &mut View, cx| {
+            page.descending = !page.descending;
+            cx.add("table");
+        });
+        if *LOOK {
+            Box::new(PageView {
+                reverse,
+                table: table!().look(Constant(Look::ANTILIA)),
             })
-            .with_markup_id(),
-        })
+        } else {
+            Box::new(PageView {
+                reverse,
+                table: table!(),
+            })
+        }
     }
 }
 
