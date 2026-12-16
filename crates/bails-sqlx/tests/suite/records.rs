@@ -296,3 +296,55 @@ pub async fn check(scoped: Arc<dyn Ops>, everyone: Arc<dyn Ops>) {
     assert_eq!(run(&mut anyone, keyed("delete", 5, 1)).await, json!("Done"));
     assert_eq!(run(&mut bob, count("")).await, json!(0));
 }
+
+/// The version a record of `records` is found at, for `tester`'s user.
+async fn version_of(tester: &mut Tester, key: i64) -> u64 {
+    let found = run(tester, keyed("find", key, 0)).await;
+    found["version"]
+        .as_u64()
+        .expect("the record is there, with its version")
+}
+
+/// Checks `scoped`, the notes of an empty table without a version column (#866), kept to their owners.
+pub async fn check_without_version(scoped: Arc<dyn Ops>) {
+    let mut ana = tester(&scoped, Some(1));
+    let mut bob = tester(&scoped, Some(2));
+    assert_eq!(run(&mut ana, insert("pear", 3)).await, json!(1));
+    assert_eq!(run(&mut bob, insert("fig", 5)).await, json!(2));
+    assert_eq!(
+        run(&mut ana, keyed("row", 1, 0)).await,
+        json!({ "id": 1, "text": "pear", "rank": 3 })
+    );
+    let read = version_of(&mut ana, 1).await;
+    assert_eq!(version_of(&mut ana, 1).await, read, "a version reads the same twice");
+
+    // An update at the version read writes and changes the version; one at the older version writes nothing.
+    let mut peach = keyed("update", 1, read);
+    peach.text = "peach".to_owned();
+    peach.rank = 3;
+    assert_eq!(run(&mut ana, peach.clone()).await, json!("Updated"));
+    let written = version_of(&mut ana, 1).await;
+    assert_ne!(written, read);
+    let mut stale = keyed("update", 1, read);
+    stale.text = "plum".to_owned();
+    assert_eq!(run(&mut ana, stale).await, json!("Stale"));
+    assert_eq!(run(&mut ana, keyed("delete", 1, read)).await, json!("Changed"));
+    assert_eq!(
+        run(&mut ana, keyed("row", 1, 0)).await,
+        json!({ "id": 1, "text": "peach", "rank": 3 })
+    );
+
+    // Another user's record cannot be updated nor deleted, at its very version.
+    let theirs = version_of(&mut bob, 2).await;
+    let mut mine = keyed("update", 2, theirs);
+    mine.text = "mine now".to_owned();
+    assert_eq!(run(&mut ana, mine).await, json!("Stale"));
+    assert_eq!(run(&mut ana, keyed("delete", 2, theirs)).await, json!("Gone"));
+    assert_eq!(version_of(&mut bob, 2).await, theirs, "nothing was written");
+
+    // A delete at the version read deletes; then the record is gone.
+    assert_eq!(run(&mut ana, keyed("delete", 1, written)).await, json!("Done"));
+    assert_eq!(run(&mut ana, keyed("find", 1, 0)).await, Value::Null);
+    assert_eq!(run(&mut ana, keyed("update", 1, written)).await, json!("Stale"));
+    assert_eq!(run(&mut ana, keyed("delete", 1, written)).await, json!("Gone"));
+}

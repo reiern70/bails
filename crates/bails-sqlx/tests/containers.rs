@@ -340,3 +340,28 @@ async fn the_records_in_a_table_of_postgres_pass_the_suite() {
     let everyone: SqlCrud<bails_sqlx::Postgres, Note> = SqlCrud::new(pool, table);
     suite::check(Arc::new(scoped) as Arc<dyn Ops>, Arc::new(everyone)).await;
 }
+
+#[tokio::test]
+async fn the_records_in_a_table_of_postgres_without_a_version_are_at_their_xmin() {
+    let container = Postgres::default()
+        .with_tag("17-alpine")
+        .start()
+        .await
+        .expect("PostgreSQL starts");
+    let port = container.get_host_port_ipv4(5432).await.unwrap();
+    let pool = PgPoolOptions::new()
+        .max_connections(8)
+        .connect(&format!("postgres://postgres:postgres@127.0.0.1:{port}/postgres"))
+        .await
+        .expect("PostgreSQL answers");
+    sqlx::query(
+        "CREATE TABLE note (id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, owner BIGINT NOT NULL, \
+         text TEXT NOT NULL, rank BIGINT NOT NULL)",
+    )
+    .execute(&pool)
+    .await
+    .expect("the table is created");
+    let table = Table::new("note").without_version().columns(["text", "rank"]);
+    let scoped: SqlCrud<bails_sqlx::Postgres, Note> = SqlCrud::new(pool, table).scope("owner", owner);
+    suite::check_without_version(Arc::new(scoped)).await;
+}

@@ -61,6 +61,26 @@ async fn the_records_in_a_table_of_sqlite_pass_the_suite() {
     suite::check(Arc::new(scoped) as Arc<dyn Ops>, Arc::new(everyone)).await;
 }
 
+#[tokio::test]
+async fn the_records_in_a_table_of_sqlite_without_a_version_compare_their_values() {
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .idle_timeout(None)
+        .max_lifetime(None)
+        .connect("sqlite::memory:")
+        .await
+        .expect("SQLite opens");
+    sqlx::query(
+        "CREATE TABLE note (id INTEGER PRIMARY KEY, owner BIGINT NOT NULL, text TEXT NOT NULL, rank BIGINT NOT NULL)",
+    )
+    .execute(&pool)
+    .await
+    .expect("the table is created");
+    let table = Table::new("note").without_version().columns(["text", "rank"]);
+    let scoped: SqlCrud<Sqlite, Note> = SqlCrud::new(pool, table).scope("owner", owner);
+    suite::check_without_version(Arc::new(scoped)).await;
+}
+
 /// A file deleted when the test ends, with SQLite's journal.
 struct Deleted(PathBuf);
 
