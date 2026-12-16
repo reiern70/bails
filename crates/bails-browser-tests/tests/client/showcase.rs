@@ -1350,6 +1350,29 @@ async fn the_json_grid_exports_its_users_as_csv_and_excel_without_leaving_the_pa
     assert!(browser.take_violations().is_empty());
 }
 
+/// Keeps the calls on their way in `window.calls`, and every topic published in `window.topics`.
+const CALLS: &str = "window.calls = []; window.topics = []; \
+     Bails.Event.subscribe('*', (event, attrs) => { window.topics.push(event.type); \
+     if (event.type === '/ajax/call/init') window.calls.push(attrs); \
+     if (event.type === '/ajax/call/done') window.calls = window.calls.filter((call) => call !== attrs); })";
+
+/// Waits until the download the click on the page at `path` ordered came, as the client tells: its call went and its
+/// answer ordered the download, which the browser then fetched.
+async fn downloaded(tab: &Tab, path: &str) {
+    let seen = std::sync::Mutex::new(String::new());
+    eventually(
+        &format!("{path}: the download of the click"),
+        || async {
+            let topics: Vec<String> = tab.eval("window.topics").await;
+            let done = topics.iter().any(|topic| topic == "/download/success");
+            *seen.lock().unwrap() = topics.join(" ");
+            done.then_some(())
+        },
+        || format!("the client published {}", seen.lock().unwrap()),
+    )
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn a_rows_action_of_either_grid_downloads_its_user_as_a_jcard() {
@@ -1382,7 +1405,12 @@ async fn a_rows_action_of_either_grid_downloads_its_user_as_a_jcard() {
             [each; 3].join(" "),
             "{path}: the row's actions are icons after its number"
         );
+        // The rows' pushed calls share the click's queue: it goes when none is on its way (#880).
+        tab.run(CALLS).await;
+        tab.wait_for(&format!("window.calls.length === 0 && {IDLE}")).await;
+        tab.run("window.topics = []").await;
         tab.click(&format!("tr[data-key=\"{key}\"] {button}")).await;
+        downloaded(&tab, path).await;
         let file = saved(&folder, &format!("user-{key}.json")).await;
         let card: serde_json::Value = serde_json::from_slice(&file).expect("a jCard in JSON");
         assert_eq!(card[0], "vcard");
