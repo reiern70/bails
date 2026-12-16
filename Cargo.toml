@@ -28,6 +28,7 @@ site-bar = { path = "examples/site-bar" }
 # configuration with actix-service (#746).
 actix-http = { version = "3", default-features = false, features = ["ws"] }
 actix-service = "2"
+actix-tls = { version = "3", default-features = false }
 actix-web = { version = "4", default-features = false }
 actix-ws = "0.4"
 # The Poem adapter (#680), with Poem's WebSockets.
