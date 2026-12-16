@@ -416,6 +416,14 @@ impl<'r> ResourceContext<'r> {
         Ok(())
     }
 
+    /// Gives the session a new id, keeping its data, at the login of `user`, as
+    /// [`EventContext::renew_session_for`](crate::EventContext::renew_session_for) does (#578). An error of kind
+    /// [`Internal`](ErrorKind::Internal) while a guard of the session lives.
+    pub fn renew_session_for(&self, user: &str) -> Result<()> {
+        self.session.borrow()?.renew_for(user);
+        Ok(())
+    }
+
     /// Ends the session, as [`EventContext::end_session`](crate::EventContext::end_session) does at logout (#28). An
     /// error of kind [`Internal`](ErrorKind::Internal) while a guard of the session lives.
     pub fn end_session(&self) -> Result<()> {

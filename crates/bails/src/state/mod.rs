@@ -28,6 +28,12 @@
 //! made ([`RenderKey::minted`]), so a render older than what the application and its store remember is refused as
 //! expired, never run twice, however long its version is kept.
 //!
+//! The pages of a session that ended on its own, whose time ran out, may be set aside for the next login of the user
+//! it was the session of, with [`AppBuilder::resumable_pages`](crate::AppBuilder::resumable_pages) (#578): a login
+//! [claims](StateStore::claim) its new session for its user, which moves to it what that user's sessions
+//! [set aside](StateStore::set_aside) as they ended, so the user goes on where they were. [`MemoryStore`] sets them
+//! aside in memory, and a [`BackedStore`] in its backing, on disk, in SQL or in Redis.
+//!
 //! Each version Bails stores starts with the number of its format, [`PAGE_STATE_FORMAT`] (#233), so servers of two
 //! versions of Bails share a store in a rolling deploy: see [rolling deploys](crate::session#rolling-deploys). The
 //! spent renders are kept in the stores' own structures, columns in SQL and sorted sets in Redis, with nothing encoded
@@ -435,6 +441,44 @@ pub trait StateStore: Send + Sync {
         let _ = (render, token, ttl);
         Box::pin(std::future::ready(Ok(None)))
     }
+
+    /// Whether the store sets aside the pages of a session that ended on its own for the next login of its user (#578),
+    /// with [`set_aside`](Self::set_aside) and [`claim`](Self::claim), as [`MemoryStore`] does, and a [`BackedStore`]
+    /// whose backing [lists its pages](Backing::lists_pages).
+    ///
+    /// By default it does not: [`set_aside`](Self::set_aside) removes the pages, as [`remove_session`](Self::remove_session)
+    /// does, and [`claim`](Self::claim) moves none.
+    fn sets_aside(&self) -> bool {
+        false
+    }
+
+    /// Sets aside the pages of `session`, which ended on its own (#578): its time ran out, or the session store let it
+    /// go. When a login [claimed](Self::claim) the session for a user, its pages are kept for at least `ttl` from now,
+    /// their versions with them, for that user's next claim, which moves them to the session it claims; a session
+    /// claimed for no user, or whose claim the store no longer remembers, loses them as with
+    /// [`remove_session`](Self::remove_session). Either way, `session` finds them no more.
+    ///
+    /// The pages set aside stay within the store's limits: a store that bounds the pages of a session bounds those
+    /// set aside for a user the same way.
+    ///
+    /// By default it removes them, with [`remove_session`](Self::remove_session).
+    fn set_aside<'a>(&'a self, session: &'a SessionId, ttl: Duration) -> BoxFuture<'a, Result<()>> {
+        let _ = ttl;
+        self.remove_session(session)
+    }
+
+    /// Claims `session`, which a login gave a new id, for `user` (#578): moves to it the pages that `user`'s sessions
+    /// [set aside](Self::set_aside) as they ended, which it then finds under the tokens they had, and remembers for at
+    /// least `ttl` that the session is `user`'s, so its own pages are set aside for them in turn once it ends on its own.
+    /// A [`remove_session`](Self::remove_session) of the session, at logout, forgets that it is `user`'s.
+    ///
+    /// `user` names the user to the store alone: the application gives a keyed hash of its user's id, never the id.
+    ///
+    /// By default it does nothing: the store sets nothing aside.
+    fn claim<'a>(&'a self, session: &'a SessionId, user: &'a str, ttl: Duration) -> BoxFuture<'a, Result<()>> {
+        let _ = (session, user, ttl);
+        Box::pin(std::future::ready(Ok(())))
+    }
 }
 
 /// The newest format of the versions of the pages' states (#233): the one Bails writes, unless the application pins an
@@ -510,6 +554,30 @@ pub(crate) fn try_random_bytes<const N: usize>() -> Result<[u8; N], getrandom::E
 
 pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// The session a store keeps the pages set aside for `user` under (#578): `aside-` and a hash of the user, of a form no
+/// session's id has.
+pub(crate) fn aside(user: &str) -> SessionId {
+    SessionId(format!("aside-{}", digest(b"bails pages set aside\0", user)))
+}
+
+/// The session a store keeps the user it claimed `session` for under (#578): `claim-` and a hash of the session's id, of
+/// a form no session's id has.
+pub(crate) fn claimed(session: &SessionId) -> SessionId {
+    SessionId(format!(
+        "claim-{}",
+        digest(b"bails session claimed\0", session.as_str())
+    ))
+}
+
+/// 32 hexadecimal digits of a SHA-256 of `purpose` and `text`.
+fn digest(purpose: &[u8], text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    hash.update(purpose);
+    hash.update(text.as_bytes());
+    hex(&hash.finalize()[..16])
 }
 
 #[cfg(test)]

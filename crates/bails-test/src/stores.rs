@@ -135,6 +135,7 @@ impl<'s, S: StateStore + ?Sized> StoreSuite<'s, S> {
         self.renders().await;
         self.forgotten_renders().await;
         self.kept_versions().await;
+        self.set_aside_pages().await;
         self.expiry().await;
     }
 
@@ -986,6 +987,104 @@ impl<'s, S: StateStore + ?Sized> StoreSuite<'s, S> {
             Some(&b"long"[..]),
             "{CHECK}: a state saved for an hour went with an expired version of its page"
         );
+    }
+
+    /// A store that [sets aside](StateStore::set_aside) the pages of a session that ended on its own (#578) keeps them
+    /// for the user a login [claimed](StateStore::claim) the session for, longer than they were saved for: that user's
+    /// next claim moves them to the session it claims, under their tokens, with the numbers their versions took, once;
+    /// another user's claim finds none. The ended session finds them no more, and the pages of a session claimed for
+    /// no user, or one a logout removed, go. A store that sets nothing aside removes them, as a removed session's.
+    pub async fn set_aside_pages(&self) {
+        const CHECK: &str = "pages set aside";
+        // Users of their own, so the check runs on a store other checks or tests use.
+        let (ana, luis) = (SessionId::generate(), SessionId::generate());
+        let (ana, luis) = (ana.as_str(), luis.as_str());
+        let (ended, nobody) = (SessionId::generate(), SessionId::generate());
+        self.claim(CHECK, &ended, ana).await;
+        let short = Duration::from_millis(800);
+        let saved = Instant::now();
+        let first = self.save(CHECK, &key(&ended, 1, 1), state("one"), short).await;
+        let second = self.save(CHECK, &key(&ended, 1, 2), state("two"), short).await;
+        let other = self.save(CHECK, &key(&ended, 2, 1), state("other"), short).await;
+        let anonymous = self.save(CHECK, &key(&nobody, 1, 1), state("anonymous"), HOUR).await;
+
+        for session in [&ended, &nobody] {
+            if let Err(error) = self.store.set_aside(session, HOUR).await {
+                panic!("{CHECK}: setting a session's pages aside failed: {}", causes(&error));
+            }
+        }
+        if self.on_the_server {
+            assert_eq!(
+                self.state(CHECK, &ended, &first).await,
+                None,
+                "{CHECK}: a session found its pages once they were set aside"
+            );
+            assert_eq!(
+                self.state(CHECK, &nobody, &anonymous).await,
+                None,
+                "{CHECK}: the pages of a session claimed for no user stayed"
+            );
+        }
+        if !self.store.sets_aside() {
+            return;
+        }
+
+        let stranger = SessionId::generate();
+        self.claim(CHECK, &stranger, luis).await;
+        assert_eq!(
+            self.state(CHECK, &stranger, &first).await,
+            None,
+            "{CHECK}: another user's claim found the pages set aside"
+        );
+        // Past the time they were saved for: set aside, they are kept for the time given.
+        tokio::time::sleep_until((saved + short + Duration::from_millis(200)).into()).await;
+        let next = SessionId::generate();
+        self.claim(CHECK, &next, ana).await;
+        for (token, text) in [(&first, "one"), (&second, "two"), (&other, "other")] {
+            assert_eq!(
+                self.state(CHECK, &next, token).await.as_deref(),
+                Some(text.as_bytes()),
+                "{CHECK}: the user's next claim did not find the version {token} set aside"
+            );
+        }
+        if self.store.spends_renders() {
+            let version = self
+                .first(CHECK, &render(&next, 1, 2, 1), "a render of a page moved")
+                .await;
+            assert!(
+                version > 2,
+                "{CHECK}: a page moved gave its next version the number {version}, which one of its versions had"
+            );
+        }
+        let again = SessionId::generate();
+        self.claim(CHECK, &again, ana).await;
+        assert_eq!(
+            self.state(CHECK, &again, &first).await,
+            None,
+            "{CHECK}: the pages set aside were moved twice"
+        );
+
+        // The claim of a session a logout removed is gone with it: its pages are not set aside.
+        let logged_out = self.save(CHECK, &key(&next, 3, 1), state("logged out"), HOUR).await;
+        if let Err(error) = self.store.remove_session(&next).await {
+            panic!("{CHECK}: forgetting a session failed: {}", causes(&error));
+        }
+        if let Err(error) = self.store.set_aside(&next, HOUR).await {
+            panic!("{CHECK}: setting a session's pages aside failed: {}", causes(&error));
+        }
+        let last = SessionId::generate();
+        self.claim(CHECK, &last, ana).await;
+        assert_eq!(
+            self.state(CHECK, &last, &logged_out).await,
+            None,
+            "{CHECK}: the pages of a session removed by a logout were set aside"
+        );
+    }
+
+    async fn claim(&self, check: &str, session: &SessionId, user: &str) {
+        if let Err(error) = self.store.claim(session, user, HOUR).await {
+            panic!("{check}: claiming a session for a user failed: {}", causes(&error));
+        }
     }
 
     async fn save(&self, check: &str, key: &StateKey, state: Bytes, ttl: Duration) -> StateToken {

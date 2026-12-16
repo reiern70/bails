@@ -10,7 +10,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use bytes::Bytes;
 
 use super::file::{failed, folder, make_root, private_file};
-use super::{BackedVersion, Backing, FileLimits, Found, Record, SessionId, Spending, StateKey, TabId, now_millis};
+use super::{
+    BackedVersion, Backing, FileLimits, Found, InstanceId, Record, SessionId, Spending, StateKey, TabId, now_millis,
+};
 use crate::{BoxFuture, Result};
 
 /// The first bytes of a session's file.
@@ -236,6 +238,17 @@ impl SessionFileBacking {
         if let Some(ring) = self.found(&folder(&key.session)) {
             lock(&ring).forget(key.instance.0, key.version);
         }
+    }
+
+    fn pages_now(&self, session: &SessionId) -> io::Result<Vec<Record>> {
+        let Some(ring) = self.found(&folder(session)) else {
+            return Ok(Vec::new());
+        };
+        let ring = lock(&ring);
+        if ring.removed {
+            return Ok(Vec::new());
+        }
+        ring.pages(session)
     }
 
     fn remove_now(&self, session: &SessionId) -> io::Result<()> {
@@ -758,6 +771,50 @@ impl Ring {
         })
     }
 
+    /// Every version kept that did not expire, of `session`'s, each page's in the order they were written (#578).
+    fn pages(&self, session: &SessionId) -> io::Result<Vec<Record>> {
+        let mut file = match File::open(&self.path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
+        let now = now_millis();
+        let mut instances: Vec<u64> = self.pages.keys().copied().collect();
+        instances.sort_unstable();
+        let mut records = Vec::new();
+        for instance in instances {
+            let page = &self.pages[&instance];
+            let spending = Spending::from_bytes(&self.spending(&mut file, page.last)?).map_err(invalid)?;
+            let tab = page.tab.as_deref().and_then(TabId::parse);
+            for (version, seq) in &page.versions {
+                let entry = self.entry(*seq)?;
+                if entry.expires <= now {
+                    continue;
+                }
+                let bytes = read_at(&mut file, entry.at, entry.size)?;
+                let head = Head::parse(&bytes)
+                    .filter(|head| head.whole(&bytes))
+                    .ok_or_else(|| invalid("a version in a session's file is not whole"))?;
+                let state = &bytes[head.body() + head.spending as usize..];
+                records.push(Record {
+                    key: StateKey {
+                        session: session.clone(),
+                        instance: InstanceId(instance),
+                        version: *version,
+                        tab: tab.clone(),
+                    },
+                    state: Bytes::copy_from_slice(state),
+                    expires: entry.expires,
+                    spending: Spending {
+                        stamp: head.stamp,
+                        ..spending.clone()
+                    },
+                });
+            }
+        }
+        Ok(records)
+    }
+
     /// The bytes of the spending the record `seq` holds.
     fn spending(&self, file: &mut File, seq: u64) -> io::Result<Vec<u8>> {
         let entry = self.entry(seq)?;
@@ -948,6 +1005,17 @@ impl Backing for SessionFileBacking {
         Box::pin(ready(
             self.clean_up_now()
                 .map_err(failed("cannot clean up the sessions' files")),
+        ))
+    }
+
+    fn lists_pages(&self) -> bool {
+        true
+    }
+
+    fn pages<'a>(&'a self, session: &'a SessionId) -> BoxFuture<'a, Result<Vec<Record>>> {
+        Box::pin(ready(
+            self.pages_now(session)
+                .map_err(failed("cannot read a session's pages from its file")),
         ))
     }
 }
