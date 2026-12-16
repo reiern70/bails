@@ -1259,6 +1259,11 @@ From [`crates/bails-axum/examples/hello.rs`](../crates/bails-axum/examples/hello
   as Wicket's `AjaxRequestTarget` refuses one in every mode; in production, the component around it that has one is
   updated in its place, and the server logs a warning.
 - `setOutputMarkupPlaceholderTag(true)`, for a component an Ajax answer may show, is `.with_placeholder()`.
+- `target.add(component)` sends the component's whole element, as in Wicket, but the client does not replace the
+  element as `Wicket.DOM.replace` does: it morphs it, keeping the nodes that stay, so the focus, the caret, what the
+  user typed, the scroll positions and the listeners of the page's scripts survive, and the update's scripts never run.
+  [How an Ajax answer updates the page](updates.md) says what an update keeps and what it does not, and compares it
+  with Wicket's replacement.
 - `AjaxEventBehavior("change")` is `.on("change", |state, cx| …)` on any component: `click`, `change`, `input`,
   `submit`, keys, focus, the mouse's buttons and moves over an element, the context menu and the clipboard. Several
   events, `AjaxEventBehavior("click keyup")`, are `.on("click keyup", …)`, and `cx.event()` tells which came.

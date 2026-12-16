@@ -20,8 +20,8 @@
 //! away showed (#160), the links that write their event's URL once, in their `href` (#140), applications under base
 //! paths, two on one host (#199), the handlers that send the browser to another site the application allows (#372),
 //! the size of a form's input: what a field's `maxlength` stops, and what a refused form keeps of longer input
-//! (#379), the tree grid's keys, toggles, selection and widths of its columns (#416), and the page of a session that
-//! ended on its own (#577).
+//! (#379), the tree grid's keys, toggles, selection and widths of its columns (#416), the page of a session that
+//! ended on its own (#577), and what morphing keeps of the page, what it resets and where it falls short (#840).
 //!
 //! Each test needs Chrome or Chromium, so the plain `cargo test` leaves them out; run them with
 //! `cargo test -p bails-browser-tests -- --ignored`.
@@ -70,6 +70,7 @@ mod looks;
 mod markup_contract;
 mod menu;
 mod morph;
+mod morphing;
 mod nested;
 mod no_client;
 mod notifications;

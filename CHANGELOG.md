@@ -129,7 +129,8 @@ They are published in the order of their dependencies: `bails-template`, `bails-
   0.57 ms of CPU, against 3.20 ms when each event walked the tree four times.
 - **Ajax** (#10, #18, #152): handlers name the components to re-render; behaviors on any event; calls of the page's
   own scripts; the application's listeners of every Ajax answer; a small client with a request queue, DOM morphing
-  that keeps focus and input, and a veil, which publishes the moments of every call, the elements an update adds and
+  that keeps focus and input (`docs/updates.md` says what an update keeps and what it does not, compared with
+  Wicket's replacement, #840), and a veil, which publishes the moments of every call, the elements an update adds and
   takes out, and the page's connection as topics with Wicket's names (`Bails.Event.subscribe`), and runs the Ajax call
   listeners an element names (`.ajax_call_listener(…)`, `Bails.ajaxCallListener`). Links and forms work without it
   (#131); a link's URL is written once, in its `href`, from which the client takes its event's (#140). A page writes a
@@ -980,6 +981,11 @@ Changes to interfaces that were on `main` before this release, for applications 
   session ends (#297).
 - The tokens Bails gives the pages, as the download tickets, have no formats of their own yet, though servers of two
   versions read them in a rolling deploy (#281).
+- Morphing moves an element with `insertBefore`, so a moved iframe loads again and a moved box scrolls to the top
+  (#855); an update takes the `open` of a `<details>` the user opened and of a modal `<dialog>` (#856); rows without
+  ids, such as a `ListView`'s, are matched by their place (#857); a radio button the user chose while the answer was on
+  its way gives way to the update's (#858); and a focused field keeps its text against the answer of its own submit
+  (#859). `docs/updates.md` lists them.
 - Renders of one page that two servers make in the same millisecond share an id with a chance of 1 in 2²⁰ for each
   pair: the second's event is taken for a double submit of the first, and goes to what the first's made (#390).
 
