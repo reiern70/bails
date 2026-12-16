@@ -116,7 +116,7 @@ dependencies = [
  "futures-core",
  "futures-util",
  "mio",
- "socket2 0.6.5",
+ "socket2",
  "tokio",
  "tracing",
 ]
@@ -176,7 +176,7 @@ dependencies = [
  "serde_json",
  "serde_urlencoded",
  "smallvec",
- "socket2 0.6.5",
+ "socket2",
  "time",
  "tokio",
  "tracing",
@@ -310,7 +310,7 @@ dependencies = [
  "http 1.6.0",
  "http-body-util",
  "httpdate",
- "hyper 1.13.0",
+ "hyper",
  "hyper-util",
  "postcard",
  "rust_xlsxwriter",
@@ -491,12 +491,6 @@ dependencies = [
 
 [[package]]
 name = "atomic"
-version = "0.5.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c59bdb34bc650a32731b31bd8f0829cc15d24a708ee31559e0bb34f2bc320cba"
-
-[[package]]
-name = "atomic"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a89cbf775b137e9b968e67227ef7f775587cde3fd31b0d8599dbd0f598a48340"
@@ -525,7 +519,7 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "http 1.6.0",
- "http-body 1.1.0",
+ "http-body",
  "http-serde",
  "query_map",
  "serde",
@@ -544,9 +538,9 @@ dependencies = [
  "form_urlencoded",
  "futures-util",
  "http 1.6.0",
- "http-body 1.1.0",
+ "http-body",
  "http-body-util",
- "hyper 1.13.0",
+ "hyper",
  "hyper-util",
  "itoa",
  "matchit 0.8.4",
@@ -577,7 +571,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "http 1.6.0",
- "http-body 1.1.0",
+ "http-body",
  "http-body-util",
  "mime",
  "pin-project-lite",
@@ -619,7 +613,7 @@ dependencies = [
  "getrandom 0.4.3",
  "hmac 0.13.0",
  "http 1.6.0",
- "http-body 1.1.0",
+ "http-body",
  "http-body-util",
  "httpdate",
  "icu_calendar",
@@ -661,9 +655,9 @@ dependencies = [
  "form_urlencoded",
  "futures-util",
  "http 1.6.0",
- "http-body 1.1.0",
+ "http-body",
  "http-body-util",
- "hyper 1.13.0",
+ "hyper",
  "hyper-util",
  "serde",
  "serde_json",
@@ -684,7 +678,7 @@ dependencies = [
  "futures-util",
  "http 1.6.0",
  "http-body-util",
- "hyper 1.13.0",
+ "hyper",
  "hyper-util",
  "serde",
  "serde_json",
@@ -718,7 +712,7 @@ dependencies = [
  "futures-util",
  "guestbook",
  "http 1.6.0",
- "hyper 1.13.0",
+ "hyper",
  "hyper-util",
  "notes",
  "people",
@@ -753,9 +747,9 @@ dependencies = [
  "form_urlencoded",
  "futures-util",
  "http 1.6.0",
- "http-body 1.1.0",
+ "http-body",
  "http-body-util",
- "hyper 1.13.0",
+ "hyper",
  "hyper-util",
  "poem",
  "serde",
@@ -792,9 +786,9 @@ dependencies = [
  "form_urlencoded",
  "futures-util",
  "http 1.6.0",
- "http-body 1.1.0",
+ "http-body",
  "http-body-util",
- "hyper 1.13.0",
+ "hyper",
  "hyper-util",
  "rocket",
  "serde",
@@ -815,9 +809,9 @@ dependencies = [
  "form_urlencoded",
  "futures-util",
  "http 1.6.0",
- "http-body 1.1.0",
+ "http-body",
  "http-body-util",
- "hyper 1.13.0",
+ "hyper",
  "hyper-util",
  "salvo-compression",
  "salvo_core",
@@ -895,7 +889,7 @@ dependencies = [
  "flate2",
  "form_urlencoded",
  "http 1.6.0",
- "http-body 1.1.0",
+ "http-body",
  "http-body-util",
  "percent-encoding",
  "scraper",
@@ -983,7 +977,7 @@ dependencies = [
  "home",
  "http 1.6.0",
  "http-body-util",
- "hyper 1.13.0",
+ "hyper",
  "hyper-named-pipe",
  "hyper-rustls",
  "hyper-util",
@@ -1726,9 +1720,9 @@ dependencies = [
 
 [[package]]
 name = "devise"
-version = "0.4.2"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f1d90b0c4c777a2cad215e3c7be59ac7c15adf45cf76317009b7d096d46f651d"
+checksum = "143afb21c617f66c792ef2d75f9fb4c9dd774ff206bcc24df08a1bda294a37bc"
 dependencies = [
  "devise_codegen",
  "devise_core",
@@ -1736,9 +1730,9 @@ dependencies = [
 
 [[package]]
 name = "devise_codegen"
-version = "0.4.2"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "71b28680d8be17a570a2334922518be6adc3f58ecc880cbb404eaeb8624fd867"
+checksum = "50b3187e4283046e01d16d724ed05326427aa9c1c3a376548ef31820e6eb9717"
 dependencies = [
  "devise_core",
  "quote",
@@ -1746,15 +1740,15 @@ dependencies = [
 
 [[package]]
 name = "devise_core"
-version = "0.4.2"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b035a542cf7abf01f2e3c4d5a7acbaebfefe120ae4efc7bde3df98186e4b8af7"
+checksum = "970e4b2fcd605ffa79715510663a9fe76b87f5483d59857399129cf047f73d27"
 dependencies = [
  "bitflags",
  "proc-macro2",
- "proc-macro2-diagnostics",
+ "proc-macro2-diagnostics 0.11.0",
  "quote",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -1987,8 +1981,8 @@ version = "0.10.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8cb01cd46b0cf372153850f4c6c272d9cbea2da513e07538405148f95bd789f3"
 dependencies = [
- "atomic 0.6.1",
- "pear",
+ "atomic",
+ "pear 0.2.9",
  "serde",
  "toml 0.8.23",
  "uncased",
@@ -2155,8 +2149,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1d930c203dd0b6ff06e0201a4a2fe9149b43c684fd4420555b26d21b1a02956f"
 dependencies = [
  "futures-core",
- "lock_api",
- "parking_lot",
+ "lock_api 0.4.14",
+ "parking_lot 0.12.5",
 ]
 
 [[package]]
@@ -2456,17 +2450,6 @@ dependencies = [
 
 [[package]]
 name = "http-body"
-version = "0.4.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7ceab25649e9960c0311ea418d17bee82c0dcec1bd053b5f9a66e265a693bed2"
-dependencies = [
- "bytes",
- "http 0.2.12",
- "pin-project-lite",
-]
-
-[[package]]
-name = "http-body"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ca2a8f2913ee65f60facd6a5905613afaa448497a0230cc41ce022d93290bc2c"
@@ -2484,7 +2467,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "http 1.6.0",
- "http-body 1.1.0",
+ "http-body",
  "pin-project-lite",
 ]
 
@@ -2521,29 +2504,6 @@ dependencies = [
 
 [[package]]
 name = "hyper"
-version = "0.14.32"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "41dfc780fdec9373c01bae43289ea34c972e40ee3c9f6b3c8801a35f35586ce7"
-dependencies = [
- "bytes",
- "futures-channel",
- "futures-core",
- "futures-util",
- "http 0.2.12",
- "http-body 0.4.6",
- "httparse",
- "httpdate",
- "itoa",
- "pin-project-lite",
- "socket2 0.5.10",
- "tokio",
- "tower-service",
- "tracing",
- "want",
-]
-
-[[package]]
-name = "hyper"
 version = "1.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "229c6ff5584df4c6becbfe00567128bac768c8cd32ebc8a8366bd81ed072e8f3"
@@ -2554,7 +2514,7 @@ dependencies = [
  "futures-core",
  "h2",
  "http 1.6.0",
- "http-body 1.1.0",
+ "http-body",
  "httparse",
  "httpdate",
  "itoa",
@@ -2571,7 +2531,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fab3637d6b04a8037af8a266fdf6cf92ea957e8c53981a2bf6136572531025bf"
 dependencies = [
  "hex",
- "hyper 1.13.0",
+ "hyper",
  "hyper-util",
  "pin-project-lite",
  "tokio",
@@ -2585,7 +2545,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dfa8e654703247911e29c23fbeaa261834bd9bb74efba2f9acddc37bfb127f53"
 dependencies = [
  "http 1.6.0",
- "hyper 1.13.0",
+ "hyper",
  "hyper-util",
  "rustls",
  "tokio",
@@ -2599,7 +2559,7 @@ version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2b90d566bffbce6a75bd8b09a05aa8c2cb1fabb6cb348f8840c9e4c90a0d83b0"
 dependencies = [
- "hyper 1.13.0",
+ "hyper",
  "hyper-util",
  "pin-project-lite",
  "tokio",
@@ -2617,14 +2577,14 @@ dependencies = [
  "futures-channel",
  "futures-util",
  "http 1.6.0",
- "http-body 1.1.0",
+ "http-body",
  "httparse",
- "hyper 1.13.0",
+ "hyper",
  "ipnet",
  "libc",
  "percent-encoding",
  "pin-project-lite",
- "socket2 0.6.5",
+ "socket2",
  "tokio",
  "tower-service",
  "tracing",
@@ -2638,7 +2598,7 @@ checksum = "986c5ce3b994526b3cd75578e62554abd09f0899d6206de48b3e96ab34ccc8c7"
 dependencies = [
  "hex",
  "http-body-util",
- "hyper 1.13.0",
+ "hyper",
  "hyper-util",
  "pin-project-lite",
  "tokio",
@@ -3289,9 +3249,9 @@ dependencies = [
  "encoding_rs",
  "futures-util",
  "http 1.6.0",
- "http-body 1.1.0",
+ "http-body",
  "http-body-util",
- "hyper 1.13.0",
+ "hyper",
  "lambda_runtime",
  "mime",
  "percent-encoding",
@@ -3316,7 +3276,7 @@ dependencies = [
  "http 1.6.0",
  "http-body-util",
  "http-serde",
- "hyper 1.13.0",
+ "hyper",
  "lambda_runtime_api_client",
  "pin-project",
  "serde",
@@ -3338,9 +3298,9 @@ dependencies = [
  "futures-channel",
  "futures-util",
  "http 1.6.0",
- "http-body 1.1.0",
+ "http-body",
  "http-body-util",
- "hyper 1.13.0",
+ "hyper",
  "hyper-util",
  "tower",
 ]
@@ -3445,6 +3405,15 @@ name = "lock_api"
 version = "0.4.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "224399e74b87b5f3557511d98dff8b14089b3dadafcab6bb93eab67d3aace965"
+dependencies = [
+ "scopeguard",
+]
+
+[[package]]
+name = "lock_api"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "65d91b22da179613dcf4d6ec8349563f52a363f6849e03b00dd0a185ec4a59af"
 dependencies = [
  "scopeguard",
 ]
@@ -3805,8 +3774,18 @@ version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "93857453250e3077bd71ff98b6a65ea6621a19bb0f559a85248955ac12c45a1a"
 dependencies = [
- "lock_api",
- "parking_lot_core",
+ "lock_api 0.4.14",
+ "parking_lot_core 0.9.12",
+]
+
+[[package]]
+name = "parking_lot"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a9cf937ca4e1d0b7578784559063422fc39ae7c5a00f02471f2614d5486fd226"
+dependencies = [
+ "lock_api 0.5.0",
+ "parking_lot_core 0.10.0",
 ]
 
 [[package]]
@@ -3818,6 +3797,18 @@ dependencies = [
  "cfg-if",
  "libc",
  "redox_syscall 0.5.18",
+ "smallvec",
+ "windows-link",
+]
+
+[[package]]
+name = "parking_lot_core"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9cfff060068cc18aa7815010fcaf80c68c7fb9e85fc7f5c0f9bf142c21d19826"
+dependencies = [
+ "libc",
+ "redox_syscall 0.9.5",
  "smallvec",
  "windows-link",
 ]
@@ -3854,7 +3845,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bdeeaa00ce488657faba8ebf44ab9361f9365a97bd39ffb8a60663f57ff4b467"
 dependencies = [
  "inlinable_string",
- "pear_codegen",
+ "pear_codegen 0.2.9",
+ "yansi",
+]
+
+[[package]]
+name = "pear"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4bdc582f5ece4663ba62cb9cc81b9f86aa23884ee92cddb1d5e75a94991119cb"
+dependencies = [
+ "inlinable_string",
+ "pear_codegen 0.3.0",
  "yansi",
 ]
 
@@ -3865,9 +3867,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4bab5b985dc082b345f812b7df84e1bef27e7207b39e448439ba8bd69c93f147"
 dependencies = [
  "proc-macro2",
- "proc-macro2-diagnostics",
+ "proc-macro2-diagnostics 0.10.1",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "pear_codegen"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5b4262794e70dac544a759fd50088c6331e7a2ba4fc204b4b6e29c9b5257f9c4"
+dependencies = [
+ "proc-macro2",
+ "proc-macro2-diagnostics 0.11.0",
+ "quote",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -4041,9 +4055,9 @@ dependencies = [
  "form_urlencoded",
  "futures-util",
  "http 1.6.0",
- "http-body 1.1.0",
+ "http-body",
  "http-body-util",
- "hyper 1.13.0",
+ "hyper",
  "hyper-util",
  "serde",
  "serde_json",
@@ -4066,11 +4080,11 @@ dependencies = [
  "headers",
  "http 1.6.0",
  "http-body-util",
- "hyper 1.13.0",
+ "hyper",
  "hyper-util",
  "mime",
  "nix 0.30.1",
- "parking_lot",
+ "parking_lot 0.12.5",
  "percent-encoding",
  "pin-project-lite",
  "poem-derive",
@@ -4199,6 +4213,18 @@ dependencies = [
  "syn 2.0.119",
  "version_check",
  "yansi",
+]
+
+[[package]]
+name = "proc-macro2-diagnostics"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "df921e1ef974ebc8dd9effdb0c037a96928ae8cbf871438e02d6fd67204b595e"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+ "version_check",
 ]
 
 [[package]]
@@ -4377,7 +4403,7 @@ dependencies = [
  "rand 0.10.4",
  "ryu",
  "sha1_smol",
- "socket2 0.6.5",
+ "socket2",
  "tokio",
  "tokio-util",
  "url",
@@ -4467,9 +4493,9 @@ dependencies = [
  "bytes",
  "futures-core",
  "http 1.6.0",
- "http-body 1.1.0",
+ "http-body",
  "http-body-util",
- "hyper 1.13.0",
+ "hyper",
  "hyper-util",
  "js-sys",
  "log",
@@ -4511,26 +4537,28 @@ dependencies = [
 
 [[package]]
 name = "rocket"
-version = "0.5.1"
+version = "0.6.0-rc.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a516907296a31df7dc04310e7043b61d71954d703b603cc6867a026d7e72d73f"
+checksum = "6ff5d403edb21b629cfc7b980670276b4ec38fce60038ede9b2b763a2bcb7058"
 dependencies = [
  "async-stream",
  "async-trait",
- "atomic 0.5.3",
  "binascii",
  "bytes",
+ "cookie",
  "either",
  "figment",
  "futures",
+ "http 1.6.0",
+ "hyper",
+ "hyper-util",
  "indexmap 2.14.2",
- "log",
+ "libc",
  "memchr",
  "multer",
  "num_cpus",
- "parking_lot",
+ "parking_lot 0.13.0",
  "pin-project-lite",
- "rand 0.8.8",
  "ref-cast",
  "rocket_codegen",
  "rocket_http",
@@ -4541,6 +4569,7 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "tokio-util",
+ "tracing",
  "ubyte",
  "version_check",
  "yansi",
@@ -4548,45 +4577,41 @@ dependencies = [
 
 [[package]]
 name = "rocket_codegen"
-version = "0.5.1"
+version = "0.6.0-rc.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "575d32d7ec1a9770108c879fc7c47815a80073f96ca07ff9525a94fcede1dd46"
+checksum = "ca7d4ffd57ef28c198badbabc2d6093fdd63e62ec0713c6024ebdb3b1b6fc1af"
 dependencies = [
  "devise",
  "glob",
  "indexmap 2.14.2",
+ "percent-encoding",
  "proc-macro2",
+ "proc-macro2-diagnostics 0.11.0",
  "quote",
  "rocket_http",
- "syn 2.0.119",
+ "syn 3.0.10",
  "unicode-xid",
  "version_check",
 ]
 
 [[package]]
 name = "rocket_http"
-version = "0.5.1"
+version = "0.6.0-rc.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e274915a20ee3065f611c044bd63c40757396b6dbc057d6046aec27f14f882b9"
+checksum = "0cd8b913114f87bdcbfaa4e08b389ae8735055e2abec4f3f203cb5b2b2425cc7"
 dependencies = [
  "cookie",
  "either",
- "futures",
- "http 0.2.12",
- "hyper 0.14.32",
  "indexmap 2.14.2",
- "log",
  "memchr",
- "pear",
+ "pear 0.3.0",
  "percent-encoding",
- "pin-project-lite",
  "ref-cast",
  "serde",
- "smallvec",
  "stable-pattern",
  "state",
  "time",
- "tokio",
+ "tinyvec",
  "uncased",
 ]
 
@@ -4777,7 +4802,7 @@ dependencies = [
  "headers",
  "http 1.6.0",
  "http-body-util",
- "hyper 1.13.0",
+ "hyper",
  "hyper-util",
  "indexmap 2.14.2",
  "mime",
@@ -4785,7 +4810,7 @@ dependencies = [
  "multer",
  "multimap",
  "nix 0.30.1",
- "parking_lot",
+ "parking_lot 0.12.5",
  "percent-encoding",
  "pin-project",
  "rand 0.9.5",
@@ -5282,16 +5307,6 @@ dependencies = [
 
 [[package]]
 name = "socket2"
-version = "0.5.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e22376abed350d73dd1cd119b57ffccad95b4e585a7cda43e286245ce23c0678"
-dependencies = [
- "libc",
- "windows-sys 0.52.0",
-]
-
-[[package]]
-name = "socket2"
 version = "0.6.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
@@ -5306,7 +5321,7 @@ version = "0.9.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3763264f6b73151db08c50ff20d7d8a0b8796e021cdea7ceedad07b80155fa0e"
 dependencies = [
- "lock_api",
+ "lock_api 0.4.14",
 ]
 
 [[package]]
@@ -5538,7 +5553,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ffa8a5dbe8b3f0bbe29d4c3225daafaeead63afdc1b65fc4c01a1384166038e6"
 dependencies = [
  "new_debug_unreachable",
- "parking_lot",
+ "parking_lot 0.12.5",
  "phf_shared 0.14.0",
  "precomputed-hash",
 ]
@@ -5870,10 +5885,10 @@ dependencies = [
  "bytes",
  "libc",
  "mio",
- "parking_lot",
+ "parking_lot 0.12.5",
  "pin-project-lite",
  "signal-hook-registry",
- "socket2 0.6.5",
+ "socket2",
  "tokio-macros",
  "windows-sys 0.61.2",
 ]
@@ -6053,14 +6068,14 @@ dependencies = [
  "bytes",
  "h2",
  "http 1.6.0",
- "http-body 1.1.0",
+ "http-body",
  "http-body-util",
- "hyper 1.13.0",
+ "hyper",
  "hyper-timeout",
  "hyper-util",
  "percent-encoding",
  "pin-project",
- "socket2 0.6.5",
+ "socket2",
  "sync_wrapper",
  "tokio",
  "tokio-stream",
@@ -6113,7 +6128,7 @@ dependencies = [
  "futures-core",
  "futures-util",
  "http 1.6.0",
- "http-body 1.1.0",
+ "http-body",
  "http-body-util",
  "pin-project-lite",
  "tokio",
