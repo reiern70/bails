@@ -644,10 +644,32 @@ function measured(table: HTMLTableElement): { widths: number[]; rows: boolean } 
 	if (!rows || !first || headers.length === 0) {
 		return { widths: headers, rows: !rows };
 	}
-	const own = natural(rows, Array.from(first.cells));
-	return own.length === headers.length
-		? { widths: headers.map((width, index) => Math.max(width, own[index])), rows: true }
-		: { widths: headers, rows: false };
+	const own = withHeaders(rows, headerCells(table), () => natural(rows, Array.from(first.cells)));
+	return own.length === headers.length ? { widths: own, rows: true } : { widths: headers, rows: false };
+}
+
+/**
+ * What `measure` returns while the rows' table `rows` holds, above its rows, plain copies of the header cells `headers`,
+ * as Advanced Widgets measures its grids: a column takes its rows' width or its header's text, not the room the head's
+ * own styles give it.
+ */
+function withHeaders<R>(rows: HTMLTableElement, headers: HTMLTableCellElement[], measure: () => R): R {
+	const own = rows.tHead;
+	const head = own ?? rows.createTHead();
+	const copies = head.insertRow();
+	copies.setAttribute('aria-hidden', 'true');
+	headers.forEach((header) => {
+		const copy = header.cloneNode(true) as HTMLElement;
+		[copy, ...Array.from(copy.querySelectorAll('[id]'))].forEach((each) => each.removeAttribute('id'));
+		// What held() keeps it at is the least it is scaled to, not its content.
+		(copy.firstElementChild as HTMLElement | null)?.style.removeProperty('min-width');
+		copies.append(copy);
+	});
+	try {
+		return measure();
+	} finally {
+		(own ? copies : head).remove();
+	}
 }
 
 /**
@@ -685,29 +707,26 @@ function within(base: number[], total: number, least: number[]): number[] {
 
 /**
  * The widths of the columns of the table laid out by their content `content`: as they are, or, for a table as wide as
- * its parent, scaled to its width, but for the selection's and the actions' columns, which keep theirs, and the empty
- * one that ends each row, which gets the least it takes. A column gets no narrower than its content or the narrowest a
- * column is resized to, whichever is less; a parent too narrow for those leaves the table wider than it.
+ * its parent, scaled to its width, as Advanced Widgets scales them, but for the empty one that ends each row, which
+ * gets the least it takes. A column gets no narrower than its content or the narrowest a column is resized to, whichever
+ * is less; a parent too narrow for those leaves the table wider than it.
  */
 function fitted(table: HTMLTableElement, content: Content): number[] {
-	const { widths, columns } = content;
+	const { widths } = content;
 	if (!content.fill) {
 		return widths.slice();
 	}
 	const cells = headerCells(table);
 	const filler = endsWithFiller(table) ? widths.length - 1 : -1;
-	const kept = columns.map((id, index) => index === filler || id === null || id.startsWith('_'));
-	const room = roomOf(table) - spacingOf(table, widths.length)
-		- widths.reduce((sum, width, index) => sum + (kept[index] && index !== filler ? width : 0), 0)
-		- (filler >= 0 ? FILLER_LEAST : 0);
-	const shared = widths.filter((_, index) => !kept[index]);
+	const room = roomOf(table) - spacingOf(table, widths.length) - (filler >= 0 ? FILLER_LEAST : 0);
+	const shared = widths.filter((_, index) => index !== filler);
 	if (room <= 0 || shared.length === 0) {
 		return whole(widths.map((width, index) => index === filler ? FILLER_LEAST : width));
 	}
 	const least = widths.map((width, index) => Math.max(ownLeast(cells[index]), Math.min(width, leastOf(table))))
-		.filter((_, index) => !kept[index]);
+		.filter((_, index) => index !== filler);
 	const scaled = within(shared, room, least);
-	return whole(widths.map((width, index) => index === filler ? FILLER_LEAST : kept[index] ? width : scaled.shift()!));
+	return whole(widths.map((_, index) => index === filler ? FILLER_LEAST : scaled.shift()!));
 }
 
 /** The widths `widths` in whole pixels that add up to their sum, rounded. */

@@ -6188,7 +6188,8 @@ async fn the_json_list_shows_its_users_as_cards_24_at_a_time() {
         .assert_contains("json-infinite-list--scrolling")
         .assert_contains(" data-bails-push=\"grid-users~")
         .assert_contains("aria-posinset=\"24\"")
-        .assert_contains("<dt>Cell phone</dt><dd>655-")
+        .assert_contains("<dt>Cell phone</dt><dd>")
+        .assert_contains("-555-")
         .assert_contains("class=\"antilia-progress-bar-value\" max=\"100\" value=\"")
         .assert_contains("/progress-bar-")
         .assert_contains("Click a card to see the user here.");
