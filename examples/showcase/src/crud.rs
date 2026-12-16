@@ -20,7 +20,7 @@
 //! Without JavaScript, the server writes the same records, the tabs are links, and the dialogs are forms the browser
 //! posts.
 
-use antilia_widgets::crud::{Changed, Columns, Create, Crud, CrudState, Lookup};
+use antilia_widgets::crud::{Changed, ColumnFilter, Columns, Create, Crud, CrudState, Lookup};
 use antilia_widgets::table::{self, Column, Resizing, TableData};
 use antilia_widgets::{Autocomplete, DatePicker, Dropdown, Tabs, fields};
 use bails::data::{CrudProvider, Filters, Identifiable, InRequest, Searched};
@@ -415,6 +415,18 @@ impl DataPage for CrudPage {
                             &page.data().products
                         })
                         .rows_per_page(PER_PAGE)
+                        .filter(ColumnFilter::text("name", "name"))
+                        .filter(ColumnFilter::values(
+                            "category",
+                            "category",
+                            Category::ALL.map(|category| (category.name(), category.name())),
+                        ))
+                        .filter(ColumnFilter::dates("added", "added"))
+                        .filter(ColumnFilter::refers(
+                            "warehouse",
+                            "warehouse",
+                            Lookup::new(WAREHOUSES, |warehouse: &Warehouse| warehouse.name.clone()),
+                        ))
                         .with_children(tabs::products::Crud {
                             columns: Columns::new(tabs::products::crud::Columns {
                                 name: Column::new(fields!(Product: name))

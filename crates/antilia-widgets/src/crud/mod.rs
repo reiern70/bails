@@ -214,7 +214,8 @@
 //!
 //! The panel's parts are at `<panel>:toolbar:search`, `<panel>:toolbar:new`, `<panel>:messages`, `<panel>:table` (the
 //! data table), `<panel>:edit` (the dialog), `<panel>:edit:form`, whose fields are at `<panel>:edit:form:fields:<id>`,
-//! and `<panel>:delete:confirm`. The actions of the rows are the data table's events, which the panel answers.
+//! and `<panel>:delete:confirm`. The actions of the rows are the data table's events, which the panel answers. The
+//! [filters](Crud::filter) are at `<panel>:filters:form`, each at `<panel>:filters:form:fields:<key>`.
 
 use std::borrow::{Borrow, Cow};
 use std::future::ready;
@@ -222,7 +223,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use bails::asset::Asset;
-use bails::data::{CrudProvider, IdOf, Identifiable, Saved, Searched, Versioned, Written};
+use bails::data::{CrudProvider, Filters, IdOf, Identifiable, Saved, Searched, Versioned, Written};
 use bails::form::{
     FeedbackPanel, Field, FormHandler, FormPart, Level, Submitter, TEXT_FIELD_MAX_LENGTH, ValidationError, Validator,
 };
@@ -242,8 +243,10 @@ use crate::table::{
 };
 use crate::{Icon, NotifyExt, assets};
 
+mod filters;
 mod lookup;
 
+pub use filters::ColumnFilter;
 pub use lookup::Lookup;
 
 #[bails::template("crud.html")]
@@ -525,6 +528,9 @@ pub enum Changed<R: Identifiable> {
 pub struct CrudState<R, F = String> {
     table: TableState<F>,
     search: String,
+    /// What the user typed or chose in the filters above the table, by the filter's key.
+    #[serde(default)]
+    filtering: filters::Drafts,
     editing: Option<Editing<R>>,
     deleting: Option<Deleting>,
     edit: DialogState,
@@ -556,6 +562,7 @@ impl<R, F: Default> Default for CrudState<R, F> {
         Self {
             table: TableState::default(),
             search: String::new(),
+            filtering: filters::Drafts::new(),
             editing: None,
             deleting: None,
             edit: DialogState::default(),
@@ -680,6 +687,7 @@ pub struct Crud<T, P: CrudProvider, K = ()> {
     per_page: u64,
     in_navigation: bool,
     search_look: SearchLook,
+    filtering: Option<filters::Filtering<P::Filter>>,
     creates_only: bool,
     actions_after: Option<&'static str>,
     row_actions: Vec<&'static str>,
@@ -724,6 +732,7 @@ where
             per_page: ROWS_PER_PAGE,
             in_navigation: false,
             search_look: SearchLook::new(),
+            filtering: None,
             creates_only: false,
             actions_after: None,
             row_actions: Vec::new(),
@@ -735,6 +744,22 @@ where
             validators: Vec::new(),
             look: Arc::new(WidgetLook::default()),
         }
+    }
+}
+
+impl<T, P, K> Crud<T, P, K>
+where
+    P: CrudProvider<Filter = Filters>,
+{
+    /// The same panel, with `filter` above its table, after the filters it has, in place of one of the same key. A
+    /// form of them shows above the table, which works without JavaScript: sent, it writes each filter's criterion
+    /// into the table's [`Filters`], under the filter's key, and the table shows the records they keep from its first
+    /// page.
+    pub fn filter(mut self, filter: ColumnFilter) -> Self {
+        self.filtering
+            .get_or_insert_with(|| filters::Filtering::new(|filters| filters))
+            .push(filter);
+        self
     }
 }
 
@@ -754,6 +779,7 @@ impl<T, P: CrudProvider, K> Crud<T, P, K> {
             per_page: self.per_page,
             in_navigation: self.in_navigation,
             search_look: self.search_look,
+            filtering: self.filtering,
             creates_only: self.creates_only,
             actions_after: self.actions_after,
             row_actions: self.row_actions,
@@ -1385,6 +1411,11 @@ where
         }
         Ok(match id {
             TOOLBAR => Some(Child::owned(Box::new(self.toolbar()), part_markup(TOOLBAR))),
+            filters::FILTERS => self
+                .filtering
+                .as_ref()
+                .filter(|filtering| !filtering.is_empty())
+                .map(|filtering| Child::owned(Box::new(filtering.part(&self.state)), filters::markup())),
             MESSAGES => Some(Child::owned(Box::new(FeedbackPanel::of("")), part_markup(MESSAGES))),
             TABLE => parts
                 .columns
@@ -1450,6 +1481,9 @@ where
         if !self.in_navigation {
             cx.render_child(TOOLBAR, &self.toolbar(), part_markup(TOOLBAR), state)?;
         }
+        if let Some(filtering) = self.filtering.as_ref().filter(|filtering| !filtering.is_empty()) {
+            cx.render_child(filters::FILTERS, &filtering.part(&self.state), filters::markup(), state)?;
+        }
         cx.render_child(MESSAGES, &FeedbackPanel::of(""), part_markup(MESSAGES), state)?;
         cx.render_child(TABLE, &Listed(self), columns, state)?;
         let (edit, edit_markup) = self.edit_dialog(&parts);
@@ -1486,7 +1520,7 @@ where
         _state: &T,
         visit: &mut dyn FnMut(&str, Child<'_, T>) -> Result<()>,
     ) -> Result<()> {
-        for id in [TOOLBAR, MESSAGES, TABLE, EDIT, DELETE] {
+        for id in [TOOLBAR, filters::FILTERS, MESSAGES, TABLE, EDIT, DELETE] {
             if let Some(child) = self.part(markup, id)? {
                 visit(id, child)?;
             }
