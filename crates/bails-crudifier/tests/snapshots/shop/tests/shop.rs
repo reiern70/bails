@@ -3,7 +3,8 @@
 //! a language is added, edited and deleted in the panel's dialogs, and a film added; a film actor, whose key the user writes,
 //! is deleted (adding one waits for #912); a note, whose names need quotes, added and edited (#910), with its UUID and
 //! JSON (#909); a coupon and a rating's fee, keyed by a UUID and by an enum, edited and deleted (#911); a view and a
-//! table without a key only listed and searched (#914).
+//! table without a key only listed and searched (#914);
+//! a moment written on the clock of the zone the user chose on the home page (#918).
 //!
 //! Not written by the generator: the snapshot's test, kept next to what it tests.
 
@@ -126,6 +127,41 @@ async fn a_language_is_added_edited_and_deleted() {
         .await;
     tester.form("crud:delete:confirm").submit_with("yes").await;
     assert_eq!(texts(&pool, "select trim(name) from language").await, ["English"]);
+}
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_PG_URL"]
+async fn a_moment_is_written_on_the_clock_of_the_zone_the_user_chose() {
+    let (mut tester, pool) = shop("crudifier_shop_zone").await;
+    tester.start::<shop_admin::home::Page>(()).await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_contains("<option value=\"UTC\" selected");
+    tester
+        .form("settings")
+        .select("zone", "Europe/Madrid")
+        .submit()
+        .await;
+    tester.start::<shop_admin::home::Page>(()).await;
+    tester.assert_contains("<option value=\"Europe/Madrid\" selected");
+
+    tester.start::<public::language::Page>(()).await;
+    tester.click("crud:toolbar:new").await;
+    tester.assert_contains(">Europe/Madrid<");
+    tester
+        .form("crud:edit:form")
+        .fill("fields:name", "Spanish")
+        .fill("fields:last_update", "2026-12-31T14:30")
+        .submit_with("save")
+        .await;
+    assert_eq!(
+        texts(
+            &pool,
+            "select to_char(last_update at time zone 'UTC', 'YYYY-MM-DD HH24:MI') from language where trim(name) = 'Spanish'"
+        )
+        .await,
+        ["2026-12-31 13:30"]
+    );
 }
 
 #[tokio::test]

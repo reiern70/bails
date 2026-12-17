@@ -131,7 +131,7 @@ impl DataPage for Page {
                 }),
                 form: Container::new(view::crud::Form {
                     name: bails::TextField::new(lens!(Language => name)).required(),
-                    last_update: antilia_widgets::ZonedDatePicker::new(lens!(Language => last_update), |_: &Language| chrono::Utc).required(),
+                    last_update: antilia_widgets::ZonedDatePicker::new(lens!(Language => last_update), |_: &Language| crate::zone()).required(),
                 }),
             })
             .describe(|record: &Language| record.name.clone().unwrap_or_default()),

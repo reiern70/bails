@@ -451,10 +451,16 @@ pub fn write(database: &Database, plan: &Plan, options: &WriteOptions) -> Projec
     files.insert("src/lib.rs".to_owned(), lib_rs(plan, &schemas, has_json));
     files.insert("src/home.rs".to_owned(), HOME_RS.to_owned());
     files.insert("src/home.html".to_owned(), home_html(&schemas));
-    for (language, tables) in LANGUAGES.iter().zip(["Tables", "Tabellen", "Tablas", "Tables"]) {
+    let texts = [
+        ("Tables", "Time zone", "Use"),
+        ("Tabellen", "Zeitzone", "Verwenden"),
+        ("Tablas", "Zona horaria", "Usar"),
+        ("Tables", "Fuseau horaire", "Utiliser"),
+    ];
+    for (language, (tables, zone, choose)) in LANGUAGES.iter().zip(texts) {
         files.insert(
             format!("texts/{language}.ftl"),
-            format!("# The application's own texts.\n\ntables = {tables}\n"),
+            format!("# The application's own texts.\n\ntables = {tables}\nzone = {zone}\nchoose-zone = {choose}\n"),
         );
     }
     for (schema, pages) in &schemas {
@@ -606,6 +612,7 @@ fn cargo_toml(options: &WriteOptions) -> String {
     toml.push_str(
         "axum = \"0.8\"
 chrono = { version = \"0.4\", default-features = false, features = [\"serde\", \"std\"] }
+chrono-tz = { version = \"0.10\", default-features = false, features = [\"std\"] }
 rust_decimal = { version = \"1\", features = [\"serde-with-str\"] }
 serde = { version = \"1\", features = [\"derive\"] }
 serde_json = \"1\"
@@ -702,9 +709,24 @@ pub fn builder(pool: &PgPool, mode: bails::Mode) -> bails::AppBuilder {{
         }
     }
     rs.push_str(
-        "        .widgets()
+        "        .session::<Visit>()
+        .widgets()
         .texts(texts())
         .mode(mode)
+}
+
+/// The session's data: the user's time zone, the clock the forms' moments are written on, by its IANA name.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub struct Visit {
+    pub zone: Option<String>,
+}
+
+/// The time zone the user chose on the home page, kept in the session, UTC until they chose one; the same when a form
+/// is shown and when it is sent, as long as they choose no other in between.
+pub fn zone() -> chrono_tz::Tz {
+    let chosen = bails::current::request()
+        .and_then(|request| request.session::<Visit>().ok().and_then(|visit| visit.zone.clone()));
+    chosen.and_then(|name| name.parse().ok()).unwrap_or(chrono_tz::UTC)
 }
 
 /// The application's texts, and those of its pages and widgets.
@@ -762,9 +784,11 @@ mod json_text {
     rs
 }
 
-const HOME_RS: &str = "//! The home page, at `/`: a link to each table's page.
+const HOME_RS: &str =
+    "//! The home page, at `/`: a link to each table's page, and the time zone the forms' moments are on.
 
-use bails::{Component, PageContext, template};
+use bails::{Component, DropDownChoice, Form, PageContext, lens, template};
+use serde::{Deserialize, Serialize};
 
 #[template(\"home.html\")]
 struct View;
@@ -772,16 +796,36 @@ struct View;
 /// The home page.
 pub struct Page;
 
+/// The home page's state: the time zone chosen, by its IANA name.
+#[derive(Serialize, Deserialize)]
+pub struct State {
+    zone: String,
+}
+
 impl bails::Page for Page {
     type Params = ();
-    type State = ();
+    type State = State;
 
-    async fn init((): (), _cx: &PageContext<'_>) -> bails::Result<()> {
-        Ok(())
+    async fn init((): (), _cx: &PageContext<'_>) -> bails::Result<State> {
+        Ok(State {
+            zone: crate::zone().name().to_owned(),
+        })
     }
 
-    fn build((): &()) -> Box<dyn Component<()>> {
-        Box::new(View)
+    fn build(_state: &State) -> Box<dyn Component<State>> {
+        Box::new(View {
+            settings: Form::new(view::Settings {
+                zone: DropDownChoice::new(lens!(State => zone), |_: &State| {
+                    chrono_tz::TZ_VARIANTS.iter().map(|zone| zone.name().to_owned()).collect()
+                })
+                .required(),
+            })
+            .on_submit(|state: &mut State, cx| {
+                if let Ok(mut visit) = cx.session::<crate::Visit>() {
+                    visit.zone = Some(state.zone.clone());
+                }
+            }),
+        })
     }
 }
 ";
@@ -796,6 +840,11 @@ fn home_html(schemas: &[(&SchemaPlan, Vec<Page<'_>>)]) -> String {
 </head>
 <body>
 <h1><bails:message key=\"tables\">Tables</bails:message></h1>
+<form bails:id=\"settings\">
+  <label><bails:message key=\"zone\">Time zone</bails:message>
+    <select bails:id=\"zone\"></select></label>
+  <button type=\"submit\"><bails:message key=\"choose-zone\">Use</bails:message></button>
+</form>
 ",
     );
     for (schema, pages) in schemas {
@@ -1154,7 +1203,7 @@ impl DataPage for Page {{
             Edit::Text | Edit::Number(_) => format!("bails::TextField::new({lens})"),
             Edit::Amount => format!("bails::TextField::new({lens}).localized()"),
             Edit::Date => format!("antilia_widgets::DatePicker::new({lens})"),
-            Edit::Moment => format!("antilia_widgets::ZonedDatePicker::new({lens}, |_: &{record}| chrono::Utc)"),
+            Edit::Moment => format!("antilia_widgets::ZonedDatePicker::new({lens}, |_: &{record}| crate::zone())"),
             Edit::Json => format!("bails::TextArea::new({lens})"),
             Edit::Check => format!("bails::CheckBox::new({lens})"),
             Edit::YesNo => format!(
@@ -1700,7 +1749,7 @@ mod tests {
             "price: bails::TextField::new(lens!(Item => price)).localized(),",
             "active: bails::CheckBox::new(lens!(Item => active)),",
             "added: antilia_widgets::DatePicker::new(lens!(Item => added)),",
-            "seen: antilia_widgets::ZonedDatePicker::new(lens!(Item => seen), |_: &Item| chrono::Utc),",
+            "seen: antilia_widgets::ZonedDatePicker::new(lens!(Item => seen), |_: &Item| crate::zone()),",
             "data: bails::TextArea::new(lens!(Item => data)),",
             ".renderer((yes_no, yes_no))",
             ".describe(|record: &Item| record.name.clone().unwrap_or_default())",

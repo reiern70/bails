@@ -54,9 +54,24 @@ pub fn builder(pool: &PgPool, mode: bails::Mode) -> bails::AppBuilder {
         .extension(sales::rental::records(pool.clone()))
         .mount::<sales::revenue::Page>("/sales/revenue")
         .extension(sales::revenue::records(pool.clone()))
+        .session::<Visit>()
         .widgets()
         .texts(texts())
         .mode(mode)
+}
+
+/// The session's data: the user's time zone, the clock the forms' moments are written on, by its IANA name.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub struct Visit {
+    pub zone: Option<String>,
+}
+
+/// The time zone the user chose on the home page, kept in the session, UTC until they chose one; the same when a form
+/// is shown and when it is sent, as long as they choose no other in between.
+pub fn zone() -> chrono_tz::Tz {
+    let chosen = bails::current::request()
+        .and_then(|request| request.session::<Visit>().ok().and_then(|visit| visit.zone.clone()));
+    chosen.and_then(|name| name.parse().ok()).unwrap_or(chrono_tz::UTC)
 }
 
 /// The application's texts, and those of its pages and widgets.
