@@ -4,7 +4,8 @@
 //! is added at that key, opened with its key fields disabled, and deleted (#912); a note, whose names need quotes, added
 //! and edited (#910), with its UUID and JSON (#909); a coupon and a rating's fee, keyed by a UUID and by an enum, edited
 //! and deleted (#911); a view and a table without a key only listed and searched (#914);
-//! a moment written on the clock of the zone the user chose on the home page (#918).
+//! a moment written on the clock of the zone the user chose on the home page (#918); a film's language chosen by its
+//! name, filtered by, and a link to the language, and a film's rentals listed from its row (#868).
 //!
 //! Not written by the generator: the snapshot's test, kept next to what it tests.
 
@@ -65,24 +66,38 @@ async fn every_page_lists_its_rows() {
     tester
         .assert_status(StatusCode::OK)
         .assert_contains("href=\"/public/film\"");
-    tester.start::<public::film::Page>(()).await;
+    tester
+        .start::<public::film::Page>(public::film::Opened::default())
+        .await;
     tester
         .assert_status(StatusCode::OK)
         .assert_contains(">Alien<")
         .assert_contains(">2.99<");
-    tester.start::<public::actor::Page>(()).await;
+    tester
+        .start::<public::actor::Page>(public::actor::Opened::default())
+        .await;
     tester
         .assert_status(StatusCode::OK)
         .assert_contains(">ana@example.org<");
-    tester.start::<public::language::Page>(()).await;
+    tester
+        .start::<public::language::Page>(public::language::Opened::default())
+        .await;
     tester.assert_status(StatusCode::OK).assert_contains(">English");
-    tester.start::<public::film_actor::Page>(()).await;
+    tester
+        .start::<public::film_actor::Page>(public::film_actor::Opened::default())
+        .await;
     tester.assert_status(StatusCode::OK);
-    tester.start::<sales::rental::Page>(()).await;
+    tester
+        .start::<sales::rental::Page>(sales::rental::Opened::default())
+        .await;
     tester.assert_status(StatusCode::OK);
-    tester.start::<sales::payment::Page>(()).await;
+    tester
+        .start::<sales::payment::Page>(sales::payment::Opened::default())
+        .await;
     tester.assert_status(StatusCode::OK);
-    tester.start::<sales::refund::Page>(()).await;
+    tester
+        .start::<sales::refund::Page>(sales::refund::Opened::default())
+        .await;
     tester.assert_status(StatusCode::OK);
 }
 
@@ -90,7 +105,9 @@ async fn every_page_lists_its_rows() {
 #[ignore = "needs BAILS_CRUDIFIER_PG_URL"]
 async fn a_language_is_added_edited_and_deleted() {
     let (mut tester, pool) = shop("crudifier_shop_language").await;
-    tester.start::<public::language::Page>(()).await;
+    tester
+        .start::<public::language::Page>(public::language::Opened::default())
+        .await;
 
     tester.click("crud:toolbar:new").await;
     tester
@@ -137,15 +154,13 @@ async fn a_moment_is_written_on_the_clock_of_the_zone_the_user_chose() {
     tester
         .assert_status(StatusCode::OK)
         .assert_contains("<option value=\"UTC\" selected");
-    tester
-        .form("settings")
-        .select("zone", "Europe/Madrid")
-        .submit()
-        .await;
+    tester.form("settings").select("zone", "Europe/Madrid").submit().await;
     tester.start::<shop_admin::home::Page>(()).await;
     tester.assert_contains("<option value=\"Europe/Madrid\" selected");
 
-    tester.start::<public::language::Page>(()).await;
+    tester
+        .start::<public::language::Page>(public::language::Opened::default())
+        .await;
     tester.click("crud:toolbar:new").await;
     tester.assert_contains(">Europe/Madrid<");
     tester
@@ -168,7 +183,9 @@ async fn a_moment_is_written_on_the_clock_of_the_zone_the_user_chose() {
 #[ignore = "needs BAILS_CRUDIFIER_PG_URL"]
 async fn a_film_is_added_with_its_rating_and_amount() {
     let (mut tester, pool) = shop("crudifier_shop_film").await;
-    tester.start::<public::film::Page>(()).await;
+    tester
+        .start::<public::film::Page>(public::film::Opened::default())
+        .await;
 
     tester.click("crud:toolbar:new").await;
     tester
@@ -194,7 +211,9 @@ async fn a_film_is_added_with_its_rating_and_amount() {
 #[ignore = "needs BAILS_CRUDIFIER_PG_URL"]
 async fn a_film_actor_is_added_at_the_key_the_user_writes_and_deleted_by_it() {
     let (mut tester, pool) = shop("crudifier_shop_film_actor").await;
-    tester.start::<public::film_actor::Page>(()).await;
+    tester
+        .start::<public::film_actor::Page>(public::film_actor::Opened::default())
+        .await;
 
     tester.click("crud:toolbar:new").await;
     tester
@@ -237,7 +256,9 @@ async fn a_coupon_is_edited_and_deleted_by_its_uuid() {
         .execute(&pool)
         .await
         .unwrap();
-    tester.start::<sales::coupon::Page>(()).await;
+    tester
+        .start::<sales::coupon::Page>(sales::coupon::Opened::default())
+        .await;
     tester.assert_contains(&format!("data-key=\"{key}\""));
 
     tester
@@ -257,7 +278,11 @@ async fn a_coupon_is_edited_and_deleted_by_its_uuid() {
         .fire_with("crud:table", ACTION_EVENT, &[("action", DELETE_ACTION), ("key", key)])
         .await;
     tester.form("crud:delete:confirm").submit_with("yes").await;
-    assert!(texts(&pool, "select coupon_id::text from sales.coupon").await.is_empty());
+    assert!(
+        texts(&pool, "select coupon_id::text from sales.coupon")
+            .await
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -268,7 +293,9 @@ async fn a_rating_fee_is_edited_and_deleted_by_its_enum() {
         .execute(&pool)
         .await
         .unwrap();
-    tester.start::<public::rating_fee::Page>(()).await;
+    tester
+        .start::<public::rating_fee::Page>(public::rating_fee::Opened::default())
+        .await;
     tester.assert_contains("data-key=\"PG-13\"");
 
     tester
@@ -295,7 +322,7 @@ async fn a_rating_fee_is_edited_and_deleted_by_its_enum() {
 #[ignore = "needs BAILS_CRUDIFIER_PG_URL"]
 async fn a_note_whose_names_need_quotes_is_added_and_edited() {
     let (mut tester, pool) = shop("crudifier_shop_note").await;
-    tester.start::<sales::note::Page>(()).await;
+    tester.start::<sales::note::Page>(sales::note::Opened::default()).await;
     tester.assert_status(StatusCode::OK);
 
     tester.click("crud:toolbar:new").await;
@@ -338,7 +365,7 @@ async fn a_note_whose_names_need_quotes_is_added_and_edited() {
         texts(&pool, read).await,
         ["Called:3 67e55044-10b1-426f-9247-bb680e5fe0c8 null"]
     );
-    tester.start::<sales::note::Page>(()).await;
+    tester.start::<sales::note::Page>(sales::note::Opened::default()).await;
     tester.assert_contains(">Called<");
 }
 
@@ -382,4 +409,109 @@ async fn a_view_and_a_table_without_a_key_are_only_listed() {
         .fire_with("crud:table", ACTION_EVENT, &[("action", EDIT_ACTION), ("key", "1")])
         .await;
     tester.assert_status(StatusCode::BAD_REQUEST);
+}
+
+/// The token of the page's state, which the URL of an auto-complete's choices takes.
+fn state(tester: &Tester) -> String {
+    const META: &str = "<meta name=\"bails-state\" content=\"";
+    let html = tester.html();
+    let start = html.find(META).expect("the page has its state") + META.len();
+    let end = start + html[start..].find('"').expect("the meta element ends");
+    html[start..end].to_owned()
+}
+
+/// What the auto-complete at `path` answers for `term`.
+async fn choices(tester: &mut Tester, path: &str, term: &str) -> String {
+    let url = tester
+        .element(path)
+        .expect("the auto-complete is there")
+        .attribute("data-url")
+        .expect("the wrapper has the URL of its choices")
+        .to_owned();
+    let state = state(tester);
+    tester
+        .fetch_url(format!("{url}&term={term}&s={state}"))
+        .await
+        .text()
+        .to_owned()
+}
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_PG_URL"]
+async fn a_film_s_language_is_chosen_by_its_name_filtered_by_and_a_link_to_it() {
+    let (mut tester, pool) = shop("crudifier_shop_refers").await;
+    sqlx::raw_sql(
+        "insert into language (name) values ('Spanish');
+         insert into film (title, language_id, rental_rate) values ('Coco', 2, 3.50);",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    tester
+        .start::<public::film::Page>(public::film::Opened::default())
+        .await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_contains(">English</a>")
+        .assert_contains(">Spanish</a>");
+
+    tester
+        .form("crud:filters:form")
+        .fill("fields:language_id:value", "2")
+        .submit_with("apply")
+        .await;
+    tester.assert_contains(">Coco<").assert_not_contains(">Alien<");
+    tester.form("crud:filters:form").submit_with("clear").await;
+
+    tester
+        .fire_with("crud:table", ACTION_EVENT, &[("action", EDIT_ACTION), ("key", "1")])
+        .await;
+    assert_eq!(
+        choices(&mut tester, "crud:edit:form:fields:language_id", "span").await,
+        r#"[{"id":"2","label":"Spanish"}]"#
+    );
+    tester
+        .form("crud:edit:form")
+        .fill("fields:language_id", "2")
+        .submit_with("save")
+        .await;
+    assert_eq!(
+        texts(&pool, "select title || ' ' || language_id from film order by film_id").await,
+        ["Alien 2", "Coco 2"]
+    );
+
+    tester
+        .fire_with("crud:table", ACTION_EVENT, &[("action", "language_id"), ("key", "1")])
+        .await;
+    assert!(tester.url().contains("/public/language?open=2"), "{}", tester.url());
+    tester.assert_contains("value=\"Spanish");
+}
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_PG_URL"]
+async fn a_film_s_rentals_are_listed_from_its_row() {
+    let (mut tester, pool) = shop("crudifier_shop_details").await;
+    sqlx::raw_sql(
+        "insert into film (title, language_id, rental_rate) values ('Coco', 1, 3.50);
+         insert into sales.rental (film_id, rented_at) values (1, '2026-12-01T10:00Z'), (2, '2026-12-24T18:00Z');",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    tester
+        .start::<public::film::Page>(public::film::Opened::default())
+        .await;
+    tester
+        .fire_with(
+            "crud:table",
+            ACTION_EVENT,
+            &[("action", "sales-rental-film_id"), ("key", "2")],
+        )
+        .await;
+    assert!(
+        tester.url().contains("/sales/rental?refers=film_id&to=2"),
+        "{}",
+        tester.url()
+    );
+    tester.assert_contains(">Coco</a>").assert_not_contains(">Alien</a>");
 }

@@ -82,16 +82,37 @@ pub struct Shown {
     pub rows: TableData<RatingFee>,
 }
 
+/// What the address of the page asks: the record it opens, if any, by its key as text.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub struct Opened {
+    /// The key of the record the page opens.
+    pub open: Option<String>,
+}
+
+impl Opened {
+    /// The page that opens the record whose key is `key`.
+    pub fn of(key: &impl ToString) -> Self {
+        Self {
+            open: Some(key.to_string()),
+        }
+    }
+}
+
 /// The page of the table, at `/public/rating_fee`.
 pub struct Page;
 
 impl DataPage for Page {
-    type Params = ();
+    type Params = Opened;
     type State = State;
     type Data = Shown;
 
-    async fn init((): (), _cx: &PageContext<'_>) -> bails::Result<State> {
-        Ok(State::default())
+    async fn init(opened: Opened, cx: &PageContext<'_>) -> bails::Result<State> {
+        let mut state = State::default();
+        let key = opened.open.filter(|key| key.len() <= crate::MAX_KEY);
+        if let Some(key) = key.and_then(|key| key.parse().ok()) {
+            state.crud.open(&RECORDS, &key, cx).await?;
+        }
+        Ok(state)
     }
 
     async fn load(state: &State, cx: &PageContext<'_>) -> bails::Result<Shown> {

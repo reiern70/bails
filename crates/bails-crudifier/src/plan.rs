@@ -97,6 +97,7 @@ const ROOT_MODULES: &[&str] = &[
 const RELATION_ITEMS: &[&str] = &[
     "Record",
     "Page",
+    "Opened",
     "TABLE",
     "Records",
     "State",

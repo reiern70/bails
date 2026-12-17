@@ -13,7 +13,7 @@
     <td bails:id="title">{{title}}</td>
     <td bails:id="description">{{description}}</td>
     <td bails:id="release_year" class="number">{{release_year}}</td>
-    <td bails:id="language_id" class="number">{{language_id}}</td>
+    <td bails:id="language_id"><a data-dt-action="language_id">{{language_id.label}}</a></td>
     <td bails:id="rental_rate" class="number">{{rental_rate}}</td>
     <td bails:id="length" class="number">{{length}}</td>
     <td bails:id="rating">{{rating}}</td>
@@ -26,8 +26,8 @@
       <input type="text" bails:id="description"></label></div>
     <div class="field"><label><bails:message key="release_year">Release year</bails:message>
       <input type="text" bails:id="release_year" inputmode="numeric"></label></div>
-    <div class="field"><label><bails:message key="language_id">Language id</bails:message>
-      <input type="text" bails:id="language_id" inputmode="numeric"></label></div>
+    <div class="field"><label for="bails-crud:edit:form:fields:language_id-control"><bails:message key="language_id">Language id</bails:message></label>
+      <input type="text" bails:id="language_id"></div>
     <div class="field"><label><bails:message key="rental_rate">Rental rate</bails:message>
       <input type="text" bails:id="rental_rate" inputmode="decimal"></label></div>
     <div class="field"><label><bails:message key="length">Length</bails:message>
