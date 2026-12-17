@@ -294,6 +294,8 @@ antilia-crud-facets-less = Moins
 antilia-crud-facets-clear = Tout effacer
 antilia-crud-facets-remove = Retirer
 antilia-crud-facets-search = Rechercher parmi les valeurs
+antilia-crud-facets-pick = Choisir…
+antilia-crud-pick-confirm = Choisir
 antilia-crud-new = Nouveau
 # The column of the rows' actions, and the actions.
 antilia-crud-actions = Actions

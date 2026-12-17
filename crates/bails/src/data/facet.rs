@@ -61,10 +61,10 @@ impl FacetCount {
 /// Records that count the values of their columns: a facets panel shows those counts beside its check boxes.
 pub trait Faceted: DataProvider {
     /// The values of the column the criterion `key` filters, among the records `filter` keeps, each with how many
-    /// hold it: those held most first, ties by value, at most `max` of them (and at most [`MAX_FACET_VALUES`]).
-    /// Records without a value are left out. Only the first `rows` records the filter keeps, and one more, are
-    /// counted: when the filter keeps more, every count is [`more`](FacetCount::more) (#900). A key the provider does
-    /// not facet is an error.
+    /// hold it: those held most first, ties by value, or periods of dates newest first (#899), at most `max` of them
+    /// (and at most [`MAX_FACET_VALUES`]). Records without a value are left out. Only the first `rows` records the
+    /// filter keeps, and one more, are counted: when the filter keeps more, every count is
+    /// [`more`](FacetCount::more) (#900). A key the provider does not facet is an error.
     fn facet(
         &self,
         key: &str,

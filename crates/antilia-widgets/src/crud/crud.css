@@ -218,6 +218,22 @@
 	display: none;
 }
 
+.antilia-crud-facet-pick {
+	font-size: 0.875em;
+}
+
+.antilia-crud-facet-picked {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.3em;
+}
+
+.antilia-crud-facet-picked .antilia-crud-facet-value {
+	border: 1px solid currentcolor;
+	border-radius: 1em;
+	padding: 0 0.6em;
+}
+
 .antilia-crud-facets-buttons {
 	margin: 0.5em 0 0;
 }

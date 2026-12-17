@@ -250,6 +250,53 @@ pub async fn check_kinds(events: Arc<dyn Ops>) {
         run(&mut ana, facet("done", &[("day", dates(day("2024-03-01"), None))], 10)).await,
         json!([["no", null, 1], ["yes", null, 1]])
     );
+    // A date faceted by its period, newest first, a tick keeping the records of its periods (#899).
+    assert_eq!(
+        run(&mut ana, facet("year", &[], 10)).await,
+        json!([["2025", null, 1], ["2024", null, 3]])
+    );
+    assert_eq!(
+        run(&mut ana, facet("month", &[("done", Criterion::Is(false))], 10)).await,
+        json!([["2025-01", null, 1], ["2024-02", null, 1]])
+    );
+    assert_eq!(
+        run(&mut ana, facet("month", &[], 2)).await,
+        json!([["2025-01", null, 1], ["2024-03", null, 1]]),
+        "the newest, at most so many"
+    );
+    assert_eq!(
+        run(&mut ana, filtered("", &[("year", Criterion::any_of(["2024"]))])).await,
+        json!(3)
+    );
+    assert_eq!(
+        run(
+            &mut ana,
+            filtered("", &[("month", Criterion::any_of(["2024-02", "2025-01"]))])
+        )
+        .await,
+        json!(3),
+        "the last moment of a month within it"
+    );
+    assert_eq!(
+        run(
+            &mut ana,
+            filtered(
+                "",
+                &[
+                    ("month", Criterion::any_of(["2024-03"])),
+                    ("year", Criterion::any_of(["2024"]))
+                ]
+            )
+        )
+        .await,
+        json!(1)
+    );
+    let matching = Op {
+        op: "matching".to_owned(),
+        term: "-02".to_owned(),
+        ..facet("month", &[], 10)
+    };
+    assert_eq!(run(&mut ana, matching).await, json!([["2024-02", null, 2]]));
     check_groups(&mut ana).await;
 }
 

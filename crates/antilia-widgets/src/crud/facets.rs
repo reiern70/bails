@@ -2,9 +2,12 @@
 //! with how many records hold it, counted on the server under the other groups' choices, the filters and the search.
 //! The values ticked narrow the rows, and show as chips above them. The panel's filters show after the groups, each a
 //! group of its own, sent with the same button (#896). A group with more values than it shows has a search box, whose
-//! suggestions the server finds among all its values (#898); a value picked there is chosen as one ticked. On a large
-//! table a group counts its values among the first records only, each count then shown as at least so many, and a
-//! group closed by its user, or [collapsed](Facet::collapsed) from the start, counts nothing until it is opened (#900).
+//! suggestions the server finds among all its values (#898); a value picked there is chosen as one ticked.
+//! A facet over a large table has a picker instead of its values (#897): a dialog with a panel of that table's
+//! rows, whose rows ticked are its choices.
+//! On a large table a group counts its values among the first records only, each count then shown as at least so
+//! many, and a group closed by its user, or [collapsed](Facet::collapsed) from the start, counts nothing until it is
+//! opened (#900).
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,6 +30,7 @@ use futures_util::future::try_join_all;
 use serde::{Deserialize, Serialize};
 
 use super::filters::{self as typed, ColumnFilter};
+use super::picks::{Pick, Picked};
 use super::{CrudState, TABLE, ancestor, below};
 use crate::collapsible::{OPEN_FIELD, TOGGLE_EVENT};
 use crate::look::{self, Part};
@@ -39,6 +43,9 @@ struct FacetView;
 pub(super) const FACETS: &str = "facets";
 /// The panel's part that shows the chosen values above the rows.
 pub(super) const CHIPS: &str = "chips";
+
+/// The CSS class of the values a picker chose, shown as chips (#897).
+const PICKED_CLASS: &str = "antilia-crud-facet-picked";
 
 /// How many values a group shows until «More».
 const SHOWN: usize = 6;
@@ -77,6 +84,7 @@ pub struct Facet {
     shown: usize,
     rows: usize,
     collapsed: bool,
+    picker: Option<Cow<'static, str>>,
 }
 
 impl Facet {
@@ -89,6 +97,7 @@ impl Facet {
             shown: SHOWN,
             rows: FACET_ROWS,
             collapsed: false,
+            picker: None,
         }
     }
 
@@ -132,6 +141,14 @@ impl Facet {
     /// The same facet, its group closed until its user opens it: it counts nothing while closed (#900).
     pub fn collapsed(mut self) -> Self {
         self.collapsed = true;
+        self
+    }
+
+    /// The same facet, whose values are chosen in the panel that [picks](super::Crud::picks) as `picker` (#897), for
+    /// a column that refers to a large table: its group shows the values chosen and a button that opens that panel's
+    /// dialog, where the rows ticked become its values. Its values are counted only once chosen.
+    pub fn picker(mut self, picker: impl Into<Cow<'static, str>>) -> Self {
+        self.picker = Some(picker.into());
         self
     }
 
@@ -204,6 +221,9 @@ pub(super) struct Chosen {
     more: BTreeSet<String>,
     #[serde(default)]
     toggled: BTreeSet<String>,
+    /// The labels of the values a picker chose, by the facet's key and the value (#897).
+    #[serde(default)]
+    labels: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 impl Chosen {
@@ -228,12 +248,18 @@ impl Chosen {
             values,
             more: BTreeSet::new(),
             toggled: BTreeSet::new(),
+            labels: BTreeMap::new(),
         }
     }
 
     /// Whether the group of `facet` is open, so it counts its values.
     fn opens(&self, facet: &Facet) -> bool {
         facet.collapsed == self.toggled.contains(&*facet.key)
+    }
+
+    /// The label a picker gave the value `value` of the facet `key`.
+    fn picked_label(&self, key: &str, value: &str) -> Option<&str> {
+        self.labels.get(key)?.get(value).map(String::as_str)
     }
 
     /// Every value chosen, with its facet's key, in the order of the facets.
@@ -314,6 +340,28 @@ impl Faceting {
 
     pub(super) fn is_empty(&self) -> bool {
         self.facets.is_empty()
+    }
+
+    /// Makes the values a picker announces it chose those of its facet (#897), and renders the panel's parts again.
+    pub(super) fn hear_picked<T, R>(
+        &self,
+        state: &dyn Lens<T, Target = CrudState<R, Filters>>,
+        announcement: &mut bails::Announcement<'_, T>,
+    ) where
+        T: 'static,
+        R: 'static,
+    {
+        announcement.hear(|chosen: &Picked, tree: &mut T, cx: &mut EventContext<'_>| {
+            let Some(crud) = state.get_mut(tree) else {
+                return Ok(());
+            };
+            if apply_picked(crud, &self.facets, chosen) {
+                let whole = crud.shows_groups();
+                let path = cx.path().clone();
+                refreshed(cx, &path, whole);
+            }
+            Ok(())
+        });
     }
 
     fn loader<T, R>(&self, state: &Arc<dyn Lens<T, Target = CrudState<R, Filters>>>) -> AllCounts<T, R> {
@@ -464,6 +512,39 @@ fn narrow<R>(crud: &mut CrudState<R, Filters>, facets: &[Facet]) {
         filter.set(&facet.key, facet.criterion(chosen));
     }
     crud.table.set_filter(filter);
+    let Chosen { values, labels, .. } = &mut crud.faceting;
+    labels.retain(|key, labels| {
+        let kept = values.get(key).map_or(&[][..], Vec::as_slice);
+        labels.retain(|value, _| kept.contains(value));
+        !labels.is_empty()
+    });
+}
+
+/// Makes the values a picker chose (#897) those of its facet, if it is one of `facets`; `false` when it is not.
+fn apply_picked<R>(crud: &mut CrudState<R, Filters>, facets: &[Facet], picked: &Picked) -> bool {
+    let Some(facet) = facets
+        .iter()
+        .find(|facet| facet.picker.is_some() && facet.key == picked.facet)
+    else {
+        return false;
+    };
+    let values: Vec<String> = picked.values.iter().map(|(value, _)| value.clone()).collect();
+    let taken = facet.taken(&values);
+    let labels: BTreeMap<String, String> = picked
+        .values
+        .iter()
+        .filter(|(value, _)| taken.contains(value))
+        .filter_map(|(value, label)| Some((value.clone(), label.clone()?)))
+        .collect();
+    let key = facet.key.to_string();
+    if taken.is_empty() {
+        crud.faceting.values.remove(&key);
+    } else {
+        crud.faceting.values.insert(key.clone(), taken);
+    }
+    crud.faceting.labels.insert(key, labels);
+    narrow(crud, facets);
+    true
 }
 
 /// Renders the facets, the chips and the table again by Ajax, after the choices changed; without it, the browser
@@ -497,9 +578,12 @@ fn counted(count: &FacetCount) -> String {
     }
 }
 
-/// How many values of `facet` its group asks for: one past those it shows, so it knows whether there are more.
+/// How many values of `facet` its group asks for: one past those it shows, so it knows whether there are more; those
+/// chosen for a picker's, none before one is.
 fn asked(chosen: &Chosen, facet: &Facet) -> usize {
-    if chosen.more.contains(&*facet.key) {
+    if facet.picker.is_some() {
+        chosen.values.get(&*facet.key).map_or(0, Vec::len)
+    } else if chosen.more.contains(&*facet.key) {
         MORE_SHOWN + 1
     } else {
         facet.shown + 1
@@ -544,7 +628,13 @@ impl<T: 'static, R: 'static> Loader<T> for AllCounts<T, R> {
         self.facets
             .iter()
             .map(|facet| {
-                let filters = serde_json::to_string(&counted_under(crud, facet)).unwrap_or_default();
+                let mut filters = counted_under(crud, facet);
+                if facet.picker.is_some() {
+                    // A picker's facet counts the values chosen alone, of a table too large to count them all.
+                    let chosen = crud.faceting.values.get(&*facet.key).map_or(&[][..], Vec::as_slice);
+                    filters.set(&facet.key, facet.criterion(chosen));
+                }
+                let filters = serde_json::to_string(&filters).unwrap_or_default();
                 let chosen = if facet.yes_no {
                     Vec::new()
                 } else {
@@ -671,13 +761,41 @@ where
                 let Some(crud) = state.get(shown) else {
                     return false;
                 };
-                counts_of(&loader, n, shown).len() > facets[n].shown && !crud.faceting.more.contains(&*facets[n].key)
+                facets[n].picker.is_none()
+                    && counts_of(&loader, n, shown).len() > facets[n].shown
+                    && !crud.faceting.more.contains(&*facets[n].key)
             }
         };
         let many = {
             let facets = Arc::clone(&self.facets);
             let loader = self.loader.clone();
-            move |shown: &T| !facets[n].yes_no && counts_of(&loader, n, shown).len() > facets[n].shown
+            move |shown: &T| {
+                facets[n].picker.is_none() && !facets[n].yes_no && counts_of(&loader, n, shown).len() > facets[n].shown
+            }
+        };
+        let picks = facet.picker.is_some();
+        let pick = {
+            let state = Arc::clone(&self.state);
+            let facets = Arc::clone(&self.facets);
+            Button::new(move |shown: &mut T, cx: &mut EventContext<'_>| {
+                let facet = &facets[n];
+                let Some(picker) = &facet.picker else {
+                    return;
+                };
+                let chosen = state
+                    .get(shown)
+                    .and_then(|crud| crud.faceting.values.get(&*facet.key))
+                    .cloned()
+                    .unwrap_or_default();
+                cx.announce(Pick {
+                    picker: picker.to_string(),
+                    from: ancestor(cx.path(), 5),
+                    facet: facet.key.to_string(),
+                    caption: facet.caption.to_string(),
+                    chosen,
+                });
+            })
+            .skip_validation()
         };
         let expanded = {
             let state = Arc::clone(&self.state);
@@ -722,6 +840,7 @@ where
                     .visible_when(closed)
                     .set_attribute("hidden", move |shown: &T| (!has_more(shown)).then_some("hidden")),
                 less: look::dressed(less, &[Part::BUTTON]).visible_when(open),
+                pick: look::dressed(pick, &[Part::BUTTON]).visible_when(Constant(picks)),
             })
             .with_markup_id()
             // The group tells the server when its user opens or closes it, as a remembering collapsible panel.
@@ -871,6 +990,7 @@ where
             chosen: picked,
         } = loaded_of(&self.loader, self.n, state);
         let shown = match crud {
+            _ if facet.picker.is_some() => counts.len(),
             Some(crud) if crud.faceting.more.contains(&*facet.key) => MORE_SHOWN,
             _ => facet.shown,
         };
@@ -884,9 +1004,10 @@ where
         let shown: Vec<(String, String, String)> = counts
             .iter()
             .map(|count| {
+                let picked = crud.and_then(|crud| crud.faceting.picked_label(&facet.key, &count.value));
                 (
                     count.value.clone(),
-                    facet.label(&count.value, count.label.as_deref(), cx),
+                    facet.label(&count.value, count.label.as_deref().or(picked), cx),
                     counted(count),
                 )
             })
@@ -894,6 +1015,9 @@ where
         cx.set_attribute("role", "group");
         let caption = cx.text(&facet.caption)?;
         cx.set_attribute("aria-label", &caption);
+        if facet.picker.is_some() {
+            cx.append_attribute("class", PICKED_CLASS, " ");
+        }
         cx.open_tag(markup);
         let enabled = cx.is_enabled();
         let out = cx.out();
@@ -995,7 +1119,8 @@ impl<T: 'static, R: 'static> Model<T> for ChipText<T, R> {
             .into_iter()
             .chain(chosen)
             .find(|count| count.value == *value)
-            .and_then(|count| count.label);
+            .and_then(|count| count.label)
+            .or_else(|| crud.faceting.picked_label(&facet.key, value).map(str::to_owned));
         Shown {
             value: value.clone(),
             read,
