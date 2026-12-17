@@ -167,6 +167,21 @@ pub(super) struct Draft {
     refers: Option<Reference<String>>,
 }
 
+impl Draft {
+    /// The same draft, as a form of the filters could have sent it: texts cut, at most [`filter::MAX_VALUES`] values.
+    pub(super) fn checked(self) -> Self {
+        let cut = |text: String| text.chars().take(filter::MAX_CHARS).collect::<String>();
+        Self {
+            from: cut(self.from),
+            to: cut(self.to),
+            values: self.values.into_iter().take(filter::MAX_VALUES).map(cut).collect(),
+            refers: self
+                .refers
+                .map(|refers| Reference::new(cut(refers.id), cut(refers.label))),
+        }
+    }
+}
+
 /// The draft that asks `criterion`, the label of the row it refers to being `label`, as a click on a bar of the
 /// panel's chart writes it.
 pub(super) fn draft_of(criterion: &Criterion, label: Option<&str>) -> Draft {

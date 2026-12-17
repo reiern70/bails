@@ -442,6 +442,13 @@ impl Table {
     }
 
     /// The column the sort key `key` orders by, if the table names one.
+    /// Whether it filters by `criterion` under the key `key`.
+    fn takes(&self, key: &str, criterion: &Criterion) -> bool {
+        self.filters
+            .iter()
+            .any(|&(other, _, kind)| other == key && kind.takes(criterion))
+    }
+
     fn sorted_by(&self, key: &str) -> Option<&'static str> {
         self.sorts
             .iter()
@@ -1809,6 +1816,10 @@ where
         drop(transaction);
         self.written(changed, key, cx).await
     }
+
+    fn takes(&self, key: &str, criterion: &Criterion, _cx: &PageContext<'_>) -> bool {
+        self.table.takes(key, criterion)
+    }
 }
 
 impl<D, R> SqlCrud<D, R>
@@ -1974,5 +1985,21 @@ where
             .await
             .map_err(failed)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_table_takes_the_criteria_of_its_filters_by_their_kind() {
+        let table = Table::new("note")
+            .filter("name", "text", Filtered::Text)
+            .filter("rank", "rank", Filtered::Number);
+        assert!(table.takes("name", &Criterion::contains("a")));
+        assert!(table.takes("rank", &Criterion::Between(None, None)));
+        assert!(!table.takes("name", &Criterion::Is(true)));
+        assert!(!table.takes("owner", &Criterion::contains("a")));
     }
 }

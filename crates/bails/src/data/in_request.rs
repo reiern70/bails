@@ -131,6 +131,10 @@ impl<P: CrudProvider + 'static> CrudProvider for InRequest<P> {
     async fn delete(&self, id: &IdOf<P>, version: u64, cx: &PageContext<'_>) -> Result<Written> {
         Self::of(cx)?.delete(id, version, cx).await
     }
+
+    fn takes(&self, key: &str, criterion: &crate::data::Criterion, cx: &PageContext<'_>) -> bool {
+        Self::of(cx).is_ok_and(|records| records.takes(key, criterion, cx))
+    }
 }
 
 #[cfg(test)]

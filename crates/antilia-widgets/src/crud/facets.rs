@@ -169,6 +169,29 @@ pub(super) struct Chosen {
 }
 
 impl Chosen {
+    /// The values chosen of the facets `keeps` keeps, as a saved view gives them (#882): at most
+    /// [`filter::MAX_VALUES`] a facet, each cut to [`filter::MAX_CHARS`] characters; every facet shows its first values.
+    pub(super) fn checked(&self, keeps: impl Fn(&str) -> bool) -> Self {
+        let values = self
+            .values
+            .iter()
+            .filter(|(key, _)| keeps(key))
+            .take(filter::MAX_CRITERIA)
+            .map(|(key, values)| {
+                let values = values
+                    .iter()
+                    .take(filter::MAX_VALUES)
+                    .map(|value| value.chars().take(filter::MAX_CHARS).collect())
+                    .collect();
+                (key.clone(), values)
+            })
+            .collect();
+        Self {
+            values,
+            more: BTreeSet::new(),
+        }
+    }
+
     /// Every value chosen, with its facet's key, in the order of the facets.
     fn all<'c>(&'c self, facets: &'c [Facet]) -> impl Iterator<Item = (&'c Facet, &'c String)> {
         facets.iter().flat_map(move |facet| {
