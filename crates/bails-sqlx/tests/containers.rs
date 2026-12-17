@@ -13,12 +13,17 @@ mod keys;
 #[path = "suite/audit.rs"]
 mod audit;
 
+#[path = "suite/list.rs"]
+mod list;
+
 use std::sync::Arc;
 use std::time::Duration;
 
 use bails::session::{Forgotten, SessionStore};
 use bails::state::{BackingLimits, InstanceId, RenderKey, SessionId, Spend, SpentId, SpentSet, StateKey, StateStore};
-use bails_sqlx::records::{AuditEntry, Filtered, Join, SqlCrud, Table, TableRecord, Values, audit_log_table};
+use bails_sqlx::records::{
+    AuditEntry, Filtered, Join, PLACE, SqlCrud, SqlList, Table, TableRecord, Values, audit_log_table,
+};
 use bails_sqlx::sqlx::mysql::MySqlPoolOptions;
 use bails_sqlx::sqlx::postgres::PgPoolOptions;
 use bails_sqlx::sqlx::postgres::PgRow;
@@ -557,4 +562,29 @@ async fn the_records_of_postgres_write_their_changes_into_an_audit_log() {
         let log: SqlCrud<bails_sqlx::Postgres, AuditEntry> = SqlCrud::new(pool, AuditEntry::table("audit"));
         audit::check(Arc::new(notes), Arc::new(log), Arc::new(lost)).await;
     }
+}
+
+impl FromRow<'_, PgRow> for list::Line {
+    fn from_row(row: &PgRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            place: row.try_get(PLACE)?,
+            line: row.try_get("line")?,
+            level: row.try_get("level")?,
+        })
+    }
+}
+
+#[tokio::test]
+async fn the_rows_of_a_table_of_postgres_without_a_key_are_listed_by_their_places() {
+    let (_container, pool) = postgres(list::LOG).await;
+    sqlx::query(list::LINES)
+        .execute(&pool)
+        .await
+        .expect("the lines are there");
+    let table = Table::new("import_log")
+        .searched(["line"])
+        .sort("level", "level")
+        .filter("level", "level", Filtered::Values);
+    let lines: SqlList<bails_sqlx::Postgres, list::Line> = SqlList::new(pool, table).placed_by(["line", "level"]);
+    list::check(Arc::new(list::Listed(lines))).await;
 }

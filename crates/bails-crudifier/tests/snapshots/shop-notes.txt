@@ -1,7 +1,7 @@
 public.film.special_features: left out: arrays (text[]) have no field yet
 public.film.fulltext: left out: tsvector has no field yet
 public.film_actor: listed, edited and deleted: new rows, whose key the user writes, wait for #912
-public.film_list: left out: a view, and read-only lists wait for #914
-sales.import_log: left out: it has no primary key, and read-only lists wait for #914
+public.film_list: listed, not written: a view
+sales.import_log: listed, not written: it has no primary key
 sales.payment: listed, edited and deleted: new rows, whose key the user writes, wait for #912
-sales.revenue: left out: a view, and read-only lists wait for #914
+sales.revenue: listed, not written: a view
