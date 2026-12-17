@@ -5,6 +5,7 @@ pub mod film;
 pub mod film_actor;
 pub mod film_list;
 pub mod language;
+pub mod rating_fee;
 
 /// The enum "mpaa_rating".
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, sqlx::Type)]

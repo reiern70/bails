@@ -301,6 +301,75 @@ async fn the_records_of_sqlite_match_every_column_of_a_composite_key() {
     keys::check_composite(Arc::new(keys::Casts(cast))).await;
 }
 
+impl<K> FromRow<'_, SqliteRow> for keys::Coded<K>
+where
+    K: for<'r> sqlx::Decode<'r, sqlx::Sqlite> + sqlx::Type<sqlx::Sqlite> + std::fmt::Display,
+{
+    fn from_row(row: &SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            code: row.try_get::<K, _>("code")?.to_string(),
+            name: row.try_get("name")?,
+            key: std::marker::PhantomData,
+        })
+    }
+}
+
+impl<K> TableRecord<sqlx::Sqlite> for keys::Coded<K>
+where
+    K: Clone + Eq + std::hash::Hash + std::fmt::Display + std::str::FromStr + Send + Sync + 'static,
+    K: for<'r> sqlx::Decode<'r, sqlx::Sqlite> + sqlx::Type<sqlx::Sqlite>,
+{
+    fn bind<'q>(&'q self, values: &mut Values<'q, sqlx::Sqlite>) {
+        values.add(self.name.as_str());
+    }
+}
+
+/// The codes of SQLite in the table `code` of the type `sql`, keyed by `K`, pass the suite with `keys`.
+async fn check_codes<K>(sql: &str, keys: [&str; 3])
+where
+    K: Clone + Eq + std::hash::Hash + std::fmt::Display + std::fmt::Debug + std::str::FromStr + Send + Sync + 'static,
+    K: for<'r> sqlx::Decode<'r, sqlx::Sqlite> + sqlx::Type<sqlx::Sqlite>,
+    K: bails_sqlx::records::Key<sqlx::Sqlite>,
+{
+    let pool = memory(&keys::code_table(sql)).await;
+    let table = Table::new("code").written_key(["code"]).columns(["name"]);
+    let codes: SqlCrud<Sqlite, keys::Coded<K>> = SqlCrud::new(pool, table);
+    keys::check_single(Arc::new(keys::Codes(codes)), keys).await;
+}
+
+#[cfg(feature = "uuid")]
+#[tokio::test]
+async fn the_records_of_sqlite_are_keyed_by_a_uuid() {
+    check_codes::<uuid::Uuid>(
+        "BLOB",
+        [
+            "0a1b2c3d-0000-4000-8000-000000000001",
+            "5f6e7d8c-0000-4000-8000-000000000002",
+            "f0e1d2c3-0000-4000-8000-000000000003",
+        ],
+    )
+    .await;
+}
+
+#[cfg(feature = "chrono")]
+#[tokio::test]
+async fn the_records_of_sqlite_are_keyed_by_a_date() {
+    check_codes::<chrono::NaiveDate>("TEXT", ["2026-01-31", "2026-02-01", "2026-12-16"]).await;
+}
+
+#[tokio::test]
+async fn the_records_of_sqlite_are_keyed_by_a_single_key_of_another_type() {
+    check_codes::<bails_sqlx::records::SingleKey<u8>>("INTEGER", ["1", "2", "3"]).await;
+}
+
+#[test]
+fn a_single_key_reads_back_the_text_it_writes() {
+    use bails_sqlx::records::SingleKey;
+    assert_eq!(SingleKey(7_u8).to_string(), "7");
+    assert_eq!("7".parse(), Ok(SingleKey(7_u8)));
+    assert_eq!("seven".parse::<SingleKey<u8>>(), Err(NotAKey));
+}
+
 impl FromRow<'_, SqliteRow> for keys::Price {
     fn from_row(row: &SqliteRow) -> Result<Self, sqlx::Error> {
         Ok(Self {

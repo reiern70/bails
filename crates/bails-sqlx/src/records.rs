@@ -657,7 +657,8 @@ pub trait TableRecord<DB: Database>: Identifiable + for<'r> FromRow<'r, DB::Row>
 }
 
 /// The id of a record of [`SqlCrud`] on the database `DB`, the values of its table's key columns: one value, as an
-/// `i64` or a `String`, or a [`CompositeKey`] of several. The id of another type implements it with its value or
+/// `i64`, a `String`, a `uuid::Uuid` or a `chrono` date or time (behind the features `uuid` and `chrono`), or any
+/// other type in a [`SingleKey`], or a [`CompositeKey`] of several. The id of another type implements it with its value or
 /// values, in the order of [`Table::key`] or [`Table::written_key`].
 pub trait Key<DB: RecordsSql>: Sized {
     /// How many columns the key has.
@@ -695,6 +696,85 @@ macro_rules! single_keys {
 }
 
 single_keys!(i16, i32, i64, String);
+
+#[cfg(feature = "uuid")]
+single_keys!(uuid::Uuid);
+
+#[cfg(feature = "chrono")]
+single_keys!(
+    chrono::NaiveDate,
+    chrono::NaiveTime,
+    chrono::NaiveDateTime,
+    chrono::DateTime<chrono::Utc>
+);
+
+/// The id of a record whose table's key is one column of a type that is not a [`Key`] of its own, such as an enum
+/// deriving `sqlx::Type`, `Display` and `FromStr`: `SingleKey<Kind>`. It is written into a page as its value's text,
+/// and into the database as its value.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SingleKey<T>(pub T);
+
+impl<T: fmt::Display> fmt::Display for SingleKey<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl<T: FromStr> FromStr for SingleKey<T> {
+    type Err = NotAKey;
+
+    fn from_str(text: &str) -> std::result::Result<Self, NotAKey> {
+        text.parse().map(Self).map_err(|_| NotAKey)
+    }
+}
+
+impl<DB: Database, T: Type<DB>> Type<DB> for SingleKey<T> {
+    fn type_info() -> DB::TypeInfo {
+        T::type_info()
+    }
+
+    fn compatible(ty: &DB::TypeInfo) -> bool {
+        T::compatible(ty)
+    }
+}
+
+impl<'q, DB: Database, T: Encode<'q, DB>> Encode<'q, DB> for SingleKey<T> {
+    fn encode_by_ref(
+        &self,
+        buf: &mut <DB as Database>::ArgumentBuffer<'q>,
+    ) -> std::result::Result<sqlx::encode::IsNull, BoxDynError> {
+        self.0.encode_by_ref(buf)
+    }
+
+    fn produces(&self) -> Option<DB::TypeInfo> {
+        self.0.produces()
+    }
+
+    fn size_hint(&self) -> usize {
+        self.0.size_hint()
+    }
+}
+
+impl<'r, DB: Database, T: Decode<'r, DB>> Decode<'r, DB> for SingleKey<T> {
+    fn decode(value: <DB as Database>::ValueRef<'r>) -> std::result::Result<Self, BoxDynError> {
+        T::decode(value).map(Self)
+    }
+}
+
+impl<DB: RecordsSql, T> Key<DB> for SingleKey<T>
+where
+    T: for<'q> Encode<'q, DB> + for<'r> Decode<'r, DB> + Type<DB>,
+{
+    const COLUMNS: usize = 1;
+
+    fn bind<'q>(&'q self, values: &mut Values<'q, DB>) {
+        values.add(&self.0);
+    }
+
+    fn read(row: &DB::Row, columns: &[&str]) -> sqlx::Result<Self> {
+        DB::key(row, columns.first().copied().unwrap_or_default()).map(Self)
+    }
+}
 
 /// The id of a record whose table's key has several columns: their values, as a tuple of two to four, such as
 /// `CompositeKey<(i32, i32)>` for `film_actor (actor_id, film_id)`.

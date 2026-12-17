@@ -469,6 +469,22 @@ impl TableRecord<sqlx::Postgres> for keys::Cast {
     }
 }
 
+impl FromRow<'_, PgRow> for keys::Coded<uuid::Uuid> {
+    fn from_row(row: &PgRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            code: row.try_get::<uuid::Uuid, _>("code")?.to_string(),
+            name: row.try_get("name")?,
+            key: std::marker::PhantomData,
+        })
+    }
+}
+
+impl TableRecord<sqlx::Postgres> for keys::Coded<uuid::Uuid> {
+    fn bind<'q>(&'q self, values: &mut Values<'q, sqlx::Postgres>) {
+        values.add(self.name.as_str());
+    }
+}
+
 impl FromRow<'_, PgRow> for keys::Price {
     fn from_row(row: &PgRow) -> Result<Self, sqlx::Error> {
         Ok(Self {
@@ -520,6 +536,23 @@ async fn the_records_of_postgres_match_every_column_of_a_composite_key() {
         .columns(["role"]);
     let cast: SqlCrud<bails_sqlx::Postgres, keys::Cast> = SqlCrud::new(pool, table);
     keys::check_composite(Arc::new(keys::Casts(cast))).await;
+}
+
+#[tokio::test]
+async fn the_records_of_postgres_are_keyed_by_a_uuid() {
+    let schema = keys::code_table("UUID");
+    let (_container, pool) = postgres(&schema).await;
+    let table = Table::new("code").written_key(["code"]).columns(["name"]);
+    let codes: SqlCrud<bails_sqlx::Postgres, keys::Coded<uuid::Uuid>> = SqlCrud::new(pool, table);
+    keys::check_single(
+        Arc::new(keys::Codes(codes)),
+        [
+            "0a1b2c3d-0000-4000-8000-000000000001",
+            "5f6e7d8c-0000-4000-8000-000000000002",
+            "f0e1d2c3-0000-4000-8000-000000000003",
+        ],
+    )
+    .await;
 }
 
 #[tokio::test]

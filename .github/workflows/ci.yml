@@ -74,9 +74,9 @@ jobs:
       # MySQL and MariaDB only with the feature `containers`, on the owner's machine.
       - name: The database store with every dialect, tested on SQLite
         run: |
-          cargo clippy -p bails-sqlx --all-targets --features sqlite,postgres,mysql --locked -- -D warnings
-          cargo test -p bails-sqlx --features sqlite,postgres,mysql --locked
-          cargo doc -p bails-sqlx --no-deps --features sqlite,postgres,mysql --locked
+          cargo clippy -p bails-sqlx --all-targets --features sqlite,postgres,mysql,uuid,chrono --locked -- -D warnings
+          cargo test -p bails-sqlx --features sqlite,postgres,mysql,uuid,chrono --locked
+          cargo doc -p bails-sqlx --no-deps --features sqlite,postgres,mysql,uuid,chrono --locked
         env:
           RUSTDOCFLAGS: -D warnings
       # Without a Redis server the Redis store's tests are ignored; here the service is one.
@@ -113,7 +113,7 @@ jobs:
           toolchain: ${{ steps.msrv.outputs.version }}
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --workspace --exclude bails-rocket --all-targets --locked
-      - run: cargo build -p bails-sqlx --all-targets --features sqlite,postgres,mysql --locked
+      - run: cargo build -p bails-sqlx --all-targets --features sqlite,postgres,mysql,uuid,chrono --locked
 
   client:
     name: The JavaScript client's types, tests and build
