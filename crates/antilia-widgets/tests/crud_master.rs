@@ -1,6 +1,7 @@
 //! A detail panel scoped to a row of its master (#888): the rentals of the customer the page's state chose, read,
 //! opened, saved and deleted only once the customers' records give that customer; and a rental's customer a link to
-//! the page that opens that customer's record. Its rows are JSON, fetched within the same master (#933).
+//! the page that opens that customer's record. Its rows are JSON, fetched within the same master (#933); a new rental
+//! takes the chosen customer (#931).
 
 use antilia_widgets::crud::{Columns, Crud, CrudState, DELETE_ACTION, EDIT_ACTION};
 use antilia_widgets::table::{ACTION_EVENT, Column, TableData};
@@ -116,6 +117,11 @@ impl DataPage for ShopPage {
             })
             .detail_of(CUSTOMERS, |page: &View| page.chosen)
             .json_rows(|rows| rows)
+            .on_new(|page: &View, rental: &mut Rental| {
+                if let Some(customer) = page.chosen {
+                    rental.customer = Reference::new(customer, "");
+                }
+            })
             .link_to::<ShopPage, _, _, _>(
                 "customer",
                 |rental: &Rental| Some(&rental.customer),
@@ -262,6 +268,24 @@ async fn the_detail_edits_and_deletes_within_its_master() {
     act(&mut tester, DELETE_ACTION, "2").await;
     tester.form("rentals:delete:confirm").submit_with("yes").await;
     assert_eq!(films(&rentals), ["Alien", "Casablanca"]);
+}
+
+#[tokio::test]
+async fn a_new_detail_takes_its_master_s_key() {
+    let (mut tester, rentals) = shop(chosen(2)).await;
+    tester.click("rentals:toolbar:new").await;
+    tester
+        .form("rentals:edit:form")
+        .fill("fields:film", "Dune")
+        .submit_with("save")
+        .await;
+    let added = rentals
+        .all()
+        .into_iter()
+        .map(|rental| rental.record)
+        .find(|rental| rental.film == "Dune")
+        .expect("the rental is added");
+    assert_eq!(added.customer.id, 2);
 }
 
 #[tokio::test]

@@ -134,7 +134,7 @@ impl DataPage for Page {
             .rows_per_page(PER_PAGE)
             .row_action("public-film-language_id", antilia_widgets::font_awesome::LIST, |_, record: &Language, cx| {
                 if let Some(key) = record.id() {
-                    let _ = cx.redirect::<crate::public::film::Page>(crate::public::film::Opened::refers("language_id", &key));
+                    let _ = cx.redirect::<crate::public::film::by_language_id::Page>(crate::public::film::by_language_id::Opened::of(&key));
                 }
             })
             .filter(ColumnFilter::range("language_id", "language_id"))

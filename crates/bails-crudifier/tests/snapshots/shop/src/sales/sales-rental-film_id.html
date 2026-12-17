@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<bails:head><title><bails:message key="page-title">Rental</bails:message></title></bails:head>
+</head>
+<body>
+<nav><a href="/"><bails:message key="tables">Tables</bails:message></a></nav>
+<h1><bails:message key="page-title">Rental</bails:message></h1>
+<h2 bails:id="master">Row</h2>
+<div bails:id="crud">
+  <table bails:id="columns">
+    <td bails:id="rental_id" class="number">{{rental_id}}</td>
+    <td bails:id="film_id"><a data-dt-action="film_id">{{film_id.label}}</a></td>
+    <td bails:id="rented_at">{{rented_at}}</td>
+    <td bails:id="returned_at">{{returned_at}}</td>
+  </table>
+  <div bails:id="form" class="admin-form">
+    <div class="field"><label for="bails-crud:edit:form:fields:rented_at-control"><bails:message key="rented_at">Rented at</bails:message></label>
+      <input type="datetime-local" bails:id="rented_at"></div>
+    <div class="field"><label for="bails-crud:edit:form:fields:returned_at-control"><bails:message key="returned_at">Returned at</bails:message></label>
+      <input type="datetime-local" bails:id="returned_at"></div>
+  </div>
+</div>
+</body>
+</html>

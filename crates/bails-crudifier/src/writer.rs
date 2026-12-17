@@ -285,6 +285,10 @@ struct Refers {
     label: String,
     /// The name the records read the label as.
     read_as: String,
+    /// The type of the ids of that table's records.
+    id: String,
+    /// Whether that id is the key's own type, not a `SingleKey` of it.
+    keyed: bool,
 }
 
 impl Field<'_> {
@@ -376,13 +380,13 @@ struct Page<'a> {
     details: Vec<Detail>,
 }
 
-/// The references of another table's rows to the rows of a page: a row's action of the page that opens that table's
-/// page on the rows that refer to it.
+/// The references of another table's rows to the rows of a page: a row's action of the page that opens the page of
+/// those that refer to a row, a detail of it.
 #[derive(Debug, Clone)]
 struct Detail {
     /// The module of that table, as `crate::sales::rental`.
     module: String,
-    /// The field of its record that refers to the row.
+    /// The field of its record that refers to the row, which names the module of its page of a row's details.
     field: String,
     /// The name of the row's action, the key of its text.
     action: String,
@@ -446,6 +450,14 @@ impl Page<'_> {
     /// What it is: a table or a view.
     fn kind(&self) -> &'static str {
         if self.relation.kind.is_table() { "table" } else { "view" }
+    }
+
+    /// The fields of the references to another table's rows that have a page of a row's details: those whose column
+    /// is written unquoted, as a scope's must be.
+    fn scoped(&self) -> impl Iterator<Item = &Field<'_>> {
+        self.fields
+            .iter()
+            .filter(|f| f.refers.is_some() && plain(&f.column.name))
     }
 
     fn template_name(&self) -> String {
@@ -522,8 +534,14 @@ pub fn write(database: &Database, plan: &Plan, options: &WriteOptions) -> Projec
             files.insert(format!("{base}.rs"), table_rs(page));
             files.insert(
                 format!("src/{}/{}.html", schema.module, page.template_name()),
-                table_html(page),
+                table_html(page, None),
             );
+            for f in page.scoped() {
+                files.insert(
+                    format!("src/{}/{}-{}.html", schema.module, page.template_name(), f.ident),
+                    table_html(page, Some(f)),
+                );
+            }
             files.insert(format!("texts/en/{}.ftl", page.template_name()), table_ftl(page));
         }
     }
@@ -659,6 +677,8 @@ struct Target {
     key: String,
     rust: String,
     label: String,
+    id: String,
+    keyed: bool,
 }
 
 /// Makes the fields of `schemas`' pages that are foreign keys of one column to a [`Target`] its references.
@@ -681,6 +701,8 @@ fn refer(schemas: &mut [(&SchemaPlan, Vec<Page<'_>>)]) {
                     key: key.column.name.clone(),
                     rust: key.rust.clone(),
                     label: sql_ident(&page.fields[label].column.name),
+                    id: page.id_type(),
+                    keyed: key.keyed(),
                 },
             );
         }
@@ -717,7 +739,12 @@ fn refer(schemas: &mut [(&SchemaPlan, Vec<Page<'_>>)]) {
                     key: sql_ident(&target.key),
                     label: target.label.clone(),
                     read_as: format!("bails_label_{n}"),
+                    id: target.id.clone(),
+                    keyed: target.keyed,
                 });
+                if !plain(column) {
+                    continue;
+                }
                 let field = page.fields[n].ident.to_owned();
                 details.push((
                     (foreign.target_schema.clone(), foreign.target_table.clone()),
@@ -878,6 +905,14 @@ pub fn builder(pool: &PgPool, mode: bails::Mode) -> bails::AppBuilder {{
                 "        .mount::<{module}::Page>({})\n        .extension({module}::records(pool.clone()))",
                 lit(&page.path())
             );
+            for f in page.scoped() {
+                let _ = writeln!(
+                    rs,
+                    "        .mount::<{module}::by_{0}::Page>({1})\n        .extension({module}::by_{0}::records(pool.clone()))",
+                    f.ident,
+                    lit(&format!("{}/{}", page.path(), f.ident))
+                );
+            }
         }
     }
     rs.push_str(
@@ -923,6 +958,13 @@ pub fn texts() -> bails::Texts {
                 rs,
                 "        .add_template(\"{name}\", \"en\", include_str!(\"../texts/en/{name}.ftl\"))"
             );
+            for f in page.scoped() {
+                let _ = writeln!(
+                    rs,
+                    "        .add_template(\"{name}-{}\", \"en\", include_str!(\"../texts/en/{name}.ftl\"))",
+                    f.ident
+                );
+            }
         }
     }
     rs.push_str(
@@ -1370,7 +1412,22 @@ pub struct Shown {{
     pub rows: TableData<{record}>,
 }}
 
-{opened}
+/// What the address of the page asks: the record it opens, if any, by its key as text.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub struct Opened {{
+    /// The key of the record the page opens.
+    pub open: Option<String>,
+}}
+
+impl Opened {{
+    /// The page that opens the record whose key is `key`.
+    pub fn of(key: &impl ToString) -> Self {{
+        Self {{
+            open: Some(key.to_string()),
+        }}
+    }}
+}}
+
 /// The page of the table, at `{}`.
 pub struct Page;
 
@@ -1381,7 +1438,7 @@ impl DataPage for Page {{
 
     async fn init(opened: Opened, cx: &PageContext<'_>) -> bails::Result<State> {{
         let mut state = State::default();
-{narrowed}        let key = opened.open.filter(|key| key.len() <= crate::MAX_KEY);
+        let key = opened.open.filter(|key| key.len() <= crate::MAX_KEY);
         if let Some(key) = key.and_then(|key| key.parse().ok()) {{
             state.crud.open(&RECORDS, &key, cx).await?;
         }}
@@ -1396,16 +1453,72 @@ impl DataPage for Page {{
 
     fn build(_page: &Loaded<State, Shown>) -> Box<dyn Component<Loaded<State, Shown>>> {{
         Box::new(View {{
-            crud: Crud::new(RECORDS, InState(lens!(State => crud)), |page: &Loaded<State, Shown>| {{
-                &page.data().rows
-            }})
-            .rows_per_page(PER_PAGE)
+{}        }})
+    }}
+}}
 ",
         lit(&format!("{}.html", page.template_name())),
         page.path(),
-        opened = opened(page),
-        narrowed = narrowed(page),
+        panel(page, None),
     );
+    if let Some(label) = page.label {
+        let _ = write!(
+            rs,
+            "
+/// What names a record: its {}, as a reference to it shows it.
+pub fn label(record: &{record}) -> String {{
+    record.{}.as_deref().unwrap_or_default().trim().to_owned()
+}}
+",
+            lit(&page.fields[label].column.name),
+            page.fields[label].ident
+        );
+    }
+    if page.edited().any(|f| f.edit == Edit::YesNo) {
+        rs.push_str(
+            "
+/// The value and label of a choice of yes, no or none.
+fn yes_no(choice: &Option<bool>) -> String {
+    match choice {
+        Some(true) => \"yes\",
+        Some(false) => \"no\",
+        None => \"\",
+    }
+    .to_owned()
+}
+",
+        );
+    }
+    for f in page.scoped() {
+        rs.push_str(&scoped_rs(page, f));
+    }
+    rs
+}
+
+/// The lines of the CRUD panel of `page`, as the field `crud` of its view: of every row; or, with `scoped`, of the
+/// rows that refer to the row its page lists them of, whose form and filters leave that field out.
+fn panel(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
+    let record = &page.plan.type_name;
+    let mut rs = String::from(
+        "            crud: Crud::new(RECORDS, InState(lens!(State => crud)), |page: &Loaded<State, Shown>| {
+                &page.data().rows
+            })
+            .rows_per_page(PER_PAGE)
+",
+    );
+    if let Some(f) = scoped {
+        let ident = f.ident;
+        let refers = f.refers.as_ref().expect("a scoped field refers to a row");
+        let _ = write!(
+            rs,
+            "            .detail_of({}::RECORDS, master)
+            .on_new(|page: &Loaded<State, Shown>, record: &mut {record}| {{
+                record.{ident}.clone_from(&page.master);
+            }})
+",
+            refers.module
+        );
+    }
     if page.typed_key() {
         let ids: Vec<String> = page.key_fields().map(|f| lit(f.ident)).collect();
         let _ = writeln!(rs, "            .key_fields([{}])", ids.join(", "));
@@ -1415,12 +1528,12 @@ impl DataPage for Page {{
             rs,
             "            .row_action({}, antilia_widgets::font_awesome::LIST, |_, record: &{record}, cx| {{
                 if let Some(key) = record.id() {{
-                    let _ = cx.redirect::<{1}::Page>({1}::Opened::refers({2}, &key));
+                    let _ = cx.redirect::<{1}::by_{2}::Page>({1}::by_{2}::Opened::of(&key));
                 }}
             }})",
             lit(&detail.action),
             detail.module,
-            lit(&detail.field)
+            detail.field
         );
     }
     for f in &page.fields {
@@ -1434,9 +1547,12 @@ impl DataPage for Page {{
             );
         }
     }
-    filters_and_columns(page, &mut rs);
+    filters_and_columns(page, scoped, &mut rs);
     let mut form = String::new();
     for f in page.edited() {
+        if scoped.is_some_and(|scoped| scoped.ident == f.ident) {
+            continue;
+        }
         let lens = format!("lens!({record} => {})", f.ident);
         let widget = if let Some(refers) = &f.refers {
             format!(
@@ -1476,42 +1592,159 @@ impl DataPage for Page {{
     } else {
         format!("|record: &{record}| record.id().map(|id| id.to_string()).unwrap_or_default()")
     };
-    let _ = write!(
-        rs,
-        "            }})
-            .describe({describe}),
-        }})
+    let _ = writeln!(rs, "            }})\n            .describe({describe}),");
+    rs
+}
+
+/// The module of the page of `page`'s rows whose field `f` refers to one row of another table: a detail panel of that
+/// row, whose records a scope keeps to it and whose new records refer to it.
+fn scoped_rs(page: &Page<'_>, f: &Field<'_>) -> String {
+    let record = &page.plan.type_name;
+    let refers = f.refers.as_ref().expect("a scoped field refers to a row");
+    let (ident, column, rust, master) = (f.ident, &f.column.name, &f.rust, &refers.module);
+    let (key, scope_value, id) = if refers.keyed {
+        (
+            "key".to_owned(),
+            format!("Master::key::<{rust}>"),
+            if f.copied() { "master.id" } else { "master.id.clone()" }.to_owned(),
+        )
+    } else {
+        (
+            "key.0".to_owned(),
+            format!(
+                "|cx: &PageContext<'_>| Master::key::<{}>(cx).map(|key| key.0)",
+                refers.id
+            ),
+            format!(
+                "bails_sqlx::records::SingleKey({})",
+                if f.copied() { "master.id" } else { "master.id.clone()" }
+            ),
+        )
+    };
+    let module = format!(
+        "
+/// The page of the rows of the {kind} {table} whose column {column_lit} refers to one row of {referred}: a detail of it,
+/// at `{path}/{ident}?of=<key>`.
+pub mod by_{ident} {{
+use bails::Label;
+use bails::data::{{DataProvider, Master, Reference}};
+
+use super::*;
+
+/// Names the records of the rows of one row of {referred}.
+pub struct Scoped;
+
+/// The records of the table that refer to the row the request's master is.
+pub type Records = SqlCrud<bails_sqlx::Postgres, {record}, Scoped>;
+
+/// The [`Records`] of the table in the database of `pool`, kept to the row of the request's master.
+pub fn records(pool: PgPool) -> Records {{
+    super::records(pool).named::<Scoped>().scope({column_lit}, {scope_value})
+}}
+
+/// The records of the request, which the application puts into its extensions.
+pub const RECORDS: InRequest<Records> = InRequest::new();
+
+#[template({template})]
+struct View;
+
+/// What the page keeps between requests: the panel's state, and the row whose rows it lists.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub struct State {{
+    /// The panel's state.
+    pub crud: CrudState<{record}, Filters>,
+    /// The row of {referred} whose rows the page lists, once its records gave it.
+    pub master: Option<Reference<{rust}>>,
+}}
+
+/// What the page loads for each request.
+pub struct Shown {{
+    /// The records of the page of the list shown.
+    pub rows: TableData<{record}>,
+}}
+
+/// What the address of the page asks: the row whose rows it lists, by its key as text.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub struct Opened {{
+    /// The key of the row.
+    pub of: Option<String>,
+}}
+
+impl Opened {{
+    /// The page of the rows of the row whose key is `key`.
+    pub fn of(key: &impl ToString) -> Self {{
+        Self {{
+            of: Some(key.to_string()),
+        }}
     }}
 }}
-"
-    );
-    if let Some(label) = page.label {
-        let _ = write!(
-            rs,
-            "
-/// What names a record: its {}, as a reference to it shows it.
-pub fn label(record: &{record}) -> String {{
-    record.{}.as_deref().unwrap_or_default().trim().to_owned()
+
+/// The id of the row whose rows the page of `page` lists.
+fn master(page: &Loaded<State, Shown>) -> Option<{id_type}> {{
+    page.master.as_ref().map(|master| {id})
+}}
+
+/// The page of the rows of a row of {referred}.
+pub struct Page;
+
+impl DataPage for Page {{
+    type Params = Opened;
+    type State = State;
+    type Data = Shown;
+
+    async fn init(opened: Opened, cx: &PageContext<'_>) -> bails::Result<State> {{
+        let mut state = State::default();
+        let key = opened.of.filter(|key| key.len() <= crate::MAX_KEY);
+        if let Some(key) = key.and_then(|key| key.parse::<{id_type}>().ok())
+            && let Some(row) = {master}::RECORDS.row(&key, cx).await?
+        {{
+            state.master = Some(Reference::new({key}, {master}::label(&row)));
+        }}
+        Ok(state)
+    }}
+
+    async fn load(state: &State, cx: &PageContext<'_>) -> bails::Result<Shown> {{
+        let key = state.master.as_ref().map(|master| {id});
+        Ok(Shown {{
+            rows: state
+                .crud
+                .detail_rows(&RECORDS, PER_PAGE, &{master}::RECORDS, key.as_ref(), cx)
+                .await?,
+        }})
+    }}
+
+    fn build(_page: &Loaded<State, Shown>) -> Box<dyn Component<Loaded<State, Shown>>> {{
+        Box::new(View {{
+            master: Label::new(|page: &Loaded<State, Shown>| {{
+                page.master.as_ref().map(|master| master.label.clone()).unwrap_or_default()
+            }}),
+{panel}        }})
+    }}
+}}
 }}
 ",
-            lit(&page.fields[label].column.name),
-            page.fields[label].ident
-        );
-    }
-    if page.edited().any(|f| f.edit == Edit::YesNo) {
-        rs.push_str(
-            "
-/// The value and label of a choice of yes, no or none.
-fn yes_no(choice: &Option<bool>) -> String {
-    match choice {
-        Some(true) => \"yes\",
-        Some(false) => \"no\",
-        None => \"\",
-    }
-    .to_owned()
-}
-",
-        );
+        kind = page.kind(),
+        table = lit(&page.relation.name),
+        column_lit = lit(column),
+        referred = lit(&refers.table),
+        path = page.path(),
+        template = lit(&format!("{}-{ident}.html", page.template_name())),
+        id_type = refers.id,
+        panel = panel(page, Some(f)),
+    );
+    // The module's body, a level in.
+    let lines: Vec<&str> = module.lines().collect();
+    let open = lines
+        .iter()
+        .position(|line| line.starts_with("pub mod by_"))
+        .expect("the module opens");
+    let mut rs = String::new();
+    for (n, line) in lines.iter().enumerate() {
+        if n > open && n + 1 < lines.len() && !line.is_empty() {
+            rs.push_str("    ");
+        }
+        rs.push_str(line);
+        rs.push('\n');
     }
     rs
 }
@@ -1547,10 +1780,13 @@ fn searched_sorted_filtered(page: &Page<'_>, rs: &mut String) {
 }
 
 /// The lines of the CRUD panel of `page` that add its column filters, then its view and its columns, open.
-fn filters_and_columns(page: &Page<'_>, rs: &mut String) {
+fn filters_and_columns(page: &Page<'_>, scoped: Option<&Field<'_>>, rs: &mut String) {
     let record = &page.plan.type_name;
     for f in &page.fields {
         let Some((_, filter)) = f.filtered() else { continue };
+        if scoped.is_some_and(|scoped| scoped.ident == f.ident) {
+            continue;
+        }
         let (key, caption) = (lit(f.ident), lit(f.ident));
         if let Some(refers) = &f.refers {
             let _ = writeln!(
@@ -1709,7 +1945,7 @@ impl DataPage for Page {{
         page.path(),
         kind = page.kind(),
     );
-    filters_and_columns(page, rs);
+    filters_and_columns(page, None, rs);
     rs.push_str("            }),\n        })\n    }\n}\n");
 }
 
@@ -1731,8 +1967,15 @@ fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn table_html(page: &Page<'_>) -> String {
+/// The template of the page of `page`: of every row, or, with `scoped`, of the rows that refer to one row, which its
+/// heading names and whose form leaves that field out.
+fn table_html(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
     let title = escaped(&caption(&page.relation.name));
+    let master = if scoped.is_some() {
+        "<h2 bails:id=\"master\">Row</h2>\n"
+    } else {
+        ""
+    };
     let mut html = format!(
         "<!DOCTYPE html>
 <html lang=\"en\">
@@ -1743,7 +1986,7 @@ fn table_html(page: &Page<'_>) -> String {
 <body>
 <nav><a href=\"/\"><bails:message key=\"tables\">Tables</bails:message></a></nav>
 <h1><bails:message key=\"page-title\">{title}</bails:message></h1>
-<div bails:id=\"crud\">
+{master}<div bails:id=\"crud\">
   <table bails:id=\"columns\">
 "
     );
@@ -1765,6 +2008,9 @@ fn table_html(page: &Page<'_>) -> String {
     }
     html.push_str("  </table>\n  <div bails:id=\"form\" class=\"admin-form\">\n");
     for f in page.edited() {
+        if scoped.is_some_and(|scoped| scoped.ident == f.ident) {
+            continue;
+        }
         let ident = f.ident;
         let label = format!(
             "<bails:message key=\"{ident}\">{}</bails:message>",
@@ -1817,93 +2063,6 @@ fn table_ftl(page: &Page<'_>) -> String {
         let _ = writeln!(ftl, "{} = {}", detail.action, fluent(&detail.caption));
     }
     ftl
-}
-
-/// The parameters of the page of `page`: the record it opens, and, where its records refer to other rows, the rows
-/// it lists by the row they refer to.
-fn opened(page: &Page<'_>) -> String {
-    let refers = page.fields.iter().any(|f| f.refers.is_some());
-    let mut rs = String::from("/// What the address of the page asks: the record it opens, if any, by its key as text");
-    if refers {
-        rs.push_str(
-            "; and the rows it lists,
-/// those whose field `refers` refers to the row whose key is `to`, if any",
-        );
-    }
-    rs.push_str(
-        ".
-#[derive(Default, serde::Serialize, serde::Deserialize)]
-pub struct Opened {
-    /// The key of the record the page opens.
-    pub open: Option<String>,
-",
-    );
-    if refers {
-        rs.push_str(
-            "    /// The field of the records that refers to the row of `to`.
-    pub refers: Option<String>,
-    /// The key of the row the records listed refer to.
-    pub to: Option<String>,
-",
-        );
-    }
-    let rest = if refers {
-        "\n            ..Self::default()\n"
-    } else {
-        "\n"
-    };
-    let _ = write!(
-        rs,
-        "}}
-
-impl Opened {{
-    /// The page that opens the record whose key is `key`.
-    pub fn of(key: &impl ToString) -> Self {{
-        Self {{
-            open: Some(key.to_string()),{rest}        }}
-    }}
-"
-    );
-    if refers {
-        rs.push_str(
-            "
-    /// The page that lists the records whose field `field` refers to the row whose key is `key`.
-    pub fn refers(field: &str, key: &impl ToString) -> Self {
-        Self {
-            open: None,
-            refers: Some(field.to_owned()),
-            to: Some(key.to_string()),
-        }
-    }
-",
-        );
-    }
-    rs.push_str("}\n");
-    rs
-}
-
-/// The lines of the page's `init` that narrow its rows to those that refer to the row its parameters name.
-fn narrowed(page: &Page<'_>) -> String {
-    let fields: Vec<String> = page
-        .fields
-        .iter()
-        .filter(|f| f.refers.is_some())
-        .map(|f| lit(f.ident))
-        .collect();
-    if fields.is_empty() {
-        return String::new();
-    }
-    format!(
-        "        if let (Some(refers), Some(to)) = (&opened.refers, &opened.to)
-            && matches!(refers.as_str(), {})
-            && to.len() <= crate::MAX_KEY
-        {{
-            let filter = Filters::new().with(refers, bails::data::Criterion::refers(to));
-            state.crud.table_mut().set_filter(filter);
-        }}
-",
-        fields.join(" | ")
-    )
 }
 
 #[cfg(test)]
@@ -2099,7 +2258,19 @@ mod tests {
         ] {
             assert!(line.contains(expected), "{expected}\n{line}");
         }
-        assert!(line.contains("matches!(refers.as_str(), \"item_id\")"), "{line}");
+        for expected in [
+            "pub mod by_item_id {",
+            "        super::records(pool).named::<Scoped>().scope(\"item_id\", Master::key::<i32>)",
+            "            .detail_of(crate::public::item::RECORDS, master)",
+            "                    record.item_id.clone_from(&page.master);",
+            "            && let Some(row) = crate::public::item::RECORDS.row(&key, cx).await?",
+        ] {
+            assert!(line.contains(expected), "{expected}\n{line}");
+        }
+        let scoped = &line[line.find("pub mod by_item_id").expect("the page of an item's lines")..];
+        assert!(!scoped.contains("item_id: antilia_widgets::Autocomplete"), "{scoped}");
+        assert!(!scoped.contains("ColumnFilter::refers"), "{scoped}");
+        assert!(!line.contains("pub refers: Option<String>"), "{line}");
         let item = &project.files["src/public/item.rs"];
         assert!(item.contains("record.title.as_deref()"), "{item}");
         assert!(
@@ -2107,10 +2278,34 @@ mod tests {
             "{item}"
         );
         assert!(
-            item.contains("crate::public::line::Opened::refers(\"item_id\", &key)"),
+            item.contains(
+                "cx.redirect::<crate::public::line::by_item_id::Page>(crate::public::line::by_item_id::Opened::of(&key))"
+            ),
             "{item}"
         );
-        assert!(!item.contains("pub refers: Option<String>"), "{item}");
+        let lib = &project.files["src/lib.rs"];
+        assert!(
+            lib.contains(".mount::<public::line::by_item_id::Page>(\"/public/line/item_id\")"),
+            "{lib}"
+        );
+        assert!(
+            lib.contains(".extension(public::line::by_item_id::records(pool.clone()))"),
+            "{lib}"
+        );
+        assert!(
+            lib.contains(
+                ".add_template(\"public-line-item_id\", \"en\", include_str!(\"../texts/en/public-line.ftl\"))"
+            )
+        );
+        let scoped_html = &project.files["src/public/public-line-item_id.html"];
+        assert!(
+            scoped_html.contains("<h2 bails:id=\"master\">Row</h2>"),
+            "{scoped_html}"
+        );
+        assert!(
+            !scoped_html.contains("<input type=\"text\" bails:id=\"item_id\">"),
+            "{scoped_html}"
+        );
         assert!(project.files["texts/en/public-item.ftl"].contains("public-line-item_id = Line (Item id)\n"));
         assert!(!project.files["src/public/counter.rs"].contains("pub fn label"));
         let html = &project.files["src/public/public-line.html"];

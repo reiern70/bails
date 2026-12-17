@@ -224,7 +224,7 @@
 use std::borrow::{Borrow, Cow};
 use std::future::ready;
 use std::marker::PhantomData;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use bails::asset::Asset;
 #[cfg(doc)]
@@ -786,6 +786,9 @@ type PlacementOf<T> = dyn Fn(&T) -> Placement + Send + Sync;
 /// What runs when a row's «Edit» opens its record.
 type EditOf<T, R> = dyn Fn(&mut T, &R, &mut EventContext<'_>) + Send + Sync;
 
+/// Fills a new record from the page's state ([`Crud::on_new`]), set once, after the panel's parts that open it.
+type NewOf<T, R> = OnceLock<Box<dyn Fn(&T, &mut R) + Send + Sync>>;
+
 /// Makes the part of the panel's views (#882).
 type ViewsOf<T> = dyn Fn() -> Box<dyn Component<T>> + Send + Sync;
 
@@ -835,6 +838,7 @@ pub struct Crud<T, P: Records, K = ()> {
     row_actions: Vec<&'static str>,
     icons: Vec<(&'static str, Icon)>,
     on_edit: Option<Box<EditOf<T, P::Row>>>,
+    on_new: Arc<NewOf<T, P::Row>>,
     size: DialogSize,
     floating: Option<Arc<PlacementOf<T>>>,
     describe: Option<Box<Describe<P::Row>>>,
@@ -886,6 +890,7 @@ where
             row_actions: Vec::new(),
             icons: vec![(EDIT_ACTION, PENCIL), (DELETE_ACTION, BIN)],
             on_edit: None,
+            on_new: Arc::new(OnceLock::new()),
             size: DialogSize::Medium,
             floating: None,
             describe: None,
@@ -1090,6 +1095,7 @@ impl<T, P: Records, K> Crud<T, P, K> {
             row_actions: self.row_actions,
             icons: self.icons,
             on_edit: self.on_edit,
+            on_new: self.on_new,
             size: self.size,
             floating: self.floating,
             describe: self.describe,
@@ -1240,6 +1246,20 @@ impl<T, P: Records, K> Crud<T, P, K> {
         H: Fn(&mut T, &P::Row, &mut EventContext<'_>) + Send + Sync + 'static,
     {
         self.on_edit = Some(Box::new(handler));
+        self
+    }
+
+    /// Fills each new record the dialog opens on, which starts as its type's default, from the page's state `T`: as a
+    /// detail's ([`detail_of`](Self::detail_of)) reference to the row of its master, which its records' scope checks.
+    ///
+    /// # Panics
+    ///
+    /// When the panel already has one: a mistake of the code.
+    pub fn on_new(self, fill: impl Fn(&T, &mut P::Row) + Send + Sync + 'static) -> Self {
+        assert!(
+            self.on_new.set(Box::new(fill)).is_ok(),
+            "the panel fills its new records once"
+        );
         self
     }
 
@@ -1656,13 +1676,14 @@ where
     /// «New» among the table's actions, drawn as its icon.
     fn new_in_navigation(mut self) -> Self {
         let state = Arc::clone(&self.state);
+        let fill = Arc::clone(&self.on_new);
         let icon = self.icon_of(NEW_ACTION).unwrap_or(PLUS);
         let new = ToolbarAction::new(NEW_ACTION, "antilia-crud-new-title", icon);
         self.table = self
             .table
             .toolbar_action(new, move |state_: &mut T, cx: &mut EventContext<'_>| {
                 let crud = ancestor(cx.path(), 1);
-                open_new(&*state, state_, cx, &crud);
+                open_new(&*state, &fill, state_, cx, &crud);
             });
         self
     }
@@ -1692,6 +1713,7 @@ where
     fn toolbar(&self) -> impl Component<T> + '_ {
         let search = Arc::clone(&self.state);
         let new = Arc::clone(&self.state);
+        let fill = Arc::clone(&self.on_new);
         Container::new(crud_view::Toolbar {
             search: Form::new(crud_view::toolbar::Search {
                 text: TextField::new(Within::new(
@@ -1717,7 +1739,7 @@ where
             new: look::dressed(
                 Link::new(move |state: &mut T, cx: &mut EventContext<'_>| {
                     let crud = ancestor(cx.path(), 2);
-                    open_new(&*new, state, cx, &crud);
+                    open_new(&*new, &fill, state, cx, &crud);
                 }),
                 &[Part::BUTTON, Part::BUTTON_PRIMARY],
             )
@@ -2049,7 +2071,7 @@ where
         if self.creates_only {
             announcement.hear(|_: &Create<P::Row>, state: &mut T, cx: &mut EventContext<'_>| {
                 let crud = cx.path().clone();
-                open_new(&*self.state, state, cx, &crud);
+                open_new(&*self.state, &self.on_new, state, cx, &crud);
                 Ok(())
             });
         }
@@ -2175,15 +2197,20 @@ fn refresh(cx: &mut EventContext<'_>, crud: &ComponentPath, whole: bool) {
 /// Opens the dialog of the panel at `crud` on a new record.
 fn open_new<T, R: Keyed + Default, F>(
     lens: &dyn Lens<T, Target = CrudState<R, F>>,
+    fill: &NewOf<T, R>,
     state: &mut T,
     cx: &mut EventContext<'_>,
     crud: &ComponentPath,
 ) {
+    let mut draft = R::default();
+    if let Some(fill) = fill.get() {
+        fill(state, &mut draft);
+    }
     if let Some(panel) = lens.get_mut(state) {
         panel.editing = Some(Editing {
             key: None,
             version: 0,
-            draft: R::default(),
+            draft,
         });
         panel.edit.open(cx, below(crud, &[EDIT]));
     }
