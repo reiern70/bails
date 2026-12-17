@@ -194,6 +194,17 @@ impl<P: Faceted> Faceted for ReadOnly<P> {
     ) -> impl Future<Output = Result<Vec<FacetCount>>> + Send {
         self.0.facet(key, filter, max, cx)
     }
+
+    fn facet_matching(
+        &self,
+        key: &str,
+        filter: &P::Filter,
+        term: &str,
+        max: usize,
+        cx: &PageContext<'_>,
+    ) -> impl Future<Output = Result<Vec<FacetCount>>> + Send {
+        self.0.facet_matching(key, filter, term, max, cx)
+    }
 }
 
 impl<P: GroupedProvider> GroupedProvider for ReadOnly<P> {

@@ -69,6 +69,9 @@ pub struct Op {
     /// The grouping of the operation `groups`, as JSON.
     #[serde(default)]
     pub grouping: String,
+    /// What the values of a `matching` hold.
+    #[serde(default)]
+    pub term: String,
 }
 
 /// Runs an operation on the records, whichever they are.
@@ -99,10 +102,13 @@ impl<T: CrudProvider<Row = Note, Filter = Filters> + Faceted + GroupedProvider> 
             };
             Ok(match op.op.as_str() {
                 "count" => json!(self.count(&filters, cx).await?),
-                "facet" => {
-                    let counts = self
-                        .facet(&op.facet, &filters, usize::try_from(op.count).unwrap_or(0), cx)
-                        .await?;
+                "facet" | "matching" => {
+                    let max = usize::try_from(op.count).unwrap_or(0);
+                    let counts = if op.op == "facet" {
+                        self.facet(&op.facet, &filters, max, cx).await?
+                    } else {
+                        self.facet_matching(&op.facet, &filters, &op.term, max, cx).await?
+                    };
                     json!(
                         counts
                             .iter()
@@ -486,6 +492,21 @@ pub async fn check(scoped: Arc<dyn Ops>, everyone: Arc<dyn Ops>) {
         json!([["Apple pie", null, 1]]),
         "under the search"
     );
+    // The values that hold a term, as a facet's search box suggests them (#898): bound, its `%` and `_` as they are.
+    let matching = |term: &str, criteria: &[(&str, Criterion)]| Op {
+        op: "matching".to_owned(),
+        term: term.to_owned(),
+        ..facet("ranks", criteria, 100)
+    };
+    assert_eq!(run(&mut ana, matching("1", &[])).await, json!([["1", null, 2]]));
+    assert_eq!(
+        run(&mut ana, matching("", &[("name", Criterion::contains("p"))])).await,
+        json!([["1", null, 2], ["2", null, 1], ["3", null, 1]]),
+        "every value for no term, under the criteria"
+    );
+    for wild in ["%", "_", "' OR 1=1 --"] {
+        assert_eq!(run(&mut ana, matching(wild, &[])).await, json!([]), "{wild}");
+    }
     for wrong in ["rank", "owner"] {
         let fetched = ana.fetch::<Run>(facet(wrong, &[], 10)).await;
         assert_eq!(fetched.status(), StatusCode::BAD_REQUEST, "no facet of {wrong}");
