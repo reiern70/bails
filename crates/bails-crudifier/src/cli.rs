@@ -6,7 +6,9 @@ use std::time::Duration;
 use sqlx::postgres::PgPoolOptions;
 
 use crate::drift::{self, SNAPSHOT};
-use crate::{ReadOptions, Source, WriteOptions, plan, read_schema, write};
+use crate::update::{self, Updated};
+use crate::writer::Project;
+use crate::{Database, ReadOptions, Source, WriteOptions, plan, read_schema, write};
 
 /// How to call the command, shown by `--help` and after a wrong argument.
 pub const USAGE: &str = "\
@@ -14,6 +16,7 @@ Writes an admin application on Bails for a PostgreSQL database.
 
 Usage: cargo bails admin --from <URL> [OPTIONS]
        cargo bails admin --check --from <URL> --out <DIR>
+       cargo bails admin --update --from <URL> --out <DIR>
 
 Options:
       --from <URL>         The database, as postgres://user:password@host:port/name [default: $DATABASE_URL]
@@ -25,6 +28,9 @@ Options:
       --bails-rev <REV>    At this revision of the git repository
       --check              Write nothing: compare the database with the schema.json of the project in --out, and
                            fail when a table or a view changed, is gone or is new
+      --update             Write the project in --out anew from the database, of the schemas and with the options
+                           it was written with: new tables get their files, the generator's changes are merged with
+                           yours from the copy it kept in .bails-admin/, and conflicts are marked as in git
   -h, --help               Print this help
 ";
 
@@ -53,6 +59,8 @@ pub struct Admin {
     pub options: WriteOptions,
     /// Whether to compare the database with the project's schema instead of writing it.
     pub check: bool,
+    /// Whether to update the project written before instead of writing a new one.
+    pub update: bool,
 }
 
 /// Reads the arguments after the program's name, `bails` first when Cargo runs `cargo-bails` as `cargo bails`;
@@ -83,6 +91,7 @@ where
     let mut git = None;
     let mut rev = None;
     let mut check = false;
+    let mut update = false;
     while let Some(arg) = args.next() {
         let (flag, inline) = match arg.split_once('=') {
             Some((flag, value)) if flag.starts_with("--") => (flag.to_owned(), Some(value.to_owned())),
@@ -93,6 +102,10 @@ where
         }
         if flag == "--check" && inline.is_none() {
             check = true;
+            continue;
+        }
+        if flag == "--update" && inline.is_none() {
+            update = true;
             continue;
         }
         let slot = match flag.as_str() {
@@ -114,6 +127,9 @@ where
         *slot = Some(value(&flag, inline, &mut args)?);
     }
 
+    if check && update {
+        return Err("--check goes without --update".to_owned());
+    }
     let from = from
         .or(database_url)
         .ok_or("no database: give --from, or set DATABASE_URL")?;
@@ -152,6 +168,7 @@ where
         schemas,
         options: WriteOptions { name, bails },
         check,
+        update,
     }))
 }
 
@@ -212,17 +229,56 @@ pub async fn run(admin: &Admin) -> Result<Written, String> {
     project
         .save(&admin.out)
         .map_err(|e| format!("cannot write the project: {e}"))?;
+    update::keep_base(&admin.out, &project, &admin.options).map_err(|e| format!("cannot write the project: {e}"))?;
     Ok(Written {
         files: project.files.len(),
-        notes: project
-            .notes
-            .iter()
-            .map(|n| {
-                let column = n.column.as_deref().map(|c| format!(".{c}")).unwrap_or_default();
-                format!("{}.{}{column}: {}", n.schema, n.relation, n.message)
-            })
-            .collect(),
+        notes: notes(&project),
     })
+}
+
+/// The plan's and the writer's notes of `project`, a line each.
+fn notes(project: &Project) -> Vec<String> {
+    project
+        .notes
+        .iter()
+        .map(|n| {
+            let column = n.column.as_deref().map(|c| format!(".{c}")).unwrap_or_default();
+            format!("{}.{}{column}: {}", n.schema, n.relation, n.message)
+        })
+        .collect()
+}
+
+/// Reads the database's schema, of the schemas the project in `admin.out` was written from unless `admin` names
+/// others, writes the project anew with the options it was written with, and merges it into the project: see
+/// [`update::update`]. Gives what it did, and the notes.
+///
+/// # Errors
+///
+/// When the project has no untouched copy, the database cannot be reached or read, or a file cannot be merged; the
+/// message never holds the URL.
+pub async fn update(admin: &Admin) -> Result<(Updated, Vec<String>), String> {
+    let options = update::options(&admin.out)?;
+    let schemas = if admin.schemas.is_empty() {
+        let path = admin.out.join(update::BASE).join(SNAPSHOT);
+        let snapshot = std::fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let snapshot: Database =
+            serde_json::from_str(&snapshot).map_err(|e| format!("{} is not a schema: {e}", path.display()))?;
+        snapshot.schemas
+    } else {
+        admin.schemas.clone()
+    };
+    let pool = PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(Duration::from_secs(10))
+        .connect(&admin.from)
+        .await
+        .map_err(|e| format!("cannot reach the database: {e}"))?;
+    let read = read_schema(&pool, &ReadOptions { schemas }).await;
+    pool.close().await;
+    let database = read.map_err(|e| e.to_string())?;
+    let project = write(&database, &plan(&database), &options);
+    let updated = update::update(&admin.out, &project, &options)?;
+    Ok((updated, notes(&project)))
 }
 
 /// What changed in the database since the project in `admin.out` was written, as its `schema.json` keeps it, a
@@ -335,6 +391,13 @@ mod tests {
         assert!(admin("admin --check --from postgres://h/db --out shop").check);
         assert!(!admin("admin --from postgres://h/db --out shop").check);
         assert!(parse(args("admin --check=yes --from postgres://h/db"), None).is_err());
+    }
+
+    #[test]
+    fn update_merges_instead_of_writing_and_goes_without_check() {
+        assert!(admin("admin --update --from postgres://h/db --out shop").update);
+        assert!(!admin("admin --from postgres://h/db --out shop").update);
+        assert!(parse(args("admin --update --check --from postgres://h/db"), None).is_err());
     }
 
     #[test]

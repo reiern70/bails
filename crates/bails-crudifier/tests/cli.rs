@@ -1,9 +1,10 @@
 //! `cargo bails admin` on the small rental shop of `fixtures/shop.sql`: it writes the project into a folder, and
-//! refuses to write over it; `--check` finds no drift, then the table the database changed.
+//! refuses to write over it; `--check` finds no drift, then the table the database changed; `--update` after a
+//! migration writes the new table's files and the changed table's anew, and keeps the user's edits.
 
 use std::fs;
 
-use bails_crudifier::cli::{Command, check, parse, run};
+use bails_crudifier::cli::{Command, check, parse, run, update};
 
 #[allow(dead_code)]
 mod common;
@@ -56,6 +57,71 @@ async fn it_writes_the_shop_s_project_into_a_folder_once() {
     wrong.from = url.replace("crudifier_cli", "crudifier_cli_missing");
     let refused = run(&wrong).await.unwrap_err();
     assert!(refused.starts_with("cannot reach the database"), "{refused}");
+    pool.close().await;
+    fs::remove_dir_all(&out).unwrap();
+}
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_PG_URL, or the feature containers"]
+async fn it_updates_the_shop_s_project_after_a_migration_keeping_the_user_s_edits() {
+    let (url, pool, _container) = common::shop_at("crudifier_update").await;
+    let out = std::env::temp_dir().join(format!("bails-crudifier-update-cli-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&out);
+    let args = [
+        "admin",
+        "--from",
+        &url,
+        "--out",
+        &out.to_string_lossy(),
+        "--name",
+        "shop-admin",
+    ];
+    let Ok(Command::Admin(admin)) = parse(args.map(str::to_owned), None) else {
+        panic!("the arguments are read")
+    };
+    run(&admin).await.expect("the project is written");
+    let actor = out.join("src/public/actor.rs");
+    let edited = fs::read_to_string(&actor).unwrap().replace(
+        "/// A row of the table \"actor\".",
+        "/// A row of the table \"actor\", as the user writes of it.",
+    );
+    fs::write(&actor, &edited).unwrap();
+
+    sqlx::raw_sql(
+        "create table award (award_id serial primary key, name text not null);
+         alter table language add column code text;",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut updating = admin.clone();
+    updating.update = true;
+    updating.options = Default::default();
+    let (updated, _notes) = update(&updating).await.expect("the project is updated");
+
+    assert!(updated.added.contains(&"src/public/award.rs".to_owned()), "{updated:?}");
+    assert!(
+        updated.replaced.contains(&"src/public/language.rs".to_owned()),
+        "{updated:?}"
+    );
+    assert!(updated.replaced.contains(&"schema.json".to_owned()), "{updated:?}");
+    assert_eq!(updated.conflicts, Vec::<String>::new());
+    assert_eq!(fs::read_to_string(&actor).unwrap(), edited, "the user's edit stays");
+    assert!(
+        fs::read_to_string(out.join("src/public/language.rs"))
+            .unwrap()
+            .contains("pub code: Option<String>")
+    );
+    assert!(
+        fs::read_to_string(out.join("Cargo.toml"))
+            .unwrap()
+            .contains("name = \"shop-admin\""),
+        "the options it was written with"
+    );
+
+    let mut checked = admin.clone();
+    checked.check = true;
+    assert_eq!(check(&checked).await.unwrap(), Vec::<String>::new());
     pool.close().await;
     fs::remove_dir_all(&out).unwrap();
 }

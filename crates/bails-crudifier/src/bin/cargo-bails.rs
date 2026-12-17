@@ -1,5 +1,5 @@
 //! `cargo bails admin`: writes an admin application on Bails for a PostgreSQL database (#864), or checks the database
-//! against the schema of one written (`--check`).
+//! against the schema of one written (`--check`), or updates one written after a migration (`--update`).
 
 use std::process::ExitCode;
 
@@ -36,6 +36,42 @@ fn main() -> ExitCode {
                 }
                 eprintln!("error: the database changed since {} was written", admin.out.display());
                 ExitCode::FAILURE
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if admin.update {
+        return match runtime.block_on(cli::update(&admin)) {
+            Ok((updated, notes)) => {
+                for note in &notes {
+                    eprintln!("note: {note}");
+                }
+                for (what, paths) in [
+                    ("added", &updated.added),
+                    ("replaced", &updated.replaced),
+                    ("merged", &updated.merged),
+                    ("removed", &updated.removed),
+                ] {
+                    for path in paths {
+                        println!("{what}: {path}");
+                    }
+                }
+                for kept in &updated.kept {
+                    println!("kept: {kept}");
+                }
+                for path in &updated.conflicts {
+                    eprintln!("conflict: {path}");
+                }
+                if updated.conflicts.is_empty() {
+                    println!("Updated {}.", admin.out.display());
+                    ExitCode::SUCCESS
+                } else {
+                    eprintln!("error: resolve the conflicts marked in {}", admin.out.display());
+                    ExitCode::FAILURE
+                }
             }
             Err(e) => {
                 eprintln!("error: {e}");
