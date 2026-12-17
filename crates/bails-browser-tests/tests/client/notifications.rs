@@ -319,7 +319,10 @@ async fn the_close_button_and_escape_close_a_notification_and_the_focus_moves_on
         first.iter().all(|id| id.starts_with("bails-page:notifications~")),
         "{first:?}"
     );
-    assert!(first[0] != first[1] && first[1] != first[2] && first[0] != first[2], "{first:?}");
+    assert!(
+        first[0] != first[1] && first[1] != first[2] && first[0] != first[2],
+        "{first:?}"
+    );
     assert_eq!(
         tab.eval::<String>(&format!(
             "document.getElementById({SHOWN}[0].getAttribute('aria-labelledby')).textContent"
@@ -334,11 +337,8 @@ async fn the_close_button_and_escape_close_a_notification_and_the_focus_moves_on
     showing(&tab, &["Notice 3.", "Notice 1."]).await;
 
     // Escape closes the one the focus is in, and the focus goes to the next; then out of the last.
-    tab.run(&format!(
-        "document.querySelector({:?}).focus()",
-        close_of(&first[0])
-    ))
-    .await;
+    tab.run(&format!("document.querySelector({:?}).focus()", close_of(&first[0])))
+        .await;
     tab.press("Escape").await;
     showing(&tab, &["Notice 1."]).await;
     assert_eq!(
