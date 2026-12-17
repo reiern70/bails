@@ -22,6 +22,7 @@ quantity = Menge
 category = Kategorie
 price = Preis
 added = Hinzugefügt am
+added-year = Hinzugefügt im Jahr
 price-cents = Preis in Cent
 warehouse = Lager
 city = Stadt

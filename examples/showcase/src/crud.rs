@@ -441,6 +441,7 @@ impl DataPage for CrudPage {
                         ))
                         .facet(Facet::values("categories", "category"))
                         .facet(Facet::values("warehouse_name", "warehouse").shown(3))
+                        .facet(Facet::values("added_year", "added-year"))
                         .chart(product_charting(), |page: &View| &page.data().product_groups)
                         .grouped(product_charting(), |page: &View| &page.data().product_groups)
                         .with_children(tabs::products::Crud {

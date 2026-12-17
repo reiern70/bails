@@ -271,6 +271,9 @@ pub enum Filtered {
     Number,
     /// A date or a moment: [`Criterion::Dates`].
     Date,
+    /// A date or a moment by its year or its month (#899): [`Criterion::AnyOf`] of periods, as `YYYY` or `YYYY-MM`,
+    /// the values a facet counts, newest first, or [`Criterion::Dates`].
+    Period(Period),
     /// One of a few values, such as an enum's: [`Criterion::AnyOf`], compared as text.
     Values,
     /// Yes or no: [`Criterion::Is`].
@@ -287,16 +290,25 @@ impl Filtered {
             (self, criterion),
             (Self::Text, Criterion::Contains(_) | Criterion::AnyOf(_))
                 | (Self::Number, Criterion::Between(..))
-                | (Self::Date, Criterion::Dates(..))
+                | (Self::Date | Self::Period(_), Criterion::Dates(..))
+                | (Self::Period(_), Criterion::AnyOf(_))
                 | (Self::Values, Criterion::AnyOf(_))
                 | (Self::YesNo, Criterion::Is(_))
                 | (Self::Reference, Criterion::Refers(_) | Criterion::AnyOf(_))
         )
     }
 
-    /// Whether a facet counts the values of a column of this kind: not a number's, nor a date's.
+    /// Whether a facet counts the values of a column of this kind: not a number's, nor a date's but by its period.
     fn faceted(self) -> bool {
-        matches!(self, Self::Text | Self::Values | Self::YesNo | Self::Reference)
+        matches!(
+            self,
+            Self::Text | Self::Values | Self::YesNo | Self::Reference | Self::Period(_)
+        )
+    }
+
+    /// Whether a column of this kind holds dates or moments.
+    fn dates(self) -> bool {
+        matches!(self, Self::Date | Self::Period(_))
     }
 }
 
@@ -1574,7 +1586,11 @@ where
                     values.add(value.clone());
                 }
                 let parameters = vec!["?"; any.len()].join(", ");
-                both.push(format!("CAST({column} AS TEXT) IN ({parameters})"));
+                let value = match kind {
+                    Filtered::Period(period) => D::period(column, period),
+                    _ => format!("CAST({column} AS TEXT)"),
+                };
+                both.push(format!("{value} IN ({parameters})"));
             }
             Criterion::Is(yes) => {
                 values.add(*yes);
@@ -1722,15 +1738,11 @@ where
             return Err(refused(format!("the records are not grouped by {:?}", grouping.by())));
         };
         let period = grouping.by_period();
-        if (kind == Filtered::Date) != period.is_some() {
+        if kind.dates() != period.is_some() {
             return Err(refused(format!(
                 "{:?} is grouped by {}",
                 grouping.by(),
-                if kind == Filtered::Date {
-                    "a period"
-                } else {
-                    "its values"
-                }
+                if kind.dates() { "a period" } else { "its values" }
             )));
         }
         let number = |key: &str| match table.filters.iter().find(|(other, ..)| *other == key) {
@@ -1844,7 +1856,7 @@ where
     bool: for<'q> Encode<'q, D::Database> + Type<D::Database>,
 {
     /// One query: the values of the column, grouped, counted, with the label of a reference the table
-    /// [joins](Table::join) on that column.
+    /// [joins](Table::join) on that column; the periods of a [`Filtered::Period`], newest first.
     async fn facet(&self, key: &str, filter: &Filters, max: usize, cx: &PageContext<'_>) -> Result<Vec<FacetCount>> {
         self.counted(key, filter, "", max, cx).await
     }
@@ -1900,16 +1912,22 @@ where
         let mut conditions = self.conditions(None, cx, &mut values)?;
         conditions.extend(self.filtered(filter, &mut values)?);
         conditions.push(format!("{column} IS NOT NULL"));
-        let value = if kind == Filtered::YesNo {
-            format!("CASE WHEN {column} THEN '{YES}' ELSE '{NO}' END")
-        } else {
-            format!("CAST({column} AS TEXT)")
+        let value = match kind {
+            Filtered::YesNo => format!("CASE WHEN {column} THEN '{YES}' ELSE '{NO}' END"),
+            Filtered::Period(period) => D::period(column, period),
+            _ => format!("CAST({column} AS TEXT)"),
+        };
+        let (grouped, order) = match kind {
+            Filtered::Period(_) => (value.as_str(), format!("{FACET_VALUE} DESC")),
+            _ => (column, format!("{FACET_COUNT} DESC, {FACET_VALUE} ASC")),
         };
         let mut selected = vec![
             format!("{value} AS {FACET_VALUE}"),
             format!("COUNT(*) AS {FACET_COUNT}"),
         ];
-        let join = self.table.joins.iter().find(|join| join.column == column);
+        let join = (!matches!(kind, Filtered::Period(_)))
+            .then(|| self.table.joins.iter().find(|join| join.column == column))
+            .flatten();
         let labelled = join.map(|Join { table, key, label, .. }| {
             format!(
                 "(SELECT {JOINED}0.{label} FROM {table} AS {JOINED}0 WHERE {JOINED}0.{key} = {}.{column})",
@@ -1931,7 +1949,7 @@ where
         }
         values.add(bigint(u64::try_from(max.min(MAX_FACET_VALUES)).unwrap_or(0)));
         let sql = numbered::<D>(&format!(
-            "SELECT {} FROM {}{} GROUP BY {column} ORDER BY {FACET_COUNT} DESC, {FACET_VALUE} ASC LIMIT ?",
+            "SELECT {} FROM {}{} GROUP BY {grouped} ORDER BY {order} LIMIT ?",
             selected.join(", "),
             self.table.name,
             where_clause(&conditions)

@@ -18,6 +18,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use bails::data::group::Period;
 use bails_sqlx::Sqlite;
 use bails_sqlx::records::{
     AuditEntry, CompositeKey, Filtered, Join, NotAKey, PLACE, SqlCrud, SqlList, Table, TableRecord, Values,
@@ -100,6 +101,8 @@ async fn the_records_in_a_table_of_sqlite_pass_the_suite() {
     }
     let events = Table::new("event")
         .filter("day", "day", Filtered::Date)
+        .filter("year", "day", Filtered::Period(Period::Year))
+        .filter("month", "day", Filtered::Period(Period::Month))
         .filter("done", "done", Filtered::YesNo)
         .filter("rank", "rank", Filtered::Number)
         .filter("text", "text", Filtered::Text);

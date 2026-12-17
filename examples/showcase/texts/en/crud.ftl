@@ -22,6 +22,7 @@ quantity = Quantity
 category = Category
 price = Price
 added = Date added
+added-year = Year added
 price-cents = Price in cents
 warehouse = Warehouse
 city = City

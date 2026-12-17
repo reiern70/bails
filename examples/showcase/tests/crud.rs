@@ -345,6 +345,37 @@ async fn the_facets_count_the_products_of_each_category_and_narrow_them() {
 }
 
 #[tokio::test]
+async fn the_facet_of_the_year_added_counts_the_products_of_each_year_and_narrows_them() {
+    let (mut tester, _pool) = shop().await;
+    let html = tester.html().to_owned();
+    let mut years: Vec<&str> = CATALOGUE.iter().map(|(.., added)| &added[..4]).collect();
+    years.sort_unstable();
+    years.dedup();
+    for year in &years {
+        let held = CATALOGUE.iter().filter(|(.., added)| added.starts_with(year)).count();
+        assert!(
+            html.contains(&format!(
+                "<span class=\"antilia-crud-facet-label\">{year}</span> <span class=\"antilia-crud-facet-count\">{held}</span>"
+            )),
+            "{year}: {html}"
+        );
+    }
+
+    let year = years[0];
+    tester
+        .form("tabs:products:crud:facets:form")
+        .select_many("groups:added_year:values", &[year])
+        .submit_with("apply")
+        .await;
+    let added: Vec<i64> = (1..=i64::try_from(CATALOGUE.len()).unwrap())
+        .filter(|&id| CATALOGUE[usize::try_from(id - 1).unwrap()].3.starts_with(year))
+        .take(10)
+        .collect();
+    assert_eq!(keys(&tester), added);
+    tester.assert_text("tabs:products:crud:chips:chip:0:text", year);
+}
+
+#[tokio::test]
 async fn the_table_sorts_by_price_and_by_date_and_pages() {
     let (mut tester, _pool) = shop().await;
 
