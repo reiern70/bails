@@ -32,6 +32,12 @@ pub async fn server() -> (String, Option<Box<dyn std::any::Any>>) {
 
 /// A new database `name` on the server, holding the shop.
 pub async fn shop(name: &str) -> (PgPool, Option<Box<dyn std::any::Any>>) {
+    let (_url, pool, container) = shop_at(name).await;
+    (pool, container)
+}
+
+/// A new database `name` on the server, holding the shop, and its URL.
+pub async fn shop_at(name: &str) -> (String, PgPool, Option<Box<dyn std::any::Any>>) {
     let (url, container) = server().await;
     let admin = PgPoolOptions::new()
         .max_connections(1)
@@ -59,7 +65,7 @@ pub async fn shop(name: &str) -> (PgPool, Option<Box<dyn std::any::Any>>) {
         .execute(&pool)
         .await
         .expect("the shop is created");
-    (pool, container)
+    (url.to_string(), pool, container)
 }
 
 pub async fn read(name: &str) -> (Database, PgPool, Option<Box<dyn std::any::Any>>) {
