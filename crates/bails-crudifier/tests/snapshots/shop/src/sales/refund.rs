@@ -130,7 +130,7 @@ impl DataPage for Page {
                         .movable(),
                 }),
                 form: Container::new(view::crud::Form {
-                    payment_paid_at: antilia_widgets::ZonedDatePicker::new(lens!(Refund => payment_paid_at), |_: &Refund| chrono::Utc).required(),
+                    payment_paid_at: antilia_widgets::ZonedDatePicker::new(lens!(Refund => payment_paid_at), |_: &Refund| crate::zone()).required(),
                     payment_id: bails::TextField::new(lens!(Refund => payment_id)).required(),
                 }),
             })

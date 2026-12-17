@@ -145,7 +145,7 @@ impl DataPage for Page {
                     payment_id: bails::TextField::new(lens!(Payment => payment_id)).required(),
                     rental_id: bails::TextField::new(lens!(Payment => rental_id)),
                     amount: bails::TextField::new(lens!(Payment => amount)).localized().required(),
-                    paid_at: antilia_widgets::ZonedDatePicker::new(lens!(Payment => paid_at), |_: &Payment| chrono::Utc).required(),
+                    paid_at: antilia_widgets::ZonedDatePicker::new(lens!(Payment => paid_at), |_: &Payment| crate::zone()).required(),
                 }),
             })
             .describe(|record: &Payment| record.id().map(|id| id.to_string()).unwrap_or_default()),

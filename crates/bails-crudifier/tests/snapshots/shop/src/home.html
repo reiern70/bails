@@ -6,6 +6,11 @@
 </head>
 <body>
 <h1><bails:message key="tables">Tables</bails:message></h1>
+<form bails:id="settings">
+  <label><bails:message key="zone">Time zone</bails:message>
+    <select bails:id="zone"></select></label>
+  <button type="submit"><bails:message key="choose-zone">Use</bails:message></button>
+</form>
 <h2>public</h2>
 <ul>
   <li><a href="/public/actor">Actor</a></li>

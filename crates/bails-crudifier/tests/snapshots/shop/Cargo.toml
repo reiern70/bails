@@ -11,6 +11,7 @@ bails-axum = { path = "../../../../../crates/bails-axum" }
 bails-sqlx = { path = "../../../../../crates/bails-sqlx", features = ["chrono", "postgres", "uuid"] }
 axum = "0.8"
 chrono = { version = "0.4", default-features = false, features = ["serde", "std"] }
+chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
 rust_decimal = { version = "1", features = ["serde-with-str"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

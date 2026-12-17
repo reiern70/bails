@@ -142,8 +142,8 @@ impl DataPage for Page {
                 }),
                 form: Container::new(view::crud::Form {
                     film_id: bails::TextField::new(lens!(Rental => film_id)).required(),
-                    rented_at: antilia_widgets::ZonedDatePicker::new(lens!(Rental => rented_at), |_: &Rental| chrono::Utc).required(),
-                    returned_at: antilia_widgets::ZonedDatePicker::new(lens!(Rental => returned_at), |_: &Rental| chrono::Utc),
+                    rented_at: antilia_widgets::ZonedDatePicker::new(lens!(Rental => rented_at), |_: &Rental| crate::zone()).required(),
+                    returned_at: antilia_widgets::ZonedDatePicker::new(lens!(Rental => returned_at), |_: &Rental| crate::zone()),
                 }),
             })
             .describe(|record: &Rental| record.id().map(|id| id.to_string()).unwrap_or_default()),
