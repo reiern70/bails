@@ -222,6 +222,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bails-crudifier"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tokio",
+]
+
+[[package]]
 name = "bails-macros"
 version = "0.1.0"
 dependencies = [
@@ -2476,6 +2486,7 @@ dependencies = [
  "axum",
  "bails",
  "bails-axum",
+ "bails-crudifier",
  "bails-sqlx",
  "bails-test",
  "chrono",

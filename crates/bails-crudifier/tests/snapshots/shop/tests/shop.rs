@@ -7,7 +7,8 @@
 //! a moment written on the clock of the zone the user chose on the home page (#918); a film's language chosen by its
 //! name, filtered by, and a link to the language (#868), and a film's rentals a detail of its row, whose new rentals
 //! take its key (#931); a visitor sent to sign in, and a user's role, of `admin.toml`, which lets a reader only read,
-//! and the audit log of the changes, which only an administrator reads.
+//! and the audit log of the changes, which only an administrator reads; a table changed since the project was
+//! written, which has no pages, and the home page says so.
 //!
 //! Not written by the generator: the snapshot's test, kept next to what it tests.
 
@@ -71,7 +72,7 @@ async fn anonymous_shop(name: &str) -> (Tester, PgPool) {
     .await
     .unwrap();
     audit::create(&pool).await.unwrap();
-    let tester = Tester::new(builder(&pool, rights(), Mode::Development).build());
+    let tester = Tester::new(builder(&pool, rights(), &[], Mode::Development).build());
     (tester, pool)
 }
 
@@ -661,4 +662,34 @@ async fn every_change_is_in_the_audit_log_with_who_made_it() {
         .assert_contains(">insert<")
         .assert_contains(">delete<")
         .assert_contains(">ana<");
+}
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_PG_URL"]
+async fn a_table_changed_since_the_project_was_written_has_no_pages_and_the_home_page_says_so() {
+    let (_tester, pool) = anonymous_shop("crudifier_shop_drift").await;
+    assert_eq!(shop_admin::drift(&pool).await.unwrap(), [], "the shop is as written, its audit log aside");
+
+    sqlx::raw_sql("alter table language add column code text")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let drift = shop_admin::drift(&pool).await.unwrap();
+    let shown: Vec<String> = drift.iter().map(ToString::to_string).collect();
+    assert_eq!(shown, ["public.language: column code is new"]);
+
+    let mut tester = Tester::new(builder(&pool, rights(), &drift, Mode::Development).build());
+    sign_in_as(&mut tester, "ana", "secret").await;
+    tester
+        .assert_page::<home::Page>()
+        .assert_contains("Changed since the project was written, without pages:")
+        .assert_contains("public.language");
+    tester
+        .start::<public::language::Page>(public::language::Opened::default())
+        .await;
+    tester.assert_status(StatusCode::FORBIDDEN);
+    tester
+        .start::<public::film::Page>(public::film::Opened::default())
+        .await;
+    tester.assert_status(StatusCode::OK);
 }

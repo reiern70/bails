@@ -9,3 +9,4 @@ password = Passwort
 sign-in-failed = Name oder Passwort ist falsch.
 sign-out = Abmelden
 audit-log = Änderungsprotokoll
+changed-tables = Seit dem Erzeugen geändert, ohne Seiten:

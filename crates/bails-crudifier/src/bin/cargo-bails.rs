@@ -1,4 +1,5 @@
-//! `cargo bails admin`: writes an admin application on Bails for a PostgreSQL database (#864).
+//! `cargo bails admin`: writes an admin application on Bails for a PostgreSQL database (#864), or checks the database
+//! against the schema of one written (`--check`).
 
 use std::process::ExitCode;
 
@@ -23,6 +24,25 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if admin.check {
+        return match runtime.block_on(cli::check(&admin)) {
+            Ok(drift) if drift.is_empty() => {
+                println!("The database is as {} was written from it.", admin.out.display());
+                ExitCode::SUCCESS
+            }
+            Ok(drift) => {
+                for change in &drift {
+                    eprintln!("drift: {change}");
+                }
+                eprintln!("error: the database changed since {} was written", admin.out.display());
+                ExitCode::FAILURE
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     match runtime.block_on(cli::run(&admin)) {
         Ok(written) => {
             for note in &written.notes {

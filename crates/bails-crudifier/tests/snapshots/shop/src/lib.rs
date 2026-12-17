@@ -37,8 +37,24 @@ pub fn reference<K>(key: Option<K>, label: Option<String>) -> Option<bails::data
     key.map(|key| bails::data::Reference::new(key, label.as_deref().unwrap_or_default().trim()))
 }
 
-/// The application on the database of `pool`, for the users and roles of `rights`, to be built.
-pub fn builder(pool: &PgPool, rights: access::Rights, mode: bails::Mode) -> bails::AppBuilder {
+/// What changed in the database of `pool` since the schema the project was written from, its `schema.json`.
+///
+/// # Errors
+///
+/// When the database cannot be read.
+pub async fn drift(pool: &PgPool) -> Result<Vec<bails_crudifier::drift::Drift>, String> {
+    bails_crudifier::drift::check(pool, include_str!("../schema.json")).await
+}
+
+/// The application on the database of `pool`, for the users and roles of `rights`, to be built; the tables `drift`
+/// says changed, or gone, get no pages.
+pub fn builder(
+    pool: &PgPool,
+    rights: access::Rights,
+    drift: &[bails_crudifier::drift::Drift],
+    mode: bails::Mode,
+) -> bails::AppBuilder {
+    let changed = drift.iter().filter(|d| d.hides_pages()).map(|d| d.table()).collect();
     bails::App::builder()
         .mount::<home::Page>("/")
         .mount::<sign_in::Page>("/sign-in")
@@ -75,6 +91,7 @@ pub fn builder(pool: &PgPool, rights: access::Rights, mode: bails::Mode) -> bail
         .mount::<sales::revenue::Page>("/sales/revenue")
         .extension(sales::revenue::records(pool.clone()))
         .extension(rights)
+        .extension(access::Changed(changed))
         .access_rule(access::Rule { tables: TABLES })
         .sign_in_page::<sign_in::Page>(())
         .session::<Visit>()

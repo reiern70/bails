@@ -172,8 +172,12 @@ pub fn who(cx: &PageContext<'_>) -> bails::Result<Option<String>> {
     Ok(cx.session::<crate::Visit>()?.user.clone())
 }
 
-/// The application's rule: a table's pages need its right to read, the audit log's too; the other pages a user
-/// signed in, but the sign-in page.
+/// The tables changed since the project was written, or gone, by `schema.table`: their pages are refused.
+#[derive(Clone, Debug, Default)]
+pub struct Changed(pub Vec<String>);
+
+/// The application's rule: a table's pages need its right to read, the audit log's too, and are refused when the
+/// table changed since the project was written; the other pages need a user signed in, but the sign-in page.
 pub struct Rule {
     /// The route of each table's pages, and the table by `schema.table`.
     pub tables: &'static [(&'static str, &'static str)],
@@ -193,6 +197,11 @@ impl AccessRule for Rule {
             "/audit" => Some(AUDIT),
             route => self.tables.iter().find(|(at, _)| *at == route).map(|(_, table)| *table),
         };
+        if let (Some(table), Some(changed)) = (table, cx.extension::<Changed>())
+            && changed.0.iter().any(|at| at == table)
+        {
+            return Access::Deny;
+        }
         let rights = cx.extension::<Rights>();
         Access::for_user(visit.user.is_some(), || match (table, rights) {
             (None, _) => true,

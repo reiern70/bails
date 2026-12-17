@@ -1,0 +1,1121 @@
+{
+  "schemas": [
+    "public",
+    "sales"
+  ],
+  "relations": [
+    {
+      "schema": "public",
+      "name": "actor",
+      "kind": "table",
+      "comment": null,
+      "columns": [
+        {
+          "name": "actor_id",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "int4",
+            "sql": "integer",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": true,
+          "default": "nextval('actor_actor_id_seq'::regclass)",
+          "generated_key": true,
+          "computed": false,
+          "comment": null
+        },
+        {
+          "name": "first_name",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "text",
+            "sql": "text",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": true,
+          "default": null,
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        },
+        {
+          "name": "last_name",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "text",
+            "sql": "text",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": true,
+          "default": null,
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        },
+        {
+          "name": "email",
+          "data_type": {
+            "schema": "public",
+            "name": "citext",
+            "sql": "citext",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": false,
+          "default": null,
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        }
+      ],
+      "primary_key": {
+        "name": "actor_pkey",
+        "columns": [
+          "actor_id"
+        ]
+      },
+      "uniques": [
+        {
+          "name": "actor_email_idx",
+          "columns": [
+            "email"
+          ]
+        },
+        {
+          "name": "actor_name_key",
+          "columns": [
+            "last_name",
+            "first_name"
+          ]
+        }
+      ],
+      "foreign_keys": [],
+      "checks": []
+    },
+    {
+      "schema": "public",
+      "name": "film",
+      "kind": "table",
+      "comment": "A film the shop rents",
+      "columns": [
+        {
+          "name": "film_id",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "int4",
+            "sql": "integer",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": true,
+          "default": null,
+          "generated_key": true,
+          "computed": false,
+          "comment": null
+        },
+        {
+          "name": "title",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "text",
+            "sql": "text",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": true,
+          "default": null,
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        },
+        {
+          "name": "description",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "text",
+            "sql": "text",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": false,
+          "default": null,
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        },
+        {
+          "name": "release_year",
+          "data_type": {
+            "schema": "public",
+            "name": "year",
+            "sql": "year",
+            "kind": {
+              "kind": "domain",
+              "of": {
+                "schema": "pg_catalog",
+                "name": "int4",
+                "sql": "integer",
+                "kind": {
+                  "kind": "base"
+                }
+              }
+            }
+          },
+          "not_null": false,
+          "default": null,
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        },
+        {
+          "name": "language_id",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "int4",
+            "sql": "integer",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": true,
+          "default": null,
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        },
+        {
+          "name": "rental_rate",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "numeric",
+            "sql": "numeric(4,2)",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": true,
+          "default": "4.99",
+          "generated_key": false,
+          "computed": false,
+          "comment": "What a rental costs"
+        },
+        {
+          "name": "length",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "int2",
+            "sql": "smallint",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": false,
+          "default": null,
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        },
+        {
+          "name": "rating",
+          "data_type": {
+            "schema": "public",
+            "name": "mpaa_rating",
+            "sql": "mpaa_rating",
+            "kind": {
+              "kind": "enum"
+            }
+          },
+          "not_null": false,
+          "default": "'G'::mpaa_rating",
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        },
+        {
+          "name": "special_features",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "_text",
+            "sql": "text[]",
+            "kind": {
+              "kind": "array",
+              "of": {
+                "schema": "pg_catalog",
+                "name": "text",
+                "sql": "text",
+                "kind": {
+                  "kind": "base"
+                }
+              }
+            }
+          },
+          "not_null": false,
+          "default": null,
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        },
+        {
+          "name": "fulltext",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "tsvector",
+            "sql": "tsvector",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": false,
+          "default": null,
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        },
+        {
+          "name": "title_length",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "int4",
+            "sql": "integer",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": false,
+          "default": "char_length(title)",
+          "generated_key": false,
+          "computed": true,
+          "comment": null
+        }
+      ],
+      "primary_key": {
+        "name": "film_pkey",
+        "columns": [
+          "film_id"
+        ]
+      },
+      "uniques": [],
+      "foreign_keys": [
+        {
+          "name": "film_language_id_fkey",
+          "columns": [
+            "language_id"
+          ],
+          "target_schema": "public",
+          "target_table": "language",
+          "target_columns": [
+            "language_id"
+          ],
+          "on_delete": "restrict",
+          "on_update": "cascade"
+        }
+      ],
+      "checks": [
+        {
+          "name": "film_length_check",
+          "columns": [
+            "length"
+          ],
+          "definition": "CHECK ((length > 0))"
+        },
+        {
+          "name": "film_rental_rate_check",
+          "columns": [
+            "rental_rate"
+          ],
+          "definition": "CHECK ((rental_rate >= (0)::numeric))"
+        }
+      ]
+    },
+    {
+      "schema": "public",
+      "name": "film_actor",
+      "kind": "table",
+      "comment": null,
+      "columns": [
+        {
+          "name": "actor_id",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "int4",
+            "sql": "integer",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": true,
+          "default": null,
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        },
+        {
+          "name": "film_id",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "int4",
+            "sql": "integer",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": true,
+          "default": null,
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        }
+      ],
+      "primary_key": {
+        "name": "film_actor_pkey",
+        "columns": [
+          "actor_id",
+          "film_id"
+        ]
+      },
+      "uniques": [],
+      "foreign_keys": [
+        {
+          "name": "film_actor_actor_id_fkey",
+          "columns": [
+            "actor_id"
+          ],
+          "target_schema": "public",
+          "target_table": "actor",
+          "target_columns": [
+            "actor_id"
+          ],
+          "on_delete": "cascade",
+          "on_update": "no_action"
+        },
+        {
+          "name": "film_actor_film_id_fkey",
+          "columns": [
+            "film_id"
+          ],
+          "target_schema": "public",
+          "target_table": "film",
+          "target_columns": [
+            "film_id"
+          ],
+          "on_delete": "cascade",
+          "on_update": "no_action"
+        }
+      ],
+      "checks": []
+    },
+    {
+      "schema": "public",
+      "name": "film_list",
+      "kind": "view",
+      "comment": null,
+      "columns": [
+        {
+          "name": "film_id",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "int4",
+            "sql": "integer",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": false,
+          "default": null,
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        },
+        {
+          "name": "title",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "text",
+            "sql": "text",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": false,
+          "default": null,
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        },
+        {
+          "name": "language",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "bpchar",
+            "sql": "character(20)",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": false,
+          "default": null,
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        }
+      ],
+      "primary_key": null,
+      "uniques": [],
+      "foreign_keys": [],
+      "checks": []
+    },
+    {
+      "schema": "public",
+      "name": "language",
+      "kind": "table",
+      "comment": null,
+      "columns": [
+        {
+          "name": "language_id",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "int4",
+            "sql": "integer",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": true,
+          "default": "nextval('language_language_id_seq'::regclass)",
+          "generated_key": true,
+          "computed": false,
+          "comment": null
+        },
+        {
+          "name": "name",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "bpchar",
+            "sql": "character(20)",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": true,
+          "default": null,
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        },
+        {
+          "name": "last_update",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "timestamptz",
+            "sql": "timestamp with time zone",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": true,
+          "default": "now()",
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        }
+      ],
+      "primary_key": {
+        "name": "language_pkey",
+        "columns": [
+          "language_id"
+        ]
+      },
+      "uniques": [],
+      "foreign_keys": [],
+      "checks": []
+    },
+    {
+      "schema": "public",
+      "name": "rating_fee",
+      "kind": "table",
+      "comment": null,
+      "columns": [
+        {
+          "name": "rating",
+          "data_type": {
+            "schema": "public",
+            "name": "mpaa_rating",
+            "sql": "mpaa_rating",
+            "kind": {
+              "kind": "enum"
+            }
+          },
+          "not_null": true,
+          "default": null,
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        },
+        {
+          "name": "fee",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "numeric",
+            "sql": "numeric(4,2)",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": true,
+          "default": null,
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        }
+      ],
+      "primary_key": {
+        "name": "rating_fee_pkey",
+        "columns": [
+          "rating"
+        ]
+      },
+      "uniques": [],
+      "foreign_keys": [],
+      "checks": []
+    },
+    {
+      "schema": "sales",
+      "name": "Note",
+      "kind": "table",
+      "comment": null,
+      "columns": [
+        {
+          "name": "id",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "int4",
+            "sql": "integer",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": true,
+          "default": null,
+          "generated_key": true,
+          "computed": false,
+          "comment": null
+        },
+        {
+          "name": "Text",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "text",
+            "sql": "text",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": true,
+          "default": null,
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        },
+        {
+          "name": "order",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "int4",
+            "sql": "integer",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": false,
+          "default": null,
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        },
+        {
+          "name": "reference",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "uuid",
+            "sql": "uuid",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": false,
+          "default": null,
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        },
+        {
+          "name": "data",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "jsonb",
+            "sql": "jsonb",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": false,
+          "default": null,
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        }
+      ],
+      "primary_key": {
+        "name": "Note_pkey",
+        "columns": [
+          "id"
+        ]
+      },
+      "uniques": [],
+      "foreign_keys": [],
+      "checks": []
+    },
+    {
+      "schema": "sales",
+      "name": "coupon",
+      "kind": "table",
+      "comment": null,
+      "columns": [
+        {
+          "name": "coupon_id",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "uuid",
+            "sql": "uuid",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": true,
+          "default": "gen_random_uuid()",
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        },
+        {
+          "name": "percent",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "int2",
+            "sql": "smallint",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": true,
+          "default": null,
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        }
+      ],
+      "primary_key": {
+        "name": "coupon_pkey",
+        "columns": [
+          "coupon_id"
+        ]
+      },
+      "uniques": [],
+      "foreign_keys": [],
+      "checks": []
+    },
+    {
+      "schema": "sales",
+      "name": "import_log",
+      "kind": "table",
+      "comment": null,
+      "columns": [
+        {
+          "name": "line",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "text",
+            "sql": "text",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": false,
+          "default": null,
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        },
+        {
+          "name": "read_at",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "timestamp",
+            "sql": "timestamp without time zone",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": false,
+          "default": "now()",
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        }
+      ],
+      "primary_key": null,
+      "uniques": [],
+      "foreign_keys": [],
+      "checks": []
+    },
+    {
+      "schema": "sales",
+      "name": "payment",
+      "kind": "partitioned_table",
+      "comment": null,
+      "columns": [
+        {
+          "name": "payment_id",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "int4",
+            "sql": "integer",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": true,
+          "default": null,
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        },
+        {
+          "name": "rental_id",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "int8",
+            "sql": "bigint",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": false,
+          "default": null,
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        },
+        {
+          "name": "amount",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "numeric",
+            "sql": "numeric(5,2)",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": true,
+          "default": null,
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        },
+        {
+          "name": "paid_at",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "timestamptz",
+            "sql": "timestamp with time zone",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": true,
+          "default": null,
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        }
+      ],
+      "primary_key": {
+        "name": "payment_pkey",
+        "columns": [
+          "paid_at",
+          "payment_id"
+        ]
+      },
+      "uniques": [],
+      "foreign_keys": [
+        {
+          "name": "payment_rental_id_fkey",
+          "columns": [
+            "rental_id"
+          ],
+          "target_schema": "sales",
+          "target_table": "rental",
+          "target_columns": [
+            "rental_id"
+          ],
+          "on_delete": "set_null",
+          "on_update": "no_action"
+        }
+      ],
+      "checks": []
+    },
+    {
+      "schema": "sales",
+      "name": "refund",
+      "kind": "table",
+      "comment": null,
+      "columns": [
+        {
+          "name": "refund_id",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "int4",
+            "sql": "integer",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": true,
+          "default": "nextval('sales.refund_refund_id_seq'::regclass)",
+          "generated_key": true,
+          "computed": false,
+          "comment": null
+        },
+        {
+          "name": "payment_paid_at",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "timestamptz",
+            "sql": "timestamp with time zone",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": true,
+          "default": null,
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        },
+        {
+          "name": "payment_id",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "int4",
+            "sql": "integer",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": true,
+          "default": null,
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        }
+      ],
+      "primary_key": {
+        "name": "refund_pkey",
+        "columns": [
+          "refund_id"
+        ]
+      },
+      "uniques": [],
+      "foreign_keys": [
+        {
+          "name": "refund_payment_paid_at_payment_id_fkey",
+          "columns": [
+            "payment_paid_at",
+            "payment_id"
+          ],
+          "target_schema": "sales",
+          "target_table": "payment",
+          "target_columns": [
+            "paid_at",
+            "payment_id"
+          ],
+          "on_delete": "no_action",
+          "on_update": "no_action"
+        }
+      ],
+      "checks": []
+    },
+    {
+      "schema": "sales",
+      "name": "rental",
+      "kind": "table",
+      "comment": null,
+      "columns": [
+        {
+          "name": "rental_id",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "int8",
+            "sql": "bigint",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": true,
+          "default": "nextval('sales.rental_rental_id_seq'::regclass)",
+          "generated_key": true,
+          "computed": false,
+          "comment": null
+        },
+        {
+          "name": "film_id",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "int4",
+            "sql": "integer",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": true,
+          "default": null,
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        },
+        {
+          "name": "rented_at",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "timestamptz",
+            "sql": "timestamp with time zone",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": true,
+          "default": null,
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        },
+        {
+          "name": "returned_at",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "timestamptz",
+            "sql": "timestamp with time zone",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": false,
+          "default": null,
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        }
+      ],
+      "primary_key": {
+        "name": "rental_pkey",
+        "columns": [
+          "rental_id"
+        ]
+      },
+      "uniques": [],
+      "foreign_keys": [
+        {
+          "name": "rental_film_id_fkey",
+          "columns": [
+            "film_id"
+          ],
+          "target_schema": "public",
+          "target_table": "film",
+          "target_columns": [
+            "film_id"
+          ],
+          "on_delete": "no_action",
+          "on_update": "no_action"
+        }
+      ],
+      "checks": [
+        {
+          "name": "rental_dates",
+          "columns": [
+            "rented_at",
+            "returned_at"
+          ],
+          "definition": "CHECK (((returned_at IS NULL) OR (returned_at >= rented_at)))"
+        }
+      ]
+    },
+    {
+      "schema": "sales",
+      "name": "revenue",
+      "kind": "materialized_view",
+      "comment": null,
+      "columns": [
+        {
+          "name": "month",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "timestamptz",
+            "sql": "timestamp with time zone",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": false,
+          "default": null,
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        },
+        {
+          "name": "total",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "numeric",
+            "sql": "numeric",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": false,
+          "default": null,
+          "generated_key": false,
+          "computed": false,
+          "comment": null
+        }
+      ],
+      "primary_key": null,
+      "uniques": [],
+      "foreign_keys": [],
+      "checks": []
+    }
+  ],
+  "enums": [
+    {
+      "schema": "public",
+      "name": "mpaa_rating",
+      "labels": [
+        "G",
+        "PG",
+        "PG-13",
+        "R",
+        "NC-17"
+      ],
+      "comment": "The film's rating"
+    }
+  ]
+}
