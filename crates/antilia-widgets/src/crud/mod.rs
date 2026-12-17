@@ -217,7 +217,8 @@
 //! The panel's parts are at `<panel>:toolbar:search`, `<panel>:toolbar:new`, `<panel>:messages`, `<panel>:table` (the
 //! data table), `<panel>:edit` (the dialog), `<panel>:edit:form`, whose fields are at `<panel>:edit:form:fields:<id>`,
 //! and `<panel>:delete:confirm`. The actions of the rows are the data table's events, which the panel answers. The
-//! [filters](Crud::filter) are at `<panel>:filters:form`, each at `<panel>:filters:form:fields:<key>`.
+//! [filters](Crud::filter) are at `<panel>:filters:form`, each at `<panel>:filters:form:fields:<key>`; with
+//! [facets](Crud::facet), at `<panel>:facets:form`, each at `<panel>:facets:form:filters:<key>:field`.
 
 use std::borrow::{Borrow, Cow};
 use std::future::ready;
@@ -871,7 +872,7 @@ where
     /// The same panel, with `filter` above its table, after the filters it has, in place of one of the same key. A
     /// form of them shows above the table, which works without JavaScript: sent, it writes each filter's criterion
     /// into the table's [`Filters`], under the filter's key, and the table shows the records they keep from its first
-    /// page.
+    /// page. A panel with [facets](Self::facet) shows them among its facets instead, a group each (#896).
     pub fn filter(mut self, filter: ColumnFilter) -> Self {
         self.filtering
             .get_or_insert_with(|| filters::Filtering::new(|filters| filters))
@@ -915,10 +916,10 @@ where
         self.faceting
             .get_or_insert_with(|| FacetingOf {
                 faceting: facets::Faceting::new(records),
-                parts: Box::new(move |faceting: &facets::Faceting| {
+                parts: Box::new(move |faceting: &facets::Faceting, filters: &Arc<Vec<ColumnFilter>>| {
                     (
-                        Box::new(faceting.part(&state)) as Box<dyn Component<T>>,
-                        Box::new(faceting.chips(&state)) as Box<dyn Component<T>>,
+                        Box::new(faceting.part(&state, filters)) as Box<dyn Component<T>>,
+                        Box::new(faceting.chips(&state, filters)) as Box<dyn Component<T>>,
                     )
                 }),
             })
@@ -995,7 +996,7 @@ where
 }
 
 /// Builds the two parts of a panel's facets: the form at the side of the table and the chips above it.
-type FacetParts<T> = dyn Fn(&facets::Faceting) -> Parts<T> + Send + Sync;
+type FacetParts<T> = dyn Fn(&facets::Faceting, &Arc<Vec<ColumnFilter>>) -> Parts<T> + Send + Sync;
 
 /// The form of a panel's facets and their chips.
 type Parts<T> = (Box<dyn Component<T>>, Box<dyn Component<T>>);
@@ -1007,9 +1008,15 @@ struct FacetingOf<T> {
 }
 
 impl<T> FacetingOf<T> {
-    /// The parts, unless there is no facet.
-    fn parts(&self) -> Option<Parts<T>> {
-        (!self.faceting.is_empty()).then(|| (self.parts)(&self.faceting))
+    /// The parts, the panel's `filters` among the facets, unless there is no facet.
+    fn parts<F>(&self, filters: Option<&filters::Filtering<F>>) -> Option<Parts<T>> {
+        let none = Arc::new(Vec::new());
+        let filters = filters.map_or(&none, filters::Filtering::columns);
+        (!self.faceting.is_empty()).then(|| (self.parts)(&self.faceting, filters))
+    }
+
+    fn is_empty(&self) -> bool {
+        self.faceting.is_empty()
     }
 }
 
@@ -1766,6 +1773,21 @@ where
             .filter(|chart| chart.rows && self.state.get(state).is_some_and(CrudState::shows_groups))
     }
 
+    /// The form and the chips of the facets, the filters among them (#896).
+    fn faceted(&self) -> Option<Parts<T>> {
+        self.faceting
+            .as_ref()
+            .and_then(|faceting| faceting.parts(self.filtering.as_ref()))
+    }
+
+    /// The filters, when they show above the table: a panel with facets shows them among the facets (#896).
+    fn filters_above(&self) -> Option<&filters::Filtering<P::Filter>> {
+        let faceted = self.faceting.as_ref().is_some_and(|faceting| !faceting.is_empty());
+        self.filtering
+            .as_ref()
+            .filter(|filtering| !filtering.is_empty() && !faceted)
+    }
+
     /// The panel's part `id`, its element in `markup`, the panel's.
     fn part<'a>(&'a self, markup: &'a Markup, state: &T, id: &str) -> Result<Option<Child<'a, T>>> {
         let parts = self.elements(markup)?;
@@ -1775,23 +1797,15 @@ where
         Ok(match id {
             TOOLBAR => Some(Child::owned(Box::new(self.toolbar()), part_markup(TOOLBAR))),
             filters::FILTERS => self
-                .filtering
-                .as_ref()
-                .filter(|filtering| !filtering.is_empty())
+                .filters_above()
                 .map(|filtering| Child::owned(Box::new(filtering.part(&self.state)), filters::markup())),
             views::SAVED => self
                 .viewing
                 .as_ref()
                 .map(|viewing| Child::owned(viewing(), views::markup())),
-            facets::FACETS => self
-                .faceting
-                .as_ref()
-                .and_then(FacetingOf::parts)
-                .map(|(facets, _)| Child::owned(facets, facets::markup())),
+            facets::FACETS => self.faceted().map(|(facets, _)| Child::owned(facets, facets::markup())),
             facets::CHIPS => self
-                .faceting
-                .as_ref()
-                .and_then(FacetingOf::parts)
+                .faceted()
                 .map(|(_, chips)| Child::owned(chips, facets::chips_markup())),
             charts::VIEWS => self.chart.as_ref().map(|chart| {
                 let (views, markup) = chart.views(&self.state);
@@ -1876,14 +1890,14 @@ where
         if let Some(viewing) = &self.viewing {
             cx.render_child(views::SAVED, &*viewing(), views::markup(), state)?;
         }
-        if let Some(filtering) = self.filtering.as_ref().filter(|filtering| !filtering.is_empty()) {
+        if let Some(filtering) = self.filters_above() {
             cx.render_child(filters::FILTERS, &filtering.part(&self.state), filters::markup(), state)?;
         }
         if let Some(chart) = &self.chart {
             let (views, views_markup) = chart.views(&self.state);
             cx.render_child(charts::VIEWS, &views, views_markup, state)?;
         }
-        let faceted = self.faceting.as_ref().and_then(FacetingOf::parts);
+        let faceted = self.faceted();
         if let Some((facets, chips)) = &faceted {
             cx.out().markup("<div class=\"antilia-crud-faceted\">");
             cx.render_child(facets::FACETS, &**facets, facets::markup(), state)?;

@@ -1,6 +1,7 @@
 //! The facets of a CRUD panel at the side of its rows (#875): a group of values for each faceted column, each value
 //! with how many records hold it, counted on the server under the other groups' choices, the filters and the search.
-//! The values ticked narrow the rows, and show as chips above them.
+//! The values ticked narrow the rows, and show as chips above them. The panel's filters show after the groups, each a
+//! group of its own, sent with the same button (#896).
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,7 +12,7 @@ use bails::components::LabelValue;
 use bails::data::facet::{MAX_FACET_VALUES, NO, YES};
 use bails::data::filter::{self, MAX_VALUES};
 use bails::data::{Criterion, FacetCount, Faceted, Filters};
-use bails::form::{Field, FormPart, ValidationError};
+use bails::form::{FeedbackPanel, Field, FormPart, ValidationError};
 use bails::load::{Load, Loader};
 use bails::{
     BoxFuture, Button, Child, Component, ComponentExt, ComponentPath, Constant, Container, Error, ErrorKind,
@@ -20,6 +21,7 @@ use bails::{
 use futures_util::future::try_join_all;
 use serde::{Deserialize, Serialize};
 
+use super::filters::{self as typed, ColumnFilter};
 use super::{CrudState, TABLE, ancestor, below};
 use crate::look::{self, Part};
 use crate::{input, table};
@@ -260,10 +262,11 @@ impl Faceting {
         }
     }
 
-    /// The part at the side of the rows: the form of the groups.
+    /// The part at the side of the rows: the form of the groups, the facets' and then those of the panel's `filters`.
     pub(super) fn part<T, R>(
         &self,
         state: &Arc<dyn Lens<T, Target = CrudState<R, Filters>>>,
+        filters: &Arc<Vec<ColumnFilter>>,
     ) -> impl Component<T> + use<T, R>
     where
         T: Send + Sync + 'static,
@@ -271,8 +274,11 @@ impl Faceting {
     {
         let apply = Arc::clone(state);
         let facets = Arc::clone(&self.facets);
+        let columns = Arc::clone(filters);
         Container::new(facet_view::Facets {
             form: Form::new(facet_view::facets::Form {
+                messages: FeedbackPanel::of(""),
+                filters: typed::Groups::new(filters, state),
                 groups: Groups {
                     facets: Arc::clone(&self.facets),
                     state: Arc::clone(state),
@@ -288,6 +294,7 @@ impl Faceting {
             .on_submit(move |state: &mut T, cx: &mut EventContext<'_>| {
                 if let Some(crud) = apply.get_mut(state) {
                     narrow(crud, &facets);
+                    typed::apply(crud, &columns);
                 }
                 let whole = apply.get(state).is_some_and(CrudState::shows_groups);
                 refreshed(cx, &ancestor(cx.path(), 2), whole);
@@ -295,10 +302,12 @@ impl Faceting {
         })
     }
 
-    /// The part above the rows: a chip for each value chosen, which takes it away, and «Clear all».
+    /// The part above the rows: a chip for each value chosen, which takes it away, and «Clear all», which takes the
+    /// criteria of the panel's `filters` away too.
     pub(super) fn chips<T, R>(
         &self,
         state: &Arc<dyn Lens<T, Target = CrudState<R, Filters>>>,
+        filters: &Arc<Vec<ColumnFilter>>,
     ) -> impl Component<T> + use<T, R>
     where
         T: Send + Sync + 'static,
@@ -354,10 +363,12 @@ impl Faceting {
         let clear = {
             let state = Arc::clone(state);
             let facets = Arc::clone(&self.facets);
+            let columns = Arc::clone(filters);
             Link::new(move |shown: &mut T, cx: &mut EventContext<'_>| {
                 if let Some(crud) = state.get_mut(shown) {
                     crud.faceting.values.clear();
                     narrow(crud, &facets);
+                    typed::clear(crud, &columns);
                 }
                 let whole = state.get(shown).is_some_and(CrudState::shows_groups);
                 refreshed(cx, &ancestor(cx.path(), 2), whole);
@@ -366,10 +377,11 @@ impl Faceting {
         let any = {
             let state = Arc::clone(state);
             let facets = Arc::clone(&self.facets);
+            let columns = Arc::clone(filters);
             move |shown: &T| {
                 state
                     .get(shown)
-                    .is_some_and(|crud| crud.faceting.all(&facets).next().is_some())
+                    .is_some_and(|crud| crud.faceting.all(&facets).next().is_some() || typed::applied(crud, &columns))
             }
         };
         Container::new(facet_view::Chips {

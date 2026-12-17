@@ -198,10 +198,10 @@ async fn the_filters_keep_the_products_of_a_category_added_between_two_days() {
     let (mut tester, _pool) = shop().await;
 
     tester
-        .form("tabs:products:crud:filters:form")
-        .select_many("fields:category:choices", &["Garden", "Toys"])
-        .fill("fields:added:from", "2026-02-01")
-        .fill("fields:added:to", "2026-03-31")
+        .form("tabs:products:crud:facets:form")
+        .select_many("filters:category:field:choices", &["Garden", "Toys"])
+        .fill("filters:added:field:from", "2026-02-01")
+        .fill("filters:added:field:to", "2026-03-31")
         .submit_with("apply")
         .await;
 
@@ -215,16 +215,13 @@ async fn the_filters_keep_the_products_of_a_category_added_between_two_days() {
     assert_eq!(keys(&tester), expected);
 
     tester
-        .form("tabs:products:crud:filters:form")
-        .fill("fields:name:value", "kite")
+        .form("tabs:products:crud:facets:form")
+        .fill("filters:name:field:value", "kite")
         .submit_with("apply")
         .await;
     assert_eq!(keys(&tester), [8]);
 
-    tester
-        .form("tabs:products:crud:filters:form")
-        .submit_with("clear")
-        .await;
+    tester.click("tabs:products:crud:chips:clear").await;
     assert_eq!(keys(&tester), (1..=10).collect::<Vec<_>>());
 }
 
@@ -255,8 +252,8 @@ async fn the_chart_counts_the_products_by_category_and_sums_their_prices_by_mont
     assert_eq!(drawn(&tester), expected);
 
     tester
-        .form("tabs:products:crud:filters:form")
-        .select_many("fields:category:choices", &["Toys"])
+        .form("tabs:products:crud:facets:form")
+        .select_many("filters:category:field:choices", &["Toys"])
         .submit_with("apply")
         .await;
     assert_eq!(drawn(&tester), [format!("Toys: {}", count("Toys"))]);
