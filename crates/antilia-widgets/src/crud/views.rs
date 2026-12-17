@@ -25,8 +25,8 @@ use crate::table::{self, ColumnsState};
 #[bails::template("views.html")]
 struct ViewsView;
 
-/// The panel's part that holds its views, and its element.
-pub(super) const VIEWS: &str = "views";
+/// The panel's part that holds its saved views, and its element.
+pub(super) const SAVED: &str = "saved";
 
 /// The most characters of a view's name.
 pub const MOST_NAME: usize = 64;
@@ -50,8 +50,8 @@ const DELETE_EVENT: &str = "view-delete-";
 /// The element of the views' part.
 pub(super) fn markup() -> &'static Markup {
     <ViewsView<()> as Template>::markup()
-        .find(VIEWS)
-        .expect("views.html has `views`")
+        .find(SAVED)
+        .expect("views.html has `saved`")
 }
 
 /// A view of a panel as a user saved it: its search, the criteria of its filters and what was typed into them, its
@@ -510,7 +510,7 @@ impl Viewing {
         P::Row: Send + Sync + 'static,
     {
         let submitted = Arc::clone(state);
-        let form = Form::new(views_view::views::Form {
+        let form = Form::new(views_view::saved::Form {
             list: List {
                 listing: Listing(self.views.clone()),
             },
@@ -539,7 +539,7 @@ impl Viewing {
             records: records.clone(),
             state: Arc::clone(state),
         };
-        Container::new(views_view::Views { form: handled })
+        Container::new(views_view::Saved { form: handled })
     }
 }
 
@@ -591,16 +591,19 @@ where
         match saved {
             Some(view) => {
                 self.crud(state)?.naming = Naming::default();
-                let text = cx.text_with("antilia-crud-view-saved", &Args::new().with("view", view.name.as_str()))?;
+                let text = cx.text_with(
+                    "antilia-crud-saved-view-saved",
+                    &Args::new().with("view", view.name.as_str()),
+                )?;
                 say(cx, crud, Level::Success, text);
             }
             None => {
-                let text = cx.text("antilia-crud-view-not-saved")?;
+                let text = cx.text("antilia-crud-saved-view-not-saved")?;
                 say(cx, crud, Level::Warning, text);
             }
         }
         if cx.is_ajax() {
-            cx.add(below(crud, &[VIEWS, "form"]));
+            cx.add(below(crud, &[SAVED, "form"]));
         }
         Ok(())
     }
@@ -630,7 +633,7 @@ where
                 self.crud(state)?.show(shown);
                 if cx.is_ajax() {
                     cx.add(below(crud, &[super::filters::FILTERS, "form"]));
-                    cx.add(below(crud, &[VIEWS, "form"]));
+                    cx.add(below(crud, &[SAVED, "form"]));
                     table::reload(cx, &below(crud, &[TABLE]));
                 }
                 Ok(())
@@ -639,10 +642,13 @@ where
                 let Some(name) = self.views.delete(id, &cx.page_context()).await? else {
                     return gone(cx, crud);
                 };
-                let text = cx.text_with("antilia-crud-view-deleted", &Args::new().with("view", name.as_str()))?;
+                let text = cx.text_with(
+                    "antilia-crud-saved-view-deleted",
+                    &Args::new().with("view", name.as_str()),
+                )?;
                 say(cx, crud, Level::Success, text);
                 if cx.is_ajax() {
-                    cx.add(below(crud, &[VIEWS, "form"]));
+                    cx.add(below(crud, &[SAVED, "form"]));
                 }
                 Ok(())
             }
@@ -652,10 +658,10 @@ where
 
 /// Says that a view is not there, or not the user's: the same for both.
 fn gone(cx: &mut EventContext<'_>, crud: &ComponentPath) -> Result<()> {
-    let text = cx.text("antilia-crud-view-gone")?;
+    let text = cx.text("antilia-crud-saved-view-gone")?;
     say(cx, crud, Level::Warning, text);
     if cx.is_ajax() {
-        cx.add(below(crud, &[VIEWS, "form"]));
+        cx.add(below(crud, &[SAVED, "form"]));
     }
     Ok(())
 }
@@ -743,8 +749,8 @@ impl<T: 'static> Component<T> for List {
         let entries = Load::new(self.listing.clone(), Vec::clone).get(state);
         let form = ancestor(cx.path(), 1);
         let enabled = cx.is_enabled();
-        let shared = cx.text("antilia-crud-view-shared-mark")?;
-        let delete = cx.text("antilia-crud-view-delete")?;
+        let shared = cx.text("antilia-crud-saved-view-shared-mark")?;
+        let delete = cx.text("antilia-crud-saved-view-delete")?;
         cx.open_tag(markup);
         for entry in &entries {
             let link = |cx: &RenderContext<'_>, prefix: &str| {
@@ -754,28 +760,28 @@ impl<T: 'static> Component<T> for List {
             let open = enabled.then(|| link(cx, OPEN_EVENT));
             let remove = (enabled && entry.mine).then(|| link(cx, DELETE_EVENT));
             let out = cx.out();
-            out.markup("<li class=\"antilia-crud-view\">");
+            out.markup("<li class=\"antilia-crud-saved-view\">");
             match &open {
                 Some((href, url)) => {
-                    out.markup("<a class=\"antilia-crud-view-open\"");
+                    out.markup("<a class=\"antilia-crud-saved-open\"");
                     clicked(out, href, url);
                     out.markup(">");
                     out.text(&entry.name);
                     out.markup("</a>");
                 }
                 None => {
-                    out.markup("<span class=\"antilia-crud-view-open\">");
+                    out.markup("<span class=\"antilia-crud-saved-open\">");
                     out.text(&entry.name);
                     out.markup("</span>");
                 }
             }
             if entry.shared {
-                out.markup(" <span class=\"antilia-crud-view-shared\">");
+                out.markup(" <span class=\"antilia-crud-saved-shared\">");
                 out.text(&shared);
                 out.markup("</span>");
             }
             if let Some((href, url)) = &remove {
-                out.markup(" <a class=\"antilia-crud-view-delete\"");
+                out.markup(" <a class=\"antilia-crud-saved-delete\"");
                 clicked(out, href, url);
                 out.attribute("aria-label", &format!("{delete}: {}", entry.name));
                 out.markup(">");

@@ -196,7 +196,7 @@ async fn id_of(owner: &str, name: &str) -> String {
 }
 
 const FILTERS: &str = "items:filters:form";
-const VIEWS: &str = "items:views:form";
+const VIEWS: &str = "items:saved:form";
 
 /// Filters the catalogue of `tester` to the items of at least 10 with an `e`.
 async fn dear_ones_with_e(tester: &mut Tester) {
@@ -217,7 +217,7 @@ async fn dear_ones_with_e(tester: &mut Tester) {
 async fn a_saved_view_comes_back_at_its_address() {
     let mut tester = catalogue(Some("ann"), Opened::default()).await;
     assert!(
-        tester.html().contains("class=\"antilia-crud-views\""),
+        tester.html().contains("class=\"antilia-crud-saved\""),
         "{}",
         tester.html()
     );
@@ -225,14 +225,14 @@ async fn a_saved_view_comes_back_at_its_address() {
 
     tester.form(VIEWS).fill("name", "Dear ones").submit_with("save").await;
     assert!(
-        link(&tester, "antilia-crud-view-open", "Dear ones").is_some(),
+        link(&tester, "antilia-crud-saved-open", "Dear ones").is_some(),
         "{}",
         tester.html()
     );
 
     let mut later = catalogue(Some("ann"), Opened::default()).await;
     assert_eq!(names(&later), ["Anvil", "Bucket", "Candle", "Doormat", "Easel"]);
-    let open = link(&later, "antilia-crud-view-open", "Dear ones").expect("ann sees her view");
+    let open = link(&later, "antilia-crud-saved-open", "Dear ones").expect("ann sees her view");
     later.get(&open).await;
     later.assert_status(StatusCode::OK);
     let id = id_of("ann", "Dear ones").await;
@@ -257,17 +257,17 @@ async fn a_view_is_its_owners_until_shared() {
 
     let dave = catalogue(Some("dave"), Opened::default()).await;
     assert!(
-        link(&dave, "antilia-crud-view-open", "Mine").is_none(),
+        link(&dave, "antilia-crud-saved-open", "Mine").is_none(),
         "{}",
         dave.html()
     );
     assert!(
-        link(&dave, "antilia-crud-view-open", "Ours").is_some(),
+        link(&dave, "antilia-crud-saved-open", "Ours").is_some(),
         "{}",
         dave.html()
     );
     assert!(
-        link(&dave, "antilia-crud-view-delete", "Ours").is_none(),
+        link(&dave, "antilia-crud-saved-delete", "Ours").is_none(),
         "{}",
         dave.html()
     );
@@ -303,11 +303,11 @@ async fn the_owner_deletes_a_view_and_saving_again_replaces_it() {
     .await;
     assert_eq!(names(&reopened), ["Bucket", "Easel"]);
 
-    let delete = link(&tester, "antilia-crud-view-delete", "Some").expect("erin may delete her view");
+    let delete = link(&tester, "antilia-crud-saved-delete", "Some").expect("erin may delete her view");
     tester.get(&delete).await;
     tester.assert_status(StatusCode::OK);
     assert!(
-        link(&tester, "antilia-crud-view-open", "Some").is_none(),
+        link(&tester, "antilia-crud-saved-open", "Some").is_none(),
         "{}",
         tester.html()
     );
@@ -322,7 +322,7 @@ async fn no_one_signed_in_saves_nothing() {
     tester.form(VIEWS).fill("name", "Anonymous").submit_with("save").await;
     tester.assert_status(StatusCode::OK);
     assert!(tester.html().contains("The view was not saved"), "{}", tester.html());
-    assert!(link(&tester, "antilia-crud-view-open", "Anonymous").is_none());
+    assert!(link(&tester, "antilia-crud-saved-open", "Anonymous").is_none());
 }
 
 #[tokio::test]

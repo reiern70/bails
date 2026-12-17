@@ -1,0 +1,56 @@
+/*
+ * The chart the server draws as SVG (#881): its grid, its axis' values and labels, its bars, its line and its points,
+ * each a link to its rows.
+ */
+
+.antilia-chart {
+	max-width: 48rem;
+}
+
+.antilia-chart-svg {
+	display: block;
+	width: 100%;
+	height: auto;
+	overflow: visible;
+}
+
+.antilia-chart-grid {
+	stroke: var(--antilia-theme-border, GrayText);
+	stroke-width: 1;
+}
+
+.antilia-chart-zero {
+	stroke: var(--antilia-theme-text, CanvasText);
+}
+
+.antilia-chart-tick,
+.antilia-chart-label {
+	fill: var(--antilia-theme-text, CanvasText);
+	font-size: 12px;
+}
+
+.antilia-chart-bar,
+.antilia-chart-point {
+	fill: var(--antilia-theme-primary, LinkText);
+}
+
+.antilia-chart-line {
+	stroke: var(--antilia-theme-primary, LinkText);
+	stroke-width: 2;
+}
+
+.antilia-chart-link:hover .antilia-chart-bar,
+.antilia-chart-link:focus .antilia-chart-bar,
+.antilia-chart-link:hover .antilia-chart-point,
+.antilia-chart-link:focus .antilia-chart-point {
+	fill: var(--antilia-theme-primary-dark, ActiveText);
+}
+
+.antilia-chart-link:focus-visible {
+	outline: 2px solid var(--antilia-theme-accent, Highlight);
+}
+
+.antilia-chart-empty {
+	color: var(--antilia-theme-text, CanvasText);
+	opacity: 0.7;
+}

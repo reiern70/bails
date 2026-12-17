@@ -20,10 +20,10 @@
 //! Without JavaScript, the server writes the same records, the tabs are links, and the dialogs are forms the browser
 //! posts.
 
-use antilia_widgets::crud::{Changed, ColumnFilter, Columns, Create, Crud, CrudState, Lookup};
+use antilia_widgets::crud::{Changed, Charting, ColumnFilter, Columns, Create, Crud, CrudState, Lookup};
 use antilia_widgets::table::{self, Column, Resizing, TableData};
 use antilia_widgets::{Autocomplete, DatePicker, Dropdown, Tabs, fields};
-use bails::data::{CrudProvider, Filters, Identifiable, InRequest, Searched};
+use bails::data::{CrudProvider, Filters, Groups, Identifiable, InRequest, Searched};
 use bails::form::{Range, ValidationError};
 use bails::{
     Args, Component, ComponentExt, Container, DataPage, EventContext, InState, Lens, Link, Loaded, Markup, PageContext,
@@ -139,6 +139,8 @@ pub struct Shown {
     pub orders: TableData<Order>,
     /// The products of the page shown.
     pub products: TableData<Product>,
+    /// The groups of the products' chart, when it shows.
+    pub product_groups: Groups,
     /// No warehouses: they have no tab, only the dialog that creates one.
     pub warehouses: TableData<Warehouse>,
 }
@@ -318,6 +320,7 @@ impl DataPage for CrudPage {
             customers: shop.customers.rows(&CUSTOMERS, PER_PAGE, cx).await?,
             orders: shop.orders.rows(&ORDERS, PER_PAGE, cx).await?,
             products: shop.products.rows(&PRODUCTS, PER_PAGE, cx).await?,
+            product_groups: shop.products.groups(&PRODUCTS, cx).await?,
             warehouses: TableData::default(),
         })
     }
@@ -427,6 +430,14 @@ impl DataPage for CrudPage {
                             "warehouse",
                             Lookup::new(WAREHOUSES, |warehouse: &Warehouse| warehouse.name.clone()),
                         ))
+                        .chart(
+                            Charting::new()
+                                .by("category", "category")
+                                .by_date("added", "added")
+                                .by("warehouse_name", "warehouse")
+                                .number("price", "price-cents"),
+                            |page: &View| &page.data().product_groups,
+                        )
                         .with_children(tabs::products::Crud {
                             columns: Columns::new(tabs::products::crud::Columns {
                                 name: Column::new(fields!(Product: name))

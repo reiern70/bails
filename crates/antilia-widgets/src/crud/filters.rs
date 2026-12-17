@@ -182,6 +182,27 @@ impl Draft {
     }
 }
 
+/// The draft that asks `criterion`, the label of the row it refers to being `label`, as a click on a bar of the
+/// panel's chart writes it.
+pub(super) fn draft_of(criterion: &Criterion, label: Option<&str>) -> Draft {
+    let number = |number: &Option<Number>| match number {
+        Some(Number::Whole(whole)) => whole.to_string(),
+        Some(Number::Fraction(fraction)) => fraction.to_string(),
+        None => String::new(),
+    };
+    let day = |day: &Option<Date>| day.as_ref().map(|day| day.as_str().to_owned()).unwrap_or_default();
+    let mut draft = Draft::default();
+    match criterion {
+        Criterion::Contains(text) => draft.from.clone_from(text),
+        Criterion::Between(from, to) => (draft.from, draft.to) = (number(from), number(to)),
+        Criterion::Dates(from, to) => (draft.from, draft.to) = (day(from), day(to)),
+        Criterion::AnyOf(values) => draft.values.clone_from(values),
+        Criterion::Is(yes) => (if *yes { YES } else { NO }).clone_into(&mut draft.from),
+        Criterion::Refers(key) => draft.refers = Some(Reference::new(key.clone(), label.unwrap_or(key).to_owned())),
+    }
+    draft
+}
+
 /// The drafts of a panel's filters, by key.
 pub(super) type Drafts = BTreeMap<String, Draft>;
 
