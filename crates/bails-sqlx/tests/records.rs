@@ -29,6 +29,7 @@ use bails_sqlx::sqlx::sqlite::{
 };
 use bails_sqlx::sqlx::{self, Connection, FromRow, Row};
 use http::StatusCode;
+use serde_json::json;
 use suite::{Note, Ops, insert_note, owner};
 
 impl FromRow<'_, SqliteRow> for Note {
@@ -128,6 +129,70 @@ async fn the_records_in_a_table_of_sqlite_without_a_version_compare_their_values
     let table = Table::new("note").without_version().columns(["text", "rank"]);
     let scoped: SqlCrud<Sqlite, Note> = SqlCrud::new(pool, table).scope("owner", owner);
     suite::check_without_version(Arc::new(scoped)).await;
+}
+
+/// The notes of a table kept to their owner and their team (#893), and to the rank they write (#931): a scope of a
+/// column the records write keeps the records and refuses the writes of another value.
+#[tokio::test]
+async fn the_records_of_sqlite_are_kept_to_every_scope() {
+    let pool = memory(
+        "CREATE TABLE note (id INTEGER PRIMARY KEY, version BIGINT NOT NULL, owner BIGINT NOT NULL, \
+         team BIGINT NOT NULL, text TEXT NOT NULL, rank BIGINT NOT NULL)",
+    )
+    .await;
+    for (owner, team, rank) in [(1, 8, 3), (2, 7, 3), (1, 7, 4)] {
+        sqlx::query("INSERT INTO note (version, owner, team, text, rank) VALUES (1, ?, ?, 'other', ?)")
+            .bind(owner)
+            .bind(team)
+            .bind(rank)
+            .execute(&pool)
+            .await
+            .expect("a note is inserted");
+    }
+    let table = Table::new("note").columns(["text", "rank"]);
+    let scoped: Arc<dyn Ops> = Arc::new(
+        SqlCrud::<Sqlite, Note>::new(pool.clone(), table)
+            .scope("owner", owner)
+            .scope("team", |_| Ok(7_i64))
+            .scope("rank", |_| Ok(3_i64)),
+    );
+    let mut ana = suite::tester(&scoped, Some(1));
+    assert_eq!(suite::run(&mut ana, suite::op("rows")).await, json!([]));
+
+    let key = suite::run(&mut ana, suite::insert("pear", 3)).await;
+    let key = key.as_i64().expect("an insert gives the key");
+    let written: (i64, i64, i64) = sqlx::query_as("SELECT owner, team, rank FROM note WHERE id = ?")
+        .bind(key)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(written, (1, 7, 3));
+    assert_eq!(suite::run(&mut ana, suite::op("rows")).await, json!([key]));
+
+    let refused = ana.fetch::<suite::Run>(suite::insert("plum", 4)).await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN, "{}", refused.text());
+    let moved = suite::Op {
+        text: "pear".to_owned(),
+        rank: 4,
+        ..suite::keyed("update", key, 1)
+    };
+    let refused = ana.fetch::<suite::Run>(moved).await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN, "{}", refused.text());
+    let notes: Vec<(String, i64, i64)> =
+        sqlx::query_as("SELECT text, rank, version FROM note WHERE owner = 1 AND team = 7")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(notes, [("other".to_owned(), 4, 1), ("pear".to_owned(), 3, 1)]);
+
+    let kept = suite::Op {
+        text: "apple".to_owned(),
+        rank: 3,
+        ..suite::keyed("update", key, 1)
+    };
+    assert_eq!(suite::run(&mut ana, kept).await, json!("Updated"));
+    let mut bob = suite::tester(&scoped, Some(2));
+    assert_eq!(suite::run(&mut bob, suite::keyed("find", key, 0)).await, json!(null));
 }
 
 /// A file deleted when the test ends, with SQLite's journal.
