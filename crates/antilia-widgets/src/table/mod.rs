@@ -289,9 +289,9 @@ struct PageToolbar<S> {
 pub(crate) struct Extras<'a, S> {
     /// A CSS class of the table's element.
     pub(crate) class: &'static str,
-    /// A column after those of the table's HTML: its CSS class, the text of its header and the template of its
-    /// cells.
-    pub(crate) column: (&'static str, String, String),
+    /// A column after those of the table's HTML, if any: its CSS class, the text of its header and the template of
+    /// its cells.
+    pub(crate) column: Option<(&'static str, String, String)>,
     /// The column of the table's HTML that column follows, if shown; else it comes first, or last when `None`.
     pub(crate) after: Option<&'a str>,
     /// What the navigation shows before its paging, the table's child of that id, with its element.
@@ -2561,7 +2561,7 @@ where
             });
         }
         if let Some(Extras {
-            column: (class, _, template),
+            column: Some((class, _, template)),
             ..
         }) = extras
         {
@@ -2700,7 +2700,7 @@ where
                 continue;
             }
             let Some(Extras {
-                column: (class, header, _),
+                column: Some((class, header, _)),
                 ..
             }) = extras
             else {

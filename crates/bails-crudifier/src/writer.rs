@@ -13,8 +13,8 @@ use crate::model::{Column, Database, Relation};
 use crate::plan::{FieldPlan, Note, Plan, RelationPlan, SchemaPlan};
 use crate::types::{Mapping, RustType};
 
-/// The issue of the CRUD panel's read-only lists, which views and tables without a key wait for.
-const READ_ONLY_ISSUE: u32 = 908;
+/// The issue of the generator's read-only lists, which views and tables without a key wait for.
+const READ_ONLY_ISSUE: u32 = 914;
 /// The issue of the form fields of `uuid`, `timestamp with time zone` and `json`.
 const FIELDS_ISSUE: u32 = 909;
 /// The issue of keys of one column of another type than integers and text in `bails-sqlx`.
@@ -1468,7 +1468,7 @@ mod tests {
                 "Item: listed, edited and deleted: new rows, whose key the user writes, wait for #912",
                 "token: left out: a key of one uuid column is not a key of bails-sqlx yet, #911",
                 "tag: listed, edited and deleted: new rows, whose key the user writes, wait for #912",
-                "item_list: left out: a view, and read-only lists wait for #908",
+                "item_list: left out: a view, and read-only lists wait for #914",
                 "tag: listed, edited and deleted: new rows, whose key the user writes, wait for #912",
             ]
         );

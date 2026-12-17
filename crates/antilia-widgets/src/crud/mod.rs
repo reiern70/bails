@@ -166,7 +166,7 @@
 //! Once it wrote a record, the panel announces it to the whole page (#185, [`bails::announce`]): a [`Changed`] of its
 //! records' type, the record added or saved with its key, or the key of the one deleted. The components next to it that show what
 //! the records hold, a count, a summary, another list, hear it with
-//! [`ComponentExt::on_announce`](bails::ComponentExt::on_announce) and update themselves, without the panel knowing
+//! [`ComponentExt::on_announce`] and update themselves, without the panel knowing
 //! them, nor they the panel; the page's [`load`](bails::DataPage::load) reads their data again before they render.
 //! A panel of `Product`s announces `Changed<Product>`, so the panels of other records are told apart. Nothing is
 //! announced when nothing was written: input refused, or a record changed or gone since it was read.
@@ -223,18 +223,19 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use bails::asset::Asset;
+#[cfg(doc)]
+use bails::data::CrudProvider;
 use bails::data::{
-    CrudProvider, DataProvider, Faceted, Filters, IdOf, Identifiable, Master, Reference, Saved, Searched, Versioned,
-    Written,
+    DataProvider, Faceted, Filters, Identifiable, Master, Reference, Saved, Searched, Versioned, Written,
 };
 use bails::form::{
     FeedbackPanel, Field, FormHandler, FormPart, Level, Submitter, TEXT_FIELD_MAX_LENGTH, ValidationError, Validator,
 };
 
 use bails::{
-    Announcement, Answer, Args, BoxFuture, Button, Child, Children, Component, ComponentPath, Constant, Container,
-    DataPage, EachChild, Error, ErrorKind, Event, EventContext, Form, Head, HtmlWriter, Keyed, Label, Lens, Link,
-    Markup, Model, PageContext, Params, RenderContext, ResourceContext, Result, Template, Text, TextField,
+    Announcement, Answer, Args, BoxFuture, Button, Child, Children, Component, ComponentExt, ComponentPath, Constant,
+    Container, DataPage, EachChild, Error, ErrorKind, Event, EventContext, Form, Head, HtmlWriter, Keyed, Label, Lens,
+    Link, Markup, Model, PageContext, Params, RenderContext, ResourceContext, Result, Template, Text, TextField,
     WithChildren,
 };
 use serde::{Deserialize, Serialize};
@@ -252,12 +253,14 @@ mod facets;
 mod filters;
 mod grouped;
 mod lookup;
+mod records;
 mod views;
 
 pub use charts::Charting;
 pub use facets::Facet;
 pub use filters::ColumnFilter;
 pub use lookup::Lookup;
+pub use records::{NoId, ReadOnly, Records};
 pub use views::{MOST_LISTED, MOST_NAME, MOST_OWN, MemoryViewStore, SavedView, SavedViews, ViewStore};
 
 #[bails::template("crud.html")]
@@ -635,7 +638,7 @@ impl<R, F> CrudState<R, F> {
     /// none is open.
     pub async fn rows<P>(&self, records: &P, per_page: u64, cx: &PageContext<'_>) -> Result<TableData<R>>
     where
-        P: CrudProvider<Row = R, Filter = F>,
+        P: Records<Row = R, Filter = F>,
         F: Searched,
     {
         let reading = Reading::new().per_page(per_page);
@@ -667,7 +670,7 @@ impl<R, F> CrudState<R, F> {
         cx: &PageContext<'_>,
     ) -> Result<TableData<R>>
     where
-        P: CrudProvider<Row = R, Filter = F>,
+        P: Records<Row = R, Filter = F>,
         F: Searched,
         M: DataProvider<Row: Identifiable>,
     {
@@ -684,11 +687,11 @@ impl<R, F> CrudState<R, F> {
     /// Opens the dialog on the record of `records` whose id is `id`, as a row's «Edit» does, from the page's
     /// [`init`](bails::Page::init) or [`load`](bails::DataPage::load), as for the page a link to a record shows
     /// ([`Crud::link_to`], #888): `false`, the dialog closed, when `records` give the user no such record.
-    pub async fn open<P>(&mut self, records: &P, id: &IdOf<P>, cx: &PageContext<'_>) -> Result<bool>
+    pub async fn open<P>(&mut self, records: &P, id: &P::Id, cx: &PageContext<'_>) -> Result<bool>
     where
-        P: CrudProvider<Row = R>,
+        P: Records<Row = R>,
     {
-        let Some(Versioned { record, version }) = records.find(id, cx).await? else {
+        let Some(Versioned { record, version }) = records.find_record(id, cx).await? else {
             return Ok(false);
         };
         self.deleting = None;
@@ -778,7 +781,7 @@ where
 }
 
 /// The CRUD panel: see the [module](self).
-pub struct Crud<T, P: CrudProvider, K = ()> {
+pub struct Crud<T, P: Records, K = ()> {
     records: P,
     state: Arc<dyn Lens<T, Target = CrudState<P::Row, P::Filter>>>,
     rows: Arc<RowsOf<T, P::Row>>,
@@ -808,7 +811,7 @@ pub struct Crud<T, P: CrudProvider, K = ()> {
 impl<T, P> Crud<T, P>
 where
     T: 'static,
-    P: CrudProvider<Filter: Searched> + Clone + 'static,
+    P: Records<Filter: Searched> + Clone + 'static,
 {
     /// A panel of `records`, which keeps what it shows in the [`CrudState`] `state` points at, and shows the rows
     /// `rows` reads from the tree's state, those the page's [`load`](bails::DataPage::load) read with
@@ -858,7 +861,7 @@ where
 
 impl<T, P, K> Crud<T, P, K>
 where
-    P: CrudProvider<Filter = Filters>,
+    P: Records<Filter = Filters>,
 {
     /// The same panel, with `filter` above its table, after the filters it has, in place of one of the same key. A
     /// form of them shows above the table, which works without JavaScript: sent, it writes each filter's criterion
@@ -892,7 +895,7 @@ where
 impl<T, P, K> Crud<T, P, K>
 where
     T: Send + Sync + 'static,
-    P: CrudProvider<Filter = Filters> + Faceted + Clone + 'static,
+    P: Records<Filter = Filters> + Faceted + Clone + 'static,
     P::Row: Send + Sync + 'static,
 {
     /// The same panel, with `facet` among the facets at the side of its table, after those it has, in place of one of
@@ -923,7 +926,7 @@ where
 impl<T, P, K> Crud<T, P, K>
 where
     T: Send + Sync + 'static,
-    P: CrudProvider<Filter = Filters>,
+    P: Records<Filter = Filters>,
     P::Row: Send + Sync + 'static,
 {
     /// The same panel, with the tabs Table and Chart over the records its search and filters keep (#881): the chart
@@ -1005,7 +1008,7 @@ impl<T> FacetingOf<T> {
     }
 }
 
-impl<T, P: CrudProvider, K> Crud<T, P, K> {
+impl<T, P: Records, K> Crud<T, P, K> {
     /// The same panel, with the parts of its element: the struct that the `#[template]` macro writes for it, with
     /// the [`Columns`] of the table at its element `columns` and the form's fields at its element `form`, in a
     /// [`Container`] or [`Fields`].
@@ -1126,7 +1129,7 @@ impl<T, P: CrudProvider, K> Crud<T, P, K> {
     /// ([`JsonRows::poll`]) or the first time ([`JsonRows::lazy`]).
     pub fn json_rows<C>(mut self, configure: C) -> Self
     where
-        P: CrudProvider<Filter: Searched> + Clone + 'static,
+        P: Records<Filter: Searched> + Clone + 'static,
         C: FnOnce(JsonRows<P>) -> JsonRows<P>,
     {
         let rows = configure(JsonRows::new(
@@ -1219,7 +1222,7 @@ impl<T, P: CrudProvider, K> Crud<T, P, K> {
 }
 
 /// The parts of the panel's element are the struct that the `#[template]` macro writes for it.
-impl<T, P: CrudProvider, K> WithChildren for Crud<T, P, K> {
+impl<T, P: Records, K> WithChildren for Crud<T, P, K> {
     type Children = K;
 }
 
@@ -1328,8 +1331,8 @@ impl<R: 'static, K: EachChild<dyn CrudPart<R>>> EachChild<Column<R>> for PartCol
 struct Elements<'s, 'm, R> {
     /// The columns' element; none in a panel that only creates.
     columns: Option<&'m Markup>,
-    form: &'m Markup,
-    fields: &'s dyn Component<R>,
+    /// The form's element and its fields; none in a panel whose records it only lists.
+    form: Option<(&'m Markup, &'s dyn Component<R>)>,
 }
 
 fn parts_missing(markup: &Markup) -> Error {
@@ -1360,7 +1363,7 @@ enum Act {
 impl<T, P, K> Crud<T, P, K>
 where
     T: Send + Sync + 'static,
-    P: CrudProvider<Filter: Searched> + Clone + 'static,
+    P: Records<Filter: Searched> + Clone + 'static,
     P::Row: Clone + Default + Serialize + 'static,
     K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
@@ -1381,13 +1384,14 @@ where
         });
         let find = |id: &str| markup.children().find(|child| child.id() == id);
         let columns = columns.and_then(find);
-        match form {
-            Some((id, fields)) if columns.is_some() || self.creates_only => match find(id) {
-                Some(form) => Ok(Elements { columns, form, fields }),
-                None => Err(parts_missing(markup)),
-            },
-            _ => Err(parts_missing(markup)),
+        let form = match form {
+            Some((id, fields)) if P::WRITES => Some((find(id).ok_or_else(|| parts_missing(markup))?, fields)),
+            _ => None,
+        };
+        if (columns.is_none() && !self.creates_only) || (form.is_none() && P::WRITES) {
+            return Err(parts_missing(markup));
         }
+        Ok(Elements { columns, form })
     }
 
     /// Opens the dialog that edits, or the one that asks to delete, the record of the row whose key is `key`: see
@@ -1401,14 +1405,14 @@ where
         crud: &ComponentPath,
     ) -> Result<()> {
         // Only the key of a row of the page the state shows, as the page read them for this event.
-        let shown = (self.rows)(state).find(key).and_then(Identifiable::id);
+        let shown = (self.rows)(state).find(key).and_then(P::id_of);
         let Some(master) = self.master(state, cx).await? else {
             return gone(cx, crud);
         };
         let found = match shown {
             Some(key) => self
                 .records
-                .find(&key, &within(&master, cx.page_context()))
+                .find_record(&key, &within(&master, cx.page_context()))
                 .await?
                 .map(|versioned| (key, versioned)),
             None => None,
@@ -1458,7 +1462,7 @@ where
             return Ok(());
         };
         // The record keeps the id it was read with: a new one has none, an edited one the key the state keeps.
-        let id = editing.draft.id();
+        let id = P::id_of(&editing.draft);
         let kept = match &editing.key {
             None => id.is_none(),
             Some(key) => id.is_some_and(|id| id.to_string() == *key),
@@ -1476,7 +1480,7 @@ where
         };
         let saved = self
             .records
-            .save(&editing.draft, version, &within(&master, cx.page_context()))
+            .save_record(&editing.draft, version, &within(&master, cx.page_context()))
             .await?;
         let key = match saved {
             Saved::Inserted(key) => key,
@@ -1484,7 +1488,7 @@ where
             Saved::Stale
                 if self
                     .records
-                    .find_of(&editing.draft, &within(&master, cx.page_context()))
+                    .find_record_of(&editing.draft, &within(&master, cx.page_context()))
                     .await?
                     .is_none() =>
             {
@@ -1506,11 +1510,7 @@ where
         if !self.creates_only {
             refresh(cx, crud, self.shows_groups_in(state));
         }
-        let record = editing.draft;
-        cx.announce(match editing.key {
-            None => Changed::Added { key, record },
-            Some(_) => Changed::Saved { key, record },
-        });
+        P::announce_change(cx, key, Some((editing.draft, editing.key.is_none())));
         Ok(())
     }
 
@@ -1525,7 +1525,7 @@ where
         let written = match self.master(state, cx).await? {
             Some(master) => {
                 self.records
-                    .delete(&key, deleting.version, &within(&master, cx.page_context()))
+                    .delete_record(&key, deleting.version, &within(&master, cx.page_context()))
                     .await?
             }
             None => Written::Gone,
@@ -1534,7 +1534,7 @@ where
         let (level, text) = match written {
             Written::Done => {
                 let text = named(cx, DELETED, deleting.name.as_deref())?;
-                cx.announce(Changed::<P::Row>::Deleted { key });
+                P::announce_change(cx, key, None);
                 (Level::Success, text)
             }
             Written::Changed => (Level::Warning, cx.text(DELETE_CHANGED)?),
@@ -1549,7 +1549,7 @@ where
     /// it: the search before the paging, «New» an icon among the table's actions.
     pub fn in_navigation(mut self) -> Self {
         self.in_navigation = true;
-        self.new_in_navigation()
+        if P::WRITES { self.new_in_navigation() } else { self }
     }
 
     /// Gives the search in the table's [navigation](Self::in_navigation) the label, placeholder and button `look` has
@@ -1566,7 +1566,7 @@ where
     pub fn action_icon(mut self, action: &'static str, icon: Icon) -> Self {
         self.icons.retain(|(other, _)| *other != action);
         self.icons.push((action, icon));
-        if action == NEW_ACTION && self.in_navigation {
+        if action == NEW_ACTION && self.in_navigation && P::WRITES {
             return self.new_in_navigation();
         }
         self
@@ -1647,13 +1647,17 @@ where
                     open_new(&*new, state, cx, &crud);
                 }),
                 &[Part::BUTTON, Part::BUTTON_PRIMARY],
-            ),
+            )
+            .visible_when(Constant(P::WRITES)),
         })
     }
 
     /// The dialog or floating panel that creates or edits a record, its fields those of the panel's element `form`,
     /// and its element in the panel's template.
-    fn edit_dialog<'a>(&'a self, parts: &Elements<'a, 'a, P::Row>) -> (Box<dyn Component<T> + 'a>, &'static Markup) {
+    fn edit_dialog<'a>(
+        &'a self,
+        (form, fields): (&'a Markup, &'a dyn Component<P::Row>),
+    ) -> (Box<dyn Component<T> + 'a>, &'static Markup) {
         let state = Arc::clone(&self.state);
         let open = Within::new(&self.state, |crud| Some(&crud.edit), |crud| Some(&mut crud.edit));
         let close = move |state_: &mut T, _cx: &mut EventContext<'_>| {
@@ -1661,7 +1665,7 @@ where
                 crud.editing = None;
             }
         };
-        let form = EditForm::new(self, parts.form, parts.fields);
+        let form = EditForm::new(self, form, fields);
         match &self.floating {
             Some(placement) => {
                 let placement = Arc::clone(placement);
@@ -1785,11 +1789,11 @@ where
                     .columns
                     .map(|columns| Child::owned(Box::new(Listed(self)), columns)),
             },
-            EDIT => {
-                let (edit, markup) = self.edit_dialog(&parts);
-                Some(Child::owned(edit, markup))
-            }
-            DELETE => {
+            EDIT => parts.form.map(|form| {
+                let (edit, markup) = self.edit_dialog(form);
+                Child::owned(edit, markup)
+            }),
+            DELETE if P::WRITES => {
                 let (delete, markup) = self.delete_dialog();
                 Some(Child::owned(delete, markup))
             }
@@ -1801,7 +1805,7 @@ where
 impl<T, P, K> Component<T> for Crud<T, P, K>
 where
     T: Send + Sync + 'static,
-    P: CrudProvider<Filter: Searched> + Clone + 'static,
+    P: Records<Filter: Searched> + Clone + 'static,
     P::Row: Clone + Default + Serialize + 'static,
     K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
@@ -1817,7 +1821,7 @@ where
             cx.append_attribute("class", CLASS, " ");
             cx.open_tag(markup);
             cx.render_child(MESSAGES, &FeedbackPanel::of(""), part_markup(MESSAGES), state)?;
-            let (edit, edit_markup) = self.edit_dialog(&parts);
+            let (edit, edit_markup) = self.edit_dialog(parts.form.ok_or_else(|| parts_missing(markup))?);
             cx.render_child(EDIT, &*edit, edit_markup, state)?;
             cx.close_tag(markup);
             return Ok(());
@@ -1887,10 +1891,12 @@ where
         if faceted.is_some() {
             cx.out().markup("</div></div>");
         }
-        let (edit, edit_markup) = self.edit_dialog(&parts);
-        cx.render_child(EDIT, &*edit, edit_markup, state)?;
-        let (delete, delete_markup) = self.delete_dialog();
-        cx.render_child(DELETE, &*delete, delete_markup, state)?;
+        if let Some(form) = parts.form {
+            let (edit, edit_markup) = self.edit_dialog(form);
+            cx.render_child(EDIT, &*edit, edit_markup, state)?;
+            let (delete, delete_markup) = self.delete_dialog();
+            cx.render_child(DELETE, &*delete, delete_markup, state)?;
+        }
         cx.close_tag(markup);
         Ok(())
     }
@@ -1996,9 +2002,9 @@ fn ancestor(path: &ComponentPath, up: usize) -> ComponentPath {
 }
 
 /// The key the panel's state keeps, as the records take it.
-fn parse_key<P>(key: &str) -> Result<IdOf<P>>
+fn parse_key<P>(key: &str) -> Result<P::Id>
 where
-    P: CrudProvider,
+    P: Records,
 {
     key.parse().map_err(|_| {
         Error::new(
@@ -2071,19 +2077,21 @@ fn close_edit<R, F>(panel: &mut CrudState<R, F>, cx: &mut EventContext<'_>, crud
 }
 
 /// The data table of Advanced Widgets in the panel, with the column of the rows' actions; the panel answers those.
-struct Listed<'a, T, P: CrudProvider, K>(&'a Crud<T, P, K>);
+struct Listed<'a, T, P: Records, K>(&'a Crud<T, P, K>);
 
 impl<T, P, K> Component<T> for Listed<'_, T, P, K>
 where
     T: Send + Sync + 'static,
-    P: CrudProvider<Filter: Searched> + Clone + 'static,
+    P: Records<Filter: Searched> + Clone + 'static,
     P::Row: Clone + Default + Serialize + 'static,
     K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
     fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
         let mut buttons = HtmlWriter::new();
         let own = self.0.row_actions.iter().copied();
-        for action in [EDIT_ACTION, DELETE_ACTION].into_iter().chain(own) {
+        let panel_actions: &[&'static str] = if P::WRITES { &[EDIT_ACTION, DELETE_ACTION] } else { &[] };
+        let actions: Vec<&'static str> = panel_actions.iter().copied().chain(own).collect();
+        for &action in &actions {
             // Links, which work without JavaScript too (#131), drawn as buttons.
             buttons.markup("<a role=\"button\"");
             buttons.attribute("class", &format!("{ROW_BUTTON} {action}"));
@@ -2098,7 +2106,11 @@ where
         let search = self.0.prefix();
         let extras = Extras {
             class: TABLE_CLASS,
-            column: (ACTIONS, cx.text(ACTIONS)?, buttons.into_string()),
+            column: if actions.is_empty() {
+                None
+            } else {
+                Some((ACTIONS, cx.text(ACTIONS)?, buttons.into_string()))
+            },
             after: self.0.actions_after,
             prefix: self
                 .0
@@ -2153,6 +2165,10 @@ where
             Some((act, key.clone().unwrap_or_default()))
         });
         match act {
+            Some(_) if !P::WRITES => Box::pin(ready(Err(Error::new(
+                ErrorKind::BadRequest,
+                "the CRUD panel only lists these records",
+            )))),
             Some((act, key)) => Box::pin(async move {
                 cx.keep_page();
                 let crud = ancestor(cx.path(), 1);
@@ -2183,12 +2199,12 @@ where
 }
 
 /// The title of the dialog that edits: a new record, or one edited.
-struct Title<'a, T, P: CrudProvider, K>(&'a Crud<T, P, K>);
+struct Title<'a, T, P: Records, K>(&'a Crud<T, P, K>);
 
 impl<T, P, K> Component<T> for Title<'_, T, P, K>
 where
     T: Send + Sync,
-    P: CrudProvider,
+    P: Records,
     K: Send + Sync,
 {
     fn deaf() -> bool {
@@ -2215,7 +2231,7 @@ where
 
 /// The form of the dialog that edits, made anew for each render and each event: its messages, the application's
 /// fields, «Save» and «Cancel».
-struct EditForm<'a, T, P: CrudProvider, K> {
+struct EditForm<'a, T, P: Records, K> {
     crud: &'a Crud<T, P, K>,
     form: Box<dyn Component<T> + 'a>,
 }
@@ -2223,7 +2239,7 @@ struct EditForm<'a, T, P: CrudProvider, K> {
 impl<'a, T, P, K> EditForm<'a, T, P, K>
 where
     T: Send + Sync + 'static,
-    P: CrudProvider<Filter: Searched> + Clone + 'static,
+    P: Records<Filter: Searched> + Clone + 'static,
     P::Row: Clone + Default + Serialize + 'static,
     K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
@@ -2259,14 +2275,14 @@ where
 }
 
 /// The form's elements are those of the panel's template; the struct names them for the template's check.
-impl<T, P: CrudProvider, K> WithChildren for EditForm<'_, T, P, K> {
+impl<T, P: Records, K> WithChildren for EditForm<'_, T, P, K> {
     type Children = crud_view::edit::Form<(), (), (), ()>;
 }
 
 impl<T, P, K> Component<T> for EditForm<'_, T, P, K>
 where
     T: Send + Sync + 'static,
-    P: CrudProvider<Filter: Searched> + Clone + 'static,
+    P: Records<Filter: Searched> + Clone + 'static,
     P::Row: Clone + Default + Serialize + 'static,
     K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
@@ -2319,7 +2335,7 @@ where
 impl<T, P, K> FormHandler<T> for EditForm<'_, T, P, K>
 where
     T: Send + Sync + 'static,
-    P: CrudProvider<Filter: Searched> + Clone + 'static,
+    P: Records<Filter: Searched> + Clone + 'static,
     P::Row: Clone + Default + Serialize + 'static,
     K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
@@ -2662,7 +2678,7 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Submitter<T> for OnDr
 }
 
 /// The form of the dialog that asks whether to delete a record: the question, «Delete» and «Cancel».
-struct ConfirmForm<'a, T, P: CrudProvider, K> {
+struct ConfirmForm<'a, T, P: Records, K> {
     crud: &'a Crud<T, P, K>,
     form: Box<dyn Component<T> + 'a>,
 }
@@ -2670,7 +2686,7 @@ struct ConfirmForm<'a, T, P: CrudProvider, K> {
 impl<'a, T, P, K> ConfirmForm<'a, T, P, K>
 where
     T: Send + Sync + 'static,
-    P: CrudProvider<Filter: Searched> + Clone + 'static,
+    P: Records<Filter: Searched> + Clone + 'static,
     P::Row: Clone + Default + Serialize + 'static,
     K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
@@ -2702,14 +2718,14 @@ where
 }
 
 /// The form's elements are those of the panel's template; the struct names them for the template's check.
-impl<T, P: CrudProvider, K> WithChildren for ConfirmForm<'_, T, P, K> {
+impl<T, P: Records, K> WithChildren for ConfirmForm<'_, T, P, K> {
     type Children = crud_view::delete::Confirm<(), (), ()>;
 }
 
 impl<T, P, K> Component<T> for ConfirmForm<'_, T, P, K>
 where
     T: Send + Sync + 'static,
-    P: CrudProvider<Filter: Searched> + Clone + 'static,
+    P: Records<Filter: Searched> + Clone + 'static,
     P::Row: Clone + Default + Serialize + 'static,
     K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
@@ -2762,7 +2778,7 @@ where
 impl<T, P, K> FormHandler<T> for ConfirmForm<'_, T, P, K>
 where
     T: Send + Sync + 'static,
-    P: CrudProvider<Filter: Searched> + Clone + 'static,
+    P: Records<Filter: Searched> + Clone + 'static,
     P::Row: Clone + Default + Serialize + 'static,
     K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
@@ -2779,12 +2795,12 @@ where
 }
 
 /// The question before deleting a record, which names it if the panel names records.
-struct Question<'a, T, P: CrudProvider, K>(&'a Crud<T, P, K>);
+struct Question<'a, T, P: Records, K>(&'a Crud<T, P, K>);
 
 impl<T, P, K> Component<T> for Question<'_, T, P, K>
 where
     T: Send + Sync,
-    P: CrudProvider,
+    P: Records,
     K: Send + Sync,
 {
     fn deaf() -> bool {
