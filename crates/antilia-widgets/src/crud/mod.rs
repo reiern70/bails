@@ -219,6 +219,7 @@
 //! and `<panel>:delete:confirm`. The actions of the rows are the data table's events, which the panel answers. The
 //! [filters](Crud::filter) are at `<panel>:filters:form`, each at `<panel>:filters:form:fields:<key>`; with
 //! [facets](Crud::facet), at `<panel>:facets:form`, each at `<panel>:facets:form:filters:<key>:field`.
+//! A panel that [picks](Crud::picks) has its dialog at `<panel>:pick`, and its list's parts below `<panel>:pick:list`.
 
 use std::borrow::{Borrow, Cow};
 use std::future::ready;
@@ -256,6 +257,7 @@ mod facets;
 mod filters;
 mod grouped;
 mod lookup;
+mod picks;
 mod records;
 mod views;
 
@@ -288,6 +290,19 @@ const EDIT: &str = "edit";
 const DELETE: &str = "delete";
 const EDIT_FLOATING: &str = "edit_floating";
 const DELETE_FLOATING: &str = "delete_floating";
+/// The parts of the panel's list, in the order it renders them.
+const LIST_PARTS: [&str; 10] = [
+    TOOLBAR,
+    views::SAVED,
+    filters::FILTERS,
+    charts::VIEWS,
+    facets::FACETS,
+    facets::CHIPS,
+    MESSAGES,
+    grouped::GROUPS,
+    TABLE,
+    grouped::REST,
+];
 /// The CSS class of a panel whose form and question are floating panels.
 const FLOATING_CLASS: &str = "antilia-crud-floating";
 
@@ -558,6 +573,11 @@ pub struct CrudState<R, F = String> {
     /// What the panel's chart shows, if it has one.
     #[serde(default)]
     charted: charts::Charted,
+    /// The facet a panel that picks chooses the values of, while its dialog is open (#897).
+    #[serde(default)]
+    picking: Option<picks::Picking>,
+    #[serde(default)]
+    pick: DialogState,
     editing: Option<Editing<R>>,
     deleting: Option<Deleting>,
     edit: DialogState,
@@ -593,6 +613,8 @@ impl<R, F: Default> Default for CrudState<R, F> {
             naming: views::Naming::default(),
             faceting: facets::Chosen::default(),
             charted: charts::Charted::default(),
+            picking: None,
+            pick: DialogState::default(),
             editing: None,
             deleting: None,
             edit: DialogState::default(),
@@ -609,6 +631,11 @@ impl<R, F: Default> CrudState<R, F> {
 }
 
 impl<R, F> CrudState<R, F> {
+    /// Whether the dialog of a panel that [picks](Crud::picks) is open, which shows its rows.
+    pub fn is_picking(&self) -> bool {
+        self.pick.is_open()
+    }
+
     /// The table's page, sort and search, which Bails' table and the data table of Advanced Widgets share, with the
     /// rows selected and the rows a page shows as the user chose them.
     pub fn table(&self) -> &TableState<F> {
@@ -800,6 +827,7 @@ pub struct Crud<T, P: Records, K = ()> {
     faceting: Option<FacetingOf<T>>,
     chart: Option<charts::ChartParts<T>>,
     creates_only: bool,
+    picks: Option<picks::Picker<P::Row>>,
     key_fields: Vec<&'static str>,
     actions_after: Option<&'static str>,
     row_actions: Vec<&'static str>,
@@ -850,6 +878,7 @@ where
             faceting: None,
             chart: None,
             creates_only: false,
+            picks: None,
             key_fields: Vec::new(),
             actions_after: None,
             row_actions: Vec::new(),
@@ -916,12 +945,20 @@ where
         self.faceting
             .get_or_insert_with(|| FacetingOf {
                 faceting: facets::Faceting::new(records),
-                parts: Box::new(move |faceting: &facets::Faceting, filters: &Arc<Vec<ColumnFilter>>| {
-                    (
-                        Box::new(faceting.part(&state, filters)) as Box<dyn Component<T>>,
-                        Box::new(faceting.chips(&state, filters)) as Box<dyn Component<T>>,
-                    )
+                parts: Box::new({
+                    let state = Arc::clone(&state);
+                    move |faceting: &facets::Faceting, filters: &Arc<Vec<ColumnFilter>>| {
+                        (
+                            Box::new(faceting.part(&state, filters)) as Box<dyn Component<T>>,
+                            Box::new(faceting.chips(&state, filters)) as Box<dyn Component<T>>,
+                        )
+                    }
                 }),
+                picked: Box::new(
+                    move |faceting: &facets::Faceting, announcement: &mut Announcement<'_, T>| {
+                        faceting.hear_picked(&*state, announcement);
+                    },
+                ),
             })
             .faceting
             .push(facet);
@@ -1001,10 +1038,14 @@ type FacetParts<T> = dyn Fn(&facets::Faceting, &Arc<Vec<ColumnFilter>>) -> Parts
 /// The form of a panel's facets and their chips.
 type Parts<T> = (Box<dyn Component<T>>, Box<dyn Component<T>>);
 
+/// Hears the values a picker chose for a panel's facets (#897).
+type HearPicked<T> = dyn Fn(&facets::Faceting, &mut Announcement<'_, T>) + Send + Sync;
+
 /// The facets of a panel, and how it builds their parts.
 struct FacetingOf<T> {
     faceting: facets::Faceting,
     parts: Box<FacetParts<T>>,
+    picked: Box<HearPicked<T>>,
 }
 
 impl<T> FacetingOf<T> {
@@ -1041,6 +1082,7 @@ impl<T, P: Records, K> Crud<T, P, K> {
             faceting: self.faceting,
             chart: self.chart,
             creates_only: self.creates_only,
+            picks: self.picks,
             key_fields: self.key_fields,
             actions_after: self.actions_after,
             row_actions: self.row_actions,
@@ -1405,10 +1447,10 @@ where
         let find = |id: &str| markup.children().find(|child| child.id() == id);
         let columns = columns.and_then(find);
         let form = match form {
-            Some((id, fields)) if P::WRITES => Some((find(id).ok_or_else(|| parts_missing(markup))?, fields)),
+            Some((id, fields)) if self.writes() => Some((find(id).ok_or_else(|| parts_missing(markup))?, fields)),
             _ => None,
         };
-        if (columns.is_none() && !self.creates_only) || (form.is_none() && P::WRITES) {
+        if (columns.is_none() && !self.creates_only) || (form.is_none() && self.writes()) {
             return Err(parts_missing(markup));
         }
         Ok(Elements { columns, form })
@@ -1578,7 +1620,7 @@ where
     /// it: the search before the paging, «New» an icon among the table's actions.
     pub fn in_navigation(mut self) -> Self {
         self.in_navigation = true;
-        if P::WRITES { self.new_in_navigation() } else { self }
+        if self.writes() { self.new_in_navigation() } else { self }
     }
 
     /// Gives the search in the table's [navigation](Self::in_navigation) the label, placeholder and button `look` has
@@ -1595,7 +1637,7 @@ where
     pub fn action_icon(mut self, action: &'static str, icon: Icon) -> Self {
         self.icons.retain(|(other, _)| *other != action);
         self.icons.push((action, icon));
-        if action == NEW_ACTION && self.in_navigation && P::WRITES {
+        if action == NEW_ACTION && self.in_navigation && self.writes() {
             return self.new_in_navigation();
         }
         self
@@ -1677,7 +1719,7 @@ where
                 }),
                 &[Part::BUTTON, Part::BUTTON_PRIMARY],
             )
-            .visible_when(Constant(P::WRITES)),
+            .visible_when(Constant(self.writes())),
         })
     }
 
@@ -1773,95 +1815,10 @@ where
             .filter(|chart| chart.rows && self.state.get(state).is_some_and(CrudState::shows_groups))
     }
 
-    /// The form and the chips of the facets, the filters among them (#896).
-    fn faceted(&self) -> Option<Parts<T>> {
-        self.faceting
-            .as_ref()
-            .and_then(|faceting| faceting.parts(self.filtering.as_ref()))
-    }
-
-    /// The filters, when they show above the table: a panel with facets shows them among the facets (#896).
-    fn filters_above(&self) -> Option<&filters::Filtering<P::Filter>> {
-        let faceted = self.faceting.as_ref().is_some_and(|faceting| !faceting.is_empty());
-        self.filtering
-            .as_ref()
-            .filter(|filtering| !filtering.is_empty() && !faceted)
-    }
-
-    /// The panel's part `id`, its element in `markup`, the panel's.
-    fn part<'a>(&'a self, markup: &'a Markup, state: &T, id: &str) -> Result<Option<Child<'a, T>>> {
+    /// Renders the panel's list in its element `markup`: its toolbar, views, filters, facets, messages and table, or
+    /// its chart or groups.
+    fn render_list(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
         let parts = self.elements(markup)?;
-        if self.creates_only && id != MESSAGES && id != EDIT {
-            return Ok(None);
-        }
-        Ok(match id {
-            TOOLBAR => Some(Child::owned(Box::new(self.toolbar()), part_markup(TOOLBAR))),
-            filters::FILTERS => self
-                .filters_above()
-                .map(|filtering| Child::owned(Box::new(filtering.part(&self.state)), filters::markup())),
-            views::SAVED => self
-                .viewing
-                .as_ref()
-                .map(|viewing| Child::owned(viewing(), views::markup())),
-            facets::FACETS => self.faceted().map(|(facets, _)| Child::owned(facets, facets::markup())),
-            facets::CHIPS => self
-                .faceted()
-                .map(|(_, chips)| Child::owned(chips, facets::chips_markup())),
-            charts::VIEWS => self.chart.as_ref().map(|chart| {
-                let (views, markup) = chart.views(&self.state);
-                Child::owned(Box::new(views), markup)
-            }),
-            MESSAGES => Some(Child::owned(Box::new(FeedbackPanel::of("")), part_markup(MESSAGES))),
-            grouped::GROUPS | grouped::REST => self.showing_groups(state).and_then(|chart| {
-                let (part, markup) = grouped::part(id, &self.state, &chart.charting, &chart.groups)?;
-                Some(Child::owned(part, markup))
-            }),
-            TABLE => match self.chart.as_ref().filter(|_| self.shows_chart(state)) {
-                Some(chart) if parts.columns.is_some() => {
-                    let (charted, markup) = chart.chart(&self.state);
-                    Some(Child::owned(Box::new(charted), markup))
-                }
-                _ => parts
-                    .columns
-                    .map(|columns| Child::owned(Box::new(Listed(self)), columns)),
-            },
-            EDIT => parts.form.map(|form| {
-                let (edit, markup) = self.edit_dialog(form);
-                Child::owned(edit, markup)
-            }),
-            DELETE if P::WRITES => {
-                let (delete, markup) = self.delete_dialog();
-                Some(Child::owned(delete, markup))
-            }
-            _ => None,
-        })
-    }
-}
-
-impl<T, P, K> Component<T> for Crud<T, P, K>
-where
-    T: Send + Sync + 'static,
-    P: Records<Filter: Searched> + Clone + 'static,
-    P::Row: Clone + Default + Serialize + 'static,
-    K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
-{
-    fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
-        if cx.markup_id(markup).is_none() {
-            return Err(Error::new(
-                ErrorKind::Internal,
-                format!("a Crud needs an element of its own, at {}", markup.location()),
-            ));
-        }
-        let parts = self.elements(markup)?;
-        if self.creates_only {
-            cx.append_attribute("class", CLASS, " ");
-            cx.open_tag(markup);
-            cx.render_child(MESSAGES, &FeedbackPanel::of(""), part_markup(MESSAGES), state)?;
-            let (edit, edit_markup) = self.edit_dialog(parts.form.ok_or_else(|| parts_missing(markup))?);
-            cx.render_child(EDIT, &*edit, edit_markup, state)?;
-            cx.close_tag(markup);
-            return Ok(());
-        }
         let Some(columns) = parts.columns else {
             return Err(parts_missing(markup));
         };
@@ -1879,11 +1836,6 @@ where
                 ),
             ));
         }
-        cx.append_attribute("class", CLASS, " ");
-        if self.floating.is_some() {
-            cx.append_attribute("class", FLOATING_CLASS, " ");
-        }
-        cx.open_tag(markup);
         if !self.in_navigation {
             cx.render_child(TOOLBAR, &self.toolbar(), part_markup(TOOLBAR), state)?;
         }
@@ -1927,6 +1879,146 @@ where
         if faceted.is_some() {
             cx.out().markup("</div></div>");
         }
+        Ok(())
+    }
+
+    /// The form and the chips of the facets, the filters among them (#896).
+    fn faceted(&self) -> Option<Parts<T>> {
+        self.faceting
+            .as_ref()
+            .and_then(|faceting| faceting.parts(self.filtering.as_ref()))
+    }
+
+    /// The filters, when they show above the table: a panel with facets shows them among the facets (#896).
+    fn filters_above(&self) -> Option<&filters::Filtering<P::Filter>> {
+        let faceted = self.faceting.as_ref().is_some_and(|faceting| !faceting.is_empty());
+        self.filtering
+            .as_ref()
+            .filter(|filtering| !filtering.is_empty() && !faceted)
+    }
+
+    /// The panel's part `id`, its element in `markup`, the panel's.
+    fn part<'a>(&'a self, markup: &'a Markup, state: &T, id: &str) -> Result<Option<Child<'a, T>>> {
+        if self.picks.is_some() {
+            return Ok((id == picks::PICK).then(|| {
+                let (pick, pick_markup) = self.pick_dialog(markup);
+                Child::owned(pick, pick_markup)
+            }));
+        }
+        let parts = self.elements(markup)?;
+        if self.creates_only && id != MESSAGES && id != EDIT {
+            return Ok(None);
+        }
+        Ok(match id {
+            EDIT => parts.form.map(|form| {
+                let (edit, markup) = self.edit_dialog(form);
+                Child::owned(edit, markup)
+            }),
+            DELETE if self.writes() => {
+                let (delete, markup) = self.delete_dialog();
+                Some(Child::owned(delete, markup))
+            }
+            _ => self.list_part(markup, state, id)?,
+        })
+    }
+
+    /// The part `id` of the panel's list, its element in `markup`, the panel's.
+    fn list_part<'a>(&'a self, markup: &'a Markup, state: &T, id: &str) -> Result<Option<Child<'a, T>>> {
+        let parts = self.elements(markup)?;
+        Ok(match id {
+            TOOLBAR => Some(Child::owned(Box::new(self.toolbar()), part_markup(TOOLBAR))),
+            filters::FILTERS => self
+                .filters_above()
+                .map(|filtering| Child::owned(Box::new(filtering.part(&self.state)), filters::markup())),
+            views::SAVED => self
+                .viewing
+                .as_ref()
+                .map(|viewing| Child::owned(viewing(), views::markup())),
+            facets::FACETS => self.faceted().map(|(facets, _)| Child::owned(facets, facets::markup())),
+            facets::CHIPS => self
+                .faceted()
+                .map(|(_, chips)| Child::owned(chips, facets::chips_markup())),
+            charts::VIEWS => self.chart.as_ref().map(|chart| {
+                let (views, markup) = chart.views(&self.state);
+                Child::owned(Box::new(views), markup)
+            }),
+            MESSAGES => Some(Child::owned(Box::new(FeedbackPanel::of("")), part_markup(MESSAGES))),
+            grouped::GROUPS | grouped::REST => self.showing_groups(state).and_then(|chart| {
+                let (part, markup) = grouped::part(id, &self.state, &chart.charting, &chart.groups)?;
+                Some(Child::owned(part, markup))
+            }),
+            TABLE => match self.chart.as_ref().filter(|_| self.shows_chart(state)) {
+                Some(chart) if parts.columns.is_some() => {
+                    let (charted, markup) = chart.chart(&self.state);
+                    Some(Child::owned(Box::new(charted), markup))
+                }
+                _ => parts
+                    .columns
+                    .map(|columns| Child::owned(Box::new(Listed(self)), columns)),
+            },
+            _ => None,
+        })
+    }
+
+    /// Visits the parts of the panel's list, its element `markup`, the panel's.
+    fn each_list_part(
+        &self,
+        markup: &Markup,
+        state: &T,
+        visit: &mut dyn FnMut(&str, Child<'_, T>) -> Result<()>,
+    ) -> Result<()> {
+        for id in LIST_PARTS {
+            if let Some(child) = self.list_part(markup, state, id)? {
+                visit(id, child)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the panel creates, edits and deletes its records: not when they only list, nor when it picks.
+    fn writes(&self) -> bool {
+        P::WRITES && self.picks.is_none()
+    }
+}
+
+impl<T, P, K> Component<T> for Crud<T, P, K>
+where
+    T: Send + Sync + 'static,
+    P: Records<Filter: Searched> + Clone + 'static,
+    P::Row: Clone + Default + Serialize + 'static,
+    K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
+{
+    fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
+        if cx.markup_id(markup).is_none() {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!("a Crud needs an element of its own, at {}", markup.location()),
+            ));
+        }
+        let parts = self.elements(markup)?;
+        if self.creates_only {
+            cx.append_attribute("class", CLASS, " ");
+            cx.open_tag(markup);
+            cx.render_child(MESSAGES, &FeedbackPanel::of(""), part_markup(MESSAGES), state)?;
+            let (edit, edit_markup) = self.edit_dialog(parts.form.ok_or_else(|| parts_missing(markup))?);
+            cx.render_child(EDIT, &*edit, edit_markup, state)?;
+            cx.close_tag(markup);
+            return Ok(());
+        }
+        if self.picks.is_some() {
+            cx.append_attribute("class", CLASS, " ");
+            cx.open_tag(markup);
+            let (pick, pick_markup) = self.pick_dialog(markup);
+            cx.render_child(picks::PICK, &*pick, pick_markup, state)?;
+            cx.close_tag(markup);
+            return Ok(());
+        }
+        cx.append_attribute("class", CLASS, " ");
+        if self.floating.is_some() {
+            cx.append_attribute("class", FLOATING_CLASS, " ");
+        }
+        cx.open_tag(markup);
+        self.render_list(markup, state, cx)?;
         if let Some(form) = parts.form {
             let (edit, edit_markup) = self.edit_dialog(form);
             cx.render_child(EDIT, &*edit, edit_markup, state)?;
@@ -1948,6 +2040,10 @@ where
 
     /// A panel that only creates opens its dialog on a new record when a [`Create`] of its records' type is announced.
     fn on_announcement(&self, announcement: &mut Announcement<'_, T>) {
+        self.hear_pick(announcement);
+        if let Some(faceting) = &self.faceting {
+            (faceting.picked)(&faceting.faceting, announcement);
+        }
         if self.creates_only {
             announcement.hear(|_: &Create<P::Row>, state: &mut T, cx: &mut EventContext<'_>| {
                 let crud = cx.path().clone();
@@ -1963,20 +2059,13 @@ where
         state: &T,
         visit: &mut dyn FnMut(&str, Child<'_, T>) -> Result<()>,
     ) -> Result<()> {
-        for id in [
-            TOOLBAR,
-            views::SAVED,
-            filters::FILTERS,
-            charts::VIEWS,
-            facets::FACETS,
-            facets::CHIPS,
-            MESSAGES,
-            grouped::GROUPS,
-            TABLE,
-            grouped::REST,
-            EDIT,
-            DELETE,
-        ] {
+        if self.picks.is_some() {
+            if let Some(child) = self.part(markup, state, picks::PICK)? {
+                visit(picks::PICK, child)?;
+            }
+            return Ok(());
+        }
+        for id in LIST_PARTS.into_iter().chain([EDIT, DELETE]) {
             if let Some(child) = self.part(markup, state, id)? {
                 visit(id, child)?;
             }
@@ -2125,7 +2214,11 @@ where
     fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
         let mut buttons = HtmlWriter::new();
         let own = self.0.row_actions.iter().copied();
-        let panel_actions: &[&'static str] = if P::WRITES { &[EDIT_ACTION, DELETE_ACTION] } else { &[] };
+        let panel_actions: &[&'static str] = if self.0.writes() {
+            &[EDIT_ACTION, DELETE_ACTION]
+        } else {
+            &[]
+        };
         let actions: Vec<&'static str> = panel_actions.iter().copied().chain(own).collect();
         for &action in &actions {
             // Links, which work without JavaScript too (#131), drawn as buttons.
@@ -2201,7 +2294,7 @@ where
             Some((act, key.clone().unwrap_or_default()))
         });
         match act {
-            Some(_) if !P::WRITES => Box::pin(ready(Err(Error::new(
+            Some(_) if !self.0.writes() => Box::pin(ready(Err(Error::new(
                 ErrorKind::BadRequest,
                 "the CRUD panel only lists these records",
             )))),
