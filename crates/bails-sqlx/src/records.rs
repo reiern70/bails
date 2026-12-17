@@ -1846,6 +1846,44 @@ where
     /// One query: the values of the column, grouped, counted, with the label of a reference the table
     /// [joins](Table::join) on that column.
     async fn facet(&self, key: &str, filter: &Filters, max: usize, cx: &PageContext<'_>) -> Result<Vec<FacetCount>> {
+        self.counted(key, filter, "", max, cx).await
+    }
+
+    /// The same query, which keeps the values whose text, or the label of their reference, holds `term`, bound as a
+    /// pattern of `LIKE` (`ILIKE` on PostgreSQL), its `%`, `_` and `\\` taken as they are.
+    async fn facet_matching(
+        &self,
+        key: &str,
+        filter: &Filters,
+        term: &str,
+        max: usize,
+        cx: &PageContext<'_>,
+    ) -> Result<Vec<FacetCount>> {
+        self.counted(key, filter, term, max, cx).await
+    }
+}
+
+impl<D, R> SqlCrud<D, R>
+where
+    D: RecordsDialect,
+    D::Database: RecordsSql,
+    R: TableRecord<D::Database> + 'static,
+    R::Id: Key<D::Database>,
+    i64: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+    String: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+    Option<String>: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+    f64: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+    bool: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+{
+    /// The counts of the values of the facet `key` whose text or label holds `term`; all of them for an empty one.
+    async fn counted(
+        &self,
+        key: &str,
+        filter: &Filters,
+        term: &str,
+        max: usize,
+        cx: &PageContext<'_>,
+    ) -> Result<Vec<FacetCount>> {
         let Some(&(_, column, kind)) = self.table.filters.iter().find(|(other, ..)| *other == key) else {
             return Err(Error::new(
                 ErrorKind::BadRequest,
@@ -1872,13 +1910,24 @@ where
             format!("COUNT(*) AS {FACET_COUNT}"),
         ];
         let join = self.table.joins.iter().find(|join| join.column == column);
-        if let Some(join) = join {
-            let Join { table, key, label, .. } = join;
-            selected.push(format!(
-                "(SELECT {JOINED}0.{label} FROM {table} AS {JOINED}0 WHERE {JOINED}0.{key} = {}.{column}) AS \
-                 {FACET_LABEL}",
+        let labelled = join.map(|Join { table, key, label, .. }| {
+            format!(
+                "(SELECT {JOINED}0.{label} FROM {table} AS {JOINED}0 WHERE {JOINED}0.{key} = {}.{column})",
                 self.table.name
-            ));
+            )
+        });
+        if let Some(labelled) = &labelled {
+            selected.push(format!("{labelled} AS {FACET_LABEL}"));
+        }
+        if !term.is_empty() {
+            let pattern = pattern(term);
+            let mut held = vec![D::holds(&value, "?")];
+            values.add(pattern.clone());
+            if let Some(labelled) = &labelled {
+                held.push(D::holds(labelled, "?"));
+                values.add(pattern);
+            }
+            conditions.push(format!("({})", held.join(" OR ")));
         }
         values.add(bigint(u64::try_from(max.min(MAX_FACET_VALUES)).unwrap_or(0)));
         let sql = numbered::<D>(&format!(

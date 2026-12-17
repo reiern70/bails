@@ -56,4 +56,17 @@ pub trait Faceted: DataProvider {
         max: usize,
         cx: &PageContext<'_>,
     ) -> impl Future<Output = Result<Vec<FacetCount>>> + Send;
+
+    /// The values of the column the criterion `key` filters whose text or label holds `term`, regardless of case,
+    /// among the records `filter` keeps, each with how many hold it, ordered and capped as [`facet`](Self::facet)'s:
+    /// what the search box of a facet with many values suggests (#898). `term` is a bound value, never written into a
+    /// query; an empty one matches every value.
+    fn facet_matching(
+        &self,
+        key: &str,
+        filter: &Self::Filter,
+        term: &str,
+        max: usize,
+        cx: &PageContext<'_>,
+    ) -> impl Future<Output = Result<Vec<FacetCount>>> + Send;
 }

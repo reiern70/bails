@@ -386,12 +386,36 @@ where
         max: usize,
         cx: &PageContext<'_>,
     ) -> impl Future<Output = Result<Vec<FacetCount>>> + Send {
+        ready(self.counted(key, filter, "", max, cx))
+    }
+
+    /// The text or label of a value holds `term` when they do once both are lower case.
+    fn facet_matching(
+        &self,
+        key: &str,
+        filter: &F,
+        term: &str,
+        max: usize,
+        cx: &PageContext<'_>,
+    ) -> impl Future<Output = Result<Vec<FacetCount>>> + Send {
+        ready(self.counted(key, filter, term, max, cx))
+    }
+}
+
+impl<R, F> MemoryCrud<R, F>
+where
+    R: Keyed + Clone + Send + Sync + 'static,
+    F: Send + Sync + 'static,
+{
+    /// The counts of the values of the facet `key` whose text or label holds `term`, regardless of case.
+    fn counted(&self, key: &str, filter: &F, term: &str, max: usize, cx: &PageContext<'_>) -> Result<Vec<FacetCount>> {
         let Some((_, value)) = self.inner.facets.iter().find(|(other, _)| other == key) else {
-            return ready(Err(Error::new(
+            return Err(Error::new(
                 ErrorKind::BadRequest,
                 format!("the records have no facet {key:?}"),
-            )));
+            ));
         };
+        let term = term.to_lowercase();
         let store = self.store();
         let mut counts: Vec<FacetCount> = Vec::new();
         for held in &store.held {
@@ -402,6 +426,10 @@ where
             let Some((value, label)) = value(record) else {
                 continue;
             };
+            let holds = |text: &str| text.to_lowercase().contains(&term);
+            if !(holds(&value) || label.as_deref().is_some_and(holds)) {
+                continue;
+            }
             match counts.iter_mut().find(|count| count.value == value) {
                 Some(count) => count.count += 1,
                 None => counts.push(FacetCount { value, label, count: 1 }),
@@ -409,7 +437,7 @@ where
         }
         counts.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.value.cmp(&b.value)));
         counts.truncate(max.min(MAX_FACET_VALUES));
-        ready(Ok(counts))
+        Ok(counts)
     }
 }
 

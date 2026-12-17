@@ -210,9 +210,15 @@ impl<T: CrudProvider<Row = Cast, Filter = Filters>> Ops for Casts<T> {
 
 impl<T: CrudProvider<Row = Price, Filter = Filters> + Faceted> Ops for Prices<T> {
     fn run<'a>(&'a self, op: &'a Op, cx: &'a PageContext<'a>) -> BoxFuture<'a, Result<Value>> {
-        if op.op == "facet" {
+        if op.op == "facet" || op.op == "matching" {
             return Box::pin(async move {
-                let counts = self.0.facet(&op.key, &Filters::from(op.text.as_str()), 10, cx).await?;
+                let counts = if op.op == "facet" {
+                    self.0.facet(&op.key, &Filters::from(op.text.as_str()), 10, cx).await?
+                } else {
+                    self.0
+                        .facet_matching(&op.key, &Filters::default(), &op.text, 10, cx)
+                        .await?
+                };
                 Ok(json!(
                     counts
                         .iter()
@@ -401,6 +407,16 @@ pub async fn check_labels(prices: Arc<dyn Ops>) {
         ok(&mut t, op("facet", "currency", None, "")).await,
         json!([["CHF", "Franc", 1], ["USD", "Dollar", 1], ["XXX", null, 1]])
     );
+    // Those whose value or reference's name holds a term, regardless of case (#898).
+    assert_eq!(
+        ok(&mut t, op("matching", "currency", None, "FRAN")).await,
+        json!([["CHF", "Franc", 1]])
+    );
+    assert_eq!(
+        ok(&mut t, op("matching", "currency", None, "us")).await,
+        json!([["USD", "Dollar", 1]])
+    );
+    assert_eq!(ok(&mut t, op("matching", "currency", None, "%")).await, json!([]));
 }
 
 /// Every statement on the cast matches both its key's columns.

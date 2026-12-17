@@ -293,6 +293,7 @@ antilia-crud-facets-more = Plus
 antilia-crud-facets-less = Moins
 antilia-crud-facets-clear = Tout effacer
 antilia-crud-facets-remove = Retirer
+antilia-crud-facets-search = Rechercher parmi les valeurs
 antilia-crud-facets-pick = Choisir…
 antilia-crud-pick-confirm = Choisir
 antilia-crud-new = Nouveau

@@ -111,6 +111,17 @@ impl<P: Faceted + 'static> Faceted for InRequest<P> {
     async fn facet(&self, key: &str, filter: &P::Filter, max: usize, cx: &PageContext<'_>) -> Result<Vec<FacetCount>> {
         Self::of(cx)?.facet(key, filter, max, cx).await
     }
+
+    async fn facet_matching(
+        &self,
+        key: &str,
+        filter: &P::Filter,
+        term: &str,
+        max: usize,
+        cx: &PageContext<'_>,
+    ) -> Result<Vec<FacetCount>> {
+        Self::of(cx)?.facet_matching(key, filter, term, max, cx).await
+    }
 }
 
 impl<P: GroupedProvider + 'static> GroupedProvider for InRequest<P> {
