@@ -156,7 +156,8 @@
 //! and a notification says so, which the page's [`Notifications`](crate::Notifications) shows. A record changed
 //! since it was read is not overwritten: the dialog stays open and says so. A record gone since closes the dialog
 //! with the warning above. An edited draft whose id is not the one it was read with is refused; a new one may carry the
-//! key the user wrote, in the form's [key fields](Crud::key_fields), which take input only while the record is new. «Delete» asks first, in a dialog of its own; the record is deleted at the version it was
+//! key the user wrote, in the form's [key fields](Crud::key_fields), which take input only while the record is new; a key
+//! another record has keeps the dialog open, with a message on those fields ([`Saved::Taken`]). «Delete» asks first, in a dialog of its own; the record is deleted at the version it was
 //! read at ([`Written`]): one gone since gets the warning above.
 //!
 //! Every [`CrudProvider`] keeps to the records the user may see ([scope](CrudProvider#scope)): the panel shows,
@@ -321,6 +322,7 @@ const SAVED: &str = "antilia-crud-saved";
 const DELETED: &str = "antilia-crud-deleted";
 const CHANGED: &str = "antilia-crud-changed";
 const DELETE_CHANGED: &str = "antilia-crud-delete-changed";
+const TAKEN: &str = "antilia-crud-taken";
 const GONE: &str = "antilia-crud-gone";
 const QUESTION: &str = "antilia-crud-delete-question";
 
@@ -1507,6 +1509,18 @@ where
                 let form = path_below(crud, &[EDIT, EDIT_FORM]);
                 let text = cx.text(CHANGED)?;
                 cx.message_for(form.clone(), Level::Error, text);
+                cx.add(form.as_str());
+                return Ok(());
+            }
+            Saved::Taken => {
+                let form = path_below(crud, &[EDIT, EDIT_FORM]);
+                let text = cx.text(TAKEN)?;
+                if self.key_fields.is_empty() {
+                    cx.message_for(form.clone(), Level::Error, text.clone());
+                }
+                for id in &self.key_fields {
+                    cx.message_for(path_below(&form, &[FIELDS, id]), Level::Error, text.clone());
+                }
                 cx.add(form.as_str());
                 return Ok(());
             }

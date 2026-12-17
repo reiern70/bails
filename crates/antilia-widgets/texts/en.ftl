@@ -377,6 +377,7 @@ antilia-crud-deleted-record = “{ $record }” was deleted.
 # A record changed by someone else since it was read is neither saved nor deleted.
 antilia-crud-changed = Someone else changed this record since you opened it, so it was not saved. Close it and open it again to see their changes.
 antilia-crud-delete-changed = Someone else changed this record since you asked to delete it, so it was not deleted.
+antilia-crud-taken = Another record already has this key, so it was not added.
 # A row that is no longer in the list: deleted since, or a key the list did not show.
 antilia-crud-gone = This record is no longer in the list. The list was loaded again.
 

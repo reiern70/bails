@@ -84,6 +84,7 @@ impl CrudProvider for Codes {
                 };
                 Saved::Updated
             }
+            (Some(_), None) => Saved::Taken,
             _ => Saved::Stale,
         })
     }
@@ -211,5 +212,28 @@ async fn an_edited_record_keeps_its_key_and_its_key_field_is_disabled() {
             name: "Euros".to_owned(),
         }],
         "the record is saved at the key it was read with"
+    );
+}
+
+#[tokio::test]
+async fn a_key_taken_keeps_the_dialog_open_with_a_message_on_the_key_field() {
+    let (mut tester, codes) = book().await;
+    tester.click("codes:toolbar:new").await;
+    tester
+        .form(FORM)
+        .fill("fields:code", "EUR")
+        .fill("fields:name", "Euro again")
+        .submit_with("save")
+        .await;
+    tester.assert_status(StatusCode::OK);
+    tester.assert_attribute(&format!("{FORM}:fields:code"), "aria-invalid", "true");
+    tester.assert_contains("Another record already has this key");
+    assert_eq!(
+        codes.all(),
+        vec![Code {
+            code: "EUR".to_owned(),
+            name: "Euro".to_owned(),
+        }],
+        "the record with the key is kept"
     );
 }
