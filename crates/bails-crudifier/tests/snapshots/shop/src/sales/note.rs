@@ -18,6 +18,11 @@ pub struct Note {
     pub text: Option<String>,
     /// The column "order".
     pub order: Option<i32>,
+    /// The column "reference".
+    pub reference: Option<uuid::Uuid>,
+    /// The column "data".
+    #[serde(with = "crate::json_text")]
+    pub data: Option<serde_json::Value>,
 }
 
 impl Identifiable for Note {
@@ -34,6 +39,8 @@ impl FromRow<'_, PgRow> for Note {
             id: row.try_get("id")?,
             text: row.try_get("Text")?,
             order: row.try_get("order")?,
+            reference: row.try_get("reference")?,
+            data: row.try_get("data")?,
         })
     }
 }
@@ -42,7 +49,9 @@ impl TableRecord<sqlx::Postgres> for Note {
     fn bind<'q>(&'q self, values: &mut Values<'q, sqlx::Postgres>) {
         values
             .add(&self.text)
-            .add(self.order);
+            .add(self.order)
+            .add(self.reference)
+            .add(&self.data);
     }
 }
 
@@ -54,11 +63,12 @@ pub fn records(pool: PgPool) -> Records {
     let table = Table::new("\"Note\"")
         .key("id")
         .without_version()
-        .columns(["\"Text\"", "\"order\""])
+        .columns(["\"Text\"", "\"order\"", "reference", "data"])
         .searched(["\"Text\""])
         .sort("id", "id")
         .sort("text", "\"Text\"")
         .sort("order", "\"order\"")
+        .sort("reference", "reference")
         .filter("id", "id", Filtered::Number)
         .filter("text", "\"Text\"", Filtered::Text)
         .filter("order", "\"order\"", Filtered::Number);
@@ -128,10 +138,19 @@ impl DataPage for Page {
                         .sortable("order")
                         .hideable()
                         .movable(),
+                    reference: Column::new(fields!(Note: reference))
+                        .sortable("reference")
+                        .hideable()
+                        .movable(),
+                    data: Column::new(fields!(Note: data))
+                        .hideable()
+                        .movable(),
                 }),
                 form: Container::new(view::crud::Form {
                     text: bails::TextField::new(lens!(Note => text)).required(),
                     order: bails::TextField::new(lens!(Note => order)),
+                    reference: bails::TextField::new(lens!(Note => reference)),
+                    data: bails::TextArea::new(lens!(Note => data)),
                 }),
             })
             .describe(|record: &Note| record.text.clone().unwrap_or_default()),

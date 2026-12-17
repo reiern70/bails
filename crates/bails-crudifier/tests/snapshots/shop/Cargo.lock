@@ -206,6 +206,7 @@ dependencies = [
  "tracing",
  "unic-langid",
  "url",
+ "uuid",
 ]
 
 [[package]]

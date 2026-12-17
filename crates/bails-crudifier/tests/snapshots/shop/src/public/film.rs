@@ -200,7 +200,7 @@ impl DataPage for Page {
                     description: bails::TextField::new(lens!(Film => description)),
                     release_year: bails::TextField::new(lens!(Film => release_year)),
                     language_id: bails::TextField::new(lens!(Film => language_id)).required(),
-                    rental_rate: bails::TextField::new(lens!(Film => rental_rate)).localized(),
+                    rental_rate: bails::TextField::new(lens!(Film => rental_rate)).localized().required(),
                     length: bails::TextField::new(lens!(Film => length)),
                     rating: antilia_widgets::Dropdown::new(lens!(Film => rating), |_: &Film| crate::public::MpaaRating::choices())
                         .renderer((crate::public::MpaaRating::choice_name, crate::public::MpaaRating::choice_name)),

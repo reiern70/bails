@@ -8,9 +8,10 @@ use crate::format::input;
 /// A type a field can hold: read from the text the browser sends, and written back as the text the field shows.
 ///
 /// Bails converts `String`, the integer types, `f32` and `f64`, `rust_decimal::Decimal` (feature `decimal`),
-/// `chrono`'s `NaiveDate`, `NaiveTime` and `NaiveDateTime` (feature `chrono`), and an `Option` of any of them. The
-/// texts are those of HTML's inputs, whatever the page's language: `1234.5`, `2026-12-31`, `14:30`,
-/// `2026-12-31T14:30`. An application implements it for its own types, such as a phone number.
+/// `chrono`'s `NaiveDate`, `NaiveTime`, `NaiveDateTime` and `DateTime<Utc>` (feature `chrono`), `uuid::Uuid` (feature
+/// `uuid`), `serde_json::Value` (feature `json`), and an `Option` of any of them. The texts are those of HTML's
+/// inputs, whatever the page's language: `1234.5`, `2026-12-31`, `14:30`, `2026-12-31T14:30`; a moment's is RFC
+/// 3339's, `2026-12-31T14:30:00Z`. An application implements it for its own types, such as a phone number.
 ///
 /// A [localized](crate::TextField::localized) field reads and writes the text as people type it in the request's
 /// locale (#244), with [`from_text`](Self::from_text) and [`to_text`](Self::to_text): `1234,5` in Spain,
@@ -332,10 +333,56 @@ impl Convert for chrono::NaiveDateTime {
     }
 }
 
+/// A moment, `2026-12-31T14:30:00Z`, as RFC 3339 writes it, with its offset from UTC: `not-a-date-time` when it is
+/// none. It shows in UTC, without a fraction of a second when it has none.
+#[cfg(feature = "chrono")]
+impl Convert for chrono::DateTime<chrono::Utc> {
+    fn from_input(input: &str) -> Result<Self, ValidationError> {
+        chrono::DateTime::parse_from_rfc3339(input)
+            .map(|moment| moment.with_timezone(&chrono::Utc))
+            .map_err(|_| ValidationError::new("not-a-date-time").with("example", "2026-12-31T14:30:00Z"))
+    }
+
+    fn to_input(&self) -> String {
+        self.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
+    }
+}
+
 /// The error of a date and time that is none, as `<input type="datetime-local">` sends one.
 #[cfg(feature = "chrono")]
 fn not_a_date_time() -> ValidationError {
     ValidationError::new("not-a-date-time").with("example", "2026-12-31T14:30")
+}
+
+/// A UUID, `67e55044-10b1-426f-9247-bb680e5fe0c8`, with hyphens or without, in braces or as a URN: `not-a-uuid` when
+/// it is none. It shows hyphenated, in lower case.
+#[cfg(feature = "uuid")]
+impl Convert for uuid::Uuid {
+    fn from_input(input: &str) -> Result<Self, ValidationError> {
+        uuid::Uuid::try_parse(input)
+            .map_err(|_| ValidationError::new("not-a-uuid").with("example", "67e55044-10b1-426f-9247-bb680e5fe0c8"))
+    }
+
+    fn to_input(&self) -> String {
+        self.hyphenated().to_string()
+    }
+}
+
+/// A JSON document, `{"a": 1}`: `not-json` when it is none, with the `$line` and `$column` where it stops being JSON.
+/// It shows indented, a member or an element on a line.
+#[cfg(feature = "json")]
+impl Convert for serde_json::Value {
+    fn from_input(input: &str) -> Result<Self, ValidationError> {
+        serde_json::from_str(input).map_err(|error| {
+            ValidationError::new("not-json")
+                .with("line", error.line().to_string())
+                .with("column", error.column().to_string())
+        })
+    }
+
+    fn to_input(&self) -> String {
+        serde_json::to_string_pretty(self).unwrap_or_default()
+    }
 }
 
 #[cfg(test)]
@@ -725,5 +772,50 @@ mod tests {
                 ("not-a-date-time".into(), Some("31.12.2026 14:30".into()))
             );
         }
+    }
+
+    #[cfg(feature = "chrono")]
+    #[test]
+    fn moments_are_those_of_rfc_3339_in_utc() {
+        use chrono::{DateTime, Utc};
+
+        let moment = DateTime::<Utc>::from_input("2026-12-31T15:30:00+01:00").unwrap();
+        assert_eq!(moment.to_input(), "2026-12-31T14:30:00Z");
+        assert_eq!(DateTime::<Utc>::from_input(&moment.to_input()), Ok(moment));
+        assert_eq!(
+            DateTime::<Utc>::from_input("2026-12-31T14:30:00.25Z")
+                .unwrap()
+                .to_input(),
+            "2026-12-31T14:30:00.250Z"
+        );
+        assert_eq!(key::<DateTime<Utc>>("2026-12-31T14:30"), "not-a-date-time");
+        assert_eq!(Option::<DateTime<Utc>>::empty(), Some(None));
+    }
+
+    #[cfg(feature = "uuid")]
+    #[test]
+    fn uuids_show_hyphenated_in_lower_case() {
+        let id = uuid::Uuid::from_input("67E5504410B1426F9247BB680E5FE0C8").unwrap();
+        assert_eq!(id.to_input(), "67e55044-10b1-426f-9247-bb680e5fe0c8");
+        assert_eq!(uuid::Uuid::from_input(&id.to_input()), Ok(id));
+        assert_eq!(key::<uuid::Uuid>("67e55044-10b1-426f-9247"), "not-a-uuid");
+    }
+
+    #[cfg(feature = "json")]
+    #[test]
+    fn json_must_parse_and_shows_indented() {
+        let value = serde_json::Value::from_input(r#"{"a":[1,true]}"#).unwrap();
+        assert_eq!(value.to_input(), "{\n  \"a\": [\n    1,\n    true\n  ]\n}");
+        assert_eq!(serde_json::Value::from_input(&value.to_input()), Ok(value));
+
+        let error = serde_json::Value::from_input("{\n  \"a\": }").unwrap_err();
+        assert_eq!(
+            (error.key(), error.args().clone()),
+            (
+                Some("not-json"),
+                crate::Args::new().with("line", "2").with("column", "8")
+            )
+        );
+        assert_eq!(serde_json::Value::empty(), None);
     }
 }

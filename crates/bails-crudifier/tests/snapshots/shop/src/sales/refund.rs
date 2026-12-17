@@ -41,6 +41,7 @@ impl FromRow<'_, PgRow> for Refund {
 impl TableRecord<sqlx::Postgres> for Refund {
     fn bind<'q>(&'q self, values: &mut Values<'q, sqlx::Postgres>) {
         values
+            .add(self.payment_paid_at)
             .add(self.payment_id);
     }
 }
@@ -53,7 +54,7 @@ pub fn records(pool: PgPool) -> Records {
     let table = Table::new("refund")
         .key("refund_id")
         .without_version()
-        .columns(["payment_id"])
+        .columns(["payment_paid_at", "payment_id"])
         .searched([])
         .sort("refund_id", "refund_id")
         .sort("payment_paid_at", "payment_paid_at")
@@ -129,6 +130,7 @@ impl DataPage for Page {
                         .movable(),
                 }),
                 form: Container::new(view::crud::Form {
+                    payment_paid_at: antilia_widgets::ZonedDatePicker::new(lens!(Refund => payment_paid_at), |_: &Refund| chrono::Utc).required(),
                     payment_id: bails::TextField::new(lens!(Refund => payment_id)).required(),
                 }),
             })

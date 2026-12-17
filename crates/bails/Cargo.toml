@@ -56,14 +56,15 @@ tower-service.workspace = true
 tracing.workspace = true
 unic-langid.workspace = true
 url.workspace = true
+uuid = { workspace = true, optional = true }
 
 # Cloudflare Workers and other wasm32-unknown-unknown hosts take their random bytes from Web Crypto (#752).
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 getrandom = { workspace = true, features = ["wasm_js"] }
 
 [features]
-default = ["chrono", "decimal", "formats", "regex"]
-# Form fields of dates and times: `chrono::NaiveDate`, `NaiveTime` and `NaiveDateTime` (#9).
+default = ["chrono", "decimal", "formats", "json", "regex", "uuid"]
+# Form fields of dates and times: `chrono::NaiveDate`, `NaiveTime`, `NaiveDateTime` (#9) and `DateTime<Utc>` (#909).
 chrono = ["dep:chrono"]
 # Form fields of decimal amounts: `rust_decimal::Decimal` (#9).
 decimal = ["dep:rust_decimal"]
@@ -78,12 +79,16 @@ formats = [
     "dep:icu_locale_core",
     "dep:icu_provider",
 ]
+# Form fields of JSON documents: `serde_json::Value` (#909).
+json = []
 # The `Pattern` validator of form fields, with a regular expression (#9).
 regex = ["dep:regex"]
 # Every template of the build that does not say otherwise strips its comments, as `#[template("…", comments = "strip")]`
 # does (#322); a template keeps them with `comments = "keep"`. Features add up across the crates a build holds: any of
 # them that turns this on strips the comments of every template, those of the crates it depends on too.
 strip-comments = ["bails-macros/strip-comments"]
+# Form fields of UUIDs: `uuid::Uuid` (#909).
+uuid = ["dep:uuid"]
 
 [dev-dependencies]
 bails-test.workspace = true
