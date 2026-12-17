@@ -102,25 +102,65 @@ impl DataPage for ShopPage {
     }
 
     fn build(_page: &View) -> Box<dyn Component<View>> {
-        Box::new(FacetsView {
-            items: Crud::new(ITEMS, InState(lens!(Shop => items)), |page: &View| page.data())
-                .facet(Facet::values("kind", "kind").labels([("tool", "Tools"), ("home", "Home")]))
-                .facet(Facet::yes_no("active", "active"))
-                .facet(Facet::values("maker", "maker").shown(1))
-                .filter(ColumnFilter::text("name", "name"))
-                .with_children(facets_view::Items {
-                    columns: Columns::new(facets_view::items::Columns {
-                        name: Column::new(fields!(Item: name)),
-                    }),
-                    form: Container::new(facets_view::items::Form {
-                        name: TextField::new(lens!(Item => name)).required(),
-                    }),
+        panel([
+            Facet::values("kind", "kind").labels([("tool", "Tools"), ("home", "Home")]),
+            Facet::yes_no("active", "active"),
+            Facet::values("maker", "maker").shown(1),
+        ])
+    }
+}
+
+/// The panel of the items, with `facets`.
+fn panel(facets: impl IntoIterator<Item = Facet>) -> Box<dyn Component<View>> {
+    let mut items = Crud::new(ITEMS, InState(lens!(Shop => items)), |page: &View| page.data());
+    for facet in facets {
+        items = items.facet(facet);
+    }
+    Box::new(FacetsView {
+        items: items
+            .filter(ColumnFilter::text("name", "name"))
+            .with_children(facets_view::Items {
+                columns: Columns::new(facets_view::items::Columns {
+                    name: Column::new(fields!(Item: name)),
                 }),
-        })
+                form: Container::new(facets_view::items::Form {
+                    name: TextField::new(lens!(Item => name)).required(),
+                }),
+            }),
+    })
+}
+
+/// The shop as on a large table (#900): its kinds counted among the first records, its makers' group collapsed.
+struct LargeShopPage;
+
+impl DataPage for LargeShopPage {
+    type Params = ();
+    type State = Shop;
+    type Data = TableData<Item>;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shop> {
+        Ok(Shop::default())
+    }
+
+    async fn load(shop: &Shop, cx: &PageContext<'_>) -> Result<TableData<Item>> {
+        shop.items.rows(&ITEMS, 10, cx).await
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        panel([
+            Facet::values("kind", "kind")
+                .labels([("tool", "Tools"), ("home", "Home")])
+                .rows(2),
+            Facet::values("maker", "maker").collapsed(),
+        ])
     }
 }
 
 async fn shop() -> Tester {
+    started::<ShopPage>().await
+}
+
+async fn started<P: DataPage<Params = ()>>() -> Tester {
     let texts = Texts::builder()
         .add("en", "name = Name\nkind = Kind\nactive = Active\nmaker = Maker")
         .widget_texts(&["en"])
@@ -129,12 +169,13 @@ async fn shop() -> Tester {
         .expect("the texts read");
     let app = App::builder()
         .mount::<ShopPage>("/shop")
+        .mount::<LargeShopPage>("/large")
         .texts(texts)
         .widgets()
         .mode(Mode::Development)
         .build();
     let mut tester = Tester::new(app).with_extension(items());
-    tester.start::<ShopPage>(()).await;
+    tester.start::<P>(()).await;
     tester.assert_status(StatusCode::OK);
     tester
 }
@@ -543,4 +584,53 @@ async fn the_search_box_refuses_a_value_no_record_holds() {
             .await;
         tester.assert_status(StatusCode::BAD_REQUEST);
     }
+}
+
+#[tokio::test]
+async fn a_large_table_counts_the_first_records_at_least() {
+    let tester = started::<LargeShopPage>().await;
+    assert_eq!(
+        counts(&tester, "kind"),
+        pairs(&[("Tools", "2+"), ("Home", "1+")]),
+        "the first two records, and one more"
+    );
+}
+
+#[tokio::test]
+async fn a_collapsed_group_counts_once_opened() {
+    let mut tester = started::<LargeShopPage>().await;
+    let group = "items:facets:form:groups:maker";
+    tester.assert_no_attribute(group, "open");
+    tester.assert_attribute(group, "data-antilia-expanded", "false");
+    assert_eq!(counts(&tester, "maker"), pairs(&[]), "nothing counted while closed");
+
+    tester.fire_with(group, "toggle", &[("open", "true")]).await;
+    tester.assert_updated(group);
+    assert_eq!(counts(&tester, "maker"), pairs(&[("Acme", "3"), ("Globex", "2")]));
+    tester.reload().await;
+    tester.assert_attribute(group, "open", "open");
+    assert_eq!(
+        counts(&tester, "maker"),
+        pairs(&[("Acme", "3"), ("Globex", "2")]),
+        "kept in the panel"
+    );
+
+    tester.fire_with(group, "toggle", &[("open", "false")]).await;
+    tester.reload().await;
+    tester.assert_no_attribute(group, "open");
+    assert_eq!(counts(&tester, "maker"), pairs(&[]));
+}
+
+#[tokio::test]
+async fn a_value_chosen_in_a_closed_group_keeps_its_label() {
+    let mut tester = started::<LargeShopPage>().await;
+    tester
+        .fire_with(
+            "items:facets:form:groups:maker:values",
+            "input",
+            &[("groups:maker:values", "2")],
+        )
+        .await;
+    assert_eq!(names(&tester), ["Bucket", "Doormat"]);
+    tester.assert_text("items:chips:chip:0:text", "Globex");
 }

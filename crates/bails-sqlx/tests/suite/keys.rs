@@ -7,6 +7,7 @@
 use std::marker::PhantomData;
 use std::sync::Arc;
 
+use bails::data::facet::FACET_ROWS;
 use bails::data::{CrudProvider, Faceted, Filters, Identifiable, Query, Saved, Sort, Written};
 use bails::{Answer, App, BoxFuture, Error, ErrorKind, Mode, PageContext, Resource, ResourceContext, Result};
 use bails_sqlx::records::CompositeKey;
@@ -213,10 +214,12 @@ impl<T: CrudProvider<Row = Price, Filter = Filters> + Faceted> Ops for Prices<T>
         if op.op == "facet" || op.op == "matching" {
             return Box::pin(async move {
                 let counts = if op.op == "facet" {
-                    self.0.facet(&op.key, &Filters::from(op.text.as_str()), 10, cx).await?
+                    self.0
+                        .facet(&op.key, &Filters::from(op.text.as_str()), 10, FACET_ROWS, cx)
+                        .await?
                 } else {
                     self.0
-                        .facet_matching(&op.key, &Filters::default(), &op.text, 10, cx)
+                        .facet_matching(&op.key, &Filters::default(), &op.text, 10, FACET_ROWS, cx)
                         .await?
                 };
                 Ok(json!(

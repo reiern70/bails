@@ -108,8 +108,15 @@ impl<P: DataProvider + 'static> DataProvider for InRequest<P> {
 }
 
 impl<P: Faceted + 'static> Faceted for InRequest<P> {
-    async fn facet(&self, key: &str, filter: &P::Filter, max: usize, cx: &PageContext<'_>) -> Result<Vec<FacetCount>> {
-        Self::of(cx)?.facet(key, filter, max, cx).await
+    async fn facet(
+        &self,
+        key: &str,
+        filter: &P::Filter,
+        max: usize,
+        rows: usize,
+        cx: &PageContext<'_>,
+    ) -> Result<Vec<FacetCount>> {
+        Self::of(cx)?.facet(key, filter, max, rows, cx).await
     }
 
     async fn facet_matching(
@@ -118,9 +125,10 @@ impl<P: Faceted + 'static> Faceted for InRequest<P> {
         filter: &P::Filter,
         term: &str,
         max: usize,
+        rows: usize,
         cx: &PageContext<'_>,
     ) -> Result<Vec<FacetCount>> {
-        Self::of(cx)?.facet_matching(key, filter, term, max, cx).await
+        Self::of(cx)?.facet_matching(key, filter, term, max, rows, cx).await
     }
 }
 

@@ -190,9 +190,10 @@ impl<P: Faceted> Faceted for ReadOnly<P> {
         key: &str,
         filter: &P::Filter,
         max: usize,
+        rows: usize,
         cx: &PageContext<'_>,
     ) -> impl Future<Output = Result<Vec<FacetCount>>> + Send {
-        self.0.facet(key, filter, max, cx)
+        self.0.facet(key, filter, max, rows, cx)
     }
 
     fn facet_matching(
@@ -201,9 +202,10 @@ impl<P: Faceted> Faceted for ReadOnly<P> {
         filter: &P::Filter,
         term: &str,
         max: usize,
+        rows: usize,
         cx: &PageContext<'_>,
     ) -> impl Future<Output = Result<Vec<FacetCount>>> + Send {
-        self.0.facet_matching(key, filter, term, max, cx)
+        self.0.facet_matching(key, filter, term, max, rows, cx)
     }
 }
 
