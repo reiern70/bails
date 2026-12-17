@@ -113,17 +113,43 @@ fn link_of(tester: &Tester, action: &str, key: Option<&str>) -> String {
         .replace("&amp;", "&")
 }
 
-/// The texts of the notifications the last answer shows, with their kinds.
+/// The notifications the server writes in the stack of the render (#278): those of the Ajax answer's update of the
+/// notifications, or of the page.
 fn notified(tester: &Tester) -> Vec<(String, String)> {
-    tester
-        .calls()
-        .into_iter()
-        .filter(|call| call.name == "antilia.notifications.show")
-        .map(|call| {
-            let notification = &call.args[0];
+    // The stack of the render, in the Ajax answer's update of it, or in the page.
+    let incoming = "bails:path=\"notifications:dismiss:incoming\"";
+    let html = match tester
+        .ajax_answer()
+        .filter(|answer| answer.redirect.is_none() && !answer.reload)
+    {
+        Some(answer) => answer
+            .updates
+            .iter()
+            .find_map(|update| update.html.split_once(incoming).map(|(_, rest)| rest.to_owned()))
+            .unwrap_or_default(),
+        None => tester
+            .element("notifications:dismiss:incoming")
+            .map(|element| element.html().to_owned())
+            .unwrap_or_default(),
+    };
+    let html = html.split("<template").next().unwrap_or_default();
+    let between = |text: &str, start: &str, end: &str| {
+        text.split_once(start)
+            .and_then(|(_, rest)| rest.split_once(end))
+            .map_or(String::new(), |(inside, _)| inside.to_owned())
+    };
+    html.split("<div class=\"antilia-notification ")
+        .skip(1)
+        .map(|notification| {
+            let kind = between(notification, "data-type=\"", "\"");
+            let body = between(notification, "class=\"antilia-notification-body\">", "</div>");
             (
-                notification["type"].as_str().unwrap_or_default().to_owned(),
-                notification["body"].as_str().unwrap_or_default().to_owned(),
+                kind,
+                body.replace("&lt;", "<")
+                    .replace("&gt;", ">")
+                    .replace("&quot;", "\"")
+                    .replace("&#39;", "'")
+                    .replace("&amp;", "&"),
             )
         })
         .collect()
@@ -737,7 +763,11 @@ async fn without_javascript_the_links_of_the_rows_edit_and_delete_and_the_dialog
     assert!(!is_open(&tester, "tabs:products:crud:edit"));
     tester.assert_feedback("tabs:products:crud:messages", &["“Garden hose” was saved."]);
     assert_eq!(stored(&pool, 2).await.unwrap().0.price, price(2999));
-    assert!(notified(&tester).is_empty(), "notifications need the client");
+    assert_eq!(
+        notified(&tester),
+        [("success".to_owned(), "“Garden hose” was saved.".to_owned())],
+        "the page's notifications show the panel's message, as its feedback"
+    );
 
     tester.get(&link(&tester, DELETE_ACTION, "3")).await;
     assert!(is_open(&tester, "tabs:products:crud:delete"));

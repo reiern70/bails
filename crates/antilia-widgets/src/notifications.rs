@@ -11,14 +11,14 @@
 //!   page renders, and when an Ajax answer updates the component, which leaves those shown already where they are.
 //!   They show without JavaScript too.
 //! - A handler sends one with [`NotifyExt::notify`], `cx.notify(Level::Success, "Saved.")`, which follows the browser
-//!   to the next page it shows (`EventContext::call_on_next_page`): the Ajax answer that keeps the page shows it, and
-//!   so does the page the browser loads, after a redirect to another page or a post/redirect/get, kept in the session
-//!   until then. It needs the client: the browser shows it from the component's templates. Rendering those on the
-//!   server too, without JavaScript, waits for messages that follow the browser (#278).
+//!   to the next page it shows (`EventContext::leave_for_next_page`, #278): kept in the session until the server
+//!   writes it in the render of a [`Notifications`], in the Ajax answer that keeps the page, which renders the
+//!   component again, or in the page the browser loads, after a redirect to another page or a post/redirect/get. It
+//!   shows without JavaScript too.
 //! - A push (#13) whose handler calls `cx.notify` shows one in the pages it reaches.
 //! - A handler sends one whose text is markup the application vouches for with [`Notification::markup`] (#405): the
 //!   server writes it, in the Ajax answer alone, which keeps the page and renders the page's notifications again; a
-//!   redirect, or the page's next version, does not show it (#278).
+//!   redirect, or the page's next version, does not show it: the session keeps no markup.
 //! - A handler sends one to the [`Notifications`] at a path with [`NotifyExt::notify_in`], which the server writes as
 //!   one of markup; and a [`Notifications`] writes those of the state in each of its renders with
 //!   [`showing`](Notifications::showing), as the preview of a theme does (#478).
@@ -36,7 +36,7 @@
 //! Widgets' `@antilia/rendered`, `modules/notifications.js` with Bails' adapter, moves the new notifications into the
 //! first stack, closes each after its time, when its button or Escape closes it, or when the stack has too many, waits
 //! while the pointer is over a notification or the focus is in it, moves the focus on from one that goes, and shows
-//! those of `cx.notify` from the templates, with their texts set as text. It writes no markup of its own and runs under
+//! those a call of the page sends from the templates, with their texts set as text. It writes no markup of its own and runs under
 //! the page's Content Security Policy (#183).
 //!
 //! Without JavaScript, the page shows the notifications of the render, and their buttons post the form: the page's
@@ -265,18 +265,10 @@ impl NotifyExt for EventContext<'_> {
     }
 
     fn notify_with(&mut self, notification: Notification) {
-        if let Body::Text(body) = &notification.body
-            && notification.closable
-        {
-            let call = Call {
-                kind: notification.kind.as_deref().unwrap_or(notification.level.name()),
-                title: notification.title.as_deref(),
-                body,
-                timeout: notification.timeout,
-                position: notification.position.map(Position::name),
-            };
-            let call = serde_json::to_value(call).expect("a notification is JSON");
-            self.call_on_next_page(SHOW, vec![call]);
+        if let Body::Text(_) = &notification.body {
+            let left = Left::of(notification, None);
+            self.leave_for_next_page(NEXT, serde_json::to_value(left).expect("a notification is JSON"));
+            self.announce(Kept);
         } else {
             let left = Left::of(notification, None);
             self.leave_for_answer(LEFT, serde_json::to_value(left).expect("a notification is JSON"));
@@ -297,23 +289,8 @@ impl NotifyExt for EventContext<'_> {
     }
 }
 
-/// A notification as a call sends it to the module.
-#[derive(Serialize)]
-struct Call<'a> {
-    /// The name of its level or its kind.
-    #[serde(rename = "type")]
-    kind: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    title: Option<&'a str>,
-    body: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    timeout: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    position: Option<&'static str>,
-}
-
-/// A notification the server writes, of markup or one the user cannot close, as a handler leaves it for the Ajax
-/// answer's render.
+/// A notification the server writes, as a handler leaves it for the Ajax answer's render, or of text for the next page
+/// the browser shows (#278).
 #[derive(Serialize, Deserialize)]
 struct Left {
     level: Level,
@@ -384,12 +361,16 @@ enum LeftBody {
     Markup(String),
 }
 
+/// What a handler announces when it keeps a notification for the next page: the page's notifications hear it and render
+/// again in the Ajax answer, when it keeps the page.
+struct Kept;
+
+/// The key the notifications kept for the next page the browser shows are left under (#278).
+const NEXT: &str = "antilia-notifications";
+
 /// What a handler announces when it leaves a notification of markup: the page's notifications hear it and render again
 /// in the Ajax answer.
 struct Sent;
-
-/// The function of the widgets' module that shows a notification a call sends.
-pub(crate) const SHOW: &str = "antilia.notifications.show";
 
 /// The function of the widgets' module that closes every notification shown.
 const CLOSE_ALL: &str = "antilia.notifications.close-all";
@@ -960,6 +941,15 @@ impl<S> Notifications<S> {
         for left in left {
             shown.push(self.shown(cx, texts, left.into_notification()));
         }
+        // Those kept for the next page (#278), text alone: markup never comes from the session.
+        let kept = cx
+            .left_for_next_page(NEXT)
+            .into_iter()
+            .filter_map(|left| serde_json::from_value::<Left>(left).ok())
+            .filter(|left| matches!(left.body, LeftBody::Text(_)));
+        for left in kept {
+            shown.push(self.shown(cx, texts, left.into_notification()));
+        }
         Ok(shown)
     }
 
@@ -1119,6 +1109,12 @@ impl<S: Send + Sync + 'static> Component<S> for Notifications<S> {
             cx.add(cx.path().clone());
             Ok(())
         });
+        announcement.hear(|_: &Kept, _: &mut S, cx: &mut EventContext<'_>| {
+            if cx.keeps_page() {
+                cx.add(cx.path().clone());
+            }
+            Ok(())
+        });
     }
 
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
@@ -1200,26 +1196,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_notification_is_written_as_the_module_reads_it() {
-        let call = |kind, title, body, timeout, position| {
-            serde_json::to_string(&Call {
-                kind,
-                title,
-                body,
-                timeout,
-                position,
-            })
-            .unwrap()
-        };
-        assert_eq!(
-            call("success", None, "Saved <b>.", None, None),
-            r#"{"type":"success","body":"Saved <b>."}"#
-        );
-        assert_eq!(
-            call("note", Some("Oops"), "No.", Some(2000), Some("middle-left")),
-            r#"{"type":"note","title":"Oops","body":"No.","timeout":2000,"position":"middle-left"}"#
-        );
-
+    fn a_notification_is_built_as_its_methods_say() {
         let failed = Notification::new(Level::Error, "No.")
             .title("Oops")
             .timeout(Duration::from_secs(2))

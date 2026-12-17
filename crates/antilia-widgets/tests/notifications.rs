@@ -19,7 +19,7 @@ use bails::{App, Button, Component, Form, Link, Mode, Page, PageContext, Result,
 use bails_test::Tester;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 #[template("templates/notices.html")]
 struct NoticesView;
@@ -128,6 +128,8 @@ impl Page for NoticesPage {
                 cx.info("Hello <b>you</b>.");
                 let html = TrustedHtml::trust("Mind the stairs.");
                 cx.notify_with(Notification::markup(Level::Warning, html).position(Position::MiddleLeft));
+            }),
+            there: Link::new(|_: &mut Notices, cx| {
                 cx.notify_with(Notification::new(Level::Success, "There.").position(Position::BottomLeft));
             }),
             close: Link::new(|_: &mut Notices, cx| {
@@ -526,15 +528,17 @@ async fn the_texts_are_in_the_page_language() {
 }
 
 #[tokio::test]
-async fn a_handler_s_notification_is_a_call_of_the_widgets_module_with_its_texts_as_data() {
+async fn a_handler_s_notification_is_written_by_the_server_with_its_texts_escaped() {
     let mut tester = notices(Setup::default()).await;
     tester.click("notify").await;
+    assert_eq!(shown(&tester), Vec::<Value>::new(), "no call shows it (#278)");
     assert_eq!(
-        shown(&tester),
-        [json!({"type": "error", "body": "No <b>way</b>."})],
-        "the module sets it as text"
+        written(&incoming(&tester, "notifications")),
+        [("error".to_owned(), "No &lt;b&gt;way&lt;/b&gt;.".to_owned())]
     );
-    assert!(written(&incoming(&tester, "notifications")).is_empty());
+
+    tester.reload().await;
+    assert!(written(&incoming(&tester, "notifications")).is_empty(), "once");
 }
 
 #[tokio::test]
@@ -564,7 +568,10 @@ async fn a_kind_of_the_application_s_own_has_a_template_with_its_class_icon_and_
     );
 
     tester.click("noted").await;
-    assert_eq!(shown(&tester), [json!({"type": "note", "body": "Mind <b>it</b>."})]);
+    assert_eq!(
+        written(&incoming(&tester, "notifications")),
+        [("note".to_owned(), "Mind &lt;b&gt;it&lt;/b&gt;.".to_owned())]
+    );
 }
 
 #[tokio::test]
@@ -637,7 +644,10 @@ async fn closing_them_all_is_a_call_before_the_answer_s_updates_and_its_own_noti
         prepended,
         [("antilia.notifications.close-all".to_owned(), Vec::<Value>::new())]
     );
-    assert_eq!(shown(&tester), [json!({"type": "info", "body": "After."})]);
+    assert_eq!(
+        written(&incoming(&tester, "notifications")),
+        [("info".to_owned(), "After.".to_owned())]
+    );
 }
 
 #[tokio::test]
@@ -834,12 +844,15 @@ const WRITTEN: [(&str, &str, Setup, Option<&str>); 4] = [
 async fn a_notification_of_a_place_of_its_own_says_it_in_its_call_or_where_the_server_writes_it() {
     let mut tester = notices(Setup::default()).await;
     let live = live_version(&tester, "notifications");
-    tester.click("placed").await;
-
-    assert_eq!(
-        shown(&tester),
-        [json!({"type": "success", "body": "There.", "position": "bottom-left"})]
+    tester.click("there").await;
+    let there = incoming(&tester, "notifications");
+    assert_eq!(written(&there), [("success".to_owned(), "There.".to_owned())]);
+    assert!(
+        there.contains("data-type=\"success\" data-timeout=\"5000\" data-position=\"bottom-left\">"),
+        "{there}"
     );
+
+    tester.click("placed").await;
     let written_now = incoming(&tester, "notifications");
     assert_eq!(
         written(&written_now),
@@ -874,18 +887,19 @@ async fn a_notification_the_user_cannot_close_is_written_by_the_server_without_a
 
     let answer = tester.ajax_answer().expect("an Ajax answer");
     assert!(answer.redirect.is_none() && !answer.reload);
-    assert_eq!(shown(&tester), [json!({"type": "info", "body": "Closable."})]);
     let written_now = incoming(&tester, "notifications");
     assert_eq!(
         written(&written_now),
         [
-            ("bare".to_owned(), "<i>Bare</i>".to_owned()),
+            ("info".to_owned(), "Closable.".to_owned()),
             ("warning".to_owned(), "Wait &lt;b&gt;here&lt;/b&gt;.".to_owned()),
+            ("bare".to_owned(), "<i>Bare</i>".to_owned()),
         ],
         "{written_now}"
     );
+    let unclosable = &written_now[written_now.find("Closable.").expect("the closable one")..];
     assert!(
-        !written_now.contains("<button") && written_now.matches("<svg").count() == 1,
+        !unclosable.contains("<button") && unclosable.matches("<svg").count() == 1,
         "{written_now}"
     );
     let contract = markup_contract::contract("notifications");

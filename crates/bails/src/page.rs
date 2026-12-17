@@ -777,6 +777,24 @@ impl<'r> PageContext<'r> {
         self.session.borrow().ok().and_then(|session| session.style().cloned())
     }
 
+    /// The values kept under `key` for the next page the browser shows (#278), which the request shows, so they are
+    /// not kept past it; none while a handler holds the session's guard.
+    pub(crate) fn show_next_page(&self, key: &str) -> Vec<serde_json::Value> {
+        self.session
+            .borrow()
+            .map(|mut session| session.show_next_page(key))
+            .unwrap_or_default()
+    }
+
+    /// The values kept under `key` for the next page the browser shows (#278), which stay kept; none while a handler
+    /// holds the session's guard.
+    pub(crate) fn peek_next_page(&self, key: &str) -> Vec<serde_json::Value> {
+        self.session
+            .borrow()
+            .map(|session| session.peek_next_page(key))
+            .unwrap_or_default()
+    }
+
     /// How the server slows the session down (#419); none while a handler holds the session's guard.
     pub fn slowdown(&self) -> crate::slowdown::Slowdown {
         self.session
