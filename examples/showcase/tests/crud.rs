@@ -228,6 +228,56 @@ async fn the_filters_keep_the_products_of_a_category_added_between_two_days() {
     assert_eq!(keys(&tester), (1..=10).collect::<Vec<_>>());
 }
 
+/// The titles of the bars or points of the products' chart, `label: value`, in their order.
+fn drawn(tester: &Tester) -> Vec<String> {
+    let Some((_, chart)) = tester.html().split_once("antilia-chart-svg") else {
+        return Vec::new();
+    };
+    chart
+        .split("<title>")
+        .skip(1)
+        .filter_map(|rest| rest.split_once("</title>").map(|(title, _)| title.to_owned()))
+        .collect()
+}
+
+#[tokio::test]
+async fn the_chart_counts_the_products_by_category_and_sums_their_prices_by_month() {
+    let (mut tester, _pool) = shop().await;
+
+    tester.click("tabs:products:crud:views:chart").await;
+    let count = |category: &str| CATALOGUE.iter().filter(|(_, c, ..)| c.name() == category).count();
+    let mut expected: Vec<(String, usize)> = ["Books", "Garden", "Kitchen", "Toys"]
+        .into_iter()
+        .map(|category| (category.to_owned(), count(category)))
+        .collect();
+    expected.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let expected: Vec<String> = expected.iter().map(|(name, n)| format!("{name}: {n}")).collect();
+    assert_eq!(drawn(&tester), expected);
+
+    tester
+        .form("tabs:products:crud:filters:form")
+        .select_many("fields:category:choices", &["Toys"])
+        .submit_with("apply")
+        .await;
+    assert_eq!(drawn(&tester), [format!("Toys: {}", count("Toys"))]);
+
+    tester
+        .form("tabs:products:crud:table:form")
+        .select("by", "added:month")
+        .select("measure", "sum:price")
+        .submit_with("show")
+        .await;
+    let toys = |month: &str| -> i64 {
+        CATALOGUE
+            .iter()
+            .filter(|(_, c, _, added)| c.name() == "Toys" && added.starts_with(month))
+            .map(|(_, _, cents, _)| cents)
+            .sum()
+    };
+    let first = drawn(&tester).first().cloned().expect("a month is drawn");
+    assert_eq!(first, format!("2026-01: {}", toys("2026-01")));
+}
+
 #[tokio::test]
 async fn the_facets_count_the_products_of_each_category_and_narrow_them() {
     let (mut tester, _pool) = shop().await;

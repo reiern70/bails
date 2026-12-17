@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use bails::data::filter::{Criterion, Date, Filters, Number};
+use bails::data::group::{GroupedProvider, Grouping, Groups, Measure, Period};
 use bails::data::{CrudProvider, Faceted, Identifiable, Query, Saved, Sort, Written};
 use bails::{Answer, App, BoxFuture, Error, ErrorKind, Mode, PageContext, Resource, ResourceContext, Result};
 use bails_test::Tester;
@@ -65,6 +66,9 @@ pub struct Op {
     /// The key of the facet a `facet` counts.
     #[serde(default)]
     pub facet: String,
+    /// The grouping of the operation `groups`, as JSON.
+    #[serde(default)]
+    pub grouping: String,
 }
 
 /// Runs an operation on the records, whichever they are.
@@ -72,7 +76,7 @@ pub trait Ops: Send + Sync {
     fn run<'a>(&'a self, op: &'a Op, cx: &'a PageContext<'a>) -> BoxFuture<'a, Result<Value>>;
 }
 
-impl<T: CrudProvider<Row = Note, Filter = Filters> + Faceted> Ops for T {
+impl<T: CrudProvider<Row = Note, Filter = Filters> + Faceted + GroupedProvider> Ops for T {
     fn run<'a>(&'a self, op: &'a Op, cx: &'a PageContext<'a>) -> BoxFuture<'a, Result<Value>> {
         Box::pin(async move {
             let note = Note {
@@ -105,6 +109,11 @@ impl<T: CrudProvider<Row = Note, Filter = Filters> + Faceted> Ops for T {
                             .map(|count| json!([count.value, count.label, count.count]))
                             .collect::<Vec<_>>()
                     )
+                }
+                "groups" => {
+                    let grouping: Grouping = serde_json::from_str(&op.grouping)
+                        .map_err(|error| Error::new(ErrorKind::BadRequest, error.to_string()))?;
+                    json!(self.groups(&filters, &grouping, cx).await?)
                 }
                 "rows" => {
                     let sort = if op.down {
@@ -221,6 +230,84 @@ pub async fn check_kinds(events: Arc<dyn Ops>) {
         run(&mut ana, facet("done", &[("day", dates(day("2024-03-01"), None))], 10)).await,
         json!([["no", null, 1], ["yes", null, 1]])
     );
+    check_groups(&mut ana).await;
+}
+
+/// The groups of `grouping` of the rows `criteria` keep, for `ana`, as `(value, label, count, total)`.
+async fn groups_of(
+    ana: &mut Tester,
+    grouping: &Grouping,
+    criteria: &[(&str, Criterion)],
+) -> (Vec<(Option<String>, Option<String>, u64, Option<f64>)>, Groups) {
+    let op = Op {
+        grouping: serde_json::to_string(grouping).expect("a grouping is JSON"),
+        op: "groups".to_owned(),
+        ..filtered("", criteria)
+    };
+    let groups: Groups = serde_json::from_value(run(ana, op).await).expect("groups are JSON");
+    let shown = groups
+        .groups
+        .iter()
+        .map(|group| (group.value.clone(), group.label.clone(), group.count, group.total))
+        .collect();
+    (shown, groups)
+}
+
+/// Checks the groups of the events of [`check_kinds`], whose ranks are 1 to 4.
+async fn check_groups(ana: &mut Tester) {
+    let some = |text: &str| Some(text.to_owned());
+    let (months, groups) = groups_of(ana, &Grouping::new("day").period(Period::Month), &[]).await;
+    assert_eq!(
+        months,
+        [
+            (some("2024-02"), None, 2, None),
+            (some("2024-03"), None, 1, None),
+            (some("2025-01"), None, 1, None)
+        ]
+    );
+    assert!(!groups.more);
+    assert_eq!(
+        groups.groups[0].criterion,
+        Some(Criterion::Dates(Date::parse("2024-02-01"), Date::parse("2024-02-29")))
+    );
+    let latest = Grouping::new("day").period(Period::Year).most(1);
+    let (years, groups) = groups_of(ana, &latest, &[]).await;
+    assert_eq!(years, [(some("2025"), None, 1, None)], "the latest years");
+    assert!(groups.more);
+    let summed = Grouping::new("done").measure(Measure::Sum("rank".to_owned()));
+    let (done, groups) = groups_of(ana, &summed, &[]).await;
+    assert_eq!(
+        done,
+        [(some("false"), None, 2, Some(6.0)), (some("true"), None, 2, Some(4.0))],
+        "by their sum, the largest first"
+    );
+    assert_eq!(groups.groups[0].criterion, Some(Criterion::Is(false)));
+    let averaged = Grouping::new("done").measure(Measure::Average("rank".to_owned()));
+    let kept = [("day", Criterion::Dates(Date::parse("2024-03-01"), None))];
+    let (done, _) = groups_of(ana, &averaged, &kept).await;
+    assert_eq!(
+        done,
+        [(some("false"), None, 1, Some(4.0)), (some("true"), None, 1, Some(3.0))],
+        "of the rows the filters keep"
+    );
+    let (texts, groups) = groups_of(ana, &Grouping::new("text"), &[]).await;
+    assert_eq!(texts, [(some("e"), None, 4, None)]);
+    assert_eq!(groups.groups[0].criterion, Some(Criterion::any_of(["e"])));
+    let by_text = [("text", Criterion::any_of(["e"]))];
+    assert_eq!(run(ana, filtered("", &by_text)).await, json!(4), "a text kept whole");
+    for refused in [
+        Grouping::new("nothing"),
+        Grouping::new("day"),
+        Grouping::new("done").period(Period::Month),
+        Grouping::new("done").measure(Measure::Sum("text".to_owned())),
+    ] {
+        let op = Op {
+            grouping: serde_json::to_string(&refused).expect("a grouping is JSON"),
+            ..op("groups")
+        };
+        let fetched = ana.fetch::<Run>(op).await;
+        assert_eq!(fetched.status(), StatusCode::BAD_REQUEST, "{refused:?}");
+    }
 }
 
 pub fn op(name: &str) -> Op {

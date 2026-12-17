@@ -358,13 +358,14 @@ async fn the_records_in_a_table_of_postgres_pass_the_suite() {
     .execute(&pool_events)
     .await
     .expect("the table is created");
-    for (day, done) in [
-        ("2024-02-28", true),
-        ("2024-02-29 23:59:59", false),
-        ("2024-03-01", true),
-        ("2025-01-01", false),
+    for (day, done, rank) in [
+        ("2024-02-28", true, 1),
+        ("2024-02-29 23:59:59", false, 2),
+        ("2024-03-01", true, 3),
+        ("2025-01-01", false, 4),
     ] {
-        sqlx::query("INSERT INTO event (version, owner, text, rank, day, done) VALUES (1, 1, 'e', 0, CAST($1 AS TIMESTAMP), $2)")
+        sqlx::query("INSERT INTO event (version, owner, text, rank, day, done) VALUES (1, 1, 'e', $1, CAST($2 AS TIMESTAMP), $3)")
+            .bind(rank)
             .bind(day)
             .bind(done)
             .execute(&pool_events)
@@ -373,7 +374,9 @@ async fn the_records_in_a_table_of_postgres_pass_the_suite() {
     }
     let events = Table::new("event")
         .filter("day", "day", Filtered::Date)
-        .filter("done", "done", Filtered::YesNo);
+        .filter("done", "done", Filtered::YesNo)
+        .filter("rank", "rank", Filtered::Number)
+        .filter("text", "text", Filtered::Text);
     let events: SqlCrud<bails_sqlx::Postgres, Note> = SqlCrud::new(pool_events, events).scope("owner", owner);
     suite::check_kinds(Arc::new(events)).await;
 }

@@ -7,7 +7,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use super::facet::MAX_FACET_VALUES;
 use super::{
-    CrudProvider, DataProvider, FacetCount, Faceted, IdOf, Identifiable, Query, Saved, SortOrder, Versioned, Written,
+    Criterion, CrudProvider, DataProvider, FacetCount, Faceted, GroupedProvider, Grouping, Groups, IdOf, Identifiable,
+    Query, Saved, SortOrder, Versioned, Written,
 };
 use crate::{Error, ErrorKind, Keyed, PageContext, Result};
 
@@ -25,6 +26,12 @@ type Sees<R> = dyn Fn(&R, &PageContext<'_>) -> bool + Send + Sync;
 
 /// The value of a facet a record holds, and its label, if it has one.
 type FacetOf<R> = dyn Fn(&R) -> Option<(String, Option<String>)> + Send + Sync;
+
+/// The value of a record that groups it, as text.
+type GroupValue<R> = dyn Fn(&R) -> Option<String> + Send + Sync;
+
+/// The number of a record that measures its group.
+type MeasureValue<R> = dyn Fn(&R) -> Option<f64> + Send + Sync;
 
 /// Rows held in memory, in the order they were inserted, for tests and examples: a clone shares them.
 ///
@@ -79,6 +86,8 @@ struct Inner<R, F> {
     sorts: Vec<(String, Box<Compare<R>>)>,
     facets: Vec<(String, Box<FacetOf<R>>)>,
     scope: Option<Box<Sees<R>>>,
+    groups: Vec<(String, Box<GroupValue<R>>)>,
+    measures: Vec<(String, Box<MeasureValue<R>>)>,
 }
 
 /// The records, in the order they were inserted.
@@ -101,6 +110,8 @@ pub struct MemoryCrudBuilder<R, F = String> {
     sorts: Vec<(String, Box<Compare<R>>)>,
     facets: Vec<(String, Box<FacetOf<R>>)>,
     scope: Option<Box<Sees<R>>>,
+    groups: Vec<(String, Box<GroupValue<R>>)>,
+    measures: Vec<(String, Box<MeasureValue<R>>)>,
     records: Vec<R>,
 }
 
@@ -114,6 +125,8 @@ impl<R, F> MemoryCrud<R, F> {
             sorts: Vec::new(),
             facets: Vec::new(),
             scope: None,
+            groups: Vec::new(),
+            measures: Vec::new(),
             records: Vec::new(),
         }
     }
@@ -196,6 +209,36 @@ impl<R, F> MemoryCrudBuilder<R, F> {
         self
     }
 
+    /// Groups the records by the value `value` gives each, as text, for the grouping keyed `key` of a
+    /// [`Grouping`](super::Grouping), whose groups each keep their records with [`Criterion::AnyOf`] of their value,
+    /// or with [`Criterion::Dates`] of their period, under `key`. In place of a value the key had.
+    ///
+    /// [`Criterion::AnyOf`]: super::Criterion::AnyOf
+    /// [`Criterion::Dates`]: super::Criterion::Dates
+    pub fn group(
+        mut self,
+        key: impl Into<String>,
+        value: impl Fn(&R) -> Option<String> + Send + Sync + 'static,
+    ) -> Self {
+        let key = key.into();
+        self.groups.retain(|(other, _)| *other != key);
+        self.groups.push((key, Box::new(value)));
+        self
+    }
+
+    /// Measures the groups by the number `number` gives each record, for the sum or the average keyed `key` of a
+    /// [`Measure`](super::Measure). In place of a number the key had.
+    pub fn measure(
+        mut self,
+        key: impl Into<String>,
+        number: impl Fn(&R) -> Option<f64> + Send + Sync + 'static,
+    ) -> Self {
+        let key = key.into();
+        self.measures.retain(|(other, _)| *other != key);
+        self.measures.push((key, Box::new(number)));
+        self
+    }
+
     /// Inserts `record` when the records are built, after those before it, whoever may see it.
     pub fn record(mut self, record: R) -> Self {
         self.records.push(record);
@@ -225,6 +268,8 @@ impl<R, F> MemoryCrudBuilder<R, F> {
                 sorts: self.sorts,
                 facets: self.facets,
                 scope: self.scope,
+                groups: self.groups,
+                measures: self.measures,
             }),
         }
     }
@@ -365,6 +410,52 @@ where
         counts.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.value.cmp(&b.value)));
         counts.truncate(max.min(MAX_FACET_VALUES));
         ready(Ok(counts))
+    }
+}
+
+impl<R, F> GroupedProvider for MemoryCrud<R, F>
+where
+    R: Keyed + Clone + Send + Sync + 'static,
+    F: Send + Sync + 'static,
+{
+    /// A key of the grouping that the builder did not [`group`](MemoryCrudBuilder::group) or
+    /// [`measure`](MemoryCrudBuilder::measure) by is an error of kind [`BadRequest`](ErrorKind::BadRequest).
+    fn groups(
+        &self,
+        filter: &F,
+        grouping: &Grouping,
+        cx: &PageContext<'_>,
+    ) -> impl Future<Output = Result<Groups>> + Send {
+        let unknown =
+            |what: &str, key: &str| Error::new(ErrorKind::BadRequest, format!("the records are not {what} by {key:?}"));
+        let Some((_, value)) = self.inner.groups.iter().find(|(key, _)| key == grouping.by()) else {
+            return ready(Err(unknown("grouped", grouping.by())));
+        };
+        let number = match grouping.measured().key() {
+            None => None,
+            Some(key) => match self.inner.measures.iter().find(|(other, _)| other == key) {
+                Some((_, number)) => Some(number),
+                None => return ready(Err(unknown("measured", key))),
+            },
+        };
+        let store = self.store();
+        let kept = store
+            .held
+            .iter()
+            .map(|held| &held.versioned.record)
+            .filter(|record| self.sees(record, cx) && self.keeps(record, filter));
+        let period = grouping.by_period();
+        let groups = Groups::of(
+            kept,
+            grouping,
+            |record| value(record),
+            |record| number.and_then(|number| number(record)),
+            |value| match period {
+                Some(period) => period.criterion(value),
+                None => Some(Criterion::any_of([value])),
+            },
+        );
+        ready(Ok(groups))
     }
 }
 

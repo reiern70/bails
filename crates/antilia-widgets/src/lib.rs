@@ -256,6 +256,7 @@ pub mod autocomplete;
 pub mod breadcrumb;
 mod button;
 mod calendar;
+pub mod chart;
 pub mod chips;
 mod clipboard;
 pub mod code_editor;
@@ -315,6 +316,7 @@ pub use autocomplete::{
 };
 pub use breadcrumb::{Breadcrumb, Crumb, Separator as BreadcrumbSeparator};
 pub use button::{Button, ButtonOptions, ButtonSize, ButtonVariant};
+pub use chart::{Chart, ChartKind, Point};
 pub use chips::{Chips, ChipsOptions, NoSuggestions};
 pub use clipboard::{Clipboard, ClipboardOptions, CopyOn, copying};
 pub use code_editor::{

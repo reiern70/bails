@@ -247,10 +247,12 @@ use crate::table::{
 };
 use crate::{Icon, NotifyExt, assets};
 
+mod charts;
 mod facets;
 mod filters;
 mod lookup;
 
+pub use charts::Charting;
 pub use facets::Facet;
 pub use filters::ColumnFilter;
 pub use lookup::Lookup;
@@ -540,6 +542,9 @@ pub struct CrudState<R, F = String> {
     /// The values chosen in the facets at the side of the table, and the facets that show all their values.
     #[serde(default)]
     faceting: facets::Chosen,
+    /// What the panel's chart shows, if it has one.
+    #[serde(default)]
+    charted: charts::Charted,
     editing: Option<Editing<R>>,
     deleting: Option<Deleting>,
     edit: DialogState,
@@ -573,6 +578,7 @@ impl<R, F: Default> Default for CrudState<R, F> {
             search: String::new(),
             filtering: filters::Drafts::new(),
             faceting: facets::Chosen::default(),
+            charted: charts::Charted::default(),
             editing: None,
             deleting: None,
             edit: DialogState::default(),
@@ -756,6 +762,7 @@ pub struct Crud<T, P: CrudProvider, K = ()> {
     search_look: SearchLook,
     filtering: Option<filters::Filtering<P::Filter>>,
     faceting: Option<FacetingOf<T>>,
+    chart: Option<charts::ChartParts<T>>,
     creates_only: bool,
     actions_after: Option<&'static str>,
     row_actions: Vec<&'static str>,
@@ -803,6 +810,7 @@ where
             search_look: SearchLook::new(),
             filtering: None,
             faceting: None,
+            chart: None,
             creates_only: false,
             actions_after: None,
             row_actions: Vec::new(),
@@ -865,6 +873,50 @@ where
     }
 }
 
+impl<T, P, K> Crud<T, P, K>
+where
+    T: Send + Sync + 'static,
+    P: CrudProvider<Filter = Filters>,
+    P::Row: Send + Sync + 'static,
+{
+    /// The same panel, with the tabs Table and Chart over the records its search and filters keep (#881): the chart
+    /// groups them by a column of `charting`, as the user chooses it, and draws the groups `groups` reads from the
+    /// tree's state, those the page's [`load`](bails::DataPage::load) read with [`CrudState::groups`]:
+    /// `|page: &View| &page.data().product_groups`. A click on a bar shows the table, filtered to its group.
+    pub fn chart<G>(mut self, charting: Charting, groups: G) -> Self
+    where
+        G: for<'s> Fn(&'s T) -> &'s bails::data::Groups + Send + Sync + 'static,
+    {
+        let groups: Arc<charts::GroupsOf<T>> = Arc::new(groups);
+        let loaded = Arc::clone(&groups);
+        let state = Arc::clone(&self.state);
+        let narrow = move |tree: &mut T, key: &str, cx: &mut EventContext<'_>| -> Result<()> {
+            let found = state.get(tree).and_then(|crud| {
+                let grouping = crud.charted.grouping.as_ref()?;
+                let (by, criterion, label) = charts::narrowed(loaded(tree), grouping, key)?;
+                Some((by.to_owned(), criterion.clone(), label.map(str::to_owned)))
+            });
+            let (Some((by, criterion, label)), Some(crud)) = (found, state.get_mut(tree)) else {
+                return Ok(());
+            };
+            let mut filter = crud.table.filter().clone();
+            filter.set(&by, Some(criterion.clone()));
+            crud.table.set_filter(filter);
+            crud.filtering
+                .insert(by, filters::draft_of(&criterion, label.as_deref()));
+            crud.charted.shown = charts::Shown::Table;
+            charts::shown_again(cx, &ancestor(cx.path(), 2));
+            Ok(())
+        };
+        self.chart = Some(charts::ChartParts {
+            charting: Arc::new(charting),
+            groups,
+            narrow: Arc::new(narrow),
+        });
+        self
+    }
+}
+
 /// Builds the two parts of a panel's facets: the form at the side of the table and the chips above it.
 type FacetParts<T> = dyn Fn(&facets::Faceting) -> Parts<T> + Send + Sync;
 
@@ -902,6 +954,7 @@ impl<T, P: CrudProvider, K> Crud<T, P, K> {
             search_look: self.search_look,
             filtering: self.filtering,
             faceting: self.faceting,
+            chart: self.chart,
             creates_only: self.creates_only,
             actions_after: self.actions_after,
             row_actions: self.row_actions,
@@ -1599,8 +1652,13 @@ where
         }
     }
 
+    /// Whether the panel shows its chart, rather than its table.
+    fn shows_chart(&self, state: &T) -> bool {
+        self.chart.is_some() && self.state.get(state).is_some_and(CrudState::shows_chart)
+    }
+
     /// The panel's part `id`, its element in `markup`, the panel's.
-    fn part<'a>(&'a self, markup: &'a Markup, id: &str) -> Result<Option<Child<'a, T>>> {
+    fn part<'a>(&'a self, markup: &'a Markup, state: &T, id: &str) -> Result<Option<Child<'a, T>>> {
         let parts = self.elements(markup)?;
         if self.creates_only && id != MESSAGES && id != EDIT {
             return Ok(None);
@@ -1622,10 +1680,20 @@ where
                 .as_ref()
                 .and_then(FacetingOf::parts)
                 .map(|(_, chips)| Child::owned(chips, facets::chips_markup())),
+            charts::VIEWS => self.chart.as_ref().map(|chart| {
+                let (views, markup) = chart.views(&self.state);
+                Child::owned(Box::new(views), markup)
+            }),
             MESSAGES => Some(Child::owned(Box::new(FeedbackPanel::of("")), part_markup(MESSAGES))),
-            TABLE => parts
-                .columns
-                .map(|columns| Child::owned(Box::new(Listed(self)), columns)),
+            TABLE => match self.chart.as_ref().filter(|_| self.shows_chart(state)) {
+                Some(chart) if parts.columns.is_some() => {
+                    let (charted, markup) = chart.chart(&self.state);
+                    Some(Child::owned(Box::new(charted), markup))
+                }
+                _ => parts
+                    .columns
+                    .map(|columns| Child::owned(Box::new(Listed(self)), columns)),
+            },
             EDIT => {
                 let (edit, markup) = self.edit_dialog(&parts);
                 Some(Child::owned(edit, markup))
@@ -1667,7 +1735,8 @@ where
             return Err(parts_missing(markup));
         };
         let shown = (self.rows)(state);
-        if shown.per_page() != self.per_page && !self.table.offers(shown.per_page()) {
+        let charts = self.shows_chart(state);
+        if !charts && shown.per_page() != self.per_page && !self.table.offers(shown.per_page()) {
             return Err(Error::new(
                 ErrorKind::Internal,
                 format!(
@@ -1690,6 +1759,10 @@ where
         if let Some(filtering) = self.filtering.as_ref().filter(|filtering| !filtering.is_empty()) {
             cx.render_child(filters::FILTERS, &filtering.part(&self.state), filters::markup(), state)?;
         }
+        if let Some(chart) = &self.chart {
+            let (views, views_markup) = chart.views(&self.state);
+            cx.render_child(charts::VIEWS, &views, views_markup, state)?;
+        }
         let faceted = self.faceting.as_ref().and_then(FacetingOf::parts);
         if let Some((facets, chips)) = &faceted {
             cx.out().markup("<div class=\"antilia-crud-faceted\">");
@@ -1698,7 +1771,13 @@ where
             cx.render_child(facets::CHIPS, &**chips, facets::chips_markup(), state)?;
         }
         cx.render_child(MESSAGES, &FeedbackPanel::of(""), part_markup(MESSAGES), state)?;
-        cx.render_child(TABLE, &Listed(self), columns, state)?;
+        match self.chart.as_ref().filter(|_| charts) {
+            Some(chart) => {
+                let (charted, charted_markup) = chart.chart(&self.state);
+                cx.render_child(TABLE, &charted, charted_markup, state)?;
+            }
+            None => cx.render_child(TABLE, &Listed(self), columns, state)?,
+        }
         if faceted.is_some() {
             cx.out().markup("</div></div>");
         }
@@ -1715,8 +1794,8 @@ where
         true
     }
 
-    fn child<'a>(&'a self, markup: &'a Markup, _state: &T, id: &str) -> Option<Child<'a, T>> {
-        self.part(markup, id).ok().flatten()
+    fn child<'a>(&'a self, markup: &'a Markup, state: &T, id: &str) -> Option<Child<'a, T>> {
+        self.part(markup, state, id).ok().flatten()
     }
 
     /// A panel that only creates opens its dialog on a new record when a [`Create`] of its records' type is announced.
@@ -1733,12 +1812,13 @@ where
     fn for_each_child(
         &self,
         markup: &Markup,
-        _state: &T,
+        state: &T,
         visit: &mut dyn FnMut(&str, Child<'_, T>) -> Result<()>,
     ) -> Result<()> {
         for id in [
             TOOLBAR,
             filters::FILTERS,
+            charts::VIEWS,
             facets::FACETS,
             facets::CHIPS,
             MESSAGES,
@@ -1746,7 +1826,7 @@ where
             EDIT,
             DELETE,
         ] {
-            if let Some(child) = self.part(markup, id)? {
+            if let Some(child) = self.part(markup, state, id)? {
                 visit(id, child)?;
             }
         }
@@ -1767,6 +1847,9 @@ where
         // ships: reiern70/advanced-widgets#206.
         head.style(assets::WIZARD_CSS.url());
         head.style(CRUD_CSS.url());
+        if self.chart.is_some() {
+            head.style(crate::chart::CHART_CSS.url());
+        }
         Ok(())
     }
 }
