@@ -10,3 +10,4 @@ rental_rate = Rental rate
 length = Length
 rating = Rating
 title_length = Title length
+sales-rental-film_id = Rental (Film id)

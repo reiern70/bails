@@ -10,13 +10,13 @@
 <div bails:id="crud">
   <table bails:id="columns">
     <td bails:id="rental_id" class="number">{{rental_id}}</td>
-    <td bails:id="film_id" class="number">{{film_id}}</td>
+    <td bails:id="film_id"><a data-dt-action="film_id">{{film_id.label}}</a></td>
     <td bails:id="rented_at">{{rented_at}}</td>
     <td bails:id="returned_at">{{returned_at}}</td>
   </table>
   <div bails:id="form" class="admin-form">
-    <div class="field"><label><bails:message key="film_id">Film id</bails:message>
-      <input type="text" bails:id="film_id" inputmode="numeric"></label></div>
+    <div class="field"><label for="bails-crud:edit:form:fields:film_id-control"><bails:message key="film_id">Film id</bails:message></label>
+      <input type="text" bails:id="film_id"></div>
     <div class="field"><label for="bails-crud:edit:form:fields:rented_at-control"><bails:message key="rented_at">Rented at</bails:message></label>
       <input type="datetime-local" bails:id="rented_at"></div>
     <div class="field"><label for="bails-crud:edit:form:fields:returned_at-control"><bails:message key="returned_at">Returned at</bails:message></label>

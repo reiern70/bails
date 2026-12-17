@@ -267,12 +267,32 @@ struct Field<'a> {
     /// The Rust type, an enum by its path.
     rust: String,
     edit: Edit,
+    /// The row of another table's page it holds the key of, if it is a foreign key to one.
+    refers: Option<Refers>,
+}
+
+/// A foreign key of one column to the key of a table with a page and a column that labels its rows: the record holds
+/// a reference, labelled as that row, which the form chooses with a lookup over that table's records.
+#[derive(Debug, Clone)]
+struct Refers {
+    /// The module of the table pointed to, as `crate::public::film`.
+    module: String,
+    /// The name of that table in SQL.
+    table: String,
+    /// The column of its key, in SQL.
+    key: String,
+    /// Its column that labels a row, in SQL.
+    label: String,
+    /// The name the records read the label as.
+    read_as: String,
 }
 
 impl Field<'_> {
     /// The type of the record's field.
     fn field_type(&self) -> String {
-        if self.edit == Edit::Check {
+        if self.refers.is_some() {
+            format!("Option<bails::data::Reference<{}>>", self.rust)
+        } else if self.edit == Edit::Check {
             self.rust.clone()
         } else {
             format!("Option<{}>", self.rust)
@@ -308,6 +328,9 @@ impl Field<'_> {
 
     /// The kind `bails-sqlx` filters it as, if it does.
     fn filtered(&self) -> Option<(&'static str, &'static str)> {
+        if self.refers.is_some() {
+            return Some(("Reference", "refers"));
+        }
         Some(match self.mapping.rust {
             RustType::Text => ("Text", "text"),
             RustType::I16 | RustType::I32 | RustType::I64 | RustType::F32 | RustType::F64 | RustType::Decimal => {
@@ -322,6 +345,9 @@ impl Field<'_> {
 
     /// The class of its cells.
     fn class(&self) -> Option<&'static str> {
+        if self.refers.is_some() {
+            return None;
+        }
         match self.edit {
             Edit::Number(_) | Edit::Amount => Some("number"),
             Edit::Date => Some("date"),
@@ -344,6 +370,24 @@ struct Page<'a> {
     qualified: bool,
     /// Whether its rows are only listed: a view's, or a table's without a key.
     read_only: bool,
+    /// The field that labels a row, as a reference to it shows it: a text, not of the key.
+    label: Option<usize>,
+    /// The references of other tables' rows to its rows, each a row's action that lists those rows.
+    details: Vec<Detail>,
+}
+
+/// The references of another table's rows to the rows of a page: a row's action of the page that opens that table's
+/// page on the rows that refer to it.
+#[derive(Debug, Clone)]
+struct Detail {
+    /// The module of that table, as `crate::sales::rental`.
+    module: String,
+    /// The field of its record that refers to the row.
+    field: String,
+    /// The name of the row's action, the key of its text.
+    action: String,
+    /// The action's text.
+    caption: String,
 }
 
 impl Page<'_> {
@@ -446,6 +490,7 @@ pub fn write(database: &Database, plan: &Plan, options: &WriteOptions) -> Projec
         }
         schemas.push((schema, pages));
     }
+    refer(&mut schemas);
 
     let has_json = schemas
         .iter()
@@ -533,6 +578,7 @@ fn page<'a>(
             mapping,
             rust,
             edit,
+            refers: None,
         });
     }
     if let Some(why) = &relation_plan.read_only {
@@ -549,6 +595,8 @@ fn page<'a>(
             generated_key: false,
             qualified: false,
             read_only: true,
+            label: None,
+            details: Vec::new(),
         });
     }
     let mut key = Vec::new();
@@ -569,6 +617,7 @@ fn page<'a>(
         return Err("a key of a column of floating point numbers or JSON".to_owned());
     }
     let generated_key = key.len() == 1 && fields[key[0]].column.generated_key;
+    let label = label_of(&fields, &key);
     Ok(Page {
         schema,
         plan: relation_plan,
@@ -578,7 +627,120 @@ fn page<'a>(
         generated_key,
         qualified: false,
         read_only: false,
+        label,
+        details: Vec::new(),
     })
+}
+
+/// The names of the columns that most often label a row, best first.
+const LABELS: [&str; 6] = ["name", "title", "label", "code", "description", "email"];
+
+/// The field that labels a row of `fields` whose key is `key`: a text read as it is, not of the key, the one named as
+/// a label most often is, else the first.
+fn label_of(fields: &[Field<'_>], key: &[usize]) -> Option<usize> {
+    let texts: Vec<usize> = (0..fields.len())
+        .filter(|n| !key.contains(n) && fields[*n].mapping.rust == RustType::Text && fields[*n].mapping.cast.is_none())
+        .collect();
+    LABELS
+        .iter()
+        .find_map(|name| {
+            texts
+                .iter()
+                .copied()
+                .find(|&n| fields[n].column.name.eq_ignore_ascii_case(name))
+        })
+        .or_else(|| texts.first().copied())
+}
+
+/// A table that a foreign key's reference may point to: one written, of a key of one column, with a label.
+struct Target {
+    module: String,
+    table: String,
+    key: String,
+    rust: String,
+    label: String,
+}
+
+/// Makes the fields of `schemas`' pages that are foreign keys of one column to a [`Target`] its references.
+fn refer(schemas: &mut [(&SchemaPlan, Vec<Page<'_>>)]) {
+    let mut targets = std::collections::HashMap::new();
+    for (schema, pages) in schemas.iter() {
+        for page in pages {
+            let (Some(label), [key]) = (page.label, page.key.as_slice()) else {
+                continue;
+            };
+            if page.read_only {
+                continue;
+            }
+            let key = &page.fields[*key];
+            targets.insert(
+                (schema.schema.clone(), page.relation.name.clone()),
+                Target {
+                    module: format!("crate::{}::{}", schema.module, page.plan.module),
+                    table: page.sql_name(),
+                    key: key.column.name.clone(),
+                    rust: key.rust.clone(),
+                    label: sql_ident(&page.fields[label].column.name),
+                },
+            );
+        }
+    }
+    let mut details: Vec<((String, String), Detail)> = Vec::new();
+    for (schema, pages) in schemas.iter_mut() {
+        for page in pages {
+            if page.read_only {
+                continue;
+            }
+            for foreign in &page.relation.foreign_keys {
+                let ([column], [target_column]) = (foreign.columns.as_slice(), foreign.target_columns.as_slice())
+                else {
+                    continue;
+                };
+                let Some(target) = targets.get(&(foreign.target_schema.clone(), foreign.target_table.clone())) else {
+                    continue;
+                };
+                let Some(n) = page.fields.iter().position(|f| &f.column.name == column) else {
+                    continue;
+                };
+                let field = &page.fields[n];
+                if page.key.contains(&n)
+                    || field.column.computed
+                    || field.mapping.cast.is_some()
+                    || field.rust != target.rust
+                    || &target.key != target_column
+                {
+                    continue;
+                }
+                page.fields[n].refers = Some(Refers {
+                    module: target.module.clone(),
+                    table: target.table.clone(),
+                    key: sql_ident(&target.key),
+                    label: target.label.clone(),
+                    read_as: format!("bails_label_{n}"),
+                });
+                let field = page.fields[n].ident.to_owned();
+                details.push((
+                    (foreign.target_schema.clone(), foreign.target_table.clone()),
+                    Detail {
+                        module: format!("crate::{}::{}", schema.module, page.plan.module),
+                        action: format!("{}-{}-{field}", schema.module, page.plan.module),
+                        caption: format!("{} ({})", caption(&page.relation.name), caption(column)),
+                        field,
+                    },
+                ));
+            }
+        }
+    }
+    for (schema, pages) in schemas.iter_mut() {
+        for page in pages {
+            let target = (schema.schema.clone(), page.relation.name.clone());
+            page.details = details
+                .iter()
+                .filter(|(of, _)| *of == target)
+                .map(|(_, detail)| detail.clone())
+                .collect();
+        }
+    }
 }
 
 /// The path of the generated enum of the PostgreSQL enum `schema.name`.
@@ -690,6 +852,15 @@ const SEARCH_PATH: &str = {};
 pub fn connect(url: &str) -> Result<PgPool, sqlx::Error> {{
     let options = PgConnectOptions::from_str(url)?.options([(\"search_path\", SEARCH_PATH)]);
     Ok(PgPoolOptions::new().connect_lazy_with(options))
+}}
+
+/// The longest key as text that a page's address opens a record by.
+pub const MAX_KEY: usize = 256;
+
+/// The reference of a column to the row whose key it holds, labelled as that row's label reads; none when the column
+/// is empty.
+pub fn reference<K>(key: Option<K>, label: Option<String>) -> Option<bails::data::Reference<K>> {{
+    key.map(|key| bails::data::Reference::new(key, label.as_deref().unwrap_or_default().trim()))
 }}
 
 /// The application on the database of `pool`, to be built.
@@ -1085,7 +1256,17 @@ impl FromRow<'_, PgRow> for {record} {{
         } else {
             "try_get"
         };
-        let _ = writeln!(rs, "            {}: row.{get}({})?,", f.ident, lit(&f.column.name));
+        if let Some(refers) = &f.refers {
+            let _ = writeln!(
+                rs,
+                "            {}: crate::reference(row.try_get({})?, row.try_get({})?),",
+                f.ident,
+                lit(&f.column.name),
+                lit(&refers.read_as)
+            );
+        } else {
+            let _ = writeln!(rs, "            {}: row.{get}({})?,", f.ident, lit(&f.column.name));
+        }
     }
     let _ = write!(
         rs,
@@ -1104,7 +1285,15 @@ impl TableRecord<sqlx::Postgres> for {record} {{
         rs.push_str("        values");
         for f in &written {
             let borrow = if f.copied() { "" } else { "&" };
-            let _ = write!(rs, "\n            .add({borrow}self.{})", f.ident);
+            if f.refers.is_some() {
+                let _ = write!(
+                    rs,
+                    "\n            .add(self.{0}.as_ref().map(|{0}| {borrow}{0}.id))",
+                    f.ident
+                );
+            } else {
+                let _ = write!(rs, "\n            .add({borrow}self.{})", f.ident);
+            }
         }
         rs.push_str(";\n");
     }
@@ -1138,6 +1327,19 @@ pub fn records(pool: PgPool) -> Records {{
             .join(", ")
     };
     let _ = writeln!(rs, "        .columns([{}])", names(written.clone()));
+    for f in &page.fields {
+        if let Some(refers) = &f.refers {
+            let _ = writeln!(
+                rs,
+                "        .join(bails_sqlx::records::Join::new({}, {}, {}).key({}).read_as({}))",
+                lit(&sql_ident(&f.column.name)),
+                lit(&refers.table),
+                lit(&refers.label),
+                lit(&refers.key),
+                lit(&refers.read_as)
+            );
+        }
+    }
     searched_sorted_filtered(page, &mut rs);
     rs.truncate(rs.trim_end().len());
     rs.push_str(";\n    SqlCrud::new(pool, table)\n}\n");
@@ -1168,16 +1370,22 @@ pub struct Shown {{
     pub rows: TableData<{record}>,
 }}
 
+{opened}
 /// The page of the table, at `{}`.
 pub struct Page;
 
 impl DataPage for Page {{
-    type Params = ();
+    type Params = Opened;
     type State = State;
     type Data = Shown;
 
-    async fn init((): (), _cx: &PageContext<'_>) -> bails::Result<State> {{
-        Ok(State::default())
+    async fn init(opened: Opened, cx: &PageContext<'_>) -> bails::Result<State> {{
+        let mut state = State::default();
+{narrowed}        let key = opened.open.filter(|key| key.len() <= crate::MAX_KEY);
+        if let Some(key) = key.and_then(|key| key.parse().ok()) {{
+            state.crud.open(&RECORDS, &key, cx).await?;
+        }}
+        Ok(state)
     }}
 
     async fn load(state: &State, cx: &PageContext<'_>) -> bails::Result<Shown> {{
@@ -1194,30 +1402,63 @@ impl DataPage for Page {{
             .rows_per_page(PER_PAGE)
 ",
         lit(&format!("{}.html", page.template_name())),
-        page.path()
+        page.path(),
+        opened = opened(page),
+        narrowed = narrowed(page),
     );
     if page.typed_key() {
         let ids: Vec<String> = page.key_fields().map(|f| lit(f.ident)).collect();
         let _ = writeln!(rs, "            .key_fields([{}])", ids.join(", "));
     }
+    for detail in &page.details {
+        let _ = writeln!(
+            rs,
+            "            .row_action({}, antilia_widgets::font_awesome::LIST, |_, record: &{record}, cx| {{
+                if let Some(key) = record.id() {{
+                    let _ = cx.redirect::<{1}::Page>({1}::Opened::refers({2}, &key));
+                }}
+            }})",
+            lit(&detail.action),
+            detail.module,
+            lit(&detail.field)
+        );
+    }
+    for f in &page.fields {
+        if let Some(refers) = &f.refers {
+            let _ = writeln!(
+                rs,
+                "            .link_to::<{0}::Page, _, _, _>(\n                {1},\n                |record: &{record}| record.{2}.as_ref(),\n                {0}::Opened::of,\n            )",
+                refers.module,
+                lit(f.ident),
+                f.ident
+            );
+        }
+    }
     filters_and_columns(page, &mut rs);
     let mut form = String::new();
     for f in page.edited() {
         let lens = format!("lens!({record} => {})", f.ident);
-        let widget = match f.edit {
-            Edit::Text | Edit::Number(_) => format!("bails::TextField::new({lens})"),
-            Edit::Amount => format!("bails::TextField::new({lens}).localized()"),
-            Edit::Date => format!("antilia_widgets::DatePicker::new({lens})"),
-            Edit::Moment => format!("antilia_widgets::ZonedDatePicker::new({lens}, |_: &{record}| crate::zone())"),
-            Edit::Json => format!("bails::TextArea::new({lens})"),
-            Edit::Check => format!("bails::CheckBox::new({lens})"),
-            Edit::YesNo => format!(
-                "antilia_widgets::Dropdown::new({lens}, |_: &{record}| vec![None, Some(true), Some(false)])\n                        .renderer((yes_no, yes_no))"
-            ),
-            Edit::Choice => format!(
-                "antilia_widgets::Dropdown::new({lens}, |_: &{record}| {rust}::choices())\n                        .renderer(({rust}::choice_name, {rust}::choice_name))",
-                rust = f.rust
-            ),
+        let widget = if let Some(refers) = &f.refers {
+            format!(
+                "antilia_widgets::Autocomplete::new(\n                        {lens},\n                        antilia_widgets::crud::Lookup::new({0}::RECORDS, {0}::label),\n                    )",
+                refers.module
+            )
+        } else {
+            match f.edit {
+                Edit::Text | Edit::Number(_) => format!("bails::TextField::new({lens})"),
+                Edit::Amount => format!("bails::TextField::new({lens}).localized()"),
+                Edit::Date => format!("antilia_widgets::DatePicker::new({lens})"),
+                Edit::Moment => format!("antilia_widgets::ZonedDatePicker::new({lens}, |_: &{record}| crate::zone())"),
+                Edit::Json => format!("bails::TextArea::new({lens})"),
+                Edit::Check => format!("bails::CheckBox::new({lens})"),
+                Edit::YesNo => format!(
+                    "antilia_widgets::Dropdown::new({lens}, |_: &{record}| vec![None, Some(true), Some(false)])\n                        .renderer((yes_no, yes_no))"
+                ),
+                Edit::Choice => format!(
+                    "antilia_widgets::Dropdown::new({lens}, |_: &{record}| {rust}::choices())\n                        .renderer(({rust}::choice_name, {rust}::choice_name))",
+                    rust = f.rust
+                ),
+            }
         };
         let required = if f.required() { ".required()" } else { "" };
         let _ = writeln!(form, "                    {}: {widget}{required},", f.ident);
@@ -1230,24 +1471,33 @@ impl DataPage for Page {{
             "                form: Container::new(view::crud::Form {{\n{form}                }}),\n"
         );
     }
-    let describe = page
-        .fields
-        .iter()
-        .enumerate()
-        .find(|(n, f)| f.mapping.rust == RustType::Text && !page.key.contains(n))
-        .map_or_else(
-            || "record.id().map(|id| id.to_string()).unwrap_or_default()".to_owned(),
-            |(_, f)| format!("record.{}.clone().unwrap_or_default()", f.ident),
-        );
+    let describe = if page.label.is_some() {
+        "label".to_owned()
+    } else {
+        format!("|record: &{record}| record.id().map(|id| id.to_string()).unwrap_or_default()")
+    };
     let _ = write!(
         rs,
         "            }})
-            .describe(|record: &{record}| {describe}),
+            .describe({describe}),
         }})
     }}
 }}
 "
     );
+    if let Some(label) = page.label {
+        let _ = write!(
+            rs,
+            "
+/// What names a record: its {}, as a reference to it shows it.
+pub fn label(record: &{record}) -> String {{
+    record.{}.as_deref().unwrap_or_default().trim().to_owned()
+}}
+",
+            lit(&page.fields[label].column.name),
+            page.fields[label].ident
+        );
+    }
     if page.edited().any(|f| f.edit == Edit::YesNo) {
         rs.push_str(
             "
@@ -1277,12 +1527,11 @@ fn searched_sorted_filtered(page: &Page<'_>, rs: &mut String) {
     let _ = writeln!(rs, "        .searched([{}])", searched.join(", "));
     for f in &page.fields {
         if f.mapping.rust != RustType::Json {
-            let _ = writeln!(
-                rs,
-                "        .sort({}, {})",
-                lit(f.ident),
-                lit(&sql_ident(&f.column.name))
-            );
+            let column = f
+                .refers
+                .as_ref()
+                .map_or_else(|| sql_ident(&f.column.name), |refers| refers.read_as.clone());
+            let _ = writeln!(rs, "        .sort({}, {})", lit(f.ident), lit(&column));
         }
     }
     for f in &page.fields {
@@ -1303,7 +1552,13 @@ fn filters_and_columns(page: &Page<'_>, rs: &mut String) {
     for f in &page.fields {
         let Some((_, filter)) = f.filtered() else { continue };
         let (key, caption) = (lit(f.ident), lit(f.ident));
-        if filter == "values" {
+        if let Some(refers) = &f.refers {
+            let _ = writeln!(
+                rs,
+                "            .filter(ColumnFilter::refers(\n                {key},\n                {caption},\n                antilia_widgets::crud::Lookup::new({0}::RECORDS, {0}::label),\n            ))",
+                refers.module
+            );
+        } else if filter == "values" {
             let _ = writeln!(
                 rs,
                 "            .filter(ColumnFilter::values({key}, {caption}, {}::ALL.map(|value| (value.name(), value.name()))))",
@@ -1360,7 +1615,17 @@ impl FromRow<'_, PgRow> for {record} {{
         } else {
             "try_get"
         };
-        let _ = writeln!(rs, "            {}: row.{get}({})?,", f.ident, lit(&f.column.name));
+        if let Some(refers) = &f.refers {
+            let _ = writeln!(
+                rs,
+                "            {}: crate::reference(row.try_get({})?, row.try_get({})?),",
+                f.ident,
+                lit(&f.column.name),
+                lit(&refers.read_as)
+            );
+        } else {
+            let _ = writeln!(rs, "            {}: row.{get}({})?,", f.ident, lit(&f.column.name));
+        }
     }
     let _ = write!(
         rs,
@@ -1484,7 +1749,15 @@ fn table_html(page: &Page<'_>) -> String {
     );
     for f in &page.fields {
         let class = f.class().map(|c| format!(" class=\"{c}\"")).unwrap_or_default();
-        let _ = writeln!(html, "    <td bails:id=\"{0}\"{class}>{{{{{0}}}}}</td>", f.ident);
+        if f.refers.is_some() {
+            let _ = writeln!(
+                html,
+                "    <td bails:id=\"{0}\"><a data-dt-action=\"{0}\">{{{{{0}.label}}}}</a></td>",
+                f.ident
+            );
+        } else {
+            let _ = writeln!(html, "    <td bails:id=\"{0}\"{class}>{{{{{0}}}}}</td>", f.ident);
+        }
     }
     if page.read_only {
         html.push_str("  </table>\n</div>\n</body>\n</html>\n");
@@ -1499,6 +1772,9 @@ fn table_html(page: &Page<'_>) -> String {
         );
         let control = format!("bails-crud:edit:form:fields:{ident}-control");
         let line = match f.edit {
+            _ if f.refers.is_some() => {
+                format!("<label for=\"{control}\">{label}</label>\n      <input type=\"text\" bails:id=\"{ident}\">")
+            }
             Edit::Text => format!("<label>{label}\n      <input type=\"text\" bails:id=\"{ident}\"></label>"),
             Edit::Number(mode) => {
                 format!("<label>{label}\n      <input type=\"text\" bails:id=\"{ident}\" inputmode=\"{mode}\"></label>")
@@ -1537,13 +1813,103 @@ fn table_ftl(page: &Page<'_>) -> String {
     for f in &page.fields {
         let _ = writeln!(ftl, "{} = {}", f.ident, fluent(&caption(&f.column.name)));
     }
+    for detail in &page.details {
+        let _ = writeln!(ftl, "{} = {}", detail.action, fluent(&detail.caption));
+    }
     ftl
+}
+
+/// The parameters of the page of `page`: the record it opens, and, where its records refer to other rows, the rows
+/// it lists by the row they refer to.
+fn opened(page: &Page<'_>) -> String {
+    let refers = page.fields.iter().any(|f| f.refers.is_some());
+    let mut rs = String::from("/// What the address of the page asks: the record it opens, if any, by its key as text");
+    if refers {
+        rs.push_str(
+            "; and the rows it lists,
+/// those whose field `refers` refers to the row whose key is `to`, if any",
+        );
+    }
+    rs.push_str(
+        ".
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub struct Opened {
+    /// The key of the record the page opens.
+    pub open: Option<String>,
+",
+    );
+    if refers {
+        rs.push_str(
+            "    /// The field of the records that refers to the row of `to`.
+    pub refers: Option<String>,
+    /// The key of the row the records listed refer to.
+    pub to: Option<String>,
+",
+        );
+    }
+    let rest = if refers {
+        "\n            ..Self::default()\n"
+    } else {
+        "\n"
+    };
+    let _ = write!(
+        rs,
+        "}}
+
+impl Opened {{
+    /// The page that opens the record whose key is `key`.
+    pub fn of(key: &impl ToString) -> Self {{
+        Self {{
+            open: Some(key.to_string()),{rest}        }}
+    }}
+"
+    );
+    if refers {
+        rs.push_str(
+            "
+    /// The page that lists the records whose field `field` refers to the row whose key is `key`.
+    pub fn refers(field: &str, key: &impl ToString) -> Self {
+        Self {
+            open: None,
+            refers: Some(field.to_owned()),
+            to: Some(key.to_string()),
+        }
+    }
+",
+        );
+    }
+    rs.push_str("}\n");
+    rs
+}
+
+/// The lines of the page's `init` that narrow its rows to those that refer to the row its parameters name.
+fn narrowed(page: &Page<'_>) -> String {
+    let fields: Vec<String> = page
+        .fields
+        .iter()
+        .filter(|f| f.refers.is_some())
+        .map(|f| lit(f.ident))
+        .collect();
+    if fields.is_empty() {
+        return String::new();
+    }
+    format!(
+        "        if let (Some(refers), Some(to)) = (&opened.refers, &opened.to)
+            && matches!(refers.as_str(), {})
+            && to.len() <= crate::MAX_KEY
+        {{
+            let filter = Filters::new().with(refers, bails::data::Criterion::refers(to));
+            state.crud.table_mut().set_filter(filter);
+        }}
+",
+        fields.join(" | ")
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{DataType, EnumType, Key, RelationKind, TypeKind};
+    use crate::model::{Action, DataType, EnumType, ForeignKey, Key, RelationKind, TypeKind};
     use crate::plan::plan;
 
     fn column(name: &str, type_name: &str, kind: TypeKind, not_null: bool) -> Column {
@@ -1659,6 +2025,103 @@ mod tests {
     }
 
     #[test]
+    fn a_foreign_key_is_a_reference_chosen_by_a_lookup_and_linked_to_its_row() {
+        let mut id = column("item_id", "int4", TypeKind::Base, true);
+        id.generated_key = true;
+        let mut line_id = column("line_id", "int4", TypeKind::Base, true);
+        line_id.generated_key = true;
+        let foreign = |name: &str, column: &str, table: &str, target: &str| ForeignKey {
+            name: name.to_owned(),
+            columns: vec![column.to_owned()],
+            target_schema: "public".to_owned(),
+            target_table: table.to_owned(),
+            target_columns: vec![target.to_owned()],
+            on_delete: Action::NoAction,
+            on_update: Action::NoAction,
+        };
+        let database = Database {
+            schemas: vec!["public".to_owned()],
+            relations: vec![
+                relation(
+                    "item",
+                    RelationKind::Table,
+                    &["item_id"],
+                    vec![
+                        id,
+                        column("note", "text", TypeKind::Base, false),
+                        column("title", "text", TypeKind::Base, true),
+                    ],
+                ),
+                relation(
+                    "counter",
+                    RelationKind::Table,
+                    &["counter_id"],
+                    vec![column("counter_id", "int4", TypeKind::Base, true)],
+                ),
+                Relation {
+                    foreign_keys: vec![
+                        foreign("line_item_fkey", "item_id", "item", "item_id"),
+                        foreign("line_counter_fkey", "counter_id", "counter", "counter_id"),
+                    ],
+                    ..relation(
+                        "line",
+                        RelationKind::Table,
+                        &["line_id"],
+                        vec![
+                            line_id,
+                            column("item_id", "int4", TypeKind::Base, true),
+                            column("counter_id", "int4", TypeKind::Base, false),
+                        ],
+                    )
+                },
+            ],
+            enums: Vec::new(),
+        };
+        let options = WriteOptions {
+            name: "line-admin".to_owned(),
+            bails: Source::Path("/src/bails".to_owned()),
+        };
+        let project = write(&database, &plan(&database), &options);
+        let line = &project.files["src/public/line.rs"];
+        for expected in [
+            "pub item_id: Option<bails::data::Reference<i32>>,",
+            "pub counter_id: Option<i32>,",
+            "item_id: crate::reference(row.try_get(\"item_id\")?, row.try_get(\"bails_label_1\")?),",
+            ".add(self.item_id.as_ref().map(|item_id| item_id.id))",
+            ".join(bails_sqlx::records::Join::new(\"item_id\", \"item\", \"title\").key(\"item_id\").read_as(\"bails_label_1\"))",
+            ".sort(\"item_id\", \"bails_label_1\")",
+            ".filter(\"item_id\", \"item_id\", Filtered::Reference)",
+            ".filter(\"counter_id\", \"counter_id\", Filtered::Number)",
+            "antilia_widgets::crud::Lookup::new(crate::public::item::RECORDS, crate::public::item::label),",
+            ".link_to::<crate::public::item::Page, _, _, _>(",
+            "crate::public::item::Opened::of,",
+            "antilia_widgets::Autocomplete::new(",
+        ] {
+            assert!(line.contains(expected), "{expected}\n{line}");
+        }
+        assert!(line.contains("matches!(refers.as_str(), \"item_id\")"), "{line}");
+        let item = &project.files["src/public/item.rs"];
+        assert!(item.contains("record.title.as_deref()"), "{item}");
+        assert!(
+            item.contains(".row_action(\"public-line-item_id\", antilia_widgets::font_awesome::LIST,"),
+            "{item}"
+        );
+        assert!(
+            item.contains("crate::public::line::Opened::refers(\"item_id\", &key)"),
+            "{item}"
+        );
+        assert!(!item.contains("pub refers: Option<String>"), "{item}");
+        assert!(project.files["texts/en/public-item.ftl"].contains("public-line-item_id = Line (Item id)\n"));
+        assert!(!project.files["src/public/counter.rs"].contains("pub fn label"));
+        let html = &project.files["src/public/public-line.html"];
+        assert!(
+            html.contains("<td bails:id=\"item_id\"><a data-dt-action=\"item_id\">{{item_id.label}}</a></td>"),
+            "{html}"
+        );
+        assert!(html.contains("<td bails:id=\"counter_id\" class=\"number\">"), "{html}");
+    }
+
+    #[test]
     fn it_takes_only_names_written_unquoted() {
         assert!(plain("film_actor"));
         assert!(plain("_x1"));
@@ -1748,7 +2211,9 @@ mod tests {
             "seen: antilia_widgets::ZonedDatePicker::new(lens!(Item => seen), |_: &Item| crate::zone()),",
             "data: bails::TextArea::new(lens!(Item => data)),",
             ".renderer((yes_no, yes_no))",
-            ".describe(|record: &Item| record.name.clone().unwrap_or_default())",
+            ".describe(label)",
+            "pub fn label(record: &Item) -> String {",
+            "record.name.as_deref().unwrap_or_default().trim().to_owned()",
         ] {
             assert!(item.contains(line), "{line}");
         }

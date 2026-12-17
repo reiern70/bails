@@ -24,6 +24,15 @@ pub fn connect(url: &str) -> Result<PgPool, sqlx::Error> {
     Ok(PgPoolOptions::new().connect_lazy_with(options))
 }
 
+/// The longest key as text that a page's address opens a record by.
+pub const MAX_KEY: usize = 256;
+
+/// The reference of a column to the row whose key it holds, labelled as that row's label reads; none when the column
+/// is empty.
+pub fn reference<K>(key: Option<K>, label: Option<String>) -> Option<bails::data::Reference<K>> {
+    key.map(|key| bails::data::Reference::new(key, label.as_deref().unwrap_or_default().trim()))
+}
+
 /// The application on the database of `pool`, to be built.
 pub fn builder(pool: &PgPool, mode: bails::Mode) -> bails::AppBuilder {
     bails::App::builder()

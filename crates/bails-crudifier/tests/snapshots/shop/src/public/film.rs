@@ -21,7 +21,7 @@ pub struct Film {
     /// The column "release_year".
     pub release_year: Option<i32>,
     /// The column "language_id".
-    pub language_id: Option<i32>,
+    pub language_id: Option<bails::data::Reference<i32>>,
     /// What a rental costs
     #[serde(with = "rust_decimal::serde::str_option")]
     pub rental_rate: Option<rust_decimal::Decimal>,
@@ -48,7 +48,7 @@ impl FromRow<'_, PgRow> for Film {
             title: row.try_get("title")?,
             description: row.try_get("description")?,
             release_year: row.try_get("release_year")?,
-            language_id: row.try_get("language_id")?,
+            language_id: crate::reference(row.try_get("language_id")?, row.try_get("bails_label_4")?),
             rental_rate: row.try_get("rental_rate")?,
             length: row.try_get("length")?,
             rating: row.try_get("rating")?,
@@ -63,7 +63,7 @@ impl TableRecord<sqlx::Postgres> for Film {
             .add(&self.title)
             .add(&self.description)
             .add(self.release_year)
-            .add(self.language_id)
+            .add(self.language_id.as_ref().map(|language_id| language_id.id))
             .add(self.rental_rate)
             .add(self.length)
             .add(self.rating);
@@ -79,12 +79,13 @@ pub fn records(pool: PgPool) -> Records {
         .key("film_id")
         .without_version()
         .columns(["title", "description", "release_year", "language_id", "rental_rate", "length", "rating"])
+        .join(bails_sqlx::records::Join::new("language_id", "language", "name").key("language_id").read_as("bails_label_4"))
         .searched(["title", "description"])
         .sort("film_id", "film_id")
         .sort("title", "title")
         .sort("description", "description")
         .sort("release_year", "release_year")
-        .sort("language_id", "language_id")
+        .sort("language_id", "bails_label_4")
         .sort("rental_rate", "rental_rate")
         .sort("length", "length")
         .sort("rating", "rating")
@@ -93,7 +94,7 @@ pub fn records(pool: PgPool) -> Records {
         .filter("title", "title", Filtered::Text)
         .filter("description", "description", Filtered::Text)
         .filter("release_year", "release_year", Filtered::Number)
-        .filter("language_id", "language_id", Filtered::Number)
+        .filter("language_id", "language_id", Filtered::Reference)
         .filter("rental_rate", "rental_rate", Filtered::Number)
         .filter("length", "length", Filtered::Number)
         .filter("rating", "rating", Filtered::Values)
@@ -123,16 +124,59 @@ pub struct Shown {
     pub rows: TableData<Film>,
 }
 
+/// What the address of the page asks: the record it opens, if any, by its key as text; and the rows it lists,
+/// those whose field `refers` refers to the row whose key is `to`, if any.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub struct Opened {
+    /// The key of the record the page opens.
+    pub open: Option<String>,
+    /// The field of the records that refers to the row of `to`.
+    pub refers: Option<String>,
+    /// The key of the row the records listed refer to.
+    pub to: Option<String>,
+}
+
+impl Opened {
+    /// The page that opens the record whose key is `key`.
+    pub fn of(key: &impl ToString) -> Self {
+        Self {
+            open: Some(key.to_string()),
+            ..Self::default()
+        }
+    }
+
+    /// The page that lists the records whose field `field` refers to the row whose key is `key`.
+    pub fn refers(field: &str, key: &impl ToString) -> Self {
+        Self {
+            open: None,
+            refers: Some(field.to_owned()),
+            to: Some(key.to_string()),
+        }
+    }
+}
+
 /// The page of the table, at `/public/film`.
 pub struct Page;
 
 impl DataPage for Page {
-    type Params = ();
+    type Params = Opened;
     type State = State;
     type Data = Shown;
 
-    async fn init((): (), _cx: &PageContext<'_>) -> bails::Result<State> {
-        Ok(State::default())
+    async fn init(opened: Opened, cx: &PageContext<'_>) -> bails::Result<State> {
+        let mut state = State::default();
+        if let (Some(refers), Some(to)) = (&opened.refers, &opened.to)
+            && matches!(refers.as_str(), "language_id")
+            && to.len() <= crate::MAX_KEY
+        {
+            let filter = Filters::new().with(refers, bails::data::Criterion::refers(to));
+            state.crud.table_mut().set_filter(filter);
+        }
+        let key = opened.open.filter(|key| key.len() <= crate::MAX_KEY);
+        if let Some(key) = key.and_then(|key| key.parse().ok()) {
+            state.crud.open(&RECORDS, &key, cx).await?;
+        }
+        Ok(state)
     }
 
     async fn load(state: &State, cx: &PageContext<'_>) -> bails::Result<Shown> {
@@ -147,11 +191,25 @@ impl DataPage for Page {
                 &page.data().rows
             })
             .rows_per_page(PER_PAGE)
+            .row_action("sales-rental-film_id", antilia_widgets::font_awesome::LIST, |_, record: &Film, cx| {
+                if let Some(key) = record.id() {
+                    let _ = cx.redirect::<crate::sales::rental::Page>(crate::sales::rental::Opened::refers("film_id", &key));
+                }
+            })
+            .link_to::<crate::public::language::Page, _, _, _>(
+                "language_id",
+                |record: &Film| record.language_id.as_ref(),
+                crate::public::language::Opened::of,
+            )
             .filter(ColumnFilter::range("film_id", "film_id"))
             .filter(ColumnFilter::text("title", "title"))
             .filter(ColumnFilter::text("description", "description"))
             .filter(ColumnFilter::range("release_year", "release_year"))
-            .filter(ColumnFilter::range("language_id", "language_id"))
+            .filter(ColumnFilter::refers(
+                "language_id",
+                "language_id",
+                antilia_widgets::crud::Lookup::new(crate::public::language::RECORDS, crate::public::language::label),
+            ))
             .filter(ColumnFilter::range("rental_rate", "rental_rate"))
             .filter(ColumnFilter::range("length", "length"))
             .filter(ColumnFilter::values("rating", "rating", crate::public::MpaaRating::ALL.map(|value| (value.name(), value.name()))))
@@ -199,14 +257,22 @@ impl DataPage for Page {
                     title: bails::TextField::new(lens!(Film => title)).required(),
                     description: bails::TextField::new(lens!(Film => description)),
                     release_year: bails::TextField::new(lens!(Film => release_year)),
-                    language_id: bails::TextField::new(lens!(Film => language_id)).required(),
+                    language_id: antilia_widgets::Autocomplete::new(
+                        lens!(Film => language_id),
+                        antilia_widgets::crud::Lookup::new(crate::public::language::RECORDS, crate::public::language::label),
+                    ).required(),
                     rental_rate: bails::TextField::new(lens!(Film => rental_rate)).localized().required(),
                     length: bails::TextField::new(lens!(Film => length)),
                     rating: antilia_widgets::Dropdown::new(lens!(Film => rating), |_: &Film| crate::public::MpaaRating::choices())
                         .renderer((crate::public::MpaaRating::choice_name, crate::public::MpaaRating::choice_name)),
                 }),
             })
-            .describe(|record: &Film| record.title.clone().unwrap_or_default()),
+            .describe(label),
         })
     }
+}
+
+/// What names a record: its "title", as a reference to it shows it.
+pub fn label(record: &Film) -> String {
+    record.title.as_deref().unwrap_or_default().trim().to_owned()
 }
