@@ -1054,16 +1054,16 @@ struct Scope<DB: Database> {
 
 /// A [`CrudProvider`] in one table of a SQL database, on SQLite or PostgreSQL: see the [module](self).
 ///
-/// It is cheap to clone: the clones share the pool.
-pub struct SqlCrud<D: Dialect, R> {
+/// It is cheap to clone: the clones share the pool. `N` names records of a type of their own ([`named`](Self::named)).
+pub struct SqlCrud<D: Dialect, R, N = ()> {
     pool: Pool<D::Database>,
     table: Arc<Table>,
     scopes: Arc<[Arc<Scope<D::Database>>]>,
     audit: Option<Arc<Audit>>,
-    record: PhantomData<fn() -> R>,
+    record: PhantomData<fn() -> (R, N)>,
 }
 
-impl<D: Dialect, R> Clone for SqlCrud<D, R> {
+impl<D: Dialect, R, N> Clone for SqlCrud<D, R, N> {
     fn clone(&self) -> Self {
         Self {
             pool: self.pool.clone(),
@@ -1075,7 +1075,7 @@ impl<D: Dialect, R> Clone for SqlCrud<D, R> {
     }
 }
 
-impl<D: Dialect, R> fmt::Debug for SqlCrud<D, R> {
+impl<D: Dialect, R, N> fmt::Debug for SqlCrud<D, R, N> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SqlCrud")
             .field("table", &self.table)
@@ -1088,7 +1088,7 @@ impl<D: Dialect, R> fmt::Debug for SqlCrud<D, R> {
     }
 }
 
-impl<D: Dialect, R> SqlCrud<D, R> {
+impl<D: Dialect, R, N> SqlCrud<D, R, N> {
     /// The records of `table` in the database of `pool`, which every user sees, until a [`scope`](Self::scope).
     pub fn new(pool: Pool<D::Database>, table: Table) -> Self {
         Self {
@@ -1119,6 +1119,19 @@ impl<D: Dialect, R> SqlCrud<D, R> {
             user: Box::new(user),
         }));
         self
+    }
+
+    /// The same records, of a type of their own that `M` names: a page finds each records in the request by their type
+    /// ([`InRequest`](bails::data::InRequest)), so those a [`scope`](Self::scope) keeps to a detail's master and those
+    /// of every row of the table are both there, as `SqlCrud<D, R, Rentals>` and `SqlCrud<D, R>`.
+    pub fn named<M>(self) -> SqlCrud<D, R, M> {
+        SqlCrud {
+            pool: self.pool,
+            table: self.table,
+            scopes: self.scopes,
+            audit: self.audit,
+            record: PhantomData,
+        }
     }
 
     /// The pool of the database the records are in.
@@ -1169,7 +1182,7 @@ impl<D: Dialect, R> SqlCrud<D, R> {
     }
 }
 
-impl<D, R> SqlCrud<D, R>
+impl<D, R, N> SqlCrud<D, R, N>
 where
     D: RecordsDialect,
     D::Database: RecordsSql,
@@ -1652,7 +1665,7 @@ fn bigint(n: u64) -> i64 {
     i64::try_from(n).unwrap_or(i64::MAX)
 }
 
-impl<D, R> DataProvider for SqlCrud<D, R>
+impl<D, R, N> DataProvider for SqlCrud<D, R, N>
 where
     D: RecordsDialect,
     D::Database: RecordsSql,
@@ -1729,7 +1742,7 @@ const GROUP_COUNT: &str = "bails_group_count";
 const GROUP_TOTAL: &str = "bails_group_total";
 const GROUP_SUM: &str = "bails_group_sum";
 
-impl<D, R> GroupedProvider for SqlCrud<D, R>
+impl<D, R, N> GroupedProvider for SqlCrud<D, R, N>
 where
     D: RecordsDialect,
     D::Database: RecordsSql,
@@ -1857,7 +1870,7 @@ fn yes(value: &str) -> bool {
     matches!(value, "1" | "true" | "t")
 }
 
-impl<D, R> Faceted for SqlCrud<D, R>
+impl<D, R, N> Faceted for SqlCrud<D, R, N>
 where
     D: RecordsDialect,
     D::Database: RecordsSql,
@@ -1898,7 +1911,7 @@ where
     }
 }
 
-impl<D, R> SqlCrud<D, R>
+impl<D, R, N> SqlCrud<D, R, N>
 where
     D: RecordsDialect,
     D::Database: RecordsSql,
@@ -2005,7 +2018,7 @@ where
     }
 }
 
-impl<D, R> CrudProvider for SqlCrud<D, R>
+impl<D, R, N> CrudProvider for SqlCrud<D, R, N>
 where
     D: RecordsDialect,
     D::Database: RecordsSql,
@@ -2120,7 +2133,7 @@ where
     }
 }
 
-impl<D, R> SqlCrud<D, R>
+impl<D, R, N> SqlCrud<D, R, N>
 where
     D: RecordsDialect,
     D::Database: RecordsSql,

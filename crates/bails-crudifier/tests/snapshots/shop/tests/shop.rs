@@ -5,7 +5,8 @@
 //! and edited (#910), with its UUID and JSON (#909); a coupon and a rating's fee, keyed by a UUID and by an enum, edited
 //! and deleted (#911); a view and a table without a key only listed and searched (#914);
 //! a moment written on the clock of the zone the user chose on the home page (#918); a film's language chosen by its
-//! name, filtered by, and a link to the language, and a film's rentals listed from its row (#868).
+//! name, filtered by, and a link to the language (#868), and a film's rentals a detail of its row, whose new rentals
+//! take its key (#931).
 //!
 //! Not written by the generator: the snapshot's test, kept next to what it tests.
 
@@ -489,7 +490,7 @@ async fn a_film_s_language_is_chosen_by_its_name_filtered_by_and_a_link_to_it() 
 
 #[tokio::test]
 #[ignore = "needs BAILS_CRUDIFIER_PG_URL"]
-async fn a_film_s_rentals_are_listed_from_its_row() {
+async fn a_film_s_rentals_are_a_detail_of_its_row_whose_new_rentals_take_its_key() {
     let (mut tester, pool) = shop("crudifier_shop_details").await;
     sqlx::raw_sql(
         "insert into film (title, language_id, rental_rate) values ('Coco', 1, 3.50);
@@ -509,9 +510,32 @@ async fn a_film_s_rentals_are_listed_from_its_row() {
         )
         .await;
     assert!(
-        tester.url().contains("/sales/rental?refers=film_id&to=2"),
+        tester.url().contains("/sales/rental/film_id?of=2"),
         "{}",
         tester.url()
     );
-    tester.assert_contains(">Coco</a>").assert_not_contains(">Alien</a>");
+    tester
+        .assert_contains(">Coco</h2>")
+        .assert_contains(">Coco</a>")
+        .assert_not_contains(">Alien</a>");
+
+    tester.click("crud:toolbar:new").await;
+    tester
+        .form("crud:edit:form")
+        .fill("fields:rented_at", "2026-12-31T20:00")
+        .submit_with("save")
+        .await;
+    assert_eq!(
+        texts(&pool, "select film_id::text from sales.rental order by rental_id").await,
+        ["1", "2", "2"]
+    );
+
+    // A film that is not there shows no rentals.
+    tester
+        .start::<sales::rental::by_film_id::Page>(sales::rental::by_film_id::Opened::of(&9))
+        .await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_not_contains(">Coco</a>")
+        .assert_not_contains(">Alien</a>");
 }

@@ -94,16 +94,11 @@ pub struct Shown {
     pub rows: TableData<Rental>,
 }
 
-/// What the address of the page asks: the record it opens, if any, by its key as text; and the rows it lists,
-/// those whose field `refers` refers to the row whose key is `to`, if any.
+/// What the address of the page asks: the record it opens, if any, by its key as text.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Opened {
     /// The key of the record the page opens.
     pub open: Option<String>,
-    /// The field of the records that refers to the row of `to`.
-    pub refers: Option<String>,
-    /// The key of the row the records listed refer to.
-    pub to: Option<String>,
 }
 
 impl Opened {
@@ -111,16 +106,6 @@ impl Opened {
     pub fn of(key: &impl ToString) -> Self {
         Self {
             open: Some(key.to_string()),
-            ..Self::default()
-        }
-    }
-
-    /// The page that lists the records whose field `field` refers to the row whose key is `key`.
-    pub fn refers(field: &str, key: &impl ToString) -> Self {
-        Self {
-            open: None,
-            refers: Some(field.to_owned()),
-            to: Some(key.to_string()),
         }
     }
 }
@@ -135,13 +120,6 @@ impl DataPage for Page {
 
     async fn init(opened: Opened, cx: &PageContext<'_>) -> bails::Result<State> {
         let mut state = State::default();
-        if let (Some(refers), Some(to)) = (&opened.refers, &opened.to)
-            && matches!(refers.as_str(), "film_id")
-            && to.len() <= crate::MAX_KEY
-        {
-            let filter = Filters::new().with(refers, bails::data::Criterion::refers(to));
-            state.crud.table_mut().set_filter(filter);
-        }
         let key = opened.open.filter(|key| key.len() <= crate::MAX_KEY);
         if let Some(key) = key.and_then(|key| key.parse().ok()) {
             state.crud.open(&RECORDS, &key, cx).await?;
@@ -204,5 +182,146 @@ impl DataPage for Page {
             })
             .describe(|record: &Rental| record.id().map(|id| id.to_string()).unwrap_or_default()),
         })
+    }
+}
+
+/// The page of the rows of the table "rental" whose column "film_id" refers to one row of "film": a detail of it,
+/// at `/sales/rental/film_id?of=<key>`.
+pub mod by_film_id {
+    use bails::Label;
+    use bails::data::{DataProvider, Master, Reference};
+
+    use super::*;
+
+    /// Names the records of the rows of one row of "film".
+    pub struct Scoped;
+
+    /// The records of the table that refer to the row the request's master is.
+    pub type Records = SqlCrud<bails_sqlx::Postgres, Rental, Scoped>;
+
+    /// The [`Records`] of the table in the database of `pool`, kept to the row of the request's master.
+    pub fn records(pool: PgPool) -> Records {
+        super::records(pool).named::<Scoped>().scope("film_id", Master::key::<i32>)
+    }
+
+    /// The records of the request, which the application puts into its extensions.
+    pub const RECORDS: InRequest<Records> = InRequest::new();
+
+    #[template("sales-rental-film_id.html")]
+    struct View;
+
+    /// What the page keeps between requests: the panel's state, and the row whose rows it lists.
+    #[derive(Default, serde::Serialize, serde::Deserialize)]
+    pub struct State {
+        /// The panel's state.
+        pub crud: CrudState<Rental, Filters>,
+        /// The row of "film" whose rows the page lists, once its records gave it.
+        pub master: Option<Reference<i32>>,
+    }
+
+    /// What the page loads for each request.
+    pub struct Shown {
+        /// The records of the page of the list shown.
+        pub rows: TableData<Rental>,
+    }
+
+    /// What the address of the page asks: the row whose rows it lists, by its key as text.
+    #[derive(Default, serde::Serialize, serde::Deserialize)]
+    pub struct Opened {
+        /// The key of the row.
+        pub of: Option<String>,
+    }
+
+    impl Opened {
+        /// The page of the rows of the row whose key is `key`.
+        pub fn of(key: &impl ToString) -> Self {
+            Self {
+                of: Some(key.to_string()),
+            }
+        }
+    }
+
+    /// The id of the row whose rows the page of `page` lists.
+    fn master(page: &Loaded<State, Shown>) -> Option<i32> {
+        page.master.as_ref().map(|master| master.id)
+    }
+
+    /// The page of the rows of a row of "film".
+    pub struct Page;
+
+    impl DataPage for Page {
+        type Params = Opened;
+        type State = State;
+        type Data = Shown;
+
+        async fn init(opened: Opened, cx: &PageContext<'_>) -> bails::Result<State> {
+            let mut state = State::default();
+            let key = opened.of.filter(|key| key.len() <= crate::MAX_KEY);
+            if let Some(key) = key.and_then(|key| key.parse::<i32>().ok())
+                && let Some(row) = crate::public::film::RECORDS.row(&key, cx).await?
+            {
+                state.master = Some(Reference::new(key, crate::public::film::label(&row)));
+            }
+            Ok(state)
+        }
+
+        async fn load(state: &State, cx: &PageContext<'_>) -> bails::Result<Shown> {
+            let key = state.master.as_ref().map(|master| master.id);
+            Ok(Shown {
+                rows: state
+                    .crud
+                    .detail_rows(&RECORDS, PER_PAGE, &crate::public::film::RECORDS, key.as_ref(), cx)
+                    .await?,
+            })
+        }
+
+        fn build(_page: &Loaded<State, Shown>) -> Box<dyn Component<Loaded<State, Shown>>> {
+            Box::new(View {
+                master: Label::new(|page: &Loaded<State, Shown>| {
+                    page.master.as_ref().map(|master| master.label.clone()).unwrap_or_default()
+                }),
+                crud: Crud::new(RECORDS, InState(lens!(State => crud)), |page: &Loaded<State, Shown>| {
+                    &page.data().rows
+                })
+                .rows_per_page(PER_PAGE)
+                .detail_of(crate::public::film::RECORDS, master)
+                .on_new(|page: &Loaded<State, Shown>, record: &mut Rental| {
+                    record.film_id.clone_from(&page.master);
+                })
+                .link_to::<crate::public::film::Page, _, _, _>(
+                    "film_id",
+                    |record: &Rental| record.film_id.as_ref(),
+                    crate::public::film::Opened::of,
+                )
+                .filter(ColumnFilter::range("rental_id", "rental_id"))
+                .filter(ColumnFilter::dates("rented_at", "rented_at"))
+                .filter(ColumnFilter::dates("returned_at", "returned_at"))
+                .with_children(view::Crud {
+                    columns: Columns::new(view::crud::Columns {
+                        rental_id: Column::new(fields!(Rental: rental_id))
+                            .sortable("rental_id")
+                            .hideable()
+                            .movable(),
+                        film_id: Column::new(fields!(Rental: film_id))
+                            .sortable("film_id")
+                            .hideable()
+                            .movable(),
+                        rented_at: Column::new(fields!(Rental: rented_at))
+                            .sortable("rented_at")
+                            .hideable()
+                            .movable(),
+                        returned_at: Column::new(fields!(Rental: returned_at))
+                            .sortable("returned_at")
+                            .hideable()
+                            .movable(),
+                    }),
+                    form: Container::new(view::crud::Form {
+                        rented_at: antilia_widgets::ZonedDatePicker::new(lens!(Rental => rented_at), |_: &Rental| crate::zone()).required(),
+                        returned_at: antilia_widgets::ZonedDatePicker::new(lens!(Rental => returned_at), |_: &Rental| crate::zone()),
+                    }),
+                })
+                .describe(|record: &Rental| record.id().map(|id| id.to_string()).unwrap_or_default()),
+            })
+        }
     }
 }
