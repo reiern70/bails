@@ -297,3 +297,45 @@ async fn it_reads_only_the_schemas_asked_for() {
         other => panic!("no schema nowhere, not {other:?}"),
     }
 }
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_PG_URL, or the feature containers"]
+async fn it_plans_the_shop() {
+    let (database, _pool, _container) = read("crudifier_plan").await;
+    let plan = bails_crudifier::plan(&database);
+    let notes: Vec<String> = plan
+        .notes
+        .iter()
+        .map(|n| {
+            format!(
+                "{}.{}{}: {}",
+                n.schema,
+                n.relation,
+                n.column.as_ref().map(|c| format!(".{c}")).unwrap_or_default(),
+                n.message
+            )
+        })
+        .collect();
+    assert_eq!(
+        notes,
+        [
+            "public.film.special_features: left out: arrays (text[]) have no field yet",
+            "public.film.fulltext: left out: tsvector has no field yet",
+            "sales.import_log: listed read-only: it has no primary key",
+        ]
+    );
+    let film = &plan.schemas[0].relations[1];
+    assert_eq!((film.module.as_str(), film.type_name.as_str()), ("film", "Film"));
+    let year = film.fields.iter().find(|f| f.column == "release_year").unwrap();
+    assert_eq!(
+        year.mapping.as_ref().unwrap().rust,
+        bails_crudifier::types::RustType::I32,
+        "a domain maps as its base"
+    );
+    let email = plan.schemas[0].relations[0]
+        .fields
+        .iter()
+        .find(|f| f.column == "email")
+        .unwrap();
+    assert_eq!(email.mapping.as_ref().unwrap().cast.as_deref(), Some("text"));
+}

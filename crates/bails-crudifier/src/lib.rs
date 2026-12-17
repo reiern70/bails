@@ -2,7 +2,11 @@
 //! into a [`model::Database`], from which the generator writes a Cargo project the user then owns.
 
 pub mod model;
+pub mod names;
+pub mod plan;
 pub mod reader;
+pub mod types;
 
 pub use model::Database;
+pub use plan::{Plan, plan};
 pub use reader::{ReadOptions, read_schema};
