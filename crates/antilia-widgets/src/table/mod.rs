@@ -2403,7 +2403,7 @@ where
 
     /// The file of the export whose resource is `name` (#412): the rows the filter keeps, or those selected, in the
     /// columns shown and exported, with the footer when it holds every row.
-    async fn exported(&self, name: &str, state: &S, cx: &ResourceContext<'_>) -> Result<Answer> {
+    async fn exported(&self, name: &str, state: &S, cx: &ResourceContext<'_>, page: PageContext<'_>) -> Result<Answer> {
         let export = self
             .exports
             .iter()
@@ -2424,7 +2424,6 @@ where
             .iter()
             .map(|(id, column)| cx.text(column.header_key(id)))
             .collect::<Result<Vec<_>>>()?;
-        let page = cx.page_context();
         let read = {
             let table = self.table(state)?.table();
             export.rows(table.filter(), self.sort_of(table), &page)
@@ -3521,15 +3520,44 @@ where
         Ok(())
     }
 
+    /// Answers the table's resource `name` as [`on_resource`](Component::on_resource) does, its rows read in `page`:
+    /// with `None`, as for a detail without its master (#933), no rows and no export.
+    pub(crate) fn resource_within<'a>(
+        &'a self,
+        name: &'a str,
+        params: &'a Params,
+        state: &'a S,
+        cx: &'a ResourceContext<'_>,
+        page: Option<PageContext<'a>>,
+    ) -> BoxFuture<'a, Result<Answer>> {
+        if name == json::ROWS_RESOURCE && self.json.is_some() {
+            return Box::pin(self.json_answer(params, state, cx, page));
+        }
+        Box::pin(async move {
+            let page = page
+                .ok_or_else(|| Error::forbidden("the rows of a detail are exported without the row of their master"))?;
+            self.exported(name, state, cx, page).await
+        })
+    }
+
     /// Answers the module's request of the rows (#455), as the contract's `rows.schema.json` has it: those it asks
     /// for, in the table's sort and filter, or the row of the key it asks for among them.
-    async fn json_answer(&self, params: &Params, state: &S, cx: &ResourceContext<'_>) -> Result<Answer> {
+    async fn json_answer(
+        &self,
+        params: &Params,
+        state: &S,
+        cx: &ResourceContext<'_>,
+        page: Option<PageContext<'_>>,
+    ) -> Result<Answer> {
         let json = self
             .json
             .as_ref()
             .ok_or_else(|| Error::new(ErrorKind::NotFound, "the table has no JSON rows"))?;
         let asked = json::asked(params)?;
-        let page = cx.page_context();
+        let Some(page) = page else {
+            let count = asked.count.unwrap_or(json.reading.per_page).clamp(1, MOST_ROWS_ASKED);
+            return json.answer(&asked, count, (Vec::new(), 0, None), |_, _| Ok(Value::Null));
+        };
         let (read, count) = {
             let kept = self.table(state)?;
             let table = kept.table();
@@ -3920,10 +3948,7 @@ where
         state: &'a mut S,
         cx: &'a ResourceContext<'_>,
     ) -> BoxFuture<'a, Result<Answer>> {
-        if name == json::ROWS_RESOURCE && self.json.is_some() {
-            return Box::pin(self.json_answer(params, state, cx));
-        }
-        Box::pin(self.exported(name, state, cx))
+        self.resource_within(name, params, state, cx, Some(cx.page_context()))
     }
 
     /// Gives the widgets inside it its own look, if it has one (#301).
