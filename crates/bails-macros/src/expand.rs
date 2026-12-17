@@ -809,37 +809,69 @@ struct Statics {
 impl Statics {
     /// The nodes of `body`; adds the names of the `static`s of its ids, those inside its enclosures too, to `ids`.
     fn nodes(&mut self, body: &[Piece], ids: &mut Vec<Ident>) -> Vec<TokenStream> {
-        body.iter()
-            .filter_map(|piece| match piece {
-                Piece::Text(text) => Some(quote!(::bails::markup::Node::Text(#text))),
-                Piece::Slot(child) => {
-                    let child = self.markup(child);
-                    let node = quote!(::bails::markup::Node::Child(&#child));
-                    ids.push(child);
-                    Some(node)
+        let mut nodes = Vec::new();
+        for piece in body {
+            if let Piece::Message {
+                key,
+                label,
+                line,
+                column,
+                parts,
+            } = piece
+            {
+                // A message with children (#263): its node, then the nodes of each child, which it places.
+                let location = format!("{label}:{line}:{column}");
+                let mut message = quote!(::bails::markup::Message::new(#key, #location));
+                let mut after = Vec::new();
+                if !parts.is_empty() {
+                    let mut made = Vec::new();
+                    for part in parts {
+                        let part_nodes = self.nodes(&part.body, ids);
+                        let (name, count) = (&part.name, part_nodes.len());
+                        made.push(quote!(::bails::markup::MessagePart::new(#name, #count)));
+                        after.extend(part_nodes);
+                    }
+                    let n = self.next;
+                    self.next += 1;
+                    let statics = format_ident!("PARTS_{n}");
+                    let count = made.len();
+                    self.items.push(quote! {
+                        pub(super) static #statics: [::bails::markup::MessagePart; #count] = [#(#made),*];
+                    });
+                    message = quote!(#message.with_parts(&#statics));
                 }
-                Piece::Enclosure(enclosure) => {
-                    let enclosure = self.enclosure(enclosure, ids);
-                    Some(quote!(::bails::markup::Node::Enclosure(&#enclosure)))
-                }
-                Piece::Message {
-                    key,
-                    label,
-                    line,
-                    column,
-                } => {
-                    let location = format!("{label}:{line}:{column}");
-                    Some(quote!(::bails::markup::Node::Message(::bails::markup::Message::new(#key, #location))))
-                }
-                Piece::MessageAttribute(attribute) => {
-                    let attribute = message_attribute(attribute);
-                    Some(quote!(::bails::markup::Node::MessageAttribute(#attribute)))
-                }
-                // Where the content of a template that extends this one goes: nothing, rendered alone.
-                Piece::Child => None,
-                Piece::Nonce => Some(quote!(::bails::markup::Node::Nonce)),
-            })
-            .collect()
+                nodes.push(quote!(::bails::markup::Node::Message(#message)));
+                nodes.extend(after);
+                continue;
+            }
+            nodes.extend(self.node(piece, ids));
+        }
+        nodes
+    }
+
+    /// The node of `piece`, but a message; adds the name of the `static` of its id to `ids`.
+    fn node(&mut self, piece: &Piece, ids: &mut Vec<Ident>) -> Option<TokenStream> {
+        match piece {
+            Piece::Text(text) => Some(quote!(::bails::markup::Node::Text(#text))),
+            Piece::Slot(child) => {
+                let child = self.markup(child);
+                let node = quote!(::bails::markup::Node::Child(&#child));
+                ids.push(child);
+                Some(node)
+            }
+            Piece::Enclosure(enclosure) => {
+                let enclosure = self.enclosure(enclosure, ids);
+                Some(quote!(::bails::markup::Node::Enclosure(&#enclosure)))
+            }
+            Piece::Message { .. } => None,
+            Piece::MessageAttribute(attribute) => {
+                let attribute = message_attribute(attribute);
+                Some(quote!(::bails::markup::Node::MessageAttribute(#attribute)))
+            }
+            // Where the content of a template that extends this one goes: nothing, rendered alone.
+            Piece::Child => None,
+            Piece::Nonce => Some(quote!(::bails::markup::Node::Nonce)),
+        }
     }
 
     /// Writes the markup of `slot` and of what it holds; gives the name of its `static`.
