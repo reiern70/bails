@@ -450,3 +450,97 @@ async fn clear_all_takes_the_filters_away_too() {
     tester.assert_value("items:facets:form:filters:name:field:value", "");
     tester.assert_invisible("items:chips:clear");
 }
+
+/// What the search box of the group of `facet` suggests for `term`, as its module asks for it (#898).
+async fn suggested(tester: &mut Tester, facet: &str, term: &str) -> String {
+    const META: &str = "<meta name=\"bails-state\" content=\"";
+    let url = tester
+        .element(&format!("items:facets:form:groups:{facet}:search"))
+        .expect("the search box is there")
+        .attribute("data-url")
+        .expect("the search box has the URL of its suggestions")
+        .to_owned();
+    let html = tester.html();
+    let start = html.find(META).expect("the page has its state") + META.len();
+    let state = html[start..start + html[start..].find('"').expect("the meta ends")].to_owned();
+    let fetched = tester.fetch_url(format!("{url}&term={term}&s={state}")).await;
+    assert_eq!(fetched.status(), StatusCode::OK, "{}", fetched.text());
+    fetched.text().to_owned()
+}
+
+#[tokio::test]
+async fn a_group_with_more_values_than_it_shows_has_a_search_box() {
+    let tester = shop().await;
+    tester.assert_no_attribute("items:facets:form:groups:maker:search", "hidden");
+    tester.assert_attribute("items:facets:form:groups:kind:search", "hidden", "hidden");
+    tester.assert_attribute("items:facets:form:groups:active:search", "hidden", "hidden");
+    let html = tester.html();
+    assert!(html.contains("aria-label=\"Search the values\""), "{html}");
+}
+
+#[tokio::test]
+async fn the_search_box_suggests_the_values_the_server_finds_with_their_counts() {
+    let mut tester = shop().await;
+    assert_eq!(
+        suggested(&mut tester, "maker", "GLOB").await,
+        r#"[{"id":"2","label":"Globex","fields":{"count":"2"}}]"#,
+        "by its label, regardless of case"
+    );
+    assert_eq!(suggested(&mut tester, "maker", "zz").await, "[]");
+
+    tester
+        .form(FORM)
+        .select_many("groups:kind:values", &["home"])
+        .submit_with("apply")
+        .await;
+    assert_eq!(
+        suggested(&mut tester, "maker", "e").await,
+        r#"[{"id":"1","label":"Acme","fields":{"count":"1"}},{"id":"2","label":"Globex","fields":{"count":"1"}}]"#,
+        "counted under the other groups' choices"
+    );
+}
+
+#[tokio::test]
+async fn a_value_picked_in_the_search_box_is_chosen_and_a_chip() {
+    let mut tester = shop().await;
+    tester
+        .form(FORM)
+        .select_many("groups:kind:values", &["home"])
+        .submit_with("apply")
+        .await;
+
+    tester
+        .fire_with(
+            "items:facets:form:groups:maker:search",
+            "change",
+            &[("groups:maker:search", r#"[{"id":"2","label":"Globex"}]"#)],
+        )
+        .await;
+    tester.assert_status(StatusCode::OK);
+    tester.assert_updated("items:facets:form");
+    tester.assert_updated("items:chips");
+    tester.assert_updated("items:table");
+    assert_eq!(names(&tester), ["Doormat"]);
+    tester.assert_text("items:chips:chip:1:text", "Globex");
+    assert_eq!(
+        counts(&tester, "maker"),
+        pairs(&[("Acme", "1"), ("Globex", "1")]),
+        "the value picked shows after those shown, with its count"
+    );
+    assert_eq!(checked(&tester, "maker"), ["2"]);
+}
+
+#[tokio::test]
+async fn the_search_box_refuses_a_value_no_record_holds() {
+    for sent in ["9", "", "1, 2"] {
+        let mut tester = shop().await;
+        tester
+            .fire_with(
+                "items:facets:form:groups:maker:search",
+                "change",
+                &[("groups:maker:search", sent)],
+            )
+            .await;
+        tester.assert_status(StatusCode::BAD_REQUEST);
+    }
+}

@@ -1,7 +1,8 @@
 //! The facets of a CRUD panel at the side of its rows (#875): a group of values for each faceted column, each value
 //! with how many records hold it, counted on the server under the other groups' choices, the filters and the search.
 //! The values ticked narrow the rows, and show as chips above them. The panel's filters show after the groups, each a
-//! group of its own, sent with the same button (#896).
+//! group of its own, sent with the same button (#896). A group with more values than it shows has a search box, whose
+//! suggestions the server finds among all its values (#898); a value picked there is chosen as one ticked.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -17,6 +18,7 @@ use bails::load::{Load, Loader};
 use bails::{
     BoxFuture, Button, Child, Component, ComponentExt, ComponentPath, Constant, Container, Error, ErrorKind,
     EventContext, Form, Label, Lens, Link, ListView, Markup, Model, PageContext, RenderContext, Result, Template, Text,
+    TrustedHtml,
 };
 use futures_util::future::try_join_all;
 use serde::{Deserialize, Serialize};
@@ -24,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use super::filters::{self as typed, ColumnFilter};
 use super::{CrudState, TABLE, ancestor, below};
 use crate::look::{self, Part};
-use crate::{input, table};
+use crate::{ChoiceProvider, FindAutocomplete, input, table};
 
 #[bails::template("facets.html")]
 struct FacetView;
@@ -38,6 +40,8 @@ pub(super) const CHIPS: &str = "chips";
 const SHOWN: usize = 6;
 /// How many values a group shows after «More».
 const MORE_SHOWN: usize = 50;
+/// How many values a group's search box suggests.
+const SEARCHED: usize = 20;
 
 /// The markup of the part `id` of `facets.html`.
 fn markup_of(id: &str) -> &'static Markup {
@@ -126,13 +130,19 @@ impl Facet {
         Some(Criterion::any_of(chosen.iter().map(String::as_str)))
     }
 
+    /// The label of `value` by the facet's labels, or the one the provider read.
+    fn known_label(&self, value: &str, read: Option<&str>) -> Option<String> {
+        self.labels
+            .iter()
+            .find(|(known, _)| known == value)
+            .map(|(_, label)| label.clone())
+            .or_else(|| read.map(str::to_owned))
+    }
+
     /// How `value` shows: by the facet's labels, by the label the provider read, as yes or no, or as it is.
     fn label(&self, value: &str, read: Option<&str>, cx: &RenderContext<'_>) -> String {
-        if let Some((_, label)) = self.labels.iter().find(|(known, _)| known == value) {
-            return label.clone();
-        }
-        if let Some(read) = read {
-            return read.to_owned();
+        if let Some(label) = self.known_label(value, read) {
+            return label;
         }
         if self.yes_no {
             let key = if value == YES {
@@ -215,6 +225,15 @@ trait Counts: Send + Sync {
         max: usize,
         cx: &'a PageContext<'_>,
     ) -> BoxFuture<'a, Result<Vec<FacetCount>>>;
+
+    fn matching<'a>(
+        &'a self,
+        key: &'a str,
+        filters: &'a Filters,
+        term: &'a str,
+        max: usize,
+        cx: &'a PageContext<'_>,
+    ) -> BoxFuture<'a, Result<Vec<FacetCount>>>;
 }
 
 impl<P: Faceted<Filter = Filters>> Counts for P {
@@ -226,6 +245,17 @@ impl<P: Faceted<Filter = Filters>> Counts for P {
         cx: &'a PageContext<'_>,
     ) -> BoxFuture<'a, Result<Vec<FacetCount>>> {
         Box::pin(self.facet(key, filters, max, cx))
+    }
+
+    fn matching<'a>(
+        &'a self,
+        key: &'a str,
+        filters: &'a Filters,
+        term: &'a str,
+        max: usize,
+        cx: &'a PageContext<'_>,
+    ) -> BoxFuture<'a, Result<Vec<FacetCount>>> {
+        Box::pin(self.facet_matching(key, filters, term, max, cx))
     }
 }
 
@@ -283,6 +313,7 @@ impl Faceting {
                     facets: Arc::clone(&self.facets),
                     state: Arc::clone(state),
                     loader: self.loader(state),
+                    counts: Arc::clone(&self.counts),
                 },
                 apply: look::dressed(
                     Button::new(|_: &mut T, _: &mut EventContext<'_>| {}),
@@ -451,10 +482,19 @@ impl<T, R> Clone for AllCounts<T, R> {
     }
 }
 
+/// The counts a group loads: its values most held, and those of its values chosen that are not among them, as one
+/// picked from its search box.
+#[derive(Clone, Default)]
+struct Loaded {
+    held: Vec<FacetCount>,
+    chosen: Vec<FacetCount>,
+}
+
 impl<T: 'static, R: 'static> Loader<T> for AllCounts<T, R> {
-    /// Each facet's key, the filters its values are counted under, as JSON, and how many it asks for.
-    type Key = Vec<(String, String, usize)>;
-    type Value = Vec<Vec<FacetCount>>;
+    /// Each facet's key, the filters its values are counted under, as JSON, how many it asks for, and its values
+    /// chosen.
+    type Key = Vec<(String, String, usize, Vec<String>)>;
+    type Value = Vec<Loaded>;
 
     fn key(&self, state: &T) -> Self::Key {
         let Some(crud) = self.state.get(state) else {
@@ -464,29 +504,53 @@ impl<T: 'static, R: 'static> Loader<T> for AllCounts<T, R> {
             .iter()
             .map(|facet| {
                 let filters = serde_json::to_string(&counted_under(crud, facet)).unwrap_or_default();
-                (facet.key.to_string(), filters, asked(&crud.faceting, facet))
+                let chosen = if facet.yes_no {
+                    Vec::new()
+                } else {
+                    crud.faceting.values.get(&*facet.key).cloned().unwrap_or_default()
+                };
+                (facet.key.to_string(), filters, asked(&crud.faceting, facet), chosen)
             })
             .collect()
     }
 
+    /// A query a group, and a second one for a group whose values chosen are not all among those most held.
     async fn load(&self, key: &Self::Key, cx: &PageContext<'_>) -> Result<Self::Value> {
-        let asked = key.iter().map(|(facet, filters, max)| async move {
-            let filters: Filters = serde_json::from_str(filters)
+        let asked = key.iter().map(|(facet, filters, max, chosen)| async move {
+            let mut filters: Filters = serde_json::from_str(filters)
                 .map_err(|error| Error::internal("the filters of a facet's counts", error))?;
-            self.counts
+            let held = self
+                .counts
                 .counts(facet, &filters, (*max).min(MAX_FACET_VALUES), cx)
-                .await
+                .await?;
+            let missing: Vec<&str> = chosen
+                .iter()
+                .filter(|value| !held.iter().any(|count| count.value == **value))
+                .map(String::as_str)
+                .collect();
+            let chosen = if missing.is_empty() {
+                Vec::new()
+            } else {
+                filters.set(facet, Some(Criterion::any_of(missing.iter().copied())));
+                self.counts.counts(facet, &filters, missing.len(), cx).await?
+            };
+            Ok::<_, Error>(Loaded { held, chosen })
         });
         try_join_all(asked).await
     }
 }
 
 /// The counts of the facet `n`, as this request loaded them.
-fn counts_of<T: 'static, R: 'static>(loader: &AllCounts<T, R>, n: usize, state: &T) -> Vec<FacetCount> {
-    Load::new(loader.clone(), move |all: &Vec<Vec<FacetCount>>| {
+fn loaded_of<T: 'static, R: 'static>(loader: &AllCounts<T, R>, n: usize, state: &T) -> Loaded {
+    Load::new(loader.clone(), move |all: &Vec<Loaded>| {
         all.get(n).cloned().unwrap_or_default()
     })
     .get(state)
+}
+
+/// The counts of the values of the facet `n` most held, as this request loaded them.
+fn counts_of<T: 'static, R: 'static>(loader: &AllCounts<T, R>, n: usize, state: &T) -> Vec<FacetCount> {
+    loaded_of(loader, n, state).held
 }
 
 /// The groups of the facets, each under its key.
@@ -494,6 +558,7 @@ struct Groups<T, R> {
     facets: Arc<Vec<Facet>>,
     state: Arc<dyn Lens<T, Target = CrudState<R, Filters>>>,
     loader: AllCounts<T, R>,
+    counts: Arc<dyn Counts>,
 }
 
 impl<T, R> Groups<T, R>
@@ -554,9 +619,18 @@ where
                 counts_of(&loader, n, shown).len() > facets[n].shown && !crud.faceting.more.contains(&*facets[n].key)
             }
         };
+        let many = {
+            let facets = Arc::clone(&self.facets);
+            let loader = self.loader.clone();
+            move |shown: &T| !facets[n].yes_no && counts_of(&loader, n, shown).len() > facets[n].shown
+        };
         Box::new(
             Container::new(facet_view::Group {
                 caption: Label::new(Constant(Text::new(facet.caption.clone()))),
+                // Whether the group has many values is known once they are loaded, as for «More».
+                search: self
+                    .search(n)
+                    .set_attribute("hidden", move |shown: &T| (!many(shown)).then_some("hidden")),
                 values,
                 // Whether there are more values is known once they are loaded, after the visibility was asked.
                 more: look::dressed(more, &[Part::BUTTON])
@@ -566,6 +640,36 @@ where
             })
             .with_markup_id(),
         )
+    }
+
+    /// The search box of the group of the facet `n`: a value picked is chosen, as one ticked.
+    fn search(&self, n: usize) -> impl Component<T> + use<T, R> {
+        let state = Arc::clone(&self.state);
+        let facets = Arc::clone(&self.facets);
+        let matching = Matching {
+            facets: Arc::clone(&self.facets),
+            n,
+            state: Arc::clone(&self.state),
+            counts: Arc::clone(&self.counts),
+        };
+        FindAutocomplete::new(
+            matching,
+            move |shown: &mut T, picked: FacetCount, cx: &mut EventContext<'_>| {
+                if let Some(crud) = state.get_mut(shown) {
+                    let values = crud.faceting.values.entry(facets[n].key.to_string()).or_default();
+                    if !values.contains(&picked.value) && values.len() < MAX_VALUES {
+                        values.push(picked.value);
+                    }
+                    narrow(crud, &facets);
+                }
+                let whole = state.get(shown).is_some_and(CrudState::shows_groups);
+                refreshed(cx, &ancestor(cx.path(), 5), whole);
+            },
+        )
+        .max_choices(SEARCHED)
+        .row(TrustedHtml::trust(
+            "{{{@labelMatch}}} <span class=\"antilia-crud-facet-count\">{{count}}</span>",
+        ))
     }
 
     /// A button of the group that changes which values it shows with `change`, and renders it again.
@@ -665,7 +769,10 @@ where
                 .cloned()
                 .unwrap_or_default(),
         };
-        let mut counts = counts_of(&self.loader, self.n, state);
+        let Loaded {
+            held: mut counts,
+            chosen: picked,
+        } = loaded_of(&self.loader, self.n, state);
         let shown = match crud {
             Some(crud) if crud.faceting.more.contains(&*facet.key) => MORE_SHOWN,
             _ => facet.shown,
@@ -673,7 +780,7 @@ where
         let rest = counts.split_off(shown.min(counts.len()));
         for value in &chosen {
             if !counts.iter().any(|count| count.value == *value) {
-                let held = rest.iter().find(|count| count.value == *value).cloned();
+                let held = rest.iter().chain(&picked).find(|count| count.value == *value).cloned();
                 counts.push(held.unwrap_or_else(|| FacetCount::new(value.clone(), 0)));
             }
         }
@@ -786,8 +893,10 @@ impl<T: 'static, R: 'static> Model<T> for ChipText<T, R> {
             return Shown::default();
         };
         let n = self.facets.iter().position(|other| other.key == facet.key).unwrap_or(0);
-        let read = counts_of(&self.loader, n, state)
+        let Loaded { held, chosen } = loaded_of(&self.loader, n, state);
+        let read = held
             .into_iter()
+            .chain(chosen)
             .find(|count| count.value == *value)
             .and_then(|count| count.label);
         Shown {
@@ -811,6 +920,74 @@ impl LabelValue for Shown {
         Ok(match &self.facet {
             Some((facets, n)) => facets[*n].label(&self.value, self.read.as_deref(), cx),
             None => self.value,
+        })
+    }
+}
+
+/// The values of a facet whose text or label holds what was typed into its group's search box, each with how many
+/// records hold it under the other groups' choices, the filters and the search, as the records count them: what was
+/// typed is a bound value, never written into SQL. A key the browser sends is one of the facet's values that some
+/// record holds.
+struct Matching<T, R> {
+    facets: Arc<Vec<Facet>>,
+    n: usize,
+    state: Arc<dyn Lens<T, Target = CrudState<R, Filters>>>,
+    counts: Arc<dyn Counts>,
+}
+
+impl<T, R> ChoiceProvider<T> for Matching<T, R>
+where
+    T: Send + Sync + 'static,
+    R: Send + Sync + 'static,
+{
+    type Choice = FacetCount;
+
+    fn search<'a>(
+        &'a self,
+        term: &'a str,
+        max: usize,
+        state: &'a T,
+        cx: &'a PageContext<'_>,
+    ) -> BoxFuture<'a, Result<Vec<FacetCount>>> {
+        let facet = &self.facets[self.n];
+        let filters = self.state.get(state).map(|crud| counted_under(crud, facet));
+        let term: String = term.chars().take(filter::MAX_CHARS).collect();
+        Box::pin(async move {
+            let Some(filters) = filters else {
+                return Ok(Vec::new());
+            };
+            self.counts
+                .matching(&facet.key, &filters, &term, max.min(MAX_FACET_VALUES), cx)
+                .await
+        })
+    }
+
+    fn key(&self, choice: &FacetCount) -> String {
+        choice.value.clone()
+    }
+
+    fn label(&self, choice: &FacetCount) -> String {
+        self.facets[self.n]
+            .known_label(&choice.value, choice.label.as_deref())
+            .unwrap_or_else(|| choice.value.clone())
+    }
+
+    fn field(&self, choice: &FacetCount, name: &str) -> Option<String> {
+        (name == "count").then(|| choice.count.to_string())
+    }
+
+    /// The value `key` as the records count it under the group's own criterion of that value alone.
+    fn choice<'a>(&'a self, key: &'a str, state: &'a T, cx: &'a PageContext<'_>) -> BoxFuture<'a, Option<FacetCount>> {
+        let facet = &self.facets[self.n];
+        let filters = self.state.get(state).map(|crud| counted_under(crud, facet));
+        Box::pin(async move {
+            let mut filters = filters?;
+            if key.is_empty() || key.chars().count() > filter::MAX_CHARS {
+                return None;
+            }
+            filters.set(&facet.key, Some(Criterion::any_of([key])));
+            let counts = self.counts.counts(&facet.key, &filters, 1, cx).await.ok()?;
+            counts.into_iter().find(|count| count.value == key)
         })
     }
 }

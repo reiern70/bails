@@ -201,6 +201,14 @@
 	font-size: 0.875em;
 }
 
+.antilia-crud-facet .antilia-autocomplete {
+	margin: 0.25em 0;
+}
+
+.antilia-crud-facet .antilia-autocomplete[hidden] {
+	display: none;
+}
+
 .antilia-crud-facets-buttons {
 	margin: 0.5em 0 0;
 }
