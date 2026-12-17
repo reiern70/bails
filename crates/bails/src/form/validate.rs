@@ -18,6 +18,8 @@ not-an-integer = { $label } must be a whole number.
 not-a-date = { $label } must be a date, such as 2026-12-31.
 not-a-time = { $label } must be a time, such as 14:30.
 not-a-date-time = { $label } must be a date and a time, such as 2026-12-31T14:30.
+not-a-uuid = { $label } must be a UUID, such as 67e55044-10b1-426f-9247-bb680e5fe0c8.
+not-json = { $label } must be JSON, which it stops being at line { $line }, column { $column }.
 not-a-choice = { $label } must be one of the choices.
 too-short = { $label } must be at least { $min } { $min ->
     [one] character
@@ -786,7 +788,9 @@ mod tests {
             .with("file", "a.png")
             .with("count", 3)
             .with("schemes", "http")
-            .with("other", "Email");
+            .with("other", "Email")
+            .with("line", "2")
+            .with("column", "8");
         for line in DEFAULT_MESSAGES.lines() {
             let Some((key, _)) = line.split_once(" = ") else {
                 continue;

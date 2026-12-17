@@ -222,6 +222,8 @@
 //! | `not-a-date` | `$example` | Name must be a date, such as 2026-12-31. |
 //! | `not-a-time` | `$example` | Name must be a time, such as 14:30. |
 //! | `not-a-date-time` | `$example` | Name must be a date and a time, such as 2026-12-31T14:30. |
+//! | `not-a-uuid` | `$example` | Name must be a UUID, such as 67e55044-10b1-426f-9247-bb680e5fe0c8. |
+//! | `not-json` | `$line`, `$column` | Name must be JSON, which it stops being at line 2, column 8. |
 //! | `not-a-choice` | | Name must be one of the choices. |
 //! | `too-short`, `too-long` | `$min`, `$max` | Name must be at least 2 characters long. |
 //! | `input-not-kept` | | Name could not be kept, as the form held too much: type it again. |

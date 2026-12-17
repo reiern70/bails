@@ -12,12 +12,18 @@
     <td bails:id="id" class="number">{{id}}</td>
     <td bails:id="text">{{text}}</td>
     <td bails:id="order" class="number">{{order}}</td>
+    <td bails:id="reference">{{reference}}</td>
+    <td bails:id="data">{{data}}</td>
   </table>
   <div bails:id="form" class="admin-form">
     <div class="field"><label><bails:message key="text">Text</bails:message>
       <input type="text" bails:id="text"></label></div>
     <div class="field"><label><bails:message key="order">Order</bails:message>
       <input type="text" bails:id="order" inputmode="numeric"></label></div>
+    <div class="field"><label><bails:message key="reference">Reference</bails:message>
+      <input type="text" bails:id="reference"></label></div>
+    <div class="field"><label><bails:message key="data">Data</bails:message>
+      <textarea bails:id="data" rows="6"></textarea></label></div>
   </div>
 </div>
 </body>

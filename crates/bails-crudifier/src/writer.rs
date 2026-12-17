@@ -13,8 +13,6 @@ use crate::model::{Column, Database, Relation};
 use crate::plan::{FieldPlan, Note, Plan, RelationPlan, SchemaPlan};
 use crate::types::{Mapping, RustType};
 
-/// The issue of the form fields of `uuid`, `timestamp with time zone` and `json`.
-const FIELDS_ISSUE: u32 = 909;
 /// The issue of keys of one column of another type than integers and text in `bails-sqlx`.
 const KEY_ISSUE: u32 = 911;
 
@@ -261,8 +259,10 @@ enum Edit {
     YesNo,
     /// A drop-down of the enum's values.
     Choice,
-    /// None: shown in the list only, never written.
-    Shown,
+    /// A zoned date picker of a moment.
+    Moment,
+    /// A text area of a JSON document.
+    Json,
 }
 
 /// A field of a table's record.
@@ -290,9 +290,10 @@ impl Field<'_> {
         !matches!(self.mapping.rust, RustType::Text | RustType::Json)
     }
 
-    /// Whether the form must have a value: the column is never null and the database gives it no default.
+    /// Whether the form must have a value: the column is never null, and is not the key the database gives. A default
+    /// of the column does not help, since an insert writes every column.
     fn required(&self) -> bool {
-        self.column.not_null && self.column.default.is_none() && !self.column.generated_key && self.edit != Edit::Check
+        self.column.not_null && !self.column.generated_key && self.edit != Edit::Check
     }
 
     /// The kind `bails-sqlx` filters it as, if it does.
@@ -345,7 +346,7 @@ impl Page<'_> {
     fn written(&self) -> impl Iterator<Item = &Field<'_>> {
         self.fields.iter().enumerate().filter_map(|(n, f)| {
             let key = self.key.contains(&n);
-            (!self.read_only && f.edit != Edit::Shown && !f.column.computed && !key).then_some(f)
+            (!self.read_only && !f.column.computed && !key).then_some(f)
         })
     }
 
@@ -478,7 +479,6 @@ fn page<'a>(
         let Some(column) = relation.column(column) else {
             continue;
         };
-        let is_key = key_columns.contains(&column.name);
         let rust = match &mapping.rust {
             RustType::Enum(schema, name) => enum_path(plan, schema, name).ok_or("an enum without its plan")?,
             other => other.path("").to_owned(),
@@ -489,22 +489,12 @@ fn page<'a>(
             RustType::F32 | RustType::F64 => Edit::Number("decimal"),
             RustType::Decimal => Edit::Amount,
             RustType::Date => Edit::Date,
-            RustType::Time | RustType::Timestamp => Edit::Text,
+            RustType::Time | RustType::Timestamp | RustType::Uuid => Edit::Text,
             RustType::Bool if column.not_null => Edit::Check,
             RustType::Bool => Edit::YesNo,
             RustType::Enum(..) => Edit::Choice,
-            RustType::Uuid | RustType::TimestampTz | RustType::Json => {
-                if !column.computed && !is_key && !read_only {
-                    note(
-                        Some(&column.name),
-                        format!(
-                            "shown, not edited: no form field of {} yet, #{FIELDS_ISSUE}",
-                            column.data_type.sql
-                        ),
-                    );
-                }
-                Edit::Shown
-            }
+            RustType::TimestampTz => Edit::Moment,
+            RustType::Json => Edit::Json,
         };
         fields.push(Field {
             ident,
@@ -1148,6 +1138,8 @@ impl DataPage for Page {{
             Edit::Text | Edit::Number(_) => format!("bails::TextField::new({lens})"),
             Edit::Amount => format!("bails::TextField::new({lens}).localized()"),
             Edit::Date => format!("antilia_widgets::DatePicker::new({lens})"),
+            Edit::Moment => format!("antilia_widgets::ZonedDatePicker::new({lens}, |_: &{record}| chrono::Utc)"),
+            Edit::Json => format!("bails::TextArea::new({lens})"),
             Edit::Check => format!("bails::CheckBox::new({lens})"),
             Edit::YesNo => format!(
                 "antilia_widgets::Dropdown::new({lens}, |_: &{record}| vec![None, Some(true), Some(false)])\n                        .renderer((yes_no, yes_no))"
@@ -1156,7 +1148,6 @@ impl DataPage for Page {{
                 "antilia_widgets::Dropdown::new({lens}, |_: &{record}| {rust}::choices())\n                        .renderer(({rust}::choice_name, {rust}::choice_name))",
                 rust = f.rust
             ),
-            Edit::Shown => continue,
         };
         let required = if f.required() { ".required()" } else { "" };
         let _ = writeln!(form, "                    {}: {widget}{required},", f.ident);
@@ -1450,11 +1441,16 @@ fn table_html(page: &Page<'_>) -> String {
             Edit::Date => {
                 format!("<label for=\"{control}\">{label}</label>\n      <input type=\"date\" bails:id=\"{ident}\">")
             }
+            Edit::Moment => format!(
+                "<label for=\"{control}\">{label}</label>\n      <input type=\"datetime-local\" bails:id=\"{ident}\">"
+            ),
+            Edit::Json => {
+                format!("<label>{label}\n      <textarea bails:id=\"{ident}\" rows=\"6\"></textarea></label>")
+            }
             Edit::Check => format!("<label><input type=\"checkbox\" bails:id=\"{ident}\">\n      {label}</label>"),
             Edit::YesNo | Edit::Choice => {
                 format!("<label for=\"{control}\">{label}</label>\n      <select bails:id=\"{ident}\"></select>")
             }
-            Edit::Shown => continue,
         };
         let _ = writeln!(html, "    <div class=\"field\">{line}</div>");
     }
@@ -1656,8 +1652,6 @@ mod tests {
         assert_eq!(
             notes,
             [
-                "item.seen: shown, not edited: no form field of timestamptz yet, #909",
-                "item.data: shown, not edited: no form field of jsonb yet, #909",
                 "Item: listed, edited and deleted: new rows, whose key the user writes, wait for #912",
                 "token: left out: a key of one uuid column is not a key of bails-sqlx yet, #911",
                 "tag: listed, edited and deleted: new rows, whose key the user writes, wait for #912",
@@ -1678,7 +1672,7 @@ mod tests {
             "    pub active: bool,",
             "    #[serde(with = \"crate::json_text\")]\n    pub data: Option<serde_json::Value>,",
             "        .key(\"item_id\")\n        .without_version()",
-            ".columns([\"name\", \"price\", \"kind\", \"active\", \"checked\", \"added\", \"\\\"Odd\\\"\"])",
+            ".columns([\"name\", \"price\", \"kind\", \"active\", \"checked\", \"added\", \"seen\", \"data\", \"\\\"Odd\\\"\"])",
             ".searched([\"name\", \"\\\"Odd\\\"\"])",
             ".sort(\"odd\", \"\\\"Odd\\\"\")",
             "odd: row.try_get(\"Odd\")?,",
@@ -1687,12 +1681,22 @@ mod tests {
             "price: bails::TextField::new(lens!(Item => price)).localized(),",
             "active: bails::CheckBox::new(lens!(Item => active)),",
             "added: antilia_widgets::DatePicker::new(lens!(Item => added)),",
+            "seen: antilia_widgets::ZonedDatePicker::new(lens!(Item => seen), |_: &Item| chrono::Utc),",
+            "data: bails::TextArea::new(lens!(Item => data)),",
             ".renderer((yes_no, yes_no))",
             ".describe(|record: &Item| record.name.clone().unwrap_or_default())",
         ] {
             assert!(item.contains(line), "{line}");
         }
-        assert!(!item.contains("seen: bails::TextField"), "a moment is not edited yet");
+        let html = &project.files["src/public/public-item.html"];
+        assert!(
+            html.contains("<input type=\"datetime-local\" bails:id=\"seen\">"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<textarea bails:id=\"data\" rows=\"6\"></textarea>"),
+            "{html}"
+        );
         assert!(project.files["src/lib.rs"].contains("mod json_text"));
         assert!(project.files["Cargo.toml"].contains("bails = { path = \"/src/bails/crates/bails\" }"));
         let tag = &project.files["src/public/tag.rs"];

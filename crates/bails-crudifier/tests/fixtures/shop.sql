@@ -82,7 +82,9 @@ create table sales.refund (
 create table sales."Note" (
     id integer generated always as identity primary key,
     "Text" text not null,
-    "order" integer
+    "order" integer,
+    reference uuid,
+    data jsonb
 );
 
 create table sales.import_log (
