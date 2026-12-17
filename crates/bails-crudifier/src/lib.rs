@@ -8,6 +8,7 @@ pub mod names;
 pub mod plan;
 pub mod reader;
 pub mod types;
+pub mod update;
 pub mod writer;
 
 pub use model::Database;
