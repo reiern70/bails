@@ -133,3 +133,49 @@
 	font-size: 0.9em;
 	opacity: 0.8;
 }
+
+/* The tab Groups (#883): a group a line, the one opened above the table of its rows. */
+
+.antilia-crud-group-list {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.antilia-crud-group {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 0.5em 1em;
+	padding: 0.45em 0.6em;
+	border-bottom: 1px solid var(--antilia-theme-border, ButtonBorder);
+}
+
+.antilia-crud-group--open {
+	background: var(--antilia-theme-surface, Canvas);
+	font-weight: 600;
+}
+
+.antilia-crud-group-name {
+	flex: 1 1 12em;
+}
+
+a.antilia-crud-group-name::before {
+	display: inline-block;
+	width: 1em;
+	content: "\25B8";
+}
+
+a.antilia-crud-group-name[aria-expanded="true"]::before {
+	content: "\25BE";
+}
+
+.antilia-crud-group-count,
+.antilia-crud-group-sum {
+	font-variant-numeric: tabular-nums;
+	opacity: 0.85;
+}
+
+.antilia-crud-groups-rest {
+	margin-top: 0.5em;
+}

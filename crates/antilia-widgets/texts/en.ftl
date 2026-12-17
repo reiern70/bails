@@ -645,3 +645,11 @@ antilia-crud-chart-sum = Sum of { $column }
 antilia-crud-chart-average = Average of { $column }
 antilia-crud-chart-show = Draw
 antilia-crud-chart-more = The { $groups } largest groups; the others are left out.
+antilia-crud-view-groups = Groups
+antilia-crud-groups-show = Show
+antilia-crud-groups-rows =
+    { $count ->
+        [one] One row
+       *[other] { $count } rows
+    }
+antilia-crud-groups-empty = No records to group.

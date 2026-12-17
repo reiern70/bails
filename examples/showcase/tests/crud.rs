@@ -279,6 +279,42 @@ async fn the_chart_counts_the_products_by_category_and_sums_their_prices_by_mont
 }
 
 #[tokio::test]
+async fn the_groups_count_the_products_by_category_and_open_on_their_rows() {
+    let (mut tester, _pool) = shop().await;
+
+    tester.click("tabs:products:crud:views:groups").await;
+    let toys: Vec<i64> = (1..)
+        .zip(CATALOGUE)
+        .filter(|(_, (_, category, ..))| category.name() == "Toys")
+        .map(|(id, _)| id)
+        .collect();
+    let cents: i64 = CATALOGUE
+        .iter()
+        .filter(|(_, category, ..)| category.name() == "Toys")
+        .map(|(_, _, cents, _)| cents)
+        .sum();
+    tester.assert_contains(&format!(">{} rows<", toys.len()));
+    tester.assert_contains(&format!(": {cents}<"));
+    assert!(keys(&tester).is_empty(), "no group is open");
+
+    let hex: String = "Toys".bytes().map(|byte| format!("{byte:02x}")).collect();
+    let target = format!(".group-{hex}~");
+    let html = tester.html().to_owned();
+    let url = html
+        .match_indices("href=\"")
+        .map(|(at, _)| {
+            let rest = &html[at + "href=\"".len()..];
+            rest[..rest.find('"').expect("the link's href ends")].replace("&amp;", "&")
+        })
+        .find(|href| href.contains(&target))
+        .expect("a link of the group Toys");
+    tester.get(&url).await;
+    let mut shown = keys(&tester);
+    shown.sort_unstable();
+    assert_eq!(shown, toys[..toys.len().min(10)]);
+}
+
+#[tokio::test]
 async fn the_table_sorts_by_price_and_by_date_and_pages() {
     let (mut tester, _pool) = shop().await;
 

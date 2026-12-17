@@ -604,3 +604,11 @@ antilia-crud-chart-sum = Suma de { $column }
 antilia-crud-chart-average = Promedio de { $column }
 antilia-crud-chart-show = Dibujar
 antilia-crud-chart-more = Los { $groups } grupos mayores; el resto queda fuera.
+antilia-crud-view-groups = Grupos
+antilia-crud-groups-show = Mostrar
+antilia-crud-groups-rows =
+    { $count ->
+        [one] Una fila
+       *[other] { $count } filas
+    }
+antilia-crud-groups-empty = No hay registros que agrupar.
