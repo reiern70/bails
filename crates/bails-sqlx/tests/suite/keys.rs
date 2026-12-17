@@ -316,11 +316,15 @@ pub async fn check_written(currencies: Arc<dyn Ops>) {
         assert_eq!(ok(&mut t, op("save", code, None, name)).await, json!(code));
     }
     assert_eq!(ok(&mut t, op("rows", "", None, "")).await, json!(["CHF", "EUR", "USD"]));
-    let (status, _) = fetch(&mut t, op("save", "EUR", None, "Euro again")).await;
     assert_eq!(
-        status,
-        StatusCode::INTERNAL_SERVER_ERROR,
-        "a key taken is the database's error"
+        ok(&mut t, op("save", "EUR", None, "Euro again")).await,
+        json!("Taken"),
+        "a key taken is told apart (#920)"
+    );
+    assert_eq!(
+        ok(&mut t, op("save", "GBP", None, "Pound")).await,
+        json!("GBP"),
+        "the insert after it goes on"
     );
     let (status, _) = fetch(&mut t, op("save", "", None, "Nothing")).await;
     assert_eq!(
@@ -328,7 +332,7 @@ pub async fn check_written(currencies: Arc<dyn Ops>) {
         StatusCode::BAD_REQUEST,
         "a record without its key is not inserted"
     );
-    assert_eq!(ok(&mut t, op("count", "", None, "")).await, json!(3));
+    assert_eq!(ok(&mut t, op("count", "", None, "")).await, json!(4));
 
     let found = ok(&mut t, op("find", "EUR", None, "")).await;
     assert_eq!(found["record"], json!({"code": "EUR", "name": "Euro"}));
@@ -350,7 +354,7 @@ pub async fn check_written(currencies: Arc<dyn Ops>) {
     assert_eq!(ok(&mut t, op("delete", "USD", version, "")).await, json!("Done"));
     assert_eq!(ok(&mut t, op("find", "USD", None, "")).await, Value::Null);
     assert_eq!(ok(&mut t, op("delete", "USD", version, "")).await, json!("Gone"));
-    assert_eq!(ok(&mut t, op("rows", "", None, "")).await, json!(["CHF", "EUR"]));
+    assert_eq!(ok(&mut t, op("rows", "", None, "")).await, json!(["CHF", "EUR", "GBP"]));
 }
 
 /// The prices read the names of their currencies, sort by them, and never write them.
@@ -408,6 +412,11 @@ pub async fn check_composite(cast: Arc<dyn Ops>) {
     assert_eq!(
         ok(&mut t, op("rows", "", None, "")).await,
         json!(["1,10", "1,20", "2,10"])
+    );
+    assert_eq!(
+        ok(&mut t, op("save", "1,20", None, "Twin")).await,
+        json!("Taken"),
+        "a key taken (#920)"
     );
 
     let found = ok(&mut t, op("find", "1,20", None, "")).await;

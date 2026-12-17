@@ -1962,8 +1962,8 @@ where
     async fn save(&self, record: &R, version: Option<u64>, cx: &PageContext<'_>) -> Result<Saved<R::Id>> {
         match (record.id(), version) {
             (Some(id), Some(version)) => self.update(&id, version, record, cx).await,
-            (None, _) if !self.table.written_key => self.insert(record, None, cx).await.map(Saved::Inserted),
-            (Some(id), None) if self.table.written_key => self.insert(record, Some(&id), cx).await.map(Saved::Inserted),
+            (None, _) if !self.table.written_key => self.insert(record, None, cx).await,
+            (Some(id), None) if self.table.written_key => self.insert(record, Some(&id), cx).await,
             (Some(_), None) => Ok(Saved::Stale),
             (None, _) => Err(Error::new(
                 ErrorKind::BadRequest,
@@ -2033,8 +2033,8 @@ where
     Option<String>: for<'q> Encode<'q, D::Database> + Type<D::Database>,
 {
     /// Inserts `record` at version 1 with the key `key` the table writes, or the one the database chooses, and gives
-    /// that key.
-    async fn insert(&self, record: &R, key: Option<&R::Id>, cx: &PageContext<'_>) -> Result<R::Id> {
+    /// that key; [`Saved::Taken`] when another record has `key`.
+    async fn insert(&self, record: &R, key: Option<&R::Id>, cx: &PageContext<'_>) -> Result<Saved<R::Id>> {
         let table = &*self.table;
         let mut values = Values::new();
         record.bind(&mut values);
@@ -2063,9 +2063,10 @@ where
         let mut transaction = self.begin().await?;
         let key = match key {
             Some(key) => {
-                D::Database::execute_on(&mut transaction, numbered::<D>(&sql), values.into_arguments()?)
-                    .await
-                    .map_err(failed)?;
+                match D::Database::execute_on(&mut transaction, numbered::<D>(&sql), values.into_arguments()?).await {
+                    Err(sqlx::Error::Database(error)) if error.is_unique_violation() => return Ok(Saved::Taken),
+                    written => written.map_err(failed)?,
+                };
                 key.clone()
             }
             None => {
@@ -2084,7 +2085,7 @@ where
             self.log(&mut transaction, "insert", &key, None, after, cx).await?;
         }
         transaction.commit().await.map_err(failed)?;
-        Ok(key)
+        Ok(Saved::Inserted(key))
     }
 
     /// Writes `record` over the record whose id is `key`, when it is at `version`.

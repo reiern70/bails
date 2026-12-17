@@ -87,6 +87,8 @@ pub enum Saved<I> {
     /// Nothing was written: the record was written or deleted since the version given, or the user may not see it.
     /// The three are one answer, so that it tells nothing of the records the user may not see.
     Stale,
+    /// Nothing was written: the record is new, its key written by the user, and another record has that key.
+    Taken,
 }
 
 /// What came of a [`CrudProvider::delete`].
@@ -191,7 +193,8 @@ pub trait CrudProvider: DataProvider<Row: Identifiable> {
     /// Saves `record`. One without an id is inserted, with an id the provider chooses, as a database's sequence does:
     /// [`Saved::Inserted`]; `version` is not read. One with an id is written over the stored record with that id, when
     /// it still has `version`, and its version changes: [`Saved::Updated`]; [`Saved::Stale`] when it has another, when
-    /// `version` is `None`, or when there is no such record the user may see. An error when the record cannot be
+    /// `version` is `None`, or when there is no such record the user may see. A new record whose key the user writes,
+    /// when another record has that key: [`Saved::Taken`]. An error when the record cannot be
     /// written, as a new one out of the user's scope.
     fn save(
         &self,
