@@ -3,9 +3,10 @@
 //!
 //! The application describes its table once, in a [`Table`]: its name, its key and version columns, the columns an
 //! insert and an update write, those a search looks in, and the columns each sort key orders by. Every name is a
-//! `&'static str` of the application's code, checked to be letters, digits and underscores: no name ever comes from a
-//! request. Every value is bound as a parameter, the search's text, the key, the version, the page's limit and offset
-//! and the scope's value among them, so no statement is built from what a user typed.
+//! `&'static str` of the application's code, checked to be letters, digits and underscores or a quoted name, as
+//! `"Order"`, a table's after its schema's if qualified: no name ever comes from a request. Every value is bound as a
+//! parameter, the search's text, the key, the version, the page's limit and offset and the scope's value among them,
+//! so no statement is built from what a user typed.
 //!
 //! The record type reads itself from a row with `sqlx`'s [`FromRow`], and gives the values of the columns it writes
 //! with [`TableRecord::bind`], in the order the [`Table`] names them.
@@ -158,7 +159,7 @@ use bails::{BoxFuture, Error, ErrorKind, PageContext, Result};
 use sqlx::error::BoxDynError;
 use sqlx::{Arguments, Database, Decode, Encode, FromRow, Pool, Row, Type};
 
-use crate::{Dialect, checked, numbered};
+use crate::{Dialect, numbered};
 
 /// What sets one SQL database apart from another for [`SqlCrud`], beyond its [`Dialect`]: how a search finds a text.
 pub trait RecordsDialect: Dialect {
@@ -296,7 +297,9 @@ impl Filtered {
 }
 
 /// The table of [`SqlCrud`]: its name and its columns, each a name of the application's code, checked to be
-/// letters, digits and underscores, starting with a letter or an underscore.
+/// letters, digits and underscores, starting with a letter or an underscore, or a quoted name, as `"Order"`, with
+/// each `"` inside written twice, written as given. The table's name may follow its schema's and a dot, as
+/// `sales.rental`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Table {
     name: &'static str,
@@ -316,11 +319,11 @@ impl Table {
     ///
     /// # Panics
     ///
-    /// When `name` is not letters, digits and underscores, starting with a letter or an underscore: a mistake of the
-    /// code. So do the other methods, for the names they take.
+    /// When `name` is not letters, digits and underscores, starting with a letter or an underscore, nor a quoted name,
+    /// nor either after a schema's and a dot: a mistake of the code. So do the other methods, for the names they take.
     pub fn new(name: &'static str) -> Self {
         Self {
-            name: checked(name),
+            name: table_name(name),
             key: vec!["id"],
             written_key: false,
             version: Some("version"),
@@ -335,7 +338,7 @@ impl Table {
     /// The same table, with its key in the column `column`, whose value its database gives each new row, as an
     /// `INTEGER PRIMARY KEY` of SQLite or an identity column of PostgreSQL.
     pub fn key(mut self, column: &'static str) -> Self {
-        self.key = vec![checked(column)];
+        self.key = vec![column_name(column)];
         self.written_key = false;
         self
     }
@@ -347,7 +350,7 @@ impl Table {
     ///
     /// When `columns` is empty, or a name is not letters, digits and underscores: a mistake of the code.
     pub fn written_key(mut self, columns: impl IntoIterator<Item = &'static str>) -> Self {
-        self.key = columns.into_iter().map(checked).collect();
+        self.key = columns.into_iter().map(column_name).collect();
         assert!(!self.key.is_empty(), "the table `{}` has a key of no column", self.name);
         self.written_key = true;
         self
@@ -355,7 +358,7 @@ impl Table {
 
     /// The same table, with the version of its rows in the column `column`, a `BIGINT`.
     pub fn version(mut self, column: &'static str) -> Self {
-        self.version = Some(checked(column));
+        self.version = Some(column_name(column));
         self
     }
 
@@ -370,20 +373,20 @@ impl Table {
     /// The same table, whose inserts and updates write `columns`, in this order, with the values
     /// [`TableRecord::bind`] gives: neither the key, nor the version, nor the scope's column.
     pub fn columns(mut self, columns: impl IntoIterator<Item = &'static str>) -> Self {
-        self.columns = columns.into_iter().map(checked).collect();
+        self.columns = columns.into_iter().map(column_name).collect();
         self
     }
 
     /// The same table, whose search looks for the text in `columns`.
     pub fn searched(mut self, columns: impl IntoIterator<Item = &'static str>) -> Self {
-        self.searched = columns.into_iter().map(checked).collect();
+        self.searched = columns.into_iter().map(column_name).collect();
         self
     }
 
     /// The same table, sorted by `column` for the sort key `key`, as a sortable column of a table names it. In place
     /// of a column the key had.
     pub fn sort(mut self, key: &'static str, column: &'static str) -> Self {
-        let column = checked(column);
+        let column = column_name(column);
         self.sorts.retain(|(other, _)| *other != key);
         self.sorts.push((key, column));
         self
@@ -392,7 +395,7 @@ impl Table {
     /// The same table, which filters `column`, holding `kind`, by the criterion keyed `key` of [`Filters`]. In place of
     /// a column the key had.
     pub fn filter(mut self, key: &'static str, column: &'static str, kind: Filtered) -> Self {
-        let column = checked(column);
+        let column = column_name(column);
         self.filters.retain(|(other, ..)| *other != key);
         self.filters.push((key, column, kind));
         self
@@ -474,29 +477,128 @@ impl Join {
     ///
     /// # Panics
     ///
-    /// When a name is not letters, digits and underscores, starting with a letter or an underscore: a mistake of the
-    /// code. So do the other methods, for the names they take.
+    /// When a name is not letters, digits and underscores, starting with a letter or an underscore, nor a quoted name,
+    /// the table's also after a schema's and a dot: a mistake of the code. So do the other methods, for the names they take.
     pub fn new(column: &'static str, table: &'static str, label: &'static str) -> Self {
-        let (table, label) = (checked(table), checked(label));
+        let (table, label) = (table_name(table), column_name(label));
         Self {
-            column: checked(column),
+            column: column_name(column),
             table,
             key: "id",
             label,
-            read_as: format!("{table}_{label}"),
+            read_as: label_name(table, label),
         }
     }
 
     /// The same reference, to the row of its table whose column `column`, a unique key, holds the value.
     pub fn key(mut self, column: &'static str) -> Self {
-        self.key = checked(column);
+        self.key = column_name(column);
         self
     }
 
     /// The same reference, whose label the records read as `name`.
     pub fn read_as(mut self, name: &'static str) -> Self {
-        self.read_as = checked(name).to_owned();
+        self.read_as = column_name(name).to_owned();
         self
+    }
+}
+
+/// The parts of the SQL name `name`, each as the database reports it, or `None` unless each part, between dots, is
+/// letters, digits and underscores starting with a letter or an underscore, or a quoted name: any characters but NUL
+/// between double quotes, a `"` written twice.
+fn name_parts(name: &str) -> Option<Vec<(String, bool)>> {
+    let mut parts = Vec::new();
+    let mut rest = name;
+    loop {
+        let (part, after) = if let Some(quoted) = rest.strip_prefix('"') {
+            let mut text = String::new();
+            let mut chars = quoted.char_indices();
+            let end = loop {
+                match chars.next()? {
+                    (n, '"') if quoted[n + 1..].starts_with('"') => {
+                        text.push('"');
+                        chars.next();
+                    }
+                    (n, '"') => break n + 1,
+                    (_, '\0') => return None,
+                    (_, c) => text.push(c),
+                }
+            };
+            if text.is_empty() {
+                return None;
+            }
+            ((text, true), &quoted[end..])
+        } else {
+            let end = rest.find('.').unwrap_or(rest.len());
+            let plain = &rest[..end];
+            let mut chars = plain.chars();
+            let valid = chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+                && chars.all(|c| c.is_ascii_alphanumeric() || c == '_');
+            if !valid {
+                return None;
+            }
+            ((plain.to_owned(), false), &rest[end..])
+        };
+        parts.push(part);
+        match after.strip_prefix('.') {
+            Some(next) => rest = next,
+            None if after.is_empty() => return Some(parts),
+            None => return None,
+        }
+    }
+}
+
+/// `name`, the name of a column, checked.
+///
+/// # Panics
+///
+/// Unless it is letters, digits and underscores, starting with a letter or an underscore, or a quoted name, as
+/// `"Order"`: a mistake of the code.
+fn column_name(name: &str) -> &str {
+    assert!(
+        name_parts(name).is_some_and(|parts| parts.len() == 1),
+        "a column's name is letters, digits and underscores, starting with a letter or an underscore, or a quoted \
+         name: {name:?}"
+    );
+    name
+}
+
+/// `name`, the name of a table, checked: a column's name, or one after the name of its schema and a dot, as
+/// `sales.rental` or `"Sales"."Rental"`.
+///
+/// # Panics
+///
+/// Unless it is such a name: a mistake of the code.
+fn table_name(name: &str) -> &str {
+    assert!(
+        name_parts(name).is_some_and(|parts| parts.len() <= 2),
+        "a table's name is a column's name, after its schema's and a dot if qualified: {name:?}"
+    );
+    name
+}
+
+/// The column `name` as the database reports it in a row: without its quotes.
+fn bare(name: &str) -> String {
+    name_parts(name)
+        .and_then(|parts| parts.into_iter().last())
+        .map_or_else(|| name.to_owned(), |(part, _)| part)
+}
+
+/// The name a [`Join`] reads the column `label` of `table` as by default: `{table}_{label}`, without the table's
+/// schema; quoted if either was, unless it is lower case letters, digits and underscores.
+fn label_name(table: &str, label: &str) -> String {
+    let quoted = [table, label]
+        .iter()
+        .any(|name| name_parts(name).is_some_and(|parts| parts.last().is_some_and(|(_, quoted)| *quoted)));
+    let name = format!("{}_{}", bare(table), bare(label));
+    let lower = name.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+    if quoted && !lower {
+        format!("\"{}\"", name.replace('"', "\"\""))
+    } else {
+        name
     }
 }
 
@@ -912,7 +1014,7 @@ impl<D: Dialect, R> SqlCrud<D, R> {
         user: impl Fn(&PageContext<'_>) -> Result<Option<String>> + Send + Sync + 'static,
     ) -> Self {
         self.audit = Some(Arc::new(Audit {
-            log: checked(log),
+            log: table_name(log),
             user: Box::new(user),
         }));
         self
@@ -939,7 +1041,7 @@ impl<D: Dialect, R> SqlCrud<D, R> {
     where
         V: for<'q> Encode<'q, D::Database> + Type<D::Database> + Send + 'static,
     {
-        let column = checked(column);
+        let column = column_name(column);
         let table = &self.table;
         assert!(
             !table.key.contains(&column)
@@ -1219,7 +1321,7 @@ pub fn audit_log_table<D: RecordsDialect>(log: &'static str) -> String {
     format!(
         "CREATE TABLE {} (id {}, changed_at TEXT NOT NULL, changed_by TEXT, changed_table TEXT NOT NULL, \
          changed_key TEXT NOT NULL, action TEXT NOT NULL, before TEXT, after TEXT)",
-        checked(log),
+        table_name(log),
         D::generated_key()
     )
 }
@@ -1743,7 +1845,7 @@ where
             return Ok(None);
         };
         let version = match versioning {
-            Versioning::Column(column) => D::Database::number(&row, column).map_err(failed)?,
+            Versioning::Column(column) => D::Database::number(&row, &bare(column)).map_err(failed)?,
             Versioning::Expression(_) => D::Database::number(&row, VERSION).map_err(failed)?,
             Versioning::Values => {
                 return Ok(Some(Versioned {
@@ -1874,7 +1976,9 @@ where
                     .await
                     .map_err(failed)?
                     .ok_or_else(|| Error::new(ErrorKind::Internal, "an insert of the records gave no key"))?;
-                R::Id::read(&row, &table.key).map_err(failed)?
+                let names: Vec<String> = table.key.iter().map(|column| bare(column)).collect();
+                let names: Vec<&str> = names.iter().map(String::as_str).collect();
+                R::Id::read(&row, &names).map_err(failed)?
             }
         };
         if self.audit.is_some() {
@@ -2001,5 +2105,28 @@ mod tests {
         assert!(table.takes("rank", &Criterion::Between(None, None)));
         assert!(!table.takes("name", &Criterion::Is(true)));
         assert!(!table.takes("owner", &Criterion::contains("a")));
+    }
+
+    #[test]
+    fn a_name_is_plain_or_quoted_a_tables_after_its_schemas() {
+        assert_eq!(table_name(r#"sales."Rental""#), r#"sales."Rental""#);
+        assert_eq!(column_name(r#""say ""hi""""#), r#""say ""hi""""#);
+        assert_eq!(bare(r#""say ""hi""""#), r#"say "hi""#);
+        assert_eq!(bare("Order"), "Order");
+        for wrong in [
+            "", "1a", "a b", r#""""#, r#""a"b"#, r#""a"""#, "a.", ".a", "a\0", "\"a\0\"",
+        ] {
+            assert!(name_parts(wrong).is_none(), "{wrong:?}");
+        }
+        assert!(std::panic::catch_unwind(|| column_name("sales.rental")).is_err());
+        assert!(std::panic::catch_unwind(|| table_name("a.b.c")).is_err());
+    }
+
+    #[test]
+    fn a_label_is_quoted_when_its_names_were() {
+        assert_eq!(label_name("customer", "name"), "customer_name");
+        assert_eq!(label_name("Customer", "name"), "Customer_name");
+        assert_eq!(label_name(r#"sales."Customer""#, "name"), r#""Customer_name""#);
+        assert_eq!(label_name(r#""customer""#, r#""name""#), "customer_name");
     }
 }
