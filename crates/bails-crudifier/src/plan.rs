@@ -80,10 +80,79 @@ pub struct Note {
 }
 
 /// The names the generated project's own modules take at its root.
-const ROOT_MODULES: &[&str] = &["main", "admin", "app", "pages", "texts", "audit", "roles"];
+const ROOT_MODULES: &[&str] = &[
+    "main",
+    "admin",
+    "app",
+    "pages",
+    "texts",
+    "audit",
+    "roles",
+    "home",
+    "json_text",
+];
 
-/// The names of the generator's own items, which records and enums do not take.
-const RELATION_ITEMS: &[&str] = &["Record", "Page", "TABLE"];
+/// The names of the generator's own items and imports in a table's module, and of the prelude, which records and enums
+/// do not take.
+const RELATION_ITEMS: &[&str] = &[
+    "Record",
+    "Page",
+    "TABLE",
+    "Records",
+    "State",
+    "Shown",
+    "View",
+    "Column",
+    "ColumnFilter",
+    "Columns",
+    "Crud",
+    "CrudState",
+    "TableData",
+    "Filters",
+    "Identifiable",
+    "InRequest",
+    "Component",
+    "Container",
+    "DataPage",
+    "InState",
+    "Loaded",
+    "PageContext",
+    "Filtered",
+    "SqlCrud",
+    "Table",
+    "TableRecord",
+    "Values",
+    "PgPool",
+    "PgRow",
+    "FromRow",
+    "Row",
+    "DatePicker",
+    "Dropdown",
+    "CheckBox",
+    "TextField",
+    "Option",
+    "Result",
+    "String",
+    "Vec",
+    "Box",
+    "Some",
+    "None",
+    "Ok",
+    "Err",
+    "Default",
+    "Clone",
+    "Copy",
+    "Debug",
+    "PartialEq",
+    "Eq",
+    "Hash",
+    "Send",
+    "Sync",
+    "Sized",
+    "ToString",
+    "Iterator",
+    "Fn",
+];
 
 /// The layout of the project generated from `database`.
 pub fn plan(database: &Database) -> Plan {
