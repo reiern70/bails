@@ -1,0 +1,215 @@
+//! A database's schema as the generator sees it, read once from `pg_catalog` and kept as the project's `schema.json`.
+
+use serde::{Deserialize, Serialize};
+
+/// The tables, views and enums of a database's schemas, each list in the order of their names.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Database {
+    /// The schemas read, by name.
+    pub schemas: Vec<String>,
+    /// The tables and views of those schemas, by schema then name; partitions are left out, their parent stands for
+    /// them.
+    pub relations: Vec<Relation>,
+    /// The enum types of those schemas, by schema then name.
+    pub enums: Vec<EnumType>,
+}
+
+impl Database {
+    /// The table or view `name` of `schema`.
+    pub fn relation(&self, schema: &str, name: &str) -> Option<&Relation> {
+        self.relations.iter().find(|r| r.schema == schema && r.name == name)
+    }
+
+    /// The enum type `name` of `schema`.
+    pub fn enum_type(&self, schema: &str, name: &str) -> Option<&EnumType> {
+        self.enums.iter().find(|e| e.schema == schema && e.name == name)
+    }
+}
+
+/// A table or a view.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Relation {
+    /// The schema it lives in.
+    pub schema: String,
+    /// Its name.
+    pub name: String,
+    /// What it is.
+    pub kind: RelationKind,
+    /// Its comment (`COMMENT ON`).
+    pub comment: Option<String>,
+    /// Its columns, in their order.
+    pub columns: Vec<Column>,
+    /// Its primary key.
+    pub primary_key: Option<Key>,
+    /// Its unique constraints and plain unique indexes on columns, by name.
+    pub uniques: Vec<Key>,
+    /// The keys it points to other tables with, by name.
+    pub foreign_keys: Vec<ForeignKey>,
+    /// Its CHECK constraints, by name; a column's NOT NULL is the column's own.
+    pub checks: Vec<Check>,
+}
+
+impl Relation {
+    /// The column `name`.
+    pub fn column(&self, name: &str) -> Option<&Column> {
+        self.columns.iter().find(|c| c.name == name)
+    }
+
+    /// Whether its rows can only be read: a view, or a table without a primary key.
+    pub fn read_only(&self) -> bool {
+        !self.kind.is_table() || self.primary_key.is_none()
+    }
+}
+
+/// What a relation is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RelationKind {
+    /// A table.
+    Table,
+    /// A table split into partitions.
+    PartitionedTable,
+    /// A view.
+    View,
+    /// A materialized view.
+    MaterializedView,
+    /// A foreign table.
+    ForeignTable,
+}
+
+impl RelationKind {
+    /// Whether rows are written to it: a table, partitioned or not.
+    pub fn is_table(self) -> bool {
+        matches!(self, Self::Table | Self::PartitionedTable)
+    }
+}
+
+/// A column of a table or a view.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Column {
+    /// Its name.
+    pub name: String,
+    /// Its type.
+    pub data_type: DataType,
+    /// Whether it is NOT NULL; a view's columns never are.
+    pub not_null: bool,
+    /// Its default, as PostgreSQL writes the expression.
+    pub default: Option<String>,
+    /// Whether the database numbers it on its own: an identity column, or a `serial`'s default from a sequence.
+    pub generated_key: bool,
+    /// Whether it is computed by the database (`GENERATED ALWAYS AS (...) STORED`) and so never written.
+    pub computed: bool,
+    /// Its comment (`COMMENT ON COLUMN`).
+    pub comment: Option<String>,
+}
+
+/// A column's type.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DataType {
+    /// The schema of the type, `pg_catalog` for the built-in ones.
+    pub schema: String,
+    /// The type's own name, such as `int4`, `varchar` or an enum's name.
+    pub name: String,
+    /// The type as SQL writes it, with its modifiers: `character varying(45)`, `numeric(5,2)`.
+    pub sql: String,
+    /// What kind of type it is.
+    pub kind: TypeKind,
+}
+
+/// What kind of type a column has.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind", content = "of")]
+pub enum TypeKind {
+    /// A built-in or extension's scalar type.
+    Base,
+    /// An enum, listed in [`Database::enums`] when it belongs to a schema read.
+    Enum,
+    /// A domain over another type.
+    Domain(Box<DataType>),
+    /// An array of another type.
+    Array(Box<DataType>),
+    /// A row type.
+    Composite,
+    /// A range or a multirange.
+    Range,
+    /// Anything else.
+    Other,
+}
+
+impl DataType {
+    /// The type under any domains.
+    pub fn base(&self) -> &DataType {
+        match &self.kind {
+            TypeKind::Domain(base) => base.base(),
+            _ => self,
+        }
+    }
+}
+
+/// A primary key, or a unique constraint or index.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Key {
+    /// The constraint's or the index's name.
+    pub name: String,
+    /// Its columns, in the key's order.
+    pub columns: Vec<String>,
+}
+
+/// A foreign key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForeignKey {
+    /// The constraint's name.
+    pub name: String,
+    /// The columns of this table, in the key's order.
+    pub columns: Vec<String>,
+    /// The schema of the table pointed to.
+    pub target_schema: String,
+    /// The table pointed to.
+    pub target_table: String,
+    /// The columns pointed to, matching [`ForeignKey::columns`] one by one.
+    pub target_columns: Vec<String>,
+    /// What deleting the row pointed to does.
+    pub on_delete: Action,
+    /// What changing the key pointed to does.
+    pub on_update: Action,
+}
+
+/// What a foreign key does when the row it points to is deleted or its key changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Action {
+    /// `NO ACTION`: refused, at the end of the statement.
+    NoAction,
+    /// `RESTRICT`: refused at once.
+    Restrict,
+    /// `CASCADE`: this row follows.
+    Cascade,
+    /// `SET NULL`.
+    SetNull,
+    /// `SET DEFAULT`.
+    SetDefault,
+}
+
+/// A CHECK constraint.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Check {
+    /// The constraint's name.
+    pub name: String,
+    /// The columns it reads, in the table's order.
+    pub columns: Vec<String>,
+    /// Its condition as PostgreSQL writes it, such as `CHECK ((rental_rate >= (0)::numeric))`.
+    pub definition: String,
+}
+
+/// An enum type.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnumType {
+    /// The schema it lives in.
+    pub schema: String,
+    /// Its name.
+    pub name: String,
+    /// Its values, in their order.
+    pub labels: Vec<String>,
+    /// Its comment (`COMMENT ON TYPE`).
+    pub comment: Option<String>,
+}

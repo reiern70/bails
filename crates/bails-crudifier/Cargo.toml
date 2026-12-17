@@ -1,0 +1,28 @@
+[package]
+name = "bails-crudifier"
+description = "Generates an admin application on Bails from a PostgreSQL database"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+keywords = ["bails", "admin", "crud", "postgres", "generator"]
+categories = ["web-programming", "database", "development-tools"]
+
+[features]
+# The tests against PostgreSQL in Docker, through testcontainers; without it they need `BAILS_CRUDIFIER_PG_URL`.
+containers = ["dep:testcontainers-modules"]
+
+[dependencies]
+serde.workspace = true
+sqlx = { workspace = true, features = ["postgres"] }
+testcontainers-modules = { workspace = true, optional = true, features = ["postgres"] }
+
+[dev-dependencies]
+serde_json.workspace = true
+url.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

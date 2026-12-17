@@ -1,0 +1,348 @@
+//! Reads a PostgreSQL database's schema from `pg_catalog` into a [`Database`].
+
+use std::collections::HashMap;
+use std::fmt;
+
+use sqlx::PgPool;
+
+use crate::model::{
+    Action, Check, Column, DataType, Database, EnumType, ForeignKey, Key, Relation, RelationKind, TypeKind,
+};
+
+/// What [`read_schema`] reads.
+#[derive(Debug, Clone, Default)]
+pub struct ReadOptions {
+    /// The schemas to read; none reads every schema but PostgreSQL's own and those of extensions.
+    pub schemas: Vec<String>,
+}
+
+/// Why a schema could not be read.
+#[derive(Debug)]
+pub enum ReadError {
+    /// The database refused a query.
+    Database(sqlx::Error),
+    /// A schema asked for is not in the database.
+    NoSuchSchema(String),
+}
+
+impl fmt::Display for ReadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Database(e) => write!(f, "reading the schema failed: {e}"),
+            Self::NoSuchSchema(name) => write!(f, "the database has no schema {name:?}"),
+        }
+    }
+}
+
+impl std::error::Error for ReadError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Database(e) => Some(e),
+            Self::NoSuchSchema(_) => None,
+        }
+    }
+}
+
+impl From<sqlx::Error> for ReadError {
+    fn from(e: sqlx::Error) -> Self {
+        Self::Database(e)
+    }
+}
+
+/// A condition true of an object `oid` of the catalog `class` that no extension created.
+fn not_of_an_extension(class: &str, oid: &str) -> String {
+    format!(
+        "not exists (select 1 from pg_depend d where d.classid = '{class}'::regclass and d.objid = {oid} and d.deptype = 'e')"
+    )
+}
+
+/// The names of the columns numbered by `numbers`, an `int2[]` of attribute numbers of `relation`, in their order.
+fn column_names(numbers: &str, relation: &str, limit: Option<&str>) -> String {
+    let limit = limit.map(|l| format!(" where k.o <= {l}")).unwrap_or_default();
+    format!(
+        "array(select a.attname::text from unnest({numbers}) with ordinality k(n, o) join pg_attribute a \
+         on a.attrelid = {relation} and a.attnum = k.n{limit} order by k.o)"
+    )
+}
+
+/// Reads the schemas `options` names from the database behind `pool`.
+pub async fn read_schema(pool: &PgPool, options: &ReadOptions) -> Result<Database, ReadError> {
+    let schemas: Vec<String> = sqlx::query_scalar(&format!(
+        "select n.nspname::text from pg_namespace n \
+         where n.nspname not in ('pg_catalog', 'information_schema') and n.nspname not like 'pg\\_%' \
+         and (cardinality($1::text[]) = 0 or n.nspname = any($1)) and {} order by 1",
+        not_of_an_extension("pg_namespace", "n.oid")
+    ))
+    .bind(&options.schemas)
+    .fetch_all(pool)
+    .await?;
+    if let Some(missing) = options.schemas.iter().find(|s| !schemas.contains(s)) {
+        return Err(ReadError::NoSuchSchema(missing.clone()));
+    }
+
+    let types = Types::read(pool).await?;
+    let enums = read_enums(pool, &schemas).await?;
+
+    let rows: Vec<(i64, String, String, String, Option<String>)> = sqlx::query_as(&format!(
+        "select c.oid::int8, n.nspname::text, c.relname::text, c.relkind::text, obj_description(c.oid, 'pg_class') \
+         from pg_class c join pg_namespace n on n.oid = c.relnamespace \
+         where c.relkind in ('r', 'p', 'v', 'm', 'f') and not c.relispartition and n.nspname = any($1) and {} \
+         order by n.nspname, c.relname",
+        not_of_an_extension("pg_class", "c.oid")
+    ))
+    .bind(&schemas)
+    .fetch_all(pool)
+    .await?;
+    let oids: Vec<i64> = rows.iter().map(|r| r.0).collect();
+    let mut relations: Vec<(i64, Relation)> = rows
+        .into_iter()
+        .map(|(oid, schema, name, kind, comment)| {
+            let kind = match kind.as_str() {
+                "r" => RelationKind::Table,
+                "p" => RelationKind::PartitionedTable,
+                "v" => RelationKind::View,
+                "m" => RelationKind::MaterializedView,
+                _ => RelationKind::ForeignTable,
+            };
+            let relation = Relation {
+                schema,
+                name,
+                kind,
+                comment,
+                columns: Vec::new(),
+                primary_key: None,
+                uniques: Vec::new(),
+                foreign_keys: Vec::new(),
+                checks: Vec::new(),
+            };
+            (oid, relation)
+        })
+        .collect();
+    let index: HashMap<i64, usize> = relations.iter().enumerate().map(|(i, (oid, _))| (*oid, i)).collect();
+
+    type ColumnRow = (
+        i64,
+        String,
+        i64,
+        String,
+        bool,
+        Option<String>,
+        String,
+        String,
+        Option<String>,
+    );
+    let columns: Vec<ColumnRow> = sqlx::query_as(
+        "select a.attrelid::int8, a.attname::text, a.atttypid::int8, format_type(a.atttypid, a.atttypmod), \
+         a.attnotnull, pg_get_expr(ad.adbin, ad.adrelid), a.attidentity::text, a.attgenerated::text, \
+         col_description(a.attrelid, a.attnum) \
+         from pg_attribute a left join pg_attrdef ad on ad.adrelid = a.attrelid and ad.adnum = a.attnum \
+         where a.attrelid = any($1::int8[]::oid[]) and a.attnum > 0 and not a.attisdropped \
+         order by a.attrelid, a.attnum",
+    )
+    .bind(&oids)
+    .fetch_all(pool)
+    .await?;
+    for (oid, name, type_oid, sql, not_null, default, identity, generated, comment) in columns {
+        let Some(&i) = index.get(&oid) else { continue };
+        let generated_key = !identity.is_empty() || default.as_deref().is_some_and(|d| d.starts_with("nextval("));
+        relations[i].1.columns.push(Column {
+            name,
+            data_type: types.data_type(type_oid, sql),
+            not_null,
+            default,
+            generated_key,
+            computed: !generated.is_empty(),
+            comment,
+        });
+    }
+
+    type ConstraintRow = (
+        i64,
+        String,
+        String,
+        Vec<String>,
+        Option<String>,
+        Option<String>,
+        Vec<String>,
+        String,
+        String,
+        String,
+    );
+    let constraints: Vec<ConstraintRow> = sqlx::query_as(&format!(
+        "select con.conrelid::int8, con.conname::text, con.contype::text, {}, fn.nspname::text, fc.relname::text, \
+         {}, con.confdeltype::text, con.confupdtype::text, pg_get_constraintdef(con.oid) \
+         from pg_constraint con left join pg_class fc on fc.oid = con.confrelid \
+         left join pg_namespace fn on fn.oid = fc.relnamespace \
+         where con.contype in ('p', 'f', 'c') and con.conparentid = 0 and con.conrelid = any($1::int8[]::oid[]) \
+         order by con.conrelid, con.conname",
+        column_names("con.conkey", "con.conrelid", None),
+        column_names("con.confkey", "con.confrelid", None),
+    ))
+    .bind(&oids)
+    .fetch_all(pool)
+    .await?;
+    for (oid, name, kind, columns, target_schema, target_table, target_columns, on_delete, on_update, definition) in
+        constraints
+    {
+        let Some(&i) = index.get(&oid) else { continue };
+        let relation = &mut relations[i].1;
+        match kind.as_str() {
+            "p" => relation.primary_key = Some(Key { name, columns }),
+            "f" => relation.foreign_keys.push(ForeignKey {
+                name,
+                columns,
+                target_schema: target_schema.unwrap_or_default(),
+                target_table: target_table.unwrap_or_default(),
+                target_columns,
+                on_delete: action(&on_delete),
+                on_update: action(&on_update),
+            }),
+            _ => {
+                let mut columns = columns;
+                columns.sort_by_key(|c| relation.columns.iter().position(|d| &d.name == c));
+                relation.checks.push(Check {
+                    name,
+                    columns,
+                    definition,
+                })
+            }
+        }
+    }
+
+    let uniques: Vec<(i64, String, Vec<String>)> = sqlx::query_as(&format!(
+        "select i.indrelid::int8, ic.relname::text, {} from pg_index i join pg_class ic on ic.oid = i.indexrelid \
+         where i.indisunique and not i.indisprimary and i.indexprs is null and i.indpred is null \
+         and i.indrelid = any($1::int8[]::oid[]) order by i.indrelid, ic.relname",
+        column_names("i.indkey::int2[]", "i.indrelid", Some("i.indnkeyatts")),
+    ))
+    .bind(&oids)
+    .fetch_all(pool)
+    .await?;
+    for (oid, name, columns) in uniques {
+        if let Some(&i) = index.get(&oid) {
+            relations[i].1.uniques.push(Key { name, columns });
+        }
+    }
+
+    Ok(Database {
+        schemas,
+        relations: relations.into_iter().map(|(_, r)| r).collect(),
+        enums,
+    })
+}
+
+fn action(code: &str) -> Action {
+    match code {
+        "r" => Action::Restrict,
+        "c" => Action::Cascade,
+        "n" => Action::SetNull,
+        "d" => Action::SetDefault,
+        _ => Action::NoAction,
+    }
+}
+
+async fn read_enums(pool: &PgPool, schemas: &[String]) -> Result<Vec<EnumType>, ReadError> {
+    let rows: Vec<(String, String, Vec<String>, Option<String>)> = sqlx::query_as(&format!(
+        "select n.nspname::text, t.typname::text, \
+         array(select e.enumlabel::text from pg_enum e where e.enumtypid = t.oid order by e.enumsortorder), \
+         obj_description(t.oid, 'pg_type') \
+         from pg_type t join pg_namespace n on n.oid = t.typnamespace \
+         where t.typtype = 'e' and n.nspname = any($1) and {} order by n.nspname, t.typname",
+        not_of_an_extension("pg_type", "t.oid")
+    ))
+    .bind(schemas)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(schema, name, labels, comment)| EnumType {
+            schema,
+            name,
+            labels,
+            comment,
+        })
+        .collect())
+}
+
+/// A row of `pg_type`.
+struct TypeRow {
+    schema: String,
+    name: String,
+    kind: String,
+    category: String,
+    element: i64,
+    base: i64,
+    sql: String,
+    base_sql: Option<String>,
+}
+
+/// The database's types by their oid.
+struct Types(HashMap<i64, TypeRow>);
+
+impl Types {
+    async fn read(pool: &PgPool) -> Result<Self, ReadError> {
+        type Row = (i64, String, String, String, String, i64, i64, String, Option<String>);
+        let rows: Vec<Row> = sqlx::query_as(
+            "select t.oid::int8, n.nspname::text, t.typname::text, t.typtype::text, t.typcategory::text, \
+             t.typelem::int8, t.typbasetype::int8, format_type(t.oid, null), \
+             case when t.typtype = 'd' then format_type(t.typbasetype, t.typtypmod) end \
+             from pg_type t join pg_namespace n on n.oid = t.typnamespace",
+        )
+        .fetch_all(pool)
+        .await?;
+        Ok(Self(
+            rows.into_iter()
+                .map(|(oid, schema, name, kind, category, element, base, sql, base_sql)| {
+                    (
+                        oid,
+                        TypeRow {
+                            schema,
+                            name,
+                            kind,
+                            category,
+                            element,
+                            base,
+                            sql,
+                            base_sql,
+                        },
+                    )
+                })
+                .collect(),
+        ))
+    }
+
+    /// The type `oid`, written `sql` where it is used.
+    fn data_type(&self, oid: i64, sql: String) -> DataType {
+        let Some(row) = self.0.get(&oid) else {
+            return DataType {
+                schema: String::new(),
+                name: sql.clone(),
+                sql,
+                kind: TypeKind::Other,
+            };
+        };
+        let kind = match row.kind.as_str() {
+            "e" => TypeKind::Enum,
+            "d" => TypeKind::Domain(Box::new(
+                self.data_type(row.base, row.base_sql.clone().unwrap_or_else(|| self.sql(row.base))),
+            )),
+            "c" => TypeKind::Composite,
+            "r" | "m" => TypeKind::Range,
+            "b" if row.category == "A" && row.element != 0 => {
+                TypeKind::Array(Box::new(self.data_type(row.element, self.sql(row.element))))
+            }
+            "b" => TypeKind::Base,
+            _ => TypeKind::Other,
+        };
+        DataType {
+            schema: row.schema.clone(),
+            name: row.name.clone(),
+            sql,
+            kind,
+        }
+    }
+
+    fn sql(&self, oid: i64) -> String {
+        self.0.get(&oid).map(|r| r.sql.clone()).unwrap_or_default()
+    }
+}
