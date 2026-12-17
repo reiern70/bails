@@ -1,0 +1,111 @@
+//! The Rust type of a column, by its PostgreSQL type.
+
+use serde::{Deserialize, Serialize};
+
+use crate::model::{DataType, Database, TypeKind};
+
+/// The Rust type a column is read into and written from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "type", content = "of")]
+pub enum RustType {
+    /// `bool`.
+    Bool,
+    /// `i16`, of `smallint`.
+    I16,
+    /// `i32`, of `integer`.
+    I32,
+    /// `i64`, of `bigint`.
+    I64,
+    /// `f32`, of `real`.
+    F32,
+    /// `f64`, of `double precision`.
+    F64,
+    /// `rust_decimal::Decimal`, of `numeric`.
+    Decimal,
+    /// `String`, of the text types.
+    Text,
+    /// `chrono::NaiveDate`, of `date`.
+    Date,
+    /// `chrono::NaiveTime`, of `time`.
+    Time,
+    /// `chrono::NaiveDateTime`, of `timestamp`.
+    Timestamp,
+    /// `chrono::DateTime<chrono::Utc>`, of `timestamp with time zone`.
+    TimestampTz,
+    /// `uuid::Uuid`.
+    Uuid,
+    /// `serde_json::Value`, of `json` and `jsonb`.
+    Json,
+    /// The generated enum of a PostgreSQL enum of a schema read: its schema and name.
+    Enum(String, String),
+}
+
+impl RustType {
+    /// The type as the generated code writes it, an enum by its `enum_path`.
+    pub fn path<'a>(&'a self, enum_path: &'a str) -> &'a str {
+        match self {
+            Self::Bool => "bool",
+            Self::I16 => "i16",
+            Self::I32 => "i32",
+            Self::I64 => "i64",
+            Self::F32 => "f32",
+            Self::F64 => "f64",
+            Self::Decimal => "rust_decimal::Decimal",
+            Self::Text => "String",
+            Self::Date => "chrono::NaiveDate",
+            Self::Time => "chrono::NaiveTime",
+            Self::Timestamp => "chrono::NaiveDateTime",
+            Self::TimestampTz => "chrono::DateTime<chrono::Utc>",
+            Self::Uuid => "uuid::Uuid",
+            Self::Json => "serde_json::Value",
+            Self::Enum(..) => enum_path,
+        }
+    }
+}
+
+/// How a column is read and written.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Mapping {
+    /// Its Rust type.
+    pub rust: RustType,
+    /// The type the column is cast to in SQL to read it, and from to write it, where the driver knows the column's
+    /// own type by no Rust type: `text` for `citext`.
+    pub cast: Option<String>,
+}
+
+/// The mapping of a column of type `data_type`, or why it has none yet: such a column is shown read-only.
+pub fn map(data_type: &DataType, database: &Database) -> Result<Mapping, String> {
+    let data_type = data_type.base();
+    let plain = |rust| Ok(Mapping { rust, cast: None });
+    match &data_type.kind {
+        TypeKind::Enum => match database.enum_type(&data_type.schema, &data_type.name) {
+            Some(e) => plain(RustType::Enum(e.schema.clone(), e.name.clone())),
+            None => Err(format!("the enum {} is of a schema not read", data_type.sql)),
+        },
+        TypeKind::Array(_) => Err(format!("arrays ({}) have no field yet", data_type.sql)),
+        TypeKind::Range => Err(format!("ranges ({}) have no field yet", data_type.sql)),
+        TypeKind::Composite => Err(format!("row types ({}) have no field yet", data_type.sql)),
+        TypeKind::Domain(_) | TypeKind::Other => Err(format!("{} has no field", data_type.sql)),
+        TypeKind::Base => match (data_type.schema.as_str(), data_type.name.as_str()) {
+            ("pg_catalog", "bool") => plain(RustType::Bool),
+            ("pg_catalog", "int2") => plain(RustType::I16),
+            ("pg_catalog", "int4") => plain(RustType::I32),
+            ("pg_catalog", "int8") => plain(RustType::I64),
+            ("pg_catalog", "float4") => plain(RustType::F32),
+            ("pg_catalog", "float8") => plain(RustType::F64),
+            ("pg_catalog", "numeric") => plain(RustType::Decimal),
+            ("pg_catalog", "text" | "varchar" | "bpchar" | "name") => plain(RustType::Text),
+            ("pg_catalog", "date") => plain(RustType::Date),
+            ("pg_catalog", "time") => plain(RustType::Time),
+            ("pg_catalog", "timestamp") => plain(RustType::Timestamp),
+            ("pg_catalog", "timestamptz") => plain(RustType::TimestampTz),
+            ("pg_catalog", "uuid") => plain(RustType::Uuid),
+            ("pg_catalog", "json" | "jsonb") => plain(RustType::Json),
+            (_, "citext") => Ok(Mapping {
+                rust: RustType::Text,
+                cast: Some("text".to_owned()),
+            }),
+            _ => Err(format!("{} has no field yet", data_type.sql)),
+        },
+    }
+}

@@ -211,6 +211,15 @@ fn product_name(product: &Product) -> String {
     product.name.clone()
 }
 
+/// The columns the products' chart and groups group them by, and the number they sum.
+fn product_charting() -> Charting {
+    Charting::new()
+        .by("category", "category")
+        .by_date("added", "added")
+        .by("warehouse_name", "warehouse")
+        .number("price", "price-cents")
+}
+
 fn warehouse_name(warehouse: &Warehouse) -> String {
     warehouse.name.clone()
 }
@@ -432,14 +441,8 @@ impl DataPage for CrudPage {
                         ))
                         .facet(Facet::values("categories", "category"))
                         .facet(Facet::values("warehouse_name", "warehouse").shown(3))
-                        .chart(
-                            Charting::new()
-                                .by("category", "category")
-                                .by_date("added", "added")
-                                .by("warehouse_name", "warehouse")
-                                .number("price", "price-cents"),
-                            |page: &View| &page.data().product_groups,
-                        )
+                        .chart(product_charting(), |page: &View| &page.data().product_groups)
+                        .grouped(product_charting(), |page: &View| &page.data().product_groups)
                         .with_children(tabs::products::Crud {
                             columns: Columns::new(tabs::products::crud::Columns {
                                 name: Column::new(fields!(Product: name))

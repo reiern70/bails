@@ -103,6 +103,12 @@ impl From<String> for Filters {
 pub trait Searched: Clone + Default + Send + Sync + 'static {
     /// Searches `text`, trimmed, keeping the rest of the filter.
     fn search(&mut self, text: &str);
+
+    /// The same filter, which also keeps only the records `criterion` keeps in the column `key`, as a group of a
+    /// [`Grouping`](super::Grouping) does; `None` for a filter of no columns.
+    fn narrowed(&self, _key: &str, _criterion: &Criterion) -> Option<Self> {
+        None
+    }
 }
 
 impl Searched for String {
@@ -114,6 +120,23 @@ impl Searched for String {
 impl Searched for Filters {
     fn search(&mut self, text: &str) {
         self.set_text(text);
+    }
+
+    /// Dates within the days of both criteria, as those of a month within a filter of some of its days; the other
+    /// criteria of a group keep some of the records the column's own keeps, and take its place.
+    fn narrowed(&self, key: &str, criterion: &Criterion) -> Option<Self> {
+        let both = match (self.criterion(key), criterion) {
+            (Some(Criterion::Dates(from, to)), Criterion::Dates(first, last)) => Criterion::Dates(
+                from.clone().max(first.clone()),
+                match (to, last) {
+                    (Some(to), Some(last)) => Some(to.clone().min(last.clone())),
+                    (to, last) => to.clone().or_else(|| last.clone()),
+                },
+            ),
+            _ => criterion.clone(),
+        };
+        let mut narrowed = self.clone();
+        narrowed.set(key, Some(both)).then_some(narrowed)
     }
 }
 
@@ -271,6 +294,25 @@ mod tests {
         assert!(filters.set("name", Some(Criterion::contains("  "))));
         assert!(filters.criterion("name").is_none());
         assert!(filters.is_empty());
+    }
+
+    #[test]
+    fn a_group_narrows_the_filters_its_days_within_theirs() {
+        let day = |text: &str| Date::parse(text);
+        let filters = Filters::new()
+            .with_text("a")
+            .with("day", Criterion::Dates(day("2026-01-10"), None))
+            .with("kind", Criterion::contains("o"));
+        let month = Criterion::Dates(day("2026-01-01"), day("2026-01-31"));
+        let narrowed = filters.narrowed("day", &month).unwrap();
+        assert_eq!(
+            narrowed.criterion("day"),
+            Some(&Criterion::Dates(day("2026-01-10"), day("2026-01-31")))
+        );
+        assert_eq!(narrowed.text(), "a");
+        let narrowed = filters.narrowed("kind", &Criterion::any_of(["food"])).unwrap();
+        assert_eq!(narrowed.criterion("kind"), Some(&Criterion::any_of(["food"])));
+        assert_eq!("a".to_owned().narrowed("kind", &Criterion::Is(true)), None);
     }
 
     #[test]

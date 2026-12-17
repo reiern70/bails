@@ -205,8 +205,13 @@ impl<S: Send + Sync> Component<S> for Chart<S> {
 
 /// The name of the event of the link of the point keyed `key`.
 fn point_event(key: &str) -> String {
-    let mut name = String::with_capacity(POINT_EVENT.len() + 2 * key.len());
-    name.push_str(POINT_EVENT);
+    keyed_event(POINT_EVENT, key)
+}
+
+/// The name of an event that sends `key`: `prefix`, then the key in hexadecimal, which any event name holds.
+pub(crate) fn keyed_event(prefix: &str, key: &str) -> String {
+    let mut name = String::with_capacity(prefix.len() + 2 * key.len());
+    name.push_str(prefix);
     for byte in key.bytes() {
         let _ = write!(name, "{byte:02x}");
     }
@@ -214,7 +219,7 @@ fn point_event(key: &str) -> String {
 }
 
 /// The text `hex` writes as pairs of hexadecimal digits; `None` for anything else.
-fn unhex(hex: &str) -> Option<String> {
+pub(crate) fn unhex(hex: &str) -> Option<String> {
     if !hex.len().is_multiple_of(2) {
         return None;
     }

@@ -22,6 +22,14 @@ jobs:
         image: redis:7.4-alpine
         ports:
           - 6379:6379
+      # The admin generator's schema reader runs against this one (#864).
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
@@ -76,6 +84,11 @@ jobs:
         run: cargo test -p bails-redis --locked -- --include-ignored
         env:
           BAILS_REDIS_URL: redis://127.0.0.1:6379
+      # Without a PostgreSQL server the admin generator's database tests are ignored; here the service is one.
+      - name: The admin generator, tested on PostgreSQL
+        run: cargo test -p bails-crudifier --locked -- --include-ignored
+        env:
+          BAILS_CRUDIFIER_PG_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
 
   msrv:
     name: Build on the minimum supported Rust version

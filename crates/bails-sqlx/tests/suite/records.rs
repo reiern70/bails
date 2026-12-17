@@ -282,6 +282,17 @@ async fn check_groups(ana: &mut Tester) {
         "by their sum, the largest first"
     );
     assert_eq!(groups.groups[0].criterion, Some(Criterion::Is(false)));
+    let (_, groups) = groups_of(ana, &Grouping::new("done").sum("rank").sum("rank"), &[]).await;
+    let sums: Vec<_> = groups
+        .groups
+        .iter()
+        .map(|group| (group.count, group.sums.clone()))
+        .collect();
+    assert_eq!(
+        sums,
+        [(2, vec![Some(6.0)]), (2, vec![Some(4.0)])],
+        "counted, and summed"
+    );
     let averaged = Grouping::new("done").measure(Measure::Average("rank".to_owned()));
     let kept = [("day", Criterion::Dates(Date::parse("2024-03-01"), None))];
     let (done, _) = groups_of(ana, &averaged, &kept).await;
@@ -300,6 +311,7 @@ async fn check_groups(ana: &mut Tester) {
         Grouping::new("day"),
         Grouping::new("done").period(Period::Month),
         Grouping::new("done").measure(Measure::Sum("text".to_owned())),
+        Grouping::new("done").sum("text"),
     ] {
         let op = Op {
             grouping: serde_json::to_string(&refused).expect("a grouping is JSON"),

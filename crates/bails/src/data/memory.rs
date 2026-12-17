@@ -418,8 +418,8 @@ where
     R: Keyed + Clone + Send + Sync + 'static,
     F: Send + Sync + 'static,
 {
-    /// A key of the grouping that the builder did not [`group`](MemoryCrudBuilder::group) or
-    /// [`measure`](MemoryCrudBuilder::measure) by is an error of kind [`BadRequest`](ErrorKind::BadRequest).
+    /// A key of the grouping, its measure's or one it sums, that the builder did not
+    /// [`group`](MemoryCrudBuilder::group) or [`measure`](MemoryCrudBuilder::measure) by is an error of kind [`BadRequest`](ErrorKind::BadRequest).
     fn groups(
         &self,
         filter: &F,
@@ -431,12 +431,15 @@ where
         let Some((_, value)) = self.inner.groups.iter().find(|(key, _)| key == grouping.by()) else {
             return ready(Err(unknown("grouped", grouping.by())));
         };
-        let number = match grouping.measured().key() {
-            None => None,
-            Some(key) => match self.inner.measures.iter().find(|(other, _)| other == key) {
-                Some((_, number)) => Some(number),
-                None => return ready(Err(unknown("measured", key))),
-            },
+        if let Some(key) = grouping
+            .numbers()
+            .find(|key| !self.inner.measures.iter().any(|(other, _)| other == key))
+        {
+            return ready(Err(unknown("measured", key)));
+        }
+        let number = |record: &R, key: &str| {
+            let (_, number) = self.inner.measures.iter().find(|(other, _)| other == key)?;
+            number(record)
         };
         let store = self.store();
         let kept = store
@@ -449,7 +452,7 @@ where
             kept,
             grouping,
             |record| value(record),
-            |record| number.and_then(|number| number(record)),
+            |record, key| number(record, key),
             |value| match period {
                 Some(period) => period.criterion(value),
                 None => Some(Criterion::any_of([value])),
