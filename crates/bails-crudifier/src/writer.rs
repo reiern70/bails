@@ -13,7 +13,6 @@ use crate::model::{Column, Database, Relation};
 use crate::plan::{FieldPlan, Note, Plan, RelationPlan, SchemaPlan};
 use crate::types::{Mapping, RustType};
 
-
 /// The languages of the application's own texts.
 const LANGUAGES: [&str; 4] = ["en", "de", "es", "fr"];
 
@@ -1674,12 +1673,7 @@ mod tests {
                 )
             })
             .collect();
-        assert_eq!(
-            notes,
-            [
-                "item_list: listed, not written: a view",
-            ]
-        );
+        assert_eq!(notes, ["item_list: listed, not written: a view",]);
     }
 
     #[test]
