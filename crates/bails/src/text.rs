@@ -246,6 +246,24 @@ impl Texts {
             .unwrap_or_else(|| self.negotiate(accept_language))
     }
 
+    /// The language and locale a component finds its texts in: its own (#247), the application's language that
+    /// matches it, else the request's `language` and `locale`.
+    pub(crate) fn of_component<'a>(
+        &self,
+        own: Option<&'a ComponentLanguage>,
+        language: &'a Language,
+        locale: &'a Language,
+    ) -> (std::borrow::Cow<'a, Language>, &'a Language) {
+        match own {
+            Some(ComponentLanguage(own)) => (
+                self.speaks(own)
+                    .map_or(std::borrow::Cow::Borrowed(own), std::borrow::Cow::Owned),
+                own,
+            ),
+            None => (std::borrow::Cow::Borrowed(language), locale),
+        }
+    }
+
     /// The application's language that `language` matches, `es` for `es-PA` too; `None` when it speaks none such.
     pub fn speaks(&self, language: &Language) -> Option<Language> {
         let available: Vec<&LanguageIdentifier> = self.languages.iter().map(|bundles| &bundles.language.0).collect();
@@ -1025,6 +1043,9 @@ fn line_column(text: &str, offset: usize) -> (usize, usize) {
     let column = before.rsplit('\n').next().unwrap_or_default().chars().count() + 1;
     (line, column)
 }
+
+/// The language of a component and of those inside it (#247), given by [`ComponentExt::language`](crate::ComponentExt::language).
+pub(crate) struct ComponentLanguage(pub(crate) Language);
 
 /// A language, as BCP 47 names it: `en`, `es-PA`, `pt-BR`. The default is `und`, no language in particular.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]

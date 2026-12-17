@@ -4,7 +4,7 @@
 //! and for the templates' `<bails:message>`s.
 
 use bails::{
-    App, Args, Component, ComponentExt, Container, EventContext, Label, Link, ListView, Markup, Mode, Page,
+    App, Args, Component, ComponentExt, Container, EventContext, Label, Language, Link, ListView, Markup, Mode, Page,
     PageContext, RenderContext, Result, Texts, template,
 };
 use bails_test::{StatusCode, Tester};
@@ -178,9 +178,67 @@ impl Page for PlainPage {
     }
 }
 
+/// A quote: the shop in the request's language, its form in Spanish, and its delivery in the customer's (#247).
+struct QuotePage;
+
+#[derive(Default, Serialize, Deserialize)]
+struct Quote {
+    customer: Option<String>,
+    items: Vec<String>,
+    message: String,
+}
+
+fn customer(quote: &Quote) -> Option<Language> {
+    quote.customer.as_deref().and_then(Language::parse)
+}
+
+impl Page for QuotePage {
+    type Params = ();
+    type State = Quote;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Quote> {
+        Ok(Quote {
+            customer: Some("es-PA".to_owned()),
+            items: vec!["pen".to_owned()],
+            message: String::new(),
+        })
+    }
+
+    fn build(_state: &Quote) -> Box<dyn Component<Quote>> {
+        Box::new(ShopView {
+            title: Text("label").on("click", |quote: &mut Quote, cx| {
+                cx.add("form:name");
+                cx.add("delivery:note");
+                quote.customer = None;
+            }),
+            form: Container::new(shop_view::Form {
+                name: Text("label").with_markup_id(),
+            })
+            .language(|_quote: &Quote| Language::parse("es")),
+            delivery: ParcelPanel {
+                street: Text("label"),
+                note: Text("label").with_markup_id(),
+                confirm: Link::new(|quote: &mut Quote, cx: &mut EventContext<'_>| {
+                    quote.message = cx.text("done").expect("the panel's text");
+                }),
+            }
+            .language(customer),
+            items: ListView::new(
+                |quote: &Quote| quote.items.clone(),
+                |item: String| shop_view::Items {
+                    name: Named("label", item).with_markup_id(),
+                },
+            ),
+            count: Label::new(|_quote: &Quote| String::new()),
+            message: Label::new(|quote: &Quote| quote.message.clone()),
+        })
+    }
+}
+
 fn app() -> App {
     App::builder()
         .mount::<ShopPage>("/shop")
+        .mount::<QuotePage>("/quote")
         .mount::<WelcomePage>("/welcome")
         .mount::<PlainPage>("/plain")
         .mount::<BrokenPage>("/broken")
@@ -440,4 +498,37 @@ async fn a_page_without_a_template_finds_the_application_s_texts_as_it_starts() 
     tester
         .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
         .assert_contains("no text `heading` for the component at `` in en");
+}
+
+#[tokio::test]
+async fn a_component_renders_in_a_language_of_its_own_with_those_inside_it() {
+    let mut tester = browser(Some("en"));
+
+    tester.start::<QuotePage>(()).await;
+
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_text("form:name", "Su nombre")
+        .assert_attribute("form", "lang", "es")
+        .assert_text("delivery:street", "Entregar en")
+        .assert_attribute("delivery", "lang", "es-PA")
+        .assert_contains("<h3>Entrega</h3>")
+        .assert_contains("<h2>The shop</h2>")
+        .assert_text("items:pen:name", "Item pen");
+}
+
+#[tokio::test]
+async fn a_handler_and_an_ajax_update_follow_the_language_of_the_component() {
+    let mut tester = browser(Some("en"));
+    tester.start::<QuotePage>(()).await;
+
+    tester.click("delivery:confirm").await;
+    tester.assert_text("message", "La entrega de Bails está confirmada");
+
+    tester.click("title").await;
+    tester
+        .assert_updated("form:name")
+        .assert_text("form:name", "Su nombre")
+        .assert_updated("delivery:note")
+        .assert_text("delivery:note", "A note for the courier");
 }
