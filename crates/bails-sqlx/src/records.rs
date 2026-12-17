@@ -387,7 +387,8 @@ impl Table {
     }
 
     /// The same table, whose inserts and updates write `columns`, in this order, with the values
-    /// [`TableRecord::bind`] gives: neither the key, nor the version, nor the scope's column.
+    /// [`TableRecord::bind`] gives: neither the key, nor the version, nor the column of a scope the records do not
+    /// write (see [`SqlCrud::scope`]).
     pub fn columns(mut self, columns: impl IntoIterator<Item = &'static str>) -> Self {
         self.columns = columns.into_iter().map(column_name).collect();
         self
@@ -1044,10 +1045,11 @@ struct Audit {
 /// Who makes the changes of a request.
 type AuditUser = dyn Fn(&PageContext<'_>) -> Result<Option<String>> + Send + Sync;
 
-/// The scope of [`SqlCrud`]: a column, and its value for a request.
+/// A scope of [`SqlCrud`]: a column, its value for a request, and whether the records write it.
 struct Scope<DB: Database> {
     column: &'static str,
     value: Box<ScopeValue<DB>>,
+    written: bool,
 }
 
 /// A [`CrudProvider`] in one table of a SQL database, on SQLite or PostgreSQL: see the [module](self).
@@ -1056,7 +1058,7 @@ struct Scope<DB: Database> {
 pub struct SqlCrud<D: Dialect, R> {
     pool: Pool<D::Database>,
     table: Arc<Table>,
-    scope: Option<Arc<Scope<D::Database>>>,
+    scopes: Arc<[Arc<Scope<D::Database>>]>,
     audit: Option<Arc<Audit>>,
     record: PhantomData<fn() -> R>,
 }
@@ -1066,7 +1068,7 @@ impl<D: Dialect, R> Clone for SqlCrud<D, R> {
         Self {
             pool: self.pool.clone(),
             table: self.table.clone(),
-            scope: self.scope.clone(),
+            scopes: self.scopes.clone(),
             audit: self.audit.clone(),
             record: PhantomData,
         }
@@ -1077,7 +1079,10 @@ impl<D: Dialect, R> fmt::Debug for SqlCrud<D, R> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SqlCrud")
             .field("table", &self.table)
-            .field("scope", &self.scope.as_ref().map(|scope| scope.column))
+            .field(
+                "scopes",
+                &self.scopes.iter().map(|scope| scope.column).collect::<Vec<_>>(),
+            )
             .field("audit", &self.audit.as_ref().map(|audit| audit.log))
             .finish_non_exhaustive()
     }
@@ -1089,7 +1094,7 @@ impl<D: Dialect, R> SqlCrud<D, R> {
         Self {
             pool,
             table: Arc::new(table),
-            scope: None,
+            scopes: Arc::new([]),
             audit: None,
             record: PhantomData,
         }
@@ -1122,13 +1127,17 @@ impl<D: Dialect, R> SqlCrud<D, R> {
     }
 
     /// The same records, kept to those whose column `column` holds the value `value` gives for the request, such as
-    /// the id of the tenant or of the user it is made for: every statement binds it, and an insert writes it. An error
-    /// of `value` is the method's, as `Forbidden` when nobody is logged in.
+    /// the id of the tenant or of the user it is made for, or the key of a detail's master: every statement binds it,
+    /// and an insert writes it. An error of `value` is the method's, as `Forbidden` when nobody is logged in. Each
+    /// scope keeps the records of those before it, as the tenant's and the master's.
+    ///
+    /// A column the records write ([`Table::columns`]), as a foreign key [`TableRecord::bind`] writes, is a scope
+    /// too: an insert or an update that writes another value into it is `Forbidden`, and writes nothing.
     ///
     /// # Panics
     ///
     /// When `column` is not letters, digits and underscores, starting with a letter or an underscore, or is the key,
-    /// the version or a column the records write: a mistake of the code.
+    /// the version, a label or the column of another scope: a mistake of the code.
     pub fn scope<V>(
         mut self,
         column: &'static str,
@@ -1142,17 +1151,20 @@ impl<D: Dialect, R> SqlCrud<D, R> {
         assert!(
             !table.key.contains(&column)
                 && Some(column) != table.version
-                && !table.columns.contains(&column)
-                && table.joins.iter().all(|join| join.read_as != column),
-            "the scope's column `{column}` is the key, the version, a column the records write or a label"
+                && table.joins.iter().all(|join| join.read_as != column)
+                && self.scopes.iter().all(|scope| scope.column != column),
+            "the scope's column `{column}` is the key, the version, a label or another scope's"
         );
-        self.scope = Some(Arc::new(Scope {
+        let mut scopes = self.scopes.to_vec();
+        scopes.push(Arc::new(Scope {
             column,
             value: Box::new(move |cx, values| {
                 values.add(value(cx)?);
                 Ok(())
             }),
+            written: table.columns.contains(&column),
         }));
+        self.scopes = scopes.into();
         self
     }
 }
@@ -1164,7 +1176,7 @@ where
     R: Identifiable,
     R::Id: Key<D::Database>,
 {
-    /// The conditions of the scope, if there is one, and of `key`, with their values bound into `values`.
+    /// The conditions of the scopes and of `key`, with their values bound into `values`.
     fn conditions<'q>(
         &self,
         key: Option<&'q R::Id>,
@@ -1177,7 +1189,7 @@ where
             conditions.extend(self.table.key_conditions());
             key.bind(values);
         }
-        if let Some(scope) = &self.scope {
+        for scope in self.scopes.iter() {
             conditions.push(format!("{} = ?", scope.column));
             (scope.value)(cx, values)?;
         }
@@ -2135,7 +2147,7 @@ where
             columns.push(version);
             written.push("1");
         }
-        if let Some(scope) = &self.scope {
+        for scope in self.scopes.iter().filter(|scope| !scope.written) {
             columns.push(scope.column);
             written.push("?");
             (scope.value)(cx, &mut values)?;
@@ -2166,6 +2178,7 @@ where
                 R::Id::read(&row, &names).map_err(failed)?
             }
         };
+        self.check_written(&mut transaction, &key, cx).await?;
         if self.audit.is_some() {
             let after = self.values_of(&mut transaction, &key, cx).await?;
             self.log(&mut transaction, "insert", &key, None, after, cx).await?;
@@ -2229,12 +2242,43 @@ where
         if changed == 0 {
             return Ok(Saved::Stale);
         }
+        self.check_written(&mut transaction, key, cx).await?;
         if self.audit.is_some() {
             let after = self.values_of(&mut transaction, key, cx).await?;
             self.log(&mut transaction, "update", key, before, after, cx).await?;
         }
         transaction.commit().await.map_err(failed)?;
         Ok(Saved::Updated)
+    }
+
+    /// A `Forbidden` error when the record whose key is `key`, just written on `connection`, holds another value
+    /// than its scope's in a column the records write; nothing when no scope is such a column.
+    async fn check_written(&self, connection: &mut Connection<D>, key: &R::Id, cx: &PageContext<'_>) -> Result<()> {
+        if !self.scopes.iter().any(|scope| scope.written) {
+            return Ok(());
+        }
+        let mut values = Values::new();
+        let conditions = self.conditions(Some(key), cx, &mut values)?;
+        let sql = numbered::<D>(&format!(
+            "SELECT COUNT(*) FROM {}{}",
+            self.table.name,
+            where_clause(&conditions)
+        ));
+        let row = D::Database::fetch_first_on(connection, sql, values.into_arguments()?)
+            .await
+            .map_err(failed)?;
+        let found = match row {
+            Some(row) => D::Database::first_number(&row).map_err(failed)? > 0,
+            None => false,
+        };
+        if found {
+            Ok(())
+        } else {
+            Err(Error::new(
+                ErrorKind::Forbidden,
+                "the record writes a value out of its scope",
+            ))
+        }
     }
 
     /// A transaction of the records' pool.
