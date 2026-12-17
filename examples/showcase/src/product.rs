@@ -4,6 +4,7 @@
 use std::fmt;
 
 use bails::data::Identifiable;
+use bails::data::group::Period;
 use bails_sqlx::Sqlite;
 use bails_sqlx::records::{Filtered, SqlCrud, Table, TableRecord, Values};
 use bails_sqlx::sqlx::sqlite::{SqlitePool, SqlitePoolOptions, SqliteRow};
@@ -294,6 +295,7 @@ pub fn products(pool: SqlitePool) -> Products {
         .filter("name", "name", Filtered::Text)
         .filter("category", "category", Filtered::Values)
         .filter("added", "added", Filtered::Date)
+        .filter("added_year", "added", Filtered::Period(Period::Year))
         .filter("warehouse", "warehouse_id", Filtered::Reference)
         .filter("warehouse_name", "warehouse_name", Filtered::Text)
         .filter("price", "price_cents", Filtered::Number)

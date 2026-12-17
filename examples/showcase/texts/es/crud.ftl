@@ -22,6 +22,7 @@ quantity = Cantidad
 category = Categoría
 price = Precio
 added = Fecha de alta
+added-year = Año de alta
 price-cents = Precio en céntimos
 warehouse = Almacén
 city = Ciudad
