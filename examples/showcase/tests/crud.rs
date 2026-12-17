@@ -315,6 +315,39 @@ async fn the_groups_count_the_products_by_category_and_open_on_their_rows() {
 }
 
 #[tokio::test]
+async fn the_facets_count_the_products_of_each_category_and_narrow_them() {
+    let (mut tester, _pool) = shop().await;
+    let html = tester.html().to_owned();
+    for category in ["Books", "Garden", "Kitchen", "Toys"] {
+        let held = CATALOGUE
+            .iter()
+            .filter(|(_, other, ..)| other.name() == category)
+            .count();
+        assert!(
+            html.contains(&format!(
+                "<span class=\"antilia-crud-facet-label\">{category}</span> <span class=\"antilia-crud-facet-count\">{held}</span>"
+            )),
+            "{category}: {html}"
+        );
+    }
+
+    tester
+        .form("tabs:products:crud:facets:form")
+        .select_many("groups:categories:values", &["Toys"])
+        .submit_with("apply")
+        .await;
+    let toys: Vec<i64> = (1..=40)
+        .filter(|&id| CATALOGUE[usize::try_from(id - 1).unwrap()].1.name() == "Toys")
+        .take(10)
+        .collect();
+    assert_eq!(keys(&tester), toys);
+    tester.assert_text("tabs:products:crud:chips:chip:0:text", "Toys");
+
+    tester.click("tabs:products:crud:chips:clear").await;
+    assert_eq!(keys(&tester), (1..=10).collect::<Vec<_>>());
+}
+
+#[tokio::test]
 async fn the_table_sorts_by_price_and_by_date_and_pages() {
     let (mut tester, _pool) = shop().await;
 

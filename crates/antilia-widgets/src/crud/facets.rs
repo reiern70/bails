@@ -1,0 +1,781 @@
+//! The facets of a CRUD panel at the side of its rows (#875): a group of values for each faceted column, each value
+//! with how many records hold it, counted on the server under the other groups' choices, the filters and the search.
+//! The values ticked narrow the rows, and show as chips above them.
+
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
+use std::future::ready;
+use std::sync::Arc;
+
+use bails::components::LabelValue;
+use bails::data::facet::{MAX_FACET_VALUES, NO, YES};
+use bails::data::filter::{self, MAX_VALUES};
+use bails::data::{Criterion, FacetCount, Faceted, Filters};
+use bails::form::{Field, FormPart, ValidationError};
+use bails::load::{Load, Loader};
+use bails::{
+    BoxFuture, Button, Child, Component, ComponentExt, ComponentPath, Constant, Container, Error, ErrorKind,
+    EventContext, Form, Label, Lens, Link, ListView, Markup, Model, PageContext, RenderContext, Result, Template, Text,
+};
+use futures_util::future::try_join_all;
+use serde::{Deserialize, Serialize};
+
+use super::{CrudState, TABLE, ancestor, below};
+use crate::look::{self, Part};
+use crate::{input, table};
+
+#[bails::template("facets.html")]
+struct FacetView;
+
+/// The panel's part that holds the facets, at the side of the rows.
+pub(super) const FACETS: &str = "facets";
+/// The panel's part that shows the chosen values above the rows.
+pub(super) const CHIPS: &str = "chips";
+
+/// How many values a group shows until «More».
+const SHOWN: usize = 6;
+/// How many values a group shows after «More».
+const MORE_SHOWN: usize = 50;
+
+/// The markup of the part `id` of `facets.html`.
+fn markup_of(id: &str) -> &'static Markup {
+    <FacetView<(), (), ()> as Template>::markup()
+        .find(id)
+        .unwrap_or_else(|| panic!("facets.html has no `{id}`"))
+}
+
+/// The element of the facets' part.
+pub(super) fn markup() -> &'static Markup {
+    markup_of(FACETS)
+}
+
+/// The element of the chips' part.
+pub(super) fn chips_markup() -> &'static Markup {
+    markup_of(CHIPS)
+}
+
+/// A facet of a [`Crud`](super::Crud): a group of the values of one column, each with how many records hold it, as
+/// the records' [`Faceted`] provider counts them under the criterion key `key` (`Table::filter` of `bails_sqlx`).
+/// Several values ticked in a group keep the records with any of them; values of different groups, those with all.
+pub struct Facet {
+    key: Cow<'static, str>,
+    caption: Cow<'static, str>,
+    yes_no: bool,
+    labels: Vec<(String, String)>,
+    shown: usize,
+}
+
+impl Facet {
+    fn new(key: impl Into<Cow<'static, str>>, caption: impl Into<Cow<'static, str>>, yes_no: bool) -> Self {
+        Self {
+            key: key.into(),
+            caption: caption.into(),
+            yes_no,
+            labels: Vec::new(),
+            shown: SHOWN,
+        }
+    }
+
+    /// The values of the column `key`, as text, an enum's, a text's or a reference's, shown with the label the
+    /// provider reads, if any, and captioned by the text `caption`. Ticked, they are a [`Criterion::AnyOf`].
+    pub fn values(key: impl Into<Cow<'static, str>>, caption: impl Into<Cow<'static, str>>) -> Self {
+        Self::new(key, caption, false)
+    }
+
+    /// Yes and no, of the column `key`: ticked, one of them is a [`Criterion::Is`]; both keep every record.
+    pub fn yes_no(key: impl Into<Cow<'static, str>>, caption: impl Into<Cow<'static, str>>) -> Self {
+        Self::new(key, caption, true)
+    }
+
+    /// The same facet, showing each value of `labels` with its label, as an enum's values with their names.
+    pub fn labels<V, L>(mut self, labels: impl IntoIterator<Item = (V, L)>) -> Self
+    where
+        V: Into<String>,
+        L: Into<String>,
+    {
+        self.labels = labels
+            .into_iter()
+            .map(|(value, label)| (value.into(), label.into()))
+            .collect();
+        self
+    }
+
+    /// The same facet, showing its first `shown` values, those most held, until «More» shows the rest.
+    pub fn shown(mut self, shown: usize) -> Self {
+        self.shown = shown.clamp(1, MORE_SHOWN);
+        self
+    }
+
+    /// The criterion of the values `chosen`; `None` for none, or for both yes and no.
+    fn criterion(&self, chosen: &[String]) -> Option<Criterion> {
+        if chosen.is_empty() {
+            return None;
+        }
+        if self.yes_no {
+            return match (
+                chosen.iter().any(|value| value == YES),
+                chosen.iter().any(|value| value == NO),
+            ) {
+                (true, false) => Some(Criterion::Is(true)),
+                (false, true) => Some(Criterion::Is(false)),
+                _ => None,
+            };
+        }
+        Some(Criterion::any_of(chosen.iter().map(String::as_str)))
+    }
+
+    /// How `value` shows: by the facet's labels, by the label the provider read, as yes or no, or as it is.
+    fn label(&self, value: &str, read: Option<&str>, cx: &RenderContext<'_>) -> String {
+        if let Some((_, label)) = self.labels.iter().find(|(known, _)| known == value) {
+            return label.clone();
+        }
+        if let Some(read) = read {
+            return read.to_owned();
+        }
+        if self.yes_no {
+            let key = if value == YES {
+                "antilia-crud-filter-yes"
+            } else {
+                "antilia-crud-filter-no"
+            };
+            return cx.text(key).unwrap_or_else(|_| value.to_owned());
+        }
+        value.to_owned()
+    }
+
+    /// The values the browser sent for the group that it may hold: yes and no, or any text, cut to
+    /// [`filter::MAX_CHARS`] characters, at most [`MAX_VALUES`] of them, without repeats.
+    fn taken(&self, input: &[String]) -> Vec<String> {
+        let mut taken: Vec<String> = Vec::new();
+        for sent in input {
+            let value: String = sent.chars().take(filter::MAX_CHARS).collect();
+            let known = !self.yes_no || value == YES || value == NO;
+            if known && !value.is_empty() && !taken.contains(&value) {
+                taken.push(value);
+            }
+            if taken.len() == MAX_VALUES {
+                break;
+            }
+        }
+        taken
+    }
+}
+
+/// The values chosen in each group, and the groups that show all their values: kept in the panel's state.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Chosen {
+    values: BTreeMap<String, Vec<String>>,
+    more: BTreeSet<String>,
+}
+
+impl Chosen {
+    /// Every value chosen, with its facet's key, in the order of the facets.
+    fn all<'c>(&'c self, facets: &'c [Facet]) -> impl Iterator<Item = (&'c Facet, &'c String)> {
+        facets.iter().flat_map(move |facet| {
+            self.values
+                .get(&*facet.key)
+                .into_iter()
+                .flatten()
+                .map(move |value| (facet, value))
+        })
+    }
+}
+
+/// The counts of the facets' values, from the records.
+trait Counts: Send + Sync {
+    fn counts<'a>(
+        &'a self,
+        key: &'a str,
+        filters: &'a Filters,
+        max: usize,
+        cx: &'a PageContext<'_>,
+    ) -> BoxFuture<'a, Result<Vec<FacetCount>>>;
+}
+
+impl<P: Faceted<Filter = Filters>> Counts for P {
+    fn counts<'a>(
+        &'a self,
+        key: &'a str,
+        filters: &'a Filters,
+        max: usize,
+        cx: &'a PageContext<'_>,
+    ) -> BoxFuture<'a, Result<Vec<FacetCount>>> {
+        Box::pin(self.facet(key, filters, max, cx))
+    }
+}
+
+/// The facets of a panel, and its records, which count their values.
+pub(super) struct Faceting {
+    facets: Arc<Vec<Facet>>,
+    counts: Arc<dyn Counts>,
+}
+
+impl Faceting {
+    pub(super) fn new<P: Faceted<Filter = Filters> + 'static>(records: P) -> Self {
+        Self {
+            facets: Arc::new(Vec::new()),
+            counts: Arc::new(records),
+        }
+    }
+
+    /// Adds `facet`, in place of one of the same key.
+    pub(super) fn push(&mut self, facet: Facet) {
+        let facets = Arc::get_mut(&mut self.facets).expect("a panel's facets are added before it renders");
+        facets.retain(|other| other.key != facet.key);
+        facets.push(facet);
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.facets.is_empty()
+    }
+
+    fn loader<T, R>(&self, state: &Arc<dyn Lens<T, Target = CrudState<R, Filters>>>) -> AllCounts<T, R> {
+        AllCounts {
+            state: Arc::clone(state),
+            facets: Arc::clone(&self.facets),
+            counts: Arc::clone(&self.counts),
+        }
+    }
+
+    /// The part at the side of the rows: the form of the groups.
+    pub(super) fn part<T, R>(
+        &self,
+        state: &Arc<dyn Lens<T, Target = CrudState<R, Filters>>>,
+    ) -> impl Component<T> + use<T, R>
+    where
+        T: Send + Sync + 'static,
+        R: Send + Sync + 'static,
+    {
+        let apply = Arc::clone(state);
+        let facets = Arc::clone(&self.facets);
+        Container::new(facet_view::Facets {
+            form: Form::new(facet_view::facets::Form {
+                groups: Groups {
+                    facets: Arc::clone(&self.facets),
+                    state: Arc::clone(state),
+                    loader: self.loader(state),
+                },
+                apply: look::dressed(
+                    Button::new(|_: &mut T, _: &mut EventContext<'_>| {}),
+                    &[Part::BUTTON, Part::BUTTON_PRIMARY],
+                ),
+            })
+            // A form around the panel leaves the facets alone (#163).
+            .independent()
+            .on_submit(move |state: &mut T, cx: &mut EventContext<'_>| {
+                if let Some(crud) = apply.get_mut(state) {
+                    narrow(crud, &facets);
+                }
+                let whole = apply.get(state).is_some_and(CrudState::shows_groups);
+                refreshed(cx, &ancestor(cx.path(), 2), whole);
+            }),
+        })
+    }
+
+    /// The part above the rows: a chip for each value chosen, which takes it away, and «Clear all».
+    pub(super) fn chips<T, R>(
+        &self,
+        state: &Arc<dyn Lens<T, Target = CrudState<R, Filters>>>,
+    ) -> impl Component<T> + use<T, R>
+    where
+        T: Send + Sync + 'static,
+        R: Send + Sync + 'static,
+    {
+        let keys = {
+            let state = Arc::clone(state);
+            let facets = Arc::clone(&self.facets);
+            move |shown: &T| -> Vec<usize> {
+                let count = state.get(shown).map_or(0, |crud| crud.faceting.all(&facets).count());
+                (0..count).collect()
+            }
+        };
+        let loader = self.loader(state);
+        let row = {
+            let state = Arc::clone(state);
+            let facets = Arc::clone(&self.facets);
+            move |n: usize| facet_view::chips::Chip {
+                caption: Label::new(ChipCaption {
+                    state: Arc::clone(&state),
+                    facets: Arc::clone(&facets),
+                    n,
+                }),
+                text: Label::new(ChipText {
+                    state: Arc::clone(&state),
+                    facets: Arc::clone(&facets),
+                    loader: loader.clone(),
+                    n,
+                }),
+                remove: {
+                    let state = Arc::clone(&state);
+                    let facets = Arc::clone(&facets);
+                    Link::new(move |shown: &mut T, cx: &mut EventContext<'_>| {
+                        if let Some(crud) = state.get_mut(shown) {
+                            let chosen = crud
+                                .faceting
+                                .all(&facets)
+                                .nth(n)
+                                .map(|(facet, value)| (facet.key.to_string(), value.clone()));
+                            if let Some((key, value)) = chosen {
+                                if let Some(values) = crud.faceting.values.get_mut(&key) {
+                                    values.retain(|other| *other != value);
+                                }
+                                narrow(crud, &facets);
+                            }
+                        }
+                        let whole = state.get(shown).is_some_and(CrudState::shows_groups);
+                        refreshed(cx, &ancestor(cx.path(), 4), whole);
+                    })
+                },
+            }
+        };
+        let clear = {
+            let state = Arc::clone(state);
+            let facets = Arc::clone(&self.facets);
+            Link::new(move |shown: &mut T, cx: &mut EventContext<'_>| {
+                if let Some(crud) = state.get_mut(shown) {
+                    crud.faceting.values.clear();
+                    narrow(crud, &facets);
+                }
+                let whole = state.get(shown).is_some_and(CrudState::shows_groups);
+                refreshed(cx, &ancestor(cx.path(), 2), whole);
+            })
+        };
+        let any = {
+            let state = Arc::clone(state);
+            let facets = Arc::clone(&self.facets);
+            move |shown: &T| {
+                state
+                    .get(shown)
+                    .is_some_and(|crud| crud.faceting.all(&facets).next().is_some())
+            }
+        };
+        Container::new(facet_view::Chips {
+            chip: ListView::new(keys, row),
+            clear: clear.visible_when(any),
+        })
+        .with_markup_id()
+        .loads(self.loader(state))
+    }
+}
+
+/// Writes the criteria of the values chosen into the table's filters, which show their records from the first page.
+fn narrow<R>(crud: &mut CrudState<R, Filters>, facets: &[Facet]) {
+    let mut filter = crud.table.filter().clone();
+    for facet in facets {
+        let chosen = crud.faceting.values.get(&*facet.key).map_or(&[][..], Vec::as_slice);
+        filter.set(&facet.key, facet.criterion(chosen));
+    }
+    crud.table.set_filter(filter);
+}
+
+/// Renders the facets, the chips and the table again by Ajax, after the choices changed; without it, the browser
+/// loads the whole page.
+///
+/// The `whole` panel while it shows its groups (#883).
+fn refreshed(cx: &mut EventContext<'_>, crud: &ComponentPath, whole: bool) {
+    if whole {
+        super::refresh(cx, crud, true);
+    } else if cx.is_ajax() {
+        cx.add(below(crud, &[FACETS, "form"]));
+        cx.add(below(crud, &[CHIPS]));
+        table::reload(cx, &below(crud, &[TABLE]));
+    }
+}
+
+/// The filters a facet's values are counted under: the table's, without the facet's own criterion, so its counts show
+/// what ticking another of its values gives.
+fn counted_under<R>(crud: &CrudState<R, Filters>, facet: &Facet) -> Filters {
+    let mut filters = crud.table.filter().clone();
+    filters.set(&facet.key, None);
+    filters
+}
+
+/// How many values of `facet` its group asks for: one past those it shows, so it knows whether there are more.
+fn asked(chosen: &Chosen, facet: &Facet) -> usize {
+    if chosen.more.contains(&*facet.key) {
+        MORE_SHOWN + 1
+    } else {
+        facet.shown + 1
+    }
+}
+
+/// Loads the counts of every facet for a request, together: a query a group, run at once.
+struct AllCounts<T, R> {
+    state: Arc<dyn Lens<T, Target = CrudState<R, Filters>>>,
+    facets: Arc<Vec<Facet>>,
+    counts: Arc<dyn Counts>,
+}
+
+impl<T, R> Clone for AllCounts<T, R> {
+    fn clone(&self) -> Self {
+        Self {
+            state: Arc::clone(&self.state),
+            facets: Arc::clone(&self.facets),
+            counts: Arc::clone(&self.counts),
+        }
+    }
+}
+
+impl<T: 'static, R: 'static> Loader<T> for AllCounts<T, R> {
+    /// Each facet's key, the filters its values are counted under, as JSON, and how many it asks for.
+    type Key = Vec<(String, String, usize)>;
+    type Value = Vec<Vec<FacetCount>>;
+
+    fn key(&self, state: &T) -> Self::Key {
+        let Some(crud) = self.state.get(state) else {
+            return Vec::new();
+        };
+        self.facets
+            .iter()
+            .map(|facet| {
+                let filters = serde_json::to_string(&counted_under(crud, facet)).unwrap_or_default();
+                (facet.key.to_string(), filters, asked(&crud.faceting, facet))
+            })
+            .collect()
+    }
+
+    async fn load(&self, key: &Self::Key, cx: &PageContext<'_>) -> Result<Self::Value> {
+        let asked = key.iter().map(|(facet, filters, max)| async move {
+            let filters: Filters = serde_json::from_str(filters)
+                .map_err(|error| Error::internal("the filters of a facet's counts", error))?;
+            self.counts
+                .counts(facet, &filters, (*max).min(MAX_FACET_VALUES), cx)
+                .await
+        });
+        try_join_all(asked).await
+    }
+}
+
+/// The counts of the facet `n`, as this request loaded them.
+fn counts_of<T: 'static, R: 'static>(loader: &AllCounts<T, R>, n: usize, state: &T) -> Vec<FacetCount> {
+    Load::new(loader.clone(), move |all: &Vec<Vec<FacetCount>>| {
+        all.get(n).cloned().unwrap_or_default()
+    })
+    .get(state)
+}
+
+/// The groups of the facets, each under its key.
+struct Groups<T, R> {
+    facets: Arc<Vec<Facet>>,
+    state: Arc<dyn Lens<T, Target = CrudState<R, Filters>>>,
+    loader: AllCounts<T, R>,
+}
+
+impl<T, R> Groups<T, R>
+where
+    T: Send + Sync + 'static,
+    R: Send + Sync + 'static,
+{
+    /// The group of the facet `n`.
+    fn group(&self, n: usize) -> Box<dyn Component<T>> {
+        let facet = &self.facets[n];
+        let key = facet.key.to_string();
+        let more = {
+            let key = key.clone();
+            self.toggle(move |chosen: &mut Chosen| {
+                chosen.more.insert(key.clone());
+            })
+        };
+        let less = {
+            let key = key.clone();
+            self.toggle(move |chosen: &mut Chosen| {
+                chosen.more.remove(&key);
+            })
+        };
+        let values = Values {
+            facets: Arc::clone(&self.facets),
+            n,
+            state: Arc::clone(&self.state),
+            loader: self.loader.clone(),
+        };
+        let state = Arc::clone(&self.state);
+        let facets = Arc::clone(&self.facets);
+        let values = values
+            .loads(self.loader.clone())
+            .on_change(move |shown: &mut T, cx: &mut EventContext<'_>| {
+                if let Some(crud) = state.get_mut(shown) {
+                    narrow(crud, &facets);
+                }
+                let whole = state.get(shown).is_some_and(CrudState::shows_groups);
+                refreshed(cx, &ancestor(cx.path(), 5), whole);
+            });
+        let open = {
+            let state = Arc::clone(&self.state);
+            let key = key.clone();
+            move |shown: &T| state.get(shown).is_some_and(|crud| crud.faceting.more.contains(&key))
+        };
+        let closed = {
+            let open = open.clone();
+            move |shown: &T| !open(shown)
+        };
+        let has_more = {
+            let state = Arc::clone(&self.state);
+            let facets = Arc::clone(&self.facets);
+            let loader = self.loader.clone();
+            move |shown: &T| {
+                let Some(crud) = state.get(shown) else {
+                    return false;
+                };
+                counts_of(&loader, n, shown).len() > facets[n].shown && !crud.faceting.more.contains(&*facets[n].key)
+            }
+        };
+        Box::new(
+            Container::new(facet_view::Group {
+                caption: Label::new(Constant(Text::new(facet.caption.clone()))),
+                values,
+                // Whether there are more values is known once they are loaded, after the visibility was asked.
+                more: look::dressed(more, &[Part::BUTTON])
+                    .visible_when(closed)
+                    .set_attribute("hidden", move |shown: &T| (!has_more(shown)).then_some("hidden")),
+                less: look::dressed(less, &[Part::BUTTON]).visible_when(open),
+            })
+            .with_markup_id(),
+        )
+    }
+
+    /// A button of the group that changes which values it shows with `change`, and renders it again.
+    fn toggle<C>(&self, change: C) -> impl Component<T> + use<T, R, C>
+    where
+        C: Fn(&mut Chosen) + Send + Sync + 'static,
+    {
+        let state = Arc::clone(&self.state);
+        Button::new(move |shown: &mut T, cx: &mut EventContext<'_>| {
+            if let Some(crud) = state.get_mut(shown) {
+                change(&mut crud.faceting);
+            }
+            if cx.is_ajax() {
+                let group = cx.path().parent().unwrap_or_default();
+                cx.add(group.as_str());
+            }
+        })
+        .skip_validation()
+    }
+}
+
+impl<T, R> Component<T> for Groups<T, R>
+where
+    T: Send + Sync + 'static,
+    R: Send + Sync + 'static,
+{
+    fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
+        cx.open_tag(markup);
+        for (n, facet) in self.facets.iter().enumerate() {
+            if !ComponentPath::is_valid_segment(&facet.key) {
+                return Err(Error::new(
+                    ErrorKind::Internal,
+                    format!(
+                        "the key `{}` of a facet of the CRUD panel at `{}` is no path segment (ASCII letters, digits, \
+                         `_` and `-`)",
+                        facet.key,
+                        cx.path()
+                    ),
+                ));
+            }
+            cx.render_child(&facet.key, &*self.group(n), markup_of("group"), state)?;
+        }
+        cx.close_tag(markup);
+        Ok(())
+    }
+
+    fn child<'a>(&'a self, _markup: &'a Markup, _state: &T, id: &str) -> Option<Child<'a, T>> {
+        let n = self.facets.iter().position(|facet| facet.key == id)?;
+        Some(Child::owned(self.group(n), markup_of("group")))
+    }
+
+    fn for_each_child(
+        &self,
+        _markup: &Markup,
+        _state: &T,
+        visit: &mut dyn FnMut(&str, Child<'_, T>) -> Result<()>,
+    ) -> Result<()> {
+        for (n, facet) in self.facets.iter().enumerate() {
+            visit(&facet.key, Child::owned(self.group(n), markup_of("group")))?;
+        }
+        Ok(())
+    }
+}
+
+/// The check boxes of a group's values, each with its count: those most held, then those chosen that are not among
+/// them. It takes any value the browser sends, as a criterion's bound value, never written into SQL.
+struct Values<T, R> {
+    facets: Arc<Vec<Facet>>,
+    n: usize,
+    state: Arc<dyn Lens<T, Target = CrudState<R, Filters>>>,
+    loader: AllCounts<T, R>,
+}
+
+impl<T, R> Component<T> for Values<T, R>
+where
+    T: Send + Sync + 'static,
+    R: Send + Sync + 'static,
+{
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
+    fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
+        input::expect_element(markup, &["ul"], "the values of a facet")?;
+        let facet = &self.facets[self.n];
+        let name = input::control_name(cx, markup)?;
+        let id = cx.markup_id(markup).unwrap_or_default();
+        let crud = self.state.get(state);
+        let chosen: Vec<String> = match cx.input() {
+            Some(input) => facet.taken(input),
+            None => crud
+                .and_then(|crud| crud.faceting.values.get(&*facet.key))
+                .cloned()
+                .unwrap_or_default(),
+        };
+        let mut counts = counts_of(&self.loader, self.n, state);
+        let shown = match crud {
+            Some(crud) if crud.faceting.more.contains(&*facet.key) => MORE_SHOWN,
+            _ => facet.shown,
+        };
+        let rest = counts.split_off(shown.min(counts.len()));
+        for value in &chosen {
+            if !counts.iter().any(|count| count.value == *value) {
+                let held = rest.iter().find(|count| count.value == *value).cloned();
+                counts.push(held.unwrap_or_else(|| FacetCount::new(value.clone(), 0)));
+            }
+        }
+        let shown: Vec<(String, String, u64)> = counts
+            .iter()
+            .map(|count| {
+                (
+                    count.value.clone(),
+                    facet.label(&count.value, count.label.as_deref(), cx),
+                    count.count,
+                )
+            })
+            .collect();
+        cx.set_attribute("role", "group");
+        let caption = cx.text(&facet.caption)?;
+        cx.set_attribute("aria-label", &caption);
+        cx.open_tag(markup);
+        let enabled = cx.is_enabled();
+        let out = cx.out();
+        for (index, (value, label, count)) in shown.iter().enumerate() {
+            out.markup("<li class=\"antilia-crud-facet-value\"><label><input type=\"checkbox\"");
+            out.attribute("id", &format!("{id}.{index}"));
+            out.attribute("name", &name);
+            out.attribute("value", value);
+            if chosen.contains(value) {
+                out.markup(" checked");
+            }
+            if !enabled {
+                out.markup(" disabled");
+            }
+            out.markup("> <span class=\"antilia-crud-facet-label\">");
+            out.text(label);
+            out.markup("</span> <span class=\"antilia-crud-facet-count\">");
+            out.text(&count.to_string());
+            out.markup("</span></label></li>");
+        }
+        cx.close_tag(markup);
+        Ok(())
+    }
+
+    fn has_markup_id(&self) -> bool {
+        true
+    }
+
+    fn form_part(&self) -> Option<FormPart<'_, T>> {
+        Some(FormPart::Field(self))
+    }
+}
+
+impl<T, R> Field<T> for Values<T, R>
+where
+    T: Send + Sync + 'static,
+    R: Send + Sync + 'static,
+{
+    fn update<'a>(
+        &'a self,
+        input: &'a [String],
+        state: &'a mut T,
+        _cx: &'a PageContext<'_>,
+    ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
+        let facet = &self.facets[self.n];
+        let taken = facet.taken(input);
+        if let Some(crud) = self.state.get_mut(state) {
+            if taken.is_empty() {
+                crud.faceting.values.remove(&*facet.key);
+            } else {
+                crud.faceting.values.insert(facet.key.to_string(), taken);
+            }
+        }
+        Box::pin(ready(Ok(())))
+    }
+}
+
+/// The caption of the chip `n`: its facet's.
+struct ChipCaption<T, R> {
+    state: Arc<dyn Lens<T, Target = CrudState<R, Filters>>>,
+    facets: Arc<Vec<Facet>>,
+    n: usize,
+}
+
+impl<T: 'static, R: 'static> Model<T> for ChipCaption<T, R> {
+    type Value = Text;
+
+    fn get(&self, state: &T) -> Text {
+        let caption = self
+            .state
+            .get(state)
+            .and_then(|crud| crud.faceting.all(&self.facets).nth(self.n))
+            .map_or(Cow::Borrowed(""), |(facet, _)| facet.caption.clone());
+        Text::new(caption)
+    }
+}
+
+/// The text of the chip `n`: the value's label.
+struct ChipText<T, R> {
+    state: Arc<dyn Lens<T, Target = CrudState<R, Filters>>>,
+    facets: Arc<Vec<Facet>>,
+    loader: AllCounts<T, R>,
+    n: usize,
+}
+
+impl<T: 'static, R: 'static> Model<T> for ChipText<T, R> {
+    type Value = Shown;
+
+    fn get(&self, state: &T) -> Shown {
+        let Some(crud) = self.state.get(state) else {
+            return Shown::default();
+        };
+        let Some((facet, value)) = crud.faceting.all(&self.facets).nth(self.n) else {
+            return Shown::default();
+        };
+        let n = self.facets.iter().position(|other| other.key == facet.key).unwrap_or(0);
+        let read = counts_of(&self.loader, n, state)
+            .into_iter()
+            .find(|count| count.value == *value)
+            .and_then(|count| count.label);
+        Shown {
+            value: value.clone(),
+            read,
+            facet: Some(Arc::clone(&self.facets)).zip(Some(n)),
+        }
+    }
+}
+
+/// A value of a facet as a chip shows it: see [`Facet::label`].
+#[derive(Default)]
+struct Shown {
+    value: String,
+    read: Option<String>,
+    facet: Option<(Arc<Vec<Facet>>, usize)>,
+}
+
+impl LabelValue for Shown {
+    fn into_label(self, cx: &RenderContext<'_>) -> Result<String> {
+        Ok(match &self.facet {
+            Some((facets, n)) => facets[*n].label(&self.value, self.read.as_deref(), cx),
+            None => self.value,
+        })
+    }
+}

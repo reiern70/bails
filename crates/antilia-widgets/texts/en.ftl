@@ -338,6 +338,12 @@ antilia-crud-filter-to = To
 antilia-crud-filter-any = Any
 antilia-crud-filter-yes = Yes
 antilia-crud-filter-no = No
+antilia-crud-facets = Narrow down
+antilia-crud-facets-apply = Apply
+antilia-crud-facets-more = More
+antilia-crud-facets-less = Fewer
+antilia-crud-facets-clear = Clear all
+antilia-crud-facets-remove = Remove
 antilia-crud-new = New
 # The column of the rows' actions, and the actions.
 antilia-crud-actions = Actions
