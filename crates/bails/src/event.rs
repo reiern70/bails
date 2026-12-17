@@ -1104,7 +1104,9 @@ impl<'r> EventContext<'r> {
     /// its language and its session. For a [`DataProvider`](crate::data::DataProvider) that finds the row an event is
     /// about (#62).
     pub fn page_context(&self) -> PageContext<'_> {
-        PageContext::of(self.parts, self.session, (&self.language, &self.locale)).with_routes(self.routes)
+        PageContext::of(self.parts, self.session, (&self.language, &self.locale))
+            .with_routes(self.routes)
+            .with_texts(self.texts, None)
     }
 
     /// The value of type `T` the nearest component around the one the event is sent to gives, or that component itself

@@ -491,7 +491,9 @@ impl<'r> ResourceContext<'r> {
     /// its language and its session. For a [`DataProvider`](crate::data::DataProvider) that reads a component's rows
     /// (#62).
     pub fn page_context(&self) -> PageContext<'r> {
-        PageContext::of(self.parts, self.session, (self.language, self.locale)).with_routes(self.routes)
+        PageContext::of(self.parts, self.session, (self.language, self.locale))
+            .with_routes(self.routes)
+            .with_texts(self.texts, None)
     }
 
     /// The full URL of `url` (#475), a path such as `url_of` and `url_of_resource` write, with the scheme, the host and
