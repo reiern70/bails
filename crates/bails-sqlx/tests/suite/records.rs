@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use bails::data::facet::FACET_ROWS;
 use bails::data::filter::{Criterion, Date, Filters, Number};
 use bails::data::group::{GroupedProvider, Grouping, Groups, Measure, Period};
 use bails::data::{CrudProvider, Faceted, Identifiable, Query, Saved, Sort, Written};
@@ -72,6 +73,9 @@ pub struct Op {
     /// What the values of a `matching` hold.
     #[serde(default)]
     pub term: String,
+    /// How many records a `facet` or a `matching` counts; 0 for [`FACET_ROWS`].
+    #[serde(default)]
+    pub rows: u64,
 }
 
 /// Runs an operation on the records, whichever they are.
@@ -104,15 +108,25 @@ impl<T: CrudProvider<Row = Note, Filter = Filters> + Faceted + GroupedProvider> 
                 "count" => json!(self.count(&filters, cx).await?),
                 "facet" | "matching" => {
                     let max = usize::try_from(op.count).unwrap_or(0);
-                    let counts = if op.op == "facet" {
-                        self.facet(&op.facet, &filters, max, cx).await?
-                    } else {
-                        self.facet_matching(&op.facet, &filters, &op.term, max, cx).await?
+                    let rows = match usize::try_from(op.rows).unwrap_or(0) {
+                        0 => FACET_ROWS,
+                        rows => rows,
                     };
+                    let counts = if op.op == "facet" {
+                        self.facet(&op.facet, &filters, max, rows, cx).await?
+                    } else {
+                        self.facet_matching(&op.facet, &filters, &op.term, max, rows, cx)
+                            .await?
+                    };
+                    // A count of the first records only ends with `true`.
                     json!(
                         counts
                             .iter()
-                            .map(|count| json!([count.value, count.label, count.count]))
+                            .map(|count| if count.more {
+                                json!([count.value, count.label, count.count, true])
+                            } else {
+                                json!([count.value, count.label, count.count])
+                            })
                             .collect::<Vec<_>>()
                     )
                 }
@@ -531,6 +545,25 @@ pub async fn check(scoped: Arc<dyn Ops>, everyone: Arc<dyn Ops>) {
         run(&mut ana, facet("ranks", &[("name", Criterion::contains("p"))], 2)).await,
         json!([["1", null, 2], ["2", null, 1]]),
         "under the criteria, at most so many"
+    );
+    // On a large table (#900): the first records only, and one more, each count at least what it says.
+    let capped = |rows: u64, criteria: &[(&str, Criterion)]| Op {
+        rows,
+        ..facet("ranks", criteria, 100)
+    };
+    let first = run(&mut ana, capped(2, &[])).await;
+    let counted: Vec<(u64, bool)> = first
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|count| (count[2].as_u64().unwrap_or(0), count.get(3) == Some(&json!(true))))
+        .collect();
+    assert_eq!(counted.iter().map(|(count, _)| count).sum::<u64>(), 3, "{first}");
+    assert!(counted.iter().all(|(_, more)| *more), "{first}");
+    assert_eq!(
+        run(&mut ana, capped(4, &[("name", Criterion::contains("p"))])).await,
+        json!([["1", null, 2], ["2", null, 1], ["3", null, 1]]),
+        "no more records than counted: exact counts"
     );
     let mut searched = facet("kind", &[("ranks", Criterion::any_of(["1"]))], 100);
     searched.text = "pie".to_owned();

@@ -384,9 +384,10 @@ where
         key: &str,
         filter: &F,
         max: usize,
+        rows: usize,
         cx: &PageContext<'_>,
     ) -> impl Future<Output = Result<Vec<FacetCount>>> + Send {
-        ready(self.counted(key, filter, "", max, cx))
+        ready(self.counted(key, filter, "", max, rows, cx))
     }
 
     /// The text or label of a value holds `term` when they do once both are lower case.
@@ -396,9 +397,10 @@ where
         filter: &F,
         term: &str,
         max: usize,
+        rows: usize,
         cx: &PageContext<'_>,
     ) -> impl Future<Output = Result<Vec<FacetCount>>> + Send {
-        ready(self.counted(key, filter, term, max, cx))
+        ready(self.counted(key, filter, term, max, rows, cx))
     }
 }
 
@@ -407,8 +409,17 @@ where
     R: Keyed + Clone + Send + Sync + 'static,
     F: Send + Sync + 'static,
 {
-    /// The counts of the values of the facet `key` whose text or label holds `term`, regardless of case.
-    fn counted(&self, key: &str, filter: &F, term: &str, max: usize, cx: &PageContext<'_>) -> Result<Vec<FacetCount>> {
+    /// The counts of the values of the facet `key` whose text or label holds `term`, regardless of case: at most `max`
+    /// of them, among the first `rows` records, and one more, that the filter keeps and whose value holds the term.
+    fn counted(
+        &self,
+        key: &str,
+        filter: &F,
+        term: &str,
+        max: usize,
+        rows: usize,
+        cx: &PageContext<'_>,
+    ) -> Result<Vec<FacetCount>> {
         let Some((_, value)) = self.inner.facets.iter().find(|(other, _)| other == key) else {
             return Err(Error::new(
                 ErrorKind::BadRequest,
@@ -418,6 +429,7 @@ where
         let term = term.to_lowercase();
         let store = self.store();
         let mut counts: Vec<FacetCount> = Vec::new();
+        let mut counted = 0;
         for held in &store.held {
             let record = &held.versioned.record;
             if !(self.sees(record, cx) && self.keeps(record, filter)) {
@@ -430,10 +442,22 @@ where
             if !(holds(&value) || label.as_deref().is_some_and(holds)) {
                 continue;
             }
+            if counted > rows {
+                break;
+            }
+            counted += 1;
             match counts.iter_mut().find(|count| count.value == value) {
                 Some(count) => count.count += 1,
-                None => counts.push(FacetCount { value, label, count: 1 }),
+                None => counts.push(FacetCount {
+                    value,
+                    label,
+                    count: 1,
+                    more: false,
+                }),
             }
+        }
+        if counted > rows {
+            counts.iter_mut().for_each(|count| count.more = true);
         }
         counts.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.value.cmp(&b.value)));
         counts.truncate(max.min(MAX_FACET_VALUES));

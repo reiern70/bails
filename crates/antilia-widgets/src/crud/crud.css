@@ -150,6 +150,15 @@
 	margin: 0 0 0.75em;
 }
 
+/* A group tells the server when it is toggled (#900), as a collapsible panel, without its frame. */
+.antilia-crud-facet.antilia-collapsible {
+	border: 0;
+	border-radius: 0;
+	overflow: visible;
+	background: none;
+	color: inherit;
+}
+
 .antilia-crud-facet-caption {
 	font-weight: 600;
 	cursor: pointer;

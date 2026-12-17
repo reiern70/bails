@@ -1471,6 +1471,8 @@ const VALUE: &str = "bails_value_";
 const FACET_VALUE: &str = "bails_facet_value";
 const FACET_LABEL: &str = "bails_facet_label";
 const FACET_COUNT: &str = "bails_facet_count";
+/// The name of the records a facet counts, and under which how many it counted is read.
+const FACET_ROWS: &str = "bails_facet_rows";
 
 /// The prefix of the names of the tables a label is read from.
 const JOINED: &str = "bails_joined_";
@@ -1855,10 +1857,18 @@ where
     f64: for<'q> Encode<'q, D::Database> + Type<D::Database>,
     bool: for<'q> Encode<'q, D::Database> + Type<D::Database>,
 {
-    /// One query: the values of the column, grouped, counted, with the label of a reference the table
-    /// [joins](Table::join) on that column; the periods of a [`Filtered::Period`], newest first.
-    async fn facet(&self, key: &str, filter: &Filters, max: usize, cx: &PageContext<'_>) -> Result<Vec<FacetCount>> {
-        self.counted(key, filter, "", max, cx).await
+    /// One query: the values of the column among its first `rows` records, and one more, read by a subquery with a
+    /// `LIMIT`, grouped, counted, with the label of a reference the table [joins](Table::join) on that column; the
+    /// periods of a [`Filtered::Period`], newest first.
+    async fn facet(
+        &self,
+        key: &str,
+        filter: &Filters,
+        max: usize,
+        rows: usize,
+        cx: &PageContext<'_>,
+    ) -> Result<Vec<FacetCount>> {
+        self.counted(key, filter, "", max, rows, cx).await
     }
 
     /// The same query, which keeps the values whose text, or the label of their reference, holds `term`, bound as a
@@ -1869,9 +1879,10 @@ where
         filter: &Filters,
         term: &str,
         max: usize,
+        rows: usize,
         cx: &PageContext<'_>,
     ) -> Result<Vec<FacetCount>> {
-        self.counted(key, filter, term, max, cx).await
+        self.counted(key, filter, term, max, rows, cx).await
     }
 }
 
@@ -1888,12 +1899,15 @@ where
     bool: for<'q> Encode<'q, D::Database> + Type<D::Database>,
 {
     /// The counts of the values of the facet `key` whose text or label holds `term`; all of them for an empty one.
+    /// The records are read, up to `rows` and one more, by a subquery, which the counts group; a window sums them all,
+    /// to tell whether there were more.
     async fn counted(
         &self,
         key: &str,
         filter: &Filters,
         term: &str,
         max: usize,
+        rows: usize,
         cx: &PageContext<'_>,
     ) -> Result<Vec<FacetCount>> {
         let Some(&(_, column, kind)) = self.table.filters.iter().find(|(other, ..)| *other == key) else {
@@ -1924,19 +1938,20 @@ where
         let mut selected = vec![
             format!("{value} AS {FACET_VALUE}"),
             format!("COUNT(*) AS {FACET_COUNT}"),
+            format!("CAST(SUM(COUNT(*)) OVER () AS BIGINT) AS {FACET_ROWS}"),
         ];
         let join = (!matches!(kind, Filtered::Period(_)))
             .then(|| self.table.joins.iter().find(|join| join.column == column))
             .flatten();
-        let labelled = join.map(|Join { table, key, label, .. }| {
-            format!(
-                "(SELECT {JOINED}0.{label} FROM {table} AS {JOINED}0 WHERE {JOINED}0.{key} = {}.{column})",
-                self.table.name
-            )
-        });
-        if let Some(labelled) = &labelled {
+        let labelled = |of: &str| {
+            join.map(|Join { table, key, label, .. }| {
+                format!("(SELECT {JOINED}0.{label} FROM {table} AS {JOINED}0 WHERE {JOINED}0.{key} = {of}.{column})")
+            })
+        };
+        if let Some(labelled) = labelled(FACET_ROWS) {
             selected.push(format!("{labelled} AS {FACET_LABEL}"));
         }
+        let labelled = labelled(self.table.name);
         if !term.is_empty() {
             let pattern = pattern(term);
             let mut held = vec![D::holds(&value, "?")];
@@ -1947,19 +1962,22 @@ where
             }
             conditions.push(format!("({})", held.join(" OR ")));
         }
+        values.add(bigint(u64::try_from(rows.saturating_add(1)).unwrap_or(u64::MAX)));
         values.add(bigint(u64::try_from(max.min(MAX_FACET_VALUES)).unwrap_or(0)));
         let sql = numbered::<D>(&format!(
-            "SELECT {} FROM {}{} GROUP BY {grouped} ORDER BY {order} LIMIT ?",
+            "SELECT {} FROM (SELECT {column} FROM {}{} LIMIT ?) AS {FACET_ROWS} GROUP BY {grouped} ORDER BY {order} \
+             LIMIT ?",
             selected.join(", "),
             self.table.name,
             where_clause(&conditions)
         ));
-        let rows = D::Database::fetch_all(&self.pool, sql, values.into_arguments()?)
+        let read = D::Database::fetch_all(&self.pool, sql, values.into_arguments()?)
             .await
             .map_err(failed)?;
-        rows.iter()
+        read.iter()
             .map(|row| {
                 let count = D::Database::number(row, FACET_COUNT).map_err(failed)?;
+                let counted = D::Database::number(row, FACET_ROWS).map_err(failed)?;
                 Ok(FacetCount {
                     value: D::Database::text(row, FACET_VALUE).map_err(failed)?.unwrap_or_default(),
                     label: if join.is_some() {
@@ -1968,6 +1986,7 @@ where
                         None
                     },
                     count: u64::try_from(count).unwrap_or(0),
+                    more: usize::try_from(counted).is_ok_and(|counted| counted > rows),
                 })
             })
             .collect()
