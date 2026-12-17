@@ -1,5 +1,6 @@
 //! The filters of a CRUD panel above its table (#869): a field for each column, by the column's type, whose criteria
-//! the panel writes into its table's [`Filters`] when the form is sent, with JavaScript or without.
+//! the panel writes into its table's [`Filters`] when the form is sent, with JavaScript or without. A panel with
+//! facets shows them in the facets' form instead, each a collapsible group after the facets' (#896).
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -35,7 +36,7 @@ const NO: &str = "no";
 
 /// The markup of the part `id` of `filters.html`.
 fn markup_of(id: &str) -> &'static Markup {
-    <FilterView<(), (), (), (), (), (), ()> as Template>::markup()
+    <FilterView<(), (), (), (), (), (), (), ()> as Template>::markup()
         .find(id)
         .unwrap_or_else(|| panic!("filters.html has no `{id}`"))
 }
@@ -252,6 +253,11 @@ impl<F> Filtering<F> {
         self.columns.is_empty()
     }
 
+    /// The filters, which a panel with facets shows among them.
+    pub(super) fn columns(&self) -> &Arc<Vec<ColumnFilter>> {
+        &self.columns
+    }
+
     /// The part of the panel whose state `state` points at: the form of the filters.
     pub(super) fn part<T, R>(
         &self,
@@ -301,13 +307,7 @@ impl<F> Filtering<F> {
             .on_submit(move |state: &mut T, cx: &mut EventContext<'_>| {
                 if let Some(crud) = apply.get_mut(state) {
                     let mut filter = crud.table.filter().clone();
-                    for column in columns.iter() {
-                        let criterion = crud
-                            .filtering
-                            .get(&*column.key)
-                            .and_then(|draft| column.criterion(draft));
-                        criteria(&mut filter).set(&column.key, criterion);
-                    }
+                    written(&crud.filtering, criteria(&mut filter), &columns);
                     crud.table.set_filter(filter);
                 }
                 let whole = apply.get(state).is_some_and(CrudState::shows_groups);
@@ -315,6 +315,38 @@ impl<F> Filtering<F> {
             }),
         })
     }
+}
+
+/// Writes the criteria the drafts of `columns` ask into `filters`, none for a column without a draft.
+fn written(drafts: &Drafts, filters: &mut Filters, columns: &[ColumnFilter]) {
+    for column in columns {
+        let criterion = drafts.get(&*column.key).and_then(|draft| column.criterion(draft));
+        filters.set(&column.key, criterion);
+    }
+}
+
+/// Writes the criteria of the drafts of `columns` into the table's filters, as the facets' form does (#896).
+pub(super) fn apply<R>(crud: &mut CrudState<R, Filters>, columns: &[ColumnFilter]) {
+    let mut filter = crud.table.filter().clone();
+    written(&crud.filtering, &mut filter, columns);
+    crud.table.set_filter(filter);
+}
+
+/// Takes the drafts and the criteria of `columns` away, as the facets' «Clear all» does (#896).
+pub(super) fn clear<R>(crud: &mut CrudState<R, Filters>, columns: &[ColumnFilter]) {
+    crud.filtering.clear();
+    let mut filter = crud.table.filter().clone();
+    for column in columns {
+        filter.set(&column.key, None);
+    }
+    crud.table.set_filter(filter);
+}
+
+/// Whether the table's filters hold a criterion of `columns`.
+pub(super) fn applied<R>(crud: &CrudState<R, Filters>, columns: &[ColumnFilter]) -> bool {
+    columns
+        .iter()
+        .any(|column| crud.table.filter().criterion(&column.key).is_some())
 }
 
 /// Renders the table and the filters again by Ajax, after the filters changed, the `whole` panel while it shows its
@@ -440,17 +472,7 @@ where
     fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
         cx.open_tag(markup);
         for column in self.columns.iter() {
-            if !ComponentPath::is_valid_segment(&column.key) {
-                return Err(Error::new(
-                    ErrorKind::Internal,
-                    format!(
-                        "the key `{}` of a filter of the CRUD panel at `{}` is no path segment (ASCII letters, \
-                         digits, `_` and `-`)",
-                        column.key,
-                        cx.path()
-                    ),
-                ));
-            }
+            checked_key(column, cx)?;
             let (field, element) = self.field(column);
             cx.render_child(&column.key, &*field, element, state)?;
         }
@@ -476,6 +498,135 @@ where
         }
         Ok(())
     }
+}
+
+/// The filters of a panel with facets, in the facets' form (#896): a collapsible group each, under its key, its
+/// caption in the group's summary and its field in the group.
+pub(super) struct Groups<T, R> {
+    fields: Fields<T, R, Filters>,
+}
+
+impl<T, R> Groups<T, R>
+where
+    T: Send + Sync + 'static,
+    R: Send + Sync + 'static,
+{
+    pub(super) fn new(
+        columns: &Arc<Vec<ColumnFilter>>,
+        state: &Arc<dyn Lens<T, Target = CrudState<R, Filters>>>,
+    ) -> Self {
+        Self {
+            fields: Fields {
+                columns: Arc::clone(columns),
+                state: Arc::clone(state),
+            },
+        }
+    }
+
+    /// The group of the filter `n`.
+    fn group(&self, n: usize) -> Group<T, R> {
+        Group {
+            fields: Fields {
+                columns: Arc::clone(&self.fields.columns),
+                state: Arc::clone(&self.fields.state),
+            },
+            n,
+        }
+    }
+}
+
+impl<T, R> Component<T> for Groups<T, R>
+where
+    T: Send + Sync + 'static,
+    R: Send + Sync + 'static,
+{
+    fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
+        cx.open_tag(markup);
+        for (n, column) in self.fields.columns.iter().enumerate() {
+            checked_key(column, cx)?;
+            cx.render_child(&column.key, &self.group(n), markup_of("group"), state)?;
+        }
+        cx.close_tag(markup);
+        Ok(())
+    }
+
+    fn child<'a>(&'a self, _markup: &'a Markup, _state: &T, id: &str) -> Option<Child<'a, T>> {
+        let n = self.fields.columns.iter().position(|column| column.key == id)?;
+        Some(Child::owned(Box::new(self.group(n)), markup_of("group")))
+    }
+
+    fn for_each_child(
+        &self,
+        _markup: &Markup,
+        _state: &T,
+        visit: &mut dyn FnMut(&str, Child<'_, T>) -> Result<()>,
+    ) -> Result<()> {
+        for (n, column) in self.fields.columns.iter().enumerate() {
+            visit(&column.key, Child::owned(Box::new(self.group(n)), markup_of("group")))?;
+        }
+        Ok(())
+    }
+}
+
+/// The part of a filter's group that holds its field.
+const FIELD: &str = "field";
+
+/// The group of a filter among the facets.
+struct Group<T, R> {
+    fields: Fields<T, R, Filters>,
+    n: usize,
+}
+
+impl<T, R> Component<T> for Group<T, R>
+where
+    T: Send + Sync + 'static,
+    R: Send + Sync + 'static,
+{
+    fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
+        let column = &self.fields.columns[self.n];
+        let caption = cx.text(&column.caption)?;
+        cx.open_tag(markup);
+        cx.out().markup("<summary class=\"antilia-crud-facet-caption\">");
+        cx.out().text(&caption);
+        cx.out().markup("</summary>");
+        let (field, element) = self.fields.field(column);
+        cx.render_child(FIELD, &*field, element, state)?;
+        cx.close_tag(markup);
+        Ok(())
+    }
+
+    fn child<'a>(&'a self, _markup: &'a Markup, _state: &T, id: &str) -> Option<Child<'a, T>> {
+        (id == FIELD).then(|| {
+            let (field, element) = self.fields.field(&self.fields.columns[self.n]);
+            Child::owned(field, element)
+        })
+    }
+
+    fn for_each_child(
+        &self,
+        _markup: &Markup,
+        _state: &T,
+        visit: &mut dyn FnMut(&str, Child<'_, T>) -> Result<()>,
+    ) -> Result<()> {
+        let (field, element) = self.fields.field(&self.fields.columns[self.n]);
+        visit(FIELD, Child::owned(field, element))
+    }
+}
+
+/// Fails for a filter whose key is no path segment.
+fn checked_key(column: &ColumnFilter, cx: &RenderContext<'_>) -> Result<()> {
+    if ComponentPath::is_valid_segment(&column.key) {
+        return Ok(());
+    }
+    Err(Error::new(
+        ErrorKind::Internal,
+        format!(
+            "the key `{}` of a filter of the CRUD panel at `{}` is no path segment (ASCII letters, digits, `_` and \
+             `-`)",
+            column.key,
+            cx.path()
+        ),
+    ))
 }
 
 /// Checks a bound of a range: empty, or a number.

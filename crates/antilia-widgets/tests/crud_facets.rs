@@ -1,7 +1,8 @@
 //! The facets of a CRUD panel at the side of its table (#875): a group of values for each faceted column, each with
-//! how many records hold it, counted by the records under the other choices, which narrow the rows when ticked.
+//! how many records hold it, counted by the records under the other choices, which narrow the rows when ticked. The
+//! panel's filters show among them, a group each (#896).
 
-use antilia_widgets::crud::{Columns, Crud, CrudState, Facet};
+use antilia_widgets::crud::{ColumnFilter, Columns, Crud, CrudState, Facet};
 use antilia_widgets::table::{Column, TableData};
 use antilia_widgets::{WidgetTextsExt, WidgetsExt, fields};
 use bails::data::{Criterion, Filters, Identifiable, InRequest, MemoryCrud};
@@ -34,6 +35,7 @@ fn keeps(item: &Item, filters: &Filters) -> bool {
     let text = filters.text().to_lowercase();
     (text.is_empty() || item.name.to_lowercase().contains(&text))
         && filters.criteria().all(|(key, criterion)| match (key, criterion) {
+            ("name", Criterion::Contains(part)) => item.name.to_lowercase().contains(&part.to_lowercase()),
             ("kind", Criterion::AnyOf(values)) => values.contains(&item.kind),
             ("active", Criterion::Is(active)) => item.active == *active,
             ("maker", Criterion::AnyOf(keys)) => keys.contains(&item.maker.to_string()),
@@ -105,6 +107,7 @@ impl DataPage for ShopPage {
                 .facet(Facet::values("kind", "kind").labels([("tool", "Tools"), ("home", "Home")]))
                 .facet(Facet::yes_no("active", "active"))
                 .facet(Facet::values("maker", "maker").shown(1))
+                .filter(ColumnFilter::text("name", "name"))
                 .with_children(facets_view::Items {
                     columns: Columns::new(facets_view::items::Columns {
                         name: Column::new(fields!(Item: name)),
@@ -363,4 +366,87 @@ async fn a_value_sent_for_yes_or_no_is_yes_or_no() {
         ["Anvil", "Bucket", "Candle", "Doormat", "Easel"],
         "both keep every row"
     );
+}
+
+#[tokio::test]
+async fn the_filters_show_among_the_facets_as_groups_of_their_own() {
+    let tester = shop().await;
+    let html = tester.html();
+    assert!(
+        !html.contains("antilia-crud-filters-form"),
+        "no form above the table: {html}"
+    );
+    let facets = &html[html.find("class=\"antilia-crud-facets\"").expect("the facets show")..];
+    let facets = &facets[..facets.find("</aside>").expect("the facets end")];
+    let group = facets
+        .find("antilia-crud-facet antilia-crud-facet-filter")
+        .expect("the filter's group");
+    assert!(
+        facets[group..].starts_with("antilia-crud-facet antilia-crud-facet-filter\" open "),
+        "{facets}"
+    );
+    assert!(
+        facets[group..].contains("<summary class=\"antilia-crud-facet-caption\">Name</summary>"),
+        "{facets}"
+    );
+    assert!(
+        facets.contains("id=\"bails-items:facets:form:filters:name:field:value\""),
+        "{facets}"
+    );
+    assert!(
+        facets.find("groups:kind").expect("the facet's group") < group,
+        "the facets first"
+    );
+}
+
+#[tokio::test]
+async fn one_button_applies_the_filters_and_the_facets() {
+    let mut tester = shop().await;
+
+    tester
+        .form(FORM)
+        .fill("filters:name:field:value", "an")
+        .select_many("groups:active:values", &["yes"])
+        .submit_with("apply")
+        .await;
+    tester.assert_updated("items:facets:form");
+    tester.assert_updated("items:table");
+    assert_eq!(names(&tester), ["Anvil", "Candle"]);
+    assert_eq!(
+        counts(&tester, "active"),
+        pairs(&[("Yes", "2")]),
+        "counted under the filter"
+    );
+    tester.assert_value("items:facets:form:filters:name:field:value", "an");
+
+    tester
+        .fire_with(
+            "items:facets:form:groups:maker:values",
+            "input",
+            &[("groups:maker:values", "1")],
+        )
+        .await;
+    assert_eq!(names(&tester), ["Anvil", "Candle"], "a tick keeps the filter");
+
+    tester.reload().await;
+    assert_eq!(names(&tester), ["Anvil", "Candle"]);
+}
+
+#[tokio::test]
+async fn clear_all_takes_the_filters_away_too() {
+    let mut tester = shop().await;
+    tester.set_javascript(false);
+
+    tester
+        .form(FORM)
+        .fill("filters:name:field:value", "bucket")
+        .submit_with("apply")
+        .await;
+    assert_eq!(names(&tester), ["Bucket"]);
+    tester.assert_visible("items:chips:clear");
+
+    tester.click("items:chips:clear").await;
+    assert_eq!(names(&tester), ["Anvil", "Bucket", "Candle", "Doormat", "Easel"]);
+    tester.assert_value("items:facets:form:filters:name:field:value", "");
+    tester.assert_invisible("items:chips:clear");
 }
