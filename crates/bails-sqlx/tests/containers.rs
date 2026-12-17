@@ -1,5 +1,5 @@
 //! The database store on PostgreSQL, MySQL and MariaDB, each in Docker through testcontainers (#15), and the records
-//! in a table of PostgreSQL (#155), and the saved views of panels in each (#903).
+//! in a table of PostgreSQL (#155), and the saved views of lists in each (#903).
 //!
 //! They need Docker, so they run only with the feature `containers`, and not in CI:
 //! `cargo test -p bails-sqlx --features containers,sqlite --test containers`.
@@ -32,7 +32,7 @@ use bails_sqlx::sqlx::mysql::MySqlPoolOptions;
 use bails_sqlx::sqlx::postgres::PgPoolOptions;
 use bails_sqlx::sqlx::postgres::PgRow;
 use bails_sqlx::sqlx::{self, FromRow, Row};
-use bails_sqlx::views::{SqlViewStore, saved_view_table};
+use bails_sqlx::views::{ViewTable, saved_view_table};
 use bails_sqlx::{
     DatabaseBacking, DatabaseStore, DatabaseStoreLimits, Dialect, MySql, MySqlBacking, MySqlStore, PostgresBacking,
     PostgresStore,
@@ -633,7 +633,7 @@ async fn the_rows_of_a_table_of_postgres_without_a_key_are_listed_by_their_place
 async fn the_views_in_a_table_of_postgres_pass_the_suite() {
     let table = saved_view_table::<bails_sqlx::Postgres>("saved_view");
     let (_container, pool) = postgres(&table).await;
-    views::check(&SqlViewStore::<bails_sqlx::Postgres>::new(pool, "saved_view")).await;
+    views::check(&ViewTable::<bails_sqlx::Postgres>::new(pool, "saved_view")).await;
 }
 
 #[tokio::test]
@@ -664,5 +664,5 @@ async fn check_views_on_mysql(url: &str) {
         .execute(&pool)
         .await
         .expect("the table is created");
-    views::check(&SqlViewStore::<MySql>::new(pool, "saved_view")).await;
+    views::check(&ViewTable::<MySql>::new(pool, "saved_view")).await;
 }

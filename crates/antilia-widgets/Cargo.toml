@@ -18,12 +18,15 @@ font-awesome = []
 # The rich text cleaned by ammonia, in place of the crate's own sanitizer.
 ammonia = ["dep:ammonia"]
 # LanguageTool asked by the proofreader over plain HTTP to a server of the application's (#570).
+# The saved views of CRUD panels in a table of the application's database, through bails-sqlx (#903).
+sqlx = ["dep:bails-sqlx"]
 languagetool = ["dep:bytes", "dep:http-body-util", "dep:hyper", "dep:hyper-util", "dep:tokio"]
 
 [dependencies]
 ammonia = { workspace = true, optional = true }
 # The date picker's first day of the week and clock are the locale's, which bails tells with `formats` (#375).
 bails = { workspace = true, features = ["formats"] }
+bails-sqlx = { workspace = true, optional = true }
 base64.workspace = true
 bytes = { workspace = true, optional = true }
 # The time field's times and the zoned date picker's moments and zones (#370, #371).
@@ -47,6 +50,7 @@ tokio = { workspace = true, features = ["net", "rt", "time"], optional = true }
 web_atoms.workspace = true
 
 [dev-dependencies]
+bails-sqlx = { workspace = true, features = ["sqlite"] }
 bails-test.workspace = true
 chrono-tz.workspace = true
 http-body-util.workspace = true
@@ -54,6 +58,10 @@ postcard.workspace = true
 tokio = { workspace = true, features = ["io-util", "net", "time"] }
 tower-service.workspace = true
 zip.workspace = true
+
+[[test]]
+name = "crud_views_sql"
+required-features = ["sqlx"]
 
 [lints]
 workspace = true

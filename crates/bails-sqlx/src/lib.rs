@@ -245,7 +245,6 @@ mod dialect;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 pub mod records;
 mod sql;
-#[cfg(feature = "views")]
 pub mod views;
 
 use std::collections::VecDeque;

@@ -51,6 +51,9 @@ jobs:
       - run: cargo clippy -p antilia-widgets --all-targets --features ammonia --locked -- -D warnings
       - run: cargo test -p antilia-widgets --features ammonia --locked --test rich_text
       - run: cargo test -p antilia-widgets --features ammonia --locked --doc rich_text
+      # The saved views of CRUD panels in a table, through bails-sqlx, a feature off by default (#903).
+      - run: cargo clippy -p antilia-widgets --all-targets --features sqlx --locked -- -D warnings
+      - run: cargo test -p antilia-widgets --features sqlx --locked --test crud_views_sql
       # Poem's compression leaving Bails-compressed answers alone, a feature off by default (#773).
       - run: cargo clippy -p bails-poem --all-targets --features compression --locked -- -D warnings
       - run: cargo test -p bails-poem --features compression --locked
@@ -74,9 +77,9 @@ jobs:
       # MySQL and MariaDB only with the feature `containers`, on the owner's machine.
       - name: The database store with every dialect, tested on SQLite
         run: |
-          cargo clippy -p bails-sqlx --all-targets --features sqlite,postgres,mysql,uuid,chrono,views --locked -- -D warnings
-          cargo test -p bails-sqlx --features sqlite,postgres,mysql,uuid,chrono,views --locked
-          cargo doc -p bails-sqlx --no-deps --features sqlite,postgres,mysql,uuid,chrono,views --locked
+          cargo clippy -p bails-sqlx --all-targets --features sqlite,postgres,mysql,uuid,chrono --locked -- -D warnings
+          cargo test -p bails-sqlx --features sqlite,postgres,mysql,uuid,chrono --locked
+          cargo doc -p bails-sqlx --no-deps --features sqlite,postgres,mysql,uuid,chrono --locked
         env:
           RUSTDOCFLAGS: -D warnings
       # Without a Redis server the Redis store's tests are ignored; here the service is one.
@@ -113,7 +116,7 @@ jobs:
           toolchain: ${{ steps.msrv.outputs.version }}
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --workspace --exclude bails-rocket --all-targets --locked
-      - run: cargo build -p bails-sqlx --all-targets --features sqlite,postgres,mysql,uuid,chrono,views --locked
+      - run: cargo build -p bails-sqlx --all-targets --features sqlite,postgres,mysql,uuid,chrono --locked
 
   client:
     name: The JavaScript client's types, tests and build
