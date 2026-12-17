@@ -18,9 +18,6 @@ const FIELDS_ISSUE: u32 = 909;
 /// The issue of keys of one column of another type than integers and text in `bails-sqlx`.
 const KEY_ISSUE: u32 = 911;
 
-/// The issue of the CRUD panel's records whose key the user writes.
-const WRITTEN_KEY_ISSUE: u32 = 912;
-
 /// The languages of the application's own texts.
 const LANGUAGES: [&str; 4] = ["en", "de", "es", "fr"];
 
@@ -349,9 +346,19 @@ impl Page<'_> {
         })
     }
 
-    /// The fields the form shows: those written. Never the key, which the panel keeps as it read it.
+    /// The fields the form shows: those written, and the key the user writes when every field of it has a form field,
+    /// which the panel takes only for a new row.
     fn edited(&self) -> impl Iterator<Item = &Field<'_>> {
-        self.written()
+        let typed = self.typed_key();
+        self.fields.iter().enumerate().filter_map(move |(n, f)| {
+            let written = !self.read_only && f.edit != Edit::Shown && !f.column.computed;
+            (written && (!self.key.contains(&n) || typed)).then_some(f)
+        })
+    }
+
+    /// Whether the user writes the key in the form: it is not the database's, and each of its fields has a form field.
+    fn typed_key(&self) -> bool {
+        !self.read_only && !self.generated_key && self.key_fields().all(|f| f.edit != Edit::Shown && !f.column.computed)
     }
 
     fn id_type(&self) -> String {
@@ -558,10 +565,17 @@ fn page<'a>(
         return Err("a key of a column of floating point numbers or JSON".to_owned());
     }
     let generated_key = key.len() == 1 && fields[key[0]].column.generated_key;
-    if !generated_key {
+    if let Some(shown) = key
+        .iter()
+        .map(|&k| &fields[k])
+        .find(|f| !generated_key && f.edit == Edit::Shown)
+    {
         note(
             None,
-            format!("listed, edited and deleted: new rows, whose key the user writes, wait for #{WRITTEN_KEY_ISSUE}"),
+            format!(
+                "listed, edited and deleted: new rows wait for a form field of {}, #{FIELDS_ISSUE}",
+                shown.column.data_type.sql
+            ),
         );
     }
     Ok(Page {
@@ -1140,6 +1154,10 @@ impl DataPage for Page {{
         lit(&format!("{}.html", page.template_name())),
         page.path()
     );
+    if page.typed_key() {
+        let ids: Vec<String> = page.key_fields().map(|f| lit(f.ident)).collect();
+        let _ = writeln!(rs, "            .key_fields([{}])", ids.join(", "));
+    }
     filters_and_columns(page, &mut rs);
     let mut form = String::new();
     for f in page.edited() {
@@ -1658,11 +1676,8 @@ mod tests {
             [
                 "item.seen: shown, not edited: no form field of timestamptz yet, #909",
                 "item.data: shown, not edited: no form field of jsonb yet, #909",
-                "Item: listed, edited and deleted: new rows, whose key the user writes, wait for #912",
                 "token: left out: a key of one uuid column is not a key of bails-sqlx yet, #911",
-                "tag: listed, edited and deleted: new rows, whose key the user writes, wait for #912",
                 "item_list: listed, not written: a view",
-                "tag: listed, edited and deleted: new rows, whose key the user writes, wait for #912",
             ]
         );
     }
@@ -1697,7 +1712,11 @@ mod tests {
         assert!(project.files["Cargo.toml"].contains("bails = { path = \"/src/bails/crates/bails\" }"));
         let tag = &project.files["src/public/tag.rs"];
         assert!(tag.contains(".written_key([\"code\"])"));
-        assert!(tag.contains("form: Container::empty(),"));
+        assert!(tag.contains(".key_fields([\"code\"])"), "{tag}");
+        assert!(
+            tag.contains("code: bails::TextField::new(lens!(Tag => code)).required(),"),
+            "{tag}"
+        );
         assert!(tag.contains("Table::new(\"tag\")"));
         let quoted = &project.files["src/public/item_2.rs"];
         assert!(quoted.contains("Table::new(\"\\\"Item\\\"\")"));

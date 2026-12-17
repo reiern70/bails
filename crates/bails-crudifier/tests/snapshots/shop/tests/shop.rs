@@ -1,7 +1,7 @@
 //! The admin application bails-crudifier wrote for the small rental shop of `fixtures/shop.sql` (#864), driven with the
 //! tester on a new database of the PostgreSQL server `BAILS_CRUDIFIER_PG_URL` names: every page lists its table's rows;
 //! a language is added, edited and deleted in the panel's dialogs, and a film added; a film actor, whose key the user writes,
-//! is deleted (adding one waits for #912); a note, whose names need quotes, added and edited (#910); a view and a table
+//! is added at that key, opened with its key fields disabled, and deleted (#912); a note, whose names need quotes, added and edited (#910); a view and a table
 //! without a key only listed and searched (#914).
 //!
 //! Not written by the generator: the snapshot's test, kept next to what it tests.
@@ -149,14 +149,30 @@ async fn a_film_is_added_with_its_rating_and_amount() {
 
 #[tokio::test]
 #[ignore = "needs BAILS_CRUDIFIER_PG_URL"]
-async fn a_film_actor_is_deleted_by_its_key() {
+async fn a_film_actor_is_added_at_the_key_the_user_writes_and_deleted_by_it() {
     let (mut tester, pool) = shop("crudifier_shop_film_actor").await;
-    sqlx::raw_sql("insert into film_actor values (1, 1)")
-        .execute(&pool)
-        .await
-        .unwrap();
     tester.start::<public::film_actor::Page>(()).await;
+
+    tester.click("crud:toolbar:new").await;
+    tester
+        .form("crud:edit:form")
+        .fill("fields:actor_id", "1")
+        .fill("fields:film_id", "1")
+        .submit_with("save")
+        .await;
+    assert_eq!(
+        texts(&pool, "select concat(actor_id, ',', film_id) from film_actor").await,
+        ["1,1"]
+    );
     tester.assert_contains("data-key=\"1,1\"");
+
+    tester
+        .fire_with("crud:table", ACTION_EVENT, &[("action", EDIT_ACTION), ("key", "1,1")])
+        .await;
+    tester
+        .assert_attribute("crud:edit:form:fields:actor_id", "disabled", "")
+        .assert_attribute("crud:edit:form:fields:film_id", "disabled", "");
+    tester.click("crud:edit:form:cancel").await;
 
     tester
         .fire_with("crud:table", ACTION_EVENT, &[("action", DELETE_ACTION), ("key", "1,1")])
