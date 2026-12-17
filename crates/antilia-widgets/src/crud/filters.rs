@@ -273,7 +273,8 @@ impl<F> Filtering<F> {
                             }
                             crud.table.set_filter(filter);
                         }
-                        refreshed(cx, &ancestor(cx.path(), 3));
+                        let whole = clear.get(state).is_some_and(CrudState::shows_groups);
+                        refreshed(cx, &ancestor(cx.path(), 3), whole);
                     })
                     .skip_validation(),
                     &[Part::BUTTON],
@@ -294,16 +295,19 @@ impl<F> Filtering<F> {
                     }
                     crud.table.set_filter(filter);
                 }
-                refreshed(cx, &ancestor(cx.path(), 2));
+                let whole = apply.get(state).is_some_and(CrudState::shows_groups);
+                refreshed(cx, &ancestor(cx.path(), 2), whole);
             }),
         })
     }
 }
 
-/// Renders the table and the filters again by Ajax, after the filters changed; without it, the browser loads the
-/// whole page.
-fn refreshed(cx: &mut EventContext<'_>, crud: &ComponentPath) {
-    if cx.is_ajax() {
+/// Renders the table and the filters again by Ajax, after the filters changed, the `whole` panel while it shows its
+/// groups (#883); without it, the browser loads the whole page.
+fn refreshed(cx: &mut EventContext<'_>, crud: &ComponentPath, whole: bool) {
+    if whole {
+        super::refresh(cx, crud, true);
+    } else if cx.is_ajax() {
         cx.add(below(crud, &[FILTERS, "form"]));
         table::reload(cx, &below(crud, &[super::TABLE]));
     }

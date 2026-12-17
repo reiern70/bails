@@ -142,6 +142,7 @@
 //! The log is listed with the records of [`AuditEntry::table`], a data table's provider that never writes.
 
 use std::fmt;
+use std::fmt::Write as _;
 use std::hash::Hash;
 use std::marker::PhantomData;
 use std::str::FromStr;
@@ -1489,6 +1490,7 @@ const GROUP: &str = "bails_group";
 const GROUP_LABEL: &str = "bails_group_label";
 const GROUP_COUNT: &str = "bails_group_count";
 const GROUP_TOTAL: &str = "bails_group_total";
+const GROUP_SUM: &str = "bails_group_sum";
 
 impl<D, R> GroupedProvider for SqlCrud<D, R>
 where
@@ -1504,8 +1506,8 @@ where
 {
     /// Groups by a column the table [filters](Table::filter) by, under the key of its criterion: a date by its
     /// period, any other by its value, and a reference with the label of its [`Join`], if it has one. Sums or averages
-    /// a column it filters as a [`Filtered::Number`]. Another key, a period of a column not of dates, or none of one of
-    /// dates, is a bad request.
+    /// a column it filters as a [`Filtered::Number`], and sums such columns. Another key, a period of a column not of
+    /// dates, or none of one of dates, is a bad request.
     async fn groups(&self, filter: &Filters, grouping: &Grouping, cx: &PageContext<'_>) -> Result<Groups> {
         let table = &self.table;
         let refused = |message: String| Error::new(ErrorKind::BadRequest, message);
@@ -1524,13 +1526,19 @@ where
                 }
             )));
         }
-        let measured = match grouping.measured().key() {
-            None => None,
-            Some(key) => match table.filters.iter().find(|(other, ..)| *other == key) {
-                Some(&(_, column, Filtered::Number)) => Some(column),
-                _ => return Err(refused(format!("the records are not measured by {key:?}"))),
-            },
+        let number = |key: &str| match table.filters.iter().find(|(other, ..)| *other == key) {
+            Some(&(_, column, Filtered::Number)) => Ok(column),
+            _ => Err(refused(format!("the records are not measured by {key:?}"))),
         };
+        let measured = grouping.measured().key().map(number).transpose()?;
+        let mut sums = String::new();
+        for (n, key) in grouping.sums().iter().enumerate() {
+            let summed = number(key)?;
+            let _ = write!(
+                sums,
+                ", CAST(SUM(CAST({summed} AS DOUBLE PRECISION)) AS DOUBLE PRECISION) AS {GROUP_SUM}{n}"
+            );
+        }
         let mut values = Values::new();
         let mut conditions = self.conditions(None, cx, &mut values)?;
         conditions.extend(self.filtered(filter, &mut values)?);
@@ -1570,7 +1578,7 @@ where
         values.add(i64::from(most) + 1);
         let sql = numbered::<D>(&format!(
             "SELECT CAST({grouped} AS TEXT) AS {GROUP}, {label} AS {GROUP_LABEL}, COUNT(*) AS {GROUP_COUNT}, \
-             {total} AS {GROUP_TOTAL} FROM {name}{} GROUP BY {grouped} ORDER BY {order} LIMIT ?",
+             {total} AS {GROUP_TOTAL}{sums} FROM {name}{} GROUP BY {grouped} ORDER BY {order} LIMIT ?",
             where_clause(&conditions)
         ));
         let rows = D::Database::fetch_all(&self.pool, sql, values.into_arguments()?)
@@ -1595,6 +1603,10 @@ where
                 label: D::Database::text(row, GROUP_LABEL).map_err(failed)?,
                 count: u64::try_from(D::Database::number(row, GROUP_COUNT).map_err(failed)?).unwrap_or(0),
                 total: D::Database::fraction(row, GROUP_TOTAL).map_err(failed)?,
+                sums: (0..grouping.sums().len())
+                    .map(|n| D::Database::fraction(row, &format!("{GROUP_SUM}{n}")))
+                    .collect::<sqlx::Result<_>>()
+                    .map_err(failed)?,
                 criterion,
             });
         }

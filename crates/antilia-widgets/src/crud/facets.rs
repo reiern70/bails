@@ -266,7 +266,8 @@ impl Faceting {
                 if let Some(crud) = apply.get_mut(state) {
                     narrow(crud, &facets);
                 }
-                refreshed(cx, &ancestor(cx.path(), 2));
+                let whole = apply.get(state).is_some_and(CrudState::shows_groups);
+                refreshed(cx, &ancestor(cx.path(), 2), whole);
             }),
         })
     }
@@ -321,7 +322,8 @@ impl Faceting {
                                 narrow(crud, &facets);
                             }
                         }
-                        refreshed(cx, &ancestor(cx.path(), 4));
+                        let whole = state.get(shown).is_some_and(CrudState::shows_groups);
+                        refreshed(cx, &ancestor(cx.path(), 4), whole);
                     })
                 },
             }
@@ -334,7 +336,8 @@ impl Faceting {
                     crud.faceting.values.clear();
                     narrow(crud, &facets);
                 }
-                refreshed(cx, &ancestor(cx.path(), 2));
+                let whole = state.get(shown).is_some_and(CrudState::shows_groups);
+                refreshed(cx, &ancestor(cx.path(), 2), whole);
             })
         };
         let any = {
@@ -367,8 +370,12 @@ fn narrow<R>(crud: &mut CrudState<R, Filters>, facets: &[Facet]) {
 
 /// Renders the facets, the chips and the table again by Ajax, after the choices changed; without it, the browser
 /// loads the whole page.
-fn refreshed(cx: &mut EventContext<'_>, crud: &ComponentPath) {
-    if cx.is_ajax() {
+///
+/// The `whole` panel while it shows its groups (#883).
+fn refreshed(cx: &mut EventContext<'_>, crud: &ComponentPath, whole: bool) {
+    if whole {
+        super::refresh(cx, crud, true);
+    } else if cx.is_ajax() {
         cx.add(below(crud, &[FACETS, "form"]));
         cx.add(below(crud, &[CHIPS]));
         table::reload(cx, &below(crud, &[TABLE]));
@@ -489,7 +496,8 @@ where
                 if let Some(crud) = state.get_mut(shown) {
                     narrow(crud, &facets);
                 }
-                refreshed(cx, &ancestor(cx.path(), 5));
+                let whole = state.get(shown).is_some_and(CrudState::shows_groups);
+                refreshed(cx, &ancestor(cx.path(), 5), whole);
             });
         let open = {
             let state = Arc::clone(&self.state);

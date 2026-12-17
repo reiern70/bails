@@ -1,6 +1,7 @@
-//! The tabs Table and Chart of a CRUD panel (#881): the chart groups the records the search and the filters keep by a
-//! column, counted, summed or averaged by the records' provider, and drawn by the server; a click on a bar shows the
-//! table filtered to its group.
+//! The tabs Table, Chart and Groups of a CRUD panel (#881, #883): the chart groups the records the search and the
+//! filters keep by a column, counted, summed or averaged by the records' provider, and drawn by the server; a click on
+//! a bar shows the table filtered to its group. The groups show the same groups, each with its count and sums, and the
+//! rows of the one opened.
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -43,26 +44,48 @@ fn markup_of(id: &str) -> &'static Markup {
         .unwrap_or_else(|| panic!("charts.html has no `{id}`"))
 }
 
-/// What a panel shows: its table, or its chart.
+/// What a panel shows: its table, its chart, or its groups of rows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Shown {
     #[default]
     Table,
     Chart,
+    Groups,
 }
 
-/// What the panel's state keeps of its chart: the choices of its form, and the grouping they made.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// What the panel's state keeps of its chart: the choices of its form, and the grouping they made; and of its groups.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(super) struct Charted {
     pub(super) shown: Shown,
     by: String,
     measure: String,
     pub(super) grouping: Option<Grouping>,
+    #[serde(default)]
+    pub(super) grouped: Grouped,
 }
 
-/// The columns a CRUD panel's chart groups its records by, and those it sums or averages, each keyed as the records'
-/// provider names it (`Table::filter` of `bails_sqlx`), with the key of the text of its caption, shown as it is when
-/// the texts have none.
+/// What the panel's state keeps of its groups of rows (#883): the column chosen, the grouping it made, and the group
+/// opened.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub(super) struct Grouped {
+    pub(super) by: String,
+    pub(super) grouping: Option<Grouping>,
+    pub(super) open: Option<Opened>,
+}
+
+/// The group whose rows the panel shows: its value, and the criterion that keeps them under the key of its column, as
+/// the records' provider gave them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(super) struct Opened {
+    pub(super) value: String,
+    pub(super) by: String,
+    pub(super) criterion: Criterion,
+}
+
+/// The columns a CRUD panel's chart and groups group its records by, and those they sum or average, each keyed as the
+/// records' provider names it (`Table::filter` of `bails_sqlx`), with the key of the text of its caption, shown as it
+/// is when the texts have none. The groups of rows sum each number, up to
+/// [`MAX_SUMS`](bails::data::group::MAX_SUMS).
 #[derive(Clone, Debug, Default)]
 pub struct Charting {
     by: Vec<(Cow<'static, str>, Cow<'static, str>, bool)>,
@@ -157,6 +180,32 @@ impl Charting {
         })
     }
 
+    /// The grouping of the groups of rows by the choice `by`: their count, and the sum of each number; `None` for a
+    /// choice not offered.
+    pub(super) fn rows_grouping(&self, by: &str) -> Option<Grouping> {
+        let grouping = self.grouping(by, COUNT)?;
+        Some(
+            self.numbers
+                .iter()
+                .fold(grouping, |grouping, (key, _)| grouping.sum(key)),
+        )
+    }
+
+    /// The first choice of the column that groups.
+    pub(super) fn first_by(&self) -> String {
+        self.by_choices().into_iter().next().unwrap_or_default()
+    }
+
+    /// The keys of the numbers, with their captions.
+    pub(super) fn numbers(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.numbers.iter().map(|(key, caption)| (&**key, &**caption))
+    }
+
+    /// The values of the choices of the column that groups.
+    pub(super) fn choices_by(&self) -> Vec<String> {
+        self.by_choices()
+    }
+
     /// The caption of the column `key` that groups.
     fn caption_by(&self, key: &str) -> Option<&str> {
         self.by
@@ -180,22 +229,43 @@ impl<R, F> CrudState<R, F> {
         self.charted.shown == Shown::Chart
     }
 
+    /// Whether the panel shows its groups of rows (#883), rather than its table.
+    pub fn shows_groups(&self) -> bool {
+        self.charted.shown == Shown::Groups
+    }
+
+    /// The grouping of the groups of rows, as the user chose it; `None` before they were first shown.
+    pub fn rows_grouping(&self) -> Option<&Grouping> {
+        self.charted.grouped.grouping.as_ref()
+    }
+
+    /// The value of the group whose rows the panel shows; `None` while none is open.
+    pub fn open_group(&self) -> Option<&str> {
+        self.charted.grouped.open.as_ref().map(|open| open.value.as_str())
+    }
+
     /// The grouping of the chart, as the user chose it; `None` before the chart was first shown.
     pub fn grouping(&self) -> Option<&Grouping> {
         self.charted.grouping.as_ref()
     }
 
-    /// Reads the groups of the chart from `records`, of the records the table's search and filters keep, when the
-    /// panel shows its chart; none when it shows its table: what the page's [`load`](bails::DataPage::load) keeps in
-    /// its data for the panel's [`chart`](super::Crud::chart).
+    /// Reads the groups of the chart, or of the groups of rows, from `records`, of the records the table's search and
+    /// filters keep, when the panel shows them; none when it shows its table: what the page's
+    /// [`load`](bails::DataPage::load) keeps in its data for the panel's [`chart`](super::Crud::chart) and
+    /// [`grouped`](super::Crud::grouped).
     pub async fn groups<P>(&self, records: &P, cx: &bails::PageContext<'_>) -> Result<Groups>
     where
         P: bails::data::GroupedProvider<Filter = F>,
         F: Send + Sync,
     {
-        match (&self.charted.grouping, self.charted.shown) {
-            (Some(grouping), Shown::Chart) => records.groups(self.table.filter(), grouping, cx).await,
-            _ => Ok(Groups::default()),
+        let grouping = match self.charted.shown {
+            Shown::Chart => self.charted.grouping.as_ref(),
+            Shown::Groups => self.charted.grouped.grouping.as_ref(),
+            Shown::Table => None,
+        };
+        match grouping {
+            Some(grouping) => records.groups(self.table.filter(), grouping, cx).await,
+            None => Ok(Groups::default()),
         }
     }
 }
@@ -206,11 +276,14 @@ pub(super) type GroupsOf<T> = dyn for<'s> Fn(&'s T) -> &'s Groups + Send + Sync;
 /// Shows the table filtered to the group of the key a bar sent.
 pub(super) type Narrow<T> = dyn Fn(&mut T, &str, &mut EventContext<'_>) -> Result<()> + Send + Sync;
 
-/// The chart of a panel: its columns, the groups the page loaded, and what a click on a bar does.
+/// The chart of a panel: its columns, the groups the page loaded, and what a click on a bar does; and whether it shows
+/// the chart, the groups of rows, or both.
 pub(super) struct ChartParts<T> {
     pub(super) charting: Arc<Charting>,
     pub(super) groups: Arc<GroupsOf<T>>,
     pub(super) narrow: Arc<Narrow<T>>,
+    pub(super) charts: bool,
+    pub(super) rows: bool,
 }
 
 impl<T> ChartParts<T>
@@ -226,7 +299,7 @@ where
         R: Send + Sync + 'static,
         F: Send + Sync + 'static,
     {
-        let tab = |shown: Shown| {
+        let tab = |shown: Shown, offered: bool| {
             let chosen = Arc::clone(state);
             let selected = Arc::clone(state);
             let charting = Arc::clone(&self.charting);
@@ -234,15 +307,23 @@ where
                 selected: Box::new(move |state_: &T| {
                     selected.get(state_).is_some_and(|crud| crud.charted.shown == shown)
                 }),
+                offered,
                 link: Link::new(move |state_: &mut T, cx: &mut EventContext<'_>| {
                     if let Some(crud) = chosen.get_mut(state_) {
                         crud.charted.shown = shown;
                         if shown == Shown::Chart && crud.charted.grouping.is_none() {
-                            let by = charting.by_choices().into_iter().next().unwrap_or_default();
+                            let by = charting.first_by();
                             crud.charted.grouping = charting.grouping(&by, COUNT);
                             crud.charted.by = by;
                             COUNT.clone_into(&mut crud.charted.measure);
                         }
+                        if shown == Shown::Groups && crud.charted.grouped.grouping.is_none() {
+                            let by = charting.first_by();
+                            crud.charted.grouped.grouping = charting.rows_grouping(&by);
+                            crud.charted.grouped.by = by;
+                        }
+                        // The table's first page, of all the rows or of a group's.
+                        crud.table.set_page(0);
                     }
                     let crud = ancestor(cx.path(), 2);
                     if cx.is_ajax() {
@@ -252,8 +333,9 @@ where
             }
         };
         let views = Container::new(charts_view::Views {
-            table: tab(Shown::Table),
-            chart: tab(Shown::Chart),
+            table: tab(Shown::Table, true),
+            chart: tab(Shown::Chart, self.charts),
+            groups: tab(Shown::Groups, self.rows),
         });
         (views, markup_of(VIEWS))
     }
@@ -355,9 +437,10 @@ pub(super) fn shown_again(cx: &mut EventContext<'_>, crud: &ComponentPath) {
     }
 }
 
-/// A tab: a link, selected or not.
+/// A tab: a link, selected or not, shown when the panel offers it.
 struct Tab<T, L> {
     selected: Box<dyn Fn(&T) -> bool + Send + Sync>,
+    offered: bool,
     link: L,
 }
 
@@ -369,6 +452,10 @@ impl<T: Send + Sync, L: Component<T>> Component<T> for Tab<T, L> {
             cx.append_attribute("class", "antilia-crud-view--selected", " ");
         }
         self.link.render(markup, state, cx)
+    }
+
+    fn is_visible(&self, _state: &T) -> bool {
+        self.offered
     }
 
     fn on_event<'a>(
@@ -385,8 +472,8 @@ impl<T: Send + Sync, L: Component<T>> Component<T> for Tab<T, L> {
     }
 }
 
-/// Tells that the chart left groups out, past the most it shows.
-struct More<T: ?Sized>(Arc<GroupsOf<T>>);
+/// Tells that the chart or the groups left groups out, past the most they show.
+pub(super) struct More<T: ?Sized>(pub(super) Arc<GroupsOf<T>>);
 
 impl<T: Send + Sync> Component<T> for More<T> {
     fn deaf() -> bool {
@@ -413,12 +500,12 @@ impl<T: Send + Sync> Component<T> for More<T> {
 }
 
 /// The text of the caption `key`; the key itself when the texts have none.
-fn caption(cx: &RenderContext<'_>, key: &str) -> String {
+pub(super) fn caption(cx: &RenderContext<'_>, key: &str) -> String {
     cx.text(key).unwrap_or_else(|_| key.to_owned())
 }
 
 /// Shows a column that groups by its caption, a column of dates by month or by year.
-struct ByName(Arc<Charting>);
+pub(super) struct ByName(pub(super) Arc<Charting>);
 
 impl ChoiceRenderer<String> for ByName {
     fn value(&self, choice: &String) -> String {

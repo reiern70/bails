@@ -17,6 +17,9 @@ pub const MAX_GROUPS: u32 = 100;
 /// The groups a [`Grouping`] asks for when it is not told how many.
 pub const DEFAULT_GROUPS: u32 = 24;
 
+/// The most columns a [`Grouping`] sums besides its measure.
+pub const MAX_SUMS: usize = 8;
+
 /// A span of time that groups dates: the month, `YYYY-MM`, or the year, `YYYY`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Period {
@@ -81,12 +84,15 @@ impl Measure {
 }
 
 /// What a [`GroupedProvider`] is asked for: the rows its filter keeps, grouped by the value of the column keyed `by`,
-/// as the provider names it, or by the [`Period`] of its date, each group with its [`Measure`], at most so many groups.
+/// as the provider names it, or by the [`Period`] of its date, each group with its [`Measure`] and the sums of some
+/// columns, at most so many groups.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Grouping {
     by: String,
     period: Option<Period>,
     measure: Measure,
+    #[serde(default)]
+    sums: Vec<String>,
     most: u32,
 }
 
@@ -97,6 +103,7 @@ impl Grouping {
             by: by.chars().take(MAX_KEY_CHARS).collect(),
             period: None,
             measure: Measure::Count,
+            sums: Vec::new(),
             most: DEFAULT_GROUPS,
         }
     }
@@ -115,6 +122,16 @@ impl Grouping {
             Measure::Sum(key) => Measure::Sum(cut(key)),
             Measure::Average(key) => Measure::Average(cut(key)),
         };
+        self
+    }
+
+    /// The same grouping, which also sums the column keyed `key` of each group's rows, besides its measure: in
+    /// [`Group::sums`], in the order they were added, at most [`MAX_SUMS`] columns, each once.
+    pub fn sum(mut self, key: &str) -> Self {
+        let key: String = key.chars().take(MAX_KEY_CHARS).collect();
+        if self.sums.len() < MAX_SUMS && !self.sums.contains(&key) {
+            self.sums.push(key);
+        }
         self
     }
 
@@ -139,6 +156,19 @@ impl Grouping {
         &self.measure
     }
 
+    /// The keys of the columns summed besides the measure, at most [`MAX_SUMS`].
+    pub fn sums(&self) -> &[String] {
+        &self.sums[..self.sums.len().min(MAX_SUMS)]
+    }
+
+    /// The keys of the columns the grouping sums or averages: its measure's, then its sums'.
+    pub fn numbers(&self) -> impl Iterator<Item = &str> {
+        self.measure
+            .key()
+            .into_iter()
+            .chain(self.sums().iter().map(String::as_str))
+    }
+
     /// The most groups asked for.
     pub fn most_groups(&self) -> u32 {
         self.most.clamp(1, MAX_GROUPS)
@@ -156,6 +186,9 @@ pub struct Group {
     pub count: u64,
     /// Their sum or average, by the [`Measure`]; `None` for a count, or rows without a number.
     pub total: Option<f64>,
+    /// The sums of the columns of [`Grouping::sums`], in their order; `None` for rows without a number.
+    #[serde(default)]
+    pub sums: Vec<Option<f64>>,
     /// The criterion, under the key of the column that grouped them, that keeps the rows of this group; `None` when
     /// none does, as for the rows without a value.
     pub criterion: Option<Criterion>,
@@ -193,18 +226,19 @@ impl Groups {
         self.groups.iter().find(|group| group.value.as_deref() == Some(value))
     }
 
-    /// The groups of rows in memory, each with the value `value_of` gives it and, measured, the number `number_of`
-    /// gives: those `grouping` asks for, in its order, with the criterion `criterion` gives each value. For a provider
-    /// that holds its rows in memory.
+    /// The groups of rows in memory, each with the value `value_of` gives it and, measured or summed, the number
+    /// `number_of` gives for the key of the column: those `grouping` asks for, in its order, with the criterion
+    /// `criterion` gives each value. For a provider that holds its rows in memory.
     pub fn of<R>(
         rows: impl IntoIterator<Item = R>,
         grouping: &Grouping,
         value_of: impl Fn(&R) -> Option<String>,
-        number_of: impl Fn(&R) -> Option<f64>,
+        number_of: impl Fn(&R, &str) -> Option<f64>,
         criterion: impl Fn(&str) -> Option<Criterion>,
     ) -> Self {
-        // Each group's value, count, sum and count of numbers, in the order they were met.
-        let mut found: Vec<(Option<String>, u64, f64, u64)> = Vec::new();
+        // Each group's value, count, sum and count of numbers, and those of its sums, in the order they were met.
+        let mut found: Vec<Found> = Vec::new();
+        let sums = grouping.sums();
         for row in rows {
             let value = match (value_of(&row), grouping.by_period()) {
                 (Some(value), Some(period)) => match period.of(&value) {
@@ -214,11 +248,11 @@ impl Groups {
                 (None, Some(_)) => continue,
                 (value, None) => value,
             };
-            let number = grouping.measured().key().and_then(|_| number_of(&row));
+            let number = grouping.measured().key().and_then(|key| number_of(&row, key));
             let at = match found.iter().position(|(other, ..)| *other == value) {
                 Some(at) => at,
                 None => {
-                    found.push((value, 0, 0.0, 0));
+                    found.push((value, 0, 0.0, 0, vec![(0.0, 0); sums.len()]));
                     found.len() - 1
                 }
             };
@@ -228,10 +262,16 @@ impl Groups {
                 group.2 += number;
                 group.3 += 1;
             }
+            for (key, sum) in sums.iter().zip(&mut group.4) {
+                if let Some(number) = number_of(&row, key) {
+                    sum.0 += number;
+                    sum.1 += 1;
+                }
+            }
         }
         let mut groups: Vec<Group> = found
             .into_iter()
-            .map(|(value, count, sum, numbers)| Group {
+            .map(|(value, count, sum, numbers, sums)| Group {
                 criterion: value.as_deref().and_then(&criterion),
                 value,
                 label: None,
@@ -243,6 +283,10 @@ impl Groups {
                     Measure::Sum(_) => Some(sum),
                     Measure::Average(_) => Some(sum / numbers as f64),
                 },
+                sums: sums
+                    .into_iter()
+                    .map(|(sum, numbers)| (numbers > 0).then_some(sum))
+                    .collect(),
             })
             .collect();
         Self::ordered(&mut groups, grouping);
@@ -278,6 +322,10 @@ impl Groups {
         });
     }
 }
+
+/// A group of rows in memory as it is counted: its value, its count, the sum and the count of its numbers, and those of
+/// each of its sums.
+type Found = (Option<String>, u64, f64, u64, Vec<(f64, u64)>);
 
 /// A [`DataProvider`] that also groups the rows its filter keeps, and measures each group, as a database's `GROUP BY`
 /// does, rather than reading them all: for a chart of them, or for the counts of a panel of facets.
@@ -329,7 +377,7 @@ mod tests {
     fn rows_in_memory_are_grouped_measured_and_cut() {
         let rows = [("a", 2.0), ("b", 5.0), ("a", 4.0), ("c", 1.0)];
         let by = |row: &(&str, f64)| Some(row.0.to_owned());
-        let number = |row: &(&str, f64)| Some(row.1);
+        let number = |row: &(&str, f64), _: &str| Some(row.1);
         let any = |value: &str| Some(Criterion::any_of([value]));
         let counted = Groups::of(rows, &Grouping::new("letter").most(2), by, number, any);
         assert!(counted.more);
@@ -356,6 +404,26 @@ mod tests {
             any,
         );
         assert_eq!(averaged.groups[0].total, Some(5.0));
+        let also = Groups::of(rows, &Grouping::new("letter").sum("n").sum("n"), by, number, any);
+        let shown: Vec<_> = also.groups.iter().map(|g| (g.count, g.total, g.sums.clone())).collect();
+        assert_eq!(
+            shown,
+            [
+                (2, None, vec![Some(6.0)]),
+                (1, None, vec![Some(5.0)]),
+                (1, None, vec![Some(1.0)])
+            ]
+        );
+    }
+
+    #[test]
+    fn a_grouping_sums_some_columns_at_most() {
+        let mut grouping = Grouping::new("kind").measure(Measure::Average("price".into()));
+        for n in 0..20 {
+            grouping = grouping.sum(&format!("n{n}"));
+        }
+        assert_eq!(grouping.sums().len(), MAX_SUMS);
+        assert_eq!(grouping.numbers().take(2).collect::<Vec<_>>(), ["price", "n0"]);
     }
 
     #[test]
@@ -363,7 +431,7 @@ mod tests {
         let days = ["2026-01-05", "2026-03-01", "2025-12-31", "2026-01-20", "never"];
         let by = |day: &&str| Some((*day).to_owned());
         let grouping = Grouping::new("day").period(Period::Month).most(2);
-        let groups = Groups::of(days, &grouping, by, |_| None, |value| Period::Month.criterion(value));
+        let groups = Groups::of(days, &grouping, by, |_, _| None, |value| Period::Month.criterion(value));
         let shown: Vec<_> = groups.groups.iter().map(|g| (g.value.as_deref(), g.count)).collect();
         assert_eq!(shown, [(Some("2026-01"), 2), (Some("2026-03"), 1)]);
         assert!(groups.more);

@@ -250,6 +250,7 @@ use crate::{Icon, NotifyExt, assets};
 mod charts;
 mod facets;
 mod filters;
+mod grouped;
 mod lookup;
 
 pub use charts::Charting;
@@ -623,12 +624,30 @@ impl<R, F> CrudState<R, F> {
 
     /// Reads the page of rows the state asks for from `records`, `per_page` a page, as many as the panel shows
     /// ([`Crud::rows_per_page`]): what the page's [`load`](bails::DataPage::load) keeps in its data for the panel.
+    ///
+    /// While the panel shows its groups (#883), the rows of the group opened, those its filter keeps of it; none while
+    /// none is open.
     pub async fn rows<P>(&self, records: &P, per_page: u64, cx: &PageContext<'_>) -> Result<TableData<R>>
     where
         P: CrudProvider<Row = R, Filter = F>,
-        F: Send + Sync,
+        F: Searched,
     {
-        Reading::new().per_page(per_page).load(records, &self.table, cx).await
+        let reading = Reading::new().per_page(per_page);
+        if !self.shows_groups() {
+            return reading.load(records, &self.table, cx).await;
+        }
+        let narrowed = self.charted.grouped.open.as_ref().and_then(|open| {
+            let filter = self.table.filter().narrowed(&open.by, &open.criterion)?;
+            let mut table = self.table.clone();
+            let page = table.page();
+            table.set_filter(filter);
+            table.set_page(page);
+            Some(table)
+        });
+        match narrowed {
+            Some(table) => reading.load(records, &table, cx).await,
+            None => Ok(TableData::new(Vec::new(), 0, 0, per_page)),
+        }
     }
 
     /// Reads the rows of a detail panel ([`Crud::detail_of`]) as [`rows`](Self::rows) does, in the context of the row
@@ -643,7 +662,7 @@ impl<R, F> CrudState<R, F> {
     ) -> Result<TableData<R>>
     where
         P: CrudProvider<Row = R, Filter = F>,
-        F: Send + Sync,
+        F: Searched,
         M: DataProvider<Row: Identifiable>,
     {
         let master = match key {
@@ -908,11 +927,33 @@ where
             charts::shown_again(cx, &ancestor(cx.path(), 2));
             Ok(())
         };
+        let rows = self.chart.as_ref().is_some_and(|chart| chart.rows);
         self.chart = Some(charts::ChartParts {
             charting: Arc::new(charting),
             groups,
             narrow: Arc::new(narrow),
+            charts: true,
+            rows,
         });
+        self
+    }
+
+    /// The same panel, with the tabs Table and Groups over the records its search and filters keep (#883), and Chart
+    /// if it has [one](Self::chart), whose `charting` and `groups` these take the place of: the groups show the
+    /// records grouped by a column of `charting`, as the user chooses it, those `groups` reads from the tree's state,
+    /// as the page's [`load`](bails::DataPage::load) read them with [`CrudState::groups`]. Each shows its count of
+    /// rows and the sums of the numbers of `charting`; opening one shows its rows in the panel's table, which the
+    /// page's `load` reads with [`CrudState::rows`], paged by the records.
+    pub fn grouped<G>(mut self, charting: Charting, groups: G) -> Self
+    where
+        G: for<'s> Fn(&'s T) -> &'s bails::data::Groups + Send + Sync + 'static,
+    {
+        let charts = self.chart.as_ref().is_some_and(|chart| chart.charts);
+        self = self.chart(charting, groups);
+        if let Some(chart) = &mut self.chart {
+            chart.charts = charts;
+            chart.rows = true;
+        }
         self
     }
 }
@@ -1434,7 +1475,7 @@ where
         let text = named(cx, done, self.name_of(&editing.draft).as_deref())?;
         say(cx, crud, Level::Success, text);
         if !self.creates_only {
-            refresh(cx, crud);
+            refresh(cx, crud, self.shows_groups_in(state));
         }
         let record = editing.draft;
         cx.announce(match editing.key {
@@ -1471,7 +1512,7 @@ where
             Written::Gone => (Level::Warning, cx.text(GONE)?),
         };
         say(cx, crud, level, text);
-        refresh(cx, crud);
+        refresh(cx, crud, self.shows_groups_in(state));
         Ok(())
     }
 
@@ -1540,7 +1581,7 @@ where
                     crud.table.set_filter(filter);
                 }
                 let crud = ancestor(cx.path(), 3);
-                refresh(cx, &crud);
+                refresh(cx, &crud, search.get(state).is_some_and(CrudState::shows_groups));
             },
         )
     }
@@ -1569,7 +1610,7 @@ where
                     crud.table.set_filter(filter);
                 }
                 let crud = ancestor(cx.path(), 2);
-                refresh(cx, &crud);
+                refresh(cx, &crud, search.get(state).is_some_and(CrudState::shows_groups));
             }),
             new: look::dressed(
                 Link::new(move |state: &mut T, cx: &mut EventContext<'_>| {
@@ -1654,7 +1695,20 @@ where
 
     /// Whether the panel shows its chart, rather than its table.
     fn shows_chart(&self, state: &T) -> bool {
-        self.chart.is_some() && self.state.get(state).is_some_and(CrudState::shows_chart)
+        self.chart.as_ref().is_some_and(|chart| chart.charts)
+            && self.state.get(state).is_some_and(CrudState::shows_chart)
+    }
+
+    /// Whether the panel shows its groups of rows (#883), rather than its table or its chart.
+    fn shows_groups_in(&self, state: &T) -> bool {
+        self.showing_groups(state).is_some()
+    }
+
+    /// The chart's parts, while the panel shows its groups of rows (#883) rather than its table.
+    fn showing_groups(&self, state: &T) -> Option<&charts::ChartParts<T>> {
+        self.chart
+            .as_ref()
+            .filter(|chart| chart.rows && self.state.get(state).is_some_and(CrudState::shows_groups))
     }
 
     /// The panel's part `id`, its element in `markup`, the panel's.
@@ -1685,6 +1739,10 @@ where
                 Child::owned(Box::new(views), markup)
             }),
             MESSAGES => Some(Child::owned(Box::new(FeedbackPanel::of("")), part_markup(MESSAGES))),
+            grouped::GROUPS | grouped::REST => self.showing_groups(state).and_then(|chart| {
+                let (part, markup) = grouped::part(id, &self.state, &chart.charting, &chart.groups)?;
+                Some(Child::owned(part, markup))
+            }),
             TABLE => match self.chart.as_ref().filter(|_| self.shows_chart(state)) {
                 Some(chart) if parts.columns.is_some() => {
                     let (charted, markup) = chart.chart(&self.state);
@@ -1771,12 +1829,24 @@ where
             cx.render_child(facets::CHIPS, &**chips, facets::chips_markup(), state)?;
         }
         cx.render_child(MESSAGES, &FeedbackPanel::of(""), part_markup(MESSAGES), state)?;
-        match self.chart.as_ref().filter(|_| charts) {
-            Some(chart) => {
+        match (self.chart.as_ref().filter(|_| charts), self.showing_groups(state)) {
+            (Some(chart), _) => {
                 let (charted, charted_markup) = chart.chart(&self.state);
                 cx.render_child(TABLE, &charted, charted_markup, state)?;
             }
-            None => cx.render_child(TABLE, &Listed(self), columns, state)?,
+            (None, Some(chart)) => {
+                for id in [grouped::GROUPS, TABLE, grouped::REST] {
+                    if id == TABLE {
+                        if grouped::opens(state, &*self.state, &*chart.groups) {
+                            cx.render_child(TABLE, &Listed(self), columns, state)?;
+                        }
+                    } else if let Some((part, markup)) = grouped::part(id, &self.state, &chart.charting, &chart.groups)
+                    {
+                        cx.render_child(id, &*part, markup, state)?;
+                    }
+                }
+            }
+            (None, None) => cx.render_child(TABLE, &Listed(self), columns, state)?,
         }
         if faceted.is_some() {
             cx.out().markup("</div></div>");
@@ -1822,7 +1892,9 @@ where
             facets::FACETS,
             facets::CHIPS,
             MESSAGES,
+            grouped::GROUPS,
             TABLE,
+            grouped::REST,
             EDIT,
             DELETE,
         ] {
@@ -1847,7 +1919,7 @@ where
         // ships: reiern70/advanced-widgets#206.
         head.style(assets::WIZARD_CSS.url());
         head.style(CRUD_CSS.url());
-        if self.chart.is_some() {
+        if self.chart.as_ref().is_some_and(|chart| chart.charts) {
             head.style(crate::chart::CHART_CSS.url());
         }
         Ok(())
@@ -1918,8 +1990,14 @@ fn say(cx: &mut EventContext<'_>, crud: &ComponentPath, level: Level, text: Stri
 }
 
 /// Renders the table again by Ajax, after its rows changed; without it, the browser loads the whole page.
-fn refresh(cx: &mut EventContext<'_>, crud: &ComponentPath) {
-    if cx.is_ajax() {
+///
+/// While it shows its groups (#883), the `whole` panel: their counts and the table under the one opened.
+fn refresh(cx: &mut EventContext<'_>, crud: &ComponentPath, whole: bool) {
+    if whole {
+        if cx.is_ajax() {
+            cx.add(crud.as_str());
+        }
+    } else if cx.is_ajax() {
         table::reload(cx, &below(crud, &[TABLE]));
     }
 }
@@ -1945,7 +2023,7 @@ fn open_new<T, R: Keyed + Default, F>(
 fn gone(cx: &mut EventContext<'_>, crud: &ComponentPath) -> Result<()> {
     let text = cx.text(GONE)?;
     say(cx, crud, Level::Warning, text);
-    refresh(cx, crud);
+    refresh(cx, crud, false);
     Ok(())
 }
 
