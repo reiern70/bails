@@ -9,3 +9,4 @@ password = Password
 sign-in-failed = The name or the password is wrong.
 sign-out = Sign out
 audit-log = Audit log
+changed-tables = Changed since the project was written, without pages:

@@ -2,6 +2,7 @@
 //! into a [`model::Database`], from which the generator writes a Cargo project the user then owns.
 
 pub mod cli;
+pub mod drift;
 pub mod model;
 pub mod names;
 pub mod plan;

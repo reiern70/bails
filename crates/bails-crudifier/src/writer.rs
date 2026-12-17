@@ -523,6 +523,9 @@ pub fn write(database: &Database, plan: &Plan, options: &WriteOptions) -> Projec
     for (path, text) in FIXED {
         files.insert((*path).to_owned(), (*text).to_owned());
     }
+    let mut snapshot = serde_json::to_string_pretty(database).expect("a schema writes as JSON");
+    snapshot.push('\n');
+    files.insert(crate::drift::SNAPSHOT.to_owned(), snapshot);
     for (language, texts) in LANGUAGES.iter().zip(TEXTS) {
         let mut ftl = String::from("# The application's own texts.\n\n");
         for (key, text) in APP_TEXTS.iter().zip(texts) {
@@ -798,6 +801,7 @@ fn cargo_toml(options: &WriteOptions) -> String {
     toml.push_str(&dependency("antilia-widgets", ""));
     toml.push_str(&dependency("bails", ""));
     toml.push_str(&dependency("bails-axum", ""));
+    toml.push_str(&dependency("bails-crudifier", ", default-features = false"));
     toml.push_str(&dependency(
         "bails-sqlx",
         ", features = [\"chrono\", \"postgres\", \"uuid\"]",
@@ -830,7 +834,8 @@ uuid = { version = \"1\", features = [\"serde\"] }
 fn main_rs(crate_name: &str) -> String {
     format!(
         "//! Serves the admin application at `BAILS_ADDR`, `127.0.0.1:3000` by default, on the database `DATABASE_URL`, to the
-//! users of `BAILS_ADMIN_USERS` with the roles of `admin.toml`; it creates the audit log unless it is there.
+//! users of `BAILS_ADMIN_USERS` with the roles of `admin.toml`; it creates the audit log unless it is there, and warns
+//! of the tables changed since `schema.json`, which get no pages.
 
 use std::net::SocketAddr;
 
@@ -843,7 +848,11 @@ async fn main() -> std::io::Result<()> {{
     let pool = {crate_name}::connect(&url).map_err(std::io::Error::other)?;
     let rights = {crate_name}::access::Rights::from_env().map_err(std::io::Error::other)?;
     {crate_name}::audit::create(&pool).await.map_err(std::io::Error::other)?;
-    let app = {crate_name}::builder(&pool, rights, bails::Mode::Development).build();
+    let drift = {crate_name}::drift(&pool).await.map_err(std::io::Error::other)?;
+    for change in &drift {{
+        eprintln!(\"warning: {{change}}\");
+    }}
+    let app = {crate_name}::builder(&pool, rights, &drift, bails::Mode::Development).build();
     let router = axum::Router::new().bails(app);
 
     let address = std::env::var(\"BAILS_ADDR\").unwrap_or_else(|_| \"127.0.0.1:3000\".into());
@@ -902,8 +911,24 @@ pub fn reference<K>(key: Option<K>, label: Option<String>) -> Option<bails::data
     key.map(|key| bails::data::Reference::new(key, label.as_deref().unwrap_or_default().trim()))
 }}
 
-/// The application on the database of `pool`, for the users and roles of `rights`, to be built.
-pub fn builder(pool: &PgPool, rights: access::Rights, mode: bails::Mode) -> bails::AppBuilder {{
+/// What changed in the database of `pool` since the schema the project was written from, its `schema.json`.
+///
+/// # Errors
+///
+/// When the database cannot be read.
+pub async fn drift(pool: &PgPool) -> Result<Vec<bails_crudifier::drift::Drift>, String> {{
+    bails_crudifier::drift::check(pool, include_str!(\"../schema.json\")).await
+}}
+
+/// The application on the database of `pool`, for the users and roles of `rights`, to be built; the tables `drift`
+/// says changed, or gone, get no pages.
+pub fn builder(
+    pool: &PgPool,
+    rights: access::Rights,
+    drift: &[bails_crudifier::drift::Drift],
+    mode: bails::Mode,
+) -> bails::AppBuilder {{
+    let changed = drift.iter().filter(|d| d.hides_pages()).map(|d| d.table()).collect();
     bails::App::builder()
         .mount::<home::Page>(\"/\")
         .mount::<sign_in::Page>(\"/sign-in\")
@@ -932,6 +957,7 @@ pub fn builder(pool: &PgPool, rights: access::Rights, mode: bails::Mode) -> bail
     }
     rs.push_str(
         "        .extension(rights)
+        .extension(access::Changed(changed))
         .access_rule(access::Rule { tables: TABLES })
         .sign_in_page::<sign_in::Page>(())
         .session::<Visit>()
@@ -1048,7 +1074,7 @@ const FIXED: &[(&str, &str)] = &[
 ];
 
 /// The keys of the application's own texts, of [`TEXTS`] in each language.
-const APP_TEXTS: [&str; 9] = [
+const APP_TEXTS: [&str; 10] = [
     "tables",
     "zone",
     "choose-zone",
@@ -1058,10 +1084,11 @@ const APP_TEXTS: [&str; 9] = [
     "sign-in-failed",
     "sign-out",
     "audit-log",
+    "changed-tables",
 ];
 
 /// The application's own texts, in the order of [`LANGUAGES`].
-const TEXTS: [[&str; 9]; 4] = [
+const TEXTS: [[&str; 10]; 4] = [
     [
         "Tables",
         "Time zone",
@@ -1072,6 +1099,7 @@ const TEXTS: [[&str; 9]; 4] = [
         "The name or the password is wrong.",
         "Sign out",
         "Audit log",
+        "Changed since the project was written, without pages:",
     ],
     [
         "Tabellen",
@@ -1083,6 +1111,7 @@ const TEXTS: [[&str; 9]; 4] = [
         "Name oder Passwort ist falsch.",
         "Abmelden",
         "Änderungsprotokoll",
+        "Seit dem Erzeugen geändert, ohne Seiten:",
     ],
     [
         "Tablas",
@@ -1094,6 +1123,7 @@ const TEXTS: [[&str; 9]; 4] = [
         "El nombre o la contraseña no son correctos.",
         "Salir",
         "Registro de cambios",
+        "Cambiadas desde que se generó el proyecto, sin páginas:",
     ],
     [
         "Tables",
@@ -1105,14 +1135,15 @@ const TEXTS: [[&str; 9]; 4] = [
         "Le nom ou le mot de passe est incorrect.",
         "Se déconnecter",
         "Journal des modifications",
+        "Modifiées depuis la génération du projet, sans pages :",
     ],
 ];
 
 const HOME_RS: &str =
     "//! The home page, at `/`: a link to each table's page and to the audit log, the time zone the forms' moments are on,
-//! and signing out.
+//! signing out, and the tables changed since the project was written, which have no pages.
 
-use bails::{Component, DropDownChoice, Form, Link, PageContext, lens, template};
+use bails::{Component, ComponentExt, Container, DropDownChoice, Form, Label, Link, PageContext, lens, template};
 use serde::{Deserialize, Serialize};
 
 #[template(\"home.html\")]
@@ -1121,24 +1152,33 @@ struct View;
 /// The home page.
 pub struct Page;
 
-/// The home page's state: the time zone chosen, by its IANA name.
+/// The home page's state: the time zone chosen, by its IANA name, and the tables changed.
 #[derive(Serialize, Deserialize)]
 pub struct State {
     zone: String,
+    changed: Vec<String>,
 }
 
 impl bails::Page for Page {
     type Params = ();
     type State = State;
 
-    async fn init((): (), _cx: &PageContext<'_>) -> bails::Result<State> {
+    async fn init((): (), cx: &PageContext<'_>) -> bails::Result<State> {
         Ok(State {
             zone: crate::zone().name().to_owned(),
+            changed: cx
+                .extension::<crate::access::Changed>()
+                .map(|changed| changed.0.clone())
+                .unwrap_or_default(),
         })
     }
 
     fn build(_state: &State) -> Box<dyn Component<State>> {
         Box::new(View {
+            drift: Container::new(view::Drift {
+                tables: Label::new(|state: &State| state.changed.join(\", \")),
+            })
+            .visible_when(|state: &State| !state.changed.is_empty()),
             settings: Form::new(view::Settings {
                 zone: DropDownChoice::new(lens!(State => zone), |_: &State| {
                     chrono_tz::TZ_VARIANTS.iter().map(|zone| zone.name().to_owned()).collect()
@@ -1174,6 +1214,8 @@ fn home_html(schemas: &[(&SchemaPlan, Vec<Page<'_>>)]) -> String {
 </head>
 <body>
 <h1><bails:message key=\"tables\">Tables</bails:message></h1>
+<p bails:id=\"drift\" role=\"alert\"><bails:message key=\"changed-tables\">Changed since the project was written, \
+without pages:</bails:message> <span bails:id=\"tables\"></span></p>
 <form bails:id=\"settings\">
   <label><bails:message key=\"zone\">Time zone</bails:message>
     <select bails:id=\"zone\"></select></label>
@@ -2466,6 +2508,7 @@ mod tests {
             [
                 "Cargo.toml",
                 "admin.toml",
+                "schema.json",
                 "src/access.rs",
                 "src/audit.html",
                 "src/audit.rs",

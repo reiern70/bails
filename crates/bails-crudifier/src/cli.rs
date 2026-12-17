@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use sqlx::postgres::PgPoolOptions;
 
+use crate::drift::{self, SNAPSHOT};
 use crate::{ReadOptions, Source, WriteOptions, plan, read_schema, write};
 
 /// How to call the command, shown by `--help` and after a wrong argument.
@@ -12,6 +13,7 @@ pub const USAGE: &str = "\
 Writes an admin application on Bails for a PostgreSQL database.
 
 Usage: cargo bails admin --from <URL> [OPTIONS]
+       cargo bails admin --check --from <URL> --out <DIR>
 
 Options:
       --from <URL>         The database, as postgres://user:password@host:port/name [default: $DATABASE_URL]
@@ -21,6 +23,8 @@ Options:
       --bails-path <PATH>  Take Bails from this checkout, absolute or relative to the project
       --bails-git <URL>    Take Bails from this git repository [default: https://github.com/reiern70/bails]
       --bails-rev <REV>    At this revision of the git repository
+      --check              Write nothing: compare the database with the schema.json of the project in --out, and
+                           fail when a table or a view changed, is gone or is new
   -h, --help               Print this help
 ";
 
@@ -47,6 +51,8 @@ pub struct Admin {
     pub schemas: Vec<String>,
     /// The package's name and where it takes Bails from.
     pub options: WriteOptions,
+    /// Whether to compare the database with the project's schema instead of writing it.
+    pub check: bool,
 }
 
 /// Reads the arguments after the program's name, `bails` first when Cargo runs `cargo-bails` as `cargo bails`;
@@ -76,6 +82,7 @@ where
     let mut path = None;
     let mut git = None;
     let mut rev = None;
+    let mut check = false;
     while let Some(arg) = args.next() {
         let (flag, inline) = match arg.split_once('=') {
             Some((flag, value)) if flag.starts_with("--") => (flag.to_owned(), Some(value.to_owned())),
@@ -83,6 +90,10 @@ where
         };
         if flag == "-h" || flag == "--help" {
             return Ok(Command::Help);
+        }
+        if flag == "--check" && inline.is_none() {
+            check = true;
+            continue;
         }
         let slot = match flag.as_str() {
             "--from" => &mut from,
@@ -140,6 +151,7 @@ where
         out: PathBuf::from(out.unwrap_or_else(|| name.clone())),
         schemas,
         options: WriteOptions { name, bails },
+        check,
     }))
 }
 
@@ -211,6 +223,26 @@ pub async fn run(admin: &Admin) -> Result<Written, String> {
             })
             .collect(),
     })
+}
+
+/// What changed in the database since the project in `admin.out` was written, as its `schema.json` keeps it, a
+/// line each; none when nothing did.
+///
+/// # Errors
+///
+/// When the project has no schema, or the database cannot be reached or read; the message never holds the URL.
+pub async fn check(admin: &Admin) -> Result<Vec<String>, String> {
+    let path = admin.out.join(SNAPSHOT);
+    let snapshot = std::fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let pool = PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(Duration::from_secs(10))
+        .connect(&admin.from)
+        .await
+        .map_err(|e| format!("cannot reach the database: {e}"))?;
+    let drift = drift::check(&pool, &snapshot).await;
+    pool.close().await;
+    Ok(drift?.iter().map(ToString::to_string).collect())
 }
 
 #[cfg(test)]
@@ -296,6 +328,13 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn check_compares_instead_of_writing() {
+        assert!(admin("admin --check --from postgres://h/db --out shop").check);
+        assert!(!admin("admin --from postgres://h/db --out shop").check);
+        assert!(parse(args("admin --check=yes --from postgres://h/db"), None).is_err());
     }
 
     #[test]
