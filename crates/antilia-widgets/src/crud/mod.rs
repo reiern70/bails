@@ -266,6 +266,8 @@ pub use facets::Facet;
 pub use filters::ColumnFilter;
 pub use lookup::Lookup;
 pub use records::{NoId, ReadOnly, Records};
+#[cfg(feature = "sqlx")]
+pub use views::SqlViewStore;
 pub use views::{MOST_LISTED, MOST_NAME, MOST_OWN, MemoryViewStore, SavedView, SavedViews, ViewStore};
 
 #[bails::template("crud.html")]

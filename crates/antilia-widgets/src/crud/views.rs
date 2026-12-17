@@ -232,6 +232,76 @@ impl ViewStore for MemoryViewStore {
     }
 }
 
+/// Keeps views in a table of the application's database, which
+/// [`saved_view_table`](bails_sqlx::views::saved_view_table) creates, so that they outlive the server: SQLite,
+/// PostgreSQL, MySQL or MariaDB, with the feature `sqlx`. It lists at most [`MOST_LISTED`] views of a panel, the
+/// user's first, and leaves out a row whose view it cannot read.
+#[cfg(feature = "sqlx")]
+#[derive(Debug)]
+pub struct SqlViewStore<D: bails_sqlx::Dialect> {
+    table: bails_sqlx::views::ViewTable<D>,
+}
+
+#[cfg(feature = "sqlx")]
+impl<D: bails_sqlx::Dialect> SqlViewStore<D> {
+    /// The views in the table `table` of `pool`'s database.
+    ///
+    /// # Panics
+    ///
+    /// When `table` is not letters, digits and underscores, starting with a letter or an underscore.
+    pub fn new(pool: bails_sqlx::sqlx::Pool<D::Database>, table: &str) -> Self {
+        Self {
+            table: bails_sqlx::views::ViewTable::new(pool, table),
+        }
+    }
+
+    fn views(rows: Vec<String>) -> Vec<SavedView> {
+        rows.iter()
+            .filter_map(|row| match serde_json::from_str(row) {
+                Ok(view) => Some(view),
+                Err(error) => {
+                    tracing::warn!(%error, "the view store leaves out a view it cannot read");
+                    None
+                }
+            })
+            .collect()
+    }
+}
+
+#[cfg(feature = "sqlx")]
+impl<D: bails_sqlx::Dialect> ViewStore for SqlViewStore<D> {
+    fn list<'a>(&'a self, panel: &'a str, user: Option<&'a str>) -> BoxFuture<'a, Result<Vec<SavedView>>> {
+        Box::pin(async move { Ok(Self::views(self.table.list(panel, user, MOST_LISTED).await?)) })
+    }
+
+    fn find<'a>(&'a self, panel: &'a str, id: &'a str) -> BoxFuture<'a, Result<Option<SavedView>>> {
+        Box::pin(async move {
+            let rows = self.table.find(panel, id).await?.into_iter().collect();
+            Ok(Self::views(rows).into_iter().next())
+        })
+    }
+
+    fn put(&self, view: SavedView) -> BoxFuture<'_, Result<()>> {
+        Box::pin(async move {
+            let saved = serde_json::to_string(&view).map_err(|error| Error::internal("a view is not JSON", error))?;
+            self.table
+                .put(bails_sqlx::views::SavedRow {
+                    panel: view.panel,
+                    id: view.id,
+                    owner: view.owner,
+                    name: view.name,
+                    shared: view.shared,
+                    saved,
+                })
+                .await
+        })
+    }
+
+    fn remove<'a>(&'a self, panel: &'a str, id: &'a str) -> BoxFuture<'a, Result<()>> {
+        Box::pin(self.table.remove(panel, id))
+    }
+}
+
 /// Who the user of a request is, as the application names its users; `None` for nobody signed in.
 type UserOf = dyn Fn(&PageContext<'_>) -> Result<Option<String>> + Send + Sync;
 
