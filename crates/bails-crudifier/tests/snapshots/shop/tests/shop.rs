@@ -1,7 +1,7 @@
 //! The admin application bails-crudifier wrote for the small rental shop of `fixtures/shop.sql` (#864), driven with the
 //! tester on a new database of the PostgreSQL server `BAILS_CRUDIFIER_PG_URL` names: every page lists its table's rows;
 //! a language is added, edited and deleted in the panel's dialogs, and a film added; a film actor, whose key the user writes,
-//! is deleted (adding one waits for #912).
+//! is deleted (adding one waits for #912); a note, whose names need quotes, added and edited (#910).
 //!
 //! Not written by the generator: the snapshot's test, kept next to what it tests.
 
@@ -166,4 +166,34 @@ async fn a_film_actor_is_deleted_by_its_key() {
             .await
             .is_empty()
     );
+}
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_PG_URL"]
+async fn a_note_whose_names_need_quotes_is_added_and_edited() {
+    let (mut tester, pool) = shop("crudifier_shop_note").await;
+    tester.start::<sales::note::Page>(()).await;
+    tester.assert_status(StatusCode::OK);
+
+    tester.click("crud:toolbar:new").await;
+    tester
+        .form("crud:edit:form")
+        .fill("fields:text", "Call back")
+        .fill("fields:order", "3")
+        .submit_with("save")
+        .await;
+    let read = r#"select concat("Text", ':', "order") from sales."Note" order by id"#;
+    assert_eq!(texts(&pool, read).await, ["Call back:3"]);
+
+    tester
+        .fire_with("crud:table", ACTION_EVENT, &[("action", EDIT_ACTION), ("key", "1")])
+        .await;
+    tester
+        .form("crud:edit:form")
+        .fill("fields:text", "Called")
+        .submit_with("save")
+        .await;
+    assert_eq!(texts(&pool, read).await, ["Called:3"]);
+    tester.start::<sales::note::Page>(()).await;
+    tester.assert_contains(">Called<");
 }
