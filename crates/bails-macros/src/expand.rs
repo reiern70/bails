@@ -549,6 +549,14 @@ fn generate(input: &DeriveInput, chain: Vec<Read>, forms: FormChains, path: &Lit
             #vis mod #module { #(#nested)* }
         }
     });
+    let markup_fn_name = format_ident!("{}_markup", module);
+    let markup_fn = quote! {
+        /// The template's root markup, without naming the struct's parameters (#261).
+        #[allow(dead_code)]
+        #vis fn #markup_fn_name() -> &'static ::bails::Markup {
+            #markup_body
+        }
+    };
     // A layout's struct is the one the templates that extend it hold.
     let layout_impl = is_layout.then(|| {
         quote! {
@@ -560,6 +568,8 @@ fn generate(input: &DeriveInput, chain: Vec<Read>, forms: FormChains, path: &Lit
         #definition
 
         #nested_module
+
+        #markup_fn
 
         #[doc(hidden)]
         mod #statics_module {

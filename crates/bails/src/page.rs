@@ -100,6 +100,11 @@ pub trait Page: Send + Sync + 'static {
         None
     }
 
+    /// The template of the page's root, whose texts [`PageContext::text`] finds before the application's (#261).
+    fn template() -> Option<&'static Markup> {
+        None
+    }
+
     /// Whether the request may reach the page (#160), as [`DataPage::access`]: [`Allow`](Access::Allow) by default.
     fn access(params: Option<&Self::Params>, cx: &AccessContext<'_>) -> Access {
         let _ = (params, cx);
@@ -207,6 +212,11 @@ pub trait DataPage: Send + Sync + 'static {
         None
     }
 
+    /// The template of the page's root, whose texts [`PageContext::text`] finds before the application's (#261).
+    fn template() -> Option<&'static Markup> {
+        None
+    }
+
     /// Whether the request may reach the page (#160): what the page needs, asked on every request for it before
     /// anything of it runs, and before the application's [rule](crate::access::AccessRule::page), which a
     /// [`Deny`](Access::Deny) here keeps from being asked. [`Allow`](Access::Allow) by default. See
@@ -293,6 +303,10 @@ impl<P: Page> DataPage for P {
 
     fn access(params: Option<&P::Params>, cx: &AccessContext<'_>) -> Access {
         P::access(params, cx)
+    }
+
+    fn template() -> Option<&'static Markup> {
+        P::template()
     }
 }
 
@@ -737,6 +751,10 @@ pub struct PageContext<'r> {
     routes: Option<&'r Routes>,
     /// The row of a master panel whose details are read (#888), checked to be one its records give the user.
     master: Option<&'r crate::data::Master>,
+    /// The request's texts (#261).
+    texts: Option<&'r crate::text::Texts>,
+    /// The page's template, whose texts come first (#261).
+    template: Option<&'static Markup>,
 }
 
 /// What a page about to be shown needs to send the browser elsewhere (#270, #296): where to, once it does; the page's
@@ -763,13 +781,14 @@ impl Going<'_> {
 }
 
 impl<'r> PageContext<'r> {
-    pub(crate) fn new(exchange: &'r Exchange, routes: &'r Routes) -> Self {
+    pub(crate) fn new(exchange: &'r Exchange, routes: &'r Routes, template: Option<&'static Markup>) -> Self {
         Self::of(
             &exchange.parts,
             &exchange.session,
             (&exchange.language, &exchange.locale),
         )
         .with_routes(routes)
+        .with_texts(&exchange.texts, template)
     }
 
     /// The style of the session's pages (#245); `None` while a handler holds the session's guard.
@@ -819,7 +838,49 @@ impl<'r> PageContext<'r> {
             going: None,
             routes: None,
             master: None,
+            texts: None,
+            template: None,
         }
+    }
+
+    /// The same context, with texts and the page's template (#261).
+    pub(crate) fn with_texts(self, texts: &'r crate::text::Texts, template: Option<&'static Markup>) -> Self {
+        Self {
+            texts: Some(texts),
+            template,
+            ..self
+        }
+    }
+
+    /// The text `key` in the request's language, as a component at the page's [template](Page::template)'s root finds it (#261).
+    pub fn text(&self, key: &str) -> Result<String> {
+        self.find_text(key, None)
+    }
+
+    /// The text `key` with its arguments; see [`text`](Self::text).
+    pub fn text_with(&self, key: &str, args: &crate::text::Args) -> Result<String> {
+        self.find_text(key, Some(args))
+    }
+
+    fn find_text(&self, key: &str, args: Option<&crate::text::Args>) -> Result<String> {
+        let texts = self.texts.ok_or_else(|| {
+            crate::Error::new(
+                crate::ErrorKind::Internal,
+                format!("no text `{key}`: the context was made outside a request, without the application's texts"),
+            )
+        })?;
+        let mut scope = crate::text::Scope::default();
+        if let Some(template) = self.template {
+            scope.enter(template);
+        }
+        texts.find(
+            self.language,
+            self.locale,
+            &scope,
+            &crate::ComponentPath::root(),
+            key,
+            args,
+        )
     }
 
     /// The same context, which writes the URLs of the application's pages with `routes` (#296).

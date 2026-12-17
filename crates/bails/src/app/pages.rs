@@ -256,7 +256,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let going = std::sync::Mutex::new(None);
             let page_url = exchange.page_url();
             let itself = route.url(&params).ok();
-            let cx = PageContext::new(exchange, &app.routes).showing(crate::page::Going {
+            let cx = PageContext::new(exchange, &app.routes, P::template()).showing(crate::page::Going {
                 to: &going,
                 page_url: &page_url,
                 base: exchange.base_path.as_ref(),
@@ -352,7 +352,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             // To the page itself with the same parameters too, which starts it again.
             let going = std::sync::Mutex::new(None);
             let page_url = exchange.page_url();
-            let cx = PageContext::new(exchange, &app.routes).showing(crate::page::Going {
+            let cx = PageContext::new(exchange, &app.routes, P::template()).showing(crate::page::Going {
                 to: &going,
                 page_url: &page_url,
                 base: exchange.base_path.as_ref(),
@@ -415,7 +415,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 _ => None,
             };
             let targets = [target.clone()];
-            let cx = PageContext::new(exchange, &app.routes);
+            let cx = PageContext::new(exchange, &app.routes, P::template());
             let (mut page, root) = hosted::<P>(app, &stored.key, state, &cx, Focus::Paths(&targets)).await?;
             let opened = (stored.key.instance, stored.key.version);
             tell::<P>(app, route, exchange, opened, &page.state, |listener, info| {
@@ -699,13 +699,13 @@ impl<P: DataPage> PageHandler for PageType<P> {
                     let mark = app.hub.mark();
                     (
                         mark,
-                        load::<P>(page.state, &PageContext::new(exchange, &app.routes)).await?,
+                        load::<P>(page.state, &PageContext::new(exchange, &app.routes, P::template())).await?,
                     )
                 }
             };
             // The application's Ajax listeners see what the handler asked for, and add to it (#152).
             let mut listened = AjaxAnswerContext::new::<P>(
-                PageContext::new(exchange, &app.routes),
+                PageContext::new(exchange, &app.routes, P::template()),
                 &page.state,
                 event.name(),
                 &target,
@@ -717,7 +717,12 @@ impl<P: DataPage> PageHandler for PageType<P> {
             }
             let wanted = listened.take_wanted()?;
             let updated: Vec<ComponentPath> = wanted.updates().cloned().collect();
-            let root = built::<P>(&page, &PageContext::new(exchange, &app.routes), Focus::Paths(&updated)).await?;
+            let root = built::<P>(
+                &page,
+                &PageContext::new(exchange, &app.routes, P::template()),
+                Focus::Paths(&updated),
+            )
+            .await?;
             let pushed = PushPage::of::<P>(route, &page.state)?;
             let urls = PageUrls::new(&base, token.as_str(), &exchange.session, key.instance, pushed)?;
             let rendering = Rendering {
@@ -727,7 +732,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 texts: &exchange.texts,
                 language: &exchange.language,
                 feedback: &feedback,
-                page: PageContext::new(exchange, &app.routes),
+                page: PageContext::new(exchange, &app.routes, P::template()),
                 listeners: &app.ajax_listeners,
                 components: &app.component_listeners,
                 forward_panics: app.forward_panics,
@@ -804,12 +809,17 @@ impl<P: DataPage> PageHandler for PageType<P> {
             if let Some(answer) = admit::<P>(app, route, exchange, own.as_ref(), Requested::ComponentResource)? {
                 return Ok(answer);
             }
-            let page = load::<P>(state, &PageContext::new(exchange, &app.routes)).await?;
+            let page = load::<P>(state, &PageContext::new(exchange, &app.routes, P::template())).await?;
             let at = (stored.key.instance, stored.key.version);
             tell::<P>(app, route, exchange, at, &page.state, |listener, info| {
                 listener.loaded(info)
             });
-            let root = built::<P>(&page, &PageContext::new(exchange, &app.routes), Focus::Lazy(&target)).await?;
+            let root = built::<P>(
+                &page,
+                &PageContext::new(exchange, &app.routes, P::template()),
+                Focus::Lazy(&target),
+            )
+            .await?;
             let base = base_url::<P>(app, route, exchange, &page.state)?;
             let pushed = PushPage::of::<P>(route, &page.state)?;
             let urls = PageUrls::new(&base, token.as_str(), &exchange.session, stored.key.instance, pushed)?;
@@ -820,7 +830,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 texts: &exchange.texts,
                 language: &exchange.language,
                 feedback: &feedback,
-                page: PageContext::new(exchange, &app.routes),
+                page: PageContext::new(exchange, &app.routes, P::template()),
                 listeners: &app.ajax_listeners,
                 components: &app.component_listeners,
                 forward_panics: app.forward_panics,
@@ -871,7 +881,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             if let Some(answer) = admit::<P>(app, route, exchange, own.as_ref(), Requested::ComponentResource)? {
                 return Ok(answer);
             }
-            let mut page = load::<P>(state, &PageContext::new(exchange, &app.routes)).await?;
+            let mut page = load::<P>(state, &PageContext::new(exchange, &app.routes, P::template())).await?;
             let opened = (stored.key.instance, stored.key.version);
             tell::<P>(app, route, exchange, opened, &page.state, |listener, info| {
                 listener.loaded(info)
@@ -883,7 +893,12 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 ask_pages(&app.page_listeners, |listener| listener.handling(&info, &heard))?;
             }
             let targets = [target.clone()];
-            let root = built::<P>(&page, &PageContext::new(exchange, &app.routes), Focus::Paths(&targets)).await?;
+            let root = built::<P>(
+                &page,
+                &PageContext::new(exchange, &app.routes, P::template()),
+                Focus::Paths(&targets),
+            )
+            .await?;
             let segments: Vec<&str> = target.segments().collect();
             let mut cx = ResourceContext::new(
                 &exchange.parts,
@@ -1360,7 +1375,7 @@ async fn presences<P: DataPage>(
     if now.hears_rows {
         // Before the components read the data they render: the mark of a page that subscribes only now (#139).
         fresh = Some(app.hub.mark());
-        page.data = P::load(&page.state, &PageContext::new(exchange, &app.routes)).await?;
+        page.data = P::load(&page.state, &PageContext::new(exchange, &app.routes, P::template())).await?;
         crate::configure::forget();
         now = crate::hooks::present(P::build(page).as_ref(), page, true)?;
     }
@@ -1373,7 +1388,7 @@ async fn presences<P: DataPage>(
     rows_changed.remove(root.as_ref(), page, exchange.ajax, &mut calls)?;
     if changed.removes() || rows_changed.removes() {
         let (state, ..) = open::<P>(app, route, &stored.state)?;
-        let old = load::<P>(state, &PageContext::new(exchange, &app.routes)).await?;
+        let old = load::<P>(state, &PageContext::new(exchange, &app.routes, P::template())).await?;
         let old_root = P::build(&old);
         changed.remove(old_root.as_ref(), &old, exchange.ajax, &mut calls)?;
         rows_changed.remove(old_root.as_ref(), &old, exchange.ajax, &mut calls)?;
@@ -1722,7 +1737,12 @@ async fn render<P: DataPage>(
     tell::<P>(app, route, exchange, at, &page.state, |listener, info| {
         listener.render_started(info, Rendered::Page);
     });
-    let root = built::<P>(page, &PageContext::new(exchange, &app.routes), Focus::Page).await?;
+    let root = built::<P>(
+        page,
+        &PageContext::new(exchange, &app.routes, P::template()),
+        Focus::Page,
+    )
+    .await?;
     let base = base_url::<P>(app, route, exchange, &page.state)?;
     let urls = PageUrls::new(
         &base,
@@ -1739,7 +1759,7 @@ async fn render<P: DataPage>(
         .with_listeners(&app.ajax_listeners)
         .with_component_listeners(&app.component_listeners, app.forward_panics)
         .with_feedback(feedback)
-        .with_page(PageContext::new(exchange, &app.routes))
+        .with_page(PageContext::new(exchange, &app.routes, P::template()))
         .with_nonce(exchange.nonce())
         .whole_page();
     cx.render_root(root.as_ref(), page)?;

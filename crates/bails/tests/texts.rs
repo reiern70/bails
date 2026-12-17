@@ -132,9 +132,57 @@ impl Page for BrokenPage {
     }
 }
 
+/// The shop, whose state keeps texts of the page's template and of the application as it starts (#261).
+struct WelcomePage;
+
+impl Page for WelcomePage {
+    type Params = ();
+    type State = Shop;
+
+    async fn init(_params: (), cx: &PageContext<'_>) -> Result<Shop> {
+        let heading = cx.text("heading")?;
+        let count = cx.text_with("items", &Args::new().with("count", 3))?;
+        Ok(Shop {
+            items: Vec::new(),
+            message: format!("{heading}: {count}"),
+        })
+    }
+
+    fn template() -> Option<&'static Markup> {
+        Some(shop_view_markup())
+    }
+
+    fn build(state: &Shop) -> Box<dyn Component<Shop>> {
+        ShopPage::build(state)
+    }
+}
+
+/// A page without a template of its own, which keeps the application's text `key` as it starts.
+struct PlainPage;
+
+#[derive(Serialize, Deserialize)]
+struct Key {
+    key: String,
+}
+
+impl Page for PlainPage {
+    type Params = Key;
+    type State = String;
+
+    async fn init(params: Key, cx: &PageContext<'_>) -> Result<String> {
+        cx.text(&params.key)
+    }
+
+    fn build(_state: &String) -> Box<dyn Component<String>> {
+        Box::new(Label::new(|text: &String| text.clone()))
+    }
+}
+
 fn app() -> App {
     App::builder()
         .mount::<ShopPage>("/shop")
+        .mount::<WelcomePage>("/welcome")
+        .mount::<PlainPage>("/plain")
         .mount::<BrokenPage>("/broken")
         .mode(Mode::Development)
         .texts(texts())
@@ -358,4 +406,38 @@ fn a_directory_that_is_not_there_is_a_problem() {
         error.message().starts_with("cannot read the texts:\ncannot read "),
         "{error}"
     );
+}
+
+#[tokio::test]
+async fn a_page_keeps_texts_of_its_template_and_of_the_application_as_it_starts() {
+    for (language, message) in [("es", "La tienda: 3 artículos"), ("en", "The shop: 3 items")] {
+        let mut tester = browser(Some(language));
+
+        tester.start::<WelcomePage>(()).await;
+
+        tester.assert_status(StatusCode::OK).assert_text("message", message);
+    }
+}
+
+#[tokio::test]
+async fn a_page_without_a_template_finds_the_application_s_texts_as_it_starts() {
+    let mut tester = browser(Some("en"));
+
+    tester
+        .start::<PlainPage>(Key {
+            key: "footer".to_owned(),
+        })
+        .await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_contains("Terms &amp; conditions of");
+
+    tester
+        .start::<PlainPage>(Key {
+            key: "heading".to_owned(),
+        })
+        .await;
+    tester
+        .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
+        .assert_contains("no text `heading` for the component at `` in en");
 }
