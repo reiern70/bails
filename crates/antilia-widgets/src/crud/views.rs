@@ -7,7 +7,7 @@ use std::fmt;
 use std::future::ready;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use bails::data::{CrudProvider, Filters, Sort, filter};
+use bails::data::{Filters, Sort, filter};
 use bails::form::{FormPart, Level};
 use bails::load::{Load, Loader, Loads};
 use bails::{
@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use super::facets::Chosen;
 use super::filters::Drafts;
-use super::{CrudState, ancestor, below, say};
+use super::{CrudState, Records, ancestor, below, say};
 use crate::look::{self, Part};
 use crate::table::ColumnsState;
 
@@ -410,12 +410,12 @@ impl<R> CrudState<R, Filters> {
         cx: &PageContext<'_>,
     ) -> Result<bool>
     where
-        P: CrudProvider<Filter = Filters>,
+        P: Records<Filter = Filters>,
     {
         let Some(view) = views.read(id, cx).await? else {
             return Ok(false);
         };
-        self.show(view.checked(|key, criterion| records.takes(key, criterion, cx)));
+        self.show(view.checked(|key, criterion| records.takes_criterion(key, criterion, cx)));
         Ok(true)
     }
 
@@ -514,7 +514,7 @@ impl Viewing {
     ) -> impl Component<T> + use<T, P>
     where
         T: Send + Sync + 'static,
-        P: CrudProvider<Filter = Filters> + Clone + 'static,
+        P: Records<Filter = Filters> + Clone + 'static,
         P::Row: Send + Sync + 'static,
     {
         let submitted = Arc::clone(state);
@@ -552,14 +552,14 @@ impl Viewing {
 }
 
 /// The views' form, which saves the view once Bails took its input, and answers the links of the views it lists.
-struct Handled<T, P: CrudProvider, C> {
+struct Handled<T, P: Records, C> {
     form: C,
     views: SavedViews,
     records: P,
     state: Arc<dyn Lens<T, Target = CrudState<P::Row, Filters>>>,
 }
 
-impl<T, P: CrudProvider, C: WithChildren> WithChildren for Handled<T, P, C> {
+impl<T, P: Records, C: WithChildren> WithChildren for Handled<T, P, C> {
     type Children = C::Children;
 }
 
@@ -580,7 +580,7 @@ fn asked(name: &str) -> Option<(Asked, &str)> {
 impl<T, P, C> Handled<T, P, C>
 where
     T: Send + Sync + 'static,
-    P: CrudProvider<Filter = Filters> + Clone + 'static,
+    P: Records<Filter = Filters> + Clone + 'static,
     P::Row: Send + Sync + 'static,
     C: Component<T>,
 {
@@ -636,7 +636,7 @@ where
                 }
                 let shown = {
                     let page = cx.page_context();
-                    view.checked(|key, criterion| self.records.takes(key, criterion, &page))
+                    view.checked(|key, criterion| self.records.takes_criterion(key, criterion, &page))
                 };
                 self.crud(state)?.show(shown);
                 // The search, the filters, the facets and the table all change: the whole panel renders again.
@@ -676,7 +676,7 @@ fn gone(cx: &mut EventContext<'_>, crud: &ComponentPath) -> Result<()> {
 impl<T, P, C> Component<T> for Handled<T, P, C>
 where
     T: Send + Sync + 'static,
-    P: CrudProvider<Filter = Filters> + Clone + 'static,
+    P: Records<Filter = Filters> + Clone + 'static,
     P::Row: Send + Sync + 'static,
     C: Component<T>,
 {
