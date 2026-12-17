@@ -155,7 +155,7 @@ use unic_langid::{CharacterDirection, LanguageIdentifier};
 
 use crate::format::fluent::{FluentDecimal, FluentMoment};
 use crate::format::{DateOptions, Day, Moment};
-use crate::markup::{Element, HeadPart, Message, Node};
+use crate::markup::{Element, HeadPart, Message, MessagePart, Node};
 use crate::reread::{Refused, Stamp, confined, stamp};
 use crate::{ComponentPath, Error, ErrorKind, Markup, Result};
 
@@ -309,20 +309,25 @@ impl Texts {
                 }
             }
         }
-        let missing = self.missing(
+        let (missing, misplaced) = self.missing(
             inventory::iter::<private::TemplateTexts>
                 .into_iter()
                 .map(|texts| texts.0),
         );
-        Problems { different, missing }
+        Problems {
+            different,
+            missing,
+            misplaced,
+        }
     }
 
-    /// The texts `templates` use that some language lacks, one line each, by template and in the order of each
-    /// template.
-    fn missing(&self, templates: impl Iterator<Item = &'static Markup>) -> Vec<String> {
+    /// The texts `templates` use that some language lacks, and those that do not place the children of their messages
+    /// (#263), one line each, by template and in the order of each template.
+    fn missing(&self, templates: impl Iterator<Item = &'static Markup>) -> (Vec<String>, Vec<String>) {
         let mut templates: Vec<&'static Markup> = templates.collect();
         templates.sort_by_key(|markup| markup.location());
         let mut found = Vec::new();
+        let mut misplaced = Vec::new();
         for markup in templates {
             let bundles = bundles_of(markup);
             let mut uses = Vec::new();
@@ -338,6 +343,13 @@ impl Texts {
                     candidates.push((Some(name), key.to_owned()));
                 }
                 candidates.push((None, key.to_owned()));
+                if !message.parts().is_empty() {
+                    for line in self.misplaced(message, &candidates) {
+                        if !misplaced.contains(&line) {
+                            misplaced.push(line);
+                        }
+                    }
+                }
                 let no_keys = BTreeSet::new();
                 let lacking: Vec<String> = self
                     .languages
@@ -374,7 +386,38 @@ impl Texts {
                 }
             }
         }
-        found
+        (found, misplaced)
+    }
+
+    /// What is wrong, in each language, with how the text of `message`, the first of `candidates` found, places the
+    /// message's children (#263): one line each.
+    fn misplaced(&self, message: &Message, candidates: &[(Option<&str>, String)]) -> Vec<String> {
+        let args = part_args(message.parts());
+        let mut lines = Vec::new();
+        for bundles in &self.languages {
+            let text = candidates.iter().find_map(|(template, key)| {
+                let bundle = match template {
+                    Some(name) => bundles.templates.get(*name)?,
+                    None => &bundles.application,
+                };
+                bundle.format(key, Some(&args), &bundles.language).transpose()
+            });
+            let problem = match text {
+                None => continue,
+                Some(Err(error)) => error.message().to_owned(),
+                Some(Ok(text)) => match place(&text, message.parts()) {
+                    Ok(_) => continue,
+                    Err(problem) => problem,
+                },
+            };
+            lines.push(format!(
+                "{}: the text `{}` in {}: {problem}",
+                message.location(),
+                message.key(),
+                bundles.language
+            ));
+        }
+        lines
     }
 
     /// The text `key` for the component at `path`, in `language`, with `args`, its numbers and dates written in
@@ -474,6 +517,8 @@ impl fmt::Debug for Texts {
 pub(crate) struct Problems {
     different: Vec<String>,
     missing: Vec<String>,
+    /// The texts that do not place the children of their messages (#263).
+    misplaced: Vec<String>,
 }
 
 impl Problems {
@@ -489,6 +534,11 @@ impl Problems {
                 .missing
                 .into_iter()
                 .filter(|line| !before.missing.contains(line))
+                .collect(),
+            misplaced: self
+                .misplaced
+                .into_iter()
+                .filter(|line| !before.misplaced.contains(line))
                 .collect(),
         }
     }
@@ -507,6 +557,12 @@ impl Problems {
             report.push(format!(
                 "the templates use texts that are missing:\n{}",
                 self.missing.join("\n")
+            ));
+        }
+        if !self.misplaced.is_empty() {
+            report.push(format!(
+                "the templates' texts do not place their children:\n{}",
+                self.misplaced.join("\n")
             ));
         }
         if report.is_empty() {
@@ -1460,6 +1516,71 @@ fn body_messages(body: &'static [Node], ids: &mut Vec<&'static str>, found: &mut
     }
 }
 
+/// The first of the private-use characters that stand for the children of a message as its text is formatted (#263).
+const PART: u32 = 0xF_0000;
+
+/// A piece of a message's text with its children placed (#263).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Placed<'t> {
+    /// Text, to be escaped.
+    Text(&'t str),
+    /// The child at this index.
+    Part(usize),
+}
+
+/// The arguments that stand for `parts`, the children of a message (#263), in its text: each a private-use character.
+pub(crate) fn part_args(parts: &[MessagePart]) -> Args {
+    let mut args = Args::new();
+    for (index, part) in parts.iter().enumerate() {
+        let mark = u32::try_from(index).ok().and_then(|index| char::from_u32(PART + index));
+        args.set(part.name(), mark.map(String::from).unwrap_or_default());
+    }
+    args
+}
+
+/// `text`, formatted with [`part_args`], cut where it places `parts` (#263); the error says which child it places
+/// never, or twice.
+pub(crate) fn place<'t>(text: &'t str, parts: &[MessagePart]) -> std::result::Result<Vec<Placed<'t>>, String> {
+    let mut placed = Vec::new();
+    let mut seen = vec![0_usize; parts.len()];
+    let mut start = 0;
+    for (at, character) in text.char_indices() {
+        let index = (character as u32)
+            .checked_sub(PART)
+            .and_then(|index| usize::try_from(index).ok())
+            .filter(|index| *index < parts.len());
+        let Some(index) = index else {
+            continue;
+        };
+        if start < at {
+            placed.push(Placed::Text(&text[start..at]));
+        }
+        placed.push(Placed::Part(index));
+        seen[index] += 1;
+        start = at + character.len_utf8();
+    }
+    if start < text.len() {
+        placed.push(Placed::Text(&text[start..]));
+    }
+    for (part, seen) in parts.iter().zip(seen) {
+        let name = part.name();
+        match seen {
+            1 => {}
+            0 => {
+                return Err(format!(
+                    "the text does not place the child `{name}`: it needs `{{ ${name} }}`"
+                ));
+            }
+            _ => {
+                return Err(format!(
+                    "the text places the child `{name}` {seen} times, and a child renders once"
+                ));
+            }
+        }
+    }
+    Ok(placed)
+}
+
 /// What the code of the `#[template]` macro names: not part of the API.
 #[doc(hidden)]
 pub mod __private {
@@ -2093,7 +2214,7 @@ title = La dirección de { -brand }
             .unwrap();
 
         assert_eq!(
-            texts.missing([&ORDER, &NOTHING].into_iter()),
+            texts.missing([&ORDER, &NOTHING].into_iter()).0,
             [
                 "templates/order.html:1:5 uses the text `title`, missing in es; looked for `title` in `order`, \
                  `title` in the application's texts",
@@ -2102,14 +2223,14 @@ title = La dirección de { -brand }
             ],
             "found in the template's bundle after the path or alone, or in the application's; each use once"
         );
-        let none = Texts::default().missing([&ORDER].into_iter());
+        let none = Texts::default().missing([&ORDER].into_iter()).0;
         assert_eq!(none.len(), 3);
         assert_eq!(
             none[1],
             "templates/order.html:2:20 uses the text `intro`, and there are no texts; looked for `form-intro` in \
              `order`, `intro` in `order`, `intro` in the application's texts"
         );
-        assert!(texts.missing([&NOTHING].into_iter()).is_empty());
+        assert!(texts.missing([&NOTHING].into_iter()).0.is_empty());
     }
 
     /// The texts of #244's tests: numbers and dates in four languages.

@@ -186,11 +186,21 @@ pub enum Node {
 }
 
 /// A `<bails:message key="…">` of a template: written as the text `key` of the component whose markup holds it, in the
-/// page's language, escaped (#11). What the template wrote inside it only previews the template.
+/// page's language, escaped (#11). What the template wrote inside it only previews the template, but for its children
+/// with a `bails:id`, or plain elements with an `id` (#263): the nodes after the message in its body are theirs, which
+/// its text places where it writes `{ $name }`.
 #[derive(Debug)]
 pub struct Message {
     key: &'static str,
     location: &'static str,
+    parts: &'static [MessagePart],
+}
+
+/// A child of a [`Message`] (#263): its name, and how many of the nodes after the message are its.
+#[derive(Debug)]
+pub struct MessagePart {
+    name: &'static str,
+    nodes: usize,
 }
 
 /// A `bails:message-…` attribute of a template (#242), `bails:message-placeholder="search-hint"`: the attribute
@@ -451,6 +461,8 @@ impl Markup {
                     texts.push((start.len(), index));
                     start.push_str(text);
                 }
+                // A message's children (#263) go where its text places them.
+                Node::Message(message) if !message.parts().is_empty() => break,
                 Node::Message(_) | Node::MessageAttribute(_) | Node::Nonce => start.push(' '),
                 Node::Child(_) | Node::Enclosure(_) => break,
             }
@@ -754,7 +766,26 @@ impl Message {
     /// The message of the text `key`, a Fluent message or one of its attributes (`email.placeholder`). `location` is
     /// where the element starts: `counter.html:3:5`.
     pub const fn new(key: &'static str, location: &'static str) -> Self {
-        Self { key, location }
+        Self {
+            key,
+            location,
+            parts: &[],
+        }
+    }
+
+    /// The message with the children `parts` (#263), whose nodes follow it in its body, in order.
+    pub const fn with_parts(self, parts: &'static [MessagePart]) -> Self {
+        Self { parts, ..self }
+    }
+
+    /// Its children (#263), whose nodes follow it in its body, in order; empty for a text alone.
+    pub fn parts(&self) -> &'static [MessagePart] {
+        self.parts
+    }
+
+    /// How many nodes after it in its body are its children's (#263).
+    pub fn part_nodes(&self) -> usize {
+        self.parts.iter().map(|part| part.nodes).sum()
     }
 
     /// The key of the text.
@@ -766,6 +797,23 @@ impl Message {
     /// attribute (#242).
     pub fn location(&self) -> &'static str {
         self.location
+    }
+}
+
+impl MessagePart {
+    /// The child `name`, whose nodes are the `nodes` after those of the children before it.
+    pub const fn new(name: &'static str, nodes: usize) -> Self {
+        Self { name, nodes }
+    }
+
+    /// The name its message's text places it by, `{ $name }`.
+    pub fn name(&self) -> &'static str {
+        self.name
+    }
+
+    /// How many nodes are its.
+    pub fn nodes(&self) -> usize {
+        self.nodes
     }
 }
 

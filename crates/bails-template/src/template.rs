@@ -128,6 +128,8 @@ pub enum Piece {
         line: usize,
         /// The column it starts at.
         column: usize,
+        /// The children it holds (#263), each written where its text names it; empty for a text alone.
+        parts: Vec<MessagePart>,
     },
     /// A `bails:message-…` attribute of a plain element (#242), in its start tag, after the attributes it writes as
     /// they are: the attribute, whose value is a text of the component whose markup holds the element.
@@ -136,6 +138,16 @@ pub enum Piece {
     Child,
     /// The answer's nonce, in the start tag of a plain `<script>` or `<style>` (#183).
     Nonce,
+}
+
+/// A child of a `<bails:message>` (#263): an element with a `bails:id`, or plain markup with an `id`, which the text
+/// places where it writes `{ $name }`. Its ids belong to the level around the message.
+#[derive(Debug)]
+pub struct MessagePart {
+    /// The name the text places it by: its `bails:id`, or its `id`.
+    pub name: String,
+    /// The child, as any markup at the message's level.
+    pub body: Vec<Piece>,
 }
 
 /// The element of a slot, with its attributes ready to be written between double quotes.
@@ -229,7 +241,12 @@ fn add_slots<'p>(body: &'p [Piece], found: &mut Vec<&'p Slot>) {
         match piece {
             Piece::Slot(slot) => found.push(slot),
             Piece::Enclosure(enclosure) => add_slots(&enclosure.body, found),
-            Piece::Text(_) | Piece::Message { .. } | Piece::MessageAttribute(_) | Piece::Child | Piece::Nonce => {}
+            Piece::Message { parts, .. } => {
+                for part in parts {
+                    add_slots(&part.body, found);
+                }
+            }
+            Piece::Text(_) | Piece::MessageAttribute(_) | Piece::Child | Piece::Nonce => {}
         }
     }
 }
@@ -802,7 +819,7 @@ impl Reader<'_> {
         siblings: &mut Vec<(String, usize)>,
     ) -> Result<(), Error> {
         if element.is(MESSAGE) {
-            return self.message(element, out);
+            return self.message(element, out, Some(siblings));
         }
         if element.is(HEAD) || element.is(FRAGMENT) {
             // Read apart: a head adds to the page's head, and a fragment is rendered where the code puts it, not here.
@@ -962,9 +979,16 @@ impl Reader<'_> {
         Ok(())
     }
 
-    /// Reads a `<bails:message key="…">`: it takes only `key`, the key of a text, and what it holds only previews the
-    /// template, so it holds no `bails:` markup.
-    fn message(&mut self, element: &Element, out: &mut Vec<Piece>) -> Result<(), Error> {
+    /// Reads a `<bails:message key="…">`: it takes only `key`, the key of a text. Its children with a `bails:id`, or
+    /// plain elements with an `id`, are placed where the text names them (#263), their ids at the level of `siblings`
+    /// (`None` in a `<bails:head>`, which holds none); the rest of what it holds only previews the template, so it
+    /// holds no other `bails:` markup.
+    fn message(
+        &mut self,
+        element: &Element,
+        out: &mut Vec<Piece>,
+        mut siblings: Option<&mut Vec<(String, usize)>>,
+    ) -> Result<(), Error> {
         let mut key = None;
         for attribute in &element.attributes {
             if !attribute.name.eq_ignore_ascii_case("key") {
@@ -985,13 +1009,39 @@ impl Reader<'_> {
                 message: "<bails:message> needs the `key` of its text".into(),
             });
         };
-        if let Some(offset) = bails_markup(&element.children) {
-            return Err(Error {
-                offset,
-                message: "a <bails:message> is replaced by its text: what it holds only previews the template, and \
-                          cannot be a bails:id or a <bails:…> element"
-                    .into(),
-            });
+        let mut parts: Vec<MessagePart> = Vec::new();
+        for child in &element.children {
+            let Node::Element(child) = child else {
+                continue;
+            };
+            let Some((name, offset)) = part_name(child)? else {
+                if let Some(offset) = element_bails_markup(child) {
+                    return Err(Error {
+                        offset,
+                        message: "a <bails:message> is replaced by its text: what it holds only previews the \
+                                  template, but for its children with a bails:id or an id, which its text places; \
+                                  this one cannot be a <bails:…> element nor hold one"
+                            .into(),
+                    });
+                }
+                continue;
+            };
+            let Some(siblings) = siblings.as_deref_mut() else {
+                return Err(Error {
+                    offset,
+                    message: "a <bails:message> in a <bails:head> holds no children its text places".into(),
+                });
+            };
+            if parts.iter().any(|part| part.name == name) {
+                return Err(Error {
+                    offset,
+                    message: format!("a <bails:message> holds `{name}` twice: its text places each child once"),
+                });
+            }
+            let mut body = Vec::new();
+            let read = self.around(child, |reader| reader.element(child, &mut body, siblings));
+            read?;
+            parts.push(MessagePart { name, body });
         }
         let (line, column) = html::line_column(self.source, element.start);
         out.push(Piece::Message {
@@ -999,6 +1049,7 @@ impl Reader<'_> {
             label: self.label.clone(),
             line,
             column,
+            parts,
         });
         Ok(())
     }
@@ -1404,7 +1455,7 @@ impl Reader<'_> {
     /// Reads an element of a `<bails:head>`, which holds plain HTML and `<bails:message>`s.
     fn head_markup(&mut self, element: &Element, out: &mut Vec<Piece>) -> Result<(), Error> {
         if element.is(MESSAGE) {
-            return self.message(element, out);
+            return self.message(element, out, None);
         }
         let not_plain = |offset, what: &str| Error {
             offset,
@@ -1611,14 +1662,56 @@ fn attributes(element: &Element) -> Vec<(String, Option<String>)> {
 fn bails_markup(nodes: &[Node]) -> Option<usize> {
     nodes.iter().find_map(|node| match node {
         Node::Text { .. } => None,
-        Node::Element(element) if is_bails(&element.name) => Some(element.start),
-        Node::Element(element) => element
+        Node::Element(element) => element_bails_markup(element),
+    })
+}
+
+/// Where `element`, or what it holds, has `bails:` markup.
+fn element_bails_markup(element: &Element) -> Option<usize> {
+    if is_bails(&element.name) {
+        return Some(element.start);
+    }
+    element
+        .attributes
+        .iter()
+        .find(|attribute| is_bails(&attribute.name))
+        .map(|attribute| attribute.offset)
+        .or_else(|| bails_markup(&element.children))
+}
+
+/// The name a child of a `<bails:message>` is placed by (#263), and the offset of the attribute that gives it: its
+/// `bails:id`, or for a plain element, its `id`; `None` for a child that only previews the template.
+fn part_name(element: &Element) -> Result<Option<(String, usize)>, Error> {
+    if is_bails(&element.name) && !element.is(CONTAINER) {
+        return Ok(None);
+    }
+    let find = |name: &str| {
+        element
             .attributes
             .iter()
-            .find(|attribute| is_bails(&attribute.name))
-            .map(|attribute| attribute.offset)
-            .or_else(|| bails_markup(&element.children)),
-    })
+            .find(|attribute| attribute.name.eq_ignore_ascii_case(name))
+    };
+    if let Some(attribute) = find(ID) {
+        // Reading the element checks the bails:id.
+        return Ok(Some((attribute.value.clone().unwrap_or_default(), attribute.offset)));
+    }
+    if element.is(CONTAINER) {
+        return Ok(None);
+    }
+    let Some(attribute) = find("id") else {
+        return Ok(None);
+    };
+    let value = attribute.value.as_deref().unwrap_or("");
+    if !is_valid_id(value) {
+        return Err(Error {
+            offset: attribute.offset,
+            message: format!(
+                "the id `{value}` of a child of a <bails:message> names it in its text, `{{ $name }}`: it must start \
+                 with a letter and hold only ASCII letters, digits, `_` and `-`"
+            ),
+        });
+    }
+    Ok(Some((value.to_owned(), attribute.offset)))
 }
 
 fn push_text(out: &mut Vec<Piece>, text: &str) {
@@ -1744,7 +1837,19 @@ mod tests {
             .map(|piece| match piece {
                 Piece::Text(text) => text.clone(),
                 Piece::Slot(slot) => format!("[{}]", slot.id),
-                Piece::Message { key, line, column, .. } => format!("{{{key} at {line}:{column}}}"),
+                Piece::Message {
+                    key,
+                    line,
+                    column,
+                    parts,
+                    ..
+                } => {
+                    let parts: Vec<String> = parts
+                        .iter()
+                        .map(|part| format!(" ${}={}", part.name, pieces(&part.body).join("|")))
+                        .collect();
+                    format!("{{{key} at {line}:{column}{}}}", parts.concat())
+                }
                 Piece::MessageAttribute(attribute) => message_attribute(attribute),
                 Piece::Child => "<child>".to_owned(),
                 Piece::Nonce => "{nonce}".to_owned(),
@@ -1962,15 +2067,62 @@ mod tests {
             "<bails:message> takes only `key`, not `class`"
         );
         for holding in [
-            r#"<bails:message key="a">Hi <b bails:id="name"></b></bails:message>"#,
+            r#"<bails:message key="a">Hi <b bails:enclosure="name"></b></bails:message>"#,
             r#"<bails:message key="a"><p><bails:message key="b"/></p></bails:message>"#,
-            r#"<bails:message key="a"><bails:container bails:id="c"></bails:container></bails:message>"#,
+            r#"<bails:message key="a"><bails:container></bails:container></bails:message>"#,
         ] {
             assert!(
                 refused(holding).starts_with("a <bails:message> is replaced by its text"),
                 "{holding}"
             );
         }
+    }
+
+    #[test]
+    fn a_message_holds_the_children_its_text_places() {
+        let template = read(
+            "<p bails:id=\"p\"><bails:message key=\"see\">Also <a bails:id=\"link\">x</a>, \
+             <i>preview</i> <a id=\"docs\" href=\"/d\"><bails:message key=\"d\"/></a> \
+             <bails:container bails:id=\"c\"><b bails:id=\"in\"></b></bails:container></bails:message>\
+             <b bails:id=\"after\"></b></p>",
+        )
+        .unwrap();
+
+        let p = template.children().next().unwrap();
+        assert_eq!(
+            texts_and_ids(p),
+            [
+                "{see at 1:17 $link=[link] $docs=<a id=\"docs\" href=\"/d\">|{d at 1:111}|</a> $c=[c]}",
+                "[after]"
+            ]
+        );
+        // Its children are components of the message's parent.
+        let ids: Vec<&str> = p.children().map(|slot| slot.id.as_str()).collect();
+        assert_eq!(ids, ["link", "c", "after"]);
+        assert!(template.has_messages());
+    }
+
+    #[test]
+    fn bad_message_children_are_refused() {
+        assert_eq!(
+            refused(r#"<bails:message key="a"><b bails:id="x"></b><i id="x"></i></bails:message>"#),
+            "a <bails:message> holds `x` twice: its text places each child once"
+        );
+        assert_eq!(
+            refused(r#"<b bails:id="x"></b><bails:message key="a"><i bails:id="x"></i></bails:message>"#)
+                .split(';')
+                .next()
+                .unwrap(),
+            "bails:id `x` appears twice at the same level"
+        );
+        assert!(
+            refused(r#"<bails:message key="a"><i id="no good"></i></bails:message>"#)
+                .starts_with("the id `no good` of a child of a <bails:message> names it in its text"),
+        );
+        assert_eq!(
+            refused(r#"<head><bails:head><bails:message key="a"><i id="x"></i></bails:message></bails:head></head>"#),
+            "a <bails:message> in a <bails:head> holds no children its text places"
+        );
     }
 
     #[test]
@@ -2140,8 +2292,9 @@ mod tests {
             ),
             (
                 r#"<bails:message key="k"><b bails:message-title="t"></b></bails:message>"#,
-                "a <bails:message> is replaced by its text: what it holds only previews the template, and cannot be \
-                 a bails:id or a <bails:…> element",
+                "a <bails:message> is replaced by its text: what it holds only previews the template, but for its \
+                 children with a bails:id or an id, which its text places; this one cannot be a <bails:…> element nor \
+                 hold one",
             ),
             (
                 r#"<html><bails:head><meta name="x" bails:message-title="t"></bails:head></html>"#,

@@ -74,7 +74,12 @@ fn add(body: &[Piece], around: &mut Vec<Vec<String>>, found: &mut Vec<Shape>) {
                 add(&enclosure.body, around, found);
                 around.pop();
             }
-            Piece::Text(_) | Piece::Message { .. } | Piece::MessageAttribute(_) | Piece::Child | Piece::Nonce => {}
+            Piece::Message { parts, .. } => {
+                for part in parts {
+                    add(&part.body, around, found);
+                }
+            }
+            Piece::Text(_) | Piece::MessageAttribute(_) | Piece::Child | Piece::Nonce => {}
         }
     }
 }

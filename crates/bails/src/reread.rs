@@ -44,7 +44,7 @@ use bails_template::shape::{self, Shape, ShapeKind};
 use bails_template::template::{AssetKind, Comments, HeadPiece, Kind, Piece, Settings, Slot, Whitespace};
 
 use crate::markup::{
-    Attribute, Element, ElementKind, Enclosure, HeadPart, Message, MessageAttribute, Node, TemplateInfo,
+    Attribute, Element, ElementKind, Enclosure, HeadPart, Message, MessageAttribute, MessagePart, Node, TemplateInfo,
 };
 use crate::{Error, ErrorKind, Markup, Mode, Result};
 
@@ -541,29 +541,52 @@ impl Builder {
 
     /// The nodes of `body`; adds the markups of its ids, those inside its enclosures too, to `ids`.
     fn nodes(&mut self, body: &[Piece], ids: &mut Vec<&'static Markup>) -> Vec<Node> {
-        body.iter()
-            .filter_map(|piece| match piece {
-                Piece::Text(text) => Some(Node::Text(leak_str(text))),
-                Piece::Slot(child) => {
-                    let child = self.markup(child);
-                    ids.push(child);
-                    Some(Node::Child(child))
+        let mut nodes = Vec::new();
+        for piece in body {
+            if let Piece::Message {
+                key,
+                label,
+                line,
+                column,
+                parts,
+            } = piece
+            {
+                // A message with children (#263): its node, then the nodes of each child, which it places.
+                let mut message = Message::new(leak_str(key), leak_str(&format!("{label}:{line}:{column}")));
+                let mut after = Vec::new();
+                if !parts.is_empty() {
+                    let mut made = Vec::with_capacity(parts.len());
+                    for part in parts {
+                        let part_nodes = self.nodes(&part.body, ids);
+                        made.push(MessagePart::new(leak_str(&part.name), part_nodes.len()));
+                        after.extend(part_nodes);
+                    }
+                    message = message.with_parts(leak_slice(made));
                 }
-                Piece::Enclosure(enclosure) => Some(Node::Enclosure(self.enclosure(enclosure, ids))),
-                Piece::Message {
-                    key,
-                    label,
-                    line,
-                    column,
-                } => Some(Node::Message(Message::new(
-                    leak_str(key),
-                    leak_str(&format!("{label}:{line}:{column}")),
-                ))),
-                Piece::MessageAttribute(attribute) => Some(Node::MessageAttribute(message_attribute(attribute))),
-                Piece::Child => None,
-                Piece::Nonce => Some(Node::Nonce),
-            })
-            .collect()
+                nodes.push(Node::Message(message));
+                nodes.extend(after);
+                continue;
+            }
+            nodes.extend(self.node(piece, ids));
+        }
+        nodes
+    }
+
+    /// The node of `piece`, but a message; adds the markup of its id to `ids`.
+    fn node(&mut self, piece: &Piece, ids: &mut Vec<&'static Markup>) -> Option<Node> {
+        match piece {
+            Piece::Text(text) => Some(Node::Text(leak_str(text))),
+            Piece::Slot(child) => {
+                let child = self.markup(child);
+                ids.push(child);
+                Some(Node::Child(child))
+            }
+            Piece::Enclosure(enclosure) => Some(Node::Enclosure(self.enclosure(enclosure, ids))),
+            Piece::Message { .. } => None,
+            Piece::MessageAttribute(attribute) => Some(Node::MessageAttribute(message_attribute(attribute))),
+            Piece::Child => None,
+            Piece::Nonce => Some(Node::Nonce),
+        }
     }
 
     /// The markup of `slot` and of what it holds.
@@ -674,6 +697,7 @@ fn plain_head(piece: &HeadPiece) -> HeadPart {
                         label,
                         line,
                         column,
+                        ..
                     } => Some(Node::Message(Message::new(
                         leak_str(key),
                         leak_str(&format!("{label}:{line}:{column}")),

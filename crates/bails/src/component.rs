@@ -32,7 +32,7 @@ use crate::html::{escape, escape_owned};
 use crate::html_attributes::{self, HtmlAttributes};
 use crate::lifecycle::{ComponentInfo, ComponentListener, ComponentTag, Named, tell_components};
 pub use crate::markup::Markup;
-use crate::markup::{Element, ElementKind, Enclosure, HeadPart, MessageAttribute, Node, StaticElement};
+use crate::markup::{Element, ElementKind, Enclosure, HeadPart, Message, MessageAttribute, Node, StaticElement};
 use crate::push::Topic;
 use crate::text::Scope;
 use crate::{
@@ -2080,7 +2080,9 @@ impl<'r> RenderContext<'r> {
     }
 
     fn render_nodes<S>(&mut self, body: &[Node], children: &dyn Children<S>, state: &S) -> Result<()> {
-        for node in body {
+        let mut index = 0;
+        while let Some(node) = body.get(index) {
+            index += 1;
             match node {
                 Node::Text(text) => self.out.markup(text),
                 Node::Nonce => Self::write_nonce(&mut self.out, self.nonce),
@@ -2092,6 +2094,11 @@ impl<'r> RenderContext<'r> {
                         )
                     })?;
                     self.render_child(child.id(), component, child, state)?;
+                }
+                Node::Message(message) if !message.parts().is_empty() => {
+                    let end = (index + message.part_nodes()).min(body.len());
+                    self.render_placed(message, &body[index..end], children, state)?;
+                    index = end;
                 }
                 Node::Message(message) => {
                     let text = self.text(message.key()).map_err(|error| {
@@ -2105,6 +2112,43 @@ impl<'r> RenderContext<'r> {
                 }
                 Node::Enclosure(enclosure) => {
                     self.render_enclosure(enclosure, children, state, None)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Renders `message`, whose children (#263) are the nodes `parts`: its text, escaped, with each child rendered
+    /// where the text places it; an error that says where the template wrote it when the text places a child never,
+    /// twice, or names one it does not hold.
+    fn render_placed<S>(
+        &mut self,
+        message: &Message,
+        parts: &[Node],
+        children: &dyn Children<S>,
+        state: &S,
+    ) -> Result<()> {
+        let at = |error: String| Error::new(ErrorKind::Internal, format!("at {}: {error}", message.location()));
+        let text = self
+            .text_with(message.key(), &crate::text::part_args(message.parts()))
+            .map_err(|error| Error::new(error.kind(), format!("at {}: {}", message.location(), error.message())))?;
+        let placed = crate::text::place(&text, message.parts())
+            .map_err(|problem| at(format!("the text `{}`: {problem}", message.key())))?;
+        let mut starts = Vec::with_capacity(message.parts().len());
+        let mut start = 0;
+        for part in message.parts() {
+            starts.push(start);
+            start += part.nodes();
+        }
+        for piece in placed {
+            match piece {
+                crate::text::Placed::Text(text) => self.out.text(text),
+                crate::text::Placed::Part(index) => {
+                    let start = starts[index];
+                    let nodes = parts
+                        .get(start..start + message.parts()[index].nodes())
+                        .ok_or_else(|| at("the nodes of its children are cut short".into()))?;
+                    self.render_nodes(nodes, children, state)?;
                 }
             }
         }
