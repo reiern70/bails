@@ -85,13 +85,57 @@ async fn team() -> Tester {
     tester
 }
 
-/// The notifications the answer, or the page loaded, shows by its calls.
+/// The notifications the server writes in the stack of the render (#278): those of the Ajax answer's update of the
+/// notifications, or of the page.
 fn shown(tester: &Tester) -> Vec<String> {
-    tester
-        .calls()
-        .into_iter()
-        .filter(|call| call.name == "antilia.notifications.show")
-        .map(|call| call.args[0].to_string())
+    // The stack of the render, in the Ajax answer's update of it, or in the page.
+    let incoming = "bails:path=\"notifications:dismiss:incoming\"";
+    let html = match tester
+        .ajax_answer()
+        .filter(|answer| answer.redirect.is_none() && !answer.reload)
+    {
+        Some(answer) => answer
+            .updates
+            .iter()
+            .find_map(|update| update.html.split_once(incoming).map(|(_, rest)| rest.to_owned()))
+            .unwrap_or_default(),
+        None => tester
+            .element("notifications:dismiss:incoming")
+            .map(|element| element.html().to_owned())
+            .unwrap_or_default(),
+    };
+    let html = html.split("<template").next().unwrap_or_default();
+    let between = |text: &str, start: &str, end: &str| {
+        text.split_once(start)
+            .and_then(|(_, rest)| rest.split_once(end))
+            .map_or(String::new(), |(inside, _)| inside.to_owned())
+    };
+    html.split("<div class=\"antilia-notification ")
+        .skip(1)
+        .map(|notification| {
+            let kind = between(notification, "data-type=\"", "\"");
+            let body = between(notification, "class=\"antilia-notification-body\">", "</div>");
+            {
+                let title = between(notification, "class=\"antilia-notification-title\"", "</span>");
+                let title = title.split_once('>').map_or("", |(_, title)| title);
+                let timeout = between(notification, "data-timeout=\"", "\"");
+                let position = between(notification, "data-position=\"", "\"");
+                let body = body
+                    .replace("&lt;", "<")
+                    .replace("&gt;", ">")
+                    .replace("&quot;", "\"")
+                    .replace("&#39;", "'")
+                    .replace("&amp;", "&");
+                serde_json::json!({
+                    "type": kind,
+                    "title": title,
+                    "body": body,
+                    "timeout": timeout.parse::<u64>().ok(),
+                    "position": position,
+                })
+                .to_string()
+            }
+        })
         .collect()
 }
 
@@ -701,7 +745,7 @@ async fn a_note_of_the_page_s_own_in_its_markup_is_written_by_the_server_and_clo
         .check("markup", true)
         .submit_with("show")
         .await;
-    assert!(shown(&tester).is_empty());
+    assert_eq!(shown(&tester).len(), 1, "the server writes it");
     let html = notifications(&tester);
     assert!(
         html.contains(
@@ -6081,7 +6125,7 @@ async fn the_settings_are_checked_and_saved_as_the_user_leaves_them_once_well_fo
     );
     tester.fire_with(JSON_EDITOR, "code-save", &[("ranges", "0:0")]).await;
     tester.assert_text(JSON_STATUS, "settings.json is not saved: its JSON has an error.");
-    let told = serde_json::to_string(&tester.calls()).expect("the calls are JSON");
+    let told = shown(&tester).join(",");
     assert!(
         told.contains(r#""type":"error""#)
             && told.contains("settings.json is not saved. Line 1, column 12: a value was expected, not '}'."),

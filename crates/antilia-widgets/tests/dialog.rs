@@ -168,15 +168,38 @@ fn start_tag(tester: &Tester, path: &str) -> String {
     html[..=html.find('>').expect("a start tag")].to_owned()
 }
 
-/// The notifications the calls of the answer or of the page show.
+/// The notifications the server writes in the stack of the render (#278): those of the Ajax answer's update of the
+/// notifications, or of the page; their kinds and texts.
 fn shown(tester: &Tester) -> Vec<Value> {
-    tester
-        .calls()
-        .into_iter()
-        .map(|call| {
-            assert_eq!(call.name, "antilia.notifications.show");
-            assert_eq!(call.args.len(), 1);
-            call.args[0].clone()
+    // The stack of the render, in the Ajax answer's update of it, or in the page.
+    let incoming = "bails:path=\"notifications:dismiss:incoming\"";
+    let html = match tester
+        .ajax_answer()
+        .filter(|answer| answer.redirect.is_none() && !answer.reload)
+    {
+        Some(answer) => answer
+            .updates
+            .iter()
+            .find_map(|update| update.html.split_once(incoming).map(|(_, rest)| rest.to_owned()))
+            .unwrap_or_default(),
+        None => tester
+            .element("notifications:dismiss:incoming")
+            .map(|element| element.html().to_owned())
+            .unwrap_or_default(),
+    };
+    let html = html.split("<template").next().unwrap_or_default();
+    let between = |text: &str, start: &str, end: &str| {
+        text.split_once(start)
+            .and_then(|(_, rest)| rest.split_once(end))
+            .map_or(String::new(), |(inside, _)| inside.to_owned())
+    };
+    html.split("<div class=\"antilia-notification ")
+        .skip(1)
+        .map(|notification| {
+            json!({
+                "type": between(notification, "data-type=\"", "\""),
+                "body": between(notification, "class=\"antilia-notification-body\">", "</div>"),
+            })
         })
         .collect()
 }

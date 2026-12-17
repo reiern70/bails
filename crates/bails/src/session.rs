@@ -873,13 +873,29 @@ impl<S: SessionData> AnyData for S {
 /// - 3: the destination remembered for the browser to go on to (#270), besides.
 /// - 4: the style of the session's pages (#245), besides.
 /// - 5: how the server slows the session down (#419), besides.
+/// - 6: the messages and values kept for the next page the browser shows (#278), besides; a format before it keeps
+///   none.
 ///
 /// A release that brings a new format is deployed in two steps on several servers (see
 /// [rolling deploys](self#rolling-deploys)): with [`AppBuilder::session_format`](crate::AppBuilder::session_format)
 /// pinned to 2 until every server runs the version that reads 3, then without the pin. While it is pinned to 2, no
 /// destination is remembered: [`EventContext::intercept`](crate::EventContext::intercept) and its kin send the browser
 /// to their page, and the page it was going to is forgotten.
-pub const SESSION_FORMAT: u8 = 5;
+pub const SESSION_FORMAT: u8 = 6;
+
+/// The most messages and values a session keeps for the next page the browser shows (#278).
+pub(crate) const NEXT_PAGE_VALUES: usize = 64;
+
+/// A message or value kept under its key for the next page the browser shows (#278).
+#[derive(Debug)]
+struct NextValue {
+    key: String,
+    value: serde_json::Value,
+    /// Whether the session's record kept it when the request came, so a logout drops it.
+    found: bool,
+    /// Whether a page of the request showed it, so it is not kept past it.
+    shown: bool,
+}
 
 /// A session as its store keeps it: its fields, each with the format it came in, are written and read by
 /// [`encode`](Self::encode) and [`decode`](Self::decode), in the order they came.
@@ -907,6 +923,8 @@ struct Record {
     style: Option<String>,
     /// How the server slows the session down (#419); `None` when nothing does.
     slowdown: Option<crate::slowdown::Slowdown>,
+    /// The messages and values kept for the next page the browser shows (#278), as JSON; `None` when there are none.
+    next: Option<String>,
 }
 
 impl Record {
@@ -928,6 +946,7 @@ impl Record {
         fields.write(3, &self.destination)?;
         fields.write(4, &self.style)?;
         fields.write(5, &self.slowdown)?;
+        fields.write(6, &self.next)?;
         Ok(Bytes::from(fields.bytes))
     }
 
@@ -960,6 +979,7 @@ impl Record {
             destination: fields.read(3)?,
             style: fields.read(4)?,
             slowdown: fields.read(5)?,
+            next: fields.read(6)?,
         })
     }
 }
@@ -1056,6 +1076,8 @@ pub(crate) struct RequestSession {
     found_ended: Option<(SessionId, SessionEnd)>,
     /// The calls kept for the next page the browser shows (#63).
     calls: Vec<Call>,
+    /// The messages and values kept for the next page the browser shows (#278), oldest first.
+    next: Vec<NextValue>,
     /// The download tickets the session spent (#179), with when each expires.
     spent: Vec<(u64, [u8; 16])>,
     /// Whether the request spent a ticket, which the session keeps whatever its answer.
@@ -1097,6 +1119,7 @@ impl RequestSession {
             logged_out: false,
             found_ended: None,
             calls: Vec::new(),
+            next: Vec::new(),
             spent: Vec::new(),
             spends: false,
             client: None,
@@ -1201,6 +1224,8 @@ impl RequestSession {
         self.style = None;
         self.slowdown = crate::slowdown::Slowdown::default();
         self.calls.clear();
+        // What this request kept for the next page stays, as its calls do (#278): the page after a logout shows it.
+        self.next.retain(|value| !value.found);
         self.client = None;
         self.destination = None;
         self.remembers = false;
@@ -1230,6 +1255,48 @@ impl RequestSession {
     /// The calls kept for the next page the browser shows, which this answer makes: none are kept any longer.
     pub(crate) fn take_calls(&mut self) -> Vec<Call> {
         std::mem::take(&mut self.calls)
+    }
+
+    /// Keeps `value` under `key` for the next page the browser shows, after those kept already (#278); past
+    /// [`NEXT_PAGE_VALUES`], the oldest go.
+    pub(crate) fn keep_for_next_page(&mut self, key: String, value: serde_json::Value) {
+        self.next.push(NextValue {
+            key,
+            value,
+            found: false,
+            shown: false,
+        });
+        let over = self.next.len().saturating_sub(NEXT_PAGE_VALUES);
+        if over > 0 {
+            tracing::debug!(
+                dropped = over,
+                "too many values are kept for the next page, so the oldest go"
+            );
+            self.next.drain(..over);
+        }
+    }
+
+    /// The values kept under `key` for the next page the browser shows (#278), oldest first, which this request shows:
+    /// they are not kept past it.
+    pub(crate) fn show_next_page(&mut self, key: &str) -> Vec<serde_json::Value> {
+        self.next
+            .iter_mut()
+            .filter(|value| value.key == key)
+            .map(|value| {
+                value.shown = true;
+                value.value.clone()
+            })
+            .collect()
+    }
+
+    /// The values kept under `key` for the next page the browser shows (#278), oldest first, those this request showed
+    /// already as well; they stay kept.
+    pub(crate) fn peek_next_page(&self, key: &str) -> Vec<serde_json::Value> {
+        self.next
+            .iter()
+            .filter(|value| value.key == key)
+            .map(|value| value.value.clone())
+            .collect()
     }
 
     /// Remembers `destination` as where the browser goes on to (#270), in place of the one remembered before, the
@@ -1683,6 +1750,19 @@ impl Sessions {
             .as_deref()
             .and_then(|calls| serde_json::from_str(calls).ok())
             .unwrap_or_default();
+        session.next = record
+            .next
+            .as_deref()
+            .and_then(|next| serde_json::from_str::<Vec<(String, serde_json::Value)>>(next).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(key, value)| NextValue {
+                key,
+                value,
+                found: true,
+                shown: false,
+            })
+            .collect();
         session.spent.clone_from(&record.spent);
         session.client.clone_from(&record.client);
         session.destination.clone_from(&record.destination);
@@ -1761,7 +1841,7 @@ impl Sessions {
             return Ok(closing);
         }
         let stored = session.stored.as_ref();
-        let (data, language, style, slowdown, calls, client, destination) = if kept {
+        let (data, language, style, slowdown, calls, next, client, destination) = if kept {
             let data = match &session.data {
                 Some(data) => data.kept()?,
                 None => stored.and_then(|record| record.data.clone()),
@@ -1777,12 +1857,28 @@ impl Sessions {
                         .map_err(|error| Error::internal("cannot encode the session's calls", error))?,
                 )
             };
+            // What a page of the request showed is gone (#278).
+            let next: Vec<(&str, &serde_json::Value)> = session
+                .next
+                .iter()
+                .filter(|value| !value.shown)
+                .map(|value| (value.key.as_str(), &value.value))
+                .collect();
+            let next = if next.is_empty() {
+                None
+            } else {
+                Some(
+                    serde_json::to_string(&next)
+                        .map_err(|error| Error::internal("cannot encode the session's next page", error))?,
+                )
+            };
             (
                 data,
                 language,
                 style,
                 slowdown,
                 calls,
+                next,
                 session.client.clone(),
                 session.destination.clone(),
             )
@@ -1799,6 +1895,7 @@ impl Sessions {
                 stored.and_then(|record| record.style.clone()),
                 stored.and_then(|record| record.slowdown),
                 stored.and_then(|record| record.calls.clone()),
+                stored.and_then(|record| record.next.clone()),
                 stored.and_then(|record| record.client.clone()),
                 destination,
             )
@@ -1809,6 +1906,8 @@ impl Sessions {
         let style = style.filter(|_| self.format >= 4);
         // Nor before 5 a slowdown (#419).
         let slowdown = slowdown.filter(|_| self.format >= 5);
+        // Nor before 6 what is kept for the next page (#278).
+        let next = next.filter(|_| self.format >= 6);
         let spent: Vec<(u64, [u8; 16])> = session
             .spent
             .iter()
@@ -1823,6 +1922,7 @@ impl Sessions {
             && style.is_none()
             && slowdown.is_none()
             && calls.is_none()
+            && next.is_none()
             && spent.is_empty()
             && client.is_none()
             && destination.is_none();
@@ -1842,6 +1942,7 @@ impl Sessions {
                 slowdown,
                 data,
                 calls,
+                next,
                 spent,
                 client,
                 destination,
@@ -1852,6 +1953,7 @@ impl Sessions {
                     || kept.style.as_ref().filter(|_| self.format >= 4) != record.style.as_ref()
                     || kept.slowdown.filter(|_| self.format >= 5) != record.slowdown
                     || kept.calls != record.calls
+                    || kept.next.as_ref().filter(|_| self.format >= 6) != record.next.as_ref()
                     || kept.spent != record.spent
                     || kept.client != record.client
                     // A format before 3 writes no destination, whatever the record kept.
@@ -2294,6 +2396,7 @@ mod tests {
             destination: None,
             style: None,
             slowdown: None,
+            next: None,
         };
         let mut session = brought(sessions.ty, true);
         session.language = Language::parse("es");
@@ -2327,6 +2430,7 @@ mod tests {
             destination: None,
             style: None,
             slowdown: None,
+            next: None,
         };
 
         assert!(!sessions.expired(&record(now - 1000, now - 1000), now));
@@ -2379,6 +2483,7 @@ mod tests {
             destination: None,
             style: None,
             slowdown: None,
+            next: None,
         });
         assert!(matches!(
             sessions.closing_at(&session, false, 1_000).unwrap().write,
@@ -2426,6 +2531,7 @@ mod tests {
             destination: destination.map(str::to_owned),
             style: None,
             slowdown: None,
+            next: None,
         }
     }
 
@@ -2631,6 +2737,7 @@ mod tests {
             destination: None,
             style: None,
             slowdown: None,
+            next: None,
         };
         let (expired, unreadable) = (SessionId::generate(), SessionId::generate());
         store
@@ -2674,6 +2781,7 @@ mod tests {
             destination: None,
             style: None,
             slowdown: None,
+            next: None,
         };
         store
             .save(&kept, record.encode(SESSION_FORMAT).unwrap(), HOUR)
@@ -2746,6 +2854,8 @@ mod tests {
                 delay: crate::slowdown::AnswerDelay::Second,
                 upload: crate::slowdown::UploadSpeed::Slow,
             }),
+            next: (format >= 6)
+                .then(|| r#"[["bails-messages",{"path":"","level":"Success","text":"Saved."}]]"#.to_owned()),
         }
     }
 

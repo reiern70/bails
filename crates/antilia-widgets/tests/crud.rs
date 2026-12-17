@@ -494,17 +494,24 @@ fn link_of(tester: &Tester, panel: &str, action: &str, key: Option<&str>) -> Str
         .unwrap_or_else(|| panic!("no link {action} of the row {key:?}"))
 }
 
-/// The texts of the notifications the last answer, or the page, shows, with their kinds.
+/// The texts of the notifications the page's notifications show in their render, with their kinds (#278).
 fn notified(tester: &Tester) -> Vec<(String, String)> {
-    tester
-        .calls()
-        .into_iter()
-        .filter(|call| call.name == "antilia.notifications.show")
-        .map(|call| {
-            let notification = &call.args[0];
+    let Some(stack) = tester.element("notifications:dismiss:incoming") else {
+        return Vec::new();
+    };
+    let html = stack.html().to_owned();
+    let html = html.split("<template").next().unwrap_or_default();
+    let between = |text: &str, start: &str, end: &str| {
+        text.split_once(start)
+            .and_then(|(_, rest)| rest.split_once(end))
+            .map_or(String::new(), |(inside, _)| inside.to_owned())
+    };
+    html.split("<div class=\"antilia-notification ")
+        .skip(1)
+        .map(|notification| {
             (
-                notification["type"].as_str().unwrap_or_default().to_owned(),
-                notification["body"].as_str().unwrap_or_default().to_owned(),
+                between(notification, "data-type=\"", "\""),
+                between(notification, "class=\"antilia-notification-body\">", "</div>"),
             )
         })
         .collect()

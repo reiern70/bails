@@ -313,13 +313,15 @@ async fn the_close_button_and_escape_close_a_notification_and_the_focus_moves_on
     let first = tab
         .eval::<Vec<String>>(&format!("{SHOWN}.map((shown) => shown.id)"))
         .await;
-    assert_eq!(
-        first,
-        [
-            "bails-page:notifications~3",
-            "bails-page:notifications~2",
-            "bails-page:notifications~1"
-        ]
+    // The server writes them (#278), each with an id of its own.
+    assert_eq!(first.len(), 3, "{first:?}");
+    assert!(
+        first.iter().all(|id| id.starts_with("bails-page:notifications~")),
+        "{first:?}"
+    );
+    assert!(
+        first[0] != first[1] && first[1] != first[2] && first[0] != first[2],
+        "{first:?}"
     );
     assert_eq!(
         tab.eval::<String>(&format!(
@@ -331,21 +333,18 @@ async fn the_close_button_and_escape_close_a_notification_and_the_focus_moves_on
     );
 
     // Its button closes one.
-    tab.click(&close_of("bails-page:notifications~2")).await;
+    tab.click(&close_of(&first[1])).await;
     showing(&tab, &["Notice 3.", "Notice 1."]).await;
 
     // Escape closes the one the focus is in, and the focus goes to the next; then out of the last.
-    tab.run(&format!(
-        "document.querySelector({:?}).focus()",
-        close_of("bails-page:notifications~3")
-    ))
-    .await;
+    tab.run(&format!("document.querySelector({:?}).focus()", close_of(&first[0])))
+        .await;
     tab.press("Escape").await;
     showing(&tab, &["Notice 1."]).await;
     assert_eq!(
         tab.eval::<String>("document.activeElement.closest('.antilia-notification')?.id ?? ''")
             .await,
-        "bails-page:notifications~1"
+        first[2]
     );
     tab.press("Escape").await;
     showing(&tab, &[]).await;
@@ -445,7 +444,8 @@ async fn an_ajax_update_even_of_the_whole_body_keeps_the_notifications_shown() {
     // The stack goes on: a notification of a call, and one of the feedback.
     tab.click(&by_path("page:notify")).await;
     showing(&tab, &["Notice 4.", "Whole 3.", "Feedback 2.", "Notice 1."]).await;
-    tab.click(&close_of("bails-page:notifications~1")).await;
+    let oldest = tab.eval::<String>(&format!("{SHOWN}[3].id")).await;
+    tab.click(&close_of(&oldest)).await;
     showing(&tab, &["Notice 4.", "Whole 3.", "Feedback 2."]).await;
     browser.close().await;
 }

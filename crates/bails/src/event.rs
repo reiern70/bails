@@ -715,6 +715,35 @@ impl<'r> EventContext<'r> {
         self.feedback.leave(key.into(), value);
     }
 
+    /// Adds a message of `level` for the next page the browser shows, wherever the event takes it (#278), as a
+    /// handler says what it did, "Saved.", before it sends the browser on: kept in the session until a page renders it
+    /// in a [`FeedbackPanel`](crate::form::FeedbackPanel), or in a component that
+    /// [takes it](crate::RenderContext::next_page_messages), then gone. It survives a
+    /// [`redirect`](Self::redirect), a login, a logout and the post/redirect/get of a form sent without the client;
+    /// the Ajax answer that [keeps the page](Self::keep_page) renders it in the components it updates that show it,
+    /// such as the feedback panels the application's [Ajax listeners](crate::AjaxRequestListener) add. It is about no
+    /// component: its path is the page's.
+    pub fn message_on_next_page(&mut self, level: Level, text: impl Into<String>) {
+        let message = Message::new(ComponentPath::root(), level, text);
+        let value = serde_json::to_value(message).expect("a message is JSON");
+        self.leave_for_next_page(crate::form::NEXT_PAGE_MESSAGES, value);
+    }
+
+    /// Leaves `value` under `key` for the next page the browser shows, wherever the event takes it (#278): kept in the
+    /// session, as [`message_on_next_page`](Self::message_on_next_page)'s messages are, until a component of a page
+    /// takes it while it renders, with [`RenderContext::left_for_next_page`](crate::RenderContext::left_for_next_page),
+    /// then gone. A layer shows its own messages so, written on the server, with or without the client. A session keeps
+    /// 64 of them at most, the newest.
+    pub fn leave_for_next_page(&mut self, key: impl Into<String>, value: serde_json::Value) {
+        self.session.lock().keep_for_next_page(key.into(), value);
+    }
+
+    /// Whether the Ajax answer keeps the page, as [`keep_page`](Self::keep_page), [`add`](Self::add) and an Ajax
+    /// behavior ask (#278).
+    pub fn keeps_page(&self) -> bool {
+        self.keep
+    }
+
     /// The messages added so far while handling the event, in order.
     pub fn messages(&self) -> &[Message] {
         self.feedback.messages()

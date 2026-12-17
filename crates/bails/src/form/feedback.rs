@@ -30,6 +30,9 @@ impl Level {
     }
 }
 
+/// The key the messages kept for the next page the browser shows are left under (#278).
+pub(crate) const NEXT_PAGE_MESSAGES: &str = "bails-messages";
+
 /// A feedback message: its text, its level, and the path of the component it is about.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Message {
@@ -163,6 +166,11 @@ impl Feedback {
 /// Shows feedback messages: all of the page's, or those of one component, or of a component and the components in
 /// it.
 ///
+/// One that shows all of them shows first the messages handlers kept for the next page the browser shows
+/// ([`EventContext::message_on_next_page`](crate::EventContext::message_on_next_page), #278), and takes them: once
+/// shown they are gone. [`without_next_page`](Self::without_next_page) leaves them out, and
+/// [`next_page`](Self::next_page) shows them alone. A panel of a component's messages never shows them.
+///
 /// Each message is an item, `<li class="bails-feedback-error">Name is required.</li>`, with its level in its class.
 /// At a `<ul>` or an `<ol>`, the items go right into the element; at any other element, into a
 /// `<ul class="bails-feedback">` inside it. Without messages the element stays, empty, so an Ajax update (#10) can
@@ -179,6 +187,8 @@ impl Feedback {
 /// let next_to_the_field = FeedbackPanel::of("email");
 /// let of_the_form = FeedbackPanel::within("form");
 /// let in_the_form = FeedbackPanel::within_parent();
+/// let after_a_redirect = FeedbackPanel::next_page();
+/// let of_this_page = FeedbackPanel::new().without_next_page();
 /// ```
 #[derive(Clone, Debug, Default)]
 pub struct FeedbackPanel {
@@ -189,6 +199,8 @@ pub struct FeedbackPanel {
 enum Filter {
     #[default]
     All,
+    Page,
+    NextPage,
     Of(String),
     Within(String),
 }
@@ -220,6 +232,23 @@ impl FeedbackPanel {
         Self {
             filter: Filter::Within(String::new()),
         }
+    }
+
+    /// A panel that shows the messages kept for the next page the browser shows alone (#278), and takes them.
+    pub fn next_page() -> Self {
+        Self {
+            filter: Filter::NextPage,
+        }
+    }
+
+    /// The panel, which shows every message of the page, without those kept for the next page the browser shows
+    /// (#278): they stay kept for a panel that shows them. A panel of a component's messages shows none of them
+    /// anyway.
+    pub fn without_next_page(mut self) -> Self {
+        if matches!(self.filter, Filter::All) {
+            self.filter = Filter::Page;
+        }
+        self
     }
 
     /// The path of the component the filter names, from the panel's parent; the parent for the empty path.
@@ -265,7 +294,13 @@ impl<S> Component<S> for FeedbackPanel {
             ));
         }
         let shown: Vec<Message> = match &self.filter {
-            Filter::All => cx.feedback().messages().to_vec(),
+            Filter::All => {
+                let mut shown = cx.next_page_messages();
+                shown.extend_from_slice(cx.feedback().messages());
+                shown
+            }
+            Filter::Page => cx.feedback().messages().to_vec(),
+            Filter::NextPage => cx.next_page_messages(),
             Filter::Of(relative) => {
                 let target = self.target(cx, relative, markup)?;
                 let messages = cx.feedback().messages().iter();

@@ -76,7 +76,7 @@
 //!   open in the page state; dialogs stack (#63); rendered on the server, its focus kept in it and given back (#229).
 //! - [`notifications`]: messages in a corner of the window: the page's feedback messages, rendered on the server and
 //!   shown without JavaScript too, and those a handler sends, `cx.notify(Level::Success, "Saved.")`, to the next page
-//!   the browser shows (#63, #229).
+//!   the browser shows, written there by the server too (#63, #229, #278).
 //! - [`upload`]: the upload field, [`UploadField`](upload::UploadField), whose files go in pieces to the application's
 //!   tus server and can resume after a break, and whose value is the finished uploads (#66); rendered on the server,
 //!   its files sent by a module of this crate's own, and sent whole with the form without JavaScript (#229).

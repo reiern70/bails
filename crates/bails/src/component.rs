@@ -1434,6 +1434,27 @@ impl<'r> RenderContext<'r> {
         self.feedback
     }
 
+    /// The messages a handler kept for the next page the browser shows, with
+    /// [`EventContext::message_on_next_page`](crate::EventContext::message_on_next_page) (#278), oldest first. Reading
+    /// them takes them: the session keeps them no longer once the request is done, and every component the request
+    /// renders reads them all. None outside a request.
+    pub fn next_page_messages(&self) -> Vec<crate::form::Message> {
+        self.left_for_next_page(crate::form::NEXT_PAGE_MESSAGES)
+            .into_iter()
+            .filter_map(|value| serde_json::from_value(value).ok())
+            .collect()
+    }
+
+    /// The values a handler left under `key` for the next page the browser shows, with
+    /// [`EventContext::leave_for_next_page`](crate::EventContext::leave_for_next_page) (#278), oldest first. Reading
+    /// them takes them, as [`next_page_messages`](Self::next_page_messages). None outside a request.
+    pub fn left_for_next_page(&self, key: &str) -> Vec<serde_json::Value> {
+        self.page
+            .as_ref()
+            .map(|page| page.show_next_page(key))
+            .unwrap_or_default()
+    }
+
     /// The input the component being rendered shows in place of its value: the values the browser sent under its
     /// name when its form refused them in the event before (#9), none for a check box left unchecked; else those
     /// [`show_input`](Self::show_input) gave it. `None` when there are neither.
