@@ -6,7 +6,9 @@ pub mod names;
 pub mod plan;
 pub mod reader;
 pub mod types;
+pub mod writer;
 
 pub use model::Database;
 pub use plan::{Plan, plan};
 pub use reader::{ReadOptions, read_schema};
+pub use writer::{Project, Source, WriteOptions, write};

@@ -1,0 +1,6 @@
+# The texts of the page of the table refund.
+
+page-title = Refund
+refund_id = Refund id
+payment_paid_at = Payment paid at
+payment_id = Payment id

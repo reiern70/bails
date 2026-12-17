@@ -89,6 +89,16 @@ jobs:
         run: cargo test -p bails-crudifier --locked -- --include-ignored
         env:
           BAILS_CRUDIFIER_PG_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+      # The project the generator writes for the shop, as its snapshot test keeps it: it builds, lints clean, and its
+      # pages list, add, edit and delete rows of the shop's database.
+      - name: The admin generator's project, built and tested on PostgreSQL
+        working-directory: crates/bails-crudifier/tests/snapshots/shop
+        run: |
+          cargo clippy --all-targets -- -D warnings
+          cargo test -- --include-ignored
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target/crudifier-shop
+          BAILS_CRUDIFIER_PG_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
 
   msrv:
     name: Build on the minimum supported Rust version

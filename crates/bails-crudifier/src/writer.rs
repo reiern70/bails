@@ -1,0 +1,1503 @@
+//! Writes the Cargo project of a [`Plan`]: a module per schema holding its enums, and per table a module with its
+//! record, the record's `FromRow` and `TableRecord`, its table's `SqlCrud`, and a page with the CRUD panel of
+//! antilia-widgets over it, its template and its texts.
+
+use std::collections::{BTreeMap, HashSet};
+use std::fmt::Write as _;
+use std::path::Path;
+use std::{fs, io};
+
+use serde::{Deserialize, Serialize};
+
+use crate::model::{Column, Database, Relation};
+use crate::plan::{FieldPlan, Note, Plan, RelationPlan, SchemaPlan};
+use crate::types::{Mapping, RustType};
+
+/// The issue of the CRUD panel's read-only lists, which views and tables without a key wait for.
+const READ_ONLY_ISSUE: u32 = 908;
+/// The issue of the form fields of `uuid`, `timestamp with time zone` and `json`.
+const FIELDS_ISSUE: u32 = 909;
+/// The issue of quoted names in `bails-sqlx`'s tables.
+const QUOTED_ISSUE: u32 = 910;
+
+/// The issue of keys of one column of another type than integers and text in `bails-sqlx`.
+const KEY_ISSUE: u32 = 911;
+
+/// The issue of the CRUD panel's records whose key the user writes.
+const WRITTEN_KEY_ISSUE: u32 = 912;
+
+/// The languages of the application's own texts.
+const LANGUAGES: [&str; 4] = ["en", "de", "es", "fr"];
+
+/// How many rows a list shows at a time.
+const PER_PAGE: u64 = 20;
+
+/// Where the generated project takes Bails from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Source {
+    /// A checkout of Bails' repository, at this path, absolute or relative to the generated project.
+    Path(String),
+    /// Bails' repository by git, at a revision or its default branch.
+    Git {
+        /// The repository's URL.
+        url: String,
+        /// The revision, if not the default branch's last.
+        rev: Option<String>,
+    },
+}
+
+impl Default for Source {
+    fn default() -> Self {
+        Self::Git {
+            url: "https://github.com/reiern70/bails".to_owned(),
+            rev: None,
+        }
+    }
+}
+
+/// What the writer needs besides the plan.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WriteOptions {
+    /// The generated package's name.
+    pub name: String,
+    /// Where it takes Bails from.
+    pub bails: Source,
+}
+
+impl Default for WriteOptions {
+    fn default() -> Self {
+        Self {
+            name: "admin".to_owned(),
+            bails: Source::default(),
+        }
+    }
+}
+
+/// The generated project: its files by their paths, relative to its directory, with `/` between folders.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Project {
+    /// The files and their contents.
+    pub files: BTreeMap<String, String>,
+    /// The plan's notes, and what the writer left out and why.
+    pub notes: Vec<Note>,
+}
+
+impl Project {
+    /// Writes the files into `dir`, making the folders they need.
+    ///
+    /// # Errors
+    ///
+    /// When a file is already there, as `AlreadyExists`, before writing any; or when a file cannot be written.
+    pub fn save(&self, dir: &Path) -> io::Result<()> {
+        if let Some(there) = self.files.keys().find(|path| dir.join(path).exists()) {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("{} is already there", dir.join(there).display()),
+            ));
+        }
+        for (path, content) in &self.files {
+            let path = dir.join(path);
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::write(path, content)?;
+        }
+        Ok(())
+    }
+}
+
+/// PostgreSQL's reserved words, which `bails-sqlx` would write unquoted.
+const RESERVED: &[&str] = &[
+    "all",
+    "analyse",
+    "analyze",
+    "and",
+    "any",
+    "array",
+    "as",
+    "asc",
+    "asymmetric",
+    "authorization",
+    "binary",
+    "both",
+    "case",
+    "cast",
+    "check",
+    "collate",
+    "collation",
+    "column",
+    "concurrently",
+    "constraint",
+    "create",
+    "cross",
+    "current_catalog",
+    "current_date",
+    "current_role",
+    "current_schema",
+    "current_time",
+    "current_timestamp",
+    "current_user",
+    "default",
+    "deferrable",
+    "desc",
+    "distinct",
+    "do",
+    "else",
+    "end",
+    "except",
+    "false",
+    "fetch",
+    "for",
+    "foreign",
+    "freeze",
+    "from",
+    "full",
+    "grant",
+    "group",
+    "having",
+    "ilike",
+    "in",
+    "initially",
+    "inner",
+    "intersect",
+    "into",
+    "is",
+    "isnull",
+    "join",
+    "lateral",
+    "leading",
+    "left",
+    "like",
+    "limit",
+    "localtime",
+    "localtimestamp",
+    "natural",
+    "not",
+    "notnull",
+    "null",
+    "offset",
+    "on",
+    "only",
+    "or",
+    "order",
+    "outer",
+    "overlaps",
+    "placing",
+    "primary",
+    "references",
+    "returning",
+    "right",
+    "select",
+    "session_user",
+    "similar",
+    "some",
+    "symmetric",
+    "system_user",
+    "table",
+    "tablesample",
+    "then",
+    "to",
+    "trailing",
+    "true",
+    "union",
+    "unique",
+    "user",
+    "using",
+    "variadic",
+    "verbose",
+    "when",
+    "where",
+    "window",
+    "with",
+];
+
+/// Whether `name` can be written unquoted: lower case letters, digits and underscores, not a reserved word.
+fn plain(name: &str) -> bool {
+    name.len() < 64
+        && name.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        && !RESERVED.contains(&name)
+}
+
+/// `name` as an SQL identifier, quoted unless [`plain`].
+fn sql_ident(name: &str) -> String {
+    if plain(name) {
+        name.to_owned()
+    } else {
+        format!("\"{}\"", name.replace('"', "\"\""))
+    }
+}
+
+/// `text` as a Rust string literal.
+fn lit(text: &str) -> String {
+    format!("{text:?}")
+}
+
+/// `name` as a caption: its underscores spaces, its first letter upper case.
+fn caption(name: &str) -> String {
+    let spaced = name.replace('_', " ");
+    let spaced = spaced.trim();
+    let mut chars = spaced.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => name.to_owned(),
+    }
+}
+
+/// How a field is edited.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Edit {
+    /// A text field.
+    Text,
+    /// A text field of a number, with the input mode `numeric` or `decimal`.
+    Number(&'static str),
+    /// A text field of an amount, as the request's locale writes it.
+    Amount,
+    /// A date picker.
+    Date,
+    /// A check box, of a column that is never null.
+    Check,
+    /// A drop-down of yes, no and none.
+    YesNo,
+    /// A drop-down of the enum's values.
+    Choice,
+    /// None: shown in the list only, never written.
+    Shown,
+}
+
+/// A field of a table's record.
+struct Field<'a> {
+    ident: &'a str,
+    column: &'a Column,
+    mapping: &'a Mapping,
+    /// The Rust type, an enum by its path.
+    rust: String,
+    edit: Edit,
+}
+
+impl Field<'_> {
+    /// The type of the record's field.
+    fn field_type(&self) -> String {
+        if self.edit == Edit::Check {
+            self.rust.clone()
+        } else {
+            format!("Option<{}>", self.rust)
+        }
+    }
+
+    /// Whether the value is copied rather than cloned.
+    fn copied(&self) -> bool {
+        !matches!(self.mapping.rust, RustType::Text | RustType::Json)
+    }
+
+    /// Whether the form must have a value: the column is never null and the database gives it no default.
+    fn required(&self) -> bool {
+        self.column.not_null && self.column.default.is_none() && !self.column.generated_key && self.edit != Edit::Check
+    }
+
+    /// The kind `bails-sqlx` filters it as, if it does.
+    fn filtered(&self) -> Option<(&'static str, &'static str)> {
+        Some(match self.mapping.rust {
+            RustType::Text => ("Text", "text"),
+            RustType::I16 | RustType::I32 | RustType::I64 | RustType::F32 | RustType::F64 | RustType::Decimal => {
+                ("Number", "range")
+            }
+            RustType::Date | RustType::Timestamp | RustType::TimestampTz => ("Date", "dates"),
+            RustType::Bool => ("YesNo", "yes_no"),
+            RustType::Enum(..) => ("Values", "values"),
+            RustType::Time | RustType::Uuid | RustType::Json => return None,
+        })
+    }
+
+    /// The class of its cells.
+    fn class(&self) -> Option<&'static str> {
+        match self.edit {
+            Edit::Number(_) | Edit::Amount => Some("number"),
+            Edit::Date => Some("date"),
+            _ => None,
+        }
+    }
+}
+
+/// A table the writer writes a page of.
+struct Page<'a> {
+    schema: &'a SchemaPlan,
+    plan: &'a RelationPlan,
+    relation: &'a Relation,
+    fields: Vec<Field<'a>>,
+    /// The fields of the key, in its order.
+    key: Vec<usize>,
+    /// Whether the database gives the key: one column, serial or identity.
+    generated_key: bool,
+}
+
+impl Page<'_> {
+    fn key_fields(&self) -> impl Iterator<Item = &Field<'_>> {
+        self.key.iter().map(|&k| &self.fields[k])
+    }
+
+    /// The fields the records write: those the form edits, without the key the database gives.
+    fn written(&self) -> impl Iterator<Item = &Field<'_>> {
+        self.fields.iter().enumerate().filter_map(|(n, f)| {
+            let key = self.key.contains(&n);
+            (f.edit != Edit::Shown && !f.column.computed && !key).then_some(f)
+        })
+    }
+
+    /// The fields the form shows: those written. Never the key, which the panel keeps as it read it.
+    fn edited(&self) -> impl Iterator<Item = &Field<'_>> {
+        self.written()
+    }
+
+    fn id_type(&self) -> String {
+        if self.key.len() == 1 {
+            self.fields[self.key[0]].rust.clone()
+        } else {
+            let parts: Vec<String> = self.key_fields().map(|f| f.rust.clone()).collect();
+            format!("bails_sqlx::records::CompositeKey<({})>", parts.join(", "))
+        }
+    }
+
+    fn template_name(&self) -> String {
+        format!("{}-{}", self.schema.module, self.plan.module)
+    }
+
+    fn path(&self) -> String {
+        format!("/{}/{}", self.schema.module, self.plan.module)
+    }
+}
+
+/// The Cargo project of `plan`, the plan of `database`.
+pub fn write(database: &Database, plan: &Plan, options: &WriteOptions) -> Project {
+    let mut notes: Vec<Note> = plan
+        .notes
+        .iter()
+        .filter(|n| !(n.column.is_none() && n.message.starts_with("listed read-only")))
+        .cloned()
+        .collect();
+    let mut files = BTreeMap::new();
+    let mut taken_names = HashSet::new();
+    let mut schemas: Vec<(&SchemaPlan, Vec<Page<'_>>)> = Vec::new();
+    for schema in &plan.schemas {
+        let mut pages = Vec::new();
+        for relation_plan in &schema.relations {
+            let Some(relation) = database.relation(&schema.schema, &relation_plan.name) else {
+                continue;
+            };
+            let mut note = |column: Option<&str>, message: String| {
+                notes.push(Note {
+                    schema: schema.schema.clone(),
+                    relation: relation.name.clone(),
+                    column: column.map(str::to_owned),
+                    message,
+                });
+            };
+            if let Some(why) = &relation_plan.read_only {
+                note(
+                    None,
+                    format!("left out: {why}, and read-only lists wait for #{READ_ONLY_ISSUE}"),
+                );
+                continue;
+            }
+            if !plain(&relation.name) {
+                note(None, format!("left out: its name needs quotes, #{QUOTED_ISSUE}"));
+                continue;
+            }
+            if !taken_names.insert(relation.name.clone()) {
+                note(
+                    None,
+                    format!("left out: a table of an earlier schema has its name, #{QUOTED_ISSUE}"),
+                );
+                continue;
+            }
+            match page(plan, schema, relation_plan, relation, &mut note) {
+                Ok(page) => pages.push(page),
+                Err(why) => note(None, format!("left out: {why}")),
+            }
+        }
+        schemas.push((schema, pages));
+    }
+
+    let has_json = schemas
+        .iter()
+        .flat_map(|(_, pages)| pages)
+        .flat_map(|p| &p.fields)
+        .any(|f| f.mapping.rust == RustType::Json);
+    let crate_name = options.name.replace('-', "_");
+    files.insert("Cargo.toml".to_owned(), cargo_toml(options));
+    files.insert("src/main.rs".to_owned(), main_rs(&crate_name));
+    files.insert("src/lib.rs".to_owned(), lib_rs(plan, &schemas, has_json));
+    files.insert("src/home.rs".to_owned(), HOME_RS.to_owned());
+    files.insert("src/home.html".to_owned(), home_html(&schemas));
+    for (language, tables) in LANGUAGES.iter().zip(["Tables", "Tabellen", "Tablas", "Tables"]) {
+        files.insert(
+            format!("texts/{language}.ftl"),
+            format!("# The application's own texts.\n\ntables = {tables}\n"),
+        );
+    }
+    for (schema, pages) in &schemas {
+        files.insert(format!("src/{}/mod.rs", schema.module), schema_rs(schema, pages));
+        for page in pages {
+            let base = format!("src/{}/{}", schema.module, page.plan.module);
+            files.insert(format!("{base}.rs"), table_rs(page));
+            files.insert(
+                format!("src/{}/{}.html", schema.module, page.template_name()),
+                table_html(page),
+            );
+            files.insert(format!("texts/en/{}.ftl", page.template_name()), table_ftl(page));
+        }
+    }
+    Project { files, notes }
+}
+
+/// The page of `relation`, or why it has none.
+fn page<'a>(
+    plan: &'a Plan,
+    schema: &'a SchemaPlan,
+    relation_plan: &'a RelationPlan,
+    relation: &'a Relation,
+    note: &mut impl FnMut(Option<&str>, String),
+) -> Result<Page<'a>, String> {
+    let key_columns = relation
+        .primary_key
+        .as_ref()
+        .map(|k| k.columns.as_slice())
+        .unwrap_or_default();
+    let mut fields = Vec::new();
+    for field in &relation_plan.fields {
+        let FieldPlan { column, ident, mapping } = field;
+        let Ok(mapping) = mapping else { continue };
+        let Some(column) = relation.column(column) else {
+            continue;
+        };
+        let is_key = key_columns.contains(&column.name);
+        if !plain(&column.name) {
+            if is_key {
+                return Err(format!("its key column {} needs quotes, #{QUOTED_ISSUE}", column.name));
+            }
+            note(
+                Some(&column.name),
+                format!("left out: its name needs quotes, #{QUOTED_ISSUE}"),
+            );
+            continue;
+        }
+        let rust = match &mapping.rust {
+            RustType::Enum(schema, name) => enum_path(plan, schema, name).ok_or("an enum without its plan")?,
+            other => other.path("").to_owned(),
+        };
+        let edit = match mapping.rust {
+            RustType::Text => Edit::Text,
+            RustType::I16 | RustType::I32 | RustType::I64 => Edit::Number("numeric"),
+            RustType::F32 | RustType::F64 => Edit::Number("decimal"),
+            RustType::Decimal => Edit::Amount,
+            RustType::Date => Edit::Date,
+            RustType::Time | RustType::Timestamp => Edit::Text,
+            RustType::Bool if column.not_null => Edit::Check,
+            RustType::Bool => Edit::YesNo,
+            RustType::Enum(..) => Edit::Choice,
+            RustType::Uuid | RustType::TimestampTz | RustType::Json => {
+                if !column.computed && !is_key {
+                    note(
+                        Some(&column.name),
+                        format!(
+                            "shown, not edited: no form field of {} yet, #{FIELDS_ISSUE}",
+                            column.data_type.sql
+                        ),
+                    );
+                }
+                Edit::Shown
+            }
+        };
+        fields.push(Field {
+            ident,
+            column,
+            mapping,
+            rust,
+            edit,
+        });
+    }
+    let mut key = Vec::new();
+    for column in key_columns {
+        let n = fields
+            .iter()
+            .position(|f| &f.column.name == column)
+            .ok_or_else(|| format!("its key column {column} has no field"))?;
+        key.push(n);
+    }
+    let single = matches!(
+        fields[key[0]].mapping.rust,
+        RustType::I16 | RustType::I32 | RustType::I64 | RustType::Text
+    );
+    if key.len() == 1 && !single {
+        return Err(format!(
+            "a key of one {} column is not a key of bails-sqlx yet, #{KEY_ISSUE}",
+            fields[key[0]].column.data_type.sql
+        ));
+    }
+    if key.len() > 4 {
+        return Err("a key of more than four columns".to_owned());
+    }
+    if key
+        .iter()
+        .any(|&k| matches!(fields[k].mapping.rust, RustType::F32 | RustType::F64 | RustType::Json))
+    {
+        return Err("a key of a column of floating point numbers or JSON".to_owned());
+    }
+    let generated_key = key.len() == 1 && fields[key[0]].column.generated_key;
+    if !generated_key {
+        note(
+            None,
+            format!("listed, edited and deleted: new rows, whose key the user writes, wait for #{WRITTEN_KEY_ISSUE}"),
+        );
+    }
+    Ok(Page {
+        schema,
+        plan: relation_plan,
+        relation,
+        fields,
+        key,
+        generated_key,
+    })
+}
+
+/// The path of the generated enum of the PostgreSQL enum `schema.name`.
+fn enum_path(plan: &Plan, schema: &str, name: &str) -> Option<String> {
+    let schema = plan.schemas.iter().find(|s| s.schema == schema)?;
+    let e = schema.enums.iter().find(|e| e.name == name)?;
+    Some(format!("crate::{}::{}", schema.module, e.type_name))
+}
+
+fn cargo_toml(options: &WriteOptions) -> String {
+    let dependency = |name: &str, features: &str| {
+        let source = match &options.bails {
+            Source::Path(root) => format!("path = {}", lit(&format!("{root}/crates/{name}"))),
+            Source::Git { url, rev } => match rev {
+                Some(rev) => format!("git = {}, rev = {}", lit(url), lit(rev)),
+                None => format!("git = {}", lit(url)),
+            },
+        };
+        format!("{name} = {{ {source}{features} }}\n")
+    };
+    let mut toml = format!(
+        "[package]\nname = {}\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[dependencies]\n",
+        lit(&options.name)
+    );
+    toml.push_str(&dependency("antilia-widgets", ""));
+    toml.push_str(&dependency("bails", ""));
+    toml.push_str(&dependency("bails-axum", ""));
+    toml.push_str(&dependency("bails-sqlx", ", features = [\"postgres\"]"));
+    toml.push_str(
+        "axum = \"0.8\"
+chrono = { version = \"0.4\", default-features = false, features = [\"serde\", \"std\"] }
+rust_decimal = { version = \"1\", features = [\"serde-with-str\"] }
+serde = { version = \"1\", features = [\"derive\"] }
+serde_json = \"1\"
+sqlx = { version = \"0.8\", default-features = false, features = [\"chrono\", \"derive\", \"json\", \"postgres\", \"runtime-tokio\", \"rust_decimal\", \"uuid\"] }
+tokio = { version = \"1\", features = [\"macros\", \"net\", \"rt-multi-thread\"] }
+uuid = { version = \"1\", features = [\"serde\"] }
+
+[dev-dependencies]
+",
+    );
+    toml.push_str(&dependency("bails-test", ""));
+    toml.push_str(
+        "
+# A project of its own, not a member of the workspace of a folder it is in.
+[workspace]
+",
+    );
+    toml
+}
+
+fn main_rs(crate_name: &str) -> String {
+    format!(
+        "//! Serves the admin application at `BAILS_ADDR`, `127.0.0.1:3000` by default, on the database `DATABASE_URL`.
+
+use std::net::SocketAddr;
+
+use bails_axum::RouterExt;
+
+#[tokio::main]
+async fn main() -> std::io::Result<()> {{
+    let url = std::env::var(\"DATABASE_URL\")
+        .map_err(|_| std::io::Error::other(\"set DATABASE_URL to the database, as postgres://user:password@host/name\"))?;
+    let pool = {crate_name}::connect(&url).map_err(std::io::Error::other)?;
+    let router = axum::Router::new().bails({crate_name}::builder(&pool, bails::Mode::Development).build());
+
+    let address = std::env::var(\"BAILS_ADDR\").unwrap_or_else(|_| \"127.0.0.1:3000\".into());
+    let listener = tokio::net::TcpListener::bind(&address).await?;
+    println!(\"Listening on http://{{}}\", listener.local_addr()?);
+    axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).await
+}}
+"
+    )
+}
+
+fn lib_rs(plan: &Plan, schemas: &[(&SchemaPlan, Vec<Page<'_>>)], has_json: bool) -> String {
+    let mut rs = String::from(
+        "//! The admin application of a PostgreSQL database, generated by bails-crudifier: a page per table, which lists,
+//! searches, filters, creates, edits and deletes its rows.
+
+use antilia_widgets::{WidgetTextsExt, WidgetsExt};
+use std::str::FromStr;
+
+use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
+
+pub mod home;
+",
+    );
+    for (schema, _) in schemas {
+        let _ = writeln!(rs, "pub mod {};", schema.module);
+    }
+    let search_path: Vec<String> = plan.schemas.iter().map(|s| sql_ident(&s.schema)).collect();
+    let _ = write!(
+        rs,
+        "
+/// The schemas the application's SQL finds its tables in, in this order.
+const SEARCH_PATH: &str = {};
+
+/// The pool of the database at `url`, each connection finding the tables in their schemas; it connects when first
+/// used.
+///
+/// # Errors
+///
+/// When `url` is not the URL of a PostgreSQL database.
+pub fn connect(url: &str) -> Result<PgPool, sqlx::Error> {{
+    let options = PgConnectOptions::from_str(url)?.options([(\"search_path\", SEARCH_PATH)]);
+    Ok(PgPoolOptions::new().connect_lazy_with(options))
+}}
+
+/// The application on the database of `pool`, to be built.
+pub fn builder(pool: &PgPool, mode: bails::Mode) -> bails::AppBuilder {{
+    bails::App::builder()
+        .mount::<home::Page>(\"/\")
+",
+        lit(&search_path.join(","))
+    );
+    for (schema, pages) in schemas {
+        for page in pages {
+            let module = format!("{}::{}", schema.module, page.plan.module);
+            let _ = writeln!(
+                rs,
+                "        .mount::<{module}::Page>({})\n        .extension({module}::records(pool.clone()))",
+                lit(&page.path())
+            );
+        }
+    }
+    rs.push_str(
+        "        .widgets()
+        .texts(texts())
+        .mode(mode)
+}
+
+/// The application's texts, and those of its pages and widgets.
+///
+/// # Panics
+///
+/// When they do not read: a mistake of the generator.
+pub fn texts() -> bails::Texts {
+    bails::Texts::builder()
+",
+    );
+    for language in LANGUAGES {
+        let _ = writeln!(
+            rs,
+            "        .add(\"{language}\", include_str!(\"../texts/{language}.ftl\"))"
+        );
+    }
+    for (_, pages) in schemas {
+        for page in pages {
+            let name = page.template_name();
+            let _ = writeln!(
+                rs,
+                "        .add_template(\"{name}\", \"en\", include_str!(\"../texts/en/{name}.ftl\"))"
+            );
+        }
+    }
+    rs.push_str(
+        "        .widget_texts(&[\"en\", \"de\", \"es\", \"fr\"])
+        .default_language(\"en\")
+        .build()
+        .expect(\"the application's texts read\")
+}
+",
+    );
+    if has_json {
+        rs.push_str(
+            "
+/// A JSON value kept as its text, which the page's state, kept with postcard, reads back.
+mod json_text {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(value: &Option<serde_json::Value>, serializer: S) -> Result<S::Ok, S::Error> {
+        value.as_ref().map(ToString::to_string).serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<serde_json::Value>, D::Error> {
+        Option::<String>::deserialize(deserializer)?
+            .map(|text| serde_json::from_str(&text).map_err(serde::de::Error::custom))
+            .transpose()
+    }
+}
+",
+        );
+    }
+    rs
+}
+
+const HOME_RS: &str = "//! The home page, at `/`: a link to each table's page.
+
+use bails::{Component, PageContext, template};
+
+#[template(\"home.html\")]
+struct View;
+
+/// The home page.
+pub struct Page;
+
+impl bails::Page for Page {
+    type Params = ();
+    type State = ();
+
+    async fn init((): (), _cx: &PageContext<'_>) -> bails::Result<()> {
+        Ok(())
+    }
+
+    fn build((): &()) -> Box<dyn Component<()>> {
+        Box::new(View)
+    }
+}
+";
+
+fn home_html(schemas: &[(&SchemaPlan, Vec<Page<'_>>)]) -> String {
+    let mut html = String::from(
+        "<!DOCTYPE html>
+<html lang=\"en\">
+<head>
+<meta charset=\"utf-8\">
+<bails:head><title><bails:message key=\"tables\">Tables</bails:message></title></bails:head>
+</head>
+<body>
+<h1><bails:message key=\"tables\">Tables</bails:message></h1>
+",
+    );
+    for (schema, pages) in schemas {
+        if pages.is_empty() {
+            continue;
+        }
+        let _ = writeln!(html, "<h2>{}</h2>\n<ul>", escaped(&schema.schema));
+        for page in pages {
+            let _ = writeln!(
+                html,
+                "  <li><a href=\"{}\">{}</a></li>",
+                page.path(),
+                caption(&page.relation.name)
+            );
+        }
+        html.push_str("</ul>\n");
+    }
+    html.push_str("</body>\n</html>\n");
+    html
+}
+
+fn schema_rs(schema: &SchemaPlan, pages: &[Page<'_>]) -> String {
+    let mut rs = format!("//! The schema {}: its tables and its enums.\n\n", lit(&schema.schema));
+    for page in pages {
+        let _ = writeln!(rs, "pub mod {};", page.plan.module);
+    }
+    for e in &schema.enums {
+        let name = &e.type_name;
+        let _ = write!(
+            rs,
+            "
+/// The enum {}.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, sqlx::Type)]
+#[sqlx(type_name = {})]
+pub enum {name} {{
+",
+            lit(&e.name),
+            // sqlx matches the type by the name PostgreSQL gives it, without its schema.
+            lit(&e.name)
+        );
+        for (value, variant) in &e.variants {
+            let _ = writeln!(
+                rs,
+                "    /// {}.\n    #[sqlx(rename = {})]\n    #[serde(rename = {})]\n    {variant},",
+                lit(value),
+                lit(value),
+                lit(value)
+            );
+        }
+        let all: Vec<String> = e.variants.iter().map(|(_, v)| format!("Self::{v}")).collect();
+        let _ = write!(
+            rs,
+            "}}
+
+impl {name} {{
+    /// Its values, in their order.
+    pub const ALL: [Self; {}] = [{}];
+
+    /// The value, as the database holds it.
+    pub fn name(self) -> &'static str {{
+        match self {{
+",
+            all.len(),
+            all.join(", ")
+        );
+        for (value, variant) in &e.variants {
+            let _ = writeln!(rs, "            Self::{variant} => {},", lit(value));
+        }
+        let _ = write!(
+            rs,
+            "        }}
+    }}
+
+    /// The choices of a drop-down: none, then each value.
+    pub fn choices() -> Vec<Option<Self>> {{
+        std::iter::once(None).chain(Self::ALL.map(Some)).collect()
+    }}
+
+    /// The value of a choice of a drop-down; empty for none.
+    pub fn choice_name(choice: &Option<Self>) -> String {{
+        choice.map(Self::name).unwrap_or_default().to_owned()
+    }}
+}}
+
+impl std::fmt::Display for {name} {{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {{
+        f.write_str(self.name())
+    }}
+}}
+
+impl std::str::FromStr for {name} {{
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {{
+        Self::ALL
+            .into_iter()
+            .find(|value| value.name() == text)
+            .ok_or_else(|| format!(\"{{text:?}} is not a value of {}\"))
+    }}
+}}
+",
+            e.name.replace(['"', '\\', '{', '}'], "")
+        );
+    }
+    rs
+}
+
+fn table_rs(page: &Page<'_>) -> String {
+    let record = &page.plan.type_name;
+    let table = &page.relation.name;
+    let mut rs = format!(
+        "//! The table {}: its record, how it reads and writes it, and its page.
+
+use antilia_widgets::crud::{{ColumnFilter, Columns, Crud, CrudState}};
+use antilia_widgets::fields;
+use antilia_widgets::table::{{Column, TableData}};
+use bails::data::{{Filters, Identifiable, InRequest}};
+use bails::{{Component, Container, DataPage, InState, Loaded, PageContext, lens, template}};
+use bails_sqlx::records::{{Filtered, SqlCrud, Table, TableRecord, Values}};
+use sqlx::postgres::{{PgPool, PgRow}};
+use sqlx::{{FromRow, Row}};
+",
+        lit(table)
+    );
+
+    // The record.
+    let _ = write!(
+        rs,
+        "
+/// A row of the table {}{}.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct {record} {{
+",
+        lit(table),
+        page.relation
+            .comment
+            .as_deref()
+            .map(|c| format!(": {}", one_line(c)))
+            .unwrap_or_default()
+    );
+    for f in &page.fields {
+        let doc = match &f.column.comment {
+            Some(comment) => one_line(comment),
+            None => format!("The column {}.", lit(&f.column.name)),
+        };
+        let _ = writeln!(rs, "    /// {doc}");
+        match f.mapping.rust {
+            RustType::Decimal => rs.push_str("    #[serde(with = \"rust_decimal::serde::str_option\")]\n"),
+            RustType::Json => rs.push_str("    #[serde(with = \"crate::json_text\")]\n"),
+            _ => {}
+        }
+        let _ = writeln!(rs, "    pub {}: {},", f.ident, f.field_type());
+    }
+    rs.push_str("}\n");
+
+    // Its id.
+    let id = if page.key.len() == 1 {
+        let f = &page.fields[page.key[0]];
+        if f.copied() {
+            format!("self.{}", f.ident)
+        } else {
+            format!("self.{}.clone()", f.ident)
+        }
+    } else {
+        let parts: Vec<String> = page
+            .key_fields()
+            .map(|f| {
+                if f.copied() {
+                    format!("self.{}?", f.ident)
+                } else {
+                    format!("self.{}.clone()?", f.ident)
+                }
+            })
+            .collect();
+        format!("Some(bails_sqlx::records::CompositeKey(({})))", parts.join(", "))
+    };
+    let _ = write!(
+        rs,
+        "
+impl Identifiable for {record} {{
+    type Id = {};
+
+    fn id(&self) -> Option<Self::Id> {{
+        {id}
+    }}
+}}
+
+impl FromRow<'_, PgRow> for {record} {{
+    fn from_row(row: &PgRow) -> Result<Self, sqlx::Error> {{
+        Ok(Self {{
+",
+        page.id_type()
+    );
+    for f in &page.fields {
+        let get = if f.mapping.cast.is_some() {
+            "try_get_unchecked"
+        } else {
+            "try_get"
+        };
+        let _ = writeln!(rs, "            {}: row.{get}({})?,", f.ident, lit(&f.column.name));
+    }
+    let _ = write!(
+        rs,
+        "        }})
+    }}
+}}
+
+impl TableRecord<sqlx::Postgres> for {record} {{
+    fn bind<'q>(&'q self, values: &mut Values<'q, sqlx::Postgres>) {{
+"
+    );
+    let written: Vec<&Field<'_>> = page.written().collect();
+    if written.is_empty() {
+        rs.push_str("        let _ = values;\n");
+    } else {
+        rs.push_str("        values");
+        for f in &written {
+            let borrow = if f.copied() { "" } else { "&" };
+            let _ = write!(rs, "\n            .add({borrow}self.{})", f.ident);
+        }
+        rs.push_str(";\n");
+    }
+    rs.push_str("    }\n}\n");
+
+    // Its table.
+    let _ = write!(
+        rs,
+        "
+/// The records of the table: read, searched, filtered, sorted and written by key, at the version they were read at.
+pub type Records = SqlCrud<bails_sqlx::Postgres, {record}>;
+
+/// The [`Records`] of the table in the database of `pool`.
+pub fn records(pool: PgPool) -> Records {{
+    let table = Table::new({})
+",
+        lit(table)
+    );
+    let key_columns: Vec<String> = page.key_fields().map(|f| lit(&f.column.name)).collect();
+    if page.generated_key {
+        let _ = writeln!(rs, "        .key({})", key_columns[0]);
+    } else {
+        let _ = writeln!(rs, "        .written_key([{}])", key_columns.join(", "));
+    }
+    rs.push_str("        .without_version()\n");
+    let names = |fields: Vec<&Field<'_>>| {
+        fields
+            .iter()
+            .map(|f| lit(&f.column.name))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let _ = writeln!(rs, "        .columns([{}])", names(written.clone()));
+    let searched: Vec<&Field<'_>> = page
+        .fields
+        .iter()
+        .filter(|f| f.mapping.rust == RustType::Text)
+        .collect();
+    let _ = writeln!(rs, "        .searched([{}])", names(searched));
+    for f in &page.fields {
+        if f.mapping.rust != RustType::Json {
+            let _ = writeln!(rs, "        .sort({}, {})", lit(f.ident), lit(&f.column.name));
+        }
+    }
+    for f in &page.fields {
+        if let Some((kind, _)) = f.filtered() {
+            let _ = writeln!(
+                rs,
+                "        .filter({}, {}, Filtered::{kind})",
+                lit(f.ident),
+                lit(&f.column.name)
+            );
+        }
+    }
+    rs.truncate(rs.trim_end().len());
+    rs.push_str(";\n    SqlCrud::new(pool, table)\n}\n");
+
+    // Its page.
+    let _ = write!(
+        rs,
+        "
+#[template({})]
+struct View;
+
+/// The records of the request, which the application puts into its extensions.
+pub const RECORDS: InRequest<Records> = InRequest::new();
+
+/// How many records a page of the list shows.
+pub const PER_PAGE: u64 = {PER_PAGE};
+
+/// What the page keeps between requests: the panel's state, never a page of records.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub struct State {{
+    /// The panel's state.
+    pub crud: CrudState<{record}, Filters>,
+}}
+
+/// What the page loads for each request.
+pub struct Shown {{
+    /// The records of the page of the list shown.
+    pub rows: TableData<{record}>,
+}}
+
+/// The page of the table, at `{}`.
+pub struct Page;
+
+impl DataPage for Page {{
+    type Params = ();
+    type State = State;
+    type Data = Shown;
+
+    async fn init((): (), _cx: &PageContext<'_>) -> bails::Result<State> {{
+        Ok(State::default())
+    }}
+
+    async fn load(state: &State, cx: &PageContext<'_>) -> bails::Result<Shown> {{
+        Ok(Shown {{
+            rows: state.crud.rows(&RECORDS, PER_PAGE, cx).await?,
+        }})
+    }}
+
+    fn build(_page: &Loaded<State, Shown>) -> Box<dyn Component<Loaded<State, Shown>>> {{
+        Box::new(View {{
+            crud: Crud::new(RECORDS, InState(lens!(State => crud)), |page: &Loaded<State, Shown>| {{
+                &page.data().rows
+            }})
+            .rows_per_page(PER_PAGE)
+",
+        lit(&format!("{}.html", page.template_name())),
+        page.path()
+    );
+    for f in &page.fields {
+        let Some((_, filter)) = f.filtered() else { continue };
+        let (key, caption) = (lit(f.ident), lit(f.ident));
+        if filter == "values" {
+            let _ = writeln!(
+                rs,
+                "            .filter(ColumnFilter::values({key}, {caption}, {}::ALL.map(|value| (value.name(), value.name()))))",
+                f.rust
+            );
+        } else {
+            let _ = writeln!(rs, "            .filter(ColumnFilter::{filter}({key}, {caption}))");
+        }
+    }
+    rs.push_str(
+        "            .with_children(view::Crud {
+                columns: Columns::new(view::crud::Columns {
+",
+    );
+    for f in &page.fields {
+        let sortable = if f.mapping.rust == RustType::Json {
+            String::new()
+        } else {
+            format!("\n                        .sortable({})", lit(f.ident))
+        };
+        let _ = writeln!(
+            rs,
+            "                    {}: Column::new(fields!({record}: {})){sortable}\n                        .hideable()\n                        .movable(),",
+            f.ident, f.ident
+        );
+    }
+    rs.push_str("                }),\n");
+    let mut form = String::new();
+    for f in page.edited() {
+        let lens = format!("lens!({record} => {})", f.ident);
+        let widget = match f.edit {
+            Edit::Text | Edit::Number(_) => format!("bails::TextField::new({lens})"),
+            Edit::Amount => format!("bails::TextField::new({lens}).localized()"),
+            Edit::Date => format!("antilia_widgets::DatePicker::new({lens})"),
+            Edit::Check => format!("bails::CheckBox::new({lens})"),
+            Edit::YesNo => format!(
+                "antilia_widgets::Dropdown::new({lens}, |_: &{record}| vec![None, Some(true), Some(false)])\n                        .renderer((yes_no, yes_no))"
+            ),
+            Edit::Choice => format!(
+                "antilia_widgets::Dropdown::new({lens}, |_: &{record}| {rust}::choices())\n                        .renderer(({rust}::choice_name, {rust}::choice_name))",
+                rust = f.rust
+            ),
+            Edit::Shown => continue,
+        };
+        let required = if f.required() { ".required()" } else { "" };
+        let _ = writeln!(form, "                    {}: {widget}{required},", f.ident);
+    }
+    if form.is_empty() {
+        rs.push_str("                form: Container::empty(),\n");
+    } else {
+        let _ = write!(
+            rs,
+            "                form: Container::new(view::crud::Form {{\n{form}                }}),\n"
+        );
+    }
+    let describe = page
+        .fields
+        .iter()
+        .enumerate()
+        .find(|(n, f)| f.mapping.rust == RustType::Text && !page.key.contains(n))
+        .map_or_else(
+            || "record.id().map(|id| id.to_string()).unwrap_or_default()".to_owned(),
+            |(_, f)| format!("record.{}.clone().unwrap_or_default()", f.ident),
+        );
+    let _ = write!(
+        rs,
+        "            }})
+            .describe(|record: &{record}| {describe}),
+        }})
+    }}
+}}
+"
+    );
+    if page.edited().any(|f| f.edit == Edit::YesNo) {
+        rs.push_str(
+            "
+/// The value and label of a choice of yes, no or none.
+fn yes_no(choice: &Option<bool>) -> String {
+    match choice {
+        Some(true) => \"yes\",
+        Some(false) => \"no\",
+        None => \"\",
+    }
+    .to_owned()
+}
+",
+        );
+    }
+    rs
+}
+
+/// `text` escaped for HTML.
+fn escaped(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// `text` on one line.
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn table_html(page: &Page<'_>) -> String {
+    let title = caption(&page.relation.name);
+    let mut html = format!(
+        "<!DOCTYPE html>
+<html lang=\"en\">
+<head>
+<meta charset=\"utf-8\">
+<bails:head><title><bails:message key=\"page-title\">{title}</bails:message></title></bails:head>
+</head>
+<body>
+<nav><a href=\"/\"><bails:message key=\"tables\">Tables</bails:message></a></nav>
+<h1><bails:message key=\"page-title\">{title}</bails:message></h1>
+<div bails:id=\"crud\">
+  <table bails:id=\"columns\">
+"
+    );
+    for f in &page.fields {
+        let class = f.class().map(|c| format!(" class=\"{c}\"")).unwrap_or_default();
+        let _ = writeln!(html, "    <td bails:id=\"{0}\"{class}>{{{{{0}}}}}</td>", f.ident);
+    }
+    html.push_str("  </table>\n  <div bails:id=\"form\" class=\"admin-form\">\n");
+    for f in page.edited() {
+        let ident = f.ident;
+        let label = format!(
+            "<bails:message key=\"{ident}\">{}</bails:message>",
+            caption(&f.column.name)
+        );
+        let control = format!("bails-crud:edit:form:fields:{ident}-control");
+        let line = match f.edit {
+            Edit::Text => format!("<label>{label}\n      <input type=\"text\" bails:id=\"{ident}\"></label>"),
+            Edit::Number(mode) => {
+                format!("<label>{label}\n      <input type=\"text\" bails:id=\"{ident}\" inputmode=\"{mode}\"></label>")
+            }
+            Edit::Amount => {
+                format!(
+                    "<label>{label}\n      <input type=\"text\" bails:id=\"{ident}\" inputmode=\"decimal\"></label>"
+                )
+            }
+            Edit::Date => {
+                format!("<label for=\"{control}\">{label}</label>\n      <input type=\"date\" bails:id=\"{ident}\">")
+            }
+            Edit::Check => format!("<label><input type=\"checkbox\" bails:id=\"{ident}\">\n      {label}</label>"),
+            Edit::YesNo | Edit::Choice => {
+                format!("<label for=\"{control}\">{label}</label>\n      <select bails:id=\"{ident}\"></select>")
+            }
+            Edit::Shown => continue,
+        };
+        let _ = writeln!(html, "    <div class=\"field\">{line}</div>");
+    }
+    html.push_str("  </div>\n</div>\n</body>\n</html>\n");
+    html
+}
+
+fn table_ftl(page: &Page<'_>) -> String {
+    let mut ftl = format!(
+        "# The texts of the page of the table {}.\n\npage-title = {}\n",
+        page.relation.name,
+        caption(&page.relation.name)
+    );
+    for f in &page.fields {
+        let _ = writeln!(ftl, "{} = {}", f.ident, caption(&f.column.name));
+    }
+    ftl
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{DataType, EnumType, Key, RelationKind, TypeKind};
+    use crate::plan::plan;
+
+    fn column(name: &str, type_name: &str, kind: TypeKind, not_null: bool) -> Column {
+        Column {
+            name: name.to_owned(),
+            data_type: DataType {
+                schema: if kind == TypeKind::Base { "pg_catalog" } else { "public" }.to_owned(),
+                name: type_name.to_owned(),
+                sql: type_name.to_owned(),
+                kind,
+            },
+            not_null,
+            default: None,
+            generated_key: false,
+            computed: false,
+            comment: None,
+        }
+    }
+
+    fn relation(name: &str, kind: RelationKind, key: &[&str], columns: Vec<Column>) -> Relation {
+        Relation {
+            schema: "public".to_owned(),
+            name: name.to_owned(),
+            kind,
+            comment: None,
+            columns,
+            primary_key: (!key.is_empty()).then(|| Key {
+                name: format!("{name}_pkey"),
+                columns: key.iter().map(|k| (*k).to_owned()).collect(),
+            }),
+            uniques: Vec::new(),
+            foreign_keys: Vec::new(),
+            checks: Vec::new(),
+        }
+    }
+
+    fn database() -> Database {
+        let mut id = column("item_id", "int4", TypeKind::Base, true);
+        id.generated_key = true;
+        Database {
+            schemas: vec!["public".to_owned()],
+            relations: vec![
+                relation(
+                    "item",
+                    RelationKind::Table,
+                    &["item_id"],
+                    vec![
+                        id,
+                        column("name", "text", TypeKind::Base, true),
+                        column("price", "numeric", TypeKind::Base, false),
+                        column("kind", "item_kind", TypeKind::Enum, false),
+                        column("active", "bool", TypeKind::Base, true),
+                        column("checked", "bool", TypeKind::Base, false),
+                        column("added", "date", TypeKind::Base, false),
+                        column("seen", "timestamptz", TypeKind::Base, false),
+                        column("data", "jsonb", TypeKind::Base, false),
+                        column("Odd", "text", TypeKind::Base, false),
+                    ],
+                ),
+                relation(
+                    "Item",
+                    RelationKind::Table,
+                    &["id"],
+                    vec![column("id", "int4", TypeKind::Base, true)],
+                ),
+                relation(
+                    "token",
+                    RelationKind::Table,
+                    &["id"],
+                    vec![column("id", "uuid", TypeKind::Base, true)],
+                ),
+                relation(
+                    "tag",
+                    RelationKind::Table,
+                    &["code"],
+                    vec![column("code", "text", TypeKind::Base, true)],
+                ),
+                relation(
+                    "item_list",
+                    RelationKind::View,
+                    &[],
+                    vec![column("name", "text", TypeKind::Base, false)],
+                ),
+            ],
+            enums: vec![EnumType {
+                schema: "public".to_owned(),
+                name: "item_kind".to_owned(),
+                labels: ["small", "large"].map(str::to_owned).to_vec(),
+                comment: None,
+            }],
+        }
+    }
+
+    fn project() -> Project {
+        let database = database();
+        let options = WriteOptions {
+            name: "item-admin".to_owned(),
+            bails: Source::Path("/src/bails".to_owned()),
+        };
+        write(&database, &plan(&database), &options)
+    }
+
+    #[test]
+    fn it_takes_only_names_written_unquoted() {
+        assert!(plain("film_actor"));
+        assert!(plain("_x1"));
+        assert!(!plain("Film"));
+        assert!(!plain("order"));
+        assert!(!plain("1st"));
+        assert!(!plain("film actor"));
+        assert_eq!(sql_ident("sales"), "sales");
+        assert_eq!(sql_ident("My \"Schema\""), "\"My \"\"Schema\"\"\"");
+        assert_eq!(caption("film_id"), "Film id");
+        assert_eq!(caption("title"), "Title");
+    }
+
+    #[test]
+    fn it_writes_a_page_per_table_it_can_edit_and_notes_the_others() {
+        let project = project();
+        let files: Vec<&str> = project.files.keys().map(String::as_str).collect();
+        assert_eq!(
+            files,
+            [
+                "Cargo.toml",
+                "src/home.html",
+                "src/home.rs",
+                "src/lib.rs",
+                "src/main.rs",
+                "src/public/item.rs",
+                "src/public/mod.rs",
+                "src/public/public-item.html",
+                "src/public/public-tag.html",
+                "src/public/tag.rs",
+                "texts/de.ftl",
+                "texts/en.ftl",
+                "texts/en/public-item.ftl",
+                "texts/en/public-tag.ftl",
+                "texts/es.ftl",
+                "texts/fr.ftl",
+            ]
+        );
+        let notes: Vec<String> = project
+            .notes
+            .iter()
+            .map(|n| {
+                format!(
+                    "{}{}: {}",
+                    n.relation,
+                    n.column.as_deref().map(|c| format!(".{c}")).unwrap_or_default(),
+                    n.message
+                )
+            })
+            .collect();
+        assert_eq!(
+            notes,
+            [
+                "item.seen: shown, not edited: no form field of timestamptz yet, #909",
+                "item.data: shown, not edited: no form field of jsonb yet, #909",
+                "item.Odd: left out: its name needs quotes, #910",
+                "Item: left out: its name needs quotes, #910",
+                "token: left out: a key of one uuid column is not a key of bails-sqlx yet, #911",
+                "tag: listed, edited and deleted: new rows, whose key the user writes, wait for #912",
+                "item_list: left out: a view, and read-only lists wait for #908",
+            ]
+        );
+    }
+
+    #[test]
+    fn it_writes_the_record_its_table_and_its_form() {
+        let project = project();
+        let item = &project.files["src/public/item.rs"];
+        for line in [
+            "    pub item_id: Option<i32>,",
+            "    #[serde(with = \"rust_decimal::serde::str_option\")]\n    pub price: Option<rust_decimal::Decimal>,",
+            "    pub kind: Option<crate::public::ItemKind>,",
+            "    pub active: bool,",
+            "    #[serde(with = \"crate::json_text\")]\n    pub data: Option<serde_json::Value>,",
+            "        .key(\"item_id\")\n        .without_version()",
+            ".columns([\"name\", \"price\", \"kind\", \"active\", \"checked\", \"added\"])",
+            ".searched([\"name\"])",
+            ".filter(\"seen\", \"seen\", Filtered::Date)",
+            "name: bails::TextField::new(lens!(Item => name)).required(),",
+            "price: bails::TextField::new(lens!(Item => price)).localized(),",
+            "active: bails::CheckBox::new(lens!(Item => active)),",
+            "added: antilia_widgets::DatePicker::new(lens!(Item => added)),",
+            ".renderer((yes_no, yes_no))",
+            ".describe(|record: &Item| record.name.clone().unwrap_or_default())",
+        ] {
+            assert!(item.contains(line), "{line}");
+        }
+        assert!(!item.contains("seen: bails::TextField"), "a moment is not edited yet");
+        assert!(project.files["src/lib.rs"].contains("mod json_text"));
+        assert!(project.files["Cargo.toml"].contains("bails = { path = \"/src/bails/crates/bails\" }"));
+        let tag = &project.files["src/public/tag.rs"];
+        assert!(tag.contains(".written_key([\"code\"])"));
+        assert!(tag.contains("form: Container::empty(),"));
+    }
+
+    #[test]
+    fn it_refuses_to_write_over_files() {
+        let dir = std::env::temp_dir().join(format!("bails-crudifier-save-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let project = project();
+        project.save(&dir).unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.join("src/public/item.rs")).unwrap(),
+            project.files["src/public/item.rs"]
+        );
+        let error = project.save(&dir).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}

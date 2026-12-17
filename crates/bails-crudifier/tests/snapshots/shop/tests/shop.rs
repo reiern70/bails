@@ -1,0 +1,169 @@
+//! The admin application bails-crudifier wrote for the small rental shop of `fixtures/shop.sql` (#864), driven with the
+//! tester on a new database of the PostgreSQL server `BAILS_CRUDIFIER_PG_URL` names: every page lists its table's rows;
+//! a language is added, edited and deleted in the panel's dialogs, and a film added; a film actor, whose key the user writes,
+//! is deleted (adding one waits for #912).
+//!
+//! Not written by the generator: the snapshot's test, kept next to what it tests.
+
+use antilia_widgets::crud::{DELETE_ACTION, EDIT_ACTION};
+use antilia_widgets::table::ACTION_EVENT;
+use bails::Mode;
+use bails_test::{StatusCode, Tester};
+use shop_admin::{builder, connect, public, sales};
+use sqlx::postgres::PgPool;
+use sqlx::{Executor, Row};
+
+/// The shop, in a new database `name` of the server, with a language, a film and an actor; and a tester of the
+/// application on it.
+async fn shop(name: &str) -> (Tester, PgPool) {
+    let url = std::env::var("BAILS_CRUDIFIER_PG_URL").expect("BAILS_CRUDIFIER_PG_URL names a PostgreSQL server");
+    let admin = connect(&url).unwrap();
+    admin
+        .execute(format!("drop database if exists {name} with (force)").as_str())
+        .await
+        .unwrap();
+    admin.execute(format!("create database {name}").as_str()).await.unwrap();
+    admin.close().await;
+
+    let (server, _) = url.rsplit_once('/').expect("the URL names a database");
+    let pool = connect(&format!("{server}/{name}")).unwrap();
+    sqlx::raw_sql(include_str!("../../../fixtures/shop.sql"))
+        .execute(&pool)
+        .await
+        .expect("the shop is created");
+    sqlx::raw_sql(
+        "insert into language (name) values ('English');
+         insert into film (title, language_id, rental_rate, rating) values ('Alien', 1, 2.99, 'R');
+         insert into actor (first_name, last_name, email) values ('Ana', 'Lopez', 'ana@example.org');",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let tester = Tester::new(builder(&pool, Mode::Development).build());
+    (tester, pool)
+}
+
+/// The rows `sql` reads, each its first column as text.
+async fn texts(pool: &PgPool, sql: &str) -> Vec<String> {
+    sqlx::query(sql)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get(0))
+        .collect()
+}
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_PG_URL"]
+async fn every_page_lists_its_rows() {
+    let (mut tester, _pool) = shop("crudifier_shop_pages").await;
+    tester.start::<shop_admin::home::Page>(()).await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_contains("href=\"/public/film\"");
+    tester.start::<public::film::Page>(()).await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_contains(">Alien<")
+        .assert_contains(">2.99<");
+    tester.start::<public::actor::Page>(()).await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_contains(">ana@example.org<");
+    tester.start::<public::language::Page>(()).await;
+    tester.assert_status(StatusCode::OK).assert_contains(">English");
+    tester.start::<public::film_actor::Page>(()).await;
+    tester.assert_status(StatusCode::OK);
+    tester.start::<sales::rental::Page>(()).await;
+    tester.assert_status(StatusCode::OK);
+    tester.start::<sales::payment::Page>(()).await;
+    tester.assert_status(StatusCode::OK);
+    tester.start::<sales::refund::Page>(()).await;
+    tester.assert_status(StatusCode::OK);
+}
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_PG_URL"]
+async fn a_language_is_added_edited_and_deleted() {
+    let (mut tester, pool) = shop("crudifier_shop_language").await;
+    tester.start::<public::language::Page>(()).await;
+
+    tester.click("crud:toolbar:new").await;
+    tester
+        .form("crud:edit:form")
+        .fill("fields:name", "Spanish")
+        .submit_with("save")
+        .await;
+    assert_eq!(
+        texts(&pool, "select trim(name) from language order by language_id").await,
+        ["English", "Spanish"]
+    );
+
+    tester
+        .fire_with("crud:table", ACTION_EVENT, &[("action", EDIT_ACTION), ("key", "2")])
+        .await;
+    tester
+        .form("crud:edit:form")
+        .fill("fields:name", "Español")
+        .submit_with("save")
+        .await;
+    assert_eq!(
+        texts(&pool, "select trim(name) from language order by language_id").await,
+        ["English", "Español"]
+    );
+
+    tester
+        .fire_with("crud:table", ACTION_EVENT, &[("action", DELETE_ACTION), ("key", "2")])
+        .await;
+    tester.form("crud:delete:confirm").submit_with("yes").await;
+    assert_eq!(texts(&pool, "select trim(name) from language").await, ["English"]);
+}
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_PG_URL"]
+async fn a_film_is_added_with_its_rating_and_amount() {
+    let (mut tester, pool) = shop("crudifier_shop_film").await;
+    tester.start::<public::film::Page>(()).await;
+
+    tester.click("crud:toolbar:new").await;
+    tester
+        .form("crud:edit:form")
+        .fill("fields:title", "Coco")
+        .fill("fields:language_id", "1")
+        .fill("fields:rental_rate", "3.50")
+        .fill("fields:release_year", "2017")
+        .select("fields:rating", "PG")
+        .submit_with("save")
+        .await;
+    assert_eq!(
+        texts(
+            &pool,
+            "select concat_ws(' ', title, rental_rate, rating, release_year) from film order by film_id"
+        )
+        .await,
+        ["Alien 2.99 R", "Coco 3.50 PG 2017"]
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_PG_URL"]
+async fn a_film_actor_is_deleted_by_its_key() {
+    let (mut tester, pool) = shop("crudifier_shop_film_actor").await;
+    sqlx::raw_sql("insert into film_actor values (1, 1)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    tester.start::<public::film_actor::Page>(()).await;
+    tester.assert_contains("data-key=\"1,1\"");
+
+    tester
+        .fire_with("crud:table", ACTION_EVENT, &[("action", DELETE_ACTION), ("key", "1,1")])
+        .await;
+    tester.form("crud:delete:confirm").submit_with("yes").await;
+    assert!(
+        texts(&pool, "select concat(actor_id, ',', film_id) from film_actor")
+            .await
+            .is_empty()
+    );
+}
