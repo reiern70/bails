@@ -41,7 +41,8 @@ impl FromRow<'_, PgRow> for Language {
 impl TableRecord<sqlx::Postgres> for Language {
     fn bind<'q>(&'q self, values: &mut Values<'q, sqlx::Postgres>) {
         values
-            .add(&self.name);
+            .add(&self.name)
+            .add(self.last_update);
     }
 }
 
@@ -53,7 +54,7 @@ pub fn records(pool: PgPool) -> Records {
     let table = Table::new("language")
         .key("language_id")
         .without_version()
-        .columns(["name"])
+        .columns(["name", "last_update"])
         .searched(["name"])
         .sort("language_id", "language_id")
         .sort("name", "name")
@@ -130,6 +131,7 @@ impl DataPage for Page {
                 }),
                 form: Container::new(view::crud::Form {
                     name: bails::TextField::new(lens!(Language => name)).required(),
+                    last_update: antilia_widgets::ZonedDatePicker::new(lens!(Language => last_update), |_: &Language| chrono::Utc).required(),
                 }),
             })
             .describe(|record: &Language| record.name.clone().unwrap_or_default()),

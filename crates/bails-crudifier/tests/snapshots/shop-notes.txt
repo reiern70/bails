@@ -2,10 +2,6 @@ public.film.special_features: left out: arrays (text[]) have no field yet
 public.film.fulltext: left out: tsvector has no field yet
 public.film_actor: listed, edited and deleted: new rows, whose key the user writes, wait for #912
 public.film_list: left out: a view, and read-only lists wait for #914
-public.language.last_update: shown, not edited: no form field of timestamp with time zone yet, #909
 sales.import_log: left out: it has no primary key, and read-only lists wait for #914
 sales.payment: listed, edited and deleted: new rows, whose key the user writes, wait for #912
-sales.refund.payment_paid_at: shown, not edited: no form field of timestamp with time zone yet, #909
-sales.rental.rented_at: shown, not edited: no form field of timestamp with time zone yet, #909
-sales.rental.returned_at: shown, not edited: no form field of timestamp with time zone yet, #909
 sales.revenue: left out: a view, and read-only lists wait for #914

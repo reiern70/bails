@@ -44,7 +44,9 @@ impl FromRow<'_, PgRow> for Rental {
 impl TableRecord<sqlx::Postgres> for Rental {
     fn bind<'q>(&'q self, values: &mut Values<'q, sqlx::Postgres>) {
         values
-            .add(self.film_id);
+            .add(self.film_id)
+            .add(self.rented_at)
+            .add(self.returned_at);
     }
 }
 
@@ -56,7 +58,7 @@ pub fn records(pool: PgPool) -> Records {
     let table = Table::new("rental")
         .key("rental_id")
         .without_version()
-        .columns(["film_id"])
+        .columns(["film_id", "rented_at", "returned_at"])
         .searched([])
         .sort("rental_id", "rental_id")
         .sort("film_id", "film_id")
@@ -140,6 +142,8 @@ impl DataPage for Page {
                 }),
                 form: Container::new(view::crud::Form {
                     film_id: bails::TextField::new(lens!(Rental => film_id)).required(),
+                    rented_at: antilia_widgets::ZonedDatePicker::new(lens!(Rental => rented_at), |_: &Rental| chrono::Utc).required(),
+                    returned_at: antilia_widgets::ZonedDatePicker::new(lens!(Rental => returned_at), |_: &Rental| chrono::Utc),
                 }),
             })
             .describe(|record: &Rental| record.id().map(|id| id.to_string()).unwrap_or_default()),

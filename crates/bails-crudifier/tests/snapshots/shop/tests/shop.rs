@@ -1,7 +1,8 @@
 //! The admin application bails-crudifier wrote for the small rental shop of `fixtures/shop.sql` (#864), driven with the
 //! tester on a new database of the PostgreSQL server `BAILS_CRUDIFIER_PG_URL` names: every page lists its table's rows;
 //! a language is added, edited and deleted in the panel's dialogs, and a film added; a film actor, whose key the user writes,
-//! is deleted (adding one waits for #912); a note, whose names need quotes, added and edited (#910).
+//! is deleted (adding one waits for #912); a note, whose names need quotes, added and edited (#910), with its UUID and
+//! JSON (#909).
 //!
 //! Not written by the generator: the snapshot's test, kept next to what it tests.
 
@@ -93,11 +94,17 @@ async fn a_language_is_added_edited_and_deleted() {
     tester
         .form("crud:edit:form")
         .fill("fields:name", "Spanish")
+        .fill("fields:last_update", "2026-12-31T14:30")
         .submit_with("save")
         .await;
     assert_eq!(
-        texts(&pool, "select trim(name) from language order by language_id").await,
-        ["English", "Spanish"]
+        texts(
+            &pool,
+            "select concat_ws(' ', trim(name), to_char(last_update at time zone 'UTC', 'YYYY-MM-DD HH24:MI')) \
+             from language order by language_id"
+        )
+        .await[1..],
+        ["Spanish 2026-12-31 14:30"]
     );
 
     tester
@@ -180,10 +187,15 @@ async fn a_note_whose_names_need_quotes_is_added_and_edited() {
         .form("crud:edit:form")
         .fill("fields:text", "Call back")
         .fill("fields:order", "3")
+        .fill("fields:reference", "67E55044-10B1-426F-9247-BB680E5FE0C8")
+        .fill("fields:data", r#"{"calls": [1, 2]}"#)
         .submit_with("save")
         .await;
-    let read = r#"select concat("Text", ':', "order") from sales."Note" order by id"#;
-    assert_eq!(texts(&pool, read).await, ["Call back:3"]);
+    let read = r#"select concat_ws(' ', "Text" || ':' || "order", reference, data) from sales."Note" order by id"#;
+    assert_eq!(
+        texts(&pool, read).await,
+        [r#"Call back:3 67e55044-10b1-426f-9247-bb680e5fe0c8 {"calls": [1, 2]}"#]
+    );
 
     tester
         .fire_with("crud:table", ACTION_EVENT, &[("action", EDIT_ACTION), ("key", "1")])
@@ -191,9 +203,25 @@ async fn a_note_whose_names_need_quotes_is_added_and_edited() {
     tester
         .form("crud:edit:form")
         .fill("fields:text", "Called")
+        .fill("fields:data", "{\"calls\": [1, 2")
         .submit_with("save")
         .await;
-    assert_eq!(texts(&pool, read).await, ["Called:3"]);
+    tester.assert_contains("must be JSON, which it stops being at line 1");
+    assert_eq!(
+        texts(&pool, read).await,
+        [r#"Call back:3 67e55044-10b1-426f-9247-bb680e5fe0c8 {"calls": [1, 2]}"#],
+        "a document that is not JSON is refused"
+    );
+    tester
+        .form("crud:edit:form")
+        .fill("fields:text", "Called")
+        .fill("fields:data", "null")
+        .submit_with("save")
+        .await;
+    assert_eq!(
+        texts(&pool, read).await,
+        ["Called:3 67e55044-10b1-426f-9247-bb680e5fe0c8 null"]
+    );
     tester.start::<sales::note::Page>(()).await;
     tester.assert_contains(">Called<");
 }
