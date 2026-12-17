@@ -17,17 +17,21 @@ sqlite = ["sqlx/sqlite"]
 postgres = ["sqlx/postgres"]
 mysql = ["sqlx/mysql"]
 # The tests against PostgreSQL, MySQL and MariaDB in Docker, through testcontainers: not run in CI.
-containers = ["postgres", "mysql", "uuid", "dep:testcontainers-modules"]
+containers = ["postgres", "mysql", "uuid", "views", "dep:testcontainers-modules"]
 # Records keyed by a `uuid::Uuid` column (#911).
 uuid = ["dep:uuid", "sqlx/uuid"]
 # Records keyed by a `chrono` date, time or timestamp column (#911).
 chrono = ["dep:chrono", "sqlx/chrono"]
+# The saved views of the CRUD panels of antilia-widgets in a table (#903).
+views = ["dep:antilia-widgets", "dep:serde_json"]
 
 [dependencies]
+antilia-widgets = { workspace = true, optional = true }
 bails.workspace = true
 bytes.workspace = true
 chrono = { workspace = true, optional = true }
 serde.workspace = true
+serde_json = { workspace = true, optional = true }
 sqlx.workspace = true
 testcontainers-modules = { workspace = true, optional = true, features = ["mariadb", "mysql", "postgres"] }
 tokio = { workspace = true, features = ["time"] }
@@ -44,6 +48,10 @@ serde_json.workspace = true
 tokio.workspace = true
 
 [[test]]
+name = "views"
+required-features = ["sqlite", "views"]
+
+[[test]]
 name = "containers"
 required-features = ["containers"]
 
@@ -52,4 +60,4 @@ workspace = true
 
 # docs.rs documents every driver.
 [package.metadata.docs.rs]
-features = ["sqlite", "postgres", "mysql", "uuid", "chrono"]
+features = ["sqlite", "postgres", "mysql", "uuid", "chrono", "views"]

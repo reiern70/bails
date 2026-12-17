@@ -1,5 +1,5 @@
 //! The database store on PostgreSQL, MySQL and MariaDB, each in Docker through testcontainers (#15), and the records
-//! in a table of PostgreSQL (#155).
+//! in a table of PostgreSQL (#155), and the saved views of panels in each (#903).
 //!
 //! They need Docker, so they run only with the feature `containers`, and not in CI:
 //! `cargo test -p bails-sqlx --features containers,sqlite --test containers`.
@@ -16,6 +16,9 @@ mod audit;
 #[path = "suite/list.rs"]
 mod list;
 
+#[path = "suite/views.rs"]
+mod views;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -29,8 +32,9 @@ use bails_sqlx::sqlx::mysql::MySqlPoolOptions;
 use bails_sqlx::sqlx::postgres::PgPoolOptions;
 use bails_sqlx::sqlx::postgres::PgRow;
 use bails_sqlx::sqlx::{self, FromRow, Row};
+use bails_sqlx::views::{SqlViewStore, saved_view_table};
 use bails_sqlx::{
-    DatabaseBacking, DatabaseStore, DatabaseStoreLimits, Dialect, MySqlBacking, MySqlStore, PostgresBacking,
+    DatabaseBacking, DatabaseStore, DatabaseStoreLimits, Dialect, MySql, MySqlBacking, MySqlStore, PostgresBacking,
     PostgresStore,
 };
 use bails_test::backings::{BackingSuite, backed_store_suite, restart};
@@ -623,4 +627,42 @@ async fn the_rows_of_a_table_of_postgres_without_a_key_are_listed_by_their_place
         .filter("level", "level", Filtered::Values);
     let lines: SqlList<bails_sqlx::Postgres, list::Line> = SqlList::new(pool, table).placed_by(["line", "level"]);
     list::check(Arc::new(list::Listed(lines))).await;
+}
+
+#[tokio::test]
+async fn the_views_in_a_table_of_postgres_pass_the_suite() {
+    let table = saved_view_table::<bails_sqlx::Postgres>("saved_view");
+    let (_container, pool) = postgres(&table).await;
+    views::check(&SqlViewStore::<bails_sqlx::Postgres>::new(pool, "saved_view")).await;
+}
+
+#[tokio::test]
+async fn the_views_in_a_table_of_mysql_pass_the_suite() {
+    let container = Mysql::default().with_tag("8.4").start().await.expect("MySQL starts");
+    let port = container.get_host_port_ipv4(3306).await.unwrap();
+    check_views_on_mysql(&format!("mysql://root@127.0.0.1:{port}/test")).await;
+}
+
+#[tokio::test]
+async fn the_views_in_a_table_of_mariadb_pass_the_suite() {
+    let container = Mariadb::default()
+        .with_tag("11.4")
+        .start()
+        .await
+        .expect("MariaDB starts");
+    let port = container.get_host_port_ipv4(3306).await.unwrap();
+    check_views_on_mysql(&format!("mysql://root@127.0.0.1:{port}/test")).await;
+}
+
+async fn check_views_on_mysql(url: &str) {
+    let pool = MySqlPoolOptions::new()
+        .max_connections(8)
+        .connect(url)
+        .await
+        .expect("the database answers");
+    sqlx::query(&saved_view_table::<MySql>("saved_view"))
+        .execute(&pool)
+        .await
+        .expect("the table is created");
+    views::check(&SqlViewStore::<MySql>::new(pool, "saved_view")).await;
 }
