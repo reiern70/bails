@@ -117,6 +117,7 @@ impl DataPage for Page {
                 &page.data().rows
             })
             .rows_per_page(PER_PAGE)
+            .key_fields(["paid_at", "payment_id"])
             .filter(ColumnFilter::range("payment_id", "payment_id"))
             .filter(ColumnFilter::range("rental_id", "rental_id"))
             .filter(ColumnFilter::range("amount", "amount"))
@@ -141,8 +142,10 @@ impl DataPage for Page {
                         .movable(),
                 }),
                 form: Container::new(view::crud::Form {
+                    payment_id: bails::TextField::new(lens!(Payment => payment_id)).required(),
                     rental_id: bails::TextField::new(lens!(Payment => rental_id)),
                     amount: bails::TextField::new(lens!(Payment => amount)).localized().required(),
+                    paid_at: antilia_widgets::ZonedDatePicker::new(lens!(Payment => paid_at), |_: &Payment| chrono::Utc).required(),
                 }),
             })
             .describe(|record: &Payment| record.id().map(|id| id.to_string()).unwrap_or_default()),

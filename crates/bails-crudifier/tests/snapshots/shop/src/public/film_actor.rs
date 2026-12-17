@@ -104,6 +104,7 @@ impl DataPage for Page {
                 &page.data().rows
             })
             .rows_per_page(PER_PAGE)
+            .key_fields(["actor_id", "film_id"])
             .filter(ColumnFilter::range("actor_id", "actor_id"))
             .filter(ColumnFilter::range("film_id", "film_id"))
             .with_children(view::Crud {
@@ -117,7 +118,10 @@ impl DataPage for Page {
                         .hideable()
                         .movable(),
                 }),
-                form: Container::empty(),
+                form: Container::new(view::crud::Form {
+                    actor_id: bails::TextField::new(lens!(FilmActor => actor_id)).required(),
+                    film_id: bails::TextField::new(lens!(FilmActor => film_id)).required(),
+                }),
             })
             .describe(|record: &FilmActor| record.id().map(|id| id.to_string()).unwrap_or_default()),
         })

@@ -13,9 +13,6 @@ use crate::model::{Column, Database, Relation};
 use crate::plan::{FieldPlan, Note, Plan, RelationPlan, SchemaPlan};
 use crate::types::{Mapping, RustType};
 
-/// The issue of the CRUD panel's records whose key the user writes.
-const WRITTEN_KEY_ISSUE: u32 = 912;
-
 /// The languages of the application's own texts.
 const LANGUAGES: [&str; 4] = ["en", "de", "es", "fr"];
 
@@ -363,9 +360,19 @@ impl Page<'_> {
         })
     }
 
-    /// The fields the form shows: those written. Never the key, which the panel keeps as it read it.
+    /// The fields the form shows: those written, and the key the user writes, which the panel takes only for a new
+    /// row.
     fn edited(&self) -> impl Iterator<Item = &Field<'_>> {
-        self.written()
+        let typed = self.typed_key();
+        self.fields.iter().enumerate().filter_map(move |(n, f)| {
+            let written = !self.read_only && !f.column.computed;
+            (written && (!self.key.contains(&n) || typed)).then_some(f)
+        })
+    }
+
+    /// Whether the user writes the key in the form: it is not the database's.
+    fn typed_key(&self) -> bool {
+        !self.read_only && !self.generated_key && self.key_fields().all(|f| !f.column.computed)
     }
 
     fn id_type(&self) -> String {
@@ -556,12 +563,6 @@ fn page<'a>(
         return Err("a key of a column of floating point numbers or JSON".to_owned());
     }
     let generated_key = key.len() == 1 && fields[key[0]].column.generated_key;
-    if !generated_key {
-        note(
-            None,
-            format!("listed, edited and deleted: new rows, whose key the user writes, wait for #{WRITTEN_KEY_ISSUE}"),
-        );
-    }
     Ok(Page {
         schema,
         plan: relation_plan,
@@ -1146,6 +1147,10 @@ impl DataPage for Page {{
         lit(&format!("{}.html", page.template_name())),
         page.path()
     );
+    if page.typed_key() {
+        let ids: Vec<String> = page.key_fields().map(|f| lit(f.ident)).collect();
+        let _ = writeln!(rs, "            .key_fields([{}])", ids.join(", "));
+    }
     filters_and_columns(page, &mut rs);
     let mut form = String::new();
     for f in page.edited() {
@@ -1668,16 +1673,7 @@ mod tests {
                 )
             })
             .collect();
-        assert_eq!(
-            notes,
-            [
-                "Item: listed, edited and deleted: new rows, whose key the user writes, wait for #912",
-                "token: listed, edited and deleted: new rows, whose key the user writes, wait for #912",
-                "tag: listed, edited and deleted: new rows, whose key the user writes, wait for #912",
-                "item_list: listed, not written: a view",
-                "tag: listed, edited and deleted: new rows, whose key the user writes, wait for #912",
-            ]
-        );
+        assert_eq!(notes, ["item_list: listed, not written: a view",]);
     }
 
     #[test]
@@ -1720,7 +1716,11 @@ mod tests {
         assert!(project.files["Cargo.toml"].contains("bails = { path = \"/src/bails/crates/bails\" }"));
         let tag = &project.files["src/public/tag.rs"];
         assert!(tag.contains(".written_key([\"code\"])"));
-        assert!(tag.contains("form: Container::empty(),"));
+        assert!(tag.contains(".key_fields([\"code\"])"), "{tag}");
+        assert!(
+            tag.contains("code: bails::TextField::new(lens!(Tag => code)).required(),"),
+            "{tag}"
+        );
         assert!(tag.contains("Table::new(\"tag\")"));
         let quoted = &project.files["src/public/item_2.rs"];
         assert!(quoted.contains("Table::new(\"\\\"Item\\\"\")"));

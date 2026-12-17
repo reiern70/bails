@@ -104,6 +104,7 @@ impl DataPage for Page {
                 &page.data().rows
             })
             .rows_per_page(PER_PAGE)
+            .key_fields(["coupon_id"])
             .filter(ColumnFilter::range("percent", "percent"))
             .with_children(view::Crud {
                 columns: Columns::new(view::crud::Columns {
@@ -117,6 +118,7 @@ impl DataPage for Page {
                         .movable(),
                 }),
                 form: Container::new(view::crud::Form {
+                    coupon_id: bails::TextField::new(lens!(Coupon => coupon_id)).required(),
                     percent: bails::TextField::new(lens!(Coupon => percent)).required(),
                 }),
             })

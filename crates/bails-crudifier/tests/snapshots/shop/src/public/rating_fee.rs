@@ -106,6 +106,7 @@ impl DataPage for Page {
                 &page.data().rows
             })
             .rows_per_page(PER_PAGE)
+            .key_fields(["rating"])
             .filter(ColumnFilter::values("rating", "rating", crate::public::MpaaRating::ALL.map(|value| (value.name(), value.name()))))
             .filter(ColumnFilter::range("fee", "fee"))
             .with_children(view::Crud {
@@ -120,6 +121,8 @@ impl DataPage for Page {
                         .movable(),
                 }),
                 form: Container::new(view::crud::Form {
+                    rating: antilia_widgets::Dropdown::new(lens!(RatingFee => rating), |_: &RatingFee| crate::public::MpaaRating::choices())
+                        .renderer((crate::public::MpaaRating::choice_name, crate::public::MpaaRating::choice_name)).required(),
                     fee: bails::TextField::new(lens!(RatingFee => fee)).localized().required(),
                 }),
             })

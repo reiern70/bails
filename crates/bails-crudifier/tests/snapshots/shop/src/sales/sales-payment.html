@@ -15,10 +15,14 @@
     <td bails:id="paid_at">{{paid_at}}</td>
   </table>
   <div bails:id="form" class="admin-form">
+    <div class="field"><label><bails:message key="payment_id">Payment id</bails:message>
+      <input type="text" bails:id="payment_id" inputmode="numeric"></label></div>
     <div class="field"><label><bails:message key="rental_id">Rental id</bails:message>
       <input type="text" bails:id="rental_id" inputmode="numeric"></label></div>
     <div class="field"><label><bails:message key="amount">Amount</bails:message>
       <input type="text" bails:id="amount" inputmode="decimal"></label></div>
+    <div class="field"><label for="bails-crud:edit:form:fields:paid_at-control"><bails:message key="paid_at">Paid at</bails:message></label>
+      <input type="datetime-local" bails:id="paid_at"></div>
   </div>
 </div>
 </body>
