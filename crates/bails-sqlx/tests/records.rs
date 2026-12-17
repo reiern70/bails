@@ -192,6 +192,42 @@ async fn an_insert_whose_commit_fails_is_an_error() {
     assert_eq!(notes().await, 1);
 }
 
+/// The suite on a table and columns whose names need quotes, in a schema (#910).
+#[tokio::test]
+async fn the_records_in_a_table_of_sqlite_with_quoted_names_pass_the_suite() {
+    let pool = memory(
+        "CREATE TABLE \"Note Book\" (\"id\" INTEGER PRIMARY KEY, \"Order\" BIGINT NOT NULL, \"user\" BIGINT NOT NULL, \
+         \"text\" TEXT NOT NULL, \"rank\" BIGINT NOT NULL)",
+    )
+    .await;
+    let table = Table::new(r#"main."Note Book""#)
+        .key(r#""id""#)
+        .version(r#""Order""#)
+        .columns([r#""text""#, "rank"])
+        .searched([r#""text""#])
+        .sort("rank", r#""rank""#)
+        .filter("name", r#""text""#, Filtered::Text)
+        .filter("kind", r#""text""#, Filtered::Values)
+        .filter("rank", "rank", Filtered::Number)
+        .filter("ranks", "rank", Filtered::Values)
+        .filter("same", r#""id""#, Filtered::Reference);
+    let scoped: SqlCrud<Sqlite, Note> = SqlCrud::new(pool.clone(), table.clone()).scope(r#""user""#, owner);
+    let everyone: SqlCrud<Sqlite, Note> = SqlCrud::new(pool, table);
+    suite::check(Arc::new(scoped) as Arc<dyn Ops>, Arc::new(everyone)).await;
+}
+
+#[test]
+#[should_panic(expected = "a quoted name")]
+fn a_quoted_name_is_closed() {
+    let _ = Table::new("note").columns([r#""text; DROP TABLE note"#]);
+}
+
+#[test]
+#[should_panic(expected = "a quoted name")]
+fn a_column_has_no_schema() {
+    let _ = Table::new("note").columns(["note.text"]);
+}
+
 #[test]
 #[should_panic(expected = "letters, digits and underscores")]
 fn a_column_is_a_name_never_sql() {

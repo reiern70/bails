@@ -17,9 +17,6 @@ use crate::types::{Mapping, RustType};
 const READ_ONLY_ISSUE: u32 = 908;
 /// The issue of the form fields of `uuid`, `timestamp with time zone` and `json`.
 const FIELDS_ISSUE: u32 = 909;
-/// The issue of quoted names in `bails-sqlx`'s tables.
-const QUOTED_ISSUE: u32 = 910;
-
 /// The issue of keys of one column of another type than integers and text in `bails-sqlx`.
 const KEY_ISSUE: u32 = 911;
 
@@ -106,7 +103,7 @@ impl Project {
     }
 }
 
-/// PostgreSQL's reserved words, which `bails-sqlx` would write unquoted.
+/// PostgreSQL's reserved words, which the generated code quotes.
 const RESERVED: &[&str] = &[
     "all",
     "analyse",
@@ -331,6 +328,8 @@ struct Page<'a> {
     key: Vec<usize>,
     /// Whether the database gives the key: one column, serial or identity.
     generated_key: bool,
+    /// Whether its table is named after its schema: a table of an earlier schema of the search path has its name.
+    qualified: bool,
 }
 
 impl Page<'_> {
@@ -357,6 +356,16 @@ impl Page<'_> {
         } else {
             let parts: Vec<String> = self.key_fields().map(|f| f.rust.clone()).collect();
             format!("bails_sqlx::records::CompositeKey<({})>", parts.join(", "))
+        }
+    }
+
+    /// The name of its table in SQL, quoted where it needs to be.
+    fn sql_name(&self) -> String {
+        let name = sql_ident(&self.relation.name);
+        if self.qualified {
+            format!("{}.{name}", sql_ident(&self.schema.schema))
+        } else {
+            name
         }
     }
 
@@ -401,19 +410,9 @@ pub fn write(database: &Database, plan: &Plan, options: &WriteOptions) -> Projec
                 );
                 continue;
             }
-            if !plain(&relation.name) {
-                note(None, format!("left out: its name needs quotes, #{QUOTED_ISSUE}"));
-                continue;
-            }
-            if !taken_names.insert(relation.name.clone()) {
-                note(
-                    None,
-                    format!("left out: a table of an earlier schema has its name, #{QUOTED_ISSUE}"),
-                );
-                continue;
-            }
+            let qualified = !taken_names.insert(relation.name.clone());
             match page(plan, schema, relation_plan, relation, &mut note) {
-                Ok(page) => pages.push(page),
+                Ok(page) => pages.push(Page { qualified, ..page }),
                 Err(why) => note(None, format!("left out: {why}")),
             }
         }
@@ -473,16 +472,6 @@ fn page<'a>(
             continue;
         };
         let is_key = key_columns.contains(&column.name);
-        if !plain(&column.name) {
-            if is_key {
-                return Err(format!("its key column {} needs quotes, #{QUOTED_ISSUE}", column.name));
-            }
-            note(
-                Some(&column.name),
-                format!("left out: its name needs quotes, #{QUOTED_ISSUE}"),
-            );
-            continue;
-        }
         let rust = match &mapping.rust {
             RustType::Enum(schema, name) => enum_path(plan, schema, name).ok_or("an enum without its plan")?,
             other => other.path("").to_owned(),
@@ -559,6 +548,7 @@ fn page<'a>(
         fields,
         key,
         generated_key,
+        qualified: false,
     })
 }
 
@@ -793,7 +783,7 @@ fn home_html(schemas: &[(&SchemaPlan, Vec<Page<'_>>)]) -> String {
                 html,
                 "  <li><a href=\"{}\">{}</a></li>",
                 page.path(),
-                caption(&page.relation.name)
+                escaped(&caption(&page.relation.name))
             );
         }
         html.push_str("</ul>\n");
@@ -1016,9 +1006,9 @@ pub type Records = SqlCrud<bails_sqlx::Postgres, {record}>;
 pub fn records(pool: PgPool) -> Records {{
     let table = Table::new({})
 ",
-        lit(table)
+        lit(&page.sql_name())
     );
-    let key_columns: Vec<String> = page.key_fields().map(|f| lit(&f.column.name)).collect();
+    let key_columns: Vec<String> = page.key_fields().map(|f| lit(&sql_ident(&f.column.name))).collect();
     if page.generated_key {
         let _ = writeln!(rs, "        .key({})", key_columns[0]);
     } else {
@@ -1028,7 +1018,7 @@ pub fn records(pool: PgPool) -> Records {{
     let names = |fields: Vec<&Field<'_>>| {
         fields
             .iter()
-            .map(|f| lit(&f.column.name))
+            .map(|f| lit(&sql_ident(&f.column.name)))
             .collect::<Vec<_>>()
             .join(", ")
     };
@@ -1041,7 +1031,12 @@ pub fn records(pool: PgPool) -> Records {{
     let _ = writeln!(rs, "        .searched([{}])", names(searched));
     for f in &page.fields {
         if f.mapping.rust != RustType::Json {
-            let _ = writeln!(rs, "        .sort({}, {})", lit(f.ident), lit(&f.column.name));
+            let _ = writeln!(
+                rs,
+                "        .sort({}, {})",
+                lit(f.ident),
+                lit(&sql_ident(&f.column.name))
+            );
         }
     }
     for f in &page.fields {
@@ -1050,7 +1045,7 @@ pub fn records(pool: PgPool) -> Records {{
                 rs,
                 "        .filter({}, {}, Filtered::{kind})",
                 lit(f.ident),
-                lit(&f.column.name)
+                lit(&sql_ident(&f.column.name))
             );
         }
     }
@@ -1214,13 +1209,18 @@ fn escaped(text: &str) -> String {
         .replace('"', "&quot;")
 }
 
+/// `text` as the value of a message of Fluent: on one line, without its placeables' braces.
+fn fluent(text: &str) -> String {
+    one_line(&text.replace(['{', '}'], ""))
+}
+
 /// `text` on one line.
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn table_html(page: &Page<'_>) -> String {
-    let title = caption(&page.relation.name);
+    let title = escaped(&caption(&page.relation.name));
     let mut html = format!(
         "<!DOCTYPE html>
 <html lang=\"en\">
@@ -1244,7 +1244,7 @@ fn table_html(page: &Page<'_>) -> String {
         let ident = f.ident;
         let label = format!(
             "<bails:message key=\"{ident}\">{}</bails:message>",
-            caption(&f.column.name)
+            escaped(&caption(&f.column.name))
         );
         let control = format!("bails-crud:edit:form:fields:{ident}-control");
         let line = match f.edit {
@@ -1275,11 +1275,11 @@ fn table_html(page: &Page<'_>) -> String {
 fn table_ftl(page: &Page<'_>) -> String {
     let mut ftl = format!(
         "# The texts of the page of the table {}.\n\npage-title = {}\n",
-        page.relation.name,
-        caption(&page.relation.name)
+        one_line(&page.relation.name),
+        fluent(&caption(&page.relation.name))
     );
     for f in &page.fields {
-        let _ = writeln!(ftl, "{} = {}", f.ident, caption(&f.column.name));
+        let _ = writeln!(ftl, "{} = {}", f.ident, fluent(&caption(&f.column.name)));
     }
     ftl
 }
@@ -1328,7 +1328,7 @@ mod tests {
         let mut id = column("item_id", "int4", TypeKind::Base, true);
         id.generated_key = true;
         Database {
-            schemas: vec!["public".to_owned()],
+            schemas: vec!["public".to_owned(), "Sales".to_owned()],
             relations: vec![
                 relation(
                     "item",
@@ -1351,7 +1351,10 @@ mod tests {
                     "Item",
                     RelationKind::Table,
                     &["id"],
-                    vec![column("id", "int4", TypeKind::Base, true)],
+                    vec![
+                        column("id", "int4", TypeKind::Base, true),
+                        column("Say <b>{hi}</b>", "text", TypeKind::Base, false),
+                    ],
                 ),
                 relation(
                     "token",
@@ -1365,6 +1368,15 @@ mod tests {
                     &["code"],
                     vec![column("code", "text", TypeKind::Base, true)],
                 ),
+                Relation {
+                    schema: "Sales".to_owned(),
+                    ..relation(
+                        "tag",
+                        RelationKind::Table,
+                        &["code"],
+                        vec![column("code", "text", TypeKind::Base, true)],
+                    )
+                },
                 relation(
                     "item_list",
                     RelationKind::View,
@@ -1417,14 +1429,21 @@ mod tests {
                 "src/lib.rs",
                 "src/main.rs",
                 "src/public/item.rs",
+                "src/public/item_2.rs",
                 "src/public/mod.rs",
                 "src/public/public-item.html",
+                "src/public/public-item_2.html",
                 "src/public/public-tag.html",
                 "src/public/tag.rs",
+                "src/sales/mod.rs",
+                "src/sales/sales-tag.html",
+                "src/sales/tag.rs",
                 "texts/de.ftl",
                 "texts/en.ftl",
                 "texts/en/public-item.ftl",
+                "texts/en/public-item_2.ftl",
                 "texts/en/public-tag.ftl",
+                "texts/en/sales-tag.ftl",
                 "texts/es.ftl",
                 "texts/fr.ftl",
             ]
@@ -1446,11 +1465,11 @@ mod tests {
             [
                 "item.seen: shown, not edited: no form field of timestamptz yet, #909",
                 "item.data: shown, not edited: no form field of jsonb yet, #909",
-                "item.Odd: left out: its name needs quotes, #910",
-                "Item: left out: its name needs quotes, #910",
+                "Item: listed, edited and deleted: new rows, whose key the user writes, wait for #912",
                 "token: left out: a key of one uuid column is not a key of bails-sqlx yet, #911",
                 "tag: listed, edited and deleted: new rows, whose key the user writes, wait for #912",
                 "item_list: left out: a view, and read-only lists wait for #908",
+                "tag: listed, edited and deleted: new rows, whose key the user writes, wait for #912",
             ]
         );
     }
@@ -1466,8 +1485,10 @@ mod tests {
             "    pub active: bool,",
             "    #[serde(with = \"crate::json_text\")]\n    pub data: Option<serde_json::Value>,",
             "        .key(\"item_id\")\n        .without_version()",
-            ".columns([\"name\", \"price\", \"kind\", \"active\", \"checked\", \"added\"])",
-            ".searched([\"name\"])",
+            ".columns([\"name\", \"price\", \"kind\", \"active\", \"checked\", \"added\", \"\\\"Odd\\\"\"])",
+            ".searched([\"name\", \"\\\"Odd\\\"\"])",
+            ".sort(\"odd\", \"\\\"Odd\\\"\")",
+            "odd: row.try_get(\"Odd\")?,",
             ".filter(\"seen\", \"seen\", Filtered::Date)",
             "name: bails::TextField::new(lens!(Item => name)).required(),",
             "price: bails::TextField::new(lens!(Item => price)).localized(),",
@@ -1484,6 +1505,19 @@ mod tests {
         let tag = &project.files["src/public/tag.rs"];
         assert!(tag.contains(".written_key([\"code\"])"));
         assert!(tag.contains("form: Container::empty(),"));
+        assert!(tag.contains("Table::new(\"tag\")"));
+        let quoted = &project.files["src/public/item_2.rs"];
+        assert!(quoted.contains("Table::new(\"\\\"Item\\\"\")"));
+        assert!(quoted.contains(".columns([\"\\\"Say <b>{hi}</b>\\\"\"])"));
+        let html = &project.files["src/public/public-item_2.html"];
+        assert!(html.contains(">Say &lt;b&gt;{hi}&lt;/b&gt;</bails:message>"), "{html}");
+        let ftl = &project.files["texts/en/public-item_2.ftl"];
+        assert!(ftl.contains(" = Say <b>hi</b>\n"), "{ftl}");
+        let sales = &project.files["src/sales/tag.rs"];
+        assert!(
+            sales.contains("Table::new(\"\\\"Sales\\\".tag\")"),
+            "a table of a later schema is qualified"
+        );
     }
 
     #[test]

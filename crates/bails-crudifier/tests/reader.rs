@@ -28,6 +28,7 @@ async fn it_reads_the_tables_and_views_of_every_schema_but_partitions() {
             ("public", "film_actor", RelationKind::Table),
             ("public", "film_list", RelationKind::View),
             ("public", "language", RelationKind::Table),
+            ("sales", "Note", RelationKind::Table),
             ("sales", "import_log", RelationKind::Table),
             ("sales", "payment", RelationKind::PartitionedTable),
             ("sales", "refund", RelationKind::Table),

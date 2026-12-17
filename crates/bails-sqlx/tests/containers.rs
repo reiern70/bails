@@ -381,6 +381,33 @@ async fn the_records_in_a_table_of_postgres_pass_the_suite() {
     suite::check_kinds(Arc::new(events)).await;
 }
 
+/// The suite on a table and columns whose names need quotes, in a schema (#910).
+#[tokio::test]
+async fn the_records_in_a_table_of_postgres_with_quoted_names_pass_the_suite() {
+    let (_container, pool) = postgres("CREATE SCHEMA \"Sales\"").await;
+    sqlx::query(
+        "CREATE TABLE \"Sales\".\"Note\" (id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, \
+         \"Order\" BIGINT NOT NULL, \"user\" BIGINT NOT NULL, \"text\" TEXT NOT NULL, rank BIGINT NOT NULL)",
+    )
+    .execute(&pool)
+    .await
+    .expect("the table is created");
+    let table = Table::new(r#""Sales"."Note""#)
+        .version(r#""Order""#)
+        .columns([r#""text""#, "rank"])
+        .searched([r#""text""#])
+        .sort("rank", "rank")
+        .filter("name", r#""text""#, Filtered::Text)
+        .filter("kind", r#""text""#, Filtered::Values)
+        .filter("rank", "rank", Filtered::Number)
+        .filter("ranks", "rank", Filtered::Values)
+        .filter("same", "id", Filtered::Reference);
+    let scoped: SqlCrud<bails_sqlx::Postgres, Note> =
+        SqlCrud::new(pool.clone(), table.clone()).scope(r#""user""#, owner);
+    let everyone: SqlCrud<bails_sqlx::Postgres, Note> = SqlCrud::new(pool, table);
+    suite::check(Arc::new(scoped) as Arc<dyn Ops>, Arc::new(everyone)).await;
+}
+
 #[tokio::test]
 async fn the_records_in_a_table_of_postgres_without_a_version_are_at_their_xmin() {
     let container = Postgres::default()

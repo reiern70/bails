@@ -78,6 +78,13 @@ create table sales.refund (
     foreign key (payment_paid_at, payment_id) references sales.payment (paid_at, payment_id)
 );
 
+-- Names that need quotes (#910).
+create table sales."Note" (
+    id integer generated always as identity primary key,
+    "Text" text not null,
+    "order" integer
+);
+
 create table sales.import_log (
     line text,
     read_at timestamp without time zone default now()
