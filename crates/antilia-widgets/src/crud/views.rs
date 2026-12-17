@@ -17,10 +17,11 @@ use bails::{
 };
 use serde::{Deserialize, Serialize};
 
+use super::facets::Chosen;
 use super::filters::Drafts;
-use super::{CrudState, TABLE, ancestor, below, say};
+use super::{CrudState, ancestor, below, say};
 use crate::look::{self, Part};
-use crate::table::{self, ColumnsState};
+use crate::table::ColumnsState;
 
 #[bails::template("views.html")]
 struct ViewsView;
@@ -68,6 +69,8 @@ pub struct SavedView {
     filters: Filters,
     #[serde(default)]
     drafts: Drafts,
+    #[serde(default)]
+    facets: Chosen,
     sort: Option<Sort>,
     columns: Option<ColumnsState>,
 }
@@ -119,6 +122,7 @@ impl SavedView {
             .filter(|(key, _)| filters.criterion(key).is_some())
             .map(|(key, draft)| (key.clone(), draft.clone().checked()))
             .collect();
+        let facets = self.facets.checked(|key| filters.criterion(key).is_some());
         let sort = self
             .sort
             .clone()
@@ -127,6 +131,7 @@ impl SavedView {
             search: self.search.chars().take(filter::MAX_CHARS).collect(),
             filters,
             drafts,
+            facets,
             sort,
             columns: self.columns.clone().map(ColumnsState::checked),
         }
@@ -138,6 +143,7 @@ struct Shown {
     search: String,
     filters: Filters,
     drafts: Drafts,
+    facets: Chosen,
     sort: Option<Sort>,
     columns: Option<ColumnsState>,
 }
@@ -357,6 +363,7 @@ impl SavedViews {
             search: state.search().to_owned(),
             filters: table.filter().clone(),
             drafts: state.filtering.clone(),
+            facets: state.faceting.clone(),
             sort: table.sort().cloned(),
             columns: table.columns().cloned(),
         };
@@ -415,6 +422,7 @@ impl<R> CrudState<R, Filters> {
     fn show(&mut self, shown: Shown) {
         self.search = shown.search;
         self.filtering = shown.drafts;
+        self.faceting = shown.facets;
         self.table.set_filter(shown.filters);
         self.table.set_sort(shown.sort);
         self.table.set_columns(Some(shown.columns.unwrap_or_default()));
@@ -631,10 +639,9 @@ where
                     view.checked(|key, criterion| self.records.takes(key, criterion, &page))
                 };
                 self.crud(state)?.show(shown);
+                // The search, the filters, the facets and the table all change: the whole panel renders again.
                 if cx.is_ajax() {
-                    cx.add(below(crud, &[super::filters::FILTERS, "form"]));
-                    cx.add(below(crud, &[SAVED, "form"]));
-                    table::reload(cx, &below(crud, &[TABLE]));
+                    cx.add(crud.clone());
                 }
                 Ok(())
             }
@@ -819,6 +826,7 @@ mod tests {
             search: "x".repeat(1000),
             filters,
             drafts,
+            facets: Chosen::default(),
             sort: Some(Sort {
                 key: "name".to_owned(),
                 order: SortOrder::Descending,

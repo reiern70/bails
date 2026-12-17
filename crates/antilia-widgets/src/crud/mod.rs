@@ -224,7 +224,8 @@ use std::sync::Arc;
 
 use bails::asset::Asset;
 use bails::data::{
-    CrudProvider, DataProvider, Filters, IdOf, Identifiable, Master, Reference, Saved, Searched, Versioned, Written,
+    CrudProvider, DataProvider, Faceted, Filters, IdOf, Identifiable, Master, Reference, Saved, Searched, Versioned,
+    Written,
 };
 use bails::form::{
     FeedbackPanel, Field, FormHandler, FormPart, Level, Submitter, TEXT_FIELD_MAX_LENGTH, ValidationError, Validator,
@@ -247,11 +248,13 @@ use crate::table::{
 use crate::{Icon, NotifyExt, assets};
 
 mod charts;
+mod facets;
 mod filters;
 mod lookup;
 mod views;
 
 pub use charts::Charting;
+pub use facets::Facet;
 pub use filters::ColumnFilter;
 pub use lookup::Lookup;
 pub use views::{MOST_LISTED, MOST_NAME, MOST_OWN, MemoryViewStore, SavedView, SavedViews, ViewStore};
@@ -541,6 +544,9 @@ pub struct CrudState<R, F = String> {
     /// The name and the choice to share typed into the form of the views (#882).
     #[serde(default)]
     naming: views::Naming,
+    /// The values chosen in the facets at the side of the table, and the facets that show all their values.
+    #[serde(default)]
+    faceting: facets::Chosen,
     /// What the panel's chart shows, if it has one.
     #[serde(default)]
     charted: charts::Charted,
@@ -577,6 +583,7 @@ impl<R, F: Default> Default for CrudState<R, F> {
             search: String::new(),
             filtering: filters::Drafts::new(),
             naming: views::Naming::default(),
+            faceting: facets::Chosen::default(),
             charted: charts::Charted::default(),
             editing: None,
             deleting: None,
@@ -764,6 +771,7 @@ pub struct Crud<T, P: CrudProvider, K = ()> {
     search_look: SearchLook,
     filtering: Option<filters::Filtering<P::Filter>>,
     viewing: Option<Arc<ViewsOf<T>>>,
+    faceting: Option<FacetingOf<T>>,
     chart: Option<charts::ChartParts<T>>,
     creates_only: bool,
     actions_after: Option<&'static str>,
@@ -812,6 +820,7 @@ where
             search_look: SearchLook::new(),
             filtering: None,
             viewing: None,
+            faceting: None,
             chart: None,
             creates_only: false,
             actions_after: None,
@@ -864,6 +873,37 @@ where
 impl<T, P, K> Crud<T, P, K>
 where
     T: Send + Sync + 'static,
+    P: CrudProvider<Filter = Filters> + Faceted + Clone + 'static,
+    P::Row: Send + Sync + 'static,
+{
+    /// The same panel, with `facet` among the facets at the side of its table, after those it has, in place of one of
+    /// the same key (#875). Each facet is a group of check boxes, a value each, with how many records hold it, which
+    /// the records count on the server under the table's filters and search, but for the facet's own criterion. A
+    /// tick writes the facet's criterion into the table's [`Filters`], under its key, by Ajax, or with the form's
+    /// button without JavaScript; the values chosen show as chips above the table. A key is either a facet's or a
+    /// [`filter`](Self::filter)'s, not both.
+    pub fn facet(mut self, facet: Facet) -> Self {
+        let state = Arc::clone(&self.state);
+        let records = self.records.clone();
+        self.faceting
+            .get_or_insert_with(|| FacetingOf {
+                faceting: facets::Faceting::new(records),
+                parts: Box::new(move |faceting: &facets::Faceting| {
+                    (
+                        Box::new(faceting.part(&state)) as Box<dyn Component<T>>,
+                        Box::new(faceting.chips(&state)) as Box<dyn Component<T>>,
+                    )
+                }),
+            })
+            .faceting
+            .push(facet);
+        self
+    }
+}
+
+impl<T, P, K> Crud<T, P, K>
+where
+    T: Send + Sync + 'static,
     P: CrudProvider<Filter = Filters>,
     P::Row: Send + Sync + 'static,
 {
@@ -905,6 +945,25 @@ where
     }
 }
 
+/// Builds the two parts of a panel's facets: the form at the side of the table and the chips above it.
+type FacetParts<T> = dyn Fn(&facets::Faceting) -> Parts<T> + Send + Sync;
+
+/// The form of a panel's facets and their chips.
+type Parts<T> = (Box<dyn Component<T>>, Box<dyn Component<T>>);
+
+/// The facets of a panel, and how it builds their parts.
+struct FacetingOf<T> {
+    faceting: facets::Faceting,
+    parts: Box<FacetParts<T>>,
+}
+
+impl<T> FacetingOf<T> {
+    /// The parts, unless there is no facet.
+    fn parts(&self) -> Option<Parts<T>> {
+        (!self.faceting.is_empty()).then(|| (self.parts)(&self.faceting))
+    }
+}
+
 impl<T, P: CrudProvider, K> Crud<T, P, K> {
     /// The same panel, with the parts of its element: the struct that the `#[template]` macro writes for it, with
     /// the [`Columns`] of the table at its element `columns` and the form's fields at its element `form`, in a
@@ -923,6 +982,7 @@ impl<T, P: CrudProvider, K> Crud<T, P, K> {
             search_look: self.search_look,
             filtering: self.filtering,
             viewing: self.viewing,
+            faceting: self.faceting,
             chart: self.chart,
             creates_only: self.creates_only,
             actions_after: self.actions_after,
@@ -1643,6 +1703,16 @@ where
                 .viewing
                 .as_ref()
                 .map(|viewing| Child::owned(viewing(), views::markup())),
+            facets::FACETS => self
+                .faceting
+                .as_ref()
+                .and_then(FacetingOf::parts)
+                .map(|(facets, _)| Child::owned(facets, facets::markup())),
+            facets::CHIPS => self
+                .faceting
+                .as_ref()
+                .and_then(FacetingOf::parts)
+                .map(|(_, chips)| Child::owned(chips, facets::chips_markup())),
             charts::VIEWS => self.chart.as_ref().map(|chart| {
                 let (views, markup) = chart.views(&self.state);
                 Child::owned(Box::new(views), markup)
@@ -1729,6 +1799,13 @@ where
             let (views, views_markup) = chart.views(&self.state);
             cx.render_child(charts::VIEWS, &views, views_markup, state)?;
         }
+        let faceted = self.faceting.as_ref().and_then(FacetingOf::parts);
+        if let Some((facets, chips)) = &faceted {
+            cx.out().markup("<div class=\"antilia-crud-faceted\">");
+            cx.render_child(facets::FACETS, &**facets, facets::markup(), state)?;
+            cx.out().markup("<div class=\"antilia-crud-faceted-rows\">");
+            cx.render_child(facets::CHIPS, &**chips, facets::chips_markup(), state)?;
+        }
         cx.render_child(MESSAGES, &FeedbackPanel::of(""), part_markup(MESSAGES), state)?;
         match self.chart.as_ref().filter(|_| charts) {
             Some(chart) => {
@@ -1736,6 +1813,9 @@ where
                 cx.render_child(TABLE, &charted, charted_markup, state)?;
             }
             None => cx.render_child(TABLE, &Listed(self), columns, state)?,
+        }
+        if faceted.is_some() {
+            cx.out().markup("</div></div>");
         }
         let (edit, edit_markup) = self.edit_dialog(&parts);
         cx.render_child(EDIT, &*edit, edit_markup, state)?;
@@ -1776,6 +1856,8 @@ where
             views::SAVED,
             filters::FILTERS,
             charts::VIEWS,
+            facets::FACETS,
+            facets::CHIPS,
             MESSAGES,
             TABLE,
             EDIT,

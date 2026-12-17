@@ -287,6 +287,12 @@ antilia-crud-saved-view-deleted = Se borró la vista «{ $view }».
 antilia-crud-saved-view-gone = Esta vista ya no existe.
 antilia-crud-saved-view-shared-mark = compartida
 antilia-crud-saved-view-delete = Borrar
+antilia-crud-facets = Acotar
+antilia-crud-facets-apply = Aplicar
+antilia-crud-facets-more = Más
+antilia-crud-facets-less = Menos
+antilia-crud-facets-clear = Quitar todo
+antilia-crud-facets-remove = Quitar
 antilia-crud-new = Nuevo
 # The column of the rows' actions, and the actions.
 antilia-crud-actions = Acciones

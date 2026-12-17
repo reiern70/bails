@@ -147,9 +147,12 @@ use std::marker::PhantomData;
 use std::str::FromStr;
 use std::sync::Arc;
 
+use bails::data::facet::{MAX_FACET_VALUES, NO, YES};
 use bails::data::filter::{Criterion, Filters, Number};
 use bails::data::group::{Group, GroupedProvider, Grouping, Groups, Measure, Period};
-use bails::data::{CrudProvider, DataProvider, Identifiable, Query, Saved, SortOrder, Versioned, Written};
+use bails::data::{
+    CrudProvider, DataProvider, FacetCount, Faceted, Identifiable, Query, Saved, SortOrder, Versioned, Written,
+};
 use bails::{BoxFuture, Error, ErrorKind, PageContext, Result};
 use sqlx::error::BoxDynError;
 use sqlx::{Arguments, Database, Decode, Encode, FromRow, Pool, Row, Type};
@@ -266,7 +269,8 @@ pub enum Filtered {
     Values,
     /// Yes or no: [`Criterion::Is`].
     YesNo,
-    /// The key of a row of another table: [`Criterion::Refers`], compared as text.
+    /// The key of a row of another table: [`Criterion::Refers`], or [`Criterion::AnyOf`] for one of several, compared
+    /// as text.
     Reference,
 }
 
@@ -280,8 +284,13 @@ impl Filtered {
                 | (Self::Date, Criterion::Dates(..))
                 | (Self::Values, Criterion::AnyOf(_))
                 | (Self::YesNo, Criterion::Is(_))
-                | (Self::Reference, Criterion::Refers(_))
+                | (Self::Reference, Criterion::Refers(_) | Criterion::AnyOf(_))
         )
+    }
+
+    /// Whether a facet counts the values of a column of this kind: not a number's, nor a date's.
+    fn faceted(self) -> bool {
+        matches!(self, Self::Text | Self::Values | Self::YesNo | Self::Reference)
     }
 }
 
@@ -1337,6 +1346,11 @@ fn json_text(out: &mut String, text: &str) {
 /// The prefix of the names under which the values of a record of a table without a version are read.
 const VALUE: &str = "bails_value_";
 
+/// The names under which a facet's value, label and count are read.
+const FACET_VALUE: &str = "bails_facet_value";
+const FACET_LABEL: &str = "bails_facet_label";
+const FACET_COUNT: &str = "bails_facet_count";
+
 /// The prefix of the names of the tables a label is read from.
 const JOINED: &str = "bails_joined_";
 
@@ -1603,6 +1617,82 @@ where
 /// Whether a yes-or-no value read as text is yes: `1` on SQLite, `true` on PostgreSQL.
 fn yes(value: &str) -> bool {
     matches!(value, "1" | "true" | "t")
+}
+
+impl<D, R> Faceted for SqlCrud<D, R>
+where
+    D: RecordsDialect,
+    D::Database: RecordsSql,
+    R: TableRecord<D::Database> + 'static,
+    R::Id: Key<D::Database>,
+    i64: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+    String: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+    Option<String>: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+    f64: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+    bool: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+{
+    /// One query: the values of the column, grouped, counted, with the label of a reference the table
+    /// [joins](Table::join) on that column.
+    async fn facet(&self, key: &str, filter: &Filters, max: usize, cx: &PageContext<'_>) -> Result<Vec<FacetCount>> {
+        let Some(&(_, column, kind)) = self.table.filters.iter().find(|(other, ..)| *other == key) else {
+            return Err(Error::new(
+                ErrorKind::BadRequest,
+                format!("the records are not filtered by {key:?}"),
+            ));
+        };
+        if !kind.faceted() {
+            return Err(Error::new(
+                ErrorKind::BadRequest,
+                format!("{key:?} is filtered as {kind:?}, which no facet counts"),
+            ));
+        }
+        let mut values = Values::new();
+        let mut conditions = self.conditions(None, cx, &mut values)?;
+        conditions.extend(self.filtered(filter, &mut values)?);
+        conditions.push(format!("{column} IS NOT NULL"));
+        let value = if kind == Filtered::YesNo {
+            format!("CASE WHEN {column} THEN '{YES}' ELSE '{NO}' END")
+        } else {
+            format!("CAST({column} AS TEXT)")
+        };
+        let mut selected = vec![
+            format!("{value} AS {FACET_VALUE}"),
+            format!("COUNT(*) AS {FACET_COUNT}"),
+        ];
+        let join = self.table.joins.iter().find(|join| join.column == column);
+        if let Some(join) = join {
+            let Join { table, key, label, .. } = join;
+            selected.push(format!(
+                "(SELECT {JOINED}0.{label} FROM {table} AS {JOINED}0 WHERE {JOINED}0.{key} = {}.{column}) AS \
+                 {FACET_LABEL}",
+                self.table.name
+            ));
+        }
+        values.add(bigint(u64::try_from(max.min(MAX_FACET_VALUES)).unwrap_or(0)));
+        let sql = numbered::<D>(&format!(
+            "SELECT {} FROM {}{} GROUP BY {column} ORDER BY {FACET_COUNT} DESC, {FACET_VALUE} ASC LIMIT ?",
+            selected.join(", "),
+            self.table.name,
+            where_clause(&conditions)
+        ));
+        let rows = D::Database::fetch_all(&self.pool, sql, values.into_arguments()?)
+            .await
+            .map_err(failed)?;
+        rows.iter()
+            .map(|row| {
+                let count = D::Database::number(row, FACET_COUNT).map_err(failed)?;
+                Ok(FacetCount {
+                    value: D::Database::text(row, FACET_VALUE).map_err(failed)?.unwrap_or_default(),
+                    label: if join.is_some() {
+                        D::Database::text(row, FACET_LABEL).map_err(failed)?
+                    } else {
+                        None
+                    },
+                    count: u64::try_from(count).unwrap_or(0),
+                })
+            })
+            .collect()
+    }
 }
 
 impl<D, R> CrudProvider for SqlCrud<D, R>
