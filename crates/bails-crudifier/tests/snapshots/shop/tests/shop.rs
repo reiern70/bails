@@ -1,11 +1,12 @@
 //! The admin application bails-crudifier wrote for the small rental shop of `fixtures/shop.sql` (#864), driven with the
 //! tester on a new database of the PostgreSQL server `BAILS_CRUDIFIER_PG_URL` names: every page lists its table's rows;
 //! a language is added, edited and deleted in the panel's dialogs, and a film added; a film actor, whose key the user writes,
-//! is deleted (adding one waits for #912); a note, whose names need quotes, added and edited (#910).
+//! is deleted (adding one waits for #912); a note, whose names need quotes, added and edited (#910); a view and a table
+//! without a key only listed and searched (#914).
 //!
 //! Not written by the generator: the snapshot's test, kept next to what it tests.
 
-use antilia_widgets::crud::{DELETE_ACTION, EDIT_ACTION};
+use antilia_widgets::crud::{DELETE_ACTION, EDIT_ACTION, NEW_ACTION};
 use antilia_widgets::table::ACTION_EVENT;
 use bails::Mode;
 use bails_test::{StatusCode, Tester};
@@ -196,4 +197,46 @@ async fn a_note_whose_names_need_quotes_is_added_and_edited() {
     assert_eq!(texts(&pool, read).await, ["Called:3"]);
     tester.start::<sales::note::Page>(()).await;
     tester.assert_contains(">Called<");
+}
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_PG_URL"]
+async fn a_view_and_a_table_without_a_key_are_only_listed() {
+    let (mut tester, pool) = shop("crudifier_shop_lists").await;
+    sqlx::raw_sql(
+        "insert into sales.import_log (line) values ('started'), ('stopped'), ('started');
+         refresh materialized view sales.revenue;",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    tester.start::<public::film_list::Page>(()).await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_contains(">Alien<")
+        .assert_not_contains(NEW_ACTION)
+        .assert_not_contains(EDIT_ACTION)
+        .assert_not_contains(DELETE_ACTION);
+    tester.start::<sales::revenue::Page>(()).await;
+    tester.assert_status(StatusCode::OK);
+
+    tester.start::<sales::import_log::Page>(()).await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_contains(">started<")
+        .assert_contains(">stopped<");
+    tester
+        .form("crud:toolbar:search")
+        .fill("text", "sto")
+        .submit_with("find")
+        .await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_contains(">stopped<")
+        .assert_not_contains(">started<");
+    tester
+        .fire_with("crud:table", ACTION_EVENT, &[("action", EDIT_ACTION), ("key", "1")])
+        .await;
+    tester.assert_status(StatusCode::BAD_REQUEST);
 }

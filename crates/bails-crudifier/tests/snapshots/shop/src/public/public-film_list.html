@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<bails:head><title><bails:message key="page-title">Film list</bails:message></title></bails:head>
+</head>
+<body>
+<nav><a href="/"><bails:message key="tables">Tables</bails:message></a></nav>
+<h1><bails:message key="page-title">Film list</bails:message></h1>
+<div bails:id="crud">
+  <table bails:id="columns">
+    <td bails:id="film_id" class="number">{{film_id}}</td>
+    <td bails:id="title">{{title}}</td>
+    <td bails:id="language">{{language}}</td>
+  </table>
+</div>
+</body>
+</html>

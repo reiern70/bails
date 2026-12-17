@@ -3,6 +3,7 @@
 pub mod actor;
 pub mod film;
 pub mod film_actor;
+pub mod film_list;
 pub mod language;
 
 /// The enum "mpaa_rating".

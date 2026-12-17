@@ -161,6 +161,10 @@ use sqlx::{Arguments, Database, Decode, Encode, FromRow, Pool, Row, Type};
 
 use crate::{Dialect, numbered};
 
+mod list;
+
+pub use list::{PLACE, SqlList};
+
 /// What sets one SQL database apart from another for [`SqlCrud`], beyond its [`Dialect`]: how a search finds a text.
 pub trait RecordsDialect: Dialect {
     /// The condition that the text of `column` holds the pattern bound at `parameter`, whatever its case, with `\`
@@ -1105,12 +1109,7 @@ where
         }
     }
 
-    /// The conditions of `filters`, with their values bound into `values`: the search for their text, if the table
-    /// searches, and each criterion.
-    ///
-    /// # Errors
-    ///
-    /// A criterion whose key the table does not filter by, or not of the kind of its column: a mistake of the code.
+    /// The conditions of `filters`, with their values bound into `values`: see [`filtered`].
     fn filtered(&self, filters: &Filters, values: &mut Values<'_, D::Database>) -> Result<Vec<String>>
     where
         String: for<'q> Encode<'q, D::Database> + Type<D::Database>,
@@ -1118,80 +1117,7 @@ where
         f64: for<'q> Encode<'q, D::Database> + Type<D::Database>,
         bool: for<'q> Encode<'q, D::Database> + Type<D::Database>,
     {
-        let mut conditions = Vec::new();
-        let text = filters.text();
-        if !text.is_empty() && !self.table.searched.is_empty() {
-            let pattern = pattern(text);
-            let held: Vec<String> = self
-                .table
-                .searched
-                .iter()
-                .map(|column| {
-                    values.add(pattern.clone());
-                    D::holds(column, "?")
-                })
-                .collect();
-            conditions.push(format!("({})", held.join(" OR ")));
-        }
-        for (key, criterion) in filters.criteria() {
-            let Some(&(_, column, kind)) = self.table.filters.iter().find(|(other, ..)| *other == key) else {
-                return Err(Error::new(
-                    ErrorKind::BadRequest,
-                    format!("the records are not filtered by {key:?}"),
-                ));
-            };
-            if !kind.takes(criterion) {
-                return Err(Error::new(
-                    ErrorKind::BadRequest,
-                    format!("{key:?} is filtered as {kind:?}"),
-                ));
-            }
-            let mut both = Vec::new();
-            match criterion {
-                Criterion::Contains(text) => {
-                    values.add(pattern(text));
-                    both.push(D::holds(column, "?"));
-                }
-                Criterion::Between(from, to) => {
-                    for (bound, operator) in [(from, ">="), (to, "<=")] {
-                        match bound {
-                            Some(Number::Whole(n)) => values.add(*n),
-                            Some(Number::Fraction(n)) => values.add(*n),
-                            None => continue,
-                        };
-                        both.push(format!("{column} {operator} ?"));
-                    }
-                }
-                Criterion::Dates(from, to) => {
-                    if let Some(from) = from {
-                        values.add(from.as_str().to_owned());
-                        both.push(format!("{column} >= {}", D::day("?")));
-                    }
-                    if let Some(to) = to {
-                        values.add(to.as_str().to_owned());
-                        both.push(format!("{column} < {}", D::day_after("?")));
-                    }
-                }
-                Criterion::AnyOf(any) if any.is_empty() => both.push("1 = 0".to_owned()),
-                Criterion::AnyOf(any) => {
-                    for value in any {
-                        values.add(value.clone());
-                    }
-                    let parameters = vec!["?"; any.len()].join(", ");
-                    both.push(format!("CAST({column} AS TEXT) IN ({parameters})"));
-                }
-                Criterion::Is(yes) => {
-                    values.add(*yes);
-                    both.push(format!("{column} = ?"));
-                }
-                Criterion::Refers(key) => {
-                    values.add(key.clone());
-                    both.push(format!("CAST({column} AS TEXT) = ?"));
-                }
-            }
-            conditions.extend(both);
-        }
-        Ok(conditions)
+        filtered::<D>(&self.table, filters, values)
     }
 
     /// Whether there is a record whose key is `key`, in the scope.
@@ -1490,6 +1416,98 @@ fn hash(values: &[Option<String>]) -> u64 {
         }
     }
     hash
+}
+
+/// The conditions of `filters` on `table`, with their values bound into `values`: the search for their text, if the
+/// table searches, and each criterion.
+///
+/// # Errors
+///
+/// A criterion whose key the table does not filter by, or not of the kind of its column: a mistake of the code.
+fn filtered<D: RecordsDialect>(
+    table: &Table,
+    filters: &Filters,
+    values: &mut Values<'_, D::Database>,
+) -> Result<Vec<String>>
+where
+    String: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+    i64: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+    f64: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+    bool: for<'q> Encode<'q, D::Database> + Type<D::Database>,
+{
+    let mut conditions = Vec::new();
+    let text = filters.text();
+    if !text.is_empty() && !table.searched.is_empty() {
+        let pattern = pattern(text);
+        let held: Vec<String> = table
+            .searched
+            .iter()
+            .map(|column| {
+                values.add(pattern.clone());
+                D::holds(column, "?")
+            })
+            .collect();
+        conditions.push(format!("({})", held.join(" OR ")));
+    }
+    for (key, criterion) in filters.criteria() {
+        let Some(&(_, column, kind)) = table.filters.iter().find(|(other, ..)| *other == key) else {
+            return Err(Error::new(
+                ErrorKind::BadRequest,
+                format!("the records are not filtered by {key:?}"),
+            ));
+        };
+        if !kind.takes(criterion) {
+            return Err(Error::new(
+                ErrorKind::BadRequest,
+                format!("{key:?} is filtered as {kind:?}"),
+            ));
+        }
+        let mut both = Vec::new();
+        match criterion {
+            Criterion::Contains(text) => {
+                values.add(pattern(text));
+                both.push(D::holds(column, "?"));
+            }
+            Criterion::Between(from, to) => {
+                for (bound, operator) in [(from, ">="), (to, "<=")] {
+                    match bound {
+                        Some(Number::Whole(n)) => values.add(*n),
+                        Some(Number::Fraction(n)) => values.add(*n),
+                        None => continue,
+                    };
+                    both.push(format!("{column} {operator} ?"));
+                }
+            }
+            Criterion::Dates(from, to) => {
+                if let Some(from) = from {
+                    values.add(from.as_str().to_owned());
+                    both.push(format!("{column} >= {}", D::day("?")));
+                }
+                if let Some(to) = to {
+                    values.add(to.as_str().to_owned());
+                    both.push(format!("{column} < {}", D::day_after("?")));
+                }
+            }
+            Criterion::AnyOf(any) if any.is_empty() => both.push("1 = 0".to_owned()),
+            Criterion::AnyOf(any) => {
+                for value in any {
+                    values.add(value.clone());
+                }
+                let parameters = vec!["?"; any.len()].join(", ");
+                both.push(format!("CAST({column} AS TEXT) IN ({parameters})"));
+            }
+            Criterion::Is(yes) => {
+                values.add(*yes);
+                both.push(format!("{column} = ?"));
+            }
+            Criterion::Refers(key) => {
+                values.add(key.clone());
+                both.push(format!("CAST({column} AS TEXT) = ?"));
+            }
+        }
+        conditions.extend(both);
+    }
+    Ok(conditions)
 }
 
 /// The pattern of `LIKE` that holds `text`, its `%`, `_` and `\\` taken as they are.
