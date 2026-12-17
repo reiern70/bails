@@ -155,7 +155,8 @@
 //! the one it read is updated at its version ([`Saved`]). Saved, the dialog closes, the table loads its rows again
 //! and a notification says so, which the page's [`Notifications`](crate::Notifications) shows. A record changed
 //! since it was read is not overwritten: the dialog stays open and says so. A record gone since closes the dialog
-//! with the warning above. A draft whose id is not the one it was read with is refused. «Delete» asks first, in a dialog of its own; the record is deleted at the version it was
+//! with the warning above. An edited draft whose id is not the one it was read with is refused; a new one may carry the
+//! key the user wrote, in the form's [key fields](Crud::key_fields), which take input only while the record is new. «Delete» asks first, in a dialog of its own; the record is deleted at the version it was
 //! read at ([`Written`]): one gone since gets the warning above.
 //!
 //! Every [`CrudProvider`] keeps to the records the user may see ([scope](CrudProvider#scope)): the panel shows,
@@ -796,6 +797,7 @@ pub struct Crud<T, P: Records, K = ()> {
     faceting: Option<FacetingOf<T>>,
     chart: Option<charts::ChartParts<T>>,
     creates_only: bool,
+    key_fields: Vec<&'static str>,
     actions_after: Option<&'static str>,
     row_actions: Vec<&'static str>,
     icons: Vec<(&'static str, Icon)>,
@@ -845,6 +847,7 @@ where
             faceting: None,
             chart: None,
             creates_only: false,
+            key_fields: Vec::new(),
             actions_after: None,
             row_actions: Vec::new(),
             icons: vec![(EDIT_ACTION, PENCIL), (DELETE_ACTION, BIN)],
@@ -1029,6 +1032,7 @@ impl<T, P: Records, K> Crud<T, P, K> {
             faceting: self.faceting,
             chart: self.chart,
             creates_only: self.creates_only,
+            key_fields: self.key_fields,
             actions_after: self.actions_after,
             row_actions: self.row_actions,
             icons: self.icons,
@@ -1190,6 +1194,13 @@ impl<T, P: Records, K> Crud<T, P, K> {
     /// announced: see [Creating from elsewhere](self#creating-from-elsewhere). Its rows are not shown.
     pub fn creates_only(mut self) -> Self {
         self.creates_only = true;
+        self
+    }
+
+    /// The form's fields `ids` write the key of the record, for records whose key the user writes: they take input on a
+    /// new record and are disabled on one edited.
+    pub fn key_fields(mut self, ids: impl IntoIterator<Item = &'static str>) -> Self {
+        self.key_fields = ids.into_iter().collect();
         self
     }
 
@@ -1461,13 +1472,10 @@ where
         let Some(editing) = self.crud(state)?.editing.clone() else {
             return Ok(());
         };
-        // The record keeps the id it was read with: a new one has none, an edited one the key the state keeps.
-        let id = P::id_of(&editing.draft);
-        let kept = match &editing.key {
-            None => id.is_none(),
-            Some(key) => id.is_some_and(|id| id.to_string() == *key),
-        };
-        if !kept {
+        // An edited record keeps the id it was read with; a new one has none, or the key the user wrote.
+        if let Some(key) = &editing.key
+            && P::id_of(&editing.draft).is_none_or(|id| id.to_string() != *key)
+        {
             return Err(Error::new(
                 ErrorKind::BadRequest,
                 "the record the CRUD panel edits has another id than the one it was read with",
@@ -2249,6 +2257,8 @@ where
             messages: FeedbackPanel::within_parent(),
             fields: DraftFields {
                 draft: &crud.draft,
+                panel_state: &*crud.state,
+                key_fields: &crud.key_fields,
                 panel: fields,
                 markup,
             },
@@ -2376,8 +2386,18 @@ where
 /// panel's `form`, in the page's template.
 struct DraftFields<'a, T, R, F> {
     draft: &'a Within<T, R, F, R>,
+    panel_state: &'a dyn Lens<T, Target = CrudState<R, F>>,
+    /// The fields of the key, disabled on a record edited.
+    key_fields: &'a [&'static str],
     panel: &'a dyn Component<R>,
     markup: &'a Markup,
+}
+
+impl<T, R, F> DraftFields<'_, T, R, F> {
+    /// Whether `id` is a field of the key and the record was read: its key is not the user's to change.
+    fn fixed(&self, state: &T, id: &str) -> bool {
+        self.key_fields.contains(&id) && self.panel_state.get(state).is_some_and(|panel| !panel.is_new())
+    }
 }
 
 impl<T, R, F: 'static> Component<T> for DraftFields<'_, T, R, F>
@@ -2400,6 +2420,7 @@ where
             Box::new(OnDraft {
                 draft: self.draft,
                 child,
+                fixed: self.fixed(state, id),
             }),
             markup,
         ))
@@ -2422,6 +2443,7 @@ where
                     Box::new(OnDraft {
                         draft: self.draft,
                         child,
+                        fixed: self.fixed(state, id),
                     }),
                     markup,
                 ),
@@ -2454,6 +2476,8 @@ where
 struct OnDraft<'a, T, R, F> {
     draft: &'a Within<T, R, F, R>,
     child: Child<'a, R>,
+    /// A field of the key of a record edited: disabled, so its input is never taken.
+    fixed: bool,
 }
 
 impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> OnDraft<'_, T, R, F> {
@@ -2482,9 +2506,11 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Component<T> for OnDr
     }
 
     fn is_enabled(&self, state: &T) -> bool {
-        self.draft
-            .get(state)
-            .is_some_and(|record| self.inner().is_enabled(record))
+        !self.fixed
+            && self
+                .draft
+                .get(state)
+                .is_some_and(|record| self.inner().is_enabled(record))
     }
 
     fn placeholder(&self) -> bool {
@@ -2507,6 +2533,7 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Component<T> for OnDr
             Box::new(OnDraft {
                 draft: self.draft,
                 child,
+                fixed: false,
             }),
             markup,
         ))
@@ -2529,6 +2556,7 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Component<T> for OnDr
                     Box::new(OnDraft {
                         draft: self.draft,
                         child,
+                        fixed: false,
                     }),
                     markup,
                 ),
@@ -2870,6 +2898,7 @@ mod tests {
             let wrapper = OnDraft {
                 draft: &draft,
                 child: Child::owned(Box::new(probe), Markup::empty()),
+                fixed: false,
             };
             probe.assert_forwarded_by(&wrapper, &editing);
         }
