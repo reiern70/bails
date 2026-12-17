@@ -334,8 +334,7 @@ impl Convert for chrono::NaiveDateTime {
 }
 
 /// A moment, `2026-12-31T14:30:00Z`, as RFC 3339 writes it, with its offset from UTC: `not-a-date-time` when it is
-/// none. It shows in UTC, without a fraction of a second when it has none; antilia-widgets' `ZonedDatePicker` shows
-/// it on a zone's clock instead.
+/// none. It shows in UTC, without a fraction of a second when it has none.
 #[cfg(feature = "chrono")]
 impl Convert for chrono::DateTime<chrono::Utc> {
     fn from_input(input: &str) -> Result<Self, ValidationError> {
