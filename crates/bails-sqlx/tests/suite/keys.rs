@@ -1,8 +1,10 @@
 //! The suite of the records whose keys the database does not give (#867), on every database: `tests/records.rs` runs
 //! it on SQLite, and `tests/containers.rs` on PostgreSQL. A currency's key is the code the user types; a film's cast
 //! is keyed by its actor and its film, a key of two columns, in a table without a version. A price reads the name of
-//! its currency, the label of a reference, with a join (#887).
+//! its currency, the label of a reference, with a join (#887). A code is keyed by one column of a type other than an
+//! integer or a text: a UUID, a date, or a value in a `SingleKey` (#911).
 
+use std::marker::PhantomData;
 use std::sync::Arc;
 
 use bails::data::{CrudProvider, Faceted, Filters, Identifiable, Query, Saved, Sort, Written};
@@ -76,6 +78,32 @@ impl Identifiable for Price {
     }
 }
 
+/// The table of codes: `code` the key, written by the insert, of the type `{key}`.
+pub fn code_table(key: &str) -> String {
+    format!("CREATE TABLE code (code {key} PRIMARY KEY, version BIGINT NOT NULL, name TEXT NOT NULL)")
+}
+
+/// A code, whose key `K` it holds as its text.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(bound = "")]
+pub struct Coded<K> {
+    pub code: String,
+    pub name: String,
+    #[serde(skip)]
+    pub key: PhantomData<K>,
+}
+
+impl<K> Identifiable for Coded<K>
+where
+    K: Clone + Eq + std::hash::Hash + std::fmt::Display + std::str::FromStr + Send + Sync + 'static,
+{
+    type Id = K;
+
+    fn id(&self) -> Option<K> {
+        self.code.parse().ok()
+    }
+}
+
 /// An operation on the currencies or the cast, the parameters of the resource [`Run`].
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Op {
@@ -101,6 +129,9 @@ pub struct Casts<T>(pub T);
 
 /// The prices of a provider.
 pub struct Prices<T>(pub T);
+
+/// The codes of a provider.
+pub struct Codes<T>(pub T);
 
 fn parsed<K: std::str::FromStr>(key: &str) -> Result<K> {
     key.parse()
@@ -198,6 +229,22 @@ impl<T: CrudProvider<Row = Price, Filter = Filters> + Faceted> Ops for Prices<T>
             amount: amount.parse().unwrap_or_default(),
         };
         Box::pin(run(&self.0, op, Some(price), cx))
+    }
+}
+
+impl<T, K> Ops for Codes<T>
+where
+    T: CrudProvider<Row = Coded<K>, Filter = Filters>,
+    Coded<K>: Identifiable<Id = K>,
+    K: Clone + Eq + std::hash::Hash + std::fmt::Display + std::fmt::Debug + std::str::FromStr + Send + Sync + 'static,
+{
+    fn run<'a>(&'a self, op: &'a Op, cx: &'a PageContext<'a>) -> BoxFuture<'a, Result<Value>> {
+        let code = Coded {
+            code: op.key.clone(),
+            name: op.text.clone(),
+            key: PhantomData,
+        };
+        Box::pin(run(&self.0, op, Some(code), cx))
     }
 }
 
@@ -390,4 +437,32 @@ pub async fn check_composite(cast: Arc<dyn Ops>) {
     assert_eq!(ok(&mut t, op("find", "3,10", None, "")).await, Value::Null);
     let (status, _) = fetch(&mut t, op("find", "1,x", None, "")).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "a key that does not parse");
+}
+
+/// The codes, keyed by `keys` in their order, are written, found, changed and deleted by their keys' texts.
+pub async fn check_single(codes: Arc<dyn Ops>, keys: [&str; 3]) {
+    let mut t = tester(codes);
+    for key in keys.iter().rev() {
+        assert_eq!(ok(&mut t, op("save", key, None, "first")).await, json!(key));
+    }
+    assert_eq!(ok(&mut t, op("rows", "", None, "")).await, json!(keys));
+    let [first, second, third] = keys;
+    let found = ok(&mut t, op("find", second, None, "")).await;
+    assert_eq!(found["record"], json!({"code": second, "name": "first"}));
+    let version = found["version"].as_u64();
+    assert_eq!(ok(&mut t, op("save", second, version, "again")).await, json!("Updated"));
+    assert_eq!(
+        ok(&mut t, op("find", second, None, "")).await["record"]["name"],
+        json!("again")
+    );
+    let version = version_of(&mut t, first).await;
+    assert_eq!(ok(&mut t, op("delete", first, version, "")).await, json!("Done"));
+    assert_eq!(ok(&mut t, op("find", first, None, "")).await, Value::Null);
+    assert_eq!(ok(&mut t, op("rows", "", None, "")).await, json!([second, third]));
+    let (status, _) = fetch(&mut t, op("find", "not a key", None, "")).await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "a text that is not a key is the request's error"
+    );
 }

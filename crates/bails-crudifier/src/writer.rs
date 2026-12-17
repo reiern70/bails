@@ -13,9 +13,6 @@ use crate::model::{Column, Database, Relation};
 use crate::plan::{FieldPlan, Note, Plan, RelationPlan, SchemaPlan};
 use crate::types::{Mapping, RustType};
 
-/// The issue of keys of one column of another type than integers and text in `bails-sqlx`.
-const KEY_ISSUE: u32 = 911;
-
 /// The issue of the CRUD panel's records whose key the user writes.
 const WRITTEN_KEY_ISSUE: u32 = 912;
 
@@ -285,6 +282,22 @@ impl Field<'_> {
         }
     }
 
+    /// Whether its type is a key of `bails-sqlx` of its own, rather than in a `SingleKey`.
+    fn keyed(&self) -> bool {
+        matches!(
+            self.mapping.rust,
+            RustType::I16
+                | RustType::I32
+                | RustType::I64
+                | RustType::Text
+                | RustType::Uuid
+                | RustType::Date
+                | RustType::Time
+                | RustType::Timestamp
+                | RustType::TimestampTz
+        )
+    }
+
     /// Whether the value is copied rather than cloned.
     fn copied(&self) -> bool {
         !matches!(self.mapping.rust, RustType::Text | RustType::Json)
@@ -357,7 +370,12 @@ impl Page<'_> {
 
     fn id_type(&self) -> String {
         if self.key.len() == 1 {
-            self.fields[self.key[0]].rust.clone()
+            let f = &self.fields[self.key[0]];
+            if f.keyed() {
+                f.rust.clone()
+            } else {
+                format!("bails_sqlx::records::SingleKey<{}>", f.rust)
+            }
         } else {
             let parts: Vec<String> = self.key_fields().map(|f| f.rust.clone()).collect();
             format!("bails_sqlx::records::CompositeKey<({})>", parts.join(", "))
@@ -528,16 +546,6 @@ fn page<'a>(
             .ok_or_else(|| format!("its key column {column} has no field"))?;
         key.push(n);
     }
-    let single = matches!(
-        fields[key[0]].mapping.rust,
-        RustType::I16 | RustType::I32 | RustType::I64 | RustType::Text
-    );
-    if key.len() == 1 && !single {
-        return Err(format!(
-            "a key of one {} column is not a key of bails-sqlx yet, #{KEY_ISSUE}",
-            fields[key[0]].column.data_type.sql
-        ));
-    }
     if key.len() > 4 {
         return Err("a key of more than four columns".to_owned());
     }
@@ -591,7 +599,10 @@ fn cargo_toml(options: &WriteOptions) -> String {
     toml.push_str(&dependency("antilia-widgets", ""));
     toml.push_str(&dependency("bails", ""));
     toml.push_str(&dependency("bails-axum", ""));
-    toml.push_str(&dependency("bails-sqlx", ", features = [\"postgres\"]"));
+    toml.push_str(&dependency(
+        "bails-sqlx",
+        ", features = [\"chrono\", \"postgres\", \"uuid\"]",
+    ));
     toml.push_str(
         "axum = \"0.8\"
 chrono = { version = \"0.4\", default-features = false, features = [\"serde\", \"std\"] }
@@ -978,10 +989,15 @@ pub struct {record} {{
     // Its id.
     let id = if page.key.len() == 1 {
         let f = &page.fields[page.key[0]];
-        if f.copied() {
+        let value = if f.copied() {
             format!("self.{}", f.ident)
         } else {
             format!("self.{}.clone()", f.ident)
+        };
+        match (f.keyed(), f.edit == Edit::Check) {
+            (true, _) => value,
+            (false, true) => format!("Some(bails_sqlx::records::SingleKey({value}))"),
+            (false, false) => format!("{value}.map(bails_sqlx::records::SingleKey)"),
         }
     } else {
         let parts: Vec<String> = page
@@ -1622,7 +1638,9 @@ mod tests {
                 "src/public/public-item_2.html",
                 "src/public/public-item_list.html",
                 "src/public/public-tag.html",
+                "src/public/public-token.html",
                 "src/public/tag.rs",
+                "src/public/token.rs",
                 "src/sales/mod.rs",
                 "src/sales/sales-tag.html",
                 "src/sales/tag.rs",
@@ -1632,6 +1650,7 @@ mod tests {
                 "texts/en/public-item_2.ftl",
                 "texts/en/public-item_list.ftl",
                 "texts/en/public-tag.ftl",
+                "texts/en/public-token.ftl",
                 "texts/en/sales-tag.ftl",
                 "texts/es.ftl",
                 "texts/fr.ftl",
@@ -1653,7 +1672,7 @@ mod tests {
             notes,
             [
                 "Item: listed, edited and deleted: new rows, whose key the user writes, wait for #912",
-                "token: left out: a key of one uuid column is not a key of bails-sqlx yet, #911",
+                "token: listed, edited and deleted: new rows, whose key the user writes, wait for #912",
                 "tag: listed, edited and deleted: new rows, whose key the user writes, wait for #912",
                 "item_list: listed, not written: a view",
                 "tag: listed, edited and deleted: new rows, whose key the user writes, wait for #912",
