@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<bails:head><title><bails:message key="page-title">Rating fee</bails:message></title></bails:head>
+</head>
+<body>
+<nav><a href="/"><bails:message key="tables">Tables</bails:message></a></nav>
+<h1><bails:message key="page-title">Rating fee</bails:message></h1>
+<div bails:id="crud">
+  <table bails:id="columns">
+    <td bails:id="rating">{{rating}}</td>
+    <td bails:id="fee" class="number">{{fee}}</td>
+  </table>
+  <div bails:id="form" class="admin-form">
+    <div class="field"><label for="bails-crud:edit:form:fields:rating-control"><bails:message key="rating">Rating</bails:message></label>
+      <select bails:id="rating"></select></div>
+    <div class="field"><label><bails:message key="fee">Fee</bails:message>
+      <input type="text" bails:id="fee" inputmode="decimal"></label></div>
+  </div>
+</div>
+</body>
+</html>

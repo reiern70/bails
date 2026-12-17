@@ -17,18 +17,26 @@ sqlite = ["sqlx/sqlite"]
 postgres = ["sqlx/postgres"]
 mysql = ["sqlx/mysql"]
 # The tests against PostgreSQL, MySQL and MariaDB in Docker, through testcontainers: not run in CI.
-containers = ["postgres", "mysql", "dep:testcontainers-modules"]
+containers = ["postgres", "mysql", "uuid", "dep:testcontainers-modules"]
+# Records keyed by a `uuid::Uuid` column (#911).
+uuid = ["dep:uuid", "sqlx/uuid"]
+# Records keyed by a `chrono` date, time or timestamp column (#911).
+chrono = ["dep:chrono", "sqlx/chrono"]
 
 [dependencies]
 bails.workspace = true
 bytes.workspace = true
+chrono = { workspace = true, optional = true }
 serde.workspace = true
 sqlx.workspace = true
 testcontainers-modules = { workspace = true, optional = true, features = ["mariadb", "mysql", "postgres"] }
 tokio = { workspace = true, features = ["time"] }
 tracing.workspace = true
+uuid = { workspace = true, optional = true }
 
 [dev-dependencies]
+chrono.workspace = true
+uuid.workspace = true
 bails-test.workspace = true
 http.workspace = true
 serde.workspace = true
@@ -44,4 +52,4 @@ workspace = true
 
 # docs.rs documents every driver.
 [package.metadata.docs.rs]
-features = ["sqlite", "postgres", "mysql"]
+features = ["sqlite", "postgres", "mysql", "uuid", "chrono"]

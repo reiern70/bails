@@ -2,7 +2,8 @@
 //! tester on a new database of the PostgreSQL server `BAILS_CRUDIFIER_PG_URL` names: every page lists its table's rows;
 //! a language is added, edited and deleted in the panel's dialogs, and a film added; a film actor, whose key the user writes,
 //! is added at that key, opened with its key fields disabled, and deleted (#912); a note, whose names need quotes, added
-//! and edited (#910), with its UUID and JSON (#909); a view and a table without a key only listed and searched (#914).
+//! and edited (#910), with its UUID and JSON (#909); a coupon and a rating's fee, keyed by a UUID and by an enum, edited
+//! and deleted (#911); a view and a table without a key only listed and searched (#914).
 //!
 //! Not written by the generator: the snapshot's test, kept next to what it tests.
 
@@ -189,6 +190,69 @@ async fn a_film_actor_is_added_at_the_key_the_user_writes_and_deleted_by_it() {
             .await
             .is_empty()
     );
+}
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_PG_URL"]
+async fn a_coupon_is_edited_and_deleted_by_its_uuid() {
+    let (mut tester, pool) = shop("crudifier_shop_coupon").await;
+    let key = "0a1b2c3d-0000-4000-8000-000000000001";
+    sqlx::raw_sql(&format!("insert into sales.coupon values ('{key}', 10)"))
+        .execute(&pool)
+        .await
+        .unwrap();
+    tester.start::<sales::coupon::Page>(()).await;
+    tester.assert_contains(&format!("data-key=\"{key}\""));
+
+    tester
+        .fire_with("crud:table", ACTION_EVENT, &[("action", EDIT_ACTION), ("key", key)])
+        .await;
+    tester
+        .form("crud:edit:form")
+        .fill("fields:percent", "25")
+        .submit_with("save")
+        .await;
+    assert_eq!(
+        texts(&pool, "select concat(coupon_id, ' ', percent) from sales.coupon").await,
+        [format!("{key} 25")]
+    );
+
+    tester
+        .fire_with("crud:table", ACTION_EVENT, &[("action", DELETE_ACTION), ("key", key)])
+        .await;
+    tester.form("crud:delete:confirm").submit_with("yes").await;
+    assert!(texts(&pool, "select coupon_id::text from sales.coupon").await.is_empty());
+}
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_PG_URL"]
+async fn a_rating_fee_is_edited_and_deleted_by_its_enum() {
+    let (mut tester, pool) = shop("crudifier_shop_rating_fee").await;
+    sqlx::raw_sql("insert into rating_fee values ('PG-13', 1.50), ('R', 2.00)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    tester.start::<public::rating_fee::Page>(()).await;
+    tester.assert_contains("data-key=\"PG-13\"");
+
+    tester
+        .fire_with("crud:table", ACTION_EVENT, &[("action", EDIT_ACTION), ("key", "PG-13")])
+        .await;
+    tester
+        .form("crud:edit:form")
+        .fill("fields:fee", "1.75")
+        .submit_with("save")
+        .await;
+    assert_eq!(
+        texts(&pool, "select concat(rating, ' ', fee) from rating_fee order by rating").await,
+        ["PG-13 1.75", "R 2.00"]
+    );
+
+    tester
+        .fire_with("crud:table", ACTION_EVENT, &[("action", DELETE_ACTION), ("key", "R")])
+        .await;
+    tester.form("crud:delete:confirm").submit_with("yes").await;
+    assert_eq!(texts(&pool, "select rating::text from rating_fee").await, ["PG-13"]);
 }
 
 #[tokio::test]

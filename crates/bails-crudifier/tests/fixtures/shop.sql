@@ -87,6 +87,17 @@ create table sales."Note" (
     data jsonb
 );
 
+-- Keys of one column of a UUID and of an enum (#911).
+create table sales.coupon (
+    coupon_id uuid primary key default gen_random_uuid(),
+    percent smallint not null
+);
+
+create table rating_fee (
+    rating mpaa_rating primary key,
+    fee numeric(4,2) not null
+);
+
 create table sales.import_log (
     line text,
     read_at timestamp without time zone default now()

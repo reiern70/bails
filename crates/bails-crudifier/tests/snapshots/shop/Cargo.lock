@@ -237,10 +237,12 @@ version = "0.1.0"
 dependencies = [
  "bails",
  "bytes",
+ "chrono",
  "serde",
  "sqlx",
  "tokio",
  "tracing",
+ "uuid",
 ]
 
 [[package]]
