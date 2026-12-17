@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<bails:head><title><bails:message key="sign-in">Sign in</bails:message></title></bails:head>
+</head>
+<body>
+<h1><bails:message key="sign-in">Sign in</bails:message></h1>
+<form bails:id="sign_in">
+  <div bails:id="messages"></div>
+  <div class="field"><label><bails:message key="user-name">Name</bails:message>
+    <input type="text" bails:id="name" autocomplete="username"></label></div>
+  <div class="field"><label><bails:message key="password">Password</bails:message>
+    <input type="password" bails:id="password" autocomplete="current-password"></label></div>
+  <button type="submit"><bails:message key="sign-in">Sign in</bails:message></button>
+</form>
+</body>
+</html>

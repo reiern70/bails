@@ -6,7 +6,8 @@
 //! and deleted (#911); a view and a table without a key only listed and searched (#914);
 //! a moment written on the clock of the zone the user chose on the home page (#918); a film's language chosen by its
 //! name, filtered by, and a link to the language (#868), and a film's rentals a detail of its row, whose new rentals
-//! take its key (#931).
+//! take its key (#931); a visitor sent to sign in, and a user's role, of `admin.toml`, which lets a reader only read,
+//! and the audit log of the changes, which only an administrator reads.
 //!
 //! Not written by the generator: the snapshot's test, kept next to what it tests.
 
@@ -14,13 +15,38 @@ use antilia_widgets::crud::{DELETE_ACTION, EDIT_ACTION, NEW_ACTION};
 use antilia_widgets::table::ACTION_EVENT;
 use bails::Mode;
 use bails_test::{StatusCode, Tester};
-use shop_admin::{builder, connect, public, sales};
+use shop_admin::access::Rights;
+use shop_admin::{audit, builder, connect, home, public, sales, sign_in};
 use sqlx::postgres::PgPool;
 use sqlx::{Executor, Row};
 
+/// The users: Ana, an administrator, and Rita, a reader, of the roles of the project's `admin.toml`.
+fn rights() -> Rights {
+    Rights::new(include_str!("../admin.toml"), "ana:admin:secret, rita:reader:also secret").unwrap()
+}
+
+/// Signs `name` in with `password` on the sign-in page.
+async fn sign_in_as(tester: &mut Tester, name: &str, password: &str) {
+    tester.start::<sign_in::Page>(()).await;
+    tester
+        .form("sign_in")
+        .fill("name", name)
+        .fill("password", password)
+        .submit()
+        .await;
+}
+
 /// The shop, in a new database `name` of the server, with a language, a film and an actor; and a tester of the
-/// application on it.
+/// application on it, Ana signed in.
 async fn shop(name: &str) -> (Tester, PgPool) {
+    let (mut tester, pool) = anonymous_shop(name).await;
+    sign_in_as(&mut tester, "ana", "secret").await;
+    tester.assert_page::<home::Page>();
+    (tester, pool)
+}
+
+/// The shop, and a tester of the application on it, nobody signed in.
+async fn anonymous_shop(name: &str) -> (Tester, PgPool) {
     let url = std::env::var("BAILS_CRUDIFIER_PG_URL").expect("BAILS_CRUDIFIER_PG_URL names a PostgreSQL server");
     let admin = connect(&url).unwrap();
     admin
@@ -44,7 +70,8 @@ async fn shop(name: &str) -> (Tester, PgPool) {
     .execute(&pool)
     .await
     .unwrap();
-    let tester = Tester::new(builder(&pool, Mode::Development).build());
+    audit::create(&pool).await.unwrap();
+    let tester = Tester::new(builder(&pool, rights(), Mode::Development).build());
     (tester, pool)
 }
 
@@ -538,4 +565,100 @@ async fn a_film_s_rentals_are_a_detail_of_its_row_whose_new_rentals_take_its_key
         .assert_status(StatusCode::OK)
         .assert_not_contains(">Coco</a>")
         .assert_not_contains(">Alien</a>");
+}
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_PG_URL"]
+async fn a_visitor_signs_in_and_goes_on_to_the_page_asked() {
+    let (mut tester, _pool) = anonymous_shop("crudifier_shop_sign_in").await;
+    tester
+        .start::<public::actor::Page>(public::actor::Opened::default())
+        .await;
+    tester.assert_page::<sign_in::Page>();
+
+    tester
+        .form("sign_in")
+        .fill("name", "ana")
+        .fill("password", "wrong")
+        .submit()
+        .await;
+    tester
+        .assert_page::<sign_in::Page>()
+        .assert_contains("The name or the password is wrong.");
+
+    tester
+        .form("sign_in")
+        .fill("name", "ana")
+        .fill("password", "secret")
+        .submit()
+        .await;
+    tester.assert_page::<public::actor::Page>().assert_contains(">Ana<");
+
+    tester.start::<home::Page>(()).await;
+    tester.click("sign_out").await;
+    tester.assert_page::<sign_in::Page>();
+    tester
+        .start::<public::actor::Page>(public::actor::Opened::default())
+        .await;
+    tester.assert_page::<sign_in::Page>();
+}
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_PG_URL"]
+async fn a_reader_only_reads_and_not_the_audit_log() {
+    let (mut tester, pool) = anonymous_shop("crudifier_shop_reader").await;
+    sign_in_as(&mut tester, "rita", "also secret").await;
+    tester
+        .start::<public::language::Page>(public::language::Opened::default())
+        .await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_contains("English")
+        .assert_not_contains(&format!("data-dt-action=\"{EDIT_ACTION}\""))
+        .assert_not_contains(&format!("data-dt-action=\"{DELETE_ACTION}\""));
+    assert!(tester.element("crud:toolbar:new").is_none(), "no «New»");
+
+    tester
+        .fire_with("crud:table", ACTION_EVENT, &[("action", DELETE_ACTION), ("key", "1")])
+        .await;
+    assert_eq!(tester.status(), StatusCode::FORBIDDEN);
+    assert_eq!(texts(&pool, "select trim(name) from language").await, ["English"]);
+
+    tester.start::<audit::Page>(()).await;
+    tester.assert_status(StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_PG_URL"]
+async fn every_change_is_in_the_audit_log_with_who_made_it() {
+    let (mut tester, pool) = shop("crudifier_shop_audit").await;
+    tester
+        .start::<public::language::Page>(public::language::Opened::default())
+        .await;
+    tester.click("crud:toolbar:new").await;
+    tester
+        .form("crud:edit:form")
+        .fill("fields:name", "Spanish")
+        .fill("fields:last_update", "2026-12-31T14:30")
+        .submit_with("save")
+        .await;
+    tester
+        .fire_with("crud:table", ACTION_EVENT, &[("action", DELETE_ACTION), ("key", "2")])
+        .await;
+    tester.form("crud:delete:confirm").submit_with("yes").await;
+    assert_eq!(
+        texts(
+            &pool,
+            "select concat_ws(' ', changed_by, changed_table, changed_key, action) from bails_audit order by id"
+        )
+        .await,
+        ["ana language 2 insert", "ana language 2 delete"]
+    );
+
+    tester.start::<audit::Page>(()).await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_contains(">insert<")
+        .assert_contains(">delete<")
+        .assert_contains(">ana<");
 }

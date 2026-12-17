@@ -57,7 +57,7 @@ pub fn records(pool: PgPool) -> Records {
         .sort("fee", "fee")
         .filter("rating", "rating", Filtered::Values)
         .filter("fee", "fee", Filtered::Number);
-    SqlCrud::new(pool, table)
+    SqlCrud::new(pool, table).audited(crate::audit::LOG, crate::access::who)
 }
 
 #[template("public-rating_fee.html")]
@@ -127,6 +127,7 @@ impl DataPage for Page {
                 &page.data().rows
             })
             .rows_per_page(PER_PAGE)
+            .permits(|write| crate::access::permits("public.rating_fee", write))
             .key_fields(["rating"])
             .filter(ColumnFilter::values("rating", "rating", crate::public::MpaaRating::ALL.map(|value| (value.name(), value.name()))))
             .filter(ColumnFilter::range("fee", "fee"))

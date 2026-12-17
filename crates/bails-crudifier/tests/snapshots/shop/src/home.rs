@@ -1,6 +1,7 @@
-//! The home page, at `/`: a link to each table's page, and the time zone the forms' moments are on.
+//! The home page, at `/`: a link to each table's page and to the audit log, the time zone the forms' moments are on,
+//! and signing out.
 
-use bails::{Component, DropDownChoice, Form, PageContext, lens, template};
+use bails::{Component, DropDownChoice, Form, Link, PageContext, lens, template};
 use serde::{Deserialize, Serialize};
 
 #[template("home.html")]
@@ -36,6 +37,15 @@ impl bails::Page for Page {
             .on_submit(|state: &mut State, cx| {
                 if let Ok(mut visit) = cx.session::<crate::Visit>() {
                     visit.zone = Some(state.zone.clone());
+                }
+            }),
+            sign_out: Link::new(|_: &mut State, cx| {
+                if let Ok(mut visit) = cx.session::<crate::Visit>() {
+                    *visit = crate::Visit::default();
+                }
+                cx.renew_session();
+                if let Err(error) = cx.redirect::<crate::sign_in::Page>(()) {
+                    cx.fail(error);
                 }
             }),
         })

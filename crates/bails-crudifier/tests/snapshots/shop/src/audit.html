@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<bails:head><title><bails:message key="page-title">Audit log</bails:message></title></bails:head>
+</head>
+<body>
+<nav><a href="/"><bails:message key="tables">Tables</bails:message></a></nav>
+<h1><bails:message key="page-title">Audit log</bails:message></h1>
+<div bails:id="crud">
+  <table bails:id="columns">
+    <td bails:id="changed_at">{{changed_at}}</td>
+    <td bails:id="changed_by">{{changed_by}}</td>
+    <td bails:id="changed_table">{{changed_table}}</td>
+    <td bails:id="changed_key">{{changed_key}}</td>
+    <td bails:id="action">{{action}}</td>
+    <td bails:id="before">{{before}}</td>
+    <td bails:id="after">{{after}}</td>
+  </table>
+</div>
+</body>
+</html>

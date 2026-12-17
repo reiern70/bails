@@ -1,0 +1,12 @@
+# Who may do what. Each role names tables, as "schema.table", or "*" for every table but the audit log, "audit", and
+# what the role may do with them: "read", "create", "edit", "delete". A table a role names has those rights alone.
+#
+# The users who may sign in, each with a role, come from the environment variable BAILS_ADMIN_USERS:
+# "name:role:password", several separated by commas.
+
+[roles.admin]
+"*" = ["read", "create", "edit", "delete"]
+audit = ["read"]
+
+[roles.reader]
+"*" = ["read"]

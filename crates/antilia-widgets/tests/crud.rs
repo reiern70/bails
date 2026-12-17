@@ -6,7 +6,7 @@
 //! get the same answer. Once it wrote a record the panel announces it to the page, and a field of its dialog hears
 //! what the page announces (#185).
 
-use antilia_widgets::crud::{Changed, Columns, Crud, CrudState, DELETE_ACTION, EDIT_ACTION, NEW_ACTION};
+use antilia_widgets::crud::{Changed, Columns, Crud, CrudState, DELETE_ACTION, EDIT_ACTION, NEW_ACTION, Write};
 use antilia_widgets::table::{ACTION_EVENT, Column, ROWS_PER_PAGE_ACTION, Selection, TOP_CALL, TableData, link_event};
 use antilia_widgets::{Icon, Notifications, Placement, WidgetTextsExt, WidgetsExt, fields};
 use bails::data::{Identifiable, InRequest, MemoryCrud, Versioned};
@@ -94,17 +94,18 @@ fn crud(per_page: u64) -> Box<dyn Component<View>> {
 /// The panel, its search and «New» in the table's navigation when `grid`, as Advanced Widgets' grids show them, with
 /// the rows a page shows chosen and the rows selected.
 fn crud_shown(per_page: u64, grid: bool) -> Box<dyn Component<View>> {
-    crud_built(per_page, grid, None, false, false)
+    crud_built(per_page, grid, None, false, false, None)
 }
 
 /// The panel, floating as `floating` says, its rows JSON (#455) when `json`, «Edit» and «New» icons and the actions
-/// after the name when `icons`.
+/// after the name when `icons`, its writes those `permits` permits, if given.
 fn crud_built(
     per_page: u64,
     grid: bool,
     floating: Option<Placement>,
     json: bool,
     icons: bool,
+    permits: Option<fn(Write) -> bool>,
 ) -> Box<dyn Component<View>> {
     let mut shop = ShopView {
         notifications: Notifications::new(),
@@ -135,6 +136,9 @@ fn crud_built(
             _ => Ok(()),
         }),
     };
+    if let Some(permits) = permits {
+        shop.products = shop.products.permits(permits);
+    }
     if let Some(placement) = floating {
         shop.products = shop.products.floating(move |_: &View| placement);
     }
@@ -191,6 +195,29 @@ impl DataPage for ShopPage {
     }
 }
 
+/// The page of a user who may only edit.
+struct EditorShopPage;
+
+impl DataPage for EditorShopPage {
+    type Params = ();
+    type State = Shop;
+    type Data = Shown;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shop> {
+        Ok(Shop::default())
+    }
+
+    async fn load(shop: &Shop, cx: &PageContext<'_>) -> Result<Shown> {
+        Ok(Shown {
+            products: shop.products.rows(&PRODUCTS, PER_PAGE, cx).await?,
+        })
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        crud_built(PER_PAGE, false, None, false, false, Some(|write| write == Write::Edit))
+    }
+}
+
 /// The page whose `load` reads more rows a page than its panel shows.
 struct GridShopPage;
 
@@ -233,7 +260,7 @@ impl DataPage for IconShopPage {
     }
 
     fn build(_page: &View) -> Box<dyn Component<View>> {
-        crud_built(PER_PAGE, true, None, true, true)
+        crud_built(PER_PAGE, true, None, true, true, None)
     }
 }
 
@@ -256,7 +283,7 @@ impl DataPage for JsonShopPage {
     }
 
     fn build(_page: &View) -> Box<dyn Component<View>> {
-        crud_built(PER_PAGE, false, None, true, false)
+        crud_built(PER_PAGE, false, None, true, false, None)
     }
 }
 
@@ -278,7 +305,7 @@ impl DataPage for FloatingShopPage {
     }
 
     fn build(_page: &View) -> Box<dyn Component<View>> {
-        crud_built(PER_PAGE, false, Some(Placement::Page), false, false)
+        crud_built(PER_PAGE, false, Some(Placement::Page), false, false, None)
     }
 }
 
@@ -376,6 +403,7 @@ fn app() -> App {
     App::builder()
         .mount::<ShopPage>("/shop")
         .mount::<GridShopPage>("/grid")
+        .mount::<EditorShopPage>("/editor")
         .mount::<MismatchedPage>("/mismatched")
         .mount::<FloatingShopPage>("/floating")
         .mount::<JsonShopPage>("/json")
@@ -1215,4 +1243,30 @@ async fn a_floating_panel_edits_and_deletes_in_place_of_the_dialogs() {
     assert!(open(&tester, "products:edit"), "refused input keeps it open");
     tester.fire("products:edit", "close").await;
     assert!(!open(&tester, "products:edit"));
+}
+
+#[tokio::test]
+async fn a_panel_permitted_only_to_edit_shows_no_new_nor_delete_and_refuses_them() {
+    let store = store();
+    let mut tester = Tester::new(app()).with_extension(store.clone());
+    tester.start::<EditorShopPage>(()).await;
+    tester.assert_status(StatusCode::OK);
+    assert!(tester.element("products:toolbar:new").is_none(), "no «New»");
+    tester.assert_contains(&format!("data-dt-action=\"{EDIT_ACTION}\""));
+    tester.assert_not_contains(&format!("data-dt-action=\"{DELETE_ACTION}\""));
+
+    act(&mut tester, DELETE_ACTION, "3").await;
+    assert_eq!(tester.status(), StatusCode::FORBIDDEN);
+    assert!(stored(&store, 3).is_some());
+
+    let mut tester = Tester::new(app()).with_extension(store.clone());
+    tester.start::<EditorShopPage>(()).await;
+    act(&mut tester, EDIT_ACTION, "3").await;
+    assert!(is_open(&tester, "products:edit"));
+    tester
+        .form("products:edit:form")
+        .fill("fields:name", "Renamed")
+        .submit_with("save")
+        .await;
+    assert_eq!(stored(&store, 3).expect("still there").record.name, "Renamed");
 }

@@ -55,7 +55,7 @@ pub fn records(pool: PgPool) -> Records {
         .sort("coupon_id", "coupon_id")
         .sort("percent", "percent")
         .filter("percent", "percent", Filtered::Number);
-    SqlCrud::new(pool, table)
+    SqlCrud::new(pool, table).audited(crate::audit::LOG, crate::access::who)
 }
 
 #[template("sales-coupon.html")]
@@ -125,6 +125,7 @@ impl DataPage for Page {
                 &page.data().rows
             })
             .rows_per_page(PER_PAGE)
+            .permits(|write| crate::access::permits("sales.coupon", write))
             .key_fields(["coupon_id"])
             .filter(ColumnFilter::range("percent", "percent"))
             .with_children(view::Crud {

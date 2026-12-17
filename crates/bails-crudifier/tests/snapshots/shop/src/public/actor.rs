@@ -68,7 +68,7 @@ pub fn records(pool: PgPool) -> Records {
         .filter("first_name", "first_name", Filtered::Text)
         .filter("last_name", "last_name", Filtered::Text)
         .filter("email", "email", Filtered::Text);
-    SqlCrud::new(pool, table)
+    SqlCrud::new(pool, table).audited(crate::audit::LOG, crate::access::who)
 }
 
 #[template("public-actor.html")]
@@ -138,6 +138,7 @@ impl DataPage for Page {
                 &page.data().rows
             })
             .rows_per_page(PER_PAGE)
+            .permits(|write| crate::access::permits("public.actor", write))
             .filter(ColumnFilter::range("actor_id", "actor_id"))
             .filter(ColumnFilter::text("first_name", "first_name"))
             .filter(ColumnFilter::text("last_name", "last_name"))

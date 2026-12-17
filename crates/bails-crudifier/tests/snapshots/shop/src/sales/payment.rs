@@ -68,7 +68,7 @@ pub fn records(pool: PgPool) -> Records {
         .filter("rental_id", "rental_id", Filtered::Number)
         .filter("amount", "amount", Filtered::Number)
         .filter("paid_at", "paid_at", Filtered::Date);
-    SqlCrud::new(pool, table)
+    SqlCrud::new(pool, table).audited(crate::audit::LOG, crate::access::who)
 }
 
 #[template("sales-payment.html")]
@@ -138,6 +138,7 @@ impl DataPage for Page {
                 &page.data().rows
             })
             .rows_per_page(PER_PAGE)
+            .permits(|write| crate::access::permits("sales.payment", write))
             .key_fields(["paid_at", "payment_id"])
             .filter(ColumnFilter::range("payment_id", "payment_id"))
             .filter(ColumnFilter::range("rental_id", "rental_id"))
