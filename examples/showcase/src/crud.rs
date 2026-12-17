@@ -20,7 +20,7 @@
 //! Without JavaScript, the server writes the same records, the tabs are links, and the dialogs are forms the browser
 //! posts.
 
-use antilia_widgets::crud::{Changed, Charting, ColumnFilter, Columns, Create, Crud, CrudState, Lookup};
+use antilia_widgets::crud::{Changed, Charting, ColumnFilter, Columns, Create, Crud, CrudState, Facet, Lookup};
 use antilia_widgets::table::{self, Column, Resizing, TableData};
 use antilia_widgets::{Autocomplete, DatePicker, Dropdown, Tabs, fields};
 use bails::data::{CrudProvider, Filters, Groups, Identifiable, InRequest, Searched};
@@ -430,6 +430,8 @@ impl DataPage for CrudPage {
                             "warehouse",
                             Lookup::new(WAREHOUSES, |warehouse: &Warehouse| warehouse.name.clone()),
                         ))
+                        .facet(Facet::values("categories", "category"))
+                        .facet(Facet::values("warehouse_name", "warehouse").shown(3))
                         .chart(
                             Charting::new()
                                 .by("category", "category")

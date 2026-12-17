@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use bails::data::{CrudProvider, Filters, Identifiable, Query, Saved, Sort, Written};
+use bails::data::{CrudProvider, Faceted, Filters, Identifiable, Query, Saved, Sort, Written};
 use bails::{Answer, App, BoxFuture, Error, ErrorKind, Mode, PageContext, Resource, ResourceContext, Result};
 use bails_sqlx::records::CompositeKey;
 use bails_test::Tester;
@@ -177,8 +177,19 @@ impl<T: CrudProvider<Row = Cast, Filter = Filters>> Ops for Casts<T> {
     }
 }
 
-impl<T: CrudProvider<Row = Price, Filter = Filters>> Ops for Prices<T> {
+impl<T: CrudProvider<Row = Price, Filter = Filters> + Faceted> Ops for Prices<T> {
     fn run<'a>(&'a self, op: &'a Op, cx: &'a PageContext<'a>) -> BoxFuture<'a, Result<Value>> {
+        if op.op == "facet" {
+            return Box::pin(async move {
+                let counts = self.0.facet(&op.key, &Filters::from(op.text.as_str()), 10, cx).await?;
+                Ok(json!(
+                    counts
+                        .iter()
+                        .map(|count| json!([count.value, count.label, count.count]))
+                        .collect::<Vec<_>>()
+                ))
+            });
+        }
         let (currency, amount) = op.text.split_once(' ').unwrap_or((&op.text, "0"));
         let price = Price {
             code: op.key.clone(),
@@ -333,6 +344,12 @@ pub async fn check_labels(prices: Arc<dyn Ops>) {
         .collect();
     assert_eq!(named, ["tea", "cake"], "sorted by the name of the currency: {rows}");
     assert_eq!(ok(&mut t, op("count", "", None, "")).await, json!(4));
+
+    // A facet of the reference: each currency with its name, read in the same query; none without a currency.
+    assert_eq!(
+        ok(&mut t, op("facet", "currency", None, "")).await,
+        json!([["CHF", "Franc", 1], ["USD", "Dollar", 1], ["XXX", null, 1]])
+    );
 }
 
 /// Every statement on the cast matches both its key's columns.
