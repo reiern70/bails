@@ -13,8 +13,6 @@ use crate::model::{Column, Database, Relation};
 use crate::plan::{FieldPlan, Note, Plan, RelationPlan, SchemaPlan};
 use crate::types::{Mapping, RustType};
 
-/// The issue of the generator's read-only lists, which views and tables without a key wait for.
-const READ_ONLY_ISSUE: u32 = 914;
 /// The issue of the form fields of `uuid`, `timestamp with time zone` and `json`.
 const FIELDS_ISSUE: u32 = 909;
 /// The issue of keys of one column of another type than integers and text in `bails-sqlx`.
@@ -25,6 +23,9 @@ const WRITTEN_KEY_ISSUE: u32 = 912;
 
 /// The languages of the application's own texts.
 const LANGUAGES: [&str; 4] = ["en", "de", "es", "fr"];
+
+/// The field of a record of a view or of a table without a key that holds its place in the list, which keys it.
+const PLACE: &str = "bails_place";
 
 /// How many rows a list shows at a time.
 const PER_PAGE: u64 = 20;
@@ -330,6 +331,8 @@ struct Page<'a> {
     generated_key: bool,
     /// Whether its table is named after its schema: a table of an earlier schema of the search path has its name.
     qualified: bool,
+    /// Whether its rows are only listed: a view's, or a table's without a key.
+    read_only: bool,
 }
 
 impl Page<'_> {
@@ -337,11 +340,12 @@ impl Page<'_> {
         self.key.iter().map(|&k| &self.fields[k])
     }
 
-    /// The fields the records write: those the form edits, without the key the database gives.
+    /// The fields the records write: those the form edits, without the key the database gives; none of rows only
+    /// listed.
     fn written(&self) -> impl Iterator<Item = &Field<'_>> {
         self.fields.iter().enumerate().filter_map(|(n, f)| {
             let key = self.key.contains(&n);
-            (f.edit != Edit::Shown && !f.column.computed && !key).then_some(f)
+            (!self.read_only && f.edit != Edit::Shown && !f.column.computed && !key).then_some(f)
         })
     }
 
@@ -367,6 +371,11 @@ impl Page<'_> {
         } else {
             name
         }
+    }
+
+    /// What it is: a table or a view.
+    fn kind(&self) -> &'static str {
+        if self.relation.kind.is_table() { "table" } else { "view" }
     }
 
     fn template_name(&self) -> String {
@@ -403,13 +412,6 @@ pub fn write(database: &Database, plan: &Plan, options: &WriteOptions) -> Projec
                     message,
                 });
             };
-            if let Some(why) = &relation_plan.read_only {
-                note(
-                    None,
-                    format!("left out: {why}, and read-only lists wait for #{READ_ONLY_ISSUE}"),
-                );
-                continue;
-            }
             let qualified = !taken_names.insert(relation.name.clone());
             match page(plan, schema, relation_plan, relation, &mut note) {
                 Ok(page) => pages.push(Page { qualified, ..page }),
@@ -459,11 +461,16 @@ fn page<'a>(
     relation: &'a Relation,
     note: &mut impl FnMut(Option<&str>, String),
 ) -> Result<Page<'a>, String> {
-    let key_columns = relation
-        .primary_key
-        .as_ref()
-        .map(|k| k.columns.as_slice())
-        .unwrap_or_default();
+    let read_only = relation_plan.read_only.is_some();
+    let key_columns = if read_only {
+        &[]
+    } else {
+        relation
+            .primary_key
+            .as_ref()
+            .map(|k| k.columns.as_slice())
+            .unwrap_or_default()
+    };
     let mut fields = Vec::new();
     for field in &relation_plan.fields {
         let FieldPlan { column, ident, mapping } = field;
@@ -487,7 +494,7 @@ fn page<'a>(
             RustType::Bool => Edit::YesNo,
             RustType::Enum(..) => Edit::Choice,
             RustType::Uuid | RustType::TimestampTz | RustType::Json => {
-                if !column.computed && !is_key {
+                if !column.computed && !is_key && !read_only {
                     note(
                         Some(&column.name),
                         format!(
@@ -505,6 +512,22 @@ fn page<'a>(
             mapping,
             rust,
             edit,
+        });
+    }
+    if let Some(why) = &relation_plan.read_only {
+        if fields.iter().any(|f| f.ident == PLACE) {
+            return Err(format!("a field {PLACE}, the name of the place of a row only listed"));
+        }
+        note(None, format!("listed, not written: {why}"));
+        return Ok(Page {
+            schema,
+            plan: relation_plan,
+            relation,
+            fields,
+            key: Vec::new(),
+            generated_key: false,
+            qualified: false,
+            read_only: true,
         });
     }
     let mut key = Vec::new();
@@ -549,6 +572,7 @@ fn page<'a>(
         key,
         generated_key,
         qualified: false,
+        read_only: false,
     })
 }
 
@@ -881,8 +905,31 @@ impl std::str::FromStr for {name} {{
 fn table_rs(page: &Page<'_>) -> String {
     let record = &page.plan.type_name;
     let table = &page.relation.name;
-    let mut rs = format!(
-        "//! The table {}: its record, how it reads and writes it, and its page.
+    let mut rs = if page.read_only {
+        let filtered = page.fields.iter().any(|f| f.filtered().is_some());
+        let (column_filter, sql_filtered) = if filtered {
+            ("ColumnFilter, ", "Filtered, ")
+        } else {
+            ("", "")
+        };
+        format!(
+            "//! The {} {}: its record, how it lists it, and its page, which only lists it.
+
+use antilia_widgets::crud::{{{column_filter}Columns, Crud, CrudState, ReadOnly}};
+use antilia_widgets::fields;
+use antilia_widgets::table::{{Column, TableData}};
+use bails::data::{{Filters, InRequest}};
+use bails::{{Component, DataPage, InState, Keyed, Loaded, PageContext, lens, template}};
+use bails_sqlx::records::{{{sql_filtered}SqlList, Table}};
+use sqlx::postgres::{{PgPool, PgRow}};
+use sqlx::{{FromRow, Row}};
+",
+            page.kind(),
+            lit(table)
+        )
+    } else {
+        format!(
+            "//! The table {}: its record, how it reads and writes it, and its page.
 
 use antilia_widgets::crud::{{ColumnFilter, Columns, Crud, CrudState}};
 use antilia_widgets::fields;
@@ -893,17 +940,19 @@ use bails_sqlx::records::{{Filtered, SqlCrud, Table, TableRecord, Values}};
 use sqlx::postgres::{{PgPool, PgRow}};
 use sqlx::{{FromRow, Row}};
 ",
-        lit(table)
-    );
+            lit(table)
+        )
+    };
 
     // The record.
     let _ = write!(
         rs,
         "
-/// A row of the table {}{}.
+/// A row of the {} {}{}.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct {record} {{
 ",
+        page.kind(),
         lit(table),
         page.relation
             .comment
@@ -911,6 +960,12 @@ pub struct {record} {{
             .map(|c| format!(": {}", one_line(c)))
             .unwrap_or_default()
     );
+    if page.read_only {
+        let _ = writeln!(
+            rs,
+            "    /// Its place in the list, which keys it.\n    pub {PLACE}: i64,"
+        );
+    }
     for f in &page.fields {
         let doc = match &f.column.comment {
             Some(comment) => one_line(comment),
@@ -925,6 +980,10 @@ pub struct {record} {{
         let _ = writeln!(rs, "    pub {}: {},", f.ident, f.field_type());
     }
     rs.push_str("}\n");
+    if page.read_only {
+        list_rs(page, &mut rs);
+        return rs;
+    }
 
     // Its id.
     let id = if page.key.len() == 1 {
@@ -1023,32 +1082,7 @@ pub fn records(pool: PgPool) -> Records {{
             .join(", ")
     };
     let _ = writeln!(rs, "        .columns([{}])", names(written.clone()));
-    let searched: Vec<&Field<'_>> = page
-        .fields
-        .iter()
-        .filter(|f| f.mapping.rust == RustType::Text)
-        .collect();
-    let _ = writeln!(rs, "        .searched([{}])", names(searched));
-    for f in &page.fields {
-        if f.mapping.rust != RustType::Json {
-            let _ = writeln!(
-                rs,
-                "        .sort({}, {})",
-                lit(f.ident),
-                lit(&sql_ident(&f.column.name))
-            );
-        }
-    }
-    for f in &page.fields {
-        if let Some((kind, _)) = f.filtered() {
-            let _ = writeln!(
-                rs,
-                "        .filter({}, {}, Filtered::{kind})",
-                lit(f.ident),
-                lit(&sql_ident(&f.column.name))
-            );
-        }
-    }
+    searched_sorted_filtered(page, &mut rs);
     rs.truncate(rs.trim_end().len());
     rs.push_str(";\n    SqlCrud::new(pool, table)\n}\n");
 
@@ -1106,37 +1140,7 @@ impl DataPage for Page {{
         lit(&format!("{}.html", page.template_name())),
         page.path()
     );
-    for f in &page.fields {
-        let Some((_, filter)) = f.filtered() else { continue };
-        let (key, caption) = (lit(f.ident), lit(f.ident));
-        if filter == "values" {
-            let _ = writeln!(
-                rs,
-                "            .filter(ColumnFilter::values({key}, {caption}, {}::ALL.map(|value| (value.name(), value.name()))))",
-                f.rust
-            );
-        } else {
-            let _ = writeln!(rs, "            .filter(ColumnFilter::{filter}({key}, {caption}))");
-        }
-    }
-    rs.push_str(
-        "            .with_children(view::Crud {
-                columns: Columns::new(view::crud::Columns {
-",
-    );
-    for f in &page.fields {
-        let sortable = if f.mapping.rust == RustType::Json {
-            String::new()
-        } else {
-            format!("\n                        .sortable({})", lit(f.ident))
-        };
-        let _ = writeln!(
-            rs,
-            "                    {}: Column::new(fields!({record}: {})){sortable}\n                        .hideable()\n                        .movable(),",
-            f.ident, f.ident
-        );
-    }
-    rs.push_str("                }),\n");
+    filters_and_columns(page, &mut rs);
     let mut form = String::new();
     for f in page.edited() {
         let lens = format!("lens!({record} => {})", f.ident);
@@ -1201,6 +1205,188 @@ fn yes_no(choice: &Option<bool>) -> String {
     rs
 }
 
+/// The lines of a [`Table`] of `page` that name the columns its search looks in, its sorts and its filters.
+fn searched_sorted_filtered(page: &Page<'_>, rs: &mut String) {
+    let searched: Vec<String> = page
+        .fields
+        .iter()
+        .filter(|f| f.mapping.rust == RustType::Text)
+        .map(|f| lit(&sql_ident(&f.column.name)))
+        .collect();
+    let _ = writeln!(rs, "        .searched([{}])", searched.join(", "));
+    for f in &page.fields {
+        if f.mapping.rust != RustType::Json {
+            let _ = writeln!(
+                rs,
+                "        .sort({}, {})",
+                lit(f.ident),
+                lit(&sql_ident(&f.column.name))
+            );
+        }
+    }
+    for f in &page.fields {
+        if let Some((kind, _)) = f.filtered() {
+            let _ = writeln!(
+                rs,
+                "        .filter({}, {}, Filtered::{kind})",
+                lit(f.ident),
+                lit(&sql_ident(&f.column.name))
+            );
+        }
+    }
+}
+
+/// The lines of the CRUD panel of `page` that add its column filters, then its view and its columns, open.
+fn filters_and_columns(page: &Page<'_>, rs: &mut String) {
+    let record = &page.plan.type_name;
+    for f in &page.fields {
+        let Some((_, filter)) = f.filtered() else { continue };
+        let (key, caption) = (lit(f.ident), lit(f.ident));
+        if filter == "values" {
+            let _ = writeln!(
+                rs,
+                "            .filter(ColumnFilter::values({key}, {caption}, {}::ALL.map(|value| (value.name(), value.name()))))",
+                f.rust
+            );
+        } else {
+            let _ = writeln!(rs, "            .filter(ColumnFilter::{filter}({key}, {caption}))");
+        }
+    }
+    rs.push_str(
+        "            .with_children(view::Crud {
+                columns: Columns::new(view::crud::Columns {
+",
+    );
+    for f in &page.fields {
+        let sortable = if f.mapping.rust == RustType::Json {
+            String::new()
+        } else {
+            format!("\n                        .sortable({})", lit(f.ident))
+        };
+        let _ = writeln!(
+            rs,
+            "                    {}: Column::new(fields!({record}: {})){sortable}\n                        .hideable()\n                        .movable(),",
+            f.ident, f.ident
+        );
+    }
+    rs.push_str("                }),\n");
+}
+
+/// The rest of the module of `page`, whose rows are only listed, after its record: how it reads and lists it, and
+/// its page.
+fn list_rs(page: &Page<'_>, rs: &mut String) {
+    let record = &page.plan.type_name;
+    let _ = write!(
+        rs,
+        "
+impl Keyed for {record} {{
+    type Key = i64;
+
+    fn key(&self) -> i64 {{
+        self.{PLACE}
+    }}
+}}
+
+impl FromRow<'_, PgRow> for {record} {{
+    fn from_row(row: &PgRow) -> Result<Self, sqlx::Error> {{
+        Ok(Self {{
+            {PLACE}: row.try_get(bails_sqlx::records::PLACE)?,
+"
+    );
+    for f in &page.fields {
+        let get = if f.mapping.cast.is_some() {
+            "try_get_unchecked"
+        } else {
+            "try_get"
+        };
+        let _ = writeln!(rs, "            {}: row.{get}({})?,", f.ident, lit(&f.column.name));
+    }
+    let _ = write!(
+        rs,
+        "        }})
+    }}
+}}
+
+/// The rows of the {kind}, which are only listed: searched, filtered and sorted, each keyed by its place.
+pub type Records = SqlList<bails_sqlx::Postgres, {record}>;
+
+/// The [`Records`] of the {kind} in the database of `pool`.
+pub fn records(pool: PgPool) -> Records {{
+    let table = Table::new({})
+",
+        lit(&page.sql_name()),
+        kind = page.kind(),
+    );
+    searched_sorted_filtered(page, rs);
+    rs.truncate(rs.trim_end().len());
+    let placed: Vec<String> = page
+        .fields
+        .iter()
+        .filter(|f| f.mapping.rust != RustType::Json)
+        .map(|f| lit(&sql_ident(&f.column.name)))
+        .collect();
+    let _ = write!(
+        rs,
+        ";
+    SqlList::new(pool, table).placed_by([{}])
+}}
+
+#[template({})]
+struct View;
+
+/// The rows of the request, which the application puts into its extensions; the panel only lists them.
+pub const RECORDS: ReadOnly<InRequest<Records>> = ReadOnly(InRequest::new());
+
+/// How many rows a page of the list shows.
+pub const PER_PAGE: u64 = {PER_PAGE};
+
+/// What the page keeps between requests: the panel's state, never a page of rows.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub struct State {{
+    /// The panel's state.
+    pub crud: CrudState<{record}, Filters>,
+}}
+
+/// What the page loads for each request.
+pub struct Shown {{
+    /// The rows of the page of the list shown.
+    pub rows: TableData<{record}>,
+}}
+
+/// The page of the {kind}, at `{}`.
+pub struct Page;
+
+impl DataPage for Page {{
+    type Params = ();
+    type State = State;
+    type Data = Shown;
+
+    async fn init((): (), _cx: &PageContext<'_>) -> bails::Result<State> {{
+        Ok(State::default())
+    }}
+
+    async fn load(state: &State, cx: &PageContext<'_>) -> bails::Result<Shown> {{
+        Ok(Shown {{
+            rows: state.crud.rows(&RECORDS, PER_PAGE, cx).await?,
+        }})
+    }}
+
+    fn build(_page: &Loaded<State, Shown>) -> Box<dyn Component<Loaded<State, Shown>>> {{
+        Box::new(View {{
+            crud: Crud::new(RECORDS, InState(lens!(State => crud)), |page: &Loaded<State, Shown>| {{
+                &page.data().rows
+            }})
+            .rows_per_page(PER_PAGE)
+",
+        placed.join(", "),
+        lit(&format!("{}.html", page.template_name())),
+        page.path(),
+        kind = page.kind(),
+    );
+    filters_and_columns(page, rs);
+    rs.push_str("            }),\n        })\n    }\n}\n");
+}
+
 /// `text` escaped for HTML.
 fn escaped(text: &str) -> String {
     text.replace('&', "&amp;")
@@ -1238,6 +1424,10 @@ fn table_html(page: &Page<'_>) -> String {
     for f in &page.fields {
         let class = f.class().map(|c| format!(" class=\"{c}\"")).unwrap_or_default();
         let _ = writeln!(html, "    <td bails:id=\"{0}\"{class}>{{{{{0}}}}}</td>", f.ident);
+    }
+    if page.read_only {
+        html.push_str("  </table>\n</div>\n</body>\n</html>\n");
+        return html;
     }
     html.push_str("  </table>\n  <div bails:id=\"form\" class=\"admin-form\">\n");
     for f in page.edited() {
@@ -1430,9 +1620,11 @@ mod tests {
                 "src/main.rs",
                 "src/public/item.rs",
                 "src/public/item_2.rs",
+                "src/public/item_list.rs",
                 "src/public/mod.rs",
                 "src/public/public-item.html",
                 "src/public/public-item_2.html",
+                "src/public/public-item_list.html",
                 "src/public/public-tag.html",
                 "src/public/tag.rs",
                 "src/sales/mod.rs",
@@ -1442,6 +1634,7 @@ mod tests {
                 "texts/en.ftl",
                 "texts/en/public-item.ftl",
                 "texts/en/public-item_2.ftl",
+                "texts/en/public-item_list.ftl",
                 "texts/en/public-tag.ftl",
                 "texts/en/sales-tag.ftl",
                 "texts/es.ftl",
@@ -1468,7 +1661,7 @@ mod tests {
                 "Item: listed, edited and deleted: new rows, whose key the user writes, wait for #912",
                 "token: left out: a key of one uuid column is not a key of bails-sqlx yet, #911",
                 "tag: listed, edited and deleted: new rows, whose key the user writes, wait for #912",
-                "item_list: left out: a view, and read-only lists wait for #914",
+                "item_list: listed, not written: a view",
                 "tag: listed, edited and deleted: new rows, whose key the user writes, wait for #912",
             ]
         );
@@ -1518,6 +1711,29 @@ mod tests {
             sales.contains("Table::new(\"\\\"Sales\\\".tag\")"),
             "a table of a later schema is qualified"
         );
+    }
+
+    #[test]
+    fn it_writes_a_list_of_a_view() {
+        let project = project();
+        let list = &project.files["src/public/item_list.rs"];
+        for line in [
+            "/// A row of the view \"item_list\".",
+            "    pub bails_place: i64,",
+            "impl Keyed for ItemList {",
+            "            bails_place: row.try_get(bails_sqlx::records::PLACE)?,",
+            "pub type Records = SqlList<bails_sqlx::Postgres, ItemList>;",
+            ".searched([\"name\"])",
+            "SqlList::new(pool, table).placed_by([\"name\"])",
+            "pub const RECORDS: ReadOnly<InRequest<Records>> = ReadOnly(InRequest::new());",
+            ".filter(ColumnFilter::text(\"name\", \"name\"))",
+        ] {
+            assert!(list.contains(line), "{line}\n{list}");
+        }
+        assert!(!list.contains("TableRecord"), "a view is never written");
+        let html = &project.files["src/public/public-item_list.html"];
+        assert!(!html.contains("form"), "{html}");
+        assert!(project.files["src/lib.rs"].contains(".mount::<public::item_list::Page>(\"/public/item_list\")"));
     }
 
     #[test]
