@@ -1111,8 +1111,8 @@ impl<T, P: Records, K> Crud<T, P, K> {
     /// [`Master::key`], as the value of their scope: `SqlCrud::scope("customer_id", Master::key::<i64>)`. While
     /// `key` reads none, or `master` gives no such row, the panel opens nothing and saves nothing, and its records are
     /// not read; the page's [`load`](bails::DataPage::load) reads its rows with [`CrudState::detail_rows`].
-    ///
-    /// Its rows are not given as JSON ([`json_rows`](Self::json_rows)): those requests hold no master.
+    /// Its [JSON rows](Self::json_rows) and exports are read in the same context, from the key the request's state
+    /// holds: none without the master's row.
     pub fn detail_of<M, G>(mut self, master: M, key: G) -> Self
     where
         M: DataProvider<Row: Identifiable> + Clone + Send + Sync + 'static,
@@ -2309,7 +2309,7 @@ where
         }
     }
 
-    /// The table's exports (#412).
+    /// The table's exports (#412) and JSON rows, a detail's read within its master's row (#933).
     fn on_resource<'b>(
         &'b self,
         name: &'b str,
@@ -2317,7 +2317,14 @@ where
         state: &'b mut T,
         cx: &'b ResourceContext<'_>,
     ) -> BoxFuture<'b, Result<Answer>> {
-        self.0.table.on_resource(name, params, state, cx)
+        let Some(check) = &self.0.master else {
+            return self.0.table.on_resource(name, params, state, cx);
+        };
+        Box::pin(async move {
+            let master = check(state, cx.page_context()).await?;
+            let page = master.as_ref().map(|master| master.context(&cx.page_context()));
+            self.0.table.resource_within(name, params, state, cx, page).await
+        })
     }
 
     fn on_announcement(&self, announcement: &mut Announcement<'_, T>) {

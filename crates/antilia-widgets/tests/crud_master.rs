@@ -1,6 +1,6 @@
 //! A detail panel scoped to a row of its master (#888): the rentals of the customer the page's state chose, read,
 //! opened, saved and deleted only once the customers' records give that customer; and a rental's customer a link to
-//! the page that opens that customer's record.
+//! the page that opens that customer's record. Its rows are JSON, fetched within the same master (#933).
 
 use antilia_widgets::crud::{Columns, Crud, CrudState, DELETE_ACTION, EDIT_ACTION};
 use antilia_widgets::table::{ACTION_EVENT, Column, TableData};
@@ -115,6 +115,7 @@ impl DataPage for ShopPage {
                 &page.data().rentals
             })
             .detail_of(CUSTOMERS, |page: &View| page.chosen)
+            .json_rows(|rows| rows)
             .link_to::<ShopPage, _, _, _>(
                 "customer",
                 |rental: &Rental| Some(&rental.customer),
@@ -286,4 +287,54 @@ async fn a_page_opens_no_record_out_of_the_scope() {
     })
     .await;
     assert!(!is_open(&tester, "customers:edit"));
+}
+
+/// The rows the rentals' JSON resource answers `query` with, at the URL of their template, with the page's state.
+async fn fetched(tester: &mut Tester, query: &str) -> serde_json::Value {
+    let html = tester.html();
+    const ROWS: &str = "data-dt-rows=\"";
+    let start = html.find(ROWS).expect("the rentals' row template") + ROWS.len();
+    let url = html[start..start + html[start..].find('"').expect("the URL ends")].replace("&amp;", "&");
+    const META: &str = "<meta name=\"bails-state\" content=\"";
+    let at = html.find(META).expect("the page's state") + META.len();
+    let state = html[at..at + html[at..].find('"').expect("the state ends")].to_owned();
+    let separator = if url.contains('?') { '&' } else { '?' };
+    let fetched = tester.fetch_url(format!("{url}{separator}s={state}&{query}")).await;
+    assert_eq!(fetched.status(), StatusCode::OK);
+    fetched.json()
+}
+
+/// The films of the rows of an answer.
+fn answered(answer: &serde_json::Value) -> Vec<String> {
+    answer["rows"]
+        .as_array()
+        .expect("the answer has rows")
+        .iter()
+        .map(|row| row["data"]["film"].as_str().expect("a film").to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn the_json_rows_of_a_detail_are_those_of_its_master() {
+    let (mut tester, _) = shop(chosen(2)).await;
+    let answer = fetched(&mut tester, "first=0&count=10").await;
+    assert_eq!(answered(&answer), ["Brazil"]);
+    assert_eq!(answer["itemCount"], 1);
+}
+
+#[tokio::test]
+async fn a_detail_without_its_master_answers_no_json_rows() {
+    for opened in [
+        chosen(3),
+        chosen(9),
+        Opened {
+            customer: None,
+            chosen: None,
+        },
+    ] {
+        let (mut tester, _) = shop(opened).await;
+        let answer = fetched(&mut tester, "first=0&count=10").await;
+        assert!(answered(&answer).is_empty(), "{answer}");
+        assert_eq!(answer["itemCount"], 0);
+    }
 }
