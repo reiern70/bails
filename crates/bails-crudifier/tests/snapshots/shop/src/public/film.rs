@@ -99,7 +99,7 @@ pub fn records(pool: PgPool) -> Records {
         .filter("length", "length", Filtered::Number)
         .filter("rating", "rating", Filtered::Values)
         .filter("title_length", "title_length", Filtered::Number);
-    SqlCrud::new(pool, table)
+    SqlCrud::new(pool, table).audited(crate::audit::LOG, crate::access::who)
 }
 
 #[template("public-film.html")]
@@ -169,6 +169,7 @@ impl DataPage for Page {
                 &page.data().rows
             })
             .rows_per_page(PER_PAGE)
+            .permits(|write| crate::access::permits("public.film", write))
             .row_action("sales-rental-film_id", antilia_widgets::font_awesome::LIST, |_, record: &Film, cx| {
                 if let Some(key) = record.id() {
                     let _ = cx.redirect::<crate::sales::rental::by_film_id::Page>(crate::sales::rental::by_film_id::Opened::of(&key));
@@ -354,6 +355,7 @@ pub mod by_language_id {
                     &page.data().rows
                 })
                 .rows_per_page(PER_PAGE)
+                .permits(|write| crate::access::permits("public.film", write))
                 .detail_of(crate::public::language::RECORDS, master)
                 .on_new(|page: &Loaded<State, Shown>, record: &mut Film| {
                     record.language_id.clone_from(&page.master);

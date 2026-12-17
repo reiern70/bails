@@ -62,7 +62,7 @@ pub fn records(pool: PgPool) -> Records {
         .filter("language_id", "language_id", Filtered::Number)
         .filter("name", "name", Filtered::Text)
         .filter("last_update", "last_update", Filtered::Date);
-    SqlCrud::new(pool, table)
+    SqlCrud::new(pool, table).audited(crate::audit::LOG, crate::access::who)
 }
 
 #[template("public-language.html")]
@@ -132,6 +132,7 @@ impl DataPage for Page {
                 &page.data().rows
             })
             .rows_per_page(PER_PAGE)
+            .permits(|write| crate::access::permits("public.language", write))
             .row_action("public-film-language_id", antilia_widgets::font_awesome::LIST, |_, record: &Language, cx| {
                 if let Some(key) = record.id() {
                     let _ = cx.redirect::<crate::public::film::by_language_id::Page>(crate::public::film::by_language_id::Opened::of(&key));

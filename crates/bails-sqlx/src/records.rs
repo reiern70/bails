@@ -1354,15 +1354,15 @@ pub const AUDIT_COLUMNS: [&str; 7] = [
     "after",
 ];
 
-/// The statement that creates the audit log `log` on the database of `D`: its key `id`, then the
-/// [columns](AUDIT_COLUMNS) [`SqlCrud::audited`] writes, all text.
+/// The statement that creates the audit log `log` on the database of `D`, unless it is there: its key `id`, then
+/// the [columns](AUDIT_COLUMNS) [`SqlCrud::audited`] writes, all text.
 ///
 /// # Panics
 ///
 /// When `log` is not letters, digits and underscores, starting with a letter or an underscore: a mistake of the code.
 pub fn audit_log_table<D: RecordsDialect>(log: &'static str) -> String {
     format!(
-        "CREATE TABLE {} (id {}, changed_at TEXT NOT NULL, changed_by TEXT, changed_table TEXT NOT NULL, \
+        "CREATE TABLE IF NOT EXISTS {} (id {}, changed_at TEXT NOT NULL, changed_by TEXT, changed_table TEXT NOT NULL, \
          changed_key TEXT NOT NULL, action TEXT NOT NULL, before TEXT, after TEXT)",
         table_name(log),
         D::generated_key()
@@ -1371,7 +1371,7 @@ pub fn audit_log_table<D: RecordsDialect>(log: &'static str) -> String {
 
 /// A change in an audit log (see [`SqlCrud::audited`]), as a list of the log reads it: the records of
 /// [`AuditEntry::table`], which only list.
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AuditEntry {
     /// The key of the change in the log, in the order of the changes.
     pub id: i64,

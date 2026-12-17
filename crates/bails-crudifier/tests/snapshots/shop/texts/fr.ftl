@@ -3,3 +3,9 @@
 tables = Tables
 zone = Fuseau horaire
 choose-zone = Utiliser
+sign-in = Se connecter
+user-name = Nom
+password = Mot de passe
+sign-in-failed = Le nom ou le mot de passe est incorrect.
+sign-out = Se déconnecter
+audit-log = Journal des modifications

@@ -72,7 +72,7 @@ pub fn records(pool: PgPool) -> Records {
         .filter("id", "id", Filtered::Number)
         .filter("text", "\"Text\"", Filtered::Text)
         .filter("order", "\"order\"", Filtered::Number);
-    SqlCrud::new(pool, table)
+    SqlCrud::new(pool, table).audited(crate::audit::LOG, crate::access::who)
 }
 
 #[template("sales-note.html")]
@@ -142,6 +142,7 @@ impl DataPage for Page {
                 &page.data().rows
             })
             .rows_per_page(PER_PAGE)
+            .permits(|write| crate::access::permits("sales.Note", write))
             .filter(ColumnFilter::range("id", "id"))
             .filter(ColumnFilter::text("text", "text"))
             .filter(ColumnFilter::range("order", "order"))

@@ -62,7 +62,7 @@ pub fn records(pool: PgPool) -> Records {
         .filter("refund_id", "refund_id", Filtered::Number)
         .filter("payment_paid_at", "payment_paid_at", Filtered::Date)
         .filter("payment_id", "payment_id", Filtered::Number);
-    SqlCrud::new(pool, table)
+    SqlCrud::new(pool, table).audited(crate::audit::LOG, crate::access::who)
 }
 
 #[template("sales-refund.html")]
@@ -132,6 +132,7 @@ impl DataPage for Page {
                 &page.data().rows
             })
             .rows_per_page(PER_PAGE)
+            .permits(|write| crate::access::permits("sales.refund", write))
             .filter(ColumnFilter::range("refund_id", "refund_id"))
             .filter(ColumnFilter::dates("payment_paid_at", "payment_paid_at"))
             .filter(ColumnFilter::range("payment_id", "payment_id"))

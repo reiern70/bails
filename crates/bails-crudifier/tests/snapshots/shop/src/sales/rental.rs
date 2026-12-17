@@ -69,7 +69,7 @@ pub fn records(pool: PgPool) -> Records {
         .filter("film_id", "film_id", Filtered::Reference)
         .filter("rented_at", "rented_at", Filtered::Date)
         .filter("returned_at", "returned_at", Filtered::Date);
-    SqlCrud::new(pool, table)
+    SqlCrud::new(pool, table).audited(crate::audit::LOG, crate::access::who)
 }
 
 #[template("sales-rental.html")]
@@ -139,6 +139,7 @@ impl DataPage for Page {
                 &page.data().rows
             })
             .rows_per_page(PER_PAGE)
+            .permits(|write| crate::access::permits("sales.rental", write))
             .link_to::<crate::public::film::Page, _, _, _>(
                 "film_id",
                 |record: &Rental| record.film_id.as_ref(),
@@ -284,6 +285,7 @@ pub mod by_film_id {
                     &page.data().rows
                 })
                 .rows_per_page(PER_PAGE)
+                .permits(|write| crate::access::permits("sales.rental", write))
                 .detail_of(crate::public::film::RECORDS, master)
                 .on_new(|page: &Loaded<State, Shown>, record: &mut Rental| {
                     record.film_id.clone_from(&page.master);

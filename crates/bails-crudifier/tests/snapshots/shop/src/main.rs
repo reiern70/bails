@@ -1,4 +1,5 @@
-//! Serves the admin application at `BAILS_ADDR`, `127.0.0.1:3000` by default, on the database `DATABASE_URL`.
+//! Serves the admin application at `BAILS_ADDR`, `127.0.0.1:3000` by default, on the database `DATABASE_URL`, to the
+//! users of `BAILS_ADMIN_USERS` with the roles of `admin.toml`; it creates the audit log unless it is there.
 
 use std::net::SocketAddr;
 
@@ -9,7 +10,10 @@ async fn main() -> std::io::Result<()> {
     let url = std::env::var("DATABASE_URL")
         .map_err(|_| std::io::Error::other("set DATABASE_URL to the database, as postgres://user:password@host/name"))?;
     let pool = shop_admin::connect(&url).map_err(std::io::Error::other)?;
-    let router = axum::Router::new().bails(shop_admin::builder(&pool, bails::Mode::Development).build());
+    let rights = shop_admin::access::Rights::from_env().map_err(std::io::Error::other)?;
+    shop_admin::audit::create(&pool).await.map_err(std::io::Error::other)?;
+    let app = shop_admin::builder(&pool, rights, bails::Mode::Development).build();
+    let router = axum::Router::new().bails(app);
 
     let address = std::env::var("BAILS_ADDR").unwrap_or_else(|_| "127.0.0.1:3000".into());
     let listener = tokio::net::TcpListener::bind(&address).await?;

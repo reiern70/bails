@@ -845,6 +845,22 @@ pub struct Crud<T, P: Records, K = ()> {
     validators: Vec<Box<dyn Validator<P::Row>>>,
     look: Arc<WidgetLook<T>>,
     master: Option<Arc<MasterOf<T>>>,
+    permits: Arc<Permits>,
+}
+
+/// What a panel asks before it creates, edits or deletes a record ([`Crud::permits`]).
+type Permits = dyn Fn(Write) -> bool + Send + Sync;
+
+/// A write of a panel's record, which the application may [permit](Crud::permits) or not, for the request being
+/// answered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Write {
+    /// A new record: «New», and saving it.
+    Create,
+    /// A record edited: its row's «Edit», and saving it.
+    Edit,
+    /// A record deleted: its row's «Delete», and the dialog's confirmation.
+    Delete,
 }
 
 impl<T, P> Crud<T, P>
@@ -897,6 +913,7 @@ where
             validators: Vec::new(),
             look: Arc::new(WidgetLook::default()),
             master: None,
+            permits: Arc::new(|_| true),
         }
     }
 }
@@ -1102,6 +1119,7 @@ impl<T, P: Records, K> Crud<T, P, K> {
             validators: self.validators,
             look: self.look,
             master: self.master,
+            permits: self.permits,
         }
     }
 
@@ -1267,6 +1285,14 @@ impl<T, P: Records, K> Crud<T, P, K> {
     /// announced: see [Creating from elsewhere](self#creating-from-elsewhere). Its rows are not shown.
     pub fn creates_only(mut self) -> Self {
         self.creates_only = true;
+        self
+    }
+
+    /// The same panel, which creates, edits or deletes a record only when `permits` says so for the request being
+    /// answered (a role's rights, say, which it reads through [`bails::current`]): without the right it shows no «New»
+    /// and no row's «Edit» or «Delete», and refuses the events that would write. All are permitted by default.
+    pub fn permits(mut self, permits: impl Fn(Write) -> bool + Send + Sync + 'static) -> Self {
+        self.permits = Arc::new(permits);
         self
     }
 
@@ -1444,6 +1470,21 @@ enum Act {
     Delete,
 }
 
+impl Act {
+    /// The write the action leads to.
+    fn write(self) -> Write {
+        match self {
+            Self::Edit => Write::Edit,
+            Self::Delete => Write::Delete,
+        }
+    }
+}
+
+/// The error of an event that would write what the application does not [permit](Crud::permits).
+fn not_permitted() -> Error {
+    Error::new(ErrorKind::Forbidden, "the CRUD panel is not permitted this write")
+}
+
 impl<T, P, K> Crud<T, P, K>
 where
     T: Send + Sync + 'static,
@@ -1554,6 +1595,14 @@ where
                 "the record the CRUD panel edits has another id than the one it was read with",
             ));
         }
+        let write = if editing.key.is_none() {
+            Write::Create
+        } else {
+            Write::Edit
+        };
+        if !self.permitted(write) {
+            return Err(not_permitted());
+        }
         let version = editing.key.as_ref().map(|_| editing.version);
         let Some(master) = self.master(state, cx).await? else {
             close_edit(self.crud_mut(state)?, cx, crud);
@@ -1614,6 +1663,9 @@ where
             panel.delete.close(cx, below(crud, &[DELETE]));
             return Ok(());
         };
+        if !self.permitted(Write::Delete) {
+            return Err(not_permitted());
+        }
         let key = parse_key::<P>(&deleting.key)?;
         let written = match self.master(state, cx).await? {
             Some(master) => {
@@ -1678,12 +1730,15 @@ where
         let state = Arc::clone(&self.state);
         let fill = Arc::clone(&self.on_new);
         let icon = self.icon_of(NEW_ACTION).unwrap_or(PLUS);
+        let permits = Arc::clone(&self.permits);
         let new = ToolbarAction::new(NEW_ACTION, "antilia-crud-new-title", icon);
         self.table = self
             .table
             .toolbar_action(new, move |state_: &mut T, cx: &mut EventContext<'_>| {
-                let crud = ancestor(cx.path(), 1);
-                open_new(&*state, &fill, state_, cx, &crud);
+                if permits(Write::Create) {
+                    let crud = ancestor(cx.path(), 1);
+                    open_new(&*state, &fill, state_, cx, &crud);
+                }
             });
         self
     }
@@ -1743,7 +1798,11 @@ where
                 }),
                 &[Part::BUTTON, Part::BUTTON_PRIMARY],
             )
-            .visible_when(Constant(self.writes())),
+            .visible_when({
+                let writes = self.writes();
+                let permits = Arc::clone(&self.permits);
+                move |_: &T| writes && permits(Write::Create)
+            }),
         })
     }
 
@@ -2003,6 +2062,11 @@ where
     fn writes(&self) -> bool {
         P::WRITES && self.picks.is_none()
     }
+
+    /// Whether the panel writes and the application [permits](Self::permits) `write`, for the request being answered.
+    fn permitted(&self, write: Write) -> bool {
+        self.writes() && (self.permits)(write)
+    }
 }
 
 impl<T, P, K> Component<T> for Crud<T, P, K>
@@ -2243,12 +2307,11 @@ where
     fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
         let mut buttons = HtmlWriter::new();
         let own = self.0.row_actions.iter().copied();
-        let panel_actions: &[&'static str] = if self.0.writes() {
-            &[EDIT_ACTION, DELETE_ACTION]
-        } else {
-            &[]
-        };
-        let actions: Vec<&'static str> = panel_actions.iter().copied().chain(own).collect();
+        let panel_actions = [(EDIT_ACTION, Write::Edit), (DELETE_ACTION, Write::Delete)]
+            .into_iter()
+            .filter(|&(_, write)| self.0.permitted(write))
+            .map(|(action, _)| action);
+        let actions: Vec<&'static str> = panel_actions.chain(own).collect();
         for &action in &actions {
             // Links, which work without JavaScript too (#131), drawn as buttons.
             buttons.markup("<a role=\"button\"");
@@ -2327,6 +2390,7 @@ where
                 ErrorKind::BadRequest,
                 "the CRUD panel only lists these records",
             )))),
+            Some((act, _)) if !self.0.permitted(act.write()) => Box::pin(ready(Err(not_permitted()))),
             Some((act, key)) => Box::pin(async move {
                 cx.keep_page();
                 let crud = ancestor(cx.path(), 1);

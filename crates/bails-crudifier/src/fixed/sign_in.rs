@@ -1,0 +1,69 @@
+//! The sign-in page, at `/sign-in`: a user of `BAILS_ADMIN_USERS` signs in with their name and password, and goes on
+//! to where they were going.
+
+use bails::{Component, EventContext, FeedbackPanel, Form, PageContext, PasswordField, TextField, lens, template};
+use serde::{Deserialize, Serialize};
+
+use crate::access::Rights;
+
+#[template("sign_in.html")]
+struct View;
+
+/// The sign-in page.
+pub struct Page;
+
+/// What the form was sent: the password is never kept past the event.
+#[derive(Default, Serialize, Deserialize)]
+pub struct State {
+    name: String,
+    password: String,
+}
+
+impl bails::Page for Page {
+    type Params = ();
+    type State = State;
+
+    async fn init((): (), _cx: &PageContext<'_>) -> bails::Result<State> {
+        Ok(State::default())
+    }
+
+    fn build(_state: &State) -> Box<dyn Component<State>> {
+        Box::new(View {
+            sign_in: Form::new(view::SignIn {
+                messages: FeedbackPanel::within_parent(),
+                name: TextField::new(lens!(State => name)).required(),
+                password: PasswordField::new(lens!(State => password)),
+            })
+            .on_submit(sign_in),
+        })
+    }
+}
+
+/// Signs the user in, renews the session, and sends the browser on; or says the name or the password is wrong.
+fn sign_in(state: &mut State, cx: &mut EventContext<'_>) {
+    let password = std::mem::take(&mut state.password);
+    let role = cx
+        .extension::<Rights>()
+        .and_then(|rights| rights.sign_in(&state.name, &password))
+        .map(str::to_owned);
+    let Some(role) = role else {
+        match cx.text("sign-in-failed") {
+            Ok(text) => cx.error(text),
+            Err(error) => cx.fail(error),
+        }
+        return;
+    };
+    let signed_in = cx.session::<crate::Visit>().map(|mut visit| {
+        visit.user = Some(std::mem::take(&mut state.name));
+        visit.role = Some(role);
+    });
+    if let Err(error) = signed_in {
+        return cx.fail(error);
+    }
+    cx.renew_session();
+    if !cx.continue_to_destination()
+        && let Err(error) = cx.redirect::<crate::home::Page>(())
+    {
+        cx.fail(error);
+    }
+}

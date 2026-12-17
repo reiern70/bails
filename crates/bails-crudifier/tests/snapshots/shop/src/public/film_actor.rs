@@ -55,7 +55,7 @@ pub fn records(pool: PgPool) -> Records {
         .sort("film_id", "film_id")
         .filter("actor_id", "actor_id", Filtered::Number)
         .filter("film_id", "film_id", Filtered::Number);
-    SqlCrud::new(pool, table)
+    SqlCrud::new(pool, table).audited(crate::audit::LOG, crate::access::who)
 }
 
 #[template("public-film_actor.html")]
@@ -125,6 +125,7 @@ impl DataPage for Page {
                 &page.data().rows
             })
             .rows_per_page(PER_PAGE)
+            .permits(|write| crate::access::permits("public.film_actor", write))
             .key_fields(["actor_id", "film_id"])
             .filter(ColumnFilter::range("actor_id", "actor_id"))
             .filter(ColumnFilter::range("film_id", "film_id"))
