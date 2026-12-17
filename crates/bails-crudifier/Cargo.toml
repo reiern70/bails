@@ -10,6 +10,9 @@ publish.workspace = true
 keywords = ["bails", "admin", "crud", "postgres", "generator"]
 categories = ["web-programming", "database", "development-tools"]
 
+[[bin]]
+name = "cargo-bails"
+
 [features]
 # The tests against PostgreSQL in Docker, through testcontainers; without it they need `BAILS_CRUDIFIER_PG_URL`.
 containers = ["dep:testcontainers-modules"]
@@ -18,11 +21,11 @@ containers = ["dep:testcontainers-modules"]
 serde.workspace = true
 sqlx = { workspace = true, features = ["postgres"] }
 testcontainers-modules = { workspace = true, optional = true, features = ["postgres"] }
+tokio = { workspace = true, features = ["rt"] }
 
 [dev-dependencies]
 serde_json.workspace = true
 url.workspace = true
-tokio.workspace = true
 
 [lints]
 workspace = true

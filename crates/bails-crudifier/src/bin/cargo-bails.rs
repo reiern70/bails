@@ -1,0 +1,40 @@
+//! `cargo bails admin`: writes an admin application on Bails for a PostgreSQL database (#864).
+
+use std::process::ExitCode;
+
+use bails_crudifier::cli::{self, Command, USAGE};
+
+fn main() -> ExitCode {
+    let command = match cli::parse(std::env::args().skip(1), std::env::var("DATABASE_URL").ok()) {
+        Ok(command) => command,
+        Err(e) => {
+            eprintln!("error: {e}\n\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    let Command::Admin(admin) = command else {
+        print!("{USAGE}");
+        return ExitCode::SUCCESS;
+    };
+    let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+        Ok(runtime) => runtime,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match runtime.block_on(cli::run(&admin)) {
+        Ok(written) => {
+            for note in &written.notes {
+                eprintln!("note: {note}");
+            }
+            println!("Wrote {} files into {}.", written.files, admin.out.display());
+            println!("Run it: cd {} && DATABASE_URL=... cargo run", admin.out.display());
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
