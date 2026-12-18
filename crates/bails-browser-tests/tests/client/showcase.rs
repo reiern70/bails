@@ -93,6 +93,7 @@ async fn choose_in(tab: &Tab, select: &str, text: &str) {
         ))
         .await;
     tab.click(&by_id(&id)).await;
+    tab.wait_for(IDLE).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1126,6 +1127,7 @@ async fn the_json_grid_copies_a_phone_sorts_and_adds_a_user_in_its_floating_pane
          { configurable: true, value: async (text) => void (window.copied ??= []).push(text) })",
     )
     .await;
+    rows_pushed(&tab).await;
     tab.double_click("[data-antilia-copy*='-555-']").await;
     tab.wait_for("window.copied?.length === 1 && window.copied[0].includes('-555-')")
         .await;
@@ -1356,6 +1358,16 @@ const CALLS: &str = "window.calls = []; window.topics = []; \
      if (event.type === '/ajax/call/init') window.calls.push(attrs); \
      if (event.type === '/ajax/call/done') window.calls = window.calls.filter((call) => call !== attrs); })";
 
+/// Waits until a push of a grid's rows has landed: the next is seconds away, so it neither holds the queue of a click
+/// (#880) nor replaces a row between the press and the release (#974).
+async fn rows_pushed(tab: &Tab) {
+    tab.run(CALLS).await;
+    tab.wait_for(&format!(
+        "window.topics.includes('/ajax/call/done') && window.calls.length === 0 && {IDLE}"
+    ))
+    .await;
+}
+
 /// Waits until the download the click on the page at `path` ordered came, as the client tells: its call went and its
 /// answer ordered the download, which the browser then fetched.
 async fn downloaded(tab: &Tab, path: &str) {
@@ -1388,26 +1400,19 @@ async fn a_rows_action_of_either_grid_downloads_its_user_as_a_jcard() {
         let shown: String = tab.eval(&format!("{row}.textContent")).await;
 
         // As in Advanced Widgets: the actions right after the row's number, icon buttons on one line, named (#785).
-        let actions: String = tab
-            .eval(&format!(
-                "(() => {{ const cell = {row}.cells[2]; const box = cell.getBoundingClientRect(); \
+        let each = "true,true,true,true,true";
+        let actions = format!(
+            "(() => {{ const cell = {row}.cells[2]; const box = cell.getBoundingClientRect(); \
                  const buttons = [...cell.querySelectorAll('a.ant-data-table-action.ant-data-table-icon-action')]; \
                  const top = buttons[0]?.getBoundingClientRect().top; \
                  return buttons.map((a) => {{ const own = a.getBoundingClientRect(); \
                  return [own.left >= box.left - 1 && own.right <= box.right + 1, Math.abs(own.top - top) < 1, \
                  a.querySelector('svg') !== null, a.title !== '' && a.getAttribute('aria-label') !== '', \
                  a.textContent.trim() === ''].join(); }}).join(' '); }})()"
-            ))
-            .await;
-        let each = "true,true,true,true,true";
-        assert_eq!(
-            actions,
-            [each; 3].join(" "),
-            "{path}: the row's actions are icons after its number"
         );
-        // The rows' pushed calls share the click's queue: it goes when none is on its way (#880).
-        tab.run(CALLS).await;
-        tab.wait_for(&format!("window.calls.length === 0 && {IDLE}")).await;
+        // The columns are fitted to their content a moment after the page is ready.
+        tab.wait_for(&format!("{actions} === '{}'", [each; 3].join(" "))).await;
+        rows_pushed(&tab).await;
         tab.run("window.topics = []").await;
         tab.click(&format!("tr[data-key=\"{key}\"] {button}")).await;
         downloaded(&tab, path).await;

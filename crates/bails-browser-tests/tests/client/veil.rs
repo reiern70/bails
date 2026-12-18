@@ -32,8 +32,8 @@ async fn the_veil_covers_the_page_after_a_moment_and_takes_the_clicks() {
         "bails-veil",
         "the veil is on top of the link"
     );
-    test.tab.click("#bails-increment").await;
-    test.tab.click("#bails-reset").await;
+    test.tab.click_through("#bails-increment").await;
+    test.tab.click_through("#bails-reset").await;
 
     test.server.release(1);
     test.wait_for_text("bails-count", "1").await;
