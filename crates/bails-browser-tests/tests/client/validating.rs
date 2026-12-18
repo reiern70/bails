@@ -1,14 +1,15 @@
 //! Checking input as the user types, and groups of choices, in a browser (#186, #211): a validating form shows what it
 //! refuses once the user stopped typing, while the field keeps the focus and what was typed; a check box of a group
-//! sends every box of the group that is checked, and a radio button its own.
+//! sends every box of the group that is checked, a radio button its own, and a list of several every option chosen
+//! (#945).
 
 use std::time::Duration;
 
 use axum::Router;
 use bails::form::{FeedbackPanel, Length};
 use bails::{
-    App, Button, CheckBoxMultipleChoice, Component, ComponentExt, Form, Label, Mode, Page, PageContext, RadioChoice,
-    Result, TextField, lens, template,
+    App, Button, CheckBoxMultipleChoice, Component, ComponentExt, Form, Label, ListMultipleChoice, Mode, Page,
+    PageContext, RadioChoice, Result, TextField, lens, template,
 };
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id};
@@ -22,6 +23,7 @@ struct Signup {
     name: String,
     toppings: Vec<String>,
     size: String,
+    sauces: Vec<String>,
 }
 
 fn strings(all: &[&str]) -> Vec<String> {
@@ -51,14 +53,28 @@ impl Page for ValidatingPage {
                 .on_change(|_: &mut Signup, cx| cx.add("chosen")),
                 size: RadioChoice::new(lens!(Signup => size), |_: &Signup| strings(&["S", "M", "L"]))
                     .on_change(|_: &mut Signup, cx| cx.add("chosen")),
+                sauces: ListMultipleChoice::new(lens!(Signup => sauces), |_: &Signup| {
+                    strings(&["Pesto", "Salt", "Chili"])
+                })
+                .on_change(|_: &mut Signup, cx| {
+                    cx.add("chosen");
+                    cx.add("signup:sauces");
+                }),
                 save: Button::new(|_: &mut Signup, _| {}),
             })
             .validating(|_: &mut Signup, cx| {
                 cx.add("signup:feedback");
                 cx.add("signup:name");
             }),
-            chosen: Label::new(|signup: &Signup| format!("{} {}", signup.toppings.join(","), signup.size))
-                .with_markup_id(),
+            chosen: Label::new(|signup: &Signup| {
+                format!(
+                    "{} {} {}",
+                    signup.toppings.join(","),
+                    signup.size,
+                    signup.sauces.join(",")
+                )
+            })
+            .with_markup_id(),
         })
     }
 }
@@ -134,6 +150,25 @@ async fn a_box_of_a_group_sends_every_box_of_the_group_that_is_checked() {
             .all(|exchange| exchange.event().as_deref() != Some("signup.validate")),
         "a group's own behavior answers its boxes, not the form's check: {sent:#?}"
     );
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_list_of_several_sends_every_option_chosen_and_keeps_them_when_updated() {
+    let (_server, browser, tab) = open().await;
+    let chosen = by_id("bails-chosen");
+    let options = "[...document.getElementById('bails-signup:sauces').selectedOptions].map((o) => o.value).join()";
+
+    tab.run("document.getElementById('bails-signup:sauces').focus()").await;
+    tab.press("Home").await;
+    tab.wait_for(&format!("{} === 'Pesto'", text(&chosen))).await;
+    tab.press_shifted("End").await;
+    tab.wait_for(&format!("{} === 'Pesto,Salt,Chili'", text(&chosen))).await;
+    assert_eq!(tab.eval::<String>(options).await, "Pesto,Salt,Chili");
+    tab.press("End").await;
+    tab.wait_for(&format!("{} === 'Chili'", text(&chosen))).await;
+    assert_eq!(tab.eval::<String>(options).await, "Chili");
     browser.close().await;
 }
 
