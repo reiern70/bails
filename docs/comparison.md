@@ -403,8 +403,9 @@ cover](benchmarks.md#what-this-part-does-not-cover-yet).
   and the widgets of `antilia-widgets`.
 - **No overriding.** A part of a ready-made panel that its author did not make a parameter cannot be replaced without
   building the panel again ([#37](https://github.com/reiern70/bails/issues/37)).
-- **Templates are compiled.** A change to a template's components is a rebuild, with Rust's compile times. In
-  development a change of markup alone is read again; Wicket reloads any template.
+- **Components are compiled.** In development a change of markup or of texts alone is read again. A change to a
+  template's components is a rebuild, with Rust's compile times; in Wicket it is a change of Java, which a hot swap may
+  take without a restart.
 - **More ceremony for small scripts.** There is no `appendJavaScript`: each call needs a registered function.
 - **Larger pages.** Each link carries the page's state and a random key, so that it works without JavaScript: 58 KB
   gzipped for the benchmarks' page against Wicket's 31 KB, though Wicket writes a script for each link.
