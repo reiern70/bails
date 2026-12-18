@@ -1062,7 +1062,7 @@ async fn an_infinite_table_of_json_rows_loads_them_as_they_come_into_sight_and_t
     app.pusher()
         .send(Audience::topic("people"), RowsPush::changed([2]).fire("people"));
     tab.wait_for(
-        "document.querySelector('#bails-people tbody tr[data-key=\"2\"]') !== window.row \
+        "document.querySelector('#bails-people tbody tr[data-key=\"2\"]') === window.row \
          && document.querySelector('#bails-people tbody tr[data-key=\"2\"] td.name').textContent === 'Person 074'",
     )
     .await;

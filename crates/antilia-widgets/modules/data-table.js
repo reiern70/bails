@@ -125,8 +125,8 @@ function restrict(copy,row){for(const element of Array.from(copy.querySelectorAl
 if(element.getAttribute(UNAVAILABLE)==="text"){element.replaceWith(...Array.from(element.childNodes));}else if(hidden){element.remove();}else{element.setAttribute("aria-disabled","true");element.classList.add(ACTION_DISABLED);if(reason){element.setAttribute("title",reason);element.setAttribute("aria-description",reason);}}}}
 function templateOf(table){return Array.from(table.querySelectorAll(TEMPLATE)).find((each)=>tableOf(each)===table)??null;}
 function selectedClasses(table){return(table.getAttribute(SELECTED_CLASS)??"selected").split(/\s+/).filter(Boolean);}
-function copyOf(template,row,index,classes){const source=Array.from(template.content.children).find((each)=>each.localName==="tr");if(!source){return null;}
-const copy=template.ownerDocument.importNode(source,true);copy.setAttribute("data-key",row.key);if(row.number!==null){copy.setAttribute("data-number",String(row.number));}
+var origins=new WeakMap();function copyOf(template,row,index,classes){const source=Array.from(template.content.children).find((each)=>each.localName==="tr");if(!source){return null;}
+const copy=template.ownerDocument.importNode(source,true);const sources=source.querySelectorAll("*");copy.querySelectorAll("*").forEach((each,at)=>origins.set(each,sources[at]));origins.set(copy,source);copy.setAttribute("data-key",row.key);if(row.number!==null){copy.setAttribute("data-number",String(row.number));}
 fill(copy,(path)=>rowValue(row,path));restrict(copy,row);copy.classList.add(index%2===0?"even":"odd");const box=boxOf(copy);if(box){box.checked=box.defaultChecked=row.selected;}
 classes.forEach((name)=>copy.classList.toggle(name,row.selected));return copy;}
 function isSelected(row,classes){return boxOf(row)?.checked??classes.every((name)=>row.classList.contains(name));}
@@ -149,8 +149,18 @@ return response.text();}).then((text)=>{if(text.length>ANSWER_MOST){throw new Er
 const answer=answerOf(JSON.parse(text),asked.count);if(!answer){throw new Error("the rows answered are of another shape");}
 if(ours()){page.fetching.delete(table);if(table.isConnected){show(page,table,template,answer,more);}}}).catch(()=>{if(ours()){page.fetching.delete(table);failed(table);}});}
 function lengthOf(value){try{return JSON.stringify(value)?.length??Infinity;}catch{return Infinity;}}
+function adopt(shown,copy){if(origins.has(shown)){return origins.get(shown)===origins.get(copy);}
+const ours=[shown,...shown.querySelectorAll("*")];const theirs=[copy,...copy.querySelectorAll("*")];if(ours.length!==theirs.length||ours.some((each,at)=>each.localName!==theirs[at].localName||each.childElementCount!==theirs[at].childElementCount||each.getAttribute(ACTION)!==theirs[at].getAttribute(ACTION))){return false;}
+ours.forEach((each,at)=>{const origin=origins.get(theirs[at]);if(origin){origins.set(each,origin);}});return true;}
+function removeUpTo(from,to){for(let next=from;next&&next!==to;){const gone=next;next=gone.nextSibling;gone.remove();}}
+function rewrite(shown,copy){for(const name of shown.getAttributeNames()){if(!copy.hasAttribute(name)){shown.removeAttribute(name);}}
+for(const name of copy.getAttributeNames()){const value=copy.getAttribute(name);if(name!=="style"&&shown.getAttribute(name)!==value){shown.setAttribute(name,value);}}
+let next=shown.firstChild;for(const child of Array.from(copy.childNodes)){const origin=child instanceof Element?origins.get(child):void 0;const like=origin&&Array.from(shown.children).find((each)=>origins.get(each)===origin);if(like){removeUpTo(next,like);rewrite(like,child);next=like.nextSibling;}else if(child instanceof Text&&next instanceof Text){if(next.data!==child.data){next.data=child.data;}
+next=next.nextSibling;}else{shown.insertBefore(child,next);}}
+removeUpTo(next,null);if(shown instanceof HTMLInputElement&&copy instanceof HTMLInputElement){shown.checked=copy.checked;if(shown.value!==copy.value){shown.value=copy.value;}}else if(shown instanceof HTMLTextAreaElement&&copy instanceof HTMLTextAreaElement){shown.value=copy.value;}else if(shown instanceof HTMLOptionElement&&copy instanceof HTMLOptionElement){shown.selected=copy.selected;}}
 function replaceRow(page,table,template,row){const rows=rowsOf(table);const shown=rows.find((each)=>each.getAttribute("data-key")===row.key);if(!shown){return;}
-const kept=Number(shown.getAttribute("data-number"));const copy=copyOf(template,{...row,number:row.number??(kept>=1?kept:null),selected:row.selected??isSelected(shown,selectedClasses(table))},rows.indexOf(shown),selectedClasses(table));if(copy){shown.replaceWith(copy);markPageBox(table);updated(page);}}
+const kept=Number(shown.getAttribute("data-number"));const copy=copyOf(template,{...row,number:row.number??(kept>=1?kept:null),selected:row.selected??isSelected(shown,selectedClasses(table))},rows.indexOf(shown),selectedClasses(table));if(copy){if(adopt(shown,copy)){rewrite(shown,copy);}else{shown.replaceWith(copy);}
+markPageBox(table);updated(page);}}
 function rowsCalled(page,sent){const{id,answer,row}=isObject(sent)?sent:{};const table=typeof id==="string"?page.document.getElementById(id):null;const template=table&&tableOf(table)===table?templateOf(table):null;if(!table||!template){return;}
 if(row!==void 0){const read2=lengthOf(row)>ANSWER_MOST?null:rowOf(row);if(read2){replaceRow(page,table,template,read2);}else{failed(table);}
 return;}
