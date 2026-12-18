@@ -273,9 +273,10 @@ impl Texts {
     }
 
     /// Checks that every language has the same keys, in the application's bundle and in each template's, and that
-    /// every language has each text a template uses with `<bails:message>` or a `bails:message-…` attribute (#242): an error that names the keys each
-    /// language lacks, and in which bundle, and the texts missing where a template uses them. Meant for a test of
-    /// the application:
+    /// every language has each text a template uses with `<bails:message>` or a `bails:message-…` attribute (#242), or
+    /// a choice declared with [`choice_texts!`](crate::choice_texts) shows (#264): an error that names the keys each
+    /// language lacks, and in which bundle, and the texts missing where they are used. Meant for a test of the
+    /// application:
     ///
     /// ```no_run
     /// #[test]
@@ -336,6 +337,7 @@ impl Texts {
             different,
             missing,
             misplaced,
+            choices: self.missing_choices(inventory::iter::<private::ChoiceTexts>.into_iter()),
         }
     }
 
@@ -405,6 +407,37 @@ impl Texts {
             }
         }
         (found, misplaced)
+    }
+
+    /// The texts of `declared` choices (#264) that some language has neither in the application's bundle nor, under the
+    /// same key, in a template's, one line each, by where they are declared: where they render is not known.
+    fn missing_choices(&self, declared: impl Iterator<Item = &'static private::ChoiceTexts>) -> Vec<String> {
+        let mut declared: Vec<_> = declared.collect();
+        declared.sort_by_key(|texts| texts.location);
+        let mut found = Vec::new();
+        for texts in declared {
+            for key in texts.choices.keys() {
+                let key = texts.choices.text_key(key);
+                let lacking: Vec<String> = self
+                    .languages
+                    .iter()
+                    .filter(|bundles| {
+                        !bundles.application.keys.contains(&key)
+                            && !bundles.templates.values().any(|bundle| bundle.keys.contains(&key))
+                    })
+                    .map(|bundles| bundles.language.to_string())
+                    .collect();
+                let what = if self.languages.is_empty() {
+                    "and there are no texts".to_owned()
+                } else if lacking.is_empty() {
+                    continue;
+                } else {
+                    format!("missing in {}", lacking.join(", "))
+                };
+                found.push(format!("{} uses the text `{key}`, {what}", texts.location));
+            }
+        }
+        found
     }
 
     /// What is wrong, in each language, with how the text of `message`, the first of `candidates` found, places the
@@ -537,6 +570,8 @@ pub(crate) struct Problems {
     missing: Vec<String>,
     /// The texts that do not place the children of their messages (#263).
     misplaced: Vec<String>,
+    /// The texts of the choices declared with `choice_texts!` that are missing (#264).
+    choices: Vec<String>,
 }
 
 impl Problems {
@@ -557,6 +592,11 @@ impl Problems {
                 .misplaced
                 .into_iter()
                 .filter(|line| !before.misplaced.contains(line))
+                .collect(),
+            choices: self
+                .choices
+                .into_iter()
+                .filter(|line| !before.choices.contains(line))
                 .collect(),
         }
     }
@@ -582,6 +622,9 @@ impl Problems {
                 "the templates' texts do not place their children:\n{}",
                 self.misplaced.join("\n")
             ));
+        }
+        if !self.choices.is_empty() {
+            report.push(format!("the choices' texts are missing:\n{}", self.choices.join("\n")));
         }
         if report.is_empty() {
             Ok(())
@@ -1735,11 +1778,12 @@ pub(crate) fn place<'t>(text: &'t str, parts: &[MessagePart]) -> std::result::Re
 pub mod __private {
     pub use inventory;
 
-    pub use super::private::TemplateTexts;
+    pub use super::private::{ChoiceTexts, TemplateTexts};
 }
 
 mod private {
     use crate::Markup;
+    use crate::form::TextChoices;
 
     /// A template that uses texts, registered by the code of the `#[template]` macro: its root markup.
     pub struct TemplateTexts(pub(super) &'static Markup);
@@ -1752,6 +1796,22 @@ mod private {
     }
 
     inventory::collect!(TemplateTexts);
+
+    /// The choices shown by their texts (#264), registered by the code of [`choice_texts!`](crate::choice_texts), with
+    /// the file and line that declare them.
+    pub struct ChoiceTexts {
+        pub(super) choices: &'static TextChoices,
+        pub(super) location: &'static str,
+    }
+
+    impl ChoiceTexts {
+        /// The choices `choices`, declared at `location`.
+        pub const fn new(choices: &'static TextChoices, location: &'static str) -> Self {
+            Self { choices, location }
+        }
+    }
+
+    inventory::collect!(ChoiceTexts);
 }
 
 #[cfg(test)]

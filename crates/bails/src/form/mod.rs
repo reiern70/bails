@@ -285,6 +285,7 @@ mod file_type;
 mod files;
 mod process;
 pub(crate) mod room;
+mod text_choices;
 mod uploaded;
 mod validate;
 
@@ -309,6 +310,7 @@ pub use fields::{
 pub use file_fields::{FileControl, FileField, FileTextsExt, FilesField, UploadProgress, file_text_languages};
 pub use file_type::FileType;
 pub use files::{FilePart, FileParts, FileSink};
+pub use text_choices::{ChoiceKey, TextChoices};
 pub use uploaded::UploadedFile;
 #[cfg(feature = "regex")]
 pub use validate::Pattern;

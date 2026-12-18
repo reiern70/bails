@@ -51,7 +51,8 @@
 use std::future::ready;
 
 use bails::form::{
-    ChoiceRenderer, DisabledValues, DisabledWhen, DisplayChoices, Field, FormPart, NeverDisabled, ValidationError,
+    ChoiceKey, ChoiceRenderer, DisabledValues, DisabledWhen, DisplayChoices, Field, FormPart, NeverDisabled,
+    TextChoices, ValidationError,
 };
 use bails::markup::{Element, ElementKind};
 use bails::{
@@ -130,10 +131,11 @@ impl DropdownOptions {
 /// How a drop-down groups its choices: the label of the group of each, or `None` for one in no group. Choices next to
 /// each other with the same group go into one `<optgroup>`.
 ///
-/// A function is one: `|country: &Country| Some(country.continent.clone())`.
+/// A function is one: `|country: &Country| Some(country.continent.clone())`. [`TextGroups`] shows groups by their
+/// texts.
 pub trait ChoiceGroups<T>: Send + Sync {
-    /// The label of `choice`'s group; `None` when it is in none.
-    fn group(&self, choice: &T) -> Option<String>;
+    /// The label of `choice`'s group, as the user sees it; `None` when it is in none.
+    fn group(&self, choice: &T, cx: &RenderContext<'_>) -> Option<String>;
 }
 
 /// No groups: every choice stands alone.
@@ -141,7 +143,7 @@ pub trait ChoiceGroups<T>: Send + Sync {
 pub struct NoGroups;
 
 impl<T> ChoiceGroups<T> for NoGroups {
-    fn group(&self, _choice: &T) -> Option<String> {
+    fn group(&self, _choice: &T, _cx: &RenderContext<'_>) -> Option<String> {
         None
     }
 }
@@ -150,8 +152,49 @@ impl<T, F> ChoiceGroups<T> for F
 where
     F: Fn(&T) -> Option<String> + Send + Sync,
 {
-    fn group(&self, choice: &T) -> Option<String> {
+    fn group(&self, choice: &T, _cx: &RenderContext<'_>) -> Option<String> {
         self(choice)
+    }
+}
+
+/// Groups shown by their texts (#264): a function gives the key of each choice's group, a [`ChoiceKey`], and
+/// [`TextChoices`] its text.
+///
+/// ```
+/// use antilia_widgets::TextGroups;
+///
+/// bails::choice_texts! {
+///     static CONTINENTS: "continent" = ["america", "europe"];
+/// }
+///
+/// let groups = TextGroups::new(CONTINENTS, |code: &String| match code.as_str() {
+///     "PA" | "CR" => Some("america"),
+///     "ES" => Some("europe"),
+///     _ => None,
+/// });
+/// # fn of<G: antilia_widgets::ChoiceGroups<String>>(_: G) {}
+/// # of(groups);
+/// ```
+#[derive(Clone, Copy, Debug)]
+pub struct TextGroups<F> {
+    texts: TextChoices,
+    key: F,
+}
+
+impl<F> TextGroups<F> {
+    /// The groups whose keys `key` gives, shown by `texts`.
+    pub fn new(texts: TextChoices, key: F) -> Self {
+        Self { texts, key }
+    }
+}
+
+impl<T, K, F> ChoiceGroups<T> for TextGroups<F>
+where
+    F: Fn(&T) -> Option<K> + Send + Sync,
+    K: ChoiceKey,
+{
+    fn group(&self, choice: &T, cx: &RenderContext<'_>) -> Option<String> {
+        (self.key)(choice).map(|key| self.texts.text(&key.key(), cx))
     }
 }
 
@@ -229,7 +272,7 @@ impl<M, R, G, D> Choices<M, R, G, D> {
             .map(|choice| Entry {
                 value: self.renderer.value(choice),
                 label: self.renderer.label(choice, cx),
-                group: self.groups.group(choice),
+                group: self.groups.group(choice, cx),
                 disabled: self.disabled.is_disabled(state, choice),
             })
             .collect();
