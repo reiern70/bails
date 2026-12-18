@@ -244,7 +244,7 @@ pub use state::{
     StateStore, StateToken, StoredState, TabId,
 };
 pub use style::{InvalidName, Style, Variation};
-pub use text::{Arg, Args, Language, Text, Texts, TextsBuilder};
+pub use text::{Arg, Args, Language, Text, TextSource, Texts, TextsBuilder};
 
 /// A boxed future that can move between threads, as `tower` services and object-safe async traits need.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
