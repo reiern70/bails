@@ -1545,6 +1545,14 @@ impl<S> Component<S> for Panel<'_, S> {
         self.inner.component().is_lazy()
     }
 
+    fn control_id(&self, id: String) -> String {
+        if self.rendered {
+            self.inner.component().control_id(id)
+        } else {
+            id
+        }
+    }
+
     /// Its tab's `aria-controls` points at it, and it loads by Ajax when its tab is first chosen (#140).
     fn has_markup_id(&self) -> bool {
         true

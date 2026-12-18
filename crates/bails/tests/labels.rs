@@ -33,7 +33,7 @@ struct Order {
     lines: Vec<Line>,
 }
 
-/// Draws its control inside its element, as Antilia's inputs do.
+/// Draws its control inside its element.
 struct Widget;
 
 impl Component<Order> for Widget {

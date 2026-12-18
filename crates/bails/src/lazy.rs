@@ -289,6 +289,10 @@ impl<S, C: Component<S>> Component<S> for LazyPanel<C> {
         self.inner.head(state, head)
     }
 
+    fn control_id(&self, id: String) -> String {
+        self.inner.control_id(id)
+    }
+
     fn form_part(&self) -> Option<FormPart<'_, S>> {
         self.inner.form_part()
     }
