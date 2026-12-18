@@ -2,7 +2,7 @@
 
 Who Bails is for, what sets it apart, what works against it, and what would decide whether people take it up (#34).
 The README's first paragraph says the same in a few lines, [Bails for Wicket developers](for-wicket-developers.md)
-and [Bails compared](comparison.md) say it at length, and the announcement (#33) will too. The answer to "would
+and [Bails and Apache Wicket](comparison.md) say it at length, and the announcement (#33) will too. The answer to "would
 people be interested?" is yes, a niche, not a mass audience.
 
 This page is kept up to date as the framework grows: each point says what works today and what is still coming, with
@@ -50,12 +50,12 @@ its issue. The first version, built in the milestone
 - Wicket itself is a niche in Java.
 - It is a one-person project, so trust depends on documentation, examples and steady releases. Today there are the
   README, the API documentation, [Bails for Wicket developers](for-wicket-developers.md),
-  [Bails compared](comparison.md), [Layouts](layouts.md), [the CRUD panel](crud.md),
+  [Bails and Apache Wicket](comparison.md), [Layouts](layouts.md), [the CRUD panel](crud.md),
   [the Ajax protocol](ajax-protocol.md), [the benchmarks](benchmarks.md) and twelve [examples](../examples/), each
   with its tests; no release yet, and a [changelog](../CHANGELOG.md) for it.
 
-Each point gets its answer in #33: [Bails compared](comparison.md), with Leptos, Dioxus, htmx, LiveView and Wicket;
-the release notes, the CHANGELOG and a release rhythm for trust.
+Each point gets its answer in #33: [Bails and Apache Wicket](comparison.md) for Wicket; the
+release notes, the CHANGELOG and a release rhythm for trust.
 
 ## What would decide it
 
