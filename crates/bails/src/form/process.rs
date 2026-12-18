@@ -3,10 +3,11 @@
 use std::cmp::Reverse;
 use std::future::ready;
 
+use super::panel::{AroundParts, KeptParts, Reading};
 use super::validate::Named;
 use super::{Field, FormHandler, FormPart, Level, Message, ValidationError, default_message};
 use crate::component::{below, shown};
-use crate::given::{Gifts, Given};
+use crate::given::{Gifts, Given, givers};
 use crate::state::encoded_len;
 use crate::text::Scope;
 use crate::{BoxFuture, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Markup, PageContext, Result};
@@ -38,6 +39,8 @@ struct Part {
     /// For a button, what the components around it give, its own included, as the submit came, which its handler
     /// reads (#230); nothing for a field.
     given: Gifts,
+    /// The paths of the [panels](super::FieldPanel) around a field, the outermost first (#948).
+    panels: Vec<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -48,6 +51,8 @@ enum Kind {
         files: bool,
         max_length: Option<usize>,
         keeps_input: bool,
+        /// Whether it is made of the fields inside it, read before it (#948).
+        panel: bool,
     },
     Button {
         validates: bool,
@@ -229,6 +234,7 @@ async fn process<S: Send + Sync>(
         within: 0,
         given: &mut given,
         unloaded: &unloaded,
+        base: base.depth(),
     };
     collect(form, markup, state, &mut way, &mut forms, &mut parts)?;
     forms.innermost_first.push(0);
@@ -263,50 +269,18 @@ async fn process<S: Send + Sync>(
         Kind::Field { files, .. } => !files || purpose == Purpose::Submit,
         Kind::Button { .. } => false,
     };
+    let reader = Reader {
+        root: form,
+        markup,
+        base: &base,
+        event,
+        kept: KeptParts::default(),
+    };
     for part in parts.iter().filter(read) {
-        let values: Vec<String> = sent.get_all(&part.name).map(str::to_owned).collect();
-        let path = path_of(&base, &part.segments)?;
-        let (max_length, keeps_input) = match part.kind {
-            Kind::Field {
-                max_length,
-                keeps_input,
-                ..
-            } => (max_length, keeps_input),
-            Kind::Button { .. } => (None, true),
-        };
-        let (result, keep) = match (event.refused_file(&part.name), too_long(&values, max_length)) {
-            // A file the application refused as it came (#66).
-            (Some(error), _) => (Some(Err(error.clone())), true),
-            // Input longer than the field takes, which it neither converts nor keeps (#379).
-            (None, Some(error)) => (Some(Err(error)), false),
-            (None, None) => {
-                let cx = page.for_field(&path, event.files());
-                (
-                    update(form, markup, base.to_string(), state, &part.segments, &values, &cx).await,
-                    true,
-                )
-            }
-        };
-        if let Some(Err(error)) = result {
-            refusals.push(Refusal {
-                path: path.clone(),
-                scope: part.scope.clone(),
-                error,
-                input: Some(if keeps_input {
-                    shown_input(&values)
-                } else {
-                    String::new()
-                }),
-                labels: Vec::new(),
-            });
+        if reader.read(part, state, page, &mut input, &mut refusals).await? {
             forms.mark(&mut fields_refused, part.form);
             forms.mark(&mut refused, part.form);
         }
-        input.push(Kept {
-            path,
-            scope: part.scope.clone(),
-            values: if keep && keeps_input { values } else { Vec::new() },
-        });
     }
     // Each form's own checks, once its fields passed, those of the forms inside it too.
     for &index in &forms.innermost_first {
@@ -393,59 +367,188 @@ async fn process<S: Send + Sync>(
     Ok(())
 }
 
+/// What reads the fields inside `root`, a form or a [panel](super::FieldPanel), one after the other.
+struct Reader<'a, S> {
+    root: &'a dyn Component<S>,
+    markup: &'a Markup,
+    /// The path of `root`.
+    base: &'a ComponentPath,
+    event: &'a Event,
+    /// The parts of the panels, until each joins its own (#948).
+    kept: KeptParts,
+}
+
+impl<S: Send> Reader<'_, S> {
+    /// Has the field `part` convert, check and write what the event brings under its name; keeps its input in `input`,
+    /// and adds why not to `refusals` when it refuses it. Whether it did. A panel with a field inside refused is not
+    /// asked: it has no value to make of it.
+    async fn read(
+        &self,
+        part: &Part,
+        state: &mut S,
+        page: PageContext<'_>,
+        input: &mut Vec<Kept>,
+        refusals: &mut Vec<Refusal>,
+    ) -> Result<bool> {
+        let Kind::Field {
+            max_length,
+            keeps_input,
+            panel,
+            ..
+        } = part.kind
+        else {
+            return Ok(false);
+        };
+        let path = path_of(self.base, &part.segments)?;
+        if panel && refusals.iter().any(|refusal| refusal.path.is_within(&path)) {
+            return Ok(false);
+        }
+        let values: Vec<String> = self.event.form().get_all(&part.name).map(str::to_owned).collect();
+        let (result, keep) = match (self.event.refused_file(&part.name), too_long(&values, max_length)) {
+            // A file the application refused as it came (#66).
+            (Some(error), _) => (Some(Err(error.clone())), true),
+            // Input longer than the field takes, which it neither converts nor keeps (#379).
+            (None, Some(error)) => (Some(Err(error)), false),
+            (None, None) => {
+                let cx = page.for_field(&path, self.event.files()).with_reading(Reading {
+                    kept: &self.kept,
+                    around: &part.panels,
+                });
+                let at = self.base.to_string();
+                (
+                    update(self.root, self.markup, at, state, &part.segments, &values, &cx).await,
+                    true,
+                )
+            }
+        };
+        let refused = if let Some(Err(error)) = result {
+            refusals.push(Refusal {
+                path: path.clone(),
+                scope: part.scope.clone(),
+                error,
+                input: Some(if keeps_input {
+                    shown_input(&values)
+                } else {
+                    String::new()
+                }),
+                labels: Vec::new(),
+            });
+            true
+        } else {
+            false
+        };
+        if !panel {
+            input.push(Kept {
+                path,
+                scope: part.scope.clone(),
+                values: if keep && keeps_input { values } else { Vec::new() },
+            });
+        }
+        Ok(refused)
+    }
+}
+
+/// The handler of no form, for the walk of a [panel](super::FieldPanel) read on its own.
+struct NoForm;
+
+impl<S> FormHandler<S> for NoForm {
+    fn validate(&self, _state: &S) -> Vec<ValidationError> {
+        Vec::new()
+    }
+
+    fn submit(&self, _state: &mut S, _cx: &mut EventContext<'_>) {}
+}
+
 /// Has `field`, the component the event acts for, take the input `event` brings under its name, as an Ajax behavior
-/// that updates the field does (#64): it converts, checks and writes it, as on a submit. Whether it took it; when not,
-/// the field's error message is added, and `cx` is [rejected](EventContext::reject) with the input, which the field
-/// shows again.
+/// that updates the field does (#64): it converts, checks and writes it, as on a submit, after the fields inside it when
+/// it is a [panel](super::FieldPanel) (#948). Whether it took it; when not, the error messages are added, and `cx` is
+/// [rejected](EventContext::reject) with the input, which the fields show again. `component` is the field's.
 pub(crate) async fn update_field<S: Send>(
+    component: &dyn Component<S>,
     field: &dyn Field<S>,
     event: &Event,
     state: &mut S,
     cx: &mut EventContext<'_>,
 ) -> Result<bool> {
-    let name = cx.field_name();
-    let values: Vec<String> = event.form().get_all(&name).map(str::to_owned).collect();
-    let (result, keep_input) = match (event.refused_file(&name), too_long(&values, field.max_length())) {
-        (Some(error), _) => (Err(error.clone()), true),
-        (None, Some(error)) => (Err(error), false),
-        (None, None) => {
-            let path = cx.path().clone();
-            let markup = cx.take_field_markup();
-            let mut page = cx.page_context().for_field(&path, event.files());
-            if let Some(markup) = &markup {
-                page = page.in_markup(markup);
-            }
-            let result = field.update(&values, state, &page).await;
-            (result, true)
+    let base = cx.path().clone();
+    let markup = cx.take_field_markup();
+    let markup = markup.as_ref().unwrap_or(Markup::empty());
+    let from = cx.names_from();
+    let mut at: Vec<String> = base.segments().skip(from).map(str::to_owned).collect();
+    let own = at.len();
+    let mut given = cx.gifts().clone();
+    let panel = givers::<AroundParts>(&given).last() == Some(base.depth());
+    let mut parts = Vec::new();
+    if panel {
+        let scope = cx.scope().clone();
+        let unloaded: Vec<&str> = event.form().get_all(crate::lazy::LAZY_FIELD).collect();
+        let mut forms = Forms {
+            form: component,
+            markup,
+            handler: &NoForm,
+            base: base.clone(),
+            all: vec![Processed {
+                segments: Vec::new(),
+                scope: scope.clone(),
+                around: None,
+                given: Gifts::new(),
+            }],
+            innermost_first: Vec::new(),
+        };
+        let mut way = Way {
+            at: &mut at,
+            from,
+            root: base.prefix(from),
+            scope: &scope,
+            within: 0,
+            given: &mut given,
+            unloaded: &unloaded,
+            base: base.depth(),
+        };
+        collect(component, markup, state, &mut way, &mut forms, &mut parts)?;
+        // Files go with a submit alone.
+        parts.retain(|part| matches!(part.kind, Kind::Field { files: false, .. }));
+        for part in &mut parts {
+            part.segments.drain(..own);
         }
-    };
-    let Err(error) = result else {
-        return Ok(true);
-    };
-    let path = cx.path().clone();
-    let refusal = Refusal {
-        path: path.clone(),
+    }
+    parts.push(Part {
+        segments: Vec::new(),
+        name: at.join(":"),
         scope: cx.scope().clone(),
-        error,
-        input: Some(if field.keeps_input() {
-            shown_input(&values)
-        } else {
-            String::new()
-        }),
-        labels: Vec::new(),
-    };
-    let text = message(cx, &refusal)?;
-    cx.message_for(path.clone(), Level::Error, text);
-    let kept = Kept {
-        path,
-        scope: refusal.scope.clone(),
-        values: if keep_input && field.keeps_input() {
-            values
-        } else {
-            Vec::new()
+        kind: Kind::Field {
+            files: field.takes_files(),
+            max_length: field.max_length(),
+            keeps_input: field.keeps_input(),
+            panel,
         },
-    };
-    let input = keep(cx, vec![kept], &[refusal])?;
+        form: 0,
+        given: Gifts::new(),
+        panels: Vec::new(),
+    });
+    let mut input = Vec::new();
+    let mut refusals = Vec::new();
+    {
+        let reader = Reader {
+            root: component,
+            markup,
+            base: &base,
+            event,
+            kept: KeptParts::default(),
+        };
+        let page = cx.page_context();
+        for part in &parts {
+            reader.read(part, state, page, &mut input, &mut refusals).await?;
+        }
+    }
+    if refusals.is_empty() {
+        return Ok(true);
+    }
+    for refusal in &refusals {
+        let text = message(cx, refusal)?;
+        cx.message_for(refusal.path.clone(), Level::Error, text);
+    }
+    let input = keep(cx, input, &refusals)?;
     cx.reject(input);
     Ok(false)
 }
@@ -463,6 +566,8 @@ struct Way<'w> {
     given: &'w mut Gifts,
     /// The names of the lazy panels whose content had not loaded (#779).
     unloaded: &'w [&'w str],
+    /// The depth of the component the walk started at: a panel around it reads nothing now (#948).
+    base: usize,
 }
 
 /// Collects the visible and enabled fields and buttons in `component`, whose element is `markup`, `way.at` the path
@@ -507,6 +612,7 @@ fn collect<S>(
                         files: field.takes_files(),
                         max_length: field.max_length(),
                         keeps_input: field.keeps_input(),
+                        panel: false,
                     }),
                     false,
                 ),
@@ -523,18 +629,50 @@ fn collect<S>(
             scope.down(markup, child.markup());
             let around = way.given.len();
             inner.provide(state, &mut Given::new(way.given, way.from + way.at.len()));
-            if let Some(kind) = kind {
-                parts.push(Part {
-                    segments: way.at.clone(),
-                    name: way.at.join(":"),
-                    scope: scope.clone(),
-                    kind,
-                    form: way.within,
-                    given: match kind {
-                        Kind::Button { .. } => way.given.clone(),
-                        Kind::Field { .. } => Gifts::new(),
+            let depth = way.from + way.at.len();
+            let mut panels: Vec<usize> = match kind {
+                Some(Kind::Field { .. }) => givers::<AroundParts>(way.given)
+                    .filter(|&panel| panel >= way.base)
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let is_panel = panels.last() == Some(&depth);
+            if is_panel {
+                panels.pop();
+            }
+            let mut part = kind.map(|kind| Part {
+                segments: way.at.clone(),
+                name: way.at.join(":"),
+                scope: scope.clone(),
+                kind: match kind {
+                    Kind::Field {
+                        files,
+                        max_length,
+                        keeps_input,
+                        ..
+                    } => Kind::Field {
+                        files,
+                        max_length,
+                        keeps_input,
+                        panel: is_panel,
                     },
-                });
+                    button => button,
+                },
+                form: way.within,
+                given: match kind {
+                    Kind::Button { .. } => way.given.clone(),
+                    Kind::Field { .. } => Gifts::new(),
+                },
+                panels: panels
+                    .iter()
+                    .map(|&panel| {
+                        let inside = way.at.iter().take(panel - way.from);
+                        inside.fold(way.root.to_owned(), |path, id| below(&path, id))
+                    })
+                    .collect(),
+            });
+            if !is_panel {
+                parts.extend(part.take());
             }
             let mut holder = way.within;
             if is_form {
@@ -554,8 +692,11 @@ fn collect<S>(
                 within: holder,
                 given: &mut *way.given,
                 unloaded: way.unloaded,
+                base: way.base,
             };
             let result = collect(inner, child.markup(), state, &mut inside, forms, parts);
+            // A panel joins what the fields inside it read (#948).
+            parts.extend(part);
             if is_form {
                 forms.innermost_first.push(holder);
             }
@@ -668,7 +809,7 @@ fn with_part<S, R>(
 /// Finds the field at `segments` from `component`, whose element is `markup` and whose path is `at`, and has it
 /// convert, check and write `values` into the state, with the request's context `cx`; `None` when there is no such
 /// component, as when the state changed the tree.
-fn update<'a, S: Send + Sync>(
+fn update<'a, S: Send>(
     component: &'a dyn Component<S>,
     markup: &'a Markup,
     at: String,

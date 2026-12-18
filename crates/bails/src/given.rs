@@ -106,6 +106,14 @@ pub(crate) fn nearest<T: Any>(gifts: &[Gift]) -> Option<&T> {
         .and_then(|gift| gift.value.downcast_ref::<T>())
 }
 
+/// The depths of the paths of the components that give a value of type `T` in `gifts`, the outermost first (#948).
+pub(crate) fn givers<T: Any>(gifts: &[Gift]) -> impl Iterator<Item = usize> {
+    gifts
+        .iter()
+        .filter(|gift| gift.type_id == TypeId::of::<T>())
+        .map(|gift| gift.depth)
+}
+
 /// The depth of the path of the component that gives the nearest value of type `T` in `gifts`.
 pub(crate) fn giver<T: Any>(gifts: &[Gift]) -> Option<usize> {
     gifts

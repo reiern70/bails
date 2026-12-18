@@ -1564,9 +1564,24 @@ impl<'r> RenderContext<'r> {
         self.shown.push((path, values));
     }
 
-    /// Whether the component being rendered has an error message, so a field marks itself invalid (#9).
+    /// Whether the component being rendered has an error message, so a field marks itself invalid (#9); or the
+    /// [`FieldPanel`](crate::FieldPanel) around it has, whose value is made of the field's (#948).
     pub fn is_invalid(&self) -> bool {
-        self.feedback.is_invalid(&self.path)
+        let of_panel = |depth| {
+            let panel = self.path.ancestors().find(|path| path.depth() == depth);
+            panel.is_some_and(|panel| self.feedback.is_invalid(&panel))
+        };
+        self.feedback.is_invalid(&self.path) || given::givers::<crate::form::AroundParts>(&self.given).any(of_panel)
+    }
+
+    /// Whether the component being rendered or one inside it has an error message (#948).
+    pub(crate) fn is_invalid_within(&self) -> bool {
+        self.is_invalid()
+            || self
+                .feedback
+                .messages()
+                .iter()
+                .any(|message| message.level() == crate::form::Level::Error && message.path().is_within(&self.path))
     }
 
     /// The name the component being rendered gives its form control, which the browser sends its value under: its

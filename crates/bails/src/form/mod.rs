@@ -1,6 +1,6 @@
 //! Forms (#9): a [`Form`], its fields bound through lenses into the page's state ([`TextField`], [`TextArea`],
 //! [`CheckBox`], [`DropDownChoice`], [`RadioChoice`], [`CheckBoxMultipleChoice`], [`ListChoice`],
-//! [`ListMultipleChoice`], [`RadioGroup`], [`CheckGroup`], [`FileField`], [`FilesField`]), its [`Button`]s, the conversion and validation of their
+//! [`ListMultipleChoice`], [`RadioGroup`], [`CheckGroup`], [`FieldPanel`], [`FileField`], [`FilesField`]), its [`Button`]s, the conversion and validation of their
 //! input, and the [`FeedbackPanel`] that shows the messages.
 //!
 //! ```
@@ -287,6 +287,7 @@ mod file_type;
 mod files;
 mod groups;
 mod lists;
+mod panel;
 mod process;
 pub(crate) mod room;
 mod text_choices;
@@ -316,6 +317,8 @@ pub use file_type::FileType;
 pub use files::{FilePart, FileParts, FileSink};
 pub use groups::{Check, CheckGroup, Radio, RadioGroup};
 pub use lists::{ListChoice, ListMultipleChoice};
+pub use panel::FieldPanel;
+pub(crate) use panel::{AroundParts, Reading};
 pub use text_choices::{ChoiceKey, TextChoices};
 pub use uploaded::UploadedFile;
 #[cfg(feature = "regex")]
