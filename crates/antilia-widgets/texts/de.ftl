@@ -271,6 +271,10 @@ antilia-wizard-steps = Schritte
 # The search of the toolbar, its field's label for screen readers and its button, and the button of a new record.
 antilia-crud-search-label = Suchen
 antilia-crud-search = Suchen
+antilia-crud-filters = { $count ->
+    [0] Filter
+   *[other] Filter ({ $count })
+}
 antilia-crud-filter = Filtern
 antilia-crud-filter-clear = Zurücksetzen
 antilia-crud-filter-from = Von

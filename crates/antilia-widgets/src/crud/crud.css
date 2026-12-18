@@ -71,16 +71,53 @@
 }
 
 .antilia-crud-filters-fields {
+	display: grid;
+	flex: 1 1 100%;
+	grid-template-columns: repeat(auto-fill, minmax(min(15em, 100%), 1fr));
+	align-items: start;
+	gap: 0.6em 1em;
+}
+
+.antilia-crud-filters-buttons {
 	display: flex;
 	flex-wrap: wrap;
-	align-items: flex-end;
-	gap: 0.5em 1em;
+	gap: 0.5em;
+}
+
+/* Filters that fold (#980): the panel's title is a line of the toolbar, not a bar. */
+.antilia-crud-filters.antilia-collapsible-frame {
+	margin-bottom: 0.75em;
+}
+
+.antilia-crud-filters > .antilia-collapsible,
+.antilia-crud-filters > .antilia-collapsible > .antilia-collapsible-body {
+	overflow: visible;
+}
+
+.antilia-crud-filters > .antilia-collapsible > .antilia-collapsible-title {
+	border-radius: inherit;
+	background: var(--antilia-theme-toolbar, transparent);
+	color: var(--antilia-theme-text, inherit);
+}
+
+.antilia-crud-filters > .antilia-collapsible > .antilia-collapsible-body {
+	padding: 0.75em;
+}
+
+.antilia-crud-filters > .antilia-collapsible .antilia-crud-filters-form {
+	margin: 0;
 }
 
 .antilia-crud-filter {
+	min-width: 0;
 	margin: 0;
 	padding: 0;
 	border: 0;
+}
+
+.antilia-crud-filters-fields .antilia-crud-filter-caption {
+	display: block;
+	margin-bottom: 0.2em;
 }
 
 .antilia-crud-filter-caption {
@@ -88,13 +125,71 @@
 	padding: 0;
 }
 
+/* The two bounds of a range, side by side. */
+.antilia-crud-filter-bounds {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.4em;
+}
+
+.antilia-crud-filter-bounds > * {
+	flex: 1 1 6em;
+	min-width: 0;
+}
+
+.antilia-crud-filters-fields .antilia-crud-filter-bound {
+	font-size: 0.85em;
+	opacity: 0.8;
+}
+
+.antilia-crud-filter label > input[type="text"] {
+	box-sizing: border-box;
+	width: 100%;
+	padding: 0.35em 0.6em;
+	border: 1px solid var(--antilia-theme-border, ButtonBorder);
+	border-radius: var(--antilia-look-radius, 0.3em);
+	background: var(--antilia-theme-surface, Field);
+	color: var(--antilia-theme-text, FieldText);
+	font: inherit;
+}
+
+.antilia-crud-filter label > input[type="text"]:focus-visible {
+	outline: 2px solid var(--antilia-theme-accent, Highlight);
+	outline-offset: -1px;
+}
+
+/* A date and its button need more room than a number. */
+.antilia-crud-filter-bounds > div {
+	flex-basis: 8.5em;
+}
+
+.antilia-crud-filter :is(.antilia-datepicker, .antilia-dropdown, .antilia-autocomplete) {
+	box-sizing: border-box;
+	width: 100%;
+	min-width: 0;
+	max-width: 100%;
+}
+
 .antilia-crud-filter-bound {
 	white-space: nowrap;
 }
 
-.antilia-crud-filter-values label {
-	margin-right: 0.5em;
+.antilia-crud-filter-values {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.2em 0.75em;
+}
+
+.antilia-crud-filter-values .bails-choice {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.3em;
 	white-space: nowrap;
+}
+
+.antilia-crud-filter-values input {
+	margin: 0;
+	accent-color: var(--antilia-theme-accent, auto);
 }
 
 /* The saved views above the table (#882). */
@@ -125,6 +220,7 @@
 	flex-wrap: wrap;
 	align-items: center;
 	gap: 0.5em;
+}
 
 .antilia-crud-faceted {
 	display: flex;
@@ -276,6 +372,7 @@
 
 .antilia-crud-facet-chip-caption::after {
 	content: ":";
+}
 
 /* The tabs Table and Chart (#881), and the chart's form. */
 

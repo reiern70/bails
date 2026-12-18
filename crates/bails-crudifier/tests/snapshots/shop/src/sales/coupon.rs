@@ -121,6 +121,7 @@ impl DataPage for Page {
 
     fn build(_page: &Loaded<State, Shown>) -> Box<dyn Component<Loaded<State, Shown>>> {
         Box::new(View {
+            layout: crate::layout::layout(),
             crud: Crud::new(RECORDS, InState(lens!(State => crud)), |page: &Loaded<State, Shown>| {
                 &page.data().rows
             })
@@ -128,6 +129,7 @@ impl DataPage for Page {
             .permits(|write| crate::access::permits("sales.coupon", write))
             .key_fields(["coupon_id"])
             .filter(ColumnFilter::range("percent", "percent"))
+            .collapsible_filters()
             .with_children(view::Crud {
                 columns: Columns::new(view::crud::Columns {
                     coupon_id: Column::new(fields!(Coupon: coupon_id))

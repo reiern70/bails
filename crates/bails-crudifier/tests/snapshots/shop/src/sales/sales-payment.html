@@ -1,18 +1,17 @@
 <!DOCTYPE html>
-<html lang="en">
+<html>
 <head>
-<meta charset="utf-8">
 <bails:head><title><bails:message key="page-title">Payment</bails:message></title></bails:head>
 </head>
 <body>
-<nav><a href="/"><bails:message key="tables">Tables</bails:message></a></nav>
+<bails:extend layout="../layout.html">
 <h1><bails:message key="page-title">Payment</bails:message></h1>
 <div bails:id="crud">
   <table bails:id="columns">
     <td bails:id="payment_id" class="number">{{payment_id}}</td>
     <td bails:id="rental_id" class="number">{{rental_id}}</td>
     <td bails:id="amount" class="number">{{amount}}</td>
-    <td bails:id="paid_at">{{paid_at}}</td>
+    <td bails:id="paid_at" class="moment">{{paid_at}}</td>
   </table>
   <div bails:id="form" class="admin-form">
     <div class="field"><label><bails:message key="payment_id">Payment id</bails:message>
@@ -25,5 +24,6 @@
       <input type="datetime-local" bails:id="paid_at"></div>
   </div>
 </div>
+</bails:extend>
 </body>
 </html>

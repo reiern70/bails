@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+<bails:head><title><bails:message key="tables">Tables</bails:message></title></bails:head>
+</head>
+<body>
+<bails:extend layout="layout.html">
+<h1><bails:message key="tables">Tables</bails:message></h1>
+<p bails:id="drift" class="admin-warning" role="alert"><bails:message key="changed-tables">Changed since the project was written, without pages:</bails:message> <span bails:id="tables"></span></p>
+<div class="admin-cards">
+<section bails:id="schemas" class="admin-card">
+<h2 bails:id="schema">public</h2>
+<ul class="admin-tables">
+<li bails:id="links"><a bails:id="link">Film</a></li>
+</ul>
+</section>
+</div>
+<form bails:id="settings" class="admin-card admin-settings">
+<div class="field"><label bails:for="zone"><bails:message key="zone">Time zone</bails:message></label>
+<select bails:id="zone"></select></div>
+<button type="submit" bails:id="choose"></button>
+</form>
+</bails:extend>
+</body>
+</html>

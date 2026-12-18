@@ -1,37 +1,25 @@
 <!DOCTYPE html>
-<html lang="en">
+<html>
 <head>
-<meta charset="utf-8">
 <bails:head><title><bails:message key="tables">Tables</bails:message></title></bails:head>
 </head>
 <body>
+<bails:extend layout="layout.html">
 <h1><bails:message key="tables">Tables</bails:message></h1>
-<p bails:id="drift" role="alert"><bails:message key="changed-tables">Changed since the project was written, without pages:</bails:message> <span bails:id="tables"></span></p>
-<form bails:id="settings">
-  <label><bails:message key="zone">Time zone</bails:message>
-    <select bails:id="zone"></select></label>
-  <button type="submit"><bails:message key="choose-zone">Use</bails:message></button>
+<p bails:id="drift" class="admin-warning" role="alert"><bails:message key="changed-tables">Changed since the project was written, without pages:</bails:message> <span bails:id="tables"></span></p>
+<div class="admin-cards">
+<section bails:id="schemas" class="admin-card">
+<h2 bails:id="schema">public</h2>
+<ul class="admin-tables">
+<li bails:id="links"><a bails:id="link">Film</a></li>
+</ul>
+</section>
+</div>
+<form bails:id="settings" class="admin-card admin-settings">
+<div class="field"><label bails:for="zone"><bails:message key="zone">Time zone</bails:message></label>
+<select bails:id="zone"></select></div>
+<button type="submit" bails:id="choose"></button>
 </form>
-<p><a href="/audit"><bails:message key="audit-log">Audit log</bails:message></a>
-  <a href="#" bails:id="sign_out"><bails:message key="sign-out">Sign out</bails:message></a></p>
-<h2>public</h2>
-<ul>
-  <li><a href="/public/actor">Actor</a></li>
-  <li><a href="/public/film">Film</a></li>
-  <li><a href="/public/film_actor">Film actor</a></li>
-  <li><a href="/public/film_list">Film list</a></li>
-  <li><a href="/public/language">Language</a></li>
-  <li><a href="/public/rating_fee">Rating fee</a></li>
-</ul>
-<h2>sales</h2>
-<ul>
-  <li><a href="/sales/note">Note</a></li>
-  <li><a href="/sales/coupon">Coupon</a></li>
-  <li><a href="/sales/import_log">Import log</a></li>
-  <li><a href="/sales/payment">Payment</a></li>
-  <li><a href="/sales/refund">Refund</a></li>
-  <li><a href="/sales/rental">Rental</a></li>
-  <li><a href="/sales/revenue">Revenue</a></li>
-</ul>
+</bails:extend>
 </body>
 </html>

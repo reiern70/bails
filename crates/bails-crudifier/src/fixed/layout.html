@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<bails:head>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Administration</title>
+<link rel="stylesheet" bails:asset="layout.css">
+</bails:head>
+</head>
+<body>
+<div bails:id="appearance"></div>
+<header class="admin-bar">
+<a class="admin-brand" bails:href="/"><span bails:id="brand">Administration</span></a>
+<nav bails:id="menu" class="admin-menu"></nav>
+<div class="admin-user"><span bails:id="user">user</span> <a href="#" bails:id="sign_out" class="ant-button ant-button--ghost ant-button--small"><bails:message key="sign-out">Sign out</bails:message></a></div>
+</header>
+<main class="admin-main">
+<bails:child/>
+</main>
+</body>
+</html>

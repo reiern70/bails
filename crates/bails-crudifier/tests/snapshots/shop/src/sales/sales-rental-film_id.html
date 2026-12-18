@@ -1,19 +1,18 @@
 <!DOCTYPE html>
-<html lang="en">
+<html>
 <head>
-<meta charset="utf-8">
 <bails:head><title><bails:message key="page-title">Rental</bails:message></title></bails:head>
 </head>
 <body>
-<nav><a href="/"><bails:message key="tables">Tables</bails:message></a></nav>
+<bails:extend layout="../layout.html">
 <h1><bails:message key="page-title">Rental</bails:message></h1>
 <h2 bails:id="master">Row</h2>
 <div bails:id="crud">
   <table bails:id="columns">
     <td bails:id="rental_id" class="number">{{rental_id}}</td>
     <td bails:id="film_id"><a data-dt-action="film_id">{{film_id.label}}</a></td>
-    <td bails:id="rented_at">{{rented_at}}</td>
-    <td bails:id="returned_at">{{returned_at}}</td>
+    <td bails:id="rented_at" class="moment">{{rented_at}}</td>
+    <td bails:id="returned_at" class="moment">{{returned_at}}</td>
   </table>
   <div bails:id="form" class="admin-form">
     <div class="field"><label bails:for="rented_at"><bails:message key="rented_at">Rented at</bails:message></label>
@@ -22,5 +21,6 @@
       <input type="datetime-local" bails:id="returned_at"></div>
   </div>
 </div>
+</bails:extend>
 </body>
 </html>

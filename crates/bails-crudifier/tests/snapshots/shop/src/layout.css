@@ -1,0 +1,241 @@
+/* The pages of the application, in the colors of the theme of Bails Widgets on <html>. */
+
+* {
+	box-sizing: border-box;
+}
+
+body {
+	display: flex;
+	flex-direction: column;
+	min-height: 100vh;
+	margin: 0;
+	background: var(--antilia-theme-page, var(--antilia-theme-surface));
+	color: var(--antilia-theme-text);
+	font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+a {
+	color: var(--antilia-theme-accent);
+}
+
+h1 {
+	margin: 0 0 0.6em;
+	font-size: 1.5rem;
+}
+
+h2 {
+	margin: 0 0 0.5em;
+	font-size: 1.1rem;
+}
+
+/* The bar above every page. */
+.admin-bar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.4rem 1.2rem;
+	padding: 0.5rem 1.25rem;
+	border-bottom: 1px solid var(--antilia-theme-border);
+	background: var(--antilia-theme-surface);
+}
+
+.admin-brand {
+	color: var(--antilia-theme-accent);
+	font-size: 1.1rem;
+	font-weight: 700;
+	text-decoration: none;
+}
+
+.admin-menu {
+	flex: 1 1 auto;
+}
+
+.admin-menu.antilia-menu-bar > .antilia-menu-list {
+	border: 0;
+	background: transparent;
+}
+
+.admin-user {
+	display: flex;
+	align-items: center;
+	gap: 0.75rem;
+}
+
+.admin-main {
+	flex: 1 1 auto;
+	overflow-x: auto;
+	padding: 1.25rem;
+}
+
+.admin-card {
+	padding: 1rem 1.25rem;
+	border: 1px solid var(--antilia-theme-border);
+	border-radius: 0.5rem;
+	background: var(--antilia-theme-surface);
+}
+
+/* The home page. */
+.admin-cards {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr));
+	align-items: start;
+	gap: 1rem;
+	margin-bottom: 1rem;
+}
+
+.admin-tables {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+	gap: 0.15rem 0.75rem;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.admin-tables a {
+	display: block;
+	padding: 0.3em 0.5em;
+	border-radius: 0.3em;
+	overflow-wrap: anywhere;
+	text-decoration: none;
+}
+
+.admin-tables a:hover,
+.admin-tables a:focus-visible {
+	background: var(--antilia-theme-hover);
+}
+
+.admin-warning {
+	margin: 0 0 1rem;
+	padding: 0.7em 1em;
+	border: 1px solid var(--antilia-theme-border);
+	border-left: 4px solid var(--antilia-theme-accent);
+	border-radius: 0.3em;
+	background: var(--antilia-theme-highlight);
+}
+
+.admin-settings {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	gap: 0.75rem;
+}
+
+.admin-settings .field {
+	flex: 0 1 22rem;
+}
+
+/* The sign-in page. */
+.admin-sign-in {
+	width: min(24rem, 100%);
+	margin: 12vh auto 0;
+}
+
+.admin-sign-in form {
+	display: grid;
+	gap: 0.9rem;
+}
+
+/* The fields of a form, each under its label. */
+.admin-form {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
+	align-items: start;
+	gap: 0.8rem 1rem;
+}
+
+.admin-form .wide {
+	grid-column: 1 / -1;
+}
+
+.field {
+	min-width: 0;
+}
+
+.field label {
+	display: block;
+	font-weight: 600;
+}
+
+.field label > input:not([type="checkbox"]),
+.field label > textarea {
+	display: block;
+	width: 100%;
+	margin-top: 0.2em;
+	padding: 0.45em 0.6em;
+	border: 1px solid var(--antilia-theme-border);
+	border-radius: 0.3em;
+	background: var(--antilia-theme-surface);
+	color: var(--antilia-theme-text);
+	font: inherit;
+	font-weight: 400;
+}
+
+.field label > textarea {
+	font-family: ui-monospace, monospace;
+	font-size: 0.9em;
+}
+
+.field label > input[type="checkbox"] {
+	width: 1.1em;
+	height: 1.1em;
+	margin: 0 0.4em 0 0;
+	accent-color: var(--antilia-theme-accent);
+	vertical-align: middle;
+}
+
+.field :is(input, textarea):focus-visible {
+	outline: 2px solid var(--antilia-theme-accent);
+	outline-offset: -1px;
+}
+
+.field :is(input, textarea)[aria-invalid="true"] {
+	border-color: var(--antilia-theme-error, #c62828);
+}
+
+.field > :is(.antilia-dropdown, .antilia-autocomplete, .antilia-datepicker) {
+	width: 100%;
+	max-width: 100%;
+	margin-top: 0.2em;
+}
+
+/* The tables: a long value wraps, and a table still wider than the page scrolls under the bar. */
+table.ant-data-table {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: 0.93em;
+}
+
+table.ant-data-table > thead > tr > :is(th, td),
+table.ant-data-table > tbody > tr > td {
+	padding: 0.45em 0.6em;
+}
+
+/* A long caption wraps between its words. */
+table.ant-data-table a.ant-data-table-sort[href] {
+	white-space: normal;
+}
+
+table.ant-data-table > tbody > tr > td {
+	max-width: 24rem;
+	overflow-wrap: anywhere;
+}
+
+table.ant-data-table td:is(.number, .date) {
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+
+table.ant-data-table td.number {
+	text-align: right;
+}
+
+table.ant-data-table td:is(.text, .moment) {
+	min-width: 8rem;
+}
+
+table.ant-data-table td.json {
+	min-width: 12rem;
+	font-family: ui-monospace, monospace;
+	font-size: 0.85em;
+}
