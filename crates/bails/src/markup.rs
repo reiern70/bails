@@ -420,6 +420,11 @@ impl Markup {
         self.element.as_ref()
     }
 
+    /// The same part without its element: what the components inside it are looked up in (#946).
+    pub(crate) fn inside(&self) -> Markup {
+        Markup { element: None, ..*self }
+    }
+
     /// The body: static chunks and nested markup.
     pub fn body(&self) -> &'static [Node] {
         self.body

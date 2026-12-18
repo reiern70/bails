@@ -1156,7 +1156,12 @@ fn dispatch<'a, S: Send + Sync>(
             Some(FormPart::Form(form)) if event.name() == VALIDATE_EVENT && form.validates_as_typed() => {
                 Box::pin(crate::form::validate(component, markup, form, event, state, cx))
             }
-            _ => component.on_event(event, state, cx),
+            part => {
+                if let Some(FormPart::Field(_)) = part {
+                    cx.set_field_markup(markup);
+                }
+                component.on_event(event, state, cx)
+            }
         },
         Some((id, rest)) => match crate::configure::asking(markup, here, || component.child(markup, state, id)) {
             Some(child) if !shown(component, here, markup, child.markup(), state) => {
