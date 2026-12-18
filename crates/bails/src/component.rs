@@ -1525,7 +1525,7 @@ impl<'r> RenderContext<'r> {
         self.panels
     }
 
-    /// The feedback the page renders with: every message, which a [`FeedbackPanel`](crate::form::FeedbackPanel)
+    /// The feedback the page renders with: every message, which a [`FeedbackPanel`]
     /// shows, and the input a form refused (#9).
     pub fn feedback(&self) -> &Feedback {
         self.feedback
