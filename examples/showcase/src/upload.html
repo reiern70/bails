@@ -11,7 +11,7 @@
 <div class="upload-demo">
 <div bails:id="speed"></div>
 <div bails:id="cases">
-<section bails:id="form_case">
+<div bails:id="form_case">
 <section class="upload-demo__case">
 <p class="upload-demo__hint"><bails:message key="form-hint">A form with a text and files, posted the usual way or via Ajax.</bails:message></p>
 <form bails:id="form" class="upload-demo__form">
@@ -33,8 +33,8 @@
 </div>
 </form>
 </section>
-</section>
-<section bails:id="resource_case">
+</div>
+<div bails:id="resource_case">
 <section class="upload-demo__case">
 <p class="upload-demo__hint"><bails:message key="resource-hint">The files go to the field's own resource, without a form, while the page goes on.</bails:message></p>
 <div class="upload-demo__field">
@@ -60,7 +60,7 @@
 <li data-text="browser"><bails:message key="hook-browser">Browser</bails:message></li>
 <li data-text="before-send"><bails:message key="hook-before-send">the request is about to send the files</bails:message></li>
 <li data-text="success"><bails:message key="hook-success">the resource took the files</bails:message></li>
-<li data-text="error"><bails:message key="hook-error">the upload failed:</bails:message></li>
+<li data-text="error"><bails:message key="hook-error">the upload failed: {0}</bails:message></li>
 <li data-text="cancel"><bails:message key="hook-cancel">the upload was canceled, before the server heard of it</bails:message></li>
 </ul>
 </div>
@@ -76,8 +76,8 @@
 </div>
 </div>
 </section>
-</section>
-<section bails:id="drop_case">
+</div>
+<div bails:id="drop_case">
 <div class="upload-demo__columns">
 <section class="upload-demo__case">
 <h3><bails:message key="drop-resource">Sent as soon as dropped</bails:message></h3>
@@ -99,7 +99,7 @@
 </form>
 </section>
 </div>
-</section>
+</div>
 </div>
 <section bails:id="received" class="upload-demo__received">
 <h3><bails:message key="received">What the server received</bails:message></h3>

@@ -686,7 +686,7 @@ async fn a_file_and_a_report_are_saved_and_told() {
     let (_server, browser, tab) = page("/downloads").await;
     let folder = browser.allow_downloads().await;
 
-    tab.click(&by_path("cases:ajax_case:blob")).await;
+    tab.click(&by_path("cases:ajax_case:locations:blob")).await;
     let file = saved(&folder, "countries.csv").await;
     assert!(file.starts_with(b"\"Code\",\"Name\"\r\n"));
     notified(&tab, "success", "countries.csv: Into the browser.").await;
