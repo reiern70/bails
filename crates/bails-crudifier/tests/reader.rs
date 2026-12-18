@@ -301,3 +301,23 @@ async fn it_tells_large_tables_and_columns_of_few_values_by_the_statistics() {
     assert!(!film.column("title").unwrap().few_values);
     assert!(!database.relation("public", "language").unwrap().large);
 }
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_PG_URL, or the feature containers"]
+async fn it_reads_the_same_types_whatever_the_search_path_of_the_connection() {
+    let (url, pool, _container) = common::shop_at("crudifier_search_path").await;
+    sqlx::raw_sql(
+        "create domain sales.percentage as integer; alter table sales.coupon alter percent type sales.percentage",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let options: sqlx::postgres::PgConnectOptions = url.parse().unwrap();
+    let other = sqlx::PgPool::connect_with(options.options([("search_path", "sales,public")]))
+        .await
+        .unwrap();
+    let database = read_schema(&pool, &ReadOptions::default()).await.unwrap();
+    assert_eq!(database, read_schema(&other, &ReadOptions::default()).await.unwrap());
+    let coupon = database.relation("sales", "coupon").unwrap();
+    assert_eq!(coupon.column("percent").unwrap().data_type.sql, "percentage");
+}

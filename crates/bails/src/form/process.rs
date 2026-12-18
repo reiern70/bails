@@ -410,10 +410,12 @@ pub(crate) async fn update_field<S: Send>(
         (None, Some(error)) => (Err(error), false),
         (None, None) => {
             let path = cx.path().clone();
-            let page = cx.page_context();
-            let result = field
-                .update(&values, state, &page.for_field(&path, event.files()))
-                .await;
+            let markup = cx.take_field_markup();
+            let mut page = cx.page_context().for_field(&path, event.files());
+            if let Some(markup) = &markup {
+                page = page.in_markup(markup);
+            }
+            let result = field.update(&values, state, &page).await;
             (result, true)
         }
     };
@@ -677,7 +679,9 @@ fn update<'a, S: Send + Sync>(
 ) -> BoxFuture<'a, Option<std::result::Result<(), ValidationError>>> {
     match segments.split_first() {
         None => match component.form_part() {
-            Some(FormPart::Field(field)) => Box::pin(async move { Some(field.update(values, state, cx).await) }),
+            Some(FormPart::Field(field)) => {
+                Box::pin(async move { Some(field.update(values, state, &cx.in_markup(markup)).await) })
+            }
             _ => Box::pin(ready(Some(Ok(())))),
         },
         Some((id, rest)) => match crate::configure::asking(markup, &at, || component.child(markup, state, id)) {

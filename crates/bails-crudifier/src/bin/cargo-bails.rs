@@ -92,6 +92,9 @@ fn main() -> ExitCode {
                     admin.out.join(FOLDER).join(MARK).display()
                 );
             }
+            if admin.options.mcp {
+                println!("The MCP server is at /mcp: BAILS_ADMIN_MCP_TOKENS=role:token names who it answers.");
+            }
             println!("Run it: cd {} && DATABASE_URL=... cargo run", admin.out.display());
             ExitCode::SUCCESS
         }

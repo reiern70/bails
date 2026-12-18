@@ -915,13 +915,18 @@ async fn the_preview_takes_the_color_typed_and_its_grids_dialog_and_notification
         "byPath('preview:tabs:json_grid')?.checkVisibility() === true && {IDLE}"
     ))
     .await;
-    tab.type_into(&by_path("preview:tabs:json_grid:filter"), "zimmer").await;
+    tab.type_into(&by_path("preview:tabs:json_grid:users:search:search:text"), "zimmer")
+        .await;
     tab.wait_for(
         "byPath('preview:tabs:json_grid:users')?.textContent.includes('Zimmermann') === true && \
          !byPath('preview:tabs:json_grid:users').textContent.includes('of 1000')",
     )
     .await;
-    tab.wait_for(IDLE).await;
+    tab.wait_for(&format!(
+        "{IDLE} && document.activeElement === byPath('preview:tabs:json_grid:users:search:search:text') && \
+         document.activeElement.value === 'zimmer'"
+    ))
+    .await;
 
     tab.click("[data-tab=\"panels\"] > [role=\"tab\"]").await;
     tab.wait_for(&format!(

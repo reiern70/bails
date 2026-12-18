@@ -13,7 +13,7 @@ const KEYWORDS: &[&str] = &[
 
 /// The words of `name`: its runs of ASCII letters and digits, split also where a lower case letter meets an upper
 /// case one; anything else separates them.
-fn words(name: &str) -> Vec<String> {
+pub(crate) fn words(name: &str) -> Vec<String> {
     let mut words = Vec::new();
     let mut word = String::new();
     let mut previous_lower = false;

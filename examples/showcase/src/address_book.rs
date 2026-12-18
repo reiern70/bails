@@ -2,7 +2,9 @@
 //! a collapsible panel, the contacts on the data table of templates.
 
 use antilia_widgets::font_awesome::{ERASER, FILTER_CIRCLE_XMARK};
-use antilia_widgets::table::{AntiliaTable, Column, Export, Reading, Selection, TableData, TableState};
+use antilia_widgets::table::{
+    AntiliaTable, BodyHeight, Column, Export, Place, Reading, Selection, TableData, TableState,
+};
 use antilia_widgets::{
     Autocomplete, Button, ButtonOptions, ButtonSize, ButtonVariant, ChoiceProvider, CollapsibleActions,
     CollapsiblePanel, Dialog, DialogSize, DialogState, fields,
@@ -27,6 +29,12 @@ struct ContactFacet;
 
 /// The rows a page of the table shows.
 const PER_PAGE: u64 = 25;
+
+/// The choices of how many rows a page shows.
+const ROWS_PER_PAGE: [u64; 3] = [25, 50, 100];
+
+/// The height of the table's body.
+const BODY_HEIGHT: BodyHeight = BodyHeight::Pixels(560);
 
 /// How many values of a category are listed besides those chosen.
 const LISTED: usize = 6;
@@ -278,33 +286,77 @@ impl DataPage for AddressBookPage {
                 &page.data().contacts
             })
             .selection(Selection::Many)
+            .selection_count()
+            .navigation(Place::Top)
+            .rows_per_page(ROWS_PER_PAGE)
+            .body_height(Some(BODY_HEIGHT))
+            .full_width(true)
+            .movable_columns()
+            .column_chooser()
             .columns(address_book_view::Table {
                 number: Column::new(fields!(ContactRow: id))
                     .header("grid-number")
-                    .not_exported(),
+                    .fixed_width()
+                    .not_exported()
+                    .proportion(0.45)
+                    .min_width(40),
                 actions: Column::new(fields!(ContactRow: card, vcard))
                     .header("contacts-actions")
-                    .not_exported(),
+                    .fixed_width()
+                    .not_exported()
+                    .proportion(1.25)
+                    .min_width(124),
                 name: Column::new(fields!(ContactRow: initials, first_name, last_name))
                     .header("contacts-name")
+                    .hideable()
+                    .movable()
+                    .proportion(1.7)
+                    .min_width(130)
                     .sortable("name")
                     .export(|contact: &ContactRow| format!("{} {}", contact.first_name, contact.last_name)),
                 email: Column::new(fields!(ContactRow: email))
                     .header("contacts-email")
+                    .hideable()
+                    .movable()
+                    .proportion(2.2)
+                    .min_width(160)
                     .sortable("email"),
                 phone: Column::new(fields!(ContactRow: phone, tel))
                     .header("contacts-phone")
+                    .hideable()
+                    .movable()
+                    .proportion(1.3)
+                    .min_width(110)
                     .export(|contact: &ContactRow| contact.phone.clone()),
                 profession: Column::new(fields!(ContactRow: profession_name))
                     .header("contacts-profession")
+                    .hideable()
+                    .movable()
+                    .proportion(1.3)
+                    .min_width(100)
                     .sortable("profession"),
                 country: Column::new(fields!(ContactRow: country_name, city))
                     .header("contacts-country")
+                    .hideable()
+                    .movable()
+                    .proportion(1.5)
+                    .min_width(110)
                     .sortable("country"),
                 born: Column::new(fields!(ContactRow: born, age))
                     .header("contacts-born")
+                    .hideable()
+                    .movable()
+                    .proportion(1.5)
+                    .min_width(110)
                     .sortable("born")
                     .export(|contact: &ContactRow| exported_day(contact.born_on)),
+                city: Column::new(fields!(ContactRow: city))
+                    .header("contacts-city")
+                    .hideable()
+                    .hidden()
+                    .movable()
+                    .proportion(1.0)
+                    .min_width(100),
             })
             .export(Export::csv(Contacts).file_name("contacts.csv"))
             .action("card", |page: &mut View, contact: &ContactRow, cx| {

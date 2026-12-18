@@ -17,8 +17,9 @@ async fn main() -> std::io::Result<()> {
     for change in &drift {
         eprintln!("warning: {change}");
     }
+    let router = shop_admin::mcp::from_env(&pool, &rights, &drift).map_err(std::io::Error::other)?;
     let app = shop_admin::builder(&pool, rights, &drift, bails::Mode::Development).build();
-    let router = axum::Router::new().bails(app);
+    let router = router.bails(app);
 
     let address = std::env::var("BAILS_ADDR").unwrap_or_else(|_| "127.0.0.1:3000".into());
     let listener = tokio::net::TcpListener::bind(&address).await?;

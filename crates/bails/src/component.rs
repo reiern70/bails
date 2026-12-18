@@ -1541,10 +1541,15 @@ impl<'r> RenderContext<'r> {
     /// name when its form refused them in the event before (#9), none for a check box left unchecked; else those
     /// [`show_input`](Self::show_input) gave it. `None` when there are neither.
     pub fn input(&self) -> Option<&[String]> {
-        self.feedback.input(&self.path).or_else(|| {
+        self.input_of(&self.path)
+    }
+
+    /// The [`input`](Self::input) the field at `path` shows, which a radio button of its group asks for (#946).
+    pub(crate) fn input_of(&self, path: &ComponentPath) -> Option<&[String]> {
+        self.feedback.input(path).or_else(|| {
             self.shown
                 .iter()
-                .find(|(field, _)| *field == self.path)
+                .find(|(field, _)| field == path)
                 .map(|(_, values)| values.as_slice())
         })
     }
@@ -1569,7 +1574,12 @@ impl<'r> RenderContext<'r> {
     /// outermost one in a form inside another, `inner:note` of `form:inner:note`, as the browser posts them together
     /// (#142); its whole path outside a form (#9).
     pub fn field_name(&self) -> String {
-        let segments: Vec<&str> = self.path.segments().skip(self.form.unwrap_or(0)).collect();
+        self.name_of(&self.path)
+    }
+
+    /// The [name](Self::field_name) of the field at `path`, the component being rendered or one around it (#946).
+    pub(crate) fn name_of(&self, path: &ComponentPath) -> String {
+        let segments: Vec<&str> = path.segments().skip(self.form.unwrap_or(0)).collect();
         segments.join(":")
     }
 

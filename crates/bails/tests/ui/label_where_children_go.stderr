@@ -8,13 +8,13 @@ error[E0277]: the trait bound `Label<Constant<&str>>: WithChildren` is not satis
    |
    = help: the following other types implement trait `WithChildren`:
              Border<V, C, B>
+             CheckGroup<L, C, K>
              DataView<S, R, B>
              Decorated<S, C, PRESENCE>
              GridCells<C>
              GridView<S, R, W, B>
              InState<C>
              LazyPanel<C>
-             Link<F, C>
            and $N others
 note: required for `FormView<Label<Constant<&str>>>` to implement `Children<()>`
   --> tests/ui/label_where_children_go.rs:3:1

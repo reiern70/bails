@@ -2143,7 +2143,7 @@ impl<'t> FormTester<'t> {
         self
     }
 
-    /// Checks the check box at `field`, a path from the form, or unchecks it.
+    /// Checks the check box or the radio button (#946) at `field`, a path from the form, or unchecks it.
     ///
     /// # Panics
     ///
@@ -2151,9 +2151,26 @@ impl<'t> FormTester<'t> {
     #[track_caller]
     pub fn check(mut self, field: &str, checked: bool) -> Self {
         let control = self.control(field, "check");
+        let mut chosen = None;
         match &control.kind {
-            ControlKind::Check { value, .. } => control.values = checked.then(|| value.clone()).into_iter().collect(),
+            ControlKind::Check { value, radio } => {
+                control.values = checked.then(|| value.clone()).into_iter().collect();
+                if *radio && checked {
+                    chosen = Some((control.name.clone(), control.path.clone()));
+                }
+            }
             _ => self.fail(format_args!("cannot check `{field}`: it is no check box")),
+        }
+        // The browser keeps one radio button of a name checked (#946).
+        if let Some((name, path)) = chosen {
+            for other in &mut self.controls {
+                if matches!(other.kind, ControlKind::Check { radio: true, .. })
+                    && other.name == name
+                    && other.path != path
+                {
+                    other.values.clear();
+                }
+            }
         }
         self
     }
@@ -2428,7 +2445,8 @@ impl<'t> FormTester<'t> {
 
     /// Checks the boxes of `values`, and unchecks the others, in the group at `field`, from the form: the radio buttons
     /// or the check boxes a [`RadioChoice`](bails::RadioChoice) or a
-    /// [`CheckBoxMultipleChoice`](bails::CheckBoxMultipleChoice) writes in its element, which are no components (#211).
+    /// [`CheckBoxMultipleChoice`](bails::CheckBoxMultipleChoice) writes in its element, which are no components (#211), or those inside a [`RadioGroup`](bails::RadioGroup) or a
+    /// [`CheckGroup`](bails::CheckGroup), each of the value of its path from the group (#946).
     /// `false` when there is no such group; `one` asks for one box, as radio buttons take.
     #[track_caller]
     fn choose_in_group(&mut self, field: &str, values: &[&str], one: bool) -> bool {
@@ -2438,9 +2456,17 @@ impl<'t> FormTester<'t> {
             .iter()
             .enumerate()
             .filter(|(_, control)| {
-                control.path.is_none()
-                    && control.within.as_deref() == Some(path.as_str())
-                    && matches!(control.kind, ControlKind::Check { .. })
+                let ControlKind::Check { value, .. } = &control.kind else {
+                    return false;
+                };
+                match control.path.as_deref() {
+                    None => control.within.as_deref() == Some(path.as_str()),
+                    // An input of a group placed freely sends its path from the group (#946).
+                    Some(own) => own
+                        .strip_prefix(path.as_str())
+                        .and_then(|rest| rest.strip_prefix(':'))
+                        .is_some_and(|rest| rest == value),
+                }
             })
             .map(|(at, _)| at)
             .collect();

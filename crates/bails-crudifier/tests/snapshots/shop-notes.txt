@@ -3,3 +3,4 @@ public.film.fulltext: left out: tsvector has no field yet
 public.film_list: listed, not written: a view
 sales.import_log: listed, not written: it has no primary key
 sales.revenue: listed, not written: a view
+sales.coupon.access_token: looks like a secret: the MCP server never gives it

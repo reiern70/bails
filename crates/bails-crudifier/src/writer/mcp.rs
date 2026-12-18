@@ -1,0 +1,193 @@
+//! The tables of the generated MCP server (#979): its `src/mcp/tables.rs`, what its fixed `src/mcp.rs` works on.
+
+use std::fmt::Write as _;
+
+use super::{Page, lit, sql_ident};
+use crate::model::Column;
+use crate::names::{Scope, words};
+use crate::plan::{Note, SchemaPlan};
+use crate::types::RustType;
+
+/// The most characters of the end of a tool's name: with its verb and the name of the server an agent's program puts
+/// before it, it stays within the 64 some take.
+const MAX_TOOL: usize = 36;
+
+/// What the name of a column that holds a secret has in it.
+const SECRETS: [&str; 7] = [
+    "password",
+    "passwd",
+    "passphrase",
+    "passcode",
+    "secret",
+    "token",
+    "credential",
+];
+
+/// The words of which the name of a column that holds a secret has one.
+const SECRET_WORDS: [&str; 10] = [
+    "pass", "pwd", "pin", "salt", "hash", "otp", "totp", "cvv", "cvc", "apikey",
+];
+
+/// The words that before `key` name a secret.
+const SECRET_KEYS: [&str; 6] = ["api", "private", "access", "encryption", "signing", "auth"];
+
+/// Whether the column `name` looks like a secret, which no tool gives: rather one too many than one too few.
+fn secret(name: &str) -> bool {
+    let words: Vec<String> = words(name).iter().map(|w| w.to_ascii_lowercase()).collect();
+    let joined = words.concat();
+    SECRETS.iter().any(|s| joined.contains(s))
+        || words.iter().any(|w| SECRET_WORDS.contains(&w.as_str()))
+        || words
+            .windows(2)
+            .any(|w| w[1] == "key" && SECRET_KEYS.contains(&w[0].as_str()))
+}
+
+/// The module of the tables of `schemas`' pages, and what it leaves out.
+pub(super) fn tables_rs(schemas: &[(&SchemaPlan, Vec<Page<'_>>)]) -> (String, Vec<Note>) {
+    let mut rs = String::from(
+        "//! The tables of the MCP server, and their columns but those that look like secrets, which no tool gives.
+
+use super::{Column, Kind, Table};
+
+/// The tables the server has tools for.
+pub const TABLES: &[Table] = &[
+",
+    );
+    let mut notes = Vec::new();
+    let mut tools = Scope::default();
+    for (schema, pages) in schemas {
+        for page in pages {
+            let mut note = |column: &Column| {
+                notes.push(Note {
+                    schema: schema.schema.clone(),
+                    relation: page.relation.name.clone(),
+                    column: Some(column.name.clone()),
+                    message: "looks like a secret: the MCP server never gives it".to_owned(),
+                });
+            };
+            if let Some(key) = page.key_fields().find(|f| secret(&f.column.name)) {
+                note(key.column);
+                continue;
+            }
+            let mut tool = format!("{}_{}", schema.module, page.plan.module);
+            tool.truncate(MAX_TOOL);
+            let _ = writeln!(
+                rs,
+                "    Table {{
+        tool: {},
+        name: {},
+        sql: {},
+        about: {},
+        read_only: {},
+        columns: &[",
+                lit(&tools.claim(tool)),
+                lit(&page.rights_name()),
+                lit(&page.sql_name()),
+                lit(page.relation.comment.as_deref().unwrap_or_default()),
+                page.read_only
+            );
+            for (n, f) in page.fields.iter().enumerate() {
+                let column = f.column;
+                if secret(&column.name) {
+                    note(column);
+                    continue;
+                }
+                let numbered = column.generated_key || column.computed;
+                let cast = format!(
+                    "{}.{}",
+                    sql_ident(&column.data_type.schema),
+                    sql_ident(&column.data_type.name)
+                );
+                let _ = writeln!(
+                    rs,
+                    "            Column {{
+                name: {},
+                sql: {},
+                cast: {},
+                kind: {},
+                about: {},
+                key: {},
+                filled: {},
+                required: {},
+                written: {},
+            }},",
+                    lit(&column.name),
+                    lit(&sql_ident(&column.name)),
+                    lit(&cast),
+                    kind(&f.mapping.rust, schemas),
+                    lit(column.comment.as_deref().unwrap_or_default()),
+                    page.key.contains(&n),
+                    column.not_null,
+                    column.not_null && !numbered && column.default.is_none(),
+                    !page.read_only && !numbered,
+                );
+            }
+            rs.push_str("        ],\n    },\n");
+        }
+    }
+    rs.push_str("];\n");
+    (rs, notes)
+}
+
+/// The `Kind` of the values of a column read as `rust`.
+fn kind(rust: &RustType, schemas: &[(&SchemaPlan, Vec<Page<'_>>)]) -> String {
+    let name = match rust {
+        RustType::Bool => "Bool",
+        RustType::I16 | RustType::I32 | RustType::I64 => "Integer",
+        RustType::F32 | RustType::F64 => "Float",
+        RustType::Decimal => "Decimal",
+        RustType::Text => "Text",
+        RustType::Date => "Date",
+        RustType::Time => "Time",
+        RustType::Timestamp => "Timestamp",
+        RustType::TimestampTz => "Moment",
+        RustType::Uuid => "Uuid",
+        RustType::Json => "Json",
+        RustType::Enum(schema, name) => {
+            let values: Vec<String> = schemas
+                .iter()
+                .filter(|(s, _)| &s.schema == schema)
+                .flat_map(|(s, _)| &s.enums)
+                .filter(|e| &e.name == name)
+                .flat_map(|e| e.variants.iter().map(|(value, _)| lit(value)))
+                .collect();
+            return format!("Kind::Enum(&[{}])", values.join(", "));
+        }
+    };
+    format!("Kind::{name}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::secret;
+
+    #[test]
+    fn columns_that_look_like_secrets_are_known_by_their_names() {
+        for name in [
+            "password",
+            "PasswordHash",
+            "passwordsalt",
+            "user_pass",
+            "api_key",
+            "apiKey",
+            "access_token",
+            "pin",
+            "client_secret",
+            "CVV",
+        ] {
+            assert!(secret(name), "{name}");
+        }
+        for name in [
+            "name",
+            "passenger",
+            "key",
+            "film_key",
+            "shipping",
+            "compass",
+            "hashtag",
+            "spin",
+        ] {
+            assert!(!secret(name), "{name}");
+        }
+    }
+}

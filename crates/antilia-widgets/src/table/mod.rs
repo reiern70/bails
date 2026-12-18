@@ -310,7 +310,6 @@ struct Shown<'a, R, F: 'static> {
 }
 
 /// How the user may arrange the table's columns (#410).
-#[derive(Default)]
 struct Arranging {
     /// Whether the navigation has a column chooser.
     chooser: bool,
@@ -322,6 +321,19 @@ struct Arranging {
     /// Whether the table is as wide as its parent, else as its columns.
     fill: bool,
     kept: Option<KeptColumns>,
+}
+
+impl Default for Arranging {
+    fn default() -> Self {
+        Self {
+            chooser: false,
+            moving: false,
+            resizing: Some(Resizing::Stretch),
+            min_width: None,
+            fill: false,
+            kept: None,
+        }
+    }
 }
 
 /// How the table lays its columns out as it renders: the widths of the cells of its header row, if it sizes them,
@@ -904,8 +916,8 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
     }
 
     /// The same table, whose columns the user resizes, but those of a fixed width ([`Column::fixed_width`]), by the
-    /// right edge of their headers, dragged with a guide and the width shown, or by the arrow keys, as `resizing` says;
-    /// not at all for `None`, as by default.
+    /// right edge of their headers, dragged with a guide and the width shown, or by the arrow keys, as `resizing` says,
+    /// [`Resizing::Stretch`] by default; not at all for `None` (#787).
     pub fn resizable_columns(mut self, resizing: Option<Resizing>) -> Self {
         self.arranging.resizing = resizing;
         self
@@ -1403,7 +1415,7 @@ fn no_selection() -> Error {
 /// What an [`AntiliaTable`] keeps its state in, whichever it is.
 type Kept<F> = dyn AsTableState<Filter = F> + 'static;
 
-impl<S: 'static, R, C> AntiliaTable<S, R, String, C> {
+impl<S: Send + 'static, R, C> AntiliaTable<S, R, String, C> {
     /// The same table, with a search in its navigation, before its paging, as the CRUD panel's in its
     /// [navigation](crate::crud::Crud::in_navigation) (#542): the text typed, trimmed, becomes the table's filter, and
     /// the table shows its first page of the rows it keeps. A text longer than `max_chars` characters is refused on the
@@ -1421,16 +1433,11 @@ impl<S: 'static, R, C> AntiliaTable<S, R, String, C> {
             filter,
             max_chars,
             look,
-            move |page: &mut S, cx: &mut EventContext<'_>| {
+            move |page: &mut S, cx: &mut EventContext<'_>, table: &ComponentPath| {
                 if let Some(kept) = state.get_mut(page) {
                     kept.table_mut().set_page(0);
                 }
                 if cx.is_ajax() {
-                    let table = cx
-                        .path()
-                        .parent()
-                        .and_then(|search| search.parent())
-                        .unwrap_or_default();
                     reload(cx, table.as_str());
                 }
             },

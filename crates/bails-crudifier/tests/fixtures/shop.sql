@@ -90,7 +90,8 @@ create table sales."Note" (
 -- Keys of one column of a UUID and of an enum (#911).
 create table sales.coupon (
     coupon_id uuid primary key default gen_random_uuid(),
-    percent smallint not null
+    percent smallint not null,
+    access_token text
 );
 
 create table rating_fee (

@@ -60,10 +60,6 @@
 	padding-top: 0.6em;
 }
 
-.theme-editor-preview .user-filter input {
-	width: 12em;
-}
-
 .theme-preview-nested {
 	display: flex;
 	flex-direction: column;

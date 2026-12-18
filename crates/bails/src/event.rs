@@ -298,6 +298,8 @@ pub struct EventContext<'r> {
     /// The bytes the feedback may take when a form refuses its input, within the page state's limit (#379); no limit
     /// when unknown.
     room: Option<usize>,
+    /// The markup of the field the event is sent to, which its update looks at the components inside it with (#946).
+    field_markup: Option<crate::Markup>,
     /// How the Ajax answer is compressed, when the handler says (#768).
     compression: Option<crate::Compression>,
 }
@@ -373,6 +375,7 @@ impl<'r> EventContext<'r> {
             failure: None,
             given: Gifts::new(),
             room: None,
+            field_markup: None,
         }
     }
 
@@ -391,6 +394,15 @@ impl<'r> EventContext<'r> {
     /// The bytes the feedback may take when a form refuses its input (#379); `None` for no limit.
     pub(crate) fn room(&self) -> Option<usize> {
         self.room
+    }
+
+    /// The event is sent to a field whose element is `markup` (#946).
+    pub(crate) fn set_field_markup(&mut self, markup: &crate::Markup) {
+        self.field_markup = Some(markup.inside());
+    }
+
+    pub(crate) fn take_field_markup(&mut self) -> Option<crate::Markup> {
+        self.field_markup.take()
     }
 
     /// The path of the component the event was sent to; while a form's button runs its handler, the button's (#9).

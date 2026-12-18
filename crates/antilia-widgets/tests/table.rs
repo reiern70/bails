@@ -200,7 +200,9 @@ async fn paged(shown: &Shown, cx: &PageContext<'_>) -> Result<Data> {
 }
 
 fn table() -> AntiliaTable<View, Person, String> {
-    AntiliaTable::new(InState(lens!(Shown => people)), |page: &View| &page.data().people).page_links(0)
+    AntiliaTable::new(InState(lens!(Shown => people)), |page: &View| &page.data().people)
+        .page_links(0)
+        .resizable_columns(None)
 }
 
 fn view(table: AntiliaTable<View, Person, String>) -> Box<dyn Component<View>> {
@@ -482,6 +484,8 @@ fn tester_with(db: &Db) -> Tester {
         .mount::<AskingPage<false>>("/asking")
         .mount::<AskingPage<true>>("/asking-over-page")
         .mount::<BothPage>("/both")
+        .mount::<ResizedPage<true>>("/resized")
+        .mount::<ResizedPage<false>>("/not-resized")
         .texts(texts)
         .mode(Mode::Development)
         .build();
@@ -1145,11 +1149,11 @@ impl DataPage for WidgetsOverCore {
 
     fn build(_page: &CoreView) -> Box<dyn Component<CoreView>> {
         Box::new(KeptView {
-            people: AntiliaTable::new(InState(lens!(CoreKept => people)), |page: &CoreView| page.data()).columns(
-                kept_view::People {
+            people: AntiliaTable::new(InState(lens!(CoreKept => people)), |page: &CoreView| page.data())
+                .resizable_columns(None)
+                .columns(kept_view::People {
                     name: Column::new(fields!(Person: name)).sortable("name"),
-                },
-            ),
+                }),
         })
     }
 }
@@ -1200,6 +1204,7 @@ impl DataPage for WidgetsOverWidgets {
     fn build(_page: &WidgetsView) -> Box<dyn Component<WidgetsView>> {
         Box::new(KeptView {
             people: AntiliaTable::new(InState(lens!(WidgetsKept => people)), |page: &WidgetsView| page.data())
+                .resizable_columns(None)
                 .columns(kept_view::People {
                     name: Column::new(fields!(Person: name)).sortable("name"),
                 })
@@ -1370,6 +1375,7 @@ impl DataPage for BothPage {
             browser: AntiliaTable::new(InState(lens!(WidgetsKept => people)), |page: &Both| {
                 &page.data().browser
             })
+            .resizable_columns(None)
             .columns(both_view::Browser {
                 name: Column::new(fields!(Person: name)),
                 id: Column::new(fields!(Person: id)).header("number").sortable("number"),
@@ -3173,6 +3179,7 @@ impl DataPage for FilledPage {
             contacts: AntiliaTable::new(InState(lens!(FilledShown => contacts)), |page: &Filled| {
                 &page.data().contacts
             })
+            .resizable_columns(None)
             .columns(filled_view::Contacts {
                 name: Column::new(fields!(Contact: name)).header("name"),
                 contact: Column::new(fields!(Contact: email, phone, status, page)).header("contact"),
@@ -3241,4 +3248,47 @@ async fn the_rows_the_server_writes_fill_a_class_links_and_the_clipboards_text_a
         filled_cells(&markup_contract::fixture("data-table", "json-filled.html"))
     );
     assert_eq!(written.len(), 3);
+}
+
+/// The people's table, whose columns are resized as by default, or not for `RESIZED` false.
+struct ResizedPage<const RESIZED: bool>;
+
+impl<const RESIZED: bool> DataPage for ResizedPage<RESIZED> {
+    type Params = ();
+    type State = Shown;
+    type Data = Data;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shown> {
+        Ok(shown())
+    }
+
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> Result<Data> {
+        three(shown, cx, false).await
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        view(if RESIZED {
+            AntiliaTable::new(InState(lens!(Shown => people)), |page: &View| &page.data().people)
+        } else {
+            table()
+        })
+    }
+}
+
+#[tokio::test]
+async fn the_columns_are_resized_by_default_with_a_filler_after_them_and_neither_when_turned_off() {
+    let mut tester = tester();
+    tester.start::<ResizedPage<true>>(()).await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_contains("data-dt-resize=\"stretch\"")
+        .assert_contains("antilia-col-resizer")
+        .assert_contains("ant-data-table-filler");
+
+    tester.start::<ResizedPage<false>>(()).await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_not_contains("data-dt-resize")
+        .assert_not_contains("antilia-col-resizer")
+        .assert_not_contains("ant-data-table-filler");
 }

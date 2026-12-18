@@ -41,17 +41,6 @@
 	opacity: 0.85;
 }
 
-.desktop-demo__grid .user-filter {
-	display: inline-flex;
-	align-items: center;
-	gap: 8px;
-	margin-bottom: 8px;
-}
-
-.desktop-demo__grid .user-filter input {
-	width: 12em;
-}
-
 .desktop-demo__dropdowns {
 	display: flex;
 	flex-direction: column;
