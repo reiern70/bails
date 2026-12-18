@@ -111,14 +111,7 @@ impl Served {
 
     /// Whether `path` is a page's server-sent events or socket, below the application's base path when it has one.
     fn is_live(&self, path: &str) -> bool {
-        let path = match self.app.base_path() {
-            Some(base) => match path.strip_prefix(base) {
-                Some(rest) => rest,
-                None => return false,
-            },
-            None => path,
-        };
-        path == PUSH_PATH || path == SOCKET_PATH
+        matches!(self.app.path_within(path), Some(PUSH_PATH | SOCKET_PATH))
     }
 }
 

@@ -72,9 +72,14 @@ pub const RANK: isize = 100;
 /// The most a request's body is read at once for the application.
 const PIECE: usize = 16 * 1024;
 
-/// `rocket` with `app` mounted at its [base path](bails::AppBuilder::base_path), or at the root when it has none.
+/// `rocket` with `app` mounted at its [base path](bails::AppBuilder::base_path), or at the root when it has none or its
+/// requests [come without it](bails::AppBuilder::base_path_stripped).
 pub fn mount(rocket: Rocket<Build>, app: App) -> Rocket<Build> {
-    let base = app.base_path().unwrap_or("/").to_owned();
+    let base = app
+        .base_path()
+        .filter(|_| !app.base_path_stripped())
+        .unwrap_or("/")
+        .to_owned();
     rocket.mount(&base, routes(app))
 }
 
@@ -276,10 +281,7 @@ fn adjoin(answer: &mut Response<'_>, headers: &HeaderMap) {
 
 /// Whether `path` is that of the socket of a page of `app`: [`SOCKET_PATH`], below its base path when it has one.
 fn is_socket(app: &App, path: &str) -> bool {
-    match app.base_path() {
-        Some(base) => path.strip_prefix(base) == Some(SOCKET_PATH),
-        None => path == SOCKET_PATH,
-    }
+    app.path_within(path) == Some(SOCKET_PATH)
 }
 
 /// Whether `request` may send an event: a `POST`, or a link's `GET` with its event in the query (`e=…`).

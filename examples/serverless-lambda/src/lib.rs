@@ -144,11 +144,7 @@ impl Served {
 
     /// Which of a page's live connections `path` is, below the application's base path when it has one.
     fn live(&self, path: &str) -> Option<Live> {
-        let path = match self.app.base_path() {
-            Some(base) => path.strip_prefix(base)?,
-            None => path,
-        };
-        match path {
+        match self.app.path_within(path)? {
             PUSH_PATH => Some(Live::Events),
             SOCKET_PATH => Some(Live::Socket),
             _ => None,

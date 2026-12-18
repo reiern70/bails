@@ -190,7 +190,7 @@ use bails::{AjaxResponse, App, Body, ComponentPath, DataPage, HeadItem, Mode, Re
 use bytes::Bytes;
 use http::header::HeaderName;
 use http::header::{CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE, COOKIE, HOST, LOCATION, ORIGIN, SET_COOKIE};
-use http::{Extensions, HeaderMap, HeaderValue, Method, Request};
+use http::{Extensions, HeaderMap, HeaderValue, Method, Request, Response, Uri};
 use http_body_util::BodyExt;
 use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
 use scraper::{ElementRef, Html};
@@ -1763,7 +1763,9 @@ impl Tester {
         self.call_with(request).await
     }
 
-    /// [`call`](Self::call), with a body of any type.
+    /// [`call`](Self::call), with a body of any type. For an application whose requests come
+    /// [without its base path](App::base_path_stripped), it is the proxy that removes it too: it answers a request
+    /// outside the base path with a `404` of its own.
     async fn call_with<B>(&mut self, mut request: Request<B>) -> (http::response::Parts, Body)
     where
         B: http_body::Body<Data = Bytes> + Send + 'static,
@@ -1771,6 +1773,16 @@ impl Tester {
     {
         for extend in &self.extensions {
             extend(request.extensions_mut());
+        }
+        if self.app.base_path_stripped() {
+            match stripped(request.uri(), self.app.base_path().unwrap_or_default()) {
+                Some(uri) => *request.uri_mut() = uri,
+                None => {
+                    let mut outside = Response::new(Body::empty());
+                    *outside.status_mut() = StatusCode::NOT_FOUND;
+                    return outside.into_parts();
+                }
+            }
         }
         let app = &mut self.app;
         let response = match poll_fn(|cx| <App as Service<Request<B>>>::poll_ready(app, cx)).await {
@@ -1809,6 +1821,17 @@ impl Tester {
         if !removed {
             self.cookies.push((name.to_owned(), value.to_owned()));
         }
+    }
+}
+
+/// `uri` as a proxy that removes `base` from its path passes it on (#330); `None` when it is not below `base`.
+fn stripped(uri: &Uri, base: &str) -> Option<Uri> {
+    let rest = uri.path_and_query()?.as_str().strip_prefix(base)?;
+    match rest.as_bytes().first() {
+        None => Some(Uri::from_static("/")),
+        Some(b'/') => rest.parse().ok(),
+        Some(b'?') => format!("/{rest}").parse().ok(),
+        Some(_) => None,
     }
 }
 

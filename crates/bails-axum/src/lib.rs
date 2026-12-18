@@ -83,8 +83,9 @@
 //! ```
 //!
 //! The application must see a request's whole path, base path included: [`Router::nest`] and
-//! [`Router::nest_service`] strip it from the path before the service sees it, so they do not suit a Bails
-//! application, nor does a proxy that strips it (#330). Mounted with `route_service` by hand, the application gets no
+//! [`Router::nest_service`] strip it from the path before the service sees it, so they suit, as a
+//! proxy that strips it does, only an application that says so with
+//! [`base_path_stripped`](bails::AppBuilder::base_path_stripped) (#330). Mounted with `route_service` by hand, the application gets no
 //! [timer](bails::push::Timer) for the heartbeats of its pages' connections (#13) and the idle timeout of request
 //! bodies (#178): mount [`with_timer`]`(app)` rather than `app`, as `bails_at_base_path` does.
 //!
@@ -186,7 +187,8 @@ pub trait RouterExt {
     ///
     /// # Panics
     ///
-    /// When `app` has no base path: [`bails`](Self::bails) serves it.
+    /// When `app` has no base path, or its requests
+    /// [come without it](bails::AppBuilder::base_path_stripped): [`bails`](Self::bails) serves it.
     fn bails_at_base_path(self, app: App) -> Self;
 }
 
@@ -199,6 +201,10 @@ impl<S: Clone + Send + Sync + 'static> RouterExt for Router<S> {
         let Some(base) = app.base_path().map(str::to_owned) else {
             panic!("the application has no base path: serve it with `bails`");
         };
+        assert!(
+            !app.base_path_stripped(),
+            "the application's requests come without its base path: serve it with `bails`"
+        );
         let served = with_timer(app);
         self.route_service(&base, served.clone())
             .route_service(&format!("{base}/"), served.clone())
@@ -293,11 +299,7 @@ impl Drop for Attached {
 /// Whether `request` is for the socket of a page of `app`: [`SOCKET_PATH`], below the application's base path when it
 /// has one (#199), `/shop/_bails/socket`.
 fn is_socket(app: &App, request: &Request) -> bool {
-    let path = request.uri().path();
-    match app.base_path() {
-        Some(base) => path.strip_prefix(base) == Some(SOCKET_PATH),
-        None => path == SOCKET_PATH,
-    }
+    app.path_within(request.uri().path()) == Some(SOCKET_PATH)
 }
 
 /// Whether `request` may send an event: a `POST`, or a link's `GET` with its event in the query (`e=…`).
