@@ -1,6 +1,6 @@
 //! The palette of Advanced Widgets (#403), rendered on the server (#229): a form field that chooses several values out
 //! of many, the available ones in a list on the left, the chosen ones in a list on the right and buttons between them,
-//! over a `<select multiple>` the form sends. Its value is a `Vec<T>` a [`Lens`] points at, in the order of the
+//! over a `<select multiple>` the form sends. Its value is the `Vec<T>` of a [`Binding`], in the order of the
 //! choices, or, while [the order matters](Palette::ordered), in the order the user gave them. Its choices come from a
 //! [`Model`], each shown by a [`ChoiceRenderer`], as a [`MultiDropdown`](crate::MultiDropdown)'s.
 //!
