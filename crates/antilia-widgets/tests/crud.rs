@@ -114,6 +114,7 @@ fn crud_built(
         products: Crud::new(PRODUCTS, InState(lens!(Shop => products)), |page: &View| {
             &page.data().products
         })
+        .table(|table| table.resizable_columns(None))
         .rows_per_page(per_page)
         .with_children(shop_view::Products {
             columns: Columns::new(shop_view::products::Columns {

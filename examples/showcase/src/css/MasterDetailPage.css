@@ -63,12 +63,3 @@
 	--ant-button-border: var(--antilia-theme-primary-dark, #9a3412);
 	--ant-button-hover: var(--antilia-theme-primary-dark, #9a3412);
 }
-
-/* full width or by content: each table as wide as its column, or as its own columns */
-.master-detail--parent .ant-dataview {
-	width: 100%;
-}
-
-.master-detail--content .ant-dataview {
-	width: auto;
-}

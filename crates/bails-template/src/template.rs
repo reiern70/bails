@@ -17,6 +17,8 @@ pub struct Template {
     pub layout: Option<(String, usize)>,
     /// The offset of its `<bails:child/>`, where the content of the templates that extend it goes.
     pub child: Option<usize>,
+    /// Whether it is a border (#943): what its `<bails:border>` holds, around its `<bails:body/>`.
+    pub border: bool,
     /// What its `<bails:head>`s add to the page's head, in the order of the file.
     pub head: Vec<HeadPiece>,
     /// Its `<bails:fragment>`s, in the order of the file (#157).
@@ -149,6 +151,8 @@ pub enum Piece {
     Child,
     /// The answer's nonce, in the start tag of a plain `<script>` or `<style>` (#183).
     Nonce,
+    /// The `<bails:body/>` of a border (#943), where the markup written inside the component's element goes.
+    Body,
 }
 
 /// A child of a `<bails:message>` (#263): an element with a `bails:id`, or plain markup with an `id`, which the text
@@ -265,7 +269,9 @@ pub fn has_messages(body: &[Piece]) -> bool {
                 .is_some_and(|element| !element.messages.is_empty())
                 || has_messages(&enclosure.body)
         }
-        Piece::Text(_) | Piece::PathAttribute(_) | Piece::LabelFor(_) | Piece::Child | Piece::Nonce => false,
+        Piece::Text(_) | Piece::PathAttribute(_) | Piece::LabelFor(_) | Piece::Child | Piece::Nonce | Piece::Body => {
+            false
+        }
     })
 }
 
@@ -291,7 +297,8 @@ fn add_slots<'p>(body: &'p [Piece], found: &mut Vec<&'p Slot>) {
             | Piece::MessageAttribute(_)
             | Piece::LabelFor(_)
             | Piece::Child
-            | Piece::Nonce => {}
+            | Piece::Nonce
+            | Piece::Body => {}
         }
     }
 }
@@ -321,7 +328,12 @@ fn add_labels(body: &[Piece], found: &mut Vec<LabelFor>) {
                     add_labels(&part.body, found);
                 }
             }
-            Piece::Text(_) | Piece::PathAttribute(_) | Piece::MessageAttribute(_) | Piece::Child | Piece::Nonce => {}
+            Piece::Text(_)
+            | Piece::PathAttribute(_)
+            | Piece::MessageAttribute(_)
+            | Piece::Child
+            | Piece::Nonce
+            | Piece::Body => {}
         }
     }
 }
@@ -381,6 +393,8 @@ const PANEL: &str = "bails:panel";
 const MESSAGE: &str = "bails:message";
 const EXTEND: &str = "bails:extend";
 const CHILD: &str = "bails:child";
+const BORDER: &str = "bails:border";
+const BODY: &str = "bails:body";
 const HEAD: &str = "bails:head";
 const FRAGMENT: &str = "bails:fragment";
 const ENCLOSURE: &str = "bails:enclosure";
@@ -679,6 +693,7 @@ fn reads_element(name: &str) -> bool {
 struct Found<'n> {
     panels: Vec<&'n Element>,
     extends: Vec<&'n Element>,
+    borders: Vec<&'n Element>,
     heads: Vec<&'n Element>,
     fragments: Vec<&'n Element>,
 }
@@ -696,7 +711,11 @@ pub fn read_with(source: &str, label: &str, settings: Settings) -> Result<Templa
     drop_removed(&mut nodes, source)?;
     let mut found = Found::default();
     find(&nodes, None, &mut found)?;
-    for (elements, name) in [(&found.panels, PANEL), (&found.extends, EXTEND)] {
+    for (elements, name) in [
+        (&found.panels, PANEL),
+        (&found.extends, EXTEND),
+        (&found.borders, BORDER),
+    ] {
         if let [_, second, ..] = elements.as_slice() {
             return Err(Error {
                 offset: second.start,
@@ -704,8 +723,29 @@ pub fn read_with(source: &str, label: &str, settings: Settings) -> Result<Templa
             });
         }
     }
+    if let Some(border) = found.borders.first()
+        && let Some(other) = found.panels.first().or(found.extends.first())
+    {
+        return Err(Error {
+            offset: border.start.max(other.start),
+            message: format!(
+                "a template holds a <bails:border> or a <{}>, not both: what either holds is the template",
+                other.name
+            ),
+        });
+    }
+    let border = found.borders.first().copied();
+    if let Some(attribute) = border.and_then(|border| border.attributes.first()) {
+        return Err(Error {
+            offset: attribute.offset,
+            message: "<bails:border> takes no attributes".into(),
+        });
+    }
     let (body_nodes, layout) = match (found.panels.first(), found.extends.first()) {
-        (None, None) => (nodes.as_slice(), None),
+        (None, None) => (
+            border.map_or(nodes.as_slice(), |border| border.children.as_slice()),
+            None,
+        ),
         (Some(panel), Some(extend)) => {
             return Err(Error {
                 offset: panel.start.max(extend.start),
@@ -731,6 +771,8 @@ pub fn read_with(source: &str, label: &str, settings: Settings) -> Result<Templa
         label: label.clone(),
         depth: 0,
         child: None,
+        in_border: border.is_some(),
+        body: None,
         in_fragment: false,
         enclosures: 0,
         settings,
@@ -739,6 +781,16 @@ pub fn read_with(source: &str, label: &str, settings: Settings) -> Result<Templa
     };
     let mut body = Vec::new();
     reader.pieces(body_nodes, &mut body, &mut Vec::new())?;
+    if let Some(border) = border
+        && reader.body.is_none()
+    {
+        return Err(Error {
+            offset: border.start,
+            message: "<bails:border> holds no <bails:body/>, where the markup written inside the component's element \
+                      goes"
+                .into(),
+        });
+    }
     link_labels(&mut body)?;
     let mut head = Vec::new();
     for element in found.heads {
@@ -770,6 +822,7 @@ pub fn read_with(source: &str, label: &str, settings: Settings) -> Result<Templa
         },
         layout,
         child: reader.child,
+        border: border.is_some(),
         head,
         fragments,
     })
@@ -865,7 +918,7 @@ fn find<'n>(nodes: &'n [Node], inside: Option<&'static str>, found: &mut Found<'
                 });
             }
             found.fragments.push(element);
-        } else if element.is(PANEL) || element.is(EXTEND) {
+        } else if element.is(PANEL) || element.is(EXTEND) || element.is(BORDER) {
             if in_fragment {
                 return Err(Error {
                     offset: element.start,
@@ -874,6 +927,8 @@ fn find<'n>(nodes: &'n [Node], inside: Option<&'static str>, found: &mut Found<'
             }
             if element.is(PANEL) {
                 found.panels.push(element);
+            } else if element.is(BORDER) {
+                found.borders.push(element);
             } else {
                 found.extends.push(element);
             }
@@ -933,6 +988,10 @@ struct Reader<'s> {
     depth: usize,
     /// Where the `<bails:child/>` is, once read.
     child: Option<usize>,
+    /// Whether the template is a border (#943).
+    in_border: bool,
+    /// Where the `<bails:body/>` is, once read.
+    body: Option<usize>,
     /// Whether the nodes being read are inside a `<bails:fragment>` (#157).
     in_fragment: bool,
     /// How many enclosures are around the nodes being read (#158).
@@ -1017,6 +1076,9 @@ impl Reader<'_> {
         if element.is(CHILD) {
             return self.child(element, out);
         }
+        if element.is(BODY) {
+            return self.body(element, out);
+        }
         if element.is(ENCLOSURE) {
             return self.enclosure(element, None, out, siblings);
         }
@@ -1076,15 +1138,16 @@ impl Reader<'_> {
 
         let container = element.is(CONTAINER);
         if is_bails(&element.name) && !container {
-            let message = if element.is(PANEL) || element.is(EXTEND) {
+            let message = if element.is(PANEL) || element.is(EXTEND) || element.is(BORDER) {
                 format!(
-                    "<{}> cannot be inside another <bails:panel> or <bails:extend>",
+                    "<{}> cannot be inside another <bails:panel>, <bails:extend> or <bails:border>",
                     element.name
                 )
             } else {
                 format!(
                     "unknown element <{}>: Bails knows <bails:container>, <bails:message>, <bails:panel>, \
-                     <bails:extend>, <bails:child>, <bails:head>, <bails:fragment>, <bails:enclosure> and <bails:remove>",
+                     <bails:extend>, <bails:child>, <bails:border>, <bails:body>, <bails:head>, <bails:fragment>, \
+                     <bails:enclosure> and <bails:remove>",
                     element.name
                 )
             };
@@ -1357,6 +1420,14 @@ impl Reader<'_> {
     /// `bails:id`, since what goes there is the content of the template that extends the layout, whose components are
     /// that template's.
     fn child(&mut self, element: &Element, out: &mut Vec<Piece>) -> Result<(), Error> {
+        if self.in_border {
+            return Err(Error {
+                offset: element.start,
+                message: "<bails:child/> cannot be inside a <bails:border>: a border is no layout, and its \
+                          <bails:body/> is where the markup inside the component's element goes"
+                    .into(),
+            });
+        }
         if self.in_fragment {
             return Err(Error {
                 offset: element.start,
@@ -1406,6 +1477,53 @@ impl Reader<'_> {
         }
         self.child = Some(element.start);
         out.push(Piece::Child);
+        Ok(())
+    }
+
+    /// Reads the `<bails:body/>` of a border (#943): one, holding nothing, and outside the elements with a `bails:id`,
+    /// the enclosures and the fragments, since what goes there is at the border's own level, the using template's.
+    fn body(&mut self, element: &Element, out: &mut Vec<Piece>) -> Result<(), Error> {
+        let refuse = |offset: usize, message: String| Err(Error { offset, message });
+        if self.in_fragment || !self.in_border {
+            return refuse(
+                element.start,
+                "<bails:body/> goes inside a <bails:border>, outside its <bails:fragment>s: it is where the markup \
+                 written inside the component's element goes"
+                    .into(),
+            );
+        }
+        if self.depth > 0 || self.enclosures > 0 {
+            let around = if self.depth > 0 {
+                "an element with a bails:id"
+            } else {
+                "an enclosure"
+            };
+            return refuse(
+                element.start,
+                format!(
+                    "<bails:body/> cannot be inside {around}: the components of the body are at the level of the \
+                     border, not of a component it holds"
+                ),
+            );
+        }
+        if let Some(attribute) = element.attributes.first() {
+            return refuse(attribute.offset, "<bails:body/> takes no attributes".into());
+        }
+        if !element.children.is_empty() {
+            return refuse(
+                element.start,
+                "<bails:body/> holds nothing: the markup written inside the component's element goes there".into(),
+            );
+        }
+        if let Some(first) = self.body {
+            let (line, column) = html::line_column(self.source, first);
+            return refuse(
+                element.start,
+                format!("a <bails:border> holds one <bails:body/>; the first is at line {line}, column {column}"),
+            );
+        }
+        self.body = Some(element.start);
+        out.push(Piece::Body);
         Ok(())
     }
 
@@ -2193,6 +2311,7 @@ mod tests {
                 }
                 Piece::Child => "<child>".to_owned(),
                 Piece::Nonce => "{nonce}".to_owned(),
+                Piece::Body => "<body>".to_owned(),
                 Piece::Enclosure(enclosure) => format!(
                     "<{} {} at {}:{}>{}</>",
                     enclosure
@@ -2401,6 +2520,72 @@ mod tests {
     }
 
     #[test]
+    fn a_border_is_what_its_element_holds_around_its_body() {
+        let border = super::read(
+            "<html><body><bails:border><h2 bails:id=\"title\">T</h2><div><bails:body/></div></bails:border></body></html>",
+            "t.html",
+        )
+        .unwrap();
+        assert!(border.border);
+        assert_eq!(texts_and_ids(&border.root), ["[title]", "<div>", "<body>", "</div>"]);
+        assert!(!super::read("<p>x</p>", "t.html").unwrap().border);
+    }
+
+    #[test]
+    fn bad_borders_are_refused() {
+        for (source, message) in [
+            (
+                "<bails:border><p>x</p></bails:border>",
+                "<bails:border> holds no <bails:body/>",
+            ),
+            ("<p><bails:body/></p>", "<bails:body/> goes inside a <bails:border>"),
+            (
+                "<bails:border><bails:body/><p bails:id=\"a\"><bails:body/></p></bails:border>",
+                "<bails:body/> cannot be inside an element with a bails:id",
+            ),
+            (
+                "<bails:border><p bails:enclosure><b bails:id=\"a\"></b><bails:body/></p></bails:border>",
+                "<bails:body/> cannot be inside an enclosure",
+            ),
+            (
+                "<bails:border><bails:body/><bails:body/></bails:border>",
+                "a <bails:border> holds one <bails:body/>; the first is at line 1, column 15",
+            ),
+            (
+                "<bails:border><bails:body>x</bails:body></bails:border>",
+                "<bails:body/> holds nothing",
+            ),
+            (
+                "<bails:border><bails:body class=\"x\"/></bails:border>",
+                "<bails:body/> takes no attributes",
+            ),
+            (
+                "<bails:border class=\"x\"><bails:body/></bails:border>",
+                "<bails:border> takes no attributes",
+            ),
+            (
+                "<bails:border><bails:body/><bails:child/></bails:border>",
+                "<bails:child/> cannot be inside a <bails:border>",
+            ),
+            (
+                "<bails:border><bails:body/><bails:fragment name=\"f\"><bails:body/></bails:fragment></bails:border>",
+                "<bails:body/> goes inside a <bails:border>, outside its <bails:fragment>s",
+            ),
+            (
+                "<bails:panel></bails:panel><bails:border><bails:body/></bails:border>",
+                "a template holds a <bails:border> or a <bails:panel>, not both",
+            ),
+            (
+                "<bails:border><bails:body/></bails:border><bails:border><bails:body/></bails:border>",
+                "a template holds at most one <bails:border>",
+            ),
+        ] {
+            let refused = refused(source);
+            assert!(refused.starts_with(message), "{source}: {refused}");
+        }
+    }
+
+    #[test]
     fn removed_markup_is_dropped_with_all_it_holds() {
         let template = read(
             "<bails:head><link rel=\"stylesheet\" href=\"/a.css\"><bails:remove><link rel=\"stylesheet\" \
@@ -2470,7 +2655,8 @@ mod tests {
         assert_eq!(
             refused(r#"<bails:thing></bails:thing>"#),
             "unknown element <bails:thing>: Bails knows <bails:container>, <bails:message>, <bails:panel>, \
-             <bails:extend>, <bails:child>, <bails:head>, <bails:fragment>, <bails:enclosure> and <bails:remove>"
+             <bails:extend>, <bails:child>, <bails:border>, <bails:body>, <bails:head>, <bails:fragment>, \
+             <bails:enclosure> and <bails:remove>"
         );
         assert_eq!(
             refused(r#"<bails:container>x</bails:container>"#),

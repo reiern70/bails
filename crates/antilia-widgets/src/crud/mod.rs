@@ -394,7 +394,8 @@ impl SearchLook {
         self
     }
 
-    /// Without the button: Enter in the field searches.
+    /// Without the button: the search runs once the user pauses typing, as Advanced Widgets' filter does, and on Enter
+    /// (#787).
     pub fn without_button(mut self) -> Self {
         self.button = false;
         self
@@ -445,6 +446,15 @@ impl<S, C: Component<S>> Component<S> for Attributed<C> {
     fn feedback_panel(&self) -> Option<&bails::form::FeedbackPanel> {
         self.inner.feedback_panel()
     }
+
+    fn on_event<'a>(
+        &'a self,
+        event: &'a Event,
+        state: &'a mut S,
+        cx: &'a mut EventContext<'_>,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.inner.on_event(event, state, cx)
+    }
 }
 
 /// A part of the search left out, its button for one without it.
@@ -469,14 +479,15 @@ impl<S> Component<S> for Absent {
 }
 
 /// A search in a table's navigation, before its paging: the field of `text`, which takes at most `max_chars`
-/// characters, its label and its button as `look` has them, its form handled by `submitted`. The panel's, and a
-/// table's of its own (#542).
-pub(crate) fn navigation_search<T, L, H>(text: L, max_chars: usize, look: SearchLook, submitted: H) -> impl Component<T>
+/// characters, its label and its button as `look` has them, handled by `searched` with the path of the table. The
+/// panel's, and a table's of its own (#542).
+pub(crate) fn navigation_search<T, L, H>(text: L, max_chars: usize, look: SearchLook, searched: H) -> impl Component<T>
 where
-    T: 'static,
+    T: Send + 'static,
     L: Lens<T, Target = String> + 'static,
-    H: Fn(&mut T, &mut EventContext<'_>) + Send + Sync + 'static,
+    H: Fn(&mut T, &mut EventContext<'_>, &ComponentPath) + Send + Sync + 'static,
 {
+    let searched = Arc::new(searched);
     let caption = Attributed {
         inner: Label::new(Constant(Text::new(
             look.label.clone().unwrap_or(Cow::Borrowed(SEARCH_LABEL)),
@@ -489,13 +500,25 @@ where
         }),
     };
     let field = TextField::new(text).max_length(max_chars);
+    let field: Box<dyn Component<T>> = if look.button {
+        Box::new(field)
+    } else {
+        let searched = Arc::clone(&searched);
+        Box::new(field.on_filter(
+            &bails::ajax::Filter::new(),
+            move |state: &mut T, cx: &mut EventContext<'_>| {
+                let table = ancestor(cx.path(), 3);
+                searched(state, cx, &table);
+            },
+        ))
+    };
     let text: Box<dyn Component<T>> = match look.placeholder {
         Some(key) => Box::new(Attributed {
             inner: field,
             name: "placeholder",
             value: Localized(key),
         }),
-        None => Box::new(field),
+        None => field,
     };
     let find: Box<dyn Component<T>> = if look.button {
         Box::new(look::dressed(
@@ -508,7 +531,10 @@ where
     Container::new(crud_view::Prefix {
         search: Form::new(crud_view::prefix::Search { caption, text, find })
             .independent()
-            .on_submit(submitted),
+            .on_submit(move |state: &mut T, cx: &mut EventContext<'_>| {
+                let table = ancestor(cx.path(), 2);
+                searched(state, cx, &table);
+            }),
     })
 }
 
@@ -1786,14 +1812,14 @@ where
             text,
             TEXT_FIELD_MAX_LENGTH,
             self.search_look.clone(),
-            move |state: &mut T, cx: &mut EventContext<'_>| {
+            move |state: &mut T, cx: &mut EventContext<'_>, table: &ComponentPath| {
                 if let Some(crud) = search.get_mut(state) {
                     let text = crud.search.trim().to_owned();
                     let mut filter = crud.table.filter().clone();
                     filter.search(&text);
                     crud.table.set_filter(filter);
                 }
-                let crud = ancestor(cx.path(), 3);
+                let crud = ancestor(table, 1);
                 refresh(cx, &crud, search.get(state).is_some_and(CrudState::shows_groups));
             },
         )

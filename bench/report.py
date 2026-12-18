@@ -240,12 +240,36 @@ def scaling_table():
               f"| {run.get('other_cpus') or 0:.1f} | {run['load_before'][0]:.1f}–{run['load_after'][0]:.1f} |")
 
 
+def cluster_table():
+    runs = groups("cluster")
+    if not runs:
+        return
+    print("\n## Several servers\n")
+    print("Times in ms, as the driver saw them. Between servers: the bytes TCP carried per click between the two"
+          " servers, or between them and Redis, both ways. CPU: both servers' and Redis'. What each server is:"
+          " `cluster` in bench/run.sh.\n")
+    print("| Scenario | Server | Users | Client p50 | Client p95 | Client p99 | Between servers, B/click |"
+          " State, B | Req/s | CPU ms/req | Errors | Busy elsewhere |")
+    print("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+    order = {s: i for i, s in enumerate(SCENARIOS)}
+    for (server, scenario, users), group in sorted(runs.items(), key=lambda k: (order[k[0][1]], k[0][2], k[0][0])):
+        print(f"| {SCENARIOS[scenario]} | {server} | {users} "
+              + "".join(f"| {spread([run['latency_us'][p] / 1000 for run in group], 2)} " for p in ("p50", "p95", "p99"))
+              + f"| {spread([run.get('wire_bytes_per_request') for run in group])} "
+              f"| {spread([store_per_request(run, scenario)[1] for run in group])} "
+              f"| {spread([run['throughput'] for run in group])} "
+              f"| {spread([run['cpu_ms_per_request'] for run in group], 2)} "
+              f"| {sum(run['errors'] + run['warmup_errors'] for run in group)} "
+              f"| {spread([run.get('other_cpus') for run in group], 1)} |")
+
+
 print(f"# Results of {os.path.basename(OUT.rstrip('/'))}\n")
 machine = os.path.join(OUT, "machine.txt")
 if os.path.exists(machine):
     with open(machine) as f:
         print("```\n" + f.read().rstrip() + "\n```")
 latency_table("latency")
+cluster_table()
 state_table()
 scaling_table()
 memory_table()

@@ -163,6 +163,7 @@ fn write_body(body: &[Node], out: &mut String) {
             Node::PathAttribute(attribute) => {
                 out.push_str(&format!(" {}=<{}>", attribute.name(), attribute.path()));
             }
+            Node::Body => out.push_str("<body>"),
             Node::LabelFor(_) | Node::Nonce => {}
         }
     }
@@ -258,6 +259,30 @@ fn a_form_in_another_language_is_read_again_from_its_own_files_only() {
     let error = checked(source, 0, Duration::ZERO).unwrap_err();
     assert!(
         error.contains("extends the layout `layout.es.html`, which it did not when the application was built"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_border_is_read_again_around_its_body_and_stays_one() {
+    let dir = Crate::new();
+    dir.write(
+        "box.html",
+        "<bails:border><b bails:id=\"title\">T</b> <bails:body/></bails:border>",
+    );
+    let (source, _) = dir.template("box.html", &["box.html"], &[]);
+    assert_eq!(checked(source, 0, Duration::ZERO).unwrap(), "[titleT] <body>");
+
+    dir.write(
+        "box.html",
+        "<bails:border><bails:body/><hr><b bails:id=\"title\">T</b></bails:border>",
+    );
+    assert_eq!(checked(source, 0, Duration::ZERO).unwrap(), "<body><hr>[titleT]");
+
+    dir.write("box.html", "<b bails:id=\"title\">T</b>");
+    let error = checked(source, 0, Duration::ZERO).unwrap_err();
+    assert!(
+        error.contains("box.html was a <bails:border> when the application was built"),
         "{error}"
     );
 }

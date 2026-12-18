@@ -3,6 +3,7 @@
 
 pub mod cli;
 pub mod drift;
+pub mod migrations;
 pub mod model;
 pub mod names;
 pub mod plan;

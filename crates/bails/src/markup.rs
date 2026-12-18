@@ -195,6 +195,9 @@ pub enum Node {
     /// The answer's nonce, ` nonce="…"`, in the start tag of a plain `<script>` or `<style>` the template wrote, when
     /// the page renders under a Content Security Policy (#183); nothing otherwise.
     Nonce,
+    /// The `<bails:body/>` of a border (#943), where [`Border`](crate::Border) renders the markup written inside its
+    /// element.
+    Body,
 }
 
 /// A `<bails:message key="…">` of a template: written as the text `key` of the component whose markup holds it, in the
@@ -470,8 +473,14 @@ impl Markup {
             | Node::PathAttribute(_)
             | Node::LabelFor(_)
             | Node::Nonce
+            | Node::Body
             | Node::Enclosure(_) => None,
         }))
+    }
+
+    /// Where the `<bails:body/>` of a border is among the nodes of its root's body (#943); `None` for other templates.
+    pub(crate) fn border_body(&self) -> Option<usize> {
+        self.body.iter().position(|node| matches!(node, Node::Body))
     }
 
     /// The innermost enclosure the markup sits in (#158), at the level of its parent: the component renders only while
@@ -548,7 +557,7 @@ impl Markup {
                 | Node::PathAttribute(_)
                 | Node::LabelFor(_)
                 | Node::Nonce => start.push(' '),
-                Node::Child(_) | Node::Enclosure(_) => break,
+                Node::Child(_) | Node::Enclosure(_) | Node::Body => break,
             }
         }
         let tags = bails_template::html::start_tags(&start).ok()?;
@@ -1014,6 +1023,12 @@ pub(crate) fn varying(variation: &crate::Variation) -> Chosen {
         variation: Some(variation.clone()),
         ..choice()
     })
+}
+
+/// Has the templates' structs give their forms in `variation`, or in none, as [`varying`] does, for the body of a border
+/// in a variation of its own (#943).
+pub(crate) fn varying_as(variation: Option<crate::Variation>) -> Chosen {
+    choose(Choice { variation, ..choice() })
 }
 
 /// The variation of the component being rendered, or asked for its children, on the thread (#452).

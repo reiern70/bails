@@ -1,0 +1,5 @@
+error: border_without_body.html:1:1: <bails:border> holds no <bails:body/>, where the markup written inside the component's element goes
+ --> tests/ui/border_without_body.rs:1:19
+  |
+1 | #[bails::template("border_without_body.html")]
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^

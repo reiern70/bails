@@ -647,6 +647,8 @@ pub(crate) struct Held<'a, S> {
 enum Around {
     Language(Language),
     Variation(crate::Variation),
+    /// In the hidden body of a border (#943): not visible.
+    Hidden,
 }
 
 impl<'a, S> Held<'a, S> {
@@ -666,6 +668,15 @@ impl<'a, S> Held<'a, S> {
         Self::within(child, Around::Variation(variation))
     }
 
+    /// `child`, hidden with all it holds, as in the hidden body of a border (#943).
+    pub(crate) fn hidden(child: Child<'a, S>) -> Child<'a, S> {
+        Self::within(child, Around::Hidden)
+    }
+
+    fn is_hidden(&self) -> bool {
+        matches!(self.around, Some(Around::Hidden))
+    }
+
     fn within(child: Child<'a, S>, around: Around) -> Child<'a, S> {
         let markup = child.markup();
         let held = Self {
@@ -677,10 +688,11 @@ impl<'a, S> Held<'a, S> {
 
     /// Has the templates give their forms in its language or variation while the guard lives.
     fn choose(&self) -> Option<crate::markup::Chosen> {
-        self.around.as_ref().map(|around| match around {
-            Around::Language(language) => crate::markup::speaking(language),
-            Around::Variation(variation) => crate::markup::varying(variation),
-        })
+        match self.around.as_ref()? {
+            Around::Language(language) => Some(crate::markup::speaking(language)),
+            Around::Variation(variation) => Some(crate::markup::varying(variation)),
+            Around::Hidden => None,
+        }
     }
 }
 
@@ -691,7 +703,7 @@ impl<S> Component<S> for Held<'_, S> {
     }
 
     fn is_visible(&self, state: &S) -> bool {
-        self.child.component().is_visible(state)
+        !self.is_hidden() && self.child.component().is_visible(state)
     }
 
     fn is_enabled(&self, state: &S) -> bool {
@@ -699,7 +711,9 @@ impl<S> Component<S> for Held<'_, S> {
     }
 
     fn configure(&self, state: &S, configure: &mut crate::configure::Configure) {
-        self.child.component().configure(state, configure);
+        if !self.is_hidden() {
+            self.child.component().configure(state, configure);
+        }
     }
 
     fn loaders(&self, state: &S, loads: &mut crate::load::Loads<'_>) {
@@ -727,7 +741,7 @@ impl<S> Component<S> for Held<'_, S> {
     }
 
     fn placeholder(&self) -> bool {
-        self.child.component().placeholder()
+        !self.is_hidden() && self.child.component().placeholder()
     }
 
     fn is_lazy(&self) -> bool {

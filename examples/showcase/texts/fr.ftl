@@ -1180,6 +1180,7 @@ contacts-email = E-mail
 contacts-phone = Téléphone
 contacts-profession = Profession
 contacts-country = Pays
+contacts-city = Ville
 contacts-born = Naissance
 contacts-card = Voir la carte
 contacts-vcard = Enregistrer en vCard

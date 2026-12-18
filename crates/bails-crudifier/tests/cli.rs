@@ -1,10 +1,14 @@
 //! `cargo bails admin` on the small rental shop of `fixtures/shop.sql`: it writes the project into a folder, and
 //! refuses to write over it; `--check` finds no drift, then the table the database changed; `--update` after a
-//! migration writes the new table's files and the changed table's anew, and keeps the user's edits.
+//! migration writes the new table's files and the changed table's anew, and keeps the user's edits; `--with-migrations`
+//! writes a baseline sqlx runs on an empty database and takes as applied on the shop's.
 
 use std::fs;
 
 use bails_crudifier::cli::{Command, check, parse, run, update};
+use bails_crudifier::{ReadOptions, read_schema};
+use sqlx::PgPool;
+use sqlx::migrate::Migrator;
 
 #[allow(dead_code)]
 mod common;
@@ -124,4 +128,64 @@ async fn it_updates_the_shop_s_project_after_a_migration_keeping_the_user_s_edit
     assert_eq!(check(&checked).await.unwrap(), Vec::<String>::new());
     pool.close().await;
     fs::remove_dir_all(&out).unwrap();
+}
+
+#[tokio::test]
+#[ignore = "needs pg_dump, and BAILS_CRUDIFIER_PG_URL or the feature containers"]
+async fn it_writes_the_baseline_of_the_shop_s_migrations() {
+    let (url, pool, _container) = common::shop_at("crudifier_baseline").await;
+    let out = std::env::temp_dir().join(format!("bails-crudifier-baseline-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&out);
+    let folder = out.to_string_lossy();
+    let args = [
+        "admin",
+        "--with-migrations",
+        "--from",
+        &url,
+        "--out",
+        &folder,
+        "--name",
+        "shop",
+    ];
+    let Ok(Command::Admin(admin)) = parse(args.map(str::to_owned), None) else {
+        panic!("the arguments are read")
+    };
+    run(&admin).await.expect("the project is written");
+    let migrator = Migrator::new(out.join("migrations")).await.unwrap();
+    assert_eq!(migrator.iter().count(), 1, "the mark is no migration");
+
+    let shop = read_schema(&pool, &ReadOptions::default()).await.unwrap();
+    sqlx::raw_sql("drop database if exists crudifier_baseline_new with (force)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::raw_sql("create database crudifier_baseline_new")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let new = PgPool::connect(&url.replace("crudifier_baseline", "crudifier_baseline_new"))
+        .await
+        .unwrap();
+    migrator
+        .run(&new)
+        .await
+        .expect("the baseline runs on an empty database");
+    assert_eq!(read_schema(&new, &ReadOptions::default()).await.unwrap(), shop);
+    migrator.run(&new).await.expect("it is recorded");
+    new.close().await;
+
+    let mark = fs::read_to_string(out.join("migrations/mark-applied.sql")).unwrap();
+    for _ in 0..2 {
+        sqlx::raw_sql(&mark).execute(&pool).await.unwrap();
+    }
+    migrator.run(&pool).await.expect("the baseline is taken as applied");
+    let mut checked = admin.clone();
+    checked.check = true;
+    assert_eq!(check(&checked).await.unwrap(), Vec::<String>::new());
+
+    fs::remove_dir_all(&out).unwrap();
+    let again = run(&admin).await.unwrap_err();
+    assert!(again.contains("has migrations of sqlx already"), "{again}");
+    assert!(!out.exists(), "nothing is written");
+    pool.close().await;
 }

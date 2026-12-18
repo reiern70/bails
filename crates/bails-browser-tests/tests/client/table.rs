@@ -330,6 +330,7 @@ impl DataPage for ContractPage {
             people: AntiliaTable::new(InState(lens!(Shown => people)), |page: &Loaded<Shown, Shows>| {
                 &page.data().people
             })
+            .resizable_columns(None)
             .selection(Selection::Many)
             .page_links(0)
             .columns(table_contract_view::People {
@@ -833,6 +834,7 @@ impl<const LAZY: bool, const FAILING: bool> DataPage for JsonPage<LAZY, FAILING>
         let table = AntiliaTable::new(InState(lens!(Shown => people)), |page: &Loaded<Shown, Shows>| {
             &page.data().people
         })
+        .resizable_columns(None)
         .selection(Selection::Many)
         .page_links(0)
         .navigator_always();

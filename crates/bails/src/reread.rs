@@ -486,6 +486,17 @@ fn build(
             "{label} extends other layouts than when the application was built; rebuild the application to use it"
         ));
     }
+    let border = chain[0].template.border;
+    if source
+        .roots()
+        .first()
+        .is_some_and(|root| root.border_body().is_some() != border)
+    {
+        return Err(format!(
+            "{label} {} a <bails:border> when the application was built; rebuild the application to use it",
+            if border { "was not" } else { "was" }
+        ));
+    }
     let merged = layouts::merge(chain)?;
     let names: Vec<&str> = merged.fragments.iter().map(|fragment| fragment.name.as_str()).collect();
     if names != source.fragments {
@@ -589,6 +600,7 @@ impl Builder {
             Piece::LabelFor(label) => Some(Node::LabelFor(label_for(label))),
             Piece::Child => None,
             Piece::Nonce => Some(Node::Nonce),
+            Piece::Body => Some(Node::Body),
         }
     }
 
@@ -711,7 +723,7 @@ fn plain_head(piece: &HeadPiece) -> HeadPart {
                     Piece::MessageAttribute(attribute) => Some(Node::MessageAttribute(message_attribute(attribute))),
                     Piece::PathAttribute(attribute) => Some(Node::PathAttribute(path_attribute(attribute))),
                     Piece::Nonce => Some(Node::Nonce),
-                    Piece::Slot(_) | Piece::Enclosure(_) | Piece::LabelFor(_) | Piece::Child => None,
+                    Piece::Slot(_) | Piece::Enclosure(_) | Piece::LabelFor(_) | Piece::Child | Piece::Body => None,
                 })
                 .collect();
             HeadPart::Markup {
