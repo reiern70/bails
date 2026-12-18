@@ -2,11 +2,11 @@
 
 use std::time::Duration;
 
+use antilia_widgets::rich_text::RichTextPolicy;
 use antilia_widgets::{Dropdown, Notification, NotifyExt, Position};
 use bails::form::Level;
-use bails::html::{HtmlWriter, TrustedHtml};
 use bails::{
-    Args, Button, CheckBox, Component, ComponentExt, EventContext, Form, Page, PageContext, Result, TextArea,
+    Args, Button, CheckBox, Component, ComponentExt, EventContext, Form, Link, Page, PageContext, Result, TextArea,
     TextField, template,
 };
 use serde::{Deserialize, Serialize};
@@ -28,7 +28,7 @@ pub struct Toasts {
     pub kind: String,
     pub title: String,
     pub message: String,
-    /// The message is shown in the page's own markup.
+    /// The message is HTML, cleaned before it shows.
     pub markup: bool,
     pub position: Position,
     pub timeout: i64,
@@ -46,8 +46,8 @@ impl Framed for Toasts {
 }
 
 impl Toasts {
-    /// The notification the form says; of the message in the page's own markup when `markup`, which only the Ajax
-    /// answer that keeps the page shows: a redirect, or a page loaded anew, shows it as text (#278).
+    /// The notification the form says; its HTML only when `markup`, in the Ajax answer that keeps the page: the session
+    /// keeps no markup over a redirect, which shows it as text (#1025).
     fn notification(&self, markup: bool) -> Notification {
         let level = match self.kind.as_str() {
             "error" => Level::Error,
@@ -56,12 +56,10 @@ impl Toasts {
             _ => Level::Success,
         };
         let notification = if markup && self.markup {
-            // The page's markup, the message in it as text: what a user typed is never markup.
-            let mut html = HtmlWriter::new();
-            html.markup("<strong>");
-            html.text(&self.message);
-            html.markup("</strong>");
-            Notification::markup(level, TrustedHtml::trust(html.into_string()))
+            let cleaned = RichTextPolicy::all()
+                .images_from_other_sites(false)
+                .clean(&self.message);
+            Notification::markup(level, cleaned.html.trusted())
         } else {
             Notification::new(level, self.message.clone())
         };
@@ -79,20 +77,32 @@ impl Toasts {
     }
 }
 
+/// The page's parameters.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct NotificationsParams {
+    /// Where the form puts its notifications, which its redirect keeps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<String>,
+}
+
 /// The notifications' page.
 pub struct NotificationsPage;
 
 impl Page for NotificationsPage {
-    type Params = ();
+    type Params = NotificationsParams;
     type State = Toasts;
 
-    async fn init(_params: (), cx: &PageContext<'_>) -> Result<Toasts> {
+    async fn init(params: NotificationsParams, cx: &PageContext<'_>) -> Result<Toasts> {
         Ok(Toasts {
             frame: Frame::of(cx),
             kind: KINDS[0].to_owned(),
             title: text("notifications-default-title"),
             message: text("notifications-default-message"),
             timeout: TIMEOUTS[0],
+            position: Position::ALL
+                .into_iter()
+                .find(|position| params.position.as_deref() == Some(position.name()))
+                .unwrap_or_default(),
             ..Toasts::default()
         })
     }
@@ -127,11 +137,13 @@ impl Page for NotificationsPage {
                 show: Button::new(show),
                 show_after_redirect: Button::new(|toasts: &mut Toasts, cx: &mut EventContext<'_>| {
                     cx.notify_with(toasts.notification(false));
-                    if let Err(error) = cx.redirect::<NotificationsPage>(()) {
+                    if let Err(error) = cx.redirect::<NotificationsPage>(NotificationsParams {
+                        position: Some(toasts.position.name().to_owned()),
+                    }) {
                         cx.fail(error);
                     }
                 }),
-                close_all: Button::new(|_: &mut Toasts, cx: &mut EventContext<'_>| cx.close_notifications()),
+                close_all: Link::new(|_: &mut Toasts, cx: &mut EventContext<'_>| cx.close_notifications()),
             })
             .with_markup_id(),
             save_form: Form::new(notifications_view::SaveForm {
