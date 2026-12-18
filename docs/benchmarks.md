@@ -26,7 +26,9 @@ the same rows on both sides; the page keeps only its state: the order, and the c
   `LoadableDetachableModel`, so they are never serialized with the page; the labels' models are the list item's model
   mapped to a property (`item.getModel().map(Customer::name)`), so they keep no copies; `AjaxLink`s, so the page is
   stateful, as any page with Ajax is. The `ListView` keeps Wicket's default, `reuseItems` off. The serializer and the
-  disk store are only wrapped, to time them.
+  disk store are only wrapped, to time them. Until 2026-12-18 the disk store's wrapper did not say that it can work
+  asynchronously, so the runs before wrote the page to disk within the request, against Wicket by the 263 to 366 µs of
+  the write; the wrapper now says so, and [Several servers](#several-servers) is measured with it.
 
 ## The flows
 
@@ -767,16 +769,103 @@ A click on the big page still takes more than the 0.21 ms of #294: to run the lo
 Before is `dc878aa` (#846, the first part of #842, on `main`), after is this part on it; two runs of 8 seconds each, the
 averages above, each run in the [results](../bench/results/2026-12-15-842-deaf/summary.md).
 
+## Several servers
+
+The Ajax clicks with two servers, one after the other taking each request, as a load balancer without sticky sessions
+gives them: what a click costs when any server must find what the other left. Wicket's best case, sticky sessions with
+replication, is beside it. The driver checks that each answer to a click on a row shows every click made on it before,
+so a server that read an old state would count as an error; there was none.
+
+- **Bails, Redis**: the states and the sessions in one Redis (`RedisStore`).
+- **Bails, sealed**: the state signed in the page, the session signed in its cookie, and the spent renders in Redis
+  (`RedisStore::spent_set`).
+- **Wicket, in turns**: two Tomcats 11.0.30 that replicate their HTTP sessions with Tomcat's own cluster
+  (`SimpleTcpCluster`, `DeltaManager`), the answer ending once the other server applied the session
+  (`channelSendOptions` 6), as the next click goes there. Jetty, which the rest of this page uses, shares sessions
+  through a store but does not replicate them between its servers.
+- **Wicket, sticky**: every click on the same server, the session replicated after the answer (`channelSendOptions` 8,
+  Tomcat's default).
+
+Wicket's default page manager leaves the page out of the replicated session: it keeps it in files on the server that
+made it. The other server then has the user's session but not the page, and answers with a new one, without its state.
+"Page in session" keeps the last page in the session instead (`InSessionPageStore` with a serializer), so the other
+server can go on with it; taking turns needs it. One page is the least it can keep: more pages would move more bytes.
+
+Everything is on one machine, so neither side pays for a network. Both servers and Redis share the 4 CPUs, each JVM has
+a heap of 2 GB, and Redis keeps nothing on disk. Three runs of 15 seconds after a warm-up of 12; times at the median,
+as the driver saw them; between servers, the bytes TCP carried per click, both ways, between the two, or between them
+and Redis (`ss -i`).
+
+| Ajax: one row | p50, 1 user | p99, 1 user | p50, 4 users | CPU / click, 1 user | Between servers, per click |
+|---|---:|---:|---:|---:|---:|
+| Bails, one server, memory store | 0.30 ms | 0.41 ms | 0.33 ms | 0.25 ms | – |
+| Bails, two in turns, Redis | 0.85 ms | 1.12 ms | 1.32 ms | 0.87 ms | 12.9 KB |
+| Bails, two in turns, sealed | 0.49 ms | 0.79 ms | 0.64 ms | 0.48 ms | 104 B |
+| Wicket, one server | 10.42 ms | 19.22 ms | 14.28 ms | 12.19 ms | – |
+| Wicket, sticky, default page manager | 26.42 ms | 40.34 ms | 37.80 ms | 28.99 ms | 2.7 KB |
+| Wicket, sticky, page in session | 24.70 ms | 34.04 ms | 37.27 ms | 28.82 ms | 653 KB |
+| Wicket, two in turns, page in session | 26.31 ms | 38.98 ms | 37.13 ms | 28.26 ms | 653 KB |
+
+| Ajax: whole list, 1 user | p50 | p99 | CPU / click | Between servers, per click |
+|---|---:|---:|---:|---:|
+| Bails, one server, memory store | 14.32 ms | 20.99 ms | 12.45 ms | – |
+| Bails, two in turns, Redis | 15.20 ms | 24.85 ms | 13.69 ms | 1.1 KB |
+| Bails, two in turns, sealed | 18.23 ms | 29.76 ms | 16.10 ms | 372 B |
+| Wicket, one server | 38.53 ms | 61.14 ms | 41.39 ms | – |
+| Wicket, sticky, default page manager | 53.89 ms | 96.47 ms | 59.96 ms | 2.7 KB |
+| Wicket, sticky, page in session | 48.81 ms | 66.29 ms | 52.63 ms | 624 KB |
+| Wicket, two in turns, page in session | 50.62 ms | 85.67 ms | 54.79 ms | 624 KB |
+
+- **Sharing costs Bails more in proportion, and little in all.** With Redis a click on a row takes 2.8 times as long
+  as on one server with the memory store, 0.55 ms more; sealed, 0.19 ms more. Without sticky sessions Wicket's click
+  takes 31 times as long as Bails' with Redis, and moves 51 times the bytes. On the whole list, where rendering is most
+  of the work, it is 3.3 times.
+- **Sticky sessions save Wicket little here.** To replicate the session Wicket serializes it, and drops the live page it
+  kept for the next request, so each click reads the page back, 8 to 9 ms, from the session or from the disk, wherever
+  it goes. That is why the default page manager, which sends 2.7 KB, is as slow. On a network, the turns would also wait
+  for 653 KB per click, about 5 ms at 1 Gbit/s by arithmetic; sticky sessions send them after the answer.
+- **What moves** is the state for Bails, 5.9 KB once every row was clicked, read and written at each click, and the
+  page for Wicket. On the whole list Bails' state is 12 bytes.
+
+The sealed whole list had one run while the rest of the machine kept 8.2 CPUs busy, over the 6 the others were held to
+(its third try); it is the least certain row. The whole list on one server takes Bails longer than the 3.20 ms of
+[#168](#the-links-keys-168), measured before pages had loaders and presence hooks: 11.65 ms of the server's time now.
+
+### What the sealed state costs the browser
+
+The sealed store moves the state between the browser and the server instead. The big page, signed:
+
+| | Fresh page | Every row clicked, 5.9 KB of state |
+|---|---:|---:|
+| The state's token | 165 B | 7,993 B |
+| A click's request body | 233 B | 8,057 B |
+| A click's answer | 437 B | 16,093 B |
+| The whole page's HTML | 802 KB | 16.5 MB |
+| The whole page's HTML, gzipped | 64 KB | 204 KB |
+
+A click sends the token once, and its answer brings the new one twice, as the state and in the page's URL. A full render
+writes it into each of the page's 2,001 links, so a state of some KB on a page of many links needs another store
+([#999](https://github.com/reiern70/bails/issues/999)); Ajax updates do not repeat it in the links they leave alone.
+
+On a real network: from one mobile connection to the live demo, 20 requests with 8 KB more of random text in the URL
+took 183 ms to the first byte at the median (p90 192), against 178 ms (181) for 20 without, over HTTP/2. So 8 KB more
+to send cost about 5 ms, under 3% of the round trip. It is one connection and few samples, the demo does not run the
+sealed store, and what the larger answer costs to download was not measured.
+
+Every number is in the [results](../bench/results/2026-12-18-cluster/summary.md), with Bails as of `fa5556fa`, taken with
+`WARMUP=12 SECS=15 RUNS=3 bench/run.sh cluster`, for the clicks on a row with `USERS="1 4"` and for the whole list with
+`USERS=1` (`CLUSTER_SCENARIOS`).
+
 ## What this part does not cover yet
 
 - A database: the data is in memory on both sides. With a real query in each request, the difference a user notices
   shrinks by the query's time; the CPU and memory per request do not.
-- Wicket on Spring Boot, and Bails' SQL and Redis stores.
+- Wicket on Spring Boot, and Bails' SQL stores.
 - An open-model load at fixed request rates, and the highest rate that keeps p99 under 50 ms; the closed loop here
   shows where each saturates, but it misses the slow answers an open load counts.
 - Wicket's garbage-collection pauses (JFR) and how they move its p99.
 - Form submits, the data table with paging, sorting and filtering, and the other pages of the showcase (#33).
-- Several machines, and the container image's size.
+- Several servers on machines of their own, with a network between them, and the container image's size.
 
 ## Running it again
 
@@ -784,6 +873,7 @@ averages above, each run in the [results](../bench/results/2026-12-15-842-deaf/s
 bench/run.sh                     # everything: build, pages, startup, latency, scaling, memory, profile
 bench/run.sh build latency       # some steps only
 SERVERS="bails-memory wicket" RUNS=3 USERS="1 4" bench/run.sh latency
+bench/run.sh build cluster       # two servers: needs Docker, for Redis, and ss
 bench/run.sh regress             # before a release: against bench/baseline.json, the last release's (#844)
 bench/run.sh baseline            # writes the numbers of this checkout there
 ```
