@@ -2175,7 +2175,7 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
                         ),
                     ));
                 };
-                if crate::form::update_field(field, event, state, cx).await? {
+                if crate::form::update_field(&self.inner, field, event, state, cx).await? {
                     cx.keep_page();
                     (handler.run)(state, cx);
                 } else if let Some(refused) = &self.update_error {

@@ -844,6 +844,8 @@ pub struct PageContext<'r> {
     field: Option<&'r crate::ComponentPath>,
     /// The markup of that field, for one that looks at the components inside it (#946).
     field_markup: Option<&'r Markup>,
+    /// The parts of the panels around that field, which it writes into (#948).
+    reading: Option<crate::form::Reading<'r>>,
     /// The files the request brought for Bails' file fields (#177), while a field's input is read.
     files: Option<&'r crate::form::UploadedFiles>,
     /// Where a page about to be shown sends the browser instead (#270, #296): from a fresh visit's `init`, and from
@@ -937,6 +939,7 @@ impl<'r> PageContext<'r> {
             locale,
             field: None,
             field_markup: None,
+            reading: None,
             files: None,
             going: None,
             routes: None,
@@ -1033,6 +1036,21 @@ impl<'r> PageContext<'r> {
             field_markup: Some(markup),
             ..self
         }
+    }
+
+    /// The same context, for a field that finds the panels around it in `reading` (#948).
+    pub(crate) fn with_reading<'p>(self, reading: crate::form::Reading<'p>) -> PageContext<'p>
+    where
+        'r: 'p,
+    {
+        PageContext {
+            reading: Some(reading),
+            ..self
+        }
+    }
+
+    pub(crate) fn reading(&self) -> Option<crate::form::Reading<'r>> {
+        self.reading
     }
 
     /// The markup of the field whose input is being read (#946).
