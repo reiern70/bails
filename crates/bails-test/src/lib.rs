@@ -1930,8 +1930,13 @@ enum ControlKind {
     Text,
     /// A check box or a radio button, which sends `value` when it is checked.
     Check { value: String, radio: bool },
-    /// A drop-down choice, with its options' values, and whether several of them can be chosen.
-    Select { options: Vec<String>, multiple: bool },
+    /// A drop-down choice, with the values of the options the user can choose, those of the disabled ones (#335), which
+    /// the browser shows chosen but never sends, and whether several can be chosen.
+    Select {
+        options: Vec<String>,
+        disabled: Vec<String>,
+        multiple: bool,
+    },
     /// A file input, with the files attached to it, and whether it holds several.
     File { files: Vec<Attached>, multiple: bool },
     /// A button that submits the form, which sends `value` when it does, to its `formaction` without JavaScript, when
@@ -2012,7 +2017,7 @@ impl Control {
             },
             "textarea" => (ControlKind::Text, vec![element.text().collect()]),
             "select" => {
-                let options: Vec<(String, bool)> = element
+                let options: Vec<(String, bool, bool)> = element
                     .descendants()
                     .filter_map(ElementRef::wrap)
                     .filter(|option| option.value().name() == "option")
@@ -2028,23 +2033,34 @@ impl Control {
                             },
                             str::to_owned,
                         );
-                        (value, option.value().attr("selected").is_some())
+                        (
+                            value,
+                            option.value().attr("selected").is_some(),
+                            option.value().attr("disabled").is_some(),
+                        )
                     })
                     .collect();
                 let mut values: Vec<String> = options
                     .iter()
-                    .filter(|(_, selected)| *selected)
-                    .map(|(value, _)| value.clone())
+                    .filter(|(_, selected, _)| *selected)
+                    .map(|(value, ..)| value.clone())
                     .collect();
                 if attr("multiple").is_none() {
                     values.truncate(1);
                     if values.is_empty() {
-                        values.extend(options.first().map(|(value, _)| value.clone()));
+                        let first = options.iter().find(|(_, _, disabled)| !disabled);
+                        values.extend(first.map(|(value, ..)| value.clone()));
                     }
                 }
-                let options = options.into_iter().map(|(value, _)| value).collect();
-                let multiple = attr("multiple").is_some();
-                (ControlKind::Select { options, multiple }, values)
+                let (disabled, options): (Vec<_>, Vec<_>) = options.into_iter().partition(|(_, _, disabled)| *disabled);
+                let values_of =
+                    |options: Vec<(String, bool, bool)>| options.into_iter().map(|(value, ..)| value).collect();
+                let kind = ControlKind::Select {
+                    options: values_of(options),
+                    disabled: values_of(disabled),
+                    multiple: attr("multiple").is_some(),
+                };
+                (kind, values)
             }
             "button" => match attr("type").unwrap_or("submit").to_ascii_lowercase().as_str() {
                 "submit" => (
@@ -2123,7 +2139,8 @@ impl<'t> FormTester<'t> {
     ///
     /// # Panics
     ///
-    /// When the form has no such field, it is disabled, it is no drop-down choice or group, or it has no such option.
+    /// When the form has no such field, it is disabled, it is no drop-down choice or group, or it has no such option, or
+    /// only a disabled one.
     #[track_caller]
     pub fn select(mut self, field: &str, value: &str) -> Self {
         if self.choose_in_group(field, &[value], true) {
@@ -2164,6 +2181,7 @@ impl<'t> FormTester<'t> {
             ControlKind::Select {
                 options,
                 multiple: true,
+                ..
             } => {
                 if let Some(missing) = values
                     .iter()
@@ -2313,10 +2331,13 @@ impl<'t> FormTester<'t> {
                     fields.extend(files.iter().map(|file| Entry::File(control.name.clone(), file.clone())))
                 }
                 _ if javascript && [STATE_FIELD, TOKEN_FIELD].contains(&control.name.as_str()) => {}
-                _ => fields.extend(
+                kind => fields.extend(
                     control
                         .values
                         .iter()
+                        .filter(
+                            |value| !matches!(kind, ControlKind::Select { disabled, .. } if disabled.contains(value)),
+                        )
                         .map(|value| Entry::Text(control.name.clone(), value.clone())),
                 ),
             }
@@ -2409,6 +2430,11 @@ impl<'t> FormTester<'t> {
                 "cannot choose several options in `{field}`: its radio buttons take one"
             ));
         }
+        if boxes.iter().all(|&at| self.controls[at].disabled) {
+            self.fail(format_args!("cannot choose in `{field}`: it is disabled"));
+        }
+        // A disabled box (#335) stays as it is: the user changes the others.
+        let boxes: Vec<usize> = boxes.into_iter().filter(|&at| !self.controls[at].disabled).collect();
         let offered: Vec<String> = boxes
             .iter()
             .filter_map(|&at| match &self.controls[at].kind {
@@ -2420,9 +2446,6 @@ impl<'t> FormTester<'t> {
             self.fail(format_args!(
                 "cannot choose {missing:?} in `{field}`: its options are {offered:?}"
             ));
-        }
-        if boxes.iter().any(|&at| self.controls[at].disabled) {
-            self.fail(format_args!("cannot choose in `{field}`: it is disabled"));
         }
         for at in boxes {
             let control = &mut self.controls[at];

@@ -4,7 +4,10 @@
 use std::future::ready;
 
 use super::fields::{control_name, expect_element};
-use super::{ChoiceRenderer, DisplayChoices, Field, FormPart, INVALID_CLASS, ValidationError};
+use super::{
+    ChoiceRenderer, DisabledValues, DisabledWhen, DisplayChoices, Field, FormPart, INVALID_CLASS, NeverDisabled,
+    ValidationError,
+};
 use crate::{BoxFuture, Component, HtmlWriter, Lens, Markup, Model, PageContext, RenderContext, Result};
 
 /// The class of each choice of a group: its control and its label.
@@ -27,7 +30,8 @@ const GROUP_ELEMENTS: [&str; 3] = ["div", "fieldset", "span"];
 /// the choices.
 ///
 /// Required, the group gets `aria-required="true"`; with an error message, `aria-invalid="true"` and the class
-/// `bails-invalid`; disabled, each button gets `disabled`. With [`on_update`](crate::ComponentExt::on_update) or
+/// `bails-invalid`; disabled, each button gets `disabled`, or the button of a choice alone, by
+/// [`disabled_when`](Self::disabled_when). With [`on_update`](crate::ComponentExt::on_update) or
 /// [`on_change`](crate::ComponentExt::on_change), the button the user checks sends the event from the group.
 ///
 /// ```
@@ -44,10 +48,11 @@ const GROUP_ELEMENTS: [&str; 3] = ["div", "fieldset", "span"];
 /// # fn of<C: bails::Component<Order>>(_: C) {}
 /// # of(size);
 /// ```
-pub struct RadioChoice<L, M, R = DisplayChoices> {
+pub struct RadioChoice<L, M, R = DisplayChoices, D = NeverDisabled> {
     lens: L,
     choices: M,
     renderer: R,
+    disabled: D,
     required: bool,
     position: LabelPosition,
 }
@@ -59,19 +64,33 @@ impl<L, M> RadioChoice<L, M> {
             lens,
             choices,
             renderer: DisplayChoices,
+            disabled: NeverDisabled,
             required: false,
             position: LabelPosition::default(),
         }
     }
 }
 
-impl<L, M, R> RadioChoice<L, M, R> {
+impl<L, M, R, D> RadioChoice<L, M, R, D> {
     /// The same radio buttons, their choices shown by `renderer`.
-    pub fn renderer<R2>(self, renderer: R2) -> RadioChoice<L, M, R2> {
+    pub fn renderer<R2>(self, renderer: R2) -> RadioChoice<L, M, R2, D> {
         RadioChoice {
             lens: self.lens,
             choices: self.choices,
             renderer,
+            disabled: self.disabled,
+            required: self.required,
+            position: self.position,
+        }
+    }
+
+    /// The same radio buttons, the choices `disabled` says, from the state, disabled (#335): see [`DisabledWhen`].
+    pub fn disabled_when<D2>(self, disabled: D2) -> RadioChoice<L, M, R, D2> {
+        RadioChoice {
+            lens: self.lens,
+            choices: self.choices,
+            renderer: self.renderer,
+            disabled,
             required: self.required,
             position: self.position,
         }
@@ -90,11 +109,12 @@ impl<L, M, R> RadioChoice<L, M, R> {
     }
 }
 
-impl<S, L, M, R, T> Component<S> for RadioChoice<L, M, R>
+impl<S, L, M, R, D, T> Component<S> for RadioChoice<L, M, R, D>
 where
     L: Lens<S, Target = T>,
     M: Model<S, Value = Vec<T>>,
     R: ChoiceRenderer<T>,
+    D: DisabledWhen<S, T>,
 {
     fn deaf() -> bool {
         true
@@ -105,16 +125,10 @@ where
     }
 
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
-        let chosen: Vec<String> = match cx.input() {
-            Some(input) => input.iter().take(1).cloned().collect(),
-            None => self
-                .lens
-                .get(state)
-                .map(|value| self.renderer.value(value))
-                .into_iter()
-                .collect(),
-        };
         let choices = self.choices.get(state);
+        let disabled = DisabledValues::of(&choices, state, &self.renderer, &self.disabled);
+        let held = self.lens.get(state).map(|value| self.renderer.value(value));
+        let chosen = Vec::from_iter(disabled.shown_one(cx.input(), held));
         render_group(
             markup,
             cx,
@@ -127,6 +141,7 @@ where
             },
             choices.iter().map(|choice| (self.renderer.value(choice), choice)),
             &chosen,
+            &disabled,
             &self.renderer,
         )
     }
@@ -136,11 +151,12 @@ where
     }
 }
 
-impl<S, L, M, R, T> Field<S> for RadioChoice<L, M, R>
+impl<S, L, M, R, D, T> Field<S> for RadioChoice<L, M, R, D>
 where
     L: Lens<S, Target = T>,
     M: Model<S, Value = Vec<T>>,
     R: ChoiceRenderer<T>,
+    D: DisabledWhen<S, T>,
 {
     fn update<'a>(
         &'a self,
@@ -152,29 +168,24 @@ where
     }
 }
 
-impl<L, M, R> RadioChoice<L, M, R> {
+impl<L, M, R, D> RadioChoice<L, M, R, D> {
     /// Writes the choice whose value is the first of `input` into `state`.
     fn choose<S, T>(&self, input: &[String], state: &mut S) -> std::result::Result<(), ValidationError>
     where
         L: Lens<S, Target = T>,
         M: Model<S, Value = Vec<T>>,
         R: ChoiceRenderer<T>,
+        D: DisabledWhen<S, T>,
     {
-        let Some(sent) = input.first() else {
-            return if self.required {
-                Err(ValidationError::required())
-            } else {
-                Ok(())
-            };
+        let choices = self.choices.get(state);
+        let disabled = DisabledValues::of(&choices, state, &self.renderer, &self.disabled);
+        let held = self.lens.get(state).map(|value| self.renderer.value(value));
+        let Some(sent) = disabled.take_one(input, held.as_deref(), self.required)? else {
+            return Ok(());
         };
-        if sent.is_empty() && self.required {
-            return Err(ValidationError::required());
-        }
-        let choice = self
-            .choices
-            .get(state)
+        let choice = choices
             .into_iter()
-            .find(|choice| self.renderer.value(choice) == *sent)
+            .find(|choice| self.renderer.value(choice) == sent)
             .ok_or_else(|| ValidationError::new("not-a-choice"))?;
         self.lens.set(state, choice);
         Ok(())
@@ -206,10 +217,11 @@ impl<L, M, R> RadioChoice<L, M, R> {
 /// # fn of<C: bails::Component<Order>>(_: C) {}
 /// # of(toppings);
 /// ```
-pub struct CheckBoxMultipleChoice<L, M, R = DisplayChoices> {
+pub struct CheckBoxMultipleChoice<L, M, R = DisplayChoices, D = NeverDisabled> {
     lens: L,
     choices: M,
     renderer: R,
+    disabled: D,
     required: bool,
     position: LabelPosition,
 }
@@ -221,19 +233,33 @@ impl<L, M> CheckBoxMultipleChoice<L, M> {
             lens,
             choices,
             renderer: DisplayChoices,
+            disabled: NeverDisabled,
             required: false,
             position: LabelPosition::default(),
         }
     }
 }
 
-impl<L, M, R> CheckBoxMultipleChoice<L, M, R> {
+impl<L, M, R, D> CheckBoxMultipleChoice<L, M, R, D> {
     /// The same check boxes, their choices shown by `renderer`.
-    pub fn renderer<R2>(self, renderer: R2) -> CheckBoxMultipleChoice<L, M, R2> {
+    pub fn renderer<R2>(self, renderer: R2) -> CheckBoxMultipleChoice<L, M, R2, D> {
         CheckBoxMultipleChoice {
             lens: self.lens,
             choices: self.choices,
             renderer,
+            disabled: self.disabled,
+            required: self.required,
+            position: self.position,
+        }
+    }
+
+    /// The same check boxes, the choices `disabled` says, from the state, disabled (#335): see [`DisabledWhen`].
+    pub fn disabled_when<D2>(self, disabled: D2) -> CheckBoxMultipleChoice<L, M, R, D2> {
+        CheckBoxMultipleChoice {
+            lens: self.lens,
+            choices: self.choices,
+            renderer: self.renderer,
+            disabled,
             required: self.required,
             position: self.position,
         }
@@ -252,11 +278,12 @@ impl<L, M, R> CheckBoxMultipleChoice<L, M, R> {
     }
 }
 
-impl<S, L, M, R, T, C> Component<S> for CheckBoxMultipleChoice<L, M, R>
+impl<S, L, M, R, D, T, C> Component<S> for CheckBoxMultipleChoice<L, M, R, D>
 where
     L: Lens<S, Target = C>,
     M: Model<S, Value = Vec<T>>,
     R: ChoiceRenderer<T>,
+    D: DisabledWhen<S, T>,
     C: FromIterator<T>,
     for<'c> &'c C: IntoIterator<Item = &'c T>,
 {
@@ -269,15 +296,9 @@ where
     }
 
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
-        let chosen: Vec<String> = match cx.input() {
-            Some(input) => input.to_vec(),
-            None => self
-                .lens
-                .get(state)
-                .map(|chosen| chosen.into_iter().map(|value| self.renderer.value(value)).collect())
-                .unwrap_or_default(),
-        };
         let choices = self.choices.get(state);
+        let disabled = DisabledValues::of(&choices, state, &self.renderer, &self.disabled);
+        let chosen = disabled.shown_several(cx.input(), self.held(state));
         render_group(
             markup,
             cx,
@@ -290,6 +311,7 @@ where
             },
             choices.iter().map(|choice| (self.renderer.value(choice), choice)),
             &chosen,
+            &disabled,
             &self.renderer,
         )
     }
@@ -299,11 +321,12 @@ where
     }
 }
 
-impl<S, L, M, R, T, C> Field<S> for CheckBoxMultipleChoice<L, M, R>
+impl<S, L, M, R, D, T, C> Field<S> for CheckBoxMultipleChoice<L, M, R, D>
 where
     L: Lens<S, Target = C>,
     M: Model<S, Value = Vec<T>>,
     R: ChoiceRenderer<T>,
+    D: DisabledWhen<S, T>,
     C: FromIterator<T>,
     for<'c> &'c C: IntoIterator<Item = &'c T>,
 {
@@ -317,30 +340,50 @@ where
     }
 }
 
-impl<L, M, R> CheckBoxMultipleChoice<L, M, R> {
+impl<L, M, R, D> CheckBoxMultipleChoice<L, M, R, D> {
+    /// The values of the choices `state` holds.
+    fn held<S, T, C>(&self, state: &S) -> Vec<String>
+    where
+        L: Lens<S, Target = C>,
+        R: ChoiceRenderer<T>,
+        for<'c> &'c C: IntoIterator<Item = &'c T>,
+    {
+        self.lens
+            .get(state)
+            .map(|chosen| chosen.into_iter().map(|value| self.renderer.value(value)).collect())
+            .unwrap_or_default()
+    }
+
     /// Writes the choices whose values `input` holds into `state`, in the order of the choices.
     fn choose<S, T, C>(&self, input: &[String], state: &mut S) -> std::result::Result<(), ValidationError>
     where
         L: Lens<S, Target = C>,
         M: Model<S, Value = Vec<T>>,
         R: ChoiceRenderer<T>,
+        D: DisabledWhen<S, T>,
         C: FromIterator<T>,
+        for<'c> &'c C: IntoIterator<Item = &'c T>,
     {
-        if input.is_empty() && self.required {
+        let choices = self.choices.get(state);
+        let disabled = DisabledValues::of(&choices, state, &self.renderer, &self.disabled);
+        let held = self.held(state);
+        let taken = disabled.take_several(input.iter().map(String::as_str).collect(), &held)?;
+        if taken.is_empty() && self.required {
             return Err(ValidationError::required());
         }
-        let choices: Vec<(String, T)> = self
-            .choices
-            .get(state)
+        let choices: Vec<(String, T)> = choices
             .into_iter()
             .map(|choice| (self.renderer.value(&choice), choice))
             .collect();
-        if input.iter().any(|sent| choices.iter().all(|(value, _)| value != sent)) {
+        if taken
+            .iter()
+            .any(|taken| choices.iter().all(|(value, _)| value != taken))
+        {
             return Err(ValidationError::new("not-a-choice"));
         }
         let chosen = choices
             .into_iter()
-            .filter(|(value, _)| input.contains(value))
+            .filter(|(value, _)| taken.contains(&value.as_str()))
             .map(|(_, choice)| choice)
             .collect();
         self.lens.set(state, chosen);
@@ -386,6 +429,7 @@ fn render_group<'c, T: 'c, R: ChoiceRenderer<T>>(
     group: &Group,
     choices: impl Iterator<Item = (String, &'c T)>,
     chosen: &[String],
+    disabled: &DisabledValues,
     renderer: &R,
 ) -> Result<()> {
     expect_element(markup, &GROUP_ELEMENTS, group.what)?;
@@ -412,6 +456,7 @@ fn render_group<'c, T: 'c, R: ChoiceRenderer<T>>(
     let out = cx.out();
     for (index, (value, label)) in options.iter().enumerate() {
         let control = format!("{id}.{index}");
+        let enabled = enabled && !disabled.contains(value);
         let wrapped = matches!(group.position, LabelPosition::WrapBefore | LabelPosition::WrapAfter);
         out.markup(if wrapped { "<label" } else { "<span" });
         out.attribute("class", CHOICE_CLASS);

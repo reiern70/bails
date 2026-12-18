@@ -44,12 +44,15 @@
 //!
 //! # What it takes
 //!
-//! Input that is none of the choices is the error `not-a-choice`, whatever the browser sent; [required](Dropdown::required)
+//! Input that is none of the choices, or one [disabled](Dropdown::disabled_when) on its own that the state does not
+//! hold, is the error `not-a-choice`, whatever the browser sent; [required](Dropdown::required)
 //! fields refuse no choice at all with `required`.
 
 use std::future::ready;
 
-use bails::form::{ChoiceRenderer, DisplayChoices, Field, FormPart, ValidationError};
+use bails::form::{
+    ChoiceRenderer, DisabledValues, DisabledWhen, DisplayChoices, Field, FormPart, NeverDisabled, ValidationError,
+};
 use bails::markup::{Element, ElementKind};
 use bails::{
     BoxFuture, Component, Error, ErrorKind, Head, HtmlWriter, Lens, Markup, Model, PageContext, RenderContext, Result,
@@ -153,10 +156,11 @@ where
 }
 
 /// The choices of a drop-down, how they show and how they group, and what both kinds of drop-down share.
-struct Choices<M, R, G> {
+struct Choices<M, R, G, D> {
     choices: M,
     renderer: R,
     groups: G,
+    disabled: D,
     required: bool,
     configure: Configure<DropdownOptions>,
 }
@@ -176,7 +180,7 @@ pub(crate) fn styles(head: &mut Head<'_>) {
     }
 }
 
-impl<M, R, G> Choices<M, R, G> {
+impl<M, R, G, D> Choices<M, R, G, D> {
     /// The options of the widget: the texts, then what [`configure`](Dropdown::configure) changes.
     fn options(&self, cx: &RenderContext<'_>) -> Result<DropdownOptions> {
         let mut options = DropdownOptions::with_texts(cx)?;
@@ -186,12 +190,13 @@ impl<M, R, G> Choices<M, R, G> {
         Ok(options)
     }
 
-    /// Renders the drop-down of `markup`'s `<select>`, its options those of `choices`, those of `chosen` selected.
+    /// Renders the drop-down of `markup`'s `<select>`, its options those of `choices`, those of `held`, the state's,
+    /// selected, or those of the input the form kept.
     fn render<S, T>(
         &self,
         markup: &Markup,
         state: &S,
-        chosen: &[String],
+        held: Vec<String>,
         multiple: bool,
         cx: &mut RenderContext<'_>,
     ) -> Result<()>
@@ -199,6 +204,7 @@ impl<M, R, G> Choices<M, R, G> {
         M: Model<S, Value = Vec<T>>,
         R: ChoiceRenderer<T>,
         G: ChoiceGroups<T>,
+        D: DisabledWhen<S, T>,
     {
         input::expect_element(
             markup,
@@ -211,24 +217,33 @@ impl<M, R, G> Choices<M, R, G> {
         let id = cx
             .markup_id(markup)
             .ok_or_else(|| Error::new(ErrorKind::Internal, format!("{} writes no element", markup.location())))?;
-        let entries: Vec<Entry> = self
-            .choices
-            .get(state)
+        let choices = self.choices.get(state);
+        let disabled = DisabledValues::of(&choices, state, &self.renderer, &self.disabled);
+        let chosen = if multiple {
+            disabled.shown_several(cx.input(), held)
+        } else {
+            Vec::from_iter(disabled.shown_one(cx.input(), held.into_iter().next()))
+        };
+        let entries: Vec<Entry> = choices
             .iter()
             .map(|choice| Entry {
                 value: self.renderer.value(choice),
                 label: self.renderer.label(choice, cx),
                 group: self.groups.group(choice),
+                disabled: self.disabled.is_disabled(state, choice),
             })
             .collect();
         let selected: Vec<bool> = entries.iter().map(|entry| chosen.contains(&entry.value)).collect();
         // What the button shows, and the list marks chosen: those selected, or for one choice the one the browser
-        // takes, the last selected, else the first.
+        // takes, the last selected, else the first that is not disabled.
         let shown: Vec<bool> = if multiple {
             selected.clone()
         } else {
-            let index = selected.iter().rposition(|chosen| *chosen).unwrap_or(0);
-            (0..entries.len()).map(|at| at == index).collect()
+            let index = selected
+                .iter()
+                .rposition(|chosen| *chosen)
+                .or_else(|| entries.iter().position(|entry| !entry.disabled));
+            (0..entries.len()).map(|at| Some(at) == index).collect()
         };
 
         let mut class = look.classes(&[Part::DROPDOWN]);
@@ -294,6 +309,7 @@ pub(crate) fn write_choice(
             value: value.clone(),
             label: label.clone(),
             group: None,
+            disabled: false,
         })
         .collect();
     let shown: Vec<bool> = (0..entries.len()).map(|at| at == chosen).collect();
@@ -332,11 +348,12 @@ pub(crate) fn write_choice(
     Ok(())
 }
 
-/// A choice as the drop-down writes it: its option's value, its label, and its group.
+/// A choice as the drop-down writes it: its option's value, its label, its group, and whether it is disabled.
 struct Entry {
     value: String,
     label: String,
     group: Option<String>,
+    disabled: bool,
 }
 
 /// The `<option>`s of the `<select>`, in `<optgroup>`s by their groups, those `selected` so.
@@ -360,6 +377,9 @@ fn select_options(entries: &[Entry], selected: &[bool]) -> String {
         out.attribute("value", &entry.value);
         if *selected {
             out.markup(" selected");
+        }
+        if entry.disabled {
+            out.markup(" disabled");
         }
         out.markup(">");
         out.text(&entry.label);
@@ -473,7 +493,8 @@ impl Drawn<'_> {
         out.markup("></span></button>");
     }
 
-    /// A chip of a chosen option, at its index with its label; an empty one for the module to copy without them.
+    /// A chip of a chosen option, at its index with its label, without the x when it is disabled; an empty one for the
+    /// module to copy without them.
     fn chip(&self, out: &mut HtmlWriter, choice: Option<(usize, &str)>) {
         out.markup("<span");
         out.attribute("class", &self.classes(&[Part::CHIP]));
@@ -484,7 +505,12 @@ impl Drawn<'_> {
         if let Some((_, label)) = choice {
             out.text(label);
         }
-        out.markup("</span><span");
+        out.markup("</span>");
+        if choice.is_some_and(|(at, _)| self.entries[at].disabled) {
+            out.markup("</span>");
+            return;
+        }
+        out.markup("<span");
         out.attribute("class", &self.classes(&[Part::CHIP_REMOVE]));
         out.markup(" role=\"button\"");
         if let Some((_, label)) = choice {
@@ -594,10 +620,14 @@ impl Drawn<'_> {
         out.markup(" role=\"option\"");
         out.attribute("data-index", &at.to_string());
         out.markup(if self.shown[at] {
-            " aria-selected=\"true\">"
+            " aria-selected=\"true\""
         } else {
-            " aria-selected=\"false\">"
+            " aria-selected=\"false\""
         });
+        if entry.disabled {
+            out.markup(" aria-disabled=\"true\"");
+        }
+        out.markup(">");
         if self.multiple {
             out.markup("<span");
             out.attribute("class", &self.classes(&[Part::DROPDOWN_CHECK]));
@@ -671,9 +701,9 @@ impl Drawn<'_> {
 /// # fn of<C: bails::Component<Address>>(_: C) {}
 /// # of(country);
 /// ```
-pub struct Dropdown<L, M, R = DisplayChoices, G = NoGroups> {
+pub struct Dropdown<L, M, R = DisplayChoices, G = NoGroups, D = NeverDisabled> {
     lens: L,
-    list: Choices<M, R, G>,
+    list: Choices<M, R, G, D>,
 }
 
 impl<L, M> Dropdown<L, M> {
@@ -685,6 +715,7 @@ impl<L, M> Dropdown<L, M> {
                 choices,
                 renderer: DisplayChoices,
                 groups: NoGroups,
+                disabled: NeverDisabled,
                 required: false,
                 configure: None,
             },
@@ -692,11 +723,58 @@ impl<L, M> Dropdown<L, M> {
     }
 }
 
-impl<L, M, R, G> Dropdown<L, M, R, G> {
+impl<L, M, R, G, D> Dropdown<L, M, R, G, D> {
     /// The same drop-down, its choices shown by `renderer`: their options' values and labels.
-    pub fn renderer<R2>(self, renderer: R2) -> Dropdown<L, M, R2, G> {
+    pub fn renderer<R2>(self, renderer: R2) -> Dropdown<L, M, R2, G, D> {
         let Choices {
             choices,
+            groups,
+            disabled,
+            required,
+            configure,
+            ..
+        } = self.list;
+        Dropdown {
+            lens: self.lens,
+            list: Choices {
+                choices,
+                renderer,
+                groups,
+                disabled,
+                required,
+                configure,
+            },
+        }
+    }
+
+    /// The same drop-down, its choices in the groups `groups` gives them.
+    pub fn groups<G2>(self, groups: G2) -> Dropdown<L, M, R, G2, D> {
+        let Choices {
+            choices,
+            renderer,
+            disabled,
+            required,
+            configure,
+            ..
+        } = self.list;
+        Dropdown {
+            lens: self.lens,
+            list: Choices {
+                choices,
+                renderer,
+                groups,
+                disabled,
+                required,
+                configure,
+            },
+        }
+    }
+
+    /// The same drop-down, the choices `disabled` says, from the state, disabled (#335): see [`DisabledWhen`].
+    pub fn disabled_when<D2>(self, disabled: D2) -> Dropdown<L, M, R, G, D2> {
+        let Choices {
+            choices,
+            renderer,
             groups,
             required,
             configure,
@@ -708,27 +786,7 @@ impl<L, M, R, G> Dropdown<L, M, R, G> {
                 choices,
                 renderer,
                 groups,
-                required,
-                configure,
-            },
-        }
-    }
-
-    /// The same drop-down, its choices in the groups `groups` gives them.
-    pub fn groups<G2>(self, groups: G2) -> Dropdown<L, M, R, G2> {
-        let Choices {
-            choices,
-            renderer,
-            required,
-            configure,
-            ..
-        } = self.list;
-        Dropdown {
-            lens: self.lens,
-            list: Choices {
-                choices,
-                renderer,
-                groups,
+                disabled,
                 required,
                 configure,
             },
@@ -749,12 +807,13 @@ impl<L, M, R, G> Dropdown<L, M, R, G> {
     }
 }
 
-impl<S, L, M, R, G, T> Component<S> for Dropdown<L, M, R, G>
+impl<S, L, M, R, G, D, T> Component<S> for Dropdown<L, M, R, G, D>
 where
     L: Lens<S, Target = T>,
     M: Model<S, Value = Vec<T>>,
     R: ChoiceRenderer<T>,
     G: ChoiceGroups<T>,
+    D: DisabledWhen<S, T>,
 {
     fn deaf() -> bool {
         true
@@ -765,16 +824,8 @@ where
     }
 
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
-        let chosen: Vec<String> = match cx.input() {
-            Some(input) => input.iter().take(1).cloned().collect(),
-            None => self
-                .lens
-                .get(state)
-                .map(|value| self.list.renderer.value(value))
-                .into_iter()
-                .collect(),
-        };
-        self.list.render(markup, state, &chosen, false, cx)
+        let held = self.lens.get(state).map(|value| self.list.renderer.value(value));
+        self.list.render(markup, state, held.into_iter().collect(), false, cx)
     }
 
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
@@ -787,12 +838,13 @@ where
     }
 }
 
-impl<S, L, M, R, G, T> Field<S> for Dropdown<L, M, R, G>
+impl<S, L, M, R, G, D, T> Field<S> for Dropdown<L, M, R, G, D>
 where
     L: Lens<S, Target = T>,
     M: Model<S, Value = Vec<T>>,
     R: ChoiceRenderer<T>,
     G: ChoiceGroups<T>,
+    D: DisabledWhen<S, T>,
 {
     fn update<'a>(
         &'a self,
@@ -804,30 +856,24 @@ where
     }
 }
 
-impl<L, M, R, G> Dropdown<L, M, R, G> {
+impl<L, M, R, G, D> Dropdown<L, M, R, G, D> {
     /// Writes the choice whose option's value is the first of `input` into `state`.
     fn choose<S, T>(&self, input: &[String], state: &mut S) -> std::result::Result<(), ValidationError>
     where
         L: Lens<S, Target = T>,
         M: Model<S, Value = Vec<T>>,
         R: ChoiceRenderer<T>,
+        D: DisabledWhen<S, T>,
     {
-        let Some(sent) = input.first() else {
-            return if self.list.required {
-                Err(input::required())
-            } else {
-                Ok(())
-            };
+        let choices = self.list.choices.get(state);
+        let disabled = DisabledValues::of(&choices, state, &self.list.renderer, &self.list.disabled);
+        let held = self.lens.get(state).map(|value| self.list.renderer.value(value));
+        let Some(sent) = disabled.take_one(input, held.as_deref(), self.list.required)? else {
+            return Ok(());
         };
-        if sent.is_empty() && self.list.required {
-            return Err(input::required());
-        }
-        let choice = self
-            .list
-            .choices
-            .get(state)
+        let choice = choices
             .into_iter()
-            .find(|choice| self.list.renderer.value(choice) == *sent)
+            .find(|choice| self.list.renderer.value(choice) == sent)
             .ok_or_else(|| ValidationError::new("not-a-choice"))?;
         self.lens.set(state, choice);
         Ok(())
@@ -855,9 +901,9 @@ impl<L, M, R, G> Dropdown<L, M, R, G> {
 /// # fn of<C: bails::Component<Pizza>>(_: C) {}
 /// # of(toppings);
 /// ```
-pub struct MultiDropdown<L, M, R = DisplayChoices, G = NoGroups> {
+pub struct MultiDropdown<L, M, R = DisplayChoices, G = NoGroups, D = NeverDisabled> {
     lens: L,
-    list: Choices<M, R, G>,
+    list: Choices<M, R, G, D>,
 }
 
 impl<L, M> MultiDropdown<L, M> {
@@ -870,6 +916,7 @@ impl<L, M> MultiDropdown<L, M> {
                 choices,
                 renderer: DisplayChoices,
                 groups: NoGroups,
+                disabled: NeverDisabled,
                 required: false,
                 configure: None,
             },
@@ -877,11 +924,58 @@ impl<L, M> MultiDropdown<L, M> {
     }
 }
 
-impl<L, M, R, G> MultiDropdown<L, M, R, G> {
+impl<L, M, R, G, D> MultiDropdown<L, M, R, G, D> {
     /// The same drop-down, its choices shown by `renderer`: their options' values and labels.
-    pub fn renderer<R2>(self, renderer: R2) -> MultiDropdown<L, M, R2, G> {
+    pub fn renderer<R2>(self, renderer: R2) -> MultiDropdown<L, M, R2, G, D> {
         let Choices {
             choices,
+            groups,
+            disabled,
+            required,
+            configure,
+            ..
+        } = self.list;
+        MultiDropdown {
+            lens: self.lens,
+            list: Choices {
+                choices,
+                renderer,
+                groups,
+                disabled,
+                required,
+                configure,
+            },
+        }
+    }
+
+    /// The same drop-down, its choices in the groups `groups` gives them.
+    pub fn groups<G2>(self, groups: G2) -> MultiDropdown<L, M, R, G2, D> {
+        let Choices {
+            choices,
+            renderer,
+            disabled,
+            required,
+            configure,
+            ..
+        } = self.list;
+        MultiDropdown {
+            lens: self.lens,
+            list: Choices {
+                choices,
+                renderer,
+                groups,
+                disabled,
+                required,
+                configure,
+            },
+        }
+    }
+
+    /// The same drop-down, the choices `disabled` says, from the state, disabled (#335): see [`DisabledWhen`].
+    pub fn disabled_when<D2>(self, disabled: D2) -> MultiDropdown<L, M, R, G, D2> {
+        let Choices {
+            choices,
+            renderer,
             groups,
             required,
             configure,
@@ -893,27 +987,7 @@ impl<L, M, R, G> MultiDropdown<L, M, R, G> {
                 choices,
                 renderer,
                 groups,
-                required,
-                configure,
-            },
-        }
-    }
-
-    /// The same drop-down, its choices in the groups `groups` gives them.
-    pub fn groups<G2>(self, groups: G2) -> MultiDropdown<L, M, R, G2> {
-        let Choices {
-            choices,
-            renderer,
-            required,
-            configure,
-            ..
-        } = self.list;
-        MultiDropdown {
-            lens: self.lens,
-            list: Choices {
-                choices,
-                renderer,
-                groups,
+                disabled,
                 required,
                 configure,
             },
@@ -933,12 +1007,13 @@ impl<L, M, R, G> MultiDropdown<L, M, R, G> {
     }
 }
 
-impl<S, L, M, R, G, T> Component<S> for MultiDropdown<L, M, R, G>
+impl<S, L, M, R, G, D, T> Component<S> for MultiDropdown<L, M, R, G, D>
 where
     L: Lens<S, Target = Vec<T>>,
     M: Model<S, Value = Vec<T>>,
     R: ChoiceRenderer<T>,
     G: ChoiceGroups<T>,
+    D: DisabledWhen<S, T>,
 {
     fn deaf() -> bool {
         true
@@ -949,15 +1024,7 @@ where
     }
 
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
-        let chosen: Vec<String> = match cx.input() {
-            Some(input) => input.to_vec(),
-            None => self
-                .lens
-                .get(state)
-                .map(|values| values.iter().map(|value| self.list.renderer.value(value)).collect())
-                .unwrap_or_default(),
-        };
-        self.list.render(markup, state, &chosen, true, cx)
+        self.list.render(markup, state, self.held(state), true, cx)
     }
 
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
@@ -970,12 +1037,13 @@ where
     }
 }
 
-impl<S, L, M, R, G, T> Field<S> for MultiDropdown<L, M, R, G>
+impl<S, L, M, R, G, D, T> Field<S> for MultiDropdown<L, M, R, G, D>
 where
     L: Lens<S, Target = Vec<T>>,
     M: Model<S, Value = Vec<T>>,
     R: ChoiceRenderer<T>,
     G: ChoiceGroups<T>,
+    D: DisabledWhen<S, T>,
 {
     fn update<'a>(
         &'a self,
@@ -987,31 +1055,43 @@ where
     }
 }
 
-impl<L, M, R, G> MultiDropdown<L, M, R, G> {
+impl<L, M, R, G, D> MultiDropdown<L, M, R, G, D> {
+    /// The values of the choices `state` holds.
+    fn held<S, T>(&self, state: &S) -> Vec<String>
+    where
+        L: Lens<S, Target = Vec<T>>,
+        R: ChoiceRenderer<T>,
+    {
+        self.lens
+            .get(state)
+            .map(|values| values.iter().map(|value| self.list.renderer.value(value)).collect())
+            .unwrap_or_default()
+    }
+
     /// Writes the choices whose options' values `input` holds into `state`, in the order of the choices.
     fn choose<S, T>(&self, input: &[String], state: &mut S) -> std::result::Result<(), ValidationError>
     where
         L: Lens<S, Target = Vec<T>>,
         M: Model<S, Value = Vec<T>>,
         R: ChoiceRenderer<T>,
+        D: DisabledWhen<S, T>,
     {
-        let sent: Vec<&str> = input
-            .iter()
-            .map(String::as_str)
-            .filter(|value| !value.is_empty())
-            .collect();
-        if sent.is_empty() && self.list.required {
+        let choices = self.list.choices.get(state);
+        let disabled = DisabledValues::of(&choices, state, &self.list.renderer, &self.list.disabled);
+        let held = self.held(state);
+        let sent = input.iter().map(String::as_str).filter(|value| !value.is_empty());
+        let taken = disabled.take_several(sent.collect(), &held)?;
+        if taken.is_empty() && self.list.required {
             return Err(input::required());
         }
-        let choices = self.list.choices.get(state);
         let values: Vec<String> = choices.iter().map(|choice| self.list.renderer.value(choice)).collect();
-        if sent.iter().any(|value| !values.iter().any(|known| known == value)) {
+        if taken.iter().any(|value| !values.iter().any(|known| known == value)) {
             return Err(ValidationError::new("not-a-choice"));
         }
         let chosen = choices
             .into_iter()
             .zip(values)
-            .filter(|(_, value)| sent.contains(&value.as_str()))
+            .filter(|(_, value)| taken.contains(&value.as_str()))
             .map(|(choice, _)| choice)
             .collect();
         self.lens.set(state, chosen);
