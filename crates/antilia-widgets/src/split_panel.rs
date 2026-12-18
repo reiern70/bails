@@ -18,8 +18,8 @@ use std::future::ready;
 
 use bails::component::{child_of, for_each_child_of};
 use bails::{
-    BoxFuture, Child, Children, Component, Error, ErrorKind, Event, EventContext, Head, Lens, Markup, RenderContext,
-    Result, WithChildren,
+    BoxFuture, Child, Children, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Head, Lens, Markup,
+    RenderContext, Result, WithChildren,
 };
 use serde::{Deserialize, Serialize};
 
@@ -465,6 +465,32 @@ where
             head.style(style.url());
         }
         Ok(())
+    }
+}
+
+/// The split panel at a path, which a handler tells the browser about when it collapses a pane itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SplitPanelAt<'a> {
+    path: &'a str,
+}
+
+impl<'a> SplitPanelAt<'a> {
+    /// The panel at `path`, `cases:notes:split`, whose element carries no `id` of the template's.
+    pub const fn new(path: &'a str) -> Self {
+        Self { path }
+    }
+
+    /// Has the browser collapse `pane`, or restore both with `None`, without writing the panel again, so that the panes
+    /// keep what the user did in them. The handler puts the same into the panel's [`SplitState`], and
+    /// [`SplitPanel::on_split`], which hears what the user did, does not run.
+    pub fn collapse(self, cx: &mut EventContext<'_>, pane: Option<SplitPane>) {
+        cx.call(
+            "antilia.split.collapse",
+            vec![serde_json::json!({
+                "id": format!("{}{}", ComponentPath::MARKUP_ID_PREFIX, self.path),
+                "pane": pane.map(SplitPane::name),
+            })],
+        );
     }
 }
 
