@@ -32,7 +32,7 @@ use crate::ajax::{
     REPLACE_META, STATE_FIELD, TAB_STATE_META, TOKEN_FIELD, VALIDATE_EVENT, VEIL_META, Veil, client_url,
 };
 use crate::component::shown;
-use crate::form::{Feedback, FormPart, Level, Message};
+use crate::form::{Feedback, FormPart, Level, Message, Panels};
 use crate::given::Given;
 use crate::head::WrittenHead;
 use crate::hooks::{Kept, Seen};
@@ -1807,6 +1807,8 @@ async fn render<P: DataPage>(
         at.0,
         PushPage::of::<P>(route, &page.state)?,
     )?;
+    let context = PageContext::new(exchange, &app.routes, P::template());
+    let panels = Panels::of_page(root.as_ref(), page, (context.locale().clone(), context.style()));
     let mut cx = RenderContext::new(ComponentPath::root(), app.mode, &urls)
         .with_poll(app.poll_interval)
         .with_size_hint(route.size_hint())
@@ -1815,6 +1817,7 @@ async fn render<P: DataPage>(
         .with_listeners(&app.ajax_listeners)
         .with_component_listeners(&app.component_listeners, app.forward_panics)
         .with_feedback(feedback)
+        .with_panels(&panels)
         .with_page(PageContext::new(exchange, &app.routes, P::template()))
         .with_nonce(exchange.nonce())
         .whole_page();

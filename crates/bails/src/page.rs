@@ -24,7 +24,7 @@ use crate::access::{Access, AccessContext};
 use crate::app::Exchange;
 use crate::app::routes::{Route, Routes};
 use crate::client_info::ClientInfo;
-use crate::form::{Field, FormHandler, FormPart, Submitter, ValidationError};
+use crate::form::{FeedbackPanel, Field, FormHandler, FormPart, Submitter, ValidationError};
 use crate::session::SessionCell;
 use crate::{
     Announcement, Answer, Binding, BoxFuture, Child, Component, Computed, Event, EventContext, Head, Language, Lens,
@@ -537,6 +537,10 @@ impl<S, D, C: Component<S>> Component<Loaded<S, D>> for InState<C> {
         self.0.head(&page.state, head)
     }
 
+    fn feedback_panel(&self) -> Option<&FeedbackPanel> {
+        self.0.feedback_panel()
+    }
+
     fn form_part(&self) -> Option<FormPart<'_, Loaded<S, D>>> {
         Some(match self.0.form_part()? {
             FormPart::Form(_) => FormPart::Form(self),
@@ -791,6 +795,11 @@ impl<S> Component<S> for Held<'_, S> {
     fn form_part(&self) -> Option<FormPart<'_, S>> {
         self.child.component().form_part()
     }
+
+    fn feedback_panel(&self) -> Option<&FeedbackPanel> {
+        self.child.component().feedback_panel()
+    }
+
     fn type_name(&self) -> &'static str {
         self.child.component().type_name()
     }

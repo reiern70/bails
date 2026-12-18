@@ -441,6 +441,10 @@ impl<S, C: Component<S>> Component<S> for Attributed<C> {
     fn form_part(&self) -> Option<FormPart<'_, S>> {
         self.inner.form_part()
     }
+
+    fn feedback_panel(&self) -> Option<&bails::form::FeedbackPanel> {
+        self.inner.feedback_panel()
+    }
 }
 
 /// A part of the search left out, its button for one without it.
@@ -2882,6 +2886,10 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Component<T> for OnDr
             |state| self.draft.get_mut(state),
             |record| self.inner().on_announcement(record),
         );
+    }
+
+    fn feedback_panel(&self) -> Option<&FeedbackPanel> {
+        self.inner().feedback_panel()
     }
 
     fn form_part(&self) -> Option<FormPart<'_, T>> {

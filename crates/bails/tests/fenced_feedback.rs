@@ -1,0 +1,160 @@
+//! Fenced feedback panels (#949): a panel leaves out the messages another visible panel inside its scope shows, and
+//! shows the others, in the whole page and in an Ajax answer.
+
+use bails::form::{FeedbackPanel, Level};
+use bails::{
+    App, Button, Component, ComponentExt, ComponentPath, Constant, Container, Form, Label, Link, ListView, Mode, Page,
+    PageContext, Result, TextField, lens, template,
+};
+use bails_test::Tester;
+use serde::{Deserialize, Serialize};
+
+#[template("templates/fenced_feedback.html")]
+struct FencedView;
+
+#[derive(Default, Serialize, Deserialize)]
+struct Entry {
+    name: String,
+    street: String,
+    /// Whether the address's own panel is hidden.
+    hidden: bool,
+    /// The components the link's messages are about.
+    about: Vec<String>,
+    /// The components the Ajax answers render.
+    updates: Vec<String>,
+}
+
+struct FencedPage;
+
+impl Page for FencedPage {
+    type Params = Asked;
+    type State = Entry;
+
+    async fn init(asked: Asked, _cx: &PageContext<'_>) -> Result<Entry> {
+        let list = |text: String| text.split_whitespace().map(str::to_owned).collect();
+        Ok(Entry {
+            hidden: asked.hidden,
+            about: list(asked.about),
+            updates: list(asked.updates),
+            ..Entry::default()
+        })
+    }
+
+    fn build(_entry: &Entry) -> Box<dyn Component<Entry>> {
+        use fenced_view::{Form as FormView, People, form::Address};
+
+        Box::new(FencedView {
+            feedback: FeedbackPanel::new().fenced(),
+            form: Form::new(FormView {
+                feedback: FeedbackPanel::within_parent().fenced(),
+                name: TextField::new(lens!(Entry => name)).required(),
+                address: Container::new(Address {
+                    feedback: FeedbackPanel::within_parent().visible_when(|entry: &Entry| !entry.hidden),
+                    street: TextField::new(lens!(Entry => street)).required(),
+                    street_feedback: FeedbackPanel::of("street"),
+                })
+                .with_markup_id(),
+                save: Button::new(|_: &mut Entry, _| {}),
+            })
+            .on_error(|entry: &mut Entry, cx| entry.updates.iter().for_each(|path| cx.add(path))),
+            rows_feedback: FeedbackPanel::within("people").fenced(),
+            people: ListView::new(Constant(vec![1_u32, 2]), |key: u32| People {
+                name: Label::new(Constant(key)),
+                feedback: FeedbackPanel::within_parent().visible_when(Constant(key == 1)),
+            }),
+            say: Link::new(|entry: &mut Entry, cx| {
+                for path in &entry.about {
+                    cx.message_for(ComponentPath::parse(path).unwrap(), Level::Info, path);
+                }
+            }),
+        })
+    }
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Asked {
+    #[serde(default)]
+    hidden: bool,
+    #[serde(default)]
+    about: String,
+    #[serde(default)]
+    updates: String,
+}
+
+async fn started(hidden: bool, about: &str, updates: &str, javascript: bool) -> Tester {
+    let app = App::builder()
+        .mode(Mode::Development)
+        .mount::<FencedPage>("/fenced")
+        .build();
+    let mut tester = Tester::new(app);
+    tester
+        .start::<FencedPage>(Asked {
+            hidden,
+            about: about.to_owned(),
+            updates: updates.to_owned(),
+        })
+        .await;
+    tester.set_javascript(javascript);
+    tester
+}
+
+const NAME: &str = "name is required.";
+const STREET: &str = "street is required.";
+
+#[tokio::test]
+async fn a_fenced_panel_leaves_out_what_a_panel_inside_its_scope_shows() {
+    let mut tester = started(false, "", "", false).await;
+    tester.form("form").submit_with("save").await;
+
+    tester
+        .assert_feedback("feedback", &[])
+        .assert_feedback("form:feedback", &[NAME])
+        .assert_feedback("form:address:feedback", &[STREET])
+        .assert_feedback("form:address:street-feedback", &[STREET]);
+
+    tester.reload().await;
+    tester
+        .assert_feedback("feedback", &[])
+        .assert_feedback("form:feedback", &[NAME]);
+}
+
+#[tokio::test]
+async fn messages_no_panel_inside_shows_reach_the_outer_one() {
+    let mut tester = started(
+        true,
+        "say form form:address form:address:street people:1:name people:2:name",
+        "",
+        false,
+    )
+    .await;
+    tester.click("say").await;
+
+    // The address's own panel is hidden, and the second person's.
+    tester
+        .assert_feedback("feedback", &["say"])
+        .assert_feedback("form:feedback", &["form", "form:address"])
+        .assert_feedback("form:address:street-feedback", &["form:address:street"])
+        .assert_feedback("rows-feedback", &["people:2:name"])
+        .assert_feedback("people:1:feedback", &["people:1:name"]);
+}
+
+#[tokio::test]
+async fn an_ajax_answer_counts_only_the_panels_it_renders() {
+    let mut outer = started(false, "", "form:feedback", true).await;
+    outer.form("form").submit_with("save").await;
+    outer
+        .assert_updated("form:feedback")
+        .assert_feedback("form:feedback", &[NAME, STREET])
+        .assert_feedback("form:address:feedback", &[]);
+
+    let mut both = started(false, "", "form:feedback form:address:feedback", true).await;
+    both.form("form").submit_with("save").await;
+    both.assert_feedback("form:feedback", &[NAME])
+        .assert_feedback("form:address:feedback", &[STREET]);
+
+    let mut around = started(false, "", "feedback form:address", true).await;
+    around.form("form").submit_with("save").await;
+    around
+        .assert_feedback("feedback", &[NAME])
+        .assert_feedback("form:address:feedback", &[STREET]);
+}

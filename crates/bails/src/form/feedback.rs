@@ -2,7 +2,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Component, ComponentPath, Error, ErrorKind, Markup, RenderContext, Result};
+use crate::component::{Child, shown};
+use crate::path::PathError;
+use crate::{Component, ComponentPath, Error, ErrorKind, Language, Markup, RenderContext, Result, Style, configure};
 
 /// How much a [`Message`] matters; a [`FeedbackPanel`] gives its item the class `bails-feedback-<level>`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -193,6 +195,7 @@ impl Feedback {
 #[derive(Clone, Debug, Default)]
 pub struct FeedbackPanel {
     filter: Filter,
+    fenced: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -216,6 +219,7 @@ impl FeedbackPanel {
     pub fn of(path: impl Into<String>) -> Self {
         Self {
             filter: Filter::Of(path.into()),
+            fenced: false,
         }
     }
 
@@ -224,6 +228,7 @@ impl FeedbackPanel {
     pub fn within(path: impl Into<String>) -> Self {
         Self {
             filter: Filter::Within(path.into()),
+            fenced: false,
         }
     }
 
@@ -231,6 +236,7 @@ impl FeedbackPanel {
     pub fn within_parent() -> Self {
         Self {
             filter: Filter::Within(String::new()),
+            fenced: false,
         }
     }
 
@@ -238,6 +244,7 @@ impl FeedbackPanel {
     pub fn next_page() -> Self {
         Self {
             filter: Filter::NextPage,
+            fenced: false,
         }
     }
 
@@ -251,24 +258,213 @@ impl FeedbackPanel {
         self
     }
 
-    /// The path of the component the filter names, from the panel's parent; the parent for the empty path.
-    fn target(&self, cx: &RenderContext<'_>, relative: &str, markup: &Markup) -> Result<ComponentPath> {
-        let mut path = cx.path().parent().unwrap_or_default();
+    /// The panel, leaving out the messages another visible panel shows already, when that one shows the messages of
+    /// fewer components, all among this one's (#949): the panel of a whole form leaves those about a fieldset to the
+    /// fieldset's own panel, and shows the others. In an Ajax answer, only the panels the answer renders count, as the
+    /// others do not show the event's messages. The messages kept for the next page are never left out.
+    ///
+    /// ```
+    /// use bails::form::FeedbackPanel;
+    ///
+    /// let of_the_form = FeedbackPanel::within("form").fenced();
+    /// ```
+    pub fn fenced(mut self) -> Self {
+        self.fenced = true;
+        self
+    }
+
+    /// The components whose messages the panel shows, when its parent is at `parent`; `None` for one that shows only
+    /// those kept for the next page.
+    fn scope(&self, parent: &ComponentPath) -> std::result::Result<Option<Scope>, PathError> {
+        let (relative, deep) = match &self.filter {
+            Filter::All | Filter::Page => return Ok(Some(Scope::page())),
+            Filter::NextPage => return Ok(None),
+            Filter::Of(relative) => (relative, false),
+            Filter::Within(relative) => (relative, true),
+        };
+        let mut target = parent.clone();
         for segment in relative
             .split(ComponentPath::SEPARATOR)
             .filter(|_| !relative.is_empty())
         {
-            path.push(segment).map_err(|error| {
-                Error::new(
-                    ErrorKind::Internal,
-                    format!(
-                        "the FeedbackPanel at {} filters by `{relative}`, which is no path: {error}",
-                        markup.location()
-                    ),
-                )
-            })?;
+            target.push(segment)?;
         }
-        Ok(path)
+        Ok(Some(Scope { target, deep }))
+    }
+
+    /// The messages of the page's feedback the panel shows.
+    fn messages(&self, cx: &RenderContext<'_>, markup: &Markup) -> Result<Vec<Message>> {
+        let parent = cx.path().parent().unwrap_or_default();
+        let scope = self.scope(&parent).map_err(|error| {
+            let (Filter::Of(relative) | Filter::Within(relative)) = &self.filter else {
+                return Error::internal("a FeedbackPanel's path", error);
+            };
+            Error::new(
+                ErrorKind::Internal,
+                format!(
+                    "the FeedbackPanel at {} filters by `{relative}`, which is no path: {error}",
+                    markup.location()
+                ),
+            )
+        })?;
+        let Some(scope) = scope else {
+            return Ok(Vec::new());
+        };
+        let mut shown: Vec<Message> = cx
+            .feedback()
+            .messages()
+            .iter()
+            .filter(|message| scope.holds(&message.path))
+            .cloned()
+            .collect();
+        if self.fenced
+            && !shown.is_empty()
+            && let Some(panels) = cx.panels()
+        {
+            let inner: Vec<Scope> = panels
+                .scopes(&shown)?
+                .into_iter()
+                .filter(|inner| inner.is_inside(&scope))
+                .collect();
+            shown.retain(|message| !inner.iter().any(|inner| inner.holds(&message.path)));
+        }
+        Ok(shown)
+    }
+}
+
+/// The components whose messages a panel shows: the one at `target`, and with `deep` every one in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Scope {
+    target: ComponentPath,
+    deep: bool,
+}
+
+impl Scope {
+    fn page() -> Self {
+        Self {
+            target: ComponentPath::root(),
+            deep: true,
+        }
+    }
+
+    fn holds(&self, path: &ComponentPath) -> bool {
+        if self.deep {
+            path.is_within(&self.target)
+        } else {
+            *path == self.target
+        }
+    }
+
+    /// Whether it holds fewer components than `outer`, all among `outer`'s.
+    fn is_inside(&self, outer: &Scope) -> bool {
+        self != outer && outer.deep && outer.holds(&self.target)
+    }
+}
+
+/// Finds the feedback panels a page shows, for a [fenced](FeedbackPanel::fenced) one (#949).
+pub(crate) trait PagePanels: Sync {
+    /// The scopes of the visible panels that may hold one of `messages`.
+    fn scopes(&self, messages: &[Message]) -> Result<Vec<Scope>>;
+}
+
+/// The feedback panels of the page at `root`, built with `state`.
+pub(crate) struct Panels<'a, S> {
+    root: &'a dyn Component<S>,
+    state: &'a S,
+    /// The language and the style of the page's templates (#245).
+    look: (Language, Option<Style>),
+    /// The components the Ajax answer renders; `None` when the whole page shows the messages.
+    rendered: Option<&'a [ComponentPath]>,
+}
+
+impl<'a, S> Panels<'a, S> {
+    pub(crate) fn of_page(root: &'a dyn Component<S>, state: &'a S, look: (Language, Option<Style>)) -> Self {
+        Self {
+            root,
+            state,
+            look,
+            rendered: None,
+        }
+    }
+
+    /// Only those the Ajax answer renders, at or below `paths`.
+    pub(crate) fn rendered(mut self, paths: &'a [ComponentPath]) -> Self {
+        self.rendered = Some(paths);
+        self
+    }
+
+    /// Adds to `scopes` those of the panels that are children of `component`, at `path`, then of the components on the
+    /// way to the messages `about`: a panel's scope is its parent or below it, so no other panel holds them.
+    fn walk(
+        &self,
+        component: &dyn Component<S>,
+        markup: &Markup,
+        path: &ComponentPath,
+        about: &[&ComponentPath],
+        scopes: &mut Vec<Scope>,
+    ) -> Result<()> {
+        let state = self.state;
+        let mut ids: Vec<&str> = Vec::new();
+        for id in about.iter().filter_map(|about| about.segments().nth(path.depth())) {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        let mut rows = false;
+        for id in ids {
+            let Some(child) = configure::asking(markup, path.as_str(), || component.child(markup, state, id)) else {
+                continue;
+            };
+            rows |= std::ptr::eq(markup, child.markup());
+            let Ok(at) = path.child(id) else { continue };
+            if configure::visible(child.component(), at.as_str(), state)
+                && shown(component, path.as_str(), markup, child.markup(), state)
+            {
+                let about: Vec<&ComponentPath> = about.iter().copied().filter(|about| about.is_within(&at)).collect();
+                self.walk(child.component(), child.markup(), &at, &about, scopes)?;
+            }
+        }
+        // A repeater's children are its rows, which need not all be built.
+        if rows {
+            return Ok(());
+        }
+        let mut add = |id: &str, child: &Child<'_, S>| {
+            if let Some(panel) = child.component().feedback_panel()
+                && let Ok(at) = path.child(id)
+                && configure::visible(child.component(), at.as_str(), state)
+                && shown(component, path.as_str(), markup, child.markup(), state)
+                // A path that is none is the panel's own error, when it renders.
+                && let Ok(Some(scope)) = panel.scope(path)
+            {
+                scopes.push(scope);
+            }
+        };
+        configure::asking(markup, path.as_str(), || match self.rendered {
+            Some(rendered) if !rendered.iter().any(|rendered| path.is_within(rendered)) => {
+                for at in rendered.iter().filter(|at| at.parent().as_ref() == Some(path)) {
+                    if let Some(id) = at.segments().last()
+                        && let Some(child) = component.child(markup, state, id)
+                    {
+                        add(id, &child);
+                    }
+                }
+                Ok(())
+            }
+            _ => component.for_each_child(markup, state, &mut |id, child| {
+                add(id, &child);
+                Ok(())
+            }),
+        })
+    }
+}
+
+impl<S: Sync> PagePanels for Panels<'_, S> {
+    fn scopes(&self, messages: &[Message]) -> Result<Vec<Scope>> {
+        let _chosen = crate::markup::choosing(&self.look.0, self.look.1.as_ref());
+        let about: Vec<&ComponentPath> = messages.iter().map(Message::path).collect();
+        let mut scopes = Vec::new();
+        self.walk(self.root, Markup::empty(), &ComponentPath::root(), &about, &mut scopes)?;
+        Ok(scopes)
     }
 }
 
@@ -293,28 +489,11 @@ impl<S> Component<S> for FeedbackPanel {
                 ),
             ));
         }
-        let shown: Vec<Message> = match &self.filter {
-            Filter::All => {
-                let mut shown = cx.next_page_messages();
-                shown.extend_from_slice(cx.feedback().messages());
-                shown
-            }
-            Filter::Page => cx.feedback().messages().to_vec(),
-            Filter::NextPage => cx.next_page_messages(),
-            Filter::Of(relative) => {
-                let target = self.target(cx, relative, markup)?;
-                let messages = cx.feedback().messages().iter();
-                messages.filter(|message| message.path == target).cloned().collect()
-            }
-            Filter::Within(relative) => {
-                let target = self.target(cx, relative, markup)?;
-                let messages = cx.feedback().messages().iter();
-                messages
-                    .filter(|message| message.path.is_within(&target))
-                    .cloned()
-                    .collect()
-            }
+        let mut shown = match &self.filter {
+            Filter::All | Filter::NextPage => cx.next_page_messages(),
+            Filter::Page | Filter::Of(_) | Filter::Within(_) => Vec::new(),
         };
+        shown.extend(self.messages(cx, markup)?);
         let list = element.is_some_and(|element| element.is("ul") || element.is("ol"));
         cx.open_tag(markup);
         if !shown.is_empty() {
@@ -335,6 +514,10 @@ impl<S> Component<S> for FeedbackPanel {
         }
         cx.close_tag(markup);
         Ok(())
+    }
+
+    fn feedback_panel(&self) -> Option<&FeedbackPanel> {
+        Some(self)
     }
 
     /// A form's answer renders it again with the messages of its submit (#140).

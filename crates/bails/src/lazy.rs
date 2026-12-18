@@ -32,7 +32,7 @@ use std::borrow::Cow;
 
 use crate::asset::Asset;
 use crate::component::Child;
-use crate::form::FormPart;
+use crate::form::{FeedbackPanel, FormPart};
 use crate::{
     Announcement, Answer, BoxFuture, Component, Event, EventContext, Given, Head, Markup, Params, RenderContext,
     ResourceBody, ResourceContext, Result,
@@ -295,6 +295,10 @@ impl<S, C: Component<S>> Component<S> for LazyPanel<C> {
 
     fn form_part(&self) -> Option<FormPart<'_, S>> {
         self.inner.form_part()
+    }
+
+    fn feedback_panel(&self) -> Option<&FeedbackPanel> {
+        self.inner.feedback_panel()
     }
 
     fn type_name(&self) -> &'static str {
