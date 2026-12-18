@@ -381,7 +381,10 @@ mod tests {
         );
 
         let fields: Vec<&str> = public.relations[0].fields.iter().map(|f| f.ident.as_str()).collect();
-        assert_eq!(fields, ["film_id", "type_", "type_2", "rating", "features", "rate"]);
+        assert_eq!(
+            fields,
+            ["film_id", "the_type", "the_type_2", "rating", "features", "rate"]
+        );
     }
 
     #[test]

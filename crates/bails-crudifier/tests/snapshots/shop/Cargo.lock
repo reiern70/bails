@@ -225,10 +225,13 @@ dependencies = [
 name = "bails-crudifier"
 version = "0.1.0"
 dependencies = [
+ "percent-encoding",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "sqlx",
  "tokio",
+ "url",
 ]
 
 [[package]]
