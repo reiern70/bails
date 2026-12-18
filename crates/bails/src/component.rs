@@ -1112,6 +1112,8 @@ pub struct RenderContext<'r> {
     /// The forms being rendered, the outermost first, which take `multipart/form-data` when a control in them takes
     /// files (#124).
     forms: Vec<FormTag>,
+    /// The default buttons of the forms being rendered that name one, the outermost first (#947).
+    default_buttons: Vec<DefaultButton>,
     /// The scripts and style sheets the components rendered asked for (#60).
     head: Head<'r>,
     /// The input the fields at these paths show in place of their values, unless a form refused theirs (#65).
@@ -1161,6 +1163,20 @@ struct FormTag {
     end: Option<usize>,
     /// Whether a control in it takes files.
     files: bool,
+}
+
+/// The button Enter presses in a form being rendered (#947).
+struct DefaultButton {
+    /// The button's path.
+    path: ComponentPath,
+    /// The depth of the form's path.
+    form: usize,
+    /// Where the form writes the hidden one that stands for it, in the HTML written.
+    at: usize,
+    /// Whether the component being rendered is the button, which can be pressed.
+    rendering: bool,
+    /// The attributes of its submit, as its tag has them, once it is written.
+    attributes: Option<Vec<(String, Option<String>)>>,
 }
 
 /// The forms around a form being rendered, which it puts back as it closes (#142).
@@ -1224,6 +1240,7 @@ impl<'r> RenderContext<'r> {
             form: None,
             inner_form: None,
             forms: Vec::new(),
+            default_buttons: Vec::new(),
             head: Head::new(),
             shown: Vec::new(),
             page: None,
@@ -1620,6 +1637,62 @@ impl<'r> RenderContext<'r> {
         }
     }
 
+    /// The form being rendered, whose element is `markup`, takes the button at `button`, a path from it, as its default
+    /// one, and writes the hidden one here once it found it (#947).
+    pub(crate) fn await_default_button(&mut self, button: &str, markup: &Markup) -> Result<()> {
+        let mut path = self.path.clone();
+        for id in button.split(ComponentPath::SEPARATOR) {
+            path.push(id).map_err(|error| {
+                Error::new(
+                    ErrorKind::Internal,
+                    format!("the default button of the form at {}: {error}", markup.location()),
+                )
+            })?;
+        }
+        self.default_buttons.push(DefaultButton {
+            path,
+            form: self.path.depth(),
+            at: self.out.as_str().len(),
+            rendering: false,
+            attributes: None,
+        });
+        Ok(())
+    }
+
+    /// Writes the hidden button of the form being rendered, whose body is written (#947); an error when the one it
+    /// stands for was not.
+    pub(crate) fn write_default_button(&mut self, markup: &Markup) -> Result<()> {
+        let Some(button) = self.default_buttons.pop() else {
+            return Ok(());
+        };
+        let Some(attributes) = button.attributes else {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!(
+                    "the default button `{}` of the form at {} is none of its buttons, or is hidden or disabled",
+                    button.path,
+                    markup.location()
+                ),
+            ));
+        };
+        let mut html = format!(
+            "<button type=\"submit\" class=\"{}\" tabindex=\"-1\" aria-hidden=\"true\"",
+            crate::form::DEFAULT_BUTTON_CLASS
+        );
+        for (name, value) in attributes {
+            html.push(' ');
+            html.push_str(&name);
+            if let Some(value) = value {
+                html.push_str("=\"");
+                html.push_str(&value);
+                html.push('"');
+            }
+        }
+        html.push_str("></button>");
+        self.out.insert_raw(button.at, &html);
+        Ok(())
+    }
+
     /// The URL a submit button of the form being rendered posts the page's `<form>` to, its `formaction`, when that
     /// form is inside another one (#142): its own `submit`, as the browser posts the outer `<form>` without the
     /// JavaScript client; `None` in a form of its own. [`render_child`](Self::render_child) sets it on the element of
@@ -1936,6 +2009,13 @@ impl<'r> RenderContext<'r> {
                 && let Some(action) = self.inner_form_action()
             {
                 self.set_bails_attribute("formaction", &action);
+            }
+            if let Some(default) = self.default_buttons.last_mut()
+                && default.path == self.path
+            {
+                default.rendering = self.enabled
+                    && self.inner_form == Some(default.form)
+                    && matches!(component.form_part(), Some(FormPart::Button(_)));
             }
             // What it gives holds while it renders (#287); nothing is kept when it gives nothing.
             let around = self.given.len();
@@ -2884,6 +2964,17 @@ impl<'r> RenderContext<'r> {
             self.takes_files();
         }
         let enctype = value("enctype").is_some();
+        if let Some(default) = self.default_buttons.last_mut()
+            && default.rendering
+            && default.path == self.path
+        {
+            default.rendering = false;
+            if value("disabled").is_none() {
+                let submits = attributes.iter().filter(|(name, _)| of_submit(name));
+                let owned = submits.map(|(name, value)| (name.to_string(), value.as_deref().map(str::to_owned)));
+                default.attributes = Some(owned.collect());
+            }
+        }
 
         self.out.push_raw("<");
         self.out.push_raw(name.unwrap_or(element.name()));
@@ -3089,6 +3180,23 @@ pub(crate) fn warn_once(kind: &'static str, location: &'static str, problem: imp
 
 fn address(markup: &Markup) -> usize {
     std::ptr::from_ref(markup).addr()
+}
+
+/// Whether the attribute `name` of a button is one of its submit, which the hidden one that stands for it has too
+/// (#947): what the browser sends and how, and what the client reads.
+fn of_submit(name: &str) -> bool {
+    const OF_SUBMIT: [&str; 8] = [
+        "name",
+        "value",
+        "form",
+        "formaction",
+        "formenctype",
+        "formmethod",
+        "formnovalidate",
+        "formtarget",
+    ];
+    let name = name.to_ascii_lowercase();
+    OF_SUBMIT.contains(&name.as_str()) || name.starts_with("data-bails-")
 }
 
 fn is_bails(name: &str) -> bool {
