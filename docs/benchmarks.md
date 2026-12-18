@@ -839,13 +839,15 @@ The sealed store moves the state between the browser and the server instead. The
 |---|---:|---:|
 | The state's token | 165 B | 7,993 B |
 | A click's request body | 233 B | 8,057 B |
-| A click's answer | 437 B | 16,093 B |
-| The whole page's HTML | 802 KB | 16.5 MB |
-| The whole page's HTML, gzipped | 64 KB | 204 KB |
+| A click's answer | 300 B | 8,135 B |
+| The whole page's HTML | 458 KB | 473 KB |
+| The whole page's HTML, gzipped | 65 KB | 68 KB |
 
-A click sends the token once, and its answer brings the new one twice, as the state and in the page's URL. A full render
-writes it into each of the page's 2,001 links, so a state of some KB on a page of many links needs another store
-([#999](https://github.com/reiern70/bails/issues/999)); Ajax updates do not repeat it in the links they leave alone.
+A click sends the token once, and its answer brings the new one once. A full render writes it twice, however many links
+the page has: for the client, and for a browser without JavaScript, which goes from there to the same page with the
+token in every link. Before [#999](https://github.com/reiern70/bails/issues/999), when each of the page's 2,001 links
+held it and an answer brought it twice, the answers were of 437 B and 16,101 B, and the pages of 802 KB and 16.5 MB,
+64 KB and 204 KB gzipped.
 
 On a real network: from one mobile connection to the live demo, 20 requests with 8 KB more of random text in the URL
 took 183 ms to the first byte at the median (p90 192), against 178 ms (181) for 20 without, over HTTP/2. So 8 KB more

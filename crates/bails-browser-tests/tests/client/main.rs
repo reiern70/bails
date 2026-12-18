@@ -64,6 +64,7 @@ mod intercept;
 mod lazy;
 mod links;
 mod listeners;
+mod long_state;
 mod look_ajax;
 mod look_around;
 mod looks;

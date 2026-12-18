@@ -116,6 +116,9 @@ export const TARGET_EVENTS = ['focus', 'blur', 'mouseenter', 'mouseleave'];
 /** The events of the keys a veil takes (#736). */
 const KEY_EVENTS = ['keydown', 'keypress', 'keyup'];
 
+/** What comes before the browser follows a link, opens it in a new tab or copies it (#999). */
+const LINK_EVENTS = ['pointerdown', 'focusin', 'click'];
+
 /** What the page's scripts can change. */
 export interface Options {
 	/** The milliseconds before the veil shows. */
@@ -555,6 +558,14 @@ export class Client {
 		for (const type of KEY_EVENTS) {
 			window.addEventListener(type, keys, true);
 		}
+		const linked = (event: Event): void => {
+			if (isElement(event.target)) {
+				addState(event.target);
+			}
+		};
+		for (const type of LINK_EVENTS) {
+			this.#document.addEventListener(type, linked, true);
+		}
 		this.#document.addEventListener('input', edited, true);
 		this.#document.addEventListener('change', edited, true);
 		for (const type of EVENTS) {
@@ -592,6 +603,9 @@ export class Client {
 			loaded = true;
 			for (const type of KEY_EVENTS) {
 				window.removeEventListener(type, keys, true);
+			}
+			for (const type of LINK_EVENTS) {
+				this.#document.removeEventListener(type, linked, true);
 			}
 			this.#document.removeEventListener('input', edited, true);
 			this.#document.removeEventListener('change', edited, true);
@@ -2089,6 +2103,12 @@ export class Client {
 		if (typeof answer.url === 'string') {
 			const history = this.#environment.window.history;
 			history.replaceState(history.state, '', answer.url);
+		} else if (typeof answer.base === 'string' && typeof answer.state === 'string') {
+			// The token is long, so the answer holds it once, in its state, with the render's id after its last `~` (#999).
+			const history = this.#environment.window.history;
+			const end = answer.state.lastIndexOf('~');
+			const token = end < 0 ? answer.state : answer.state.slice(0, end);
+			history.replaceState(history.state, '', withState(answer.base, token));
 		}
 		await this.#head(list<HeadItem>(answer.head), signal);
 		if (signal.aborted) {
@@ -2916,6 +2936,38 @@ function keepVersion(document: Document, state: string): void {
 			element.setAttribute('href', href.replace(version, (_, start: string) => start + queryValue(state)));
 		}
 	}
+}
+
+/** The links {@link addState} gave the page's state. */
+const STATED = new WeakSet<Element>();
+
+/**
+ * Gives the link around `target` the page's state, when it is a link with a key that the server wrote without it, as it
+ * does a long one, which holds the state itself (#999): the browser is about to follow it, open it in a new tab or copy
+ * it. One that has it since an earlier version gets the state the page has now.
+ */
+function addState(target: Element): void {
+	const link = target.closest<HTMLAnchorElement>('a[href]');
+	const href = link?.getAttribute('href');
+	if (!link || !href || !isSameOrigin(link.ownerDocument, href) || linkEventUrl(href) === null) {
+		return;
+	}
+	const version = new RegExp(`&${STATE_PARAM}=[^&#]*`);
+	if (!STATED.has(link) && new RegExp(`[?&]${STATE_PARAM}=`).test(href)) {
+		return;
+	}
+	const state = meta(link.ownerDocument, STATE_FIELD);
+	if (state !== '') {
+		link.setAttribute('href', withState(href.replace(version, ''), state));
+		STATED.add(link);
+	}
+}
+
+/** `url` with the state token `state` as the last parameter of its query. */
+function withState(url: string, state: string): string {
+	const end = url.indexOf('#');
+	const [start, hash] = end < 0 ? [url, ''] : [url.slice(0, end), url.slice(end)];
+	return `${start}${start.includes('?') ? '&' : '?'}${STATE_PARAM}=${queryValue(state)}${hash}`;
 }
 
 /**

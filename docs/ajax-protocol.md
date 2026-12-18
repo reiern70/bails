@@ -294,6 +294,9 @@ the browser download without leaving the page (#179). The names are constants in
   reloading and bookmarks show this version: the page's URL with the version's token in `s`. When the page gives the
   parameters of its state's URL (`Page::params`, #65), such as the tab chosen, it is the URL of those parameters, so
   the address bar follows what the page shows; else the one the page was opened with.
+- `base` (string): in place of `url` when the version's token is longer than 64 characters, as one that holds the state
+  itself (#999), so the answer holds it once: the same URL without `s`, to which the client adds, as the last parameter,
+  the token of `state` up to its last `~`.
 - `mark` (string): the page's push mark (#139), when the components the answer updates subscribe the page to topics.
   A page that rendered without subscriptions has none, and takes this one for the `bails-push-mark` meta element, so
   its connection [catches up](#catching-up) from it; a page that has one keeps it.
@@ -326,7 +329,7 @@ the browser download without leaving the page (#179). The names are constants in
   session's data, and the version's number. Only an application in development mode that shows the bar sends it; the
   client applies nothing of it.
 
-The client applies them in this order: `redirect` or `reload`; then `state` and `url`; then `head`, waiting for its
+The client applies them in this order: `redirect` or `reload`; then `state` and `url` or `base`; then `head`, waiting for its
 items to load; then `prepend`, `updates`, `focus` and `append`, so the components find their scripts and style sheets;
 then `download`.
 
@@ -1163,6 +1166,19 @@ with a key (`<a href>` with `data-bails-on-click` and an `e` holding `~`) to it,
 copied, goes to the version the page shows. A link followed twice runs its event once: the second time, the browser
 goes where the first went, as after two posts of that render. The back button loads its version's page anew, whose
 links carry a render of their own: followed, each makes a version from it.
+
+A version's token longer than 64 characters, as the `SealedStore`'s, which is the state, is not repeated in each link
+(#999): the links' `href` has no `s`.
+
+- The client adds it, as the last parameter, to the link with a key that gets a `pointerdown`, a `focusin` or a
+  `click`, so one opened in a new tab, or copied, goes to the version the page shows.
+- The page's head holds `<noscript><meta http-equiv="refresh" content="0;url=<page>?s=<token>&amp;bails-links=1">`, when
+  it has such links: without JavaScript the browser goes at once to the same version with `bails-links`, whose links
+  hold the token. The `303` to an event sent without the client goes to a URL with `bails-links` too.
+- When JavaScript runs but the client did not load, a link is followed without `s`: the server runs no event, and
+  answers with a `303` to the page with `bails-links`, at the version the `Referer` names in its `s`, or started again
+  when it names none. The links there work.
+- The URL of a lazy panel's content, `data-bails-lazy`, has no `s` either (#1014): the client adds it as it loads it.
 Pages and answers carry the tokens and keys, so they are all `Cache-Control: no-store`.
 
 A key never reaches another site in a `Referer` (#188). The address bar never shows a link's URL, since the answer to

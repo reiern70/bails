@@ -22,7 +22,9 @@ use super::host::KeptTree;
 use super::noscript;
 use super::push::Mark;
 use super::renders::{Again, Made, Spent, new_render};
-use super::routes::{EVENT_PARAM, MountId, RESOURCE_PARAM, Route, STATE_PARAM, push_param, with_param};
+use super::routes::{
+    EVENT_PARAM, MountId, RESOURCE_PARAM, Route, STATE_PARAM, STATEFUL_LINKS_PARAM, push_param, with_param,
+};
 use super::security::{AnswerLinkKeys, LINK_NONCE_LEN, MAX_PUSH_PARAMS, REQUEST_PAD_LEN};
 use super::updates::{Rendering, Wanted};
 use super::{Exchange, Inner, compressed_json, html_response, security};
@@ -732,7 +734,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             // The event is handled: what its handler pushed goes (#13).
             app.push_all(pushes);
             let base = base_url::<P>(app, route, exchange, &page.state)?;
-            let url = with_param(&base, STATE_PARAM, token.as_str());
+            let url = version_url(exchange, &base, token.as_str());
             // A redirect, a login, a logout or a change of the language drops the download the handler ordered (#179).
             let download = download.filter(|_| !anew);
             let Some(wanted) = wanted else {
@@ -780,7 +782,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             )
             .await?;
             let pushed = PushPage::of::<P>(route, &page.state)?;
-            let urls = PageUrls::new(&base, token.as_str(), &exchange.session, key.instance, pushed)?;
+            let urls = PageUrls::new(&base, token.as_str(), &exchange.session, key.instance, pushed, false)?;
             let rendering = Rendering {
                 mode: app.mode,
                 urls: &urls,
@@ -812,6 +814,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
             // The page stays, so it makes the calls kept for the next page it shows, before the handler's (#63).
             let mut calls = exchange.session.lock().take_calls();
             calls.append(&mut answer.append);
+            let version = url.clone();
             // A call beside an upload leaves the page on its version, which the upload's answer moves on (#811).
             let mut answer = AjaxResponse {
                 state: beside.is_none().then(|| urls.events.clone()),
@@ -841,6 +844,11 @@ impl<P: DataPage> PageHandler for PageType<P> {
             // The address bar moves on to the new version in place: the back button no longer reaches the old (#591).
             if made.1 != stored.key.version && answer.url.is_some() && answer.redirect.is_none() && !answer.reload {
                 app.replaced(&stored.key).await;
+            }
+            // The client writes the URL of a long token from the answer's state, which holds the token already (#999).
+            if is_long(token.as_str()) && answer.url.as_deref() == Some(version.as_str()) {
+                answer.url = None;
+                answer.base = Some(base);
             }
             keep::<P>(app, &StateKey { version: made.1, ..key }, page, root);
             let compression = compression
@@ -878,7 +886,14 @@ impl<P: DataPage> PageHandler for PageType<P> {
             .await?;
             let base = base_url::<P>(app, route, exchange, &page.state)?;
             let pushed = PushPage::of::<P>(route, &page.state)?;
-            let urls = PageUrls::new(&base, token.as_str(), &exchange.session, stored.key.instance, pushed)?;
+            let urls = PageUrls::new(
+                &base,
+                token.as_str(),
+                &exchange.session,
+                stored.key.instance,
+                pushed,
+                false,
+            )?;
             let rendering = Rendering {
                 mode: app.mode,
                 urls: &urls,
@@ -1275,7 +1290,7 @@ async fn stale<P: DataPage>(
         }
     };
     let base = base_url::<P>(app, route, exchange, &state)?;
-    let url = with_param(&base, STATE_PARAM, token.as_str());
+    let url = version_url(exchange, &base, token.as_str());
     Ok(Stale::Answered(app.redirect(exchange, &url)?))
 }
 
@@ -1289,7 +1304,7 @@ fn own<P: DataPage>(
 ) -> Result<Response<Body>> {
     let (state, _, _, _) = open::<P>(app, route, &stored.state)?;
     let base = base_url::<P>(app, route, exchange, &state)?;
-    app.redirect(exchange, &with_param(&base, STATE_PARAM, token.as_str()))
+    app.redirect(exchange, &version_url(exchange, &base, token.as_str()))
 }
 
 /// The error of a request to the component at `path`, which sits in a hidden enclosure, or below one (#158): the page
@@ -1653,6 +1668,8 @@ struct PageUrls<'a> {
     /// The keys of the page's links (#131), with the answer's nonce, made at its first link and dropped with the render
     /// (#168).
     links: OnceLock<AnswerLinkKeys>,
+    /// Whether the links leave the state token out, long as it is, for the client to add (#999).
+    stateless_links: bool,
     /// Whether the page subscribes to a topic: it made a push token (#139).
     subscribes: AtomicBool,
 }
@@ -1660,13 +1677,14 @@ struct PageUrls<'a> {
 impl<'a> PageUrls<'a> {
     /// The URLs of one answer, with a pad for its request token and a nonce for its links' keys of its own (#210), drawn
     /// from the operating system's generator: an error, which fails the answer, when it gives none, as the answer has no
-    /// other way to write them.
+    /// other way to write them. `stateful_links` has the links hold the state token however long it is.
     fn new(
         base: &'a str,
         state: &'a str,
         session: &'a SessionCell,
         instance: InstanceId,
         page: PushPage<'a>,
+        stateful_links: bool,
     ) -> Result<Self> {
         let random = |error| Error::internal("the operating system gave no random bytes for the answer", error);
         let pad: [u8; REQUEST_PAD_LEN] = try_random_bytes().map_err(random)?;
@@ -1681,8 +1699,36 @@ impl<'a> PageUrls<'a> {
             request: session.request_token(&pad),
             nonce,
             links: OnceLock::new(),
+            stateless_links: is_long(state) && !stateful_links,
             subscribes: AtomicBool::new(false),
         })
+    }
+
+    /// Where a browser without the client goes to get the page with links that hold its state (#999), when what was
+    /// rendered has links that do not.
+    fn stateful_url(&self) -> Option<String> {
+        (self.stateless_links && self.links.get().is_some()).then(|| stateful(self.base, self.state))
+    }
+}
+
+/// Whether the state token `token` is too long to be written once for each link of a page (#999), as one that holds the
+/// state itself; a store on the server gives tokens of some 30 characters.
+fn is_long(token: &str) -> bool {
+    token.len() > 64
+}
+
+/// The URL of the version `token` of the page at `base`, whose links are to hold the state token however long (#999).
+fn stateful(base: &str, token: &str) -> String {
+    with_param(&with_param(base, STATE_PARAM, token), STATEFUL_LINKS_PARAM, "1")
+}
+
+/// The URL of the version `token` of the page at `base` that an event's answer gives: for a browser without the client,
+/// the one whose links work there (#999).
+fn version_url(exchange: &Exchange, base: &str, token: &str) -> String {
+    if !exchange.ajax && is_long(token) {
+        stateful(base, token)
+    } else {
+        with_param(base, STATE_PARAM, token)
     }
 }
 
@@ -1703,7 +1749,9 @@ impl EventUrls for PageUrls<'_> {
         let path = path.as_ref();
         let mut url = String::with_capacity(self.base.len() + self.events.len() + path.len() + event.len() + 32);
         url.push_str(self.base);
-        push_param(&mut url, STATE_PARAM, &[&self.events]);
+        if !self.stateless_links {
+            push_param(&mut url, STATE_PARAM, &[&self.events]);
+        }
         push_param(&mut url, EVENT_PARAM, &[path, ".", event]);
         url.push(LINK_KEY_SEPARATOR);
         links.write_key(path, event, &mut url);
@@ -1721,6 +1769,14 @@ impl EventUrls for PageUrls<'_> {
     fn resource_url(&self, path: &ComponentPath, name: &str) -> String {
         let url = with_param(self.base, STATE_PARAM, self.state);
         with_param(&url, RESOURCE_PARAM, &format!("{path}.{name}"))
+    }
+
+    fn client_resource_url(&self, path: &ComponentPath, name: &str) -> String {
+        if is_long(self.state) {
+            with_param(self.base, RESOURCE_PARAM, &format!("{path}.{name}"))
+        } else {
+            self.resource_url(path, name)
+        }
     }
 
     fn state_token(&self) -> Option<&str> {
@@ -1811,6 +1867,7 @@ async fn render<P: DataPage>(
         &exchange.session,
         at.0,
         PushPage::of::<P>(route, &page.state)?,
+        exchange.stateful_links(),
     )?;
     let context = PageContext::new(exchange, &app.routes, P::template());
     let panels = Panels::of_page(root.as_ref(), page, (context.locale().clone(), context.style()));
@@ -1862,6 +1919,7 @@ async fn render<P: DataPage>(
     let html = with_meta(
         html,
         &urls.events,
+        urls.stateful_url().as_deref(),
         &urls.request,
         socket.as_deref(),
         mark.as_deref(),
@@ -1939,7 +1997,8 @@ fn debug_sizes(exchange: &Exchange, size: usize, version: u32) -> DebugSizes {
 /// A page's public id, where a second tab that shows it goes (#180), and whether it gets a copy there (#318).
 type TabMetas<'a> = (&'a str, &'a str, bool);
 
-/// Puts the page's state token, with its render's id (#176), the session's request token, the path of its WebSocket when the application takes
+/// Puts the page's state token, with its render's id (#176), where a browser without the client gets the page with links
+/// that hold it (#999), the session's request token, the path of its WebSocket when the application takes
 /// them (#14), its push mark when it subscribes to topics (#139), the session's idle timeout when the application has a
 /// page for the sessions that end on their own (#577), the calls the page makes once loaded (#63), its public
 /// id and where a second tab that shows it goes (#180), whether its events bring the tab's id (#576), its veil (#462), whether its updates replace (#852), the
@@ -1953,6 +2012,7 @@ type TabMetas<'a> = (&'a str, &'a str, bool);
 fn with_meta(
     mut html: String,
     state: &str,
+    stateful: Option<&str>,
     request_token: &str,
     socket: Option<&str>,
     mark: Option<&str>,
@@ -1989,6 +2049,11 @@ fn with_meta(
         meta.attribute("name", name);
         meta.attribute("content", content);
         meta.markup(">");
+    }
+    if let Some(url) = stateful {
+        meta.markup("<noscript><meta http-equiv=\"refresh\"");
+        meta.attribute("content", &format!("0;url={url}"));
+        meta.markup("></noscript>");
     }
     meta.markup("<script");
     meta.attribute("src", &base::join(base, client_url()));
@@ -2461,6 +2526,7 @@ mod tests {
         let html = with_meta(
             page.to_owned(),
             "1.2",
+            None,
             "t&k",
             None,
             None,
@@ -2487,6 +2553,7 @@ mod tests {
         let html = with_meta(
             "<html><head></head></html>".to_owned(),
             "1",
+            None,
             "t",
             Some(SOCKET_PATH),
             Some("1f.2a.~mac"),
@@ -2525,6 +2592,7 @@ mod tests {
         let html = with_meta(
             "<html><head></head></html>".to_owned(),
             "1",
+            None,
             "t",
             None,
             None,
@@ -2557,6 +2625,7 @@ mod tests {
         let html = with_meta(
             "<html><head></head></html>".to_owned(),
             "1",
+            None,
             "t",
             None,
             None,
@@ -2593,6 +2662,7 @@ mod tests {
             with_meta(
                 "<html><head></head><BODY><p>&lt;/body&gt;</p></body></BODY></html>".to_owned(),
                 "1",
+                None,
                 "t",
                 None,
                 None,
@@ -2612,6 +2682,7 @@ mod tests {
             with_meta(
                 "<p>x</p>".to_owned(),
                 "1",
+                None,
                 "t",
                 None,
                 None,
@@ -2662,6 +2733,7 @@ mod tests {
             let meta = with_meta(
                 String::new(),
                 "1",
+                None,
                 "t",
                 None,
                 None,
@@ -2678,6 +2750,7 @@ mod tests {
                 with_meta(
                     page.to_owned(),
                     "1",
+                    None,
                     "t",
                     None,
                     None,
@@ -2700,6 +2773,7 @@ mod tests {
             with_meta(
                 "\n<!doctype html><p>x</p>".to_owned(),
                 "1",
+                None,
                 "t",
                 None,
                 None,
@@ -2719,6 +2793,7 @@ mod tests {
             with_meta(
                 "<p>x</p>".to_owned(),
                 "1",
+                None,
                 "t",
                 None,
                 None,
@@ -2738,6 +2813,7 @@ mod tests {
             with_meta(
                 "<p>x</p>".to_owned(),
                 "1",
+                None,
                 "t",
                 None,
                 None,
@@ -2895,7 +2971,7 @@ mod tests {
                 params: Some("n".to_owned()),
                 told: AtomicBool::new(false),
             };
-            let urls = PageUrls::new(base, "7f3a.4", &session, instance, page).unwrap();
+            let urls = PageUrls::new(base, "7f3a.4", &session, instance, page, false).unwrap();
             let links = security::LinkKeys::new(&secret, &key, instance).of_answer(&urls.nonce);
             for (path, event) in [("increment", "click"), ("rows:1999:cells:4:link", "click"), ("a", "b")] {
                 let path: ComponentPath = path.parse().unwrap();
@@ -2939,7 +3015,7 @@ mod tests {
                 params: Some("n".to_owned()),
                 told: AtomicBool::new(false),
             };
-            let urls = PageUrls::new(base, "7f3a.4", &session, instance, page).unwrap();
+            let urls = PageUrls::new(base, "7f3a.4", &session, instance, page, false).unwrap();
             for (path, event) in [
                 ("increment", "click"),
                 ("rows:1999:cells:4:link", "click"),
@@ -2971,7 +3047,7 @@ mod tests {
                 params: Some("n".to_owned()),
                 told: AtomicBool::new(false),
             };
-            PageUrls::new("/counter", "7f3a.4", &session, instance, page).unwrap()
+            PageUrls::new("/counter", "7f3a.4", &session, instance, page, false).unwrap()
         };
         let (first, second) = (answer(), answer());
         let pad = |urls: &PageUrls<'_>| URL_SAFE_NO_PAD.decode(&urls.request).unwrap()[..16].to_vec();

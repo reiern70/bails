@@ -1620,6 +1620,11 @@ impl Tester {
         }
         if let Some(url) = &ajax.url {
             page.url = resolve(&page.url, url);
+        } else if let (Some(base), Some(state)) = (&ajax.base, &ajax.state) {
+            let token = state.rsplit_once('~').map_or(state.as_str(), |(token, _)| token);
+            let query = if base.contains('?') { '&' } else { '?' };
+            let url = format!("{base}{query}s={}", utf8_percent_encode(token, QUERY_VALUE));
+            page.url = resolve(&page.url, &url);
         }
         for item in &ajax.head {
             if markup::has_attribute(&page.body, HEAD_ATTRIBUTE, &item.key()) {
@@ -1677,13 +1682,19 @@ impl Tester {
                 String::from_utf8_lossy(&body).into_owned(),
             );
             let location = answer.headers.get(LOCATION).filter(|_| answer.status.is_redirection());
-            let Some(location) = location else {
-                self.current = Some(answer);
-                return;
+            let refresh = (!self.javascript && answer.is_html())
+                .then(|| noscript_refresh(&answer.body))
+                .flatten();
+            let location = match (location, &refresh) {
+                (Some(location), _) => location
+                    .to_str()
+                    .unwrap_or_else(|_| panic!("the redirect from `{url}` goes to a URL that is not text")),
+                (None, Some(refresh)) => refresh,
+                (None, None) => {
+                    self.current = Some(answer);
+                    return;
+                }
             };
-            let location = location
-                .to_str()
-                .unwrap_or_else(|_| panic!("the redirect from `{url}` goes to a URL that is not text"));
             if leaves(location) {
                 // Another site's page (#372): the tester stops at the redirect.
                 self.left = Some(location.to_owned());
@@ -2699,6 +2710,13 @@ fn with_state(href: &str, state: &str) -> Option<String> {
     let mut pairs: Vec<String> = pairs.into_iter().map(str::to_owned).collect();
     pairs[at] = format!("s={}", utf8_percent_encode(state, QUERY_VALUE));
     Some(format!("{}?{}{}", &href[..query_at], pairs.join("&"), &href[end..]))
+}
+
+/// Where a browser without JavaScript goes from the page `html` at once (#999): the URL of the `<meta
+/// http-equiv="refresh">` in a `<noscript>` of its head, which Bails writes when the page's links leave its state out.
+fn noscript_refresh(html: &str) -> Option<String> {
+    let (_, rest) = html.split_once("<noscript><meta http-equiv=\"refresh\" content=\"0;url=")?;
+    rest.split_once('"').map(|(url, _)| markup::unescape(url))
 }
 
 /// Where in `html` an element goes that an update puts at `place` (#409): before the element `before` inside the
