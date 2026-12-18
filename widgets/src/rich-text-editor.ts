@@ -1507,6 +1507,8 @@ function draw(host: HTMLElement): void {
 	area.classList.replace('antilia-rich-text-editor-loading', 'antilia-rich-text-editor-field');
 	area.tabIndex = -1;
 	area.setAttribute('aria-hidden', 'true');
+	// a click on a label of the text area comes to it as one of its own
+	area.addEventListener('click', () => editor.view.focus());
 	host.classList.add(DRAWN);
 	const toolbar = host.querySelector<HTMLElement>(':scope > .antilia-rich-text-toolbar');
 	const bubble = host.querySelector<HTMLElement>(':scope > .antilia-rich-text-bubble');

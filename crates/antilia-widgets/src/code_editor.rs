@@ -741,6 +741,10 @@ where
         true
     }
 
+    fn control_id(&self, id: String) -> String {
+        format!("{id}-text")
+    }
+
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let own = markup
             .element()

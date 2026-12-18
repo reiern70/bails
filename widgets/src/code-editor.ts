@@ -601,6 +601,8 @@ function draw(host: HTMLElement): void {
 	events?.publish(events.Topic.DOM_NODE_ADDED, view.scrollDOM);
 	area.tabIndex = -1;
 	area.setAttribute('aria-hidden', 'true');
+	// a click on a label of the text area comes to it as one of its own
+	area.addEventListener('click', () => view.focus());
 	host.classList.add(DRAWN);
 	const saved = host.getAttribute(SAVED_ATTRIBUTE) ?? (host.hasAttribute(MODIFIED_ATTRIBUTE) ? text : null);
 	const editor: Editor = {
