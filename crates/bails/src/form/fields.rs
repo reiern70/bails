@@ -3,7 +3,10 @@
 use std::fmt::Display;
 use std::future::ready;
 
-use super::{Convert, Field, FormPart, INVALID_CLASS, RESERVED_NAMES, ValidationError, Validator};
+use super::{
+    Convert, DisabledValues, DisabledWhen, Field, FormPart, INVALID_CLASS, NeverDisabled, RESERVED_NAMES,
+    ValidationError, Validator,
+};
 use crate::{
     BoxFuture, Component, Error, ErrorKind, Language, Lens, Markup, Model, PageContext, RenderContext, Result,
 };
@@ -660,10 +663,11 @@ where
 /// # fn of<C: bails::Component<Address>>(_: C) {}
 /// # of(country);
 /// ```
-pub struct DropDownChoice<L, M, R = DisplayChoices> {
+pub struct DropDownChoice<L, M, R = DisplayChoices, D = NeverDisabled> {
     lens: L,
     choices: M,
     renderer: R,
+    disabled: D,
     required: bool,
 }
 
@@ -675,18 +679,31 @@ impl<L, M> DropDownChoice<L, M> {
             lens,
             choices,
             renderer: DisplayChoices,
+            disabled: NeverDisabled,
             required: false,
         }
     }
 }
 
-impl<L, M, R> DropDownChoice<L, M, R> {
+impl<L, M, R, D> DropDownChoice<L, M, R, D> {
     /// The same drop-down choice, its choices shown by `renderer`.
-    pub fn renderer<R2>(self, renderer: R2) -> DropDownChoice<L, M, R2> {
+    pub fn renderer<R2>(self, renderer: R2) -> DropDownChoice<L, M, R2, D> {
         DropDownChoice {
             lens: self.lens,
             choices: self.choices,
             renderer,
+            disabled: self.disabled,
+            required: self.required,
+        }
+    }
+
+    /// The same drop-down choice, the choices `disabled` says, from the state, disabled (#335): see [`DisabledWhen`].
+    pub fn disabled_when<D2>(self, disabled: D2) -> DropDownChoice<L, M, R, D2> {
+        DropDownChoice {
+            lens: self.lens,
+            choices: self.choices,
+            renderer: self.renderer,
+            disabled,
             required: self.required,
         }
     }
@@ -698,11 +715,12 @@ impl<L, M, R> DropDownChoice<L, M, R> {
     }
 }
 
-impl<S, L, M, R, T> Component<S> for DropDownChoice<L, M, R>
+impl<S, L, M, R, D, T> Component<S> for DropDownChoice<L, M, R, D>
 where
     L: Lens<S, Target = T>,
     M: Model<S, Value = Vec<T>>,
     R: ChoiceRenderer<T>,
+    D: DisabledWhen<S, T>,
 {
     fn deaf() -> bool {
         true
@@ -715,13 +733,11 @@ where
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         expect_element(markup, &["select"], "a DropDownChoice")?;
         let name = control_name(cx, markup)?;
-        let chosen = match cx.input() {
-            Some(input) => input.first().cloned(),
-            None => self.lens.get(state).map(|value| self.renderer.value(value)),
-        };
-        let options: Vec<(String, String)> = self
-            .choices
-            .get(state)
+        let choices = self.choices.get(state);
+        let disabled = DisabledValues::of(&choices, state, &self.renderer, &self.disabled);
+        let held = self.lens.get(state).map(|value| self.renderer.value(value));
+        let chosen = disabled.shown_one(cx.input(), held);
+        let options: Vec<(String, String)> = choices
             .iter()
             .map(|choice| (self.renderer.value(choice), self.renderer.label(choice, cx)))
             .collect();
@@ -734,6 +750,9 @@ where
             out.attribute("value", value);
             if chosen.as_ref() == Some(value) {
                 out.markup(" selected");
+            }
+            if disabled.contains(value) {
+                out.markup(" disabled");
             }
             out.markup(">");
             out.text(label);
@@ -748,11 +767,12 @@ where
     }
 }
 
-impl<S, L, M, R, T> Field<S> for DropDownChoice<L, M, R>
+impl<S, L, M, R, D, T> Field<S> for DropDownChoice<L, M, R, D>
 where
     L: Lens<S, Target = T>,
     M: Model<S, Value = Vec<T>>,
     R: ChoiceRenderer<T>,
+    D: DisabledWhen<S, T>,
 {
     fn update<'a>(
         &'a self,
@@ -764,29 +784,24 @@ where
     }
 }
 
-impl<L, M, R> DropDownChoice<L, M, R> {
+impl<L, M, R, D> DropDownChoice<L, M, R, D> {
     /// Writes the choice whose option's value is the first of `input` into `state`.
     fn choose<S, T>(&self, input: &[String], state: &mut S) -> std::result::Result<(), ValidationError>
     where
         L: Lens<S, Target = T>,
         M: Model<S, Value = Vec<T>>,
         R: ChoiceRenderer<T>,
+        D: DisabledWhen<S, T>,
     {
-        let Some(sent) = input.first() else {
-            return if self.required {
-                Err(ValidationError::required())
-            } else {
-                Ok(())
-            };
+        let choices = self.choices.get(state);
+        let disabled = DisabledValues::of(&choices, state, &self.renderer, &self.disabled);
+        let held = self.lens.get(state).map(|value| self.renderer.value(value));
+        let Some(sent) = disabled.take_one(input, held.as_deref(), self.required)? else {
+            return Ok(());
         };
-        if sent.is_empty() && self.required {
-            return Err(ValidationError::required());
-        }
-        let choice = self
-            .choices
-            .get(state)
+        let choice = choices
             .into_iter()
-            .find(|choice| self.renderer.value(choice) == *sent)
+            .find(|choice| self.renderer.value(choice) == sent)
             .ok_or_else(|| ValidationError::new("not-a-choice"))?;
         self.lens.set(state, choice);
         Ok(())

@@ -277,6 +277,7 @@
 
 mod choices;
 mod convert;
+mod disabled;
 mod feedback;
 mod fields;
 mod file_fields;
@@ -296,6 +297,9 @@ use crate::{
 
 pub use choices::{CHOICE_CLASS, CheckBoxMultipleChoice, LabelPosition, RadioChoice};
 pub use convert::Convert;
+#[doc(hidden)]
+pub use disabled::DisabledValues;
+pub use disabled::{DisabledWhen, NeverDisabled};
 pub(crate) use feedback::NEXT_PAGE_MESSAGES;
 pub use feedback::{Feedback, FeedbackPanel, Level, Message};
 pub use fields::{

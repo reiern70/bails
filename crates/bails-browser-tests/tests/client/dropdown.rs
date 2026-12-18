@@ -30,6 +30,7 @@ struct Choices {
     toppings: Vec<String>,
     sauce: String,
     bottom: String,
+    drink: String,
     pick: String,
     dialog: DialogState,
     /// Whether the country is disabled: the server refuses its change, though the page still sends it.
@@ -75,6 +76,11 @@ fn sauces(_: &Choices) -> Vec<String> {
     ["Tomato", "Pesto", "Cream"].map(str::to_owned).to_vec()
 }
 
+/// Five drinks, of which the page disables the beer and the wine.
+fn drinks(_: &Choices) -> Vec<String> {
+    ["Water", "Beer", "Juice", "Wine", "Tea"].map(str::to_owned).to_vec()
+}
+
 struct DropdownPage;
 
 impl Page for DropdownPage {
@@ -115,6 +121,13 @@ impl Page for DropdownPage {
                     },
                 ),
                 sauce: Dropdown::new(lens!(Choices => sauce), sauces),
+                drink: Dropdown::new(lens!(Choices => drink), drinks)
+                    .disabled_when(|_: &Choices, drink: &String| drink == "Beer" || drink == "Wine")
+                    .configure(|options| options.filter_threshold = Some(1))
+                    .on_update("change", |choices: &mut Choices, cx| {
+                        choices.said = format!("drink {}", choices.drink);
+                        cx.add("said");
+                    }),
                 send: Button::new(|choices: &mut Choices, _| {
                     choices.said = format!(
                         "sent {} / {} / {}",
@@ -965,5 +978,41 @@ async fn the_states_the_module_leaves_keep_the_contract_of_advanced_widgets() {
         Vec::<String>::new(),
         "{html}"
     );
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_keys_the_filter_and_the_pointer_skip_a_disabled_option() {
+    const DRINK: &str = "form:drink";
+    let (_server, browser, tab) = page(&Forgetful::default()).await;
+
+    // The keys go from the water past the beer to the juice, past the wine to the tea, and back.
+    tab.click(&by_id(&toggle(DRINK))).await;
+    opened(&tab, DRINK).await;
+    for (key, index) in [("ArrowDown", 2), ("ArrowDown", 4), ("ArrowUp", 2)] {
+        tab.press(key).await;
+        assert_eq!(tab.eval::<String>(&active(DRINK)).await, option(DRINK, index));
+    }
+
+    // A click on the beer chooses nothing, and leaves the list open.
+    tab.click(&by_id(&option(DRINK, 1))).await;
+    assert_eq!(tab.value(&by_id(&select(DRINK))).await, "Water");
+    until(&tab, DRINK, &open(DRINK)).await;
+
+    // The filter shows the beer, and Enter does not choose it.
+    tab.type_text("beer").await;
+    tab.wait_for(&format!("{}.hidden", element(&option(DRINK, 0)))).await;
+    tab.press("Enter").await;
+    assert_eq!(tab.value(&by_id(&select(DRINK))).await, "Water");
+
+    // Another can still be chosen.
+    tab.click("#outside").await;
+    shut(&tab, DRINK).await;
+    tab.click(&by_id(&toggle(DRINK))).await;
+    opened(&tab, DRINK).await;
+    tab.click(&by_id(&option(DRINK, 2))).await;
+    said(&tab, "drink Juice").await;
+
     browser.close().await;
 }
