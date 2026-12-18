@@ -49,6 +49,10 @@ the counterpart of a Wicket component. The core knows nothing of them.
 | `ISessionListener`, `IApplicationListener` | `SessionListener`, `ApplicationListener` and `App::stop` (#181) |
 | `IComponentInstantiationListener` on pages, `onInitialize`, `onConfigure` for a page, an authorization check per page | `PageListener`: `making` and `handling` guard, the rest hear (#181) |
 | `Form`, `FormComponent`, `IValidator`, `IFormValidator`, `FeedbackPanel` | `Form`, `TextField`…, `Validator`, `Form::validator`, `FeedbackPanel` |
+| `RadioGroup` with `Radio`, `CheckGroup` with `Check` | `RadioGroup` with `Radio`, `CheckGroup` with `Check` |
+| `FormComponentPanel` | `FieldPanel` |
+| `Form#setDefaultButton` | `Form::default_button` |
+| `IFeedbackMessageFilter`, `FencedFeedbackPanel` | `FeedbackPanel::at_least`, `only`, `matching` and `fenced` |
 | `FileUploadField`, `MultiFileUploadField`, `UploadProgressBar` | `FileField`, `FilesField`, `UploadProgress` |
 | `AjaxLink`, `AjaxFallbackLink`, `AjaxEventBehavior`, `AjaxRequestTarget.add` | `Link`, `ComponentExt::on`, `EventContext::add` |
 | `AjaxRequestTarget.IListener` | `AjaxRequestListener`, `AppBuilder::ajax_request_listener` |
@@ -1165,6 +1169,22 @@ a `DataPage`'s `Loaded`.
   takes any collection, a `Vec` or a `BTreeSet`. Each choice is an `<input>` with its `<label for>`, in a `<span
   class="bails-choice">`, in the group's element, a `<div>`, a `<fieldset>` or a `<span>`. An `on_update` of the group
   is `AjaxFormChoiceComponentUpdatingBehavior`: its event brings every box of the group that is checked (#211).
+- `RadioGroup` and `CheckGroup` are for inputs placed freely: their `Radio`s and `Check`s sit anywhere inside the
+  group's element, also in the rows of a `ListView` or a data view, beside other fields. A `CheckGroup` takes a
+  collection, and drops a value that no check box shows, as one of another page of a table, as Wicket does.
+  `on_update` and `on_change` on the group take its whole value. There is no `CheckGroupSelector` yet
+  ([#1004](https://github.com/reiern70/bails/issues/1004)) (#946).
+- `FormComponentPanel` is `FieldPanel::new(lens, view, split, join)`: the fields of `view` write into parts of their
+  own, `split` makes the parts of the value, as `onBeforeRender` fills the inner fields, and `join` makes the value of
+  the parts, as `convertInput`, or says why not. `required`, validators, labels, `on_update` and `on_change` are the
+  panel's, as of any field (#948).
+- `Form#setDefaultButton` is `Form::default_button("save")`, the button's path from the form. Rendering fails when the
+  form has no such button, or it is hidden, disabled or a button of a form inside it (#947).
+- `IFeedbackMessageFilter` is `FeedbackPanel`'s `at_least(Level::Warning)`, `only(Level::Error)` and
+  `matching(|message| …)`, which combine with the panel's scope, `of` or `within`; `bails::form::MessageFilter` is the
+  same choice for `antilia-widgets`' notifications (#942). `FencedFeedbackPanel` is
+  `FeedbackPanel::within("form").fenced()`: it leaves out what a visible panel of a narrower scope inside its own
+  shows, in an Ajax answer only if that answer renders that panel too (#949).
 
 The messages are texts looked up as Wicket's are: `form-name-required`, then `required`, as Wicket tries
 `form.name.Required`, then `Required`. A form inside a form renders as a `<div>` in the outer `<form>`, as in Wicket,

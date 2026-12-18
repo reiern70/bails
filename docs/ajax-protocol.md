@@ -115,6 +115,10 @@ the browser download without leaving the page (#179). The names are constants in
   for each choice: its `<input type="radio">` or `<input type="checkbox">` of the id `<the element's id>.<n>`, under
   the field's name, and its `<label for>`. A required group of radio buttons has `aria-required="true"`, and a refused
   group `aria-invalid="true"` and the class `bails-invalid`.
+- A `RadioGroup` or a `CheckGroup` (#946) is an element of the page's own around inputs placed anywhere in it. Each
+  input is sent under the group's name, with its path from the group as value (`rows:7:pick`), never the value it
+  stands for; the server looks it up among the inputs the page shows. A `FieldPanel` (#948) has inputs of its own
+  names. A change of any field inside a group or a panel sends the whole value of its `on_update` or `on_change`.
 - An element whose component asks what the browser tells of itself (#186, `ComponentExt::on_client_info`) has
   `data-bails-on-client-info="<url>"`. The client sends that event once the page shows the element, when the page loads
   or an answer adds it, without the veil, by Ajax, or over the page's socket once it opened; once while the page is
@@ -124,6 +128,9 @@ the browser download without leaving the page (#179). The names are constants in
   after their paths from the outermost form, so they keep apart. Enter in one of its text fields goes to it too: the
   client prevents the browser's submit of the outer `<form>`, which would go with that form's first button, and
   submits the inner form with its first button, or without one when it has none.
+- A form with a default button (#947, `Form::default_button`) writes a `<button type="submit">` before its other
+  controls, off sight and out of the Tab order, with the name, value, `form…` and `data-bails-…` attributes of the
+  named button: it is the form's first button, so Enter presses it, and the server sees a press of the named one.
 - An event the browser does not have, such as a data table's row action (#62), is fired by a script with
   `Bails.fire(element, event, fields)` (see [The client](#the-client)): its name is any of ASCII letters, digits and
   `-`, and the element, or the closest one around it, has its attribute, `data-bails-on-action`.
@@ -1129,7 +1136,8 @@ has, a file of the inner form making it multipart. Its buttons have `formaction`
 browser posts the whole outer `<form>` to it, and the server processes the inner form, without the form around it. A
 submit of the outer form processes the forms inside it too, unless one is independent (#163): the whole `<form>`'s
 fields are what the browser posts either way. Enter in a field is the browser's: it submits the outer `<form>` with its
-first button, so the form that button belongs to processes it, or the outer form when the `<form>` has no button.
+first button, so the form that button belongs to processes it, or the outer form when the `<form>` has no button. A
+default button of the outer form (#947) is that first button.
 
 ### Links
 

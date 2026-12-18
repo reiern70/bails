@@ -223,6 +223,19 @@ has plurals and selectors of its own, and `Texts::check` in a test finds the key
 Wicket finds the `.properties` next to a class by itself; Bails' bundles are added to the application's `Texts`, a
 library's too.
 
+## Forms
+
+Both bind fields to the data, convert, validate and show messages. Wicket's more particular form components have
+counterparts:
+
+| In Wicket | In Bails |
+|---|---|
+| `RadioGroup` with `Radio`, `CheckGroup` with `Check`, placed freely in the markup | `RadioGroup` with `Radio`, `CheckGroup` with `Check`, also in the rows of a list; no `CheckGroupSelector` yet ([#1004](https://github.com/reiern70/bails/issues/1004)) |
+| A subclass of `FormComponentPanel`: one value made of several fields | `FieldPanel`, given a function that splits the value into its parts and one that joins them |
+| `Form.setDefaultButton`, the button Enter presses | `Form::default_button("save")`, which works without JavaScript |
+| `IFeedbackMessageFilter` | `FeedbackPanel`'s `of`, `within`, `at_least`, `only` and `matching` |
+| `FencedFeedbackPanel` | `FeedbackPanel::fenced()` |
+
 ## Ajax without eval
 
 ### The handler
