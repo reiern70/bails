@@ -97,7 +97,7 @@ impl<T: ChoiceKey> ChoiceRenderer<T> for TextChoices {
 /// Strings, or the variants of an enum, each with its key, which makes the enum a
 /// [`ChoiceKey`](crate::form::ChoiceKey); a variant left out does not compile:
 ///
-/// ```
+/// ```standalone_crate
 /// use bails::{DropDownChoice, RadioChoice, choice_texts, lens};
 ///
 /// #[derive(Clone)]

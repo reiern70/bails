@@ -160,7 +160,7 @@ where
 /// Groups shown by their texts (#264): a function gives the key of each choice's group, a [`ChoiceKey`], and
 /// [`TextChoices`] its text.
 ///
-/// ```
+/// ```standalone_crate
 /// use antilia_widgets::TextGroups;
 ///
 /// bails::choice_texts! {
