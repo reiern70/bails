@@ -92,7 +92,8 @@ pub async fn read_schema(pool: &PgPool, options: &ReadOptions) -> Result<Databas
     let rows: Vec<(i64, String, String, String, Option<String>)> = sqlx::query_as(&format!(
         "select c.oid::int8, n.nspname::text, c.relname::text, c.relkind::text, obj_description(c.oid, 'pg_class') \
          from pg_class c join pg_namespace n on n.oid = c.relnamespace \
-         where c.relkind in ('r', 'p', 'v', 'm', 'f') and not c.relispartition and n.nspname = any($1) and {} \
+         where c.relkind in ('r', 'p', 'v', 'm', 'f') and not c.relispartition and n.nspname = any($1) \
+         and c.relname <> '_sqlx_migrations' and {} \
          order by n.nspname, c.relname",
         not_of_an_extension("pg_class", "c.oid")
     ))

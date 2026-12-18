@@ -13,7 +13,9 @@
 //!
 //! `BENCH_ADDR` is the address (`127.0.0.1:8081`), `BENCH_STORE` the state store: `memory` (the default),
 //! `memory-sharded` (64 memory stores, a session's pages in the one its id picks, to measure what the memory store's one
-//! lock costs, #821), `sealed` (signed), `sealed-encrypted`, or `file`, which writes each version of the state into a
+//! lock costs, #821), `sealed` (signed), `sealed-encrypted`, `redis` (the states and the sessions in the Redis at
+//! `BENCH_REDIS`, so several servers share them), `sealed-redis` (the state signed in the page and the session in the
+//! cookie, with the spent renders alone in that Redis), or `file`, which writes each version of the state into a
 //! file of its own under `BENCH_FILE_DIR`, as Wicket's `DiskPageStore` writes its pages. `BENCH_MODE` is the
 //! application's mode: `production` (the default) or `development`.
 //!
@@ -36,9 +38,10 @@ use axum::routing::{get, post};
 use bails::lifecycle::{ComponentInfo, ComponentListener, ComponentTag};
 use bails::{
     App, Component, ComponentExt, Constant, Container, DataPage, Label, Link, ListView, Loaded, MemoryStore, Mode,
-    PageContext, Result, SealedStore, SealingKey, template,
+    PageContext, Result, SealedSessionStore, SealedStore, SealingKey, template,
 };
 use bails_axum::RouterExt;
+use bails_redis::RedisStore;
 use serde::{Deserialize, Serialize};
 
 use store::{Counting, FileStore, Stats};
@@ -186,6 +189,13 @@ fn env(name: &str, default: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| default.to_owned())
 }
 
+/// The Redis at `BENCH_REDIS`, which the servers share.
+async fn connect_redis() -> RedisStore {
+    RedisStore::connect(env("BENCH_REDIS", "redis://127.0.0.1:6379"))
+        .await
+        .expect("Redis answers")
+}
+
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
     let rows: u32 = env("ROWS", "2000").parse().expect("ROWS is a number");
@@ -203,12 +213,24 @@ async fn main() -> std::io::Result<()> {
         .extension(Customers(Arc::new(customers(rows))))
         // The sealed token of a page that was clicked often grows past the default; the memory store has room anyway.
         .state_limit(1024 * 1024)
+        // The same on every server, as several of them behind one load balancer need.
+        .secret([7; 32])
         .state_ttl(Duration::from_secs(30 * 60));
     let builder = match store_name.as_str() {
         "memory" => builder.store(Counting::new(MemoryStore::new(), Arc::clone(&stats))),
         "memory-sharded" => builder.store(Counting::new(store::Sharded::new(64), Arc::clone(&stats))),
         "sealed" => builder.store(Counting::new(SealedStore::signed(key()), Arc::clone(&stats))),
         "sealed-encrypted" => builder.store(Counting::new(SealedStore::encrypted(key()), Arc::clone(&stats))),
+        "redis" => {
+            let redis = connect_redis().await;
+            builder
+                .session_store(redis.sessions())
+                .store(Counting::new(redis, Arc::clone(&stats)))
+        }
+        "sealed-redis" => builder
+            .session_store(SealedSessionStore::signed(key()))
+            .spent_set(connect_redis().await.spent_set())
+            .store(Counting::new(SealedStore::signed(key()), Arc::clone(&stats))),
         "file" => {
             let dir = env("BENCH_FILE_DIR", "target/bench-file-store");
             builder.store(Counting::new(
