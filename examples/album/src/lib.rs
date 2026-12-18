@@ -28,6 +28,7 @@ use antilia_widgets::upload::{DiskStore, FileType, Upload, UploadField, Uploads,
 use antilia_widgets::{Theme, WidgetTextsExt, WidgetsExt};
 use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
+use bails::form::FormTextsExt;
 use bails::{
     App, AppBuilder, Args, Button, Child, Children, Component, ComponentExt, Container, EventContext, FeedbackPanel,
     Form, Head, Label, Link, ListView, Markup, Mode, Page, PageContext, RenderContext, Result, TextField, Texts,
@@ -314,6 +315,7 @@ impl<C: Children<Album>> Component<Album> for Body<C> {
 /// French and German.
 pub fn texts() -> Texts {
     Texts::builder()
+        .form_texts(&["en", "es", "fr", "de"])
         .widget_texts(&["en", "es", "fr", "de"])
         .site_bar_texts(&["en", "es", "fr", "de"])
         .add("en", include_str!("../texts/en.ftl"))

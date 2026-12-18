@@ -20,6 +20,7 @@ use antilia_widgets::theme_editor::{EditedTheme, ThemeEditor, draft_theme};
 use antilia_widgets::{Dropdown, Tabs, WidgetTextsExt, WidgetsExt};
 use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
+use bails::form::FormTextsExt;
 use bails::{
     App, AppBuilder, Child, Children, Component, ComponentExt, ComponentPath, Container, Form, Head, Link, Markup,
     Mode, Page, PageContext, RenderContext, Result, TextField, Texts, WithChildren, lens, template,
@@ -164,6 +165,7 @@ pub fn texts() -> Texts {
         .add_template("preview", "es", include_str!("../texts/es/preview.ftl"))
         .add_template("preview", "fr", include_str!("../texts/fr/preview.ftl"))
         .add_template("preview", "de", include_str!("../texts/de/preview.ftl"))
+        .form_texts(&["en", "es", "fr", "de"])
         .widget_texts(&["en", "es", "fr", "de"])
         .default_language("en")
         .build()

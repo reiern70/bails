@@ -33,7 +33,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use antilia_widgets::{Notifications, NotifyExt, WidgetTextsExt, WidgetsExt};
 use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
-use bails::form::{Length, Level};
+use bails::form::{FormTextsExt, Length, Level};
 use bails::push::{Audience, Push, Topic};
 use bails::{
     App, AppBuilder, Args, Button, Child, Children, Component, ComponentExt, Container, DataPage, EventContext,
@@ -445,6 +445,7 @@ pub fn texts() -> Texts {
         .add_template("page", "es", include_str!("../texts/es/page.ftl"))
         .add_template("page", "fr", include_str!("../texts/fr/page.ftl"))
         .add_template("page", "de", include_str!("../texts/de/page.ftl"))
+        .form_texts(&["en", "es", "fr", "de"])
         .widget_texts(&["en", "es", "fr", "de"])
         .default_language("en")
         .build()

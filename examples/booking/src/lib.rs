@@ -33,7 +33,7 @@ use antilia_widgets::{
 };
 use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
-use bails::form::ValidationError;
+use bails::form::{FormTextsExt, ValidationError};
 use bails::{
     App, AppBuilder, Args, BoxFuture, Button, Child, Children, Component, ComponentExt, EventContext, FeedbackPanel,
     Form, Head, Label, Markup, Mode, Page, PageContext, RenderContext, Result, Texts, WithChildren, current, lens,
@@ -474,6 +474,7 @@ pub fn texts() -> Texts {
         .add_template("page", "es", include_str!("../texts/es/page.ftl"))
         .add_template("page", "fr", include_str!("../texts/fr/page.ftl"))
         .add_template("page", "de", include_str!("../texts/de/page.ftl"))
+        .form_texts(&["en", "es", "fr", "de"])
         .widget_texts(&["en", "es", "fr", "de"])
         .default_language("en")
         .build()

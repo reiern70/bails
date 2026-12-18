@@ -1,0 +1,30 @@
+### The messages of Bails' built-in validators and converters in French, which an application adds to its own with
+### `Texts::builder().form_texts(&["fr"])`. { $label } is the field's label, and the bounds, { $min } and
+### { $max }, are numbers of characters in the lengths' messages.
+
+required = « { $label } » est obligatoire.
+not-a-number = « { $label } » doit être un nombre.
+not-an-integer = « { $label } » doit être un nombre entier.
+not-a-date = « { $label } » doit être une date, comme 2026-12-31.
+not-a-time = « { $label } » doit être une heure, comme 14:30.
+not-a-date-time = « { $label } » doit être une date et une heure, comme 2026-12-31T14:30.
+not-a-uuid = « { $label } » doit être un UUID, comme 67e55044-10b1-426f-9247-bb680e5fe0c8.
+not-json = « { $label } » doit être du JSON, et cesse de l’être à la ligne { $line }, colonne { $column }.
+not-a-choice = « { $label } » doit être l’un des choix proposés.
+too-short = « { $label } » doit comporter au moins { $min } { $min ->
+    [one] caractère
+   *[other] caractères
+}.
+too-long = « { $label } » doit comporter au plus { $max } { $max ->
+    [one] caractère
+   *[other] caractères
+}.
+length-out-of-range = « { $label } » doit comporter entre { $min } et { $max } caractères.
+too-small = « { $label } » doit être au moins { $min }.
+too-large = « { $label } » doit être au plus { $max }.
+out-of-range = « { $label } » doit être entre { $min } et { $max }.
+no-match = « { $label } » n’a pas la forme attendue.
+not-an-email = « { $label } » doit être une adresse e-mail, comme name@example.com.
+not-a-url = « { $label } » doit être une adresse web, comme https://example.com.
+not-equal = « { $label } » doit être identique à « { $other } ».
+input-not-kept = Le formulaire contenait trop de données pour conserver « { $label } » : saisissez ce champ à nouveau.

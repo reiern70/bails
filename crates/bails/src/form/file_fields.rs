@@ -30,8 +30,8 @@ pub fn file_text_languages() -> impl Iterator<Item = &'static str> {
 pub trait FileTextsExt {
     /// Adds the file fields' messages in each of `languages` that they are written in ([`file_text_languages`]), as
     /// `["es"]`, to the application's texts in that language. In English they are Bails' default messages too, which a
-    /// field shows when the application's texts have none; the application words them its own way in its own
-    /// bundles, added after these.
+    /// field shows when the application's texts have none. A key the application writes itself wins. Those of
+    /// [`form_texts`](super::FormTextsExt::form_texts) include them.
     fn file_texts(self, languages: &[&str]) -> Self;
 }
 
@@ -39,7 +39,7 @@ impl FileTextsExt for TextsBuilder {
     fn file_texts(mut self, languages: &[&str]) -> Self {
         for (language, ftl) in TEXTS {
             if languages.contains(language) {
-                self = self.add(language, *ftl);
+                self = self.add_built_in(language, ftl);
             }
         }
         self
