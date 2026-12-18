@@ -27,12 +27,14 @@
 
 use std::fmt::Display;
 use std::future::ready;
+use std::marker::PhantomData;
 
 use bails::asset::Asset;
 use bails::form::{Convert, Field, FormPart, ValidationError, Validator};
 use bails::markup::{Element, ElementKind};
 use bails::{
-    BoxFuture, Component, Error, ErrorKind, Head, HtmlWriter, Lens, Markup, PageContext, RenderContext, Result,
+    Binding, BoxFuture, Component, Error, ErrorKind, Head, HtmlWriter, Markup, PageContext, Place, RenderContext,
+    Result,
 };
 use chrono::{NaiveTime, Timelike};
 
@@ -114,7 +116,7 @@ fn checked(bound: impl Display, name: &str) -> NaiveTime {
 /// # fn of<C: bails::Component<Shop>>(_: C) {}
 /// # of(opens);
 /// ```
-pub struct TimeField<L, T> {
+pub struct TimeField<L, T, K = Place> {
     lens: L,
     required: bool,
     validators: Vec<Box<dyn Validator<T>>>,
@@ -122,13 +124,15 @@ pub struct TimeField<L, T> {
     max: Option<NaiveTime>,
     step: u32,
     hour12: Option<bool>,
+    _kind: PhantomData<fn() -> K>,
 }
 
-impl<L, T> TimeField<L, T> {
+impl<L, T, K> TimeField<L, T, K> {
     /// A time field of the place `lens` points at.
     pub fn new(lens: L) -> Self {
         Self {
             lens,
+            _kind: PhantomData,
             required: false,
             validators: Vec::new(),
             min: None,
@@ -184,9 +188,9 @@ impl<L, T> TimeField<L, T> {
     }
 }
 
-impl<S, L, T> Component<S> for TimeField<L, T>
+impl<S, L, T, K> Component<S> for TimeField<L, T, K>
 where
-    L: Lens<S, Target = T>,
+    L: Binding<S, K, Value = T>,
     T: Convert + Send + Sync,
 {
     fn deaf() -> bool {
@@ -223,7 +227,7 @@ where
         };
         let value = match cx.input() {
             Some(input) => input.first().cloned().unwrap_or_default(),
-            None => self.lens.get(state).map(T::to_input).unwrap_or_default(),
+            None => self.lens.read(state, T::to_input).unwrap_or_default(),
         };
         let look = Look::around(cx);
         let id = cx
@@ -303,9 +307,9 @@ where
     }
 }
 
-impl<S, L, T> Field<S> for TimeField<L, T>
+impl<S, L, T, K> Field<S> for TimeField<L, T, K>
 where
-    L: Lens<S, Target = T>,
+    L: Binding<S, K, Value = T>,
     T: Convert + Send + Sync,
 {
     fn update<'a>(
@@ -328,12 +332,12 @@ fn written(time: NaiveTime) -> String {
     bails::current::locale().map_or_else(|| iso(time), |locale| time.to_text(&locale))
 }
 
-impl<L, T> TimeField<L, T> {
+impl<L, T, K> TimeField<L, T, K> {
     /// Reads the first of `input` strictly, converts it, checks it is in the range and the validators take it, and
     /// writes it into `state`.
     fn take<S>(&self, input: &[String], state: &mut S) -> std::result::Result<(), ValidationError>
     where
-        L: Lens<S, Target = T>,
+        L: Binding<S, K, Value = T>,
         T: Convert,
     {
         let text = input.first().map_or("", |sent| sent.trim());
@@ -341,7 +345,7 @@ impl<L, T> TimeField<L, T> {
             if self.required {
                 return Err(input::required());
             }
-            self.lens.set(state, T::empty().ok_or_else(input::required)?);
+            self.lens.write(state, T::empty().ok_or_else(input::required)?);
             return Ok(());
         }
         if text.len() > MAX_INPUT {
@@ -358,7 +362,7 @@ impl<L, T> TimeField<L, T> {
         for validator in &self.validators {
             validator.validate(&value)?;
         }
-        self.lens.set(state, value);
+        self.lens.write(state, value);
         Ok(())
     }
 }

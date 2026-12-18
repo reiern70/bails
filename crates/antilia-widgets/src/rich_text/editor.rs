@@ -5,14 +5,16 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::marker::PhantomData;
 use std::sync::Arc;
 
 use bails::form::{Field, FormPart, ValidationError};
 use bails::markup::ElementKind;
 use bails::multipart::{Files, Multipart, MultipartLimits};
 use bails::{
-    Answer, Arg, Args, BoxFuture, Component, Error, ErrorKind, Event, EventContext, Head, HtmlWriter, Lens, Markup,
-    Mode, PageContext, Params, RenderContext, ResourceBody, ResourceContext, Result, TrustedHtml, UploadedFile,
+    Answer, Arg, Args, Binding, BoxFuture, Component, Error, ErrorKind, Event, EventContext, Head, HtmlWriter, Lens,
+    Markup, Mode, PageContext, Params, Place, RenderContext, ResourceBody, ResourceContext, Result, TrustedHtml,
+    UploadedFile,
 };
 use http::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
@@ -847,7 +849,7 @@ type Proofreader<S> = Arc<dyn Fn(&S) -> Option<Arc<dyn RichTextProofreader>> + S
 ///     .label("article-body");
 /// # let _ = editor;
 /// ```
-pub struct RichTextEditor<S, T, V> {
+pub struct RichTextEditor<S, T, V, K = Place> {
     text: T,
     state: V,
     options: Options<S>,
@@ -869,11 +871,12 @@ pub struct RichTextEditor<S, T, V> {
     upload_limit: u64,
     proofreader: Option<Proofreader<S>>,
     suggesters: Vec<RichTextSuggester>,
+    _kind: PhantomData<fn() -> K>,
 }
 
-impl<S, T, V> RichTextEditor<S, T, V>
+impl<S, T, V, K> RichTextEditor<S, T, V, K>
 where
-    T: Lens<S, Target = String>,
+    T: Binding<S, K, Value = String>,
     V: Lens<S, Target = RichTextState>,
 {
     /// An editor of the HTML where `text` reaches, its state where `state` does, with the default options.
@@ -906,11 +909,12 @@ where
             upload_limit: RichTextUploadOptions::default().most(),
             proofreader: None,
             suggesters: Vec::new(),
+            _kind: PhantomData,
         }
     }
 }
 
-impl<S, T, V> RichTextEditor<S, T, V> {
+impl<S, T, V, K> RichTextEditor<S, T, V, K> {
     /// The same editor, with `options`.
     pub fn options(mut self, options: RichTextEditorOptions) -> Self {
         self.upload_limit = options.uploads.most();
@@ -1172,9 +1176,9 @@ enum Taken {
     Refused(CleaningReport),
 }
 
-impl<S, T, V> RichTextEditor<S, T, V>
+impl<S, T, V, K> RichTextEditor<S, T, V, K>
 where
-    T: Lens<S, Target = String>,
+    T: Binding<S, K, Value = String>,
     V: Lens<S, Target = RichTextState>,
 {
     /// Cleans `text`, HTML or Markdown, and puts it, as the cleaning says, into the page state, and what the cleaning
@@ -1203,7 +1207,7 @@ where
             RichTextCleaning::Reject => Taken::Refused(report.clone()),
         };
         if !matches!(taken, Taken::Refused(_)) {
-            self.text.set(state, clean);
+            self.text.write(state, clean);
         }
         let silent = options.cleaning == RichTextCleaning::Silent;
         if !silent && !report.is_empty() {
@@ -1232,7 +1236,7 @@ where
                 let before = self
                     .files
                     .as_ref()
-                    .map(|_| Addresses::of(&self.text.get(state).cloned().unwrap_or_default(), options.format));
+                    .map(|_| self.addresses(&options, state).unwrap_or_default());
                 taken = self.clean_into(&options, &text, state);
                 if let Some(before) = before
                     && !matches!(taken, Taken::Refused(_))
@@ -1273,12 +1277,16 @@ where
         Ok(())
     }
 
+    /// The addresses in the text, if there is one.
+    fn addresses(&self, options: &RichTextEditorOptions, state: &S) -> Option<Addresses> {
+        self.text.read(state, |text| Addresses::of(text, options.format))
+    }
+
     /// Takes in what a change of the text took out of it and put back: deletes at once what goes at once.
     fn changed(&self, options: &RichTextEditorOptions, before: &Addresses, state: &mut S) {
-        let (Some(files), Some(text)) = (&self.files, self.text.get(state)) else {
+        let Some((files, after)) = self.files.as_ref().zip(self.addresses(options, state)) else {
             return;
         };
-        let after = Addresses::of(text, options.format);
         let Some(editor) = self.state.get_mut(state) else {
             return;
         };
@@ -1522,9 +1530,9 @@ pub(super) fn size_text(bytes: u64) -> String {
     }
 }
 
-impl<S, T, V> RichTextEditor<S, T, V>
+impl<S, T, V, K> RichTextEditor<S, T, V, K>
 where
-    T: Lens<S, Target = String>,
+    T: Binding<S, K, Value = String>,
     V: Lens<S, Target = RichTextState>,
 {
     /// The store of the images the user uploads into now, the editor writable with the feature image.
@@ -2529,10 +2537,10 @@ fn bar(
     Ok(())
 }
 
-impl<S, T, V> Component<S> for RichTextEditor<S, T, V>
+impl<S, T, V, K> Component<S> for RichTextEditor<S, T, V, K>
 where
     S: Send + Sync,
-    T: Lens<S, Target = String>,
+    T: Binding<S, K, Value = String>,
     V: Lens<S, Target = RichTextState>,
 {
     fn deaf() -> bool {
@@ -2559,7 +2567,7 @@ where
         let enabled = cx.is_enabled();
         let text = match cx.input() {
             Some(input) => input.first().cloned().unwrap_or_default(),
-            None => self.text.get(state).cloned().unwrap_or_default(),
+            None => self.text.read(state, Clone::clone).unwrap_or_default(),
         };
         let name = cx.field_name();
         let count = if options.count || options.limit.is_some() {
@@ -2967,10 +2975,10 @@ where
     }
 }
 
-impl<S, T, V> Field<S> for RichTextEditor<S, T, V>
+impl<S, T, V, K> Field<S> for RichTextEditor<S, T, V, K>
 where
     S: Send + Sync,
-    T: Lens<S, Target = String>,
+    T: Binding<S, K, Value = String>,
     V: Lens<S, Target = RichTextState>,
 {
     fn update<'a>(
@@ -2985,7 +2993,7 @@ where
             let before = self
                 .files
                 .as_ref()
-                .map(|_| Addresses::of(&self.text.get(state).cloned().unwrap_or_default(), options.format));
+                .map(|_| self.addresses(&options, state).unwrap_or_default());
             match self.clean_into(&options, html, state) {
                 Taken::Refused(report) => Err(ValidationError::new(REJECTED_TEXT).with("names", report.to_string())),
                 _ => {
@@ -3024,7 +3032,7 @@ fn checked_language(language: &str) -> Result<&str> {
     }
 }
 
-impl<S, T, V> fmt::Debug for RichTextEditor<S, T, V> {
+impl<S, T, V, K> fmt::Debug for RichTextEditor<S, T, V, K> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RichTextEditor")
             .field("max_length", &self.max_length)

@@ -1,6 +1,6 @@
 //! The palette of Advanced Widgets (#403), rendered on the server (#229): a form field that chooses several values out
 //! of many, the available ones in a list on the left, the chosen ones in a list on the right and buttons between them,
-//! over a `<select multiple>` the form sends. Its value is a `Vec<T>` a [`Lens`] points at, in the order of the
+//! over a `<select multiple>` the form sends. Its value is the `Vec<T>` of a [`Binding`], in the order of the
 //! choices, or, while [the order matters](Palette::ordered), in the order the user gave them. Its choices come from a
 //! [`Model`], each shown by a [`ChoiceRenderer`], as a [`MultiDropdown`](crate::MultiDropdown)'s.
 //!
@@ -35,12 +35,14 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::future::ready;
+use std::marker::PhantomData;
 
 use bails::asset::Asset;
 use bails::form::{ChoiceRenderer, DisplayChoices, Field, FormPart, ValidationError};
 use bails::markup::{Element, ElementKind};
 use bails::{
-    BoxFuture, Component, Error, ErrorKind, Head, HtmlWriter, Lens, Markup, Model, PageContext, RenderContext, Result,
+    Binding, BoxFuture, Component, Error, ErrorKind, Head, HtmlWriter, Markup, Model, PageContext, Place,
+    RenderContext, Result,
 };
 use serde::{Deserialize, Serialize};
 
@@ -256,7 +258,7 @@ where
 /// # fn of<C: bails::Component<Report>>(_: C) {}
 /// # of(columns);
 /// ```
-pub struct Palette<L, M, R = DisplayChoices, D = NoneDisabled> {
+pub struct Palette<L, M, R = DisplayChoices, D = NoneDisabled, K = Place> {
     lens: L,
     choices: M,
     renderer: R,
@@ -266,14 +268,16 @@ pub struct Palette<L, M, R = DisplayChoices, D = NoneDisabled> {
     required: bool,
     matcher: Option<PaletteMatcher>,
     configure: Configure<PaletteOptions>,
+    _kind: PhantomData<fn() -> K>,
 }
 
-impl<L, M> Palette<L, M> {
+impl<L, M, K> Palette<L, M, DisplayChoices, NoneDisabled, K> {
     /// A palette of the choices of the place `lens` points at, among the choices `choices` gives, each shown as it
     /// displays.
     pub fn new(lens: L, choices: M) -> Self {
         Self {
             lens,
+            _kind: PhantomData,
             choices,
             renderer: DisplayChoices,
             disabled: NoneDisabled,
@@ -286,11 +290,12 @@ impl<L, M> Palette<L, M> {
     }
 }
 
-impl<L, M, R, D> Palette<L, M, R, D> {
+impl<L, M, R, D, K> Palette<L, M, R, D, K> {
     /// The same palette, its choices shown by `renderer`: their options' values and labels.
-    pub fn renderer<R2>(self, renderer: R2) -> Palette<L, M, R2, D> {
+    pub fn renderer<R2>(self, renderer: R2) -> Palette<L, M, R2, D, K> {
         Palette {
             lens: self.lens,
+            _kind: PhantomData,
             choices: self.choices,
             renderer,
             disabled: self.disabled,
@@ -303,9 +308,10 @@ impl<L, M, R, D> Palette<L, M, R, D> {
     }
 
     /// The same palette, the choices `disabled` says disabled.
-    pub fn disabled_choices<D2>(self, disabled: D2) -> Palette<L, M, R, D2> {
+    pub fn disabled_choices<D2>(self, disabled: D2) -> Palette<L, M, R, D2, K> {
         Palette {
             lens: self.lens,
+            _kind: PhantomData,
             choices: self.choices,
             renderer: self.renderer,
             disabled,
@@ -364,9 +370,9 @@ struct Entry {
     disabled: bool,
 }
 
-impl<S, L, M, R, D, T> Component<S> for Palette<L, M, R, D>
+impl<S, L, M, R, D, T, K> Component<S> for Palette<L, M, R, D, K>
 where
-    L: Lens<S, Target = Vec<T>>,
+    L: Binding<S, K, Value = Vec<T>>,
     M: Model<S, Value = Vec<T>>,
     R: ChoiceRenderer<T>,
     D: DisabledChoices<T>,
@@ -405,8 +411,9 @@ where
             Some(input) => input.to_vec(),
             None => self
                 .lens
-                .get(state)
-                .map(|chosen| chosen.iter().map(|value| self.renderer.value(value)).collect())
+                .read(state, |chosen| {
+                    chosen.iter().map(|value| self.renderer.value(value)).collect()
+                })
                 .unwrap_or_default(),
         };
         // The chosen ones in the order of the value while the order matters, else in that of the choices.
@@ -708,9 +715,9 @@ impl Drawn<'_> {
     }
 }
 
-impl<S, L, M, R, D, T> Field<S> for Palette<L, M, R, D>
+impl<S, L, M, R, D, T, K> Field<S> for Palette<L, M, R, D, K>
 where
-    L: Lens<S, Target = Vec<T>>,
+    L: Binding<S, K, Value = Vec<T>>,
     M: Model<S, Value = Vec<T>>,
     R: ChoiceRenderer<T>,
     D: DisabledChoices<T>,
@@ -725,13 +732,13 @@ where
     }
 }
 
-impl<L, M, R, D> Palette<L, M, R, D> {
+impl<L, M, R, D, K> Palette<L, M, R, D, K> {
     /// Writes the choices whose options' values `input` holds into `state`: in the order sent while the order matters,
     /// else in that of the choices. The disabled ones chosen before stay chosen, as the browser sends no disabled
     /// option; one not chosen before is refused, as one that is not a choice.
     fn choose<S, T>(&self, input: &[String], state: &mut S) -> std::result::Result<(), ValidationError>
     where
-        L: Lens<S, Target = Vec<T>>,
+        L: Binding<S, K, Value = Vec<T>>,
         M: Model<S, Value = Vec<T>>,
         R: ChoiceRenderer<T>,
         D: DisabledChoices<T>,
@@ -742,8 +749,7 @@ impl<L, M, R, D> Palette<L, M, R, D> {
         let disabled: Vec<bool> = choices.iter().map(|choice| self.disabled.is_disabled(choice)).collect();
         let before: Vec<usize> = self
             .lens
-            .get(state)
-            .map(|chosen| {
+            .read(state, |chosen| {
                 chosen
                     .iter()
                     .filter_map(|value| index.get(self.renderer.value(value).as_str()).copied())
@@ -782,7 +788,7 @@ impl<L, M, R, D> Palette<L, M, R, D> {
         }
         let mut choices: Vec<Option<T>> = choices.into_iter().map(Some).collect();
         let chosen = order.into_iter().filter_map(|at| choices[at].take()).collect();
-        self.lens.set(state, chosen);
+        self.lens.write(state, chosen);
         Ok(())
     }
 }

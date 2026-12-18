@@ -3,12 +3,15 @@
 //! how much of a form's files went.
 
 use std::future::ready;
+use std::marker::PhantomData;
 
 use super::fields::{control_name, expect_element, mark};
 use super::uploaded::{FileLimits, human_size, keys};
 use super::{Field, FileType, FormPart, UploadedFile, ValidationError, Validator};
 use crate::ajax::UPLOAD_PROGRESS_ATTRIBUTE;
-use crate::{BoxFuture, Component, Error, ErrorKind, Lens, Markup, PageContext, RenderContext, Result, TextsBuilder};
+use crate::{
+    Binding, BoxFuture, Component, Error, ErrorKind, Markup, PageContext, Place, RenderContext, Result, TextsBuilder,
+};
 
 /// What separates a file field's name from its grant in the name of its control: `photo~<grant>`.
 pub(crate) const GRANT_SEPARATOR: char = '~';
@@ -190,17 +193,19 @@ impl FileInput {
 /// # fn of<C: bails::Component<Profile>>(_: C) {}
 /// # of(photo);
 /// ```
-pub struct FileField<L> {
+pub struct FileField<L, K = Place> {
     lens: L,
     input: FileInput,
     validators: Vec<Box<dyn Validator<UploadedFile>>>,
+    _kind: PhantomData<fn() -> K>,
 }
 
-impl<L> FileField<L> {
+impl<L, K> FileField<L, K> {
     /// A file field of the `Option<UploadedFile>` `lens` points at.
     pub fn new(lens: L) -> Self {
         Self {
             lens,
+            _kind: PhantomData,
             input: FileInput::new(Some(1)),
             validators: Vec::new(),
         }
@@ -233,9 +238,9 @@ impl<L> FileField<L> {
     }
 }
 
-impl<S, L> Component<S> for FileField<L>
+impl<S, L, K> Component<S> for FileField<L, K>
 where
-    L: Lens<S, Target = Option<UploadedFile>>,
+    L: Binding<S, K, Value = Option<UploadedFile>>,
 {
     fn deaf() -> bool {
         true
@@ -254,9 +259,9 @@ where
     }
 }
 
-impl<S, L> Field<S> for FileField<L>
+impl<S, L, K> Field<S> for FileField<L, K>
 where
-    L: Lens<S, Target = Option<UploadedFile>>,
+    L: Binding<S, K, Value = Option<UploadedFile>>,
 {
     fn takes_files(&self) -> bool {
         true
@@ -275,7 +280,7 @@ where
                     validator.validate(file)?;
                 }
             }
-            self.lens.set(state, file);
+            self.lens.write(state, file);
             Ok(())
         });
         Box::pin(ready(result))
@@ -306,17 +311,19 @@ where
 /// # fn of<C: bails::Component<Claim>>(_: C) {}
 /// # of(attachments);
 /// ```
-pub struct FilesField<L> {
+pub struct FilesField<L, K = Place> {
     lens: L,
     input: FileInput,
     validators: Vec<Box<dyn Validator<[UploadedFile]>>>,
+    _kind: PhantomData<fn() -> K>,
 }
 
-impl<L> FilesField<L> {
+impl<L, K> FilesField<L, K> {
     /// A field of the `Vec<UploadedFile>` `lens` points at.
     pub fn new(lens: L) -> Self {
         Self {
             lens,
+            _kind: PhantomData,
             input: FileInput::new(None),
             validators: Vec::new(),
         }
@@ -360,9 +367,9 @@ impl<L> FilesField<L> {
     }
 }
 
-impl<S, L> Component<S> for FilesField<L>
+impl<S, L, K> Component<S> for FilesField<L, K>
 where
-    L: Lens<S, Target = Vec<UploadedFile>>,
+    L: Binding<S, K, Value = Vec<UploadedFile>>,
 {
     fn deaf() -> bool {
         true
@@ -381,9 +388,9 @@ where
     }
 }
 
-impl<S, L> Field<S> for FilesField<L>
+impl<S, L, K> Field<S> for FilesField<L, K>
 where
-    L: Lens<S, Target = Vec<UploadedFile>>,
+    L: Binding<S, K, Value = Vec<UploadedFile>>,
 {
     fn takes_files(&self) -> bool {
         true
@@ -401,14 +408,14 @@ where
                     validator.validate(&files)?;
                 }
             }
-            self.lens.set(state, files);
+            self.lens.write(state, files);
             Ok(())
         });
         Box::pin(ready(result))
     }
 }
 
-impl<L> FileControl for FileField<L> {
+impl<L, K> FileControl for FileField<L, K> {
     fn takes_several(&self) -> bool {
         false
     }
@@ -430,7 +437,7 @@ impl<L> FileControl for FileField<L> {
     }
 }
 
-impl<L> FileControl for FilesField<L> {
+impl<L, K> FileControl for FilesField<L, K> {
     fn takes_several(&self) -> bool {
         true
     }

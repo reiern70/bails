@@ -7,7 +7,8 @@ use std::marker::PhantomData;
 
 use super::{Parts, part, text};
 use crate::{
-    Child, Component, Constant, EventContext, Label, Lens, Link, Markup, Model, RenderContext, Result, TextField,
+    Binding, Child, Component, Constant, EventContext, Label, Link, Markup, Model, Place, RenderContext, Result,
+    TextField,
     form::{Convert, FormPart},
 };
 
@@ -418,12 +419,12 @@ impl<S, R> Column<S, R> for PanelColumn<S, R> {
 /// # fn of<C: bails::Component<Shown>>(_: C) {}
 /// # of(name);
 /// ```
-pub struct TextFilter<L, T> {
-    field: TextField<L, T>,
+pub struct TextFilter<L, T, K = Place> {
+    field: TextField<L, T, K>,
     label: Option<Cow<'static, str>>,
 }
 
-impl<L, T> TextFilter<L, T> {
+impl<L, T, K> TextFilter<L, T, K> {
     /// A filter of the place `lens` points at.
     pub fn new(lens: L) -> Self {
         Self {
@@ -439,9 +440,9 @@ impl<L, T> TextFilter<L, T> {
     }
 }
 
-impl<S, L, T> Component<S> for TextFilter<L, T>
+impl<S, L, T, K> Component<S> for TextFilter<L, T, K>
 where
-    L: Lens<S, Target = T>,
+    L: Binding<S, K, Value = T>,
     T: Convert,
 {
     fn render(&self, _markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {

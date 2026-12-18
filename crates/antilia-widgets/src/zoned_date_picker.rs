@@ -21,9 +21,10 @@
 
 use std::fmt::Display;
 use std::future::ready;
+use std::marker::PhantomData;
 
 use bails::form::{Field, FormPart, ValidationError, Validator};
-use bails::{BoxFuture, Component, Error, ErrorKind, Head, Lens, Markup, PageContext, RenderContext, Result};
+use bails::{Binding, BoxFuture, Component, Error, ErrorKind, Head, Markup, PageContext, Place, RenderContext, Result};
 use chrono::{DateTime, LocalResult, NaiveDate, NaiveDateTime, TimeZone, Timelike, Utc};
 
 use crate::calendar::Moment;
@@ -113,7 +114,7 @@ fn no_date_time() -> ValidationError {
 /// # fn of<C: bails::Component<Meeting>>(_: C) {}
 /// # of(starts);
 /// ```
-pub struct ZonedDatePicker<L, T, F> {
+pub struct ZonedDatePicker<L, T, F, K = Place> {
     lens: L,
     zone: F,
     required: bool,
@@ -122,13 +123,15 @@ pub struct ZonedDatePicker<L, T, F> {
     min: Option<DateTime<Utc>>,
     max: Option<DateTime<Utc>>,
     earlier: bool,
+    _kind: PhantomData<fn() -> K>,
 }
 
-impl<L, T, F> ZonedDatePicker<L, T, F> {
+impl<L, T, F, K> ZonedDatePicker<L, T, F, K> {
     /// A zoned date picker of the place `lens` points at, on the clock of the zone `zone` gives of the state.
     pub fn new(lens: L, zone: F) -> Self {
         Self {
             lens,
+            _kind: PhantomData,
             zone,
             required: false,
             validators: Vec::new(),
@@ -192,9 +195,9 @@ impl<L, T, F> ZonedDatePicker<L, T, F> {
     }
 }
 
-impl<S, L, T, F, Z> Component<S> for ZonedDatePicker<L, T, F>
+impl<S, L, T, F, Z, K> Component<S> for ZonedDatePicker<L, T, F, K>
 where
-    L: Lens<S, Target = T>,
+    L: Binding<S, K, Value = T>,
     T: Instant + Send + Sync,
     F: Fn(&S) -> Z + Send + Sync,
     Z: TimeZone + Display,
@@ -233,8 +236,8 @@ where
         };
         date_picker::render_picker(markup, cx, &options, &picked, || {
             self.lens
-                .get(state)
-                .and_then(T::instant)
+                .read(state, T::instant)
+                .flatten()
                 .map(|instant| local_text(instant, &zone))
                 .unwrap_or_default()
         })
@@ -251,9 +254,9 @@ where
     }
 }
 
-impl<S, L, T, F, Z> Field<S> for ZonedDatePicker<L, T, F>
+impl<S, L, T, F, Z, K> Field<S> for ZonedDatePicker<L, T, F, K>
 where
-    L: Lens<S, Target = T>,
+    L: Binding<S, K, Value = T>,
     T: Instant + Send + Sync,
     F: Fn(&S) -> Z + Send + Sync,
     Z: TimeZone + Display,
@@ -268,12 +271,12 @@ where
     }
 }
 
-impl<L, T, F> ZonedDatePicker<L, T, F> {
+impl<L, T, F, K> ZonedDatePicker<L, T, F, K> {
     /// Reads the first of `input` strictly as a date and a time on the zone's clock, converts it to the moment, checks
     /// it is in the range and the validators take it, and writes it into `state`.
     fn take<S, Z>(&self, input: &[String], state: &mut S) -> std::result::Result<(), ValidationError>
     where
-        L: Lens<S, Target = T>,
+        L: Binding<S, K, Value = T>,
         T: Instant,
         F: Fn(&S) -> Z,
         Z: TimeZone + Display,
@@ -283,7 +286,7 @@ impl<L, T, F> ZonedDatePicker<L, T, F> {
             if self.required {
                 return Err(input::required());
             }
-            self.lens.set(state, T::empty().ok_or_else(input::required)?);
+            self.lens.write(state, T::empty().ok_or_else(input::required)?);
             return Ok(());
         }
         if text.len() > MAX_INPUT {
@@ -323,7 +326,7 @@ impl<L, T, F> ZonedDatePicker<L, T, F> {
         for validator in &self.validators {
             validator.validate(&value)?;
         }
-        self.lens.set(state, value);
+        self.lens.write(state, value);
         Ok(())
     }
 }
