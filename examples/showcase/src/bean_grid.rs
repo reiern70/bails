@@ -37,7 +37,7 @@ struct BeanName;
 pub const COLUMNS_KEY: &str = "bean-grid-users";
 
 /// The longest search, in characters; the server refuses a longer one.
-const MAX_SEARCH: usize = 60;
+pub(crate) const MAX_SEARCH: usize = 60;
 
 /// The action of the table's navigation that opens the form on a new user.
 const NEW_ACTION: &str = "new";
@@ -271,7 +271,7 @@ impl DataPage for BeanGridPage {
                             born: users_grid::born(share(0.9)),
                             address: users_grid::address(share(2.0)),
                             phones: users_grid::phones(share(2.4)),
-                            progress: users_grid::progress(share(1.2)),
+                            progress: users_grid::progress(share(1.3)),
                             actions: Column::new(fields!(User: id))
                                 .header("grid-actions")
                                 .fixed_width()
@@ -293,8 +293,8 @@ impl DataPage for BeanGridPage {
                             |page: &mut View, cx: &mut EventContext<'_>| page.create(cx),
                         ),
                     &options,
-                    options.kept.columns_under(COLUMNS_KEY),
-                ),
+                )
+                .keep_columns(options.kept.columns_under(COLUMNS_KEY)),
             })
             .with_markup_id()
             .append_attribute(

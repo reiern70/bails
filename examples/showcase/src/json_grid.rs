@@ -418,9 +418,9 @@ impl DataPage for JsonGridPage {
                 address: users_grid::address(share(2.0)),
                 phones: users_grid::phones(share(2.4)),
                 progress: if json {
-                    users_grid::progress_filled(share(1.2))
+                    users_grid::progress_filled(share(1.3))
                 } else {
-                    users_grid::progress(share(1.2))
+                    users_grid::progress(share(1.3))
                 },
                 home_phone: users_grid::home_phone(share(1.1)),
                 cell_phone: users_grid::cell_phone(share(1.1)),
@@ -443,7 +443,11 @@ impl DataPage for JsonGridPage {
         })
         .in_navigation()
         .search_look(search_look())
-        .table(move |table| users_grid::grid(table, &options, options.kept.columns()).pushed_rows(progress::TOPIC))
+        .table(move |table| {
+            users_grid::grid(table, &options)
+                .keep_columns(options.kept.columns())
+                .pushed_rows(progress::TOPIC)
+        })
         .actions_after("number")
         .row_action(JCARD_ACTION, DOWNLOAD, |_: &mut View, user: &User, cx| {
             users_grid::download_jcard("users", user.id, cx);

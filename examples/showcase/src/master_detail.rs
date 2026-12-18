@@ -188,7 +188,7 @@ impl MasterDetail {
     }
 }
 
-/// How the user resizes the columns of both tables, by the name `resize` of [`RESIZING`]: not, by default.
+/// How the user resizes the columns of both tables, by the name `resize` of [`RESIZING`].
 fn resizing(resize: &str) -> Option<Resizing> {
     match resize {
         "fit" => Some(Resizing::Fit),
@@ -224,11 +224,8 @@ impl DataPage for MasterDetailPage {
     type Data = Shown;
 
     async fn init(_params: (), cx: &PageContext<'_>) -> Result<MasterDetail> {
-        let mut users = TableState::default();
-        users.sort_by("first_name");
         Ok(MasterDetail {
             frame: Frame::of(cx),
-            users,
             resize: RESIZING[2].to_owned(),
             width: WIDTHS[0].to_owned(),
             layout: LAYOUTS[0].to_owned(),
@@ -276,11 +273,12 @@ impl DataPage for MasterDetailPage {
                 })
                 .navigation(Place::Top)
                 .body_height(Some(BODY_HEIGHT))
-                .resizable_columns(resizing(&page.resize)),
+                .resizable_columns(resizing(&page.resize))
+                .full_width(page.width == WIDTHS[0]),
                 users_title: Label::new(users_title),
                 users: AntiliaTable::new(InState(lens!(MasterDetail => users)), |page: &View| &page.data().users)
                     .columns(master_detail_view::tables::Users {
-                        number: Column::new(fields!(User: id)).header("grid-number"),
+                        number: Column::new(fields!(User: id)).header("grid-number").fixed_width(),
                         first_name: Column::new(fields!(User: first_name))
                             .header("grid-field-first-name")
                             .sortable("first_name"),
@@ -304,16 +302,12 @@ impl DataPage for MasterDetailPage {
                     )
                     .navigation(Place::Top)
                     .body_height(Some(BODY_HEIGHT))
-                    .resizable_columns(resizing(&page.resize)),
+                    .resizable_columns(resizing(&page.resize))
+                    .full_width(page.width == WIDTHS[0]),
             })
             .append_attribute(
                 "class",
                 |page: &View| Some(format!("master-detail--{}", page.layout)),
-                " ",
-            )
-            .append_attribute(
-                "class",
-                |page: &View| Some(format!("master-detail--{}", page.width)),
                 " ",
             )
             .with_markup_id(),

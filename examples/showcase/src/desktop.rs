@@ -2,23 +2,26 @@
 //! of notes and of lists of people, and what the server knows of them told below.
 
 use antilia_widgets::desktop::{DesktopAt, DesktopPane};
-use antilia_widgets::table::{self, AntiliaTable, Column, Reading, Selection, TableData, TableState};
+use antilia_widgets::table::{AntiliaTable, TableData, TableState};
 use antilia_widgets::{
     Button as WidgetButton, ButtonOptions, ButtonSize, Desktop, DesktopState, DesktopWindow, Dropdown, MultiDropdown,
-    NotifyExt, TaskbarSide, fields, font_awesome,
+    NotifyExt, TaskbarSide, font_awesome,
 };
 use bails::form::Level;
 use bails::{
     Args, Button, Component, ComponentExt, Container, DataPage, EventContext, Form, InState, Label, ListView, Loaded,
-    PageContext, Result, TextField, lens, template,
+    PageContext, Result, lens, template,
 };
 use serde::{Deserialize, Serialize};
 
+use crate::bean_grid::MAX_SEARCH;
 use crate::catalog::Demo;
 use crate::dropdown::{SIZES, SKILLS, countries, skill_name};
 use crate::frame::{Frame, Framed, demo, text, text_with};
+use crate::json_grid::{GridOptions, search_look};
 use crate::names;
-use crate::users::{self, User, Users};
+use crate::users::{self, User, UserRecords, UsersFooter};
+use crate::users_grid;
 
 #[template("desktop.html")]
 struct DesktopView;
@@ -32,6 +35,9 @@ const DROPDOWNS_WIDTH: u32 = 700;
 /// The people a list the launcher opens shows.
 const PEOPLE: usize = 8;
 
+/// The height of the bodies of the grids, in pixels.
+const BODY_HEIGHT: i32 = 260;
+
 /// The page's state.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Office {
@@ -39,12 +45,8 @@ pub struct Office {
     pub frame: Frame,
     /// The desktop's: its windows, its panes, its taskbar.
     pub desktop: DesktopState,
-    /// The filter of the JSON grid.
-    pub json_filter: String,
     /// The JSON grid's.
     pub json_users: TableState<String>,
-    /// The filter of the bean grid.
-    pub bean_filter: String,
     /// The bean grid's.
     pub bean_users: TableState<String>,
     /// The size chosen.
@@ -60,15 +62,28 @@ impl Default for Office {
         Self {
             frame: Frame::default(),
             desktop: DesktopState::default(),
-            json_filter: String::new(),
             json_users: TableState::default(),
-            bean_filter: String::new(),
             bean_users: TableState::default(),
             size: "M".into(),
             country: Some("DE".into()),
             skills: vec!["rust".into(), "bails".into()],
         }
     }
+}
+
+/// The settings of the grids of the windows: their bodies lower than the window, as wide as their columns, the window
+/// scrolling sideways.
+fn grid_options() -> GridOptions {
+    GridOptions {
+        height: BODY_HEIGHT,
+        full: false,
+        ..GridOptions::default()
+    }
+}
+
+/// The users' grid of the JSON grid and the Bean grid, in a window.
+fn windowed<C>(table: AntiliaTable<View, User, String, C>) -> AntiliaTable<View, User, String, C> {
+    users_grid::grid(table, &grid_options()).search_with(MAX_SEARCH, search_look())
 }
 
 /// The users the grids show.
@@ -208,10 +223,15 @@ impl DataPage for DesktopPage {
     }
 
     async fn load(office: &Office, cx: &PageContext<'_>) -> Result<Grids> {
-        let reading = || Reading::new().per_page(10).sortable(["first_name", "last_name"]);
+        let reading = grid_options().reading();
+        let records = UserRecords::shared();
         Ok(Grids {
-            json_users: reading().load(&Users, &office.json_users, cx).await?,
-            bean_users: reading().load(&Users, &office.bean_users, cx).await?,
+            json_users: reading
+                .load_with_footer(&records, &office.json_users, &UsersFooter, cx)
+                .await?,
+            bean_users: reading
+                .load_with_footer(&records, &office.bean_users, &UsersFooter, cx)
+                .await?,
         })
     }
 
@@ -299,50 +319,46 @@ impl DataPage for DesktopPage {
                 })
                 .with_children(desktop_view::Desktop {
                     json: Container::new(desktop_view::desktop::Json {
-                        filter: TextField::new(InState(lens!(Office => json_filter)))
-                            .max_length(60)
-                            .on_update("input", |page: &mut View, cx: &mut EventContext<'_>| {
-                                let filter = page.json_filter.trim().to_owned();
-                                page.json_users.set_filter(filter);
-                                table::reload(cx, "desktop:json:users");
+                        users: windowed(
+                            AntiliaTable::new(InState(lens!(Office => json_users)), |page: &View| {
+                                &page.data().json_users
+                            })
+                            .columns(desktop_view::desktop::json::Users {
+                                number: users_grid::number(0.0),
+                                id: users_grid::id(0.0),
+                                first_name: users_grid::first_name(0.0),
+                                last_name: users_grid::last_name(0.0),
+                                born: users_grid::born(0.0),
+                                address: users_grid::address(0.0),
+                                phones: users_grid::phones(0.0),
+                                progress: users_grid::progress_filled(0.0),
+                                home_phone: users_grid::home_phone(0.0),
+                                cell_phone: users_grid::cell_phone(0.0),
+                                city: users_grid::city(0.0),
+                                country: users_grid::country(0.0),
                             }),
-                        users: AntiliaTable::new(InState(lens!(Office => json_users)), |page: &View| {
-                            &page.data().json_users
-                        })
-                        .selection(Selection::Many)
-                        .columns(desktop_view::desktop::json::Users {
-                            first_name: Column::new(fields!(User: first_name))
-                                .header("first-name")
-                                .sortable("first_name"),
-                            last_name: Column::new(fields!(User: last_name))
-                                .header("last-name")
-                                .sortable("last_name"),
-                            city: Column::new(fields!(User: city)).header("city"),
-                            country: Column::new(fields!(User: country_name)).header("country"),
-                        }),
+                        ),
                     }),
                     bean: Container::new(desktop_view::desktop::Bean {
-                        filter: TextField::new(InState(lens!(Office => bean_filter)))
-                            .max_length(60)
-                            .on_update("input", |page: &mut View, cx: &mut EventContext<'_>| {
-                                let filter = page.bean_filter.trim().to_owned();
-                                page.bean_users.set_filter(filter);
-                                table::reload(cx, "desktop:bean:users");
+                        users: windowed(
+                            AntiliaTable::new(InState(lens!(Office => bean_users)), |page: &View| {
+                                &page.data().bean_users
+                            })
+                            .columns(desktop_view::desktop::bean::Users {
+                                number: users_grid::number(0.0),
+                                id: users_grid::id(0.0),
+                                first_name: users_grid::first_name(0.0),
+                                last_name: users_grid::last_name(0.0),
+                                born: users_grid::born(0.0),
+                                address: users_grid::address(0.0),
+                                phones: users_grid::phones(0.0),
+                                progress: users_grid::progress_filled(0.0),
+                                home_phone: users_grid::home_phone(0.0),
+                                cell_phone: users_grid::cell_phone(0.0),
+                                city: users_grid::city(0.0),
+                                country: users_grid::country(0.0),
                             }),
-                        users: AntiliaTable::new(InState(lens!(Office => bean_users)), |page: &View| {
-                            &page.data().bean_users
-                        })
-                        .selection(Selection::One)
-                        .columns(desktop_view::desktop::bean::Users {
-                            first_name: Column::new(fields!(User: first_name))
-                                .header("first-name")
-                                .sortable("first_name"),
-                            last_name: Column::new(fields!(User: last_name))
-                                .header("last-name")
-                                .sortable("last_name"),
-                            city: Column::new(fields!(User: city)).header("city"),
-                            country: Column::new(fields!(User: country_name)).header("country"),
-                        }),
+                        ),
                     }),
                     dropdowns: Form::new(desktop_view::desktop::Dropdowns {
                         size: Dropdown::new(InState(lens!(Office => size)), |_: &View| {

@@ -1177,6 +1177,7 @@ contacts-email = E-Mail
 contacts-phone = Telefon
 contacts-profession = Beruf
 contacts-country = Land
+contacts-city = Stadt
 contacts-born = Geboren
 contacts-card = Karte zeigen
 contacts-vcard = Als vCard speichern

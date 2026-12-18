@@ -111,6 +111,7 @@ impl<const LOOK: u8> DataPage for DeskPage<LOOK> {
         let products = Crud::new(PRODUCTS, InState(lens!(Desk => products)), |page: &View| {
             &page.data().products
         })
+        .table(|table| table.resizable_columns(None))
         .rows_per_page(PER_PAGE);
         let wizard = Wizard::new(InState(lens!(Desk => wizard)));
         let (products, wizard) = if matches!(LOOK, NONE | APP | AROUND) {

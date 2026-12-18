@@ -216,4 +216,12 @@ async fn a_search_shows_its_label_and_placeholder_and_searches_without_a_button(
         .assert_status(StatusCode::OK)
         .assert_contains("Showing 1 to 10 of 11")
         .assert_not_contains(">Person 3<");
+
+    let text = "people:search:search:text";
+    tester.fire_with(text, "input", &[("text", "Person 3")]).await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_updated("people")
+        .assert_contains("Showing 1 to 2 of 2")
+        .assert_not_contains(">Person 2<");
 }

@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use antilia_widgets::table::{self, AntiliaTable, Column, Reading, Selection, TableData, TableState};
+use antilia_widgets::table::{AntiliaTable, Column, Export, Place, Reading, Selection, TableData, TableState};
 use antilia_widgets::tabs::Design;
 use antilia_widgets::theme_editor::{EditedTheme, ThemeEditor, draft_theme};
 use antilia_widgets::{
@@ -11,13 +11,15 @@ use antilia_widgets::{
 };
 use bails::form::Level;
 use bails::{
-    Component, ComponentExt, ComponentPath, Container, DataPage, InState, Link, Loaded, PageContext, Result, TextField,
-    lens, template,
+    Component, ComponentExt, ComponentPath, Container, DataPage, InState, Link, Loaded, PageContext, Result, lens,
+    template,
 };
 use serde::{Deserialize, Serialize};
 
+use crate::bean_grid::MAX_SEARCH;
 use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo, text};
+use crate::json_grid::search_look;
 use crate::users::{User, Users};
 
 #[template("theme_editor.html")]
@@ -39,9 +41,7 @@ pub struct ThemeStudio {
     pub pill: String,
     pub dialog: DialogState,
     pub floating: DialogState,
-    pub json_filter: String,
     pub json_users: TableState<String>,
-    pub bean_filter: String,
     pub bean_users: TableState<String>,
 }
 
@@ -61,6 +61,20 @@ impl Framed for View {
     fn frame_mut(&mut self) -> &mut Frame {
         &mut self.frame
     }
+}
+
+/// The grid of a preview, set as Advanced Widgets' previews set theirs.
+fn preview_grid<C>(table: AntiliaTable<View, User, String, C>) -> AntiliaTable<View, User, String, C> {
+    table
+        .selection(Selection::Many)
+        .navigation(Place::Top)
+        .selection_bar(Place::Top)
+        .rows_per_page([10, 25, 50])
+        .full_width(true)
+        .column_chooser()
+        .movable_columns()
+        .export(Export::csv(Users).file_name("users.csv"))
+        .search_with(MAX_SEARCH, search_look())
 }
 
 /// The theme editor's page.
@@ -109,49 +123,49 @@ impl DataPage for ThemeEditorPage {
                             unknown: ProgressBar::of(|_: &View| None),
                         }),
                         json_grid: Container::new(theme_editor_view::preview::tabs::JsonGrid {
-                            filter: TextField::new(InState(lens!(ThemeStudio => json_filter)))
-                                .max_length(60)
-                                .on_update("input", |page: &mut View, cx| {
-                                    let filter = page.json_filter.trim().to_owned();
-                                    page.json_users.set_filter(filter);
-                                    table::reload(cx, "preview:tabs:json_grid:users");
-                                }),
-                            users: AntiliaTable::new(InState(lens!(ThemeStudio => json_users)), |page: &View| {
-                                &page.data().json_users
-                            })
-                            .selection(Selection::Many)
+                            users: preview_grid(AntiliaTable::new(
+                                InState(lens!(ThemeStudio => json_users)),
+                                |page: &View| &page.data().json_users,
+                            ))
                             .columns(theme_editor_view::preview::tabs::json_grid::Users {
                                 first_name: Column::new(fields!(User: first_name))
                                     .header("first-name")
-                                    .sortable("first_name"),
+                                    .sortable("first_name")
+                                    .hideable()
+                                    .movable(),
                                 last_name: Column::new(fields!(User: last_name))
                                     .header("last-name")
-                                    .sortable("last_name"),
-                                city: Column::new(fields!(User: city)).header("city"),
-                                country: Column::new(fields!(User: country_name)).header("country"),
+                                    .sortable("last_name")
+                                    .hideable()
+                                    .movable(),
+                                city: Column::new(fields!(User: city)).header("city").hideable().movable(),
+                                country: Column::new(fields!(User: country_name))
+                                    .header("country")
+                                    .hideable()
+                                    .movable(),
                             }),
                         }),
                         bean_grid: Container::new(theme_editor_view::preview::tabs::BeanGrid {
-                            filter: TextField::new(InState(lens!(ThemeStudio => bean_filter)))
-                                .max_length(60)
-                                .on_update("input", |page: &mut View, cx| {
-                                    let filter = page.bean_filter.trim().to_owned();
-                                    page.bean_users.set_filter(filter);
-                                    table::reload(cx, "preview:tabs:bean_grid:users");
-                                }),
-                            users: AntiliaTable::new(InState(lens!(ThemeStudio => bean_users)), |page: &View| {
-                                &page.data().bean_users
-                            })
-                            .selection(Selection::Many)
+                            users: preview_grid(AntiliaTable::new(
+                                InState(lens!(ThemeStudio => bean_users)),
+                                |page: &View| &page.data().bean_users,
+                            ))
                             .columns(theme_editor_view::preview::tabs::bean_grid::Users {
                                 first_name: Column::new(fields!(User: first_name))
                                     .header("first-name")
-                                    .sortable("first_name"),
+                                    .sortable("first_name")
+                                    .hideable()
+                                    .movable(),
                                 last_name: Column::new(fields!(User: last_name))
                                     .header("last-name")
-                                    .sortable("last_name"),
-                                city: Column::new(fields!(User: city)).header("city"),
-                                country: Column::new(fields!(User: country_name)).header("country"),
+                                    .sortable("last_name")
+                                    .hideable()
+                                    .movable(),
+                                city: Column::new(fields!(User: city)).header("city").hideable().movable(),
+                                country: Column::new(fields!(User: country_name))
+                                    .header("country")
+                                    .hideable()
+                                    .movable(),
                             }),
                         }),
                         panels: Container::new(theme_editor_view::preview::tabs::Panels {

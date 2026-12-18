@@ -1,7 +1,7 @@
 //! The tree grid (#416): its rows, a branch's children following it once open, the toggles and the selection the
 //! browser sends by Ajax or follows as links, the widths of its columns, and what it refuses.
 
-use antilia_widgets::table::{Column, RESIZE_COLUMNS_ACTION, Resizing};
+use antilia_widgets::table::{Column, RESIZE_COLUMNS_ACTION};
 use antilia_widgets::{TreeGrid, TreeGridState, TreeProvider, WidgetTextsExt, fields};
 use bails::text::Texts;
 use bails::{App, Component, ComponentExt, Label, Mode, Page, PageContext, Result, lens, template};
@@ -120,7 +120,6 @@ impl Page for TreeGridsPage {
                 .label("taxa")
                 .select_branches()
                 .height(240)
-                .resizable(Some(Resizing::Fit))
                 .on_select(|garden: &mut Garden, taxon: &Taxon, cx| {
                     garden.chosen = taxon.name.to_owned();
                     cx.add("chosen");
@@ -130,7 +129,8 @@ impl Page for TreeGridsPage {
                     rank: Column::new(fields!(Taxon: rank)).header("rank"),
                     name: Column::new(fields!(Taxon: name)).header("name"),
                 })
-                .tree_column("name"),
+                .tree_column("name")
+                .resizable(None),
             bare: TreeGrid::new(lens!(Garden => bare), Taxa { empty: true }).columns(tree_grids_view::Bare {
                 name: Column::new(fields!(Taxon: name)).header("name"),
             }),
