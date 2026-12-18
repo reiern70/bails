@@ -25,8 +25,8 @@ use crate::{
 /// ```
 /// use bails::{Border, Children, Component, Label, Link, template};
 ///
-/// // <bails:border><button type="button" bails:id="toggle">…</button> <h2 bails:id="title"></h2> <bails:body/>…
-/// #[template("tests/templates/borders/frame.html")]
+/// // <bails:border><a bails:id="toggle">…</a> <h2 bails:id="title">…</h2> <bails:body/></bails:border>
+/// #[template("tests/templates/borders/collapsible.html")]
 /// struct FrameView;
 ///
 /// struct Order {
@@ -37,7 +37,6 @@ use crate::{
 ///     Border::new(FrameView {
 ///         toggle: Link::new(|order: &mut Order, _| order.open = !order.open),
 ///         title: Label::new(move |_: &Order| title),
-///         note: Label::new(|_: &Order| "Prices with tax"),
 ///     })
 ///     .with_children(children)
 ///     .body_visible_when(|order: &Order| order.open)
