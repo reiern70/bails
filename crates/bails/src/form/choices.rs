@@ -223,11 +223,11 @@ impl<L, M, R, D, K> RadioChoice<L, M, R, D, K> {
 /// # of(toppings);
 /// ```
 pub struct CheckBoxMultipleChoice<L, M, R = DisplayChoices, D = NeverDisabled, K = Place> {
-    lens: L,
-    choices: M,
-    renderer: R,
-    disabled: D,
-    required: bool,
+    pub(super) lens: L,
+    pub(super) choices: M,
+    pub(super) renderer: R,
+    pub(super) disabled: D,
+    pub(super) required: bool,
     position: LabelPosition,
     _kind: PhantomData<fn() -> K>,
 }
@@ -351,7 +351,7 @@ where
 
 impl<L, M, R, D, K> CheckBoxMultipleChoice<L, M, R, D, K> {
     /// The values of the choices `state` holds.
-    fn held<S, T, C>(&self, state: &S) -> Vec<String>
+    pub(super) fn held<S, T, C>(&self, state: &S) -> Vec<String>
     where
         L: Binding<S, K, Value = C>,
         R: ChoiceRenderer<T>,
@@ -365,7 +365,7 @@ impl<L, M, R, D, K> CheckBoxMultipleChoice<L, M, R, D, K> {
     }
 
     /// Writes the choices whose values `input` holds into `state`, in the order of the choices.
-    fn choose<S, T, C>(&self, input: &[String], state: &mut S) -> std::result::Result<(), ValidationError>
+    pub(super) fn choose<S, T, C>(&self, input: &[String], state: &mut S) -> std::result::Result<(), ValidationError>
     where
         L: Binding<S, K, Value = C>,
         M: Model<S, Value = Vec<T>>,

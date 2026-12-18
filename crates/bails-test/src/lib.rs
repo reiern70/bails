@@ -2070,7 +2070,9 @@ impl Control {
                     .collect();
                 if attr("multiple").is_none() {
                     values.truncate(1);
-                    if values.is_empty() {
+                    // A list box, of several rows, chooses none by itself.
+                    let rows = attr("size").and_then(|size| size.trim().parse::<u32>().ok());
+                    if values.is_empty() && rows.is_none_or(|rows| rows <= 1) {
                         let first = options.iter().find(|(_, _, disabled)| !disabled);
                         values.extend(first.map(|(value, ..)| value.clone()));
                     }
