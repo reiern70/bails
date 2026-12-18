@@ -1103,6 +1103,8 @@ pub struct RenderContext<'r> {
     out: HtmlWriter,
     enabled: bool,
     changes: Vec<AttributeChange>,
+    /// What goes before the body of the next element opened (#1028).
+    lead: String,
     /// The `for` of the component's element whose markup has this address, as its `bails:for` says (#316).
     label: Option<(usize, String)>,
     texts: &'r Texts,
@@ -1250,6 +1252,7 @@ impl<'r> RenderContext<'r> {
             out: HtmlWriter::new(),
             enabled: true,
             changes: Vec::new(),
+            lead: String::new(),
             label: None,
             texts: Texts::none(),
             language: Language::default(),
@@ -2051,6 +2054,7 @@ impl<'r> RenderContext<'r> {
             .push(id)
             .map_err(|error| Error::new(ErrorKind::Internal, format!("at {}: {error}", markup.location())))?;
         self.changes.clear();
+        self.lead.clear();
         let address = address(markup);
         let row = address == self.markup;
         self.scope.push(row);
@@ -2133,6 +2137,7 @@ impl<'r> RenderContext<'r> {
         self.markup = parent;
         self.scope.pop();
         self.changes.clear();
+        self.lead.clear();
         self.path.pop();
         result
     }
@@ -2757,6 +2762,15 @@ impl<'r> RenderContext<'r> {
         self.change(name.into(), ChangeKind::Remove, false);
     }
 
+    /// Writes what `write` writes first in the body of the next element opened, before what the component puts there
+    /// (#1028): for a decoration that shows more than attributes, as an icon before a link's text. An element without a
+    /// body, as an `<input>`, gets none of it.
+    pub fn before_body(&mut self, write: impl FnOnce(&mut HtmlWriter)) {
+        let mut out = HtmlWriter::new();
+        write(&mut out);
+        self.lead.push_str(out.as_str());
+    }
+
     /// Sets the attribute `name` of the page's `<html>` to `value`, escaped (#262): for a component that styles the
     /// whole page, as a theme does, when the page's `<body>` is no component, and a layout cannot make `<html>` one.
     /// When two components set the same name, the last wins, with a warning in [`Mode::Development`].
@@ -2911,6 +2925,7 @@ impl<'r> RenderContext<'r> {
     /// [`write_open_tag`](Self::write_open_tag), the element named `name` in place of its own, when given.
     fn write_open_tag_as(&mut self, markup: &Markup, name: Option<&str>) -> Option<OpenTag> {
         let mut changes = std::mem::take(&mut self.changes);
+        let lead = std::mem::take(&mut self.lead);
         changes.sort_by_key(|change| change.behavior);
         let ajax = std::mem::take(&mut self.ajax);
         let element = markup.element().filter(|_| markup.has_tag())?;
@@ -3055,6 +3070,9 @@ impl<'r> RenderContext<'r> {
         }
         let end = self.out.as_str().len();
         self.out.push_raw(">");
+        if element.kind() != ElementKind::Void {
+            self.out.push_raw(&lead);
+        }
         Some(OpenTag { end, enctype })
     }
 

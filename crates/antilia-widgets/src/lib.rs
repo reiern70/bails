@@ -315,7 +315,7 @@ pub use autocomplete::{
     MultiAutocomplete, NoAction, OnAction, SearchAutocomplete,
 };
 pub use breadcrumb::{Breadcrumb, Crumb, Separator as BreadcrumbSeparator};
-pub use button::{Button, ButtonOptions, ButtonSize, ButtonVariant};
+pub use button::{Button, ButtonExt, ButtonOptions, ButtonSize, ButtonVariant, DrawnAsButton};
 pub use chart::{Chart, ChartKind, Point};
 pub use chips::{Chips, ChipsOptions, NoSuggestions};
 pub use clipboard::{Clipboard, ClipboardOptions, CopyOn, copying};

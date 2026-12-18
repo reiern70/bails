@@ -4,9 +4,9 @@
 mod markup_contract;
 
 use antilia_widgets::{
-    Button, ButtonOptions, ButtonSize, ButtonVariant, Icon, Look, LookExt, WidgetsExt, font_awesome,
+    Button, ButtonExt, ButtonOptions, ButtonSize, ButtonVariant, Icon, Look, LookExt, WidgetsExt, font_awesome,
 };
-use bails::{App, Component, ComponentExt, Label, Mode, Page, PageContext, Result, template};
+use bails::{App, Component, ComponentExt, Container, Form, Label, Link, Mode, Page, PageContext, Result, template};
 use bails_test::Tester;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -81,6 +81,36 @@ impl Page for ButtonsPage {
                     clicks.exporting = true;
                     cx.add("export");
                 }),
+            form: Form::new(buttons_view::Form {
+                send: bails::Button::new(|clicks: &mut Clicks, cx| {
+                    clicks.count += 10;
+                    cx.add("count");
+                })
+                .drawn_as_button(|clicks: &Clicks| {
+                    ButtonOptions::default()
+                        .icon(SQUARE)
+                        .variant(ButtonVariant::Primary)
+                        .busy(clicks.count > 0)
+                })
+                .with_markup_id(),
+                send_input: bails::Button::new(|_: &mut Clicks, _| {})
+                    .drawn_as_button(|_: &Clicks| ButtonOptions::default().size(ButtonSize::Small)),
+            }),
+            drawn_link: Link::new(|clicks: &mut Clicks, cx| {
+                clicks.count += 100;
+                cx.add("count");
+            })
+            .drawn_as_button(move |clicks: &Clicks| save(clicks).icon(SQUARE))
+            .with_markup_id(),
+            drawn_button: Link::new(|_: &mut Clicks, _| {})
+                .drawn_as_button(move |clicks: &Clicks| save(clicks).icon(SQUARE).icon_only()),
+            drawn_disabled: Link::new(|_: &mut Clicks, _| {})
+                .drawn_as_button(save)
+                .enabled_when(|_: &Clicks| false),
+            framework: Container::new(buttons_view::Framework {
+                inside: Link::new(|_: &mut Clicks, _| {}).drawn_as_button(save),
+            })
+            .look(|_: &Clicks| Look::BOOTSTRAP),
             count: Label::new(|clicks: &Clicks| clicks.count.to_string()).with_markup_id(),
         })
     }
@@ -220,6 +250,50 @@ async fn a_button_the_state_makes_busy_says_so() {
     let html = written(&tester, "export");
     assert!(html.contains("ant-button--medium ant-button--busy"), "{html}");
     assert!(html.contains(r#"aria-busy="true""#), "{html}");
+}
+
+#[tokio::test]
+async fn a_forms_button_drawn_as_one_still_submits_it() {
+    let mut tester = page().await;
+    let html = written(&tester, "form:send");
+    assert!(
+        html.contains(r#"class="ant-button ant-button--primary ant-button--medium""#),
+        "{html}"
+    );
+    assert!(!html.contains("type="), "{html}");
+    assert!(html.contains("</svg></span>Send it</button>"), "{html}");
+    let input = written(&tester, "form:send_input");
+    assert!(
+        input.contains(r#"class="ant-button ant-button--secondary ant-button--small""#),
+        "{input}"
+    );
+
+    tester.form("form").submit_with("send").await;
+    tester.assert_updated("count").assert_text("count", "10");
+}
+
+#[tokio::test]
+async fn a_link_drawn_as_a_button_keeps_its_handler_and_takes_the_look_around_it() {
+    let mut tester = page().await;
+    let html = written(&tester, "drawn_link");
+    assert!(
+        html.contains(r#"</svg></span><span class="ant-button__label">Save &lt;&amp;&gt;</span></a>"#),
+        "{html}"
+    );
+    tester.click("drawn_link").await;
+    tester.assert_updated("count").assert_text("count", "100");
+
+    let html = written(&tester, "drawn_button");
+    assert!(html.contains(r#"type="button""#), "{html}");
+    assert!(html.contains(r#"aria-label="Save &lt;&amp;&gt;""#), "{html}");
+    assert!(!html.contains("ant-button__label"), "{html}");
+
+    let html = written(&tester, "drawn_disabled");
+    assert!(html.contains(r#"aria-disabled="true""#), "{html}");
+    assert!(!html.contains("href"), "{html}");
+
+    let html = written(&tester, "framework:inside");
+    assert!(html.contains("btn-secondary"), "{html}");
 }
 
 /// The states the server writes, each with a fixture of the contract and the button of the page that is it; `busy`
