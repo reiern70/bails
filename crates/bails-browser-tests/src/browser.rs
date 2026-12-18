@@ -440,12 +440,21 @@ impl Tab {
     }
 
     /// Clicks the middle of the element `selector` names, scrolled into view, as the mouse does: whatever is on top
-    /// there takes the click.
+    /// there takes the click, but a veil, which a user waits out.
     ///
     /// # Panics
     ///
     /// When there is no such element with a box within [`PATIENCE`](crate::PATIENCE).
     pub async fn click(&self, selector: &str) {
+        self.click_at(self.unveiled(selector).await, 1).await;
+    }
+
+    /// Clicks where [`click`](Self::click) does, whatever covers the element, a veil too.
+    ///
+    /// # Panics
+    ///
+    /// When there is no such element with a box within [`PATIENCE`](crate::PATIENCE).
+    pub async fn click_through(&self, selector: &str) {
         self.click_at(self.middle(selector).await, 1).await;
     }
 
@@ -455,7 +464,7 @@ impl Tab {
     ///
     /// When there is no such element with a box within [`PATIENCE`](crate::PATIENCE).
     pub async fn double_click(&self, selector: &str) {
-        let point = self.middle(selector).await;
+        let point = self.unveiled(selector).await;
         self.click_at(point, 1).await;
         self.click_at(point, 2).await;
     }
@@ -550,6 +559,15 @@ impl Tab {
     }
 
     async fn middle(&self, selector: &str) -> Point {
+        self.point(selector, false).await
+    }
+
+    /// The middle of the element `selector` names, once no veil covers it.
+    async fn unveiled(&self, selector: &str) -> Point {
+        self.point(selector, true).await
+    }
+
+    async fn point(&self, selector: &str, unveiled: bool) -> Point {
         let quoted = serde_json::to_string(selector).expect("a string is JSON");
         let script = format!(
             "(() => {{ const e = document.querySelector({quoted}); if (!e) return 'there is no such element'; \
@@ -558,7 +576,10 @@ impl Tab {
              const l = Math.max(r.left, 0), t = Math.max(r.top, 0); \
              const w = Math.min(r.right, innerWidth) - l, h = Math.min(r.bottom, innerHeight) - t; \
              if (w <= 0 || h <= 0) return 'it is not in the window'; \
-             return [l + w / 2, t + h / 2]; }})()"
+             const x = l + w / 2, y = t + h / 2; \
+             if ({unveiled} && document.elementFromPoint(x, y)?.closest('.bails-veil, .bails-local-veil')) \
+             return 'a veil covers it'; \
+             return [x, y]; }})()"
         );
         let last = Mutex::new(String::from("it was never read"));
         eventually(

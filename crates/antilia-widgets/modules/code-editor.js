@@ -165,16 +165,15 @@ block=each;}
 if(!block){element.scrollTop=0;return;}
 const top=block.element.getBoundingClientRect().top-element.getBoundingClientRect().top+element.scrollTop;const share=block.to>block.from?Math.min(1,(position-block.from)/(block.to-block.from)):0;element.scrollTop=Math.max(0,top+share*block.element.offsetHeight-Math.max(0,y));}
 function schedulePreview(element,preview,render,step){if(step&&preview.options.step){preview.step=preview.step==='cursor'||step==='cursor'?'cursor':'top';}
-if(render&&preview.frame===0){preview.frame=-1;}
-if(preview.frame>0||(preview.frame===0&&preview.step===null)){return;}
-const renderNow=preview.frame===-1;preview.frame=window.requestAnimationFrame(()=>{preview.frame=0;if(!previews.has(element)){return;}
-if(renderNow){renderPreview(element,preview);}
+preview.stale||=render;if(preview.frame>0||(!preview.stale&&preview.step===null)){return;}
+preview.frame=window.requestAnimationFrame(()=>{preview.frame=0;if(!previews.has(element)){return;}
+if(preview.stale){preview.stale=false;renderPreview(element,preview);}
 const place=preview.step;preview.step=null;if(place){stepPreview(element,preview,place);}});}
 function previewsFollow(host,changed,place='cursor'){const key=host.getAttribute(KEY_ATTRIBUTE);if(!key){return;}
 for(const[element,preview]of previews){if(preview.options.editor===key){schedulePreview(element,preview,changed,place);}}}
 function drawPreview(element){if(previews.has(element)){return;}
 const options=previewOptionsOf(element);if(!options){return;}
-const preview={options,blocks:[],frame:0,step:null};previews.set(element,preview);renderPreview(element,preview);const scrolled=element.id?previewScrolls.get(element.id):undefined;if(scrolled!==undefined){previewScrolls.delete(element.id);element.scrollTop=scrolled;}
+const preview={options,blocks:[],frame:0,stale:false,step:null};previews.set(element,preview);renderPreview(element,preview);const scrolled=element.id?previewScrolls.get(element.id):undefined;if(scrolled!==undefined){previewScrolls.delete(element.id);element.scrollTop=scrolled;}
 schedulePreview(element,preview,false,'cursor');}
 function forgetPreview(element){const preview=previews.get(element);if(preview){if(preview.frame>0){window.cancelAnimationFrame(preview.frame);}
 if(element.id){previewScrolls.set(element.id,element.scrollTop);}

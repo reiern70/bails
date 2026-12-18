@@ -745,6 +745,8 @@ interface Preview {
 	/** The blocks rendered, in the order of the text. */
 	blocks: Block[];
 	frame: number;
+	/** Whether the text changed since it was rendered. */
+	stale: boolean;
 	/** Where the preview is to step to once rendered, if anywhere: 'cursor', or 'top' for what the editor scrolled to. */
 	step: 'cursor' | 'top' | null;
 }
@@ -1285,19 +1287,17 @@ function schedulePreview(element: HTMLElement, preview: Preview, render: boolean
 	if (step && preview.options.step) {
 		preview.step = preview.step === 'cursor' || step === 'cursor' ? 'cursor' : 'top';
 	}
-	if (render && preview.frame === 0) {
-		preview.frame = -1;
-	}
-	if (preview.frame > 0 || (preview.frame === 0 && preview.step === null)) {
+	preview.stale ||= render;
+	if (preview.frame > 0 || (!preview.stale && preview.step === null)) {
 		return;
 	}
-	const renderNow = preview.frame === -1;
 	preview.frame = window.requestAnimationFrame(() => {
 		preview.frame = 0;
 		if (!previews.has(element)) {
 			return;
 		}
-		if (renderNow) {
+		if (preview.stale) {
+			preview.stale = false;
 			renderPreview(element, preview);
 		}
 		const place = preview.step;
@@ -1329,7 +1329,7 @@ function drawPreview(element: HTMLElement): void {
 	if (!options) {
 		return;
 	}
-	const preview: Preview = { options, blocks: [], frame: 0, step: null };
+	const preview: Preview = { options, blocks: [], frame: 0, stale: false, step: null };
 	previews.set(element, preview);
 	renderPreview(element, preview);
 	const scrolled = element.id ? previewScrolls.get(element.id) : undefined;
