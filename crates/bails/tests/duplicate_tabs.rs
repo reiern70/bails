@@ -3,13 +3,21 @@
 //! page by default, the page's bookmarkable URL, or nowhere, as the application and each page chose. The client does
 //! the rest, which its own tests and the browser tests check.
 
-use bails::lifecycle::MappedUrl;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+
+use bails::access::{Access, AccessContext, AccessRule};
+use bails::lifecycle::{MappedUrl, PageInfo, PageListener, PageStart};
 use bails::{
-    App, AppBuilder, Component, DuplicateTabs, Error, ErrorKind, Label, Link, Mode, Page, PageContext, Result, Texts,
-    template,
+    App, AppBuilder, Component, DataPage, DuplicateTabs, Error, ErrorKind, Label, Link, Loaded, Mode, Page,
+    PageContext, Result, Texts, template,
 };
 use bails_test::Tester;
+use bytes::Bytes;
+use http::StatusCode;
+use http_body_util::{BodyExt, Full};
 use serde::{Deserialize, Serialize};
+use tower_service::Service;
 
 #[template("templates/counter.html")]
 struct CounterView;
@@ -321,4 +329,270 @@ async fn a_home_url_that_cannot_be_written_sends_a_second_tab_to_the_page_s_book
 #[should_panic(expected = "duplicate_tabs_of names")]
 fn a_page_that_is_not_mounted_is_a_mistake_found_at_startup() {
     let _ = builder().duplicate_tabs_of::<NowherePage>(DuplicateTabs::Allow).build();
+}
+
+// A copy of the page for the second tab (#318).
+
+/// The runs of [`StockPage`]'s `init` and `load`.
+static MADE: AtomicU32 = AtomicU32::new(0);
+static LOADED: AtomicU32 = AtomicU32::new(0);
+
+#[template("templates/counter.html")]
+struct StockView;
+
+/// A page that loads data for its state.
+struct StockPage;
+
+impl DataPage for StockPage {
+    type Params = ();
+    type State = Count;
+    type Data = u32;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Count> {
+        MADE.fetch_add(1, Ordering::SeqCst);
+        Ok(Count::default())
+    }
+
+    async fn load(state: &Count, _cx: &PageContext<'_>) -> Result<u32> {
+        LOADED.fetch_add(1, Ordering::SeqCst);
+        Ok(state.count * 10)
+    }
+
+    fn build(_page: &Loaded<Count, u32>) -> Box<dyn Component<Loaded<Count, u32>>> {
+        Box::new(StockView {
+            count: Label::new(|page: &Loaded<Count, u32>| *page.data()),
+            increment: Link::new(|page: &mut Loaded<Count, u32>, _cx| page.count += 1),
+        })
+    }
+}
+
+/// A second tab's request for a copy of the page the tester shows, with the client's fields as `change` leaves them.
+async fn fork(tester: &Tester, app: &App, change: impl FnOnce(&mut Vec<(String, String)>)) -> (StatusCode, String) {
+    let token = |name: &str| meta(tester.html(), name).expect("the page's token").to_owned();
+    let mut fields = vec![
+        ("bails-state".to_owned(), token("bails-state")),
+        ("bails-token".to_owned(), token("bails-token")),
+        ("bails-fork".to_owned(), "1".to_owned()),
+    ];
+    change(&mut fields);
+    send(tester, app, &away(tester), &fields, "same-origin").await
+}
+
+async fn send(tester: &Tester, app: &App, url: &str, fields: &[(String, String)], site: &str) -> (StatusCode, String) {
+    let body = form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(fields)
+        .finish();
+    let mut request = http::Request::post(url)
+        .header("host", "app.test")
+        .header("sec-fetch-site", site)
+        .header("bails-ajax", "1")
+        .header("content-type", "application/x-www-form-urlencoded");
+    if let Some(session) = tester.cookie("bails-session") {
+        request = request.header("cookie", format!("bails-session={session}"));
+    }
+    let response = app
+        .clone()
+        .call(request.body(Full::new(Bytes::from(body))).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    (status, String::from_utf8(body.to_vec()).unwrap())
+}
+
+/// The Ajax answer of a page whose state is gone, which names no copy.
+const EXPIRED: (StatusCode, &str) = (StatusCode::OK, r#"{"v":1,"reload":true}"#);
+
+/// Where the answer sends the browser.
+fn redirect((status, body): (StatusCode, String)) -> String {
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let answer: serde_json::Value = serde_json::from_str(&body).unwrap();
+    answer["redirect"].as_str().expect("the copy's URL").to_owned()
+}
+
+fn forking() -> App {
+    builder().duplicate_tabs(DuplicateTabs::Fork).build()
+}
+
+#[tokio::test]
+async fn a_fork_is_a_new_instance_with_the_state_the_tab_shows_that_goes_its_own_way() {
+    let app = forking();
+    let mut tester = Tester::new(app.clone());
+    tester.get("/counter?from=mail").await;
+    tester.click("increment").await;
+    assert_eq!(meta(tester.html(), "bails-fork"), Some("1"));
+    assert_eq!(away(&tester), "/counter?from=mail");
+    let (first, first_id) = (tester.url().to_owned(), page_id(&tester));
+
+    let copy = redirect(fork(&tester, &app, |_| ()).await);
+
+    assert!(copy.starts_with("/counter?from=mail&s="), "{copy}");
+    assert_ne!(copy, first);
+    tester.get(&copy).await;
+    tester.assert_text("count", "1");
+    assert_ne!(page_id(&tester), first_id);
+    tester.click("increment").await;
+    tester.click("increment").await;
+    tester.assert_text("count", "3");
+    // The first tab's page is as it was, and its events go on: the copy spent none of its renders.
+    tester.get(&first).await;
+    tester.assert_text("count", "1");
+    assert_eq!(page_id(&tester), first_id);
+    tester.click("increment").await;
+    tester.assert_text("count", "2");
+    tester.get(&copy).await;
+    tester.assert_text("count", "1");
+}
+
+#[tokio::test]
+async fn a_fork_copies_the_version_the_tab_shows_not_the_last() {
+    let app = forking();
+    let mut tester = Tester::new(app.clone());
+    tester.get("/counter").await;
+    tester.click("increment").await;
+    let shown = tester.url().to_owned();
+    tester.click("increment").await;
+    tester.get(&shown).await;
+    tester.assert_text("count", "1");
+
+    let copy = redirect(fork(&tester, &app, |_| ()).await);
+
+    tester.get(&copy).await;
+    tester.assert_text("count", "1");
+}
+
+#[tokio::test]
+async fn a_fork_of_a_data_page_loads_its_data_again_and_runs_no_init() {
+    let app = builder()
+        .mount::<StockPage>("/stock")
+        .duplicate_tabs_of::<StockPage>(DuplicateTabs::Fork)
+        .build();
+    let mut tester = Tester::new(app.clone());
+    tester.get("/stock").await;
+    tester.click("increment").await;
+    tester.assert_text("count", "10");
+    let (made, loaded) = (MADE.load(Ordering::SeqCst), LOADED.load(Ordering::SeqCst));
+
+    let copy = redirect(fork(&tester, &app, |_| ()).await);
+    tester.get(&copy).await;
+
+    tester.assert_text("count", "10");
+    assert_eq!(MADE.load(Ordering::SeqCst), made);
+    assert_eq!(LOADED.load(Ordering::SeqCst), loaded + 1);
+    // The application's other pages keep its choice.
+    tester.get("/counter").await;
+    assert_eq!(meta(tester.html(), "bails-fork"), None);
+}
+
+#[tokio::test]
+async fn a_fork_is_guarded_as_an_event() {
+    let app = forking();
+    let mut tester = Tester::new(app.clone());
+    tester.get("/counter").await;
+    let without = |name: &'static str| move |fields: &mut Vec<(String, String)>| fields.retain(|(n, _)| n != name);
+
+    let (status, _) = fork(&tester, &app, without("bails-token")).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = fork(&tester, &app, without("bails-state")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    // A `POST` that asks for no copy is refused as on any page.
+    let (status, _) = fork(&tester, &app, without("bails-fork")).await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+    let (status, body) = fork(&tester, &app, |fields| fields[0].1 = "forged~render".into()).await;
+    assert_eq!((status, body.as_str()), EXPIRED);
+
+    let fields = [
+        ("bails-state", "bails-state"),
+        ("bails-token", "bails-token"),
+        ("bails-fork", ""),
+    ]
+    .map(|(name, from)| (name.to_owned(), meta(tester.html(), from).unwrap_or("1").to_owned()));
+    let (status, _) = send(&tester, &app, "/counter", &fields, "cross-site").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    // Another session's page cannot be copied.
+    let mut other = Tester::new(app.clone());
+    other.get("/counter").await;
+    let state = meta(tester.html(), "bails-state").unwrap().to_owned();
+    let (status, body) = fork(&other, &app, |fields| fields[0].1 = state).await;
+    assert_eq!((status, body.as_str()), EXPIRED);
+    // A page whose second tab goes elsewhere makes none.
+    let plain = builder().build();
+    let mut tester = Tester::new(plain.clone());
+    tester.get("/counter").await;
+    let (status, _) = send(&tester, &plain, "/counter", &fields, "same-origin").await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+}
+
+/// Hears the pages made, and refuses those its switches say.
+#[derive(Default)]
+struct Guard {
+    heard: Mutex<Vec<&'static str>>,
+    refuse_making: AtomicBool,
+    refuse_reopening: AtomicBool,
+    deny: AtomicBool,
+}
+
+/// The guard, as the application holds it.
+struct Guarded(Arc<Guard>);
+
+impl PageListener for Guarded {
+    fn making(&self, _page: &PageStart<'_>) -> Result<()> {
+        self.0.heard.lock().unwrap().push("making");
+        match self.0.refuse_making.load(Ordering::SeqCst) {
+            true => Err(Error::forbidden("not here")),
+            false => Ok(()),
+        }
+    }
+
+    fn reopening(&self, _page: &PageInfo<'_>) -> Result<()> {
+        self.0.heard.lock().unwrap().push("reopening");
+        match self.0.refuse_reopening.load(Ordering::SeqCst) {
+            true => Err(Error::forbidden("not here")),
+            false => Ok(()),
+        }
+    }
+
+    fn made(&self, _page: &PageInfo<'_>) {
+        self.0.heard.lock().unwrap().push("made");
+    }
+
+    fn saved(&self, _page: &PageInfo<'_>) {
+        self.0.heard.lock().unwrap().push("saved");
+    }
+}
+
+impl AccessRule for Guarded {
+    type Need = ();
+
+    fn page(&self, _cx: &AccessContext<'_>) -> Access {
+        match self.0.deny.load(Ordering::SeqCst) {
+            true => Access::Deny,
+            false => Access::Allow,
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_access_rule_and_the_page_listeners_may_refuse_a_fork() {
+    let guard = Arc::new(Guard::default());
+    let app = builder()
+        .duplicate_tabs(DuplicateTabs::Fork)
+        .page_listener(Guarded(Arc::clone(&guard)))
+        .access_rule(Guarded(Arc::clone(&guard)))
+        .build();
+    let mut tester = Tester::new(app.clone());
+    tester.get("/counter").await;
+    let heard = || std::mem::take(&mut *guard.heard.lock().unwrap());
+    heard();
+
+    redirect(fork(&tester, &app, |_| ()).await);
+    assert_eq!(heard(), ["reopening", "making", "made", "saved"]);
+
+    for refuse in [&guard.refuse_making, &guard.refuse_reopening, &guard.deny] {
+        refuse.store(true, Ordering::SeqCst);
+        let (status, body) = fork(&tester, &app, |_| ()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert!(!heard().contains(&"saved"));
+        refuse.store(false, Ordering::SeqCst);
+    }
 }

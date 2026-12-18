@@ -32,6 +32,8 @@ import {
 	EVENT_ATTRIBUTE_PREFIX,
 	EVENT_PARAM,
 	EXPIRY_META,
+	FORK_FIELD,
+	FORK_META,
 	WARNING_META,
 	HEAD_ATTRIBUTE,
 	LINK_KEY_SEPARATOR,
@@ -681,7 +683,7 @@ export class Client {
 	/**
 	 * A second tab shows the page (#180): it sends nothing more, the events that wait are dropped, its connection closes
 	 * and its timers stop; then the topic `/tab/duplicate`, and unless a subscriber keeps the page, it goes to `away`, a
-	 * URL of its own origin, in its place in the tab's history. A request already on its way, after a late answer of
+	 * URL of its own origin, or to the copy of the page the server makes (#318), in its place in the tab's history. A request already on its way, after a late answer of
 	 * another tab, ends as it would: its render's id (#176) keeps it from running twice.
 	 */
 	#duplicate(away: string): void {
@@ -705,16 +707,69 @@ export class Client {
 		const go = !this.#stopped && this.topics.publish(Topic.TAB_DUPLICATE, url) && url !== null;
 		if (go) {
 			this.#busy.showVeil();
-			const environment = this.#environment;
-			if (environment.replace) {
-				environment.replace(url);
+			if (meta(this.#document, FORK_META) === '1') {
+				void this.#fork(url);
 			} else {
-				environment.assign(url);
+				this.#replace(url);
 			}
 		} else {
 			this.#busy.stop();
 			this.#indicators.end();
 			this.#localVeils.end();
+		}
+	}
+
+	#replace(url: string): void {
+		const environment = this.#environment;
+		if (environment.replace) {
+			environment.replace(url);
+		} else {
+			environment.assign(url);
+		}
+	}
+
+	/** Asks the server at `away` for a copy of the page (#318) and goes to it, or to `away` when it makes none. */
+	async #fork(away: string): Promise<void> {
+		this.#probe?.abort();
+		const probe = new AbortController();
+		this.#probe = probe;
+		const timeout = this.options.timeout;
+		const timer = timeout > 0 ? setTimeout(() => probe.abort(), timeout) : undefined;
+		const tokens: [string, string, string] = [
+			meta(this.#document, STATE_FIELD),
+			meta(this.#document, TOKEN_FIELD),
+			this.#tabId()
+		];
+		let copy: string | null = null;
+		try {
+			const response = await this.#environment.fetch(away, {
+				method: 'POST',
+				headers: {
+					[AJAX_HEADER]: '1',
+					'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+					Accept: 'application/json'
+				},
+				body: bodyOf(this.#document, [[FORK_FIELD, '1']], tokens).toString(),
+				credentials: 'same-origin',
+				signal: probe.signal
+			});
+			if (response.status !== 200 || !isJson(response)) {
+				throw new Error(`the answer is ${response.status}, not JSON`);
+			}
+			const answer = (await response.json()) as Answer;
+			copy = typeof answer.redirect === 'string' ? sameOrigin(this.#environment.window, answer.redirect) : null;
+		} catch (error) {
+			if (!this.#stopped) {
+				console.error('Bails: the server made no copy of the page for this tab', error);
+			}
+		} finally {
+			clearTimeout(timer);
+			if (this.#probe === probe) {
+				this.#probe = null;
+			}
+		}
+		if (!this.#stopped) {
+			this.#replace(copy ?? away);
 		}
 	}
 

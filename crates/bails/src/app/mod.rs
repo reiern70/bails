@@ -209,7 +209,9 @@ pub use tabs::DuplicateTabs;
 use tabs::Tabs;
 
 use crate::access::{self, AccessRule, Requested, SignInPage};
-use crate::ajax::{AJAX_HEADER, BESIDE_FIELD, DOWNLOAD_PATH, LINK_KEY_SEPARATOR, STATE_FIELD, TAB_FIELD, TOKEN_FIELD};
+use crate::ajax::{
+    AJAX_HEADER, BESIDE_FIELD, DOWNLOAD_PATH, FORK_FIELD, LINK_KEY_SEPARATOR, STATE_FIELD, TAB_FIELD, TOKEN_FIELD,
+};
 use crate::announce::AppListener;
 use crate::asset::{Asset, Assets, Bundle, Minifier};
 use crate::cookie::{self, AnswerCookies, LanguageCookie};
@@ -1302,9 +1304,10 @@ impl AppBuilder {
 
     /// Where the JavaScript client sends a page instance that a second browser tab shows (#180), a duplicated tab or the
     /// page's `?s=` URL opened in a new tab or window: by default the application's [home page](Self::home),
-    /// [`DuplicateTabs::Home`]; or a fresh visit of the page, [`DuplicateTabs::Recreate`]; or nowhere,
-    /// [`DuplicateTabs::Allow`], so both tabs act on the instance. A page may say otherwise with
-    /// [`duplicate_tabs_of`](Self::duplicate_tabs_of). [`DuplicateTabs`] says how a duplicate is told from a reload.
+    /// [`DuplicateTabs::Home`]; or a fresh visit of the page, [`DuplicateTabs::Recreate`]; or a copy of the page
+    /// it shows, [`DuplicateTabs::Fork`]; or nowhere, [`DuplicateTabs::Allow`], so both tabs act on the instance. A page
+    /// may say otherwise with [`duplicate_tabs_of`](Self::duplicate_tabs_of). [`DuplicateTabs`] says how a duplicate is
+    /// told from a reload.
     pub fn duplicate_tabs(mut self, tabs: DuplicateTabs) -> Self {
         self.duplicate_tabs = tabs;
         self
@@ -3191,6 +3194,9 @@ impl Inner {
                     Ok(page.show(self, route, exchange, stored, token).await?)
                 }
             },
+            None if method == Method::POST && self.duplicate_tabs.of(page.page_type().1) == DuplicateTabs::Fork => {
+                self.fork(page, route, exchange, body).await
+            }
             None => Err(Failure::method_not_allowed("GET, HEAD")),
             Some(event) if method == Method::POST => {
                 // A link's URL posted by the client, or by hand: the request token guards it, not the link's key.
@@ -3247,6 +3253,46 @@ impl Inner {
             Ok(page.event(self, route, exchange, stored, path, event, render).await?)
         };
         answered.await.map_err(|failure: Failure| failure.brought(Some(token)))
+    }
+
+    /// A copy of the page for a second tab that shows it (#318), guarded as its events are: the answer sends the
+    /// browser to the copy. It spends no render, so the first tab's events go on.
+    async fn fork<B>(
+        &self,
+        page: &dyn pages::PageHandler,
+        route: &Route,
+        exchange: &Exchange,
+        body: B,
+    ) -> Result<Response<Body>, Failure>
+    where
+        B: http_body::Body<Data = Bytes> + Send + 'static,
+        B::Error: Into<BoxError>,
+    {
+        if !security::is_same_origin(&exchange.parts, &self.origins) {
+            return Err(Error::new(ErrorKind::Forbidden, "the request comes from another site").into());
+        }
+        let form = self.read_form(&exchange.parts, body).await?;
+        let field = |name: &str| form.iter().find(|(n, _)| n == name).map(|(_, value)| value.as_str());
+        if field(FORK_FIELD) != Some("1") {
+            return Err(Failure::method_not_allowed("GET, HEAD"));
+        }
+        if self.state_per_tab
+            && let Some(tab) = field(TAB_FIELD).and_then(TabId::parse)
+        {
+            let _ = exchange.tab.set(tab);
+        }
+        if exchange.new_session() {
+            return Err(Error::new(ErrorKind::Expired, "the request brought no session").into());
+        }
+        let session = exchange.session_id();
+        if !field(TOKEN_FIELD).is_some_and(|token| security::is_request_token(&self.secret, &session, token)) {
+            return Err(Error::new(ErrorKind::Forbidden, "the request token is missing or wrong").into());
+        }
+        let token = field(STATE_FIELD)
+            .ok_or_else(|| Error::new(ErrorKind::BadRequest, "the request brought no state token"))?;
+        let (token, _) = self.open_render(exchange, token)?;
+        let stored = self.load(exchange, &token).await?;
+        Ok(page.fork(self, route, exchange, stored).await?)
     }
 
     async fn event<B>(

@@ -85,6 +85,15 @@ pub const PAGE_META: &str = "bails-page";
 /// [`PAGE_META`], and only with it.
 pub const AWAY_META: &str = "bails-away";
 
+/// The name of the `<meta>` element, with the content `1`, of a page a second tab gets a copy of (#318), as
+/// [`DuplicateTabs::Fork`](crate::DuplicateTabs::Fork) says: the client posts [`FORK_FIELD`] to the URL of
+/// [`AWAY_META`], and goes there when the server makes none.
+pub const FORK_META: &str = "bails-fork";
+
+/// The field, with the value `1`, of the request for a copy of the page (#318), beside [`STATE_FIELD`] and
+/// [`TOKEN_FIELD`]: it names no event.
+pub const FORK_FIELD: &str = "bails-fork";
+
 /// The name of the `<meta>` element of the page's veil (#462): the milliseconds before it shows while a request waits,
 /// or `none`, as [`Veil`] says. A page without one veils after the client's `veilDelay`.
 pub const VEIL_META: &str = "bails-veil";
