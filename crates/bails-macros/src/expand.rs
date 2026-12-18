@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote};
+use syn::ext::IdentExt;
 use syn::parse::{Parse, ParseStream};
 use syn::{Data, DeriveInput, Fields, Ident, LitStr, Token};
 
@@ -545,6 +546,7 @@ fn generate(input: &DeriveInput, chain: Vec<Read>, forms: FormChains, path: &Lit
     } else {
         quote!(#(#attrs)* #vis struct #ident<#(#params),*> { #(pub #fields: #generics),* })
     };
+    let with_methods = level.with_methods(ident, layout_field.as_ref());
     let nested: Vec<&TokenStream> = level.module_items.iter().chain(&fragment_items).collect();
     let nested_module = (!nested.is_empty()).then(|| {
         quote! {
@@ -570,6 +572,8 @@ fn generate(input: &DeriveInput, chain: Vec<Read>, forms: FormChains, path: &Lit
 
     Ok(quote! {
         #definition
+
+        #with_methods
 
         #nested_module
 
@@ -1234,6 +1238,7 @@ fn fragment_structs(
             });
         } else {
             items.push(quote!(#[doc = #doc] pub struct #ident<#(#generics),*> { #(pub #fields: #generics),* }));
+            items.push(level.with_methods(&ident, None));
             impls.push(quote! {
                 impl<#(#generics),*> ::bails::Template for #module::#ident<#(#generics),*> {
                     fn markup() -> &'static ::bails::Markup {
@@ -1265,6 +1270,54 @@ impl Level {
 
     fn field_idents(&self) -> Vec<&Ident> {
         self.fields.iter().map(|(field, _)| field).collect()
+    }
+
+    /// The `with_<field>` methods of the level's struct `ident`, each of which replaces one field by another of any
+    /// type, the layout's by another of the layout's struct (#37).
+    fn with_methods(&self, ident: &Ident, layout: Option<&LayoutField>) -> TokenStream {
+        if self.fields.is_empty() {
+            return TokenStream::new();
+        }
+        let generics = self.generics();
+        let bound = |generic: &Ident| {
+            layout.filter(|layout| layout.generic == *generic).map(|layout| {
+                let key = layout.key;
+                quote!(: ::bails::markup::LayoutOf<#key>)
+            })
+        };
+        let bounds = generics.iter().map(|generic| bound(generic));
+        let methods = self.fields.iter().map(|(field, generic)| {
+            let name = format_ident!("with_{}", field);
+            let doc = format!("The same components, with `{}` replaced.", field.unraw());
+            let part_bound = bound(generic);
+            let arguments = generics.iter().map(|other| {
+                if *other == generic {
+                    quote!(__Part)
+                } else {
+                    quote!(#other)
+                }
+            });
+            let values = self.fields.iter().map(|(other, _)| {
+                if other == field {
+                    quote!(#other: __part)
+                } else {
+                    quote!(#other: self.#other)
+                }
+            });
+            quote! {
+                #[doc = #doc]
+                #[must_use]
+                pub fn #name<__Part #part_bound>(self, __part: __Part) -> #ident<#(#arguments),*> {
+                    #ident { #(#values),* }
+                }
+            }
+        });
+        quote! {
+            #[allow(dead_code)]
+            impl<#(#generics #bounds),*> #ident<#(#generics),*> {
+                #(#methods)*
+            }
+        }
     }
 }
 
@@ -1351,6 +1404,7 @@ fn level(
             module_items.push(quote! {
                 pub struct #nested_ident<#(#nested_generics),*> { #(pub #nested_fields: #nested_generics),* }
             });
+            module_items.push(nested.with_methods(&nested_ident, None));
             if !nested.module_items.is_empty() {
                 let name = nested_module.last().expect("a module was pushed");
                 let items = &nested.module_items;

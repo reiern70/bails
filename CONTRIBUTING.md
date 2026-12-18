@@ -69,7 +69,7 @@ Rust has traits and no inheritance, so each of Wicket's ways to extend the frame
   is a struct that implements `Column<S, R>`. An anonymous subclass with `onClick()` is a closure given to the
   component, `Link::new(|state, cx| …)`, and an overridden `isVisible()` is `.visible_when(…)`. Where a trait has one
   method, a closure implements it: any `Fn(&S) -> T` is a `Model`, any `Fn(&T) -> Result<(), ValidationError>` a
-  `Validator`. Replacing one part of a ready-made panel is [#37](https://github.com/reiern70/bails/issues/37).
+  `Validator`. One part of a ready-made panel is replaced with its `with_<id>` method.
 - **A method every component inherits is a method of an extension trait.** What Wicket's `Component` class gives all
   its subclasses, Bails gives every `Component<S>` through `ComponentExt<S>`, implemented for all of them.
 - **A class mounted by its type is a trait with associated functions.** `mountPage("/", HomePage.class)` is

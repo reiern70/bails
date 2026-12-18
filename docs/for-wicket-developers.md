@@ -2067,10 +2067,9 @@ Rust has no subclasses, so what Wicket does by overriding is done another way:
   counter's `reset` above.
 - An overridden `onComponentTag` is `.set_attribute(…)`, `.append_attribute(…)` or `.remove_attribute(…)`.
 - A factory method (`newLabel(id)`) is a function that returns `impl Component<S>`, or a field of a panel's struct
-  filled with another component.
+  filled with another component. `.with_<id>(…)` on the struct replaces one part of a ready-made panel.
 
-Replacing one part of a ready-made panel without building all of it again, and a guide page for each of these ways,
-are [#37](https://github.com/reiern70/bails/issues/37).
+A guide page for each of these ways is [#37](https://github.com/reiern70/bails/issues/37).
 
 ## Wicket's interfaces and Bails' traits
 
