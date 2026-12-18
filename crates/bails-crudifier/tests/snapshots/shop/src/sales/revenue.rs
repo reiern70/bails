@@ -106,10 +106,12 @@ impl DataPage for Page {
             .with_children(view::Crud {
                 columns: Columns::new(view::crud::Columns {
                     month: Column::new(fields!(Revenue: month))
+                        .shown(|record: &Revenue| crate::shown::Shown::shown(&record.month))
                         .sortable("month")
                         .hideable()
                         .movable(),
                     total: Column::new(fields!(Revenue: total))
+                        .shown(|record: &Revenue| crate::shown::Shown::shown(&record.total))
                         .sortable("total")
                         .hideable()
                         .movable(),

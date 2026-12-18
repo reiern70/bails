@@ -15,6 +15,9 @@ use super::{MOST_WIDTH, SORT_ACTION_PREFIX};
 /// What gives a column's value of a row in an export.
 type ExportFn<R> = dyn Fn(&R) -> ExportValue + Send + Sync;
 
+/// What writes a column's first field of a row in its cells.
+type ShownFn<R> = dyn Fn(&R) -> String + Send + Sync;
+
 /// How a column is exported (#412).
 enum Exported<R> {
     /// As its fields of the row's JSON.
@@ -113,6 +116,7 @@ pub struct Column<R> {
     export_format: Option<Cow<'static, str>>,
     footer_field: Option<Cow<'static, str>>,
     bar: Option<Bar>,
+    shown: Option<Box<ShownFn<R>>>,
 }
 
 /// How a column draws its cells as bars of progress.
@@ -141,6 +145,7 @@ impl<R> Column<R> {
             export_format: None,
             footer_field: None,
             bar: None,
+            shown: None,
         }
     }
 
@@ -157,6 +162,20 @@ impl<R> Column<R> {
     pub fn still_progress_bar(mut self) -> Self {
         self.bar = Some(Bar { still: true });
         self
+    }
+
+    /// The same column, whose cells show the text `shown` gives of a row where their template writes the column's first
+    /// field, escaped as the field is (#981): a date or a number in the request's locale, say. The column sorts and
+    /// exports as without it. A table of [JSON rows](crate::table::AntiliaTable::json_rows), whose cells the browser
+    /// fills, renders an error.
+    pub fn shown(mut self, shown: impl Fn(&R) -> String + Send + Sync + 'static) -> Self {
+        self.shown = Some(Box::new(shown));
+        self
+    }
+
+    /// What writes its first field in its cells, if not the field itself.
+    pub(crate) fn shows(&self) -> Option<&ShownFn<R>> {
+        self.shown.as_deref()
     }
 
     /// How it draws its cells as bars of progress, if it does.

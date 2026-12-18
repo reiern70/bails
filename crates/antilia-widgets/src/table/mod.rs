@@ -3389,15 +3389,22 @@ where
                             cx.render_child(ROWS_SEGMENT, &row, cell_markup(), state)?;
                         }
                         None => {
+                            let written = cells.header.and_then(|(_, column)| {
+                                let text = column.shows()?(row);
+                                let mut values = values.clone();
+                                values[*column.fields().names().first()?] = Value::String(text);
+                                Some(values)
+                            });
+                            let values = written.as_ref().unwrap_or(&values);
                             let shown = RowShown {
                                 actions: &actions,
                                 reasons: &reasons,
                                 key: &key,
                                 cx: enabled.then_some(&*cx),
-                                values: &values,
+                                values,
                             };
                             let template = cells.template.write(&shown);
-                            body.trusted(&TrustedHtml::trust(fill(&template, &values, &meta)));
+                            body.trusted(&TrustedHtml::trust(fill(&template, values, &meta)));
                         }
                     },
                 }
@@ -3470,6 +3477,9 @@ where
             };
             if cells.header.is_some_and(|(_, column)| column.bar().is_some()) {
                 return Err(unfilled("a progress bar"));
+            }
+            if cells.header.is_some_and(|(_, column)| column.shows().is_some()) {
+                return Err(unfilled("a text of its own"));
             }
             if self.component_of(column).is_some() {
                 return Err(unfilled("components"));

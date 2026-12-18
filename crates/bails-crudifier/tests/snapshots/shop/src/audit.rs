@@ -81,15 +81,29 @@ impl DataPage for Page {
             .rows_per_page(PER_PAGE)
             .with_children(view::Crud {
                 columns: Columns::new(view::crud::Columns {
-                    changed_at: Column::new(fields!(AuditEntry: changed_at)).sortable("changed_at"),
+                    changed_at: Column::new(fields!(AuditEntry: changed_at))
+                        .shown(|entry: &AuditEntry| crate::shown::moment(&entry.changed_at))
+                        .sortable("changed_at"),
                     changed_by: Column::new(fields!(AuditEntry: changed_by)).sortable("changed_by"),
                     changed_table: Column::new(fields!(AuditEntry: changed_table)).sortable("changed_table"),
                     changed_key: Column::new(fields!(AuditEntry: changed_key)).sortable("changed_key"),
-                    action: Column::new(fields!(AuditEntry: action)).sortable("action"),
+                    action: Column::new(fields!(AuditEntry: action))
+                        .shown(|entry: &AuditEntry| action(&entry.action))
+                        .sortable("action"),
                     before: Column::new(fields!(AuditEntry: before)),
                     after: Column::new(fields!(AuditEntry: after)),
                 }),
             }),
         })
+    }
+}
+
+/// The change `name` of the log, in the language of the request.
+fn action(name: &str) -> String {
+    match name {
+        "create" | "insert" => crate::layout::text("audit-create"),
+        "update" => crate::layout::text("audit-update"),
+        "delete" => crate::layout::text("audit-delete"),
+        other => other.to_owned(),
     }
 }

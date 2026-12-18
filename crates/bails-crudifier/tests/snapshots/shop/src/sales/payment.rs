@@ -157,10 +157,12 @@ impl DataPage for Page {
                         .hideable()
                         .movable(),
                     amount: Column::new(fields!(Payment: amount))
+                        .shown(|record: &Payment| crate::shown::Shown::shown(&record.amount))
                         .sortable("amount")
                         .hideable()
                         .movable(),
                     paid_at: Column::new(fields!(Payment: paid_at))
+                        .shown(|record: &Payment| crate::shown::Shown::shown(&record.paid_at))
                         .sortable("paid_at")
                         .hideable()
                         .movable(),

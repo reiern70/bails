@@ -140,6 +140,7 @@ impl DataPage for Page {
                         .hideable()
                         .movable(),
                     fee: Column::new(fields!(RatingFee: fee))
+                        .shown(|record: &RatingFee| crate::shown::Shown::shown(&record.fee))
                         .sortable("fee")
                         .hideable()
                         .movable(),

@@ -218,6 +218,7 @@ impl DataPage for Page {
                         .hideable()
                         .movable(),
                     rental_rate: Column::new(fields!(Film: rental_rate))
+                        .shown(|record: &Film| crate::shown::Shown::shown(&record.rental_rate))
                         .sortable("rental_rate")
                         .hideable()
                         .movable(),
@@ -405,6 +406,7 @@ pub mod by_language_id {
                             .hideable()
                             .movable(),
                         rental_rate: Column::new(fields!(Film: rental_rate))
+                            .shown(|record: &Film| crate::shown::Shown::shown(&record.rental_rate))
                             .sortable("rental_rate")
                             .hideable()
                             .movable(),

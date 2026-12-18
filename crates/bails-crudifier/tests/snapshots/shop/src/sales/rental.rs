@@ -166,10 +166,12 @@ impl DataPage for Page {
                         .hideable()
                         .movable(),
                     rented_at: Column::new(fields!(Rental: rented_at))
+                        .shown(|record: &Rental| crate::shown::Shown::shown(&record.rented_at))
                         .sortable("rented_at")
                         .hideable()
                         .movable(),
                     returned_at: Column::new(fields!(Rental: returned_at))
+                        .shown(|record: &Rental| crate::shown::Shown::shown(&record.returned_at))
                         .sortable("returned_at")
                         .hideable()
                         .movable(),
@@ -313,10 +315,12 @@ pub mod by_film_id {
                             .hideable()
                             .movable(),
                         rented_at: Column::new(fields!(Rental: rented_at))
+                            .shown(|record: &Rental| crate::shown::Shown::shown(&record.rented_at))
                             .sortable("rented_at")
                             .hideable()
                             .movable(),
                         returned_at: Column::new(fields!(Rental: returned_at))
+                            .shown(|record: &Rental| crate::shown::Shown::shown(&record.returned_at))
                             .sortable("returned_at")
                             .hideable()
                             .movable(),

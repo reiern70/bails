@@ -2,4 +2,6 @@
 
 page-title = Rating fee
 rating = Rating
+rating-label = { rating }
 fee = Fee
+fee-label = { fee }

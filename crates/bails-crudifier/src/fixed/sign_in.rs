@@ -25,13 +25,15 @@ impl bails::Page for Page {
     type Params = ();
     type State = State;
 
-    async fn init((): (), _cx: &PageContext<'_>) -> bails::Result<State> {
+    async fn init((): (), cx: &PageContext<'_>) -> bails::Result<State> {
+        crate::layout::remember_theme(cx)?;
         Ok(State::default())
     }
 
     fn build(_state: &State) -> Box<dyn Component<State>> {
         Box::new(View {
             appearance: crate::layout::Appearance,
+            choices: crate::layout::choices(),
             title: Label::new(|_: &State| crate::TITLE.to_owned()),
             sign_in: Form::new(view::SignIn {
                 messages: FeedbackPanel::within_parent(),

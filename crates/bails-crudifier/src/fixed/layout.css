@@ -46,7 +46,7 @@ h2 {
 	text-decoration: none;
 }
 
-.admin-menu {
+.admin-main-menu {
 	flex: 1 1 auto;
 }
 
@@ -126,6 +126,12 @@ h2 {
 }
 
 /* The sign-in page. */
+.admin-choices {
+	display: flex;
+	justify-content: flex-end;
+	padding: 0.5rem 1.25rem;
+}
+
 .admin-sign-in {
 	width: min(24rem, 100%);
 	margin: 12vh auto 0;

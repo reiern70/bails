@@ -3,6 +3,7 @@
 //! into its audit log.
 
 use antilia_widgets::{WidgetTextsExt, WidgetsExt};
+use bails::form::FormTextsExt;
 use std::str::FromStr;
 
 use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
@@ -11,6 +12,7 @@ pub mod access;
 pub mod audit;
 pub mod home;
 pub mod layout;
+pub mod shown;
 pub mod sign_in;
 pub mod public;
 pub mod sales;
@@ -96,18 +98,20 @@ pub fn builder(
         .access_rule(access::Rule { tables: TABLES })
         .sign_in_page::<sign_in::Page>(())
         .session::<Visit>()
+        .language_cookie(bails::cookie::LanguageCookie::new("admin-language"))
         .widgets()
         .texts(texts())
         .mode(mode)
 }
 
-/// The session's data: the user signed in and their role, and their time zone, the clock the forms' moments are
-/// written on, by its IANA name.
+/// The session's data: the user signed in and their role; their time zone, the clock the moments are written on, by its
+/// IANA name; and the style they chose, by its name.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Visit {
     pub user: Option<String>,
     pub role: Option<String>,
     pub zone: Option<String>,
+    pub theme: Option<String>,
 }
 
 /// The time zone the user chose on the home page, kept in the session, UTC until they chose one; the same when a form
@@ -145,6 +149,10 @@ pub fn texts() -> bails::Texts {
         .add_template("sales-rental-film_id", "en", include_str!("../texts/en/sales-rental.ftl"))
         .add_template("sales-revenue", "en", include_str!("../texts/en/sales-revenue.ftl"))
         .add_template("audit", "en", include_str!("../texts/en/audit.ftl"))
+        .add_template("audit", "de", include_str!("../texts/de/audit.ftl"))
+        .add_template("audit", "es", include_str!("../texts/es/audit.ftl"))
+        .add_template("audit", "fr", include_str!("../texts/fr/audit.ftl"))
+        .form_texts(&["en", "de", "es", "fr"])
         .widget_texts(&["en", "de", "es", "fr"])
         .default_language("en")
         .build()
@@ -153,6 +161,9 @@ pub fn texts() -> bails::Texts {
 
 /// The application's name, as its pages show it.
 pub const TITLE: &str = "Shop admin";
+
+/// The style of its pages until the user chooses one: the name of a theme of Bails Widgets.
+pub const THEME: &str = "browser";
 
 /// The menu: each schema with a page, and the path and the caption of the page of each of its tables.
 pub const MENU: &[(&str, &[(&str, &str)])] = &[
