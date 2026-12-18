@@ -25,8 +25,8 @@ use bails::{BoxFuture, Component, EventContext, Markup, PageContext, RenderConte
 ///
 /// - [`Probe::Form`]: `true` for [`independent`](FormHandler::independent) and
 ///   [`validates_as_typed`](FormHandler::validates_as_typed);
-/// - [`Probe::Field`]: `true` for [`takes_files`](Field::takes_files), and [`Probe::MAX_LENGTH`] for
-///   [`max_length`](Field::max_length);
+/// - [`Probe::Field`]: `true` for [`takes_files`](Field::takes_files), [`Probe::MAX_LENGTH`] for
+///   [`max_length`](Field::max_length), and `false` for [`keeps_input`](Field::keeps_input);
 /// - [`Probe::Button`]: `false` for [`validates`](Submitter::validates);
 ///
 /// and each a [`type_name`](Component::type_name) of its own. A method added to one of these traits, with a default,
@@ -83,6 +83,7 @@ impl Probe {
             (Probe::Field, Some(FormPart::Field(field))) => {
                 self.check("Field::takes_files", field.takes_files(), true);
                 self.check("Field::max_length", field.max_length(), Some(Self::MAX_LENGTH));
+                self.check("Field::keeps_input", field.keeps_input(), false);
             }
             (Probe::Button, Some(FormPart::Button(button))) => {
                 self.check("Submitter::validates", button.validates(), false);
@@ -203,6 +204,10 @@ impl<S> Field<S> for Probe {
 
     fn max_length(&self) -> Option<usize> {
         Some(Self::MAX_LENGTH)
+    }
+
+    fn keeps_input(&self) -> bool {
+        false
     }
 }
 
