@@ -3,7 +3,7 @@
 
 use std::future::ready;
 
-use bails::form::{Field, FormHandler, FormPart, Submitter, ValidationError};
+use bails::form::{FeedbackPanel, Field, FormHandler, FormPart, Submitter, ValidationError};
 use bails::{BoxFuture, Component, EventContext, Markup, PageContext, RenderContext, ResourceBody, Result};
 use bails_test::Probe;
 
@@ -41,6 +41,10 @@ impl Component<()> for Wrapper {
 
     fn is_lazy(&self) -> bool {
         self.shows && Component::<()>::is_lazy(&self.inner)
+    }
+
+    fn feedback_panel(&self) -> Option<&FeedbackPanel> {
+        Component::<()>::feedback_panel(&self.inner).filter(|_| self.shows)
     }
 
     fn control_id(&self, id: String) -> String {

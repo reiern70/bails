@@ -17,7 +17,7 @@ use crate::ajax::{AjaxResponse, Call, Place, Update};
 use crate::app::routes::Routes;
 use crate::component::{OwnId, shows, unescape, warn_once};
 use crate::event::Requested;
-use crate::form::{Feedback, FormPart};
+use crate::form::{Feedback, FormPart, PagePanels, Panels};
 use crate::given::{Gifts, Given};
 use crate::markup::Enclosure;
 use crate::text::Scope;
@@ -155,7 +155,7 @@ impl Wanted {
     /// An error of kind [`Internal`](ErrorKind::Internal) when a path names no component, unless it is lenient, or one
     /// that writes no element of its own, and in development, one that a `<bails:enclosure>` at the page's own level
     /// shows with; the errors of rendering.
-    pub(crate) fn answer<S>(
+    pub(crate) fn answer<S: Sync>(
         self,
         root: &dyn Component<S>,
         state: &S,
@@ -171,8 +171,13 @@ impl Wanted {
         let _chosen = crate::markup::choosing(locale, rendering.page.style().as_ref());
         let mut updates = Vec::with_capacity(self.updates.len());
         let mut head = Head::new();
+        let rendered: Vec<ComponentPath> = self.updates().cloned().collect();
+        let mut panels = Panels::of_page(root, state, (locale.clone(), rendering.page.style()));
+        if rendering.lazy.is_none() {
+            panels = panels.rendered(&rendered);
+        }
         for target in &self.updates {
-            match update(root, state, target, rendering)? {
+            match update(root, state, target, rendering, &panels)? {
                 Updated::Shown(mut found, items) => {
                     found.place = self
                         .places
@@ -225,7 +230,13 @@ enum Updated {
 /// element the answer could name. In development that is an error, which says so; in production the nearest component
 /// around it that carries one is updated in its place, or the page renders anew when none does, with a warning the
 /// first time for each place in a template.
-fn update<S>(root: &dyn Component<S>, state: &S, target: &Target, rendering: &Rendering<'_>) -> Result<Updated> {
+fn update<S>(
+    root: &dyn Component<S>,
+    state: &S,
+    target: &Target,
+    rendering: &Rendering<'_>,
+    panels: &dyn PagePanels,
+) -> Result<Updated> {
     let path = &target.path;
     let mut found = Updated::Hidden;
     let mut holder = None;
@@ -240,6 +251,7 @@ fn update<S>(root: &dyn Component<S>, state: &S, target: &Target, rendering: &Re
                 .with_listeners(rendering.listeners)
                 .with_component_listeners(rendering.components, rendering.forward_panics)
                 .with_feedback(rendering.feedback)
+                .with_panels(panels)
                 .with_page(rendering.page)
                 .with_lazy(rendering.lazy)
         };
@@ -303,6 +315,7 @@ fn update<S>(root: &dyn Component<S>, state: &S, target: &Target, rendering: &Re
                     lenient: target.lenient,
                 },
                 rendering,
+                panels,
             ),
             _ => Ok(Updated::Page),
         };
@@ -318,6 +331,7 @@ fn update<S>(root: &dyn Component<S>, state: &S, target: &Target, rendering: &Re
                 lenient: target.lenient,
             },
             rendering,
+            panels,
         ),
     }
 }

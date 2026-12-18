@@ -2,8 +2,9 @@
 //! defaults, to check that a component that wraps another forwards every answer (#384, #393).
 
 use std::future::ready;
+use std::sync::LazyLock;
 
-use bails::form::{Field, FormHandler, FormPart, Submitter, ValidationError};
+use bails::form::{FeedbackPanel, Field, FormHandler, FormPart, Submitter, ValidationError};
 use bails::{BoxFuture, Component, EventContext, Markup, PageContext, RenderContext, ResourceBody, Result};
 
 /// A form part whose every answer that needs no context differs from the trait's default: a component that wraps it
@@ -20,7 +21,7 @@ use bails::{BoxFuture, Component, EventContext, Markup, PageContext, RenderConte
 ///
 /// Its answers, as a component, whatever the state: `false` for [`is_visible`](Component::is_visible) and
 /// [`is_enabled`](Component::is_enabled), `true` for [`placeholder`](Component::placeholder), [`is_lazy`](Component::is_lazy) and so for
-/// [`has_markup_id`](Component::has_markup_id), and [`Probe::BODY`] for the [`resource_body`](Component::resource_body)
+/// [`has_markup_id`](Component::has_markup_id), a panel for [`feedback_panel`](Component::feedback_panel), and [`Probe::BODY`] for the [`resource_body`](Component::resource_body)
 /// of every name; as a form part:
 ///
 /// - [`Probe::Form`]: `true` for [`independent`](FormHandler::independent) and
@@ -108,6 +109,7 @@ impl Probe {
             wrapper.control_id("bails-probe".into()).as_str(),
             "bails-probe-control",
         );
+        self.check("Component::feedback_panel", wrapper.feedback_panel().is_some(), true);
         self.check("Component::resource_body", wrapper.resource_body("upload"), Self::BODY);
         self.check("Component::type_name", wrapper.type_name(), self.name());
     }
@@ -165,6 +167,11 @@ impl<S> Component<S> for Probe {
             Probe::Field => FormPart::Field(self),
             Probe::Button => FormPart::Button(self),
         })
+    }
+
+    fn feedback_panel(&self) -> Option<&FeedbackPanel> {
+        static PANEL: LazyLock<FeedbackPanel> = LazyLock::new(FeedbackPanel::next_page);
+        Some(&PANEL)
     }
 
     fn type_name(&self) -> &'static str {

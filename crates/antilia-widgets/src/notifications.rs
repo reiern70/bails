@@ -67,7 +67,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
-use bails::form::{Level, Message};
+use bails::form::{Level, Message, MessageFilter};
 use bails::html::{HtmlWriter, TrustedHtml};
 use bails::{
     Announcement, Child, Component, ComponentPath, Error, ErrorKind, EventContext, Form, Head, Markup, Model,
@@ -509,6 +509,7 @@ pub struct Notifications<S> {
     max: u32,
     pause_on_hover: bool,
     feedback: Option<Feedback>,
+    taken: MessageFilter,
     without: Vec<String>,
     showing: Option<Showing<S>>,
     kinds: Vec<Kind>,
@@ -541,6 +542,7 @@ impl<S> Clone for Notifications<S> {
             max: self.max,
             pause_on_hover: self.pause_on_hover,
             feedback: self.feedback.clone(),
+            taken: self.taken.clone(),
             without: self.without.clone(),
             showing: self.showing.clone(),
             kinds: self.kinds.clone(),
@@ -558,6 +560,7 @@ impl<S> fmt::Debug for Notifications<S> {
             .field("max", &self.max)
             .field("pause_on_hover", &self.pause_on_hover)
             .field("feedback", &self.feedback)
+            .field("taken", &self.taken)
             .field("without", &self.without)
             .field("showing", &self.showing.is_some())
             .field("kinds", &self.kinds)
@@ -576,6 +579,7 @@ impl<S> Notifications<S> {
             max: 5,
             pause_on_hover: true,
             feedback: None,
+            taken: MessageFilter::new(),
             without: Vec::new(),
             showing: None,
             kinds: Vec::new(),
@@ -639,6 +643,25 @@ impl<S> Notifications<S> {
         self
     }
 
+    /// The same, showing only the feedback messages of `level` and above, as
+    /// [`FeedbackPanel::at_least`](bails::FeedbackPanel::at_least) does (#942).
+    pub fn feedback_at_least(mut self, level: Level) -> Self {
+        self.taken = self.taken.at_least(level);
+        self
+    }
+
+    /// The same, showing only the feedback messages of `level` (#942).
+    pub fn feedback_only(mut self, level: Level) -> Self {
+        self.taken = self.taken.only(level);
+        self
+    }
+
+    /// The same, showing only the feedback messages for which `predicate` is `true` (#942); each call adds one.
+    pub fn feedback_matching(mut self, predicate: impl Fn(&Message) -> bool + Send + Sync + 'static) -> Self {
+        self.taken = self.taken.matching(predicate);
+        self
+    }
+
     /// The same, writing the notifications `of` the state, before the others, in each of its renders: when the page
     /// shows it, and when an Ajax answer renders it again, as one that [closes them all](NotifyExt::close_notifications)
     /// and adds it does to show them again (#478).
@@ -698,6 +721,7 @@ impl<S> Notifications<S> {
             let target = Self::target(cx, markup, relative, "leave out the feedback of")?;
             shown.retain(|message| !message.path().is_within(&target));
         }
+        shown.retain(|message| self.taken.takes(message));
         Ok(shown)
     }
 

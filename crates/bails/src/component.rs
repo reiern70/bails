@@ -26,7 +26,7 @@ use bails_template::template::CAPTION_TYPES;
 use crate::ajax::{AJAX_ATTRIBUTE, AjaxAttributes, EVENT_ATTRIBUTE_PREFIX};
 use crate::app::panics;
 use crate::app::routes::Routes;
-use crate::form::{Feedback, FormPart};
+use crate::form::{Feedback, FeedbackPanel, FormPart, PagePanels};
 use crate::given::{self, Gifts, Given};
 use crate::html::{escape, escape_owned};
 use crate::html_attributes::{self, HtmlAttributes};
@@ -259,6 +259,13 @@ pub trait Component<S>: Send + Sync {
     /// form's [`on_event`](Self::on_event), where an Ajax behavior for `submit` answers it. Components that wrap
     /// another, as [`Decorated`](crate::Decorated) does, give what the wrapped one gives.
     fn form_part(&self) -> Option<FormPart<'_, S>> {
+        None
+    }
+
+    /// The [`FeedbackPanel`] the component is, which a [fenced](FeedbackPanel::fenced) one around it leaves its messages
+    /// to (#949). `None`, the default, for the rest. Components that wrap another, as [`Decorated`](crate::Decorated)
+    /// does, give what the wrapped one gives.
+    fn feedback_panel(&self) -> Option<&FeedbackPanel> {
         None
     }
 
@@ -619,6 +626,10 @@ where
         self.inner.form_part()
     }
 
+    fn feedback_panel(&self) -> Option<&FeedbackPanel> {
+        self.inner.feedback_panel()
+    }
+
     fn type_name(&self) -> &'static str {
         self.inner.type_name()
     }
@@ -755,6 +766,10 @@ impl<S> Component<S> for Box<dyn Component<S> + '_> {
 
     fn form_part(&self) -> Option<FormPart<'_, S>> {
         (**self).form_part()
+    }
+
+    fn feedback_panel(&self) -> Option<&FeedbackPanel> {
+        (**self).feedback_panel()
     }
 
     fn type_name(&self) -> &'static str {
@@ -1104,6 +1119,8 @@ pub struct RenderContext<'r> {
     /// Whether the component being rendered asked for its markup id after it wrote its tag without one (#140).
     late_id: Cell<bool>,
     feedback: &'r Feedback,
+    /// The page's feedback panels, which a fenced one leaves messages to (#949); none outside an application.
+    panels: Option<&'r dyn PagePanels>,
     /// The depth of the outermost form around the component being rendered, whose fields, and those of the forms
     /// inside it, are named after their paths from it (#9), as in Wicket: the browser posts them together (#142).
     form: Option<usize>,
@@ -1221,6 +1238,7 @@ impl<'r> RenderContext<'r> {
             tag_written: false,
             late_id: Cell::new(false),
             feedback: Feedback::none(),
+            panels: None,
             form: None,
             inner_form: None,
             forms: Vec::new(),
@@ -1510,7 +1528,18 @@ impl<'r> RenderContext<'r> {
         self
     }
 
-    /// The feedback the page renders with: every message, which a [`FeedbackPanel`](crate::form::FeedbackPanel)
+    /// Finds the page's other feedback panels with `panels`, for the [fenced](FeedbackPanel::fenced) ones (#949).
+    pub(crate) fn with_panels(mut self, panels: &'r dyn PagePanels) -> Self {
+        self.panels = Some(panels);
+        self
+    }
+
+    /// The page's other feedback panels.
+    pub(crate) fn panels(&self) -> Option<&'r dyn PagePanels> {
+        self.panels
+    }
+
+    /// The feedback the page renders with: every message, which a [`FeedbackPanel`]
     /// shows, and the input a form refused (#9).
     pub fn feedback(&self) -> &Feedback {
         self.feedback
