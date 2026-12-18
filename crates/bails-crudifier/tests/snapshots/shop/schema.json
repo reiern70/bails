@@ -722,6 +722,22 @@
           "generated_key": false,
           "computed": false,
           "comment": null
+        },
+        {
+          "name": "access_token",
+          "data_type": {
+            "schema": "pg_catalog",
+            "name": "text",
+            "sql": "text",
+            "kind": {
+              "kind": "base"
+            }
+          },
+          "not_null": false,
+          "default": null,
+          "generated_key": false,
+          "computed": false,
+          "comment": null
         }
       ],
       "primary_key": {

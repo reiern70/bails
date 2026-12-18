@@ -30,6 +30,8 @@ Options:
       --theme <NAME>       The style of the pages until a user chooses one: browser (light or dark, as the browser
                            prefers), default, blue, red, grey, green, navy, light-blue, magenta, rose, dark, bootstrap
                            or bootstrap-dark [default: browser]
+      --mcp                Give the application an MCP server too, at /mcp, whose tools read the tables for agents with
+                           the token of a role, and write them when it is told to; with --update, add it
       --check              Write nothing: compare the database with the schema.json of the project in --out, and
                            fail when a table or a view changed, is gone or is new
       --update             Write the project in --out anew from the database, of the schemas and with the options
@@ -102,6 +104,7 @@ where
     let mut check = false;
     let mut update = false;
     let mut with_migrations = false;
+    let mut mcp = false;
     while let Some(arg) = args.next() {
         let (flag, inline) = match arg.split_once('=') {
             Some((flag, value)) if flag.starts_with("--") => (flag.to_owned(), Some(value.to_owned())),
@@ -120,6 +123,10 @@ where
         }
         if flag == "--with-migrations" && inline.is_none() {
             with_migrations = true;
+            continue;
+        }
+        if flag == "--mcp" && inline.is_none() {
+            mcp = true;
             continue;
         }
         let slot = match flag.as_str() {
@@ -188,7 +195,12 @@ where
         from,
         out: PathBuf::from(out.unwrap_or_else(|| name.clone())),
         schemas,
-        options: WriteOptions { name, bails, theme },
+        options: WriteOptions {
+            name,
+            bails,
+            theme,
+            mcp,
+        },
         check,
         update,
         with_migrations,
@@ -297,7 +309,8 @@ fn notes(project: &Project) -> Vec<String> {
 /// When the project has no untouched copy, the database cannot be reached or read, or a file cannot be merged; the
 /// message never holds the URL.
 pub async fn update(admin: &Admin) -> Result<(Updated, Vec<String>), String> {
-    let options = update::options(&admin.out)?;
+    let mut options = update::options(&admin.out)?;
+    options.mcp |= admin.options.mcp;
     let schemas = if admin.schemas.is_empty() {
         let path = admin.out.join(update::BASE).join(SNAPSHOT);
         let snapshot = std::fs::read_to_string(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
@@ -451,6 +464,13 @@ mod tests {
             let line = format!("admin --with-migrations {other} --from postgres://h/db");
             assert!(parse(args(&line), None).is_err(), "{line}");
         }
+    }
+
+    #[test]
+    fn the_mcp_server_is_asked_for() {
+        assert!(admin("admin --mcp --from postgres://h/db").options.mcp);
+        assert!(admin("admin --update --mcp --from postgres://h/db").options.mcp);
+        assert!(!admin("admin --from postgres://h/db").options.mcp);
     }
 
     #[test]

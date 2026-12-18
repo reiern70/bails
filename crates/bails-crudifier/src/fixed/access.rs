@@ -137,6 +137,16 @@ impl Rights {
         found
     }
 
+    /// Whether the role `role` is in `admin.toml`.
+    pub fn has_role(&self, role: &str) -> bool {
+        self.roles.has(role)
+    }
+
+    /// Whether the role `role` has `right` on `table`.
+    pub fn role_allows(&self, role: &str, table: &str, right: Right) -> bool {
+        self.roles.allows(role, table, right)
+    }
+
     /// Whether the user signed in to the request has `right` on `table`.
     fn allows(&self, visit: Option<&crate::Visit>, table: &str, right: Right) -> bool {
         visit
@@ -146,7 +156,7 @@ impl Rights {
 }
 
 /// Whether `a` and `b` are the same, in a time that does not depend on where they differ.
-fn same(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn same(a: &[u8], b: &[u8]) -> bool {
     let differ = a.iter().zip(b).fold(0u8, |differ, (a, b)| differ | (a ^ b));
     (differ == 0) & (a.len() == b.len())
 }
