@@ -1567,15 +1567,21 @@ impl<'r> RenderContext<'r> {
         }
     }
 
-    /// The language the page is rendered in (#11).
+    /// The language the component is rendered in: the page's (#11), or the one given around it (#247).
     pub fn language(&self) -> &Language {
-        &self.language
+        match self.given::<crate::text::ComponentLanguage>() {
+            Some(own) => &own.0,
+            None => &self.language,
+        }
     }
 
     /// The locale the page writes its numbers and dates in (#244): its [language](Self::language), with the region
     /// the user chose or the browser asks for, `es-PA` where the language is `es`; the language alone outside a
     /// request. See [`format`](crate::format).
     pub fn locale(&self) -> &Language {
+        if let Some(own) = self.given::<crate::text::ComponentLanguage>() {
+            return &own.0;
+        }
         match &self.page {
             Some(page) if page.language() == &self.language => page.locale(),
             _ => &self.language,
@@ -1587,14 +1593,17 @@ impl<'r> RenderContext<'r> {
     ///
     /// An error of kind [`Internal`](ErrorKind::Internal) when there is no such text, or it needs arguments.
     pub fn text(&self, key: &str) -> Result<String> {
-        self.texts
-            .find(&self.language, self.locale(), &self.scope, &self.path, key, None)
+        self.find_text(key, None)
     }
 
     /// The text `key` with its arguments, `{ $count }` in Fluent; see [`text`](Self::text).
     pub fn text_with(&self, key: &str, args: &Args) -> Result<String> {
-        self.texts
-            .find(&self.language, self.locale(), &self.scope, &self.path, key, Some(args))
+        self.find_text(key, Some(args))
+    }
+
+    fn find_text(&self, key: &str, args: Option<&Args>) -> Result<String> {
+        let (language, locale) = self.texts.of_component(self.given(), &self.language, self.locale());
+        self.texts.find(&language, locale, &self.scope, &self.path, key, args)
     }
 
     /// The scripts and style sheets the components rendered so far asked for in their

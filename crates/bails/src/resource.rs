@@ -340,14 +340,17 @@ impl<'r> ResourceContext<'r> {
     ///
     /// An error of kind [`Internal`](ErrorKind::Internal) when there is no such text, or it needs arguments.
     pub fn text(&self, key: &str) -> Result<String> {
-        self.texts
-            .find(self.language, self.locale, &self.scope, &self.path, key, None)
+        self.find_text(key, None)
     }
 
     /// The text `key` with its arguments, `{ $count }` in Fluent; see [`text`](Self::text).
     pub fn text_with(&self, key: &str, args: &Args) -> Result<String> {
-        self.texts
-            .find(self.language, self.locale, &self.scope, &self.path, key, Some(args))
+        self.find_text(key, Some(args))
+    }
+
+    fn find_text(&self, key: &str, args: Option<&Args>) -> Result<String> {
+        let (language, locale) = self.texts.of_component(self.given(), self.language, self.locale);
+        self.texts.find(&language, locale, &self.scope, &self.path, key, args)
     }
 
     /// The request's method: `GET`, or one of [`Resource::METHODS`].

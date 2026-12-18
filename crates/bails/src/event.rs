@@ -662,14 +662,17 @@ impl<'r> EventContext<'r> {
     ///
     /// An error of kind [`Internal`](crate::ErrorKind::Internal) when there is no such text, or it needs arguments.
     pub fn text(&self, key: &str) -> Result<String> {
-        self.texts
-            .find(&self.language, &self.locale, &self.scope, &self.path, key, None)
+        self.own_text(key, None)
     }
 
     /// The text `key` with its arguments, `{ $count }` in Fluent; see [`text`](Self::text).
     pub fn text_with(&self, key: &str, args: &Args) -> Result<String> {
-        self.texts
-            .find(&self.language, &self.locale, &self.scope, &self.path, key, Some(args))
+        self.own_text(key, Some(args))
+    }
+
+    fn own_text(&self, key: &str, args: Option<&Args>) -> Result<String> {
+        let (language, locale) = self.texts.of_component(self.given(), &self.language, &self.locale);
+        self.texts.find(&language, locale, &self.scope, &self.path, key, args)
     }
 
     /// Adds a message of `level` for the component the event was sent to, as [`message_for`](Self::message_for).
@@ -1203,8 +1206,9 @@ impl<'r> EventContext<'r> {
 
     /// The text `key` with `args` for the component the context acts for; `None` when there is none (#9).
     pub(crate) fn find_text(&self, key: &str, args: Option<&Args>) -> Result<Option<String>> {
+        let (language, locale) = self.texts.of_component(self.given(), &self.language, &self.locale);
         self.texts
-            .try_find(&self.language, &self.locale, &self.scope, &self.path, key, args)
+            .try_find(&language, locale, &self.scope, &self.path, key, args)
     }
 
     /// A form refused its input: the state goes back to what it was before the event, and the form's fields keep

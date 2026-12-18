@@ -734,6 +734,12 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         Decorated::new(self).with_placeholder()
     }
 
+    /// Renders in the language `language` gives (#247), with the components inside it: their texts, and the numbers
+    /// and dates they format; its element gets `lang`. `None` keeps the language around it.
+    fn language(self, language: impl Model<S, Value = Option<crate::Language>> + 'static) -> Decorated<S, Self> {
+        Decorated::new(self).language(language)
+    }
+
     /// Writes its markup id, `id="bails-<path>"`, on its element (#140), so a handler can
     /// [add](crate::EventContext::add) it to an Ajax answer, [focus](crate::EventContext::focus) it, or another element
     /// can point at it, as with `aria-controls`: as Wicket's `setOutputMarkupId(true)`. A page writes only the ids it
@@ -1272,6 +1278,8 @@ pub struct Decorated<S, C, const PRESENCE: bool = false> {
     placeholder: bool,
     /// Whether its element writes its markup id (#140).
     markup_id: bool,
+    /// The language it renders in (#247).
+    language: Option<Box<dyn Model<S, Value = Option<crate::Language>>>>,
     behaviors: Vec<Behavior<S>>,
     handlers: Vec<Handler<S>>,
     /// What runs when the field refused the input of an event that updates it.
@@ -1355,6 +1363,7 @@ impl<S, C> Decorated<S, C> {
             needs: Vec::new(),
             placeholder: false,
             markup_id: false,
+            language: None,
             behaviors: Vec::new(),
             handlers: Vec::new(),
             update_error: None,
@@ -1382,6 +1391,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
             needs,
             placeholder,
             markup_id,
+            language,
             behaviors,
             handlers,
             update_error,
@@ -1403,6 +1413,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
             needs,
             placeholder,
             markup_id,
+            language,
             behaviors,
             handlers,
             update_error,
@@ -1487,6 +1498,12 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
     /// Renders a placeholder with its id while invisible.
     pub fn with_placeholder(mut self) -> Self {
         self.placeholder = true;
+        self
+    }
+
+    /// Renders in the language `language` gives (#247): see [`ComponentExt::language`].
+    pub fn language(mut self, language: impl Model<S, Value = Option<crate::Language>> + 'static) -> Self {
+        self.language = Some(Box::new(language));
         self
     }
 
@@ -1929,6 +1946,10 @@ impl<S, C: WithChildren, const PRESENCE: bool> WithChildren for Decorated<S, C, 
 
 impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<S, C, PRESENCE> {
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        if let Some(language) = self.language.as_ref().and_then(|language| language.get(state)) {
+            let lang = RenderContext::escape(&language.to_string());
+            cx.change(Cow::Borrowed("lang"), ChangeKind::Set(Some(lang)), true);
+        }
         for behavior in &self.behaviors {
             if behavior.text && behavior.name.eq_ignore_ascii_case("value") {
                 caption(markup, cx)?;
@@ -2194,6 +2215,9 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
     }
 
     fn provide(&self, state: &S, given: &mut crate::Given<'_>) {
+        if let Some(language) = self.language.as_ref().and_then(|language| language.get(state)) {
+            given.give(crate::text::ComponentLanguage(language));
+        }
         self.inner.provide(state, given);
     }
 }
