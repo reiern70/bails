@@ -6,8 +6,8 @@
 //! server scrolls back into sight by its id.
 
 use antilia_widgets::table::{
-    AntiliaTable, Column, Confirmation, Footer, JsonRows, JsonRowsResource, MountedRows, Reading, Resizing, RowActions,
-    RowsPush, Selection, TableData, TableState,
+    AntiliaTable, BodyHeight, Column, Confirmation, Footer, JsonRows, JsonRowsResource, MountedRows, Reading, Resizing,
+    RowActions, RowsPush, Selection, TableData, TableState,
 };
 use antilia_widgets::{WidgetTextsExt, WidgetsExt, fields};
 use axum::Router;
@@ -1076,6 +1076,85 @@ async fn an_infinite_table_of_json_rows_loads_them_as_they_come_into_sight_and_t
     );
     assert_eq!(tab.eval::<Vec<String>>(KEYS).await.len(), 9);
     browser.close().await;
+}
+
+/// The contract's table, infinite, three rows at a time up to nine, in a body of its own height or not.
+struct InfinitePage<const HEIGHT: bool>;
+
+impl<const HEIGHT: bool> DataPage for InfinitePage<HEIGHT> {
+    type Params = ();
+    type State = Shown;
+    type Data = Shows;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> bails::Result<Shown> {
+        Ok(Shown::default())
+    }
+
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> bails::Result<Shows> {
+        JsonInfinitePage::load(shown, cx).await
+    }
+
+    fn build(_page: &Loaded<Shown, Shows>) -> Box<dyn Component<Loaded<Shown, Shows>>> {
+        let table = AntiliaTable::new(InState(lens!(Shown => people)), |page: &Loaded<Shown, Shows>| {
+            &page.data().people
+        })
+        .resizable_columns(Some(Resizing::Stretch))
+        .selection(Selection::Many)
+        .columns(table_contract_view::People {
+            name: Column::new(fields!(Person: name)).sortable("name"),
+            id: Column::new(fields!(Person: id)).header("number"),
+            greet: Column::new(fields!(Person: name)),
+        })
+        .action("greet", |_: &mut Loaded<Shown, Shows>, _: &Person, _| {});
+        Box::new(TableContractView {
+            people: if HEIGHT {
+                table.body_height(Some(BodyHeight::Pixels(400)))
+            } else {
+                table
+            },
+        })
+    }
+}
+
+/// The table grows to its nine rows as its last one comes into sight, each answer's rows put after those shown.
+async fn grows<const HEIGHT: bool>() {
+    let (_server, browser, tab) = page_of::<InfinitePage<HEIGHT>>().await;
+    tab.run("document.querySelector('#bails-people tr[data-key=\"1\"]').dataset.kept = 'yes'")
+        .await;
+    tab.wait_for(&format!(
+        "{KEYS}.length === 9 && document.querySelector('#bails-people tr.ant-data-table-more') === null"
+    ))
+    .await;
+    assert_eq!(
+        tab.eval::<Vec<String>>(KEYS).await,
+        ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
+    );
+    assert!(
+        tab.eval::<bool>(
+            "document.getElementById('bails-people:rows') === null \
+             && document.querySelector('#bails-people tr[data-key=\"1\"]').dataset.kept === 'yes' \
+             && new Set([...document.querySelectorAll('#bails-people tr[data-key]')].map((row) => row.parentElement)).size === 1"
+        )
+        .await,
+        "the rows shown stay, the others after them in the same body"
+    );
+    tab.click("#bails-people tbody tr[data-key=\"8\"] input.ant-data-table-select")
+        .await;
+    tab.wait_for("document.querySelector('#bails-people tbody tr[data-key=\"8\"]').classList.contains('selected')")
+        .await;
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn an_infinite_table_adds_its_next_rows_after_those_it_shows() {
+    grows::<false>().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn an_infinite_table_with_a_body_of_its_own_height_adds_its_next_rows_in_it() {
+    grows::<true>().await;
 }
 
 /// The people at `/api/people` (#673), three a page, sorted by name alone.
