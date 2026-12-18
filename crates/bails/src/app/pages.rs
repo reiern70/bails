@@ -1928,6 +1928,9 @@ fn debug_sizes(exchange: &Exchange, size: usize, version: u32) -> DebugSizes {
     }
 }
 
+/// A page's public id, where a second tab that shows it goes (#180), and whether it gets a copy there (#318).
+type TabMetas<'a> = (&'a str, &'a str, bool);
+
 /// Puts the page's state token, with its render's id (#176), the session's request token, the path of its WebSocket when the application takes
 /// them (#14), its push mark when it subscribes to topics (#139), the session's idle timeout when the application has a
 /// page for the sessions that end on their own (#577), the calls the page makes once loaded (#63), its public
@@ -1947,7 +1950,7 @@ fn with_meta(
     mark: Option<&str>,
     (expiry, warning): (Option<&str>, Option<&str>),
     calls: &[Call],
-    (tab, per_tab, veil, replace): (Option<(&str, &str, bool)>, bool, Option<&str>, bool),
+    (tab, per_tab, veil, replace): (Option<TabMetas<'_>>, bool, Option<&str>, bool),
     (head, debug): (&WrittenHead, Option<&str>),
     nonce: Option<&str>,
     base: Option<&BasePath>,
