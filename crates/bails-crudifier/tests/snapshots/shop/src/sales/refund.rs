@@ -145,6 +145,7 @@ impl DataPage for Page {
                         .hideable()
                         .movable(),
                     payment_paid_at: Column::new(fields!(Refund: payment_paid_at))
+                        .shown(|record: &Refund| crate::shown::Shown::shown(&record.payment_paid_at))
                         .sortable("payment_paid_at")
                         .hideable()
                         .movable(),

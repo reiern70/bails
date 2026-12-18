@@ -52,6 +52,31 @@ pub struct WriteOptions {
     pub name: String,
     /// Where it takes Bails from.
     pub bails: Source,
+    /// The style its pages have until a user chooses one, of [`THEMES`].
+    #[serde(default = "default_theme")]
+    pub theme: String,
+}
+
+/// The themes of Bails Widgets, by their names: the styles of a project. The first, which is light or dark as the
+/// browser prefers, is the default.
+pub const THEMES: [&str; 13] = [
+    "browser",
+    "default",
+    "blue",
+    "red",
+    "grey",
+    "green",
+    "navy",
+    "light-blue",
+    "magenta",
+    "rose",
+    "dark",
+    "bootstrap",
+    "bootstrap-dark",
+];
+
+fn default_theme() -> String {
+    THEMES[0].to_owned()
 }
 
 impl Default for WriteOptions {
@@ -59,6 +84,7 @@ impl Default for WriteOptions {
         Self {
             name: "admin".to_owned(),
             bails: Source::default(),
+            theme: default_theme(),
         }
     }
 }
@@ -345,6 +371,21 @@ impl Field<'_> {
             RustType::Enum(..) => ("Values", "values"),
             RustType::Time | RustType::Uuid | RustType::Json => return None,
         })
+    }
+
+    /// Whether its cells show it as the request's locale writes it, rather than as it is.
+    fn localized(&self) -> bool {
+        self.refers.is_none()
+            && matches!(
+                self.mapping.rust,
+                RustType::F32
+                    | RustType::F64
+                    | RustType::Decimal
+                    | RustType::Bool
+                    | RustType::Date
+                    | RustType::Timestamp
+                    | RustType::TimestampTz
+            )
     }
 
     /// The class of its cells.
@@ -872,6 +913,7 @@ fn lib_rs(options: &WriteOptions, plan: &Plan, schemas: &[(&SchemaPlan, Vec<Page
 //! into its audit log.
 
 use antilia_widgets::{WidgetTextsExt, WidgetsExt};
+use bails::form::FormTextsExt;
 use std::str::FromStr;
 
 use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
@@ -880,6 +922,7 @@ pub mod access;
 pub mod audit;
 pub mod home;
 pub mod layout;
+pub mod shown;
 pub mod sign_in;
 ",
     );
@@ -963,18 +1006,20 @@ pub fn builder(
         .access_rule(access::Rule { tables: TABLES })
         .sign_in_page::<sign_in::Page>(())
         .session::<Visit>()
+        .language_cookie(bails::cookie::LanguageCookie::new(\"admin-language\"))
         .widgets()
         .texts(texts())
         .mode(mode)
 }
 
-/// The session's data: the user signed in and their role, and their time zone, the clock the forms' moments are
-/// written on, by its IANA name.
+/// The session's data: the user signed in and their role; their time zone, the clock the moments are written on, by its
+/// IANA name; and the style they chose, by its name.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Visit {
     pub user: Option<String>,
     pub role: Option<String>,
     pub zone: Option<String>,
+    pub theme: Option<String>,
 }
 
 /// The time zone the user chose on the home page, kept in the session, UTC until they chose one; the same when a form
@@ -1018,6 +1063,10 @@ pub fn texts() -> bails::Texts {
     }
     rs.push_str(
         "        .add_template(\"audit\", \"en\", include_str!(\"../texts/en/audit.ftl\"))
+        .add_template(\"audit\", \"de\", include_str!(\"../texts/de/audit.ftl\"))
+        .add_template(\"audit\", \"es\", include_str!(\"../texts/es/audit.ftl\"))
+        .add_template(\"audit\", \"fr\", include_str!(\"../texts/fr/audit.ftl\"))
+        .form_texts(&[\"en\", \"de\", \"es\", \"fr\"])
         .widget_texts(&[\"en\", \"de\", \"es\", \"fr\"])
         .default_language(\"en\")
         .build()
@@ -1031,10 +1080,14 @@ pub fn texts() -> bails::Texts {
 /// The application's name, as its pages show it.
 pub const TITLE: &str = {};
 
+/// The style of its pages until the user chooses one: the name of a theme of Bails Widgets.
+pub const THEME: &str = {};
+
 /// The menu: each schema with a page, and the path and the caption of the page of each of its tables.
 pub const MENU: &[(&str, &[(&str, &str)])] = &[
 ",
-        lit(&caption(&options.name.replace('-', "_")))
+        lit(&caption(&options.name.replace('-', "_"))),
+        lit(&options.theme)
     );
     for (schema, pages) in schemas.iter().filter(|(_, pages)| !pages.is_empty()) {
         let _ = writeln!(rs, "    (\n        {},\n        &[", lit(&schema.schema));
@@ -1097,15 +1150,19 @@ const FIXED: &[(&str, &str)] = &[
     ("src/layout.css", include_str!("fixed/layout.css")),
     ("src/home.rs", include_str!("fixed/home.rs")),
     ("src/home.html", include_str!("fixed/home.html")),
+    ("src/shown.rs", include_str!("fixed/shown.rs")),
     ("src/sign_in.rs", include_str!("fixed/sign_in.rs")),
     ("src/sign_in.html", include_str!("fixed/sign_in.html")),
     ("src/audit.rs", include_str!("fixed/audit.rs")),
     ("src/audit.html", include_str!("fixed/audit.html")),
     ("texts/en/audit.ftl", include_str!("fixed/audit.ftl")),
+    ("texts/de/audit.ftl", include_str!("fixed/audit.de.ftl")),
+    ("texts/es/audit.ftl", include_str!("fixed/audit.es.ftl")),
+    ("texts/fr/audit.ftl", include_str!("fixed/audit.fr.ftl")),
 ];
 
 /// The keys of the application's own texts, of [`TEXTS`] in each language.
-const APP_TEXTS: [&str; 10] = [
+const APP_TEXTS: [&str; 18] = [
     "tables",
     "zone",
     "choose-zone",
@@ -1116,10 +1173,18 @@ const APP_TEXTS: [&str; 10] = [
     "sign-out",
     "audit-log",
     "changed-tables",
+    "choose-settings",
+    "choose-style",
+    "choose-language",
+    "yes",
+    "no",
+    "audit-create",
+    "audit-update",
+    "audit-delete",
 ];
 
 /// The application's own texts, in the order of [`LANGUAGES`].
-const TEXTS: [[&str; 10]; 4] = [
+const TEXTS: [[&str; 18]; 4] = [
     [
         "Tables",
         "Time zone",
@@ -1131,6 +1196,14 @@ const TEXTS: [[&str; 10]; 4] = [
         "Sign out",
         "Audit log",
         "Changed since the project was written, without pages:",
+        "Settings",
+        "Style",
+        "Language",
+        "Yes",
+        "No",
+        "created",
+        "changed",
+        "deleted",
     ],
     [
         "Tabellen",
@@ -1143,6 +1216,14 @@ const TEXTS: [[&str; 10]; 4] = [
         "Abmelden",
         "Änderungsprotokoll",
         "Seit dem Erzeugen geändert, ohne Seiten:",
+        "Einstellungen",
+        "Stil",
+        "Sprache",
+        "Ja",
+        "Nein",
+        "angelegt",
+        "geändert",
+        "gelöscht",
     ],
     [
         "Tablas",
@@ -1155,6 +1236,14 @@ const TEXTS: [[&str; 10]; 4] = [
         "Salir",
         "Registro de cambios",
         "Cambiadas desde que se generó el proyecto, sin páginas:",
+        "Ajustes",
+        "Estilo",
+        "Idioma",
+        "Sí",
+        "No",
+        "creada",
+        "cambiada",
+        "borrada",
     ],
     [
         "Tables",
@@ -1167,6 +1256,14 @@ const TEXTS: [[&str; 10]; 4] = [
         "Se déconnecter",
         "Journal des modifications",
         "Modifiées depuis la génération du projet, sans pages :",
+        "Réglages",
+        "Style",
+        "Langue",
+        "Oui",
+        "Non",
+        "créée",
+        "modifiée",
+        "supprimée",
     ],
 ];
 
@@ -1568,7 +1665,7 @@ pub fn label(record: &{record}) -> String {{
     if page.edited().any(|f| f.edit == Edit::YesNo) {
         rs.push_str(
             "
-/// The value and label of a choice of yes, no or none.
+/// The value of a choice of yes, no or none.
 fn yes_no(choice: &Option<bool>) -> String {
     match choice {
         Some(true) => \"yes\",
@@ -1576,6 +1673,11 @@ fn yes_no(choice: &Option<bool>) -> String {
         None => \"\",
     }
     .to_owned()
+}
+
+/// The label of a choice of yes, no or none, in the language of the request.
+fn yes_no_label(choice: &Option<bool>) -> String {
+    crate::shown::Shown::shown(choice)
 }
 ",
         );
@@ -1657,14 +1759,14 @@ fn panel(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
             )
         } else {
             match f.edit {
+                Edit::Amount | Edit::Number("decimal") => format!("bails::TextField::new({lens}).localized()"),
                 Edit::Text | Edit::Number(_) => format!("bails::TextField::new({lens})"),
-                Edit::Amount => format!("bails::TextField::new({lens}).localized()"),
                 Edit::Date => format!("antilia_widgets::DatePicker::new({lens})"),
                 Edit::Moment => format!("antilia_widgets::ZonedDatePicker::new({lens}, |_: &{record}| crate::zone())"),
                 Edit::Json => format!("bails::TextArea::new({lens})"),
                 Edit::Check => format!("bails::CheckBox::new({lens})"),
                 Edit::YesNo => format!(
-                    "antilia_widgets::Dropdown::new({lens}, |_: &{record}| vec![None, Some(true), Some(false)])\n                        .renderer((yes_no, yes_no))"
+                    "antilia_widgets::Dropdown::new({lens}, |_: &{record}| vec![None, Some(true), Some(false)])\n                        .renderer((yes_no, yes_no_label))"
                 ),
                 Edit::Choice => format!(
                     "antilia_widgets::Dropdown::new({lens}, |_: &{record}| {rust}::choices())\n                        .renderer(({rust}::choice_name, {rust}::choice_name))",
@@ -1914,6 +2016,14 @@ fn filters_and_columns(page: &Page<'_>, scoped: Option<&Field<'_>>, rs: &mut Str
 ",
     );
     for f in &page.fields {
+        let shown = if f.localized() {
+            format!(
+                "\n                        .shown(|record: &{record}| crate::shown::Shown::shown(&record.{}))",
+                f.ident
+            )
+        } else {
+            String::new()
+        };
         let sortable = if f.mapping.rust == RustType::Json {
             String::new()
         } else {
@@ -1921,7 +2031,7 @@ fn filters_and_columns(page: &Page<'_>, scoped: Option<&Field<'_>>, rs: &mut Str
         };
         let _ = writeln!(
             rs,
-            "                    {}: Column::new(fields!({record}: {})){sortable}\n                        .hideable()\n                        .movable(),",
+            "                    {}: Column::new(fields!({record}: {})){shown}{sortable}\n                        .hideable()\n                        .movable(),",
             f.ident, f.ident
         );
     }
@@ -2166,6 +2276,10 @@ fn table_ftl(page: &Page<'_>) -> String {
     );
     for f in &page.fields {
         let _ = writeln!(ftl, "{} = {}", f.ident, fluent(&caption(&f.column.name)));
+        // What a message about the field calls it.
+        if page.edited().any(|edited| edited.ident == f.ident) {
+            let _ = writeln!(ftl, "{0}-label = {{ {0} }}", f.ident);
+        }
     }
     for detail in &page.details {
         let _ = writeln!(ftl, "{} = {}", detail.action, fluent(&detail.caption));
@@ -2287,6 +2401,7 @@ mod tests {
         let options = WriteOptions {
             name: "item-admin".to_owned(),
             bails: Source::Path("/src/bails".to_owned()),
+            ..WriteOptions::default()
         };
         write(&database, &plan(&database), &options)
     }
@@ -2347,6 +2462,7 @@ mod tests {
         let options = WriteOptions {
             name: "line-admin".to_owned(),
             bails: Source::Path("/src/bails".to_owned()),
+            ..WriteOptions::default()
         };
         let project = write(&database, &plan(&database), &options);
         let line = &project.files["src/public/line.rs"];
@@ -2472,9 +2588,11 @@ mod tests {
                 "src/sales/mod.rs",
                 "src/sales/sales-tag.html",
                 "src/sales/tag.rs",
+                "src/shown.rs",
                 "src/sign_in.html",
                 "src/sign_in.rs",
                 "texts/de.ftl",
+                "texts/de/audit.ftl",
                 "texts/en.ftl",
                 "texts/en/audit.ftl",
                 "texts/en/public-item.ftl",
@@ -2484,7 +2602,9 @@ mod tests {
                 "texts/en/public-token.ftl",
                 "texts/en/sales-tag.ftl",
                 "texts/es.ftl",
+                "texts/es/audit.ftl",
                 "texts/fr.ftl",
+                "texts/fr/audit.ftl",
             ]
         );
         let notes: Vec<String> = project
@@ -2524,7 +2644,7 @@ mod tests {
             "added: antilia_widgets::DatePicker::new(lens!(Item => added)),",
             "seen: antilia_widgets::ZonedDatePicker::new(lens!(Item => seen), |_: &Item| crate::zone()),",
             "data: bails::TextArea::new(lens!(Item => data)),",
-            ".renderer((yes_no, yes_no))",
+            ".renderer((yes_no, yes_no_label))",
             ".describe(label)",
             "pub fn label(record: &Item) -> String {",
             "record.name.as_deref().unwrap_or_default().trim().to_owned()",

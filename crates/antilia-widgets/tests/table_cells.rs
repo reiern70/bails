@@ -97,9 +97,10 @@ fn name_cell(person: &Person) -> impl Component<View> + use<> {
     }
 }
 
-struct CellPage;
+/// The page; with `SHOWN`, its ids written by the column, not as they are.
+struct CellPage<const SHOWN: bool = false>;
 
-impl DataPage for CellPage {
+impl<const SHOWN: bool> DataPage for CellPage<SHOWN> {
     type Params = ();
     type State = Shown;
     type Data = Data;
@@ -115,10 +116,15 @@ impl DataPage for CellPage {
     }
 
     fn build(_page: &View) -> Box<dyn Component<View>> {
+        let id = Column::new(fields!(Person: id)).header("number");
         Box::new(CellPeopleView {
             people: AntiliaTable::new(InState(lens!(Shown => people)), |page: &View| &page.data().people)
                 .columns(cell_people_view::People {
-                    id: Column::new(fields!(Person: id)).header("number"),
+                    id: if SHOWN {
+                        id.shown(|person: &Person| format!("<No. {}>", person.id))
+                    } else {
+                        id
+                    },
                     name: Column::new(fields!(Person: name)).header("name").hideable(),
                 })
                 .selection(Selection::Many)
@@ -143,6 +149,7 @@ fn tester_with(gone: &Gone) -> Tester {
         .expect("the texts read");
     let app = App::builder()
         .mount::<CellPage>("/people")
+        .mount::<CellPage<true>>("/shown")
         .texts(texts)
         .mode(Mode::Development)
         .build();
@@ -171,6 +178,16 @@ async fn the_cells_of_a_column_are_the_components_built_from_their_rows() {
     assert!(third.contains(">Person 3</b></span></td>"), "{third}");
     assert!(tester.html().contains("bails-people-row-10"));
     assert!(!tester.html().contains("bails-people-row-11"));
+}
+
+#[tokio::test]
+async fn a_column_shows_the_text_it_gives_of_a_row_escaped() {
+    let mut tester = tester();
+    tester.start::<CellPage<true>>(()).await;
+    tester.assert_status(StatusCode::OK);
+
+    let third = row(&tester, 3);
+    assert!(third.contains("<td class=\"id\">&lt;No. 3&gt;</td>"), "{third}");
 }
 
 #[tokio::test]

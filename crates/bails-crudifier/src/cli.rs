@@ -8,7 +8,7 @@ use sqlx::postgres::PgPoolOptions;
 use crate::drift::{self, SNAPSHOT};
 use crate::update::{self, Updated};
 use crate::writer::Project;
-use crate::{Database, ReadOptions, Source, WriteOptions, plan, read_schema, write};
+use crate::{Database, ReadOptions, Source, THEMES, WriteOptions, plan, read_schema, write};
 
 /// How to call the command, shown by `--help` and after a wrong argument.
 pub const USAGE: &str = "\
@@ -26,6 +26,9 @@ Options:
       --bails-path <PATH>  Take Bails from this checkout, absolute or relative to the project
       --bails-git <URL>    Take Bails from this git repository [default: https://github.com/reiern70/bails]
       --bails-rev <REV>    At this revision of the git repository
+      --theme <NAME>       The style of the pages until a user chooses one: browser (light or dark, as the browser
+                           prefers), default, blue, red, grey, green, navy, light-blue, magenta, rose, dark, bootstrap
+                           or bootstrap-dark [default: browser]
       --check              Write nothing: compare the database with the schema.json of the project in --out, and
                            fail when a table or a view changed, is gone or is new
       --update             Write the project in --out anew from the database, of the schemas and with the options
@@ -90,6 +93,7 @@ where
     let mut path = None;
     let mut git = None;
     let mut rev = None;
+    let mut theme = None;
     let mut check = false;
     let mut update = false;
     while let Some(arg) = args.next() {
@@ -115,6 +119,7 @@ where
             "--bails-path" => &mut path,
             "--bails-git" => &mut git,
             "--bails-rev" => &mut rev,
+            "--theme" => &mut theme,
             "--schema" => {
                 schemas.push(value(&flag, inline, &mut args)?);
                 continue;
@@ -149,6 +154,10 @@ where
             shown(&name)
         ));
     }
+    let theme = theme.unwrap_or_else(|| WriteOptions::default().theme);
+    if !THEMES.contains(&theme.as_str()) {
+        return Err(format!("{:?} is not a style: {}", shown(&theme), THEMES.join(", ")));
+    }
     let bails = match (path, git, rev) {
         (Some(_), Some(_), _) | (Some(_), _, Some(_)) => {
             return Err("--bails-path goes without --bails-git and --bails-rev".to_owned());
@@ -166,7 +175,7 @@ where
         from,
         out: PathBuf::from(out.unwrap_or_else(|| name.clone())),
         schemas,
-        options: WriteOptions { name, bails },
+        options: WriteOptions { name, bails, theme },
         check,
         update,
     }))
@@ -331,6 +340,9 @@ mod tests {
         let a = admin("admin --from=postgresql://h/db --name films");
         assert_eq!(a.out, PathBuf::from("films"));
         assert_eq!(a.options.name, "films");
+        assert_eq!(a.options.theme, "browser");
+        assert_eq!(admin("admin --from postgres://h/db --theme navy").options.theme, "navy");
+        assert!(parse(args("admin --from postgres://h/db --theme neon"), None).is_err());
         let a = admin("admin --from postgres://h/db");
         assert_eq!(a.out, PathBuf::from("admin"));
     }

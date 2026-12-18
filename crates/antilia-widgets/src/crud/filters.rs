@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use bails::data::filter::{self, Date, Number};
 use bails::data::{Criterion, CrudProvider, Filters, Reference, Searched};
-use bails::form::{ChoiceRenderer, FeedbackPanel, ValidationError};
+use bails::form::{ChoiceRenderer, Convert, FeedbackPanel, ValidationError};
 use bails::{
     Args, BoxFuture, Button, CheckBoxMultipleChoice, Child, Component, ComponentPath, Constant, Container, Error,
     ErrorKind, EventContext, Form, Label, Lens, Markup, PageContext, RenderContext, Result, Template, Text, TextField,
@@ -129,7 +129,7 @@ impl ColumnFilter {
     fn criterion(&self, draft: &Draft) -> Option<Criterion> {
         let criterion = match &self.kind {
             Kind::Text => Criterion::contains(&draft.from),
-            Kind::Range => Criterion::Between(Number::parse(&draft.from), Number::parse(&draft.to)),
+            Kind::Range => Criterion::Between(read_number(&draft.from), read_number(&draft.to)),
             Kind::Dates => Criterion::Dates(Date::parse(&draft.from), Date::parse(&draft.to)),
             Kind::Values(values) => {
                 let chosen = draft
@@ -675,11 +675,20 @@ fn checked_key(column: &ColumnFilter, cx: &RenderContext<'_>) -> Result<()> {
 
 /// Checks a bound of a range: empty, or a number.
 fn number(text: &str) -> std::result::Result<(), ValidationError> {
-    if text.trim().is_empty() || Number::parse(text).is_some() {
+    if text.trim().is_empty() || read_number(text).is_some() {
         Ok(())
     } else {
         Err(ValidationError::new("not-a-number").with("example", "1234.56"))
     }
+}
+
+/// The number `text` writes, with a decimal point or as the request's locale writes it, as `1,5` in German (#981).
+fn read_number(text: &str) -> Option<Number> {
+    Number::parse(text).or_else(|| {
+        let locale = bails::current::locale()?;
+        let number = <f64 as Convert>::from_text(text.trim(), &locale).ok()?;
+        Some(Number::Fraction(number))
+    })
 }
 
 /// Checks a bound of dates: empty, or a day as `YYYY-MM-DD`.

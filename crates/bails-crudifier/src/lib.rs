@@ -14,4 +14,4 @@ pub mod writer;
 pub use model::Database;
 pub use plan::{Plan, plan};
 pub use reader::{ReadOptions, read_schema};
-pub use writer::{Project, Source, WriteOptions, write};
+pub use writer::{Project, Source, THEMES, WriteOptions, write};

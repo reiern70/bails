@@ -175,13 +175,13 @@ async fn catalogue() -> Tester {
 }
 
 async fn catalogue_of<const FOLDS: bool>() -> Tester {
+    let captions = "name = Name\nprice = Price\nadded = Added\nkind = Kind\nactive = Active\nmaker = Maker";
     let texts = Texts::builder()
-        .add(
-            "en",
-            "name = Name\nprice = Price\nadded = Added\nkind = Kind\nactive = Active\nmaker = Maker",
-        )
-        .widget_texts(&["en"])
-        .table_texts(&["en"])
+        .add("en", captions)
+        .add("de", captions)
+        .widget_texts(&["en", "de"])
+        .table_texts(&["en", "de"])
+        .default_language("en")
         .build()
         .expect("the texts read");
     let app = App::builder()
@@ -314,6 +314,22 @@ async fn a_bound_that_is_no_number_or_day_is_refused() {
         .submit_with("apply")
         .await;
     assert_eq!(names(&tester), ["Anvil", "Bucket", "Candle", "Doormat", "Easel"]);
+}
+
+#[tokio::test]
+async fn a_bound_is_read_as_the_request_s_locale_writes_it_or_with_a_point() {
+    let mut tester = catalogue().await;
+    tester.set_header(http::header::ACCEPT_LANGUAGE, "de");
+    tester.start::<CataloguePage<false>>(()).await;
+    for (from, to) in [("9,99", "60,5"), ("9.99", "60.5")] {
+        tester
+            .form(FORM)
+            .fill("fields:price:from", from)
+            .fill("fields:price:to", to)
+            .submit_with("apply")
+            .await;
+        assert_eq!(names(&tester), ["Bucket", "Doormat", "Easel"], "{from} to {to}");
+    }
 }
 
 #[tokio::test]

@@ -2,4 +2,6 @@
 
 page-title = Coupon
 coupon_id = Coupon id
+coupon_id-label = { coupon_id }
 percent = Percent
+percent-label = { percent }

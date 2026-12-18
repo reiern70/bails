@@ -154,6 +154,7 @@ impl DataPage for Page {
                         .hideable()
                         .movable(),
                     last_update: Column::new(fields!(Language: last_update))
+                        .shown(|record: &Language| crate::shown::Shown::shown(&record.last_update))
                         .sortable("last_update")
                         .hideable()
                         .movable(),

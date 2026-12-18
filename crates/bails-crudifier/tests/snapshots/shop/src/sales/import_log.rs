@@ -109,6 +109,7 @@ impl DataPage for Page {
                         .hideable()
                         .movable(),
                     read_at: Column::new(fields!(ImportLog: read_at))
+                        .shown(|record: &ImportLog| crate::shown::Shown::shown(&record.read_at))
                         .sortable("read_at")
                         .hideable()
                         .movable(),

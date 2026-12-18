@@ -8,7 +8,8 @@
 //! name, filtered by, and a link to the language (#868), and a film's rentals a detail of its row, whose new rentals
 //! take its key (#931); a visitor sent to sign in, and a user's role, of `admin.toml`, which lets a reader only read,
 //! and the audit log of the changes, which only an administrator reads; a table changed since the project was
-//! written, which has no pages, and the home page says so.
+//! written, which has no pages, and the home page says so; and the style and the language a user chooses, kept for
+//! their next session (#981).
 //!
 //! Not written by the generator: the snapshot's test, kept next to what it tests.
 
@@ -661,8 +662,8 @@ async fn every_change_is_in_the_audit_log_with_who_made_it() {
     tester.start::<audit::Page>(()).await;
     tester
         .assert_status(StatusCode::OK)
-        .assert_contains(">insert<")
-        .assert_contains(">delete<")
+        .assert_contains(">created<")
+        .assert_contains(">deleted<")
         .assert_contains(">ana<");
 }
 
@@ -694,4 +695,57 @@ async fn a_table_changed_since_the_project_was_written_has_no_pages_and_the_home
         .start::<public::film::Page>(public::film::Opened::default())
         .await;
     tester.assert_status(StatusCode::OK);
+}
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_PG_URL"]
+async fn the_style_and_the_language_a_user_chooses_are_kept_for_the_next_session() {
+    let (mut tester, pool) = shop("crudifier_shop_choices").await;
+    tester
+        .start::<public::film::Page>(public::film::Opened::default())
+        .await;
+    tester
+        .assert_contains("antilia-theme-browser")
+        .assert_contains(">2.99<");
+
+    tester.click("choices:style-navy").await;
+    tester.click("choices:language-de").await;
+    tester
+        .start::<public::film::Page>(public::film::Opened::default())
+        .await;
+    tester
+        .assert_contains("<html lang=\"de\"")
+        .assert_contains("antilia-theme-navy")
+        .assert_contains(">2,99<")
+        .assert_contains("Abmelden");
+
+    tester.click("crud:toolbar:new").await;
+    tester
+        .form("crud:edit:form")
+        .fill("fields:language_id", "1")
+        .submit_with("save")
+        .await;
+    tester.assert_contains("„Title“ ist ein Pflichtfeld.");
+
+    let kept = ["admin-style", "admin-language"].map(|name| (name, tester.cookie(name).unwrap().to_owned()));
+    let mut next = Tester::new(builder(&pool, rights(), &[], Mode::Development).build());
+    for (name, value) in &kept {
+        next.set_cookie(name, value);
+    }
+    next.start::<sign_in::Page>(()).await;
+    next.assert_contains("<html lang=\"de\"")
+        .assert_contains("antilia-theme-navy");
+
+    for theme in bails_crudifier::THEMES {
+        assert!(
+            antilia_widgets::Theme::named(theme).is_some(),
+            "{theme} is a style of Bails Widgets"
+        );
+    }
+
+    // A cookie that names no style gives the application's.
+    let mut other = Tester::new(builder(&pool, rights(), &[], Mode::Development).build());
+    other.set_cookie("admin-style", "neon");
+    other.start::<sign_in::Page>(()).await;
+    other.assert_contains("antilia-theme-browser");
 }
