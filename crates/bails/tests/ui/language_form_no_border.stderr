@@ -1,0 +1,5 @@
+error: `languages/bordered.es.html`, the form of `languages/bordered.html` in `es`, is no <bails:border>, where `languages/bordered.html` is one: a form is a border when its template's file is
+ --> tests/ui/language_form_no_border.rs:1:19
+  |
+1 | #[bails::template("languages/bordered.html")]
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^^^

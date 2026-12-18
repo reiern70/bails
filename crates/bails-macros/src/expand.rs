@@ -380,6 +380,7 @@ fn generate(input: &DeriveInput, chain: Vec<Read>, forms: FormChains, path: &Lit
 
     let own_ids: Vec<String> = chain[0].template.root.children().map(|slot| slot.id.clone()).collect();
     let is_layout = chain[0].template.child.is_some();
+    let is_border = chain[0].template.border;
     let own_key = layout_key(&chain[0].file);
     let layout = (chain.len() > 1).then(|| layout_key(&chain[1].file));
     let label = chain[0].label.clone();
@@ -419,6 +420,7 @@ fn generate(input: &DeriveInput, chain: Vec<Read>, forms: FormChains, path: &Lit
         layouts: &layout_labels,
         files: &files,
         is_layout,
+        is_border,
         root: shape::of(&root),
         fragments: fragments
             .iter()
@@ -563,6 +565,12 @@ fn generate(input: &DeriveInput, chain: Vec<Read>, forms: FormChains, path: &Lit
             #markup_body
         }
     };
+    // A border's struct is no component alone: `Border` renders it around a body (#943).
+    let template_trait = if is_border {
+        format_ident!("BorderTemplate")
+    } else {
+        format_ident!("Template")
+    };
     // A layout's struct is the one the templates that extend it hold.
     let layout_impl = is_layout.then(|| {
         quote! {
@@ -595,7 +603,7 @@ fn generate(input: &DeriveInput, chain: Vec<Read>, forms: FormChains, path: &Lit
             #form_items
         }
 
-        impl<#(#params),*> ::bails::Template for #ident<#(#generics),*> {
+        impl<#(#params),*> ::bails::#template_trait for #ident<#(#generics),*> {
             fn markup() -> &'static ::bails::Markup {
                 #markup_body
             }
@@ -630,6 +638,7 @@ struct Own<'a> {
     layouts: &'a [&'a str],
     files: &'a [String],
     is_layout: bool,
+    is_border: bool,
     root: Vec<Shape>,
     fragments: Vec<(String, Vec<Shape>)>,
     keep_whitespace: bool,
@@ -658,6 +667,16 @@ fn form_module(
         return Err(at(format!(
             "{named} holds {holds} <bails:child/>, where `{label}` holds {own_holds}: a form is a layout \
              when its template's file is"
+        )));
+    }
+    if chain[0].template.border != own.is_border {
+        let (is, own_is) = if own.is_border {
+            ("is no <bails:border>", "is one")
+        } else {
+            ("is a <bails:border>", "is none")
+        };
+        return Err(at(format!(
+            "{named} {is}, where `{label}` {own_is}: a form is a border when its template's file is"
         )));
     }
     let labels: Vec<String> = chain.iter().map(|read| read.label.clone()).collect();
@@ -914,6 +933,7 @@ impl Statics {
             // Where the content of a template that extends this one goes: nothing, rendered alone.
             Piece::Child => None,
             Piece::Nonce => Some(quote!(::bails::markup::Node::Nonce)),
+            Piece::Body => Some(quote!(::bails::markup::Node::Body)),
         }
     }
 
