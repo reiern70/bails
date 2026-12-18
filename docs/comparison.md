@@ -395,9 +395,49 @@ page) and a session store: any server loads a page's state and builds its compon
 also needs a shared record of spent renders, and server push a shared bus. [Hosting Bails on several
 servers](hosting.md) says what to share and how to deploy.
 
-What moves between servers is far smaller: in [the benchmarks](#benchmarks)' page Bails keeps 9 B to 5.9 KB of state
-and Wicket 621 to 680 KB. So copying or sharing it should cost Bails much less; replication itself has not been
-measured.
+Measured on [the benchmarks' page](benchmarks.md#several-servers), 10,000 components, with two servers on one machine
+and one user, an Ajax click that updates one row:
+
+| | Click, p50 | Between servers, per click |
+|---|---:|---:|
+| Bails, one server, memory store | 0.30 ms | – |
+| Bails, no sticky sessions, Redis | 0.85 ms | 12.9 KB |
+| Bails, no sticky sessions, sealed state, spent renders in Redis | 0.49 ms | 104 B |
+| Wicket, one server | 10.42 ms | – |
+| Wicket, no sticky sessions, sessions replicated with their page | 26.31 ms | 653 KB |
+| Wicket, sticky sessions, sessions replicated with their page | 24.70 ms | 653 KB |
+| Wicket, sticky sessions, sessions replicated without their page | 26.42 ms | 2.7 KB |
+
+Sharing makes Bails' click up to 2.8 times as long, and it stays under a millisecond. Wicket's replication, Tomcat's,
+sends the serialized page with each click, or, with Wicket's default page store, leaves it out: the other server then
+has the session but starts the page again. Sticky sessions gain little, as replicating drops the live page Wicket would
+have used for the next click. An update of all 2,000 rows narrows the difference: 15.20 ms with Redis against 50.62 ms.
+No network was between the servers; one would add to both, and more to Wicket in turns, which waits for its 653 KB.
+
+### The sealed state
+
+With `SealedStore` the server keeps no page state. It writes the state into the page, as a token in the page's URLs,
+its forms and what the client sends, and each event brings it back:
+
+- **Signed or encrypted.** A signed token (HMAC-SHA256) can be read by whoever has the page, but not changed: a changed
+  one is refused. An encrypted one (ChaCha20-Poly1305) can be neither read nor changed. Encrypt a state that holds
+  anything the user should not see.
+- **Bound and short-lived.** The token holds its session and when it expires. In another session, or after that time, it
+  finds nothing and the page starts again.
+- **Keys rotate.** A token names its key. The first key of the list seals, and every key still in it opens, so a new key
+  goes first and the old one is removed once its tokens have expired.
+- **What the server still keeps** is which renders were already used, so a double submit runs once. Servers without
+  sticky sessions share that record, a `SpentSet` in Redis or SQL: a mark for each, the 104 bytes above, and, while the
+  token is short, a sealed note of it, 372 bytes in all, so that the second submit goes where the first one went. With a
+  longer token the second submit goes to the page as it was. The session can be sealed too, in a cookie.
+
+What it costs is the browser's traffic. The token is the state in base64, a third larger, with about 150 bytes more: 165
+bytes for a fresh benchmarks' page, 8.0 KB for its 5.9 KB of state. A click sends it once and gets the new one twice.
+For a small state that is nothing to notice. For a large one, from one mobile connection to the live demo, 8 KB more to
+send took the median answer from 178 to 183 ms, under 3%, in 20 requests each way; the demo does not run the sealed
+store, and the download was not measured. A full render also repeats the token in each link: with 8.0 KB in each of
+2,001 links the page is 16.5 MB, 204 KB gzipped ([#999](https://github.com/reiern70/bails/issues/999)). So seal a small
+state, such as a filter, a page number or an order, and keep a large one in Redis or SQL.
 
 ## Benchmarks
 
@@ -409,17 +449,17 @@ page store.
 |---|---:|---:|
 | First GET | 9.81 ms | 28.11 ms |
 | Ajax click on one row | 0.20 ms | 9.07 ms |
-| Ajax update of all 2,000 rows | 3.20 ms | 34.77 ms |
+| Ajax update of all 2,000 rows | 11.65 ms | 34.77 ms |
 | State kept per page | 9 B to 5.9 KB | 621 to 680 KB |
 | Resident memory with 1,000 sessions holding the page | 14 MB | 3,851 MB (1,066 MB of heap in use) |
 | Startup to the first answer | 16 ms | 1,501 ms |
 | The page's HTML, gzipped | 58.2 KB | 31.0 KB |
 
 Bails' numbers are the latest measured of each, so they are not of one run or one commit. The first GET and the click
-are of [#851](../bench/results/2026-12-16-851-child/after-off/summary.md); the
-first GET took 2.92 ms before components had loaders and presence hooks. The update of all the rows is of
-[#168](benchmarks.md#the-links-keys-168), before those hooks, and has not been measured since. The state, the memory and
-the startup are of the [first run](benchmarks.md#in-short), and Wicket's numbers are all of that run.
+are of [#851](../bench/results/2026-12-16-851-child/after-off/summary.md); the first GET took 2.92 ms before components
+had loaders and presence hooks. The update of all the rows is of [the several servers'
+run](benchmarks.md#several-servers), on one of them; it took 3.20 ms before those hooks. The state, the memory and the
+startup are of the [first run](benchmarks.md#in-short), and Wicket's numbers are all of that run.
 
 Most of Wicket's time on a click is serializing the page, which Bails does not do. Its heap was fixed at 4 GB, so its
 resident memory follows the collector more than its need. With a database query in each request the difference a user

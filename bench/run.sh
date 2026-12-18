@@ -505,7 +505,7 @@ baseline() {
     echo "kernel: $(uname -r)"
     echo "rust: $(rustc --version)"
     echo "java: $("$JAVA" -version 2>&1 | head -1)"
-    echo "server: 4 CPUs, driver: 4 CPUs, each run on the least busy cores then (bench/cpus.py), heap: $HEAP"
+    echo "server: 4 CPUs, driver: 4 CPUs, each run on the least busy cores then (bench/cpus.py), heap: $HEAP, $CLUSTER_HEAP in the step cluster"
     echo "warm-up: $WARMUP s, runs of $SECS s, at most $MAX_LOAD CPUs busy elsewhere before each run"
     echo "bails: $(git -C "$BENCH" rev-parse --short HEAD)"
 } >"$OUT/machine.txt"
