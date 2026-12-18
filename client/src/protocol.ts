@@ -348,6 +348,9 @@ export const TOPIC_FIELD = 'topic';
 /** The field of a push event that holds the data the push gave the topic, as JSON. */
 export const DATA_FIELD = 'data';
 
+/** The most push events of one element and topic that wait in the client's queue, each of its own data (#973). */
+export const WAITING_PUSHES_LIMIT = 64;
+
 /** The query parameter of the push connection that holds a subscription's token. */
 export const TOKEN_PARAM = 't';
 

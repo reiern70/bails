@@ -54,6 +54,7 @@ import {
 	VEIL_META,
 	REPLACE_META,
 	VEILS_LIMIT,
+	WAITING_PUSHES_LIMIT,
 	TEXT_FIELD,
 	TIMER_ATTRIBUTE,
 	TIMER_EVENT,
@@ -1167,7 +1168,7 @@ export class Client {
 	/**
 	 * Puts `request` in the queue, once its call's `init` ran (#152), unless the same form's submit waits or is on its
 	 * way. It takes the place of the `input` or `change` of the same control that waits last, and the event of a topic
-	 * that of the same element and topic: the call that gives way is done.
+	 * that of the same element, topic and data: the call that gives way is done.
 	 */
 	#enqueue(request: Request, first = false): void {
 		if (request.event === 'submit' && request.form) {
@@ -1232,12 +1233,23 @@ export class Client {
 			return;
 		}
 		if (request.quiet) {
-			// The event of a topic gives way to a newer one of the same element and topic, which goes last.
-			const topic = topicOf(request);
-			const older = (other: Request | Pushed): boolean =>
-				isRequest(other) && other.quiet === true && other.source === request.source && topicOf(other) === topic;
-			const dropped = this.#queue.filter(older);
-			this.#queue = this.#queue.filter((other) => !older(other));
+			// The event of a topic gives way to a newer one of the same data, which goes last; others wait, up to a limit (#973).
+			const topic = fieldOf(request, TOPIC_FIELD);
+			const data = fieldOf(request, DATA_FIELD);
+			const waiting = this.#queue.filter(
+				(other): other is Request =>
+					isRequest(other) &&
+					other.quiet === true &&
+					other.event === request.event &&
+					other.source === request.source &&
+					fieldOf(other, TOPIC_FIELD) === topic
+			);
+			let dropped = waiting.filter((other) => fieldOf(other, DATA_FIELD) === data);
+			if (dropped.length === 0 && waiting.length >= WAITING_PUSHES_LIMIT) {
+				console.error(`Bails: more than ${WAITING_PUSHES_LIMIT} pushes of a topic wait, the oldest is dropped`);
+				dropped = waiting.slice(0, 1);
+			}
+			this.#queue = this.#queue.filter((other) => !isRequest(other) || !dropped.includes(other));
 			this.#drop(dropped);
 		} else if (!request.indicated && request.attrs.nv !== true) {
 			this.#busy.start(request.veiled === undefined);
@@ -2365,9 +2377,9 @@ function isRequest(item: Request | Pushed | null | undefined): item is Request {
 	return item !== null && item !== undefined && !('push' in item);
 }
 
-/** The topic of the event of a topic a push fired. */
-function topicOf(request: Request): unknown {
-	return request.attrs.ep.find((field) => field?.name === TOPIC_FIELD)?.value;
+/** The value of the first field `name` of `request`. */
+function fieldOf(request: Request, name: string): unknown {
+	return request.attrs.ep.find((field) => field?.name === name)?.value;
 }
 
 /**
