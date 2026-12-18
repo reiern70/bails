@@ -237,6 +237,17 @@ function toggle(panel: HTMLElement, pane: Pane): void {
 	send(panel);
 }
 
+/** Collapses a pane of the panel of `id`, or restores both, as the server's call `antilia.split.collapse` says. */
+function collapseCall(sent: { id?: unknown; pane?: unknown } | undefined): void {
+	const panel = typeof sent?.id === 'string' ? document.getElementById(sent.id) : null;
+	const pane = sent?.pane;
+	if (!panel?.matches(PANEL) || !collapsible(panel) || (pane !== 'first' && pane !== 'second' && pane !== null)) {
+		return;
+	}
+	panel.setAttribute('data-antilia-collapsed', pane ?? '');
+	apply(panel, position(panel), pane);
+}
+
 function pointerdown(event: PointerEvent): void {
 	const panel = panelOf(event.target);
 	if (!panel || event.button !== 0 || !(event.target instanceof Element) || event.target.closest('.antilia-split-collapse')) {
@@ -371,6 +382,7 @@ function start(): void {
 	document.addEventListener('click', click);
 	document.addEventListener('dblclick', dblclick);
 	const bails = window.Bails;
+	bails?.register('antilia.split.collapse', collapseCall as (...args: never[]) => unknown);
 	bails?.onNodeAdded((element) => scan(element));
 	bails?.Event?.subscribe(bails.Event.Topic?.AJAX_CALL_DONE ?? '/ajax/call/done', () => scan(document));
 	scan(document);

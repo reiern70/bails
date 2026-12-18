@@ -344,7 +344,7 @@ pub use rich_text::{
     RichTextFeature, RichTextFormat, RichTextPolicy, RichTextState, RichTextTool, RichTextView,
 };
 pub use scrollbar::{ScrollTo, Scrollbar, ScrollbarAxis, scroll};
-pub use split_panel::{SplitOrientation, SplitPane, SplitPanel, SplitSize, SplitState};
+pub use split_panel::{SplitOrientation, SplitPane, SplitPanel, SplitPanelAt, SplitSize, SplitState};
 pub use style::{LookExt, Styled, ThemeExt, bootstrap_mode};
 pub use tabs::Tabs;
 pub use theme::{Theme, ThemeChoice, ThemeError};
