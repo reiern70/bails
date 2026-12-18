@@ -253,7 +253,7 @@ impl Demo {
             "looks" => 5,
             "theme-editor" => 2,
             "dropdown" => 3,
-            "autocomplete" => 3,
+            "autocomplete" => 6,
             "palette" => 4,
             "date-picker" => 2,
             "buttons" => 3,
