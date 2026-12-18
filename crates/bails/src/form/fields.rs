@@ -753,35 +753,7 @@ where
     }
 
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
-        expect_element(markup, &["select"], "a DropDownChoice")?;
-        let name = control_name(cx, markup)?;
-        let choices = self.choices.get(state);
-        let disabled = DisabledValues::of(&choices, state, &self.renderer, &self.disabled);
-        let held = self.lens.read(state, |value| self.renderer.value(value));
-        let chosen = disabled.shown_one(cx.input(), held);
-        let options: Vec<(String, String)> = choices
-            .iter()
-            .map(|choice| (self.renderer.value(choice), self.renderer.label(choice, cx)))
-            .collect();
-        cx.set_bails_attribute("name", &name);
-        mark(cx, self.required);
-        cx.open_tag(markup);
-        let out = cx.out();
-        for (value, label) in &options {
-            out.markup("<option");
-            out.attribute("value", value);
-            if chosen.as_ref() == Some(value) {
-                out.markup(" selected");
-            }
-            if disabled.contains(value) {
-                out.markup(" disabled");
-            }
-            out.markup(">");
-            out.text(label);
-            out.markup("</option>");
-        }
-        cx.close_tag(markup);
-        Ok(())
+        self.render_as("a DropDownChoice", markup, state, cx)
     }
 
     fn form_part(&self) -> Option<FormPart<'_, S>> {
@@ -806,9 +778,67 @@ where
     }
 }
 
+/// Writes the `<select>` of `markup` with an `<option>` for each of `choices`, selected when `chosen` holds its value.
+pub(super) fn render_select<T, R: ChoiceRenderer<T>>(
+    markup: &Markup,
+    cx: &mut RenderContext<'_>,
+    choices: &[T],
+    chosen: &[String],
+    disabled: &DisabledValues,
+    renderer: &R,
+    required: bool,
+) -> Result<()> {
+    let name = control_name(cx, markup)?;
+    let options: Vec<(String, String)> = choices
+        .iter()
+        .map(|choice| (renderer.value(choice), renderer.label(choice, cx)))
+        .collect();
+    cx.set_bails_attribute("name", &name);
+    mark(cx, required);
+    cx.open_tag(markup);
+    let out = cx.out();
+    for (value, label) in &options {
+        out.markup("<option");
+        out.attribute("value", value);
+        if chosen.contains(value) {
+            out.markup(" selected");
+        }
+        if disabled.contains(value) {
+            out.markup(" disabled");
+        }
+        out.markup(">");
+        out.text(label);
+        out.markup("</option>");
+    }
+    cx.close_tag(markup);
+    Ok(())
+}
+
 impl<L, M, R, D, K> DropDownChoice<L, M, R, D, K> {
+    /// Renders the `<select>`, of the component `what`, for the error of an element it does not take.
+    pub(super) fn render_as<S, T>(
+        &self,
+        what: &str,
+        markup: &Markup,
+        state: &S,
+        cx: &mut RenderContext<'_>,
+    ) -> Result<()>
+    where
+        L: Binding<S, K, Value = T>,
+        M: Model<S, Value = Vec<T>>,
+        R: ChoiceRenderer<T>,
+        D: DisabledWhen<S, T>,
+    {
+        expect_element(markup, &["select"], what)?;
+        let choices = self.choices.get(state);
+        let disabled = DisabledValues::of(&choices, state, &self.renderer, &self.disabled);
+        let held = self.lens.read(state, |value| self.renderer.value(value));
+        let chosen = Vec::from_iter(disabled.shown_one(cx.input(), held));
+        render_select(markup, cx, &choices, &chosen, &disabled, &self.renderer, self.required)
+    }
+
     /// Writes the choice whose option's value is the first of `input` into `state`.
-    fn choose<S, T>(&self, input: &[String], state: &mut S) -> std::result::Result<(), ValidationError>
+    pub(super) fn choose<S, T>(&self, input: &[String], state: &mut S) -> std::result::Result<(), ValidationError>
     where
         L: Binding<S, K, Value = T>,
         M: Model<S, Value = Vec<T>>,
