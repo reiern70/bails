@@ -35,6 +35,7 @@ async fn it_writes_the_shop_s_project() {
         name: "shop-admin".to_owned(),
         // The repository's root, from `crates/bails-crudifier/tests/snapshots/shop`.
         bails: Source::Path("../../../../..".to_owned()),
+        mcp: true,
         ..WriteOptions::default()
     };
     let project = write(&database, &plan(&database), &options);

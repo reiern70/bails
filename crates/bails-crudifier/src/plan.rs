@@ -90,6 +90,9 @@ const ROOT_MODULES: &[&str] = &[
     "roles",
     "home",
     "json_text",
+    "layout",
+    "mcp",
+    "shown",
     "access",
     "sign_in",
 ];

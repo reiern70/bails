@@ -16,6 +16,8 @@ pub struct Coupon {
     pub coupon_id: Option<uuid::Uuid>,
     /// The column "percent".
     pub percent: Option<i16>,
+    /// The column "access_token".
+    pub access_token: Option<String>,
 }
 
 impl Identifiable for Coupon {
@@ -31,6 +33,7 @@ impl FromRow<'_, PgRow> for Coupon {
         Ok(Self {
             coupon_id: row.try_get("coupon_id")?,
             percent: row.try_get("percent")?,
+            access_token: row.try_get("access_token")?,
         })
     }
 }
@@ -38,7 +41,8 @@ impl FromRow<'_, PgRow> for Coupon {
 impl TableRecord<sqlx::Postgres> for Coupon {
     fn bind<'q>(&'q self, values: &mut Values<'q, sqlx::Postgres>) {
         values
-            .add(self.percent);
+            .add(self.percent)
+            .add(&self.access_token);
     }
 }
 
@@ -50,11 +54,13 @@ pub fn records(pool: PgPool) -> Records {
     let table = Table::new("coupon")
         .written_key(["coupon_id"])
         .without_version()
-        .columns(["percent"])
-        .searched([])
+        .columns(["percent", "access_token"])
+        .searched(["access_token"])
         .sort("coupon_id", "coupon_id")
         .sort("percent", "percent")
-        .filter("percent", "percent", Filtered::Number);
+        .sort("access_token", "access_token")
+        .filter("percent", "percent", Filtered::Number)
+        .filter("access_token", "access_token", Filtered::Text);
     SqlCrud::new(pool, table).audited(crate::audit::LOG, crate::access::who)
 }
 
@@ -129,6 +135,7 @@ impl DataPage for Page {
             .permits(|write| crate::access::permits("sales.coupon", write))
             .key_fields(["coupon_id"])
             .filter(ColumnFilter::range("percent", "percent"))
+            .filter(ColumnFilter::text("access_token", "access_token"))
             .collapsible_filters()
             .with_children(view::Crud {
                 columns: Columns::new(view::crud::Columns {
@@ -140,13 +147,23 @@ impl DataPage for Page {
                         .sortable("percent")
                         .hideable()
                         .movable(),
+                    access_token: Column::new(fields!(Coupon: access_token))
+                        .sortable("access_token")
+                        .hideable()
+                        .movable(),
                 }),
                 form: Container::new(view::crud::Form {
                     coupon_id: bails::TextField::new(lens!(Coupon => coupon_id)).required(),
                     percent: bails::TextField::new(lens!(Coupon => percent)).required(),
+                    access_token: bails::TextField::new(lens!(Coupon => access_token)),
                 }),
             })
-            .describe(|record: &Coupon| record.id().map(|id| id.to_string()).unwrap_or_default()),
+            .describe(label),
         })
     }
+}
+
+/// What names a record: its "access_token", as a reference to it shows it.
+pub fn label(record: &Coupon) -> String {
+    record.access_token.as_deref().unwrap_or_default().trim().to_owned()
 }

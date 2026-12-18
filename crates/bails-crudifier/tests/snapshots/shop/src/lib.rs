@@ -12,6 +12,7 @@ pub mod access;
 pub mod audit;
 pub mod home;
 pub mod layout;
+pub mod mcp;
 pub mod shown;
 pub mod sign_in;
 pub mod public;

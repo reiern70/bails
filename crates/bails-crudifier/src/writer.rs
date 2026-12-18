@@ -13,6 +13,8 @@ use crate::model::{Column, Database, Relation};
 use crate::plan::{FieldPlan, Note, Plan, RelationPlan, SchemaPlan};
 use crate::types::{Mapping, RustType};
 
+mod mcp;
+
 /// The languages of the application's own texts.
 const LANGUAGES: [&str; 4] = ["en", "de", "es", "fr"];
 
@@ -55,6 +57,9 @@ pub struct WriteOptions {
     /// The style its pages have until a user chooses one, of [`THEMES`].
     #[serde(default = "default_theme")]
     pub theme: String,
+    /// Whether the application has an MCP server.
+    #[serde(default)]
+    pub mcp: bool,
 }
 
 /// The themes of Bails Widgets, by their names: the styles of a project. The first, which is light or dark as the
@@ -85,6 +90,7 @@ impl Default for WriteOptions {
             name: "admin".to_owned(),
             bails: Source::default(),
             theme: default_theme(),
+            mcp: false,
         }
     }
 }
@@ -560,10 +566,16 @@ pub fn write(database: &Database, plan: &Plan, options: &WriteOptions) -> Projec
         .any(|f| f.mapping.rust == RustType::Json);
     let crate_name = options.name.replace('-', "_");
     files.insert("Cargo.toml".to_owned(), cargo_toml(options));
-    files.insert("src/main.rs".to_owned(), main_rs(&crate_name));
+    files.insert("src/main.rs".to_owned(), main_rs(&crate_name, options.mcp));
     files.insert("src/lib.rs".to_owned(), lib_rs(options, plan, &schemas, has_json));
     for (path, text) in FIXED {
         files.insert((*path).to_owned(), (*text).to_owned());
+    }
+    if options.mcp {
+        let (tables, left_out) = mcp::tables_rs(&schemas);
+        files.insert("src/mcp.rs".to_owned(), include_str!("fixed/mcp.rs").to_owned());
+        files.insert("src/mcp/tables.rs".to_owned(), tables);
+        notes.extend(left_out);
     }
     let mut snapshot = serde_json::to_string_pretty(database).expect("a schema writes as JSON");
     snapshot.push('\n');
@@ -873,7 +885,12 @@ uuid = { version = \"1\", features = [\"serde\"] }
     toml
 }
 
-fn main_rs(crate_name: &str) -> String {
+fn main_rs(crate_name: &str, mcp: bool) -> String {
+    let router = if mcp {
+        format!("{crate_name}::mcp::from_env(&pool, &rights, &drift).map_err(std::io::Error::other)?")
+    } else {
+        "axum::Router::new()".to_owned()
+    };
     format!(
         "//! Serves the admin application at `BAILS_ADDR`, `127.0.0.1:3000` by default, on the database `DATABASE_URL`, to the
 //! users of `BAILS_ADMIN_USERS` with the roles of `admin.toml`; it creates the audit log unless it is there, and warns
@@ -894,8 +911,9 @@ async fn main() -> std::io::Result<()> {{
     for change in &drift {{
         eprintln!(\"warning: {{change}}\");
     }}
+    let router = {router};
     let app = {crate_name}::builder(&pool, rights, &drift, bails::Mode::Development).build();
-    let router = axum::Router::new().bails(app);
+    let router = router.bails(app);
 
     let address = std::env::var(\"BAILS_ADDR\").unwrap_or_else(|_| \"127.0.0.1:3000\".into());
     let listener = tokio::net::TcpListener::bind(&address).await?;
@@ -922,10 +940,12 @@ pub mod access;
 pub mod audit;
 pub mod home;
 pub mod layout;
-pub mod shown;
-pub mod sign_in;
 ",
     );
+    if options.mcp {
+        rs.push_str("pub mod mcp;\n");
+    }
+    rs.push_str("pub mod shown;\npub mod sign_in;\n");
     for (schema, _) in schemas {
         let _ = writeln!(rs, "pub mod {};", schema.module);
     }
@@ -2705,6 +2725,35 @@ mod tests {
         let html = &project.files["src/public/public-item_list.html"];
         assert!(!html.contains("form"), "{html}");
         assert!(project.files["src/lib.rs"].contains(".mount::<public::item_list::Page>(\"/public/item_list\")"));
+    }
+
+    #[test]
+    fn the_mcp_server_is_written_when_asked_for() {
+        let without = project();
+        assert!(!without.files.contains_key("src/mcp.rs"));
+        assert!(!without.files["src/lib.rs"].contains("mcp"));
+        assert!(without.files["src/main.rs"].contains("axum::Router::new()"));
+        let mut database = database();
+        database.relations[0]
+            .columns
+            .push(column("api_key", "text", TypeKind::Base, false));
+        let options = WriteOptions {
+            mcp: true,
+            ..WriteOptions::default()
+        };
+        let project = write(&database, &plan(&database), &options);
+        assert!(project.files["src/lib.rs"].contains("pub mod mcp;\n"));
+        assert!(project.files["src/main.rs"].contains("admin::mcp::from_env(&pool, &rights, &drift)"));
+        let tables = &project.files["src/mcp/tables.rs"];
+        assert!(!tables.contains("api_key"), "{tables}");
+        assert!(tables.contains("sql: \"\\\"Odd\\\"\""), "{tables}");
+        assert!(tables.contains("cast: \"pg_catalog.int4\""), "{tables}");
+        assert!(
+            project
+                .notes
+                .iter()
+                .any(|n| n.column.as_deref() == Some("api_key") && n.message.contains("secret"))
+        );
     }
 
     #[test]
