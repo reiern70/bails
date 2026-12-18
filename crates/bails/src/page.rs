@@ -294,7 +294,7 @@ impl<P: Page> DataPage for P {
     }
 
     fn build(page: &Loaded<P::State, ()>) -> Box<dyn Component<Loaded<P::State, ()>>> {
-        Box::new(InState(Held(Child::owned(P::build(&page.state), Markup::empty()))))
+        Box::new(InState(Held::new(Child::owned(P::build(&page.state), Markup::empty()))))
     }
 
     fn params(state: &P::State) -> Option<P::Params> {
@@ -472,7 +472,7 @@ impl<S, D, C: Component<S>> Component<Loaded<S, D>> for InState<C> {
     fn child<'a>(&'a self, markup: &'a Markup, page: &Loaded<S, D>, id: &str) -> Option<Child<'a, Loaded<S, D>>> {
         let child = self.0.child(markup, &page.state, id)?;
         let markup = child.markup();
-        Some(Child::owned(Box::new(InState(Held(child))), markup))
+        Some(Child::owned(Box::new(InState(Held::new(child))), markup))
     }
 
     fn for_each_child(
@@ -483,7 +483,7 @@ impl<S, D, C: Component<S>> Component<Loaded<S, D>> for InState<C> {
     ) -> Result<()> {
         self.0.for_each_child(markup, &page.state, &mut |id, child| {
             let markup = child.markup();
-            visit(id, Child::owned(Box::new(InState(Held(child))), markup))
+            visit(id, Child::owned(Box::new(InState(Held::new(child))), markup))
         })
     }
 
@@ -615,64 +615,96 @@ impl<S, D, C: Component<S>> Submitter<Loaded<S, D>> for InState<C> {
     }
 }
 
-/// A child, held as a component of its own, so [`InState`] can wrap it.
-struct Held<'a, S>(Child<'a, S>);
+/// A child, held as a component of its own, so [`InState`] can wrap it, or so that it and those inside it are in the
+/// language of a component around it (#954).
+pub(crate) struct Held<'a, S> {
+    child: Child<'a, S>,
+    language: Option<Language>,
+}
+
+impl<'a, S> Held<'a, S> {
+    fn new(child: Child<'a, S>) -> Self {
+        Self { child, language: None }
+    }
+
+    /// `child`, whose templates and those of the components inside it are in their forms in `language` (#954), however
+    /// the walk that asked for it goes on from it.
+    pub(crate) fn speaking(child: Child<'a, S>, language: Language) -> Child<'a, S> {
+        let markup = child.markup();
+        let held = Self {
+            child,
+            language: Some(language),
+        };
+        Child::owned(Box::new(held), markup)
+    }
+
+    /// Has the templates give their forms in its language while the guard lives.
+    fn speak(&self) -> Option<crate::markup::Chosen> {
+        self.language.as_ref().map(crate::markup::speaking)
+    }
+}
 
 impl<S> Component<S> for Held<'_, S> {
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
-        self.0.component().render(markup, state, cx)
+        let _chosen = self.speak();
+        self.child.component().render(markup, state, cx)
     }
 
     fn is_visible(&self, state: &S) -> bool {
-        self.0.component().is_visible(state)
+        self.child.component().is_visible(state)
     }
 
     fn is_enabled(&self, state: &S) -> bool {
-        self.0.component().is_enabled(state)
+        self.child.component().is_enabled(state)
     }
 
     fn configure(&self, state: &S, configure: &mut crate::configure::Configure) {
-        self.0.component().configure(state, configure);
+        self.child.component().configure(state, configure);
     }
 
     fn loaders(&self, state: &S, loads: &mut crate::load::Loads<'_>) {
-        self.0.component().loaders(state, loads);
+        self.child.component().loaders(state, loads);
     }
 
     fn hears_presence(&self) -> bool {
-        self.0.component().hears_presence()
+        self.child.component().hears_presence()
     }
 
     fn row_presence(&self) -> Option<&dyn crate::hooks::RowPresence<S>> {
-        self.0.component().row_presence()
+        self.child.component().row_presence()
     }
 
     fn is_deaf(&self) -> bool {
-        self.0.component().is_deaf()
+        self.child.component().is_deaf()
     }
 
     fn presence(&self, state: &S, presence: crate::hooks::Presence, cx: &mut crate::hooks::HookContext<'_>) {
-        self.0.component().presence(state, presence, cx);
+        self.child.component().presence(state, presence, cx);
     }
 
     fn rendering(&self, state: &S, stage: crate::hooks::Stage, cx: &mut crate::RenderContext<'_>) {
-        self.0.component().rendering(state, stage, cx);
+        self.child.component().rendering(state, stage, cx);
     }
 
     fn placeholder(&self) -> bool {
-        self.0.component().placeholder()
+        self.child.component().placeholder()
     }
 
     fn is_lazy(&self) -> bool {
-        self.0.component().is_lazy()
+        self.child.component().is_lazy()
     }
 
     fn has_markup_id(&self) -> bool {
-        self.0.component().has_markup_id()
+        self.child.component().has_markup_id()
     }
 
     fn child<'a>(&'a self, markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {
-        self.0.component().child(markup, state, id)
+        let _chosen = self.speak();
+        let child = self.child.component().child(markup, state, id)?;
+        Some(match &self.language {
+            Some(language) => Held::speaking(child, language.clone()),
+            None => child,
+        })
     }
 
     fn for_each_child(
@@ -681,7 +713,8 @@ impl<S> Component<S> for Held<'_, S> {
         state: &S,
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
-        self.0.component().for_each_child(markup, state, visit)
+        let _chosen = self.speak();
+        self.child.component().for_each_child(markup, state, visit)
     }
 
     fn on_event<'a>(
@@ -690,11 +723,11 @@ impl<S> Component<S> for Held<'_, S> {
         state: &'a mut S,
         cx: &'a mut EventContext<'_>,
     ) -> BoxFuture<'a, Result<()>> {
-        self.0.component().on_event(event, state, cx)
+        self.child.component().on_event(event, state, cx)
     }
 
     fn on_announcement(&self, announcement: &mut Announcement<'_, S>) {
-        self.0.component().on_announcement(announcement);
+        self.child.component().on_announcement(announcement);
     }
 
     fn on_resource<'a>(
@@ -704,26 +737,26 @@ impl<S> Component<S> for Held<'_, S> {
         state: &'a mut S,
         cx: &'a ResourceContext<'_>,
     ) -> BoxFuture<'a, Result<Answer>> {
-        self.0.component().on_resource(name, params, state, cx)
+        self.child.component().on_resource(name, params, state, cx)
     }
 
     fn resource_body(&self, name: &str) -> crate::ResourceBody {
-        self.0.component().resource_body(name)
+        self.child.component().resource_body(name)
     }
 
     fn head(&self, state: &S, head: &mut Head<'_>) -> Result<()> {
-        self.0.component().head(state, head)
+        self.child.component().head(state, head)
     }
 
     fn form_part(&self) -> Option<FormPart<'_, S>> {
-        self.0.component().form_part()
+        self.child.component().form_part()
     }
     fn type_name(&self) -> &'static str {
-        self.0.component().type_name()
+        self.child.component().type_name()
     }
 
     fn provide(&self, state: &S, given: &mut crate::Given<'_>) {
-        self.0.component().provide(state, given);
+        self.child.component().provide(state, given);
     }
 }
 
