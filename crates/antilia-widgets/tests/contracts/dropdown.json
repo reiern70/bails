@@ -283,7 +283,7 @@
 			"lacks": { "root": ["antilia-dropdown-open"] }
 		},
 		"several": {
-			"fixtures": ["several.html"],
+			"fixtures": ["several.html", "several-disabled-option.html"],
 			"parts": ["root", "select", "toggle", "value", "chip", "chip-remove", "chip-more", "arrow", "menu", "list",
 				"option", "check", "text", "empty", "template", "template-value", "template-placeholder", "template-chip",
 				"template-chip-more"],

@@ -86,22 +86,24 @@ function items(parts){return Array.from(parts.list.querySelectorAll(OPTIONS));}
 function indexOf(item){return Number(item.getAttribute("data-index"));}
 function itemAt(parts,index){return items(parts).find((item)=>indexOf(item)===index)??null;}
 function textOf(item){return item?.querySelector(`.${TEXT}`)?.textContent??"";}
-function usable(parts,item){const option=parts.select.options[indexOf(item)];return!item.hidden&&item.getAttribute("aria-disabled")!=="true"&&option!==void 0&&!option.disabled;}
+function locked(parts,index,item){return item?.getAttribute("aria-disabled")==="true"||parts.select.options[index]?.disabled===true;}
+function usable(parts,item){const index=indexOf(item);return!item.hidden&&parts.select.options[index]!==void 0&&!locked(parts,index,item);}
 function shows(host,value,labels,multiple){const placeholder=value.classList.contains(PLACEHOLDER);if(labels.length===0){return placeholder;}
 if(placeholder){return false;}
 if(!multiple){return value.childElementCount===0&&value.textContent===labels[0][1];}
 const chips=Array.from(value.children);const wanted=labels.slice(0,CHIPS);const more=labels.length-wanted.length;if(chips.length!==wanted.length+(more>0?1:0)){return false;}
-const same=wanted.every(([index,label],at)=>{const chip=chips[at];return!chip.classList.contains(CHIP_MORE)&&chip.getAttribute("data-index")===String(index)&&chip.querySelector(`.${CHIP_TEXT}`)?.textContent===label;});if(!same||more===0){return same;}
+const same=wanted.every(([index,label,fixed],at)=>{const chip=chips[at];return!chip.classList.contains(CHIP_MORE)&&chip.getAttribute("data-index")===String(index)&&chip.querySelector(`.${CHIP_TEXT}`)?.textContent===label&&!(fixed&&chip.querySelector(`.${CHIP_REMOVE}`));});if(!same||more===0){return same;}
 const last=chips[chips.length-1];return last.classList.contains(CHIP_MORE)&&last.querySelector(`.${CHIP_TEXT}`)?.textContent===fill(host.getAttribute(MORE)??"",String(more));}
 function drawn(host,parts,labels,multiple){if(labels.length===0){return copied(parts.template,PART_PLACEHOLDER);}
 const value=copied(parts.template,PART_VALUE);if(!value){return null;}
 if(!multiple){value.textContent=labels[0][1];return value;}
-const remove=host.getAttribute(REMOVE)??"";for(const[index,label]of labels.slice(0,CHIPS)){const chip=copied(parts.template,PART_CHIP);if(!chip){return null;}
-chip.setAttribute("data-index",String(index));chipped(chip,label,remove);value.append(chip);}
+const remove=host.getAttribute(REMOVE)??"";for(const[index,label,fixed]of labels.slice(0,CHIPS)){const chip=copied(parts.template,PART_CHIP);if(!chip){return null;}
+chip.setAttribute("data-index",String(index));chipped(chip,label,remove);if(fixed){chip.querySelector(`.${CHIP_REMOVE}`)?.remove();}
+value.append(chip);}
 if(labels.length>CHIPS){const more=copied(parts.template,PART_MORE);const text=more?.querySelector(`.${CHIP_TEXT}`);if(more&&text){text.textContent=fill(host.getAttribute(MORE)??"",String(labels.length-CHIPS));value.append(more);}}
 return value;}
 function draw(host,parts){const{select,toggle}=parts;const indexes=chosen(select);const byIndex=new Map();for(const item of items(parts)){byIndex.set(indexOf(item),item);set(item,"aria-selected",indexes.includes(indexOf(item))?"true":"false");}
-const labels=[];for(const index of indexes){const item=byIndex.get(index)??null;const label=textOf(item);if(label!==""&&!item?.classList.contains(NONE)){labels.push([index,label]);}}
+const labels=[];for(const index of indexes){const item=byIndex.get(index)??null;const label=textOf(item);if(label!==""&&!item?.classList.contains(NONE)){labels.push([index,label,locked(parts,index,item)]);}}
 set(toggle,"title",labels.length>0?labels.map(([,label])=>label).join(", "):null);const value=toggle.querySelector(`:scope > .${VALUE}`);if(value&&shows(host,value,labels,select.multiple)){return;}
 const next=drawn(host,parts,labels,select.multiple);if(!next){return;}
 if(value){value.replaceWith(next);}else{toggle.prepend(next);}}
@@ -126,12 +128,12 @@ function pick(host,parts,index){const{select}=parts;const option=select.options[
 const before=values(select).join("\0");if(select.multiple){option.selected=!option.selected;}else{option.selected=true;}
 const after=values(select).join("\0");draw(host,parts);if(before!==after){changed(select);}
 if(select.multiple){activate(host,parts,index);}else{close(host,true);}}
-function leaveOut(host,parts,index){const option=parts.select.options[index];if(!option?.selected||parts.toggle.disabled){return;}
+function leaveOut(host,parts,index){const option=parts.select.options[index];if(!option?.selected||parts.toggle.disabled||locked(parts,index,itemAt(parts,index))){return;}
 option.selected=false;draw(host,parts);changed(parts.select);restore(host);}
 function move(host,parts,by){const options=items(parts).filter((item)=>usable(parts,item));if(options.length===0){return;}
 const memory=memoryOf(host);const at=options.findIndex((item)=>indexOf(item)===memory.active);activate(host,parts,indexOf(options[stepped(options.length,at,by)]));}
 function typeahead(host,parts,key){const memory=memoryOf(host);const now=Date.now();memory.typed=now-memory.typedAt>TYPEAHEAD?key:memory.typed+key;memory.typedAt=now;const typed2=fold(memory.typed);const repeated=typed2.length>1&&[...typed2].every((char)=>char===typed2[0]);const needle=repeated?typed2[0]:typed2;const options=items(parts).filter((item)=>usable(parts,item));const at=options.findIndex((item)=>indexOf(item)===memory.active);const from=repeated||typed2.length===1?at+1:Math.max(at,0);const ordered=[...options.slice(from),...options.slice(0,from)];const found=ordered.find((item)=>fold(textOf(item)).startsWith(needle));if(!memory.open){open(host,parts,found?indexOf(found):openingAt(parts,false));}else if(found){activate(host,parts,indexOf(found));}}
-function buttonKey(event,host,parts){const{select}=parts;switch(event.key){case"ArrowDown":open(host,parts,openingAt(parts,false));break;case"ArrowUp":open(host,parts,openingAt(parts,true));break;case"Backspace":case"Delete":{const indexes=chosen(select);if(!select.multiple||indexes.length===0){return;}
+function buttonKey(event,host,parts){const{select}=parts;switch(event.key){case"ArrowDown":open(host,parts,openingAt(parts,false));break;case"ArrowUp":open(host,parts,openingAt(parts,true));break;case"Backspace":case"Delete":{const indexes=chosen(select).filter((index)=>!locked(parts,index,itemAt(parts,index)));if(!select.multiple||indexes.length===0){return;}
 leaveOut(host,parts,indexes[indexes.length-1]);break;}
 default:if(!printable(event)){return;}
 if(parts.filter){open(host,parts,openingAt(parts,false));typed(host,parts,event.key);}else{typeahead(host,parts,event.key);}}

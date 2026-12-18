@@ -421,9 +421,12 @@ function itemAt(parts, index) {
 function textOf(item) {
   return item?.querySelector(`.${TEXT}`)?.textContent ?? "";
 }
+function locked(parts, index, item) {
+  return item?.getAttribute("aria-disabled") === "true" || parts.select.options[index]?.disabled === true;
+}
 function usable(parts, item) {
-  const option = parts.select.options[indexOf(item)];
-  return !item.hidden && item.getAttribute("aria-disabled") !== "true" && option !== void 0 && !option.disabled;
+  const index = indexOf(item);
+  return !item.hidden && parts.select.options[index] !== void 0 && !locked(parts, index, item);
 }
 function shows(host, value, labels, multiple) {
   const placeholder = value.classList.contains(PLACEHOLDER);
@@ -442,9 +445,9 @@ function shows(host, value, labels, multiple) {
   if (chips.length !== wanted.length + (more > 0 ? 1 : 0)) {
     return false;
   }
-  const same = wanted.every(([index, label], at) => {
+  const same = wanted.every(([index, label, fixed], at) => {
     const chip = chips[at];
-    return !chip.classList.contains(CHIP_MORE) && chip.getAttribute("data-index") === String(index) && chip.querySelector(`.${CHIP_TEXT}`)?.textContent === label;
+    return !chip.classList.contains(CHIP_MORE) && chip.getAttribute("data-index") === String(index) && chip.querySelector(`.${CHIP_TEXT}`)?.textContent === label && !(fixed && chip.querySelector(`.${CHIP_REMOVE}`));
   });
   if (!same || more === 0) {
     return same;
@@ -465,13 +468,16 @@ function drawn(host, parts, labels, multiple) {
     return value;
   }
   const remove = host.getAttribute(REMOVE) ?? "";
-  for (const [index, label] of labels.slice(0, CHIPS)) {
+  for (const [index, label, fixed] of labels.slice(0, CHIPS)) {
     const chip = copied(parts.template, PART_CHIP);
     if (!chip) {
       return null;
     }
     chip.setAttribute("data-index", String(index));
     chipped(chip, label, remove);
+    if (fixed) {
+      chip.querySelector(`.${CHIP_REMOVE}`)?.remove();
+    }
     value.append(chip);
   }
   if (labels.length > CHIPS) {
@@ -497,7 +503,7 @@ function draw(host, parts) {
     const item = byIndex.get(index) ?? null;
     const label = textOf(item);
     if (label !== "" && !item?.classList.contains(NONE)) {
-      labels.push([index, label]);
+      labels.push([index, label, locked(parts, index, item)]);
     }
   }
   set(toggle, "title", labels.length > 0 ? labels.map(([, label]) => label).join(", ") : null);
@@ -639,7 +645,7 @@ function pick(host, parts, index) {
 }
 function leaveOut(host, parts, index) {
   const option = parts.select.options[index];
-  if (!option?.selected || parts.toggle.disabled) {
+  if (!option?.selected || parts.toggle.disabled || locked(parts, index, itemAt(parts, index))) {
     return;
   }
   option.selected = false;
@@ -686,7 +692,7 @@ function buttonKey(event, host, parts) {
       break;
     case "Backspace":
     case "Delete": {
-      const indexes = chosen(select);
+      const indexes = chosen(select).filter((index) => !locked(parts, index, itemAt(parts, index)));
       if (!select.multiple || indexes.length === 0) {
         return;
       }

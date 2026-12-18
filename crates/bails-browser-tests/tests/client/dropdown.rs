@@ -155,6 +155,7 @@ struct ContractView;
 struct Pizza {
     sauce: String,
     size: String,
+    toppings: Vec<String>,
 }
 
 /// A page whose drop-downs have the values of the contract's fixtures.
@@ -167,6 +168,9 @@ impl Page for ContractPage {
     async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Pizza> {
         Ok(Pizza {
             sauce: "Pesto".to_owned(),
+            toppings: ["Ham", "Olives", "Pineapple", "Onion", r#"Chili "hot""#]
+                .map(str::to_owned)
+                .to_vec(),
             ..Pizza::default()
         })
     }
@@ -185,6 +189,12 @@ impl Page for ContractPage {
                         .to_vec()
                 })
                 .required(),
+                toppings: MultiDropdown::new(lens!(Pizza => toppings), |_: &Pizza| {
+                    ["Ham", "Olives", "Pineapple", "Onion", "Basil", r#"Chili "hot""#]
+                        .map(str::to_owned)
+                        .to_vec()
+                })
+                .disabled_when(|_: &Pizza, topping: &String| topping == "Olives" || topping == r#"Chili "hot""#),
             }),
         })
     }
@@ -1014,5 +1024,55 @@ async fn the_keys_the_filter_and_the_pointer_skip_a_disabled_option() {
     tab.click(&by_id(&option(DRINK, 2))).await;
     said(&tab, "drink Juice").await;
 
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_chosen_option_that_is_disabled_stays_chosen_and_its_chip_has_no_x() {
+    const TOPPINGS: &str = "form:toppings";
+    let server = serve(&Forgetful::default()).await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/contract")).await;
+    started(&tab).await;
+    let chosen = format!(
+        "[...{}.selectedOptions].map((option) => option.value)",
+        element(&select(TOPPINGS))
+    );
+    let removable = format!(
+        "[...{}.querySelectorAll('.antilia-chip-remove')].map((x) => x.getAttribute('aria-label'))",
+        element(&toggle(TOPPINGS))
+    );
+    assert_eq!(
+        tab.eval::<Vec<String>>(&removable).await,
+        ["Remove Ham", "Remove Pineapple"]
+    );
+
+    // The chips the module draws after a change have the x of the others only.
+    tab.click(&format!(
+        "{} .antilia-chip[data-index=\"0\"] .antilia-chip-remove",
+        by_id(&toggle(TOPPINGS))
+    ))
+    .await;
+    assert_eq!(
+        tab.eval::<Vec<String>>(&chosen).await,
+        ["Olives", "Pineapple", "Onion", r#"Chili "hot""#]
+    );
+    assert_eq!(
+        tab.eval::<Vec<String>>(&removable).await,
+        ["Remove Pineapple", "Remove Onion"]
+    );
+
+    // Backspace and Delete leave out the last that is not disabled, and then none.
+    tab.run(&format!("{}.focus()", element(&toggle(TOPPINGS)))).await;
+    tab.press("Backspace").await;
+    assert_eq!(
+        tab.eval::<Vec<String>>(&chosen).await,
+        ["Olives", "Pineapple", r#"Chili "hot""#]
+    );
+    tab.press("Delete").await;
+    tab.press("Backspace").await;
+    assert_eq!(tab.eval::<Vec<String>>(&chosen).await, ["Olives", r#"Chili "hot""#]);
+    assert_eq!(chips(&tab, TOPPINGS).await, ["Olives", r#"Chili "hot""#]);
     browser.close().await;
 }
