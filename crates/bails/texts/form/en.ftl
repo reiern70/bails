@@ -27,4 +27,5 @@ no-match = { $label } is not in the expected form.
 not-an-email = { $label } must be an email address, such as name@example.com.
 not-a-url = { $label } must be a web address, such as https://example.com.
 not-equal = { $label } must be the same as { $other }.
+not-the-same = { $label } must match the field it repeats.
 input-not-kept = { $label } could not be kept, as the form held too much: type it again.

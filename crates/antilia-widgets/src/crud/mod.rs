@@ -2602,13 +2602,7 @@ where
             .validators
             .iter()
             .filter_map(|validator| validator.validate(record).err())
-            .map(|error| match error.path() {
-                Some(path) => {
-                    let path = format!("{FIELDS}{}{path}", ComponentPath::SEPARATOR);
-                    error.at(path)
-                }
-                None => error,
-            })
+            .map(|error| error.within(FIELDS))
             .collect()
     }
 

@@ -3,6 +3,7 @@
 use std::cmp::Reverse;
 use std::future::ready;
 
+use super::validate::Named;
 use super::{Field, FormHandler, FormPart, Level, Message, ValidationError, default_message};
 use crate::component::{below, shown};
 use crate::given::{Gifts, Given};
@@ -144,6 +145,8 @@ struct Refusal {
     scope: Scope,
     error: ValidationError,
     input: Option<String>,
+    /// The components whose labels its message names, as the error names their paths.
+    labels: Vec<(String, ComponentPath, Scope)>,
 }
 
 /// What a field was sent, which its form keeps when it refuses the submit, so the field shows it again: the field's
@@ -294,6 +297,7 @@ async fn process<S: Send + Sync>(
                 } else {
                     String::new()
                 }),
+                labels: Vec::new(),
             });
             forms.mark(&mut fields_refused, part.form);
             forms.mark(&mut refused, part.form);
@@ -314,33 +318,42 @@ async fn process<S: Send + Sync>(
             errors = handler.validate(state)
         })?;
         let within = &forms.all[index];
+        let named = |relative: &str| -> Result<(ComponentPath, Scope)> {
+            let mut segments = within.segments.clone();
+            segments.extend(relative.split(ComponentPath::SEPARATOR).map(str::to_owned));
+            let path = path_of(&base, &segments).map_err(|_| {
+                Error::new(
+                    ErrorKind::Internal,
+                    format!(
+                        "a validator of the form at `{}` names `{relative}`, which is no path",
+                        forms.path(index).unwrap_or_else(|_| base.clone())
+                    ),
+                )
+            })?;
+            let scope = parts
+                .iter()
+                .find(|part| part.segments == segments)
+                .map_or_else(|| within.scope.clone(), |part| part.scope.clone());
+            Ok((path, scope))
+        };
         for error in errors {
             let (path, scope) = match error.path() {
                 None => (forms.path(index)?, within.scope.clone()),
-                Some(relative) => {
-                    let mut segments = within.segments.clone();
-                    segments.extend(relative.split(ComponentPath::SEPARATOR).map(str::to_owned));
-                    let path = path_of(&base, &segments).map_err(|_| {
-                        Error::new(
-                            ErrorKind::Internal,
-                            format!(
-                                "a validator of the form at `{}` names `{relative}`, which is no path",
-                                forms.path(index).unwrap_or_else(|_| base.clone())
-                            ),
-                        )
-                    })?;
-                    let scope = parts
-                        .iter()
-                        .find(|part| part.segments == segments)
-                        .map_or_else(|| within.scope.clone(), |part| part.scope.clone());
-                    (path, scope)
-                }
+                Some(relative) => named(relative)?,
             };
+            let mut labels = Vec::new();
+            for (_, of) in error.named() {
+                if let Named::Label(relative) = of {
+                    let (path, scope) = named(relative)?;
+                    labels.push((relative.clone(), path, scope));
+                }
+            }
             refusals.push(Refusal {
                 path,
                 scope,
                 error,
                 input: None,
+                labels,
             });
             forms.mark(&mut refused, index);
         }
@@ -417,6 +430,7 @@ pub(crate) async fn update_field<S: Send>(
         } else {
             String::new()
         }),
+        labels: Vec::new(),
     };
     let text = message(cx, &refusal)?;
     cx.message_for(path.clone(), Level::Error, text);
@@ -616,6 +630,7 @@ fn keep(
                         scope: field.scope.clone(),
                         error: ValidationError::new(INPUT_NOT_KEPT),
                         input: None,
+                        labels: Vec::new(),
                     };
                     let text = message(cx, &refusal)?;
                     // A message more may take a byte more for the count of the messages.
@@ -714,13 +729,28 @@ fn path_of(base: &ComponentPath, segments: &[String]) -> Result<ComponentPath> {
 
 /// The text of `refusal`'s message, looked up for the component it is about.
 fn message(cx: &mut EventContext<'_>, refusal: &Refusal) -> Result<String> {
+    let mut labels = Vec::new();
+    for (relative, path, scope) in &refusal.labels {
+        let outer = cx.enter(path.clone(), scope.clone(), None);
+        let label = label_of(cx, path);
+        cx.leave(outer);
+        labels.push((relative.as_str(), label?));
+    }
     let outer = cx.enter(refusal.path.clone(), refusal.scope.clone(), None);
-    let text = text_of(cx, refusal);
+    let text = text_of(cx, refusal, &labels);
     cx.leave(outer);
     text
 }
 
-fn text_of(cx: &EventContext<'_>, refusal: &Refusal) -> Result<String> {
+/// The text `label` of the component at `path`, which the context acts for, or its id when it has none.
+fn label_of(cx: &EventContext<'_>, path: &ComponentPath) -> Result<String> {
+    Ok(cx
+        .find_text("label", None)?
+        .unwrap_or_else(|| path.id().unwrap_or_default().to_owned()))
+}
+
+/// The text of `refusal`'s message, with `labels`, those of the components it names by their paths.
+fn text_of(cx: &EventContext<'_>, refusal: &Refusal, labels: &[(&str, String)]) -> Result<String> {
     if let Some(text) = refusal.error.literal() {
         return Ok(text.to_owned());
     }
@@ -728,11 +758,26 @@ fn text_of(cx: &EventContext<'_>, refusal: &Refusal) -> Result<String> {
     let mut args = refusal.error.args().clone();
     let has = |name: &str| refusal.error.args().iter().any(|(given, _)| given == name);
     if !has("label") {
-        let label = match cx.find_text("label", None)? {
-            Some(label) => label,
-            None => refusal.path.id().unwrap_or_default().to_owned(),
+        args.set("label", label_of(cx, &refusal.path)?);
+    }
+    for (name, named) in refusal.error.named() {
+        let value = match named {
+            Named::Text(key) => cx.find_text(key, None)?.ok_or_else(|| {
+                Error::new(
+                    ErrorKind::Internal,
+                    format!(
+                        "no text `{key}` for `${name}` in the message of the component at `{}`",
+                        refusal.path
+                    ),
+                )
+            })?,
+            // A field's own error names no component but its own: the path is as it is.
+            Named::Label(path) => labels
+                .iter()
+                .find(|(relative, _)| relative == path)
+                .map_or_else(|| path.clone(), |(_, label)| label.clone()),
         };
-        args.set("label", label);
+        args.set(name.clone(), value);
     }
     if let Some(input) = refusal.input.as_ref().filter(|_| !has("input")) {
         args.set("input", input.as_str());

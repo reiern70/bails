@@ -123,6 +123,7 @@ pub(crate) fn default_message(key: &str, args: &Args) -> Result<Option<String>> 
 pub struct ValidationError {
     text: Text,
     args: Args,
+    named: Vec<(Cow<'static, str>, Named)>,
     at: Option<String>,
 }
 
@@ -132,6 +133,15 @@ enum Text {
     Literal(String),
 }
 
+/// What an argument found in the page's language is.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Named {
+    /// The text of the key.
+    Text(Cow<'static, str>),
+    /// The label of the component at the path from the form.
+    Label(String),
+}
+
 impl ValidationError {
     /// An error whose message is the text `key`; the module's documentation lists the keys of the built-in
     /// validators and converters.
@@ -139,6 +149,7 @@ impl ValidationError {
         Self {
             text: Text::Key(key.into()),
             args: Args::new(),
+            named: Vec::new(),
             at: None,
         }
     }
@@ -148,6 +159,7 @@ impl ValidationError {
         Self {
             text: Text::Literal(text.into()),
             args: Args::new(),
+            named: Vec::new(),
             at: None,
         }
     }
@@ -155,6 +167,33 @@ impl ValidationError {
     /// The same error, with the argument `name` of its text set to `value`.
     pub fn with(mut self, name: impl Into<Cow<'static, str>>, value: impl Into<Arg>) -> Self {
         self.args.set(name, value);
+        self
+    }
+
+    /// The same error, with the argument `name` of its text set to the text `key` in the page's language, looked up for
+    /// the component the error is about.
+    pub fn with_text(mut self, name: impl Into<Cow<'static, str>>, key: impl Into<Cow<'static, str>>) -> Self {
+        self.named.push((name.into(), Named::Text(key.into())));
+        self
+    }
+
+    /// The same error, of a form's validator, with the argument `name` of its text set to the label of the component at
+    /// `path` from the form, in the page's language: its text `label`, or its id when it has none.
+    pub fn with_label(mut self, name: impl Into<Cow<'static, str>>, path: impl Into<String>) -> Self {
+        self.named.push((name.into(), Named::Label(path.into())));
+        self
+    }
+
+    /// The same error, of a validator whose paths are from the component at `prefix`: those of [`at`](Self::at) and
+    /// [`with_label`](Self::with_label) are from the form then.
+    pub fn within(mut self, prefix: &str) -> Self {
+        let labels = self.named.iter_mut().filter_map(|(_, named)| match named {
+            Named::Label(path) => Some(path),
+            Named::Text(_) => None,
+        });
+        for path in labels.chain(&mut self.at) {
+            *path = format!("{prefix}{}{path}", ComponentPath::SEPARATOR);
+        }
         self
     }
 
@@ -182,6 +221,11 @@ impl ValidationError {
     /// The path from the form of the component the error is about, as [`at`](Self::at) set it.
     pub fn path(&self) -> Option<&str> {
         self.at.as_deref()
+    }
+
+    /// The arguments found in the page's language.
+    pub(crate) fn named(&self) -> &[(Cow<'static, str>, Named)] {
+        &self.named
     }
 
     /// The text `key` of a built-in check.
@@ -519,16 +563,18 @@ impl Validator<Option<String>> for Url {
     }
 }
 
-/// A form's validator of two places that must hold the same value, a password or an email typed twice: `not-equal`,
-/// about the second field (the one [`at`](ValidationError::at) names), with `$other`, the text key `other` names, the
-/// first field's label as the application's texts write it.
+/// A form's validator of two places that must hold the same value, a password or an email typed twice. Its
+/// error is about the second field: `not-equal`, with the first one's label as `$other`, when [`other`](Self::other) or
+/// [`other_text`](Self::other_text) names it, else `not-the-same`, which does not name it.
 ///
 /// ```
 /// # use bails::{Form, form::Equal};
 /// # struct Signup { email: String, repeat: String }
 /// # fn signup<C>(children: C) -> Form<Signup, C> {
 /// Form::new(children).validator(
-///     Equal::new(bails::lens!(Signup => email), bails::lens!(Signup => repeat), "repeat").ignoring_case(),
+///     Equal::new(bails::lens!(Signup => email), bails::lens!(Signup => repeat), "repeat")
+///         .other("email")
+///         .ignoring_case(),
 /// )
 /// # }
 /// ```
@@ -536,7 +582,7 @@ pub struct Equal<A, B> {
     first: A,
     second: B,
     at: String,
-    other: Option<Cow<'static, str>>,
+    other: Option<Named>,
     ignoring_case: bool,
 }
 
@@ -552,10 +598,15 @@ impl<A, B> Equal<A, B> {
         }
     }
 
-    /// `$other` of the message: the first field's label, as the application's texts write it (the key `email-label`
-    /// of the texts is the argument's value as it is, `Email`). When not given, `$other` is `the first`.
-    pub fn other(mut self, label: impl Into<Cow<'static, str>>) -> Self {
-        self.other = Some(label.into());
+    /// `$other` of the message is the label of the first field, at `path` from the form, in the page's language.
+    pub fn other(mut self, path: impl Into<String>) -> Self {
+        self.other = Some(Named::Label(path.into()));
+        self
+    }
+
+    /// `$other` of the message is the text `key` in the page's language.
+    pub fn other_text(mut self, key: impl Into<Cow<'static, str>>) -> Self {
+        self.other = Some(Named::Text(key.into()));
         self
     }
 
@@ -581,10 +632,12 @@ where
         if equal {
             return Ok(());
         }
-        let other = self.other.clone().unwrap_or(Cow::Borrowed("the first"));
-        Err(ValidationError::new("not-equal")
-            .with("other", other.into_owned())
-            .at(self.at.clone()))
+        let error = match &self.other {
+            Some(Named::Label(path)) => ValidationError::new("not-equal").with_label("other", path.clone()),
+            Some(Named::Text(key)) => ValidationError::new("not-equal").with_text("other", key.clone()),
+            None => ValidationError::new("not-the-same"),
+        };
+        Err(error.at(self.at.clone()))
     }
 }
 
@@ -785,12 +838,15 @@ mod tests {
         let exact = Equal::new(crate::lens!(Signup => email), crate::lens!(Signup => repeat), "repeat");
         let error = exact.validate(&state).unwrap_err();
         assert_eq!(error.path(), Some("repeat"));
-        assert_eq!(message(&error), "Name must be the same as the first.");
+        assert_eq!(message(&error), "Name must match the field it repeats.");
         let error = Equal::new(crate::lens!(Signup => email), crate::lens!(Signup => repeat), "repeat")
-            .other("Email")
+            .other("email")
             .validate(&state)
-            .unwrap_err();
-        assert_eq!(message(&error), "Name must be the same as Email.");
+            .unwrap_err()
+            .within("fields");
+        assert_eq!(error.key(), Some("not-equal"));
+        assert_eq!(error.path(), Some("fields:repeat"));
+        assert_eq!(error.named(), [("other".into(), Named::Label("fields:email".into()))]);
         let ignoring =
             Equal::new(crate::lens!(Signup => email), crate::lens!(Signup => repeat), "repeat").ignoring_case();
         assert_eq!(ignoring.validate(&state), Ok(()));
