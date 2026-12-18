@@ -2,11 +2,10 @@
 //! or an icon alone, each telling via Ajax that it was clicked; the icons inline SVG or Font Awesome's font; disabled
 //! buttons; and a link drawn as a button.
 
-use antilia_widgets::{Button, ButtonOptions, ButtonSize, ButtonVariant, Icon, font_awesome};
-use bails::{
-    Args, Component, ComponentExt, Container, DropDownChoice, Form, Label, ListView, Page, PageContext, Result,
-    template,
+use antilia_widgets::{
+    Button, ButtonOptions, ButtonSize, ButtonVariant, Dropdown, Icon, Scrollbar, ScrollbarAxis, font_awesome,
 };
+use bails::{Args, Component, ComponentExt, Container, Form, Label, ListView, Page, PageContext, Result, template};
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
@@ -144,7 +143,7 @@ impl Page for ButtonsPage {
             layout: demo(buttons.frame.notifications, Demo::shown_by("buttons.rs")),
             font_awesome: FontAwesomeStyle,
             options: Form::new(buttons_view::Options {
-                icons: DropDownChoice::new(bails::lens!(Buttons => icons), |_: &Buttons| {
+                icons: Dropdown::new(bails::lens!(Buttons => icons), |_: &Buttons| {
                     ICON_SETS.map(str::to_owned).to_vec()
                 })
                 .renderer((
@@ -168,7 +167,7 @@ impl Page for ButtonsPage {
                 None => text("buttons-clicked-none"),
             })
             .with_markup_id(),
-            matrix: Container::new(buttons_view::Matrix {
+            matrix: Scrollbar::new(Container::new(buttons_view::Matrix {
                 sizes: ListView::new(
                     |_: &Buttons| SIZES.map(|(key, _)| key).to_vec(),
                     |key: &'static str| buttons_view::matrix::Sizes {
@@ -189,7 +188,8 @@ impl Page for ButtonsPage {
                         ),
                     },
                 ),
-            })
+            }))
+            .axis(ScrollbarAxis::X)
             .with_markup_id(),
             disabled: Container::new(buttons_view::Disabled {
                 each: ListView::new(
