@@ -626,6 +626,21 @@ function endBars(source: string, outcome: Outcome, status?: number, message?: st
 	});
 }
 
+/** Shows in the bar of `id` that its upload failed, and why: the server's call `antilia.upload.fail`. */
+function fail(sent: { id?: unknown; message?: unknown } | undefined): void {
+	const element = typeof sent?.id === 'string' ? document.getElementById(sent.id) : null;
+	if (!element?.matches(BAR)) {
+		return;
+	}
+	const bar = barOf(element);
+	bar.running = false;
+	bar.note = null;
+	window.clearTimeout(bar.noteTimer);
+	element.hidden = false;
+	setBar(element, bar.total ? percent(bar) : 0);
+	setStatus(element, typeof sent?.message === 'string' && sent.message ? sent.message : text(element, 'failed'), 'failed');
+}
+
 function setBusy(source: string, busy: boolean): void {
 	const element = document.getElementById(source);
 	if (!element) {
@@ -794,6 +809,7 @@ function client(): void {
 	}
 	page.register('antilia.upload.start', start as (...args: never[]) => unknown);
 	page.register('antilia.upload.cancel', cancel as (...args: never[]) => unknown);
+	page.register('antilia.upload.fail', fail as (...args: never[]) => unknown);
 	page.onNodeAdded((element) => attach(element));
 	const topics = page.Event;
 	const topic = (key: string, fallback: string) => topics.Topic[key] ?? fallback;
