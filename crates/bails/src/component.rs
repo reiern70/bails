@@ -414,7 +414,7 @@ where
     T: Template + Children<S>,
 {
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
-        render_template(self, T::markup(), None, markup, state, cx)
+        render_template(self, T::markup(), markup, state, cx)
     }
 
     fn deaf() -> bool {
@@ -439,11 +439,10 @@ where
     }
 }
 
-/// Renders `children`, whose template's root is `root`, in `variation`, into the element of `markup`.
+/// Renders `children`, whose template's root is `root`, into the element of `markup`.
 fn render_template<S>(
     children: &dyn Children<S>,
     root: &'static Markup,
-    variation: Option<&crate::Variation>,
     markup: &Markup,
     state: &S,
     cx: &mut RenderContext<'_>,
@@ -459,7 +458,7 @@ fn render_template<S>(
         ));
     }
     // In development, the template as its files are now (#255).
-    let template = cx.template_root(root, variation)?;
+    let template = cx.template_root(root)?;
     cx.open_tag(markup);
     cx.render_body(template, children, state)?;
     cx.close_tag(markup);
@@ -467,7 +466,8 @@ fn render_template<S>(
 }
 
 /// A template's component in a variation (#245): it renders its template's form named in it,
-/// `card.variation-compact.html`, as the components inside it render their own templates' forms.
+/// `card.variation-compact.html`, and the components inside it render their own templates' forms named in it, but for
+/// one in a variation of its own and those inside that one (#452).
 pub struct Varied<T> {
     variation: crate::Variation,
     inner: T,
@@ -490,24 +490,13 @@ impl<T> Varied<T> {
     }
 }
 
-impl<T: Template> Varied<T> {
-    /// The root of its template in its variation, in the choice of the render or the request.
-    fn root(&self) -> &'static Markup {
-        let root = crate::markup::varied(T::markup(), &self.variation);
-        if cfg!(debug_assertions) {
-            crate::reread::current(root)
-        } else {
-            root
-        }
-    }
-}
-
 impl<S, T> Component<S> for Varied<T>
 where
     T: Template + Children<S> + Component<S>,
 {
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
-        render_template(&self.inner, T::markup(), Some(&self.variation), markup, state, cx)
+        let _chosen = crate::markup::varying(&self.variation);
+        render_template(&self.inner, T::markup(), markup, state, cx)
     }
 
     fn is_visible(&self, state: &S) -> bool {
@@ -567,7 +556,9 @@ where
     }
 
     fn child<'a>(&'a self, _markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
-        child_of(self.root(), &self.inner, id)
+        let _chosen = crate::markup::varying(&self.variation);
+        let child = child_of(T::markup(), &self.inner, id)?;
+        Some(crate::page::Held::varying(child, self.variation.clone()))
     }
 
     fn for_each_child(
@@ -576,7 +567,8 @@ where
         _state: &S,
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
-        for_each_child_of(self.root(), &self.inner, visit)
+        let _chosen = crate::markup::varying(&self.variation);
+        for_each_child_of(T::markup(), &self.inner, visit)
     }
 
     fn on_event<'a>(
@@ -1246,15 +1238,15 @@ impl<'r> RenderContext<'r> {
         self
     }
 
-    /// The markup to render for `markup`, the root of a template a component in `variation` renders: its form in it
-    /// and the page's style and language (#245); in [`Mode::Development`], the template read again when its files
-    /// changed, or an error when its components changed (#255).
-    pub(crate) fn template_root(
-        &self,
-        markup: &'static Markup,
-        variation: Option<&crate::Variation>,
-    ) -> Result<&'static Markup> {
-        let markup = markup.in_form(variation, self.style(), self.locale());
+    /// The markup to render for `markup`, the root of a template a component renders: its form in the variation
+    /// around it (#452) and the page's style and language (#245); in [`Mode::Development`], the template read again
+    /// when its files changed, or an error when its components changed (#255).
+    pub(crate) fn template_root(&self, markup: &'static Markup) -> Result<&'static Markup> {
+        let markup = markup.pick(|| crate::markup::Choice {
+            variation: crate::markup::variation(),
+            style: self.style().cloned(),
+            tag: Some(self.locale().form_tag()),
+        });
         if self.mode == Mode::Development {
             crate::reread::check(markup, self.poll)
         } else {

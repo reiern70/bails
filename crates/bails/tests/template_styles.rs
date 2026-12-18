@@ -24,6 +24,9 @@ struct Note;
 #[template("templates/styles/list.html")]
 struct List;
 
+#[template("templates/styles/shelf.html")]
+struct ShelfView;
+
 /// A sun, with its forms in the style `dark`, in Spanish, and in both.
 static SUN: Asset = bails::asset!("assets/styles/sun.svg");
 
@@ -57,7 +60,7 @@ impl Page for BoardPage {
                 board.count += 1;
                 cx.add("card:label");
             }),
-            // The card in the variation `compact`; the note inside it in none.
+            // The card in the variation `compact`, and the note inside it.
             card: Varied::new(
                 Variation::new("compact").unwrap(),
                 Card {
@@ -124,9 +127,12 @@ async fn a_page_renders_the_forms_of_its_style_of_its_components_variations_and_
     tester.assert_contains("<h1 class=\"board\">Board</h1>");
     tester.assert_contains("<div class=\"card-compact\"><b id=\"label-compact\" bails:id=\"label\"");
     tester.assert_contains("<div class=\"card\"><b id=\"label\" bails:id=\"label\"");
-    // The note inside the card in `compact` is in no variation: a variation is the component's alone.
-    tester.assert_contains("<em class=\"note\" bails:id=\"text\" bails:path=\"card:note:text\">inside</em>");
-    tester.assert_not_contains("note-compact");
+    // The note inside the card in `compact` inherits it.
+    let inside =
+        "<em id=\"text-compact\" class=\"note-compact\" bails:id=\"text\" bails:path=\"card:note:text\">inside</em>";
+    tester.assert_contains(inside);
+    tester
+        .assert_contains("<em id=\"text\" class=\"note\" bails:id=\"text\" bails:path=\"plain:note:text\">plain</em>");
 
     // In the style `dark`, the page renders anew: the page's and its layout's forms in it, the card's in its variation
     // and in it, and the plain card's in it.
@@ -137,7 +143,7 @@ async fn a_page_renders_the_forms_of_its_style_of_its_components_variations_and_
     tester.assert_contains("<span id=\"count-dark\" bails:id=\"count\"");
     tester.assert_contains("<div class=\"card-compact-dark\"><b id=\"label-compact-dark\"");
     tester.assert_contains("<div class=\"card-dark\"><b id=\"label-dark\"");
-    tester.assert_contains("<em class=\"note\" bails:id=\"text\" bails:path=\"card:note:text\">inside</em>");
+    tester.assert_contains(inside);
 
     // The style is the session's: the page renders in it again.
     tester.start::<BoardPage>(()).await;
@@ -177,6 +183,88 @@ async fn an_ajax_update_renders_the_forms_of_the_pages_style_and_of_the_componen
     let html = &answer.updates[0].html;
     assert_eq!(answer.updates[0].id, "label-compact-dark", "{html}");
     assert!(html.ends_with(">3</b>"), "{html}");
+}
+
+/// Cards in the variation `compact` whose notes inherit it, set their own or a language, and a card in none.
+struct ShelfPage;
+
+impl Page for ShelfPage {
+    type Params = ();
+    type State = Board;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Board> {
+        Ok(Board::default())
+    }
+
+    fn build(_board: &Board) -> Box<dyn Component<Board>> {
+        let compact = || Variation::new("compact").unwrap();
+        let count = || Label::new(|board: &Board| board.count.to_string()).with_markup_id();
+        Box::new(ShelfView {
+            more: Link::new(|board: &mut Board, cx| {
+                board.count += 1;
+                for card in ["inherited", "own", "spanish", "plain"] {
+                    cx.add(format!("{card}:note:text"));
+                }
+            }),
+            inherited: Varied::new(
+                compact(),
+                Card {
+                    label: count(),
+                    note: Note { text: count() },
+                },
+            ),
+            own: Varied::new(
+                compact(),
+                Card {
+                    label: count(),
+                    note: Varied::new(Variation::new("wide").unwrap(), Note { text: count() }),
+                },
+            ),
+            spanish: Varied::new(
+                compact(),
+                Card {
+                    label: count(),
+                    note: Note { text: count() }.language(|_: &Board| Language::parse("es")),
+                },
+            ),
+            plain: Card {
+                label: count(),
+                note: Note { text: count() },
+            },
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_component_inherits_the_variation_around_it_unless_it_sets_its_own() {
+    let mut tester = Tester::new(builder().mount::<ShelfPage>("/shelf").build());
+    tester.start::<ShelfPage>(()).await;
+    tester.assert_status(StatusCode::OK);
+    let cards = [
+        ("inherited", "text-compact", "note-compact"),
+        ("own", "text", "note"),
+        ("spanish", "text-compact-es", "note-compact-es"),
+        ("plain", "text", "note"),
+    ];
+    for (card, id, class) in cards {
+        tester.assert_contains(&format!(
+            "<em id=\"{id}\" class=\"{class}\" bails:id=\"text\" bails:path=\"{card}:note:text\">0</em>"
+        ));
+    }
+
+    // An Ajax update renders each in the form the page shows.
+    tester.click("more").await;
+    let answer = tester.ajax_answer().expect("an Ajax answer");
+    assert_eq!(answer.updates.len(), cards.len());
+    for (update, (_, id, class)) in answer.updates.iter().zip(cards) {
+        assert_eq!(update.id, id, "{}", update.html);
+        let start = format!("<em id=\"{id}\" class=\"{class}\"");
+        assert!(
+            update.html.starts_with(&start) && update.html.ends_with(">1</em>"),
+            "{}",
+            update.html
+        );
+    }
 }
 
 #[tokio::test]
