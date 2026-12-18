@@ -29,6 +29,8 @@ use proc_macro::TokenStream;
 /// So a missing component is a missing field, a component for an id the template lacks has no field to go into, and
 /// a component that would not render the nested ids does not compile.
 ///
+/// Each struct has a method `with_<field>` per field, which replaces that component by one of any type (#37).
+///
 /// The template is plain HTML, stricter than browsers ask: every element but the void ones (`<input>`, `<br>`) is
 /// closed explicitly and in order. `bails:id`s start with a letter and hold ASCII letters, digits, `_` and `-`; they
 /// are unique among the ids of one level. `<bails:container bails:id="…">` renders its body without an element of its

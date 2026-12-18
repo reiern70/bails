@@ -177,11 +177,29 @@ are fixed as the tree is built, which happens anew for each request, and change 
 | An anonymous subclass that overrides `onClick` | A closure: `Link::new(\|state, cx\| …)` |
 | A subclass that overrides `isVisible`, `isEnabled` | `.visible_when(…)`, `.enabled_when(…)` |
 | A subclass with more components or other defaults | A function that returns `impl Component<S>` |
-| A factory method the subclass overrides (`newToolbar(id)`) | A parameter or a generic field, filled by the caller |
+| A factory method the subclass overrides (`newToolbar(id)`) | A function that returns the panel with its defaults, then `.with_toolbar(…)` |
 | `send` and `onEvent`, for components that do not know each other | `cx.announce(value)` and `.on_announce::<T>(…)`, the payload typed |
 
-The fourth is where Wicket is ahead: overriding one factory method of a ready-made panel changes one part of it, while
-in Bails the panel's author has to offer the part as a parameter ([#37](https://github.com/reiern70/bails/issues/37)).
+For the fourth, `#[template]` writes a `with_<id>` method for each component of a panel, which replaces it by one of any
+type and keeps the others:
+
+```rust
+// The panel, with its defaults
+fn address_panel() -> AddressPanel<impl Component<Order>, impl Component<Order>> {
+    AddressPanel {
+        street: Label::new(|order: &Order| order.street.clone()),
+        city: Label::new(|order: &Order| order.city.clone()),
+    }
+}
+
+// A page that changes one part of it
+address: address_panel().with_city(Link::new(|order: &mut Order, _| order.choosing_city = true)),
+```
+
+In Wicket the author offers a part by writing a factory method for it; here every part is offered, as long as the
+function returns the panel's struct and not `impl Component<S>`, which hides its parts. The components inside an element
+with a `bails:id` of its own have a struct with the same methods, and are replaced by giving that element's component
+anew.
 
 ### Texts
 
@@ -400,8 +418,9 @@ cover](benchmarks.md#what-this-part-does-not-cover-yet).
   person writes it. Wicket has twenty years of use, many committers, books, a community and the Java ecosystem.
 - **Fewer components.** Wicket has its own large set and Wicketstuff's; Bails has the basic ones, forms, a data table
   and the widgets of `antilia-widgets`.
-- **No overriding.** A part of a ready-made panel that its author did not make a parameter cannot be replaced without
-  building the panel again ([#37](https://github.com/reiern70/bails/issues/37)).
+- **No overriding.** `with_<id>` replaces a component of a ready-made panel, not a method of one. Behavior that its
+  author did not make a parameter cannot be changed from outside, nor can a part of a panel returned as
+  `impl Component<S>`; a Wicket subclass overrides any method that is not private or final.
 - **Templates are compiled.** A change to a template's components is a rebuild, with Rust's compile times. In
   development a change of markup alone is read again; Wicket reloads any template.
 - **More ceremony for small scripts.** There is no `appendJavaScript`: each call needs a registered function.
