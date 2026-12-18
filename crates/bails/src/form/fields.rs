@@ -2,13 +2,14 @@
 
 use std::fmt::Display;
 use std::future::ready;
+use std::marker::PhantomData;
 
 use super::{
     Convert, DisabledValues, DisabledWhen, Field, FormPart, INVALID_CLASS, NeverDisabled, RESERVED_NAMES,
     ValidationError, Validator,
 };
 use crate::{
-    BoxFuture, Component, Error, ErrorKind, Language, Lens, Markup, Model, PageContext, RenderContext, Result,
+    Binding, BoxFuture, Component, Error, ErrorKind, Language, Markup, Model, PageContext, Place, RenderContext, Result,
 };
 
 /// Refuses an element other than those named `names`, for `what`, such as "a TextField".
@@ -106,25 +107,29 @@ impl<L, T> TextInput<L, T> {
     }
 
     /// The text the field shows: the input it was sent when its form refused it, else its value.
-    fn text<S>(&self, state: &S, cx: &RenderContext<'_>) -> String
+    fn text<S, K>(&self, state: &S, cx: &RenderContext<'_>) -> String
     where
-        L: Lens<S, Target = T>,
+        L: Binding<S, K, Value = T>,
         T: Convert,
     {
         match cx.input() {
             Some(input) => input.first().cloned().unwrap_or_default(),
             None if self.localized => self
                 .lens
-                .get(state)
-                .map(|value| value.to_text(cx.locale()))
+                .read(state, |value| value.to_text(cx.locale()))
                 .unwrap_or_default(),
-            None => self.lens.get(state).map(T::to_input).unwrap_or_default(),
+            None => self.lens.read(state, T::to_input).unwrap_or_default(),
         }
     }
 
-    fn update<S>(&self, input: &[String], state: &mut S, locale: &Language) -> std::result::Result<(), ValidationError>
+    fn update<S, K>(
+        &self,
+        input: &[String],
+        state: &mut S,
+        locale: &Language,
+    ) -> std::result::Result<(), ValidationError>
     where
-        L: Lens<S, Target = T>,
+        L: Binding<S, K, Value = T>,
         T: Convert,
     {
         let sent = input.first().map_or("", String::as_str);
@@ -145,7 +150,7 @@ impl<L, T> TextInput<L, T> {
             }
             value
         };
-        self.lens.set(state, value);
+        self.lens.write(state, value);
         Ok(())
     }
 }
@@ -176,15 +181,17 @@ impl<L, T> TextInput<L, T> {
 /// # of(quantity);
 /// # of(note);
 /// ```
-pub struct TextField<L, T> {
+pub struct TextField<L, T, K = Place> {
     input: TextInput<L, T>,
+    _kind: PhantomData<fn() -> K>,
 }
 
-impl<L, T> TextField<L, T> {
+impl<L, T, K> TextField<L, T, K> {
     /// A text field of the place `lens` points at.
     pub fn new(lens: L) -> Self {
         Self {
             input: TextInput::new(lens, true, TEXT_FIELD_MAX_LENGTH),
+            _kind: PhantomData,
         }
     }
 
@@ -242,9 +249,9 @@ impl<L, T> TextField<L, T> {
 /// The types of `<input>` the browser sends in a format of its own, which a localized field cannot read.
 const TYPED_INPUTS: [&str; 7] = ["number", "date", "time", "datetime-local", "month", "week", "range"];
 
-impl<S, L, T> Component<S> for TextField<L, T>
+impl<S, L, T, K> Component<S> for TextField<L, T, K>
 where
-    L: Lens<S, Target = T>,
+    L: Binding<S, K, Value = T>,
     T: Convert,
 {
     fn deaf() -> bool {
@@ -289,9 +296,9 @@ where
     }
 }
 
-impl<S, L, T> Field<S> for TextField<L, T>
+impl<S, L, T, K> Field<S> for TextField<L, T, K>
 where
-    L: Lens<S, Target = T>,
+    L: Binding<S, K, Value = T>,
     T: Convert,
 {
     fn update<'a>(
@@ -314,15 +321,17 @@ where
 /// It takes at most [`TEXT_AREA_MAX_LENGTH`] characters, 16 384, unless [`max_length`](Self::max_length) says another
 /// number, and writes it as its `maxlength`, as a [`TextField`] does (#379). A text area that takes more needs a
 /// larger [`state_limit`](crate::AppBuilder::state_limit) too, when its text goes into the page's state.
-pub struct TextArea<L, T> {
+pub struct TextArea<L, T, K = Place> {
     input: TextInput<L, T>,
+    _kind: PhantomData<fn() -> K>,
 }
 
-impl<L, T> TextArea<L, T> {
+impl<L, T, K> TextArea<L, T, K> {
     /// A text area of the place `lens` points at.
     pub fn new(lens: L) -> Self {
         Self {
             input: TextInput::new(lens, false, TEXT_AREA_MAX_LENGTH),
+            _kind: PhantomData,
         }
     }
 
@@ -346,9 +355,9 @@ impl<L, T> TextArea<L, T> {
     }
 }
 
-impl<S, L, T> Component<S> for TextArea<L, T>
+impl<S, L, T, K> Component<S> for TextArea<L, T, K>
 where
-    L: Lens<S, Target = T>,
+    L: Binding<S, K, Value = T>,
     T: Convert,
 {
     fn deaf() -> bool {
@@ -381,9 +390,9 @@ where
     }
 }
 
-impl<S, L, T> Field<S> for TextArea<L, T>
+impl<S, L, T, K> Field<S> for TextArea<L, T, K>
 where
-    L: Lens<S, Target = T>,
+    L: Binding<S, K, Value = T>,
     T: Convert,
 {
     fn update<'a>(
@@ -415,16 +424,20 @@ where
 /// # fn of<C: bails::Component<Signup>>(_: C) {}
 /// # of(password);
 /// ```
-pub struct PasswordField<L, T> {
+pub struct PasswordField<L, T, K = Place> {
     input: TextInput<L, T>,
+    _kind: PhantomData<fn() -> K>,
 }
 
-impl<L, T> PasswordField<L, T> {
+impl<L, T, K> PasswordField<L, T, K> {
     /// A required password field of the place `lens` points at.
     pub fn new(lens: L) -> Self {
         let mut input = TextInput::new(lens, false, TEXT_FIELD_MAX_LENGTH);
         input.required = true;
-        Self { input }
+        Self {
+            input,
+            _kind: PhantomData,
+        }
     }
 
     /// The same field, which may be left empty: the type's [empty value](Convert::empty).
@@ -446,9 +459,9 @@ impl<L, T> PasswordField<L, T> {
     }
 }
 
-impl<S, L, T> Component<S> for PasswordField<L, T>
+impl<S, L, T, K> Component<S> for PasswordField<L, T, K>
 where
-    L: Lens<S, Target = T>,
+    L: Binding<S, K, Value = T>,
     T: Convert,
 {
     fn deaf() -> bool {
@@ -486,9 +499,9 @@ where
     }
 }
 
-impl<S, L, T> Field<S> for PasswordField<L, T>
+impl<S, L, T, K> Field<S> for PasswordField<L, T, K>
 where
-    L: Lens<S, Target = T>,
+    L: Binding<S, K, Value = T>,
     T: Convert,
 {
     fn update<'a>(
@@ -513,15 +526,20 @@ where
 ///
 /// It sets the element's `name`, and `checked` while it is checked. The browser sends a check box only when it is
 /// checked, with any value; [required](Self::required), it must be checked, as "I accept the terms".
-pub struct CheckBox<L> {
+pub struct CheckBox<L, K = Place> {
     lens: L,
     required: bool,
+    _kind: PhantomData<fn() -> K>,
 }
 
-impl<L> CheckBox<L> {
+impl<L, K> CheckBox<L, K> {
     /// A check box of the `bool` `lens` points at.
     pub fn new(lens: L) -> Self {
-        Self { lens, required: false }
+        Self {
+            lens,
+            required: false,
+            _kind: PhantomData,
+        }
     }
 
     /// The same check box, which must be checked.
@@ -531,9 +549,9 @@ impl<L> CheckBox<L> {
     }
 }
 
-impl<S, L> Component<S> for CheckBox<L>
+impl<S, L, K> Component<S> for CheckBox<L, K>
 where
-    L: Lens<S, Target = bool>,
+    L: Binding<S, K, Value = bool>,
 {
     fn deaf() -> bool {
         true
@@ -548,7 +566,7 @@ where
         let name = control_name(cx, markup)?;
         let checked = match cx.input() {
             Some(input) => !input.is_empty(),
-            None => self.lens.get(state).copied().unwrap_or(false),
+            None => self.lens.read(state, |checked| *checked).unwrap_or(false),
         };
         cx.set_bails_attribute("name", &name);
         if checked {
@@ -567,9 +585,9 @@ where
     }
 }
 
-impl<S, L> Field<S> for CheckBox<L>
+impl<S, L, K> Field<S> for CheckBox<L, K>
 where
-    L: Lens<S, Target = bool>,
+    L: Binding<S, K, Value = bool>,
 {
     fn update<'a>(
         &'a self,
@@ -581,7 +599,7 @@ where
         let result = if self.required && !checked {
             Err(ValidationError::required())
         } else {
-            self.lens.set(state, checked);
+            self.lens.write(state, checked);
             Ok(())
         };
         Box::pin(ready(result))
@@ -663,15 +681,16 @@ where
 /// # fn of<C: bails::Component<Address>>(_: C) {}
 /// # of(country);
 /// ```
-pub struct DropDownChoice<L, M, R = DisplayChoices, D = NeverDisabled> {
+pub struct DropDownChoice<L, M, R = DisplayChoices, D = NeverDisabled, K = Place> {
     lens: L,
     choices: M,
     renderer: R,
     disabled: D,
     required: bool,
+    _kind: PhantomData<fn() -> K>,
 }
 
-impl<L, M> DropDownChoice<L, M> {
+impl<L, M, K> DropDownChoice<L, M, DisplayChoices, NeverDisabled, K> {
     /// A drop-down choice of the place `lens` points at, among the choices `choices` gives, each shown as it
     /// displays.
     pub fn new(lens: L, choices: M) -> Self {
@@ -681,30 +700,33 @@ impl<L, M> DropDownChoice<L, M> {
             renderer: DisplayChoices,
             disabled: NeverDisabled,
             required: false,
+            _kind: PhantomData,
         }
     }
 }
 
-impl<L, M, R, D> DropDownChoice<L, M, R, D> {
+impl<L, M, R, D, K> DropDownChoice<L, M, R, D, K> {
     /// The same drop-down choice, its choices shown by `renderer`.
-    pub fn renderer<R2>(self, renderer: R2) -> DropDownChoice<L, M, R2, D> {
+    pub fn renderer<R2>(self, renderer: R2) -> DropDownChoice<L, M, R2, D, K> {
         DropDownChoice {
             lens: self.lens,
             choices: self.choices,
             renderer,
             disabled: self.disabled,
             required: self.required,
+            _kind: PhantomData,
         }
     }
 
     /// The same drop-down choice, the choices `disabled` says, from the state, disabled (#335): see [`DisabledWhen`].
-    pub fn disabled_when<D2>(self, disabled: D2) -> DropDownChoice<L, M, R, D2> {
+    pub fn disabled_when<D2>(self, disabled: D2) -> DropDownChoice<L, M, R, D2, K> {
         DropDownChoice {
             lens: self.lens,
             choices: self.choices,
             renderer: self.renderer,
             disabled,
             required: self.required,
+            _kind: PhantomData,
         }
     }
 
@@ -715,9 +737,9 @@ impl<L, M, R, D> DropDownChoice<L, M, R, D> {
     }
 }
 
-impl<S, L, M, R, D, T> Component<S> for DropDownChoice<L, M, R, D>
+impl<S, L, M, R, D, T, K> Component<S> for DropDownChoice<L, M, R, D, K>
 where
-    L: Lens<S, Target = T>,
+    L: Binding<S, K, Value = T>,
     M: Model<S, Value = Vec<T>>,
     R: ChoiceRenderer<T>,
     D: DisabledWhen<S, T>,
@@ -735,7 +757,7 @@ where
         let name = control_name(cx, markup)?;
         let choices = self.choices.get(state);
         let disabled = DisabledValues::of(&choices, state, &self.renderer, &self.disabled);
-        let held = self.lens.get(state).map(|value| self.renderer.value(value));
+        let held = self.lens.read(state, |value| self.renderer.value(value));
         let chosen = disabled.shown_one(cx.input(), held);
         let options: Vec<(String, String)> = choices
             .iter()
@@ -767,9 +789,9 @@ where
     }
 }
 
-impl<S, L, M, R, D, T> Field<S> for DropDownChoice<L, M, R, D>
+impl<S, L, M, R, D, T, K> Field<S> for DropDownChoice<L, M, R, D, K>
 where
-    L: Lens<S, Target = T>,
+    L: Binding<S, K, Value = T>,
     M: Model<S, Value = Vec<T>>,
     R: ChoiceRenderer<T>,
     D: DisabledWhen<S, T>,
@@ -784,18 +806,18 @@ where
     }
 }
 
-impl<L, M, R, D> DropDownChoice<L, M, R, D> {
+impl<L, M, R, D, K> DropDownChoice<L, M, R, D, K> {
     /// Writes the choice whose option's value is the first of `input` into `state`.
     fn choose<S, T>(&self, input: &[String], state: &mut S) -> std::result::Result<(), ValidationError>
     where
-        L: Lens<S, Target = T>,
+        L: Binding<S, K, Value = T>,
         M: Model<S, Value = Vec<T>>,
         R: ChoiceRenderer<T>,
         D: DisabledWhen<S, T>,
     {
         let choices = self.choices.get(state);
         let disabled = DisabledValues::of(&choices, state, &self.renderer, &self.disabled);
-        let held = self.lens.get(state).map(|value| self.renderer.value(value));
+        let held = self.lens.read(state, |value| self.renderer.value(value));
         let Some(sent) = disabled.take_one(input, held.as_deref(), self.required)? else {
             return Ok(());
         };
@@ -803,7 +825,7 @@ impl<L, M, R, D> DropDownChoice<L, M, R, D> {
             .into_iter()
             .find(|choice| self.renderer.value(choice) == sent)
             .ok_or_else(|| ValidationError::new("not-a-choice"))?;
-        self.lens.set(state, choice);
+        self.lens.write(state, choice);
         Ok(())
     }
 }

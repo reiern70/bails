@@ -27,8 +27,8 @@ use crate::client_info::ClientInfo;
 use crate::form::{Field, FormHandler, FormPart, Submitter, ValidationError};
 use crate::session::SessionCell;
 use crate::{
-    Announcement, Answer, BoxFuture, Child, Component, Event, EventContext, Head, Language, Lens, Markup, Model,
-    Params, RenderContext, ResourceContext, Result, SessionData, SessionGuard, WithChildren,
+    Announcement, Answer, Binding, BoxFuture, Child, Component, Computed, Event, EventContext, Head, Language, Lens,
+    Markup, Model, Params, RenderContext, ResourceContext, Result, SessionData, SessionGuard, WithChildren,
 };
 
 /// A page without data, mounted at a URL with [`AppBuilder::mount`](crate::AppBuilder::mount).
@@ -383,6 +383,18 @@ impl<S, D, L: Lens<S>> Lens<Loaded<S, D>> for InState<L> {
 
     fn get_mut<'s>(&self, page: &'s mut Loaded<S, D>) -> Option<&'s mut L::Target> {
         self.0.get_mut(&mut page.state)
+    }
+}
+
+impl<S, D, B: Binding<S, Computed>> Binding<Loaded<S, D>, Computed> for InState<B> {
+    type Value = B::Value;
+
+    fn read<R>(&self, page: &Loaded<S, D>, read: impl FnOnce(&B::Value) -> R) -> Option<R> {
+        self.0.read(&page.state, read)
+    }
+
+    fn write(&self, page: &mut Loaded<S, D>, value: B::Value) -> bool {
+        self.0.write(&mut page.state, value)
     }
 }
 
