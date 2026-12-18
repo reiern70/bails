@@ -128,6 +128,7 @@ impl DataPage for Page {
             .rows_per_page(PER_PAGE)
             .permits(|write| crate::access::permits("public.film_actor", write))
             .key_fields(["actor_id", "film_id"])
+            .json_rows(|rows| rows)
             .filter(ColumnFilter::range("actor_id", "actor_id"))
             .filter(ColumnFilter::range("film_id", "film_id"))
             .collapsible_filters()

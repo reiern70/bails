@@ -140,6 +140,7 @@ impl DataPage for Page {
             })
             .rows_per_page(PER_PAGE)
             .permits(|write| crate::access::permits("public.actor", write))
+            .json_rows(|rows| rows)
             .filter(ColumnFilter::range("actor_id", "actor_id"))
             .filter(ColumnFilter::text("first_name", "first_name"))
             .filter(ColumnFilter::text("last_name", "last_name"))

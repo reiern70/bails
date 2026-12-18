@@ -4,7 +4,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use antilia_widgets::table::{ACTION_EVENT, AntiliaTable, Column, Reading, Selection, TableData, TableState};
+use antilia_widgets::table::{ACTION_EVENT, AntiliaTable, Column, JsonRows, Reading, Selection, TableData, TableState};
 use antilia_widgets::{WidgetTextsExt, fields};
 use bails::data::{DataProvider, Query};
 use bails::table::TableTextsExt;
@@ -97,10 +97,11 @@ fn name_cell(person: &Person) -> impl Component<View> + use<> {
     }
 }
 
-/// The page; with `SHOWN`, its ids written by the column, not as they are.
-struct CellPage<const SHOWN: bool = false>;
+/// The page; with `SHOWN`, its ids written by the column, not as they are; with `JSON`, its rows JSON, without the
+/// components.
+struct CellPage<const SHOWN: bool = false, const JSON: bool = false>;
 
-impl<const SHOWN: bool> DataPage for CellPage<SHOWN> {
+impl<const SHOWN: bool, const JSON: bool> DataPage for CellPage<SHOWN, JSON> {
     type Params = ();
     type State = Shown;
     type Data = Data;
@@ -117,19 +118,23 @@ impl<const SHOWN: bool> DataPage for CellPage<SHOWN> {
 
     fn build(_page: &View) -> Box<dyn Component<View>> {
         let id = Column::new(fields!(Person: id)).header("number");
+        let table = AntiliaTable::new(InState(lens!(Shown => people)), |page: &View| &page.data().people)
+            .columns(cell_people_view::People {
+                id: if SHOWN {
+                    id.shown(|person: &Person| format!("<No. {}>", person.id))
+                } else {
+                    id
+                },
+                name: Column::new(fields!(Person: name)).header("name").hideable(),
+            })
+            .selection(Selection::Many)
+            .column_chooser();
         Box::new(CellPeopleView {
-            people: AntiliaTable::new(InState(lens!(Shown => people)), |page: &View| &page.data().people)
-                .columns(cell_people_view::People {
-                    id: if SHOWN {
-                        id.shown(|person: &Person| format!("<No. {}>", person.id))
-                    } else {
-                        id
-                    },
-                    name: Column::new(fields!(Person: name)).header("name").hideable(),
-                })
-                .selection(Selection::Many)
-                .column_chooser()
-                .component_cells("name", name_cell),
+            people: if JSON {
+                table.json_rows(JsonRows::new(Reading::new().per_page(10), People))
+            } else {
+                table.component_cells("name", name_cell)
+            },
             edited: Label::new(InState(lens!(Shown => edited?))).with_markup_id(),
         })
     }
@@ -150,6 +155,7 @@ fn tester_with(gone: &Gone) -> Tester {
     let app = App::builder()
         .mount::<CellPage>("/people")
         .mount::<CellPage<true>>("/shown")
+        .mount::<CellPage<true, true>>("/json")
         .texts(texts)
         .mode(Mode::Development)
         .build();
@@ -188,6 +194,19 @@ async fn a_column_shows_the_text_it_gives_of_a_row_escaped() {
 
     let third = row(&tester, 3);
     assert!(third.contains("<td class=\"id\">&lt;No. 3&gt;</td>"), "{third}");
+}
+
+#[tokio::test]
+async fn json_rows_fill_a_cell_with_the_text_its_column_gives_of_a_row() {
+    let mut tester = tester();
+    tester.start::<CellPage<true, true>>(()).await;
+    tester.assert_status(StatusCode::OK);
+
+    let third = row(&tester, 3);
+    assert!(
+        third.contains("data-dt-field=\"$shown.id\">&lt;No. 3&gt;</td>"),
+        "{third}"
+    );
 }
 
 #[tokio::test]
