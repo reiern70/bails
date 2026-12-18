@@ -245,3 +245,8 @@ table.ant-data-table td.json {
 	font-family: ui-monospace, monospace;
 	font-size: 0.85em;
 }
+
+/* The titles of a table's columns in a dialog, which the themes' links of a dialog would hide (advanced-widgets#340). */
+.antilia-theme .modal-dialog .ant-data-table > thead > tr > th a[data-dt-action] {
+	color: inherit;
+}
