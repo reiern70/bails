@@ -1,0 +1,5 @@
+error: remove_not_closed.html:4:1: </ul> closes <bails:remove> of line 3, column 2: close it first
+ --> tests/ui/remove_not_closed.rs:1:19
+  |
+1 | #[bails::template("remove_not_closed.html")]
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^^

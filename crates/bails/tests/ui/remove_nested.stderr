@@ -1,0 +1,5 @@
+error: remove_nested.html:2:5: <bails:remove> cannot be inside another <bails:remove>; the outer one is at line 1, column 1
+ --> tests/ui/remove_nested.rs:1:19
+  |
+1 | #[bails::template("remove_nested.html")]
+  |                   ^^^^^^^^^^^^^^^^^^^^

@@ -398,6 +398,7 @@ const BODY: &str = "bails:body";
 const HEAD: &str = "bails:head";
 const FRAGMENT: &str = "bails:fragment";
 const ENCLOSURE: &str = "bails:enclosure";
+const REMOVE: &str = "bails:remove";
 const ASSET: &str = "bails:asset";
 /// The attribute of an element whose text keeps its white space as written (#184).
 pub const KEEP_WHITESPACE: &str = "bails:keep-whitespace";
@@ -706,7 +707,8 @@ pub fn read(source: &str, label: &str) -> Result<Template, Error> {
 
 /// Reads a template as [`read`] does, with its white space and its comments as `settings` say (#184, #322).
 pub fn read_with(source: &str, label: &str, settings: Settings) -> Result<Template, Error> {
-    let nodes = html::parse(source)?;
+    let mut nodes = html::parse(source)?;
+    drop_removed(&mut nodes, source)?;
     let mut found = Found::default();
     find(&nodes, None, &mut found)?;
     for (elements, name) in [
@@ -824,6 +826,64 @@ pub fn read_with(source: &str, label: &str, settings: Settings) -> Result<Templa
         head,
         fragments,
     })
+}
+
+/// Drops the `<bails:remove>`s of `nodes` with all they hold (#944): markup that only previews the template.
+fn drop_removed(nodes: &mut Vec<Node>, source: &str) -> Result<(), Error> {
+    for node in nodes.iter_mut() {
+        let Node::Element(element) = node else {
+            continue;
+        };
+        if element.is(REMOVE) {
+            if let Some(attribute) = element.attributes.first() {
+                return Err(Error {
+                    offset: attribute.offset,
+                    message: "<bails:remove> takes no attributes".into(),
+                });
+            }
+            refuse_nested_remove(element, element.start, source)?;
+            continue;
+        }
+        if element.is("title") || element.is("textarea") {
+            for child in &element.children {
+                if let Node::Text { start, end } = child
+                    && let Some(at) = source[*start..*end].to_ascii_lowercase().find("<bails:remove")
+                {
+                    return Err(Error {
+                        offset: start + at,
+                        message: format!(
+                            "<bails:remove> cannot be inside a <{}>, whose content is text: put it around the element",
+                            element.name
+                        ),
+                    });
+                }
+            }
+        }
+        drop_removed(&mut element.children, source)?;
+    }
+    nodes.retain(|node| !matches!(node, Node::Element(element) if element.is(REMOVE)));
+    Ok(())
+}
+
+/// Refuses a `<bails:remove>` among what `element` holds, inside the one that starts at `outer` (#944).
+fn refuse_nested_remove(element: &Element, outer: usize, source: &str) -> Result<(), Error> {
+    for child in &element.children {
+        let Node::Element(child) = child else {
+            continue;
+        };
+        if child.is(REMOVE) {
+            let (line, column) = html::line_column(source, outer);
+            return Err(Error {
+                offset: child.start,
+                message: format!(
+                    "<bails:remove> cannot be inside another <bails:remove>; the outer one is at line {line}, column \
+                     {column}"
+                ),
+            });
+        }
+        refuse_nested_remove(child, outer, source)?;
+    }
+    Ok(())
 }
 
 /// Finds the `<bails:panel>`s, `<bails:extend>`s, `<bails:head>`s and `<bails:fragment>`s among `nodes`. `inside` says
@@ -1086,8 +1146,8 @@ impl Reader<'_> {
             } else {
                 format!(
                     "unknown element <{}>: Bails knows <bails:container>, <bails:message>, <bails:panel>, \
-                     <bails:extend>, <bails:child>, <bails:border>, <bails:body>, <bails:head>, <bails:fragment> and \
-                     <bails:enclosure>",
+                     <bails:extend>, <bails:child>, <bails:border>, <bails:body>, <bails:head>, <bails:fragment>, \
+                     <bails:enclosure> and <bails:remove>",
                     element.name
                 )
             };
@@ -2526,6 +2586,67 @@ mod tests {
     }
 
     #[test]
+    fn removed_markup_is_dropped_with_all_it_holds() {
+        let template = read(
+            "<bails:head><link rel=\"stylesheet\" href=\"/a.css\"><bails:remove><link rel=\"stylesheet\" \
+             href=\"preview.css\"></bails:remove></bails:head><ul><li bails:id=\"row\">1</li><BAILS:REMOVE>\
+             <li bails:id=\"row\">2</li><li bails:id=\"9\" bails:foo><bails:panel></bails:panel></li></BAILS:REMOVE>\
+             </ul><p bails:id=\"p\">a<bails:remove>b</bails:remove>c</p><bails:remove/>",
+        )
+        .unwrap();
+
+        assert_eq!(texts_and_ids(&template), ["<ul>", "[row]", "</ul>", "[p]"]);
+        assert_eq!(texts_and_ids(template.children().nth(1).unwrap()), ["ac"]);
+
+        let head = super::read(
+            "<bails:head><bails:remove><link rel=\"stylesheet\" href=\"/p.css\"></bails:remove></bails:head>",
+            "t.html",
+        )
+        .unwrap()
+        .head;
+        assert!(head.is_empty(), "{head:?}");
+    }
+
+    #[test]
+    fn bad_removed_markup_is_refused_where_it_is() {
+        let error = |source: &str| {
+            let error = super::read(source, "t.html").unwrap_err();
+            (html::line_column(source, error.offset), error.message)
+        };
+        assert_eq!(
+            error("<p>x</p>\n <bails:remove><b>y</b>"),
+            ((2, 2), "<bails:remove> is never closed".to_owned())
+        );
+        assert_eq!(
+            error("<div>\n<bails:remove><b>y</b></div>"),
+            (
+                (2, 23),
+                "</div> closes <bails:remove> of line 2, column 1: close it first".to_owned()
+            )
+        );
+        assert_eq!(
+            error("<bails:remove>\n<p><bails:remove></bails:remove></p></bails:remove>"),
+            (
+                (2, 4),
+                "<bails:remove> cannot be inside another <bails:remove>; the outer one is at line 1, column 1"
+                    .to_owned()
+            )
+        );
+        assert_eq!(
+            error("<bails:remove class=\"x\"></bails:remove>"),
+            ((1, 15), "<bails:remove> takes no attributes".to_owned())
+        );
+        assert_eq!(
+            error("<title>a<bails:remove>b</bails:remove></title>"),
+            (
+                (1, 9),
+                "<bails:remove> cannot be inside a <title>, whose content is text: put it around the element"
+                    .to_owned()
+            )
+        );
+    }
+
+    #[test]
     fn bad_bails_markup_is_refused() {
         assert!(refused(r#"<b bails:id="9a"></b>"#).starts_with("bails:id `9a` must start with a letter"));
         assert!(refused(r#"<b bails:id="a:b"></b>"#).starts_with("bails:id `a:b` must start"));
@@ -2534,8 +2655,8 @@ mod tests {
         assert_eq!(
             refused(r#"<bails:thing></bails:thing>"#),
             "unknown element <bails:thing>: Bails knows <bails:container>, <bails:message>, <bails:panel>, \
-             <bails:extend>, <bails:child>, <bails:border>, <bails:body>, <bails:head>, <bails:fragment> and \
-             <bails:enclosure>"
+             <bails:extend>, <bails:child>, <bails:border>, <bails:body>, <bails:head>, <bails:fragment>, \
+             <bails:enclosure> and <bails:remove>"
         );
         assert_eq!(
             refused(r#"<bails:container>x</bails:container>"#),
