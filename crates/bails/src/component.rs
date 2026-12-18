@@ -26,7 +26,7 @@ use bails_template::template::CAPTION_TYPES;
 use crate::ajax::{AJAX_ATTRIBUTE, AjaxAttributes, EVENT_ATTRIBUTE_PREFIX};
 use crate::app::panics;
 use crate::app::routes::Routes;
-use crate::form::{Feedback, FormPart};
+use crate::form::{Feedback, FeedbackPanel, FormPart, PagePanels};
 use crate::given::{self, Gifts, Given};
 use crate::html::{escape, escape_owned};
 use crate::html_attributes::{self, HtmlAttributes};
@@ -259,6 +259,13 @@ pub trait Component<S>: Send + Sync {
     /// form's [`on_event`](Self::on_event), where an Ajax behavior for `submit` answers it. Components that wrap
     /// another, as [`Decorated`](crate::Decorated) does, give what the wrapped one gives.
     fn form_part(&self) -> Option<FormPart<'_, S>> {
+        None
+    }
+
+    /// The [`FeedbackPanel`] the component is, which a [fenced](FeedbackPanel::fenced) one around it leaves its messages
+    /// to (#949). `None`, the default, for the rest. Components that wrap another, as [`Decorated`](crate::Decorated)
+    /// does, give what the wrapped one gives.
+    fn feedback_panel(&self) -> Option<&FeedbackPanel> {
         None
     }
 
@@ -619,6 +626,10 @@ where
         self.inner.form_part()
     }
 
+    fn feedback_panel(&self) -> Option<&FeedbackPanel> {
+        self.inner.feedback_panel()
+    }
+
     fn type_name(&self) -> &'static str {
         self.inner.type_name()
     }
@@ -755,6 +766,10 @@ impl<S> Component<S> for Box<dyn Component<S> + '_> {
 
     fn form_part(&self) -> Option<FormPart<'_, S>> {
         (**self).form_part()
+    }
+
+    fn feedback_panel(&self) -> Option<&FeedbackPanel> {
+        (**self).feedback_panel()
     }
 
     fn type_name(&self) -> &'static str {
@@ -1009,7 +1024,8 @@ pub trait EventUrls: Send + Sync {
 
     /// The URL a link follows to send `event` to the component at `path` without the JavaScript client (#131): in a
     /// page, a `GET` of its URL with the version of its state and the event with the key that lets it go on that page
-    /// in this session, `/counter?s=7f3a.4&e=increment.click~<key>`. By default the [event URL](Self::event_url), which tests of
+    /// in this session, `/counter?s=7f3a.4&e=increment.click~<key>`. A long state token, as one that holds the state, is left
+    /// out, for the client to add (#999). By default the [event URL](Self::event_url), which tests of
     /// components can read.
     fn link_url(&self, path: &ComponentPath, event: &str) -> String {
         self.event_url(path, event)
@@ -1026,6 +1042,12 @@ pub trait EventUrls: Send + Sync {
     /// state and `r=<path>.<name>`. By default `?r=<path>.<name>`, which tests of components can read.
     fn resource_url(&self, path: &ComponentPath, name: &str) -> String {
         format!("?r={path}.{name}")
+    }
+
+    /// The [resource URL](Self::resource_url) of a resource that the client alone asks for, with the page's state as it
+    /// asks: a long state token is left out (#1014). By default the resource URL.
+    fn client_resource_url(&self, path: &ComponentPath, name: &str) -> String {
+        self.resource_url(path, name)
     }
 
     /// The token of the version of the page's state being rendered, which each event changes (#63); `None` by
@@ -1104,6 +1126,8 @@ pub struct RenderContext<'r> {
     /// Whether the component being rendered asked for its markup id after it wrote its tag without one (#140).
     late_id: Cell<bool>,
     feedback: &'r Feedback,
+    /// The page's feedback panels, which a fenced one leaves messages to (#949); none outside an application.
+    panels: Option<&'r dyn PagePanels>,
     /// The depth of the outermost form around the component being rendered, whose fields, and those of the forms
     /// inside it, are named after their paths from it (#9), as in Wicket: the browser posts them together (#142).
     form: Option<usize>,
@@ -1112,6 +1136,8 @@ pub struct RenderContext<'r> {
     /// The forms being rendered, the outermost first, which take `multipart/form-data` when a control in them takes
     /// files (#124).
     forms: Vec<FormTag>,
+    /// The default buttons of the forms being rendered that name one, the outermost first (#947).
+    default_buttons: Vec<DefaultButton>,
     /// The scripts and style sheets the components rendered asked for (#60).
     head: Head<'r>,
     /// The input the fields at these paths show in place of their values, unless a form refused theirs (#65).
@@ -1161,6 +1187,20 @@ struct FormTag {
     end: Option<usize>,
     /// Whether a control in it takes files.
     files: bool,
+}
+
+/// The button Enter presses in a form being rendered (#947).
+struct DefaultButton {
+    /// The button's path.
+    path: ComponentPath,
+    /// The depth of the form's path.
+    form: usize,
+    /// Where the form writes the hidden one that stands for it, in the HTML written.
+    at: usize,
+    /// Whether the component being rendered is the button, which can be pressed.
+    rendering: bool,
+    /// The attributes of its submit, as its tag has them, once it is written.
+    attributes: Option<Vec<(String, Option<String>)>>,
 }
 
 /// The forms around a form being rendered, which it puts back as it closes (#142).
@@ -1221,9 +1261,11 @@ impl<'r> RenderContext<'r> {
             tag_written: false,
             late_id: Cell::new(false),
             feedback: Feedback::none(),
+            panels: None,
             form: None,
             inner_form: None,
             forms: Vec::new(),
+            default_buttons: Vec::new(),
             head: Head::new(),
             shown: Vec::new(),
             page: None,
@@ -1510,7 +1552,18 @@ impl<'r> RenderContext<'r> {
         self
     }
 
-    /// The feedback the page renders with: every message, which a [`FeedbackPanel`](crate::form::FeedbackPanel)
+    /// Finds the page's other feedback panels with `panels`, for the [fenced](FeedbackPanel::fenced) ones (#949).
+    pub(crate) fn with_panels(mut self, panels: &'r dyn PagePanels) -> Self {
+        self.panels = Some(panels);
+        self
+    }
+
+    /// The page's other feedback panels.
+    pub(crate) fn panels(&self) -> Option<&'r dyn PagePanels> {
+        self.panels
+    }
+
+    /// The feedback the page renders with: every message, which a [`FeedbackPanel`]
     /// shows, and the input a form refused (#9).
     pub fn feedback(&self) -> &Feedback {
         self.feedback
@@ -1564,9 +1617,24 @@ impl<'r> RenderContext<'r> {
         self.shown.push((path, values));
     }
 
-    /// Whether the component being rendered has an error message, so a field marks itself invalid (#9).
+    /// Whether the component being rendered has an error message, so a field marks itself invalid (#9); or the
+    /// [`FieldPanel`](crate::FieldPanel) around it has, whose value is made of the field's (#948).
     pub fn is_invalid(&self) -> bool {
-        self.feedback.is_invalid(&self.path)
+        let of_panel = |depth| {
+            let panel = self.path.ancestors().find(|path| path.depth() == depth);
+            panel.is_some_and(|panel| self.feedback.is_invalid(&panel))
+        };
+        self.feedback.is_invalid(&self.path) || given::givers::<crate::form::AroundParts>(&self.given).any(of_panel)
+    }
+
+    /// Whether the component being rendered or one inside it has an error message (#948).
+    pub(crate) fn is_invalid_within(&self) -> bool {
+        self.is_invalid()
+            || self
+                .feedback
+                .messages()
+                .iter()
+                .any(|message| message.level() == crate::form::Level::Error && message.path().is_within(&self.path))
     }
 
     /// The name the component being rendered gives its form control, which the browser sends its value under: its
@@ -1628,6 +1696,62 @@ impl<'r> RenderContext<'r> {
         {
             self.out.insert_raw(end, " enctype=\"multipart/form-data\"");
         }
+    }
+
+    /// The form being rendered, whose element is `markup`, takes the button at `button`, a path from it, as its default
+    /// one, and writes the hidden one here once it found it (#947).
+    pub(crate) fn await_default_button(&mut self, button: &str, markup: &Markup) -> Result<()> {
+        let mut path = self.path.clone();
+        for id in button.split(ComponentPath::SEPARATOR) {
+            path.push(id).map_err(|error| {
+                Error::new(
+                    ErrorKind::Internal,
+                    format!("the default button of the form at {}: {error}", markup.location()),
+                )
+            })?;
+        }
+        self.default_buttons.push(DefaultButton {
+            path,
+            form: self.path.depth(),
+            at: self.out.as_str().len(),
+            rendering: false,
+            attributes: None,
+        });
+        Ok(())
+    }
+
+    /// Writes the hidden button of the form being rendered, whose body is written (#947); an error when the one it
+    /// stands for was not.
+    pub(crate) fn write_default_button(&mut self, markup: &Markup) -> Result<()> {
+        let Some(button) = self.default_buttons.pop() else {
+            return Ok(());
+        };
+        let Some(attributes) = button.attributes else {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!(
+                    "the default button `{}` of the form at {} is none of its buttons, or is hidden or disabled",
+                    button.path,
+                    markup.location()
+                ),
+            ));
+        };
+        let mut html = format!(
+            "<button type=\"submit\" class=\"{}\" tabindex=\"-1\" aria-hidden=\"true\"",
+            crate::form::DEFAULT_BUTTON_CLASS
+        );
+        for (name, value) in attributes {
+            html.push(' ');
+            html.push_str(&name);
+            if let Some(value) = value {
+                html.push_str("=\"");
+                html.push_str(&value);
+                html.push('"');
+            }
+        }
+        html.push_str("></button>");
+        self.out.insert_raw(button.at, &html);
+        Ok(())
     }
 
     /// The URL a submit button of the form being rendered posts the page's `<form>` to, its `formaction`, when that
@@ -1754,6 +1878,11 @@ impl<'r> RenderContext<'r> {
     /// that is being rendered.
     pub fn resource_url(&self, name: &str) -> String {
         self.urls.resource_url(&self.path, name)
+    }
+
+    /// The [resource URL](Self::resource_url) of a resource that the client alone asks for, adding the state (#1014).
+    pub(crate) fn client_resource_url(&self, name: &str) -> String {
+        self.urls.client_resource_url(&self.path, name)
     }
 
     /// The full URL of `url` (#475), a path such as `url_of` and `url_of_resource` write, with the scheme, the host and
@@ -1946,6 +2075,13 @@ impl<'r> RenderContext<'r> {
                 && let Some(action) = self.inner_form_action()
             {
                 self.set_bails_attribute("formaction", &action);
+            }
+            if let Some(default) = self.default_buttons.last_mut()
+                && default.path == self.path
+            {
+                default.rendering = self.enabled
+                    && self.inner_form == Some(default.form)
+                    && matches!(component.form_part(), Some(FormPart::Button(_)));
             }
             // What it gives holds while it renders (#287); nothing is kept when it gives nothing.
             let around = self.given.len();
@@ -2894,6 +3030,17 @@ impl<'r> RenderContext<'r> {
             self.takes_files();
         }
         let enctype = value("enctype").is_some();
+        if let Some(default) = self.default_buttons.last_mut()
+            && default.rendering
+            && default.path == self.path
+        {
+            default.rendering = false;
+            if value("disabled").is_none() {
+                let submits = attributes.iter().filter(|(name, _)| of_submit(name));
+                let owned = submits.map(|(name, value)| (name.to_string(), value.as_deref().map(str::to_owned)));
+                default.attributes = Some(owned.collect());
+            }
+        }
 
         self.out.push_raw("<");
         self.out.push_raw(name.unwrap_or(element.name()));
@@ -3099,6 +3246,23 @@ pub(crate) fn warn_once(kind: &'static str, location: &'static str, problem: imp
 
 fn address(markup: &Markup) -> usize {
     std::ptr::from_ref(markup).addr()
+}
+
+/// Whether the attribute `name` of a button is one of its submit, which the hidden one that stands for it has too
+/// (#947): what the browser sends and how, and what the client reads.
+fn of_submit(name: &str) -> bool {
+    const OF_SUBMIT: [&str; 8] = [
+        "name",
+        "value",
+        "form",
+        "formaction",
+        "formenctype",
+        "formmethod",
+        "formnovalidate",
+        "formtarget",
+    ];
+    let name = name.to_ascii_lowercase();
+    OF_SUBMIT.contains(&name.as_str()) || name.starts_with("data-bails-")
 }
 
 fn is_bails(name: &str) -> bool {

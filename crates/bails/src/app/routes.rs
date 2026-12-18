@@ -25,6 +25,10 @@ use crate::{DataPage, Error, ErrorKind, Resource, Result};
 /// The query parameter that holds a page's state token: `/customers/42?s=7f3a.4`.
 pub(crate) const STATE_PARAM: &str = "s";
 
+/// The query parameter that asks for a page whose links hold its state token however long it is (#999), for a browser
+/// without the client.
+pub(crate) const STATEFUL_LINKS_PARAM: &str = "bails-links";
+
 /// The query parameter of an event URL that names the component and the event: `?e=form:save.submit`.
 pub(crate) const EVENT_PARAM: &str = "e";
 
@@ -619,9 +623,9 @@ impl fmt::Debug for Routes {
     }
 }
 
-/// Whether `name` is one of Bails' own query parameters of a page's URL: `s`, `e` and `r`.
+/// Whether `name` is one of Bails' own query parameters of a page's URL: `s`, `e`, `r` and `bails-links`.
 pub(crate) fn is_reserved(name: &str) -> bool {
-    name == STATE_PARAM || name == EVENT_PARAM || name == RESOURCE_PARAM
+    name == STATE_PARAM || name == EVENT_PARAM || name == RESOURCE_PARAM || name == STATEFUL_LINKS_PARAM
 }
 
 /// Whether `path` is under [`RESOURCES_PATH`], where Bails serves its own resources and no page is mounted.

@@ -151,7 +151,8 @@
           "default": null,
           "generated_key": false,
           "computed": false,
-          "comment": null
+          "comment": null,
+          "few_values": true
         },
         {
           "name": "release_year",
@@ -335,7 +336,8 @@
           ],
           "definition": "CHECK ((rental_rate >= (0)::numeric))"
         }
-      ]
+      ],
+      "large": true
     },
     {
       "schema": "public",

@@ -278,3 +278,26 @@ async fn it_plans_the_shop() {
         .unwrap();
     assert_eq!(email.mapping.as_ref().unwrap().cast.as_deref(), Some("text"));
 }
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_PG_URL, or the feature containers"]
+async fn it_tells_large_tables_and_columns_of_few_values_by_the_statistics() {
+    let (pool, _container) = common::shop("crudifier_statistics").await;
+    sqlx::raw_sql(
+        "insert into language (name) values ('English');
+         insert into film (title, description, language_id)
+             select 'Film ' || n, (array['Drama', 'Comedy'])[1 + n % 2], 1 from generate_series(1, 2000) n;
+         analyze;",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let database = bails_crudifier::read_schema(&pool, &bails_crudifier::ReadOptions::default())
+        .await
+        .unwrap();
+    let film = database.relation("public", "film").unwrap();
+    assert!(film.large);
+    assert!(film.column("description").unwrap().few_values);
+    assert!(!film.column("title").unwrap().few_values);
+    assert!(!database.relation("public", "language").unwrap().large);
+}

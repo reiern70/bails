@@ -443,6 +443,10 @@ impl<S, C: Component<S>> Component<S> for Attributed<C> {
         self.inner.form_part()
     }
 
+    fn feedback_panel(&self) -> Option<&bails::form::FeedbackPanel> {
+        self.inner.feedback_panel()
+    }
+
     fn on_event<'a>(
         &'a self,
         event: &'a Event,
@@ -2910,6 +2914,10 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Component<T> for OnDr
         );
     }
 
+    fn feedback_panel(&self) -> Option<&FeedbackPanel> {
+        self.inner().feedback_panel()
+    }
+
     fn form_part(&self) -> Option<FormPart<'_, T>> {
         Some(match self.inner().form_part()? {
             FormPart::Form(_) => FormPart::Form(self),
@@ -2984,6 +2992,10 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Field<T> for OnDraft<
             Some(FormPart::Field(field)) => field.max_length(),
             _ => None,
         }
+    }
+
+    fn keeps_input(&self) -> bool {
+        !matches!(self.inner().form_part(), Some(FormPart::Field(field)) if !field.keeps_input())
     }
 }
 

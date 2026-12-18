@@ -527,6 +527,10 @@ impl<S, C: Component<S>> Component<S> for Dressed<C> {
         self.inner.form_part()
     }
 
+    fn feedback_panel(&self) -> Option<&bails::form::FeedbackPanel> {
+        self.inner.feedback_panel()
+    }
+
     fn type_name(&self) -> &'static str {
         self.inner.type_name()
     }

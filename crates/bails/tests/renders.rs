@@ -385,12 +385,15 @@ struct Answer {
 }
 
 impl Answer {
+    /// Where the answer sends the browser: the version, without what asks for links that hold a long token (#999).
     fn location(&self) -> &str {
-        self.headers
+        let location = self
+            .headers
             .get(LOCATION)
             .unwrap_or_else(|| panic!("no redirect but {}: {}", self.status, self.body))
             .to_str()
-            .unwrap()
+            .unwrap();
+        location.strip_suffix("&bails-links=1").unwrap_or(location)
     }
 
     /// The content of the `<meta name="…">` element.
@@ -480,8 +483,20 @@ impl Browser {
         }
     }
 
+    /// The answer to `url`, or the page with links that hold its long token, where a browser without the client goes
+    /// from there at once (#999).
     async fn get(&self, url: &str) -> Answer {
-        self.send(Request::get(url), String::new()).await
+        let answer = self.send(Request::get(url), String::new()).await;
+        match answer
+            .body
+            .split_once("<noscript><meta http-equiv=\"refresh\" content=\"0;url=")
+        {
+            Some((_, rest)) => {
+                let url = rest.split('"').next().unwrap().replace("&amp;", "&");
+                self.send(Request::get(url), String::new()).await
+            }
+            None => answer,
+        }
     }
 
     async fn post(&self, url: &str, form: &[(&str, &str)], headers: &[(&str, &str)]) -> Answer {
@@ -990,13 +1005,13 @@ async fn an_ajax_event_that_changed_nothing_answers_with_the_version_it_came_fro
 
         let same = browser.fire_with(&page, &state, "same.click", true).await;
         let answer: serde_json::Value = serde_json::from_str(&same.body).expect("JSON");
-        assert_eq!(
-            answer["url"].as_str(),
-            Some(added.location()),
-            "{kind:?}: {}",
-            same.body
-        );
         let next = answer["state"].as_str().expect("the events' state token");
+        let url = match answer["base"].as_str() {
+            // A long token comes once, in the state (#999).
+            Some(base) => format!("{base}?s={}", next.rsplit_once('~').unwrap().0),
+            None => answer["url"].as_str().expect("a URL").to_owned(),
+        };
+        assert_eq!(url, added.location(), "{kind:?}: {}", same.body);
         assert_ne!(next, state, "{kind:?}: the answer's render is new");
         assert_eq!(
             without_renders(next),

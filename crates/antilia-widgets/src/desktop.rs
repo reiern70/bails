@@ -1706,6 +1706,10 @@ impl<S> Component<S> for Slot<'_, S> {
         self.placed.content.component().form_part()
     }
 
+    fn feedback_panel(&self) -> Option<&bails::form::FeedbackPanel> {
+        self.placed.content.component().feedback_panel()
+    }
+
     fn type_name(&self) -> &'static str {
         self.placed.content.component().type_name()
     }

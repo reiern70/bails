@@ -2,7 +2,7 @@
 //! record, the record's `FromRow` and `TableRecord`, its table's `SqlCrud`, and a page with the CRUD panel of
 //! antilia-widgets over it, its template and its texts.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::Path;
 use std::{fs, io};
@@ -321,6 +321,8 @@ struct Refers {
     id: String,
     /// Whether that id is the key's own type, not a `SingleKey` of it.
     keyed: bool,
+    /// Whether that table holds too many rows to list as a facet's values: they are chosen in a picker.
+    large: bool,
 }
 
 impl Field<'_> {
@@ -379,12 +381,26 @@ impl Field<'_> {
         })
     }
 
+    /// The kind of facet it is chosen by, if it has few values: a reference, an enum, yes or no, or a text of few
+    /// values. A key has a value of its own in each row.
+    fn facet(&self) -> Option<&'static str> {
+        let few = self.refers.is_some()
+            || matches!(self.mapping.rust, RustType::Enum(..))
+            || (self.mapping.rust == RustType::Text && self.column.few_values);
+        if few {
+            Some("values")
+        } else {
+            (self.mapping.rust == RustType::Bool).then_some("yes_no")
+        }
+    }
+
     /// Whether its cells show it as the request's locale writes it, rather than as it is.
     fn localized(&self) -> bool {
         self.refers.is_none()
             && matches!(
                 self.mapping.rust,
-                RustType::F32
+                RustType::I64
+                    | RustType::F32
                     | RustType::F64
                     | RustType::Decimal
                     | RustType::Bool
@@ -428,6 +444,29 @@ struct Page<'a> {
     label: Option<usize>,
     /// The references of other tables' rows to its rows, each a row's action that lists those rows.
     details: Vec<Detail>,
+    /// The panels that pick the rows of large tables its references are narrowed to.
+    pickers: Vec<Picker>,
+}
+
+/// A panel of a page that picks the rows of a large table another field's facet is narrowed to (#897), in the place
+/// of the page's pickers its number says: what the page's files hold of it.
+struct Picker {
+    /// The field whose facet it picks for.
+    field: String,
+    /// The `bails:id` of its panel, also the name of its state and its rows.
+    id: String,
+    /// The module of the table it picks from.
+    module: String,
+    /// The record of that table.
+    record: String,
+    /// The route of that table's page, whose right to read the panel needs.
+    route: String,
+    /// The lines of the panel in the page's view.
+    panel: String,
+    /// The columns in the page's HTML.
+    html: String,
+    /// The texts of its columns.
+    ftl: String,
 }
 
 /// The references of another table's rows to the rows of a page: a row's action of the page that opens the page of
@@ -558,6 +597,14 @@ pub fn write(database: &Database, plan: &Plan, options: &WriteOptions) -> Projec
         schemas.push((schema, pages));
     }
     refer(&mut schemas);
+    let mut pickers = pickers(&schemas);
+    for (schema, pages) in &mut schemas {
+        for page in pages {
+            page.pickers = pickers
+                .remove(&format!("crate::{}::{}", schema.module, page.plan.module))
+                .unwrap_or_default();
+        }
+    }
 
     let has_json = schemas
         .iter()
@@ -675,6 +722,7 @@ fn page<'a>(
             read_only: true,
             label: None,
             details: Vec::new(),
+            pickers: Vec::new(),
         });
     }
     let mut key = Vec::new();
@@ -707,6 +755,7 @@ fn page<'a>(
         read_only: false,
         label,
         details: Vec::new(),
+        pickers: Vec::new(),
     })
 }
 
@@ -739,11 +788,12 @@ struct Target {
     label: String,
     id: String,
     keyed: bool,
+    large: bool,
 }
 
 /// Makes the fields of `schemas`' pages that are foreign keys of one column to a [`Target`] its references.
 fn refer(schemas: &mut [(&SchemaPlan, Vec<Page<'_>>)]) {
-    let mut targets = std::collections::HashMap::new();
+    let mut targets = HashMap::new();
     for (schema, pages) in schemas.iter() {
         for page in pages {
             let (Some(label), [key]) = (page.label, page.key.as_slice()) else {
@@ -763,6 +813,7 @@ fn refer(schemas: &mut [(&SchemaPlan, Vec<Page<'_>>)]) {
                     label: sql_ident(&page.fields[label].column.name),
                     id: page.id_type(),
                     keyed: key.keyed(),
+                    large: page.relation.large,
                 },
             );
         }
@@ -801,6 +852,7 @@ fn refer(schemas: &mut [(&SchemaPlan, Vec<Page<'_>>)]) {
                     read_as: format!("bails_label_{n}"),
                     id: target.id.clone(),
                     keyed: target.keyed,
+                    large: target.large,
                 });
                 if !plain(column) {
                     continue;
@@ -827,6 +879,79 @@ fn refer(schemas: &mut [(&SchemaPlan, Vec<Page<'_>>)]) {
                 .map(|(_, detail)| detail.clone())
                 .collect();
         }
+    }
+}
+
+/// The pickers of the pages of `schemas`, by their modules.
+fn pickers(schemas: &[(&SchemaPlan, Vec<Page<'_>>)]) -> HashMap<String, Vec<Picker>> {
+    let pages = || schemas.iter().flat_map(|(_, pages)| pages);
+    let module = |page: &Page<'_>| format!("crate::{}::{}", page.schema.module, page.plan.module);
+    let targets: HashMap<String, &Page<'_>> = pages().map(|page| (module(page), page)).collect();
+    pages()
+        .map(|page| {
+            let large = page.fields.iter().filter_map(|f| {
+                let refers = f.refers.as_ref().filter(|refers| refers.large)?;
+                Some((f, *targets.get(&refers.module)?))
+            });
+            let pickers = large
+                .enumerate()
+                .map(|(n, (f, target))| picker(n, f, target, module(target)))
+                .collect();
+            (module(page), pickers)
+        })
+        .collect()
+}
+
+/// The picker of the number `n` of a page, for the facet of its field `f`, of the rows of `target`'s table.
+fn picker(n: usize, f: &Field<'_>, target: &Page<'_>, module: String) -> Picker {
+    let id = format!("picker{n}");
+    let record = format!("{module}::{}", target.plan.type_name);
+    let key = |ident: &str| format!("{id}-{ident}");
+    let mut panel = format!(
+        "            {id}: Crud::new(
+                antilia_widgets::crud::ReadOnly({module}::RECORDS),
+                InState(lens!(State => {id})),
+                |page: &Loaded<State, Shown>| &page.data().{id},
+            )
+            .rows_per_page(PER_PAGE)
+            .json_rows(|rows| rows)
+            .picks({}, {module}::label)
+",
+        lit(f.ident)
+    );
+    narrowing(target, None, &key, false, &mut panel);
+    let _ = write!(
+        panel,
+        "            .with_children(view::Picker{n} {{
+                columns: Columns::new(view::{id}::Columns {{
+"
+    );
+    columns(target, &record, &key, &mut panel);
+    let route = target.path();
+    let _ = write!(
+        panel,
+        "                }}),
+            }})
+            .visible_when(|_: &Loaded<State, Shown>| crate::access::reads({})),
+",
+        lit(&route)
+    );
+    let mut html = format!("<div bails:id=\"{id}\">\n  <table bails:id=\"columns\">\n");
+    let mut ftl = String::new();
+    for f in &target.fields {
+        html.push_str(&cell(f, false));
+        let _ = writeln!(ftl, "{} = {}", key(f.ident), fluent(&caption(&f.column.name)));
+    }
+    html.push_str("  </table>\n</div>\n");
+    Picker {
+        field: f.ident.to_owned(),
+        id,
+        module,
+        record,
+        route,
+        panel,
+        html,
+        ftl,
     }
 }
 
@@ -1399,14 +1524,31 @@ use sqlx::{{FromRow, Row}};
             lit(table)
         )
     } else {
+        let filtered = |page: &Page<'_>| {
+            page.fields
+                .iter()
+                .any(|f| f.filtered().is_some() && facet_of(page, None, f).is_none())
+        };
+        let detailed = page.scoped().any(|scoped| {
+            page.fields
+                .iter()
+                .any(|f| f.filtered().is_some() && f.ident != scoped.ident)
+        });
+        let column_filter =
+            if filtered(page) || detailed || page.pickers.iter().any(|p| p.panel.contains("ColumnFilter::")) {
+                "ColumnFilter, "
+            } else {
+                ""
+            };
+        let component_ext = if page.pickers.is_empty() { "" } else { "ComponentExt, " };
         format!(
             "//! The table {}: its record, how it reads and writes it, and its page.
 
-use antilia_widgets::crud::{{ColumnFilter, Columns, Crud, CrudState}};
+use antilia_widgets::crud::{{{column_filter}Columns, Crud, CrudState}};
 use antilia_widgets::fields;
 use antilia_widgets::table::{{Column, TableData}};
 use bails::data::{{Filters, Identifiable, InRequest}};
-use bails::{{Component, Container, DataPage, InState, Loaded, PageContext, lens, template}};
+use bails::{{Component, {component_ext}Container, DataPage, InState, Loaded, PageContext, lens, template}};
 use bails_sqlx::records::{{Filtered, SqlCrud, Table, TableRecord, Values}};
 use sqlx::postgres::{{PgPool, PgRow}};
 use sqlx::{{FromRow, Row}};
@@ -1594,6 +1736,38 @@ pub fn records(pool: PgPool) -> Records {{
     rs.push_str(";\n    SqlCrud::new(pool, table).audited(crate::audit::LOG, crate::access::who)\n}\n");
 
     // Its page.
+    let [mut states, mut rows, mut loads, mut panels] = [const { String::new() }; 4];
+    for picker in &page.pickers {
+        let Picker {
+            field,
+            id,
+            module,
+            record,
+            route,
+            panel,
+            ..
+        } = picker;
+        let _ = writeln!(
+            states,
+            "    /// The state of the panel that picks the rows {} is narrowed to.\n    pub {id}: CrudState<{record}, Filters>,",
+            lit(field)
+        );
+        let _ = writeln!(
+            rows,
+            "    /// The rows to narrow {} to, while the user picks them.\n    pub {id}: TableData<{record}>,",
+            lit(field)
+        );
+        let _ = writeln!(
+            loads,
+            "            {id}: if state.{id}.is_picking() && crate::access::reads({}) {{
+                state.{id}.rows(&{module}::RECORDS, PER_PAGE, cx).await?
+            }} else {{
+                TableData::default()
+            }},",
+            lit(route)
+        );
+        panels.push_str(panel);
+    }
     let _ = write!(
         rs,
         "
@@ -1611,13 +1785,13 @@ pub const PER_PAGE: u64 = {PER_PAGE};
 pub struct State {{
     /// The panel's state.
     pub crud: CrudState<{record}, Filters>,
-}}
+{states}}}
 
 /// What the page loads for each request.
 pub struct Shown {{
     /// The records of the page of the list shown.
     pub rows: TableData<{record}>,
-}}
+{rows}}}
 
 /// What the address of the page asks: the record it opens, if any, by its key as text.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -1655,13 +1829,13 @@ impl DataPage for Page {{
     async fn load(state: &State, cx: &PageContext<'_>) -> bails::Result<Shown> {{
         Ok(Shown {{
             rows: state.crud.rows(&RECORDS, PER_PAGE, cx).await?,
-        }})
+{loads}        }})
     }}
 
     fn build(_page: &Loaded<State, Shown>) -> Box<dyn Component<Loaded<State, Shown>>> {{
         Box::new(View {{
             layout: crate::layout::layout(),
-{}        }})
+{}{panels}        }})
     }}
 }}
 ",
@@ -1998,63 +2172,113 @@ fn searched_sorted_filtered(page: &Page<'_>, rs: &mut String) {
     }
 }
 
-/// The lines of the CRUD panel of `page` that add its column filters, then its view and its columns, open.
-fn filters_and_columns(page: &Page<'_>, scoped: Option<&Field<'_>>, rs: &mut String) {
-    let record = &page.plan.type_name;
+/// How many facets of a panel are open from the start; a closed one counts nothing.
+const OPEN_FACETS: usize = 5;
+
+/// Whether the panel of `page`, or of its rows with the field `scoped`, narrows its rows with facets: neither a list
+/// of a view's rows (#1002) nor a detail of a row (#1003) counts them yet.
+fn faceted(page: &Page<'_>, scoped: Option<&Field<'_>>) -> bool {
+    !page.read_only && scoped.is_none()
+}
+
+/// The field's facet in the panel of `page`, if it has one there; a key has a value of its own in each row.
+fn facet_of(page: &Page<'_>, scoped: Option<&Field<'_>>, f: &Field<'_>) -> Option<&'static str> {
+    let is_key = matches!(page.key.as_slice(), [key] if page.fields[*key].ident == f.ident);
+    f.facet().filter(|_| faceted(page, scoped) && !is_key)
+}
+
+/// The lines of the CRUD panel of `page` that add its facets and its column filters, each captioned by the text whose
+/// key `key` makes of its field's; with `picks`, the facet of a reference to a large table opens the page's picker.
+fn narrowing(page: &Page<'_>, scoped: Option<&Field<'_>>, key: &dyn Fn(&str) -> String, picks: bool, rs: &mut String) {
+    let mut facets = 0;
+    let mut filters = 0;
     for f in &page.fields {
         let Some((_, filter)) = f.filtered() else { continue };
         if scoped.is_some_and(|scoped| scoped.ident == f.ident) {
             continue;
         }
-        let (key, caption) = (lit(f.ident), lit(f.ident));
+        let (name, caption) = (lit(f.ident), lit(&key(f.ident)));
+        if let Some(kind) = facet_of(page, scoped, f) {
+            facets += 1;
+            let mut facet = format!("antilia_widgets::crud::Facet::{kind}({name}, {caption})");
+            if facets > OPEN_FACETS {
+                facet.push_str(".collapsed()");
+            }
+            match page.pickers.iter().find(|picker| picks && picker.field == f.ident) {
+                Some(picker) => {
+                    let _ = writeln!(
+                        rs,
+                        "            .facet(crate::access::picked(\n                {facet},\n                {name},\n                {},\n            ))",
+                        lit(&picker.route)
+                    );
+                }
+                None => {
+                    let _ = writeln!(rs, "            .facet({facet})");
+                }
+            }
+            continue;
+        }
+        filters += 1;
         if let Some(refers) = &f.refers {
             let _ = writeln!(
                 rs,
-                "            .filter(ColumnFilter::refers(\n                {key},\n                {caption},\n                antilia_widgets::crud::Lookup::new({0}::RECORDS, {0}::label),\n            ))",
+                "            .filter(ColumnFilter::refers(\n                {name},\n                {caption},\n                antilia_widgets::crud::Lookup::new({0}::RECORDS, {0}::label),\n            ))",
                 refers.module
             );
         } else if filter == "values" {
             let _ = writeln!(
                 rs,
-                "            .filter(ColumnFilter::values({key}, {caption}, {}::ALL.map(|value| (value.name(), value.name()))))",
+                "            .filter(ColumnFilter::values({name}, {caption}, {}::ALL.map(|value| (value.name(), value.name()))))",
                 f.rust
             );
         } else {
-            let _ = writeln!(rs, "            .filter(ColumnFilter::{filter}({key}, {caption}))");
+            let _ = writeln!(rs, "            .filter(ColumnFilter::{filter}({name}, {caption}))");
         }
     }
-    if page
-        .fields
-        .iter()
-        .any(|f| f.filtered().is_some() && scoped.is_none_or(|scoped| scoped.ident != f.ident))
-    {
+    // A panel with facets shows its filters among them.
+    if filters > 0 && facets == 0 {
         rs.push_str("            .collapsible_filters()\n");
     }
+}
+
+/// The columns of a panel of `page`'s rows, of the type `record`, each headed by the text whose key `key` makes of its
+/// field's.
+fn columns(page: &Page<'_>, record: &str, key: &dyn Fn(&str) -> String, rs: &mut String) {
+    for f in &page.fields {
+        let mut column = format!("Column::new(fields!({record}: {}))", f.ident);
+        let header = key(f.ident);
+        if header != f.ident {
+            let _ = write!(column, "\n                        .header({})", lit(&header));
+        }
+        if f.localized() {
+            let _ = write!(
+                column,
+                "\n                        .shown(|record: &{record}| crate::shown::Shown::shown(&record.{}))",
+                f.ident
+            );
+        }
+        if f.mapping.rust != RustType::Json {
+            let _ = write!(column, "\n                        .sortable({})", lit(f.ident));
+        }
+        let _ = writeln!(
+            rs,
+            "                    {}: {column}\n                        .hideable()\n                        .movable(),",
+            f.ident
+        );
+    }
+}
+
+/// The lines of the CRUD panel of `page` that add its JSON rows, its facets and its column filters, then its view and
+/// its columns, open.
+fn filters_and_columns(page: &Page<'_>, scoped: Option<&Field<'_>>, rs: &mut String) {
+    rs.push_str("            .json_rows(|rows| rows)\n");
+    narrowing(page, scoped, &str::to_owned, true, rs);
     rs.push_str(
         "            .with_children(view::Crud {
                 columns: Columns::new(view::crud::Columns {
 ",
     );
-    for f in &page.fields {
-        let shown = if f.localized() {
-            format!(
-                "\n                        .shown(|record: &{record}| crate::shown::Shown::shown(&record.{}))",
-                f.ident
-            )
-        } else {
-            String::new()
-        };
-        let sortable = if f.mapping.rust == RustType::Json {
-            String::new()
-        } else {
-            format!("\n                        .sortable({})", lit(f.ident))
-        };
-        let _ = writeln!(
-            rs,
-            "                    {}: Column::new(fields!({record}: {})){shown}{sortable}\n                        .hideable()\n                        .movable(),",
-            f.ident, f.ident
-        );
-    }
+    columns(page, &page.plan.type_name, &str::to_owned, rs);
     rs.push_str("                }),\n");
 }
 
@@ -2204,6 +2428,19 @@ fn one_line(text: &str) -> String {
 
 /// The template of the page of `page`: of every row, or, with `scoped`, of the rows that refer to one row, which its
 /// heading names and whose form leaves that field out.
+/// The line of the column of `f` in a page's HTML, whose cell links to the row a reference is to when it is `linked`.
+fn cell(f: &Field<'_>, linked: bool) -> String {
+    let ident = f.ident;
+    if f.refers.is_none() {
+        let class = f.class().map(|c| format!(" class=\"{c}\"")).unwrap_or_default();
+        format!("    <td bails:id=\"{ident}\"{class}>{{{{{ident}}}}}</td>\n")
+    } else if linked {
+        format!("    <td bails:id=\"{ident}\"><a data-dt-action=\"{ident}\">{{{{{ident}.label}}}}</a></td>\n")
+    } else {
+        format!("    <td bails:id=\"{ident}\">{{{{{ident}.label}}}}</td>\n")
+    }
+}
+
 fn table_html(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
     let title = escaped(&caption(&page.relation.name));
     let master = if scoped.is_some() {
@@ -2225,16 +2462,7 @@ fn table_html(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
 "
     );
     for f in &page.fields {
-        let class = f.class().map(|c| format!(" class=\"{c}\"")).unwrap_or_default();
-        if f.refers.is_some() {
-            let _ = writeln!(
-                html,
-                "    <td bails:id=\"{0}\"><a data-dt-action=\"{0}\">{{{{{0}.label}}}}</a></td>",
-                f.ident
-            );
-        } else {
-            let _ = writeln!(html, "    <td bails:id=\"{0}\"{class}>{{{{{0}}}}}</td>", f.ident);
-        }
+        html.push_str(&cell(f, true));
     }
     if page.read_only {
         html.push_str("  </table>\n</div>\n</bails:extend>\n</body>\n</html>\n");
@@ -2284,7 +2512,13 @@ fn table_html(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
         let class = if f.edit == Edit::Json { "field wide" } else { "field" };
         let _ = writeln!(html, "    <div class=\"{class}\">{line}</div>");
     }
-    html.push_str("  </div>\n</div>\n</bails:extend>\n</body>\n</html>\n");
+    html.push_str("  </div>\n</div>\n");
+    if scoped.is_none() {
+        for picker in &page.pickers {
+            html.push_str(&picker.html);
+        }
+    }
+    html.push_str("</bails:extend>\n</body>\n</html>\n");
     html
 }
 
@@ -2303,6 +2537,9 @@ fn table_ftl(page: &Page<'_>) -> String {
     }
     for detail in &page.details {
         let _ = writeln!(ftl, "{} = {}", detail.action, fluent(&detail.caption));
+    }
+    for picker in &page.pickers {
+        ftl.push_str(&picker.ftl);
     }
     ftl
 }
@@ -2327,6 +2564,7 @@ mod tests {
             generated_key: false,
             computed: false,
             comment: None,
+            few_values: false,
         }
     }
 
@@ -2344,6 +2582,7 @@ mod tests {
             uniques: Vec::new(),
             foreign_keys: Vec::new(),
             checks: Vec::new(),
+            large: false,
         }
     }
 

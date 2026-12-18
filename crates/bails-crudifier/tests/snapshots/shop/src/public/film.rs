@@ -181,20 +181,16 @@ impl DataPage for Page {
                 |record: &Film| record.language_id.as_ref(),
                 crate::public::language::Opened::of,
             )
+            .json_rows(|rows| rows)
             .filter(ColumnFilter::range("film_id", "film_id"))
             .filter(ColumnFilter::text("title", "title"))
-            .filter(ColumnFilter::text("description", "description"))
+            .facet(antilia_widgets::crud::Facet::values("description", "description"))
             .filter(ColumnFilter::range("release_year", "release_year"))
-            .filter(ColumnFilter::refers(
-                "language_id",
-                "language_id",
-                antilia_widgets::crud::Lookup::new(crate::public::language::RECORDS, crate::public::language::label),
-            ))
+            .facet(antilia_widgets::crud::Facet::values("language_id", "language_id"))
             .filter(ColumnFilter::range("rental_rate", "rental_rate"))
             .filter(ColumnFilter::range("length", "length"))
-            .filter(ColumnFilter::values("rating", "rating", crate::public::MpaaRating::ALL.map(|value| (value.name(), value.name()))))
+            .facet(antilia_widgets::crud::Facet::values("rating", "rating"))
             .filter(ColumnFilter::range("title_length", "title_length"))
-            .collapsible_filters()
             .with_children(view::Crud {
                 columns: Columns::new(view::crud::Columns {
                     film_id: Column::new(fields!(Film: film_id))
@@ -374,6 +370,7 @@ pub mod by_language_id {
                     |record: &Film| record.language_id.as_ref(),
                     crate::public::language::Opened::of,
                 )
+                .json_rows(|rows| rows)
                 .filter(ColumnFilter::range("film_id", "film_id"))
                 .filter(ColumnFilter::text("title", "title"))
                 .filter(ColumnFilter::text("description", "description"))

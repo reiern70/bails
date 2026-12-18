@@ -420,6 +420,11 @@ impl<'r> EventContext<'r> {
         segments.join(":")
     }
 
+    /// The depth of the path the field names start from: the outermost form's, the page's without one.
+    pub(crate) fn names_from(&self) -> usize {
+        self.form.unwrap_or(0)
+    }
+
     /// The component the event is sent to sits in a form at `depth`, as the dispatch finds on its way down; gives
     /// the depth of the outermost one, which names the fields (#142).
     pub(crate) fn in_form(&mut self, depth: usize) -> usize {

@@ -1178,6 +1178,10 @@ impl<S: Send + Sync> Component<S> for Sample<S> {
         self.preview.as_ref()?.form_part()
     }
 
+    fn feedback_panel(&self) -> Option<&FeedbackPanel> {
+        self.preview.as_ref()?.feedback_panel()
+    }
+
     fn type_name(&self) -> &'static str {
         self.preview
             .as_ref()

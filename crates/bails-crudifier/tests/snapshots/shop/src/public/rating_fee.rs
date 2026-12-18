@@ -130,6 +130,7 @@ impl DataPage for Page {
             .rows_per_page(PER_PAGE)
             .permits(|write| crate::access::permits("public.rating_fee", write))
             .key_fields(["rating"])
+            .json_rows(|rows| rows)
             .filter(ColumnFilter::values("rating", "rating", crate::public::MpaaRating::ALL.map(|value| (value.name(), value.name()))))
             .filter(ColumnFilter::range("fee", "fee"))
             .collapsible_filters()

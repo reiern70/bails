@@ -144,6 +144,7 @@ impl DataPage for Page {
             })
             .rows_per_page(PER_PAGE)
             .permits(|write| crate::access::permits("sales.Note", write))
+            .json_rows(|rows| rows)
             .filter(ColumnFilter::range("id", "id"))
             .filter(ColumnFilter::text("text", "text"))
             .filter(ColumnFilter::range("order", "order"))

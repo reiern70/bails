@@ -166,8 +166,8 @@ impl<R> Column<R> {
 
     /// The same column, whose cells show the text `shown` gives of a row where their template writes the column's first
     /// field, escaped as the field is (#981): a date or a number in the request's locale, say. The column sorts and
-    /// exports as without it. A table of [JSON rows](crate::table::AntiliaTable::json_rows), whose cells the browser
-    /// fills, renders an error.
+    /// exports as without it. A table of [JSON rows](crate::table::AntiliaTable::json_rows) sends the text with each
+    /// row (#875).
     pub fn shown(mut self, shown: impl Fn(&R) -> String + Send + Sync + 'static) -> Self {
         self.shown = Some(Box::new(shown));
         self
