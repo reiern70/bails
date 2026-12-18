@@ -3765,6 +3765,7 @@ pub(crate) fn template(column: &Markup, cx: &RenderContext<'_>) -> Result<String
             Node::Text(text) => out.markup(text),
             Node::Message(message) => out.text(&cx.text(message.key())?),
             Node::MessageAttribute(attribute) => out.attribute(attribute.name(), &cx.text(attribute.message().key())?),
+            Node::PathAttribute(attribute) => out.attribute(attribute.name(), &cx.url_of_path(attribute.path())?),
             _ => {
                 return Err(Error::new(
                     ErrorKind::Internal,

@@ -41,7 +41,7 @@ async fn the_page_extends_the_examples_layout() {
     tester.start::<CounterPage>(()).await;
 
     let html = tester.html();
-    let icon = html.find(r#"<link rel="icon" href="/favicon.svg" type="image/svg+xml">"#);
+    let icon = html.find(r#"<link rel="icon" type="image/svg+xml" href="/favicon.svg">"#);
     let title = html.find("<title>Counter</title>");
     let body = html.find("<body>");
     assert!(

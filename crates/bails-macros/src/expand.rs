@@ -434,7 +434,11 @@ fn generate(input: &DeriveInput, chain: Vec<Read>, forms: FormChains, path: &Lit
     let has_messages = root.has_messages()
         || head.iter().any(|piece| match piece {
             HeadPiece::Markup { body, .. } => template::has_messages(body),
-            HeadPiece::Style(_) | HeadPiece::Script(_) | HeadPiece::Asset { .. } => false,
+            HeadPiece::Style(_)
+            | HeadPiece::Script(_)
+            | HeadPiece::StylePath(_)
+            | HeadPiece::ScriptPath(_)
+            | HeadPiece::Asset { .. } => false,
         });
     // A template with texts is registered, so `Texts::check` finds the keys it uses.
     let registration = has_messages.then(|| {
@@ -735,7 +739,11 @@ fn form_module(
     let has_messages = merged.root.has_messages()
         || merged.head.iter().any(|piece| match piece {
             HeadPiece::Markup { body, .. } => template::has_messages(body),
-            HeadPiece::Style(_) | HeadPiece::Script(_) | HeadPiece::Asset { .. } => false,
+            HeadPiece::Style(_)
+            | HeadPiece::Script(_)
+            | HeadPiece::StylePath(_)
+            | HeadPiece::ScriptPath(_)
+            | HeadPiece::Asset { .. } => false,
         });
     // Its texts are checked as the template's (`Texts::check`).
     let registration = has_messages.then(|| {
@@ -796,6 +804,12 @@ fn message_attribute(attribute: &template::MessageAttribute) -> TokenStream {
     } = attribute;
     let location = format!("{label}:{line}:{column}");
     quote!(::bails::markup::MessageAttribute::new(#name, #key, #location))
+}
+
+/// The `PathAttribute` of a `bails:href` (#331).
+fn path_attribute(attribute: &template::PathAttribute) -> TokenStream {
+    let template::PathAttribute { name, path } = attribute;
+    quote!(::bails::markup::PathAttribute::new(#name, #path))
 }
 
 /// The `LabelFor` of a `bails:for` (#316).
@@ -884,6 +898,10 @@ impl Statics {
             Piece::MessageAttribute(attribute) => {
                 let attribute = message_attribute(attribute);
                 Some(quote!(::bails::markup::Node::MessageAttribute(#attribute)))
+            }
+            Piece::PathAttribute(attribute) => {
+                let attribute = path_attribute(attribute);
+                Some(quote!(::bails::markup::Node::PathAttribute(#attribute)))
             }
             Piece::LabelFor(label) => {
                 let label = label_for(label);
@@ -1010,11 +1028,20 @@ impl Statics {
             });
             quote!(.with_messages(&#statics))
         });
+        let paths = (!element.paths.is_empty()).then(|| {
+            let statics = format_ident!("PATHS_{n}");
+            let count = element.paths.len();
+            let paths = element.paths.iter().map(path_attribute);
+            self.items.push(quote! {
+                pub(super) static #statics: [::bails::markup::PathAttribute; #count] = [#(#paths),*];
+            });
+            quote!(.with_paths(&#statics))
+        });
         let label = element.label_for.as_ref().map(|label| {
             let label = label_for(label);
             quote!(.with_label_for(#label))
         });
-        quote!(::bails::markup::Element::new(#name, &#attributes, ::bails::markup::ElementKind::#kind)#messages #label)
+        quote!(::bails::markup::Element::new(#name, &#attributes, ::bails::markup::ElementKind::#kind)#paths #messages #label)
     }
 
     /// The parts of the template's `<bails:head>`s, writing the `static`s of their markup.
@@ -1027,6 +1054,8 @@ impl Statics {
             .map(|piece| match piece {
                 HeadPiece::Style(url) => Ok(quote!(::bails::markup::HeadPart::Style(#url))),
                 HeadPiece::Script(url) => Ok(quote!(::bails::markup::HeadPart::Script(#url))),
+                HeadPiece::StylePath(path) => Ok(quote!(::bails::markup::HeadPart::StylePath(#path))),
+                HeadPiece::ScriptPath(path) => Ok(quote!(::bails::markup::HeadPart::ScriptPath(#path))),
                 HeadPiece::Asset {
                     kind, path, template, ..
                 } => {
