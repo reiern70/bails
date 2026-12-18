@@ -8,8 +8,9 @@ use std::collections::BTreeMap;
 use antilia_widgets::code_editor::{json_problems, line_column};
 use antilia_widgets::tabs::{Closing, TabsAt};
 use antilia_widgets::{
-    CodeEditor, CodeEditorAt, CodeEditorOptions, CodeLanguage, CodeView, ConfirmDiscard, DialogState, Dropdown,
-    MarkdownPreview, NotifyExt, Resizable, ResizableSize, ResizeAxis, Tabs,
+    Button as WidgetButton, ButtonExt, ButtonOptions, ButtonSize, ButtonVariant, CodeEditor, CodeEditorAt,
+    CodeEditorOptions, CodeLanguage, CodeView, ConfirmDiscard, DialogState, Dropdown, MarkdownPreview, NotifyExt,
+    Resizable, ResizableSize, ResizeAxis, SplitPane, SplitPanel, SplitPanelAt, SplitSize, SplitState, Tabs,
 };
 use bails::form::Level;
 use bails::{
@@ -42,13 +43,13 @@ const MOST_CHARACTERS: usize = 10_000;
 const RESIZES: [&str; 4] = ["vertical", "horizontal", "both", "none"];
 
 /// The editor of the notes, which the preview follows.
-const NOTES_EDITOR: &str = "cases:notes_case:notes_form:split:editor";
+const NOTES_EDITOR: &str = "cases:notes_case:notes_form:split:panel:first";
 
-/// The pane of the preview, hidden or shown.
-const PREVIEW_PANE: &str = "cases:notes_case:notes_form:split:preview_pane";
+/// The editor and the preview, side by side.
+const NOTES_SPLIT: &str = "cases:notes_case:notes_form:split:panel";
 
 /// The preview, written anew when it comes in step or out of it.
-const PREVIEW: &str = "cases:notes_case:notes_form:split:preview_pane:preview";
+const PREVIEW: &str = "cases:notes_case:notes_form:split:panel:second";
 
 /// The button that hides or shows the preview.
 const TOGGLE_PREVIEW: &str = "cases:notes_case:notes_form:toggle_preview";
@@ -75,7 +76,7 @@ const JSON_EDITOR: &str = "cases:json_case:json_form:editor";
 const JSON_STATUS: &str = "cases:json_case:json_form:json_status";
 
 /// The notes in Markdown as the user left them, kept in the session, and how they show.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct KeptNotes {
     /// Their text.
     pub text: String,
@@ -85,8 +86,8 @@ pub struct KeptNotes {
     pub view: CodeView,
     /// The height the user gave the editor and the preview.
     pub size: ResizableSize,
-    /// Whether the preview shows.
-    pub preview_shown: bool,
+    /// Where the divider between them is, and which of them is hidden.
+    pub split: SplitState,
     /// Whether the preview keeps in step with the editor.
     pub in_step: bool,
 }
@@ -98,7 +99,7 @@ impl Default for KeptNotes {
             saved: NOTES.to_owned(),
             view: CodeView::default(),
             size: ResizableSize::default(),
-            preview_shown: true,
+            split: SplitState::default(),
             in_step: false,
         }
     }
@@ -151,7 +152,9 @@ pub enum NotesSaid {
     Saved,
     /// The preview was hidden.
     PreviewHidden,
-    /// The preview was shown again.
+    /// The editor was hidden.
+    EditorHidden,
+    /// The one hidden was shown again.
     BothShown,
 }
 
@@ -231,6 +234,8 @@ pub struct CodeEditorDemo {
     pub notes: KeptNotes,
     /// What happened to the notes.
     pub notes_said: Option<NotesSaid>,
+    /// Which of the notes' editor and preview was hidden when the page last told.
+    pub notes_hidden: Option<SplitPane>,
     /// The files open in tabs.
     pub files: Vec<OpenFile>,
     /// The key of the file chosen.
@@ -399,12 +404,18 @@ impl CodeEditorDemo {
         self.files.iter_mut().find(|file| file.key == key)
     }
 
+    /// Whether the preview of the notes shows.
+    fn preview_shown(&self) -> bool {
+        self.notes.split.collapsed != Some(SplitPane::Second)
+    }
+
     /// What happened to the notes, in words.
     fn notes_status(&self) -> String {
         let key = match self.notes_said {
             None => "code-editor-notes-start",
             Some(NotesSaid::Saved) => "code-editor-saved",
             Some(NotesSaid::PreviewHidden) => "code-editor-preview-hidden",
+            Some(NotesSaid::EditorHidden) => "code-editor-editor-hidden",
             Some(NotesSaid::BothShown) => "code-editor-both-shown",
         };
         text_with(key, &Args::new().with("name", NOTES_NAME))
@@ -439,6 +450,13 @@ impl CodeEditorDemo {
     }
 }
 
+/// A small main button, its text the template's.
+fn small_primary() -> ButtonOptions {
+    ButtonOptions::default()
+        .variant(ButtonVariant::Primary)
+        .size(ButtonSize::Small)
+}
+
 /// The name of the file of the sample `key`.
 fn file_name(key: &str) -> String {
     Sample::of(key).name.to_owned()
@@ -460,16 +478,25 @@ fn save_notes(state: &mut CodeEditorDemo, cx: &mut EventContext<'_>) {
     cx.add(NOTES_STATUS);
 }
 
-/// Hides the preview, giving the editor all the room, or shows it again.
+/// Hides the preview, giving the editor all the room, or shows it again, in the browser: both stay as they are.
 fn toggle_preview(state: &mut CodeEditorDemo, cx: &mut EventContext<'_>) {
-    state.notes.preview_shown = !state.notes.preview_shown;
-    state.notes_said = Some(if state.notes.preview_shown {
-        NotesSaid::BothShown
-    } else {
-        NotesSaid::PreviewHidden
-    });
+    state.notes.split.collapsed = state.preview_shown().then_some(SplitPane::Second);
+    SplitPanelAt::new(NOTES_SPLIT).collapse(cx, state.notes.split.collapsed);
+    notes_split(state, state.notes.split, cx);
+}
+
+/// Keeps how the editor and the preview share the room, and says so when one of them was hidden or shown again.
+fn notes_split(state: &mut CodeEditorDemo, split: SplitState, cx: &mut EventContext<'_>) {
     keep_notes(state, cx);
-    cx.add(PREVIEW_PANE);
+    if state.notes_hidden == split.collapsed {
+        return;
+    }
+    state.notes_hidden = split.collapsed;
+    state.notes_said = Some(match split.collapsed {
+        Some(SplitPane::First) => NotesSaid::EditorHidden,
+        Some(SplitPane::Second) => NotesSaid::PreviewHidden,
+        None => NotesSaid::BothShown,
+    });
     cx.add(TOGGLE_PREVIEW);
     cx.add(NOTES_STATUS);
 }
@@ -640,6 +667,7 @@ impl Page for CodeEditorPage {
             settings: settings.unwrap_or_default(),
             ..CodeEditorDemo::default()
         };
+        state.notes_hidden = state.notes.split.collapsed;
         state.show(SAMPLES[0].key, &kept);
         Ok(state)
     }
@@ -697,7 +725,7 @@ impl Page for CodeEditorPage {
                                 hear(state, Heard::Blur, cx);
                             })
                             .on_save(save),
-                            save: Button::new(save),
+                            save: Button::new(save).drawn_as_button(|_: &CodeEditorDemo| small_primary()),
                             heard: Label::new(CodeEditorDemo::heard).with_markup_id(),
                         })
                         .with_markup_id(),
@@ -706,16 +734,19 @@ impl Page for CodeEditorPage {
                     notes_case: Container::new(code_editor_view::cases::NotesCase {
                         notes_form: Form::new(code_editor_view::cases::notes_case::NotesForm {
                             notes_name: Label::new(|_: &CodeEditorDemo| NOTES_NAME.to_owned()),
-                            save: Button::new(save_notes),
-                            toggle_preview: Label::new(|state: &CodeEditorDemo| {
-                                text(if state.notes.preview_shown {
+                            save: Button::new(save_notes).drawn_as_button(|_: &CodeEditorDemo| small_primary()),
+                            toggle_preview: WidgetButton::new(|state: &CodeEditorDemo| {
+                                let label = text(if state.preview_shown() {
                                     "code-editor-hide-preview"
                                 } else {
                                     "code-editor-show-preview"
-                                })
+                                });
+                                ButtonOptions::new(label)
+                                    .variant(ButtonVariant::Secondary)
+                                    .size(ButtonSize::Small)
                             })
                             .set_attribute("aria-expanded", |state: &CodeEditorDemo| {
-                                Some(if state.notes.preview_shown { "true" } else { "false" }.to_owned())
+                                Some(if state.preview_shown() { "true" } else { "false" }.to_owned())
                             })
                             .on("click", toggle_preview)
                             .with_markup_id(),
@@ -728,38 +759,36 @@ impl Page for CodeEditorPage {
                             ),
                             split: Resizable::new(
                                 Container::new(code_editor_view::cases::notes_case::notes_form::Split {
-                                    editor: CodeEditor::new(
-                                        bails::lens!(CodeEditorDemo => notes.text),
-                                        bails::lens!(CodeEditorDemo => notes.view),
-                                    )
-                                    .options(CodeEditorOptions {
-                                        wrap: true,
-                                        resize: None,
-                                        ..CodeEditorOptions::of(CodeLanguage::Markdown)
-                                    })
-                                    .max_length(MOST_CHARACTERS)
-                                    .label("code-editor-notes-label")
-                                    .saved(bails::lens!(CodeEditorDemo => notes.saved))
-                                    .on_change(|state: &mut CodeEditorDemo, cx: &mut EventContext<'_>| {
-                                        keep_notes(state, cx);
-                                    })
-                                    .on_save(save_notes),
-                                    preview_pane: Container::new(
-                                        code_editor_view::cases::notes_case::notes_form::split::PreviewPane {
-                                            preview: MarkdownPreview::following(NOTES_EDITOR)
+                                    panel: SplitPanel::new(bails::lens!(CodeEditorDemo => notes.split))
+                                        .collapsible(true)
+                                        .min(SplitSize::Percent(20.0))
+                                        .min_second(SplitSize::Percent(20.0))
+                                        .on_split(notes_split)
+                                        .with_children(code_editor_view::cases::notes_case::notes_form::split::Panel {
+                                            first: CodeEditor::new(
+                                                bails::lens!(CodeEditorDemo => notes.text),
+                                                bails::lens!(CodeEditorDemo => notes.view),
+                                            )
+                                            .options(CodeEditorOptions {
+                                                wrap: true,
+                                                resize: None,
+                                                ..CodeEditorOptions::of(CodeLanguage::Markdown)
+                                            })
+                                            .max_length(MOST_CHARACTERS)
+                                            .label("code-editor-notes-label")
+                                            .saved(bails::lens!(CodeEditorDemo => notes.saved))
+                                            .on_change(|state: &mut CodeEditorDemo, cx: &mut EventContext<'_>| {
+                                                keep_notes(state, cx);
+                                            })
+                                            .on_save(save_notes),
+                                            second: MarkdownPreview::following(NOTES_EDITOR)
                                                 .in_step(|state: &CodeEditorDemo| state.notes.in_step),
-                                        },
-                                    )
-                                    .set_attribute("hidden", |state: &CodeEditorDemo| {
-                                        (!state.notes.preview_shown).then(String::new)
-                                    })
-                                    .with_markup_id(),
+                                        }),
                                 }),
                                 ResizeAxis::Vertical,
                                 bails::lens!(CodeEditorDemo => notes.size),
                             )
                             .min_height(160)
-                            .max_height(1200)
                             .on_resize(
                                 |state: &mut CodeEditorDemo, _: ResizableSize, cx: &mut EventContext<'_>| {
                                     keep_notes(state, cx);
@@ -795,7 +824,8 @@ impl Page for CodeEditorPage {
                                                 move |state: &mut CodeEditorDemo, cx: &mut EventContext<'_>| {
                                                     save_file(state, cx, &key);
                                                 },
-                                            ),
+                                            )
+                                            .drawn_as_button(|_: &CodeEditorDemo| small_primary()),
                                         }),
                                     },
                                 ),
@@ -838,7 +868,7 @@ impl Page for CodeEditorPage {
                                 keep_settings(state, cx);
                             })
                             .on_save(save_settings),
-                            save: Button::new(save_settings),
+                            save: Button::new(save_settings).drawn_as_button(|_: &CodeEditorDemo| small_primary()),
                             json_status: Label::new(CodeEditorDemo::json_status).with_markup_id(),
                         })
                         .with_markup_id(),

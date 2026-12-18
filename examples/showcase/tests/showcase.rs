@@ -6002,8 +6002,9 @@ async fn the_rich_text_editor_refuses_an_article_longer_than_its_most() {
 }
 
 /// The paths of the code editor page's notes in Markdown.
-const NOTES_EDITOR: &str = "cases:notes_case:notes_form:split:editor";
-const NOTES_PREVIEW: &str = "cases:notes_case:notes_form:split:preview_pane:preview";
+const NOTES_EDITOR: &str = "cases:notes_case:notes_form:split:panel:first";
+const NOTES_PREVIEW: &str = "cases:notes_case:notes_form:split:panel:second";
+const NOTES_SPLIT: &str = "cases:notes_case:notes_form:split:panel";
 const NOTES_STATUS: &str = "cases:notes_case:notes_status";
 
 /// The html of the element at `path`, its quotes as written.
@@ -6033,7 +6034,7 @@ async fn the_notes_show_beside_their_preview_which_hides_and_keeps_in_step_as_th
         r#""language":"markdown""#,
         r#""wrap":true"#,
         r#"data-modified="false""#,
-        r#"data-antilia-code-key="bails-cases:notes_case:notes_form:split:editor""#,
+        r#"data-antilia-code-key="bails-cases:notes_case:notes_form:split:panel:first""#,
         r#"aria-label="CHANGES.md""#,
     ] {
         assert!(editor.contains(part), "{part} in {editor}");
@@ -6044,7 +6045,7 @@ async fn the_notes_show_beside_their_preview_which_hides_and_keeps_in_step_as_th
     );
     let preview = quoted(&tester, NOTES_PREVIEW);
     assert!(
-        preview.contains(r#"{"editor":"bails-cases:notes_case:notes_form:split:editor","step":false"#),
+        preview.contains(r#"{"editor":"bails-cases:notes_case:notes_form:split:panel:first","step":false"#),
         "{preview}"
     );
     assert!(quoted(&tester, "cases:notes_case:notes_form:split").contains("antilia-resizable-vertical"));
@@ -6063,19 +6064,41 @@ async fn the_notes_show_beside_their_preview_which_hides_and_keeps_in_step_as_th
     assert_eq!(
         calls[0].args,
         vec![
-            serde_json::json!("bails-cases:notes_case:notes_form:split:editor"),
+            serde_json::json!("bails-cases:notes_case:notes_form:split:panel:first"),
             serde_json::json!("# Changed\n")
         ]
     );
     tester.assert_text(NOTES_STATUS, "Saved CHANGES.md.");
 
     tester.click("cases:notes_case:notes_form:toggle_preview").await;
+    let calls = tester.calls();
+    assert_eq!(calls[0].name, "antilia.split.collapse", "{calls:?}");
+    assert_eq!(calls[0].args[0]["pane"], "second");
     tester
-        .assert_updated("cases:notes_case:notes_form:split:preview_pane")
+        .assert_not_updated(NOTES_SPLIT)
         .assert_text(NOTES_STATUS, "The preview is hidden: the editor has all the room.")
         .assert_text("cases:notes_case:notes_form:toggle_preview", "Show the preview")
-        .assert_attribute("cases:notes_case:notes_form:toggle_preview", "aria-expanded", "false")
-        .assert_attribute("cases:notes_case:notes_form:split:preview_pane", "hidden", "");
+        .assert_attribute("cases:notes_case:notes_form:toggle_preview", "aria-expanded", "false");
+    for (collapsed, said, button) in [
+        (
+            "first",
+            "The editor is hidden: the preview has all the room.",
+            "Hide the preview",
+        ),
+        ("", "The editor and the preview share the room.", "Hide the preview"),
+        (
+            "second",
+            "The preview is hidden: the editor has all the room.",
+            "Show the preview",
+        ),
+    ] {
+        tester
+            .fire_with(NOTES_SPLIT, "split", &[("position", "35%"), ("collapsed", collapsed)])
+            .await;
+        tester
+            .assert_text(NOTES_STATUS, said)
+            .assert_text("cases:notes_case:notes_form:toggle_preview", button);
+    }
     tester
         .fire_with("cases:notes_case:notes_form:in_step", "change", &[("in_step", "on")])
         .await;
@@ -6096,7 +6119,8 @@ async fn the_notes_show_beside_their_preview_which_hides_and_keeps_in_step_as_th
     tester.start::<CodeEditorPage>(()).await;
     tester
         .assert_text("cases:notes_case:notes_form:toggle_preview", "Show the preview")
-        .assert_attribute("cases:notes_case:notes_form:split:preview_pane", "hidden", "")
+        .assert_attribute(NOTES_SPLIT, "data-antilia-collapsed", "second")
+        .assert_attribute(NOTES_SPLIT, "data-antilia-position", "35%")
         .assert_attribute("cases:notes_case:notes_form:split", "data-antilia-height", "500");
     let editor = quoted(&tester, NOTES_EDITOR);
     assert!(
@@ -6217,7 +6241,7 @@ async fn the_settings_are_checked_and_saved_as_the_user_leaves_them_once_well_fo
         .assert_contains(r#"for="code-editor-settings-text""#)
         .assert_text(
             JSON_STATUS,
-            "Change the JSON and leave the editor: the server checks it and saves it when it is well formed.",
+            "Change the JSON and leave the editor: the server validates it and saves it when it is well formed.",
         );
     let editor = quoted(&tester, JSON_EDITOR);
     for part in [r#""language":"json""#, r#""saveOnBlur":true"#, r#""readOnly":false"#] {

@@ -9,6 +9,6 @@ wrap = Revenir à la ligne
 save = Enregistrer
 notes_case = Markdown, avec son aperçu
 files_case = Fichiers en onglets
-json_case = JSON, vérifié en le quittant
+json_case = JSON, validé en le quittant
 in-step = Garder l’aperçu en phase
 save-on-blur = Enregistrer en quittant l’éditeur

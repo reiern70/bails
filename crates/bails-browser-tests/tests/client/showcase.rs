@@ -3430,8 +3430,8 @@ async fn show_case(tab: &Tab, key: &str) {
 }
 
 /// The JavaScript expressions of the code editor page's notes in Markdown and their preview.
-const NOTES: &str = "byPath('cases:notes_case:notes_form:split:editor')";
-const NOTES_PREVIEW: &str = "byPath('cases:notes_case:notes_form:split:preview_pane:preview')";
+const NOTES: &str = "byPath('cases:notes_case:notes_form:split:panel:first')";
+const NOTES_PREVIEW: &str = "byPath('cases:notes_case:notes_form:split:panel:second')";
 
 /// The JavaScript expression of the code editor page's tab of file `key`.
 fn file_tab(key: &str) -> String {
@@ -3466,7 +3466,7 @@ async fn the_notes_preview_follows_the_files_mark_their_changes_and_the_settings
     // Typed at the end, the notes show in the preview, which stays where it is while not in step.
     tab.click(&format!(
         "{} .cm-line",
-        by_path("cases:notes_case:notes_form:split:editor")
+        by_path("cases:notes_case:notes_form:split:panel:first")
     ))
     .await;
     tab.press_ctrl("End").await;
@@ -3504,14 +3504,14 @@ async fn the_notes_preview_follows_the_files_mark_their_changes_and_the_settings
     // Hidden, the preview leaves the editor all the room; shown again, it is as it was.
     tab.click(&by_path("cases:notes_case:notes_form:toggle_preview")).await;
     tab.wait_for(&format!(
-        "byPath('cases:notes_case:notes_form:split:preview_pane').hidden && \
+        "{NOTES_PREVIEW}.offsetWidth === 0 && \
          {NOTES}.getBoundingClientRect().width > \
          byPath('cases:notes_case:notes_form:split').clientWidth * 0.9"
     ))
     .await;
     tab.click(&by_path("cases:notes_case:notes_form:toggle_preview")).await;
     tab.wait_for(&format!(
-        "!byPath('cases:notes_case:notes_form:split:preview_pane').hidden && \
+        "{NOTES_PREVIEW}.offsetWidth > 0 && \
          [...{NOTES_PREVIEW}.querySelectorAll('h2')].at(-1)?.textContent === 'Added!'"
     ))
     .await;
