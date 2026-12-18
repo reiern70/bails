@@ -326,7 +326,7 @@ pub use collapsible::{CollapsibleActions, CollapsiblePanel};
 pub use date_picker::{DatePicker, DatePickerOptions};
 pub use desktop::{Desktop, DesktopState, DesktopWindow, TaskbarSide};
 pub use dialog::{ConfirmDiscard, Dialog, DialogClose, DialogSize, DialogState};
-pub use dropdown::{ChoiceGroups, Dropdown, DropdownOptions, MultiDropdown, NoGroups};
+pub use dropdown::{ChoiceGroups, Dropdown, DropdownOptions, MultiDropdown, NoGroups, TextGroups};
 pub use floating_panel::{FloatingPanel, Placement};
 pub use icon::Icon;
 pub use infinite_list::InfiniteList;

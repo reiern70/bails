@@ -29,15 +29,15 @@
 
 use antilia_widgets::{
     Autocomplete, Chips, ChoiceProvider, DatePicker, Dropdown, Look, LookChoice, LookExt, MultiAutocomplete,
-    MultiDropdown, Theme, ThemeChoice, WidgetTextsExt, WidgetsExt,
+    MultiDropdown, TextGroups, Theme, ThemeChoice, WidgetTextsExt, WidgetsExt,
 };
 use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
-use bails::form::{FormTextsExt, ValidationError};
+use bails::form::{FormTextsExt, TextChoices, ValidationError};
 use bails::{
     App, AppBuilder, Args, BoxFuture, Button, Child, Children, Component, ComponentExt, EventContext, FeedbackPanel,
-    Form, Head, Label, Markup, Mode, Page, PageContext, RenderContext, Result, Texts, WithChildren, current, lens,
-    template,
+    Form, Head, Label, Markup, Mode, Page, PageContext, RenderContext, Result, Texts, WithChildren, choice_texts,
+    current, lens, template,
 };
 use chrono::{NaiveDate, NaiveDateTime};
 use frameworks::{Frameworks, FrameworksExt};
@@ -202,6 +202,11 @@ pub const COUNTRIES: [Country; 8] = [
     },
 ];
 
+choice_texts! {
+    /// The continents of the countries, which group them in the drop-down.
+    static CONTINENTS: "continent" = ["america", "europe", "asia"];
+}
+
 /// The country of `code`, if the drop-down offers it.
 pub fn country(code: &str) -> Option<Country> {
     COUNTRIES.into_iter().find(|country| country.code == code)
@@ -212,11 +217,15 @@ pub fn opening() -> NaiveDate {
     NaiveDate::from_ymd_opt(2027, 1, 1).expect("a date")
 }
 
-/// The rooms free when the page starts, each shown with its text `room-<room>`, `room-sea`.
-pub const ROOMS: [&str; 3] = ["garden", "sea", "attic"];
+choice_texts! {
+    /// The rooms free when the page starts, each shown with its text `room-<room>`, `room-sea`.
+    pub static ROOMS: "room" = ["garden", "sea", "attic"];
+}
 
-/// The extras the drop-down of several offers, each shown with its text `extra-<extra>`, `extra-spa`.
-pub const EXTRAS: [&str; 5] = ["breakfast", "parking", "late-check-out", "spa", "airport-transfer"];
+choice_texts! {
+    /// The extras the drop-down of several offers, each shown with its text `extra-<extra>`, `extra-spa`.
+    pub static EXTRAS: "extra" = ["breakfast", "parking", "late-check-out", "spa", "airport-transfer"];
+}
 
 /// The wishes the chips suggest, each its text `wish-<wish>`, `wish-crib`, in the request's language: a wish is what
 /// the guest typed or chose, in their words.
@@ -230,9 +239,8 @@ pub const WISHES: [&str; 6] = [
 ];
 
 /// The application's text `key` with `args`, in the language of the request being answered: what the summary shows, a
-/// sentence of parts that are texts of their own, put together, which a `Text`'s arguments cannot hold yet (#364); and
-/// the countries' groups and the choices' labels, whose functions are given the choice alone (#264). The key itself
-/// when there is no such text, which the tests' check of the texts rules out.
+/// sentence of parts that are texts of their own, put together, which a `Text`'s arguments cannot hold yet (#364).
+/// The key itself when there is no such text, which the tests' check of the texts rules out.
 fn text(key: &str, args: &Args) -> String {
     current::request()
         .and_then(|request| request.text_with(key, args).ok())
@@ -323,7 +331,7 @@ impl Page for BookingPage {
             shown: Frameworks::of(Some(&chosen.theme), Some(&chosen.look)),
             theme: chosen.theme,
             look: chosen.look,
-            rooms: ROOMS.iter().map(|room| (*room).to_owned()).collect(),
+            rooms: ROOMS.values(),
             extras: vec!["breakfast".into()],
             ..Booking::default()
         })
@@ -347,33 +355,19 @@ impl Page for BookingPage {
                         codes.extend(COUNTRIES.iter().map(|country| Some(country.code.to_owned())));
                         codes
                     })
-                    .renderer((
-                        |code: &Option<String>| code.clone().unwrap_or_default(),
-                        |code: &Option<String>| {
-                            code.as_deref()
-                                .and_then(country)
-                                .map_or_else(String::new, Country::name)
-                        },
-                    ))
-                    .groups(|code: &Option<String>| {
-                        code.as_deref()
-                            .and_then(country)
-                            .map(|country| worded("continent", country.continent))
-                    })
+                    .renderer(TextChoices::new("country"))
+                    .groups(TextGroups::new(CONTINENTS, |code: &Option<String>| {
+                        code.as_deref().and_then(country).map(|country| country.continent)
+                    }))
                     .required(),
                     room: Dropdown::new(lens!(Booking => room), |booking: &Booking| {
                         let mut rooms: Vec<Option<String>> = vec![None];
                         rooms.extend(booking.rooms.iter().cloned().map(Some));
                         rooms
                     })
-                    .renderer((
-                        |room: &Option<String>| room.clone().unwrap_or_default(),
-                        |room: &Option<String>| room.as_deref().map_or_else(String::new, |room| worded("room", room)),
-                    )),
-                    extras: MultiDropdown::new(lens!(Booking => extras), |_: &Booking| {
-                        EXTRAS.iter().map(|extra| (*extra).to_owned()).collect::<Vec<_>>()
-                    })
-                    .renderer((|extra: &String| extra.clone(), |extra: &String| worded("extra", extra))),
+                    .renderer(ROOMS),
+                    extras: MultiDropdown::new(lens!(Booking => extras), |_: &Booking| EXTRAS.values())
+                        .renderer(EXTRAS),
                     arrival: DatePicker::new(lens!(Booking => arrival)).required().min(opening()),
                     pickup: DatePicker::new(lens!(Booking => pickup))
                         .configure(|options| options.minute_step = Some(15))

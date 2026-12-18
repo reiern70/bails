@@ -41,12 +41,12 @@ use bails::ajax::{AjaxAttributes, Timer};
 use bails::asset::{Asset, Bundle};
 use bails::client_info::ClientInfo;
 use bails::component::{child_of, for_each_child_of};
-use bails::form::{ChoiceRenderer, FeedbackPanel, FormTextsExt, Length};
+use bails::form::{FeedbackPanel, FormTextsExt, Length};
 use bails::head::{HeadContext, HeadItem, HeadItems};
 use bails::{
     App, AppBuilder, Args, Button, CheckBoxMultipleChoice, Child, Children, Component, ComponentExt, Container,
     EventContext, Form, Head, Label, Link, Markup, Mode, Page, PageContext, RadioChoice, RenderContext, Result, Text,
-    TextArea, TextField, Texts, WithChildren, current, lens, template,
+    TextArea, TextField, Texts, WithChildren, choice_texts, current, lens, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -87,11 +87,13 @@ impl Session {
 /// The most characters of the note for the teacher.
 pub const NOTE_LIMIT: usize = 140;
 
-/// The levels of Rust a visitor may have, as the form sends them; each shows its text `level-<level>`, `level-some`.
-pub const LEVELS: [&str; 3] = ["new", "some", "seasoned"];
+choice_texts! {
+    /// The levels of Rust a visitor may have, as the form sends them; each shows its text `level-<level>`, `level-some`.
+    pub static LEVELS: "level" = ["new", "some", "seasoned"];
 
-/// The topics a visitor may want to learn, as the form sends them; each shows its text `topic-<topic>`.
-pub const TOPICS: [&str; 4] = ["ownership", "async", "web", "testing"];
+    /// The topics a visitor may want to learn, as the form sends them; each shows its text `topic-<topic>`.
+    pub static TOPICS: "topic" = ["ownership", "async", "web", "testing"];
+}
 
 /// What the page keeps: the seats each session has left, what the last reservation said, and the sign-up form.
 #[derive(Debug, Serialize, Deserialize)]
@@ -237,13 +239,13 @@ impl Page for WorkshopPage {
                     name: TextField::new(lens!(Workshop => signup.name))
                         .required()
                         .validator(Length::between(2, 40)),
-                    level: RadioChoice::new(lens!(Workshop => signup.level), |_: &Workshop| strings(&LEVELS))
-                        .renderer(Worded("level"))
+                    level: RadioChoice::new(lens!(Workshop => signup.level), |_: &Workshop| LEVELS.values())
+                        .renderer(LEVELS)
                         .required(),
                     topics: CheckBoxMultipleChoice::new(lens!(Workshop => signup.topics), |_: &Workshop| {
-                        strings(&TOPICS)
+                        TOPICS.values()
                     })
-                    .renderer(Worded("topic"))
+                    .renderer(TOPICS)
                     .required(),
                     note: TextArea::new(lens!(Workshop => signup.note))
                         .validator(Length::max(NOTE_LIMIT))
@@ -274,25 +276,6 @@ impl Page for WorkshopPage {
             })
             .with_markup_id(),
         })
-    }
-}
-
-fn strings(all: &[&str]) -> Vec<String> {
-    all.iter().map(|one| (*one).to_owned()).collect()
-}
-
-/// Shows a choice, which the form keeps as a word, `some`, with its text `<prefix>-<word>`, `level-some`, in the
-/// request's language: a renderer Bails may give itself (#264).
-struct Worded(&'static str);
-
-impl ChoiceRenderer<String> for Worded {
-    fn value(&self, choice: &String) -> String {
-        choice.clone()
-    }
-
-    fn label(&self, choice: &String, cx: &RenderContext<'_>) -> String {
-        cx.text(&format!("{}-{choice}", self.0))
-            .unwrap_or_else(|_| choice.clone())
     }
 }
 
