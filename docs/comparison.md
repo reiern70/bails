@@ -1,141 +1,419 @@
-# Bails compared
+# Bails and Apache Wicket
 
-How Bails stands next to the other ways of writing a web interface in Rust, and next to
-[Apache Wicket](https://wicket.apache.org), whose ideas it is built on: what each does well, what Bails does that
-they do not, and where Bails is worse. It is written by the people who write Bails, so it is partial by nature;
-corrections, by issue or pull request, are welcome. What it says of the other projects is how they work as of
-December 2026, in broad lines; their own documentation has the details.
+A technical comparison of Bails with [Apache Wicket](https://wicket.apache.org), whose ideas it is built on: how each
+reuses code and markup, how each updates a page by Ajax, what one page costs in each, and where Bails is worse. It is
+written by the people who write Bails, so it is partial by nature; corrections, by issue or pull request, are welcome.
 
-The audience Bails is for, and what would decide whether they take it up, is in [Who Bails is for](audience.md).
+**The versions compared.** Wicket's source is read at `72bd2c7547` of its `master`, 12.0.0-SNAPSHOT (November 2026); the
+Wicket output shown and the benchmarks are of the release 11.0.0. What is said of Wicket holds for both, unless the text
+names one. Bails is its `main` of December 2026, before its first release.
 
-## In one paragraph
+[Bails for Wicket developers](for-wicket-developers.md) maps Wicket's classes to Bails one by one, and [Who Bails is
+for](audience.md) says when to take it up.
 
-Bails renders HTML on the server from plain templates, read and checked against the code when the crate compiles.
-A page keeps a small `serde` state between requests, not a component tree and not a socket; its components are
-built from that state for each request. Events go to the server over plain HTTP, and the answer re-renders the
-components the handler names, which a small client (33 KB, 10 KB gzipped) puts in place. Forms convert and validate
-as Wicket's do, a headless tester drives pages in memory, the server never sends code, and pages work without
-JavaScript. The price: every interaction is a round trip to the server, and Bails is young, small and the work of
-one person.
+## In short
 
-## Leptos and Dioxus
+- **Reuse works the same way.** A component is a template and its code, used many times under different ids; panels
+  nest, pages extend layouts, behaviors decorate any component, models decouple a component from the data's place, and
+  texts follow the component. Where Wicket reuses by subclassing, Bails reuses by functions and generics, checked when
+  the crate compiles.
+- **Ajax works the same way for the one who writes the page**: a handler changes the state and names the components to
+  render again. What goes over the wire differs. Wicket's answer is XML with markup and JavaScript in it; Bails' is JSON
+  with markup and data, and the client has no path that turns a string of the answer into code.
+- **What is kept between requests differs.** Wicket keeps the page: its components and their models, serialized. Bails
+  keeps a `serde` struct, the page's state, and builds the components from it for each request.
 
-[Leptos](https://leptos.dev) and [Dioxus](https://dioxuslabs.com) are where most of the attention for Rust web UIs
-goes, and they are much further along than Bails: releases, books, many contributors, many users.
+## Reuse
 
-- **How they work.** Components are Rust functions that write their markup in a macro (`view!`, `rsx!`). Leptos
-  updates the page with fine-grained reactive signals; Dioxus is closer to React, with hooks and a virtual DOM. The
-  code runs in the browser, compiled to WebAssembly, and on the server, which renders the first HTML and hydrates it;
-  server functions call back to the server. Dioxus also renders to desktop and mobile, and has a LiveView renderer.
-- **What they do that Bails does not.** Interaction without a round trip: a signal changes, the page changes, no
-  request. Offline and highly interactive screens (drag and drop, canvas, editors) fit them; Bails would need a
-  widget's own JavaScript for those. One language for the client and the server. Desktop and mobile with Dioxus.
-- **What Bails does that they do not.** No WebAssembly and no build step for the browser: the page is HTML and one
-  small script, so the first page is light and works without JavaScript. Templates are plain HTML files a designer
-  can open in a browser. The state of a page lives on the server, between requests, and a test drives pages in
-  memory without a browser (`bails-test`). The page needs nothing inline, so it runs under a strict Content Security
-  Policy without nonces; WebAssembly needs `'wasm-unsafe-eval'` in the policy, and hydration usually writes inline
-  scripts that need a nonce or a hash.
-- **Which one.** An application whose screens are mostly forms, tables and dialogs over a database, a back office or
-  an internal tool, fits Bails' model. An application whose screens are themselves programs fits Leptos or Dioxus.
+The examples are one small page written in both: an order with two addresses, inside the shop's layout. The Java
+compiles against Wicket 11.0.0 and the Rust against Bails.
 
-## htmx with Askama or Maud
+### Panels and models
 
-[htmx](https://htmx.org) with a template engine, [Askama](https://github.com/askama-rs/askama) or
-[Maud](https://maud.lambda.xyz), on Axum, is the other server-side way, and for many applications it is enough.
+A panel is a piece of markup with its components, which knows nothing of the page it is in. The address panel is written
+once and used twice, for two places of the order.
 
-- **How it works.** Attributes on the HTML (`hx-get`, `hx-post`, `hx-target`, `hx-swap`) make the browser request a
-  fragment and swap it in. The server is any web framework: each fragment is a route the application writes, and
-  renders with its templates. Askama checks a template against its struct when the crate compiles; Maud's `html!`
-  is Rust code. State lives where the application puts it: the database, the URL, the session.
-- **What it does that Bails does not.** It is small, simple and widely known, and any server in any language can use
-  it. Nothing sits between a route and its HTML. There is a large community, and many examples.
-- **What Bails does that it does not.** Components with their own state, events and Ajax updates, without a route
-  for each fragment: a link's handler changes the state and names the components to re-render, and Bails finds them,
-  renders them and writes the URLs. Forms that convert, validate and show their errors per field, and keep what was
-  typed. Versions of a page in its URL, so the back button and a reload show what the user saw. A tester that drives
-  the page by component path. Templates are compile-time in both; Bails also checks that every id in the template has
-  its component and every component its id.
-- **Content Security Policy.** htmx can run under a strict policy with some of its features turned off (the
-  attributes that evaluate code, its inline indicator styles); Bails' client needs no such care.
-- **Which one.** For a few interactive pieces on mostly static pages, htmx is lighter. For many screens of forms and
-  tables with state, Bails writes less glue.
+```java
+// Wicket
+public class AddressPanel extends Panel {
+    public AddressPanel(String id, IModel<Address> address) {
+        super(id, new CompoundPropertyModel<>(address));
+        add(new TextField<String>("street").setRequired(true));
+        add(new TextField<String>("city").setRequired(true));
+    }
+}
 
-## LiveView-style libraries
+// In the page
+form.add(new AddressPanel("billing", order.map(Order::getBilling)));
+form.add(new AddressPanel("shipping", order.map(Order::getShipping)));
+```
 
-[Phoenix LiveView](https://hexdocs.pm/phoenix_live_view) (Elixir) holds each page's state in a process on the
-server, over a WebSocket, and sends the browser diffs of the HTML when it changes. Rust has renderers in that style
-too, such as the LiveView renderer Dioxus has had.
+```html
+<!-- address.html, in Bails -->
+<bails:panel>
+<p><label>Street <input bails:id="street"></label></p>
+<p><label>City <input bails:id="city"></label></p>
+</bails:panel>
+```
 
-- **What they do that Bails does not.** The state is in memory, next to the socket, so an event costs no load and
-  save of the state, and the server pushes changes at any time. Phoenix LiveView is mature and has a large community.
-- **What Bails does that they do not.** No socket is held while the user reads: the state is stored between
-  requests, in memory, sealed into the page itself, in a SQL database or in Redis, so a lost connection, a server
-  restart or a deployment loses nothing, and a page open for hours costs its stored state, a few bytes on the
-  benchmarks' page, rather than a process.
-  Pages work without JavaScript. Push is there when wanted, over server-sent events or a WebSocket
-  ([#13](https://github.com/reiern70/bails/issues/13), [#14](https://github.com/reiern70/bails/issues/14)), but the
-  socket carries messages only, never the state.
-- **The cost.** Each event loads and saves the page's state: 4 to 22 µs with the memory and the sealed stores on the
-  page of the benchmarks, more with a database. An answer carries the re-rendered components' HTML, not a diff of
-  it.
+```rust
+// Bails
+#[template("address.html")]
+struct AddressPanel;
 
-## Apache Wicket
+fn address<S: 'static>(at: impl Lens<S, Target = Address> + Clone + 'static) -> impl Component<S> {
+    AddressPanel {
+        street: TextField::new(at.clone().then(lens!(Address => street))).required(),
+        city: TextField::new(at.then(lens!(Address => city))).required(),
+    }
+}
 
-Bails takes Wicket's ideas: plain HTML templates with ids, typed components, models, Wicket's form processing, Ajax
-that re-renders components, markup inheritance, texts by component path, a headless tester. [Bails for Wicket
-developers](for-wicket-developers.md) maps them one by one. What it drops is the serialized component tree: a page
-keeps a `serde` state, and the tree is built from it for each request.
+// In the page
+billing: address(lens!(Order => billing)),
+shipping: address(lens!(Order => shipping)),
+```
 
-[Benchmarks](benchmarks.md) measures one page written in both: 2,000 rows of 10,000 components, on one machine. With
-one user, the server's time at the median, Bails' times taken after
-[#141](https://github.com/reiern70/bails/issues/141) and [#168](https://github.com/reiern70/bails/issues/168) on the
-same machine ([The links' keys](benchmarks.md#the-links-keys-168)), its page's HTML after
-[#140](https://github.com/reiern70/bails/issues/140) ([Ids only where needed](benchmarks.md#ids-only-where-needed-140)):
+- Both give the fields the paths `billing:street` and `shipping:street`, and name the inputs after them, so the two
+  panels never clash.
+- `IModel` is what decouples Wicket's panel from the page. In Bails a `Model<S>` reads a value from the page's state
+  `S`, and any closure `Fn(&S) -> T` is one; a `Lens<S>` reads and writes a place in it. The panel is generic in `S`, so
+  it works in any page whose state holds an `Address` somewhere.
+- `#[template]` reads the markup when the crate compiles and writes a struct with a field per `bails:id`. A component
+  that is missing, or one the markup has no place for, is a compile error; in Wicket it is an exception when the page
+  renders. A lens names a field the compiler checks; Wicket's `CompoundPropertyModel` finds `street` by reflection, from
+  the component's id.
+- Wicket's is shorter at the field: the id is the binding. In Bails each field names its lens.
+
+### Markup inheritance
+
+Both have a base page whose markup has a hole, and pages that fill it: `<wicket:child/>` and `<wicket:extend>` in
+Wicket, `<bails:child/>` and `<bails:extend>` in Bails.
+
+```java
+// Wicket: the class hierarchy carries the markup
+public abstract class Layout extends WebPage {
+    public Layout() {
+        add(new Label("user", () -> MySession.get().getUserName()));
+    }
+}
+
+public class OrderPage extends Layout { /* OrderPage.html holds <wicket:extend> */ }
+```
+
+```html
+<!-- order.html, in Bails: the template names its layout -->
+<html><body>
+<bails:extend layout="layout.html">
+<form bails:id="form">…</form>
+</bails:extend>
+</body></html>
+```
+
+```rust
+// Bails: the layout's components are a field of the page's struct
+fn layout() -> Layout<impl Component<Order>> {
+    Layout { user: Label::new(|order: &Order| order.user.clone()) }
+}
+
+Box::new(OrderView {
+    layout: layout(),
+    form: Form::new(/* … */),
+    // …
+})
+```
+
+Layouts extend layouts in both, and the layout's components sit at the page's level, so `user` is the path `user`. Bails
+merges the files at compile time. Wicket's subclass gets the layout's components without naming them; Bails' page has to
+fill its `layout` field, with one call to the function that builds them. The other way round, a panel with a slot, is
+Wicket's `Border` and a generic struct in Bails; [Layouts](layouts.md) shows both, with fragments and enclosures, which
+both frameworks have.
+
+### Behaviors
+
+A Wicket `Behavior` changes any component from outside, without subclassing it. In Bails every component has the methods
+of `ComponentExt` (`set_attribute`, `append_attribute`, `visible_when`, `on`, `on_timer`, `ajax_attributes` and others),
+and a reusable behavior is a function that takes a component and gives it back decorated.
+
+```java
+// Wicket
+public class Highlighted extends Behavior {
+    private final IModel<Boolean> when;
+
+    public Highlighted(IModel<Boolean> when) {
+        this.when = when;
+    }
+
+    @Override
+    public void onComponentTag(Component component, ComponentTag tag) {
+        if (when.getObject()) {
+            tag.append("class", "highlighted", " ");
+        }
+    }
+}
+
+saved.add(new Highlighted(order.map(o -> o.getSaved() > 0)));
+```
+
+```rust
+// Bails
+fn highlighted<S: Send + 'static>(
+    component: impl Component<S> + 'static,
+    when: impl Model<S, Value = bool> + 'static,
+) -> impl Component<S> {
+    component.append_attribute("class", move |state: &S| when.get(state).then_some("highlighted"), " ")
+}
+
+saved: highlighted(Label::new(|order: &Order| order.saved), |order: &Order| order.saved > 0).with_markup_id(),
+```
+
+An `AjaxEventBehavior("change")` is `.on("change", |state, cx| …)`, also on any component. A Wicket behavior is an
+object that can be added and removed while the page lives, and can write around the component's tag; Bails' decorations
+are fixed as the tree is built, which happens anew for each request, and change the element only.
+
+### Subclasses and functions
+
+| Reuse in Wicket | In Bails |
+|---|---|
+| An anonymous subclass that overrides `onClick` | A closure: `Link::new(\|state, cx\| …)` |
+| A subclass that overrides `isVisible`, `isEnabled` | `.visible_when(…)`, `.enabled_when(…)` |
+| A subclass with more components or other defaults | A function that returns `impl Component<S>` |
+| A factory method the subclass overrides (`newToolbar(id)`) | A parameter or a generic field, filled by the caller |
+| `send` and `onEvent`, for components that do not know each other | `cx.announce(value)` and `.on_announce::<T>(…)`, the payload typed |
+
+The fourth is where Wicket is ahead: overriding one factory method of a ready-made panel changes one part of it, while
+in Bails the panel's author has to offer the part as a parameter ([#37](https://github.com/reiern70/bails/issues/37)).
+
+### Texts
+
+Both look a text up from the component outwards, so a panel brings its texts and a page may replace them.
+
+```properties
+# Wicket: GuestbookPage.properties
+form.name.Required=Please write your name.
+thanks=Thank you for writing, ${name}!
+```
+
+```ftl
+# Bails: guestbook.ftl, in Fluent
+form-name-required = Please write your name.
+thanks = Thank you for writing, { $name }!
+```
+
+`<wicket:message key="title"/>` is `<bails:message key="title">`. A page that extends a layout finds its own texts
+first, then the layout's, then the application's, in both. Bails' texts are [Fluent](https://projectfluent.org), which
+has plurals and selectors of its own, and `Texts::check` in a test finds the keys one language has and another lacks.
+Wicket finds the `.properties` next to a class by itself; Bails' bundles are added to the application's `Texts`, a
+library's too.
+
+## Ajax without eval
+
+### The handler
+
+```java
+// Wicket
+add(new AjaxLink<Void>("again") {
+    @Override
+    public void onClick(AjaxRequestTarget target) {
+        order.getObject().again();
+        target.add(saved);
+        target.appendJavaScript("Shop.flash('" + saved.getMarkupId() + "');");
+    }
+});
+```
+
+```rust
+// Bails
+again: Link::new(|order: &mut Order, cx| {
+    order.saved += 1;
+    cx.add("saved");
+    cx.call("shop.flash", vec!["saved".into()]);
+}),
+```
+
+The two differ in the last line. Wicket's takes a string of JavaScript. Bails' takes the name of a function and its
+arguments as JSON values: there is no method that takes a script.
+
+### How the click is bound
+
+Wicket writes a script into the page for each Ajax behavior, which binds its element by id:
+
+```html
+<script type="text/javascript" nonce="07ZB…">
+Wicket.Event.add(window, "domready", function(event) {
+Wicket.Ajax.ajax({"u":"./page?0-1.0-again","c":"id1","e":"click","pd":true});;
+…
+```
+
+A component that an answer renders again brings its binding script again, in the answer.
+
+Bails writes attributes, and its client listens once, on the document:
+
+```html
+<a href="/?s=1020…&amp;e=again.click~Ipl…" data-bails-on-click>Again</a>
+```
+
+Nothing has to run for an element to work, so elements an answer adds work as soon as they are in the page. The
+attributes of a call, such as a debounce or a channel, are JSON in `data-bails-ajax`, data again.
+
+### What the server answers
+
+The click above, answered by Wicket 11.0.0, as `text/xml` (the script's own `CDATA` markers left out):
+
+```xml
+<ajax-response>
+  <component id="id3"><![CDATA[<span id="id3" class="highlighted">1</span>]]></component>
+  <evaluate><![CDATA[<head xmlns:wicket="http://wicket.apache.org"><script type="text/javascript" nonce="07ZB…">
+    (function(){Shop.flash('id3');})();
+  </script></head>]]></evaluate>
+</ajax-response>
+```
+
+And by Bails, as `application/json` (without the `bails:` attributes that development mode adds):
+
+```json
+{
+  "v": 1,
+  "state": "16667607810987461047.1~GiilTXM3aSVwLz0Rbby0o0RB9kHuWNuW",
+  "url": "/?s=16667607810987461047.1",
+  "updates": [{ "id": "bails-saved", "html": "<span class=\"highlighted\" id=\"bails-saved\">1</span>" }],
+  "append": [{ "name": "shop.flash", "args": ["saved"] }]
+}
+```
+
+| In the answer | Wicket | Bails |
+|---|---|---|
+| A component's new markup | `<component>` | `updates`: an id and the element's HTML |
+| Scripts and style sheets a component needs | `<header-contribution>`: markup, which may hold inline scripts | `head`: an object with a kind and a URL, never inline code |
+| Script before the updates | `<priority-evaluate>`: JavaScript | `prepend`: names and arguments |
+| Script after the updates | `<evaluate>`: JavaScript | `append`: names and arguments |
+| The focus | JavaScript, in an `<evaluate>` | `focus`: an id |
+| Going elsewhere | `<redirect>` | `redirect`, a URL the client checks to be `http:` or `https:` |
+
+[The Ajax protocol](ajax-protocol.md#answer) has every field.
+
+### How the client applies it
+
+**Wicket**
+([`wicket-ajax-jquery.js`](https://github.com/apache/wicket/blob/72bd2c7547d155b41085057d311ff684e6bd439b/wicket-core/src/main/java/org/apache/wicket/ajax/res/js/wicket-ajax-jquery.js)):
+
+- A `<component>` goes to `Wicket.DOM.replace`, which replaces the element whole. Scripts in the new markup run: jQuery
+  evaluates them, or, with Trusted Types on (12), the client makes each `<script>` anew.
+- An `<evaluate>` is run by making a `<script>` element, setting its text to the code and adding it to the head, with
+  the nonce the answer gave it. That is not `eval()`, but it does the same work: a string from the answer becomes code.
+- Call listeners and dynamic parameters reach the client as functions written into the binding script. One that comes as
+  a string is compiled with `new Function(…)`; a policy without `'unsafe-eval'` refuses that.
+
+**Bails** ([`client/src`](../client/src/)), in order:
+
+1. The scripts and style sheets of `head` that the page lacks are added as elements with a URL, and the client waits for
+   them. A URL that is not `http:` or `https:` is skipped, so no `data:` or `javascript:` URL is ever code.
+2. `prepend` is called.
+3. Each update's HTML is parsed in a `<template>`, where scripts are inert, and the page's element is morphed into it:
+   the nodes that stay are kept, with the focus, the caret and what the user typed
+   ([How an Ajax answer updates the page](updates.md)). A `<script>` in the HTML never runs.
+4. The focus moves, and `append` is called.
+
+The client's source has no `eval`, no `new Function` and no `<script>` with a text. It does write `innerHTML`, into the
+detached `<template>` of step 3 and into documents of its own.
+
+### How script calls are replaced
+
+The application's code is in its own files, and registers by name what the server may call:
+
+```js
+// /assets/shop.js
+Bails.register('shop.flash', (path) => { /* … */ });
+```
+
+The client keeps the functions in a map. A call looks its name up and passes the arguments, parsed from JSON; a name
+that nobody registered is logged, and nothing happens. So the answer can choose among the functions the page offers, and
+cannot bring one of its own. In place of Wicket's other uses of script in the answer:
+
+| Wicket | Bails |
+|---|---|
+| `appendJavaScript`, `prependJavaScript` | `cx.call(name, args)`, `cx.prepend_call(name, args)` |
+| `OnDomReadyHeaderItem` to start a widget | A script file that starts the page's as it loads, and an update's with `Bails.onNodeAdded(fn)` |
+| `AjaxCallListener` with script for a precondition, success and so on | `.ajax_call_listener("name")`, its handlers registered with `Bails.ajaxCallListener("name", { … })` |
+| `getDynamicExtraParameters()` returning script | `.dynamic_params("name")`, registered with `Bails.parameters("name", fn)` |
+
+A value in an argument stays a value. In Wicket, whoever writes `"Shop.flash('" + name + "')"` has to escape `name` for
+JavaScript, and forgetting it is a cross-site scripting hole; here there is no string to break out of.
+
+The price is an extra step: a one-line `appendJavaScript` becomes a registered function in a file, and a library's
+widget needs a script that registers itself.
+
+### Content Security Policy
+
+Both send a strict policy by default, with a nonce. These are the two defaults:
+
+```text
+# Wicket
+default-src 'none'; script-src 'strict-dynamic' 'nonce-…'; style-src 'nonce-…'; img-src 'self'; connect-src 'self';
+font-src 'self'; manifest-src 'self'; child-src 'self'; base-uri 'self'; frame-src 'self'
+
+# Bails
+default-src 'self'; script-src 'self' 'nonce-…'; style-src 'self' 'nonce-…'; img-src 'self' data:; object-src 'none';
+base-uri 'self'; frame-ancestors 'self'
+```
+
+- Neither needs `'unsafe-inline'` or `'unsafe-eval'`. Wicket has sent a strict policy since version 9, so this is not a
+  matter of secure against insecure.
+- Wicket's Ajax needs the nonce in the answers: their inline scripts carry the page's nonce, so the page keeps one nonce
+  for its answers, and whoever can write into an answer's script runs it. Bails' answers carry no nonce, because
+  nothing in them is a script; the client puts the page's nonce on the script files it adds.
+- Wicket's `'strict-dynamic'` lets the scripts it trusts load others from anywhere, and ignores the hosts listed. Bails
+  allows its own origin and the nonce; another host has to be named.
+- Wicket 12 can also require Trusted Types (`require-trusted-types-for 'script'`), through a policy that passes the
+  server's markup and scripts on unchanged. Bails has no Trusted Types policy yet, so its client does not run on a page
+  that requires them.
+
+## Benchmarks
+
+[Benchmarks](benchmarks.md) measures one page written in both, 2,000 rows of 10,000 components, on one machine, with one
+user and the data in memory. The times are the server's, at the median. Wicket is 11.0.0 on Jetty 12.1 with its default
+page store.
 
 | | Bails | Wicket |
 |---|---:|---:|
-| First GET | 2.92 ms | 28.11 ms |
-| Ajax click on one row | 0.19 ms | 9.07 ms |
+| First GET | 9.81 ms | 28.11 ms |
+| Ajax click on one row | 0.20 ms | 9.07 ms |
 | Ajax update of all 2,000 rows | 3.20 ms | 34.77 ms |
 | State kept per page | 9 B to 5.9 KB | 621 to 680 KB |
 | Resident memory with 1,000 sessions holding the page | 14 MB | 3,851 MB (1,066 MB of heap in use) |
 | Startup to the first answer | 16 ms | 1,501 ms |
 | The page's HTML, gzipped | 58.2 KB | 31.0 KB |
 
-Wicket 11 ran on Jetty in deployment mode, with its default page manager: the page kept in the session, serialized
-with `JavaSerializer` and written to disk by `DiskPageStore`, the customers behind a `LoadableDetachableModel`. Its
-heap was fixed at 4 GB, so its resident memory follows the collector more than its need; after a full collection
-the heap held about 1 MB per session ([Memory](benchmarks.md#memory), [Fairness](benchmarks.md#fairness)).
+Bails' numbers are the latest measured of each, so they are not of one run or one commit. The first GET and the click
+are of [#851](../bench/results/2026-12-16-851-child/after-off/summary.md); the
+first GET took 2.92 ms before components had loaders and presence hooks. The update of all the rows is of
+[#168](benchmarks.md#the-links-keys-168), before those hooks, and has not been measured since. The state, the memory and
+the startup are of the [first run](benchmarks.md#in-short), and Wicket's numbers are all of that run.
 
-The last line is against Bails: its page is larger, as each of its links carries the page's state and a random key, so
-it works without the client, where Wicket writes a script per Ajax link. Both write ids only where they are needed,
-Bails since [#140](https://github.com/reiern70/bails/issues/140). Escaping HTML and growing the output buffer, a third
-of Bails' render time, became cheap in #141, and the keys of the links that work without the client in #168. The data is
-in memory on both sides; with a database query in each request, the difference a user notices shrinks by the query's
-time. The benchmarks say [what they do not cover yet](benchmarks.md#what-this-part-does-not-cover-yet).
-
-Wicket has what Bails does not: twenty years of use, a large set of components (and Wicketstuff's), books, a
-community, and the Java ecosystem around it. It reloads templates in development without a rebuild. Some of its
-features are still missing in Bails: automatic links, an authorization strategy, an outer form's submit that
-processes the forms inside it ([the list](for-wicket-developers.md#what-is-still-missing)).
+Most of Wicket's time on a click is serializing the page, which Bails does not do. Its heap was fixed at 4 GB, so its
+resident memory follows the collector more than its need. With a database query in each request the difference a user
+notices shrinks by the query's time. The benchmarks say [what they do not
+cover](benchmarks.md#what-this-part-does-not-cover-yet).
 
 ## Where Bails is worse
 
-Across all of the above:
+- **It is young and small.** There is no release yet: 0.1 is not on crates.io, and the interfaces still change. One
+  person writes it. Wicket has twenty years of use, many committers, books, a community and the Java ecosystem.
+- **Fewer components.** Wicket has its own large set and Wicketstuff's; Bails has the basic ones, forms, a data table
+  and the widgets of `antilia-widgets`.
+- **No overriding.** A part of a ready-made panel that its author did not make a parameter cannot be replaced without
+  building the panel again ([#37](https://github.com/reiern70/bails/issues/37)).
+- **Templates are compiled.** A change to a template's components is a rebuild, with Rust's compile times. In
+  development a change of markup alone is read again; Wicket reloads any template.
+- **More ceremony for small scripts.** There is no `appendJavaScript`: each call needs a registered function.
+- **Larger pages.** Each link carries the page's state and a random key, so that it works without JavaScript: 58 KB
+  gzipped for the benchmarks' page against Wicket's 31 KB, though Wicket writes a script for each link.
+- **No Trusted Types**, as said above.
+- **Missing features.** Links to a mounted page by its type and automatic links
+  ([#159](https://github.com/reiern70/bails/issues/159)), and [the rest of the
+  list](for-wicket-developers.md#what-is-still-missing). No tool converts a Wicket application yet
+  ([#35](https://github.com/reiern70/bails/issues/35)).
 
-- **It is young and small.** No release yet: 0.1 is not on crates.io, and the interfaces still change. One person
-  writes it. Trust rests on its documentation, its tests and its examples.
-- **Every interaction is a round trip.** What a client-side framework does at once, Bails does after a request to the
-  server. Rich controls come from the widgets' own scripts ([Advanced
-  Widgets](https://github.com/reiern70/advanced-widgets), by the same author), not from Bails.
-- **Larger pages.** Its links carry the page's state and a key, so they work without the client: the benchmarks' big
-  page is 58 KB gzipped, against Wicket's 31 KB. And more allocations per render than needed
-  ([#141](https://github.com/reiern70/bails/issues/141)).
-- **Templates are compiled.** A change to a template is a rebuild, with Rust's compile times.
-- **Few components.** Labels, links, lists, panels, forms and their fields, a data table, and the widgets of Advanced
-  Widgets in `antilia-widgets`; no large library yet.
-- **The web only.** No desktop or mobile renderer, no offline mode.
+Both share one limit: every interaction is a round trip to the server, unless a widget's own script handles it.
 
 ---
 

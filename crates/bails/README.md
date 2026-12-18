@@ -25,7 +25,7 @@ application is served by [`bails-axum`](https://crates.io/crates/bails-axum) and
 
 - [The repository](https://github.com/reiern70/bails), with the examples and how to run them.
 - [Bails for Wicket developers](https://github.com/reiern70/bails/blob/main/docs/for-wicket-developers.md) and
-  [Bails compared](https://github.com/reiern70/bails/blob/main/docs/comparison.md).
+  [Bails and Apache Wicket](https://github.com/reiern70/bails/blob/main/docs/comparison.md).
 
 Bails is young: 0.x versions may change interfaces in a minor version, and say so in the
 [changelog](https://github.com/reiern70/bails/blob/main/CHANGELOG.md). Rust 1.88 or later.

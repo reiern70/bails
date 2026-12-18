@@ -12,8 +12,8 @@ on top of their server-rendered pages. What sets it apart: plain HTML templates 
 their state without holding a socket open, forms with conversion and validation, Ajax that updates single components
 over plain HTTP, a headless tester, and no inline JavaScript, so pages work under a strict Content Security Policy.
 [Who Bails is for](docs/audience.md) says more, and what of it works today. [Bails for Wicket
-developers](docs/for-wicket-developers.md) maps each Wicket idea to Bails, and [Bails compared](docs/comparison.md)
-sets it beside Leptos, Dioxus, htmx, LiveView and Wicket, with where it is worse.
+developers](docs/for-wicket-developers.md) maps each Wicket idea to Bails, and [Bails and Apache
+Wicket](docs/comparison.md) compares the two, with where Bails is worse.
 
 The examples run online: <https://bails.antiliacode.com> is the showcase of the widgets, and links the other
 examples, each at a host of its own (<https://people.bails.antiliacode.com>, …).
