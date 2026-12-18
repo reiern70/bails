@@ -34,6 +34,7 @@ mod board;
 mod bundles;
 mod button;
 mod calls;
+mod check_group;
 mod chips;
 mod client_info;
 mod clipboard;
