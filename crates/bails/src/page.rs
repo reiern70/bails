@@ -613,6 +613,10 @@ impl<S, D, C: Component<S>> Field<Loaded<S, D>> for InState<C> {
             _ => None,
         }
     }
+
+    fn keeps_input(&self) -> bool {
+        !matches!(self.0.form_part(), Some(FormPart::Field(field)) if !field.keeps_input())
+    }
 }
 
 /// A button written for the state, in the tree of a [`DataPage`]: its handler changes the state.

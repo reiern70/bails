@@ -2985,6 +2985,10 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Field<T> for OnDraft<
             _ => None,
         }
     }
+
+    fn keeps_input(&self) -> bool {
+        !matches!(self.inner().form_part(), Some(FormPart::Field(field)) if !field.keeps_input())
+    }
 }
 
 impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Submitter<T> for OnDraft<'_, T, R, F> {

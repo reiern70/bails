@@ -112,6 +112,10 @@ impl Field<()> for Wrapper {
             _ => None,
         }
     }
+
+    fn keeps_input(&self) -> bool {
+        !matches!(self.part(), FormPart::Field(field) if self.forwards && !field.keeps_input())
+    }
 }
 
 impl Submitter<()> for Wrapper {
