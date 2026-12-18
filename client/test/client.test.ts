@@ -397,6 +397,46 @@ describe('links that hold their event (#140)', () => {
 	});
 });
 
+describe('links that leave a long state to the client (#999)', () => {
+	const LINKS =
+		'<a id="more" href="/c?q=a&amp;e=more.click~k3Y-_" data-bails-on-click><b>+</b></a>' +
+		'<a id="plain" href="/c?q=a">x</a><a id="own" href="/c?s=1.1&amp;e=x.click~k">x</a>';
+
+	test('a link gets the state as the browser is about to open or copy it, and the state of each version', async () => {
+		page(LINKS);
+		const more = document.getElementById('more')!;
+		const press = (selector: string): boolean =>
+			document.querySelector(selector)!.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+
+		press('#more b');
+		press('#plain');
+		press('#own');
+
+		expect(more.getAttribute('href')).toBe('/c?q=a&e=more.click~k3Y-_&s=7f3a.3');
+		expect(document.getElementById('plain')!.getAttribute('href')).toBe('/c?q=a');
+		expect(document.getElementById('own')!.getAttribute('href')).toBe('/c?s=1.1&e=x.click~k');
+
+		click('#more');
+		expect(server.requests[0].url).toBe('/c?q=a&e=more.click');
+		server.requests[0].answer(json({ v: 1, state: '7f3a.4~R2' }));
+		await settle();
+		press('#more');
+
+		expect(more.getAttribute('href')).toBe('/c?q=a&e=more.click~k3Y-_&s=7f3a.4~R2');
+	});
+
+	test("an answer's base gets the version of its state, without the render, in the address bar", async () => {
+		page(LINKS);
+
+		click('#more');
+		server.requests[0].answer(json({ v: 1, state: 'a~b+c~R2', base: '/counter?q=a' }));
+		await settle();
+
+		expect(location.pathname + location.search).toBe('/counter?q=a&s=a~b%2Bc');
+		expect(document.querySelector('meta[name="bails-state"]')!.getAttribute('content')).toBe('a~b+c~R2');
+	});
+});
+
 describe('events fired by scripts', () => {
 	const TABLE =
 		'<table id="bails-people" data-bails-on-action="/people?e=people.action">' +

@@ -432,12 +432,12 @@ its forms and what the client sends, and each event brings it back:
   longer token the second submit goes to the page as it was. The session can be sealed too, in a cookie.
 
 What it costs is the browser's traffic. The token is the state in base64, a third larger, with about 150 bytes more: 165
-bytes for a fresh benchmarks' page, 8.0 KB for its 5.9 KB of state. A click sends it once and gets the new one twice.
+bytes for a fresh benchmarks' page, 8.0 KB for its 5.9 KB of state. A click sends it once and gets the new one once.
 For a small state that is nothing to notice. For a large one, from one mobile connection to the live demo, 8 KB more to
 send took the median answer from 178 to 183 ms, under 3%, in 20 requests each way; the demo does not run the sealed
-store, and the download was not measured. A full render also repeats the token in each link: with 8.0 KB in each of
-2,001 links the page is 16.5 MB, 204 KB gzipped ([#999](https://github.com/reiern70/bails/issues/999)). So seal a small
-state, such as a filter, a page number or an order, and keep a large one in Redis or SQL.
+store, and the download was not measured. A full render holds the token twice and not in each link: with 8.0 KB of
+it the page of 2,001 links is 473 KB, 68 KB gzipped ([#999](https://github.com/reiern70/bails/issues/999)). Only a
+browser without JavaScript gets it in every link, 16.5 MB there, so the links work. So seal a small state, such as a filter, a page number or an order, and keep a large one in Redis or SQL.
 
 ## Benchmarks
 

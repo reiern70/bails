@@ -655,14 +655,12 @@ async fn a_links_key_is_its_sessions_pages_and_events_alone() {
         StatusCode::GONE,
         "another session's state"
     );
-    assert_eq!(
-        browser
-            .get(&format!("/customers/7?tab=orders&e=next.click~{key}"))
-            .await
-            .status,
-        StatusCode::BAD_REQUEST,
-        "no state"
-    );
+    // Without a state, as a link whose long one the client was to add (#999), it runs nothing.
+    let answer = browser
+        .get(&format!("/customers/7?tab=orders&e=next.click~{key}"))
+        .await;
+    assert_eq!(answer.status, StatusCode::SEE_OTHER, "no state");
+    assert_eq!(answer.location(), "/customers/7?tab=orders&bails-links=1");
     let answer = Browser::new(browser.app.clone()).get(&next).await;
     assert_eq!(answer.status, StatusCode::GONE, "no session");
     assert!(answer.headers.get(SET_COOKIE).is_none(), "and gets none from an error");

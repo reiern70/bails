@@ -161,7 +161,7 @@ impl<S, C: Component<S>> Component<S> for LazyPanel<C> {
         if cx.loads_lazily() {
             return self.inner.render(markup, state, cx);
         }
-        let url = cx.resource_url(LAZY_RESOURCE);
+        let url = cx.client_resource_url(LAZY_RESOURCE);
         cx.set_attribute(LAZY_ATTRIBUTE, &url);
         cx.set_attribute(LAZY_SPINNER_ATTRIBUTE, self.spinner.name());
         cx.set_attribute(LAZY_FAILURE_ATTRIBUTE, &self.failure);

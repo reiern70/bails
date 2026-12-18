@@ -1009,7 +1009,8 @@ pub trait EventUrls: Send + Sync {
 
     /// The URL a link follows to send `event` to the component at `path` without the JavaScript client (#131): in a
     /// page, a `GET` of its URL with the version of its state and the event with the key that lets it go on that page
-    /// in this session, `/counter?s=7f3a.4&e=increment.click~<key>`. By default the [event URL](Self::event_url), which tests of
+    /// in this session, `/counter?s=7f3a.4&e=increment.click~<key>`. A long state token, as one that holds the state, is left
+    /// out, for the client to add (#999). By default the [event URL](Self::event_url), which tests of
     /// components can read.
     fn link_url(&self, path: &ComponentPath, event: &str) -> String {
         self.event_url(path, event)
@@ -1026,6 +1027,12 @@ pub trait EventUrls: Send + Sync {
     /// state and `r=<path>.<name>`. By default `?r=<path>.<name>`, which tests of components can read.
     fn resource_url(&self, path: &ComponentPath, name: &str) -> String {
         format!("?r={path}.{name}")
+    }
+
+    /// The [resource URL](Self::resource_url) of a resource that the client alone asks for, with the page's state as it
+    /// asks: a long state token is left out (#1014). By default the resource URL.
+    fn client_resource_url(&self, path: &ComponentPath, name: &str) -> String {
+        self.resource_url(path, name)
     }
 
     /// The token of the version of the page's state being rendered, which each event changes (#63); `None` by
@@ -1754,6 +1761,11 @@ impl<'r> RenderContext<'r> {
     /// that is being rendered.
     pub fn resource_url(&self, name: &str) -> String {
         self.urls.resource_url(&self.path, name)
+    }
+
+    /// The [resource URL](Self::resource_url) of a resource that the client alone asks for, adding the state (#1014).
+    pub(crate) fn client_resource_url(&self, name: &str) -> String {
+        self.urls.client_resource_url(&self.path, name)
     }
 
     /// The full URL of `url` (#475), a path such as `url_of` and `url_of_resource` write, with the scheme, the host and

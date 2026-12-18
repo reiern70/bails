@@ -53,7 +53,12 @@ const MAX_TOKEN: usize = 2048;
 /// digits and punctuation Bails' stores make their tokens of, and up to [`MAX_TOKEN`] bytes, so a forged one never
 /// writes into the `Location` what Bails would not.
 pub(crate) fn is_token_like(token: &str) -> bool {
-    (1..=MAX_TOKEN).contains(&token.len())
+    token.len() <= MAX_TOKEN && is_token_text(token)
+}
+
+/// Whether `token` is made of the letters, digits and punctuation Bails' stores make their tokens of.
+pub(crate) fn is_token_text(token: &str) -> bool {
+    !token.is_empty()
         && token
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))

@@ -288,6 +288,8 @@ export interface Answer {
 	reload?: boolean;
 	state?: string;
 	url?: string;
+	/** In place of `url`, the page's URL without its state token, when that is long: the client adds `state`'s (#999). */
+	base?: string;
 	/** The page's push mark (#139), which a page without one takes. */
 	mark?: string;
 	head?: HeadItem[];
@@ -433,7 +435,7 @@ export interface Fire {
 }
 
 /** What the server pushes: an answer without state and URL, messages for the page's scripts, and topics to fire. */
-export interface Push extends Omit<Answer, 'state' | 'url' | 'mark' | 'download'> {
+export interface Push extends Omit<Answer, 'state' | 'url' | 'base' | 'mark' | 'download'> {
 	messages?: unknown[];
 	fire?: Fire[];
 	end?: boolean;
