@@ -1,10 +1,5 @@
 page-title = Desktop · Bails Widgets (BW)
 taskbar = Taskbar
-filter = Filter
-filter-placeholder = first or last name
-first-name = First Name
-last-name = Last Name
-city = City
 country = Country
 notes = Notes
 notes-text = Write here. The window keeps what you write while you move it, fold it or minimize it.

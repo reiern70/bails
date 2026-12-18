@@ -2552,8 +2552,11 @@ async fn the_grids_are_filtered_by_name_and_sorted_by_a_header() {
         .assert_contains("Showing 1 to 10 of 1000")
         .assert_contains(">Argentina<");
 
-    let filter = "preview:tabs:json_grid:filter";
-    tester.fire_with(filter, "input", &[(filter, "zimmer")]).await;
+    tester
+        .form("preview:tabs:json_grid:users:search:search")
+        .fill("text", "zimmer")
+        .submit()
+        .await;
     tester.assert_updated("preview:tabs:json_grid:users");
     let grid = tester
         .element("preview:tabs:json_grid:users")
@@ -4314,22 +4317,16 @@ async fn the_master_and_detail_resize_their_columns_as_chosen_and_forget_the_wid
 async fn the_master_and_detail_take_the_width_and_the_layout_chosen() {
     let mut tester = showcase();
     tester.start::<MasterDetailPage>(()).await;
-    tester.assert_attribute(
-        "tables",
-        "class",
-        "master-detail__tables master-detail--stacked master-detail--parent",
-    );
+    tester.assert_attribute("tables", "class", "master-detail__tables master-detail--stacked");
+    assert_eq!(tester.html().matches("data-dt-fill").count(), 2);
     tester
         .form("options")
         .select("layout", "sideBySide")
         .select("width", "content")
         .submit()
         .await;
-    tester.assert_attribute(
-        "tables",
-        "class",
-        "master-detail__tables master-detail--sideBySide master-detail--content",
-    );
+    tester.assert_attribute("tables", "class", "master-detail__tables master-detail--sideBySide");
+    tester.assert_not_contains("data-dt-fill");
 }
 
 const COUNTRY_DE: &str = "filters:facets:country:collapsible:values:DE:chosen";

@@ -2,6 +2,7 @@
 <html>
 <head>
 <bails:head>
+<link rel="stylesheet" bails:asset="css/DynamicTableExamplePage.css">
 <link rel="stylesheet" bails:asset="css/DesktopPage.css">
 </bails:head>
 </head>
@@ -14,19 +15,33 @@
 </form>
 <div bails:id="desktop" class="desktop-demo__desktop">
 <div bails:id="json" class="desktop-demo__grid">
-<label class="user-filter"><bails:message key="filter">Filter</bails:message> <input type="search" bails:id="filter" bails:message-placeholder="filter-placeholder"></label>
-<table bails:id="users" class="ant-dataview">
-<td bails:id="first_name">{{first_name}}</td>
-<td bails:id="last_name">{{last_name}}</td>
+<table bails:id="users">
+<td bails:id="number">{{@number}}</td>
+<td bails:id="id">{{id}}</td>
+<td bails:id="first_name" data-footer="{{users}}">{{first_name}}</td>
+<td bails:id="last_name"><b>{{last_name}}</b></td>
+<td bails:id="born" data-footer="{{age}}">{{born}}</td>
+<td bails:id="address">{{address}}, {{city}}, {{country_name}}</td>
+<td bails:id="phones"><span class="user-phones"><b><bails:message key="grid-home">Home:</bails:message></b> <span data-antilia-copy="{{home_phone}}" data-antilia-copy-on="dblclick" data-antilia-host-class="antilia-clipboard-host">{{home_phone}}<template><span class="antilia-clipboard-copied" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 12l5 5L20 6" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path></svg></span><span class="antilia-clipboard-status" role="status"></span></template></span><b><bails:message key="grid-cell">Cell:</bails:message></b> <span data-antilia-copy="{{cell_phone}}" data-antilia-copy-on="dblclick" data-antilia-host-class="antilia-clipboard-host">{{cell_phone}}<template><span class="antilia-clipboard-copied" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 12l5 5L20 6" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path></svg></span><span class="antilia-clipboard-status" role="status"></span></template></span></span></td>
+<td bails:id="progress"><progress max="100" value="{{progress}}"></progress></td>
+<td bails:id="home_phone">{{home_phone}}</td>
+<td bails:id="cell_phone">{{cell_phone}}</td>
 <td bails:id="city">{{city}}</td>
 <td bails:id="country">{{country_name}}</td>
 </table>
 </div>
 <div bails:id="bean" class="desktop-demo__grid">
-<label class="user-filter"><bails:message key="filter">Filter</bails:message> <input type="search" bails:id="filter" bails:message-placeholder="filter-placeholder"></label>
-<table bails:id="users" class="ant-dataview">
-<td bails:id="first_name">{{first_name}}</td>
-<td bails:id="last_name">{{last_name}}</td>
+<table bails:id="users">
+<td bails:id="number">{{@number}}</td>
+<td bails:id="id">{{id}}</td>
+<td bails:id="first_name" data-footer="{{users}}">{{first_name}}</td>
+<td bails:id="last_name"><b>{{last_name}}</b></td>
+<td bails:id="born" data-footer="{{age}}">{{born}}</td>
+<td bails:id="address">{{address}}, {{city}}, {{country_name}}</td>
+<td bails:id="phones"><span class="user-phones"><b><bails:message key="grid-home">Home:</bails:message></b> <span data-antilia-copy="{{home_phone}}" data-antilia-copy-on="dblclick" data-antilia-host-class="antilia-clipboard-host">{{home_phone}}<template><span class="antilia-clipboard-copied" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 12l5 5L20 6" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path></svg></span><span class="antilia-clipboard-status" role="status"></span></template></span><b><bails:message key="grid-cell">Cell:</bails:message></b> <span data-antilia-copy="{{cell_phone}}" data-antilia-copy-on="dblclick" data-antilia-host-class="antilia-clipboard-host">{{cell_phone}}<template><span class="antilia-clipboard-copied" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 12l5 5L20 6" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path></svg></span><span class="antilia-clipboard-status" role="status"></span></template></span></span></td>
+<td bails:id="progress"><progress max="100" value="{{progress}}"></progress></td>
+<td bails:id="home_phone">{{home_phone}}</td>
+<td bails:id="cell_phone">{{cell_phone}}</td>
 <td bails:id="city">{{city}}</td>
 <td bails:id="country">{{country_name}}</td>
 </table>

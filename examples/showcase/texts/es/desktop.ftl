@@ -1,10 +1,5 @@
 page-title = Escritorio · Bails Widgets (BW)
 taskbar = Barra de tareas
-filter = Filtro
-filter-placeholder = nombre o apellido
-first-name = Nombre
-last-name = Apellido
-city = Ciudad
 country = País
 notes = Notas
 notes-text = Escriba aquí. La ventana guarda lo que usted escribe mientras la mueve, la pliega o la minimiza.

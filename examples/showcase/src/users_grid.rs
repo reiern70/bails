@@ -2,7 +2,7 @@
 //! chooses, moves, resizes and resets, exports, footer and texts, whichever cells each page draws and wherever its rows
 //! come from.
 
-use antilia_widgets::table::{AntiliaTable, Column, Export, KeptColumns, ToolbarAction};
+use antilia_widgets::table::{AntiliaTable, Column, Export, ToolbarAction};
 use antilia_widgets::{Icon, NotifyExt, fields};
 use bails::form::Level;
 use bails::{Answer, Download, DownloadMode, Error, ErrorKind, EventContext, Params, Result};
@@ -19,11 +19,7 @@ const HOURGLASS: Icon = Icon::svg(
 );
 
 /// The users' table as `options` set it, whose columns are kept in `kept`.
-pub fn grid<S, C>(
-    table: AntiliaTable<S, User, String, C>,
-    options: &GridOptions,
-    kept: KeptColumns,
-) -> AntiliaTable<S, User, String, C>
+pub fn grid<S, C>(table: AntiliaTable<S, User, String, C>, options: &GridOptions) -> AntiliaTable<S, User, String, C>
 where
     S: 'static,
 {
@@ -38,7 +34,6 @@ where
         .movable_columns()
         .resizable_columns(options.resize)
         .full_width(options.full)
-        .keep_columns(kept)
         .export(Export::csv(UserRecords::shared()).file_name("users.csv").with_footer())
         .export(
             Export::xlsx(UserRecords::shared())

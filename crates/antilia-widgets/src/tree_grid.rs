@@ -243,7 +243,7 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>> TreeGrid<S, P, L
             label: None,
             select_branches: false,
             height: None,
-            resizing: None,
+            resizing: Some(Resizing::Fit),
             icons: Box::new(|_| TreeIcons::BUILT_IN),
             on_select: None,
         }
@@ -303,7 +303,8 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
         self
     }
 
-    /// The same grid, whose columns the user resizes as `resizing` says, or not.
+    /// The same grid, whose columns the user resizes as `resizing` says, [`Resizing::Fit`] by default, or not for
+    /// `None` (#787).
     pub fn resizable(mut self, resizing: Option<Resizing>) -> Self {
         self.resizing = resizing;
         self

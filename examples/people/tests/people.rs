@@ -86,9 +86,9 @@ async fn the_page_writes_the_table_with_its_headers_and_its_rows() {
     tester
         .assert_status(StatusCode::OK)
         .assert_attribute("people", "data-antilia-table", "")
-        .assert_attribute("people", "class", "ant-data-table")
+        .assert_attribute("people", "class", "ant-data-table antilia-resizable-columns")
         .assert_no_attribute("people", "data-antilia-options")
-        .assert_contains("<th class=\"name wicket_orderNone\" aria-sort=\"none\">")
+        .assert_contains("<th class=\"name wicket_orderNone\" data-dt-column-id=\"name\" aria-sort=\"none\">")
         .assert_contains("<span class=\"ant-data-table-sort-title\">Name</span>")
         .assert_contains("<span class=\"ant-data-table-sort-title\">City</span>")
         .assert_contains("<span class=\"ant-data-table-sort-title\">Number</span>")
@@ -98,7 +98,8 @@ async fn the_page_writes_the_table_with_its_headers_and_its_rows() {
              <td class=\"ant-data-table-selection\"><input type=\"checkbox\" class=\"ant-data-table-select\" \
              data-dt-action=\"_antilia-select\" data-dt-action-unchecked=\"_antilia-deselect\" \
              aria-label=\"Select row\"></td><td class=\"name\">Alan Hamilton</td><td class=\"city\">Cairo</td>\
-             <td class=\"number\">1</td><td><button type=\"button\" data-dt-action=\"greet\">Greet</button></td></tr>",
+             <td class=\"number\">1</td><td><button type=\"button\" data-dt-action=\"greet\">Greet</button></td>\
+             <td class=\"ant-data-table-filler\" aria-hidden=\"true\"></td></tr>",
         )
         .assert_text("greeted", "Nobody greeted yet.");
     assert_eq!(person(1).name, "Alan Hamilton");
@@ -144,7 +145,7 @@ async fn the_headers_sort_the_people_by_name_and_by_city_up_and_then_down() {
 
     tester
         .assert_updated("people")
-        .assert_contains("<th class=\"name wicket_orderUp\" aria-sort=\"ascending\">");
+        .assert_contains("<th class=\"name wicket_orderUp\" data-dt-column-id=\"name\" aria-sort=\"ascending\">");
     everyone.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
     assert_eq!(
         ids(&tester)[..4],
@@ -157,13 +158,13 @@ async fn the_headers_sort_the_people_by_name_and_by_city_up_and_then_down() {
     );
 
     act(&mut tester, "_bails-sort:name", "").await;
-    tester.assert_contains("<th class=\"name wicket_orderDown\" aria-sort=\"descending\">");
+    tester.assert_contains("<th class=\"name wicket_orderDown\" data-dt-column-id=\"name\" aria-sort=\"descending\">");
     assert_eq!(ids(&tester)[0], everyone.last().unwrap().id);
 
     act(&mut tester, "_bails-sort:city", "").await;
     tester
-        .assert_contains("<th class=\"name wicket_orderNone\" aria-sort=\"none\">")
-        .assert_contains("<th class=\"city wicket_orderUp\" aria-sort=\"ascending\">");
+        .assert_contains("<th class=\"name wicket_orderNone\" data-dt-column-id=\"name\" aria-sort=\"none\">")
+        .assert_contains("<th class=\"city wicket_orderUp\" data-dt-column-id=\"city\" aria-sort=\"ascending\">");
     assert!(ids(&tester).into_iter().all(|id| person(id).city == "Amsterdam"));
 }
 
