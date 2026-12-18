@@ -1,6 +1,6 @@
 //! Reads a PostgreSQL database's schema from `pg_catalog` into a [`Database`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use sqlx::PgPool;
@@ -8,6 +8,12 @@ use sqlx::PgPool;
 use crate::model::{
     Action, Check, Column, DataType, Database, EnumType, ForeignKey, Key, Relation, RelationKind, TypeKind,
 };
+
+/// The most rows of a table that is not [large](Relation::large): as many values as a facet counts.
+const LARGE: f32 = 200.0;
+
+/// The most values of a column of [few](Column::few_values).
+const FEW_VALUES: f32 = 50.0;
 
 /// What [`read_schema`] reads.
 #[derive(Debug, Clone, Default)]
@@ -114,11 +120,24 @@ pub async fn read_schema(pool: &PgPool, options: &ReadOptions) -> Result<Databas
                 uniques: Vec::new(),
                 foreign_keys: Vec::new(),
                 checks: Vec::new(),
+                large: false,
             };
             (oid, relation)
         })
         .collect();
     let index: HashMap<i64, usize> = relations.iter().enumerate().map(|(i, (oid, _))| (*oid, i)).collect();
+
+    let large: Vec<i64> =
+        sqlx::query_scalar("select oid::int8 from pg_class where oid = any($1::int8[]::oid[]) and reltuples > $2")
+            .bind(&oids)
+            .bind(LARGE)
+            .fetch_all(pool)
+            .await?;
+    for oid in large {
+        if let Some(&i) = index.get(&oid) {
+            relations[i].1.large = true;
+        }
+    }
 
     type ColumnRow = (
         i64,
@@ -153,7 +172,22 @@ pub async fn read_schema(pool: &PgPool, options: &ReadOptions) -> Result<Databas
             generated_key,
             computed: !generated.is_empty(),
             comment,
+            few_values: false,
         });
+    }
+    let few: Vec<(String, String, String)> = sqlx::query_as(
+        "select distinct schemaname::text, tablename::text, attname::text from pg_stats \
+         where schemaname = any($1) and n_distinct between 2 and $2",
+    )
+    .bind(&schemas)
+    .bind(FEW_VALUES)
+    .fetch_all(pool)
+    .await?;
+    let few: HashSet<(String, String, String)> = few.into_iter().collect();
+    for (_, relation) in &mut relations {
+        for column in &mut relation.columns {
+            column.few_values = few.contains(&(relation.schema.clone(), relation.name.clone(), column.name.clone()));
+        }
     }
 
     type ConstraintRow = (

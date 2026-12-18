@@ -30,7 +30,14 @@ fn files(root: &Path, dir: &Path, found: &mut BTreeSet<String>) {
 #[tokio::test]
 #[ignore = "needs BAILS_CRUDIFIER_PG_URL, or the feature containers"]
 async fn it_writes_the_shop_s_project() {
-    let (database, _pool, _container) = common::read("crudifier_writer").await;
+    let (mut database, _pool, _container) = common::read("crudifier_writer").await;
+    // What the statistics of a shop with many films would say: films are picked, and their descriptions ticked.
+    for relation in database.relations.iter_mut().filter(|r| r.name == "film") {
+        relation.large = true;
+        for column in relation.columns.iter_mut().filter(|c| c.name == "description") {
+            column.few_values = true;
+        }
+    }
     let options = WriteOptions {
         name: "shop-admin".to_owned(),
         // The repository's root, from `crates/bails-crudifier/tests/snapshots/shop`.

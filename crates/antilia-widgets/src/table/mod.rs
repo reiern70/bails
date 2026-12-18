@@ -3428,7 +3428,13 @@ where
         selected: bool,
         text: &dyn Fn(&str) -> Result<String>,
     ) -> Result<json::Entry> {
-        json::entry(row, number, selected, self.actions_of(row), text)
+        let mut entry = json::entry(row, number, selected, self.actions_of(row), text)?;
+        self.columns.each_child(&mut |id, column: &Column<R>| {
+            if let Some(shown) = column.shows() {
+                entry.show(id, shown(row));
+            }
+        });
+        Ok(entry)
     }
 
     /// Writes the rows of a table of JSON rows (#455): the template of a row, as the module fills it, then the rows
@@ -3478,13 +3484,18 @@ where
             if cells.header.is_some_and(|(_, column)| column.bar().is_some()) {
                 return Err(unfilled("a progress bar"));
             }
-            if cells.header.is_some_and(|(_, column)| column.shows().is_some()) {
-                return Err(unfilled("a text of its own"));
-            }
             if self.component_of(column).is_some() {
                 return Err(unfilled("components"));
             }
-            let cell = json::module_cell(cells.css_class, &cells.source).map_err(|what| unfilled(&what))?;
+            let shown = cells
+                .header
+                .filter(|(_, column)| column.shows().is_some())
+                .and_then(|(markup, column)| {
+                    let field = column.fields().names().first()?;
+                    Some(template::renamed(&cells.source, field, &json::shown_path(markup.id())))
+                });
+            let source = shown.as_deref().unwrap_or(&cells.source);
+            let cell = json::module_cell(cells.css_class, source).map_err(|what| unfilled(&what))?;
             row.trusted(&TrustedHtml::trust(cell));
         }
         if let Some(class) = filler {

@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use antilia_widgets::crud::Write;
+use antilia_widgets::crud::{Facet, Write};
 use bails::PageContext;
 use bails::access::{Access, AccessContext, AccessRule};
 
@@ -183,6 +183,12 @@ pub fn reads(route: &str) -> bool {
         && request
             .extension::<Rights>()
             .is_some_and(|rights| rights.allows(visit.as_deref(), table, Right::Read))
+}
+
+/// `facet`, its values chosen in the panel that picks as `picker`, which lists the rows of the page at `route`: only if
+/// the user of the request being answered may read that page, else among the values it counts.
+pub fn picked(facet: Facet, picker: &'static str, route: &str) -> Facet {
+    if reads(route) { facet.picker(picker) } else { facet }
 }
 
 /// Who changes a record, as the audit log writes it: the user signed in to the request.

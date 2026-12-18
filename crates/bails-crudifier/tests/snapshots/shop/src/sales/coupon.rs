@@ -128,6 +128,7 @@ impl DataPage for Page {
             .rows_per_page(PER_PAGE)
             .permits(|write| crate::access::permits("sales.coupon", write))
             .key_fields(["coupon_id"])
+            .json_rows(|rows| rows)
             .filter(ColumnFilter::range("percent", "percent"))
             .collapsible_filters()
             .with_children(view::Crud {

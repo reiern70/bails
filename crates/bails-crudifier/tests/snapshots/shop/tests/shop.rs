@@ -14,7 +14,7 @@
 //! Not written by the generator: the snapshot's test, kept next to what it tests.
 
 use antilia_widgets::crud::{DELETE_ACTION, EDIT_ACTION, NEW_ACTION};
-use antilia_widgets::table::ACTION_EVENT;
+use antilia_widgets::table::{ACTION_EVENT, SELECT_ACTION};
 use bails::Mode;
 use bails_test::{StatusCode, Tester};
 use shop_admin::access::Rights;
@@ -486,12 +486,17 @@ async fn a_film_s_language_is_chosen_by_its_name_filtered_by_and_a_link_to_it() 
         .assert_contains(">Spanish</a>");
 
     tester
-        .form("crud:filters:form")
-        .fill("fields:language_id:value", "2")
+        .form("crud:facets:form")
+        .select_many("groups:language_id:values", &["2"])
         .submit_with("apply")
         .await;
     tester.assert_contains(">Coco<").assert_not_contains(">Alien<");
-    tester.form("crud:filters:form").submit_with("clear").await;
+    tester
+        .form("crud:facets:form")
+        .select_many("groups:language_id:values", &[])
+        .submit_with("apply")
+        .await;
+    tester.assert_contains(">Alien<");
 
     tester
         .fire_with("crud:table", ACTION_EVENT, &[("action", EDIT_ACTION), ("key", "1")])
@@ -515,6 +520,101 @@ async fn a_film_s_language_is_chosen_by_its_name_filtered_by_and_a_link_to_it() 
         .await;
     assert!(tester.url().contains("/public/language?open=2"), "{}", tester.url());
     tester.assert_contains("value=\"Spanish");
+}
+
+/// The rentals of two films, and the page that lists them, whose facet of a film has a picker.
+async fn rentals(tester: &mut Tester, pool: &PgPool) {
+    sqlx::raw_sql(
+        "insert into film (title, language_id, rental_rate) values ('Coco', 1, 3.50);
+         insert into sales.rental (film_id, rented_at) values (1, '2026-01-02 10:00+00'), (2, '2026-01-03 10:00+00');",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    tester
+        .start::<sales::rental::Page>(sales::rental::Opened::default())
+        .await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_contains(">Alien</a>")
+        .assert_contains(">Coco</a>");
+}
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_PG_URL"]
+async fn the_rentals_are_narrowed_to_films_picked_in_a_dialog_with_its_own_facets() {
+    let (mut tester, pool) = shop("crudifier_shop_picker").await;
+    rentals(&mut tester, &pool).await;
+
+    tester
+        .form("crud:facets:form")
+        .submit_with("groups:film_id:pick")
+        .await;
+    tester.assert_status(StatusCode::OK).assert_updated("picker0:pick");
+    tester.reload().await;
+    tester
+        .form("picker0:pick:list:facets:form")
+        .select_many("groups:rating:values", &["R"])
+        .submit_with("apply")
+        .await;
+    tester.assert_status(StatusCode::OK);
+    tester
+        .fire_with(
+            "picker0:pick:list:table",
+            ACTION_EVENT,
+            &[("action", SELECT_ACTION), ("key", "1")],
+        )
+        .await;
+    tester.click("picker0:pick:confirm").await;
+    tester.assert_status(StatusCode::OK);
+    tester.reload().await;
+    tester
+        .assert_text("crud:chips:chip:0:text", "Alien")
+        .assert_contains(">Alien</a>")
+        .assert_not_contains(">Coco</a>");
+}
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_PG_URL"]
+async fn a_user_who_may_not_read_films_ticks_them_without_the_picker() {
+    let roles = "[roles.desk]\n\"sales.rental\" = [\"read\"]";
+    let (_, pool) = anonymous_shop("crudifier_shop_no_picker").await;
+    let rights = Rights::new(roles, "dan:desk:secret").unwrap();
+    let mut tester = Tester::new(builder(&pool, rights, &[], Mode::Development).build());
+    sign_in_as(&mut tester, "dan", "secret").await;
+    rentals(&mut tester, &pool).await;
+    assert!(tester.element("picker0").is_none(), "no picker");
+    tester
+        .form("crud:facets:form")
+        .select_many("groups:film_id:values", &["2"])
+        .submit_with("apply")
+        .await;
+    tester.assert_contains(">Coco<").assert_not_contains(">Alien</a>");
+}
+
+#[tokio::test]
+#[ignore = "needs BAILS_CRUDIFIER_PG_URL"]
+async fn the_lists_send_their_rows_as_json_with_the_texts_their_cells_show() {
+    let (mut tester, _pool) = shop("crudifier_shop_json").await;
+    tester
+        .start::<public::film::Page>(public::film::Opened::default())
+        .await;
+    tester.assert_status(StatusCode::OK).assert_contains(">2.99<");
+    let html = tester.html();
+    let between = |start: &str| {
+        let at = html.find(start).unwrap_or_else(|| panic!("no {start}")) + start.len();
+        html[at..at + html[at..].find('"').unwrap()].replace("&amp;", "&")
+    };
+    let url = between("data-dt-rows=\"");
+    let state = between("<meta name=\"bails-state\" content=\"");
+    let separator = if url.contains('?') { '&' } else { '?' };
+    let fetched = tester
+        .fetch_url(format!("{url}{separator}s={state}&first=0&count=5"))
+        .await;
+    assert_eq!(fetched.status(), StatusCode::OK);
+    let answer: serde_json::Value = fetched.json();
+    assert_eq!(answer["rows"][0]["data"]["title"], "Alien");
+    assert_eq!(answer["rows"][0]["data"]["$shown"]["rental_rate"], "2.99");
 }
 
 #[tokio::test]

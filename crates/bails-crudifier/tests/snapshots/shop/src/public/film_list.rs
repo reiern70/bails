@@ -104,6 +104,7 @@ impl DataPage for Page {
                 &page.data().rows
             })
             .rows_per_page(PER_PAGE)
+            .json_rows(|rows| rows)
             .filter(ColumnFilter::range("film_id", "film_id"))
             .filter(ColumnFilter::text("title", "title"))
             .filter(ColumnFilter::text("language", "language"))

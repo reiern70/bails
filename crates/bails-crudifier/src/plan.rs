@@ -280,6 +280,7 @@ mod tests {
             generated_key: false,
             computed: false,
             comment: None,
+            few_values: false,
         }
     }
 
@@ -297,6 +298,7 @@ mod tests {
             uniques: Vec::new(),
             foreign_keys: Vec::new(),
             checks: Vec::new(),
+            large: false,
         }
     }
 

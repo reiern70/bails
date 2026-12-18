@@ -100,6 +100,7 @@ impl DataPage for Page {
                 &page.data().rows
             })
             .rows_per_page(PER_PAGE)
+            .json_rows(|rows| rows)
             .filter(ColumnFilter::dates("month", "month"))
             .filter(ColumnFilter::range("total", "total"))
             .collapsible_filters()
