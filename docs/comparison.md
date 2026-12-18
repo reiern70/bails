@@ -312,10 +312,11 @@ And by Bails, as `application/json` (without the `bails:` attributes that develo
 ### How the client applies it
 
 **Wicket**
-([`wicket-ajax-jquery.js`](https://github.com/apache/wicket/blob/72bd2c7547d155b41085057d311ff684e6bd439b/wicket-core/src/main/java/org/apache/wicket/ajax/res/js/wicket-ajax-jquery.js)):
+([`wicket-ajax.js`](https://github.com/apache/wicket/blob/72bd2c7547d155b41085057d311ff684e6bd439b/wicket-core/src/main/java/org/apache/wicket/ajax/res/js/wicket-ajax.js),
+the client of Wicket 12 without jQuery):
 
-- A `<component>` goes to `Wicket.DOM.replace`, which replaces the element whole. Scripts in the new markup run: jQuery
-  evaluates them, or, with Trusted Types on (12), the client makes each `<script>` anew.
+- A `<component>` goes to `Wicket.DOM.replace`, which replaces the element whole. Scripts in the new markup run: the
+  client makes each `<script>` anew.
 - An `<evaluate>` is run by making a `<script>` element, setting its text to the code and adding it to the head, with
   the nonce the answer gave it. That is not `eval()`, but it does the same work: a string from the answer becomes code.
 - Call listeners and dynamic parameters reach the client as functions written into the binding script. One that comes as
@@ -421,8 +422,9 @@ cover](benchmarks.md#what-this-part-does-not-cover-yet).
 - **No overriding.** `with_<id>` replaces a component of a ready-made panel, not a method of one. Behavior that its
   author did not make a parameter cannot be changed from outside, nor can a part of a panel returned as
   `impl Component<S>`; a Wicket subclass overrides any method that is not private or final.
-- **Templates are compiled.** A change to a template's components is a rebuild, with Rust's compile times. In
-  development a change of markup alone is read again; Wicket reloads any template.
+- **Components are compiled.** In development a change of markup or of texts alone is read again. A change to a
+  template's components is a rebuild, with Rust's compile times; in Wicket it is a change of Java, which a hot swap may
+  take without a restart.
 - **More ceremony for small scripts.** There is no `appendJavaScript`: each call needs a registered function.
 - **Larger pages.** Each link carries the page's state and a random key, so that it works without JavaScript: 58 KB
   gzipped for the benchmarks' page against Wicket's 31 KB, though Wicket writes a script for each link.
