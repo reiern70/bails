@@ -758,10 +758,29 @@ struct Recipe {
     steps: Vec<Step>,
 }
 
-/// A source the builder was given, or a directory of sources.
+/// A source the builder was given, a directory of sources, or a source of the application's own.
 enum Step {
     Source(Source),
     Dir(PathBuf),
+    Own(Box<dyn TextSource>),
+}
+
+/// Where texts come from besides files and the sources added (#246): a database that translators edit, or texts per
+/// tenant. Read when the texts are built, and each time they are read again
+/// ([`App::reload_texts`](crate::App::reload_texts)).
+pub trait TextSource: Send + Sync + 'static {
+    /// The name its problems are reported under, as a file's path: `<name>/<language>.ftl, line 3, column 5`.
+    fn name(&self) -> String;
+
+    /// The languages it has texts in, such as `es` or `pt-BR`.
+    fn languages(&self) -> Result<Vec<String>>;
+
+    /// The Fluent source of the application's bundle in `language`; `None` when it has none.
+    fn application(&self, language: &str) -> Result<Option<String>>;
+
+    /// The Fluent sources of the templates' bundles in `language`, each after its template's name: `address` for
+    /// `address.html`.
+    fn templates(&self, language: &str) -> Result<Vec<(String, String)>>;
 }
 
 /// A Fluent source, for the application's bundle or a template's.
@@ -811,6 +830,14 @@ impl TextsBuilder {
         self
     }
 
+    /// Reads the texts of `source` when the texts are built and each time they are read again (#246). A source of at
+    /// most 4 MiB, of a template whose name is letters, digits, `-` and `_`, is taken; any other is a problem
+    /// [`build`](Self::build) reports.
+    pub fn source(mut self, source: impl TextSource) -> Self {
+        self.recipe.steps.push(Step::Own(Box::new(source)));
+        self
+    }
+
     /// Answers requests that ask for none of the application's languages in `language`; needed when there are texts
     /// in more than one language.
     pub fn default_language(mut self, language: &str) -> Self {
@@ -849,6 +876,9 @@ impl Recipe {
                             Err(problem) => problems.push(problem),
                         }
                     }
+                }
+                Step::Own(source) => {
+                    read.extend(own_sources(source.as_ref(), &mut problems).into_iter().map(Cow::Owned))
                 }
             }
         }
@@ -993,6 +1023,59 @@ fn ftl_files(dir: &Path, problems: &mut Vec<String>) -> Vec<(PathBuf, String, Op
         }
     }
     found
+}
+
+/// The sources of the application's `source` (#246), each named as a file of a directory would be.
+fn own_sources(source: &dyn TextSource, problems: &mut Vec<String>) -> Vec<Source> {
+    let name = source.name();
+    let mut found = Vec::new();
+    let languages = match source.languages() {
+        Ok(languages) => languages,
+        Err(error) => {
+            problems.push(format!("{name}: {error}"));
+            return found;
+        }
+    };
+    let mut given: Vec<(&str, Option<String>, String)> = Vec::new();
+    for language in &languages {
+        match source.application(language) {
+            Ok(Some(ftl)) => given.push((language, None, ftl)),
+            Ok(None) => {}
+            Err(error) => problems.push(format!("{name}/{language}.ftl: {error}")),
+        }
+        match source.templates(language) {
+            Ok(templates) => given.extend(
+                templates
+                    .into_iter()
+                    .map(|(template, ftl)| (language.as_str(), Some(template), ftl)),
+            ),
+            Err(error) => problems.push(format!("{name}/{language}: {error}")),
+        }
+    }
+    for (language, template, ftl) in given {
+        let origin = match &template {
+            Some(template) => format!("{name}/{language}/{template}.ftl"),
+            None => format!("{name}/{language}.ftl"),
+        };
+        if template.as_deref().is_some_and(|template| !is_template_name(template)) {
+            problems.push(format!("{origin}: not the name of a template"));
+        } else if ftl.len() as u64 > LIMIT {
+            problems.push(format!("{origin}: more than 4 MiB"));
+        } else {
+            found.push(Source {
+                language: language.to_owned(),
+                template,
+                origin,
+                ftl,
+            });
+        }
+    }
+    found
+}
+
+/// Whether `name` can be a template's: letters, digits, `-` and `_`, at most 128.
+fn is_template_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 128 && name.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_')
 }
 
 /// The entries of `dir`, in the order of their names; none, and a problem, when it cannot be read.

@@ -3,11 +3,11 @@
 //! the texts before did not have.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use bails::{App, Component, ErrorKind, Label, Mode, Page, PageContext, Result, Texts, template};
+use bails::{App, Component, Error, ErrorKind, Label, Mode, Page, PageContext, Result, TextSource, Texts, template};
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
 
@@ -153,4 +153,114 @@ async fn texts_a_template_uses_are_not_taken_away() {
     );
     assert!(Arc::ptr_eq(&before, &app.texts()));
     assert_eq!(greeting(&mut tester).await, "Hello");
+}
+
+/// Texts kept in memory, as a database would keep them for its translators (#246): the application's in each language,
+/// and the template `texts_reload`'s.
+#[derive(Clone, Default)]
+struct Database(Arc<Mutex<Vec<Row>>>);
+
+/// A language, a template or none for the application's texts, and the Fluent source.
+type Row = (String, Option<String>, String);
+
+impl Database {
+    fn put(&self, language: &str, template: Option<&str>, ftl: &str) {
+        let mut rows = self.0.lock().unwrap();
+        rows.retain(|(known, its, _)| !(known == language && its.as_deref() == template));
+        rows.push((language.to_owned(), template.map(str::to_owned), ftl.to_owned()));
+    }
+}
+
+impl TextSource for Database {
+    fn name(&self) -> String {
+        "db".to_owned()
+    }
+
+    fn languages(&self) -> Result<Vec<String>> {
+        let mut languages: Vec<String> = self
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(language, ..)| language.clone())
+            .collect();
+        languages.dedup();
+        Ok(languages)
+    }
+
+    fn application(&self, language: &str) -> Result<Option<String>> {
+        let rows = self.0.lock().unwrap();
+        Ok(rows
+            .iter()
+            .find(|(known, template, _)| known == language && template.is_none())
+            .map(|(.., ftl)| ftl.clone()))
+    }
+
+    fn templates(&self, language: &str) -> Result<Vec<(String, String)>> {
+        let rows = self.0.lock().unwrap();
+        Ok(rows
+            .iter()
+            .filter(|(known, ..)| known == language)
+            .filter_map(|(_, template, ftl)| Some((template.clone()?, ftl.clone())))
+            .collect())
+    }
+}
+
+/// A source that cannot be read.
+struct Down;
+
+impl TextSource for Down {
+    fn name(&self) -> String {
+        "down".to_owned()
+    }
+
+    fn languages(&self) -> Result<Vec<String>> {
+        Err(Error::new(ErrorKind::Unavailable, "the database is down"))
+    }
+
+    fn application(&self, _language: &str) -> Result<Option<String>> {
+        Ok(None)
+    }
+
+    fn templates(&self, _language: &str) -> Result<Vec<(String, String)>> {
+        Ok(Vec::new())
+    }
+}
+
+#[tokio::test]
+async fn texts_come_from_a_source_of_the_application_s_and_are_read_again_from_it() {
+    let database = Database::default();
+    database.put("en", None, "title = Texts\ngreeting = Hello\n");
+    database.put("en", Some("texts_reload"), "greeting = Welcome\n");
+    let texts = Texts::builder().source(database.clone()).build().unwrap();
+    let app = App::builder().mount::<ReloadPage>("/").texts(texts).build();
+    let mut tester = Tester::new(app.clone());
+    assert_eq!(greeting(&mut tester).await, "Welcome");
+
+    database.put("en", Some("texts_reload"), "greeting = Good morning\n");
+    assert_eq!(greeting(&mut tester).await, "Welcome");
+    app.reload_texts().unwrap();
+    assert_eq!(greeting(&mut tester).await, "Good morning");
+
+    // A broken source leaves the texts as they were, its problem named as a file's.
+    database.put("en", Some("texts_reload"), "greeting = Good { evening\n");
+    let message = app.reload_texts().unwrap_err().to_string();
+    assert!(message.contains("db/en/texts_reload.ftl, line 2"), "{message}");
+    assert_eq!(greeting(&mut tester).await, "Good morning");
+}
+
+#[test]
+fn a_source_s_problems_are_reported_by_the_builder() {
+    let message = Texts::builder().source(Down).build().unwrap_err().to_string();
+    assert!(message.contains("down: the database is down"), "{message}");
+
+    let database = Database::default();
+    database.put("en", Some("../secrets"), "greeting = Hello\n");
+    database.put("en", None, &format!("big = {}\n", "x".repeat(4 * 1024 * 1024)));
+    let message = Texts::builder().source(database).build().unwrap_err().to_string();
+    assert!(
+        message.contains("db/en/../secrets.ftl: not the name of a template"),
+        "{message}"
+    );
+    assert!(message.contains("db/en.ftl: more than 4 MiB"), "{message}");
 }
