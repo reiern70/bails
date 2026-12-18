@@ -8,13 +8,13 @@ error[E0277]: the trait bound `RepeatingView<()>: WithChildren` is not satisfied
    |
    = help: the following other types implement trait `WithChildren`:
              Border<V, C, B>
+             CheckGroup<L, C, K>
              DataView<S, R, B>
              Decorated<S, C, PRESENCE>
              GridCells<C>
              GridView<S, R, W, B>
              InState<C>
              LazyPanel<C>
-             Link<F, C>
            and $N others
 note: required for `FormView<RepeatingView<()>>` to implement `Children<()>`
   --> tests/ui/repeating_view_where_children_go.rs:3:1

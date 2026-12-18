@@ -1,6 +1,6 @@
 //! Forms (#9): a [`Form`], its fields bound through lenses into the page's state ([`TextField`], [`TextArea`],
 //! [`CheckBox`], [`DropDownChoice`], [`RadioChoice`], [`CheckBoxMultipleChoice`], [`ListChoice`],
-//! [`ListMultipleChoice`], [`FileField`], [`FilesField`]), its [`Button`]s, the conversion and validation of their
+//! [`ListMultipleChoice`], [`RadioGroup`], [`CheckGroup`], [`FileField`], [`FilesField`]), its [`Button`]s, the conversion and validation of their
 //! input, and the [`FeedbackPanel`] that shows the messages.
 //!
 //! ```
@@ -285,6 +285,7 @@ mod fields;
 mod file_fields;
 mod file_type;
 mod files;
+mod groups;
 mod lists;
 mod process;
 pub(crate) mod room;
@@ -313,6 +314,7 @@ pub use fields::{
 pub use file_fields::{FileControl, FileField, FileTextsExt, FilesField, UploadProgress, file_text_languages};
 pub use file_type::FileType;
 pub use files::{FilePart, FileParts, FileSink};
+pub use groups::{Check, CheckGroup, Radio, RadioGroup};
 pub use lists::{ListChoice, ListMultipleChoice};
 pub use text_choices::{ChoiceKey, TextChoices};
 pub use uploaded::UploadedFile;

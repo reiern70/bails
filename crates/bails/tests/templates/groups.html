@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html>
+<head><title>Trip</title></head>
+<body>
+<ul bails:id="messages"></ul>
+<p bails:id="summary"></p>
+<form bails:id="trip">
+  <div bails:id="cabin">
+    <label bails:for="eco">Economy</label><input type="radio" bails:id="eco">
+    <p><input type="radio" bails:id="first"></p>
+  </div>
+  <table bails:id="flight">
+    <tr bails:id="rows"><td><input type="radio" bails:id="pick"></td><td><input type="text" bails:id="note"></td></tr>
+  </table>
+  <table bails:id="extras">
+    <tr bails:id="rows"><td><input type="checkbox" bails:id="pick"></td></tr>
+  </table>
+  <button bails:id="save">Save</button>
+</form>
+</body>
+</html>

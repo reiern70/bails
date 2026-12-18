@@ -829,6 +829,8 @@ pub struct PageContext<'r> {
     locale: &'r Language,
     /// The path of the field whose input is being read, in [`Field::update`].
     field: Option<&'r crate::ComponentPath>,
+    /// The markup of that field, for one that looks at the components inside it (#946).
+    field_markup: Option<&'r Markup>,
     /// The files the request brought for Bails' file fields (#177), while a field's input is read.
     files: Option<&'r crate::form::UploadedFiles>,
     /// Where a page about to be shown sends the browser instead (#270, #296): from a fresh visit's `init`, and from
@@ -921,6 +923,7 @@ impl<'r> PageContext<'r> {
             language,
             locale,
             field: None,
+            field_markup: None,
             files: None,
             going: None,
             routes: None,
@@ -1006,6 +1009,22 @@ impl<'r> PageContext<'r> {
             files: Some(files),
             ..self
         }
+    }
+
+    /// The same context, for a field whose element is `markup` (#946).
+    pub(crate) fn in_markup<'p>(self, markup: &'p Markup) -> PageContext<'p>
+    where
+        'r: 'p,
+    {
+        PageContext {
+            field_markup: Some(markup),
+            ..self
+        }
+    }
+
+    /// The markup of the field whose input is being read (#946).
+    pub(crate) fn field_markup(&self) -> Option<&'r Markup> {
+        self.field_markup
     }
 
     /// The same context, in which the records of a detail read their master's row from `master` (#888).
