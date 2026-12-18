@@ -4,6 +4,7 @@
 use std::process::ExitCode;
 
 use bails_crudifier::cli::{self, Command, USAGE};
+use bails_crudifier::migrations::{FOLDER, MARK};
 
 fn main() -> ExitCode {
     let command = match cli::parse(std::env::args().skip(1), std::env::var("DATABASE_URL").ok()) {
@@ -85,6 +86,12 @@ fn main() -> ExitCode {
                 eprintln!("note: {note}");
             }
             println!("Wrote {} files into {}.", written.files, admin.out.display());
+            if admin.with_migrations {
+                println!(
+                    "Record the baseline as applied: run {} on the database, as psql -f does",
+                    admin.out.join(FOLDER).join(MARK).display()
+                );
+            }
             println!("Run it: cd {} && DATABASE_URL=... cargo run", admin.out.display());
             ExitCode::SUCCESS
         }

@@ -6,6 +6,7 @@ use std::time::Duration;
 use sqlx::postgres::PgPoolOptions;
 
 use crate::drift::{self, SNAPSHOT};
+use crate::migrations::{self, Baseline};
 use crate::update::{self, Updated};
 use crate::writer::Project;
 use crate::{Database, ReadOptions, Source, THEMES, WriteOptions, plan, read_schema, write};
@@ -34,6 +35,8 @@ Options:
       --update             Write the project in --out anew from the database, of the schemas and with the options
                            it was written with: new tables get their files, the generator's changes are merged with
                            yours from the copy it kept in .bails-admin/, and conflicts are marked as in git
+      --with-migrations    Write migrations/ too, with the whole database's schema as the baseline of sqlx migrate, and
+                           the SQL that records it as applied; needs pg_dump, as new as the server or newer
   -h, --help               Print this help
 ";
 
@@ -64,6 +67,8 @@ pub struct Admin {
     pub check: bool,
     /// Whether to update the project written before instead of writing a new one.
     pub update: bool,
+    /// Whether to write the baseline of its migrations too.
+    pub with_migrations: bool,
 }
 
 /// Reads the arguments after the program's name, `bails` first when Cargo runs `cargo-bails` as `cargo bails`;
@@ -96,6 +101,7 @@ where
     let mut theme = None;
     let mut check = false;
     let mut update = false;
+    let mut with_migrations = false;
     while let Some(arg) = args.next() {
         let (flag, inline) = match arg.split_once('=') {
             Some((flag, value)) if flag.starts_with("--") => (flag.to_owned(), Some(value.to_owned())),
@@ -110,6 +116,10 @@ where
         }
         if flag == "--update" && inline.is_none() {
             update = true;
+            continue;
+        }
+        if flag == "--with-migrations" && inline.is_none() {
+            with_migrations = true;
             continue;
         }
         let slot = match flag.as_str() {
@@ -134,6 +144,9 @@ where
 
     if check && update {
         return Err("--check goes without --update".to_owned());
+    }
+    if with_migrations && (check || update) {
+        return Err("--with-migrations goes without --check and --update".to_owned());
     }
     let from = from
         .or(database_url)
@@ -178,6 +191,7 @@ where
         options: WriteOptions { name, bails, theme },
         check,
         update,
+        with_migrations,
     }))
 }
 
@@ -219,6 +233,10 @@ pub struct Written {
 ///
 /// When the database cannot be reached or read, or the project cannot be written; the message never holds the URL.
 pub async fn run(admin: &Admin) -> Result<Written, String> {
+    let folder = admin.out.join(migrations::FOLDER);
+    if admin.with_migrations && folder.exists() {
+        return Err(format!("{} is already there", folder.display()));
+    }
     let pool = PgPoolOptions::new()
         .max_connections(1)
         .acquire_timeout(Duration::from_secs(10))
@@ -232,17 +250,30 @@ pub async fn run(admin: &Admin) -> Result<Written, String> {
         },
     )
     .await;
+    let baseline = match &read {
+        Ok(_) if admin.with_migrations => Baseline::read(&pool, &admin.from).await.map(Some),
+        _ => Ok(None),
+    };
     pool.close().await;
     let database = read.map_err(|e| e.to_string())?;
+    let baseline = baseline?;
     let project = write(&database, &plan(&database), &admin.options);
     project
         .save(&admin.out)
         .map_err(|e| format!("cannot write the project: {e}"))?;
     update::keep_base(&admin.out, &project, &admin.options).map_err(|e| format!("cannot write the project: {e}"))?;
-    Ok(Written {
+    let mut written = Written {
         files: project.files.len(),
         notes: notes(&project),
-    })
+    };
+    if let Some(baseline) = baseline {
+        baseline
+            .save(&admin.out)
+            .map_err(|e| format!("cannot write the migrations: {e}"))?;
+        written.files += baseline.files().len();
+        written.notes.extend(baseline.notes);
+    }
+    Ok(written)
 }
 
 /// The plan's and the writer's notes of `project`, a line each.
@@ -410,6 +441,16 @@ mod tests {
         assert!(admin("admin --update --from postgres://h/db --out shop").update);
         assert!(!admin("admin --from postgres://h/db --out shop").update);
         assert!(parse(args("admin --update --check --from postgres://h/db"), None).is_err());
+    }
+
+    #[test]
+    fn migrations_are_written_only_with_a_new_project() {
+        assert!(admin("admin --with-migrations --from postgres://h/db").with_migrations);
+        assert!(!admin("admin --from postgres://h/db").with_migrations);
+        for other in ["--check", "--update"] {
+            let line = format!("admin --with-migrations {other} --from postgres://h/db");
+            assert!(parse(args(&line), None).is_err(), "{line}");
+        }
     }
 
     #[test]
