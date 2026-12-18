@@ -2865,6 +2865,12 @@ async fn the_code_editor_highlights_its_languages_and_the_pages_own_and_the_serv
          document.getElementById('code-editor-sample-text').getAttribute('aria-hidden') === 'true'"
     ))
     .await;
+    tab.click("label[for='code-editor-sample-text']").await;
+    tab.wait_for(&format!(
+        "document.activeElement === {CODE_EDITOR}.querySelector('.cm-content') && \
+         document.activeElement.getAttribute('aria-label') === 'Order.java'"
+    ))
+    .await;
 
     tab.click(&format!(
         "{} .cm-content",
@@ -3099,6 +3105,12 @@ async fn the_rich_text_editor_takes_the_page_s_own_keys_and_tells_the_outline() 
     tab.wait_for(&format!(
         "document.querySelector({tool:?}) !== null && {}",
         article_shown("<h2>Field notes from the coast</h2>")
+    ))
+    .await;
+    tab.click("label[for='rich-text-article-text']").await;
+    tab.wait_for(&format!(
+        "document.activeElement === {ARTICLE}.querySelector('.antilia-rich-text-text') && \
+         document.activeElement.getAttribute('aria-label') === 'Article'"
     ))
     .await;
     let content = format!(
