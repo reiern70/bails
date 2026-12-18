@@ -168,6 +168,8 @@ impl Page for ContractPage {
                 sauce: Dropdown::new(lens!(Pizza => sauce), pizza_sauces),
                 size: Dropdown::new(lens!(Pizza => size), pizza_sizes).required(),
                 toppings: MultiDropdown::new(lens!(Pizza => toppings), pizza_toppings),
+                extras: MultiDropdown::new(lens!(Pizza => toppings), pizza_toppings)
+                    .disabled_when(|_: &Pizza, topping: &String| topping == "Olives" || topping == r#"Chili "hot""#),
                 drink: Dropdown::new(lens!(Pizza => drink), drinks).groups(|drink: &String| drink_group(drink)),
                 locked: Dropdown::new(lens!(Pizza => locked), pizza_sauces).enabled_when(|_: &Pizza| false),
             }),
@@ -472,11 +474,12 @@ async fn the_form_works_without_the_client() {
 
 /// The states the server writes, each with a fixture of the contract and the drop-down of the page that is it; the
 /// others, `open`, `filtered` and `no-match`, are the module's, which the browser test checks.
-const WRITTEN: [(&str, &str, &str); 6] = [
+const WRITTEN: [(&str, &str, &str); 7] = [
     ("closed", "closed.html", "#sauce"),
     ("closed", "closed-groups.html", "#drink"),
     ("placeholder", "placeholder.html", "#size"),
     ("several", "several.html", "#toppings"),
+    ("several", "several-disabled-option.html", "#extras"),
     ("disabled", "disabled.html", "#locked"),
     ("no-script", "no-script.html", "#sauce"),
 ];
