@@ -16,6 +16,8 @@
 		<!-- The Wicket of Advanced Widgets, and the Jetty its parent pom names. -->
 		<wicket.version>11.0.0</wicket.version>
 		<jetty.version>12.1.14</jetty.version>
+		<!-- For `bench.ClusterMain` alone: Tomcat replicates sessions between its servers itself. -->
+		<tomcat.version>11.0.30</tomcat.version>
 	</properties>
 
 	<dependencies>
@@ -28,6 +30,18 @@
 			<groupId>org.eclipse.jetty.ee11</groupId>
 			<artifactId>jetty-ee11-servlet</artifactId>
 			<version>${jetty.version}</version>
+		</dependency>
+		<dependency>
+			<groupId>org.apache.tomcat</groupId>
+			<artifactId>tomcat-catalina-ha</artifactId>
+			<version>${tomcat.version}</version>
+			<exclusions>
+				<!-- Jetty brings the same API. -->
+				<exclusion>
+					<groupId>org.apache.tomcat</groupId>
+					<artifactId>tomcat-servlet-api</artifactId>
+				</exclusion>
+			</exclusions>
 		</dependency>
 		<dependency>
 			<groupId>org.slf4j</groupId>

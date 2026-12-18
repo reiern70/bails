@@ -14,6 +14,11 @@
 # longer answers as the driver expects; it runs before the first step that drives the pages (latency, scaling, memory,
 # alloc, profile) even when it is not named (#348).
 #
+# `cluster`, which is not among the default steps, measures the Ajax clicks on two servers that share what a user needs:
+# Bails through Redis, and Wicket on two Tomcats that replicate their HTTP sessions; with the requests taking the two
+# servers in turn, and, for Wicket, with sticky sessions too. It counts the bytes that moved between the servers, or
+# between them and Redis. It needs Docker, for Redis, and `ss` (iproute2).
+#
 # Before each measured run the script samples for 3 seconds how busy each CPU is, while the servers are idle, and waits
 # until the rest of the machine keeps fewer than MAX_LOAD CPUs busy. It then pins the server to the 4 least busy
 # physical cores and the driver to the 4 next, one thread of each, the sibling threads left free (bench/cpus.py), unless
@@ -42,6 +47,10 @@ BAILS_STORES=${BAILS_STORES:-memory sealed}
 ASYNC_PROFILER=${ASYNC_PROFILER:-$HOME/bench-tools/async-profiler-4.6-linux-x64}
 FLAMEGRAPH=${FLAMEGRAPH:-$HOME/bench-tools/flamegraph.pl}
 OUT=${OUT:-$BENCH/results/$(date +%Y-%m-%d)}
+# The heap of each of the `cluster` step's JVMs, two at a time.
+CLUSTER_HEAP=${CLUSTER_HEAP:-2g}
+CLUSTERS=${CLUSTERS:-bails-memory bails-redis bails-sealed-redis wicket-alone wicket-sticky wicket-sticky-page wicket-turns}
+REDIS_IMAGE=${REDIS_IMAGE:-redis:7.4-alpine}
 BASELINE=${BASELINE:-$BENCH/baseline.json}
 # What `regress` compares a baseline's machine with: a baseline of another machine does not compare.
 MACHINE="$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | xargs), $(nproc) CPUs"
@@ -56,17 +65,34 @@ JAVA=${JAVA_HOME:+$JAVA_HOME/bin/}java
 # made side by side; BENCH_WICKET_PORT moves Wicket's alone.
 BAILS_PORT=${BENCH_PORT:-8081}
 WICKET_PORT=${BENCH_WICKET_PORT:-$((BAILS_PORT + 1))}
+# The two servers of the `cluster` step, the ports their sessions go to, and Redis.
+NODE_PORTS=($((WICKET_PORT + 8)) $((WICKET_PORT + 9)))
+SESSION_PORTS=($((WICKET_PORT + 10)) $((WICKET_PORT + 11)))
+REDIS_PORT=$((WICKET_PORT + 12))
 driver() { BENCH_CPUS="$SERVER_CPUS $DRIVER_CPUS" BENCH_OTHER_BUSY=$OTHER_BUSY \
     BENCH_BAILS_URL=http://127.0.0.1:$BAILS_PORT BENCH_WICKET_URL=http://127.0.0.1:$WICKET_PORT \
     taskset -c "$DRIVER_CPUS" "$CARGO_TARGET_DIR/release/bench-driver" "$@"; }
 STEPS=${*:-build check pages startup latency scaling memory alloc profile charts}
+# The processes measured, separated by spaces, and the container among them, if any.
 SERVER_PID=
+CONTAINER=
+# What `measure` gives the driver besides.
+DRIVER_ARGS=()
 WORK=$(mktemp -d)
 
 mkdir -p "$OUT"
 trap 'stop; rm -rf "$WORK"' EXIT
 
 log() { echo "$(date +%T) $*" >&2; }
+
+# Moves the servers to SERVER_CPUS: the container through Docker, as its process is another user's.
+pin() {
+    local pid
+    for pid in $SERVER_PID; do
+        [[ $pid == "${CONTAINER#*:}" ]] || taskset -a -p -c "$SERVER_CPUS" "$pid" >/dev/null
+    done
+    [[ -z $CONTAINER ]] || docker update --cpuset-cpus "$SERVER_CPUS" "${CONTAINER%%:*}" >/dev/null
+}
 
 # Waits until the rest of the machine keeps fewer than MAX_LOAD CPUs busy, then picks the least busy cores for the
 # server and the driver, and moves the server there.
@@ -79,9 +105,7 @@ cool() {
         if awk -v b="$OTHER_BUSY" -v m="$MAX_LOAD" 'BEGIN { exit !(b < m) }'; then
             SERVER_CPUS=${FIXED_SERVER_CPUS:-${picked[0]}}
             DRIVER_CPUS=${FIXED_DRIVER_CPUS:-${picked[1]}}
-            if [[ -n $SERVER_PID ]]; then
-                taskset -a -p -c "$SERVER_CPUS" "$SERVER_PID" >/dev/null
-            fi
+            pin
             return
         fi
         log "$OTHER_BUSY CPUs busy, 1-minute load $(cut -d' ' -f1 /proc/loadavg): waiting until fewer than $MAX_LOAD are"
@@ -116,9 +140,15 @@ start_wicket() {
 
 stop() {
     if [[ -n $SERVER_PID ]]; then
-        kill "$SERVER_PID" 2>/dev/null || true
-        wait "$SERVER_PID" 2>/dev/null || true
+        # shellcheck disable=SC2086
+        kill $SERVER_PID 2>/dev/null || true
+        # shellcheck disable=SC2086
+        wait $SERVER_PID 2>/dev/null || true
         SERVER_PID=
+    fi
+    if [[ -n $CONTAINER ]]; then
+        docker rm -f "${CONTAINER%%:*}" >/dev/null
+        CONTAINER=
     fi
 }
 
@@ -147,7 +177,8 @@ measure() {
     for attempt in 1 2 3; do
         cool
         log "$1 $2, $3 users, run $4"
-        driver run "$target" "$2" --users "$3" --warmup "$WARMUP" --secs "$SECS" --pid "$SERVER_PID" >"$file"
+        driver run "$target" "$2" --users "$3" --warmup "$WARMUP" --secs "$SECS" --pid "${SERVER_PID// /,}" \
+            "${DRIVER_ARGS[@]}" >"$file"
         python3 -c 'import json, sys; sys.exit(json.load(open(sys.argv[1]))["other_cpus"] >= float(sys.argv[2]))' \
             "$file" "$MAX_LOAD" && return
         log "the rest of the machine was busier than $MAX_LOAD CPUs during the run (attempt $attempt)"
@@ -225,6 +256,97 @@ latency() {
             done
         done
         stop
+    done
+}
+
+# Starts server $1 (0 or 1) of the `cluster` step's $2, and leaves its process in SERVER_PID.
+start_node() {
+    local port=${NODE_PORTS[$1]} options=()
+    case $2 in
+        bails-*)
+            BENCH_ADDR=127.0.0.1:$port BENCH_STORE=$(bails_store "$2") BENCH_REDIS=redis://127.0.0.1:$REDIS_PORT \
+                taskset -c "$SERVER_CPUS" "$CARGO_TARGET_DIR/release/bench-bails" >"$WORK/node$1.log" 2>&1 &
+            ;;
+        *)
+            [[ $2 == wicket-alone ]] ||
+                options+=(-Dcluster.port="${SESSION_PORTS[$1]}" -Dcluster.peer="${SESSION_PORTS[1 - $1]}")
+            [[ $2 != wicket-turns ]] || options+=(-Dcluster.sync=true)
+            [[ $2 != wicket-turns && $2 != wicket-sticky-page ]] || options+=(-Dpages=session)
+            mkdir -p "$WORK/node$1"
+            taskset -c "$SERVER_CPUS" "$JAVA" -Xms"$CLUSTER_HEAP" -Xmx"$CLUSTER_HEAP" "${options[@]}" -Dport="$port" \
+                -Djava.io.tmpdir="$WORK/node$1" -cp "$WICKET_TARGET/classes:$WICKET_TARGET/lib/*" bench.ClusterMain \
+                >"$WORK/node$1.log" 2>&1 &
+            ;;
+    esac
+    SERVER_PID="${SERVER_PID:+$SERVER_PID }$!"
+    driver ready "${2%%-*}" --since-ns "$(now_ns)" --base "http://127.0.0.1:$port" >/dev/null ||
+        { log "server $1 of $2 did not start: $(tail -c 400 "$WORK/node$1.log")"; exit 1; }
+}
+
+bails_store() {
+    case $1 in
+        bails-sealed-redis) echo sealed-redis ;;
+        *) echo "${1#bails-}" ;;
+    esac
+}
+
+# Redis in memory alone, as the replicated sessions are, on the host's network, so no proxy of Docker's is between.
+start_redis() {
+    local id
+    id=$(docker run -d --rm --network host --cpuset-cpus "$SERVER_CPUS" "$REDIS_IMAGE" \
+        redis-server --bind 127.0.0.1 --port "$REDIS_PORT" --save "" --appendonly no)
+    CONTAINER=$id
+    SERVER_PID=$(docker inspect -f '{{.State.Pid}}' "$id")
+    CONTAINER=$id:$SERVER_PID
+    until docker exec "$id" redis-cli -p "$REDIS_PORT" ping 2>/dev/null | grep -q PONG; do sleep 0.1; done
+}
+
+# The Ajax clicks on two servers, and on one for what sharing costs:
+#   bails-memory        one server, the states in its memory
+#   bails-redis         two in turn, the states and the sessions in Redis
+#   bails-sealed-redis  two in turn, the state in the page, the session in the cookie, the spent renders in Redis
+#   wicket-alone        one server on Tomcat, Wicket's defaults
+#   wicket-sticky       two, all the clicks on the first, its session replicated after the answer, Wicket's defaults:
+#                       the page is not in the session, so the second server never has it
+#   wicket-sticky-page  the same with the page in the session, so the second server can take over with it
+#   wicket-turns        two in turn, the page in the session, replicated before the answer ends
+cluster() {
+    mkdir -p "$OUT/cluster"
+    local name users run scenario first both deadline
+    first=http://127.0.0.1:${NODE_PORTS[0]}
+    both=$first,http://127.0.0.1:${NODE_PORTS[1]}
+    for name in $CLUSTERS; do
+        cool
+        log "starting $name"
+        DRIVER_ARGS=(--base "$first")
+        case $name in
+            *-redis)
+                start_redis
+                DRIVER_ARGS=(--base "$both" --wire-ports "$REDIS_PORT")
+                ;;
+            wicket-sticky*) DRIVER_ARGS+=(--wire-ports "${SESSION_PORTS[0]},${SESSION_PORTS[1]}") ;;
+            wicket-turns) DRIVER_ARGS=(--base "$both" --wire-ports "${SESSION_PORTS[0]},${SESSION_PORTS[1]}") ;;
+        esac
+        start_node 0 "$name"
+        case $name in bails-memory | wicket-alone) ;; *) start_node 1 "$name" ;; esac
+        # The servers find each other after they start: the pages follow once they did.
+        deadline=$((SECONDS + 60))
+        until driver check "${name%%-*}" --base "${DRIVER_ARGS[1]}" >"$WORK/check.json" 2>"$WORK/check.err"; do
+            if ((SECONDS > deadline)); then
+                log "the driver cannot follow the page on $name: $(head -c 400 "$WORK/check.err")"
+                exit 1
+            fi
+            sleep 1
+        done
+        for scenario in ${CLUSTER_SCENARIOS:-row list}; do
+            for users in $USERS; do
+                for run in $(seq "$RUNS"); do
+                    measure "$name" "$scenario" "$users" "$run" cluster
+                done
+            done
+        done
+        stop
+        DRIVER_ARGS=()
     done
 }
 

@@ -17,6 +17,13 @@ final class TimedDiskStore extends DelegatingPageStore
 		super(delegate);
 	}
 
+	/** A {@code DelegatingPageStore} says no by default, which would write the page within the request. */
+	@Override
+	public boolean canBeAsynchronous(IPageContext context)
+	{
+		return getDelegate().canBeAsynchronous(context);
+	}
+
 	@Override
 	public void addPage(IPageContext context, IManageablePage page)
 	{
