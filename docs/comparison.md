@@ -294,10 +294,11 @@ And by Bails, as `application/json` (without the `bails:` attributes that develo
 ### How the client applies it
 
 **Wicket**
-([`wicket-ajax-jquery.js`](https://github.com/apache/wicket/blob/72bd2c7547d155b41085057d311ff684e6bd439b/wicket-core/src/main/java/org/apache/wicket/ajax/res/js/wicket-ajax-jquery.js)):
+([`wicket-ajax.js`](https://github.com/apache/wicket/blob/72bd2c7547d155b41085057d311ff684e6bd439b/wicket-core/src/main/java/org/apache/wicket/ajax/res/js/wicket-ajax.js),
+the client of Wicket 12 without jQuery):
 
-- A `<component>` goes to `Wicket.DOM.replace`, which replaces the element whole. Scripts in the new markup run: jQuery
-  evaluates them, or, with Trusted Types on (12), the client makes each `<script>` anew.
+- A `<component>` goes to `Wicket.DOM.replace`, which replaces the element whole. Scripts in the new markup run: the
+  client makes each `<script>` anew.
 - An `<evaluate>` is run by making a `<script>` element, setting its text to the code and adding it to the head, with
   the nonce the answer gave it. That is not `eval()`, but it does the same work: a string from the answer becomes code.
 - Call listeners and dynamic parameters reach the client as functions written into the binding script. One that comes as
