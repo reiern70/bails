@@ -409,6 +409,19 @@ pub trait Template {
     fn markup() -> &'static Markup;
 }
 
+/// A struct written by the `#[template]` macro for a template file with a `<bails:border>` (#943): it is no component
+/// alone, but what a [`Border`](crate::Border) renders around the markup written inside its element.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not the struct of a border",
+    label = "not a border's struct",
+    note = "a `Border` takes the struct `#[template]` writes for a file that holds a `<bails:border>` with a \
+            `<bails:body/>`"
+)]
+pub trait BorderTemplate {
+    /// The border.
+    fn markup() -> &'static Markup;
+}
+
 impl<S, T> Component<S> for T
 where
     T: Template + Children<S>,
@@ -972,7 +985,8 @@ impl<'a, S> Held<'a, S> {
                 | Node::MessageAttribute(_)
                 | Node::PathAttribute(_)
                 | Node::LabelFor(_)
-                | Node::Nonce => {}
+                | Node::Nonce
+                | Node::Body => {}
             }
         }
     }
@@ -2085,6 +2099,35 @@ impl<'r> RenderContext<'r> {
         result
     }
 
+    /// Renders the border whose template's root is `root`, its ids among `children`, with `body` writing what goes at its
+    /// `<bails:body/>` (#943), which finds its texts as the rest of the template it was written in.
+    pub(crate) fn render_border<S>(
+        &mut self,
+        root: &Markup,
+        children: &dyn Children<S>,
+        state: &S,
+        body: impl FnOnce(&mut Self) -> Result<()>,
+    ) -> Result<()> {
+        let nodes = root.body();
+        let at = root.border_body().ok_or_else(|| {
+            Error::new(
+                ErrorKind::Internal,
+                format!("the border {} holds no <bails:body/>", root.location()),
+            )
+        })?;
+        self.scope.enter(root);
+        let before = self
+            .render_head(root)
+            .and_then(|()| self.render_nodes(root, &nodes[..at], children, state));
+        self.scope.leave(root);
+        before?;
+        body(self)?;
+        self.scope.enter(root);
+        let after = self.render_nodes(root, &nodes[at + 1..], children, state);
+        self.scope.leave(root);
+        after
+    }
+
     /// Renders the body of a component's `markup` as [`render_body`](Self::render_body) does, with the attribute
     /// ` name="value"`, its value escaped, in the start tag of `element`, which [`Markup::static_element`] found in its
     /// static start (#437). The name comes from code, never from input. An element of another markup is an error.
@@ -2170,8 +2213,8 @@ impl<'r> RenderContext<'r> {
                                     ),
                                 ));
                             }
-                            // The template's reader refuses one in a <bails:head>.
-                            Node::LabelFor(_) => {}
+                            // The template's reader refuses them in a <bails:head>.
+                            Node::LabelFor(_) | Node::Body => {}
                             Node::Enclosure(enclosure) => {
                                 return Err(Error::new(
                                     ErrorKind::Internal,
@@ -2198,6 +2241,12 @@ impl<'r> RenderContext<'r> {
             match node {
                 Node::Text(text) => self.out.markup(text),
                 Node::Nonce => Self::write_nonce(&mut self.out, self.nonce),
+                Node::Body => {
+                    return Err(Error::new(
+                        ErrorKind::Internal,
+                        format!("the <bails:body/> of {} is rendered by a Border", markup.location()),
+                    ));
+                }
                 Node::Child(child) => {
                     let component = children.get(child.id()).ok_or_else(|| {
                         Error::new(

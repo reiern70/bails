@@ -151,6 +151,7 @@ pub mod announce;
 pub mod app;
 pub mod asset;
 pub mod body;
+mod border;
 pub mod client_info;
 mod clock;
 pub mod component;
@@ -210,10 +211,12 @@ pub use app::{
 };
 pub use bails_macros::{asset, lens, template};
 pub use body::Body;
+pub use border::Border;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub use clock::set_clock;
 pub use component::{
-    Child, Children, Component, EachChild, EventUrls, Markup, RenderContext, Template, Varied, WithChildren,
+    BorderTemplate, Child, Children, Component, EachChild, EventUrls, Markup, RenderContext, Template, Varied,
+    WithChildren,
 };
 pub use components::{ComponentExt, Container, Decorated, Label, Link, ListView, RepeatingView, TrustedLabel};
 pub use compression::{Compression, Level as CompressionLevel};
