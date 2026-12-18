@@ -1,5 +1,5 @@
-//! Where a page opened in a second browser tab goes (#180): the application's home page, a fresh visit of the page, or
-//! nowhere.
+//! Where a page opened in a second browser tab goes (#180): the application's home page, a fresh visit of the page, a
+//! copy of the page (#318), or nowhere.
 
 use std::any::TypeId;
 use std::collections::HashMap;
@@ -35,6 +35,10 @@ pub enum DuplicateTabs {
     /// [`Page::params`](crate::Page::params) gives, or those it was opened with: a fresh visit that makes an instance
     /// of its own, its state from those parameters, as [`ExpiredPages::Recreate`](crate::ExpiredPages::Recreate) does.
     Recreate,
+    /// The second tab gets a copy of the page (#318): a new instance with the state of the version it shows, guarded as
+    /// an event is. What the user typed and did not send is not in it. When the server makes none, it goes as with
+    /// [`Recreate`](Self::Recreate). Not for a page whose `init` reserved something, which two instances would share.
+    Fork,
     /// Both tabs keep the instance, as without the client.
     Allow,
 }

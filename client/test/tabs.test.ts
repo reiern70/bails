@@ -590,6 +590,85 @@ describe('the client', () => {
 		expect(client.fire(document.getElementById('more')!, 'click')).toBe(false);
 	});
 
+	describe('a page whose second tab gets a copy (#318)', () => {
+		const FORK = '<meta name="bails-fork" content="1">';
+
+		function answer(body: unknown, status = 200): Response {
+			return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+		}
+
+		test('a duplicate asks for the copy with the page\'s tokens, sends no event, and goes to it', async () => {
+			guard(tab(), 'P1', true);
+			page('/counter?s=7f3a.3', '/counter?from=mail', FORK);
+			fetch.mockResolvedValue(answer({ redirect: '/counter?from=mail&s=9b.0' }));
+			start(tab());
+
+			click('#more');
+			await vi.advanceTimersByTimeAsync(TAB_CHECK_WAIT * 2);
+
+			expect(fetch).toHaveBeenCalledTimes(1);
+			const [url, init] = fetch.mock.calls[0];
+			expect(url).toBe(`${location.origin}/counter?from=mail`);
+			expect(init.method).toBe('POST');
+			expect([...new URLSearchParams(init.body)]).toEqual([
+				['bails-state', '7f3a.3~r'],
+				['bails-token', 'tok'],
+				['bails-fork', '1']
+			]);
+			expect(replace).toHaveBeenCalledExactlyOnceWith(`${location.origin}/counter?from=mail&s=9b.0`);
+		});
+
+		test('a page that is the tab\'s own asks for none', async () => {
+			page('/counter?s=7f3a.3', '/counter', FORK);
+			start(tab());
+			await vi.advanceTimersByTimeAsync(TAB_CHECK_WAIT * 2);
+
+			expect(fetch).not.toHaveBeenCalled();
+			expect(replace).not.toHaveBeenCalled();
+		});
+
+		test.each([
+			['a refusal', () => Promise.resolve(answer({}, 403))],
+			['a failed request', () => Promise.reject(new TypeError('offline'))],
+			['a copy of another origin', () => Promise.resolve(answer({ redirect: '//evil.example/' }))],
+			['an answer without one', () => Promise.resolve(answer({ reload: true }))]
+		])('%s sends it to the URL the server named', async (_name, answered) => {
+			vi.spyOn(console, 'error').mockImplementation(() => {});
+			guard(tab(), 'P1', true);
+			page('/counter?s=7f3a.3', '/counter', FORK);
+			fetch.mockImplementation(answered);
+			start(tab());
+			await vi.advanceTimersByTimeAsync(TAB_CHECK_WAIT * 2);
+
+			expect(replace).toHaveBeenCalledExactlyOnceWith(`${location.origin}/counter`);
+		});
+
+		test('a subscriber that returns false keeps the duplicate, which asks for none', async () => {
+			guard(tab(), 'P1', true);
+			page('/counter?s=7f3a.3', '/counter', FORK);
+			start(tab()).topics.subscribe(Topic.TAB_DUPLICATE, () => false);
+			await vi.advanceTimersByTimeAsync(TAB_CHECK_WAIT * 2);
+
+			expect(fetch).not.toHaveBeenCalled();
+			expect(replace).not.toHaveBeenCalled();
+		});
+
+		test('a client that stopped goes nowhere', async () => {
+			guard(tab(), 'P1', true);
+			page('/counter?s=7f3a.3', '/counter', FORK);
+			let resolve: (response: Response) => void = () => {};
+			fetch.mockReturnValue(new Promise<Response>((done) => (resolve = done)));
+			start(tab());
+			await vi.advanceTimersByTimeAsync(TAB_CHECK_WAIT);
+			expect(fetch).toHaveBeenCalledTimes(1);
+
+			stops[0]();
+			resolve(answer({ redirect: '/counter?s=9b.0' }));
+			await vi.advanceTimersByTimeAsync(0);
+			expect(replace).not.toHaveBeenCalled();
+		});
+	});
+
 	test('a subscriber that returns false keeps the duplicate, whose links and forms send nothing', async () => {
 		guard(tab(), 'P1', true);
 		page('/counter?s=7f3a.3');

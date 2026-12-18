@@ -184,6 +184,12 @@ export const PAGE_META = 'bails-page';
 /** The meta element of where the page goes when a second tab shows it (#180): a URL of the page's own origin. */
 export const AWAY_META = 'bails-away';
 
+/** The meta element, with the content `1`, of a page a second tab gets a copy of (#318), asked for at {@link AWAY_META}. */
+export const FORK_META = 'bails-fork';
+
+/** The field, with the value `1`, of the request for a copy of the page (#318). */
+export const FORK_FIELD = 'bails-fork';
+
 /**
  * The meta element of the page's veil (#462): the milliseconds before it shows while a request waits, or `none` for a
  * page that shows none; without it, the `veilDelay` option.

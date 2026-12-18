@@ -28,8 +28,8 @@ use super::updates::{Rendering, Wanted};
 use super::{Exchange, Inner, compressed_json, html_response, security};
 use crate::access::{Access, AccessContext, Requested, Target};
 use crate::ajax::{
-    AWAY_META, AjaxResponse, BASE_META, CALLS_META, Call, DebugSizes, LINK_KEY_SEPARATOR, PAGE_META, REPLACE_META,
-    STATE_FIELD, TAB_STATE_META, TOKEN_FIELD, VALIDATE_EVENT, VEIL_META, Veil, client_url,
+    AWAY_META, AjaxResponse, BASE_META, CALLS_META, Call, DebugSizes, FORK_META, LINK_KEY_SEPARATOR, PAGE_META,
+    REPLACE_META, STATE_FIELD, TAB_STATE_META, TOKEN_FIELD, VALIDATE_EVENT, VEIL_META, Veil, client_url,
 };
 use crate::component::shown;
 use crate::form::{Feedback, FormPart, Level, Message};
@@ -127,6 +127,16 @@ pub(crate) trait PageHandler: Send + Sync {
         exchange: &'a Exchange,
         stored: StoredState,
         token: StateToken,
+    ) -> BoxFuture<'a, Result<Response<Body>>>;
+
+    /// A copy of a stored version of the page's state, as version 0 of a new instance (#318), where the answer sends the
+    /// browser, which loads the copy's data as it shows it.
+    fn fork<'a>(
+        &'a self,
+        app: &'a Inner,
+        route: &'a Route,
+        exchange: &'a Exchange,
+        stored: StoredState,
     ) -> BoxFuture<'a, Result<Response<Body>>>;
 
     /// An event for the component at `target`: its data is loaded, its handler reads it and changes the state, which
@@ -377,6 +387,52 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 &mark,
             )
             .await
+        })
+    }
+
+    fn fork<'a>(
+        &'a self,
+        app: &'a Inner,
+        route: &'a Route,
+        exchange: &'a Exchange,
+        stored: StoredState,
+    ) -> BoxFuture<'a, Result<Response<Body>>> {
+        Box::pin(async move {
+            let (state, seen, mut feedback, _) = open::<P>(app, route, &stored.state)?;
+            let params = P::params(&state);
+            if let Some(answer) = admit::<P>(app, route, exchange, params.as_ref(), Requested::Event)? {
+                return Ok(answer);
+            }
+            // The page listeners may refuse to show the version again, and to make a page.
+            if listening(app) {
+                let at = (stored.key.instance, stored.key.version);
+                let info = PageInfo::new::<P>(route.pattern(), at, &state, &exchange.parts.extensions);
+                ask_pages(&app.page_listeners, |listener| listener.reopening(&info))?;
+                let start = PageStart::new(
+                    page_type::<P>(),
+                    route.pattern(),
+                    params.as_ref().map(|params| params as _),
+                    &exchange.parts.extensions,
+                );
+                ask_pages(&app.page_listeners, |listener| listener.making(&start))?;
+            }
+            let base = base_url::<P>(app, route, exchange, &state)?;
+            // Without what the version's event did (#176): no event of the copy made it.
+            let sealed = seal::<P>(app, route, &state, &seen, &mut feedback, None)?;
+            let key = StateKey {
+                session: exchange.session_id(),
+                instance: InstanceId::generate(),
+                version: 0,
+                tab: exchange.tab(),
+            };
+            let made = (key.instance, 0);
+            tell::<P>(app, route, exchange, made, &state, |listener, info| listener.made(info));
+            app.completing(exchange).await?;
+            let token = app.save(&key, sealed).await?;
+            tell::<P>(app, route, exchange, made, &state, |listener, info| {
+                listener.saved(info)
+            });
+            app.redirect(exchange, &with_param(&base, STATE_PARAM, token.as_str()))
         })
     }
 
@@ -1804,7 +1860,8 @@ async fn render<P: DataPage>(
         (expiry, warning.as_deref()),
         &calls,
         (
-            tab.as_ref().map(|(page, away)| (page.as_str(), away.as_str())),
+            tab.as_ref()
+                .map(|(page, away, fork)| (page.as_str(), away.as_str(), *fork)),
             app.state_per_tab,
             veil.as_deref(),
             app.replace_updates,
@@ -1829,15 +1886,17 @@ fn signed_mark(app: &Inner, exchange: &Exchange, urls: &PageUrls<'_>, mark: &Mar
 
 /// The public id of page `P`'s `instance` and where the client sends it when a second tab shows it (#180), from the
 /// page's bookmarkable URL `base`: the application's home page, or `base` itself, as the application or the page chose;
-/// none when the page's duplicates stay. The URL is written as every URL of Bails is, as the URL listeners map it (#181);
-/// should they fail to write the home page's, the page is not failed for it, and a second tab goes to `base`.
+/// none when the page's duplicates stay. With whether the tab gets a copy of the page (#318). The URL is written as
+/// every URL of Bails is, as the URL listeners map it (#181); should they fail to write the home page's, the page is
+/// not failed for it, and a second tab goes to `base`.
 fn tab_metas<P: 'static>(
     app: &Inner,
     exchange: &Exchange,
     instance: InstanceId,
     base: &str,
-) -> Option<(String, String)> {
-    let away = match app.duplicate_tabs.of(TypeId::of::<P>()) {
+) -> Option<(String, String, bool)> {
+    let tabs = app.duplicate_tabs.of(TypeId::of::<P>());
+    let away = match tabs {
         DuplicateTabs::Allow => return None,
         DuplicateTabs::Home => match app.routes.home_url() {
             Ok(home) => home.unwrap_or_else(|| base.to_owned()),
@@ -1849,10 +1908,14 @@ fn tab_metas<P: 'static>(
                 base.to_owned()
             }
         },
-        DuplicateTabs::Recreate => base.to_owned(),
+        DuplicateTabs::Recreate | DuplicateTabs::Fork => base.to_owned(),
     };
     let session = SessionKey::new(security::session_key(&app.secret, &exchange.session_id()));
-    Some((security::tab_page_id(&app.secret, &session, instance), away))
+    Some((
+        security::tab_page_id(&app.secret, &session, instance),
+        away,
+        tabs == DuplicateTabs::Fork,
+    ))
 }
 
 /// What the debug bar of an application in development shows of the page (#184): its version `version`, kept in `size`
@@ -1884,7 +1947,7 @@ fn with_meta(
     mark: Option<&str>,
     (expiry, warning): (Option<&str>, Option<&str>),
     calls: &[Call],
-    (tab, per_tab, veil, replace): (Option<(&str, &str)>, bool, Option<&str>, bool),
+    (tab, per_tab, veil, replace): (Option<(&str, &str, bool)>, bool, Option<&str>, bool),
     (head, debug): (&WrittenHead, Option<&str>),
     nonce: Option<&str>,
     base: Option<&BasePath>,
@@ -1900,8 +1963,9 @@ fn with_meta(
         (EXPIRY_META, expiry),
         (WARNING_META, warning),
         (CALLS_META, calls.as_deref()),
-        (PAGE_META, tab.map(|(page, _)| page)),
-        (AWAY_META, tab.map(|(_, away)| away)),
+        (PAGE_META, tab.map(|(page, ..)| page)),
+        (AWAY_META, tab.map(|(_, away, _)| away)),
+        (FORK_META, tab.filter(|(.., fork)| *fork).map(|_| "1")),
         (TAB_STATE_META, per_tab.then_some("1")),
         (VEIL_META, veil),
         (REPLACE_META, replace.then_some("1")),
@@ -2167,6 +2231,16 @@ impl PageHandler for () {
         _: &'a Exchange,
         _: StoredState,
         _: StateToken,
+    ) -> BoxFuture<'a, Result<Response<Body>>> {
+        unreachable!("a route of the routes' tests")
+    }
+
+    fn fork<'a>(
+        &'a self,
+        _: &'a Inner,
+        _: &'a Route,
+        _: &'a Exchange,
+        _: StoredState,
     ) -> BoxFuture<'a, Result<Response<Body>>> {
         unreachable!("a route of the routes' tests")
     }

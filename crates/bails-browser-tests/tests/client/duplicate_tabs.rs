@@ -257,6 +257,33 @@ async fn recreate_sends_a_duplicated_tab_to_a_fresh_visit_of_the_page() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn fork_gives_a_duplicated_tab_a_copy_that_goes_its_own_way() {
+    let test = TabsTest::open(DuplicateTabs::Fork).await;
+    let address = test.address().await;
+
+    let copy = test.browser.opened_by(&test.tab, "window.open(location.href)").await;
+
+    copy.wait_for(&format!(
+        "location.pathname === '/counter' && location.search.startsWith('?s=') && \
+         location.pathname + location.search !== {} && document.readyState === 'complete' && \
+         window.Bails !== undefined",
+        serde_json::to_string(&address).unwrap()
+    ))
+    .await;
+    let count: String = copy.eval("document.getElementById('bails-count').textContent").await;
+    assert_eq!(count, "1", "what the first tab showed");
+    let copied: String = copy.eval("location.pathname + location.search").await;
+    stays(&copy, &copied, 1).await;
+    copy.click("#bails-increment").await;
+    copy.wait_for("document.getElementById('bails-count').textContent === '3'")
+        .await;
+    // The first tab's page did not move with it.
+    stays(&test.tab, &address, 1).await;
+    test.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn allow_keeps_a_duplicated_tab_on_the_page() {
     let test = TabsTest::open(DuplicateTabs::Allow).await;
     let address = test.address().await;
