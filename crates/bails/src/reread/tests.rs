@@ -160,6 +160,9 @@ fn write_body(body: &[Node], out: &mut String) {
                 write_body(enclosure.body(), out);
                 out.push(')');
             }
+            Node::PathAttribute(attribute) => {
+                out.push_str(&format!(" {}=<{}>", attribute.name(), attribute.path()));
+            }
             Node::LabelFor(_) | Node::Nonce => {}
         }
     }

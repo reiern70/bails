@@ -344,14 +344,16 @@ impl HeadItems {
         }
         // Bails' own URLs, of the assets and the bundles, are below the application's base path (#199); a URL already
         // below it is not under `/_bails/`, so an item settled twice keeps it.
-        if let Some(base) = base {
-            for entry in &mut self.entries {
-                if let Entry::Item(item, _) = entry
-                    && is_bails_path(&item.url)
-                {
-                    item.url = base.join(&item.url);
-                }
+        for entry in &mut self.entries {
+            let Entry::Item(item, _) = entry else { continue };
+            if let Some(base) = base
+                && is_bails_path(&item.url)
+                && !item.is_in_app()
+            {
+                item.url = base.join(&item.url);
             }
+            item.settle_path(base)
+                .map_err(|problem| Error::new(ErrorKind::Internal, format!("a head item: {problem}")))?;
         }
         let mut kept: Vec<Entry> = Vec::with_capacity(self.entries.len());
         for entry in std::mem::take(&mut self.entries) {
@@ -821,6 +823,38 @@ mod tests {
         // An item settled again keeps its URL: it is no longer under `/_bails/`.
         let again = app.ajax(items.clone(), &route(), Mode::Production).unwrap();
         assert_eq!(again, items);
+    }
+
+    #[test]
+    fn a_path_within_the_application_is_written_below_the_base_path_once() {
+        let asked = || {
+            let mut head = Head::new();
+            head.add(HeadItem::style("/site.css").in_app());
+            head.add(HeadItem::style("/site.css"));
+            head.into_items()
+        };
+        let shop = PageHead {
+            base: Some(BasePath::new("/shop").unwrap()),
+            ..PageHead::default()
+        };
+        let items = shop.ajax(asked(), &route(), Mode::Production).unwrap();
+        assert_eq!(items, [HeadItem::style("/shop/site.css"), HeadItem::style("/site.css")]);
+        assert_eq!(shop.check(items.clone(), Mode::Production).unwrap(), items);
+
+        let root = PageHead::default();
+        let items = root.ajax(asked(), &route(), Mode::Production).unwrap();
+        assert_eq!(items, [HeadItem::style("/site.css")]);
+
+        for bad in [
+            "site.css",
+            "//example.com/site.css",
+            "/../site.css",
+            "https://example.com/",
+        ] {
+            let items = vec![HeadItem::style(bad).in_app()];
+            assert!(shop.ajax(items.clone(), &route(), Mode::Production).is_err(), "{bad}");
+            assert!(root.ajax(items, &route(), Mode::Production).is_err(), "{bad}");
+        }
     }
 
     #[test]

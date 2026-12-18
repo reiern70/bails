@@ -80,6 +80,8 @@ impl Page for OrderPage {
                     .unwrap_or_default()
             }),
             logo: Logo,
+            manual: Container::empty(),
+            note: Label::new(|_: &Order| "Terms"),
             table: Container::empty().with_resource("csv", |_params, order: &mut Order, _cx| {
                 Ok(Answer::bytes("text/csv; charset=utf-8", format!("order,{}", order.id)).download("order.csv"))
             }),
@@ -414,6 +416,23 @@ async fn every_url_the_application_writes_begins_with_the_base_path() {
     let logo = format!("src=\"/shop{}\"", LOGO.url());
     assert!(html.contains(&logo), "{html}");
     tester.assert_text("next", "/shop/orders/8");
+
+    // The paths within the application the template writes by hand (#331).
+    for written in [
+        "<link rel=\"icon\" href=\"/shop/favicon.svg\">",
+        "<a href=\"/shop/files?a=1&amp;b=2\">",
+        "<a href=\"/elsewhere\">",
+        "href=\"/shop/site.css\"",
+        "src=\"/shop/site.js\"",
+    ] {
+        assert!(html.contains(written), "{written}: {html}");
+    }
+    assert_eq!(
+        tester.element("manual").unwrap().attribute("href"),
+        Some("/shop/manual.pdf")
+    );
+    assert!(html.contains("href=\"/shop/terms\" id="), "{html}");
+    assert!(!html.contains("bails:href"), "{html}");
 
     // The asset, under the base path.
     let fetched = tester.fetch_url(format!("/shop{}", LOGO.url())).await;

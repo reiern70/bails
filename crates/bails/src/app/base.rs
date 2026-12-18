@@ -122,6 +122,15 @@ pub(crate) fn join(base: Option<&BasePath>, url: &str) -> String {
     }
 }
 
+/// `path`, a path within the application its code or a template wrote by hand (#331), with `base` in front; what is
+/// wrong with it when it would not stay below `base`.
+pub(crate) fn join_path(base: Option<&BasePath>, path: &str) -> Result<String, String> {
+    match bails_template::template::app_path_problem(path) {
+        Some(problem) => Err(problem),
+        None => Ok(join(base, path)),
+    }
+}
+
 /// Whether a browser takes `url` for another host's URL that names no scheme (#339): whether it starts with two of `/`
 /// and `\`, which a browser reads as `/` in an `http` or `https` URL, once the tabs and line breaks it drops from a
 /// URL, and the controls and spaces it drops from its start, are left out. So `//evil.example/`, `/\evil.example/`,

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::HtmlWriter;
 use crate::ajax::HEAD_ATTRIBUTE;
+use crate::app::base::{self, BasePath};
 
 /// An item of a page's `<head>`, and of an Ajax answer's `head`: a script, a style sheet, a `<meta>` or a `<link>`.
 ///
@@ -66,6 +67,9 @@ pub struct HeadItem {
     /// Written at the end of the `<body>`, not in the `<head>`.
     #[serde(default, skip_serializing_if = "is_false")]
     body: bool,
+    /// Its URL is a path within the application (#331), which the page has yet to write the base path in front of.
+    #[serde(default, skip_serializing_if = "is_false")]
+    in_app: bool,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -89,6 +93,7 @@ impl HeadItem {
             integrity: None,
             crossorigin: None,
             body: false,
+            in_app: false,
         }
     }
 
@@ -119,6 +124,28 @@ impl HeadItem {
             item.crossorigin = Some(CrossOrigin::Anonymous);
         }
         item
+    }
+
+    /// The item with its URL a path within the application (#331), as `/site.css` or `/favicon.svg`, which the page
+    /// writes with the [base path](crate::AppBuilder::base_path) in front: `/shop/site.css`. The path starts with one
+    /// `/` and has no `.` or `..` segment. A `<meta>`, which has no URL, stays as it is.
+    pub fn in_app(mut self) -> Self {
+        self.in_app = self.kind != HeadKind::Meta;
+        self
+    }
+
+    /// Whether its URL is a path within the application, still without the base path (#331): see
+    /// [`in_app`](Self::in_app).
+    pub fn is_in_app(&self) -> bool {
+        self.in_app
+    }
+
+    /// Writes `base` in front of the URL of an item [`in_app`](Self::in_app), once; what is wrong with its path.
+    pub(crate) fn settle_path(&mut self, base: Option<&BasePath>) -> Result<(), String> {
+        if std::mem::take(&mut self.in_app) {
+            self.url = base::join_path(base, &self.url)?;
+        }
+        Ok(())
     }
 
     /// A `<meta name="<name>" content="<content>">`, as `viewport`, `description` or `theme-color`. A `<meta>` with
@@ -287,9 +314,9 @@ impl HeadItem {
         }
     }
 
-    /// Whether `other` has the item's key.
+    /// Whether `other` has the item's key, and a URL relative to the same path (#331).
     pub(crate) fn same_key(&self, other: &Self) -> bool {
-        self.key_parts() == other.key_parts()
+        self.in_app == other.in_app && self.key_parts() == other.key_parts()
     }
 
     /// Whether `other`, of the same key, differs in what keeps the page safe or the item working: its kind, its
@@ -308,6 +335,7 @@ impl HeadItem {
             url: String::new(),
             integrity: None,
             body: false,
+            in_app: false,
             ..self.clone()
         }
     }
@@ -321,6 +349,11 @@ impl HeadItem {
     /// backslash, space or control character; its integrity's form; a preload link's `as`; a `<meta>`'s name. Gives
     /// what is wrong.
     pub(crate) fn check(&self) -> Result<(), String> {
+        if self.in_app
+            && let Some(problem) = bails_template::template::app_path_problem(&self.url)
+        {
+            return Err(problem);
+        }
         match self.kind {
             HeadKind::Script | HeadKind::Style | HeadKind::Related => check_url(&self.url)?,
             HeadKind::Meta => {

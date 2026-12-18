@@ -141,6 +141,10 @@ pub enum HeadPart {
     Style(&'static str),
     /// The ES module at a URL.
     Script(&'static str),
+    /// The style sheet at a path within the application, `<link rel="stylesheet" bails:href="…">` (#331).
+    StylePath(&'static str),
+    /// The ES module at a path within the application, `<script type="module" bails:src="…"></script>` (#331).
+    ScriptPath(&'static str),
     /// The style sheet of a file next to the template, `<link rel="stylesheet" bails:asset="…">` (#255): an asset the
     /// macro compiled in, at its [URL](crate::asset::Asset::url).
     StyleAsset(&'static crate::asset::Asset),
@@ -180,6 +184,9 @@ pub enum Node {
     /// A `bails:message-…` attribute in the start tag of a plain element (#242): the attribute, ` name="…"`, whose value
     /// is a text of the component whose markup holds the element, in the page's language.
     MessageAttribute(MessageAttribute),
+    /// A `bails:href`, or another attribute that takes a path within the application, in the start tag of a plain
+    /// element (#331).
+    PathAttribute(PathAttribute),
     /// The `bails:for` in the start tag of a plain element (#316): the attribute ` for="…"`, whose value is the id of
     /// the control of the component it names.
     LabelFor(LabelFor),
@@ -218,6 +225,33 @@ pub struct MessagePart {
 pub struct MessageAttribute {
     name: &'static str,
     message: Message,
+}
+
+/// A `bails:href="/favicon.svg"` of a template (#331), or `bails:src`, `bails:action`, `bails:formaction` or
+/// `bails:poster`: the attribute `href`, whose value is a path within the application, written with the
+/// [base path](crate::AppBuilder::base_path) in front
+/// ([`RenderContext::url_of_path`](crate::RenderContext::url_of_path)).
+#[derive(Debug)]
+pub struct PathAttribute {
+    name: &'static str,
+    path: &'static str,
+}
+
+impl PathAttribute {
+    /// The attribute `name`, whose value is `path`, not escaped.
+    pub const fn new(name: &'static str, path: &'static str) -> Self {
+        Self { name, path }
+    }
+
+    /// The attribute the path goes into, in lowercase: `href`.
+    pub fn name(&self) -> &'static str {
+        self.name
+    }
+
+    /// The path within the application, not escaped.
+    pub fn path(&self) -> &'static str {
+        self.path
+    }
 }
 
 /// A `bails:for` of a template (#316), `bails:for="guest"`, as Wicket's `wicket:for`: the path of a component, from the
@@ -274,6 +308,7 @@ enum EnclosureBody {
 pub struct Element {
     name: &'static str,
     attributes: &'static [Attribute],
+    paths: &'static [PathAttribute],
     messages: &'static [MessageAttribute],
     label_for: Option<LabelFor>,
     kind: ElementKind,
@@ -432,6 +467,7 @@ impl Markup {
             Node::Text(_)
             | Node::Message(_)
             | Node::MessageAttribute(_)
+            | Node::PathAttribute(_)
             | Node::LabelFor(_)
             | Node::Nonce
             | Node::Enclosure(_) => None,
@@ -511,7 +547,11 @@ impl Markup {
                 }
                 // A message's children (#263) go where its text places them.
                 Node::Message(message) if !message.parts().is_empty() => break,
-                Node::Message(_) | Node::MessageAttribute(_) | Node::LabelFor(_) | Node::Nonce => start.push(' '),
+                Node::Message(_)
+                | Node::MessageAttribute(_)
+                | Node::PathAttribute(_)
+                | Node::LabelFor(_)
+                | Node::Nonce => start.push(' '),
                 Node::Child(_) | Node::Enclosure(_) => break,
             }
         }
@@ -764,6 +804,7 @@ impl Element {
         Self {
             name,
             attributes,
+            paths: &[],
             messages: &[],
             label_for: None,
             kind,
@@ -773,6 +814,17 @@ impl Element {
     /// The element, with its `bails:message-…` attributes, `messages` (#242).
     pub const fn with_messages(self, messages: &'static [MessageAttribute]) -> Self {
         Self { messages, ..self }
+    }
+
+    /// The element, with its `bails:href` and the other attributes that take a path (#331).
+    pub const fn with_paths(self, paths: &'static [PathAttribute]) -> Self {
+        Self { paths, ..self }
+    }
+
+    /// Its `bails:href` and the other attributes that take a path within the application (#331), which its start tag
+    /// gets after its [`attributes`](Self::attributes).
+    pub fn paths(&self) -> &'static [PathAttribute] {
+        self.paths
     }
 
     /// The element, with its `bails:for` (#316).

@@ -1159,7 +1159,9 @@ impl AppBuilder {
     /// name="bails-base">` tells the client (`docs/ajax-protocol.md`, "Under a base path").
     /// [`Asset::url`](crate::asset::Asset::url) stays the path within the application: a component that writes one into
     /// its markup itself writes [`RenderContext::url_of_asset`](crate::RenderContext::url_of_asset). A URL the
-    /// application writes by hand, in a template or a head item, is written as it is (#331).
+    /// application writes by hand is written as it is, unless it says it is a path within the application (#331):
+    /// `bails:href="/favicon.svg"` in a template, [`HeadItem::in_app`](crate::HeadItem::in_app), or
+    /// [`RenderContext::url_of_path`](crate::RenderContext::url_of_path).
     ///
     /// The cookies of the session keep the path `/`, which the `__Host-` prefix needs in production, and take the base
     /// path in their names, one per application of the host: `__Host-bails-session.shop` and

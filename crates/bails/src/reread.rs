@@ -45,7 +45,7 @@ use bails_template::template::{AssetKind, Comments, HeadPiece, Kind, Piece, Sett
 
 use crate::markup::{
     Attribute, Element, ElementKind, Enclosure, HeadPart, LabelFor, Message, MessageAttribute, MessagePart, Node,
-    TemplateInfo,
+    PathAttribute, TemplateInfo,
 };
 use crate::{Error, ErrorKind, Markup, Mode, Result};
 
@@ -585,6 +585,7 @@ impl Builder {
             Piece::Enclosure(enclosure) => Some(Node::Enclosure(self.enclosure(enclosure, ids))),
             Piece::Message { .. } => None,
             Piece::MessageAttribute(attribute) => Some(Node::MessageAttribute(message_attribute(attribute))),
+            Piece::PathAttribute(attribute) => Some(Node::PathAttribute(path_attribute(attribute))),
             Piece::LabelFor(label) => Some(Node::LabelFor(label_for(label))),
             Piece::Child => None,
             Piece::Nonce => Some(Node::Nonce),
@@ -684,6 +685,8 @@ fn plain_head(piece: &HeadPiece) -> HeadPart {
     match piece {
         HeadPiece::Style(url) => HeadPart::Style(leak_str(url)),
         HeadPiece::Script(url) => HeadPart::Script(leak_str(url)),
+        HeadPiece::StylePath(path) => HeadPart::StylePath(leak_str(path)),
+        HeadPiece::ScriptPath(path) => HeadPart::ScriptPath(leak_str(path)),
         HeadPiece::Asset { .. } => unreachable!("an asset is the compiled one"),
         HeadPiece::Markup {
             body,
@@ -706,6 +709,7 @@ fn plain_head(piece: &HeadPiece) -> HeadPart {
                         leak_str(&format!("{label}:{line}:{column}")),
                     ))),
                     Piece::MessageAttribute(attribute) => Some(Node::MessageAttribute(message_attribute(attribute))),
+                    Piece::PathAttribute(attribute) => Some(Node::PathAttribute(path_attribute(attribute))),
                     Piece::Nonce => Some(Node::Nonce),
                     Piece::Slot(_) | Piece::Enclosure(_) | Piece::LabelFor(_) | Piece::Child => None,
                 })
@@ -733,6 +737,11 @@ fn element_of(written: &bails_template::template::SlotElement) -> Element {
         Kind::Container => ElementKind::Container,
     };
     let element = Element::new(leak_str(&written.name), leak_slice(attributes), kind);
+    let element = if written.paths.is_empty() {
+        element
+    } else {
+        element.with_paths(leak_slice(written.paths.iter().map(path_attribute).collect()))
+    };
     let element = match &written.label_for {
         Some(label) => element.with_label_for(label_for(label)),
         None => element,
@@ -742,6 +751,11 @@ fn element_of(written: &bails_template::template::SlotElement) -> Element {
     } else {
         element.with_messages(leak_slice(messages))
     }
+}
+
+/// The `PathAttribute` of a `bails:href` (#331).
+fn path_attribute(attribute: &bails_template::template::PathAttribute) -> PathAttribute {
+    PathAttribute::new(attribute.name, leak_str(&attribute.path))
 }
 
 /// The `LabelFor` of a `bails:for` (#316).

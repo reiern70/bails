@@ -40,6 +40,10 @@ pub enum HeadPiece {
     Style(String),
     /// A plain `<script type="module" src="…"></script>`: the module's URL.
     Script(String),
+    /// A `<link rel="stylesheet" bails:href="…">` (#331): the style sheet's path within the application.
+    StylePath(String),
+    /// A `<script type="module" bails:src="…"></script>` (#331): the module's path within the application.
+    ScriptPath(String),
     /// A `<link rel="stylesheet" bails:asset="…">` or a `<script type="module" bails:asset="…"></script>` (#255): the
     /// style sheet or module of a file next to the template, which the macro compiles into the binary as an asset.
     Asset {
@@ -136,6 +140,9 @@ pub enum Piece {
     /// A `bails:message-…` attribute of a plain element (#242), in its start tag, after the attributes it writes as
     /// they are: the attribute, whose value is a text of the component whose markup holds the element.
     MessageAttribute(MessageAttribute),
+    /// A `bails:href`, or another of [`PATH_ATTRIBUTES`], of a plain element (#331), in its start tag, after the
+    /// attributes it writes as they are.
+    PathAttribute(PathAttribute),
     /// A `bails:for` of a plain element (#316), in its start tag, after the attributes it writes as they are.
     LabelFor(LabelFor),
     /// The `<bails:child/>` of a layout, where the content of the template that extends it goes.
@@ -163,10 +170,22 @@ pub struct SlotElement {
     pub attributes: Vec<(String, Option<String>)>,
     /// Its `bails:message-…` attributes (#242), in the order written: the attributes whose values are texts.
     pub messages: Vec<MessageAttribute>,
+    /// Its `bails:href` and the others of [`PATH_ATTRIBUTES`] (#331), in the order written.
+    pub paths: Vec<PathAttribute>,
     /// Its `bails:for` (#316), whose component is at the level of the element.
     pub label_for: Option<LabelFor>,
     /// What kind of element it is.
     pub kind: Kind,
+}
+
+/// A `bails:href="/favicon.svg"` (#331), or another of [`PATH_ATTRIBUTES`]: the attribute `href`, whose value is a path
+/// within the application, which the page writes with its base path in front.
+#[derive(Debug, Clone)]
+pub struct PathAttribute {
+    /// The attribute the path goes into, in lowercase.
+    pub name: &'static str,
+    /// The path, its character references replaced.
+    pub path: String,
 }
 
 /// A `bails:message-…` attribute (#242), `bails:message-placeholder="search-hint"`: the attribute `placeholder`,
@@ -246,7 +265,7 @@ pub fn has_messages(body: &[Piece]) -> bool {
                 .is_some_and(|element| !element.messages.is_empty())
                 || has_messages(&enclosure.body)
         }
-        Piece::Text(_) | Piece::LabelFor(_) | Piece::Child | Piece::Nonce => false,
+        Piece::Text(_) | Piece::PathAttribute(_) | Piece::LabelFor(_) | Piece::Child | Piece::Nonce => false,
     })
 }
 
@@ -267,7 +286,12 @@ fn add_slots<'p>(body: &'p [Piece], found: &mut Vec<&'p Slot>) {
                     add_slots(&part.body, found);
                 }
             }
-            Piece::Text(_) | Piece::MessageAttribute(_) | Piece::LabelFor(_) | Piece::Child | Piece::Nonce => {}
+            Piece::Text(_)
+            | Piece::PathAttribute(_)
+            | Piece::MessageAttribute(_)
+            | Piece::LabelFor(_)
+            | Piece::Child
+            | Piece::Nonce => {}
         }
     }
 }
@@ -297,7 +321,7 @@ fn add_labels(body: &[Piece], found: &mut Vec<LabelFor>) {
                     add_labels(&part.body, found);
                 }
             }
-            Piece::Text(_) | Piece::MessageAttribute(_) | Piece::Child | Piece::Nonce => {}
+            Piece::Text(_) | Piece::PathAttribute(_) | Piece::MessageAttribute(_) | Piece::Child | Piece::Nonce => {}
         }
     }
 }
@@ -390,6 +414,9 @@ pub const TEXT_ATTRIBUTES: &[&str] = &[
 /// The `type`s of an `<input>` whose `value` is its caption, the button's word, which `bails:message-value` may give
 /// a text (#242).
 pub const CAPTION_TYPES: &[&str] = &["submit", "button", "reset"];
+
+/// The attributes that take a path within the application after `bails:` (#331): `bails:href="/favicon.svg"`.
+pub const PATH_ATTRIBUTES: &[&str] = &["href", "src", "action", "formaction", "poster"];
 
 /// The attributes whose value is a URL, which a text never is (#242): what the refusal of one says.
 const URL_ATTRIBUTES: &[&str] = &[
@@ -957,6 +984,9 @@ impl Reader<'_> {
                 // Read with the element, once it is known what it is.
                 continue;
             }
+            if path_attribute(&attribute.name).is_some() {
+                continue;
+            }
             if attribute.name.eq_ignore_ascii_case(FOR) {
                 label_for = Some(self.label_for(element, attribute)?);
                 continue;
@@ -966,7 +996,8 @@ impl Reader<'_> {
                     offset: attribute.offset,
                     message: format!(
                         "unknown attribute `{}`: the `bails:` attributes are bails:id, bails:for, bails:enclosure, \
-                         bails:keep-whitespace, bails:keep-comments and bails:message-…",
+                         bails:href, bails:src, bails:action, bails:formaction, bails:poster, bails:keep-whitespace, \
+                         bails:keep-comments and bails:message-…",
                         attribute.name
                     ),
                 });
@@ -1026,7 +1057,7 @@ impl Reader<'_> {
             // A plain element: its tags are static text, and its ids belong to the same level as its siblings.
             refuse_nonce(element)?;
             let messages = self.message_attributes(element)?;
-            self.start_tag(element, messages, label_for, out);
+            self.start_tag(element, path_attributes(element)?, messages, label_for, out);
             self.pieces(&element.children, out, siblings)?;
             if let Some((start, end)) = element.end_tag {
                 push_text(out, &self.source[start..end]);
@@ -1062,6 +1093,7 @@ impl Reader<'_> {
             Kind::Normal
         };
         let attributes = attributes(element);
+        let paths = path_attributes(element)?;
         let messages = self.message_attributes(element)?;
 
         let mut body = Vec::new();
@@ -1076,6 +1108,7 @@ impl Reader<'_> {
             element: Some(SlotElement {
                 name: element.name.clone(),
                 attributes,
+                paths,
                 messages,
                 label_for,
                 kind,
@@ -1453,9 +1486,11 @@ impl Reader<'_> {
             },
         };
 
+        let paths = path_attributes(element)?;
         let element_written = written.map(|(messages, label_for)| SlotElement {
             name: element.name.clone(),
             attributes: attributes(element),
+            paths,
             messages,
             label_for,
             kind: if element.void {
@@ -1606,11 +1641,15 @@ impl Reader<'_> {
         if is_bails(&element.name) {
             return Err(not_plain(element.start, &format!("<{}>", element.name)));
         }
-        if let Some(attribute) = element.attributes.iter().find(|a| is_bails(&a.name)) {
+        if let Some(attribute) = element
+            .attributes
+            .iter()
+            .find(|a| is_bails(&a.name) && path_attribute(&a.name).is_none())
+        {
             return Err(not_plain(attribute.offset, &format!("`{}`", attribute.name)));
         }
         refuse_nonce(element)?;
-        self.start_tag(element, Vec::new(), None, out);
+        self.start_tag(element, path_attributes(element)?, Vec::new(), None, out);
         self.around(element, |reader| {
             for node in &element.children {
                 match node {
@@ -1635,6 +1674,7 @@ impl Reader<'_> {
     fn start_tag(
         &self,
         element: &Element,
+        paths: Vec<PathAttribute>,
         messages: Vec<MessageAttribute>,
         label_for: Option<LabelFor>,
         out: &mut Vec<Piece>,
@@ -1648,6 +1688,7 @@ impl Reader<'_> {
             .filter(|attribute| {
                 reads_element(&attribute.name)
                     || is_message_attribute(&attribute.name)
+                    || path_attribute(&attribute.name).is_some()
                     || attribute.name.eq_ignore_ascii_case(FOR)
             })
             .peekable();
@@ -1666,7 +1707,7 @@ impl Reader<'_> {
             Cow::Owned(kept)
         };
         let nonce = takes_nonce(element);
-        if !nonce && messages.is_empty() && label_for.is_none() {
+        if !nonce && paths.is_empty() && messages.is_empty() && label_for.is_none() {
             push_text(out, &tag);
             return;
         }
@@ -1675,6 +1716,7 @@ impl Reader<'_> {
         if nonce {
             out.push(Piece::Nonce);
         }
+        out.extend(paths.into_iter().map(Piece::PathAttribute));
         out.extend(messages.into_iter().map(Piece::MessageAttribute));
         out.extend(label_for.map(Piece::LabelFor));
         push_text(out, &tag[end..]);
@@ -1747,6 +1789,14 @@ fn item(element: &Element) -> Result<Option<HeadPiece>, Error> {
     if element.attributes.len() != 2 {
         return Ok(None);
     }
+    if attribute("bails:href").is_some() || attribute("bails:src").is_some() {
+        let path = path_attributes(element)?.pop();
+        return Ok(path.and_then(|attribute| match attribute.name {
+            "href" if style => Some(HeadPiece::StylePath(attribute.path)),
+            "src" if script => Some(HeadPiece::ScriptPath(attribute.path)),
+            _ => None,
+        }));
+    }
     if style {
         return Ok(value("href").and_then(unescape).map(HeadPiece::Style));
     }
@@ -1797,7 +1847,12 @@ fn attributes(element: &Element) -> Vec<(String, Option<String>)> {
     element
         .attributes
         .iter()
-        .filter(|a| !reads_element(&a.name) && !is_message_attribute(&a.name) && !a.name.eq_ignore_ascii_case(FOR))
+        .filter(|a| {
+            !reads_element(&a.name)
+                && !is_message_attribute(&a.name)
+                && path_attribute(&a.name).is_none()
+                && !a.name.eq_ignore_ascii_case(FOR)
+        })
         .map(|a| {
             let value = a.value.as_ref().map(|v| {
                 if a.single_quoted {
@@ -1809,6 +1864,74 @@ fn attributes(element: &Element) -> Vec<(String, Option<String>)> {
             (a.name.clone(), value)
         })
         .collect()
+}
+
+/// The attribute `name` writes, when it is one of [`PATH_ATTRIBUTES`] after `bails:` (#331).
+fn path_attribute(name: &str) -> Option<&'static str> {
+    let (prefix, name) = name.split_once(':')?;
+    if !prefix.eq_ignore_ascii_case("bails") {
+        return None;
+    }
+    PATH_ATTRIBUTES
+        .iter()
+        .copied()
+        .find(|known| known.eq_ignore_ascii_case(name))
+}
+
+/// Reads the `bails:href` of `element` and the others of [`PATH_ATTRIBUTES`] (#331), each a path within the application
+/// the element does not write itself.
+fn path_attributes(element: &Element) -> Result<Vec<PathAttribute>, Error> {
+    let mut found = Vec::new();
+    for attribute in &element.attributes {
+        let Some(name) = path_attribute(&attribute.name) else {
+            continue;
+        };
+        let refused = |message| Error {
+            offset: attribute.offset,
+            message,
+        };
+        if let Some(written) = element.attributes.iter().find(|a| a.name.eq_ignore_ascii_case(name)) {
+            return Err(refused(format!(
+                "<{}> writes `{}` itself and gets it from `{}` too: keep one",
+                element.name, written.name, attribute.name
+            )));
+        }
+        let value = attribute.value.as_deref().unwrap_or("");
+        let path = unescape(value).ok_or_else(|| {
+            refused(format!(
+                "`{}` needs a path within the application, as `/favicon.svg`, with no character reference but those of \
+                 `&`, `<`, `>` and the quotes",
+                attribute.name
+            ))
+        })?;
+        if let Some(problem) = app_path_problem(&path) {
+            return Err(refused(format!("`{}`: {problem}", attribute.name)));
+        }
+        found.push(PathAttribute { name, path });
+    }
+    Ok(found)
+}
+
+/// Why `path` is not a path within the application (#331), with its query and fragment, that stays below the base path
+/// it gets in front, if it is not: it starts with one `/`, has no `.` or `..` segment, and holds no space, control
+/// character or backslash.
+pub fn app_path_problem(path: &str) -> Option<String> {
+    let shown = path.escape_debug();
+    if !path.starts_with('/') || path.starts_with("//") {
+        return Some(format!(
+            "`{shown}` is not a path within the application, which starts with one `/`, as `/favicon.svg`"
+        ));
+    }
+    if path.bytes().any(|byte| byte <= b' ' || byte == 0x7f || byte == b'\\') {
+        return Some(format!(
+            "the path `{shown}` holds a space, a control character or a backslash"
+        ));
+    }
+    let end = path.find(['?', '#']).unwrap_or(path.len());
+    path[..end]
+        .split('/')
+        .any(|segment| matches!(segment.to_ascii_lowercase().replace("%2e", ".").as_str(), "." | ".."))
+        .then(|| format!("the path `{shown}` has a `.` or `..` segment"))
 }
 
 /// Where the first `bails:` element or attribute among `nodes` and what they hold starts.
@@ -2003,6 +2126,7 @@ mod tests {
                         .collect();
                     format!("{{{key} at {line}:{column}{}}}", parts.concat())
                 }
+                Piece::PathAttribute(attribute) => format!("{{{}=<{}>}}", attribute.name, attribute.path),
                 Piece::MessageAttribute(attribute) => message_attribute(attribute),
                 Piece::LabelFor(label) => {
                     format!("{{for {} at {}:{}}}", label.target.join(":"), label.line, label.column)
@@ -2128,6 +2252,8 @@ mod tests {
             .map(|piece| match piece {
                 HeadPiece::Style(url) => format!("style {url}"),
                 HeadPiece::Script(url) => format!("script {url}"),
+                HeadPiece::StylePath(path) => format!("style <{path}>"),
+                HeadPiece::ScriptPath(path) => format!("script <{path}>"),
                 HeadPiece::Asset { kind, path, .. } => format!("{kind:?} asset {path}"),
                 HeadPiece::Markup { body, line, column, .. } => format!("{line}:{column} {}", pieces(body).join("|")),
             })
@@ -2413,6 +2539,66 @@ mod tests {
                 .has_messages()
         );
         assert!(read(r#"<b bails:message-title="t"></b>"#).unwrap().has_messages());
+    }
+
+    #[test]
+    fn a_path_within_the_application_is_held_apart_from_the_attributes_written_as_they_are() {
+        let root = read(
+            "<a BAILS:HREF=\"/a?x=1&amp;y=2\" class=\"a\">A</a><img bails:id=\"i\" alt=\"I\" bails:src='/i.png'>\
+             <p bails:enclosure=\"n\" bails:href=\"/n\"><b bails:id=\"n\"></b></p>",
+        )
+        .unwrap();
+        assert_eq!(
+            pieces(&root.body[..3]),
+            ["<a class=\"a\"", "{href=</a?x=1&y=2>}", ">A</a>"]
+        );
+        let Piece::Slot(image) = &root.body[3] else { panic!() };
+        let image = image.element.as_ref().unwrap();
+        assert_eq!((image.paths[0].name, image.paths[0].path.as_str()), ("src", "/i.png"));
+        assert!(!image.attributes.iter().any(|(name, _)| name.ends_with("src")));
+        let Piece::Enclosure(enclosure) = &root.body[4] else {
+            panic!()
+        };
+        assert_eq!(enclosure.element.as_ref().unwrap().paths[0].path, "/n");
+
+        assert_eq!(
+            head(
+                "<bails:head><link rel=\"stylesheet\" bails:href=\"/a.css\">\
+                 <script type=\"module\" bails:src=\"/a.js\"></script>\
+                 <link rel=\"icon\" bails:href=\"/a.svg\"></bails:head>"
+            ),
+            [
+                "style </a.css>",
+                "script </a.js>",
+                "1:105 <link rel=\"icon\"|{href=</a.svg>}|>"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_path_that_would_leave_the_base_path_is_refused() {
+        for bad in [
+            "",
+            "a.css",
+            "./a.css",
+            "https://example.com/",
+            "//example.com/",
+            "/\\example.com/",
+            "/a b",
+            "/../a",
+            "/a/./b",
+            "/a/%2E%2e",
+            "/a&sol;b",
+        ] {
+            assert!(read(&format!("<a bails:href=\"{bad}\">A</a>")).is_err(), "{bad:?}");
+        }
+        for good in ["/", "/a..b", "/a?next=../b", "/a#./b"] {
+            assert!(read(&format!("<a bails:href=\"{good}\">A</a>")).is_ok(), "{good:?}");
+        }
+        assert_eq!(
+            refused(r#"<a HREF="/b" bails:href="/a">A</a>"#),
+            "<a> writes `HREF` itself and gets it from `bails:href` too: keep one"
+        );
     }
 
     #[test]
@@ -3041,7 +3227,8 @@ mod tests {
         assert_eq!(
             refused("<p bails:enclosur=\"a\"></p>"),
             "unknown attribute `bails:enclosur`: the `bails:` attributes are bails:id, bails:for, bails:enclosure, \
-             bails:keep-whitespace, bails:keep-comments and bails:message-…"
+             bails:href, bails:src, bails:action, bails:formaction, bails:poster, bails:keep-whitespace, \
+             bails:keep-comments and bails:message-…"
         );
     }
 

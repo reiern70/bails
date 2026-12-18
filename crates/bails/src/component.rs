@@ -975,7 +975,12 @@ impl<'a, S> Held<'a, S> {
                     }
                 }
                 Node::Enclosure(inner) => self.collect(inner.body(), holder, at, markup, state),
-                Node::Text(_) | Node::Message(_) | Node::MessageAttribute(_) | Node::LabelFor(_) | Node::Nonce => {}
+                Node::Text(_)
+                | Node::Message(_)
+                | Node::MessageAttribute(_)
+                | Node::PathAttribute(_)
+                | Node::LabelFor(_)
+                | Node::Nonce => {}
             }
         }
     }
@@ -1825,6 +1830,18 @@ impl<'r> RenderContext<'r> {
         crate::app::base::join(self.routes.and_then(Routes::base), asset.url())
     }
 
+    /// The URL of `path`, a path within the application the code writes by hand (#331), as a static file's,
+    /// `/favicon.svg`: with the application's [base path](crate::AppBuilder::base_path) in front, `/shop/favicon.svg`,
+    /// or as it is without one, and outside a page, as in tests of components. A template writes it with `bails:href`
+    /// and the like, a head item with [`HeadItem::in_app`](crate::HeadItem::in_app).
+    ///
+    /// An error of kind [`Internal`](ErrorKind::Internal) when `path` does not start with one `/`, has a `.` or `..`
+    /// segment, or holds a space, a control character or a backslash.
+    pub fn url_of_path(&self, path: &str) -> Result<String> {
+        crate::app::base::join_path(self.routes.and_then(Routes::base), path)
+            .map_err(|problem| Error::new(ErrorKind::Internal, problem))
+    }
+
     /// The URL of the application's [home page](crate::AppBuilder::home) (#184), as the URL listeners map it (#181),
     /// for a link a component writes, as a site's logo is: `None` when the application has none, or outside a page, as
     /// in tests of components. An error when a URL listener fails.
@@ -2116,6 +2133,12 @@ impl<'r> RenderContext<'r> {
                 HeadPart::Script(url) => {
                     self.head.script(*url);
                 }
+                HeadPart::StylePath(path) => {
+                    self.head.add(HeadItem::style(*path).in_app());
+                }
+                HeadPart::ScriptPath(path) => {
+                    self.head.add(HeadItem::script(*path).in_app());
+                }
                 HeadPart::StyleAsset(asset) => {
                     let url = asset.in_form(self.style(), self.locale()).url();
                     self.head.style(url);
@@ -2141,6 +2164,9 @@ impl<'r> RenderContext<'r> {
                             }
                             Node::MessageAttribute(attribute) => {
                                 out.attribute(attribute.name(), &self.attribute_text(attribute)?);
+                            }
+                            Node::PathAttribute(attribute) => {
+                                out.attribute(attribute.name(), &self.url_of_path(attribute.path())?);
                             }
                             Node::Child(child) => {
                                 return Err(Error::new(
@@ -2216,6 +2242,10 @@ impl<'r> RenderContext<'r> {
                 Node::MessageAttribute(attribute) => {
                     let text = self.attribute_text(attribute)?;
                     self.out.attribute(attribute.name(), &text);
+                }
+                Node::PathAttribute(attribute) => {
+                    let url = self.url_of_path(attribute.path())?;
+                    self.out.attribute(attribute.name(), &url);
                 }
                 Node::Enclosure(enclosure) => {
                     self.render_enclosure(enclosure, markup, children, state, None)?;
@@ -2428,6 +2458,11 @@ impl<'r> RenderContext<'r> {
             .iter()
             .map(|attribute| self.attribute_text(attribute).map(|text| (attribute.name(), text)))
             .collect::<Result<Vec<_>>>()?;
+        let paths = element
+            .paths()
+            .iter()
+            .map(|attribute| self.url_of_path(attribute.path()).map(|url| (attribute.name(), url)))
+            .collect::<Result<Vec<_>>>()?;
         self.out.push_raw("<");
         self.out.push_raw(element.name());
         let mut has_id = false;
@@ -2443,6 +2478,9 @@ impl<'r> RenderContext<'r> {
                 self.out.push_raw(value);
                 self.out.push_raw("\"");
             }
+        }
+        for (name, url) in paths {
+            self.out.attribute(name, &url);
         }
         for (name, text) in texts {
             self.out.attribute(name, &text);
@@ -2700,8 +2738,9 @@ impl<'r> RenderContext<'r> {
                 .collect()
         };
         // Room for the texts (#242), the changes, the `id` and `bails:path` too, so adding them never grows it (#141).
-        let mut attributes: Vec<(Cow<'static, str>, Option<Cow<'static, str>>)> =
-            Vec::with_capacity(element.attributes().len() + element.messages().len() + changes.len() + 2);
+        let mut attributes: Vec<(Cow<'static, str>, Option<Cow<'static, str>>)> = Vec::with_capacity(
+            element.attributes().len() + element.paths().len() + element.messages().len() + changes.len() + 2,
+        );
         attributes.extend(
             element
                 .attributes()
@@ -2709,6 +2748,14 @@ impl<'r> RenderContext<'r> {
                 .filter(|attribute| self.mode == Mode::Development || !is_bails(attribute.name()))
                 .map(|attribute| (Cow::Borrowed(attribute.name()), attribute.value().map(Cow::Borrowed))),
         );
+        for attribute in element.paths() {
+            match self.url_of_path(attribute.path()) {
+                Ok(url) => attributes.push((Cow::Borrowed(attribute.name()), Some(Cow::Owned(escape_owned(url))))),
+                Err(error) => {
+                    self.refused.get_or_insert(error);
+                }
+            }
+        }
         // The texts of its `bails:message-…`s, the component's (#242), as attributes the template wrote; that of its
         // `value`, a caption, kept to check the code left it one.
         let mut caption = None;
