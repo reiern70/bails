@@ -8,7 +8,7 @@ use std::fmt;
 pub struct Style(Box<str>);
 
 /// The variation of a component, `compact`: it renders the form of its template named in it,
-/// `card.variation-compact.html` (#245).
+/// `card.variation-compact.html` (#245), and so do the components inside it (#452).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Variation(Box<str>);
 

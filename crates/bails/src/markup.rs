@@ -493,25 +493,21 @@ impl Markup {
         style: Option<&crate::Style>,
         language: &crate::Language,
     ) -> &'static Markup {
-        self.pick(variation, || Choice {
+        self.pick(|| Choice {
+            variation: variation.cloned(),
             style: style.cloned(),
             tag: Some(language.form_tag()),
         })
     }
 
-    /// The root of the same template or fragment in `variation` and the `choice` asked for only when it has forms.
-    pub(crate) fn pick(
-        &'static self,
-        variation: Option<&crate::Variation>,
-        choice: impl FnOnce() -> Choice,
-    ) -> &'static Markup {
+    /// The root of the same template or fragment in the `choice` asked for only when it has forms.
+    pub(crate) fn pick(&'static self, choice: impl FnOnce() -> Choice) -> &'static Markup {
         match self.template.and_then(TemplateInfo::forms_and_root) {
             Some((forms, k)) if self.element.is_none() => {
                 let choice = choice();
+                let variation = choice.variation.as_ref().map(crate::Variation::name);
                 let style = choice.style.as_ref().map(crate::Style::name);
-                forms
-                    .root(k, variation.map(crate::Variation::name), style, choice.tag.as_deref())
-                    .unwrap_or(self)
+                forms.root(k, variation, style, choice.tag.as_deref()).unwrap_or(self)
             }
             _ => self,
         }
@@ -970,9 +966,11 @@ impl Attribute {
     }
 }
 
-/// The style and the language a page's forms are chosen in (#245).
+/// The variation, the style and the language a page's forms are chosen in (#245).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Choice {
+    /// The variation of the component around (#452).
+    pub(crate) variation: Option<crate::Variation>,
     /// The style.
     pub(crate) style: Option<crate::Style>,
     /// The tag of the language, [`crate::Language::form_tag`].
@@ -984,23 +982,46 @@ thread_local! {
     static CHOSEN: std::cell::RefCell<Option<Choice>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Has the templates' structs give their forms in `locale` and `style` on this thread until the guard drops (#245).
+/// Has the templates' structs give their forms in `locale` and `style`, in no variation, on this thread until the guard
+/// drops (#245).
 pub(crate) fn choosing(locale: &crate::Language, style: Option<&crate::Style>) -> Chosen {
-    let choice = Choice {
+    choose(Choice {
+        variation: None,
         style: style.cloned(),
         tag: Some(locale.form_tag()),
-    };
+    })
+}
+
+/// Has the templates' structs give their forms in `choice` on this thread until the guard drops.
+fn choose(choice: Choice) -> Chosen {
     let before = CHOSEN.with(|chosen| chosen.replace(Some(choice)));
     Chosen { before }
 }
 
-/// Has the templates' structs give their forms in `language`, in the style chosen around, on this thread until the guard
-/// drops: for a component in a language of its own (#954).
+/// Has the templates' structs give their forms in `language`, in the variation and the style chosen around, on this
+/// thread until the guard drops: for a component in a language of its own (#954).
 pub(crate) fn speaking(language: &crate::Language) -> Chosen {
-    choosing(language, choice().style.as_ref())
+    choose(Choice {
+        tag: Some(language.form_tag()),
+        ..choice()
+    })
 }
 
-/// The guard of [`choosing`], which puts back the choice made before.
+/// Has the templates' structs give their forms in `variation`, in the style and the language chosen around, on this
+/// thread until the guard drops: for a component in a variation and those inside it (#452).
+pub(crate) fn varying(variation: &crate::Variation) -> Chosen {
+    choose(Choice {
+        variation: Some(variation.clone()),
+        ..choice()
+    })
+}
+
+/// The variation of the component being rendered, or asked for its children, on the thread (#452).
+pub(crate) fn variation() -> Option<crate::Variation> {
+    CHOSEN.with(|chosen| chosen.borrow().as_ref().and_then(|choice| choice.variation.clone()))
+}
+
+/// The guard of [`choosing`], [`speaking`] and [`varying`], which puts back the choice made before.
 pub(crate) struct Chosen {
     before: Option<Choice>,
 }
@@ -1019,6 +1040,7 @@ fn choice() -> Choice {
         .ok()
         .flatten()
         .unwrap_or_else(|| Choice {
+            variation: None,
             style: crate::current::style(),
             tag: crate::current::locale().map(|locale| locale.form_tag()),
         })
@@ -1029,12 +1051,7 @@ fn chosen(root: &'static Markup) -> &'static Markup {
     if root.template.and_then(TemplateInfo::forms_and_root).is_none() {
         return root;
     }
-    root.pick(None, choice)
-}
-
-/// The root of `root`'s template in `variation`, in the choice of the render or the request (#245).
-pub(crate) fn varied(root: &'static Markup, variation: &crate::Variation) -> &'static Markup {
-    root.pick(Some(variation), choice)
+    root.pick(choice)
 }
 
 /// What the code the `#[template]` macro writes uses: not an interface of Bails.

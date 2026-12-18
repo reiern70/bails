@@ -632,37 +632,57 @@ impl<S, D, C: Component<S>> Submitter<Loaded<S, D>> for InState<C> {
 }
 
 /// A child, held as a component of its own, so [`InState`] can wrap it, or so that it and those inside it are in the
-/// language of a component around it (#954).
+/// language (#954) or the variation (#452) of a component around it.
 pub(crate) struct Held<'a, S> {
     child: Child<'a, S>,
-    language: Option<Language>,
+    around: Option<Around>,
+}
+
+/// What a component gives those inside it, which their templates' forms are chosen in.
+#[derive(Clone)]
+enum Around {
+    Language(Language),
+    Variation(crate::Variation),
 }
 
 impl<'a, S> Held<'a, S> {
     fn new(child: Child<'a, S>) -> Self {
-        Self { child, language: None }
+        Self { child, around: None }
     }
 
     /// `child`, whose templates and those of the components inside it are in their forms in `language` (#954), however
     /// the walk that asked for it goes on from it.
     pub(crate) fn speaking(child: Child<'a, S>, language: Language) -> Child<'a, S> {
+        Self::within(child, Around::Language(language))
+    }
+
+    /// `child`, whose templates and those of the components inside it are in their forms in `variation` (#452), as
+    /// [`speaking`](Self::speaking) has them in a language.
+    pub(crate) fn varying(child: Child<'a, S>, variation: crate::Variation) -> Child<'a, S> {
+        Self::within(child, Around::Variation(variation))
+    }
+
+    fn within(child: Child<'a, S>, around: Around) -> Child<'a, S> {
         let markup = child.markup();
         let held = Self {
             child,
-            language: Some(language),
+            around: Some(around),
         };
         Child::owned(Box::new(held), markup)
     }
 
-    /// Has the templates give their forms in its language while the guard lives.
-    fn speak(&self) -> Option<crate::markup::Chosen> {
-        self.language.as_ref().map(crate::markup::speaking)
+    /// Has the templates give their forms in its language or variation while the guard lives.
+    fn choose(&self) -> Option<crate::markup::Chosen> {
+        self.around.as_ref().map(|around| match around {
+            Around::Language(language) => crate::markup::speaking(language),
+            Around::Variation(variation) => crate::markup::varying(variation),
+        })
     }
 }
 
 impl<S> Component<S> for Held<'_, S> {
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
-        let _chosen = self.speak();
+        let _chosen = self.choose();
         self.child.component().render(markup, state, cx)
     }
 
@@ -719,10 +739,10 @@ impl<S> Component<S> for Held<'_, S> {
     }
 
     fn child<'a>(&'a self, markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {
-        let _chosen = self.speak();
+        let _chosen = self.choose();
         let child = self.child.component().child(markup, state, id)?;
-        Some(match &self.language {
-            Some(language) => Held::speaking(child, language.clone()),
+        Some(match &self.around {
+            Some(around) => Held::within(child, around.clone()),
             None => child,
         })
     }
@@ -733,7 +753,7 @@ impl<S> Component<S> for Held<'_, S> {
         state: &S,
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
-        let _chosen = self.speak();
+        let _chosen = self.choose();
         self.child.component().for_each_child(markup, state, visit)
     }
 
