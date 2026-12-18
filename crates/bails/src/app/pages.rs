@@ -1427,8 +1427,8 @@ fn changed(
 }
 
 /// Runs the presence hooks of the components an event removed from the page, added to it or brought back to it (#766):
-/// `before` the paths of the components of the `stored` version, `page` the page after the event. The paths it held
-/// so far go into `seen`; what the hooks call is returned. The tree of the stored version is built again, with its
+/// `before` the paths of the components of the `stored` version, `page` the page after the event. The paths that
+/// left go into `seen`; what the hooks call is returned. The tree of the stored version is built again, with its
 /// data loaded again, only when a component left.
 ///
 /// When a widget hears the presence of its rows (#782), the page's data is loaded again first, so the rows are those
@@ -1471,6 +1471,8 @@ async fn presences<P: DataPage>(
     }
     changed.add(root.as_ref(), page, &mut seen.paths, exchange.ajax, &mut calls)?;
     rows_changed.add(root.as_ref(), page, &mut seen.paths, exchange.ajax, &mut calls)?;
+    changed.leave(&mut seen.paths);
+    rows_changed.leave(&mut seen.paths);
     seen.rows = rows;
     crate::configure::forget();
     Ok((calls, fresh))
