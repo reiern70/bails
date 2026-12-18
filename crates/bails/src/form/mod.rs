@@ -234,6 +234,7 @@
 //! | `not-an-email` | | Name must be an email address, such as `name@example.com`. |
 //! | `not-a-url` | `$schemes` | Name must be a web address, such as `https://example.com`. |
 //! | `not-equal` | `$other` | Repeat must be the same as Email. |
+//! | `not-the-same` | | Repeat must match the field it repeats. |
 //! | `file-too-large` | `$file`, `$size` | Photo takes files of at most 2 MB: beach.png is larger. |
 //! | `files-too-large` | `$size` | Attachments takes at most 20 MB of files together. |
 //! | `too-many-files` | `$count` | Attachments takes at most 5 files. |

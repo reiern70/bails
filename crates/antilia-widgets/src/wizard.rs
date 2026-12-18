@@ -556,13 +556,8 @@ impl<S, C: Children<S>> Wizard<S, C> {
             .iter()
             .filter(|(step, _)| steps.contains(&step.as_ref()))
             .filter_map(|(step, validator)| {
-                validator.validate(state).err().map(|error| match error.path() {
-                    Some(path) => {
-                        let path = format!("{BODY}{sep}{step}{sep}{path}", sep = ComponentPath::SEPARATOR);
-                        error.at(path)
-                    }
-                    None => error,
-                })
+                let error = validator.validate(state).err()?;
+                Some(error.within(&format!("{BODY}{}{step}", ComponentPath::SEPARATOR)))
             })
             .collect()
     }

@@ -27,4 +27,5 @@ no-match = «{ $label }» no tiene la forma esperada.
 not-an-email = «{ $label }» debe ser una dirección de correo electrónico, como name@example.com.
 not-a-url = «{ $label }» debe ser una dirección web, como https://example.com.
 not-equal = «{ $label }» debe coincidir con «{ $other }».
+not-the-same = «{ $label }» debe coincidir con el campo que repite.
 input-not-kept = El formulario contenía demasiado para conservar «{ $label }»: vuelva a escribir este campo.

@@ -21,4 +21,5 @@ no-match = „{ $label }“ hat nicht die erwartete Form.
 not-an-email = „{ $label }“ muss eine E-Mail-Adresse sein, etwa name@example.com.
 not-a-url = „{ $label }“ muss eine Webadresse sein, etwa https://example.com.
 not-equal = „{ $label }“ muss mit „{ $other }“ übereinstimmen.
+not-the-same = „{ $label }“ muss mit dem Feld übereinstimmen, das es wiederholt.
 input-not-kept = Das Formular enthielt zu viel, um „{ $label }“ zu behalten: Füllen Sie dieses Feld erneut aus.
