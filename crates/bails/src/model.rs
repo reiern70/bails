@@ -198,6 +198,119 @@ where
     }
 }
 
+impl<S: ?Sized, T: ?Sized, G: Clone, M: Clone> Clone for FnLens<S, T, G, M> {
+    fn clone(&self) -> Self {
+        Self {
+            get: self.get.clone(),
+            get_mut: self.get_mut.clone(),
+            _types: PhantomData,
+        }
+    }
+}
+
+/// The kind of [`Binding`] every [`Lens`] is: a place in the state.
+#[derive(Debug)]
+pub enum Place {}
+
+/// The kind of [`Binding`] whose value is computed, as [`binding`]'s.
+#[derive(Debug)]
+pub enum Computed {}
+
+/// What a form field reads and writes in the state `S`: a place, through any [`Lens`], or a value computed by a pair
+/// of functions, with [`binding`] (#69).
+///
+/// `K` is its kind, [`Place`] or [`Computed`], which the compiler infers where a field is used.
+pub trait Binding<S: ?Sized, K = Place>: Send + Sync {
+    /// The type of the value.
+    type Value;
+
+    /// Gives the value to `read`, and what it returns; `None` when the value is not there.
+    fn read<R>(&self, state: &S, read: impl FnOnce(&Self::Value) -> R) -> Option<R>;
+
+    /// Writes `value` into the state; `false` when there is nowhere to write it, and nothing changed.
+    fn write(&self, state: &mut S, value: Self::Value) -> bool;
+}
+
+impl<S: ?Sized, L> Binding<S, Place> for L
+where
+    L: Lens<S>,
+    L::Target: Sized,
+{
+    type Value = L::Target;
+
+    fn read<R>(&self, state: &S, read: impl FnOnce(&L::Target) -> R) -> Option<R> {
+        self.get(state).map(read)
+    }
+
+    fn write(&self, state: &mut S, value: L::Target) -> bool {
+        self.set(state, value)
+    }
+}
+
+/// A pair of functions, as a [`Binding`]; made by [`binding`].
+pub struct FnBinding<S: ?Sized, T, G, W> {
+    getter: G,
+    setter: W,
+    _types: PhantomData<fn(&S) -> T>,
+}
+
+impl<S: ?Sized, T, G: Clone, W: Clone> Clone for FnBinding<S, T, G, W> {
+    fn clone(&self) -> Self {
+        Self {
+            getter: self.getter.clone(),
+            setter: self.setter.clone(),
+            _types: PhantomData,
+        }
+    }
+}
+
+/// Binds a form field to a value that `getter` computes from the state and `setter` writes into it, as Wicket's
+/// `LambdaModel.of` (#69): an amount kept in cents and edited in dollars. A page with loaded data wraps it in
+/// [`InState`](crate::InState).
+///
+/// The setter runs whenever the form takes the field's input, also when the value is the one it had.
+///
+/// ```
+/// # use bails::{TextField, binding};
+/// # struct Order { cents: i64 }
+/// let amount = TextField::new(binding(
+///     |order: &Order| order.cents as f64 / 100.0,
+///     |order: &mut Order, dollars: f64| order.cents = (dollars * 100.0).round() as i64,
+/// ));
+/// # fn of<C: bails::Component<Order>>(_: C) {}
+/// # of(amount);
+/// ```
+pub fn binding<S, T, G, W>(getter: G, setter: W) -> FnBinding<S, T, G, W>
+where
+    S: ?Sized,
+    G: Fn(&S) -> T + Send + Sync,
+    W: Fn(&mut S, T) + Send + Sync,
+{
+    FnBinding {
+        getter,
+        setter,
+        _types: PhantomData,
+    }
+}
+
+impl<S, T, G, W> Binding<S, Computed> for FnBinding<S, T, G, W>
+where
+    S: ?Sized,
+    G: Fn(&S) -> T + Send + Sync,
+    W: Fn(&mut S, T) + Send + Sync,
+{
+    type Value = T;
+
+    fn read<R>(&self, state: &S, read: impl FnOnce(&T) -> R) -> Option<R> {
+        Some(read(&(self.getter)(state)))
+    }
+
+    fn write(&self, state: &mut S, value: T) -> bool {
+        (self.setter)(state, value);
+        true
+    }
+}
+
 /// An item of a list in the state that has a key of its own, such as a database id: the key of its row in a
 /// [`ListView`](crate::ListView), and how a lens finds it again, `lens!(Order => lines[key])`, when items come and go.
 ///

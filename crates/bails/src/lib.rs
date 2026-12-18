@@ -230,7 +230,7 @@ pub use headers::SecurityHeaders;
 pub use html::{HtmlWriter, TrustedHtml};
 pub use lazy::{LazyPanel, Spinner};
 pub use listener::{AjaxAnswerContext, AjaxAttributesContext, AjaxRequestListener};
-pub use model::{Constant, FnLens, Keyed, Lens, Model, keys};
+pub use model::{Binding, Computed, Constant, FnBinding, FnLens, Keyed, Lens, Model, Place, binding, keys};
 pub use multipart::{Files, Multipart, MultipartLimits};
 pub use page::{DataPage, InState, Loaded, Page, PageContext};
 pub use path::{ComponentPath, PathError};
