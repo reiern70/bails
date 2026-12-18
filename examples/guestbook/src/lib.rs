@@ -28,7 +28,7 @@
 mod store;
 
 use antilia_widgets::WidgetTextsExt;
-use bails::form::Length;
+use bails::form::{FormTextsExt, Length};
 use bails::{
     Answer, App, AppBuilder, Args, Button, Component, ComponentExt, Container, DataPage, Error, ErrorKind,
     EventContext, FeedbackPanel, Form, InState, Label, Language, Link, ListView, Loaded, Mode, PageContext, Resource,
@@ -255,6 +255,7 @@ pub fn texts() -> Texts {
         .add_template("guestbook", "de", include_str!("../texts/de/guestbook.ftl"))
         // The widgets' texts: the labels of the themes and the looks of the bar on top of the page (#222), and those
         // of the widgets, whose templates every application that links them checks.
+        .form_texts(&["en", "es", "fr", "de"])
         .widget_texts(&["en", "es", "fr", "de"])
         .default_language("en")
         .build()

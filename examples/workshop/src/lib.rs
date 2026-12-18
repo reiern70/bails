@@ -41,7 +41,7 @@ use bails::ajax::{AjaxAttributes, Timer};
 use bails::asset::{Asset, Bundle};
 use bails::client_info::ClientInfo;
 use bails::component::{child_of, for_each_child_of};
-use bails::form::{ChoiceRenderer, FeedbackPanel, Length};
+use bails::form::{ChoiceRenderer, FeedbackPanel, FormTextsExt, Length};
 use bails::head::{HeadContext, HeadItem, HeadItems};
 use bails::{
     App, AppBuilder, Args, Button, CheckBoxMultipleChoice, Child, Children, Component, ComponentExt, Container,
@@ -454,6 +454,7 @@ pub fn app(mode: Mode) -> App {
 /// When they do not read: a mistake of the example, which its tests find.
 pub fn texts() -> Texts {
     Texts::builder()
+        .form_texts(&["en", "es", "fr", "de"])
         .add("en", include_str!("../texts/en.ftl"))
         .add("es", include_str!("../texts/es.ftl"))
         .add("fr", include_str!("../texts/fr.ftl"))

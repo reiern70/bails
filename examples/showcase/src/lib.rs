@@ -69,7 +69,7 @@ use std::path::Path;
 use antilia_widgets::rich_text::RichTextFilesExt;
 use antilia_widgets::upload::UploadsExt;
 use antilia_widgets::{SplitState, WidgetTextsExt, WidgetsExt};
-use bails::form::FileTextsExt;
+use bails::form::FormTextsExt;
 use bails::table::TableTextsExt;
 use bails::{App, AppBuilder, Mode, Texts};
 use frameworks::FrameworksExt;
@@ -141,7 +141,7 @@ pub fn app_with_products(mode: Mode, products: Products) -> App {
 /// The texts in English, German, Spanish and French.
 pub fn texts() -> Texts {
     Texts::builder()
-        .file_texts(&LANGUAGES)
+        .form_texts(&LANGUAGES)
         .add("en", include_str!("../texts/en.ftl"))
         .add("de", include_str!("../texts/de.ftl"))
         .add("es", include_str!("../texts/es.ftl"))

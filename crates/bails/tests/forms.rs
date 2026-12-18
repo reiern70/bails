@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
-use bails::form::{FeedbackPanel, Field, FormPart, Length, Range, ValidationError};
+use bails::form::{FeedbackPanel, Field, FormPart, FormTextsExt, Length, Range, ValidationError};
 use bails::{
     App, BoxFuture, Button, CheckBox, Component, ComponentExt, Constant, Container, DataPage, DropDownChoice, Form,
     InState, Label, Link, ListView, Loaded, Markup, Mode, Page, PageContext, RenderContext, Result, TextArea,
@@ -416,6 +416,46 @@ async fn messages_and_labels_are_texts_in_the_pages_language_with_english_defaul
             "Hay que tener 18 años o más, no 17.",
             "Falta terms.",
             "bio must be at most 50 characters long.",
+        ],
+    );
+}
+
+#[tokio::test]
+async fn bails_messages_are_in_the_pages_language_under_the_applications_own() {
+    let texts = Texts::builder()
+        .form_texts(&["en", "es"])
+        .add_template("account", "en", "form-name-label = Name")
+        .add_template(
+            "account",
+            "es",
+            "form-name-label = Nombre\nform-age-too-small = Hay que tener { $min } años o más.",
+        )
+        .default_language("en")
+        .build()
+        .unwrap();
+    let app = App::builder()
+        .mount::<AccountPage>("/account")
+        .mode(Mode::Development)
+        .texts(texts)
+        .build();
+    let mut tester = Tester::new(app);
+    tester.set_header(ACCEPT_LANGUAGE, "es-PA");
+    tester.start::<AccountPage>(()).await;
+
+    tester
+        .form("form")
+        .fill("age", "17")
+        .fill("bio", &"x".repeat(51))
+        .submit_with("save")
+        .await;
+
+    tester.assert_feedback(
+        "messages",
+        &[
+            "Falta «Nombre».",
+            "Hay que tener 18 años o más.",
+            "Falta «terms».",
+            "«bio» debe tener como máximo 50 caracteres.",
         ],
     );
 }

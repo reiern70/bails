@@ -30,7 +30,7 @@ use antilia_widgets::WidgetTextsExt;
 
 use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
-use bails::form::{FileTextsExt, FileType, FilesField, UploadedFile};
+use bails::form::{FileType, FilesField, FormTextsExt, UploadedFile};
 use bails::{
     App, AppBuilder, Args, Button, Child, Children, Component, ComponentExt, Container, EventContext, FeedbackPanel,
     FileField, Form, Head, Label, ListView, Markup, Mode, Page, PageContext, RenderContext, Result, TextField, Texts,
@@ -338,11 +338,11 @@ impl<C: Children<Claims>> Component<Claims> for Body<C> {
     }
 }
 
-/// The texts of the application and its page, the file fields' messages, and the bar's on top of the page and the
+/// The texts of the application and its page, the form messages, and the bar's on top of the page and the
 /// widgets' it shows, in English, Spanish, French and German.
 pub fn texts() -> Texts {
     Texts::builder()
-        .file_texts(&["en", "es", "fr", "de"])
+        .form_texts(&["en", "es", "fr", "de"])
         .site_bar_texts(&["en", "es", "fr", "de"])
         .widget_texts(&["en", "es", "fr", "de"])
         .add("en", include_str!("../texts/en.ftl"))

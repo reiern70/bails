@@ -248,9 +248,11 @@
 //! request's locale.
 //!
 //! An integer too large or too small for its type gives `too-large` or `too-small` with the type's bounds. The
-//! application's own validators name their own keys, or give a text as it is ([`ValidationError::text`]). The file
-//! fields' messages are written in German, Spanish and French too, which an application adds to its texts with
-//! [`FileTextsExt::file_texts`].
+//! application's own validators name their own keys, or give a text as it is ([`ValidationError::text`]).
+//!
+//! All of them are written in English, German, Spanish and French ([`form_text_languages`]), which an application adds
+//! under its own texts with [`FormTextsExt::form_texts`]: its own keys win, and [`Texts::check`](crate::Texts::check)
+//! names those it lacks in any other language. [`FileTextsExt::file_texts`] adds the file fields' alone.
 //!
 //! # Input size
 //!
@@ -306,7 +308,9 @@ pub use files::{FilePart, FileParts, FileSink};
 pub use uploaded::UploadedFile;
 #[cfg(feature = "regex")]
 pub use validate::Pattern;
-pub use validate::{Email, Equal, EqualValue, Length, Range, Url, ValidationError, Validator};
+pub use validate::{
+    Email, Equal, EqualValue, FormTextsExt, Length, Range, Url, ValidationError, Validator, form_text_languages,
+};
 
 pub(crate) use file_fields::GRANT_SEPARATOR;
 pub(crate) use process::{submit, update_field, validate};

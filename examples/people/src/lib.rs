@@ -22,6 +22,7 @@ use std::sync::LazyLock;
 use antilia_widgets::table::{self, AntiliaTable, Column, Footer, Reading, Selection, TableData, TableState};
 use antilia_widgets::{WidgetTextsExt, WidgetsExt, fields};
 use bails::data::{DataProvider, Query, Sort, SortOrder};
+use bails::form::FormTextsExt;
 use bails::table::TableTextsExt;
 use bails::{
     Answer, App, AppBuilder, Args, Button, Component, ComponentExt, DataPage, Download, EventContext, Form, InState,
@@ -359,6 +360,7 @@ pub fn texts() -> Texts {
         .add_template("table", "es", include_str!("../texts/es/table.ftl"))
         .add_template("table", "fr", include_str!("../texts/fr/table.ftl"))
         .add_template("table", "de", include_str!("../texts/de/table.ftl"))
+        .form_texts(&["en", "es", "fr", "de"])
         .widget_texts(&["en", "es", "fr", "de"])
         .table_texts(&["en", "es", "fr", "de"])
         .default_language("en")

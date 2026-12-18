@@ -6,45 +6,85 @@ use std::sync::LazyLock;
 
 use crate::model::Lens;
 use crate::text::Scope;
-use crate::{Arg, Args, ComponentPath, Language, Result, Texts};
+use crate::{Arg, Args, ComponentPath, Language, Result, Texts, TextsBuilder};
 
-/// The default messages of the built-in validators and converters, and of the file fields (#177), in English, as
-/// Fluent: what a field shows when the application's texts have no text of the key.
-pub(crate) const DEFAULT_MESSAGES: &str = concat!(
-    "\
-required = { $label } is required.
-not-a-number = { $label } must be a number.
-not-an-integer = { $label } must be a whole number.
-not-a-date = { $label } must be a date, such as 2026-12-31.
-not-a-time = { $label } must be a time, such as 14:30.
-not-a-date-time = { $label } must be a date and a time, such as 2026-12-31T14:30.
-not-a-uuid = { $label } must be a UUID, such as 67e55044-10b1-426f-9247-bb680e5fe0c8.
-not-json = { $label } must be JSON, which it stops being at line { $line }, column { $column }.
-not-a-choice = { $label } must be one of the choices.
-too-short = { $label } must be at least { $min } { $min ->
-    [one] character
-   *[other] characters
-} long.
-too-long = { $label } must be at most { $max } { $max ->
-    [one] character
-   *[other] characters
-} long.
-length-out-of-range = { $label } must be between { $min } and { $max } characters long.
-too-small = { $label } must be at least { $min }.
-too-large = { $label } must be at most { $max }.
-out-of-range = { $label } must be between { $min } and { $max }.
-no-match = { $label } is not in the expected form.
-not-an-email = { $label } must be an email address, such as name@example.com.
-not-a-url = { $label } must be a web address, such as https://example.com.
-not-equal = { $label } must be the same as { $other }.
-input-not-kept = { $label } could not be kept, as the form held too much: type it again.
-",
-    include_str!("../../texts/files/en.ftl")
-);
+/// The messages of the built-in validators and converters, then those of the file fields (#177), in each language they
+/// are written in (#258).
+const TEXTS: &[(&str, [&str; 2])] = &[
+    (
+        "en",
+        [
+            include_str!("../../texts/form/en.ftl"),
+            include_str!("../../texts/files/en.ftl"),
+        ],
+    ),
+    (
+        "de",
+        [
+            include_str!("../../texts/form/de.ftl"),
+            include_str!("../../texts/files/de.ftl"),
+        ],
+    ),
+    (
+        "es",
+        [
+            include_str!("../../texts/form/es.ftl"),
+            include_str!("../../texts/files/es.ftl"),
+        ],
+    ),
+    (
+        "fr",
+        [
+            include_str!("../../texts/form/fr.ftl"),
+            include_str!("../../texts/files/fr.ftl"),
+        ],
+    ),
+];
 
+/// The languages the form messages are written in: `en`, `de`, `es` and `fr`.
+pub fn form_text_languages() -> impl Iterator<Item = &'static str> {
+    TEXTS.iter().map(|(language, _)| *language)
+}
+
+/// Adds Bails' form messages, those of the built-in validators and converters and of the file fields, to an
+/// application's texts.
+///
+/// ```
+/// use bails::form::FormTextsExt;
+///
+/// let texts = bails::Texts::builder()
+///     .add("en", "title = Orders")
+///     .add("es", "title = Pedidos\nrequired = Escriba { $label }.")
+///     .form_texts(&["en", "es"])
+///     .default_language("en")
+///     .build()
+///     .unwrap();
+/// texts.check().unwrap();
+/// ```
+pub trait FormTextsExt {
+    /// Adds the form messages in each of `languages` that they are written in ([`form_text_languages`]), as
+    /// `["en", "es"]`, under the application's texts in that language: a key the application writes itself wins. It
+    /// writes them all in its other languages, which [`Texts::check`] finds lacking.
+    fn form_texts(self, languages: &[&str]) -> Self;
+}
+
+impl FormTextsExt for TextsBuilder {
+    fn form_texts(mut self, languages: &[&str]) -> Self {
+        for (language, sources) in TEXTS {
+            if languages.contains(language) {
+                for ftl in sources {
+                    self = self.add_built_in(language, ftl);
+                }
+            }
+        }
+        self
+    }
+}
+
+/// The default messages, in English: what a field shows when the application's texts have no text of the key.
 static DEFAULTS: LazyLock<Texts> = LazyLock::new(|| {
     Texts::builder()
-        .add("en", DEFAULT_MESSAGES)
+        .form_texts(&["en"])
         .build()
         .expect("the default messages are valid Fluent")
 });
@@ -777,6 +817,126 @@ mod tests {
         assert_eq!(ValidationError::text("No.").key(), None);
     }
 
+    /// The keys of the form messages in `language`, in order.
+    fn keys(language: &str) -> Vec<&'static str> {
+        let (_, sources) = TEXTS.iter().find(|(known, _)| *known == language).unwrap();
+        sources
+            .iter()
+            .flat_map(|ftl| ftl.lines())
+            .filter_map(|line| line.split_once(" = ").map(|(key, _)| key))
+            .collect()
+    }
+
+    /// The text `key` of `texts` with `args`, in `language`.
+    fn text(texts: &Texts, language: &str, key: &str, args: &Args) -> String {
+        let language = Language::parse(language).unwrap();
+        texts
+            .try_find(
+                &language,
+                &language,
+                &Scope::default(),
+                &ComponentPath::root(),
+                key,
+                Some(args),
+            )
+            .unwrap()
+            .unwrap_or_else(|| panic!("{language}: {key}"))
+    }
+
+    #[test]
+    fn the_form_messages_are_the_same_in_each_language_and_take_the_same_arguments() {
+        let languages: Vec<&str> = form_text_languages().collect();
+        assert_eq!(languages, ["en", "de", "es", "fr"]);
+        let texts = Texts::builder()
+            .form_texts(&languages)
+            .default_language("en")
+            .build()
+            .unwrap();
+        texts.check().unwrap();
+        // Bounds of 1 and 2 so that both plural forms are written.
+        for bound in [1, 2] {
+            for language in &languages {
+                assert_eq!(keys(language), keys("en"), "{language}");
+                for key in keys("en") {
+                    let args = Args::new().with("label", "X1").with("input", "y");
+                    let args = match key {
+                        "too-short" | "too-small" => args.with("min", bound),
+                        "too-long" | "too-large" => args.with("max", bound),
+                        "length-out-of-range" | "out-of-range" => args.with("min", bound).with("max", 9),
+                        "not-json" => args.with("line", "2").with("column", "8"),
+                        "not-equal" => args.with("other", "Email"),
+                        "file-too-large" => args.with("file", "a.png").with("size", "2 MB"),
+                        "files-too-large" => args.with("size", "2 MB"),
+                        "too-many-files" => args.with("count", bound),
+                        "file-wrong-type" => args.with("file", "a.png"),
+                        _ => args,
+                    };
+                    assert!(text(&texts, language, key, &args).contains("X1"), "{language}: {key}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_form_messages_are_worded_in_each_language() {
+        let languages: Vec<&str> = form_text_languages().collect();
+        let texts = Texts::builder()
+            .form_texts(&languages)
+            .default_language("en")
+            .build()
+            .unwrap();
+        let args = Args::new().with("label", "Nota").with("max", 1);
+        for (language, required, too_long) in [
+            ("en", "Nota is required.", "Nota must be at most 1 character long."),
+            (
+                "de",
+                "„Nota“ ist ein Pflichtfeld.",
+                "„Nota“ darf höchstens 1 Zeichen lang sein.",
+            ),
+            ("es", "Falta «Nota».", "«Nota» debe tener como máximo 1 carácter."),
+            (
+                "fr",
+                "«\u{a0}Nota\u{a0}» est obligatoire.",
+                "«\u{a0}Nota\u{a0}» doit comporter au plus 1 caractère.",
+            ),
+        ] {
+            assert_eq!(text(&texts, language, "required", &args), required);
+            assert_eq!(text(&texts, language, "too-long", &args), too_long);
+        }
+    }
+
+    #[test]
+    fn the_application_s_own_message_wins_over_the_built_in_one_before_or_after_it() {
+        let args = Args::new().with("label", "Nota");
+        let own = "required = Escriba { $label }.";
+        for texts in [
+            Texts::builder().add("es", own).form_texts(&["es"]),
+            Texts::builder().form_texts(&["es"]).add("es", own),
+        ] {
+            let texts = texts.build().unwrap();
+            assert_eq!(text(&texts, "es", "required", &args), "Escriba Nota.");
+            assert_eq!(text(&texts, "es", "not-a-number", &args), "«Nota» debe ser un número.");
+        }
+    }
+
+    #[test]
+    fn the_check_names_the_form_messages_a_language_bails_lacks_has_not() {
+        let texts = Texts::builder()
+            .add("en", "title = Orders")
+            .add("it", "title = Ordini\nrequired = Manca { $label }.")
+            .form_texts(&["en", "it"])
+            .default_language("en")
+            .build()
+            .unwrap();
+
+        let error = texts.check().unwrap_err();
+
+        assert!(error.message().contains("it lacks"), "{error}");
+        assert!(error.message().contains("`too-long`"), "{error}");
+        assert!(error.message().contains("`file-too-large`"), "{error}");
+        assert!(!error.message().contains("`required`"), "{error}");
+    }
+
     #[test]
     fn every_default_message_formats_with_its_arguments() {
         let args = Args::new()
@@ -791,10 +951,7 @@ mod tests {
             .with("other", "Email")
             .with("line", "2")
             .with("column", "8");
-        for line in DEFAULT_MESSAGES.lines() {
-            let Some((key, _)) = line.split_once(" = ") else {
-                continue;
-            };
+        for key in keys("en") {
             let text = default_message(key, &args).unwrap().unwrap();
             assert!(text.starts_with("Name "), "{key}: {text}");
         }

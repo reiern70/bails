@@ -604,10 +604,12 @@ impl Bundles {
 
 impl Bundle {
     /// A bundle of `language` with the messages of `inherited`, under the messages of `own`; the problems it finds,
-    /// a message defined twice in `own`, go to `problems`.
+    /// a message defined twice in `own`, go to `problems`. The messages inherited are texts of the bundle too when
+    /// `built_in`.
     fn new(
         language: &Language,
         inherited: &[Arc<FluentResource>],
+        built_in: bool,
         own: &[(Arc<FluentResource>, &str)],
         problems: &mut Vec<String>,
     ) -> Self {
@@ -631,14 +633,7 @@ impl Bundle {
                 let Some((name, id)) = entry_name(entry) else {
                     continue;
                 };
-                if let ast::Entry::Message(message) = entry {
-                    if message.value.is_some() {
-                        keys.insert(name.to_owned());
-                    }
-                    for attribute in &message.attributes {
-                        keys.insert(format!("{name}.{}", attribute.id.name));
-                    }
-                }
+                keys.extend(entry_keys(entry));
                 if !own_names.insert(name) {
                     problems.push(format!("{origin}: `{name}` is defined twice, as a message or a term"));
                 } else if let Some(other) = names.insert(name, id.clone())
@@ -651,6 +646,13 @@ impl Bundle {
                 }
             }
             fluent.add_resource_overriding(Arc::clone(resource));
+        }
+        if built_in {
+            for entry in inherited.iter().flat_map(|resource| resource.entries()) {
+                if entry_name(entry).is_some_and(|(name, _)| !own_names.contains(name)) {
+                    keys.extend(entry_keys(entry));
+                }
+            }
         }
         Self { fluent, keys }
     }
@@ -691,6 +693,20 @@ impl Bundle {
             ))
         }
     }
+}
+
+/// The keys of a message: `title` when it has a value, and `title.hint` for each attribute; none for a term.
+fn entry_keys(entry: &ast::Entry<&str>) -> Vec<String> {
+    let ast::Entry::Message(message) = entry else {
+        return Vec::new();
+    };
+    let name = message.id.name;
+    let value = message.value.is_some().then(|| name.to_owned());
+    let attributes = message.attributes.iter();
+    value
+        .into_iter()
+        .chain(attributes.map(|attribute| format!("{name}.{}", attribute.id.name)))
+        .collect()
 }
 
 /// The name of a message or a term, `brand` of both `brand` and `-brand`, and its id, `-brand` for a term.
@@ -791,6 +807,8 @@ struct Source {
     /// Where it comes from, for the problems found in it: a file, or what was added.
     origin: String,
     ftl: String,
+    /// Whether it is Bails' own, under the application's.
+    built_in: bool,
 }
 
 impl TextsBuilder {
@@ -802,6 +820,20 @@ impl TextsBuilder {
             template: None,
             origin: format!("the texts added in {language}"),
             ftl: ftl.into(),
+            built_in: false,
+        }));
+        self
+    }
+
+    /// Adds `ftl`, texts of Bails' own in `language`, under the application's: a message it defines too is its own
+    /// (#258).
+    pub(crate) fn add_built_in(mut self, language: &str, ftl: &str) -> Self {
+        self.recipe.steps.push(Step::Source(Source {
+            language: language.to_owned(),
+            template: None,
+            origin: format!("Bails' texts in {language}"),
+            ftl: ftl.to_owned(),
+            built_in: true,
         }));
         self
     }
@@ -814,6 +846,7 @@ impl TextsBuilder {
             template: Some(template.to_owned()),
             origin: format!("the texts of `{template}` added in {language}"),
             ftl: ftl.into(),
+            built_in: false,
         }));
         self
     }
@@ -872,6 +905,7 @@ impl Recipe {
                                 template,
                                 origin: file.display().to_string(),
                                 ftl,
+                                built_in: false,
                             })),
                             Err(problem) => problems.push(problem),
                         }
@@ -914,6 +948,7 @@ impl Recipe {
 
         let mut languages = Vec::new();
         for (language, sources) in by_language {
+            let mut built_in = Vec::new();
             let mut application = Vec::new();
             let mut templates: BTreeMap<&str, Vec<(Arc<FluentResource>, &str)>> = BTreeMap::new();
             for source in sources {
@@ -921,6 +956,7 @@ impl Recipe {
                     continue;
                 };
                 match &source.template {
+                    None if source.built_in => built_in.push(resource),
                     None => application.push((resource, source.origin.as_str())),
                     Some(template) => templates
                         .entry(template.as_str())
@@ -928,13 +964,21 @@ impl Recipe {
                         .push((resource, source.origin.as_str())),
                 }
             }
-            let inherited: Vec<Arc<FluentResource>> =
-                application.iter().map(|(resource, _)| Arc::clone(resource)).collect();
+            let inherited: Vec<Arc<FluentResource>> = built_in
+                .iter()
+                .chain(application.iter().map(|(resource, _)| resource))
+                .map(Arc::clone)
+                .collect();
             let templates = templates
                 .into_iter()
-                .map(|(name, own)| (name.to_owned(), Bundle::new(&language, &inherited, &own, &mut problems)))
+                .map(|(name, own)| {
+                    (
+                        name.to_owned(),
+                        Bundle::new(&language, &inherited, false, &own, &mut problems),
+                    )
+                })
                 .collect();
-            let application = Bundle::new(&language, &[], &application, &mut problems);
+            let application = Bundle::new(&language, &built_in, true, &application, &mut problems);
             languages.push(Bundles {
                 language,
                 application,
@@ -1067,6 +1111,7 @@ fn own_sources(source: &dyn TextSource, problems: &mut Vec<String>) -> Vec<Sourc
                 template,
                 origin,
                 ftl,
+                built_in: false,
             });
         }
     }
