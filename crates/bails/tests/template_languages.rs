@@ -75,6 +75,62 @@ impl Component<Shop> for Flag {
     }
 }
 
+#[template("templates/languages/quote.html")]
+struct QuoteView;
+
+#[template("templates/languages/offer.html")]
+struct Offer;
+
+#[template("templates/languages/tally.html")]
+struct Tally;
+
+/// An offer in the customer's language, and the same in the page's (#954).
+#[derive(Serialize, Deserialize)]
+struct Quote {
+    customer: Option<String>,
+    count: u32,
+}
+
+struct QuotePage;
+
+/// An offer whose link updates its note and its total, at `path`.
+fn offer(path: &'static str) -> impl Component<Quote> + 'static {
+    Offer {
+        note: Label::new(|quote: &Quote| quote.count.to_string()).with_markup_id(),
+        more: Link::new(move |quote: &mut Quote, cx| {
+            quote.count += 1;
+            cx.add(format!("{path}:note"));
+            cx.add(format!("{path}:tally:total"));
+        }),
+        tally: Tally {
+            total: Label::new(|quote: &Quote| quote.count.to_string()).with_markup_id(),
+        },
+    }
+}
+
+impl Page for QuotePage {
+    type Params = ();
+    type State = Quote;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Quote> {
+        Ok(Quote {
+            customer: Some("es-PA".to_owned()),
+            count: 0,
+        })
+    }
+
+    fn build(_quote: &Quote) -> Box<dyn Component<Quote>> {
+        Box::new(QuoteView {
+            offer: offer("offer").language(|quote: &Quote| quote.customer.as_deref().and_then(Language::parse)),
+            plain: offer("plain"),
+            reset: Link::new(|quote: &mut Quote, cx| {
+                quote.customer = Some("en".to_owned());
+                cx.add("offer:tally:total");
+            }),
+        })
+    }
+}
+
 /// The texts, with `promo`, which only `shop.es.html` uses, when `promo` says so.
 fn texts_with(promo: bool) -> Texts {
     let promo = |text: &str| {
@@ -102,6 +158,7 @@ fn texts_with(promo: bool) -> Texts {
 fn builder() -> AppBuilder {
     App::builder()
         .mount::<ShopPage>("/")
+        .mount::<QuotePage>("/quote")
         .texts(texts_with(true))
         .asset(&FLAG)
         .mode(Mode::Development)
@@ -194,6 +251,58 @@ async fn an_ajax_update_after_a_change_of_the_language_renders_the_new_ones_form
         html.starts_with("<span id=\"count-es\"") && html.ends_with(">2</span>"),
         "{html}"
     );
+}
+
+#[tokio::test]
+async fn a_component_in_a_language_of_its_own_takes_the_forms_of_it_with_those_inside_it() {
+    let mut english = tester("en");
+    english.start::<QuotePage>(()).await;
+    english.assert_status(StatusCode::OK);
+    english.assert_contains("<h2 class=\"offer-es\">Oferta</h2>");
+    english.assert_contains("<i class=\"tally-es\">Total</i>");
+    english.assert_contains("<span id=\"total-es\" bails:id=\"total\" bails:path=\"offer:tally:total\">0</span>");
+    english.assert_contains("<h2 class=\"offer-en\">Offer</h2>");
+    english.assert_contains("<p id=\"total-en\" bails:id=\"total\" bails:path=\"plain:tally:total\">0</p>");
+}
+
+#[tokio::test]
+async fn an_ajax_update_inside_a_component_in_its_own_language_renders_the_form_the_page_shows() {
+    let mut tester = tester("en");
+    tester.start::<QuotePage>(()).await;
+
+    tester.click("offer:more").await;
+    let answer = tester.ajax_answer().expect("an Ajax answer");
+    let html: Vec<&str> = answer.updates.iter().map(|update| update.html.as_str()).collect();
+    assert!(html[0].starts_with("<em ") && html[0].ends_with(">1</em>"), "{html:?}");
+    assert_eq!(answer.updates[1].id, "total-es", "{html:?}");
+    assert!(
+        html[1].starts_with("<span ") && html[1].ends_with(">1</span>"),
+        "{html:?}"
+    );
+
+    // The same panel without a language keeps the page's.
+    tester.click("plain:more").await;
+    let answer = tester.ajax_answer().expect("an Ajax answer");
+    assert!(answer.updates[0].html.starts_with("<p "), "{}", answer.updates[0].html);
+    assert_eq!(answer.updates[1].id, "total-en");
+
+    // And the form follows the language the state gives.
+    tester.click("reset").await;
+    let answer = tester.ajax_answer().expect("an Ajax answer");
+    assert_eq!(answer.updates[0].id, "total-en");
+}
+
+#[tokio::test]
+async fn a_component_in_the_default_language_takes_its_own_form_on_a_page_in_another() {
+    let mut spanish = tester("es");
+    spanish.start::<QuotePage>(()).await;
+    spanish.click("reset").await;
+    let answer = spanish.ajax_answer().expect("an Ajax answer");
+    assert_eq!(answer.updates[0].id, "total-en");
+
+    spanish.click("plain:more").await;
+    let answer = spanish.ajax_answer().expect("an Ajax answer");
+    assert_eq!(answer.updates[1].id, "total-es");
 }
 
 #[tokio::test]

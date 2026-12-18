@@ -880,6 +880,12 @@ pub(crate) fn choosing(locale: &crate::Language, style: Option<&crate::Style>) -
     Chosen { before }
 }
 
+/// Has the templates' structs give their forms in `language`, in the style chosen around, on this thread until the guard
+/// drops: for a component in a language of its own (#954).
+pub(crate) fn speaking(language: &crate::Language) -> Chosen {
+    choosing(language, choice().style.as_ref())
+}
+
 /// The guard of [`choosing`], which puts back the choice made before.
 pub(crate) struct Chosen {
     before: Option<Choice>,

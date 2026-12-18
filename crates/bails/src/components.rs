@@ -735,7 +735,7 @@ pub trait ComponentExt<S>: Component<S> + Sized {
     }
 
     /// Renders in the language `language` gives (#247), with the components inside it: their texts, and the numbers
-    /// and dates they format; its element gets `lang`. `None` keeps the language around it.
+    /// and dates they format, and the forms of their templates (#954); its element gets `lang`. `None` keeps the language around it.
     fn language(self, language: impl Model<S, Value = Option<crate::Language>> + 'static) -> Decorated<S, Self> {
         Decorated::new(self).language(language)
     }
@@ -1940,13 +1940,22 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
     }
 }
 
+impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
+    /// The language of its own it is in with `state` (#247).
+    fn spoken(&self, state: &S) -> Option<crate::Language> {
+        self.language.as_ref().and_then(|language| language.get(state))
+    }
+}
+
 impl<S, C: WithChildren, const PRESENCE: bool> WithChildren for Decorated<S, C, PRESENCE> {
     type Children = C::Children;
 }
 
 impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<S, C, PRESENCE> {
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
-        if let Some(language) = self.language.as_ref().and_then(|language| language.get(state)) {
+        let language = self.spoken(state);
+        let _chosen = language.as_ref().map(crate::markup::speaking);
+        if let Some(language) = &language {
             let lang = RenderContext::escape(&language.to_string());
             cx.change(Cow::Borrowed("lang"), ChangeKind::Set(Some(lang)), true);
         }
@@ -2100,7 +2109,12 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
     }
 
     fn child<'a>(&'a self, markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {
-        self.inner.child(markup, state, id)
+        let Some(language) = self.spoken(state) else {
+            return self.inner.child(markup, state, id);
+        };
+        let _chosen = crate::markup::speaking(&language);
+        let child = self.inner.child(markup, state, id)?;
+        Some(crate::page::Held::speaking(child, language))
     }
 
     fn for_each_child(
@@ -2109,6 +2123,8 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
         state: &S,
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
+        let language = self.spoken(state);
+        let _chosen = language.as_ref().map(crate::markup::speaking);
         self.inner.for_each_child(markup, state, visit)
     }
 
@@ -2215,7 +2231,7 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
     }
 
     fn provide(&self, state: &S, given: &mut crate::Given<'_>) {
-        if let Some(language) = self.language.as_ref().and_then(|language| language.get(state)) {
+        if let Some(language) = self.spoken(state) {
             given.give(crate::text::ComponentLanguage(language));
         }
         self.inner.provide(state, given);
