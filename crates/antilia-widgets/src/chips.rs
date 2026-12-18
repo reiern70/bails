@@ -42,9 +42,10 @@
 //! [`ChipsOptions`].
 
 use std::future::ready;
+use std::marker::PhantomData;
 
 use bails::form::{Convert, Field, FormPart, ValidationError, Validator};
-use bails::{BoxFuture, Component, Head, Lens, Markup, Model, PageContext, RenderContext, Result};
+use bails::{Binding, BoxFuture, Component, Head, Markup, Model, PageContext, Place, RenderContext, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::autocomplete::{self, ChoiceItem, DEFAULT_MAX_VALUES, Drawing, MAX_TERM, NO_ROWS, Source};
@@ -108,7 +109,7 @@ pub struct ChipsOptions {
 /// # fn of<C: bails::Component<Post>>(_: C) {}
 /// # of(tags);
 /// ```
-pub struct Chips<L, T, M = NoSuggestions> {
+pub struct Chips<L, T, M = NoSuggestions, K = Place> {
     lens: L,
     suggestions: M,
     only_suggestions: bool,
@@ -116,6 +117,7 @@ pub struct Chips<L, T, M = NoSuggestions> {
     max_values: usize,
     validators: Vec<Box<dyn Validator<T>>>,
     configure: Configure<ChipsOptions>,
+    _kind: PhantomData<fn() -> K>,
 }
 
 /// No suggestions: every value is typed in.
@@ -130,11 +132,12 @@ impl<S: ?Sized> Model<S> for NoSuggestions {
     }
 }
 
-impl<L, T> Chips<L, T> {
+impl<L, T, K> Chips<L, T, NoSuggestions, K> {
     /// Chips of the place `lens` points at, their values typed in.
     pub fn new(lens: L) -> Self {
         Self {
             lens,
+            _kind: PhantomData,
             suggestions: NoSuggestions,
             only_suggestions: false,
             required: false,
@@ -145,11 +148,12 @@ impl<L, T> Chips<L, T> {
     }
 }
 
-impl<L, T, M> Chips<L, T, M> {
+impl<L, T, M, K> Chips<L, T, M, K> {
     /// The same chips, which suggest the values `suggestions` gives, a `Vec<T>`, as the user types.
-    pub fn suggestions<M2>(self, suggestions: M2) -> Chips<L, T, M2> {
+    pub fn suggestions<M2>(self, suggestions: M2) -> Chips<L, T, M2, K> {
         Chips {
             lens: self.lens,
+            _kind: PhantomData,
             suggestions,
             only_suggestions: self.only_suggestions,
             required: self.required,
@@ -192,7 +196,7 @@ impl<L, T, M> Chips<L, T, M> {
     }
 }
 
-impl<L, T, M> Chips<L, T, M> {
+impl<L, T, M, K> Chips<L, T, M, K> {
     /// The texts of the suggestions in `state`.
     fn suggested<S, U>(&self, state: &S) -> Vec<String>
     where
@@ -203,9 +207,9 @@ impl<L, T, M> Chips<L, T, M> {
     }
 }
 
-impl<S, L, T, M, U> Component<S> for Chips<L, T, M>
+impl<S, L, T, M, U, K> Component<S> for Chips<L, T, M, K>
 where
-    L: Lens<S, Target = Vec<T>>,
+    L: Binding<S, K, Value = Vec<T>>,
     T: Convert + Send + Sync,
     M: Model<S, Value = Vec<U>>,
     U: Convert,
@@ -229,8 +233,7 @@ where
             Some(sent) => input::values_of(sent, true).unwrap_or_else(|_| sent.to_vec()),
             None => self
                 .lens
-                .get(state)
-                .map(|values| values.iter().map(T::to_input).collect())
+                .read(state, |values| values.iter().map(T::to_input).collect())
                 .unwrap_or_default(),
         };
         let mut options = ChipsOptions {
@@ -293,9 +296,9 @@ where
     }
 }
 
-impl<S, L, T, M, U> Field<S> for Chips<L, T, M>
+impl<S, L, T, M, U, K> Field<S> for Chips<L, T, M, K>
 where
-    L: Lens<S, Target = Vec<T>>,
+    L: Binding<S, K, Value = Vec<T>>,
     T: Convert + Send + Sync,
     M: Model<S, Value = Vec<U>>,
     U: Convert,
@@ -310,11 +313,11 @@ where
     }
 }
 
-impl<L, T, M> Chips<L, T, M> {
+impl<L, T, M, K> Chips<L, T, M, K> {
     /// Converts and checks each value of `input`, and writes them into `state`.
     fn take<S, U>(&self, input: &[String], state: &mut S) -> std::result::Result<(), ValidationError>
     where
-        L: Lens<S, Target = Vec<T>>,
+        L: Binding<S, K, Value = Vec<T>>,
         T: Convert,
         M: Model<S, Value = Vec<U>>,
         U: Convert,
@@ -343,7 +346,7 @@ impl<L, T, M> Chips<L, T, M> {
             }
             values.push(value);
         }
-        self.lens.set(state, values);
+        self.lens.write(state, values);
         Ok(())
     }
 }

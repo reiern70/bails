@@ -66,13 +66,14 @@ use bails::ajax::EVENT_ATTRIBUTE_PREFIX;
 use bails::form::{Field, FormPart, ValidationError, Validator};
 use bails::resource::Answer;
 use bails::{
-    BoxFuture, Component, Error, ErrorKind, Event, EventContext, Head, HtmlWriter, Lens, Markup, PageContext, Params,
-    RenderContext, ResourceContext, Result, TrustedHtml,
+    Binding, BoxFuture, Component, Error, ErrorKind, Event, EventContext, Head, HtmlWriter, Markup, PageContext,
+    Params, Place, RenderContext, ResourceContext, Result, TrustedHtml,
 };
 use http::{HeaderName, HeaderValue};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::future::ready;
+use std::marker::PhantomData;
 
 use crate::input::{self, Configure, Control};
 use crate::look::{Look, Part};
@@ -1229,24 +1230,26 @@ impl Drawn<'_> {
 /// # fn of<C: bails::Component<Invoice>>(_: C) {}
 /// # of(customer);
 /// ```
-pub struct Autocomplete<L, P, A = NoAction> {
+pub struct Autocomplete<L, P, A = NoAction, K = Place> {
     lens: L,
     choices: Choices<P>,
     on_action: A,
+    _kind: PhantomData<fn() -> K>,
 }
 
-impl<L, P> Autocomplete<L, P> {
+impl<L, P, K> Autocomplete<L, P, NoAction, K> {
     /// An auto-complete of the place `lens` points at, its choices found by `provider`.
     pub fn new(lens: L, provider: P) -> Self {
         Self {
             lens,
+            _kind: PhantomData,
             choices: Choices::new(provider),
             on_action: NoAction,
         }
     }
 }
 
-impl<L, P, A> Autocomplete<L, P, A> {
+impl<L, P, A, K> Autocomplete<L, P, A, K> {
     /// The same auto-complete, which refuses no choice.
     pub fn required(mut self) -> Self {
         self.choices.required = true;
@@ -1330,23 +1333,24 @@ impl<L, P, A> Autocomplete<L, P, A> {
     /// # fn of<C: bails::Component<Invoice>>(_: C) {}
     /// # of(customer);
     /// ```
-    pub fn on_action<S, H>(self, handler: H) -> Autocomplete<L, P, H>
+    pub fn on_action<S, H>(self, handler: H) -> Autocomplete<L, P, H, K>
     where
         P: ChoiceProvider<S>,
         H: Fn(&mut S, &str, P::Choice, &mut EventContext<'_>) + Send + Sync,
     {
         Autocomplete {
             lens: self.lens,
+            _kind: PhantomData,
             choices: self.choices,
             on_action: handler,
         }
     }
 }
 
-impl<S, L, P, A> Component<S> for Autocomplete<L, P, A>
+impl<S, L, P, A, K> Component<S> for Autocomplete<L, P, A, K>
 where
     S: Send + Sync,
-    L: Lens<S, Target = Option<P::Choice>>,
+    L: Binding<S, K, Value = Option<P::Choice>>,
     P: ChoiceProvider<S>,
     A: OnAction<S, P::Choice>,
 {
@@ -1363,13 +1367,12 @@ where
     }
 
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
-        let current = self.lens.get(state).and_then(Option::as_ref);
-        let chosen = match cx.input() {
-            Some(input) => self
-                .choices
-                .kept(input, &current.into_iter().collect::<Vec<_>>(), false),
-            None => current.map(|choice| self.choices.item(choice)).into_iter().collect(),
+        let input = cx.input();
+        let chosen = |current: &Option<P::Choice>| match input {
+            Some(input) => self.choices.kept(input, &current.iter().collect::<Vec<_>>(), false),
+            None => current.iter().map(|choice| self.choices.item(choice)).collect(),
         };
+        let chosen = self.lens.read(state, chosen).unwrap_or_else(|| chosen(&None));
         self.choices.render(markup, chosen, Kind::One, cx)
     }
 
@@ -1402,10 +1405,10 @@ where
     }
 }
 
-impl<S, L, P, A> Field<S> for Autocomplete<L, P, A>
+impl<S, L, P, A, K> Field<S> for Autocomplete<L, P, A, K>
 where
     S: Send + Sync,
-    L: Lens<S, Target = Option<P::Choice>>,
+    L: Binding<S, K, Value = Option<P::Choice>>,
     P: ChoiceProvider<S>,
     A: OnAction<S, P::Choice>,
 {
@@ -1417,7 +1420,7 @@ where
     ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
         Box::pin(async move {
             let choice = self.choices.choose(input, false, &*state, cx).await?.into_iter().next();
-            self.lens.set(state, choice);
+            self.lens.write(state, choice);
             Ok(())
         })
     }
@@ -1428,24 +1431,26 @@ where
 /// that takes it out.
 ///
 /// [Required](Self::required), it refuses no choice at all.
-pub struct MultiAutocomplete<L, P, A = NoAction> {
+pub struct MultiAutocomplete<L, P, A = NoAction, K = Place> {
     lens: L,
     choices: Choices<P>,
     on_action: A,
+    _kind: PhantomData<fn() -> K>,
 }
 
-impl<L, P> MultiAutocomplete<L, P> {
+impl<L, P, K> MultiAutocomplete<L, P, NoAction, K> {
     /// An auto-complete of several choices of the place `lens` points at, its choices found by `provider`.
     pub fn new(lens: L, provider: P) -> Self {
         Self {
             lens,
+            _kind: PhantomData,
             choices: Choices::new(provider),
             on_action: NoAction,
         }
     }
 }
 
-impl<L, P, A> MultiAutocomplete<L, P, A> {
+impl<L, P, A, K> MultiAutocomplete<L, P, A, K> {
     /// The same auto-complete, which refuses no choice at all.
     pub fn required(mut self) -> Self {
         self.choices.required = true;
@@ -1502,23 +1507,24 @@ impl<L, P, A> MultiAutocomplete<L, P, A> {
 
     /// The same auto-complete, whose clicks on an action without a tooltip `handler` gets, as
     /// [`Autocomplete::on_action`]'s.
-    pub fn on_action<S, H>(self, handler: H) -> MultiAutocomplete<L, P, H>
+    pub fn on_action<S, H>(self, handler: H) -> MultiAutocomplete<L, P, H, K>
     where
         P: ChoiceProvider<S>,
         H: Fn(&mut S, &str, P::Choice, &mut EventContext<'_>) + Send + Sync,
     {
         MultiAutocomplete {
             lens: self.lens,
+            _kind: PhantomData,
             choices: self.choices,
             on_action: handler,
         }
     }
 }
 
-impl<S, L, P, A> Component<S> for MultiAutocomplete<L, P, A>
+impl<S, L, P, A, K> Component<S> for MultiAutocomplete<L, P, A, K>
 where
     S: Send + Sync,
-    L: Lens<S, Target = Vec<P::Choice>>,
+    L: Binding<S, K, Value = Vec<P::Choice>>,
     P: ChoiceProvider<S>,
     A: OnAction<S, P::Choice>,
 {
@@ -1535,15 +1541,12 @@ where
     }
 
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
-        let current: Vec<&P::Choice> = self
-            .lens
-            .get(state)
-            .map(|choices| choices.iter().collect())
-            .unwrap_or_default();
-        let chosen = match cx.input() {
-            Some(input) => self.choices.kept(input, &current, true),
+        let input = cx.input();
+        let chosen = |current: &Vec<P::Choice>| match input {
+            Some(input) => self.choices.kept(input, &current.iter().collect::<Vec<_>>(), true),
             None => current.iter().map(|choice| self.choices.item(choice)).collect(),
         };
+        let chosen = self.lens.read(state, chosen).unwrap_or_else(|| chosen(&Vec::new()));
         self.choices.render(markup, chosen, Kind::Several, cx)
     }
 
@@ -1576,10 +1579,10 @@ where
     }
 }
 
-impl<S, L, P, A> Field<S> for MultiAutocomplete<L, P, A>
+impl<S, L, P, A, K> Field<S> for MultiAutocomplete<L, P, A, K>
 where
     S: Send + Sync,
-    L: Lens<S, Target = Vec<P::Choice>>,
+    L: Binding<S, K, Value = Vec<P::Choice>>,
     P: ChoiceProvider<S>,
     A: OnAction<S, P::Choice>,
 {
@@ -1591,7 +1594,7 @@ where
     ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
         Box::pin(async move {
             let choices = self.choices.choose(input, true, &*state, cx).await?;
-            self.lens.set(state, choices);
+            self.lens.write(state, choices);
             Ok(())
         })
     }
@@ -1806,18 +1809,20 @@ where
 /// # fn of<C: bails::Component<Search>>(_: C) {}
 /// # of(query);
 /// ```
-pub struct SearchAutocomplete<L, P, A = NoAction> {
+pub struct SearchAutocomplete<L, P, A = NoAction, K = Place> {
     lens: L,
     validators: Vec<Box<dyn Validator<String>>>,
     choices: Choices<P>,
     on_action: A,
+    _kind: PhantomData<fn() -> K>,
 }
 
-impl<L, P> SearchAutocomplete<L, P> {
+impl<L, P, K> SearchAutocomplete<L, P, NoAction, K> {
     /// A search box of the text `lens` points at, its choices found by `provider`.
     pub fn new(lens: L, provider: P) -> Self {
         Self {
             lens,
+            _kind: PhantomData,
             validators: Vec::new(),
             choices: Choices::new(provider),
             on_action: NoAction,
@@ -1825,7 +1830,7 @@ impl<L, P> SearchAutocomplete<L, P> {
     }
 }
 
-impl<L, P, A> SearchAutocomplete<L, P, A> {
+impl<L, P, A, K> SearchAutocomplete<L, P, A, K> {
     /// The same search box, which must not be left empty: `required`.
     pub fn required(mut self) -> Self {
         self.choices.required = true;
@@ -1880,13 +1885,14 @@ impl<L, P, A> SearchAutocomplete<L, P, A> {
 
     /// The same search box, whose clicks on an action without a tooltip `handler` gets, as
     /// [`Autocomplete::on_action`]'s.
-    pub fn on_action<S, H>(self, handler: H) -> SearchAutocomplete<L, P, H>
+    pub fn on_action<S, H>(self, handler: H) -> SearchAutocomplete<L, P, H, K>
     where
         P: ChoiceProvider<S>,
         H: Fn(&mut S, &str, P::Choice, &mut EventContext<'_>) + Send + Sync,
     {
         SearchAutocomplete {
             lens: self.lens,
+            _kind: PhantomData,
             validators: self.validators,
             choices: self.choices,
             on_action: handler,
@@ -1894,10 +1900,10 @@ impl<L, P, A> SearchAutocomplete<L, P, A> {
     }
 }
 
-impl<S, L, P, A> Component<S> for SearchAutocomplete<L, P, A>
+impl<S, L, P, A, K> Component<S> for SearchAutocomplete<L, P, A, K>
 where
     S: Send + Sync,
-    L: Lens<S, Target = String>,
+    L: Binding<S, K, Value = String>,
     P: ChoiceProvider<S>,
     A: OnAction<S, P::Choice>,
 {
@@ -1916,7 +1922,7 @@ where
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let text = match cx.input() {
             Some(input) => input.first().cloned().unwrap_or_default(),
-            None => self.lens.get(state).cloned().unwrap_or_default(),
+            None => self.lens.read(state, Clone::clone).unwrap_or_default(),
         };
         self.choices.render(markup, Vec::new(), Kind::Search(text), cx)
     }
@@ -1950,10 +1956,10 @@ where
     }
 }
 
-impl<S, L, P, A> Field<S> for SearchAutocomplete<L, P, A>
+impl<S, L, P, A, K> Field<S> for SearchAutocomplete<L, P, A, K>
 where
     S: Send + Sync,
-    L: Lens<S, Target = String>,
+    L: Binding<S, K, Value = String>,
     P: ChoiceProvider<S>,
     A: OnAction<S, P::Choice>,
 {
@@ -1975,7 +1981,7 @@ where
                 .try_for_each(|validator| validator.validate(&text))
         };
         if result.is_ok() {
-            self.lens.set(state, text);
+            self.lens.write(state, text);
         }
         Box::pin(ready(result))
     }

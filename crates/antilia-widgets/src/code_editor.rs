@@ -6,13 +6,14 @@
 
 use std::borrow::Cow;
 use std::fmt;
+use std::marker::PhantomData;
 use std::sync::Arc;
 
 use bails::form::{Field, FormPart, ValidationError};
 use bails::markup::ElementKind;
 use bails::{
-    Args, BoxFuture, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Head, Lens, Markup, Mode,
-    PageContext, RenderContext, Result,
+    Args, Binding, BoxFuture, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Head, Lens, Markup,
+    Mode, PageContext, Place, RenderContext, Result,
 };
 use serde::{Deserialize, Serialize};
 
@@ -392,7 +393,7 @@ fn sent_problems(problems: &[CodeProblem], text: impl Fn(&str, &Args) -> Result<
 ///     .label("sources-java");
 /// # let _ = editor;
 /// ```
-pub struct CodeEditor<S, T, V> {
+pub struct CodeEditor<S, T, V, K = Place> {
     text: T,
     view: V,
     options: Options<S>,
@@ -407,11 +408,12 @@ pub struct CodeEditor<S, T, V> {
     on_save: Option<Handler<S>>,
     saved: Option<Saved<S>>,
     check: Option<Check<S>>,
+    _kind: PhantomData<fn() -> K>,
 }
 
-impl<S, T, V> CodeEditor<S, T, V>
+impl<S, T, V, K> CodeEditor<S, T, V, K>
 where
-    T: Lens<S, Target = String>,
+    T: Binding<S, K, Value = String>,
     V: Lens<S, Target = CodeView>,
 {
     /// An editor of the text where `text` reaches, its view where `view` does, with the default options.
@@ -437,11 +439,12 @@ where
             on_save: None,
             saved: None,
             check: None,
+            _kind: PhantomData,
         }
     }
 }
 
-impl<S, T, V> CodeEditor<S, T, V> {
+impl<S, T, V, K> CodeEditor<S, T, V, K> {
     /// The same editor, with `options`.
     pub fn options(mut self, options: CodeEditorOptions) -> Self {
         self.options = Arc::new(move |_| options.clone());
@@ -624,9 +627,9 @@ fn ranges(cx: &EventContext<'_>, length: usize) -> Result<Vec<CodeRange>> {
         .collect()
 }
 
-impl<S, T, V> CodeEditor<S, T, V>
+impl<S, T, V, K> CodeEditor<S, T, V, K>
 where
-    T: Lens<S, Target = String>,
+    T: Binding<S, K, Value = String>,
     V: Lens<S, Target = CodeView>,
 {
     /// Takes what an event sent, the text when it is there and the editor takes it, and the view, into the page state.
@@ -640,10 +643,10 @@ where
                 )));
             }
             if options.takes_text() {
-                self.text.set(state, text);
+                self.text.write(state, text);
             }
         }
-        let length = self.text.get(state).map_or(0, |text| units(text));
+        let length = self.text.read(state, |text| units(text)).unwrap_or(0);
         let ranges = ranges(cx, length)?;
         let main = number(cx, "main", MOST_RANGES as u32)?;
         if main as usize >= ranges.len().max(1) {
@@ -680,8 +683,10 @@ where
     /// Shows the problems the check finds in the text, if the editor has one.
     fn check_text(&self, state: &S, cx: &mut EventContext<'_>) -> Result<()> {
         if let Some(check) = &self.check {
-            let text = self.text.get(state).map_or("", String::as_str);
-            let problems = check(state, text);
+            let problems = self
+                .text
+                .read(state, |text| check(state, text))
+                .unwrap_or_else(|| check(state, ""));
             let path = cx.path().as_str().to_owned();
             CodeEditorAt::new(&path).problems(cx, &problems)?;
         }
@@ -722,10 +727,10 @@ where
     }
 }
 
-impl<S, T, V> Component<S> for CodeEditor<S, T, V>
+impl<S, T, V, K> Component<S> for CodeEditor<S, T, V, K>
 where
     S: Send + Sync,
-    T: Lens<S, Target = String>,
+    T: Binding<S, K, Value = String>,
     V: Lens<S, Target = CodeView>,
 {
     fn deaf() -> bool {
@@ -751,7 +756,7 @@ where
         let enabled = cx.is_enabled();
         let text = match cx.input() {
             Some(input) => input.first().cloned().unwrap_or_default(),
-            None => self.text.get(state).cloned().unwrap_or_default(),
+            None => self.text.read(state, Clone::clone).unwrap_or_default(),
         };
         let name = cx.field_name();
         let mut phrases = std::collections::BTreeMap::new();
@@ -888,10 +893,10 @@ where
     }
 }
 
-impl<S, T, V> Field<S> for CodeEditor<S, T, V>
+impl<S, T, V, K> Field<S> for CodeEditor<S, T, V, K>
 where
     S: Send + Sync,
-    T: Lens<S, Target = String>,
+    T: Binding<S, K, Value = String>,
     V: Lens<S, Target = CodeView>,
 {
     fn update<'a>(
@@ -901,7 +906,7 @@ where
         _cx: &'a PageContext<'_>,
     ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
         if (self.options)(state).takes_text() {
-            self.text.set(state, input.first().cloned().unwrap_or_default());
+            self.text.write(state, input.first().cloned().unwrap_or_default());
         }
         Box::pin(std::future::ready(Ok(())))
     }
@@ -918,7 +923,7 @@ pub(crate) fn version(json: &str) -> String {
     digest[..4].iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-impl<S, T, V> fmt::Debug for CodeEditor<S, T, V> {
+impl<S, T, V, K> fmt::Debug for CodeEditor<S, T, V, K> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CodeEditor")
             .field("max_length", &self.max_length)

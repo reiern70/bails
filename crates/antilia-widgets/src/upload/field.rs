@@ -3,11 +3,12 @@
 
 use std::collections::BTreeMap;
 use std::future::ready;
+use std::marker::PhantomData;
 
 use bails::form::{Field, FormPart, ValidationError};
 use bails::{
-    Args, BoxFuture, Component, Error, ErrorKind, Event, EventContext, Head, HtmlWriter, Lens, Markup, PageContext,
-    RenderContext, Result,
+    Args, Binding, BoxFuture, Component, Error, ErrorKind, Event, EventContext, Head, HtmlWriter, Markup, PageContext,
+    Place, RenderContext, Result,
 };
 
 use super::grant::Grant;
@@ -47,7 +48,7 @@ const ENDPOINT: &str = "data-antilia-upload";
 /// ([`on_uploaded`](Self::on_uploaded)), failed ([`on_failed`](Self::on_failed)) or canceled
 /// ([`on_canceled`](Self::on_canceled)); an answer pauses or resumes its uploads with [`pause_uploads`] and
 /// [`resume_uploads`].
-pub struct UploadField<S, L> {
+pub struct UploadField<S, L, K = Place> {
     lens: L,
     required: bool,
     max_files: usize,
@@ -66,6 +67,7 @@ pub struct UploadField<S, L> {
     on_uploaded: Option<Box<UploadedHandler<S>>>,
     on_failed: Option<Box<FailedHandler<S>>>,
     on_canceled: Option<Box<CanceledHandler<S>>>,
+    _kind: PhantomData<fn() -> K>,
 }
 
 /// What hears of an upload finished: its state, the upload, and the event's context.
@@ -87,11 +89,12 @@ const MOST_CONTEXT: usize = 200;
 /// The longest key of why an upload failed, as the module sends it.
 const MOST_ERROR: usize = 64;
 
-impl<S, L> UploadField<S, L> {
+impl<S, L, K> UploadField<S, L, K> {
     /// A field of the uploads `lens` points at.
     pub fn new(lens: L) -> Self {
         Self {
             lens,
+            _kind: PhantomData,
             required: false,
             max_files: 1,
             max_size: 100 * 1024 * 1024,
@@ -925,9 +928,9 @@ fn svg(out: &mut HtmlWriter, class: Option<&str>, path: &str) {
     out.markup("></path></svg>");
 }
 
-impl<S, L> Component<S> for UploadField<S, L>
+impl<S, L, K> Component<S> for UploadField<S, L, K>
 where
-    L: Lens<S, Target = Vec<Upload>>,
+    L: Binding<S, K, Value = Vec<Upload>>,
 {
     fn deaf() -> bool {
         true
@@ -978,7 +981,7 @@ where
                     .flatten()
                     .collect()
             }
-            None => self.lens.get(state).cloned().unwrap_or_default(),
+            None => self.lens.read(state, Clone::clone).unwrap_or_default(),
         };
 
         let size = Args::new().with("size", human_size(self.max_size));
@@ -1142,7 +1145,7 @@ where
     }
 }
 
-impl<S, L> UploadField<S, L> {
+impl<S, L, K> UploadField<S, L, K> {
     /// Hands the upload the module tells of to the field's handler of it; the page stays as it is unless the
     /// handler says otherwise.
     fn handle(&self, name: &str, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
@@ -1247,9 +1250,9 @@ fn texts(cx: &RenderContext<'_>, auto_start: bool) -> Result<BTreeMap<&'static s
         .collect()
 }
 
-impl<S, L> Field<S> for UploadField<S, L>
+impl<S, L, K> Field<S> for UploadField<S, L, K>
 where
-    L: Lens<S, Target = Vec<Upload>>,
+    L: Binding<S, K, Value = Vec<Upload>>,
 {
     fn update<'a>(
         &'a self,
@@ -1262,7 +1265,7 @@ where
             if self.required {
                 Err(crate::input::required())
             } else {
-                self.lens.set(state, Vec::new());
+                self.lens.write(state, Vec::new());
                 Ok(())
             }
         } else if self.max_files > 0 && ids.len() > self.max_files {
@@ -1283,7 +1286,7 @@ where
                     Err(ValidationError::new(keys::TOO_MUCH).with("total", human_size(most)))
                 }
                 Some(found) => {
-                    self.lens.set(state, found);
+                    self.lens.write(state, found);
                     Ok(())
                 }
                 None => Err(ValidationError::new(MISSING)),

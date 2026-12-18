@@ -49,6 +49,7 @@
 //! fields refuse no choice at all with `required`.
 
 use std::future::ready;
+use std::marker::PhantomData;
 
 use bails::form::{
     ChoiceKey, ChoiceRenderer, DisabledValues, DisabledWhen, DisplayChoices, Field, FormPart, NeverDisabled,
@@ -56,8 +57,8 @@ use bails::form::{
 };
 use bails::markup::{Element, ElementKind};
 use bails::{
-    BoxFuture, Component, Error, ErrorKind, Head, HtmlWriter, Lens, Markup, Model, PageContext, RenderContext, Result,
-    TrustedHtml,
+    Binding, BoxFuture, Component, Error, ErrorKind, Head, HtmlWriter, Markup, Model, PageContext, Place,
+    RenderContext, Result, TrustedHtml,
 };
 use serde::{Deserialize, Serialize};
 
@@ -744,16 +745,18 @@ impl Drawn<'_> {
 /// # fn of<C: bails::Component<Address>>(_: C) {}
 /// # of(country);
 /// ```
-pub struct Dropdown<L, M, R = DisplayChoices, G = NoGroups, D = NeverDisabled> {
+pub struct Dropdown<L, M, R = DisplayChoices, G = NoGroups, D = NeverDisabled, K = Place> {
     lens: L,
     list: Choices<M, R, G, D>,
+    _kind: PhantomData<fn() -> K>,
 }
 
-impl<L, M> Dropdown<L, M> {
+impl<L, M, K> Dropdown<L, M, DisplayChoices, NoGroups, NeverDisabled, K> {
     /// A drop-down of the place `lens` points at, among the choices `choices` gives, each shown as it displays.
     pub fn new(lens: L, choices: M) -> Self {
         Self {
             lens,
+            _kind: PhantomData,
             list: Choices {
                 choices,
                 renderer: DisplayChoices,
@@ -766,9 +769,9 @@ impl<L, M> Dropdown<L, M> {
     }
 }
 
-impl<L, M, R, G, D> Dropdown<L, M, R, G, D> {
+impl<L, M, R, G, D, K> Dropdown<L, M, R, G, D, K> {
     /// The same drop-down, its choices shown by `renderer`: their options' values and labels.
-    pub fn renderer<R2>(self, renderer: R2) -> Dropdown<L, M, R2, G, D> {
+    pub fn renderer<R2>(self, renderer: R2) -> Dropdown<L, M, R2, G, D, K> {
         let Choices {
             choices,
             groups,
@@ -779,6 +782,7 @@ impl<L, M, R, G, D> Dropdown<L, M, R, G, D> {
         } = self.list;
         Dropdown {
             lens: self.lens,
+            _kind: PhantomData,
             list: Choices {
                 choices,
                 renderer,
@@ -791,7 +795,7 @@ impl<L, M, R, G, D> Dropdown<L, M, R, G, D> {
     }
 
     /// The same drop-down, its choices in the groups `groups` gives them.
-    pub fn groups<G2>(self, groups: G2) -> Dropdown<L, M, R, G2, D> {
+    pub fn groups<G2>(self, groups: G2) -> Dropdown<L, M, R, G2, D, K> {
         let Choices {
             choices,
             renderer,
@@ -802,6 +806,7 @@ impl<L, M, R, G, D> Dropdown<L, M, R, G, D> {
         } = self.list;
         Dropdown {
             lens: self.lens,
+            _kind: PhantomData,
             list: Choices {
                 choices,
                 renderer,
@@ -814,7 +819,7 @@ impl<L, M, R, G, D> Dropdown<L, M, R, G, D> {
     }
 
     /// The same drop-down, the choices `disabled` says, from the state, disabled (#335): see [`DisabledWhen`].
-    pub fn disabled_when<D2>(self, disabled: D2) -> Dropdown<L, M, R, G, D2> {
+    pub fn disabled_when<D2>(self, disabled: D2) -> Dropdown<L, M, R, G, D2, K> {
         let Choices {
             choices,
             renderer,
@@ -825,6 +830,7 @@ impl<L, M, R, G, D> Dropdown<L, M, R, G, D> {
         } = self.list;
         Dropdown {
             lens: self.lens,
+            _kind: PhantomData,
             list: Choices {
                 choices,
                 renderer,
@@ -850,9 +856,9 @@ impl<L, M, R, G, D> Dropdown<L, M, R, G, D> {
     }
 }
 
-impl<S, L, M, R, G, D, T> Component<S> for Dropdown<L, M, R, G, D>
+impl<S, L, M, R, G, D, T, K> Component<S> for Dropdown<L, M, R, G, D, K>
 where
-    L: Lens<S, Target = T>,
+    L: Binding<S, K, Value = T>,
     M: Model<S, Value = Vec<T>>,
     R: ChoiceRenderer<T>,
     G: ChoiceGroups<T>,
@@ -871,7 +877,7 @@ where
     }
 
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
-        let held = self.lens.get(state).map(|value| self.list.renderer.value(value));
+        let held = self.lens.read(state, |value| self.list.renderer.value(value));
         self.list.render(markup, state, held.into_iter().collect(), false, cx)
     }
 
@@ -885,9 +891,9 @@ where
     }
 }
 
-impl<S, L, M, R, G, D, T> Field<S> for Dropdown<L, M, R, G, D>
+impl<S, L, M, R, G, D, T, K> Field<S> for Dropdown<L, M, R, G, D, K>
 where
-    L: Lens<S, Target = T>,
+    L: Binding<S, K, Value = T>,
     M: Model<S, Value = Vec<T>>,
     R: ChoiceRenderer<T>,
     G: ChoiceGroups<T>,
@@ -903,18 +909,18 @@ where
     }
 }
 
-impl<L, M, R, G, D> Dropdown<L, M, R, G, D> {
+impl<L, M, R, G, D, K> Dropdown<L, M, R, G, D, K> {
     /// Writes the choice whose option's value is the first of `input` into `state`.
     fn choose<S, T>(&self, input: &[String], state: &mut S) -> std::result::Result<(), ValidationError>
     where
-        L: Lens<S, Target = T>,
+        L: Binding<S, K, Value = T>,
         M: Model<S, Value = Vec<T>>,
         R: ChoiceRenderer<T>,
         D: DisabledWhen<S, T>,
     {
         let choices = self.list.choices.get(state);
         let disabled = DisabledValues::of(&choices, state, &self.list.renderer, &self.list.disabled);
-        let held = self.lens.get(state).map(|value| self.list.renderer.value(value));
+        let held = self.lens.read(state, |value| self.list.renderer.value(value));
         let Some(sent) = disabled.take_one(input, held.as_deref(), self.list.required)? else {
             return Ok(());
         };
@@ -922,7 +928,7 @@ impl<L, M, R, G, D> Dropdown<L, M, R, G, D> {
             .into_iter()
             .find(|choice| self.list.renderer.value(choice) == sent)
             .ok_or_else(|| ValidationError::new("not-a-choice"))?;
-        self.lens.set(state, choice);
+        self.lens.write(state, choice);
         Ok(())
     }
 }
@@ -948,17 +954,19 @@ impl<L, M, R, G, D> Dropdown<L, M, R, G, D> {
 /// # fn of<C: bails::Component<Pizza>>(_: C) {}
 /// # of(toppings);
 /// ```
-pub struct MultiDropdown<L, M, R = DisplayChoices, G = NoGroups, D = NeverDisabled> {
+pub struct MultiDropdown<L, M, R = DisplayChoices, G = NoGroups, D = NeverDisabled, K = Place> {
     lens: L,
     list: Choices<M, R, G, D>,
+    _kind: PhantomData<fn() -> K>,
 }
 
-impl<L, M> MultiDropdown<L, M> {
+impl<L, M, K> MultiDropdown<L, M, DisplayChoices, NoGroups, NeverDisabled, K> {
     /// A drop-down of several choices of the place `lens` points at, among the choices `choices` gives, each shown as
     /// it displays.
     pub fn new(lens: L, choices: M) -> Self {
         Self {
             lens,
+            _kind: PhantomData,
             list: Choices {
                 choices,
                 renderer: DisplayChoices,
@@ -971,9 +979,9 @@ impl<L, M> MultiDropdown<L, M> {
     }
 }
 
-impl<L, M, R, G, D> MultiDropdown<L, M, R, G, D> {
+impl<L, M, R, G, D, K> MultiDropdown<L, M, R, G, D, K> {
     /// The same drop-down, its choices shown by `renderer`: their options' values and labels.
-    pub fn renderer<R2>(self, renderer: R2) -> MultiDropdown<L, M, R2, G, D> {
+    pub fn renderer<R2>(self, renderer: R2) -> MultiDropdown<L, M, R2, G, D, K> {
         let Choices {
             choices,
             groups,
@@ -984,6 +992,7 @@ impl<L, M, R, G, D> MultiDropdown<L, M, R, G, D> {
         } = self.list;
         MultiDropdown {
             lens: self.lens,
+            _kind: PhantomData,
             list: Choices {
                 choices,
                 renderer,
@@ -996,7 +1005,7 @@ impl<L, M, R, G, D> MultiDropdown<L, M, R, G, D> {
     }
 
     /// The same drop-down, its choices in the groups `groups` gives them.
-    pub fn groups<G2>(self, groups: G2) -> MultiDropdown<L, M, R, G2, D> {
+    pub fn groups<G2>(self, groups: G2) -> MultiDropdown<L, M, R, G2, D, K> {
         let Choices {
             choices,
             renderer,
@@ -1007,6 +1016,7 @@ impl<L, M, R, G, D> MultiDropdown<L, M, R, G, D> {
         } = self.list;
         MultiDropdown {
             lens: self.lens,
+            _kind: PhantomData,
             list: Choices {
                 choices,
                 renderer,
@@ -1019,7 +1029,7 @@ impl<L, M, R, G, D> MultiDropdown<L, M, R, G, D> {
     }
 
     /// The same drop-down, the choices `disabled` says, from the state, disabled (#335): see [`DisabledWhen`].
-    pub fn disabled_when<D2>(self, disabled: D2) -> MultiDropdown<L, M, R, G, D2> {
+    pub fn disabled_when<D2>(self, disabled: D2) -> MultiDropdown<L, M, R, G, D2, K> {
         let Choices {
             choices,
             renderer,
@@ -1030,6 +1040,7 @@ impl<L, M, R, G, D> MultiDropdown<L, M, R, G, D> {
         } = self.list;
         MultiDropdown {
             lens: self.lens,
+            _kind: PhantomData,
             list: Choices {
                 choices,
                 renderer,
@@ -1054,9 +1065,9 @@ impl<L, M, R, G, D> MultiDropdown<L, M, R, G, D> {
     }
 }
 
-impl<S, L, M, R, G, D, T> Component<S> for MultiDropdown<L, M, R, G, D>
+impl<S, L, M, R, G, D, T, K> Component<S> for MultiDropdown<L, M, R, G, D, K>
 where
-    L: Lens<S, Target = Vec<T>>,
+    L: Binding<S, K, Value = Vec<T>>,
     M: Model<S, Value = Vec<T>>,
     R: ChoiceRenderer<T>,
     G: ChoiceGroups<T>,
@@ -1088,9 +1099,9 @@ where
     }
 }
 
-impl<S, L, M, R, G, D, T> Field<S> for MultiDropdown<L, M, R, G, D>
+impl<S, L, M, R, G, D, T, K> Field<S> for MultiDropdown<L, M, R, G, D, K>
 where
-    L: Lens<S, Target = Vec<T>>,
+    L: Binding<S, K, Value = Vec<T>>,
     M: Model<S, Value = Vec<T>>,
     R: ChoiceRenderer<T>,
     G: ChoiceGroups<T>,
@@ -1106,23 +1117,24 @@ where
     }
 }
 
-impl<L, M, R, G, D> MultiDropdown<L, M, R, G, D> {
+impl<L, M, R, G, D, K> MultiDropdown<L, M, R, G, D, K> {
     /// The values of the choices `state` holds.
     fn held<S, T>(&self, state: &S) -> Vec<String>
     where
-        L: Lens<S, Target = Vec<T>>,
+        L: Binding<S, K, Value = Vec<T>>,
         R: ChoiceRenderer<T>,
     {
         self.lens
-            .get(state)
-            .map(|values| values.iter().map(|value| self.list.renderer.value(value)).collect())
+            .read(state, |values| {
+                values.iter().map(|value| self.list.renderer.value(value)).collect()
+            })
             .unwrap_or_default()
     }
 
     /// Writes the choices whose options' values `input` holds into `state`, in the order of the choices.
     fn choose<S, T>(&self, input: &[String], state: &mut S) -> std::result::Result<(), ValidationError>
     where
-        L: Lens<S, Target = Vec<T>>,
+        L: Binding<S, K, Value = Vec<T>>,
         M: Model<S, Value = Vec<T>>,
         R: ChoiceRenderer<T>,
         D: DisabledWhen<S, T>,
@@ -1145,7 +1157,7 @@ impl<L, M, R, G, D> MultiDropdown<L, M, R, G, D> {
             .filter(|(_, value)| taken.contains(&value.as_str()))
             .map(|(choice, _)| choice)
             .collect();
-        self.lens.set(state, chosen);
+        self.lens.write(state, chosen);
         Ok(())
     }
 }

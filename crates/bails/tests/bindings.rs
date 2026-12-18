@@ -1,11 +1,12 @@
 //! Fields bound to a getter and a setter (#69), as Wicket's `LambdaModel`: they show and write values computed from
 //! the state, with the same conversion, validation and refused input as fields bound to a place.
 
-use bails::form::{FeedbackPanel, Range};
+use bails::form::{FeedbackPanel, FileField, FilesField, Range, UploadedFile};
+use bails::table::TextFilter;
 use bails::{
     App, Binding, Button, CheckBox, CheckBoxMultipleChoice, Component, Computed, DataPage, DropDownChoice, FnLens,
-    Form, InState, Label, Lens, Loaded, Mode, PageContext, PasswordField, RadioChoice, Result, TextArea, TextField,
-    binding, lens, template,
+    Form, InState, Label, Lens, Loaded, Mode, Page, PageContext, PasswordField, RadioChoice, Result, TextArea,
+    TextField, binding, lens, template,
 };
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
@@ -258,4 +259,68 @@ fn a_lens_and_a_binding_of_functions_are_cloned_whatever_they_point_at() {
     assert!(doubled.clone().write(&mut counter, 10));
     assert_eq!(doubled.read(&counter, |doubled| *doubled), Some(10));
     assert_eq!(counter.count.0, 5);
+}
+
+#[template("templates/file_bindings.html")]
+struct FilesView;
+
+#[derive(Default, Serialize, Deserialize)]
+struct Names {
+    photo: String,
+    papers: Vec<String>,
+}
+
+struct FilesPage;
+
+impl Page for FilesPage {
+    type Params = ();
+    type State = Names;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Names> {
+        Ok(Names::default())
+    }
+
+    fn build(_names: &Names) -> Box<dyn Component<Names>> {
+        Box::new(FilesView {
+            form: Form::new(files_view::Form {
+                photo: FileField::new(binding(
+                    |_: &Names| None,
+                    |names: &mut Names, photo: Option<UploadedFile>| {
+                        names.photo = photo.map_or_else(String::new, |photo| photo.file_name().to_owned());
+                    },
+                )),
+                papers: FilesField::new(binding(
+                    |_: &Names| Vec::new(),
+                    |names: &mut Names, papers: Vec<UploadedFile>| {
+                        names.papers = papers.iter().map(|paper| paper.file_name().to_owned()).collect();
+                    },
+                )),
+                save: Button::new(|_: &mut Names, _| {}),
+            }),
+            names: Label::new(|names: &Names| format!("{} {:?}", names.photo, names.papers)),
+        })
+    }
+}
+
+#[tokio::test]
+async fn the_file_fields_write_their_files_through_the_setters() {
+    let app = App::builder().mount::<FilesPage>("/").mode(Mode::Development).build();
+    let mut tester = Tester::new(app);
+    tester.start::<FilesPage>(()).await;
+
+    tester
+        .form("form")
+        .attach("photo", "me.png", "image/png", "png")
+        .attach("papers", "a.txt", "text/plain", "a")
+        .attach("papers", "b.txt", "text/plain", "b")
+        .submit_with("save")
+        .await;
+
+    tester.assert_text("names", r#"me.png ["a.txt", "b.txt"]"#);
+}
+
+#[test]
+fn a_table_s_text_filter_is_bound_to_a_getter_and_a_setter_too() {
+    fn component<C: Component<Order>>(_: C) {}
+    component(TextFilter::new(amount()));
 }

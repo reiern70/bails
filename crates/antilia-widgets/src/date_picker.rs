@@ -62,12 +62,13 @@
 
 use std::fmt::Display;
 use std::future::ready;
+use std::marker::PhantomData;
 
 use bails::form::{Convert, Field, FormPart, ValidationError, Validator};
 use bails::markup::{Element, ElementKind};
 use bails::{
-    Args, BoxFuture, Component, Error, ErrorKind, Head, HtmlWriter, Language, Lens, Markup, PageContext, RenderContext,
-    Result,
+    Args, Binding, BoxFuture, Component, Error, ErrorKind, Head, HtmlWriter, Language, Markup, PageContext, Place,
+    RenderContext, Result,
 };
 use serde::{Deserialize, Serialize};
 
@@ -268,20 +269,22 @@ fn bounds(options: &DatePickerOptions, time: bool) -> std::result::Result<(Optio
 /// # fn of<C: bails::Component<Booking>>(_: C) {}
 /// # of(arrival);
 /// ```
-pub struct DatePicker<L, T> {
+pub struct DatePicker<L, T, K = Place> {
     lens: L,
     required: bool,
     validators: Vec<Box<dyn Validator<T>>>,
     configure: Configure<DatePickerOptions>,
     min: Option<String>,
     max: Option<String>,
+    _kind: PhantomData<fn() -> K>,
 }
 
-impl<L, T> DatePicker<L, T> {
+impl<L, T, K> DatePicker<L, T, K> {
     /// A date picker of the place `lens` points at.
     pub fn new(lens: L) -> Self {
         Self {
             lens,
+            _kind: PhantomData,
             required: false,
             validators: Vec::new(),
             configure: None,
@@ -389,9 +392,9 @@ fn calendar_of(
     Ok(calendar)
 }
 
-impl<S, L, T> Component<S> for DatePicker<L, T>
+impl<S, L, T, K> Component<S> for DatePicker<L, T, K>
 where
-    L: Lens<S, Target = T>,
+    L: Binding<S, K, Value = T>,
     T: Convert + Send + Sync,
 {
     fn deaf() -> bool {
@@ -431,7 +434,7 @@ where
             zone: None,
         };
         render_picker(markup, cx, &options, &picked, || {
-            self.lens.get(state).map(T::to_input).unwrap_or_default()
+            self.lens.read(state, T::to_input).unwrap_or_default()
         })
     }
 
@@ -503,9 +506,9 @@ pub(crate) fn render_picker(
     draw(markup, &drawing, cx)
 }
 
-impl<S, L, T> Field<S> for DatePicker<L, T>
+impl<S, L, T, K> Field<S> for DatePicker<L, T, K>
 where
-    L: Lens<S, Target = T>,
+    L: Binding<S, K, Value = T>,
     T: Convert + Send + Sync,
 {
     fn update<'a>(
@@ -528,12 +531,12 @@ fn no_date(text: &str) -> ValidationError {
     }
 }
 
-impl<L, T> DatePicker<L, T> {
+impl<L, T, K> DatePicker<L, T, K> {
     /// Reads the first of `input` strictly, converts it, checks it is in the range and the validators take it, and
     /// writes it into `state`.
     fn take<S>(&self, input: &[String], state: &mut S) -> std::result::Result<(), ValidationError>
     where
-        L: Lens<S, Target = T>,
+        L: Binding<S, K, Value = T>,
         T: Convert,
     {
         let text = input.first().map_or("", |sent| sent.trim());
@@ -541,7 +544,7 @@ impl<L, T> DatePicker<L, T> {
             if self.required {
                 return Err(input::required());
             }
-            self.lens.set(state, T::empty().ok_or_else(input::required)?);
+            self.lens.write(state, T::empty().ok_or_else(input::required)?);
             return Ok(());
         }
         if text.len() > MAX_INPUT {
@@ -574,7 +577,7 @@ impl<L, T> DatePicker<L, T> {
         for validator in &self.validators {
             validator.validate(&value)?;
         }
-        self.lens.set(state, value);
+        self.lens.write(state, value);
         Ok(())
     }
 }

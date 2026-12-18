@@ -877,14 +877,14 @@ async fn an_action_with_a_tooltip_none_and_a_key_of_no_choice_are_refused() {
 #[test]
 #[should_panic(expected = "has the value city in a tag")]
 fn a_value_in_a_tag_is_refused() {
-    let _ = Autocomplete::new(lens!(Copies => contact), Customers)
+    let _: Autocomplete<_, _> = Autocomplete::new(lens!(Copies => contact), Customers)
         .row(TrustedHtml::trust(r#"<span title="{{city}}">{{@label}}</span>"#));
 }
 
 #[test]
 #[should_panic(expected = "has braces it does not read")]
 fn the_braces_of_another_engine_are_refused() {
-    let _ =
+    let _: Autocomplete<_, _> =
         Autocomplete::new(lens!(Copies => contact), Customers).row(TrustedHtml::trust("{{#if city}}{{city}}{{/if}}"));
 }
 
@@ -904,7 +904,7 @@ fn an_action_named_with_other_characters_is_refused() {
 #[should_panic(expected = "has the action mail already")]
 fn two_actions_of_one_name_are_refused() {
     let mail = AutocompleteAction::new("mail", TrustedHtml::trust("✉"));
-    let _ = Autocomplete::new(lens!(Copies => contact), Customers)
+    let _: Autocomplete<_, _> = Autocomplete::new(lens!(Copies => contact), Customers)
         .action(mail.clone())
         .action(mail);
 }
@@ -913,7 +913,8 @@ fn two_actions_of_one_name_are_refused() {
 #[should_panic(expected = "name at most 32 fields")]
 fn more_fields_than_the_module_takes_are_refused() {
     let row: String = (0..=MAX_FIELDS).map(|at| format!("{{{{f{at}}}}}")).collect();
-    let _ = SearchAutocomplete::new(lens!(Copies => query), Customers).row(TrustedHtml::trust(row));
+    let _: SearchAutocomplete<_, _> =
+        SearchAutocomplete::new(lens!(Copies => query), Customers).row(TrustedHtml::trust(row));
 }
 
 #[tokio::test]
