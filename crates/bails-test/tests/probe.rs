@@ -43,6 +43,14 @@ impl Component<()> for Wrapper {
         self.shows && Component::<()>::is_lazy(&self.inner)
     }
 
+    fn control_id(&self, id: String) -> String {
+        if self.shows {
+            Component::<()>::control_id(&self.inner, id)
+        } else {
+            id
+        }
+    }
+
     fn resource_body(&self, name: &str) -> ResourceBody {
         if self.shows {
             Component::<()>::resource_body(&self.inner, name)

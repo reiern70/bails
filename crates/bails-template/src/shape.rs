@@ -79,7 +79,7 @@ fn add(body: &[Piece], around: &mut Vec<Vec<String>>, found: &mut Vec<Shape>) {
                     add(&part.body, around, found);
                 }
             }
-            Piece::Text(_) | Piece::MessageAttribute(_) | Piece::Child | Piece::Nonce => {}
+            Piece::Text(_) | Piece::MessageAttribute(_) | Piece::LabelFor(_) | Piece::Child | Piece::Nonce => {}
         }
     }
 }

@@ -32,9 +32,9 @@
     <td bails:id="quantity" class="number">{{quantity}}</td>
   </table>
   <div bails:id="form" class="shop-form">
-    <div class="field"><label for="bails-tabs:orders:crud:edit:form:fields:customer-control"><bails:message key="customer">User</bails:message></label>
+    <div class="field"><label bails:for="customer"><bails:message key="customer">User</bails:message></label>
       <div class="shop-pick"><input type="text" bails:id="customer"><a href="#" bails:id="new_customer" role="button" class="ant-button shop-new" bails:message-title="new-customer" bails:message-aria-label="new-customer">+</a></div></div>
-    <div class="field"><label for="bails-tabs:orders:crud:edit:form:fields:product-control"><bails:message key="product">Product</bails:message></label>
+    <div class="field"><label bails:for="product"><bails:message key="product">Product</bails:message></label>
       <div class="shop-pick"><input type="text" bails:id="product"><a href="#" bails:id="new_product" role="button" class="ant-button shop-new" bails:message-title="new-product" bails:message-aria-label="new-product">+</a></div></div>
     <div class="field"><label><bails:message key="quantity">Quantity</bails:message>
       <input type="text" bails:id="quantity" inputmode="numeric"></label></div>
@@ -55,11 +55,11 @@
       <input type="text" bails:id="name" maxlength="80"></label></div>
     <div class="field"><label><bails:message key="price">Price</bails:message>
       <input type="text" bails:id="price" inputmode="decimal"></label></div>
-    <div class="field"><label for="bails-tabs:products:crud:edit:form:fields:category-control"><bails:message key="category">Category</bails:message></label>
+    <div class="field"><label bails:for="category"><bails:message key="category">Category</bails:message></label>
       <select bails:id="category"></select></div>
-    <div class="field"><label for="bails-tabs:products:crud:edit:form:fields:added-control"><bails:message key="added">Date added</bails:message></label>
+    <div class="field"><label bails:for="added"><bails:message key="added">Date added</bails:message></label>
       <input type="date" bails:id="added"></div>
-    <div class="field"><label for="bails-tabs:products:crud:edit:form:fields:warehouse-control"><bails:message key="warehouse">Warehouse</bails:message></label>
+    <div class="field"><label bails:for="warehouse"><bails:message key="warehouse">Warehouse</bails:message></label>
       <div class="shop-pick"><input type="text" bails:id="warehouse"><a href="#" bails:id="new_warehouse" role="button" class="ant-button shop-new" bails:message-title="new-warehouse" bails:message-aria-label="new-warehouse">+</a></div></div>
   </div>
 </div>
@@ -79,11 +79,11 @@
       <input type="text" bails:id="name" maxlength="80"></label></div>
     <div class="field"><label><bails:message key="price">Price</bails:message>
       <input type="text" bails:id="price" inputmode="decimal"></label></div>
-    <div class="field"><label for="bails-new_product:edit:form:fields:category-control"><bails:message key="category">Category</bails:message></label>
+    <div class="field"><label bails:for="category"><bails:message key="category">Category</bails:message></label>
       <select bails:id="category"></select></div>
-    <div class="field"><label for="bails-new_product:edit:form:fields:added-control"><bails:message key="added">Date added</bails:message></label>
+    <div class="field"><label bails:for="added"><bails:message key="added">Date added</bails:message></label>
       <input type="date" bails:id="added"></div>
-    <div class="field"><label for="bails-new_product:edit:form:fields:warehouse-control"><bails:message key="warehouse">Warehouse</bails:message></label>
+    <div class="field"><label bails:for="warehouse"><bails:message key="warehouse">Warehouse</bails:message></label>
       <div class="shop-pick"><input type="text" bails:id="warehouse"><a href="#" bails:id="new_warehouse" role="button" class="ant-button shop-new" bails:message-title="new-warehouse" bails:message-aria-label="new-warehouse">+</a></div></div>
   </div>
 </div>

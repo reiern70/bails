@@ -165,6 +165,7 @@ pub fn merge(mut chain: Vec<Read>) -> Result<Merged, String> {
         id: String::new(),
         element: None,
         body,
+        labelled: false,
         label: label.as_str().into(),
         line: 1,
         column: 1,

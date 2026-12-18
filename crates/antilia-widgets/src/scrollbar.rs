@@ -301,6 +301,10 @@ where
         Ok(())
     }
 
+    fn control_id(&self, id: String) -> String {
+        self.inner.control_id(id)
+    }
+
     fn form_part(&self) -> Option<FormPart<'_, S>> {
         self.inner.form_part()
     }

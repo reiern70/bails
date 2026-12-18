@@ -250,7 +250,8 @@ fn update<S>(root: &dyn Component<S>, state: &S, target: &Target, rendering: &Re
                     .at_parent(leaf.scope, leaf.parent, leaf.enabled)
                     .in_form(leaf.form, leaf.inner_form)
                     .with_given(leaf.given);
-                let (html, id, head) = cx.render_update(leaf.id, leaf.component, leaf.markup, state)?;
+                let (html, id, head) =
+                    cx.render_update(leaf.id, leaf.component, leaf.markup, (leaf.holder, leaf.parent), state)?;
                 match id {
                     OwnId::Id(id) => found = Updated::Shown(Update { id, html, place: None }, head),
                     OwnId::None => {
@@ -367,7 +368,8 @@ fn focus<S>(root: &dyn Component<S>, state: &S, target: &Target, mode: Mode) -> 
                 .element()
                 .filter(|_| leaf.markup.has_tag())
                 .and_then(|element| element.attribute("id"));
-            let carried = leaf.component.has_markup_id()
+            let carried = leaf.markup.is_labelled()
+                || leaf.component.has_markup_id()
                 || matches!(leaf.component.form_part(), Some(FormPart::Form(_) | FormPart::Field(_)));
             match own {
                 Some(id) => found = Some(unescape(id)),
@@ -438,6 +440,8 @@ struct Leaf<'a, S> {
     id: &'a str,
     component: &'a dyn Component<S>,
     markup: &'a Markup,
+    /// The component around it.
+    holder: &'a dyn Component<S>,
     /// The markup of the component around it.
     parent: &'a Markup,
     /// Whether the components around it are all enabled.
@@ -582,6 +586,7 @@ impl<S> Way<'_, S> {
                 id,
                 component: child.component(),
                 markup: child.markup(),
+                holder: component,
                 parent: markup,
                 enabled: self.enabled,
                 scope: self.scope,

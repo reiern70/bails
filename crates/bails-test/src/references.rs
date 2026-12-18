@@ -35,6 +35,21 @@ pub(crate) fn missing(html: &str) -> Vec<(String, String)> {
         .filter(|(name, _)| name == "id")
         .map(|(_, value)| markup::unescape(value))
         .collect();
+    // A hidden component's placeholder, whose control a `bails:for` names already (#316).
+    let placeholders: Vec<String> = tags
+        .iter()
+        .filter(|(_, attributes)| attributes.iter().any(|(name, _)| name == "data-bails-placeholder"))
+        .flat_map(|(_, attributes)| attributes.iter())
+        .filter(|(name, _)| name == "id")
+        .map(|(_, value)| markup::unescape(value))
+        .collect();
+    let awaited = |name: &str, id: &str| {
+        name == "for"
+            && placeholders.iter().any(|placeholder| {
+                id.strip_prefix(placeholder.as_str())
+                    .is_some_and(|rest| rest.starts_with('-'))
+            })
+    };
     let mut missing = Vec::new();
     for (_, attributes) in &tags {
         for (name, value) in attributes {
@@ -42,7 +57,7 @@ pub(crate) fn missing(html: &str) -> Vec<(String, String)> {
                 continue;
             }
             for id in markup::unescape(value).split_ascii_whitespace() {
-                if id.starts_with("bails-") && !ids.contains(id) {
+                if id.starts_with("bails-") && !ids.contains(id) && !awaited(name, id) {
                     missing.push((name.clone(), id.to_owned()));
                 }
             }

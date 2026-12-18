@@ -1,0 +1,5 @@
+error: label_for_unknown_id.html:1:8: bails:for names `gest`, but there is no bails:id `gest` at its level, which holds `guest`
+ --> tests/ui/label_for_unknown_id.rs:1:19
+  |
+1 | #[bails::template("label_for_unknown_id.html")]
+  |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^

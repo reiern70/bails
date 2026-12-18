@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html>
+<head><title>Labels</title></head>
+<body>
+<label bails:for="form:guest">Guest</label>
+<form bails:id="form">
+  <input type="checkbox" bails:id="terms"> <label bails:for="terms">Terms</label>
+  <input type="text" bails:id="guest">
+  <label bails:id="caption" bails:for="own">Own</label> <input type="text" id="mine" bails:id="own">
+  <label bails:for="widget">Widget</label> <div bails:id="widget"></div>
+  <label bails:for="kept">Kept</label> <div bails:id="kept"></div>
+  <label bails:for="gone">Gone</label> <input type="text" bails:id="gone">
+  <label bails:enclosure="note" bails:for="note"><input type="text" bails:id="note"></label>
+  <label bails:for="held">Held</label> <p bails:enclosure="held"><input type="text" bails:id="held"></p>
+  <ul><li bails:id="lines"><label bails:for="name">Name</label> <input type="text" bails:id="name"></li></ul>
+</form>
+<i bails:for="plain"></i><b bails:id="plain"></b>
+</body>
+</html>

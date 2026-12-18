@@ -214,6 +214,10 @@ where
         true
     }
 
+    fn control_id(&self, id: String) -> String {
+        format!("{id}-control")
+    }
+
     fn is_deaf(&self) -> bool {
         true
     }

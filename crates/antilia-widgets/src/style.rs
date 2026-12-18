@@ -252,6 +252,10 @@ where
         self.inner.has_markup_id()
     }
 
+    fn control_id(&self, id: String) -> String {
+        self.inner.control_id(id)
+    }
+
     fn child<'a>(&'a self, markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {
         self.inner.child(markup, state, id)
     }

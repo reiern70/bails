@@ -1167,6 +1167,13 @@ impl<S: Send + Sync> Component<S> for Sample<S> {
         }
     }
 
+    fn control_id(&self, id: String) -> String {
+        match &self.preview {
+            Some(preview) => preview.control_id(id),
+            None => id,
+        }
+    }
+
     fn form_part(&self) -> Option<FormPart<'_, S>> {
         self.preview.as_ref()?.form_part()
     }

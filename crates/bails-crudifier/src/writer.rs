@@ -2185,10 +2185,11 @@ fn table_html(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
             "<bails:message key=\"{ident}\">{}</bails:message>",
             escaped(&caption(&f.column.name))
         );
-        let control = format!("bails-crud:edit:form:fields:{ident}-control");
         let line = match f.edit {
             _ if f.refers.is_some() => {
-                format!("<label for=\"{control}\">{label}</label>\n      <input type=\"text\" bails:id=\"{ident}\">")
+                format!(
+                    "<label bails:for=\"{ident}\">{label}</label>\n      <input type=\"text\" bails:id=\"{ident}\">"
+                )
             }
             Edit::Text => format!("<label>{label}\n      <input type=\"text\" bails:id=\"{ident}\"></label>"),
             Edit::Number(mode) => {
@@ -2200,17 +2201,19 @@ fn table_html(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
                 )
             }
             Edit::Date => {
-                format!("<label for=\"{control}\">{label}</label>\n      <input type=\"date\" bails:id=\"{ident}\">")
+                format!(
+                    "<label bails:for=\"{ident}\">{label}</label>\n      <input type=\"date\" bails:id=\"{ident}\">"
+                )
             }
             Edit::Moment => format!(
-                "<label for=\"{control}\">{label}</label>\n      <input type=\"datetime-local\" bails:id=\"{ident}\">"
+                "<label bails:for=\"{ident}\">{label}</label>\n      <input type=\"datetime-local\" bails:id=\"{ident}\">"
             ),
             Edit::Json => {
                 format!("<label>{label}\n      <textarea bails:id=\"{ident}\" rows=\"6\"></textarea></label>")
             }
             Edit::Check => format!("<label><input type=\"checkbox\" bails:id=\"{ident}\">\n      {label}</label>"),
             Edit::YesNo | Edit::Choice => {
-                format!("<label for=\"{control}\">{label}</label>\n      <select bails:id=\"{ident}\"></select>")
+                format!("<label bails:for=\"{ident}\">{label}</label>\n      <select bails:id=\"{ident}\"></select>")
             }
         };
         let _ = writeln!(html, "    <div class=\"field\">{line}</div>");

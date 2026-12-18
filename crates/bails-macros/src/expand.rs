@@ -798,6 +798,13 @@ fn message_attribute(attribute: &template::MessageAttribute) -> TokenStream {
     quote!(::bails::markup::MessageAttribute::new(#name, #key, #location))
 }
 
+/// The `LabelFor` of a `bails:for` (#316).
+fn label_for(label: &template::LabelFor) -> TokenStream {
+    let target = &label.target;
+    let location = format!("{}:{}:{}", label.label, label.line, label.column);
+    quote!(::bails::markup::LabelFor::new(&[#(#target),*], #location))
+}
+
 /// The `static` items of the markup.
 struct Statics {
     items: Vec<TokenStream>,
@@ -878,6 +885,10 @@ impl Statics {
                 let attribute = message_attribute(attribute);
                 Some(quote!(::bails::markup::Node::MessageAttribute(#attribute)))
             }
+            Piece::LabelFor(label) => {
+                let label = label_for(label);
+                Some(quote!(::bails::markup::Node::LabelFor(#label)))
+            }
             // Where the content of a template that extends this one goes: nothing, rendered alone.
             Piece::Child => None,
             Piece::Nonce => Some(quote!(::bails::markup::Node::Nonce)),
@@ -925,13 +936,14 @@ impl Statics {
                 let location = format!("{}:{}:{}", slot.label, slot.line, slot.column);
                 let element = self.element(element, n);
                 let id = &slot.id;
+                let labelled = slot.labelled.then(|| quote!(.labelled()));
                 self.items.push(quote! {
                     pub(super) static #markup: ::bails::Markup = ::bails::Markup::new(
                         #id,
                         #element,
                         &#body,
                         #location,
-                    ).of(&#template)#children #in_enclosure;
+                    ).of(&#template)#children #in_enclosure #labelled;
                 });
             }
         }
@@ -998,7 +1010,11 @@ impl Statics {
             });
             quote!(.with_messages(&#statics))
         });
-        quote!(::bails::markup::Element::new(#name, &#attributes, ::bails::markup::ElementKind::#kind)#messages)
+        let label = element.label_for.as_ref().map(|label| {
+            let label = label_for(label);
+            quote!(.with_label_for(#label))
+        });
+        quote!(::bails::markup::Element::new(#name, &#attributes, ::bails::markup::ElementKind::#kind)#messages #label)
     }
 
     /// The parts of the template's `<bails:head>`s, writing the `static`s of their markup.

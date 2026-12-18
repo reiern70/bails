@@ -1698,6 +1698,10 @@ impl<S> Component<S> for Slot<'_, S> {
         self.placed.content.component().head(state, head)
     }
 
+    fn control_id(&self, id: String) -> String {
+        self.placed.content.component().control_id(id)
+    }
+
     fn form_part(&self) -> Option<FormPart<'_, S>> {
         self.placed.content.component().form_part()
     }

@@ -2108,6 +2108,10 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
             || Component::has_markup_id(&self.inner)
     }
 
+    fn control_id(&self, id: String) -> String {
+        Component::control_id(&self.inner, id)
+    }
+
     fn child<'a>(&'a self, markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {
         let Some(language) = self.spoken(state) else {
             return self.inner.child(markup, state, id);

@@ -117,9 +117,9 @@ of actions, the dialogs and their buttons.
       <input type="text" bails:id="name" maxlength="80"></label></div>
     <div class="field"><label><bails:message key="price">Price</bails:message>
       <input type="text" bails:id="price" inputmode="decimal"></label></div>
-    <div class="field"><label for="bails-products:edit:form:fields:category-control"><bails:message
+    <div class="field"><label bails:for="category"><bails:message
       key="category">Category</bails:message></label> <select bails:id="category"></select></div>
-    <div class="field"><label for="bails-products:edit:form:fields:added-control"><bails:message
+    <div class="field"><label bails:for="added"><bails:message
       key="added">Date added</bails:message></label> <input type="date" bails:id="added"></div>
   </div>
 </div>
