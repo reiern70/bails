@@ -1,5 +1,8 @@
 //! Feedback messages, kept with the component they are about, and the [`FeedbackPanel`] that shows them.
 
+use std::fmt;
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 
 use crate::component::{Child, shown};
@@ -66,6 +69,71 @@ impl Message {
     /// The message's text, as it is shown, escaped.
     pub fn text(&self) -> &str {
         &self.text
+    }
+}
+
+/// Which messages are shown, by their level and by a predicate (#942): those every condition takes, so every message
+/// without one. A [`FeedbackPanel`] has one, besides its components.
+///
+/// ```
+/// use bails::ComponentPath;
+/// use bails::form::{Level, Message, MessageFilter};
+///
+/// let filter = MessageFilter::new()
+///     .at_least(Level::Warning)
+///     .matching(|message| !message.text().is_empty());
+///
+/// assert!(filter.takes(&Message::new(ComponentPath::root(), Level::Error, "Refused.")));
+/// assert!(!filter.takes(&Message::new(ComponentPath::root(), Level::Info, "Saved.")));
+/// ```
+#[derive(Clone, Default)]
+pub struct MessageFilter {
+    least: Option<Level>,
+    only: Option<Level>,
+    predicates: Vec<Predicate>,
+}
+
+type Predicate = Arc<dyn Fn(&Message) -> bool + Send + Sync>;
+
+impl MessageFilter {
+    /// A filter that takes every message.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The filter, taking only the messages of `level` and above: `at_least(Level::Warning)` takes warnings and errors.
+    pub fn at_least(mut self, level: Level) -> Self {
+        self.least = Some(level);
+        self
+    }
+
+    /// The filter, taking only the messages of `level`.
+    pub fn only(mut self, level: Level) -> Self {
+        self.only = Some(level);
+        self
+    }
+
+    /// The filter, taking only the messages for which `predicate` is `true`; each call adds one.
+    pub fn matching(mut self, predicate: impl Fn(&Message) -> bool + Send + Sync + 'static) -> Self {
+        self.predicates.push(Arc::new(predicate));
+        self
+    }
+
+    /// Whether it takes `message`.
+    pub fn takes(&self, message: &Message) -> bool {
+        self.least.is_none_or(|least| message.level >= least)
+            && self.only.is_none_or(|only| message.level == only)
+            && self.predicates.iter().all(|predicate| predicate(message))
+    }
+}
+
+impl fmt::Debug for MessageFilter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MessageFilter")
+            .field("least", &self.least)
+            .field("only", &self.only)
+            .field("predicates", &self.predicates.len())
+            .finish()
     }
 }
 
@@ -195,6 +263,7 @@ impl Feedback {
 #[derive(Clone, Debug, Default)]
 pub struct FeedbackPanel {
     filter: Filter,
+    taken: MessageFilter,
     fenced: bool,
 }
 
@@ -219,6 +288,7 @@ impl FeedbackPanel {
     pub fn of(path: impl Into<String>) -> Self {
         Self {
             filter: Filter::Of(path.into()),
+            taken: MessageFilter::new(),
             fenced: false,
         }
     }
@@ -228,6 +298,7 @@ impl FeedbackPanel {
     pub fn within(path: impl Into<String>) -> Self {
         Self {
             filter: Filter::Within(path.into()),
+            taken: MessageFilter::new(),
             fenced: false,
         }
     }
@@ -236,6 +307,7 @@ impl FeedbackPanel {
     pub fn within_parent() -> Self {
         Self {
             filter: Filter::Within(String::new()),
+            taken: MessageFilter::new(),
             fenced: false,
         }
     }
@@ -244,6 +316,7 @@ impl FeedbackPanel {
     pub fn next_page() -> Self {
         Self {
             filter: Filter::NextPage,
+            taken: MessageFilter::new(),
             fenced: false,
         }
     }
@@ -255,6 +328,34 @@ impl FeedbackPanel {
         if matches!(self.filter, Filter::All) {
             self.filter = Filter::Page;
         }
+        self
+    }
+
+    /// The panel, showing only its messages of `level` and above (#942): `at_least(Level::Warning)` shows warnings and
+    /// errors.
+    ///
+    /// ```
+    /// use bails::form::{FeedbackPanel, Level};
+    ///
+    /// let problems = FeedbackPanel::within("form").at_least(Level::Warning);
+    /// let errors = FeedbackPanel::new().only(Level::Error);
+    /// let short = FeedbackPanel::new().matching(|message| message.text().len() < 80);
+    /// ```
+    pub fn at_least(mut self, level: Level) -> Self {
+        self.taken = self.taken.at_least(level);
+        self
+    }
+
+    /// The panel, showing only its messages of `level` (#942).
+    pub fn only(mut self, level: Level) -> Self {
+        self.taken = self.taken.only(level);
+        self
+    }
+
+    /// The panel, showing only its messages for which `predicate` is `true` (#942); each call adds one. A
+    /// [fenced](Self::fenced) panel around it asks `predicate` too, to show the others.
+    pub fn matching(mut self, predicate: impl Fn(&Message) -> bool + Send + Sync + 'static) -> Self {
+        self.taken = self.taken.matching(predicate);
         self
     }
 
@@ -314,19 +415,19 @@ impl FeedbackPanel {
             .feedback()
             .messages()
             .iter()
-            .filter(|message| scope.holds(&message.path))
+            .filter(|message| scope.holds(&message.path) && self.taken.takes(message))
             .cloned()
             .collect();
         if self.fenced
             && !shown.is_empty()
             && let Some(panels) = cx.panels()
         {
-            let inner: Vec<Scope> = panels
-                .scopes(&shown)?
+            let inner: Vec<Shown> = panels
+                .shown(&shown)?
                 .into_iter()
-                .filter(|inner| inner.is_inside(&scope))
+                .filter(|inner| inner.scope.is_inside(&scope))
                 .collect();
-            shown.retain(|message| !inner.iter().any(|inner| inner.holds(&message.path)));
+            shown.retain(|message| !inner.iter().any(|inner| inner.holds(message)));
         }
         Ok(shown)
     }
@@ -361,10 +462,22 @@ impl Scope {
     }
 }
 
+/// The messages a visible panel shows: those of its scope its filter takes.
+pub(crate) struct Shown {
+    scope: Scope,
+    taken: MessageFilter,
+}
+
+impl Shown {
+    fn holds(&self, message: &Message) -> bool {
+        self.scope.holds(&message.path) && self.taken.takes(message)
+    }
+}
+
 /// Finds the feedback panels a page shows, for a [fenced](FeedbackPanel::fenced) one (#949).
 pub(crate) trait PagePanels: Sync {
-    /// The scopes of the visible panels that may hold one of `messages`.
-    fn scopes(&self, messages: &[Message]) -> Result<Vec<Scope>>;
+    /// What the visible panels show whose scopes may hold one of `messages`.
+    fn shown(&self, messages: &[Message]) -> Result<Vec<Shown>>;
 }
 
 /// The feedback panels of the page at `root`, built with `state`.
@@ -393,7 +506,7 @@ impl<'a, S> Panels<'a, S> {
         self
     }
 
-    /// Adds to `scopes` those of the panels that are children of `component`, at `path`, then of the components on the
+    /// Adds to `panels` those of the panels that are children of `component`, at `path`, then of the components on the
     /// way to the messages `about`: a panel's scope is its parent or below it, so no other panel holds them.
     fn walk(
         &self,
@@ -401,7 +514,7 @@ impl<'a, S> Panels<'a, S> {
         markup: &Markup,
         path: &ComponentPath,
         about: &[&ComponentPath],
-        scopes: &mut Vec<Scope>,
+        panels: &mut Vec<Shown>,
     ) -> Result<()> {
         let state = self.state;
         let mut ids: Vec<&str> = Vec::new();
@@ -421,7 +534,7 @@ impl<'a, S> Panels<'a, S> {
                 && shown(component, path.as_str(), markup, child.markup(), state)
             {
                 let about: Vec<&ComponentPath> = about.iter().copied().filter(|about| about.is_within(&at)).collect();
-                self.walk(child.component(), child.markup(), &at, &about, scopes)?;
+                self.walk(child.component(), child.markup(), &at, &about, panels)?;
             }
         }
         // A repeater's children are its rows, which need not all be built.
@@ -436,7 +549,10 @@ impl<'a, S> Panels<'a, S> {
                 // A path that is none is the panel's own error, when it renders.
                 && let Ok(Some(scope)) = panel.scope(path)
             {
-                scopes.push(scope);
+                panels.push(Shown {
+                    scope,
+                    taken: panel.taken.clone(),
+                });
             }
         };
         configure::asking(markup, path.as_str(), || match self.rendered {
@@ -459,12 +575,12 @@ impl<'a, S> Panels<'a, S> {
 }
 
 impl<S: Sync> PagePanels for Panels<'_, S> {
-    fn scopes(&self, messages: &[Message]) -> Result<Vec<Scope>> {
+    fn shown(&self, messages: &[Message]) -> Result<Vec<Shown>> {
         let _chosen = crate::markup::choosing(&self.look.0, self.look.1.as_ref());
         let about: Vec<&ComponentPath> = messages.iter().map(Message::path).collect();
-        let mut scopes = Vec::new();
-        self.walk(self.root, Markup::empty(), &ComponentPath::root(), &about, &mut scopes)?;
-        Ok(scopes)
+        let mut panels = Vec::new();
+        self.walk(self.root, Markup::empty(), &ComponentPath::root(), &about, &mut panels)?;
+        Ok(panels)
     }
 }
 
@@ -493,6 +609,7 @@ impl<S> Component<S> for FeedbackPanel {
             Filter::All | Filter::NextPage => cx.next_page_messages(),
             Filter::Page | Filter::Of(_) | Filter::Within(_) => Vec::new(),
         };
+        shown.retain(|message| self.taken.takes(message));
         shown.extend(self.messages(cx, markup)?);
         let list = element.is_some_and(|element| element.is("ul") || element.is("ol"));
         cx.open_tag(markup);

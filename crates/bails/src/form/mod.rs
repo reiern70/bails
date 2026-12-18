@@ -304,7 +304,7 @@ pub use convert::Convert;
 #[doc(hidden)]
 pub use disabled::DisabledValues;
 pub use disabled::{DisabledWhen, NeverDisabled};
-pub use feedback::{Feedback, FeedbackPanel, Level, Message};
+pub use feedback::{Feedback, FeedbackPanel, Level, Message, MessageFilter};
 pub(crate) use feedback::{NEXT_PAGE_MESSAGES, PagePanels, Panels};
 pub use fields::{
     CheckBox, ChoiceRenderer, DisplayChoices, DropDownChoice, PasswordField, TEXT_AREA_MAX_LENGTH,
