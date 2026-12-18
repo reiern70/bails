@@ -60,6 +60,8 @@ templates! {
     "templates/inheritance/card.html" => Card, __bails_template_card, 1;
     "templates/inheritance/note_card.html" => NoteCard, __bails_template_note_card, 1;
     "templates/inheritance/notes.html" => Notes, __bails_template_notes, 1;
+    "templates/borders/frame.html" => Frame, __bails_template_frame, 1;
+    "templates/borders/order.html" => BorderOrder, __bails_template_border_order, 1;
     "templates/head_assets/page.html" => HeadAssets, __bails_template_head_assets, 1;
     // Its comments stripped (#322), with its white space compressed and kept.
     "templates/comments/page.html" => Commented, __bails_template_commented, 1;

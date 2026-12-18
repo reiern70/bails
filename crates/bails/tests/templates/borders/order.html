@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html>
+<head><title>Order</title></head>
+<body>
+<p bails:id="saved"></p>
+<form bails:id="order">
+<label bails:for="frame:name">Name</label>
+<fieldset bails:id="frame"><bails:message key="hint">Hint</bails:message> <input bails:id="name"> <bails:enclosure child="mail"><input bails:id="mail"></bails:enclosure>
+<a bails:id="clear">Clear</a></fieldset>
+<button bails:id="save">Save</button>
+</form>
+<a bails:id="ping">Ping</a>
+<section bails:id="plain">Only <i>text</i></section>
+</body>
+</html>
