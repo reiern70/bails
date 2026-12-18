@@ -123,9 +123,10 @@ type View = Loaded<Catalogue, TableData<Item>>;
 
 use antilia_widgets::table::{Column, TableData};
 
-struct CataloguePage;
+/// The page of the items, whose filters fold if `FOLDS`.
+struct CataloguePage<const FOLDS: bool>;
 
-impl DataPage for CataloguePage {
+impl<const FOLDS: bool> DataPage for CataloguePage<FOLDS> {
     type Params = ();
     type State = Catalogue;
     type Data = TableData<Item>;
@@ -139,36 +140,41 @@ impl DataPage for CataloguePage {
     }
 
     fn build(_page: &View) -> Box<dyn Component<View>> {
+        let items = Crud::new(ITEMS, InState(lens!(Catalogue => items)), |page: &View| page.data())
+            .filter(ColumnFilter::text("name", "name"))
+            .filter(ColumnFilter::range("price", "price"))
+            .filter(ColumnFilter::dates("added", "added"))
+            .filter(ColumnFilter::values(
+                "kind",
+                "kind",
+                [("tool", "Tools"), ("home", "Home"), ("art", "Art")],
+            ))
+            .filter(ColumnFilter::yes_no("active", "active"))
+            .filter(ColumnFilter::refers(
+                "maker",
+                "maker",
+                Lookup::new(MAKERS, |maker: &Maker| maker.name.clone()),
+            ));
+        let items = if FOLDS { items.collapsible_filters() } else { items };
         Box::new(CatalogueView {
             notifications: Notifications::new(),
-            items: Crud::new(ITEMS, InState(lens!(Catalogue => items)), |page: &View| page.data())
-                .filter(ColumnFilter::text("name", "name"))
-                .filter(ColumnFilter::range("price", "price"))
-                .filter(ColumnFilter::dates("added", "added"))
-                .filter(ColumnFilter::values(
-                    "kind",
-                    "kind",
-                    [("tool", "Tools"), ("home", "Home"), ("art", "Art")],
-                ))
-                .filter(ColumnFilter::yes_no("active", "active"))
-                .filter(ColumnFilter::refers(
-                    "maker",
-                    "maker",
-                    Lookup::new(MAKERS, |maker: &Maker| maker.name.clone()),
-                ))
-                .with_children(catalogue_view::Items {
-                    columns: Columns::new(catalogue_view::items::Columns {
-                        name: Column::new(fields!(Item: name)),
-                    }),
-                    form: Container::new(catalogue_view::items::Form {
-                        name: TextField::new(lens!(Item => name)).required(),
-                    }),
+            items: items.with_children(catalogue_view::Items {
+                columns: Columns::new(catalogue_view::items::Columns {
+                    name: Column::new(fields!(Item: name)),
                 }),
+                form: Container::new(catalogue_view::items::Form {
+                    name: TextField::new(lens!(Item => name)).required(),
+                }),
+            }),
         })
     }
 }
 
 async fn catalogue() -> Tester {
+    catalogue_of::<false>().await
+}
+
+async fn catalogue_of<const FOLDS: bool>() -> Tester {
     let texts = Texts::builder()
         .add(
             "en",
@@ -179,13 +185,13 @@ async fn catalogue() -> Tester {
         .build()
         .expect("the texts read");
     let app = App::builder()
-        .mount::<CataloguePage>("/catalogue")
+        .mount::<CataloguePage<FOLDS>>("/catalogue")
         .texts(texts)
         .widgets()
         .mode(Mode::Development)
         .build();
     let mut tester = Tester::new(app).with_extension(items()).with_extension(makers());
-    tester.start::<CataloguePage>(()).await;
+    tester.start::<CataloguePage<FOLDS>>(()).await;
     tester.assert_status(StatusCode::OK);
     tester
 }
@@ -325,4 +331,29 @@ async fn without_javascript_the_filters_post_the_page() {
     tester.form(FORM).submit_with("clear").await;
     assert_eq!(names(&tester), ["Anvil", "Bucket", "Candle", "Doormat", "Easel"]);
     tester.assert_value("items:filters:form:fields:price:from", "");
+}
+
+#[tokio::test]
+async fn filters_that_fold_tell_how_many_apply_and_stay_open() {
+    let mut tester = catalogue_of::<true>().await;
+    assert!(tester.html().contains(">Filters</summary>"), "{}", tester.html());
+    assert!(!tester.html().contains("<details class=\"antilia-collapsible\" open"));
+
+    tester.fire_with("items:filters", "toggle", &[("open", "true")]).await;
+    tester
+        .form(FORM)
+        .fill("fields:name:value", "an")
+        .fill("fields:price:from", "10")
+        .submit_with("apply")
+        .await;
+    assert_eq!(names(&tester), ["Anvil"]);
+    assert!(tester.html().contains(">Filters (2)</summary>"), "{}", tester.html());
+    assert!(
+        tester.html().contains("<details class=\"antilia-collapsible\" open"),
+        "{}",
+        tester.html()
+    );
+
+    tester.form(FORM).submit_with("clear").await;
+    assert!(tester.html().contains(">Filters</summary>"), "{}", tester.html());
 }

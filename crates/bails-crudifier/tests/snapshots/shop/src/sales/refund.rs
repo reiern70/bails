@@ -128,6 +128,7 @@ impl DataPage for Page {
 
     fn build(_page: &Loaded<State, Shown>) -> Box<dyn Component<Loaded<State, Shown>>> {
         Box::new(View {
+            layout: crate::layout::layout(),
             crud: Crud::new(RECORDS, InState(lens!(State => crud)), |page: &Loaded<State, Shown>| {
                 &page.data().rows
             })
@@ -136,6 +137,7 @@ impl DataPage for Page {
             .filter(ColumnFilter::range("refund_id", "refund_id"))
             .filter(ColumnFilter::dates("payment_paid_at", "payment_paid_at"))
             .filter(ColumnFilter::range("payment_id", "payment_id"))
+            .collapsible_filters()
             .with_children(view::Crud {
                 columns: Columns::new(view::crud::Columns {
                     refund_id: Column::new(fields!(Refund: refund_id))

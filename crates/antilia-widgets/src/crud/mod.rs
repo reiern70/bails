@@ -570,6 +570,9 @@ pub struct CrudState<R, F = String> {
     /// What the user typed or chose in the filters above the table, by the filter's key.
     #[serde(default)]
     filtering: filters::Drafts,
+    /// Whether filters that fold are unfolded.
+    #[serde(default)]
+    unfolded: bool,
     /// The name and the choice to share typed into the form of the views (#882).
     #[serde(default)]
     naming: views::Naming,
@@ -616,6 +619,7 @@ impl<R, F: Default> Default for CrudState<R, F> {
             table: TableState::default(),
             search: String::new(),
             filtering: filters::Drafts::new(),
+            unfolded: false,
             naming: views::Naming::default(),
             faceting: facets::Chosen::default(),
             charted: charts::Charted::default(),
@@ -939,6 +943,16 @@ where
         self.filtering
             .get_or_insert_with(|| filters::Filtering::new(|filters| filters))
             .push(filter);
+        self
+    }
+
+    /// The same panel, whose filters above the table fold under a title that tells how many are applied (#980):
+    /// folded until the user opens them, as the panel's state keeps. A panel with [facets](Self::facet) shows its
+    /// filters among them, whatever this says.
+    pub fn collapsible_filters(mut self) -> Self {
+        self.filtering
+            .get_or_insert_with(|| filters::Filtering::new(|filters| filters))
+            .fold();
         self
     }
 
@@ -1943,7 +1957,12 @@ where
             cx.render_child(views::SAVED, &*viewing(), views::markup(), state)?;
         }
         if let Some(filtering) = self.filters_above() {
-            cx.render_child(filters::FILTERS, &filtering.part(&self.state), filters::markup(), state)?;
+            cx.render_child(
+                filters::FILTERS,
+                &*filtering.part(&self.state),
+                filters::markup(),
+                state,
+            )?;
         }
         if let Some(chart) = &self.chart {
             let (views, views_markup) = chart.views(&self.state);
@@ -2029,7 +2048,7 @@ where
             TOOLBAR => Some(Child::owned(Box::new(self.toolbar()), part_markup(TOOLBAR))),
             filters::FILTERS => self
                 .filters_above()
-                .map(|filtering| Child::owned(Box::new(filtering.part(&self.state)), filters::markup())),
+                .map(|filtering| Child::owned(filtering.part(&self.state), filters::markup())),
             views::SAVED => self
                 .viewing
                 .as_ref()

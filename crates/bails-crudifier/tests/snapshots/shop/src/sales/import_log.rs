@@ -94,12 +94,14 @@ impl DataPage for Page {
 
     fn build(_page: &Loaded<State, Shown>) -> Box<dyn Component<Loaded<State, Shown>>> {
         Box::new(View {
+            layout: crate::layout::layout(),
             crud: Crud::new(RECORDS, InState(lens!(State => crud)), |page: &Loaded<State, Shown>| {
                 &page.data().rows
             })
             .rows_per_page(PER_PAGE)
             .filter(ColumnFilter::text("line", "line"))
             .filter(ColumnFilter::dates("read_at", "read_at"))
+            .collapsible_filters()
             .with_children(view::Crud {
                 columns: Columns::new(view::crud::Columns {
                     line: Column::new(fields!(ImportLog: line))

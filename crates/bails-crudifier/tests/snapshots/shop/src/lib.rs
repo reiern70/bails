@@ -10,6 +10,7 @@ use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
 pub mod access;
 pub mod audit;
 pub mod home;
+pub mod layout;
 pub mod sign_in;
 pub mod public;
 pub mod sales;
@@ -149,6 +150,36 @@ pub fn texts() -> bails::Texts {
         .build()
         .expect("the application's texts read")
 }
+
+/// The application's name, as its pages show it.
+pub const TITLE: &str = "Shop admin";
+
+/// The menu: each schema with a page, and the path and the caption of the page of each of its tables.
+pub const MENU: &[(&str, &[(&str, &str)])] = &[
+    (
+        "public",
+        &[
+            ("/public/actor", "Actor"),
+            ("/public/film", "Film"),
+            ("/public/film_actor", "Film actor"),
+            ("/public/film_list", "Film list"),
+            ("/public/language", "Language"),
+            ("/public/rating_fee", "Rating fee"),
+        ],
+    ),
+    (
+        "sales",
+        &[
+            ("/sales/note", "Note"),
+            ("/sales/coupon", "Coupon"),
+            ("/sales/import_log", "Import log"),
+            ("/sales/payment", "Payment"),
+            ("/sales/refund", "Refund"),
+            ("/sales/rental", "Rental"),
+            ("/sales/revenue", "Revenue"),
+        ],
+    ),
+];
 
 /// The route of each table's pages, and the table by its name in `admin.toml`, whose right to read they need.
 pub const TABLES: &[(&str, &str)] = &[

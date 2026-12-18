@@ -165,6 +165,7 @@ impl DataPage for Page {
 
     fn build(_page: &Loaded<State, Shown>) -> Box<dyn Component<Loaded<State, Shown>>> {
         Box::new(View {
+            layout: crate::layout::layout(),
             crud: Crud::new(RECORDS, InState(lens!(State => crud)), |page: &Loaded<State, Shown>| {
                 &page.data().rows
             })
@@ -193,6 +194,7 @@ impl DataPage for Page {
             .filter(ColumnFilter::range("length", "length"))
             .filter(ColumnFilter::values("rating", "rating", crate::public::MpaaRating::ALL.map(|value| (value.name(), value.name()))))
             .filter(ColumnFilter::range("title_length", "title_length"))
+            .collapsible_filters()
             .with_children(view::Crud {
                 columns: Columns::new(view::crud::Columns {
                     film_id: Column::new(fields!(Film: film_id))
@@ -348,6 +350,7 @@ pub mod by_language_id {
 
         fn build(_page: &Loaded<State, Shown>) -> Box<dyn Component<Loaded<State, Shown>>> {
             Box::new(View {
+                layout: crate::layout::layout(),
                 master: Label::new(|page: &Loaded<State, Shown>| {
                     page.master.as_ref().map(|master| master.label.clone()).unwrap_or_default()
                 }),
@@ -378,6 +381,7 @@ pub mod by_language_id {
                 .filter(ColumnFilter::range("length", "length"))
                 .filter(ColumnFilter::values("rating", "rating", crate::public::MpaaRating::ALL.map(|value| (value.name(), value.name()))))
                 .filter(ColumnFilter::range("title_length", "title_length"))
+                .collapsible_filters()
                 .with_children(view::Crud {
                     columns: Columns::new(view::crud::Columns {
                         film_id: Column::new(fields!(Film: film_id))

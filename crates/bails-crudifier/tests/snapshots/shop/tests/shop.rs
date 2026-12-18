@@ -615,6 +615,8 @@ async fn a_reader_only_reads_and_not_the_audit_log() {
     tester
         .assert_status(StatusCode::OK)
         .assert_contains("English")
+        .assert_contains("href=\"/public/film\"")
+        .assert_not_contains("href=\"/audit\"")
         .assert_not_contains(&format!("data-dt-action=\"{EDIT_ACTION}\""))
         .assert_not_contains(&format!("data-dt-action=\"{DELETE_ACTION}\""));
     assert!(tester.element("crud:toolbar:new").is_none(), "no «New»");

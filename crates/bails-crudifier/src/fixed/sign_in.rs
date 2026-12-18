@@ -1,7 +1,9 @@
 //! The sign-in page, at `/sign-in`: a user of `BAILS_ADMIN_USERS` signs in with their name and password, and goes on
 //! to where they were going.
 
-use bails::{Component, EventContext, FeedbackPanel, Form, PageContext, PasswordField, TextField, lens, template};
+use bails::{
+    Component, EventContext, FeedbackPanel, Form, Label, PageContext, PasswordField, TextField, lens, template,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::access::Rights;
@@ -29,10 +31,13 @@ impl bails::Page for Page {
 
     fn build(_state: &State) -> Box<dyn Component<State>> {
         Box::new(View {
+            appearance: crate::layout::Appearance,
+            title: Label::new(|_: &State| crate::TITLE.to_owned()),
             sign_in: Form::new(view::SignIn {
                 messages: FeedbackPanel::within_parent(),
                 name: TextField::new(lens!(State => name)).required(),
                 password: PasswordField::new(lens!(State => password)),
+                send: crate::layout::submit("sign-in"),
             })
             .on_submit(sign_in),
         })

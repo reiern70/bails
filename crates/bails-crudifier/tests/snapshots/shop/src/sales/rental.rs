@@ -135,6 +135,7 @@ impl DataPage for Page {
 
     fn build(_page: &Loaded<State, Shown>) -> Box<dyn Component<Loaded<State, Shown>>> {
         Box::new(View {
+            layout: crate::layout::layout(),
             crud: Crud::new(RECORDS, InState(lens!(State => crud)), |page: &Loaded<State, Shown>| {
                 &page.data().rows
             })
@@ -153,6 +154,7 @@ impl DataPage for Page {
             ))
             .filter(ColumnFilter::dates("rented_at", "rented_at"))
             .filter(ColumnFilter::dates("returned_at", "returned_at"))
+            .collapsible_filters()
             .with_children(view::Crud {
                 columns: Columns::new(view::crud::Columns {
                     rental_id: Column::new(fields!(Rental: rental_id))
@@ -278,6 +280,7 @@ pub mod by_film_id {
 
         fn build(_page: &Loaded<State, Shown>) -> Box<dyn Component<Loaded<State, Shown>>> {
             Box::new(View {
+                layout: crate::layout::layout(),
                 master: Label::new(|page: &Loaded<State, Shown>| {
                     page.master.as_ref().map(|master| master.label.clone()).unwrap_or_default()
                 }),
@@ -298,6 +301,7 @@ pub mod by_film_id {
                 .filter(ColumnFilter::range("rental_id", "rental_id"))
                 .filter(ColumnFilter::dates("rented_at", "rented_at"))
                 .filter(ColumnFilter::dates("returned_at", "returned_at"))
+                .collapsible_filters()
                 .with_children(view::Crud {
                     columns: Columns::new(view::crud::Columns {
                         rental_id: Column::new(fields!(Rental: rental_id))

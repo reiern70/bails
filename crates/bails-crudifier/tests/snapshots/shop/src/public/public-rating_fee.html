@@ -1,11 +1,10 @@
 <!DOCTYPE html>
-<html lang="en">
+<html>
 <head>
-<meta charset="utf-8">
 <bails:head><title><bails:message key="page-title">Rating fee</bails:message></title></bails:head>
 </head>
 <body>
-<nav><a href="/"><bails:message key="tables">Tables</bails:message></a></nav>
+<bails:extend layout="../layout.html">
 <h1><bails:message key="page-title">Rating fee</bails:message></h1>
 <div bails:id="crud">
   <table bails:id="columns">
@@ -19,5 +18,6 @@
       <input type="text" bails:id="fee" inputmode="decimal"></label></div>
   </div>
 </div>
+</bails:extend>
 </body>
 </html>

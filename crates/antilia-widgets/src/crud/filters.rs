@@ -10,15 +10,14 @@ use bails::data::filter::{self, Date, Number};
 use bails::data::{Criterion, CrudProvider, Filters, Reference, Searched};
 use bails::form::{ChoiceRenderer, FeedbackPanel, ValidationError};
 use bails::{
-    BoxFuture, Button, CheckBoxMultipleChoice, Child, Component, ComponentPath, Constant, Container, DropDownChoice,
-    Error, ErrorKind, EventContext, Form, Label, Lens, Markup, PageContext, RenderContext, Result, Template, Text,
-    TextField,
+    Args, BoxFuture, Button, CheckBoxMultipleChoice, Child, Component, ComponentPath, Constant, Container, Error,
+    ErrorKind, EventContext, Form, Label, Lens, Markup, PageContext, RenderContext, Result, Template, Text, TextField,
 };
 use serde::{Deserialize, Serialize};
 
 use super::{CrudState, Lookup, ancestor, below};
 use crate::look::{self, Part};
-use crate::{Autocomplete, ChoiceProvider, table};
+use crate::{Autocomplete, ChoiceProvider, CollapsiblePanel, DatePicker, Dropdown, table};
 
 #[bails::template("filters.html")]
 struct FilterView;
@@ -231,6 +230,8 @@ impl<T, R: 'static, F: 'static, X> Lens<T> for DraftPart<T, R, F, X> {
 /// The filters of a panel whose records' filter is `F`, and how the panel reaches its [`Filters`] in it.
 pub(super) struct Filtering<F> {
     columns: Arc<Vec<ColumnFilter>>,
+    /// Whether the form folds, under a title that tells how many filters are applied.
+    collapsible: bool,
     criteria: fn(&mut F) -> &mut Filters,
 }
 
@@ -238,6 +239,7 @@ impl<F> Filtering<F> {
     pub(super) fn new(criteria: fn(&mut F) -> &mut Filters) -> Self {
         Self {
             columns: Arc::new(Vec::new()),
+            collapsible: false,
             criteria,
         }
     }
@@ -247,6 +249,10 @@ impl<F> Filtering<F> {
         let columns = Arc::get_mut(&mut self.columns).expect("a panel's filters are added before it renders");
         columns.retain(|other| other.key != column.key);
         columns.push(column);
+    }
+
+    pub(super) fn fold(&mut self) {
+        self.collapsible = true;
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -259,10 +265,7 @@ impl<F> Filtering<F> {
     }
 
     /// The part of the panel whose state `state` points at: the form of the filters.
-    pub(super) fn part<T, R>(
-        &self,
-        state: &Arc<dyn Lens<T, Target = CrudState<R, F>>>,
-    ) -> impl Component<T> + use<T, R, F>
+    pub(super) fn part<T, R>(&self, state: &Arc<dyn Lens<T, Target = CrudState<R, F>>>) -> Box<dyn Component<T>>
     where
         T: Send + Sync + 'static,
         R: Send + Sync + 'static,
@@ -273,7 +276,8 @@ impl<F> Filtering<F> {
         let criteria = self.criteria;
         let clear = Arc::clone(state);
         let cleared = Arc::clone(&self.columns);
-        Container::new(filter_view::Filters {
+        let collapsible = self.collapsible;
+        let filters = filter_view::Filters {
             form: Form::new(filter_view::filters::Form {
                 messages: FeedbackPanel::of(""),
                 fields: Fields {
@@ -295,7 +299,7 @@ impl<F> Filtering<F> {
                             crud.table.set_filter(filter);
                         }
                         let whole = clear.get(state).is_some_and(CrudState::shows_groups);
-                        refreshed(cx, &ancestor(cx.path(), 3), whole);
+                        refreshed(cx, &ancestor(cx.path(), 3), whole, collapsible);
                     })
                     .skip_validation(),
                     &[Part::BUTTON],
@@ -311,9 +315,48 @@ impl<F> Filtering<F> {
                     crud.table.set_filter(filter);
                 }
                 let whole = apply.get(state).is_some_and(CrudState::shows_groups);
-                refreshed(cx, &ancestor(cx.path(), 2), whole);
+                refreshed(cx, &ancestor(cx.path(), 2), whole, collapsible);
             }),
-        })
+        };
+        if !collapsible {
+            return Box::new(Container::new(filters));
+        }
+        let applied = Arc::clone(state);
+        let columns = Arc::clone(&self.columns);
+        let title = move |state: &T| {
+            let applied = applied.get(state).map_or(0, |crud| {
+                let mut filter = crud.table.filter().clone();
+                let filters = criteria(&mut filter);
+                let asks = |column: &&ColumnFilter| filters.criterion(&column.key).is_some();
+                columns.iter().filter(asks).count()
+            });
+            let Some(request) = bails::current::request() else {
+                return String::new();
+            };
+            request
+                .text_with("antilia-crud-filters", &Args::new().with("count", applied as u64))
+                .unwrap_or_default()
+        };
+        Box::new(
+            CollapsiblePanel::new(Unfolded(Arc::clone(state)), title)
+                .remember()
+                .with_children(filters),
+        )
+    }
+}
+
+/// Whether the filters of a panel are unfolded, through the panel's lens.
+struct Unfolded<T, R, F>(Arc<dyn Lens<T, Target = CrudState<R, F>>>);
+
+impl<T, R: 'static, F: 'static> Lens<T> for Unfolded<T, R, F> {
+    type Target = bool;
+
+    fn get<'s>(&self, state: &'s T) -> Option<&'s bool> {
+        self.0.get(state).map(|crud| &crud.unfolded)
+    }
+
+    fn get_mut<'s>(&self, state: &'s mut T) -> Option<&'s mut bool> {
+        self.0.get_mut(state).map(|crud| &mut crud.unfolded)
     }
 }
 
@@ -351,11 +394,16 @@ pub(super) fn applied<R>(crud: &CrudState<R, Filters>, columns: &[ColumnFilter])
 
 /// Renders the table and the filters again by Ajax, after the filters changed, the `whole` panel while it shows its
 /// groups (#883); without it, the browser loads the whole page.
-fn refreshed(cx: &mut EventContext<'_>, crud: &ComponentPath, whole: bool) {
+/// The title of filters that fold tells how many are applied, so they render whole.
+fn refreshed(cx: &mut EventContext<'_>, crud: &ComponentPath, whole: bool, collapsible: bool) {
     if whole {
         super::refresh(cx, crud, true);
     } else if cx.is_ajax() {
-        cx.add(below(crud, &[FILTERS, "form"]));
+        if collapsible {
+            cx.add(below(crud, &[FILTERS]));
+        } else {
+            cx.add(below(crud, &[FILTERS, "form"]));
+        }
         table::reload(cx, &below(crud, &[super::TABLE]));
     }
 }
@@ -420,12 +468,8 @@ where
             Kind::Dates => (
                 Box::new(Container::new(filter_view::Dates {
                     caption,
-                    from: TextField::new(from())
-                        .max_length(BOUND_CHARS)
-                        .validator(|text: &String| day(text)),
-                    to: TextField::new(to())
-                        .max_length(BOUND_CHARS)
-                        .validator(|text: &String| day(text)),
+                    from: DatePicker::new(from()).validator(|text: &String| day(text)),
+                    to: DatePicker::new(to()).validator(|text: &String| day(text)),
                 })),
                 markup_of("dates"),
             ),
@@ -444,7 +488,7 @@ where
             Kind::YesNo => (
                 Box::new(Container::new(filter_view::YesNo {
                     caption,
-                    value: DropDownChoice::new(from(), |_: &T| vec![ANY.to_owned(), YES.to_owned(), NO.to_owned()])
+                    value: Dropdown::new(from(), |_: &T| vec![ANY.to_owned(), YES.to_owned(), NO.to_owned()])
                         .renderer(YesOrNo),
                 })),
                 markup_of("yes_no"),

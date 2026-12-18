@@ -1,18 +1,25 @@
 <!DOCTYPE html>
-<html lang="en">
+<html>
 <head>
 <meta charset="utf-8">
-<bails:head><title><bails:message key="sign-in">Sign in</bails:message></title></bails:head>
+<bails:head>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title><bails:message key="sign-in">Sign in</bails:message></title>
+<link rel="stylesheet" bails:asset="layout.css">
+</bails:head>
 </head>
 <body>
-<h1><bails:message key="sign-in">Sign in</bails:message></h1>
+<div bails:id="appearance"></div>
+<main class="admin-card admin-sign-in">
+<h1 bails:id="title">Administration</h1>
 <form bails:id="sign_in">
   <div bails:id="messages"></div>
   <div class="field"><label><bails:message key="user-name">Name</bails:message>
     <input type="text" bails:id="name" autocomplete="username"></label></div>
   <div class="field"><label><bails:message key="password">Password</bails:message>
     <input type="password" bails:id="password" autocomplete="current-password"></label></div>
-  <button type="submit"><bails:message key="sign-in">Sign in</bails:message></button>
+  <button type="submit" bails:id="send"></button>
 </form>
+</main>
 </body>
 </html>

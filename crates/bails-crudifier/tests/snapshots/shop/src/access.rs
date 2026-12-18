@@ -163,6 +163,28 @@ pub fn permits(table: &str, write: Write) -> bool {
     rights.allows(visit.as_deref(), table, write.into())
 }
 
+/// Whether the user of the request being answered may read the page at `route`: what the menu and the home page ask.
+pub fn reads(route: &str) -> bool {
+    let table = match route {
+        "/audit" => Some(AUDIT),
+        _ => crate::TABLES
+            .iter()
+            .find(|(at, _)| *at == route)
+            .map(|(_, table)| *table),
+    };
+    let (Some(table), Some(request)) = (table, bails::current::request()) else {
+        return false;
+    };
+    let changed = request
+        .extension::<Changed>()
+        .is_some_and(|changed| changed.0.iter().any(|at| at == table));
+    let visit = request.session::<crate::Visit>().ok();
+    !changed
+        && request
+            .extension::<Rights>()
+            .is_some_and(|rights| rights.allows(visit.as_deref(), table, Right::Read))
+}
+
 /// Who changes a record, as the audit log writes it: the user signed in to the request.
 ///
 /// # Errors

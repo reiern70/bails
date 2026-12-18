@@ -1,16 +1,15 @@
 <!DOCTYPE html>
-<html lang="en">
+<html>
 <head>
-<meta charset="utf-8">
 <bails:head><title><bails:message key="page-title">Refund</bails:message></title></bails:head>
 </head>
 <body>
-<nav><a href="/"><bails:message key="tables">Tables</bails:message></a></nav>
+<bails:extend layout="../layout.html">
 <h1><bails:message key="page-title">Refund</bails:message></h1>
 <div bails:id="crud">
   <table bails:id="columns">
     <td bails:id="refund_id" class="number">{{refund_id}}</td>
-    <td bails:id="payment_paid_at">{{payment_paid_at}}</td>
+    <td bails:id="payment_paid_at" class="moment">{{payment_paid_at}}</td>
     <td bails:id="payment_id" class="number">{{payment_id}}</td>
   </table>
   <div bails:id="form" class="admin-form">
@@ -20,5 +19,6 @@
       <input type="text" bails:id="payment_id" inputmode="numeric"></label></div>
   </div>
 </div>
+</bails:extend>
 </body>
 </html>

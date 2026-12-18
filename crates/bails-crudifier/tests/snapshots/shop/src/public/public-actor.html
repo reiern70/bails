@@ -1,18 +1,17 @@
 <!DOCTYPE html>
-<html lang="en">
+<html>
 <head>
-<meta charset="utf-8">
 <bails:head><title><bails:message key="page-title">Actor</bails:message></title></bails:head>
 </head>
 <body>
-<nav><a href="/"><bails:message key="tables">Tables</bails:message></a></nav>
+<bails:extend layout="../layout.html">
 <h1><bails:message key="page-title">Actor</bails:message></h1>
 <div bails:id="crud">
   <table bails:id="columns">
     <td bails:id="actor_id" class="number">{{actor_id}}</td>
-    <td bails:id="first_name">{{first_name}}</td>
-    <td bails:id="last_name">{{last_name}}</td>
-    <td bails:id="email">{{email}}</td>
+    <td bails:id="first_name" class="text">{{first_name}}</td>
+    <td bails:id="last_name" class="text">{{last_name}}</td>
+    <td bails:id="email" class="text">{{email}}</td>
   </table>
   <div bails:id="form" class="admin-form">
     <div class="field"><label><bails:message key="first_name">First name</bails:message>
@@ -23,5 +22,6 @@
       <input type="text" bails:id="email"></label></div>
   </div>
 </div>
+</bails:extend>
 </body>
 </html>
