@@ -1354,6 +1354,10 @@ where
         true
     }
 
+    fn control_id(&self, id: String) -> String {
+        format!("{id}-control")
+    }
+
     fn is_deaf(&self) -> bool {
         true
     }
@@ -1520,6 +1524,10 @@ where
 {
     fn deaf() -> bool {
         true
+    }
+
+    fn control_id(&self, id: String) -> String {
+        format!("{id}-control")
     }
 
     fn is_deaf(&self) -> bool {
@@ -1702,6 +1710,10 @@ where
 {
     fn deaf() -> bool {
         true
+    }
+
+    fn control_id(&self, id: String) -> String {
+        format!("{id}-control")
     }
 
     fn is_deaf(&self) -> bool {
@@ -1891,6 +1903,10 @@ where
 {
     fn deaf() -> bool {
         true
+    }
+
+    fn control_id(&self, id: String) -> String {
+        format!("{id}-control")
     }
 
     fn is_deaf(&self) -> bool {

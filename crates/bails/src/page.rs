@@ -481,6 +481,10 @@ impl<S, D, C: Component<S>> Component<Loaded<S, D>> for InState<C> {
         self.0.has_markup_id()
     }
 
+    fn control_id(&self, id: String) -> String {
+        self.0.control_id(id)
+    }
+
     fn child<'a>(&'a self, markup: &'a Markup, page: &Loaded<S, D>, id: &str) -> Option<Child<'a, Loaded<S, D>>> {
         let child = self.0.child(markup, &page.state, id)?;
         let markup = child.markup();
@@ -708,6 +712,10 @@ impl<S> Component<S> for Held<'_, S> {
 
     fn has_markup_id(&self) -> bool {
         self.child.component().has_markup_id()
+    }
+
+    fn control_id(&self, id: String) -> String {
+        self.child.component().control_id(id)
     }
 
     fn child<'a>(&'a self, markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {

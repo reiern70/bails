@@ -83,6 +83,8 @@ pub struct Slot {
     pub element: Option<SlotElement>,
     /// What it holds.
     pub body: Vec<Piece>,
+    /// Whether a `bails:for` names it (#316), so its element writes its id.
+    pub labelled: bool,
     /// The template the slot is in, as errors and locations name it.
     pub label: Rc<str>,
     /// The line its element starts at.
@@ -134,6 +136,8 @@ pub enum Piece {
     /// A `bails:message-…` attribute of a plain element (#242), in its start tag, after the attributes it writes as
     /// they are: the attribute, whose value is a text of the component whose markup holds the element.
     MessageAttribute(MessageAttribute),
+    /// A `bails:for` of a plain element (#316), in its start tag, after the attributes it writes as they are.
+    LabelFor(LabelFor),
     /// The `<bails:child/>` of a layout, where the content of the template that extends it goes.
     Child,
     /// The answer's nonce, in the start tag of a plain `<script>` or `<style>` (#183).
@@ -159,6 +163,8 @@ pub struct SlotElement {
     pub attributes: Vec<(String, Option<String>)>,
     /// Its `bails:message-…` attributes (#242), in the order written: the attributes whose values are texts.
     pub messages: Vec<MessageAttribute>,
+    /// Its `bails:for` (#316), whose component is at the level of the element.
+    pub label_for: Option<LabelFor>,
     /// What kind of element it is.
     pub kind: Kind,
 }
@@ -177,6 +183,21 @@ pub struct MessageAttribute {
     pub line: usize,
     /// Its column.
     pub column: usize,
+}
+
+/// A `bails:for` (#316), `bails:for="guest"`: the attribute `for`, whose value is the id of a component's control.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LabelFor {
+    /// The path of the component, from the level the element is at.
+    pub target: Vec<String>,
+    /// The template it is in.
+    pub label: Rc<str>,
+    /// The line of the attribute.
+    pub line: usize,
+    /// Its column.
+    pub column: usize,
+    /// Its offset in the template.
+    offset: usize,
 }
 
 /// What kind of element a slot's is.
@@ -225,7 +246,7 @@ pub fn has_messages(body: &[Piece]) -> bool {
                 .is_some_and(|element| !element.messages.is_empty())
                 || has_messages(&enclosure.body)
         }
-        Piece::Text(_) | Piece::Child | Piece::Nonce => false,
+        Piece::Text(_) | Piece::LabelFor(_) | Piece::Child | Piece::Nonce => false,
     })
 }
 
@@ -246,12 +267,91 @@ fn add_slots<'p>(body: &'p [Piece], found: &mut Vec<&'p Slot>) {
                     add_slots(&part.body, found);
                 }
             }
+            Piece::Text(_) | Piece::MessageAttribute(_) | Piece::LabelFor(_) | Piece::Child | Piece::Nonce => {}
+        }
+    }
+}
+
+/// The slot `id` at the level of `body`, as [`slots`] lists them.
+fn slot_mut<'a>(body: &'a mut [Piece], id: &str) -> Option<&'a mut Slot> {
+    body.iter_mut().find_map(|piece| match piece {
+        Piece::Slot(slot) if slot.id == id => Some(slot),
+        Piece::Enclosure(enclosure) => slot_mut(&mut enclosure.body, id),
+        Piece::Message { parts, .. } => parts.iter_mut().find_map(|part| slot_mut(&mut part.body, id)),
+        _ => None,
+    })
+}
+
+/// Adds the `bails:for`s at the level of `body` to `found` (#316).
+fn add_labels(body: &[Piece], found: &mut Vec<LabelFor>) {
+    for piece in body {
+        match piece {
+            Piece::LabelFor(label) => found.push(label.clone()),
+            Piece::Slot(slot) => found.extend(slot.element.as_ref().and_then(|element| element.label_for.clone())),
+            Piece::Enclosure(enclosure) => {
+                found.extend(enclosure.element.as_ref().and_then(|element| element.label_for.clone()));
+                add_labels(&enclosure.body, found);
+            }
+            Piece::Message { parts, .. } => {
+                for part in parts {
+                    add_labels(&part.body, found);
+                }
+            }
             Piece::Text(_) | Piece::MessageAttribute(_) | Piece::Child | Piece::Nonce => {}
         }
     }
 }
 
+/// Marks the slots the `bails:for`s at the level of `body` name (#316); an error when one names none, or one whose
+/// element is not written.
+fn link_labels(body: &mut [Piece]) -> Result<(), Error> {
+    let mut labels = Vec::new();
+    add_labels(body, &mut labels);
+    for label in labels {
+        let refuse = |message: String| Error {
+            offset: label.offset,
+            message,
+        };
+        let path = label.target.join(":");
+        let mut level = &mut *body;
+        for (depth, id) in label.target.iter().enumerate() {
+            let ids: Vec<String> = slots(level).iter().map(|slot| format!("`{}`", slot.id)).collect();
+            let Some(slot) = slot_mut(level, id) else {
+                let place = match depth {
+                    0 => "at its level, which".to_owned(),
+                    _ => format!("in `{}`, which", label.target[..depth].join(":")),
+                };
+                let holds = if ids.is_empty() {
+                    "none".to_owned()
+                } else {
+                    ids.join(", ")
+                };
+                return Err(refuse(format!(
+                    "bails:for names `{path}`, but there is no bails:id `{id}` {place} holds {holds}"
+                )));
+            };
+            if depth + 1 < label.target.len() {
+                level = &mut slot.body;
+                continue;
+            }
+            if slot
+                .element
+                .as_ref()
+                .is_some_and(|element| element.kind == Kind::Container)
+            {
+                return Err(refuse(format!(
+                    "bails:for names `{path}`, a <bails:container>, which writes no element to point at"
+                )));
+            }
+            slot.labelled = true;
+            break;
+        }
+    }
+    Ok(())
+}
+
 const ID: &str = "bails:id";
+const FOR: &str = "bails:for";
 const CONTAINER: &str = "bails:container";
 const PANEL: &str = "bails:panel";
 const MESSAGE: &str = "bails:message";
@@ -610,6 +710,7 @@ pub fn read_with(source: &str, label: &str, settings: Settings) -> Result<Templa
     };
     let mut body = Vec::new();
     reader.pieces(body_nodes, &mut body, &mut Vec::new())?;
+    link_labels(&mut body)?;
     let mut head = Vec::new();
     for element in found.heads {
         reader.head(element, &mut head)?;
@@ -633,6 +734,7 @@ pub fn read_with(source: &str, label: &str, settings: Settings) -> Result<Templa
             id: String::new(),
             element: None,
             body,
+            labelled: false,
             label,
             line: 1,
             column: 1,
@@ -833,6 +935,7 @@ impl Reader<'_> {
         }
         let mut id = None;
         let mut enclosure = None;
+        let mut label_for = None;
         for attribute in &element.attributes {
             if !is_bails(&attribute.name) {
                 continue;
@@ -854,11 +957,15 @@ impl Reader<'_> {
                 // Read with the element, once it is known what it is.
                 continue;
             }
+            if attribute.name.eq_ignore_ascii_case(FOR) {
+                label_for = Some(self.label_for(element, attribute)?);
+                continue;
+            }
             if !attribute.name.eq_ignore_ascii_case(ID) {
                 return Err(Error {
                     offset: attribute.offset,
                     message: format!(
-                        "unknown attribute `{}`: the `bails:` attributes are bails:id, bails:enclosure, \
+                        "unknown attribute `{}`: the `bails:` attributes are bails:id, bails:for, bails:enclosure, \
                          bails:keep-whitespace, bails:keep-comments and bails:message-…",
                         attribute.name
                     ),
@@ -906,7 +1013,7 @@ impl Reader<'_> {
                 });
             }
             let messages = self.message_attributes(element)?;
-            return self.enclosure(element, Some((attribute, messages)), out, siblings);
+            return self.enclosure(element, Some((attribute, messages, label_for)), out, siblings);
         }
 
         let Some(id) = id else {
@@ -919,7 +1026,7 @@ impl Reader<'_> {
             // A plain element: its tags are static text, and its ids belong to the same level as its siblings.
             refuse_nonce(element)?;
             let messages = self.message_attributes(element)?;
-            self.start_tag(element, messages, out);
+            self.start_tag(element, messages, label_for, out);
             self.pieces(&element.children, out, siblings)?;
             if let Some((start, end)) = element.end_tag {
                 push_text(out, &self.source[start..end]);
@@ -962,6 +1069,7 @@ impl Reader<'_> {
         let read = self.pieces(&element.children, &mut body, &mut Vec::new());
         self.depth -= 1;
         read?;
+        link_labels(&mut body)?;
         let (line, column) = html::line_column(self.source, element.start);
         out.push(Piece::Slot(Slot {
             id,
@@ -969,14 +1077,45 @@ impl Reader<'_> {
                 name: element.name.clone(),
                 attributes,
                 messages,
+                label_for,
                 kind,
             }),
             body,
+            labelled: false,
             label: self.label.clone(),
             line,
             column,
         }));
         Ok(())
+    }
+
+    /// Reads `attribute`, the `bails:for="…"` of `element` (#316): the path of a component from the element's level,
+    /// which [`link_labels`] finds once the level is read.
+    fn label_for(&self, element: &Element, attribute: &Attribute) -> Result<LabelFor, Error> {
+        let refuse = |message: String| Error {
+            offset: attribute.offset,
+            message,
+        };
+        if element.attributes.iter().any(|a| a.name.eq_ignore_ascii_case("for")) {
+            return Err(refuse(
+                "an element has `for` or bails:for, which writes `for`, not both".into(),
+            ));
+        }
+        let value = attribute.value.as_deref().unwrap_or("");
+        let target: Vec<String> = value.split(':').map(str::to_owned).collect();
+        if !target.iter().all(|id| is_valid_id(id)) {
+            return Err(refuse(format!(
+                "bails:for `{value}` must be a bails:id at its level, or a path through ids, as `address:phone`"
+            )));
+        }
+        let (line, column) = html::line_column(self.source, attribute.offset);
+        Ok(LabelFor {
+            target,
+            label: self.label.clone(),
+            line,
+            column,
+            offset: attribute.offset,
+        })
     }
 
     /// Reads a `<bails:message key="…">`: it takes only `key`, the key of a text. Its children with a `bails:id`, or
@@ -1185,12 +1324,12 @@ impl Reader<'_> {
     fn enclosure(
         &mut self,
         element: &Element,
-        attribute: Option<(&Attribute, Vec<MessageAttribute>)>,
+        attribute: Option<(&Attribute, Vec<MessageAttribute>, Option<LabelFor>)>,
         out: &mut Vec<Piece>,
         siblings: &mut Vec<(String, usize)>,
     ) -> Result<(), Error> {
-        let (attribute, messages) = match attribute {
-            Some((attribute, messages)) => (Some(attribute), Some(messages)),
+        let (attribute, written) = match attribute {
+            Some((attribute, messages, label_for)) => (Some(attribute), Some((messages, label_for))),
             None => (None, None),
         };
         // The path it names, and where.
@@ -1314,10 +1453,11 @@ impl Reader<'_> {
             },
         };
 
-        let element_written = messages.map(|messages| SlotElement {
+        let element_written = written.map(|(messages, label_for)| SlotElement {
             name: element.name.clone(),
             attributes: attributes(element),
             messages,
+            label_for,
             kind: if element.void {
                 Kind::Void
             } else if element.self_closing {
@@ -1372,6 +1512,7 @@ impl Reader<'_> {
         let read = self.pieces(&element.children, &mut body, &mut Vec::new());
         self.in_fragment = false;
         read?;
+        link_labels(&mut body)?;
         let (line, column) = html::line_column(self.source, element.start);
         Ok(Fragment {
             name,
@@ -1379,6 +1520,7 @@ impl Reader<'_> {
                 id: String::new(),
                 element: None,
                 body,
+                labelled: false,
                 label: self.label.clone(),
                 line,
                 column,
@@ -1468,7 +1610,7 @@ impl Reader<'_> {
             return Err(not_plain(attribute.offset, &format!("`{}`", attribute.name)));
         }
         refuse_nonce(element)?;
-        self.start_tag(element, Vec::new(), out);
+        self.start_tag(element, Vec::new(), None, out);
         self.around(element, |reader| {
             for node in &element.children {
                 match node {
@@ -1490,14 +1632,24 @@ impl Reader<'_> {
     /// `<script>` or a `<style>` gets before its `>` (#183), and the attributes of its `messages`, its
     /// `bails:message-…`s, after it (#242). The content of a `<script>` or a `<style>` is raw text, the template's own,
     /// so the nonce vouches for nothing read at runtime.
-    fn start_tag(&self, element: &Element, messages: Vec<MessageAttribute>, out: &mut Vec<Piece>) {
+    fn start_tag(
+        &self,
+        element: &Element,
+        messages: Vec<MessageAttribute>,
+        label_for: Option<LabelFor>,
+        out: &mut Vec<Piece>,
+    ) {
         let tag = &self.source[element.start..element.start_tag_end];
         // `bails:keep-whitespace` and `bails:keep-comments` tell the template how to read the element, and a
         // `bails:message-…` is written as the attribute it names: the page sees none of them (#184, #242, #322).
         let mut left_out = element
             .attributes
             .iter()
-            .filter(|attribute| reads_element(&attribute.name) || is_message_attribute(&attribute.name))
+            .filter(|attribute| {
+                reads_element(&attribute.name)
+                    || is_message_attribute(&attribute.name)
+                    || attribute.name.eq_ignore_ascii_case(FOR)
+            })
             .peekable();
         let tag: Cow<'_, str> = if left_out.peek().is_none() {
             Cow::Borrowed(tag)
@@ -1514,7 +1666,7 @@ impl Reader<'_> {
             Cow::Owned(kept)
         };
         let nonce = takes_nonce(element);
-        if !nonce && messages.is_empty() {
+        if !nonce && messages.is_empty() && label_for.is_none() {
             push_text(out, &tag);
             return;
         }
@@ -1524,6 +1676,7 @@ impl Reader<'_> {
             out.push(Piece::Nonce);
         }
         out.extend(messages.into_iter().map(Piece::MessageAttribute));
+        out.extend(label_for.map(Piece::LabelFor));
         push_text(out, &tag[end..]);
     }
 }
@@ -1644,7 +1797,7 @@ fn attributes(element: &Element) -> Vec<(String, Option<String>)> {
     element
         .attributes
         .iter()
-        .filter(|a| !reads_element(&a.name) && !is_message_attribute(&a.name))
+        .filter(|a| !reads_element(&a.name) && !is_message_attribute(&a.name) && !a.name.eq_ignore_ascii_case(FOR))
         .map(|a| {
             let value = a.value.as_ref().map(|v| {
                 if a.single_quoted {
@@ -1851,6 +2004,9 @@ mod tests {
                     format!("{{{key} at {line}:{column}{}}}", parts.concat())
                 }
                 Piece::MessageAttribute(attribute) => message_attribute(attribute),
+                Piece::LabelFor(label) => {
+                    format!("{{for {} at {}:{}}}", label.target.join(":"), label.line, label.column)
+                }
                 Piece::Child => "<child>".to_owned(),
                 Piece::Nonce => "{nonce}".to_owned(),
                 Piece::Enclosure(enclosure) => format!(
@@ -1900,6 +2056,68 @@ mod tests {
 
     fn refused(source: &str) -> String {
         template(source).expect_err("the template should be refused").message
+    }
+
+    #[test]
+    fn a_label_marks_the_component_it_names() {
+        let read = template(
+            r#"<label class="x" bails:for="form:name" id="l">Name</label><form bails:id="form"><input bails:id="name"></form>"#,
+        )
+        .unwrap()
+        .root;
+        assert_eq!(
+            pieces(&read.body)[..2],
+            [r#"<label class="x" id="l""#, "{for form:name at 1:18}"]
+        );
+        let form = read.children().next().unwrap();
+        assert!(!form.labelled, "only the component named");
+        assert!(form.children().next().unwrap().labelled);
+
+        // At the level of an enclosure's and a message's ids, before or after the component, from a component's element.
+        for source in [
+            r#"<p bails:enclosure="a"><input bails:id="a"></p><label bails:for="a"></label>"#,
+            r#"<bails:message key="k"><input bails:id="a"><b id="l"><i bails:for="a"></i></b></bails:message>"#,
+            r#"<input bails:id="a"><label bails:id="b" bails:for="a"></label>"#,
+            r#"<p bails:enclosure="b" bails:for="a"><i bails:id="b"></i></p><input bails:id="a">"#,
+        ] {
+            let read = template(source).unwrap().root;
+            assert!(read.children().any(|slot| slot.id == "a" && slot.labelled), "{source}");
+        }
+    }
+
+    #[test]
+    fn a_label_that_names_no_element_is_refused() {
+        for (source, says) in [
+            (
+                r#"<b bails:for="x"></b>"#,
+                "bails:for names `x`, but there is no bails:id `x` at its level, which holds none",
+            ),
+            (
+                r#"<b bails:for="f:y"></b><form bails:id="f"><i bails:id="x"></i></form>"#,
+                "bails:for names `f:y`, but there is no bails:id `y` in `f`, which holds `x`",
+            ),
+            (
+                r#"<form bails:id="f"><b bails:for="x"></b></form><i bails:id="x"></i>"#,
+                "bails:for names `x`, but there is no bails:id `x` at its level, which holds none",
+            ),
+            (
+                r#"<b bails:for="x"></b><bails:container bails:id="x"></bails:container>"#,
+                "bails:for names `x`, a <bails:container>, which writes no element to point at",
+            ),
+            (
+                r#"<b bails:for></b>"#,
+                "bails:for `` must be a bails:id at its level, or a path through ids, as `address:phone`",
+            ),
+            (
+                r#"<b for="y" bails:for="x"></b>"#,
+                "an element has `for` or bails:for, which writes `for`, not both",
+            ),
+        ] {
+            assert_eq!(refused(source), says);
+        }
+        assert!(
+            refused(r#"<bails:head><b bails:for="x"></b></bails:head>"#).starts_with("a <bails:head> holds plain HTML")
+        );
     }
 
     fn head(source: &str) -> Vec<String> {
@@ -2822,7 +3040,7 @@ mod tests {
         );
         assert_eq!(
             refused("<p bails:enclosur=\"a\"></p>"),
-            "unknown attribute `bails:enclosur`: the `bails:` attributes are bails:id, bails:enclosure, \
+            "unknown attribute `bails:enclosur`: the `bails:` attributes are bails:id, bails:for, bails:enclosure, \
              bails:keep-whitespace, bails:keep-comments and bails:message-…"
         );
     }

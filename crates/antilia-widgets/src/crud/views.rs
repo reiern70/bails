@@ -758,6 +758,10 @@ where
         self.form.has_markup_id()
     }
 
+    fn control_id(&self, id: String) -> String {
+        self.form.control_id(id)
+    }
+
     fn child<'a>(&'a self, markup: &'a Markup, state: &T, id: &str) -> Option<Child<'a, T>> {
         self.form.child(markup, state, id)
     }

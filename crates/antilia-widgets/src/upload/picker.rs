@@ -445,6 +445,10 @@ where
         <F as Component<S>>::deaf()
     }
 
+    fn control_id(&self, id: String) -> String {
+        format!("{id}-control")
+    }
+
     fn is_deaf(&self) -> bool {
         self.field.is_deaf()
     }

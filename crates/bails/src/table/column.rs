@@ -531,6 +531,10 @@ impl<S> Component<S> for Attributed<'_, S> {
         self.inner.has_markup_id()
     }
 
+    fn control_id(&self, id: String) -> String {
+        self.inner.control_id(id)
+    }
+
     fn form_part(&self) -> Option<FormPart<'_, S>> {
         self.inner.form_part()
     }

@@ -434,6 +434,10 @@ impl<S, C: Component<S>> Component<S> for Attributed<C> {
         self.inner.render(markup, state, cx)
     }
 
+    fn control_id(&self, id: String) -> String {
+        self.inner.control_id(id)
+    }
+
     fn form_part(&self) -> Option<FormPart<'_, S>> {
         self.inner.form_part()
     }
@@ -2773,6 +2777,10 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Component<T> for OnDr
 
     fn has_markup_id(&self) -> bool {
         self.inner().has_markup_id()
+    }
+
+    fn control_id(&self, id: String) -> String {
+        self.inner().control_id(id)
     }
 
     fn child<'b>(&'b self, markup: &'b Markup, state: &T, id: &str) -> Option<Child<'b, T>> {

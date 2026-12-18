@@ -40,6 +40,8 @@ pub struct Markup {
     children: Option<&'static [&'static Markup]>,
     /// The innermost enclosure the markup sits in, at the level of its parent (#158).
     enclosure: Option<&'static Enclosure>,
+    /// Whether a `bails:for` names it (#316).
+    labelled: bool,
 }
 
 /// The template a [`Markup`] belongs to, as the `#[template]` macro read it (#36): its file, the layouts it extends,
@@ -178,6 +180,9 @@ pub enum Node {
     /// A `bails:message-…` attribute in the start tag of a plain element (#242): the attribute, ` name="…"`, whose value
     /// is a text of the component whose markup holds the element, in the page's language.
     MessageAttribute(MessageAttribute),
+    /// The `bails:for` in the start tag of a plain element (#316): the attribute ` for="…"`, whose value is the id of
+    /// the control of the component it names.
+    LabelFor(LabelFor),
     /// An enclosure (#158): markup around a component, rendered only while the component is visible.
     Enclosure(&'static Enclosure),
     /// The answer's nonce, ` nonce="…"`, in the start tag of a plain `<script>` or `<style>` the template wrote, when
@@ -215,6 +220,31 @@ pub struct MessageAttribute {
     message: Message,
 }
 
+/// A `bails:for` of a template (#316), `bails:for="guest"`, as Wicket's `wicket:for`: the path of a component, from the
+/// level its element is at.
+#[derive(Debug)]
+pub struct LabelFor {
+    target: &'static [&'static str],
+    location: &'static str,
+}
+
+impl LabelFor {
+    /// The `bails:for` at `location` that names the component at `target`.
+    pub const fn new(target: &'static [&'static str], location: &'static str) -> Self {
+        Self { target, location }
+    }
+
+    /// The path of the component it names, from the level its element is at.
+    pub fn target(&self) -> &'static [&'static str] {
+        self.target
+    }
+
+    /// Where the template wrote it, `order.html:3:8`.
+    pub fn location(&self) -> &'static str {
+        self.location
+    }
+}
+
 /// An enclosure of a template (#158): a `<bails:enclosure child="…">`, which writes no element, or an element with
 /// `bails:enclosure="…"`, which writes it. It renders while its child, a component it holds, is visible, and every
 /// component on the path to it, when the child is a path through ids, as `address:phone`; else nothing, or for an
@@ -245,6 +275,7 @@ pub struct Element {
     name: &'static str,
     attributes: &'static [Attribute],
     messages: &'static [MessageAttribute],
+    label_for: Option<LabelFor>,
     kind: ElementKind,
 }
 
@@ -282,6 +313,7 @@ impl Markup {
             template: None,
             children: None,
             enclosure: None,
+            labelled: false,
         }
     }
 
@@ -295,6 +327,7 @@ impl Markup {
             template: None,
             children: None,
             enclosure: None,
+            labelled: false,
         }
     }
 
@@ -321,6 +354,16 @@ impl Markup {
             enclosure: Some(enclosure),
             ..self
         }
+    }
+
+    /// The markup, which a `bails:for` names (#316).
+    pub const fn labelled(self) -> Self {
+        Self { labelled: true, ..self }
+    }
+
+    /// Whether a `bails:for` names it (#316), so the component writes its id.
+    pub fn is_labelled(&self) -> bool {
+        self.labelled
     }
 
     /// Markup with no element and nothing in it: what a page's root component gets, since it renders its own
@@ -386,7 +429,12 @@ impl Markup {
         };
         listed.iter().copied().chain(body.iter().filter_map(|node| match node {
             Node::Child(child) => Some(*child),
-            Node::Text(_) | Node::Message(_) | Node::MessageAttribute(_) | Node::Nonce | Node::Enclosure(_) => None,
+            Node::Text(_)
+            | Node::Message(_)
+            | Node::MessageAttribute(_)
+            | Node::LabelFor(_)
+            | Node::Nonce
+            | Node::Enclosure(_) => None,
         }))
     }
 
@@ -463,7 +511,7 @@ impl Markup {
                 }
                 // A message's children (#263) go where its text places them.
                 Node::Message(message) if !message.parts().is_empty() => break,
-                Node::Message(_) | Node::MessageAttribute(_) | Node::Nonce => start.push(' '),
+                Node::Message(_) | Node::MessageAttribute(_) | Node::LabelFor(_) | Node::Nonce => start.push(' '),
                 Node::Child(_) | Node::Enclosure(_) => break,
             }
         }
@@ -717,6 +765,7 @@ impl Element {
             name,
             attributes,
             messages: &[],
+            label_for: None,
             kind,
         }
     }
@@ -724,6 +773,19 @@ impl Element {
     /// The element, with its `bails:message-…` attributes, `messages` (#242).
     pub const fn with_messages(self, messages: &'static [MessageAttribute]) -> Self {
         Self { messages, ..self }
+    }
+
+    /// The element, with its `bails:for` (#316).
+    pub const fn with_label_for(self, label: LabelFor) -> Self {
+        Self {
+            label_for: Some(label),
+            ..self
+        }
+    }
+
+    /// Its `bails:for` (#316), whose component is at the level of the element.
+    pub fn label_for(&self) -> Option<&LabelFor> {
+        self.label_for.as_ref()
     }
 
     /// The element's name as the template wrote it: `span`, `bails:container`.

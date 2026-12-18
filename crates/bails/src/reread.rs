@@ -44,7 +44,8 @@ use bails_template::shape::{self, Shape, ShapeKind};
 use bails_template::template::{AssetKind, Comments, HeadPiece, Kind, Piece, Settings, Slot, Whitespace};
 
 use crate::markup::{
-    Attribute, Element, ElementKind, Enclosure, HeadPart, Message, MessageAttribute, MessagePart, Node, TemplateInfo,
+    Attribute, Element, ElementKind, Enclosure, HeadPart, LabelFor, Message, MessageAttribute, MessagePart, Node,
+    TemplateInfo,
 };
 use crate::{Error, ErrorKind, Markup, Mode, Result};
 
@@ -584,6 +585,7 @@ impl Builder {
             Piece::Enclosure(enclosure) => Some(Node::Enclosure(self.enclosure(enclosure, ids))),
             Piece::Message { .. } => None,
             Piece::MessageAttribute(attribute) => Some(Node::MessageAttribute(message_attribute(attribute))),
+            Piece::LabelFor(label) => Some(Node::LabelFor(label_for(label))),
             Piece::Child => None,
             Piece::Nonce => Some(Node::Nonce),
         }
@@ -609,6 +611,7 @@ impl Builder {
             Some(element) => {
                 let location = leak_str(&format!("{}:{}:{}", slot.label, slot.line, slot.column));
                 let markup = Markup::new(leak_str(&slot.id), element_of(element), body, location).of(self.info);
+                let markup = if slot.labelled { markup.labelled() } else { markup };
                 match self.enclosure {
                     Some(enclosure) => markup.in_enclosure(enclosure),
                     None => markup,
@@ -704,7 +707,7 @@ fn plain_head(piece: &HeadPiece) -> HeadPart {
                     ))),
                     Piece::MessageAttribute(attribute) => Some(Node::MessageAttribute(message_attribute(attribute))),
                     Piece::Nonce => Some(Node::Nonce),
-                    Piece::Slot(_) | Piece::Enclosure(_) | Piece::Child => None,
+                    Piece::Slot(_) | Piece::Enclosure(_) | Piece::LabelFor(_) | Piece::Child => None,
                 })
                 .collect();
             HeadPart::Markup {
@@ -716,25 +719,37 @@ fn plain_head(piece: &HeadPiece) -> HeadPart {
 }
 
 /// The `Element` of a slot's element.
-fn element_of(element: &bails_template::template::SlotElement) -> Element {
-    let messages: Vec<MessageAttribute> = element.messages.iter().map(message_attribute).collect();
-    let attributes = element
+fn element_of(written: &bails_template::template::SlotElement) -> Element {
+    let messages: Vec<MessageAttribute> = written.messages.iter().map(message_attribute).collect();
+    let attributes = written
         .attributes
         .iter()
         .map(|(name, value)| Attribute::new(leak_str(name), value.as_deref().map(leak_str)))
         .collect();
-    let kind = match element.kind {
+    let kind = match written.kind {
         Kind::Normal => ElementKind::Normal,
         Kind::Void => ElementKind::Void,
         Kind::SelfClosing => ElementKind::SelfClosing,
         Kind::Container => ElementKind::Container,
     };
-    let element = Element::new(leak_str(&element.name), leak_slice(attributes), kind);
+    let element = Element::new(leak_str(&written.name), leak_slice(attributes), kind);
+    let element = match &written.label_for {
+        Some(label) => element.with_label_for(label_for(label)),
+        None => element,
+    };
     if messages.is_empty() {
         element
     } else {
         element.with_messages(leak_slice(messages))
     }
+}
+
+/// The `LabelFor` of a `bails:for` (#316).
+fn label_for(label: &bails_template::template::LabelFor) -> LabelFor {
+    LabelFor::new(
+        leak_slice(label.target.iter().map(|id| leak_str(id)).collect()),
+        leak_str(&format!("{}:{}:{}", label.label, label.line, label.column)),
+    )
 }
 
 /// The `MessageAttribute` of a `bails:message-…` attribute (#242).
@@ -800,6 +815,9 @@ pub fn same(a: &Markup, b: &Markup) -> std::result::Result<(), String> {
     }
     if a.template().map(TemplateInfo::layouts) != b.template().map(TemplateInfo::layouts) {
         return differ("the layouts");
+    }
+    if a.is_labelled() != b.is_labelled() {
+        return differ("the labels");
     }
     if enclosures(a) != enclosures(b) {
         return differ("the enclosures around");

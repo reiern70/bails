@@ -160,7 +160,7 @@ fn write_body(body: &[Node], out: &mut String) {
                 write_body(enclosure.body(), out);
                 out.push(')');
             }
-            Node::Nonce => {}
+            Node::LabelFor(_) | Node::Nonce => {}
         }
     }
 }

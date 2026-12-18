@@ -102,6 +102,11 @@ impl Probe {
         self.check("Component::placeholder", wrapper.placeholder(), true);
         self.check("Component::is_lazy", wrapper.is_lazy(), true);
         self.check("Component::has_markup_id", wrapper.has_markup_id(), true);
+        self.check(
+            "Component::control_id",
+            wrapper.control_id("bails-probe".into()).as_str(),
+            "bails-probe-control",
+        );
         self.check("Component::resource_body", wrapper.resource_body("upload"), Self::BODY);
         self.check("Component::type_name", wrapper.type_name(), self.name());
     }
@@ -139,6 +144,10 @@ impl<S> Component<S> for Probe {
 
     fn placeholder(&self) -> bool {
         true
+    }
+
+    fn control_id(&self, id: String) -> String {
+        format!("{id}-control")
     }
 
     fn is_lazy(&self) -> bool {
