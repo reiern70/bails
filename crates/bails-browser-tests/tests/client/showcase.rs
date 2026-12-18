@@ -2,10 +2,12 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use antilia_widgets::table::RowsPush;
 use axum::Router;
 use axum::http::StatusCode;
 use axum::routing::get;
 use bails::Mode;
+use bails::push::Audience;
 use bails::socket::SOCKET_PATH;
 use bails_axum::RouterExt;
 use bails_browser_tests::{Browser, Server, Tab, by_id, by_path, eventually, saved};
@@ -1358,8 +1360,8 @@ const CALLS: &str = "window.calls = []; window.topics = []; \
      if (event.type === '/ajax/call/init') window.calls.push(attrs); \
      if (event.type === '/ajax/call/done') window.calls = window.calls.filter((call) => call !== attrs); })";
 
-/// Waits until a push of a grid's rows has landed: the next is seconds away, so it neither holds the queue of a click
-/// (#880) nor replaces a row between the press and the release (#974).
+/// Waits until a push of a grid's rows has landed: the next is seconds away, so it does not hold the queue of a click
+/// (#880).
 async fn rows_pushed(tab: &Tab) {
     tab.run(CALLS).await;
     tab.wait_for(&format!(
@@ -1434,6 +1436,58 @@ async fn a_rows_action_of_either_grid_downloads_its_user_as_a_jcard() {
             );
         }
         assert!(tab.eval::<bool>("window.kept === true").await, "the page stayed");
+        assert!(browser.take_violations().is_empty());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_row_of_either_grid_pushed_while_its_action_is_pressed_keeps_the_click() {
+    for (path, json, button) in [
+        ("/dynamic-data-table", false, "a.grid-jcard"),
+        ("/dynamic-data-table", true, "a.grid-jcard"),
+        ("/bean-dynamic-data-table", false, "[bails\\:path$=':actions:jcard']"),
+    ] {
+        let app = showcase::app(Mode::Development);
+        let server = Server::start(Router::new().bails(app.clone())).await;
+        let browser = Browser::launch().await;
+        let tab = browser.open(&server.url(path)).await;
+        started(&tab).await;
+        if json {
+            choose_in(&tab, "grid-option-rows", "the table").await;
+            tab.wait_for(&format!(
+                "document.querySelector('#bails-users [data-dt-rows]') !== null && {IDLE}"
+            ))
+            .await;
+        }
+        let folder = browser.allow_downloads().await;
+        rows_pushed(&tab).await;
+        let key: String = tab
+            .eval("document.querySelectorAll('tr[data-key]')[1].dataset.key")
+            .await;
+        let bar = format!("document.querySelector('tr[data-key=\"{key}\"] progress')");
+        let action = format!("tr[data-key=\"{key}\"] {button}");
+
+        // A value no user has, which the row written again by the push no longer shows.
+        tab.mouse_down(&action).await;
+        let left = format!("document.querySelector({action:?}).getBoundingClientRect().left");
+        tab.run(&format!(
+            "window.topics = []; window.left = {left}; {bar}.setAttribute('value', '0.5')"
+        ))
+        .await;
+        app.pusher().send(
+            Audience::topic(showcase::progress::TOPIC),
+            RowsPush::changed([key.as_str()]).fire(showcase::progress::TOPIC),
+        );
+        // The columns of the bean grid move for a moment at each push (#991).
+        tab.wait_for(&format!(
+            "{bar}.getAttribute('value') !== '0.5' && {left} === window.left"
+        ))
+        .await;
+        tab.mouse_up(&action).await;
+
+        downloaded(&tab, path).await;
+        saved(&folder, &format!("user-{key}.json")).await;
         assert!(browser.take_violations().is_empty());
     }
 }

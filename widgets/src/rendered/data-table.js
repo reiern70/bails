@@ -657,12 +657,16 @@ function templateOf(table) {
 function selectedClasses(table) {
   return (table.getAttribute(SELECTED_CLASS) ?? "selected").split(/\s+/).filter(Boolean);
 }
+var origins = /* @__PURE__ */ new WeakMap();
 function copyOf(template, row, index, classes) {
   const source = Array.from(template.content.children).find((each) => each.localName === "tr");
   if (!source) {
     return null;
   }
   const copy = template.ownerDocument.importNode(source, true);
+  const sources = source.querySelectorAll("*");
+  copy.querySelectorAll("*").forEach((each, at) => origins.set(each, sources[at]));
+  origins.set(copy, source);
   copy.setAttribute("data-key", row.key);
   if (row.number !== null) {
     copy.setAttribute("data-number", String(row.number));
@@ -807,6 +811,71 @@ function lengthOf(value) {
     return Infinity;
   }
 }
+function adopt(shown, copy) {
+  if (origins.has(shown)) {
+    return origins.get(shown) === origins.get(copy);
+  }
+  const ours = [shown, ...shown.querySelectorAll("*")];
+  const theirs = [copy, ...copy.querySelectorAll("*")];
+  if (ours.length !== theirs.length || ours.some((each, at) => each.localName !== theirs[at].localName || each.childElementCount !== theirs[at].childElementCount || each.getAttribute(ACTION) !== theirs[at].getAttribute(ACTION))) {
+    return false;
+  }
+  ours.forEach((each, at) => {
+    const origin = origins.get(theirs[at]);
+    if (origin) {
+      origins.set(each, origin);
+    }
+  });
+  return true;
+}
+function removeUpTo(from, to) {
+  for (let next = from; next && next !== to; ) {
+    const gone = next;
+    next = gone.nextSibling;
+    gone.remove();
+  }
+}
+function rewrite(shown, copy) {
+  for (const name of shown.getAttributeNames()) {
+    if (!copy.hasAttribute(name)) {
+      shown.removeAttribute(name);
+    }
+  }
+  for (const name of copy.getAttributeNames()) {
+    const value = copy.getAttribute(name);
+    if (name !== "style" && shown.getAttribute(name) !== value) {
+      shown.setAttribute(name, value);
+    }
+  }
+  let next = shown.firstChild;
+  for (const child of Array.from(copy.childNodes)) {
+    const origin = child instanceof Element ? origins.get(child) : void 0;
+    const like = origin && Array.from(shown.children).find((each) => origins.get(each) === origin);
+    if (like) {
+      removeUpTo(next, like);
+      rewrite(like, child);
+      next = like.nextSibling;
+    } else if (child instanceof Text && next instanceof Text) {
+      if (next.data !== child.data) {
+        next.data = child.data;
+      }
+      next = next.nextSibling;
+    } else {
+      shown.insertBefore(child, next);
+    }
+  }
+  removeUpTo(next, null);
+  if (shown instanceof HTMLInputElement && copy instanceof HTMLInputElement) {
+    shown.checked = copy.checked;
+    if (shown.value !== copy.value) {
+      shown.value = copy.value;
+    }
+  } else if (shown instanceof HTMLTextAreaElement && copy instanceof HTMLTextAreaElement) {
+    shown.value = copy.value;
+  } else if (shown instanceof HTMLOptionElement && copy instanceof HTMLOptionElement) {
+    shown.selected = copy.selected;
+  }
+}
 function replaceRow(page, table, template, row) {
   const rows = rowsOf(table);
   const shown = rows.find((each) => each.getAttribute("data-key") === row.key);
@@ -820,7 +889,11 @@ function replaceRow(page, table, template, row) {
     selected: row.selected ?? isSelected(shown, selectedClasses(table))
   }, rows.indexOf(shown), selectedClasses(table));
   if (copy) {
-    shown.replaceWith(copy);
+    if (adopt(shown, copy)) {
+      rewrite(shown, copy);
+    } else {
+      shown.replaceWith(copy);
+    }
     markPageBox(table);
     updated(page);
   }
