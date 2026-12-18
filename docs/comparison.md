@@ -386,6 +386,19 @@ base-uri 'self'; frame-ancestors 'self'
   server's markup and scripts on unchanged. Bails has no Trusted Types policy yet, so its client does not run on a page
   that requires them.
 
+## Several servers
+
+Wicket's default page store keeps a page on the server that made it, so behind a load balancer its applications usually
+keep sticky sessions, and replicate the session or share a page store for a user to survive a server's loss. Bails
+needs no sticky sessions once the servers share the application's secret, a state store (SQL, Redis, or sealed in the
+page) and a session store: any server loads a page's state and builds its components for the request. The sealed store
+also needs a shared record of spent renders, and server push a shared bus. [Hosting Bails on several
+servers](hosting.md) says what to share and how to deploy.
+
+What moves between servers is far smaller: in [the benchmarks](#benchmarks)' page Bails keeps 9 B to 5.9 KB of state
+and Wicket 621 to 680 KB. So copying or sharing it should cost Bails much less; replication itself has not been
+measured.
+
 ## Benchmarks
 
 [Benchmarks](benchmarks.md) measures one page written in both, 2,000 rows of 10,000 components, on one machine, with one
