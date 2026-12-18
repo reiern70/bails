@@ -48,7 +48,7 @@ impl Baseline {
     ///
     /// # Errors
     ///
-    /// When the database has migrations of sqlx, or `pg_dump` is missing or fails; the message never holds the URL.
+    /// When the database has migrations of sqlx, or `pg_dump` is missing, fails or writes only a part; the message never holds the URL.
     pub async fn read(pool: &PgPool, url: &str) -> Result<Self, String> {
         let (version, migrated): (i64, bool) = sqlx::query_as(
             "select to_char(now() at time zone 'utc', 'YYYYMMDDHH24MISS')::int8, \
@@ -60,7 +60,7 @@ impl Baseline {
         if migrated {
             return Err("the database has migrations of sqlx already: leave out --with-migrations".to_owned());
         }
-        let (sql, notes) = migration(&dump(url)?);
+        let (sql, notes) = migration(&dump(url)?)?;
         Ok(Self { version, sql, notes })
     }
 
@@ -180,12 +180,18 @@ fn environment(url: &str) -> Result<BTreeMap<&'static str, String>, String> {
     Ok(found)
 }
 
+/// The comment that ends what `pg_dump` writes: without it, a part is missing, whatever the status it ended with.
+const COMPLETE: &str = "\n-- PostgreSQL database dump complete\n";
+
 /// What starts the comment `pg_dump` writes above each object.
 const OBJECT: &str = "--\n-- Name: ";
 
 /// A `dump` as sqlx can run it, and what it leaves out: without `psql`'s own commands, the setting servers before
-/// PostgreSQL 17 lack, and user mappings, which hold passwords.
-fn migration(dump: &str) -> (String, Vec<String>) {
+/// PostgreSQL 17 lack, and user mappings, which hold passwords. Refused when its end is missing.
+fn migration(dump: &str) -> Result<(String, Vec<String>), String> {
+    if !dump.contains(COMPLETE) {
+        return Err("pg_dump wrote only a part of the schema: try again".to_owned());
+    }
     let mut sql = "-- The schema of the database when its admin application was generated.\n".to_owned();
     let mut notes = Vec::new();
     let mut starts: Vec<usize> = dump.match_indices(OBJECT).map(|(at, _)| at).collect();
@@ -214,7 +220,7 @@ fn migration(dump: &str) -> (String, Vec<String>) {
     // pg_dump empties the search path of the session, in which sqlx then looks for its own table.
     sql.truncate(sql.trim_end().len());
     sql.push_str("\n\nRESET ALL;\n");
-    (sql, notes)
+    Ok((sql, notes))
 }
 
 #[cfg(test)]
@@ -248,7 +254,7 @@ mod tests {
                     CREATE USER MAPPING FOR ana SERVER far OPTIONS (\n    password 'secret);\nmore'\n);\n\n\n\
                     --\n-- Name: actor; Type: TABLE; Schema: public; Owner: -\n--\n\nCREATE TABLE public.actor ();\n\n\n\
                     --\n-- PostgreSQL database dump complete\n--\n\n\\unrestrict k3y\n\n";
-        let (sql, notes) = migration(dump);
+        let (sql, notes) = migration(dump).unwrap();
         assert_eq!(
             sql,
             "-- The schema of the database when its admin application was generated.\n\
@@ -261,5 +267,7 @@ mod tests {
             notes,
             ["USER MAPPING ana SERVER far: left out of the baseline, it may hold a password"]
         );
+        let part = &dump[..dump.find("-- Name: actor").unwrap()];
+        assert!(migration(part).is_err(), "its end is missing");
     }
 }
