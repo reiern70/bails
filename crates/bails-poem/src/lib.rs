@@ -91,7 +91,8 @@ pub trait RouteExt {
     ///
     /// # Panics
     ///
-    /// When `app` has no base path: [`bails`](Self::bails) serves it.
+    /// When `app` has no base path, or its requests
+    /// [come without it](bails::AppBuilder::base_path_stripped): [`bails`](Self::bails) serves it.
     fn bails_at_base_path(self, app: App) -> Self;
 }
 
@@ -104,6 +105,10 @@ impl RouteExt for Route {
         let Some(base) = app.base_path().map(str::to_owned) else {
             panic!("the application has no base path: serve it with `bails`");
         };
+        assert!(
+            !app.base_path_stripped(),
+            "the application's requests come without its base path: serve it with `bails`"
+        );
         self.nest_no_strip(base, endpoint(app))
     }
 }
@@ -216,10 +221,7 @@ fn closed(_local: &LocalAddr, _remote: &RemoteAddr) -> Option<signal::Receiver<b
 
 /// Whether `path` is that of the socket of a page of `app`: [`SOCKET_PATH`], below its base path when it has one.
 fn is_socket(app: &App, path: &str) -> bool {
-    match app.base_path() {
-        Some(base) => path.strip_prefix(base) == Some(SOCKET_PATH),
-        None => path == SOCKET_PATH,
-    }
+    app.path_within(path) == Some(SOCKET_PATH)
 }
 
 /// Whether `request` may send an event: a `POST`, or a link's `GET` with its event in the query (`e=…`).

@@ -276,6 +276,21 @@ impl App {
         self.inner.base.as_ref().map(BasePath::as_str)
     }
 
+    /// Whether the requests come without the [base path](Self::base_path), which a proxy removed (#330), as
+    /// [`AppBuilder::base_path_stripped`] said; `false` without a base path.
+    pub fn base_path_stripped(&self) -> bool {
+        self.inner.base.is_some() && self.inner.base_stripped
+    }
+
+    /// The path within the application of `path`, the path of a request as the application gets it: `/orders` for
+    /// `/shop/orders` under the [base path](Self::base_path) `/shop`, and `None` when it is not below it; `path` itself
+    /// without a base path, or when the requests [come without it](Self::base_path_stripped). For what serves the
+    /// application, to tell Bails' own paths, as
+    /// [`SOCKET_PATH`].
+    pub fn path_within<'p>(&self, path: &'p str) -> Option<&'p str> {
+        self.inner.path_within(path)
+    }
+
     /// The name of the cookie of the session's id (#236): `__Host-bails-session` in production and `bails-session` in
     /// development, with the [base path](AppBuilder::base_path) after a `.` (#199): `__Host-bails-session.shop`. For
     /// tools and tests, such as the tester, that read or send it.
@@ -443,6 +458,8 @@ pub struct AppBuilder {
     language_prefix: bool,
     /// The base path the application is served under (#199), as given, checked at build.
     base_path: Option<String>,
+    /// Whether a proxy removes the base path from the requests' paths (#330).
+    base_path_stripped: bool,
     error_pages: Option<Box<dyn ErrorPages>>,
     expired_pages: ExpiredPages,
     /// Where the application is reached over HTTPS, and whether every request must come that way (#184).
@@ -570,6 +587,7 @@ impl Default for AppBuilder {
             language_cookie: None,
             language_prefix: false,
             base_path: None,
+            base_path_stripped: false,
             error_pages: None,
             expired_pages: ExpiredPages::default(),
             https: None,
@@ -1170,8 +1188,8 @@ impl AppBuilder {
     /// [`Cookie`](crate::cookie::Cookie)'s path is a path within the application, `/shop` for `/`. A cookie's path is
     /// no boundary between applications of one site: see [cookies](crate::cookie#under-a-base-path).
     ///
-    /// A reverse proxy passes the whole path on, base path included (`proxy_pass http://app;` in nginx): one that
-    /// removes it is #330.
+    /// A reverse proxy passes the whole path on, base path included (`proxy_pass http://app;` in nginx), unless
+    /// [`base_path_stripped`](Self::base_path_stripped) says it removes it.
     ///
     /// # Panics
     ///
@@ -1180,6 +1198,19 @@ impl AppBuilder {
     /// `/_bails` or below it, or is longer than 256 bytes.
     pub fn base_path(mut self, path: impl Into<String>) -> Self {
         self.base_path = Some(path.into());
+        self
+    }
+
+    /// Whether the requests come without the [base path](Self::base_path) (#330), `/orders` for the browser's
+    /// `/shop/orders`, because a reverse proxy removes it (`location /shop/ { proxy_pass http://app/; }` in nginx), or
+    /// the router the application is nested in; `false` by default. It changes nothing without a base path, and comes
+    /// from the configuration only, never from a request.
+    ///
+    /// The application then answers every request by its path as it comes, and writes the base path in front of its
+    /// URLs, and into its cookies, as ever. A request whose path has the base path is for a page mounted there, which
+    /// is most often none: the application answers the proxy only, or the browsers, not both.
+    pub fn base_path_stripped(mut self, stripped: bool) -> Self {
+        self.base_path_stripped = stripped;
         self
     }
 
@@ -1979,6 +2010,7 @@ impl AppBuilder {
                 language_cookie: self.language_cookie.map(Arc::new),
                 language_prefix: self.language_prefix,
                 base,
+                base_stripped: self.base_path_stripped,
                 error_pages: self.error_pages.unwrap_or_else(|| Box::new(DefaultErrorPages)),
                 expired_pages: self.expired_pages,
                 https: self.https.map(|https| https::Guard::new(https, self.https_pages)),
@@ -2155,6 +2187,8 @@ pub(crate) struct Inner {
     language_prefix: bool,
     /// The base path the application is served under (#199).
     pub(crate) base: Option<BasePath>,
+    /// Whether the requests come without the base path (#330).
+    base_stripped: bool,
     error_pages: Box<dyn ErrorPages>,
     /// What a request for a page whose version expired is answered with (#184).
     expired_pages: ExpiredPages,
@@ -2588,23 +2622,34 @@ impl Inner {
             return None;
         }
         // The page is found by its path within the application (#199), which may begin with a language (#184); the
-        // redirect keeps the whole path.
+        // redirect goes to the whole path, with the base path a proxy removed (#330).
         let path = request.uri().path();
-        let path = match &self.base {
-            Some(base) => base.strip(path),
-            None => Some(path),
+        let public = match &self.base {
+            Some(base) if self.base_stripped && path.starts_with('/') => {
+                Cow::Owned(prefix::with_path(request.uri(), &format!("{}{path}", base.as_str())))
+            }
+            _ => Cow::Borrowed(request.uri()),
         };
-        let mounted = path.and_then(|path| self.find(path)).map(|(route, _)| route.type_id());
-        guard
-            .requires(mounted)
-            .then(|| guard.refuse(request.method(), request.uri()))
+        let mounted = self
+            .path_within(path)
+            .and_then(|path| self.find(path))
+            .map(|(route, _)| route.type_id());
+        guard.requires(mounted).then(|| guard.refuse(request.method(), &public))
+    }
+
+    /// See [`App::path_within`].
+    fn path_within<'p>(&self, path: &'p str) -> Option<&'p str> {
+        match &self.base {
+            Some(base) if !self.base_stripped => base.strip(path),
+            _ => Some(path),
+        }
     }
 
     /// `request` with the path within the application in place of its path, when it is below the base path (#199), or
-    /// itself without one; else the bare `404 Not Found` it gets, which opens no session, sets no cookie, runs no
+    /// itself without one, or when a proxy removed it (#330); else the bare `404 Not Found` it gets, which opens no session, sets no cookie, runs no
     /// listener and no fallback, and renders no page.
     fn within_base<B>(&self, mut request: Request<B>) -> Result<Request<B>, Response<Body>> {
-        let Some(base) = &self.base else {
+        let Some(base) = self.base.as_ref().filter(|_| !self.base_stripped) else {
             return Ok(request);
         };
         match base.strip_uri(request.uri()) {

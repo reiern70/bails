@@ -168,3 +168,14 @@ async fn an_application_under_a_base_path_as_the_fallback() {
 fn an_application_without_a_base_path_has_no_routes_under_one() {
     let _ = Router::<()>::new().bails_at_base_path(app(""));
 }
+
+#[test]
+#[should_panic(expected = "requests come without its base path")]
+fn an_application_whose_proxy_removes_the_base_path_has_no_routes_under_it() {
+    let app = bails::App::builder()
+        .base_path("/shop")
+        .base_path_stripped(true)
+        .mode(bails::Mode::Development)
+        .build();
+    let _ = Router::<()>::new().bails_at_base_path(app);
+}

@@ -71,11 +71,16 @@ pub fn router(app: App) -> Router {
 ///
 /// # Panics
 ///
-/// When `app` has no base path: [`router`] serves it.
+/// When `app` has no base path, or its requests
+/// [come without it](bails::AppBuilder::base_path_stripped): [`router`] serves it.
 pub fn at_base_path(app: App) -> Router {
     let Some(base) = app.base_path().map(str::to_owned) else {
         panic!("the application has no base path: serve it with `router`");
     };
+    assert!(
+        !app.base_path_stripped(),
+        "the application's requests come without its base path: serve it with `router`"
+    );
     Router::with_path(base.trim_start_matches('/')).push(router(app))
 }
 
@@ -239,10 +244,7 @@ fn append(answer: &mut HeaderMap, headers: &HeaderMap, missing: bool) {
 
 /// Whether `path` is that of the socket of a page of `app`: [`SOCKET_PATH`], below its base path when it has one.
 fn is_socket(app: &App, path: &str) -> bool {
-    match app.base_path() {
-        Some(base) => path.strip_prefix(base) == Some(SOCKET_PATH),
-        None => path == SOCKET_PATH,
-    }
+    app.path_within(path) == Some(SOCKET_PATH)
 }
 
 /// Whether `request` may send an event: a `POST`, or a link's `GET` with its event in the query (`e=…`).

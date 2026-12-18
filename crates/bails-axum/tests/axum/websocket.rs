@@ -101,6 +101,23 @@ async fn frame(socket: &mut Socket) -> Value {
 }
 
 #[tokio::test]
+async fn behind_a_proxy_that_removes_the_base_path_the_socket_opens_without_it() {
+    let app = App::builder()
+        .base_path("/shop")
+        .base_path_stripped(true)
+        .mount::<TalkPage>("/talk")
+        .mode(Mode::Development)
+        .websockets()
+        .build();
+    let (address, server) = serve(app).await;
+    let (browser, page) = open_page(address).await;
+    assert!(page.text().contains("/shop/_bails/socket"), "{}", page.text());
+    let origin = format!("http://{address}");
+    assert!(open(address, &browser, &page, Some(&origin)).await.is_ok());
+    server.abort();
+}
+
+#[tokio::test]
 async fn the_answer_to_the_handshake_carries_the_security_headers() {
     let (address, server) = serve(app(true)).await;
     let (browser, page) = open_page(address).await;

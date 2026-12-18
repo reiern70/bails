@@ -149,11 +149,7 @@ impl Drop for Attached {
 
 /// Whether `request` is for the socket of a page of `app`, below its base path when it has one (#199).
 fn is_socket<B>(app: &App, request: &Request<B>) -> bool {
-    let path = request.uri().path();
-    match app.base_path() {
-        Some(base) => path.strip_prefix(base) == Some(SOCKET_PATH),
-        None => path == SOCKET_PATH,
-    }
+    app.path_within(request.uri().path()) == Some(SOCKET_PATH)
 }
 
 /// Whether `request` may send an event: a `POST`, or a link's `GET` with its event in the query (`e=…`).

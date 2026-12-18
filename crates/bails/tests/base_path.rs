@@ -753,6 +753,114 @@ async fn the_pushes_and_the_socket_are_below_the_base_path() {
     }
 }
 
+#[tokio::test]
+async fn behind_a_proxy_that_removes_the_base_path_the_requests_come_without_it_and_the_urls_have_it() {
+    let heard = Heard::default();
+    let app = builder(&heard).base_path_stripped(true).build();
+    assert_eq!((app.base_path(), app.base_path_stripped()), (Some("/shop"), true));
+    assert_eq!(app.path_within("/orders/7"), Some("/orders/7"));
+
+    // As the proxy passes them on: `/shop/orders/7` is no page of the application's.
+    let (response, html) = call(&app, get("/orders/7")).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        html.contains(&format!("src=\"/shop{}\"", bails::ajax::client_url())),
+        "{html}"
+    );
+    assert!(!html.contains("\"/_bails/"), "{html}");
+    assert_eq!(call(&app, get("/")).await.0.status(), StatusCode::OK);
+    for uri in [bails::ajax::client_url(), LOGO.url()] {
+        assert_eq!(call(&app, get(uri)).await.0.status(), StatusCode::OK, "{uri}");
+    }
+    assert_eq!(
+        call(&app, get("/shop/orders/7")).await.0.status(),
+        StatusCode::NOT_FOUND
+    );
+    // No header of a request changes the base path.
+    let forged = Request::get("/orders/7")
+        .header("x-forwarded-prefix", "/evil")
+        .body(Full::new(Bytes::new()))
+        .unwrap();
+    assert!(!call(&app, forged).await.1.contains("/evil"));
+
+    // Through the proxy, as a browser: events, redirects, the language, cookies and a download.
+    let mut tester = browser(app);
+    tester.get("/elsewhere").await.assert_status(StatusCode::NOT_FOUND);
+    tester.get("/shopping").await.assert_status(StatusCode::NOT_FOUND);
+    tester.get("/shop?x=1").await.assert_status(StatusCode::OK);
+    tester.get("/shop/es/orders/7").await;
+    tester.assert_text("next", "/shop/es/orders/8");
+    tester.get("/shop/orders/7").await;
+    tester.take_set_cookies();
+    tester.click("units").await;
+    let set = tester.take_set_cookies();
+    assert!(
+        set.iter().any(|cookie| cookie.starts_with("units=metric; Path=/shop;")),
+        "{set:?}"
+    );
+    tester.click("following").await;
+    assert!(tester.url().starts_with("/shop/"), "{}", tester.url());
+    assert_eq!(tester.params::<OrderPage>().id, 8);
+    tester.set_javascript(false);
+    tester.click("following").await;
+    assert_eq!(tester.params::<OrderPage>().id, 9);
+    tester.set_javascript(true);
+    tester.click("export").await;
+    assert_eq!(tester.downloaded().expect("a download").text(), "order,9");
+
+    // A sign-in, which sends the browser on to where it was going.
+    tester.get("/shop/members").await;
+    assert!(tester.url().contains("/login"), "{}", tester.url());
+    assert!(tester.url().starts_with("/shop/"), "{}", tester.url());
+}
+
+#[tokio::test]
+async fn behind_a_proxy_that_removes_the_base_path_events_go_over_the_socket() {
+    let app = builder(&Heard::default()).base_path_stripped(true).websockets().build();
+    let mut tester = browser(app);
+    tester.get("/shop/orders/7").await;
+    tester.connect().await;
+    assert!(tester.events_by_socket());
+    tester.click("again").await;
+    tester.assert_text("said", "en: Hello");
+    tester.click("units").await;
+    assert_eq!(tester.cookie("units"), Some("metric"));
+}
+
+#[tokio::test]
+async fn https_redirects_to_the_path_with_the_base_path_the_proxy_removed() {
+    let app = builder(&Heard::default())
+        .base_path_stripped(true)
+        .https(Https::host("app.example"))
+        .require_https::<OrderPage>()
+        .build();
+    for (uri, location) in [
+        ("/orders/7?tab=2", "https://app.example/shop/orders/7?tab=2"),
+        ("/es/orders/7", "https://app.example/shop/es/orders/7"),
+    ] {
+        let (response, _) = call(&app, get(uri)).await;
+        assert_eq!(response.status(), StatusCode::PERMANENT_REDIRECT, "{uri}");
+        assert_eq!(response.headers()[LOCATION], location);
+    }
+    let app = builder(&Heard::default())
+        .base_path_stripped(true)
+        .https(Https::host("app.example").everywhere())
+        .build();
+    let (response, _) = call(&app, get("//evil.example/")).await;
+    assert_eq!(response.headers()[LOCATION], "https://app.example/shop//evil.example/");
+}
+
+#[test]
+fn without_a_base_path_there_is_none_to_remove() {
+    let app = App::builder()
+        .base_path_stripped(true)
+        .mount::<HomePage>("/")
+        .mode(Mode::Development)
+        .build();
+    assert!(!app.base_path_stripped());
+    assert_eq!(app.path_within("/shop"), Some("/shop"));
+}
+
 #[test]
 fn a_base_path_is_checked_at_startup() {
     for (path, problem) in [
