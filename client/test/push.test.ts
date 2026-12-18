@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { Client, REFUSED_KEY, REFUSED_WAIT, type Environment } from '../src/client.ts';
+import { WAITING_PUSHES_LIMIT } from '../src/protocol.ts';
 import { FIRST_WAIT, LONGEST_WAIT } from '../src/push.ts';
 
 function json(answer: unknown): Response {
@@ -526,12 +527,54 @@ describe('a push', () => {
 		expect(document.getElementById('bails-count')!.textContent).toBe('7');
 	});
 
-	test('of a topic fired again while its event waits gives way to the newer', async () => {
+	test('of a topic fired again with other data while its event waits goes after it', async () => {
 		page(BOARD);
 		await settle();
 
 		document.getElementById('bails-post')!.click();
-		events().push({ v: 1, fire: [{ topic: 'notes', data: 1 }] });
+		events().push({ v: 1, fire: [{ topic: 'notes', data: { order: [2, 1] } }] });
+		events().push({ v: 1, fire: [{ topic: 'notes', data: { changed: [7] } }] });
+		events().push({ v: 1, fire: [{ topic: 'notes' }] });
+		server.requests[0].answer(json({ v: 1 }));
+		await settle();
+		for (const [index, data] of ['{"order":[2,1]}', '{"changed":[7]}', null].entries()) {
+			expect(server.fields(index + 1)).toEqual([['topic', 'notes'], ...(data ? [['data', data]] : [])]);
+			server.requests[index + 1].answer(json({ v: 1 }));
+			await settle();
+		}
+		expect(server.requests).toHaveLength(4);
+	});
+
+	test('of a topic fired while too many of its events wait drops the oldest', async () => {
+		const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		page(BOARD);
+		await settle();
+
+		document.getElementById('bails-post')!.click();
+		events().push({
+			v: 1,
+			fire: Array.from({ length: WAITING_PUSHES_LIMIT + 1 }, (_, data) => ({ topic: 'notes', data }))
+		});
+		server.requests[0].answer(json({ v: 1 }));
+		await settle();
+		for (let index = 1; index <= WAITING_PUSHES_LIMIT; index++) {
+			expect(server.fields(index)).toEqual([
+				['topic', 'notes'],
+				['data', String(index)]
+			]);
+			server.requests[index].answer(json({ v: 1 }));
+			await settle();
+		}
+		expect(server.requests).toHaveLength(WAITING_PUSHES_LIMIT + 1);
+		expect(error).toHaveBeenCalledOnce();
+	});
+
+	test('of a topic fired again with the same data while its event waits gives way to the newer', async () => {
+		page(BOARD);
+		await settle();
+
+		document.getElementById('bails-post')!.click();
+		events().push({ v: 1, fire: [{ topic: 'notes', data: 2 }] });
 		events().push({ v: 1, fire: [{ topic: 'notes', data: 2 }] });
 		server.requests[0].answer(json({ v: 1 }));
 		await settle();
