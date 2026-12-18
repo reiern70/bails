@@ -786,6 +786,9 @@ type PlacementOf<T> = dyn Fn(&T) -> Placement + Send + Sync;
 /// What runs when a row's «Edit» opens its record.
 type EditOf<T, R> = dyn Fn(&mut T, &R, &mut EventContext<'_>) + Send + Sync;
 
+/// What runs once the record's form checked its input as the user typed ([`Crud::validating`]).
+type ValidatedOf<T> = dyn Fn(&mut T, &mut EventContext<'_>) + Send + Sync;
+
 /// Fills a new record from the page's state ([`Crud::on_new`]), set once, after the panel's parts that open it.
 type NewOf<T, R> = OnceLock<Box<dyn Fn(&T, &mut R) + Send + Sync>>;
 
@@ -843,6 +846,7 @@ pub struct Crud<T, P: Records, K = ()> {
     floating: Option<Arc<PlacementOf<T>>>,
     describe: Option<Box<Describe<P::Row>>>,
     validators: Vec<Box<dyn Validator<P::Row>>>,
+    validating: Option<Box<ValidatedOf<T>>>,
     look: Arc<WidgetLook<T>>,
     master: Option<Arc<MasterOf<T>>>,
     permits: Arc<Permits>,
@@ -911,6 +915,7 @@ where
             floating: None,
             describe: None,
             validators: Vec::new(),
+            validating: None,
             look: Arc::new(WidgetLook::default()),
             master: None,
             permits: Arc::new(|_| true),
@@ -1117,6 +1122,7 @@ impl<T, P: Records, K> Crud<T, P, K> {
             floating: self.floating,
             describe: self.describe,
             validators: self.validators,
+            validating: self.validating,
             look: self.look,
             master: self.master,
             permits: self.permits,
@@ -1188,6 +1194,13 @@ impl<T, P: Records, K> Crud<T, P, K> {
     /// `.at("price")`.
     pub fn validator(mut self, validator: impl Validator<P::Row> + 'static) -> Self {
         self.validators.push(Box::new(validator));
+        self
+    }
+
+    /// Checks the record's fields and the panel's [validators](Self::validator) at each pause in the user's typing,
+    /// without writing the record, then runs `handler`, whose path is the form's, as [`Form::validating`].
+    pub fn validating(mut self, handler: impl Fn(&mut T, &mut EventContext<'_>) + Send + Sync + 'static) -> Self {
+        self.validating = Some(Box::new(handler));
         self
     }
 
@@ -2498,6 +2511,12 @@ where
                 &[Part::BUTTON],
             ),
         });
+        // The form writes the attributes of the check; the handler runs in `validated`.
+        let form = if crud.validating.is_some() {
+            form.validating(|_, _| {})
+        } else {
+            form
+        };
         Self {
             crud,
             form: Box::new(form),
@@ -2600,6 +2619,16 @@ where
     /// A form around the panel leaves the dialog's form alone (#163): only «Save» submits it.
     fn independent(&self) -> bool {
         true
+    }
+
+    fn validates_as_typed(&self) -> bool {
+        self.crud.validating.is_some()
+    }
+
+    fn validated(&self, state: &mut T, cx: &mut EventContext<'_>) {
+        if let Some(handler) = &self.crud.validating {
+            handler(state, cx);
+        }
     }
 }
 

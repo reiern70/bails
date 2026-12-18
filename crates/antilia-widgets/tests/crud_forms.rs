@@ -1,13 +1,14 @@
 //! Forms inside the CRUD panel's record form (#384), driven with the tester: one that checks its input as the user
 //! types, with a file field, which the check leaves out, as any such form does (#186), and which never writes the
 //! record; and an independent one, which a save of the record leaves out, as any form does (#163), and which its own
-//! button submits into the record.
+//! button submits into the record. The record form itself checks its input as the user types too, when the panel asks
+//! for it (#392).
 
 use antilia_widgets::crud::{Columns, Crud, CrudState, EDIT_ACTION};
 use antilia_widgets::table::{ACTION_EVENT, Column, TableData};
 use antilia_widgets::{Notifications, WidgetTextsExt, WidgetsExt, fields};
 use bails::data::{Identifiable, InRequest, MemoryCrud};
-use bails::form::{FeedbackPanel, Length};
+use bails::form::{FeedbackPanel, Length, ValidationError};
 use bails::table::TableTextsExt;
 use bails::{
     App, Button, Component, Container, DataPage, FileField, Form, InState, Label, Loaded, Mode, PageContext, Result,
@@ -115,27 +116,90 @@ impl DataPage for ClubPage {
     }
 }
 
+#[template("templates/checked_members.html")]
+struct CheckedView;
+
+/// The club, whose panel checks the whole record as the user types (#392).
+struct CheckedPage;
+
+impl DataPage for CheckedPage {
+    type Params = ();
+    type State = Club;
+    type Data = Shown;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Club> {
+        Ok(Club::default())
+    }
+
+    async fn load(club: &Club, cx: &PageContext<'_>) -> Result<Shown> {
+        ClubPage::load(club, cx).await
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        Box::new(CheckedView {
+            notifications: Notifications::new(),
+            members: Crud::new(MEMBERS, InState(lens!(Club => members)), |page: &View| {
+                &page.data().members
+            })
+            .validator(|member: &Member| {
+                if member.name == "Bob" {
+                    Err(ValidationError::new("taken").at("name"))
+                } else {
+                    Ok(())
+                }
+            })
+            .validating(|page: &mut View, cx| {
+                // Dropped with the input, as what the fields write.
+                page.members = CrudState::default();
+                cx.add(cx.path().clone());
+            })
+            .with_children(checked_view::Members {
+                columns: Columns::new(checked_view::members::Columns {
+                    name: Column::new(fields!(Member: name)),
+                }),
+                form: Container::new(checked_view::members::Form {
+                    record: Label::new(|member: &Member| member.name.clone()),
+                    name: TextField::new(lens!(Member => name))
+                        .required()
+                        .validator(Length::min(2)),
+                    photo: FileField::new(lens!(Member => photo)).required(),
+                    extra: Form::new(checked_view::members::form::Extra {
+                        note: TextField::new(lens!(Member => note)).required(),
+                    })
+                    .independent(),
+                }),
+            }),
+        })
+    }
+}
+
 async fn club() -> (Tester, MemoryCrud<Member>) {
+    let (tester, store) = open::<ClubPage>().await;
+    tester.assert_value("members:edit:form:fields:check:name", "Ana");
+    (tester, store)
+}
+
+/// The page `P`, its panel editing Ana.
+async fn open<P: DataPage<Params = ()>>() -> (Tester, MemoryCrud<Member>) {
     let texts = Texts::builder()
-        .add("en", "name = Name")
+        .add("en", "name = Name\ntaken = That name is taken.")
         .widget_texts(&["en"])
         .table_texts(&["en"])
         .build()
         .expect("the texts read");
     let app = App::builder()
-        .mount::<ClubPage>("/club")
+        .mount::<P>("/club")
         .texts(texts)
         .widgets()
         .mode(Mode::Development)
         .build();
     let store = store();
     let mut tester = Tester::new(app).with_extension(store.clone());
-    tester.start::<ClubPage>(()).await;
+    tester.start::<P>(()).await;
     tester.assert_status(StatusCode::OK);
     tester
         .fire_with("members:table", ACTION_EVENT, &[("action", EDIT_ACTION), ("key", "1")])
         .await;
-    tester.assert_value("members:edit:form:fields:check:name", "Ana");
     (tester, store)
 }
 
@@ -243,4 +307,48 @@ async fn a_save_leaves_an_independent_form_of_the_record_out_and_its_own_button_
         tester.html()
     );
     assert_eq!(saved.photo.as_ref().map(UploadedFile::file_name), Some("me.png"));
+}
+
+#[tokio::test]
+async fn the_record_form_checks_its_fields_and_the_panel_s_validators_as_the_user_types() {
+    const FORM: &str = "members:edit:form";
+    const NAME: &str = "members:edit:form:fields:name";
+    let (mut tester, store) = open::<CheckedPage>().await;
+
+    // A field's own check; the file field and the independent form, both required and empty, are left out.
+    tester.form(FORM).fill("fields:name", "A").validate().await;
+    tester
+        .assert_updated(FORM)
+        .assert_feedback(
+            "members:edit:form:messages",
+            &["name must be at least 2 characters long."],
+        )
+        .assert_attribute(NAME, "aria-invalid", "true")
+        .assert_no_attribute("members:edit:form:fields:photo", "aria-invalid")
+        .assert_no_attribute("members:edit:form:fields:extra:note", "aria-invalid");
+
+    // The panel's validator, at its field.
+    tester.form(FORM).fill("fields:name", "Bob").validate().await;
+    tester
+        .assert_feedback("members:edit:form:messages", &["That name is taken."])
+        .assert_attribute(NAME, "aria-invalid", "true");
+
+    // Input that passes: the messages go, and neither the record edited nor the one stored was written.
+    tester.form(FORM).fill("fields:name", "Ann").validate().await;
+    tester
+        .assert_feedback("members:edit:form:messages", &[])
+        .assert_no_attribute(NAME, "aria-invalid");
+    tester.reload().await;
+    tester
+        .assert_value(NAME, "Ann")
+        .assert_text("members:edit:form:fields:record", "Ana");
+    assert_eq!(stored(&store, 1).name, "Ana");
+}
+
+#[tokio::test]
+async fn the_record_form_does_not_check_as_the_user_types_unless_the_panel_asks() {
+    let (tester, _store) = club().await;
+    tester.assert_no_attribute("members:edit:form", "data-bails-on-input");
+    let (tester, _store) = open::<CheckedPage>().await;
+    assert!(tester.html().contains("data-bails-on-input="), "{}", tester.html());
 }
