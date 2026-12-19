@@ -50,16 +50,3 @@
 	margin: 0 0 0.5em 0;
 	font-size: 1.1em;
 }
-
-/* the drop-downs in their labels, the names alone bold */
-.master-detail__options .antilia-dropdown {
-	font-weight: normal;
-}
-
-/* the country whose users the detail shows */
-.master-detail__table .ant-button[aria-pressed="true"] {
-	--ant-button-bg: var(--antilia-theme-primary, #c2410c);
-	--ant-button-fg: var(--antilia-theme-on-primary, #ffffff);
-	--ant-button-border: var(--antilia-theme-primary-dark, #9a3412);
-	--ant-button-hover: var(--antilia-theme-primary-dark, #9a3412);
-}

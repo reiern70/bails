@@ -259,7 +259,7 @@ impl Demo {
             "json-infinite-list" => 10,
             "tree" => 7,
             "tree-grid" => 8,
-            "master-detail" => 2,
+            "master-detail" => 4,
             "progress-bar" => 2,
             "notifications" => 3,
             "popovers" => 3,
@@ -308,6 +308,7 @@ impl Demo {
             "json-infinite-list" => 2..=10,
             "tree" => 2..=7,
             "tree-grid" => 2..=8,
+            "master-detail" => 2..=4,
             _ => RangeInclusive::new(1, 0),
         }
     }
