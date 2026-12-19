@@ -171,6 +171,10 @@ where
     T: Clone + PartialEq + Send + Sync + 'static,
     W: Checks<T>,
 {
+    fn always_required(&self) -> bool {
+        self.required
+    }
+
     fn update<'a>(
         &'a self,
         input: &'a [String],
@@ -323,6 +327,10 @@ where
     T: Clone + PartialEq + Send + Sync + 'static,
     W: Checks<V>,
 {
+    fn always_required(&self) -> bool {
+        self.required
+    }
+
     fn update<'a>(
         &'a self,
         input: &'a [String],

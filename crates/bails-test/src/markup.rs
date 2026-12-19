@@ -5,9 +5,11 @@
 //! not void has its end tag. A small reader of its tags is enough; it skips comments, doctypes, and the text of
 //! `<script>`, `<style>`, `<textarea>` and `<title>`, where a `<` starts no tag.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use bails::ajax::{EVENT_ATTRIBUTE_PREFIX, STATE_FIELD};
+use bails::form::{DISABLED_CLASS, INVALID_CLASS, REQUIRED_CLASS};
 
 /// The elements that have no end tag.
 const VOID: &[&str] = &[
@@ -38,6 +40,37 @@ pub(crate) fn element(html: &str, id: &str) -> Option<Range<usize>> {
         }
     }
     None
+}
+
+/// Gives the `<label>`s of each control of `labels` in `html` the classes its state has now, as the client does.
+pub(crate) fn sync_labels(html: &mut String, labels: &BTreeMap<String, String>) {
+    if labels.is_empty() {
+        return;
+    }
+    let mut changes = Vec::new();
+    for tag in Tags::new(html).filter(|tag| !tag.end && tag.name == "label") {
+        let Some(now) = tag.attribute("for").and_then(|control| labels.get(&unescape(control))) else {
+            continue;
+        };
+        let old = tag.attribute("class").unwrap_or_default();
+        let own = old
+            .split_ascii_whitespace()
+            .filter(|class| ![REQUIRED_CLASS, INVALID_CLASS, DISABLED_CLASS].contains(class));
+        let class: Vec<&str> = own.chain(now.split_ascii_whitespace()).collect();
+        let class = class.join(" ");
+        if class == old {
+            continue;
+        }
+        let mut text = format!("<label class=\"{class}\"");
+        for (attribute, value) in tag.attributes.iter().filter(|(attribute, _)| attribute != "class") {
+            text.push_str(&format!(" {attribute}=\"{value}\""));
+        }
+        text.push('>');
+        changes.push((tag.range, text));
+    }
+    for (range, text) in changes.into_iter().rev() {
+        html.replace_range(range, &text);
+    }
 }
 
 /// The start tags of `html`, in order: each element's name and its attributes' names, in lower case, with their values

@@ -39,6 +39,7 @@ import {
 	FORK_META,
 	WARNING_META,
 	HEAD_ATTRIBUTE,
+	LABEL_CLASSES,
 	LINK_KEY_SEPARATOR,
 	MARK_META,
 	PAGE_META,
@@ -2150,6 +2151,7 @@ export class Client {
 		for (const update of list<Update>(answer.updates)) {
 			this.#update(update, since, submitted, sent);
 		}
+		syncLabels(this.#document, answer.labels);
 		restoreFocus(this.#document, focus);
 		if (typeof answer.focus === 'string') {
 			(this.#document.getElementById(answer.focus) as HTMLElement | null)?.focus();
@@ -2182,6 +2184,7 @@ export class Client {
 		for (const update of list<Update>(answer.updates)) {
 			this.#update(update, since);
 		}
+		syncLabels(this.#document, answer.labels);
 		restoreFocus(this.#document, focus);
 		for (const call of list<Call>(answer.append)) {
 			this.#call(call);
@@ -2362,6 +2365,24 @@ export class Client {
 			fn(...list<unknown>(call.args));
 		} catch (error) {
 			console.error(`Bails: the function "${name}" failed`, error);
+		}
+	}
+}
+
+/** Gives the labels of each control of `labels` the classes its state has now, and takes the others away (#1158). */
+function syncLabels(document: Document, labels: Record<string, string> | undefined): void {
+	if (typeof labels !== 'object' || labels === null) {
+		return;
+	}
+	for (const label of document.querySelectorAll('label[for]')) {
+		const control = label.getAttribute('for') ?? '';
+		const classes = Object.hasOwn(labels, control) ? labels[control] : undefined;
+		if (typeof classes !== 'string') {
+			continue;
+		}
+		const now = classes.split(' ');
+		for (const name of LABEL_CLASSES) {
+			label.classList.toggle(name, now.includes(name));
 		}
 	}
 }

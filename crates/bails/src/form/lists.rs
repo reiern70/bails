@@ -130,6 +130,10 @@ where
     D: DisabledWhen<S, T>,
     W: Checks<T>,
 {
+    fn always_required(&self) -> bool {
+        self.choice.required
+    }
+
     fn update<'a>(
         &'a self,
         input: &'a [String],
@@ -273,6 +277,10 @@ where
     for<'c> &'c C: IntoIterator<Item = &'c T>,
     W: Checks<C>,
 {
+    fn always_required(&self) -> bool {
+        self.choice.required
+    }
+
     fn update<'a>(
         &'a self,
         input: &'a [String],

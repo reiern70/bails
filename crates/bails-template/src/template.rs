@@ -237,6 +237,9 @@ pub struct MessageAttribute {
 pub struct LabelFor {
     /// The path of the component, from the level the element is at.
     pub target: Vec<String>,
+    /// The `class` of its plain element, ready to be written between double quotes, which is written with the state of
+    /// the component's control (#1158).
+    pub class: Option<String>,
     /// The template it is in.
     pub label: Rc<str>,
     /// The line of the attribute.
@@ -1318,6 +1321,7 @@ impl Reader<'_> {
         let (line, column) = html::line_column(self.source, attribute.offset);
         Ok(LabelFor {
             target,
+            class: None,
             label: self.label.clone(),
             line,
             column,
@@ -1332,14 +1336,6 @@ impl Reader<'_> {
         let refused = |attribute: &Attribute, message: String| Error {
             offset: attribute.offset,
             message,
-        };
-        let quoted = |attribute: &Attribute| {
-            let value = attribute.value.as_deref().unwrap_or("");
-            if attribute.single_quoted {
-                value.replace('"', "&quot;")
-            } else {
-                value.to_owned()
-            }
         };
         let (class, disabled) = (find(CURRENT_CLASS), find(CURRENT_DISABLED));
         let Some(attribute) = find(PAGE) else {
@@ -1982,13 +1978,20 @@ impl Reader<'_> {
         paths: Vec<PathAttribute>,
         page: Option<PageAttribute>,
         messages: Vec<MessageAttribute>,
-        label_for: Option<LabelFor>,
+        mut label_for: Option<LabelFor>,
         out: &mut Vec<Piece>,
     ) {
         let tag = &self.source[element.start..element.start_tag_end];
+        if let Some(label) = &mut label_for
+            && page.is_none()
+        {
+            let class = element.attributes.iter().find(|a| a.name.eq_ignore_ascii_case("class"));
+            label.class = class.map(quoted);
+        }
         // `bails:keep-whitespace` and `bails:keep-comments` tell the template how to read the element, and a
         // `bails:message-…` is written as the attribute it names: the page sees none of them (#184, #242, #322). The
-        // `class` of a link to a page is written with its own (#159).
+        // `class` of a link to a page is written with its own (#159), and that of a label with its control's (#1158).
+        let labels = label_for.is_some();
         let mut left_out = element
             .attributes
             .iter()
@@ -1997,7 +2000,7 @@ impl Reader<'_> {
                     || is_message_attribute(&attribute.name)
                     || path_attribute(&attribute.name).is_some()
                     || is_page_attribute(&attribute.name)
-                    || (page.is_some() && attribute.name.eq_ignore_ascii_case("class"))
+                    || ((page.is_some() || labels) && attribute.name.eq_ignore_ascii_case("class"))
                     || attribute.name.eq_ignore_ascii_case(FOR)
             })
             .peekable();
@@ -2030,6 +2033,16 @@ impl Reader<'_> {
         out.extend(messages.into_iter().map(Piece::MessageAttribute));
         out.extend(label_for.map(Piece::LabelFor));
         push_text(out, &tag[end..]);
+    }
+}
+
+/// The value of `attribute`, ready to be written between double quotes.
+fn quoted(attribute: &Attribute) -> String {
+    let value = attribute.value.as_deref().unwrap_or("");
+    if attribute.single_quoted {
+        value.replace('"', "&quot;")
+    } else {
+        value.to_owned()
     }
 }
 

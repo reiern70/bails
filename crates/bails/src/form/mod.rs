@@ -346,6 +346,12 @@ use validate::default_message;
 /// The class a field with an error message gets, besides `aria-invalid="true"`.
 pub const INVALID_CLASS: &str = "bails-invalid";
 
+/// The class of the label of a field that must be filled (#1158), one with a `bails:for` that names it.
+pub const REQUIRED_CLASS: &str = "bails-required";
+
+/// The class of the label of a disabled field (#1158), one with a `bails:for` that names it.
+pub const DISABLED_CLASS: &str = "bails-disabled";
+
 /// The class of the hidden button Enter presses in a form with a [default button](Form::default_button).
 pub const DEFAULT_BUTTON_CLASS: &str = "bails-default-button";
 
@@ -463,6 +469,13 @@ pub trait Field<S>: Send + Sync {
     /// it, and is not kept: the field shows empty. See [Input size](self#input-size).
     fn max_length(&self) -> Option<usize> {
         None
+    }
+
+    /// Whether the field always refuses to be left empty, as its `required()` says: the label a `bails:for` points at
+    /// it with gets the class [`REQUIRED_CLASS`] (#1158). `false` by default; a rule of the state is
+    /// [`Component::is_required`].
+    fn always_required(&self) -> bool {
+        false
     }
 
     /// Whether the form keeps what the field was sent when it refuses the submit, so the field shows it again, and
