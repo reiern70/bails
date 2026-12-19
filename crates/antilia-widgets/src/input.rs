@@ -103,7 +103,7 @@ pub(crate) fn open_control(
     if !enabled {
         cx.set_flag("disabled");
     }
-    if control.required {
+    if control.required || cx.is_required() {
         cx.set_attribute("aria-required", "true");
     }
     if let Some(class) = class {

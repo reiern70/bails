@@ -54,7 +54,7 @@ pub(crate) fn mark(cx: &mut RenderContext<'_>, required: bool) {
     if !cx.is_enabled() {
         cx.set_flag("disabled");
     }
-    if required {
+    if required || cx.is_required() {
         cx.set_attribute("aria-required", "true");
     }
     if cx.is_invalid() {
@@ -152,7 +152,7 @@ impl<L, T, C> TextInput<L, T, C> {
         let sent = input.first().map_or("", String::as_str);
         let text = if self.trim { sent.trim() } else { sent };
         let value = if text.trim().is_empty() {
-            if self.required {
+            if self.required || cx.is_required() {
                 return Err(ValidationError::required());
             }
             self.converter.empty().ok_or_else(ValidationError::required)?
@@ -650,7 +650,7 @@ where
         cx: &'a PageContext<'_>,
     ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
         let checked = !input.is_empty();
-        let result = if self.required && !checked {
+        let result = if (self.required || cx.is_required()) && !checked {
             Err(ValidationError::required())
         } else {
             self.checks.check(&checked, cx).map(|()| {
@@ -930,7 +930,7 @@ impl<L, M, R, D, K, W> DropDownChoice<L, M, R, D, K, W> {
         let choices = self.choices.get(state);
         let disabled = DisabledValues::of(&choices, state, &self.renderer, &self.disabled);
         let held = self.lens.read(state, |value| self.renderer.value(value));
-        let Some(sent) = disabled.take_one(input, held.as_deref(), self.required)? else {
+        let Some(sent) = disabled.take_one(input, held.as_deref(), self.required || cx.is_required())? else {
             return Ok(());
         };
         let choice = choices

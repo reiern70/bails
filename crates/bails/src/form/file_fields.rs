@@ -131,7 +131,7 @@ impl FileInput {
         {
             return Err(ValidationError::new(keys::TOO_LARGE_TOGETHER).with("size", human_size(most)));
         }
-        if files.is_empty() && self.required {
+        if files.is_empty() && (self.required || cx.is_required()) {
             return Err(ValidationError::required());
         }
         Ok(files)

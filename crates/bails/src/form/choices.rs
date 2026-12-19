@@ -162,7 +162,7 @@ where
                 what: "a RadioChoice",
                 kind: "radio",
                 role: "radiogroup",
-                required: self.required,
+                required: self.required || cx.is_required(),
                 position: self.position,
             },
             choices.iter().map(|choice| (self.renderer.value(choice), choice)),
@@ -213,7 +213,7 @@ impl<L, M, R, D, K, W> RadioChoice<L, M, R, D, K, W> {
         let choices = self.choices.get(state);
         let disabled = DisabledValues::of(&choices, state, &self.renderer, &self.disabled);
         let held = self.lens.read(state, |value| self.renderer.value(value));
-        let Some(sent) = disabled.take_one(input, held.as_deref(), self.required)? else {
+        let Some(sent) = disabled.take_one(input, held.as_deref(), self.required || cx.is_required())? else {
             return Ok(());
         };
         let choice = choices
@@ -437,7 +437,7 @@ impl<L, M, R, D, K, W> CheckBoxMultipleChoice<L, M, R, D, K, W> {
         let disabled = DisabledValues::of(&choices, state, &self.renderer, &self.disabled);
         let held = self.held(state);
         let taken = disabled.take_several(input.iter().map(String::as_str).collect(), &held)?;
-        if taken.is_empty() && self.required {
+        if taken.is_empty() && (self.required || cx.is_required()) {
             return Err(ValidationError::required());
         }
         let choices: Vec<(String, T)> = choices

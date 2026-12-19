@@ -1096,7 +1096,7 @@ where
         ] {
             cx.set_attribute(name, &look.classes(&[part]));
         }
-        if self.required {
+        if self.required || cx.is_required() {
             cx.set_attribute("aria-required", "true");
         }
         if cx.is_invalid() {
@@ -1262,7 +1262,7 @@ where
     ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
         let ids = ids(input);
         let result = if ids.is_empty() {
-            if self.required {
+            if self.required || cx.is_required() {
                 Err(crate::input::required())
             } else {
                 self.lens.write(state, Vec::new());
