@@ -20,8 +20,10 @@
 //! Without JavaScript, the server writes the same records, the tabs are links, and the dialogs are forms the browser
 //! posts.
 
-use antilia_widgets::crud::{Changed, Charting, ColumnFilter, Columns, Create, Crud, CrudState, Facet, Lookup};
-use antilia_widgets::table::{self, Column, Resizing, TableData};
+use antilia_widgets::crud::{
+    Changed, Charting, ColumnFilter, Columns, Create, Crud, CrudState, Facet, Lookup, SearchLook,
+};
+use antilia_widgets::table::{self, Column, Fields, Place, Resizing, Selection, TableData};
 use antilia_widgets::{Autocomplete, DatePicker, Dropdown, Tabs, fields};
 use bails::data::{CrudProvider, Filters, Groups, Identifiable, InRequest, Searched};
 use bails::form::{Range, ValidationError};
@@ -286,7 +288,8 @@ fn toy_price(product: &Product) -> std::result::Result<(), ValidationError> {
     }
 }
 
-/// A grid of the JSON rows of a panel: the rows a page shows chosen, its columns chosen, moved and resized.
+/// A grid of the JSON rows of a panel, set as the JSON grid's page sets its own: its filter and its plus in the
+/// navigation, its rows selected and numbered, its columns chosen, moved and resized.
 fn grid<T, P, K>(crud: Crud<T, P, K>) -> Crud<T, P, K>
 where
     T: Send + Sync + 'static,
@@ -295,11 +298,25 @@ where
     crud.table(|table| {
         table
             .rows_per_page(ROWS_PER_PAGE)
+            .navigation(Place::Top)
+            .selection(Selection::Many)
+            .selection_count()
+            .selection_bar(Place::Top)
             .column_chooser()
             .movable_columns()
             .resizable_columns(Some(Resizing::Stretch))
+            .full_width(true)
     })
     .json_rows(|rows| rows)
+    .in_navigation()
+    .search_look(SearchLook::new().label("grid-filter").without_button())
+    .actions_after("number")
+    .confirm_discard()
+}
+
+/// The number of a row on its page.
+fn number<R>(fields: Fields<R>) -> Column<R> {
+    Column::new(fields).header("grid-number").fixed_width().not_exported()
 }
 
 /// The page of the shop, at `/crud`.
@@ -357,6 +374,7 @@ impl DataPage for CrudPage {
                         .rows_per_page(PER_PAGE)
                         .with_children(tabs::users::Crud {
                             columns: Columns::new(tabs::users::crud::Columns {
+                                number: number(fields!(Customer: name)),
                                 name: Column::new(fields!(Customer: name))
                                     .sortable("name")
                                     .hideable()
@@ -379,6 +397,7 @@ impl DataPage for CrudPage {
                         .rows_per_page(PER_PAGE)
                         .with_children(tabs::orders::Crud {
                             columns: Columns::new(tabs::orders::crud::Columns {
+                                number: number(fields!(Order: quantity)),
                                 customer: Column::new(fields!(Order: customer))
                                     .sortable("customer")
                                     .hideable()
@@ -446,6 +465,7 @@ impl DataPage for CrudPage {
                         .grouped(product_charting(), |page: &View| &page.data().product_groups)
                         .with_children(tabs::products::Crud {
                             columns: Columns::new(tabs::products::crud::Columns {
+                                number: number(fields!(Product: name)),
                                 name: Column::new(fields!(Product: name))
                                     .sortable("name")
                                     .hideable()
