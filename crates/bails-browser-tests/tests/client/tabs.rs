@@ -227,6 +227,46 @@ async fn a_select_the_server_refuses_chooses_the_tab_shown_before_again() {
     assert_eq!(tab.text(&by_path("tabs:history:visits")).await, "3");
 }
 
+/// The ids of the tabs' links that Tab reaches.
+async fn tab_stops(tab: &Tab) -> Vec<String> {
+    tab.eval(
+        "[...document.querySelectorAll('#tabs [role=tab]')].filter((link) => link.tabIndex >= 0).map((link) => link.id)",
+    )
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn tab_reaches_every_tab_without_scripts_and_the_chosen_one_with_them() {
+    let (server, browser, tab) = refused(&Forgetful::default()).await;
+    settled(&tab, "profile").await;
+    assert_eq!(tab_stops(&tab).await, ["tabs-tab-profile"]);
+
+    // An update writes the links as the server does, and the module takes the others out of the order again.
+    tab.click(&by_path("again")).await;
+    server.wait_for_answers(1).await;
+    settled(&tab, "profile").await;
+    tab.wait_for(
+        "[...document.querySelectorAll('#tabs [role=tab]')].filter((link) => link.tabIndex >= 0).length === 1",
+    )
+    .await;
+    assert_eq!(tab_stops(&tab).await, ["tabs-tab-profile"]);
+
+    // Without scripts Tab goes through them all (#1116), and Enter follows the link.
+    let plain = browser.open_without_scripts(&server.url("/tabs")).await;
+    plain.run("document.getElementById('tabs-tab-profile').focus()").await;
+    for key in ["billing", "history"] {
+        plain.press("Tab").await;
+        plain
+            .wait_for(&format!("document.activeElement?.id === 'tabs-tab-{key}'"))
+            .await;
+    }
+    plain.press("Enter").await;
+    plain
+        .wait_for("new URLSearchParams(location.search).get('tab') === 'history'")
+        .await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn a_tab_chosen_while_an_answer_that_draws_the_tabs_is_on_its_way_stays_chosen() {
