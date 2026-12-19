@@ -263,7 +263,7 @@ impl Demo {
             "progress-bar" => 2,
             "notifications" => 3,
             "popovers" => 3,
-            "modal-dialog" => 3,
+            "modal-dialog" => 8,
             "double-submit" => 4,
             "scrollbar" => 2,
             "resizable" => 2,
@@ -309,6 +309,7 @@ impl Demo {
             "tree" => 2..=7,
             "tree-grid" => 2..=8,
             "master-detail" => 2..=4,
+            "modal-dialog" => 2..=7,
             _ => RangeInclusive::new(1, 0),
         }
     }

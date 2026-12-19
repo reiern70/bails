@@ -312,6 +312,24 @@ async fn notifications_chosen_show_in_their_corners_at_once_and_the_feedback_mes
 async fn a_member_is_added_in_a_dialog_and_the_nested_dialogs_close_one_by_one() {
     let (_server, browser, tab) = page("/modal-dialog").await;
 
+    // Over changes, the dialog asks first: kept, then discarded. Before a name is saved, as
+    // Chrome then lists it under the field and takes the first Escape.
+    tab.click(&by_path("add")).await;
+    tab.wait_for(&opened("member_dialog")).await;
+    tab.type_into(&by_path("member_dialog:member_form:name"), "Nobody")
+        .await;
+    tab.press("Escape").await;
+    let asked = "[...document.querySelectorAll('[role=dialog], [role=alertdialog]')].some((dialog) => \
+                 dialog.getClientRects().length > 0 && dialog.textContent.includes('Discard the changes?'))";
+    tab.wait_for(asked).await;
+    tab.press("Escape").await;
+    tab.wait_for(&format!("!({asked})")).await;
+    assert!(tab.eval::<bool>(&opened("member_dialog")).await, "kept, it stays");
+    tab.press("Escape").await;
+    tab.wait_for(asked).await;
+    tab.click(&by_path("member_dialog:confirm-discard:discard")).await;
+    tab.wait_for(&format!("!({})", opened("member_dialog"))).await;
+
     tab.click(&by_path("add")).await;
     tab.wait_for(&opened("member_dialog")).await;
     tab.type_into(&by_path("member_dialog:member_form:name"), "Barbara Liskov")
@@ -543,17 +561,7 @@ async fn an_item_of_a_submenu_is_told_and_the_side_bar_marks_the_view_chosen() {
     tab.click(&format!("{application} [data-menu-item=\"save\"]")).await;
     tab.wait_for(
         "byPath('cases:application_case:application_status').textContent === \
-         'The server saved notes.txt: 3 lines, via Ajax.'",
-    )
-    .await;
-
-    tab.click(&format!("{application} [data-menu-item=\"edit\"]")).await;
-    tab.click(&format!("{application} [data-menu-item=\"cut\"]")).await;
-    tab.wait_for("!byPath('cases:application_case:document').textContent.includes('Book the flights')")
-        .await;
-    tab.wait_for(
-        "byPath('cases:application_case:application').querySelector('[data-menu-item=\"paste\"]')\
-         ?.getAttribute('aria-disabled') === null",
+         'You chose File › Save, via Ajax.'",
     )
     .await;
 

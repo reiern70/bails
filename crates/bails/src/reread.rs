@@ -45,7 +45,7 @@ use bails_template::template::{AssetKind, Comments, HeadPiece, Kind, Piece, Sett
 
 use crate::markup::{
     Attribute, Element, ElementKind, Enclosure, HeadPart, LabelFor, Message, MessageAttribute, MessagePart, Node,
-    PathAttribute, TemplateInfo,
+    PageAttribute, PathAttribute, TemplateInfo,
 };
 use crate::{Error, ErrorKind, Markup, Mode, Result};
 
@@ -597,6 +597,7 @@ impl Builder {
             Piece::Message { .. } => None,
             Piece::MessageAttribute(attribute) => Some(Node::MessageAttribute(message_attribute(attribute))),
             Piece::PathAttribute(attribute) => Some(Node::PathAttribute(path_attribute(attribute))),
+            Piece::PageAttribute(attribute) => Some(Node::PageAttribute(page_attribute(attribute))),
             Piece::LabelFor(label) => Some(Node::LabelFor(label_for(label))),
             Piece::Child => None,
             Piece::Nonce => Some(Node::Nonce),
@@ -723,7 +724,12 @@ fn plain_head(piece: &HeadPiece) -> HeadPart {
                     Piece::MessageAttribute(attribute) => Some(Node::MessageAttribute(message_attribute(attribute))),
                     Piece::PathAttribute(attribute) => Some(Node::PathAttribute(path_attribute(attribute))),
                     Piece::Nonce => Some(Node::Nonce),
-                    Piece::Slot(_) | Piece::Enclosure(_) | Piece::LabelFor(_) | Piece::Child | Piece::Body => None,
+                    Piece::Slot(_)
+                    | Piece::Enclosure(_)
+                    | Piece::PageAttribute(_)
+                    | Piece::LabelFor(_)
+                    | Piece::Child
+                    | Piece::Body => None,
                 })
                 .collect();
             HeadPart::Markup {
@@ -768,6 +774,18 @@ fn element_of(written: &bails_template::template::SlotElement) -> Element {
 /// The `PathAttribute` of a `bails:href` (#331).
 fn path_attribute(attribute: &bails_template::template::PathAttribute) -> PathAttribute {
     PathAttribute::new(attribute.name, leak_str(&attribute.path))
+}
+
+/// The `PageAttribute` of a `bails:page` (#159).
+fn page_attribute(attribute: &bails_template::template::PageAttribute) -> PageAttribute {
+    PageAttribute::new(
+        leak_str(&attribute.page),
+        leak_str(&attribute.query),
+        attribute.class.as_deref().map(leak_str),
+        leak_str(&attribute.current_class),
+        attribute.current_disabled,
+        leak_str(&format!("{}:{}:{}", attribute.label, attribute.line, attribute.column)),
+    )
 }
 
 /// The `LabelFor` of a `bails:for` (#316).

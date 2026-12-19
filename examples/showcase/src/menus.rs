@@ -1,7 +1,7 @@
 //! The menus, `/menus`.
 
 use antilia_widgets::menu::{Design, Orientation};
-use antilia_widgets::{Dropdown, Menu, MenuIcon, MenuItem};
+use antilia_widgets::{Dropdown, Icon, Menu, MenuItem, font_awesome};
 use bails::{
     Args, CheckBox, Component, ComponentExt, Container, EventContext, Form, Label, ListView, Markup, Page, PageContext,
     RenderContext, Result, template,
@@ -10,7 +10,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo};
-use crate::icons;
 
 #[template("menus.html")]
 struct MenusView;
@@ -23,26 +22,12 @@ const FIRST_VIEW: &str = "sales";
 
 const FIRST_GALLERY_ITEM: &str = "dashboard";
 
-const APPLICATION: &str = "cases:application_case:application";
-
-const DOCUMENT: &str = "cases:application_case:document";
-
 const APPLICATION_STATUS: &str = "cases:application_case:application_status";
 
-/// The recent documents, each its key and the number of its lines, `{key}-lines` in the texts.
-const RECENT: [(&str, usize); 3] = [("notes", 3), ("todo", 2), ("report", 3)];
-
-const UNTITLED: &str = "untitled";
-
-const MAX_LINES: usize = 12;
-
-const MAX_UNDO: usize = 20;
-
-const ZOOMS: [u16; 5] = [80, 90, 100, 125, 150];
-
-const NORMAL_ZOOM: usize = 2;
-
 const SETTINGS_STATUS: &str = "cases:settings_case:settings_status";
+
+/// The items with a tooltip, `{key}-tooltip` in the texts.
+const TOOLTIPS: [&str; 5] = ["save", "start-again", "redo", "paste", "home-page"];
 
 #[derive(Clone, Copy)]
 enum Kind {
@@ -55,12 +40,12 @@ enum Kind {
 
 struct Entry {
     key: &'static str,
-    icon: &'static str,
+    icon: Option<Icon>,
     kind: Kind,
     items: &'static [Entry],
 }
 
-const fn item(key: &'static str, icon: &'static str) -> Entry {
+const fn item(key: &'static str, icon: Option<Icon>) -> Entry {
     Entry {
         key,
         icon,
@@ -69,7 +54,7 @@ const fn item(key: &'static str, icon: &'static str) -> Entry {
     }
 }
 
-const fn of(kind: Kind, key: &'static str, icon: &'static str) -> Entry {
+const fn of(kind: Kind, key: &'static str, icon: Option<Icon>) -> Entry {
     Entry {
         key,
         icon,
@@ -78,7 +63,7 @@ const fn of(kind: Kind, key: &'static str, icon: &'static str) -> Entry {
     }
 }
 
-const fn menu(key: &'static str, icon: &'static str, items: &'static [Entry]) -> Entry {
+const fn menu(key: &'static str, icon: Option<Icon>, items: &'static [Entry]) -> Entry {
     Entry {
         key,
         icon,
@@ -87,102 +72,118 @@ const fn menu(key: &'static str, icon: &'static str, items: &'static [Entry]) ->
     }
 }
 
-const LINE: Entry = of(Kind::Line, "", "");
+const LINE: Entry = of(Kind::Line, "", None);
 
 const APPLICATION_MENU: &[Entry] = &[
     menu(
         "file",
-        icons::FOLDER_OPEN,
+        Some(font_awesome::FOLDER_OPEN),
         &[
-            item("new", icons::FILE),
+            item("new", Some(font_awesome::FILE)),
             menu(
                 "recent",
-                "",
+                None,
                 &[
-                    item("notes", icons::FILE_LINES),
-                    item("todo", icons::FILE_LINES),
-                    item("report", icons::FILE_LINES),
+                    item("notes", Some(font_awesome::FILE_LINES)),
+                    item("todo", Some(font_awesome::FILE_LINES)),
+                    item("report", Some(font_awesome::FILE_LINES)),
                 ],
             ),
             LINE,
-            item("save", icons::SAVE),
+            item("save", Some(font_awesome::FLOPPY_DISK)),
             menu(
                 "export",
-                icons::EXPORT,
-                &[item("pdf", icons::PDF), item("csv", icons::CSV)],
+                Some(font_awesome::FILE_EXPORT),
+                &[
+                    item("pdf", Some(font_awesome::FILE_PDF)),
+                    item("csv", Some(font_awesome::FILE_CSV)),
+                ],
             ),
             LINE,
-            of(Kind::Request, "start-again", icons::RELOAD),
+            of(Kind::Request, "start-again", Some(font_awesome::ARROWS_ROTATE)),
         ],
     ),
     menu(
         "edit",
-        "",
+        None,
         &[
-            item("undo", icons::UNDO),
-            of(Kind::Off, "redo", icons::REDO),
+            item("undo", Some(font_awesome::ROTATE_LEFT)),
+            of(Kind::Off, "redo", Some(font_awesome::ROTATE_RIGHT)),
             LINE,
-            item("cut", icons::SCISSORS),
-            item("copy", icons::COPY),
-            of(Kind::Off, "paste", icons::PASTE),
+            item("cut", Some(font_awesome::SCISSORS)),
+            item("copy", Some(font_awesome::COPY)),
+            of(Kind::Off, "paste", Some(font_awesome::PASTE)),
         ],
     ),
     menu(
         "view",
-        "",
-        &[item("zoom-in", icons::ZOOM_IN), item("zoom-out", icons::ZOOM_OUT)],
+        None,
+        &[
+            item("zoom-in", Some(font_awesome::MAGNIFYING_GLASS_PLUS)),
+            item("zoom-out", Some(font_awesome::MAGNIFYING_GLASS_MINUS)),
+        ],
     ),
     menu(
         "help",
-        icons::QUESTION,
+        Some(font_awesome::CIRCLE_QUESTION),
         &[
-            item("about", icons::INFO),
+            item("about", Some(font_awesome::CIRCLE_INFO)),
             LINE,
-            of(Kind::Page, "home-page", icons::HOME),
+            of(Kind::Page, "home-page", Some(font_awesome::HOUSE)),
         ],
     ),
 ];
 
 const NAVIGATION: &[Entry] = &[
-    item("welcome", icons::HOME),
+    item("welcome", Some(font_awesome::HOUSE)),
     menu(
         "products",
-        icons::STORE,
+        Some(font_awesome::STORE),
         &[
-            item("laptops", icons::LAPTOP),
-            item("phones", icons::PHONE),
-            menu("accessories", icons::PLUG, &[item("chargers", ""), item("covers", "")]),
+            item("laptops", Some(font_awesome::LAPTOP)),
+            item("phones", Some(font_awesome::MOBILE_SCREEN)),
+            menu(
+                "accessories",
+                Some(font_awesome::PLUG),
+                &[item("chargers", None), item("covers", None)],
+            ),
         ],
     ),
     menu(
         "services",
-        icons::HEADSET,
-        &[item("support", icons::HEADSET), item("training", icons::CAP)],
+        Some(font_awesome::HEADSET),
+        &[
+            item("support", Some(font_awesome::HEADSET)),
+            item("training", Some(font_awesome::GRADUATION_CAP)),
+        ],
     ),
-    item("company", icons::INFO),
+    item("company", Some(font_awesome::CIRCLE_INFO)),
 ];
 
 const SIDEBAR: &[Entry] = &[
-    item("dashboard", icons::GAUGE),
+    item("dashboard", Some(font_awesome::GAUGE)),
     menu(
         "reports",
-        icons::PIE,
+        Some(font_awesome::CHART_PIE),
         &[
-            item("sales", icons::LINE),
-            item("inventory", icons::ARCHIVE),
+            item("sales", Some(font_awesome::CHART_LINE)),
+            item("inventory", Some(font_awesome::BOX_ARCHIVE)),
             menu(
                 "archive",
-                icons::CALENDAR,
-                &[item("last-year", ""), item("this-year", "")],
+                Some(font_awesome::CALENDAR),
+                &[item("last-year", None), item("this-year", None)],
             ),
         ],
     ),
     menu(
         "people",
-        icons::USERS,
-        &[item("members", icons::USER), item("roles", icons::USER_SHIELD)],
+        Some(font_awesome::USERS),
+        &[
+            item("members", Some(font_awesome::USER)),
+            item("roles", Some(font_awesome::USER_SHIELD)),
+        ],
     ),
-    item("preferences", icons::GEAR),
+    item("preferences", Some(font_awesome::GEAR)),
 ];
 
 /// The case and the section of the site shown, kept in the page's address.
@@ -200,74 +201,18 @@ pub struct Choice {
     pub request: bool,
 }
 
-/// A line of a recent document, by the key of the document and its place there: written in the page's language.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Line {
-    pub document: String,
-    pub index: usize,
-}
-
-/// The document the application's menu edits: the key of its name and its lines.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Document {
-    pub name: String,
-    pub lines: Vec<Line>,
-}
-
-impl Document {
-    /// The recent document `key`, with all its lines.
-    fn recent(key: &str) -> Self {
-        let count = RECENT
-            .iter()
-            .find(|(recent, _)| *recent == key)
-            .map_or(0, |(_, count)| *count);
-        Self {
-            name: key.to_owned(),
-            lines: (0..count)
-                .map(|index| Line {
-                    document: key.to_owned(),
-                    index,
-                })
-                .collect(),
-        }
-    }
-}
-
-/// What the server did with the document, which the application's status says.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub enum Done {
-    /// An item that only says it was chosen, by its path, and whether the page was loaded anew.
-    Chose(Vec<String>, bool),
-    Created(String),
-    Opened(String, usize),
-    Saved(String, usize),
-    Exported(String, String, usize),
-    Undone(String),
-    Redone(String),
-    Cut(Line),
-    Copied(Line),
-    Pasted(Line),
-    Zoomed(u16),
-}
-
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct MenusDemo {
     pub frame: Frame,
     pub case: String,
     pub section: String,
-    pub document: Document,
-    pub undone: Vec<Document>,
-    pub redone: Vec<Document>,
-    pub clipboard: Option<Line>,
-    pub zoom: usize,
-    pub application: Option<Done>,
+    pub application: Option<Choice>,
     pub settings: Option<Choice>,
     pub view: String,
     pub vertical: bool,
     pub design: Design,
     pub inline: bool,
     pub hover: bool,
-    pub gallery: Vec<String>,
 }
 
 impl Framed for MenusDemo {
@@ -298,11 +243,8 @@ impl Page for MenusPage {
             frame: Frame::of(cx),
             case,
             section: section.unwrap_or_else(|| FIRST_SECTION.to_owned()),
-            document: Document::recent(RECENT[0].0),
-            zoom: NORMAL_ZOOM,
             view: FIRST_VIEW.to_owned(),
             design: Design::Pills,
-            gallery: vec![FIRST_GALLERY_ITEM.to_owned(); DESIGNS.len() * 2],
             ..MenusDemo::default()
         })
     }
@@ -321,7 +263,9 @@ impl Page for MenusPage {
             Orientation::Horizontal
         };
         let mut settings = Menu::new()
-            .items(items(APPLICATION_MENU, &[], &|entry, path| told(entry, path)))
+            .items(items(APPLICATION_MENU, &[], &|entry, path| {
+                told(entry, path, SETTINGS_STATUS)
+            }))
             .orientation(orientation)
             .design(state.design);
         if state.inline {
@@ -337,16 +281,12 @@ impl Page for MenusPage {
                 .with_children(menus_view::Cases {
                     application_case: Container::new(menus_view::cases::ApplicationCase {
                         application: Menu::new()
-                            .items(items(APPLICATION_MENU, &[], &|entry, path| edited(entry, path)))
+                            .items(items(APPLICATION_MENU, &[], &|entry, path| {
+                                told(entry, path, APPLICATION_STATUS)
+                            }))
                             .with_markup_id(),
-                        document: Written
-                            .append_attribute(
-                                "class",
-                                |state: &MenusDemo| format!("menus-demo__document--zoom-{}", state.zoom),
-                                " ",
-                            )
+                        application_status: Trail(|state: &MenusDemo| said(&state.application, "application-start"))
                             .with_markup_id(),
-                        application_status: Told.with_markup_id(),
                     }),
                     navigation_case: Container::new(menus_view::cases::NavigationCase {
                         navigation: Menu::new()
@@ -469,211 +409,40 @@ fn items(entries: &'static [Entry], path: &[String], leaf: Leaf<'_>) -> Vec<Menu
             } else {
                 MenuItem::submenu(entry.key, items(entry.items, &here, leaf))
             };
-            if entry.icon.is_empty() {
-                item
+            let item = if TOOLTIPS.contains(&entry.key) {
+                item.tooltip(format!("{}-tooltip", entry.key))
             } else {
-                item.icon(MenuIcon::svg_trusted(entry.icon))
+                item
+            };
+            match entry.icon {
+                Some(icon) => item.icon(icon),
+                None => item,
             }
         })
         .collect()
 }
 
-fn told(entry: &'static Entry, path: Vec<String>) -> MenuItem<MenusDemo> {
+/// An item of the application's menu, which the status at `status` tells was chosen.
+fn told(entry: &'static Entry, path: Vec<String>, status: &'static str) -> MenuItem<MenusDemo> {
     let request = matches!(entry.kind, Kind::Request);
     match entry.kind {
         Kind::Page => MenuItem::link(entry.key, "/"),
         Kind::Off => MenuItem::event(entry.key, |_: &mut MenusDemo, _: &mut EventContext<'_>| {})
             .enabled_when(|_: &MenusDemo| false),
         _ => MenuItem::event(entry.key, move |state: &mut MenusDemo, cx: &mut EventContext<'_>| {
-            state.settings = Some(Choice {
+            let choice = Some(Choice {
                 path: path.clone(),
                 request,
             });
+            if status == APPLICATION_STATUS {
+                state.application = choice;
+            } else {
+                state.settings = choice;
+            }
             if !request {
-                cx.add(SETTINGS_STATUS);
+                cx.add(status);
             }
         }),
-    }
-}
-
-/// An item of the application's menu, which edits the document on the server.
-fn edited(entry: &'static Entry, path: Vec<String>) -> MenuItem<MenusDemo> {
-    let key = entry.key;
-    match entry.kind {
-        Kind::Page => MenuItem::link(key, "/"),
-        Kind::Request => MenuItem::event(key, move |state: &mut MenusDemo, _: &mut EventContext<'_>| {
-            state.start_again();
-            state.application = Some(Done::Chose(path.clone(), true));
-        }),
-        _ => MenuItem::event(key, move |state: &mut MenusDemo, cx: &mut EventContext<'_>| {
-            state.application = Some(state.edit(key, &path));
-            cx.add(APPLICATION);
-            cx.add(DOCUMENT);
-            cx.add(APPLICATION_STATUS);
-        })
-        .enabled_when(move |state: &MenusDemo| state.can(key)),
-    }
-}
-
-impl MenusDemo {
-    /// Whether the application's item `key` can act on the document as it is.
-    fn can(&self, key: &str) -> bool {
-        match key {
-            "undo" => !self.undone.is_empty(),
-            "redo" => !self.redone.is_empty(),
-            "cut" | "copy" => !self.document.lines.is_empty(),
-            "paste" => self.clipboard.is_some() && self.document.lines.len() < MAX_LINES,
-            "zoom-in" => self.zoom + 1 < ZOOMS.len(),
-            "zoom-out" => self.zoom > 0,
-            _ => true,
-        }
-    }
-
-    /// Does what the application's item `key`, at `path`, does to the document.
-    fn edit(&mut self, key: &str, path: &[String]) -> Done {
-        let name = self.document.name.clone();
-        let lines = self.document.lines.len();
-        match key {
-            "new" => {
-                self.change(Document {
-                    name: UNTITLED.to_owned(),
-                    lines: Vec::new(),
-                });
-                Done::Created(self.document.name.clone())
-            }
-            "notes" | "todo" | "report" => {
-                self.change(Document::recent(key));
-                Done::Opened(self.document.name.clone(), self.document.lines.len())
-            }
-            "save" => Done::Saved(name, lines),
-            "pdf" | "csv" => Done::Exported(name, key.to_owned(), lines),
-            "undo" | "redo" => {
-                let (from, to) = if key == "undo" {
-                    (&mut self.undone, &mut self.redone)
-                } else {
-                    (&mut self.redone, &mut self.undone)
-                };
-                if let Some(document) = from.pop() {
-                    to.push(std::mem::replace(&mut self.document, document));
-                }
-                if key == "undo" {
-                    Done::Undone(self.document.name.clone())
-                } else {
-                    Done::Redone(self.document.name.clone())
-                }
-            }
-            "cut" => {
-                let mut document = self.document.clone();
-                let line = document.lines.pop().unwrap_or_default();
-                self.change(document);
-                self.clipboard = Some(line.clone());
-                Done::Cut(line)
-            }
-            "copy" => {
-                let line = self.document.lines.last().cloned().unwrap_or_default();
-                self.clipboard = Some(line.clone());
-                Done::Copied(line)
-            }
-            "paste" => {
-                let line = self.clipboard.clone().unwrap_or_default();
-                let mut document = self.document.clone();
-                document.lines.push(line.clone());
-                self.change(document);
-                Done::Pasted(line)
-            }
-            "zoom-in" | "zoom-out" => {
-                self.zoom = if key == "zoom-in" {
-                    (self.zoom + 1).min(ZOOMS.len() - 1)
-                } else {
-                    self.zoom.saturating_sub(1)
-                };
-                Done::Zoomed(ZOOMS[self.zoom])
-            }
-            _ => Done::Chose(path.to_vec(), false),
-        }
-    }
-
-    /// Makes `document` the one edited, the one before the first to undo.
-    fn change(&mut self, document: Document) {
-        self.undone.push(std::mem::replace(&mut self.document, document));
-        if self.undone.len() > MAX_UNDO {
-            self.undone.remove(0);
-        }
-        self.redone.clear();
-    }
-
-    /// The document and its view as the page starts them.
-    fn start_again(&mut self) {
-        self.document = Document::recent(RECENT[0].0);
-        self.undone.clear();
-        self.redone.clear();
-        self.clipboard = None;
-        self.zoom = NORMAL_ZOOM;
-    }
-}
-
-/// The text of `line` in the page's language.
-fn line_text(line: &Line, cx: &RenderContext<'_>) -> Result<String> {
-    let lines = cx.text(&format!("{}-lines", line.document))?;
-    Ok(lines.lines().nth(line.index).unwrap_or_default().to_owned())
-}
-
-/// The document as the page shows it: its name, then its lines.
-struct Written;
-
-impl Component<MenusDemo> for Written {
-    fn render(&self, markup: &Markup, state: &MenusDemo, cx: &mut RenderContext<'_>) -> Result<()> {
-        let document = &state.document;
-        let body = if document.lines.is_empty() {
-            cx.text("document-empty")?
-        } else {
-            let lines = document
-                .lines
-                .iter()
-                .map(|line| line_text(line, cx))
-                .collect::<Result<Vec<_>>>()?;
-            lines.join("\n")
-        };
-        let text = format!("{}\n\n{body}", cx.text(&document.name)?);
-        cx.open_tag(markup);
-        cx.out().text(&text);
-        cx.close_tag(markup);
-        Ok(())
-    }
-}
-
-/// What the application's status says the server did.
-struct Told;
-
-impl Component<MenusDemo> for Told {
-    fn render(&self, markup: &Markup, state: &MenusDemo, cx: &mut RenderContext<'_>) -> Result<()> {
-        let named = |key: &str, cx: &RenderContext<'_>| -> Result<Args> { Ok(Args::new().with("name", cx.text(key)?)) };
-        let (key, args) = match &state.application {
-            None => ("application-start", Args::new()),
-            Some(Done::Chose(path, request)) => {
-                let labels = path.iter().map(|key| cx.text(key)).collect::<Result<Vec<_>>>()?;
-                let key = if *request { "linked" } else { "chose" };
-                (key, Args::new().with("path", labels.join(" › ")))
-            }
-            Some(Done::Created(name)) => ("created", named(name, cx)?),
-            Some(Done::Opened(name, lines)) => ("opened", named(name, cx)?.with("lines", *lines)),
-            Some(Done::Saved(name, lines)) => ("saved", named(name, cx)?.with("lines", *lines)),
-            Some(Done::Exported(name, format, lines)) => (
-                "exported",
-                named(name, cx)?.with("format", cx.text(format)?).with("lines", *lines),
-            ),
-            Some(Done::Undone(name)) => ("undone", named(name, cx)?),
-            Some(Done::Redone(name)) => ("redone", named(name, cx)?),
-            Some(Done::Cut(line)) => ("cut-line", Args::new().with("line", line_text(line, cx)?)),
-            Some(Done::Copied(line)) => ("copied", Args::new().with("line", line_text(line, cx)?)),
-            Some(Done::Pasted(line)) => ("pasted", Args::new().with("line", line_text(line, cx)?)),
-            Some(Done::Zoomed(percent)) => ("zoomed", Args::new().with("percent", *percent)),
-        };
-        let text = cx.text_with(key, &args)?;
-        cx.open_tag(markup);
-        cx.out().text(&text);
-        cx.close_tag(markup);
-        Ok(())
     }
 }
 
@@ -682,23 +451,13 @@ fn gallery(key: &str, orientation: Orientation) -> Menu<MenusDemo> {
         .into_iter()
         .find(|design| name(*design) == key)
         .unwrap_or_default();
-    let index = DESIGNS.iter().position(|each| *each == design).unwrap_or_default();
-    let (list, index) = match orientation {
-        Orientation::Horizontal => ("top_designs", index),
-        Orientation::Vertical => ("side_designs", DESIGNS.len() + index),
-    };
-    let menu = format!("cases:gallery_case:{list}:{key}:menu");
     Menu::new()
         .items(items(SIDEBAR, &[], &|entry, _| {
             let item = entry.key;
-            let menu = menu.clone();
-            MenuItem::event(item, move |state: &mut MenusDemo, cx: &mut EventContext<'_>| {
-                if let Some(chosen) = state.gallery.get_mut(index) {
-                    item.clone_into(chosen);
-                }
-                cx.add(menu.clone());
+            MenuItem::event(item, |_: &mut MenusDemo, cx: &mut EventContext<'_>| {
+                cx.add("cases:sidebar_case:sidebar");
             })
-            .current_when(move |state: &MenusDemo| state.gallery.get(index).is_some_and(|chosen| chosen == item))
+            .current_when(move |_: &MenusDemo| item == FIRST_GALLERY_ITEM)
         }))
         .orientation(orientation)
         .design(design)
