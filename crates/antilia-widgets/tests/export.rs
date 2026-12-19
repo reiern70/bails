@@ -220,7 +220,7 @@ async fn the_navigation_links_its_exports() {
     tester.start::<AllPage>(()).await;
 
     let html = Html::parse_document(tester.html());
-    for (format, label) in [("csv", "Export as CSV"), ("xlsx", "Export to Excel")] {
+    for (format, label) in [("csv", "Export to CSV"), ("xlsx", "Export to Excel")] {
         let links = select(
             &html,
             &format!("#bails-people .ant-data-table-actions a.ant-data-table-action.ant-data-table-export-{format}"),

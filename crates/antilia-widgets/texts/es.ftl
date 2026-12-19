@@ -33,7 +33,7 @@ antilia-table-select-all = Seleccionar las { $total } filas
 antilia-table-all-selected = Las { $total } filas están seleccionadas.
 antilia-table-columns = Columnas
 antilia-table-apply = Aplicar
-antilia-table-export-csv = Exportar como CSV
+antilia-table-export-csv = Exportar a CSV
 antilia-table-export-xlsx = Exportar a Excel
 antilia-table-move-column = Mover la columna: arrástrela o use las teclas de flecha
 antilia-table-resize-column = Cambiar el ancho de la columna
@@ -308,6 +308,7 @@ antilia-crud-delete = Eliminar
 # The dialog that creates or edits a record, and its buttons.
 antilia-crud-new-title = Nuevo registro
 antilia-crud-edit-title = Editar registro
+antilia-crud-edit-title-record = Editar { $record }
 antilia-crud-save = Guardar
 antilia-crud-cancel = Cancelar
 # The dialog that asks before deleting a record; `-record` when the application names it.
