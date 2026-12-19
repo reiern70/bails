@@ -1795,10 +1795,10 @@ async fn a_download_via_ajax_tells_how_it_went_in_a_notification() {
     let mut tester = showcase();
     tester.start::<DownloadsPage>(()).await;
     tester
-        .assert_text("cases:ajax_case:blob", "Into the browser")
-        .assert_text("cases:ajax_case:samewindow", "In the same window");
+        .assert_text("cases:ajax_case:locations:blob", "Into the browser")
+        .assert_text("cases:ajax_case:locations:samewindow", "In the same window");
 
-    tester.click("cases:ajax_case:blob").await;
+    tester.click("cases:ajax_case:locations:blob").await;
     let file = tester.downloaded().expect("the file");
     assert_eq!(file.status(), StatusCode::OK);
     assert_eq!(file.file_name().as_deref(), Some("countries.csv"));
@@ -1817,7 +1817,7 @@ async fn a_download_via_ajax_tells_how_it_went_in_a_notification() {
     tester
         .fire_with("cases:ajax_case:file", "change", &[("cases:ajax_case:file", "json")])
         .await;
-    tester.click("cases:ajax_case:newwindow").await;
+    tester.click("cases:ajax_case:locations:newwindow").await;
     let file = tester.downloaded().expect("the file");
     assert_eq!(file.content_type(), Some("application/json; charset=utf-8"));
     assert_eq!(
@@ -1838,7 +1838,7 @@ async fn a_download_via_ajax_tells_how_it_went_in_a_notification() {
             &[("cases:ajax_case:answer", "fails")],
         )
         .await;
-    tester.click("cases:ajax_case:iframe").await;
+    tester.click("cases:ajax_case:locations:iframe").await;
     assert_eq!(
         tester.downloaded().expect("the failure").status(),
         StatusCode::INTERNAL_SERVER_ERROR
@@ -1850,6 +1850,29 @@ async fn a_download_via_ajax_tells_how_it_went_in_a_notification() {
         ),
         "{:?}",
         shown(&tester)
+    );
+}
+
+#[tokio::test]
+async fn no_button_stays_busy_after_its_download_and_the_same_window_waits_while_the_server_fails() {
+    let mut tester = showcase();
+    tester.start::<DownloadsPage>(()).await;
+    let blob = "cases:ajax_case:locations:blob";
+    let same = "cases:ajax_case:locations:samewindow";
+    tester.assert_invisible("cases:ajax_case:locations:blocked");
+    tester.click(blob).await;
+    tester.assert_no_attribute(blob, "aria-busy");
+
+    tester
+        .fire_with(
+            "cases:ajax_case:answer",
+            "change",
+            &[("cases:ajax_case:answer", "fails")],
+        )
+        .await;
+    tester.assert_attribute(same, "disabled", "disabled").assert_text(
+        "cases:ajax_case:locations:blocked",
+        "The button waits while the server fails: the error would take the place of the page.",
     );
 }
 
@@ -1991,7 +2014,7 @@ async fn the_files_speak_the_language_of_the_page() {
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89";
 
 #[tokio::test]
-async fn the_files_of_a_form_sent_via_ajax_are_listed_and_the_form_emptied() {
+async fn the_files_of_a_form_sent_via_ajax_are_listed_and_its_picker_emptied() {
     let mut tester = showcase();
     tester.start::<UploadPage>(()).await;
     tester
@@ -2010,7 +2033,7 @@ async fn the_files_of_a_form_sent_via_ajax_are_listed_and_the_form_emptied() {
         .await;
     assert!(told(&tester, "Files received: 2."), "{:?}", shown(&tester));
     tester
-        .assert_value("cases:form_case:form:description", "")
+        .assert_not_updated("cases:form_case:form:description")
         .assert_text("received:table:files:1:name", "notes.txt")
         .assert_text("received:table:files:1:size", "6 byte")
         .assert_text("received:table:files:1:kind", "text/plain")
@@ -2035,6 +2058,15 @@ async fn a_file_too_large_is_refused_and_one_file_is_taken_when_asked() {
         notifications(&tester).contains("Files takes files of at most 10 MB: film.mp4 is larger."),
         "{}",
         notifications(&tester)
+    );
+    let refusal = tester
+        .calls()
+        .into_iter()
+        .find(|call| call.name == "antilia.upload.fail")
+        .expect("the bar tells why");
+    assert_eq!(
+        refusal.args[0]["message"],
+        "Files takes files of at most 10 MB: film.mp4 is larger."
     );
     tester.assert_contains("Nothing yet: the files the server receives are listed here.");
 

@@ -1,7 +1,8 @@
 //! The drop-downs, `/dropdown`.
 
 use antilia_widgets::{
-    Button as WidgetButton, ButtonOptions, Dialog, DialogSize, DialogState, Dropdown, MultiDropdown, font_awesome,
+    Button as WidgetButton, ButtonExt, ButtonOptions, ButtonSize, ButtonVariant, Dialog, DialogSize, DialogState,
+    Dropdown, MultiDropdown, font_awesome,
 };
 use bails::{Args, Button, Component, ComponentExt, EventContext, Form, Label, Page, PageContext, Result, template};
 use serde::{Deserialize, Serialize};
@@ -191,17 +192,28 @@ impl Page for DropdownPage {
                         .renderer((|code: &String| code.clone(), |code: &String| units::name(code)))
                         .groups(|code: &String| units::group(code))
                         .required(),
+                        cancel: WidgetButton::new(|_: &Dropdowns| small("units-cancel").icon(font_awesome::XMARK)),
                         choose: Button::new(|state: &mut Dropdowns, cx| {
                             if units::is_unit(&state.unit_choice) {
                                 state.unit = state.unit_choice.clone();
                             }
                             state.unit_dialog.close(cx, "unit_dialog");
                             cx.add("unit");
+                        })
+                        .drawn_as_button(|_: &Dropdowns| {
+                            small("units-ok")
+                                .icon(font_awesome::CHECK)
+                                .variant(ButtonVariant::Primary)
                         }),
                     }),
                 }),
         })
     }
+}
+
+/// The small button of the dialog that the text `key` labels.
+fn small(key: &str) -> ButtonOptions {
+    ButtonOptions::new(text(key)).size(ButtonSize::Small)
 }
 
 /// Tells the choices by Ajax.

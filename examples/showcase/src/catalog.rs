@@ -277,8 +277,8 @@ impl Demo {
             "menus" => 3,
             "wizard" => 3,
             "downloads" => 4,
-            "upload" => 4,
-            "resumable-upload" => 5,
+            "upload" => 5,
+            "resumable-upload" => 6,
             "looks" => 5,
             "theme-editor" => 2,
             "dropdown" => 3,
@@ -312,11 +312,8 @@ impl Demo {
 
     /// The numbers of the explanation's paragraphs that start in bold, with the text `<their key>-title`.
     pub fn explanation_titled(&self) -> &'static [usize] {
-        #[expect(
-            clippy::match_single_binding,
-            reason = "an arm for each demo whose explanation has such paragraphs"
-        )]
         match self.id {
+            "downloads" => &[2, 3, 4],
             _ => &[],
         }
     }
