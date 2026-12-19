@@ -182,7 +182,7 @@ breadcrumbs-place-laptops = Laptops
 breadcrumbs-place-desktops = Desktops
 breadcrumbs-place-phones = Telefone
 breadcrumbs-place-smartphones = Smartphones
-breadcrumbs-place-phone-cases = Hüllen
+breadcrumbs-place-phoneCases = Hüllen
 breadcrumbs-place-services = Dienste
 breadcrumbs-place-support = Support
 breadcrumbs-place-training = Schulungen
@@ -343,8 +343,8 @@ desktop-closed = geschlossen
 desktop-choices = Größe { $size }, Land { $country }, Fähigkeiten { $skills }
 desktop-sent = Gesendet: { $choices }.
 demo-tabs-explanation-1 = Die Tabs von antilia-widgets zeigen eine Liste von Tabs, oben über ihren Panels oder an ihrer linken Seite, und das Panel des gewählten Tabs. Klicken Sie auf einen Tab, oder geben Sie ihm mit Tab den Fokus und bewegen Sie sich mit den Pfeiltasten, Pos1 und Ende. Die Panels aller Tabs sind in der Seite, so braucht ein Wechsel keine Anfrage und behält, was Sie in jedes geschrieben haben; der Server erfährt den gewählten Tab, den die Adresse der Seite behält, so öffnet eine neu geladene Seite, oder ein Link darauf, denselben Tab, auch ohne JavaScript.
-demo-tabs-explanation-2 = Die zweiten Tabs nehmen jedes von neun Designs, oben oder an der Seite: Tabs, Pillen und Unterstrichen; Segmentiert, Ordner und Angehoben, für Tabs oben gemacht; Seitenleiste, Schritte und Karten, für Tabs an der Seite gemacht, die die Galerie zeigt. Alle nehmen ihre Farben vom Thema. Lazy Tabs zeichnen allein das Panel des gewählten Tabs, per Ajax bei der Wahl, und leeren das verlassene: Live zeigt die Zeit, zu der der Server es zeichnete.
-demo-tabs-explanation-3 = Die zwölf Monate sind mehr Tabs, als Platz haben: Ein Knopf am Ende ihrer Liste öffnet, solange sie überläuft, ein Menü mit allen Tabs; einer daraus wird gewählt und in den sichtbaren Bereich gerollt. Alles funktioniert unter einer strikten Content Security Policy, ohne Inline-Stil.
+demo-tabs-explanation-2 = Die Dokumente lassen sich schließen: mit ihrem ×, mit Entf, während der Reiter den Fokus hat, oder mit der mittleren Maustaste. Jede Änderung an einem Dokument erreicht den Server per Ajax, und der Server markiert seinen Reiter mit einem Punkt: Änderungen nicht gespeichert. Ein Reiter mit Änderungen fragt vor dem Schließen in einem Dialog nach; danach erfährt der Server vom geschlossenen Reiter und vergisst ihn. Speichern nimmt die Markierung weg. Die Schaltfläche vor dem × eines Dokuments ist eine Aktion der Seite: Sie zeigt in einem Popover, was der Server vom Dokument weiß, in der Hauptfarbe des Themas, wenn alles gespeichert ist, bernsteinfarben mit Änderungen. Neues Dokument fügt per Ajax einen Reiter hinzu, ohne die anderen neu zu rendern: Was Sie darin getippt haben, bleibt.
+demo-tabs-explanation-3 = Die zweiten Reiter nehmen jedes von neun Designs an, oben oder an der Seite: Reiter, Pillen und Unterstreichung; Segmente, Ordner und angehoben, für Reiter oben gemacht; Seitenleiste, Schritte und Karten, für Reiter an der Seite, die die Galerie zeigt. Der Server erfährt jeden Reiter, den Sie wählen, wie der Satz darunter sagt. Neuer Hinweis zählt im Titel der Hinweise, der allein per Ajax neu gerendert wird; wer sie wählt, nimmt die Zahl weg. Ein Reiter lässt sich auch zwischen die anderen setzen. Die Inhalte träger Reiter entstehen, wenn ihr Reiter zum ersten Mal gewählt wird: Der Bericht behält seinen Inhalt, Live erzeugt ihn bei jeder Wahl neu. Brief und Export werden auf dem Server geschlossen, der entscheidet: Der Brief schließt sofort, außer Sie haben darin getippt, der Export weigert sich, solange er läuft, und die Notizen fragen immer zuerst. Die zwölf Monate sind mehr Reiter, als Platz haben: Eine Schaltfläche am Ende ihrer Liste öffnet ein Menü aller Reiter. Alles nimmt seine Farben vom Thema und funktioniert unter einer strengen Content Security Policy, ohne Inline-Stile.
 demo-menus-explanation-1 = Das Menu von antilia-widgets zeigt eine Leiste von Einträgen, oben oder an der Seite. Jeder Eintrag ist ein MenuItem mit einem Schlüssel, dessen Text seine Beschriftung ist, und auf Wunsch einem Symbol: ein Link, dem der Browser folgt; ein Ereignis, dessen Handler per Ajax auf dem Server läuft; oder ein Untermenü mit weiteren Einträgen, beliebig tief, mit Trennlinien dazwischen. Ob ein Eintrag sichtbar ist, ob er aktiviert ist und ob er der aktuelle ist, wird bei jeder Darstellung des Menüs aus dem Zustand der Seite gelesen.
 demo-menus-explanation-2 = Klicken Sie auf einen Eintrag mit Pfeil, um sein Untermenü zu öffnen; solange eines der Leiste offen ist, öffnet der Zeiger die anderen, und in einem Untermenü öffnet das Verweilen auf einem Eintrag dessen eigenes. Die Tasten funktionieren wie in den Menüs eines Desktops: die Pfeile entlang der Leiste und in einem Untermenü auf und ab, der wegzeigende Pfeil öffnet ein Untermenü, Escape schließt es, Pos1 und Ende, und ein Buchstabe springt zum nächsten Eintrag, der mit ihm beginnt. Die Wahl eines Eintrags, ein Klick außerhalb oder Tab schließt die Menüs.
 demo-menus-explanation-3 = Die Navigation führt zu dieser Seite, mit dem Bereich in ihrer Adresse: der Eintrag der gezeigten Seite ist als aktuell markiert, ebenso die Einträge, die ihn enthalten; ihre Untermenüs öffnen sich, wenn der Zeiger auf ihnen verweilt, wie auf einer Website. Die Seitenleiste öffnet ihre Untermenüs an Ort und Stelle, die mit dem aktuellen Eintrag von Anfang an, und der Server markiert den per Ajax gewählten Eintrag. Die Einstellungen schalten die Ausrichtung, die vier Designs, Leiste, Pillen, Unterstrichen und Seitenleiste, und wie sich die Untermenüs öffnen. Alles nimmt seine Farben aus dem Theme und funktioniert unter einer strengen Content Security Policy, ohne Inline-Stil.
@@ -518,26 +518,19 @@ double-number = Nummer
 # Die Demo der Tabs.
 documents_case = Dokumente, auf dem Server bearbeitet
 designs_case = Jedes Design, oben oder an der Seite
-lazy_case = Panels, bei der Wahl gezeichnet
+lazy_case = Panels, erstellt bei der ersten Wahl
 months_case = Mehr Tabs, als Platz haben
 gallery_case = Eine Galerie der Designs
 welcome = Willkommen
 notes = notizen.txt
 todo = aufgaben.txt
-welcome-text = Dieser Tab und die Dokumente behalten, was Sie hineinschreiben, während Sie zwischen ihnen wechseln: Die Panels aller Tabs sind in der Seite. Speichern Sie ein Dokument: Der Server zählt seine Zeilen und Wörter und zeichnet die Zeile unter den Tabs neu, per Ajax.
+welcome-text = Dieser Tab lässt sich nicht schließen. Die anderen sind Dokumente: Schreiben Sie in eines, und der Server erfährt es und markiert seinen Tab; speichern Sie es, und die Markierung verschwindet. Schließen Sie ein Dokument mit Änderungen, werden Sie zuerst gefragt.
 panel-dialog = Einen Dialog aus diesem Panel öffnen
 panel-dialog-title = Ein Dialog des Panels
-panel-dialog-body = Dieser Dialog wird im Panel des Tabs gerendert, dessen Kasten die Reihe der Tabs über ihn zeichnen würde. Solange er offen ist, wird er über der ganzen Seite gezeigt.
+panel-dialog-body = Dieser Dialog wird im Panel des Tabs gerendert, dessen Kasten die Reihe der Tabs über ihn zeichnen würde. Solange er offen ist, wird er in einer Ebene am Ende des Body gezeigt, über der ganzen Seite.
 panel-dialog-close = Schließen
 save = Speichern
-documents-start = Schreiben Sie in ein Dokument und speichern Sie es, oder öffnen Sie ein neues; der gewählte Tab steht in der Adresse der Seite.
-documents-saved = Der Server hat { $name } gespeichert: { $lines ->
-    [one] eine Zeile
-   *[other] { $lines } Zeilen
-}, { $words ->
-    [one] ein Wort
-   *[other] { $words } Wörter
-}, per Ajax.
+documents-start = Schließen Sie ein Dokument mit seinem ×, Entf oder der mittleren Maustaste; eines mit Änderungen fragt zuerst.
 vertical = An der Seite
 design = Design
 design-tabs = Tabs
@@ -557,12 +550,9 @@ alerts-text = Worüber wir Sie informieren, und ob per E-Mail oder in der Anwend
 privacy = Datenschutz
 privacy-text = Wer Ihre Aktivität sieht, und was wir davon aufbewahren.
 summary = Übersicht
-summary-text = Mit der Seite gezeichnet, wie das Panel jedes Tabs, der nicht träge ist.
+summary-text = Mit der Seite gezeichnet, wie das Panel jedes Tabs, der nicht lazy ist.
 report = Bericht
-report-text = Der Bericht, vom Server gezeichnet, als Sie diesen Tab zum ersten Mal wählten, um { $time }, und seitdem behalten.
 live = Live
-live-text = Aktuelle Zahlen, bei jeder Wahl dieses Tabs neu gezeichnet und beim Verlassen verworfen: { $time }.
-refresh-clock = Den Server erneut fragen
 january = Januar
 february = Februar
 march = März
@@ -575,15 +565,6 @@ september = September
 october = Oktober
 november = November
 december = Dezember
-month-text = { $month }: { $sales ->
-    [one] ein Verkauf
-   *[other] { $sales } Verkäufe
-}. Erfassen Sie einen, und der Server zeichnet nur diese Zeile und die Summe des Jahres neu, per Ajax. Mehr Tabs, als Platz haben: Der Knopf am Ende der Tabs öffnet ein Menü mit allen.
-record-sale = Einen Verkauf erfassen
-year-sales = Das Jahr: { $sales ->
-    [one] ein Verkauf
-   *[other] { $sales } Verkäufe
-}.
 along-the-top = Für Tabs oben gemacht
 down-the-side = Für Tabs an der Seite gemacht
 overview = Überblick
@@ -602,27 +583,45 @@ review = Prüfen
 review-text = Alles auf einen Blick, bevor Sie bestellen.
 new-document = Neues Dokument
 untitled = unbenannt-{ $number }.txt
-documents-opened = Der Server hat { $name } in einem eigenen Tab geöffnet, allein per Ajax hinzugefügt: Was Sie in die anderen Dokumente geschrieben haben, bleibt.
-closing-title = Der Server entscheidet, ob ein Tab sich schließt
+closing-title = Der Server entscheidet, ob ein Tab schließt
 draft-letter = Brief
-draft-letter-text = Liebe Ana, die Besprechung wird auf Donnerstag um zehn verschoben.
+draft-letter-text = Liebe Ana, das Treffen wird auf Donnerstag um zehn verschoben.
 draft-export = Export
 draft-notes = Notizen
-draft-notes-text = Der Server hält diese Notizen offen: Ihr Tab hat kein ×.
+draft-notes-text = Diese Notizen haben nichts zu speichern und fragen trotzdem, bevor sie schließen.
 export-idle = Es wird nichts exportiert.
 export-busy = Die Berichte werden exportiert…
 start-export = Export starten
 stop-export = Export anhalten
-closing-start = Brief und Export fragen den Server, bevor sie sich schließen: Ändern Sie den Brief oder starten Sie den Export, und schließen Sie sie.
-closing-closed = Der Server hat { $tab } geschlossen.
-closing-running = Der Export läuft: Halten Sie ihn an, bevor Sie { $tab } schließen.
-closing-shared = Der Server hat { $tab } geteilt.
-draft-share = { $tab } teilen
+closing-start = Brief und Export fragen den Server, bevor sie schließen; Notizen fragt zuerst Sie.
+documents-label = Dokumente
+documents-about = Über dieses Dokument
+documents-info = { $name }: { $lines } Zeilen, { $characters } Zeichen; { $state }.
+documents-unsaved = nicht gespeicherte Änderungen
+documents-all-saved = alles gespeichert
+documents-closed = Der Server hat { $name } vergessen, geschlossen.
+documents-saved = { $name } gespeichert.
+documents-opened = { $name } geöffnet.
+settings-label = Einstellungen
+settings-selected = Der Server kennt den gewählten Tab: { $tab }.
+reports-label = Berichte
+report-text = Der Bericht, erstellt, als Sie diesen Tab zum ersten Mal wählten, und seitdem behalten: Panel { $panel } erstellt.
+live-text = Aktuelle Zahlen, bei jeder Wahl dieses Tabs neu erstellt und verworfen, wenn Sie ihn verlassen: Panel { $panel } erstellt.
+panels-created = Panels, erstellt bei der Wahl ihrer Tabs: { $count }.
+drafts-label = Entwürfe
+notes-question = { $tab } schließen? Sie werden nicht aufbewahrt.
+months-label = Monate
+month-text = Die Zahlen von { $month }. Mehr Tabs, als Platz haben: Der Knopf am Ende der Tabs öffnet ein Menü mit allen.
+closing-closed = Der Server hat { $tab } vergessen, geschlossen.
+closing-running = Der Export läuft: halten Sie ihn an, bevor Sie { $tab } schließen.
 closing-dialog-title = { $tab } schließen?
 letter-changes = { $tab } hat ungespeicherte Änderungen.
-new-alert = Neue Benachrichtigung
-add-section = Sicherheit nach Profil hinzufügen
-alerts-count = Benachrichtigungen ({ $count })
+documents-close-question = Die Änderungen in { $tab } sind nicht gespeichert. Den Tab schließen und sie verlieren?
+closing-keep = Geöffnet lassen
+closing-discard = Schließen und verlieren
+new-alert = Neuer Hinweis
+add-section = Sicherheit nach Profil einfügen
+alerts-count = Hinweise ({ $count })
 security = Sicherheit
 security-text = Ihr Passwort, die Geräte, auf denen Sie angemeldet sind, und die Bestätigung in zwei Schritten.
 

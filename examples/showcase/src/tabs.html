@@ -9,7 +9,8 @@
 <bails:extend layout="demo.html">
 <div class="tabs-demo">
 <div bails:id="cases">
-<section bails:id="documents_case">
+<div bails:id="documents_case">
+<section>
 <div class="tabs-demo__heading"><button type="button" class="ant-button ant-button--secondary ant-button--small" bails:id="new_document"><bails:message key="new-document">New document</bails:message></button></div>
 <div bails:id="documents" class="tabs-demo__documents">
 <div bails:id="welcome">
@@ -27,11 +28,20 @@
 <div bails:id="document">
 <form bails:id="form" class="tabs-demo__document">
 <textarea bails:id="text" class="tabs-demo__editor" rows="6"></textarea>
-<div><button class="ant-button" bails:id="save"><bails:message key="save">Save</bails:message></button></div>
+<div><button class="ant-button ant-button--primary ant-button--small" bails:id="save"><bails:message key="save">Save</bails:message></button></div>
 </form>
 </div>
 </div>
-<p bails:id="status" class="tabs-demo__status" role="status">Type in a document and save it.</p>
+<p bails:id="status" class="tabs-demo__status" role="status">Close a document with its ×.</p>
+<div bails:id="info"></div>
+<div bails:id="document_dialog">
+<div class="modal-dialog-header">
+<h1 id="document-dialog-title" bails:id="title" class="modal-dialog-title">Close it?</h1>
+<button type="button" class="modal-dialog-close">×</button>
+</div>
+<div class="modal-dialog-body"><p bails:id="question">The changes are not saved.</p></div>
+<div class="modal-dialog-footer"><button type="button" class="ant-button ant-button--small" data-modal-close><bails:message key="closing-keep">Keep it open</bails:message></button><button type="button" class="ant-button ant-button--primary ant-button--small" bails:id="discard"><bails:message key="closing-discard">Close and lose them</bails:message></button></div>
+</div>
 <h4 class="tabs-demo__group"><bails:message key="closing-title">The server decides whether a tab closes</bails:message></h4>
 <div bails:id="drafts" class="tabs-demo__drafts">
 <div bails:id="letter">
@@ -40,57 +50,72 @@
 </form>
 </div>
 <div bails:id="export"><p class="tabs-demo__text"><span bails:id="state" class="tabs-demo__export">Nothing is being exported.</span> <button type="button" class="ant-button ant-button--secondary ant-button--small" bails:id="toggle">Start the export</button></p></div>
-<div bails:id="notes"><p class="tabs-demo__text"><bails:message key="draft-notes-text">The server keeps these notes open.</bails:message></p></div>
+<div bails:id="notes"><bails:message key="draft-notes-text">The server keeps these notes open.</bails:message></div>
 </div>
 <p bails:id="closing" class="tabs-demo__closing" role="status">Letter and Export ask the server before they close.</p>
-<div bails:id="closing_dialog"></div>
+<div bails:id="closing_dialog">
+<div class="modal-dialog-header">
+<h1 id="closing-dialog-title" bails:id="title" class="modal-dialog-title">Close it?</h1>
+<button type="button" class="modal-dialog-close">×</button>
+</div>
+<div class="modal-dialog-body"><p bails:id="question">The changes are not saved.</p></div>
+<div class="modal-dialog-footer"><button type="button" class="ant-button ant-button--small" data-modal-close><bails:message key="closing-keep">Keep it open</bails:message></button><button type="button" class="ant-button ant-button--primary ant-button--small" bails:id="discard"><bails:message key="closing-discard">Close and lose them</bails:message></button></div>
+</div>
 </section>
-<section bails:id="designs_case">
+</div>
+<div bails:id="designs_case">
+<section>
 <div class="tabs-demo__heading"><button type="button" class="ant-button ant-button--secondary ant-button--small" bails:id="new_alert"><bails:message key="new-alert">New alert</bails:message></button> <button type="button" class="ant-button ant-button--secondary ant-button--small" bails:id="add_section"><bails:message key="add-section">Add Security after Profile</bails:message></button></div>
 <form bails:id="form" class="tabs-demo__controls">
 <label class="tabs-demo__control"><input type="checkbox" bails:id="vertical"> <bails:message key="vertical">Down the side</bails:message></label>
 <label class="tabs-demo__control"><bails:message key="design">Design</bails:message> <select bails:id="design"></select></label>
 </form>
 <div bails:id="settings" class="tabs-demo__settings">
-<div bails:id="profile"><p class="tabs-demo__text"><bails:message key="profile-text">Your name, your picture and how others see you.</bails:message></p></div>
-<div bails:id="security"><p class="tabs-demo__text"><bails:message key="security-text">Your password and the devices you are signed in on.</bails:message></p></div>
-<div bails:id="alerts"><p class="tabs-demo__text"><bails:message key="alerts-text">What we tell you about.</bails:message></p></div>
-<div bails:id="privacy"><p class="tabs-demo__text"><bails:message key="privacy-text">Who sees your activity.</bails:message></p></div>
+<div bails:id="profile"><bails:message key="profile-text">profile-text</bails:message></div>
+<div bails:id="security"><bails:message key="security-text">security-text</bails:message></div>
+<div bails:id="alerts"><bails:message key="alerts-text">alerts-text</bails:message></div>
+<div bails:id="privacy"><bails:message key="privacy-text">privacy-text</bails:message></div>
 </div>
+<p bails:id="selected" class="tabs-demo__status">The server knows the tab selected.</p>
 </section>
-<section bails:id="lazy_case">
+</div>
+<div bails:id="lazy_case">
+<section>
 <div bails:id="reports" class="tabs-demo__reports">
-<div bails:id="summary"><p class="tabs-demo__text"><bails:message key="summary-text">Rendered with the page.</bails:message></p></div>
-<div bails:id="report"><p class="tabs-demo__text" bails:id="text">The report.</p></div>
-<div bails:id="live"><p class="tabs-demo__text" bails:id="clock">Live figures.</p>
-<p class="tabs-demo__text"><button type="button" class="ant-button ant-button--secondary ant-button--small" bails:id="refresh"><bails:message key="refresh-clock">Ask the server again</bails:message></button></p></div>
+<div bails:id="summary"><bails:message key="summary-text">summary-text</bails:message></div>
+<div bails:id="report">The report.</div>
+<div bails:id="live">Live figures.</div>
 </div>
+<p bails:id="created" class="tabs-demo__status tabs-demo__created" role="status">Panels created.</p>
 </section>
-<section bails:id="months_case">
+</div>
+<div bails:id="months_case">
+<section>
 <div bails:id="months" class="tabs-demo__months">
-<div bails:id="january"><p class="tabs-demo__text" bails:id="text">The figures of January.</p><p class="tabs-demo__text"><button type="button" class="ant-button ant-button--secondary ant-button--small" bails:id="record"><bails:message key="record-sale">Record a sale</bails:message></button></p></div>
-<div bails:id="february"><p class="tabs-demo__text" bails:id="text">The figures of February.</p><p class="tabs-demo__text"><button type="button" class="ant-button ant-button--secondary ant-button--small" bails:id="record"><bails:message key="record-sale">Record a sale</bails:message></button></p></div>
-<div bails:id="march"><p class="tabs-demo__text" bails:id="text">The figures of March.</p><p class="tabs-demo__text"><button type="button" class="ant-button ant-button--secondary ant-button--small" bails:id="record"><bails:message key="record-sale">Record a sale</bails:message></button></p></div>
-<div bails:id="april"><p class="tabs-demo__text" bails:id="text">The figures of April.</p><p class="tabs-demo__text"><button type="button" class="ant-button ant-button--secondary ant-button--small" bails:id="record"><bails:message key="record-sale">Record a sale</bails:message></button></p></div>
-<div bails:id="may"><p class="tabs-demo__text" bails:id="text">The figures of May.</p><p class="tabs-demo__text"><button type="button" class="ant-button ant-button--secondary ant-button--small" bails:id="record"><bails:message key="record-sale">Record a sale</bails:message></button></p></div>
-<div bails:id="june"><p class="tabs-demo__text" bails:id="text">The figures of June.</p><p class="tabs-demo__text"><button type="button" class="ant-button ant-button--secondary ant-button--small" bails:id="record"><bails:message key="record-sale">Record a sale</bails:message></button></p></div>
-<div bails:id="july"><p class="tabs-demo__text" bails:id="text">The figures of July.</p><p class="tabs-demo__text"><button type="button" class="ant-button ant-button--secondary ant-button--small" bails:id="record"><bails:message key="record-sale">Record a sale</bails:message></button></p></div>
-<div bails:id="august"><p class="tabs-demo__text" bails:id="text">The figures of August.</p><p class="tabs-demo__text"><button type="button" class="ant-button ant-button--secondary ant-button--small" bails:id="record"><bails:message key="record-sale">Record a sale</bails:message></button></p></div>
-<div bails:id="september"><p class="tabs-demo__text" bails:id="text">The figures of September.</p><p class="tabs-demo__text"><button type="button" class="ant-button ant-button--secondary ant-button--small" bails:id="record"><bails:message key="record-sale">Record a sale</bails:message></button></p></div>
-<div bails:id="october"><p class="tabs-demo__text" bails:id="text">The figures of October.</p><p class="tabs-demo__text"><button type="button" class="ant-button ant-button--secondary ant-button--small" bails:id="record"><bails:message key="record-sale">Record a sale</bails:message></button></p></div>
-<div bails:id="november"><p class="tabs-demo__text" bails:id="text">The figures of November.</p><p class="tabs-demo__text"><button type="button" class="ant-button ant-button--secondary ant-button--small" bails:id="record"><bails:message key="record-sale">Record a sale</bails:message></button></p></div>
-<div bails:id="december"><p class="tabs-demo__text" bails:id="text">The figures of December.</p><p class="tabs-demo__text"><button type="button" class="ant-button ant-button--secondary ant-button--small" bails:id="record"><bails:message key="record-sale">Record a sale</bails:message></button></p></div>
+<div bails:id="january">The figures of January.</div>
+<div bails:id="february">The figures of February.</div>
+<div bails:id="march">The figures of March.</div>
+<div bails:id="april">The figures of April.</div>
+<div bails:id="may">The figures of May.</div>
+<div bails:id="june">The figures of June.</div>
+<div bails:id="july">The figures of July.</div>
+<div bails:id="august">The figures of August.</div>
+<div bails:id="september">The figures of September.</div>
+<div bails:id="october">The figures of October.</div>
+<div bails:id="november">The figures of November.</div>
+<div bails:id="december">The figures of December.</div>
 </div>
-<p bails:id="year" class="tabs-demo__status" role="status">The year's sales.</p>
 </section>
-<section bails:id="gallery_case">
+</div>
+<div bails:id="gallery_case">
+<section>
 <h4 class="tabs-demo__group"><bails:message key="along-the-top">Made for tabs along the top</bails:message></h4>
 <div class="tabs-demo__gallery tabs-demo__gallery--top">
 <figure bails:id="top_designs" class="tabs-demo__example"><figcaption bails:id="name">Segmented</figcaption>
 <div bails:id="tabs">
-<div bails:id="overview"><p class="tabs-demo__text"><bails:message key="overview-text">A light, warm jacket.</bails:message></p></div>
-<div bails:id="specs"><p class="tabs-demo__text"><bails:message key="specs-text">Weight 420 g.</bails:message></p></div>
-<div bails:id="reviews"><p class="tabs-demo__text"><bails:message key="reviews-text">4.7 out of 5.</bails:message></p></div>
+<div bails:id="overview"><bails:message key="overview-text">A light, warm jacket.</bails:message></div>
+<div bails:id="specs"><bails:message key="specs-text">Weight 420 g.</bails:message></div>
+<div bails:id="reviews"><bails:message key="reviews-text">4.7 out of 5.</bails:message></div>
 </div>
 </figure>
 </div>
@@ -98,14 +123,15 @@
 <div class="tabs-demo__gallery tabs-demo__gallery--side">
 <figure bails:id="side_designs" class="tabs-demo__example"><figcaption bails:id="name">Side bar</figcaption>
 <div bails:id="tabs">
-<div bails:id="account"><p class="tabs-demo__text"><bails:message key="account-text">Who you are.</bails:message></p></div>
-<div bails:id="shipping"><p class="tabs-demo__text"><bails:message key="shipping-text">Where it goes.</bails:message></p></div>
-<div bails:id="payment"><p class="tabs-demo__text"><bails:message key="payment-text">How you pay.</bails:message></p></div>
-<div bails:id="review"><p class="tabs-demo__text"><bails:message key="review-text">Everything at a glance.</bails:message></p></div>
+<div bails:id="account"><bails:message key="account-text">Who you are.</bails:message></div>
+<div bails:id="shipping"><bails:message key="shipping-text">Where it goes.</bails:message></div>
+<div bails:id="payment"><bails:message key="payment-text">How you pay.</bails:message></div>
+<div bails:id="review"><bails:message key="review-text">Everything at a glance.</bails:message></div>
 </div>
 </figure>
 </div>
 </section>
+</div>
 </div>
 </div>
 </bails:extend>

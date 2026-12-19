@@ -1,9 +1,10 @@
 //! The tabs, `/tabs`.
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use antilia_widgets::tabs::{Closing, Design, Loading, Orientation, TabsAt};
-use antilia_widgets::{ConfirmDiscard, Dialog, DialogSize, DialogState, Dropdown, Icon, Tabs};
+use antilia_widgets::{
+    Dialog, DialogSize, DialogState, Dropdown, Icon, Popover, PopoverOptions, PopoverPlacement, PopoverState,
+    PopoverVariant, Tabs, font_awesome,
+};
 use bails::{
     Args, Button, CheckBox, Component, ComponentExt, Container, EventContext, Form, Label, Lens, Link, ListView, Page,
     PageContext, Result, TextArea, template,
@@ -12,20 +13,25 @@ use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo, text, text_with};
-use crate::icons;
 
 #[template("tabs.html")]
 struct TabsView;
 
-const DESIGNS: [Design; 3] = [Design::Tabs, Design::Pills, Design::Underline];
+const DESIGNS: [Design; 9] = [
+    Design::Tabs,
+    Design::Pills,
+    Design::Underline,
+    Design::Segmented,
+    Design::Folder,
+    Design::Lifted,
+    Design::Sidebar,
+    Design::Steps,
+    Design::Cards,
+];
 
 const TOP_DESIGNS: [&str; 3] = ["segmented", "folder", "lifted"];
 
 const SIDE_DESIGNS: [&str; 3] = ["sidebar", "steps", "cards"];
-
-const SALES: [u32; 12] = [12, 9, 15, 11, 14, 18, 21, 17, 13, 16, 19, 24];
-
-const MAX_SALES: u32 = 9_999;
 
 const STATUS: &str = "cases:documents_case:status";
 
@@ -39,6 +45,13 @@ const DRAFTS: &str = "cases:documents_case:drafts";
 
 const CLOSING: &str = "cases:documents_case:closing";
 
+const INFO: &str = "cases:documents_case:info";
+
+/// The key of the tabs' action that shows what the server knows of a document.
+const ABOUT: &str = "documents-about";
+
+const DOCUMENT_DIALOG: &str = "cases:documents_case:document_dialog";
+
 const CLOSING_DIALOG: &str = "cases:documents_case:closing_dialog";
 
 const EXPORT_STATE: &str = "cases:documents_case:drafts:export:state";
@@ -47,11 +60,13 @@ const EXPORT_TOGGLE: &str = "cases:documents_case:drafts:export:toggle";
 
 const SETTINGS: &str = "cases:designs_case:settings";
 
+const SELECTED: &str = "cases:designs_case:selected";
+
 const ADD_SECTION: &str = "cases:designs_case:add_section";
 
 const MAX_ALERTS: u32 = 99;
 
-const YEAR: &str = "cases:months_case:year";
+const CREATED: &str = "cases:lazy_case:created";
 
 /// The tabs chosen, kept in the page's address.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -82,11 +97,13 @@ pub struct TabsDemo {
     pub gallery: Vec<String>,
     pub documents: Vec<Document>,
     pub untitled: u32,
-    pub saved: Option<Saved>,
-    pub opened: Option<String>,
+    pub told: Option<Told>,
+    pub about: String,
+    pub info: PopoverState,
+    pub closing_document: String,
+    pub document_dialog: DialogState,
     pub drafts: Vec<String>,
     pub letter: String,
-    pub letter_changed: bool,
     pub exporting: bool,
     pub asked: String,
     pub said: Option<Said>,
@@ -94,17 +111,32 @@ pub struct TabsDemo {
     pub alerts: u32,
     pub security: bool,
     pub loaded: Vec<String>,
-    pub sales: Vec<u32>,
+    pub created: u32,
+    pub report_created: u32,
+    pub live_created: u32,
     pub panel_dialog: DialogState,
     pub vertical: bool,
     pub design: Design,
 }
 
-/// A document in a tab of its own: its key and its text.
+/// A document in a tab of its own: its key, its text, the text last saved, and whether its tab is marked as changed.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Document {
     pub key: String,
     pub text: String,
+    pub saved: String,
+    pub modified: bool,
+}
+
+impl Document {
+    fn new(key: &str, text: &str) -> Self {
+        Self {
+            key: key.to_owned(),
+            text: text.to_owned(),
+            saved: text.to_owned(),
+            modified: false,
+        }
+    }
 }
 
 /// What the server said of the draft it was asked to close.
@@ -114,16 +146,17 @@ pub enum Said {
     Closed(String),
     /// It kept the export open, as the export runs.
     Running(String),
-    /// It shared the draft.
-    Shared(String),
 }
 
-/// A document the server saved: its key, and the lines and the words it counted.
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct Saved {
-    pub document: String,
-    pub lines: usize,
-    pub words: usize,
+/// What the server did last with a document, by its key.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum Told {
+    /// It opened it.
+    Opened(String),
+    /// It saved it.
+    Saved(String),
+    /// It forgot it, closed.
+    Closed(String),
 }
 
 impl Framed for TabsDemo {
@@ -173,27 +206,8 @@ impl Lens<TabsDemo> for Gallery {
     }
 }
 
-macro_rules! month {
-    ($panel:ident, $index:literal, $key:literal) => {
-        Container::new(tabs_view::cases::months_case::months::$panel {
-            text: Label::new(|state: &TabsDemo| {
-                text_with(
-                    "month-text",
-                    &Args::new()
-                        .with("month", text($key))
-                        .with("sales", sales_of(state, $index)),
-                )
-            })
-            .with_markup_id(),
-            record: Link::new(|state: &mut TabsDemo, cx| {
-                if let Some(sales) = state.sales.get_mut($index) {
-                    *sales = (*sales + 1).min(MAX_SALES);
-                }
-                cx.add(concat!("cases:months_case:months:", $key, ":text"));
-                cx.add(YEAR);
-            }),
-        })
-    };
+fn month(month: &'static str) -> impl Component<TabsDemo> {
+    Label::new(move |_: &TabsDemo| text_with("month-text", &Args::new().with("month", text(month))))
 }
 
 /// The tabs' page.
@@ -204,14 +218,19 @@ impl Page for TabsPage {
     type State = TabsDemo;
 
     async fn init(chosen: Chosen, cx: &PageContext<'_>) -> Result<TabsDemo> {
+        let report = chosen.report.unwrap_or_default();
+        let lazy_chosen = u32::from(report == "report" || report == "live");
         Ok(TabsDemo {
             frame: Frame::of(cx),
             case: chosen.case.unwrap_or_default(),
             document: chosen.document.unwrap_or_default(),
             setting: chosen.setting.unwrap_or_default(),
-            report: chosen.report.unwrap_or_default(),
             month: chosen.month.unwrap_or_default(),
             draft: chosen.draft.unwrap_or_default(),
+            created: lazy_chosen,
+            report_created: u32::from(report == "report"),
+            live_created: u32::from(report == "live"),
+            report,
             gallery: vec![
                 String::new(),
                 String::new(),
@@ -221,18 +240,11 @@ impl Page for TabsPage {
                 "payment".into(),
             ],
             documents: vec![
-                Document {
-                    key: "notes".into(),
-                    text: "Buy milk\nCall the bank\nBook the flights".into(),
-                },
-                Document {
-                    key: "todo".into(),
-                    text: "- Write the tabs demo\n- Test it in three frameworks".into(),
-                },
+                Document::new("notes", "Buy milk\nCall the bank\nBook the flights"),
+                Document::new("todo", "- Write the tabs demo\n- Test it in three frameworks"),
             ],
             drafts: [LETTER, EXPORT, NOTES].map(str::to_owned).to_vec(),
             letter: text("draft-letter-text"),
-            sales: SALES.to_vec(),
             vertical: true,
             design: Design::Pills,
             ..TabsDemo::default()
@@ -268,6 +280,28 @@ impl Page for TabsPage {
                             .with_placeholder(),
                         documents: Tabs::new("document", bails::lens!(TabsDemo => document))
                             .listed("document")
+                            .label("documents-label")
+                            .icon(|_: &TabsDemo, key| {
+                                Some(if key == WELCOME {
+                                    font_awesome::BOOK
+                                } else {
+                                    font_awesome::FILE_LINES
+                                })
+                            })
+                            .closing(|_: &TabsDemo, key| key != WELCOME, closing_document)
+                            .modified(|state: &TabsDemo, key| {
+                                state
+                                    .documents
+                                    .iter()
+                                    .find(|document| document.key == key)
+                                    .map(|document| document.modified)
+                            })
+                            .action(
+                                ABOUT,
+                                font_awesome::CIRCLE_INFO,
+                                |_: &TabsDemo, key| key != WELCOME,
+                                tell_about,
+                            )
                             .title(|state: &TabsDemo, key| {
                                 state
                                     .documents
@@ -295,53 +329,55 @@ impl Page for TabsPage {
                                     },
                                     |key: String| tabs_view::cases::documents_case::documents::Document {
                                         form: Form::new(tabs_view::cases::documents_case::documents::document::Form {
-                                            text: TextArea::new(DocumentText(key.clone())).max_length(10_000),
+                                            text: TextArea::new(DocumentText(key.clone()))
+                                                .max_length(10_000)
+                                                .on_update("input", {
+                                                    let key = key.clone();
+                                                    move |state: &mut TabsDemo, cx| marked(state, cx, &key)
+                                                }),
                                             save: Button::new(move |state: &mut TabsDemo, cx| saved(state, cx, &key)),
                                         }),
                                     },
                                 ),
                             }),
-                        status: Label::new(|state: &TabsDemo| match (&state.saved, &state.opened) {
-                            (Some(saved), _) => text_with(
-                                "documents-saved",
-                                &Args::new()
-                                    .with("name", document_name(&saved.document))
-                                    .with("lines", saved.lines)
-                                    .with("words", saved.words),
-                            ),
-                            (None, Some(opened)) => {
-                                text_with("documents-opened", &Args::new().with("name", document_name(opened)))
+                        status: Label::new(|state: &TabsDemo| match &state.told {
+                            Some(Told::Opened(key)) => {
+                                text_with("documents-opened", &Args::new().with("name", document_name(key)))
                             }
-                            (None, None) => text("documents-start"),
+                            Some(Told::Saved(key)) => {
+                                text_with("documents-saved", &Args::new().with("name", document_name(key)))
+                            }
+                            Some(Told::Closed(key)) => {
+                                text_with("documents-closed", &Args::new().with("name", document_name(key)))
+                            }
+                            None => text("documents-start"),
                         })
                         .with_markup_id(),
+                        info: Popover::new(bails::lens!(TabsDemo => info), about).with_markup_id(),
+                        document_dialog: Dialog::new(bails::lens!(TabsDemo => document_dialog))
+                            .size(DialogSize::Small)
+                            .labelled_by("document-dialog-title")
+                            .with_children(tabs_view::cases::documents_case::DocumentDialog {
+                                title: Label::new(|state: &TabsDemo| {
+                                    text_with(
+                                        "closing-dialog-title",
+                                        &Args::new().with("tab", document_name(&state.closing_document)),
+                                    )
+                                }),
+                                question: Label::new(|state: &TabsDemo| {
+                                    let name = document_name(&state.closing_document);
+                                    text_with("documents-close-question", &Args::new().with("tab", name))
+                                }),
+                                discard: Link::new(discard_document),
+                            }),
                         drafts: Tabs::new("draft", bails::lens!(TabsDemo => draft))
                             .title(|_: &TabsDemo, key| Some(draft_name(key)))
-                            .closing(|_: &TabsDemo, key| key != NOTES, closing)
-                            .icon(|_: &TabsDemo, key| match key {
-                                LETTER => Some(Icon::svg(icons::FILE_LINES)),
-                                EXPORT => Some(Icon::svg(icons::EXPORT)),
-                                _ => Some(Icon::svg(icons::FILE)),
-                            })
-                            .modified(|state: &TabsDemo, key| (key == LETTER && state.letter_changed).then_some(true))
-                            .action(
-                                "draft-share",
-                                Icon::svg(icons::COPY),
-                                |_: &TabsDemo, key| key != EXPORT,
-                                |state: &mut TabsDemo, cx, key| {
-                                    state.said = Some(Said::Shared(key.to_owned()));
-                                    cx.add(CLOSING);
-                                },
-                            )
+                            .label("drafts-label")
+                            .closing(|_: &TabsDemo, _| true, closing)
                             .with_children(tabs_view::cases::documents_case::Drafts {
                                 letter: Container::new(tabs_view::cases::documents_case::drafts::Letter {
                                     form: Form::new(tabs_view::cases::documents_case::drafts::letter::Form {
-                                        text: TextArea::new(bails::lens!(TabsDemo => letter))
-                                            .max_length(2_000)
-                                            .on_update("change", |state: &mut TabsDemo, cx| {
-                                                state.letter_changed = true;
-                                                TabsAt::new(DRAFTS).update_list(cx);
-                                            }),
+                                        text: TextArea::new(bails::lens!(TabsDemo => letter)).max_length(2_000),
                                     }),
                                 })
                                 .visible_when(|state: &TabsDemo| drafted(state, LETTER)),
@@ -361,7 +397,7 @@ impl Page for TabsPage {
                                     .with_markup_id(),
                                 })
                                 .visible_when(|state: &TabsDemo| drafted(state, EXPORT)),
-                                notes: Container::empty(),
+                                notes: Container::empty().visible_when(|state: &TabsDemo| drafted(state, NOTES)),
                             }),
                         closing: Label::new(|state: &TabsDemo| match &state.said {
                             Some(Said::Closed(tab)) => {
@@ -370,24 +406,29 @@ impl Page for TabsPage {
                             Some(Said::Running(tab)) => {
                                 text_with("closing-running", &Args::new().with("tab", draft_name(tab)))
                             }
-                            Some(Said::Shared(tab)) => {
-                                text_with("closing-shared", &Args::new().with("tab", draft_name(tab)))
-                            }
                             None => text("closing-start"),
                         })
                         .with_markup_id(),
-                        closing_dialog: ConfirmDiscard::new(bails::lens!(TabsDemo => closing_dialog))
-                            .title(|state: &TabsDemo| {
-                                text_with(
-                                    "closing-dialog-title",
-                                    &Args::new().with("tab", draft_name(&state.asked)),
-                                )
-                            })
-                            .message(|state: &TabsDemo| {
-                                text_with("letter-changes", &Args::new().with("tab", draft_name(&state.asked)))
-                            })
-                            .on_discard(discard)
-                            .on_keep(|state: &mut TabsDemo, _| state.asked.clear()),
+                        closing_dialog: Dialog::new(bails::lens!(TabsDemo => closing_dialog))
+                            .size(DialogSize::Small)
+                            .labelled_by("closing-dialog-title")
+                            .with_children(tabs_view::cases::documents_case::ClosingDialog {
+                                title: Label::new(|state: &TabsDemo| {
+                                    text_with(
+                                        "closing-dialog-title",
+                                        &Args::new().with("tab", draft_name(&state.asked)),
+                                    )
+                                }),
+                                question: Label::new(|state: &TabsDemo| {
+                                    let key = if state.asked == NOTES {
+                                        "notes-question"
+                                    } else {
+                                        "letter-changes"
+                                    };
+                                    text_with(key, &Args::new().with("tab", draft_name(&state.asked)))
+                                }),
+                                discard: Link::new(discard),
+                            }),
                     }),
                     designs_case: Container::new(tabs_view::cases::DesignsCase {
                         new_alert: Link::new(|state: &mut TabsDemo, cx| {
@@ -399,6 +440,7 @@ impl Page for TabsPage {
                             "security".clone_into(&mut state.setting);
                             TabsAt::new(SETTINGS).insert(cx, "security", Some("alerts"));
                             cx.add(ADD_SECTION);
+                            cx.add(SELECTED);
                         })
                         .visible_when(|state: &TabsDemo| !state.security)
                         .with_placeholder(),
@@ -413,8 +455,16 @@ impl Page for TabsPage {
                                 .on_update("change", redrawn),
                         }),
                         settings: Tabs::new("setting", bails::lens!(TabsDemo => setting))
+                            .label("settings-label")
                             .orientation(orientation)
                             .design(state.design)
+                            .on_select(|state: &mut TabsDemo, cx, key| {
+                                cx.add(SELECTED);
+                                if key == "alerts" && state.alerts > 0 {
+                                    state.alerts = 0;
+                                    TabsAt::new(SETTINGS).update_list(cx);
+                                }
+                            })
                             .title(|state: &TabsDemo, key| {
                                 (key == "alerts" && state.alerts > 0)
                                     .then(|| text_with("alerts-count", &Args::new().with("count", state.alerts)))
@@ -426,55 +476,56 @@ impl Page for TabsPage {
                                 privacy: Container::empty(),
                             })
                             .with_markup_id(),
+                        selected: Label::new(|state: &TabsDemo| {
+                            let section = match state.setting.as_str() {
+                                "security" if state.security => "security",
+                                "alerts" => "alerts",
+                                "privacy" => "privacy",
+                                _ => "profile",
+                            };
+                            text_with("settings-selected", &Args::new().with("tab", text(section)))
+                        })
+                        .with_markup_id(),
                     }),
                     lazy_case: Container::new(tabs_view::cases::LazyCase {
                         reports: Tabs::new("report", bails::lens!(TabsDemo => report))
+                            .label("reports-label")
                             .loading("report", Loading::Once)
                             .loading("live", Loading::EachTime)
                             .loaded(bails::lens!(TabsDemo => loaded))
+                            .on_select(created)
                             .with_children(tabs_view::cases::lazy_case::Reports {
                                 summary: Container::empty(),
-                                report: Container::new(tabs_view::cases::lazy_case::reports::Report {
-                                    text: Label::new(|_: &TabsDemo| {
-                                        text_with("report-text", &Args::new().with("time", clock()))
-                                    }),
+                                report: Label::new(|state: &TabsDemo| {
+                                    text_with("report-text", &Args::new().with("panel", state.report_created))
                                 }),
-                                live: Container::new(tabs_view::cases::lazy_case::reports::Live {
-                                    clock: Label::new(|_: &TabsDemo| {
-                                        let time = clock();
-                                        text_with("live-text", &Args::new().with("time", time))
-                                    })
-                                    .with_markup_id(),
-                                    refresh: Link::new(|_: &mut TabsDemo, cx| {
-                                        cx.add("cases:lazy_case:reports:live:clock");
-                                    }),
+                                live: Label::new(|state: &TabsDemo| {
+                                    text_with("live-text", &Args::new().with("panel", state.live_created))
                                 }),
                             }),
-                    }),
-                    months_case: Container::new(tabs_view::cases::MonthsCase {
-                        months: Tabs::new("month", bails::lens!(TabsDemo => month)).with_children(
-                            tabs_view::cases::months_case::Months {
-                                january: month!(January, 0, "january"),
-                                february: month!(February, 1, "february"),
-                                march: month!(March, 2, "march"),
-                                april: month!(April, 3, "april"),
-                                may: month!(May, 4, "may"),
-                                june: month!(June, 5, "june"),
-                                july: month!(July, 6, "july"),
-                                august: month!(August, 7, "august"),
-                                september: month!(September, 8, "september"),
-                                october: month!(October, 9, "october"),
-                                november: month!(November, 10, "november"),
-                                december: month!(December, 11, "december"),
-                            },
-                        ),
-                        year: Label::new(|state: &TabsDemo| {
-                            text_with(
-                                "year-sales",
-                                &Args::new().with("sales", state.sales.iter().sum::<u32>()),
-                            )
+                        created: Label::new(|state: &TabsDemo| {
+                            text_with("panels-created", &Args::new().with("count", state.created))
                         })
                         .with_markup_id(),
+                    }),
+                    months_case: Container::new(tabs_view::cases::MonthsCase {
+                        months: Tabs::new("month", bails::lens!(TabsDemo => month))
+                            .label("months-label")
+                            .icon(|_: &TabsDemo, _| Some(font_awesome::CALENDAR_DAYS))
+                            .with_children(tabs_view::cases::months_case::Months {
+                                january: month("january"),
+                                february: month("february"),
+                                march: month("march"),
+                                april: month("april"),
+                                may: month("may"),
+                                june: month("june"),
+                                july: month("july"),
+                                august: month("august"),
+                                september: month("september"),
+                                october: month("october"),
+                                november: month("november"),
+                                december: month("december"),
+                            }),
                     }),
                     gallery_case: Container::new(tabs_view::cases::GalleryCase {
                         top_designs: ListView::new(
@@ -485,6 +536,8 @@ impl Page for TabsPage {
                                     name: design_name(&key),
                                     tabs: Tabs::new(format!("top-{key}"), Gallery(index))
                                         .design(design_of(&key))
+                                        .label(format!("design-{key}"))
+                                        .icon(|_: &TabsDemo, key| gallery_icon(key))
                                         .with_children(tabs_view::cases::gallery_case::top_designs::Tabs {
                                             overview: Container::empty(),
                                             specs: Container::empty(),
@@ -505,6 +558,8 @@ impl Page for TabsPage {
                                     tabs: Tabs::new(format!("side-{key}"), Gallery(TOP_DESIGNS.len() + index))
                                         .orientation(Orientation::Vertical)
                                         .design(design_of(&key))
+                                        .label(format!("design-{key}"))
+                                        .icon(|_: &TabsDemo, key| gallery_icon(key))
                                         .with_children(tabs_view::cases::gallery_case::side_designs::Tabs {
                                             account: Container::empty(),
                                             shipping: Container::empty(),
@@ -520,25 +575,129 @@ impl Page for TabsPage {
     }
 }
 
-fn clock() -> String {
-    let seconds = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs())
-        % 86_400;
-    format!("{:02}:{:02}:{:02} UTC", seconds / 3600, seconds / 60 % 60, seconds % 60)
+/// What the server knows of the document whose button was clicked.
+fn about(state: &TabsDemo) -> PopoverOptions {
+    let Some(document) = state.documents.iter().find(|document| document.key == state.about) else {
+        return PopoverOptions::new();
+    };
+    let name = document_name(&document.key);
+    let saved = text(if document.modified {
+        "documents-unsaved"
+    } else {
+        "documents-all-saved"
+    });
+    PopoverOptions::new()
+        .title(name.clone())
+        .text(text_with(
+            "documents-info",
+            &Args::new()
+                .with("name", name)
+                .with("lines", document.text.lines().count())
+                .with("characters", document.text.chars().count())
+                .with("state", saved),
+        ))
+        .placement(PopoverPlacement::TopCenter)
+        .variant(if document.modified {
+            PopoverVariant::Warning
+        } else {
+            PopoverVariant::Default
+        })
 }
 
-fn saved(state: &mut TabsDemo, cx: &mut EventContext<'_>, document: &str) {
-    let Some(content) = DocumentText(document.to_owned()).get(state) else {
+/// Shows what the server knows of the document `key` at its button, which clicked again closes it.
+fn tell_about(state: &mut TabsDemo, cx: &mut EventContext<'_>, key: &str) {
+    let trigger = format!("bails-{DOCUMENTS}:-list.{key}.{ABOUT}");
+    if state.info.trigger() == Some(trigger.as_str()) {
+        state.info.close(cx, INFO);
+    } else {
+        key.clone_into(&mut state.about);
+        state.info.open(cx, INFO, trigger);
+    }
+}
+
+/// Marks the tab of the document `key` as its text is or is not the one saved.
+fn marked(state: &mut TabsDemo, cx: &mut EventContext<'_>, key: &str) {
+    if let Some(document) = state.documents.iter_mut().find(|document| document.key == key) {
+        document.text = document.text.replace("\r\n", "\n");
+        let modified = document.text != document.saved;
+        if modified != document.modified {
+            document.modified = modified;
+            TabsAt::new(DOCUMENTS).update_list(cx);
+        }
+    }
+}
+
+fn saved(state: &mut TabsDemo, cx: &mut EventContext<'_>, key: &str) {
+    if let Some(document) = state.documents.iter_mut().find(|document| document.key == key) {
+        document.text = document.text.replace("\r\n", "\n");
+        document.saved.clone_from(&document.text);
+        document.modified = false;
+        state.told = Some(Told::Saved(key.to_owned()));
+        TabsAt::new(DOCUMENTS).update_list(cx);
+        cx.add(STATUS);
+    }
+}
+
+/// Closes a document, one with changes after a dialog.
+fn closing_document(state: &mut TabsDemo, cx: &mut EventContext<'_>, closing: Closing<'_>) {
+    let Some(document) = state.documents.iter().find(|document| document.key == closing.tab) else {
         return;
     };
-    state.saved = Some(Saved {
-        document: document.to_owned(),
-        lines: content.lines().filter(|line| !line.trim().is_empty()).count(),
-        words: content.split_whitespace().count(),
-    });
-    state.opened = None;
+    if closing.modified || document.modified {
+        closing.tab.clone_into(&mut state.closing_document);
+        state.document_dialog.open(cx, DOCUMENT_DIALOG);
+    } else {
+        forget(state, cx, closing.tab);
+    }
+}
+
+fn discard_document(state: &mut TabsDemo, cx: &mut EventContext<'_>) {
+    state.document_dialog.close(cx, DOCUMENT_DIALOG);
+    let closed = std::mem::take(&mut state.closing_document);
+    if state.documents.iter().any(|document| document.key == closed) {
+        forget(state, cx, &closed);
+        TabsAt::new(DOCUMENTS).remove(cx, &closed);
+    }
+}
+
+fn forget(state: &mut TabsDemo, cx: &mut EventContext<'_>, key: &str) {
+    state.documents.retain(|document| document.key != key);
+    state.told = Some(Told::Closed(key.to_owned()));
+    if state.info.is_open() && state.about == key {
+        state.info.close(cx, INFO);
+    }
     cx.add(STATUS);
+    cx.add(NEW_DOCUMENT);
+}
+
+/// Counts the panel of a lazy tab as it is created: the report's once, the live figures' each time.
+fn created(state: &mut TabsDemo, cx: &mut EventContext<'_>, key: &str) {
+    match key {
+        "report" if state.report_created == 0 => {
+            state.created += 1;
+            state.report_created = state.created;
+        }
+        "live" => {
+            state.created += 1;
+            state.live_created = state.created;
+        }
+        _ => return,
+    }
+    cx.add(CREATED);
+}
+
+/// The icon of a tab of the gallery.
+fn gallery_icon(key: &str) -> Option<Icon> {
+    Some(match key {
+        "overview" => font_awesome::EYE,
+        "specs" => font_awesome::RULER,
+        "reviews" => font_awesome::STAR,
+        "account" => font_awesome::USER,
+        "shipping" => font_awesome::TRUCK,
+        "payment" => font_awesome::CREDIT_CARD,
+        "review" => font_awesome::CLIPBOARD_CHECK,
+        _ => return None,
+    })
 }
 
 /// Opens a new document in a tab of its own, after the others, which stay as they are in the browser.
@@ -548,13 +707,9 @@ fn open_document(state: &mut TabsDemo, cx: &mut EventContext<'_>) {
     }
     state.untitled += 1;
     let key = format!("untitled-{}", state.untitled);
-    state.documents.push(Document {
-        key: key.clone(),
-        text: String::new(),
-    });
+    state.documents.push(Document::new(&key, ""));
     state.document.clone_from(&key);
-    state.saved = None;
-    state.opened = Some(key.clone());
+    state.told = Some(Told::Opened(key.clone()));
     TabsAt::new(DOCUMENTS).insert(cx, &key, None);
     cx.add(STATUS);
     cx.add(NEW_DOCUMENT);
@@ -567,6 +722,8 @@ fn document_name(key: &str) -> String {
         None => text(key),
     }
 }
+
+const WELCOME: &str = "welcome";
 
 const LETTER: &str = "letter";
 
@@ -582,11 +739,11 @@ fn drafted(state: &TabsDemo, key: &str) -> bool {
     state.drafts.iter().any(|draft| draft == key)
 }
 
-/// Whether a draft closes: the export not while it runs, the letter with changes after a dialog of the page's own.
+/// Whether a draft closes: the export not while it runs, the letter with changes and the notes after a dialog.
 fn closing(state: &mut TabsDemo, cx: &mut EventContext<'_>, closing: Closing<'_>) {
     if closing.tab == EXPORT && state.exporting {
         state.said = Some(Said::Running(closing.tab.to_owned()));
-    } else if closing.modified || (closing.tab == LETTER && state.letter_changed) {
+    } else if closing.modified || closing.tab == NOTES {
         closing.tab.clone_into(&mut state.asked);
         state.closing_dialog.open(cx, CLOSING_DIALOG);
         return;
@@ -599,6 +756,7 @@ fn closing(state: &mut TabsDemo, cx: &mut EventContext<'_>, closing: Closing<'_>
 
 /// Closes the draft the dialog asked about, its changes dropped.
 fn discard(state: &mut TabsDemo, cx: &mut EventContext<'_>) {
+    state.closing_dialog.close(cx, CLOSING_DIALOG);
     let asked = std::mem::take(&mut state.asked);
     if !drafted(state, &asked) {
         return;
@@ -607,10 +765,6 @@ fn discard(state: &mut TabsDemo, cx: &mut EventContext<'_>) {
     TabsAt::new(DRAFTS).remove(cx, &asked);
     state.said = Some(Said::Closed(asked));
     cx.add(CLOSING);
-}
-
-fn sales_of(state: &TabsDemo, month: usize) -> u32 {
-    state.sales.get(month).copied().unwrap_or_default()
 }
 
 fn redrawn(_state: &mut TabsDemo, cx: &mut EventContext<'_>) {

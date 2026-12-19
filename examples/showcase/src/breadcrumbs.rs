@@ -1,13 +1,14 @@
 //! Breadcrumbs, `/breadcrumbs`: a site whose crumbs lead to this page with the parameter `path`, folders that go
-//! deeper and back by Ajax, and a long trail whose separator and number of crumbs shown are chosen.
+//! deeper and back by Ajax, and a long trail whose separator and number of crumbs shown are chosen, as pills.
 
 use antilia_widgets::font_awesome::{
     BOX, COMPUTER, DESKTOP, FILE_CODE, FILE_INVOICE, FOLDER, GLOBE, GRADUATION_CAP, HARD_DRIVE, HEADSET, HOUSE, IMAGES,
     LAPTOP, MOBILE, MOBILE_SCREEN, MOUNTAIN, MUSIC, SCREWDRIVER_WRENCH, STORE, UMBRELLA_BEACH,
 };
-use antilia_widgets::{Breadcrumb, BreadcrumbSeparator, Crumb, Icon};
+use antilia_widgets::{Breadcrumb, BreadcrumbSeparator, Crumb, Dropdown, Icon, Tabs};
 use bails::{
-    Args, Component, ComponentExt, Container, EventContext, Label, Link, ListView, Page, PageContext, Result, template,
+    Args, Component, ComponentExt, Container, EventContext, Form, Label, Link, ListView, Page, PageContext, Result,
+    template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -48,7 +49,7 @@ pub static SITE: Place = place(
                 place(
                     "phones",
                     MOBILE_SCREEN,
-                    &[place("smartphones", MOBILE, &[]), place("phone-cases", BOX, &[])],
+                    &[place("smartphones", MOBILE, &[]), place("phoneCases", BOX, &[])],
                 ),
             ],
         ),
@@ -140,6 +141,14 @@ impl Place {
         Some(places)
     }
 
+    /// The place `name`, this one or one below it.
+    fn named(&'static self, name: &str) -> Option<&'static Place> {
+        if self.name == name {
+            return Some(self);
+        }
+        self.below.iter().find_map(|place| place.named(name))
+    }
+
     fn label(&self) -> String {
         text(&key(self.name))
     }
@@ -153,7 +162,11 @@ fn key(name: &str) -> String {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct SitePath {
     /// `products/computers`, for one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// The case shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub case: Option<String>,
 }
 
 /// The page's state.
@@ -161,6 +174,8 @@ pub struct SitePath {
 pub struct Breadcrumbs {
     /// The frame's.
     pub frame: Frame,
+    /// The case shown: the site's when the address has a path.
+    pub case: String,
     /// The site's page shown, by the names below the home page.
     pub site: Vec<String>,
     /// The folder opened, by the names below the drive.
@@ -207,14 +222,15 @@ impl Breadcrumbs {
         places
             .iter()
             .enumerate()
-            .map(|(depth, place)| Crumb::link(key(place.name), site_url(&names[..depth])).icon(place.icon))
+            .map(|(depth, place)| crumb(Crumb::link(key(place.name), site_url(&names[..depth])), depth, place))
             .collect()
     }
 
     fn folder_crumbs(&self) -> Vec<Crumb> {
         self.folder_places()
             .iter()
-            .map(|place| Crumb::event(key(place.name)).icon(place.icon))
+            .enumerate()
+            .map(|(depth, place)| crumb(Crumb::event(key(place.name)), depth, place))
             .collect()
     }
 
@@ -248,31 +264,34 @@ fn long_crumbs(_: &Breadcrumbs) -> Vec<Crumb> {
         .at(&LONG_TRAIL)
         .expect("the long trail is in the drive")
         .iter()
-        .map(|place| Crumb::event(key(place.name)).icon(place.icon))
+        .enumerate()
+        .map(|(depth, place)| crumb(Crumb::event(key(place.name)), depth, place))
         .collect()
 }
 
-fn separator_key(separator: BreadcrumbSeparator) -> &'static str {
+fn separator_name(separator: BreadcrumbSeparator) -> &'static str {
     match separator {
-        BreadcrumbSeparator::Chevron => "breadcrumbs-separator-chevron",
-        BreadcrumbSeparator::Slash => "breadcrumbs-separator-slash",
-        BreadcrumbSeparator::Arrow => "breadcrumbs-separator-arrow",
+        BreadcrumbSeparator::Chevron => "chevron",
+        BreadcrumbSeparator::Slash => "slash",
+        BreadcrumbSeparator::Arrow => "arrow",
     }
 }
 
-fn separator_name(separator: BreadcrumbSeparator) -> &'static str {
-    &separator_key(separator)["breadcrumbs-separator-".len()..]
+/// The icon of the place `name`.
+fn icon_of(name: &str) -> Icon {
+    SITE.named(name)
+        .or_else(|| FILES.named(name))
+        .map_or(FOLDER, |place| place.icon)
 }
 
-fn separator_of(name: &str) -> BreadcrumbSeparator {
-    SEPARATORS
-        .into_iter()
-        .find(|separator| separator_name(*separator) == name)
-        .unwrap_or_default()
+/// Draws the settings' trail again as chosen.
+fn chosen(_: &mut Breadcrumbs, cx: &mut EventContext<'_>) {
+    cx.add("cases:settings_case:preview");
 }
 
-fn pressed(on: bool) -> &'static str {
-    if on { "true" } else { "false" }
+/// The crumb of a place, with its icon when it is the first.
+fn crumb(crumb: Crumb, depth: usize, place: &Place) -> Crumb {
+    if depth == 0 { crumb.icon(place.icon) } else { crumb }
 }
 
 /// The settings' trail, chosen anew.
@@ -282,7 +301,7 @@ fn settings_trail(breadcrumbs: &Breadcrumbs) -> impl Component<Breadcrumbs> + us
         .max_items(breadcrumbs.max_items)
         .on_crumb(|breadcrumbs: &mut Breadcrumbs, place, cx: &mut EventContext<'_>| {
             breadcrumbs.chosen = Some(LONG_TRAIL[..place].last().copied().unwrap_or(FILES.name).to_owned());
-            cx.add("settings_status");
+            cx.add("cases:settings_case:settings_status");
         })
 }
 
@@ -302,6 +321,7 @@ impl Page for BreadcrumbsPage {
             .unwrap_or_default();
         Ok(Breadcrumbs {
             frame: Frame::of(cx),
+            case: params.case.unwrap_or_default(),
             site,
             folder: FIRST_FOLDER.map(str::to_owned).to_vec(),
             separator: BreadcrumbSeparator::Chevron,
@@ -310,127 +330,122 @@ impl Page for BreadcrumbsPage {
         })
     }
 
+    fn params(breadcrumbs: &Breadcrumbs) -> Option<SitePath> {
+        Some(SitePath {
+            path: Some(breadcrumbs.site.join("/")).filter(|path| !path.is_empty()),
+            case: Some(breadcrumbs.case.clone()).filter(|case| !case.is_empty()),
+        })
+    }
+
     fn build(breadcrumbs: &Breadcrumbs) -> Box<dyn Component<Breadcrumbs>> {
         Box::new(BreadcrumbsView {
             layout: demo(breadcrumbs.frame.notifications, Demo::shown_by("breadcrumbs.rs")),
-            site_trail: Breadcrumb::new(Breadcrumbs::site_crumbs),
-            site_heading: Label::new(|breadcrumbs: &Breadcrumbs| {
-                breadcrumbs
-                    .site_places()
-                    .last()
-                    .map(|place| place.label())
-                    .unwrap_or_default()
-            }),
-            site_below: Label::new(|breadcrumbs: &Breadcrumbs| {
-                let label = breadcrumbs
-                    .site_places()
-                    .last()
-                    .map(|place| place.label())
-                    .unwrap_or_default();
-                let key = if breadcrumbs.site_below().is_empty() {
-                    "breadcrumbs-site-leaf"
-                } else {
-                    "breadcrumbs-site-below"
-                };
-                text_with(key, &Args::new().with("page", label))
-            }),
-            site_pages: ListView::new(Breadcrumbs::site_below, |name: String| {
-                let below = name.clone();
-                breadcrumbs_view::SitePages {
-                    link: Container::new(breadcrumbs_view::site_pages::Link {
-                        label: Label::new(move |_: &Breadcrumbs| text(&key(&name))),
-                    })
-                    .set_attribute("href", move |breadcrumbs: &Breadcrumbs| {
-                        breadcrumbs.site_url_below(&below)
-                    }),
-                }
-            }),
-            folder_view: Container::new(breadcrumbs_view::FolderView {
-                folder_trail: Breadcrumb::new(Breadcrumbs::folder_crumbs)
-                    .separator(BreadcrumbSeparator::Slash)
-                    .max_items(FOLDERS_MAX_ITEMS)
-                    .on_crumb(|breadcrumbs: &mut Breadcrumbs, place, cx| {
-                        breadcrumbs.folder.truncate(place);
-                        cx.add("folder_view");
-                    }),
-                folder_heading: Label::new(|breadcrumbs: &Breadcrumbs| {
-                    breadcrumbs
-                        .folder_places()
-                        .last()
-                        .map(|place| place.label())
-                        .unwrap_or_default()
-                }),
-                subfolders: ListView::new(Breadcrumbs::subfolders, |name: String| {
-                    let shown = name.clone();
-                    breadcrumbs_view::folder_view::Subfolders {
-                        open: Link::new(move |breadcrumbs: &mut Breadcrumbs, cx| {
-                            breadcrumbs.folder.push(name.clone());
-                            if FILES.at(&breadcrumbs.folder).is_none() {
-                                breadcrumbs.folder.pop();
-                            }
-                            cx.add("folder_view");
-                        })
-                        .with_children(breadcrumbs_view::folder_view::subfolders::Open {
-                            label: Label::new(move |_: &Breadcrumbs| text(&key(&shown))),
+            cases: Tabs::new("case", bails::lens!(Breadcrumbs => case))
+                .design(antilia_widgets::tabs::Design::Pills)
+                .with_children(breadcrumbs_view::Cases {
+                    site_case: Container::new(breadcrumbs_view::cases::SiteCase {
+                        site_trail: Breadcrumb::new(Breadcrumbs::site_crumbs),
+                        site_heading: Label::new(|breadcrumbs: &Breadcrumbs| label_of(&breadcrumbs.site_places())),
+                        site_below: Label::new(|breadcrumbs: &Breadcrumbs| {
+                            let key = if breadcrumbs.site_below().is_empty() {
+                                "breadcrumbs-site-leaf"
+                            } else {
+                                "breadcrumbs-site-below"
+                            };
+                            text_with(key, &Args::new().with("page", label_of(&breadcrumbs.site_places())))
                         }),
-                    }
-                }),
-                empty_folder: Container::empty()
-                    .visible_when(|breadcrumbs: &Breadcrumbs| breadcrumbs.subfolders().is_empty()),
-            })
-            .with_markup_id(),
-            settings: Container::new(breadcrumbs_view::Settings {
-                separators: ListView::new(
-                    |_: &Breadcrumbs| {
-                        SEPARATORS
-                            .map(|separator| separator_name(separator).to_owned())
-                            .to_vec()
-                    },
-                    |name: String| {
-                        let separator = separator_of(&name);
-                        breadcrumbs_view::settings::Separators {
-                            choose: Link::new(move |breadcrumbs: &mut Breadcrumbs, cx| {
-                                breadcrumbs.separator = separator;
-                                cx.add("settings");
-                            })
-                            .with_children(breadcrumbs_view::settings::separators::Choose {
-                                label: Label::new(move |_: &Breadcrumbs| text(separator_key(separator))),
-                            })
-                            .set_attribute("aria-pressed", move |breadcrumbs: &Breadcrumbs| {
-                                pressed(breadcrumbs.separator == separator)
+                        site_pages: ListView::new(Breadcrumbs::site_below, |name: String| {
+                            let below = name.clone();
+                            breadcrumbs_view::cases::site_case::SitePages {
+                                link: Container::new(breadcrumbs_view::cases::site_case::site_pages::Link {
+                                    icon: icon_of(&name),
+                                    label: Label::new(move |_: &Breadcrumbs| text(&key(&name))),
+                                })
+                                .set_attribute("href", move |breadcrumbs: &Breadcrumbs| {
+                                    breadcrumbs.site_url_below(&below)
+                                }),
+                            }
+                        }),
+                    }),
+                    folders_case: Container::new(breadcrumbs_view::cases::FoldersCase {
+                        folder_view: Container::new(breadcrumbs_view::cases::folders_case::FolderView {
+                            folder_trail: Breadcrumb::new(Breadcrumbs::folder_crumbs)
+                                .max_items(FOLDERS_MAX_ITEMS)
+                                .on_crumb(|breadcrumbs: &mut Breadcrumbs, place, cx| {
+                                    breadcrumbs.folder.truncate(place);
+                                    cx.add("cases:folders_case:folder_view");
+                                }),
+                            folder_heading: Label::new(|breadcrumbs: &Breadcrumbs| {
+                                label_of(&breadcrumbs.folder_places())
                             }),
-                        }
-                    },
-                ),
-                counts: ListView::new(
-                    |_: &Breadcrumbs| MAX_ITEMS.to_vec(),
-                    |count: usize| breadcrumbs_view::settings::Counts {
-                        choose: Link::new(move |breadcrumbs: &mut Breadcrumbs, cx| {
-                            breadcrumbs.max_items = count;
-                            cx.add("settings");
-                        })
-                        .with_children(breadcrumbs_view::settings::counts::Choose {
-                            label: Label::new(move |_: &Breadcrumbs| {
-                                if count == 0 {
-                                    text("breadcrumbs-all")
-                                } else {
-                                    count.to_string()
+                            subfolders: ListView::new(Breadcrumbs::subfolders, |name: String| {
+                                let (icon, shown) = (icon_of(&name), name.clone());
+                                breadcrumbs_view::cases::folders_case::folder_view::Subfolders {
+                                    open: Link::new(move |breadcrumbs: &mut Breadcrumbs, cx| {
+                                        breadcrumbs.folder.push(name.clone());
+                                        if FILES.at(&breadcrumbs.folder).is_none() {
+                                            breadcrumbs.folder.pop();
+                                        }
+                                        cx.add("cases:folders_case:folder_view");
+                                    })
+                                    .with_children(
+                                        breadcrumbs_view::cases::folders_case::folder_view::subfolders::Open {
+                                            icon,
+                                            label: Label::new(move |_: &Breadcrumbs| text(&key(&shown))),
+                                        },
+                                    ),
                                 }
                             }),
+                            empty_folder: Container::empty()
+                                .visible_when(|breadcrumbs: &Breadcrumbs| breadcrumbs.subfolders().is_empty()),
                         })
-                        .set_attribute("aria-pressed", move |breadcrumbs: &Breadcrumbs| {
-                            pressed(breadcrumbs.max_items == count)
+                        .with_markup_id(),
+                    }),
+                    settings_case: Container::new(breadcrumbs_view::cases::SettingsCase {
+                        form: Form::new(breadcrumbs_view::cases::settings_case::Form {
+                            separator: Dropdown::new(bails::lens!(Breadcrumbs => separator), |_: &Breadcrumbs| {
+                                SEPARATORS.to_vec()
+                            })
+                            .renderer((
+                                |separator: &BreadcrumbSeparator| separator_name(*separator).to_owned(),
+                                |separator: &BreadcrumbSeparator| {
+                                    text(&format!("breadcrumbs-separator-{}", separator_name(*separator)))
+                                },
+                            ))
+                            .required()
+                            .on_update("change", chosen),
+                            max_items: Dropdown::new(bails::lens!(Breadcrumbs => max_items), |_: &Breadcrumbs| {
+                                MAX_ITEMS.to_vec()
+                            })
+                            .renderer((
+                                |count: &usize| count.to_string(),
+                                |count: &usize| {
+                                    if *count == 0 {
+                                        text("breadcrumbs-all")
+                                    } else {
+                                        count.to_string()
+                                    }
+                                },
+                            ))
+                            .required()
+                            .on_update("change", chosen),
                         }),
-                    },
-                ),
-                settings_trail: settings_trail(breadcrumbs),
-            })
-            .with_markup_id(),
-            settings_status: Label::new(|breadcrumbs: &Breadcrumbs| match &breadcrumbs.chosen {
-                Some(name) => text_with("breadcrumbs-chose", &Args::new().with("place", text(&key(name)))),
-                None => text("breadcrumbs-settings-start"),
-            })
-            .with_markup_id(),
+                        preview: Container::new(breadcrumbs_view::cases::settings_case::Preview {
+                            settings_trail: settings_trail(breadcrumbs),
+                        })
+                        .with_markup_id(),
+                        settings_status: Label::new(|breadcrumbs: &Breadcrumbs| match &breadcrumbs.chosen {
+                            Some(name) => text_with("breadcrumbs-chose", &Args::new().with("place", text(&key(name)))),
+                            None => text("breadcrumbs-settings-start"),
+                        })
+                        .with_markup_id(),
+                    }),
+                }),
         })
     }
+}
+
+/// The name of the last of `places`, the one shown.
+fn label_of(places: &[&'static Place]) -> String {
+    places.last().map(|place| place.label()).unwrap_or_default()
 }

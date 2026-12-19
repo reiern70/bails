@@ -182,7 +182,7 @@ breadcrumbs-place-laptops = Laptops
 breadcrumbs-place-desktops = Desktops
 breadcrumbs-place-phones = Phones
 breadcrumbs-place-smartphones = Smartphones
-breadcrumbs-place-phone-cases = Cases
+breadcrumbs-place-phoneCases = Cases
 breadcrumbs-place-services = Services
 breadcrumbs-place-support = Support
 breadcrumbs-place-training = Training
@@ -346,8 +346,8 @@ desktop-closed = closed
 desktop-choices = size { $size }, country { $country }, skills { $skills }
 desktop-sent = Sent: { $choices }.
 demo-tabs-explanation-1 = The Tabs of antilia-widgets show a list of tabs, along the top of their panels or down their left side, and the panel of the tab chosen. Click a tab, or give it the focus with Tab and move with the arrow keys, Home and End. The panels of all tabs are in the page, so choosing one needs no request and keeps what you typed in each; the server hears the tab chosen, which the page's address keeps, so a page loaded again, or a link to it, opens at the same tab, also without JavaScript.
-demo-tabs-explanation-2 = The second tabs take any of nine designs, along the top or down the side: tabs, pills and underline; segmented, folder and lifted, made for tabs along the top; side bar, steps and cards, made for tabs down the side, which the gallery shows. All take their colors from the theme. Lazy tabs render the panel of the tab chosen alone, by Ajax as it is chosen, and empty the one left: Live shows the time the server rendered it.
-demo-tabs-explanation-3 = The twelve months are more tabs than fit: a button at the end of their list, while it overflows, opens a menu of all the tabs; choosing one chooses it and scrolls it into view. Everything works under a strict Content Security Policy, without inline style.
+demo-tabs-explanation-2 = The documents are closable: close one with its ×, with Delete while its tab has the focus, or with the middle button. Each change you make to a document reaches the server via Ajax, and the server marks its tab with a dot: changes not saved. Closing a tab with changes asks first, in a dialog; the server then hears of the tab closed and forgets it. Save takes the mark away. The button before the × of a document is an action of the page: it shows what the server knows of the document in a popover, in the theme's main color when all is saved, amber with changes. New document adds a tab via Ajax without rendering the others, so what you typed in them stays.
+demo-tabs-explanation-3 = The second tabs take any of nine designs, along the top or down the side: tabs, pills and underline; segmented, folder and lifted, made for tabs along the top; side bar, steps and cards, made for tabs down the side, which the gallery shows. The server hears each tab you select, as the sentence below them says. New alert counts in the title of Alerts, rendered again alone via Ajax; selecting Alerts takes the count away. Add Security after Profile puts a tab at a place among the others. The panels of lazy tabs are created when their tab is first selected: Report keeps its panel once created, Live creates it anew each time you select it. Letter and Export are closed on the server, whose handler decides: Letter closes at once unless you typed in it, Export refuses while it runs, and Notes always asks first. The twelve months are more tabs than fit: a button at the end of their list opens a menu of all the tabs. Everything takes its colors from the theme and works under a strict Content Security Policy, without inline style.
 demo-menus-explanation-1 = The Menu of antilia-widgets shows a bar of items, along the top or down the side. Each item is a MenuItem with a key, whose text is its label, and an icon if it likes: a link, which the browser follows; an event, whose handler runs on the server via Ajax; or a submenu of more items, as deep as you like, with separators between them. Whether an item shows, whether it is enabled and whether it is the current one are read from the page state each time the menu renders.
 demo-menus-explanation-2 = Click an item with an arrow to open its submenu; while one of the bar is open, the pointer opens the others, and in a submenu resting on an item opens its own. The keys work as in the menus of a desktop: the arrows along the bar and up and down a submenu, the arrow pointing away opening a submenu, Escape closing it, Home and End, and a letter for the next item starting with it. Choosing an item, a click outside or Tab closes the menus.
 demo-menus-explanation-3 = The navigation leads to this page with the section in its address: the item of the page shown is marked as current, and so are the items holding it; its submenus open as the pointer rests on them, as in a web site. The side bar opens its submenus in place, those holding the current item from the start, and the server marks the item chosen via Ajax. The settings switch the orientation, the four designs, bar, pills, underline and side bar, and how the submenus open. Everything takes its colors from the theme and works under a strict Content Security Policy, without inline style.
@@ -521,26 +521,19 @@ double-number = Number
 # The Tabs demo.
 documents_case = Documents, edited on the server
 designs_case = Any design, along the top or down the side
-lazy_case = Panels rendered when chosen
+lazy_case = Panels created when first selected
 months_case = More tabs than fit
 gallery_case = A gallery of designs
 welcome = Welcome
 notes = notes.txt
 todo = todo.txt
-welcome-text = This tab and the documents keep what you type in them while you move between them: the panels of all tabs are in the page. Save a document: the server counts its lines and words and redraws the line below the tabs, via Ajax.
+welcome-text = This tab cannot be closed. The others are documents: type in one and the server hears it and marks its tab; save it and the mark goes. Close a document with changes, and you are asked first.
 panel-dialog = Open a dialog from this panel
 panel-dialog-title = A dialog of the panel
-panel-dialog-body = This dialog is rendered in the panel of the tab, whose box would draw the row of tabs over it. While open, it is shown above the whole page.
+panel-dialog-body = This dialog is rendered in the panel of the tab, whose box would draw the row of tabs over it. While open, it is shown in a layer at the end of the body, above the whole page.
 panel-dialog-close = Close
 save = Save
-documents-start = Type in a document and save it, or open a new one; the tab chosen is in the page's address.
-documents-saved = The server saved { $name }: { $lines ->
-    [one] one line
-   *[other] { $lines } lines
-}, { $words ->
-    [one] one word
-   *[other] { $words } words
-}, via Ajax.
+documents-start = Close a document with its ×, Delete or the middle button; one with changes asks first.
 vertical = Down the side
 design = Design
 design-tabs = Tabs
@@ -562,10 +555,7 @@ privacy-text = Who sees your activity, and what we keep of it.
 summary = Summary
 summary-text = Rendered with the page, as the panel of every tab is unless it is lazy.
 report = Report
-report-text = The report, rendered by the server when you first chose this tab, at { $time }, and kept since.
 live = Live
-live-text = Live figures, rendered anew each time you choose this tab and dropped when you leave it: { $time }.
-refresh-clock = Ask the server again
 january = January
 february = February
 march = March
@@ -578,15 +568,6 @@ september = September
 october = October
 november = November
 december = December
-month-text = { $month }: { $sales ->
-    [one] one sale
-   *[other] { $sales } sales
-}. Record one, and the server redraws this line and the year's total alone, via Ajax. More tabs than fit: the button at the end of the tabs opens a menu of them all.
-record-sale = Record a sale
-year-sales = The year: { $sales ->
-    [one] one sale
-   *[other] { $sales } sales
-}.
 along-the-top = Made for tabs along the top
 down-the-side = Made for tabs down the side
 overview = Overview
@@ -594,7 +575,7 @@ overview-text = A light, warm jacket for the city and the hills, filled with rec
 specs = Specs
 specs-text = Weight 420 g. Water repellent. Two zipped pockets and an inner one. Packs into its own pocket.
 reviews = Reviews
-reviews-text = 4.7 out of 5 from 128 reviews: “Warm without the bulk.”
+reviews-text = 4.7 out of 5 from 128 reviews: "Warm without the bulk."
 account = Account
 account-text = Who you are: your name and your email address.
 shipping = Shipping
@@ -605,24 +586,42 @@ review = Review
 review-text = Everything at a glance before you place the order.
 new-document = New document
 untitled = untitled-{ $number }.txt
-documents-opened = The server opened { $name } in a tab of its own, added alone via Ajax: what you typed in the other documents stays.
 closing-title = The server decides whether a tab closes
 draft-letter = Letter
 draft-letter-text = Dear Ana, the meeting moves to Thursday at ten.
 draft-export = Export
 draft-notes = Notes
-draft-notes-text = The server keeps these notes open: their tab has no ×.
+draft-notes-text = These notes have nothing to save, and still ask before they close.
 export-idle = Nothing is being exported.
 export-busy = Exporting the reports…
 start-export = Start the export
 stop-export = Stop the export
-closing-start = Letter and Export ask the server before they close: change the letter, or start the export, and close them.
-closing-closed = The server closed { $tab }.
+closing-start = Letter and Export ask the server before they close; Notes asks you first.
+documents-label = Documents
+documents-about = About this document
+documents-info = { $name }: { $lines } lines, { $characters } characters; { $state }.
+documents-unsaved = changes not saved
+documents-all-saved = all saved
+documents-closed = The server forgot { $name }, closed.
+documents-saved = Saved { $name }.
+documents-opened = Opened { $name }.
+settings-label = Settings
+settings-selected = The server knows the tab selected: { $tab }.
+reports-label = Reports
+report-text = The report, created when you first selected this tab and kept since: panel { $panel } created.
+live-text = Live figures, created anew each time you select this tab and dropped when you leave it: panel { $panel } created.
+panels-created = Panels created when their tabs were selected: { $count }.
+drafts-label = Drafts
+notes-question = Close { $tab }? They are not kept.
+months-label = Months
+month-text = The figures of { $month }. More tabs than fit: the button at the end of the tabs opens a menu of them all.
+closing-closed = The server forgot { $tab }, closed.
 closing-running = The export is running: stop it before you close { $tab }.
-closing-shared = The server shared { $tab }.
-draft-share = Share { $tab }
 closing-dialog-title = Close { $tab }?
 letter-changes = { $tab } has changes not saved.
+documents-close-question = The changes in { $tab } are not saved. Close the tab and lose them?
+closing-keep = Keep it open
+closing-discard = Close and lose them
 new-alert = New alert
 add-section = Add Security after Profile
 alerts-count = Alerts ({ $count })

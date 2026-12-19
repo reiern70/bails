@@ -363,15 +363,12 @@ async fn a_tab_chosen_is_kept_in_the_address_and_a_lazy_panel_loads_when_chosen(
     tab.click("[data-tab=\"lazy_case\"] > [role=\"tab\"]").await;
     tab.wait_for("location.search.includes('case=lazy_case')").await;
     tab.click("[data-tab=\"live\"] > [role=\"tab\"]").await;
-    tab.wait_for("byPath('cases:lazy_case:reports:live:clock')?.textContent.includes('UTC') === true")
+    tab.wait_for("byPath('cases:lazy_case:reports:live')?.textContent.includes('panel 1 created') === true")
         .await;
     tab.wait_for("location.search.includes('report=live')").await;
 
     tab.click("[data-tab=\"months_case\"] > [role=\"tab\"]").await;
-    tab.click(&by_path("cases:months_case:months:january:record")).await;
-    tab.wait_for("byPath('cases:months_case:year').textContent === 'The year: 190 sales.'")
-        .await;
-    tab.wait_for("byPath('cases:months_case:months:january:text').textContent.startsWith('January: 13 sales.')")
+    tab.wait_for("byPath('cases:months_case:months:january').textContent.startsWith('The figures of January.')")
         .await;
     assert!(browser.take_violations().is_empty());
 }
@@ -418,14 +415,21 @@ async fn the_server_adds_inserts_renames_and_closes_tabs_and_what_was_typed_stay
     tab.type_into(&by_path(&format!("{documents}:untitled-1:form:text")), "A new idea")
         .await;
     tab.click(&by_path(&format!("{documents}:untitled-1:form:save"))).await;
-    tab.wait_for("byPath('cases:documents_case:status').textContent.startsWith('The server saved untitled-1.txt')")
+    tab.wait_for("byPath('cases:documents_case:status').textContent === 'Saved untitled-1.txt.'")
         .await;
 
     let drafts = "cases:documents_case:drafts";
     let closing = "byPath('cases:documents_case:closing').textContent";
-    tab.click(&format!("{} > .antilia-tab-actions > button", head(drafts, "notes")))
-        .await;
-    tab.wait_for(&format!("{closing} === 'The server shared Notes.'")).await;
+    tab.click(&format!(
+        "{} > .antilia-tab-actions > button",
+        head(documents, "untitled-1")
+    ))
+    .await;
+    tab.wait_for(
+        "byPath('cases:documents_case:info').textContent.includes('untitled-1.txt: 1 lines, 10 characters; all saved.')",
+    )
+    .await;
+    tab.press("Escape").await;
     tab.click(&format!("{} > [role=\"tab\"]", head(drafts, "export"))).await;
     tab.click(&by_path(&format!("{drafts}:export:toggle"))).await;
     tab.wait_for(&format!(
@@ -444,7 +448,7 @@ async fn the_server_adds_inserts_renames_and_closes_tabs_and_what_was_typed_stay
     .await;
     tab.click(&format!("{} .antilia-tab-close", head(drafts, "export")))
         .await;
-    tab.wait_for(&format!("{closing} === 'The server closed Export.'"))
+    tab.wait_for(&format!("{closing} === 'The server forgot Export, closed.'"))
         .await;
     tab.wait_for(&format!(
         "document.querySelector({:?}) === null",
@@ -464,7 +468,7 @@ async fn the_server_adds_inserts_renames_and_closes_tabs_and_what_was_typed_stay
         .await;
     tab.wait_for(&opened("cases:documents_case:closing_dialog")).await;
     tab.click(&by_path("cases:documents_case:closing_dialog:discard")).await;
-    tab.wait_for(&format!("{closing} === 'The server closed Letter.'"))
+    tab.wait_for(&format!("{closing} === 'The server forgot Letter, closed.'"))
         .await;
     tab.wait_for(&format!(
         "document.querySelector({:?}) === null",
@@ -473,7 +477,6 @@ async fn the_server_adds_inserts_renames_and_closes_tabs_and_what_was_typed_stay
     .await;
     assert!(!tab.eval::<bool>(ASKS_BEFORE_LEAVING).await);
     tab.wait_for(&shown(drafts, "notes", "Notes")).await;
-    assert!(!tab.has(&format!("{} .antilia-tab-close", head(drafts, "notes"))).await);
 
     let settings = "cases:designs_case:settings";
     tab.click("[data-tab=\"designs_case\"] > [role=\"tab\"]").await;
@@ -4134,8 +4137,8 @@ async fn the_json_list_is_pictured_light_and_dark() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_breadcrumbs_show_their_hidden_crumbs_go_back_by_ajax_and_lead_to_the_site_pages() {
-    let (_server, _browser, tab) = page("/breadcrumbs").await;
-    let trail = "byPath('folder_view:folder_trail')";
+    let (_server, _browser, tab) = page("/breadcrumbs?case=folders_case").await;
+    let trail = "byPath('cases:folders_case:folder_view:folder_trail')";
     let shown = format!(
         "Array.from({trail}.querySelectorAll('.antilia-breadcrumb-item')).filter((item) => !item.hidden && \
          item.getClientRects().length > 0).map((item) => item.textContent.trim())"
@@ -4155,15 +4158,23 @@ async fn the_breadcrumbs_show_their_hidden_crumbs_go_back_by_ajax_and_lead_to_th
         ["My drive", "Documents", "Projects", "widgets", "src"]
     );
 
-    tab.click(&by_path("folder_view:folder_trail:1")).await;
-    tab.wait_for("byPath('folder_view:folder_heading').textContent === 'Documents'")
+    tab.click(&by_path("cases:folders_case:folder_view:folder_trail:1"))
         .await;
-    tab.click(&by_path("folder_view:subfolders:invoices:open")).await;
-    tab.wait_for("byPath('folder_view:folder_heading').textContent === 'Invoices'")
+    tab.wait_for("byPath('cases:folders_case:folder_view:folder_heading').textContent === 'Documents'")
+        .await;
+    tab.click(&by_path("cases:folders_case:folder_view:subfolders:invoices:open"))
+        .await;
+    tab.wait_for("byPath('cases:folders_case:folder_view:folder_heading').textContent === 'Invoices'")
         .await;
 
-    tab.click(&by_path("settings:separators:arrow:choose")).await;
-    tab.wait_for("byPath('settings:settings_trail').classList.contains('antilia-breadcrumb-arrow')")
+    tab.click("[bails\\:path='cases'] .antilia-tab[data-tab='settings_case'] > [role=tab]")
+        .await;
+    tab.run(
+        "(() => { const separator = byPath('cases:settings_case:form:separator'); separator.value = 'arrow'; \
+         separator.dispatchEvent(new Event('change', { bubbles: true })); })()",
+    )
+    .await;
+    tab.wait_for("byPath('cases:settings_case:preview:settings_trail').classList.contains('antilia-breadcrumb-arrow')")
         .await;
     assert!(
         tab.eval::<String>(
@@ -4176,11 +4187,14 @@ async fn the_breadcrumbs_show_their_hidden_crumbs_go_back_by_ajax_and_lead_to_th
 
     tab.click(".breadcrumbs-demo__places a[href='/breadcrumbs?path=products']")
         .await;
-    tab.wait_for("location.search === '?path=products' && byPath('site_heading')?.textContent === 'Products'")
-        .await;
+    tab.wait_for(
+        "location.search === '?path=products' && byPath('cases:site_case:site_heading')?.textContent === 'Products'",
+    )
+    .await;
     started(&tab).await;
-    tab.click("[bails\\:path='site_trail'] a[href='/breadcrumbs']").await;
-    tab.wait_for("location.search === '' && byPath('site_heading')?.textContent === 'Home'")
+    tab.click("[bails\\:path='cases:site_case:site_trail'] a[href='/breadcrumbs']")
+        .await;
+    tab.wait_for("location.search === '' && byPath('cases:site_case:site_heading')?.textContent === 'Home'")
         .await;
 }
 

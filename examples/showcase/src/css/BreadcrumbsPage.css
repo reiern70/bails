@@ -118,8 +118,3 @@
 	color: var(--muted);
 	font-size: 14px;
 }
-
-.breadcrumbs-demo__control a[aria-pressed="true"] {
-	border-color: var(--accent);
-	font-weight: 600;
-}

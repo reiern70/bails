@@ -182,7 +182,7 @@ breadcrumbs-place-laptops = Portables
 breadcrumbs-place-desktops = Ordinateurs fixes
 breadcrumbs-place-phones = Téléphones
 breadcrumbs-place-smartphones = Smartphones
-breadcrumbs-place-phone-cases = Coques
+breadcrumbs-place-phoneCases = Coques
 breadcrumbs-place-services = Services
 breadcrumbs-place-support = Assistance
 breadcrumbs-place-training = Formation
@@ -346,8 +346,8 @@ desktop-closed = fermée
 desktop-choices = taille { $size }, pays { $country }, compétences { $skills }
 desktop-sent = Envoyé : { $choices }.
 demo-tabs-explanation-1 = Les Tabs d’antilia-widgets montrent une liste d’onglets, au-dessus de leurs panneaux ou sur leur gauche, et le panneau de l’onglet choisi. Cliquez sur un onglet, ou donnez-lui le focus avec Tab et déplacez-vous avec les flèches, Début et Fin. Les panneaux de tous les onglets sont dans la page, si bien que choisir un onglet ne demande aucune requête et garde ce que vous avez tapé dans chacun ; le serveur apprend l’onglet choisi, que garde l’adresse de la page, si bien qu’une page rechargée, ou un lien vers elle, s’ouvre sur le même onglet, même sans JavaScript.
-demo-tabs-explanation-2 = Les seconds onglets prennent n’importe lequel de neuf designs, en haut ou sur le côté : onglets, pastilles et souligné ; segmenté, dossier et surélevé, faits pour des onglets en haut ; barre latérale, étapes et cartes, faits pour des onglets sur le côté, que montre la galerie. Tous prennent leurs couleurs du thème. Les onglets paresseux ne rendent que le panneau de l’onglet choisi, via Ajax au moment du choix, et vident celui qu’on quitte : En direct montre l’heure à laquelle le serveur l’a rendu.
-demo-tabs-explanation-3 = Les douze mois sont plus d’onglets qu’il n’en tient : un bouton au bout de leur liste, tant qu’elle déborde, ouvre un menu de tous les onglets ; en choisir un le choisit et le fait défiler à la vue. Tout fonctionne sous une Content Security Policy stricte, sans style en ligne.
+demo-tabs-explanation-2 = Les documents peuvent se fermer : avec leur ×, avec Suppr quand leur onglet a le focus, ou avec le bouton du milieu. Chaque modification d'un document arrive au serveur par Ajax, et le serveur marque son onglet d'un point : modifications non enregistrées. Fermer un onglet modifié demande d'abord, dans une boîte de dialogue ; le serveur apprend alors que l'onglet est fermé et l'oublie. Enregistrer enlève la marque. Le bouton avant le × d'un document est une action de la page : il montre dans un popover ce que le serveur sait du document, dans la couleur principale du thème quand tout est enregistré, en ambre avec des modifications. Nouveau document ajoute un onglet par Ajax sans refaire les autres : ce que vous y avez tapé reste.
+demo-tabs-explanation-3 = Les deuxièmes onglets prennent l'un des neuf styles, en haut ou sur le côté : onglets, pilules et souligné ; segments, dossier et surélevé, faits pour des onglets en haut ; barre latérale, étapes et cartes, faits pour des onglets sur le côté, que montre la galerie. Le serveur apprend chaque onglet choisi, comme le dit la phrase en dessous. Nouvelle alerte compte dans le titre des alertes, refait seul par Ajax ; choisir les alertes enlève le compte. Un onglet peut aussi se placer entre les autres. Les panneaux des onglets paresseux sont créés quand leur onglet est choisi pour la première fois : Rapport garde le sien, En direct le recrée à chaque choix. Lettre et Export se ferment sur le serveur, qui décide : Lettre se ferme aussitôt sauf si vous y avez tapé, Export refuse tant qu'il tourne, et Notes demande toujours d'abord. Les douze mois sont plus d'onglets qu'il n'en tient : un bouton au bout de leur liste ouvre un menu de tous les onglets. Tout prend ses couleurs du thème et fonctionne sous une Content Security Policy stricte, sans style en ligne.
 demo-menus-explanation-1 = Le Menu d’antilia-widgets affiche une barre d’éléments, en haut ou sur le côté. Chaque élément est un MenuItem avec une clé, dont le texte est son libellé, et une icône s’il le veut : un lien, que le navigateur suit ; un événement, dont le gestionnaire s’exécute sur le serveur par Ajax ; ou un sous-menu d’autres éléments, aussi profond qu’on le veut, avec des séparateurs entre eux. Si un élément s’affiche, s’il est actif et s’il est l’élément actuel se lit dans l’état de la page à chaque rendu du menu.
 demo-menus-explanation-2 = Cliquez sur un élément avec une flèche pour ouvrir son sous-menu ; tant qu’un de ceux de la barre est ouvert, le pointeur ouvre les autres, et dans un sous-menu s’arrêter sur un élément ouvre le sien. Les touches marchent comme dans les menus d’un bureau : les flèches le long de la barre et de haut en bas dans un sous-menu, la flèche qui s’en éloigne ouvre un sous-menu, Échap le ferme, Début et Fin, et une lettre mène à l’élément suivant qui commence par elle. Choisir un élément, un clic ailleurs ou Tab ferme les menus.
 demo-menus-explanation-3 = La navigation mène à cette page avec la section dans son adresse : l’élément de la page affichée est marqué comme actuel, ainsi que ceux qui le contiennent ; ses sous-menus s’ouvrent quand le pointeur s’arrête dessus, comme sur un site web. La barre latérale ouvre ses sous-menus sur place, ceux qui contiennent l’élément actuel dès le départ, et le serveur marque l’élément choisi par Ajax. Les réglages changent l’orientation, les quatre designs, barre, pastilles, souligné et barre latérale, et la façon dont s’ouvrent les sous-menus. Tout prend ses couleurs du thème et marche sous une Content Security Policy stricte, sans style en ligne.
@@ -521,26 +521,19 @@ double-number = Numéro
 # La démo des onglets.
 documents_case = Documents, modifiés sur le serveur
 designs_case = Tous les designs, en haut ou sur le côté
-lazy_case = Panneaux rendus quand on les choisit
+lazy_case = Panneaux créés au premier choix
 months_case = Plus d’onglets qu’il n’en tient
 gallery_case = Une galerie de designs
 welcome = Bienvenue
 notes = notes.txt
 todo = taches.txt
-welcome-text = Cet onglet et les documents gardent ce que vous y tapez pendant que vous passez de l’un à l’autre : les panneaux de tous les onglets sont dans la page. Enregistrez un document : le serveur compte ses lignes et ses mots et redessine la ligne sous les onglets, par Ajax.
+welcome-text = Cet onglet ne se ferme pas. Les autres sont des documents : tapez dans l’un d’eux, et le serveur l’apprend et marque son onglet ; enregistrez-le, et la marque s’en va. Fermez un document modifié, et la question vous est posée d’abord.
 panel-dialog = Ouvrir une boîte de dialogue depuis ce panneau
 panel-dialog-title = Une boîte de dialogue du panneau
-panel-dialog-body = Cette boîte de dialogue est rendue dans le panneau de l’onglet, dont la boîte dessinerait la rangée d’onglets par-dessus. Ouverte, elle s’affiche au-dessus de toute la page.
+panel-dialog-body = Cette boîte de dialogue est rendue dans le panneau de l’onglet, dont la boîte dessinerait la rangée d’onglets par-dessus. Ouverte, elle s’affiche dans une couche à la fin du body, au-dessus de toute la page.
 panel-dialog-close = Fermer
 save = Enregistrer
-documents-start = Tapez dans un document et enregistrez-le, ou ouvrez-en un nouveau ; l’onglet choisi est dans l’adresse de la page.
-documents-saved = Le serveur a enregistré { $name } : { $lines ->
-    [one] une ligne
-   *[other] { $lines } lignes
-}, { $words ->
-    [one] un mot
-   *[other] { $words } mots
-}, par Ajax.
+documents-start = Fermez un document avec son ×, Suppr ou le bouton du milieu ; un document modifié pose d’abord la question.
 vertical = Sur le côté
 design = Design
 design-tabs = Onglets
@@ -562,10 +555,7 @@ privacy-text = Qui voit votre activité, et ce que nous en gardons.
 summary = Résumé
 summary-text = Rendu avec la page, comme le panneau de tout onglet qui n’est pas paresseux.
 report = Rapport
-report-text = Le rapport, rendu par le serveur la première fois que vous avez choisi cet onglet, à { $time }, et gardé depuis.
 live = En direct
-live-text = Des chiffres en direct, rendus à nouveau chaque fois que vous choisissez cet onglet et oubliés quand vous le quittez : { $time }.
-refresh-clock = Redemander au serveur
 january = Janvier
 february = Février
 march = Mars
@@ -578,15 +568,6 @@ september = Septembre
 october = Octobre
 november = Novembre
 december = Décembre
-month-text = { $month } : { $sales ->
-    [one] une vente
-   *[other] { $sales } ventes
-}. Enregistrez-en une, et le serveur redessine seulement cette ligne et le total de l’année, par Ajax. Plus d’onglets qu’il n’en tient : le bouton au bout des onglets ouvre un menu de tous.
-record-sale = Enregistrer une vente
-year-sales = L’année : { $sales ->
-    [one] une vente
-   *[other] { $sales } ventes
-}.
 along-the-top = Faits pour des onglets en haut
 down-the-side = Faits pour des onglets sur le côté
 overview = Aperçu
@@ -605,24 +586,42 @@ review = Vérification
 review-text = Tout d’un coup d’œil avant de passer la commande.
 new-document = Nouveau document
 untitled = sans-titre-{ $number }.txt
-documents-opened = Le serveur a ouvert { $name } dans un onglet à lui, ajouté seul par Ajax : ce que vous avez tapé dans les autres documents reste.
 closing-title = Le serveur décide si un onglet se ferme
 draft-letter = Lettre
 draft-letter-text = Chère Ana, la réunion passe à jeudi à dix heures.
 draft-export = Export
 draft-notes = Notes
-draft-notes-text = Le serveur garde ces notes ouvertes : leur onglet n’a pas de ×.
+draft-notes-text = Ces notes n’ont rien à enregistrer, et demandent quand même avant de se fermer.
 export-idle = Rien n’est en cours d’export.
 export-busy = Export des rapports en cours…
 start-export = Lancer l’export
 stop-export = Arrêter l’export
-closing-start = Lettre et Export demandent au serveur avant de se fermer : modifiez la lettre, ou lancez l’export, et fermez-les.
-closing-closed = Le serveur a fermé { $tab }.
+closing-start = Lettre et Export demandent au serveur avant de se fermer ; Notes vous demande d’abord.
+documents-about = À propos de ce document
+documents-info = { $name } : { $lines } lignes, { $characters } caractères ; { $state }.
+documents-unsaved = modifications non enregistrées
+documents-all-saved = tout est enregistré
+documents-closed = Le serveur a oublié { $name }, fermé.
+documents-saved = { $name } enregistré.
+documents-opened = { $name } ouvert.
+settings-selected = Le serveur connaît l’onglet choisi : { $tab }.
+report-text = Le rapport, créé la première fois que vous avez choisi cet onglet et gardé depuis : panneau { $panel } créé.
+live-text = Des chiffres en direct, créés à nouveau chaque fois que vous choisissez cet onglet et oubliés quand vous le quittez : panneau { $panel } créé.
+panels-created = Panneaux créés au choix de leurs onglets : { $count }.
+notes-question = Fermer { $tab } ? Elles ne sont pas gardées.
+month-text = Les chiffres de { $month }. Plus d’onglets qu’il n’en tient : le bouton au bout des onglets ouvre un menu de tous.
+documents-label = Documents
+drafts-label = Brouillons
+settings-label = Réglages
+reports-label = Rapports
+months-label = Mois
+closing-closed = Le serveur a oublié { $tab }, fermé.
 closing-running = L’export est en cours : arrêtez-le avant de fermer { $tab }.
-closing-shared = Le serveur a partagé { $tab }.
-draft-share = Partager { $tab }
 closing-dialog-title = Fermer { $tab } ?
 letter-changes = { $tab } a des modifications non enregistrées.
+documents-close-question = Les modifications de { $tab } ne sont pas enregistrées. Fermer l’onglet et les perdre ?
+closing-keep = Le garder ouvert
+closing-discard = Fermer et les perdre
 new-alert = Nouvelle alerte
 add-section = Ajouter Sécurité après Profil
 alerts-count = Alertes ({ $count })
