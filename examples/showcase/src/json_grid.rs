@@ -1,30 +1,31 @@
 //! The JSON grid, `/dynamic-data-table`: the users in the CRUD panel, on the data table whose cells are templates
-//! filled with each row's JSON.
+//! filled with each row's JSON, in the browser.
 
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-use antilia_widgets::crud::{Changed, Columns, Crud, CrudState, DELETE_ACTION, EDIT_ACTION, NEW_ACTION, SearchLook};
+use antilia_widgets::crud::{
+    Changed, Columns, Crud, CrudState, DELETE_ACTION, EDIT_ACTION, Fields, NEW_ACTION, SearchLook,
+};
 use antilia_widgets::table::{
     BodyHeight, DOWNLOAD, FileColumnStore, JsonRows, KeptColumns, MountedRows, Place, Reading, Resizing, Selection,
     SessionColumnStore, TableData, TableState,
 };
-use antilia_widgets::{Dropdown, Icon, Placement, font_awesome};
+use antilia_widgets::{Icon, font_awesome};
 use bails::form::ValidationError;
 use bails::{
-    Component, ComponentExt, Container, DataPage, EventContext, Form, Head, InState, Link, Loaded, Markup, PageContext,
-    RenderContext, Result, TextField, lens, template,
+    Component, ComponentExt, DataPage, EventContext, Form, Head, InState, Loaded, Markup, PageContext, RenderContext,
+    Result, lens, template,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo};
 use crate::grid_options::{self, Settings};
-use crate::names;
 use crate::progress;
 use crate::tree_grid::FontAwesomeStyle;
 use crate::user_details;
-use crate::users::{MAX_LENGTH, User, UserRecords, UsersFooter, countries};
+use crate::users::{MOST, User, UserRecords, UsersFooter};
 use crate::users_grid;
 
 #[template("json_grid.html")]
@@ -67,9 +68,6 @@ pub struct JsonGrid {
     pub users: CrudState<User>,
     #[serde(default)]
     pub options: GridOptions,
-    /// Where the edit form and the delete question show.
-    #[serde(default = "over_page")]
-    pub placement: Placement,
     /// The user whose details show below the table.
     #[serde(default)]
     pub shown: Option<u32>,
@@ -165,12 +163,10 @@ impl ActionIcons {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RowsFrom {
-    /// The page, whose rows the server writes.
+    /// The resource of the grid on the page.
     #[default]
     Page,
-    /// The table's resource, as JSON the data table module fills the rows with, a page at a time.
-    Json,
-    /// The same JSON from a resource the application mounts, [`UsersRows`] (#673).
+    /// A resource the application mounts, [`UsersRows`] (#673), whose requests do not touch the page.
     Mounted,
 }
 
@@ -178,7 +174,6 @@ impl RowsFrom {
     pub fn name(self) -> &'static str {
         match self {
             Self::Page => "rows-page",
-            Self::Json => "rows-json",
             Self::Mounted => "rows-mounted",
         }
     }
@@ -226,10 +221,6 @@ impl KeptIn {
     }
 }
 
-fn over_page() -> Placement {
-    Placement::Page
-}
-
 fn stretching() -> Option<Resizing> {
     Some(Resizing::Stretch)
 }
@@ -268,8 +259,8 @@ impl GridOptions {
     /// How the grid's rows are read.
     pub fn reading(&self) -> Reading {
         let reading = Reading::new().per_page(PER_PAGE).sortable(SORTABLE);
-        if self.infinite && self.rows == RowsFrom::Page {
-            reading.infinite()
+        if self.infinite {
+            reading.infinite().most(MOST as u64)
         } else {
             reading
         }
@@ -325,8 +316,7 @@ type View = Loaded<JsonGrid, Shown>;
 impl Settings for JsonGrid {
     const GRID: &'static str = "users";
     const COLUMNS_KEY: &'static str = COLUMNS_KEY;
-    const DIALOGS: [&'static str; 2] = ["users:edit", "users:delete"];
-    const ROWS_FROM: bool = true;
+    const JSON: bool = true;
 
     fn options(&self) -> &GridOptions {
         &self.options
@@ -338,21 +328,6 @@ impl Settings for JsonGrid {
 
     fn table_mut(&mut self) -> &mut TableState<String> {
         self.users.table_mut()
-    }
-
-    fn placement(&self) -> &Placement {
-        &self.placement
-    }
-
-    fn placement_mut(&mut self) -> &mut Placement {
-        &mut self.placement
-    }
-
-    fn infinite_chosen(&mut self, cx: &mut EventContext<'_>) {
-        if self.options.infinite && self.options.rows != RowsFrom::Page {
-            self.options.rows = RowsFrom::Page;
-            cx.add("options:settings:rows_option:rows");
-        }
     }
 }
 
@@ -375,14 +350,9 @@ impl DataPage for JsonGridPage {
     type Data = Shown;
 
     async fn init(_params: (), cx: &PageContext<'_>) -> Result<JsonGrid> {
-        let mut users = CrudState::new();
-        users.table_mut().sort_by("first_name");
         Ok(JsonGrid {
             frame: Frame::of(cx),
-            users,
-            options: GridOptions::default(),
-            placement: over_page(),
-            shown: None,
+            ..JsonGrid::default()
         })
     }
 
@@ -400,14 +370,20 @@ impl DataPage for JsonGridPage {
     fn build(page: &View) -> Box<dyn Component<View>> {
         let options = page.options;
         let share = move |value: f64| options.share(value);
-        let json = options.rows != RowsFrom::Page;
         let mut users = Crud::new(
             UserRecords::shared(),
             InState(lens!(JsonGrid => users)),
             |page: &View| &page.data().users,
         )
         .rows_per_page(PER_PAGE)
-        .floating(|page: &View| page.placement)
+        .confirm_discard()
+        .json_rows(|_| {
+            let rows = JsonRows::new(options.reading(), UserRecords::shared()).footer(UsersFooter);
+            match options.rows {
+                RowsFrom::Page => rows,
+                RowsFrom::Mounted => rows.mounted::<UsersRows>(),
+            }
+        })
         .with_children(json_grid_view::Users {
             columns: Columns::new(json_grid_view::users::Columns {
                 number: users_grid::number(share(0.4)),
@@ -417,29 +393,13 @@ impl DataPage for JsonGridPage {
                 born: users_grid::born(share(0.9)),
                 address: users_grid::address(share(2.0)),
                 phones: users_grid::phones(share(2.4)),
-                progress: if json {
-                    users_grid::progress_filled(share(1.3))
-                } else {
-                    users_grid::progress(share(1.3))
-                },
+                progress: users_grid::progress_filled(share(1.3)),
                 home_phone: users_grid::home_phone(share(1.1)),
                 cell_phone: users_grid::cell_phone(share(1.1)),
                 city: users_grid::city(share(1.0)),
                 country: users_grid::country(share(1.0)),
             }),
-            form: Container::new(json_grid_view::users::Form {
-                first_name: TextField::new(lens!(User => first_name))
-                    .required()
-                    .max_length(MAX_LENGTH),
-                last_name: TextField::new(lens!(User => last_name))
-                    .required()
-                    .max_length(MAX_LENGTH),
-                country: Dropdown::new(lens!(User => country), |_: &User| countries())
-                    .renderer((|code: &String| code.clone(), |code: &String| names::country(code)))
-                    .required(),
-                city: TextField::new(lens!(User => city)).required().max_length(MAX_LENGTH),
-                address: TextField::new(lens!(User => address)).required().max_length(MAX_LENGTH),
-            }),
+            form: Fields::new(users_grid::fields()),
         })
         .in_navigation()
         .search_look(search_look())
@@ -461,12 +421,6 @@ impl DataPage for JsonGridPage {
         for (action, icon) in options.icons.panel() {
             users = users.action_icon(action, icon);
         }
-        if json {
-            users = users.json_rows(|rows| match options.rows {
-                RowsFrom::Mounted => rows.footer(UsersFooter).mounted::<UsersRows>(),
-                _ => rows.footer(UsersFooter),
-            });
-        }
         let users = users
             .with_resource(users_grid::JCARD, |params, _: &mut View, _| users_grid::jcard(params))
             .append_attribute(
@@ -481,21 +435,23 @@ impl DataPage for JsonGridPage {
             options: Form::new(json_grid_view::Options {
                 settings: grid_options::panel(),
             }),
-            reset_columns: Link::new(|page: &mut View, cx: &mut EventContext<'_>| {
-                page.options.kept.columns().reset(page.users.table_mut(), cx);
-                cx.add("users");
-            }),
-            push_rows: Link::new(|page: &mut View, cx: &mut EventContext<'_>| {
-                progress::push_reversed(page.data().users.rows().iter().map(|user| user.id), cx);
-            }),
+            reset_columns: grid_options::button("grid-reset-columns", font_awesome::ROTATE_LEFT).on(
+                "click",
+                |page: &mut View, cx: &mut EventContext<'_>| {
+                    page.options.kept.columns().reset(page.users.table_mut(), cx);
+                    cx.add("users");
+                },
+            ),
+            push_rows: grid_options::button("grid-push-rows", font_awesome::ARROW_DOWN_UP_ACROSS_LINE).on(
+                "click",
+                |page: &mut View, cx: &mut EventContext<'_>| {
+                    progress::push_reversed(page.data().users.rows().iter().map(|user| user.id), cx);
+                },
+            ),
             users,
             details: user_details::details(|page: &View| page.shown).on_announce(
                 |changed: &Changed<User>, page: &mut View, cx| {
-                    match changed {
-                        Changed::Added { key, .. } | Changed::Saved { key, .. } => page.shown = Some(*key),
-                        Changed::Deleted { key } if page.shown == Some(*key) => page.shown = None,
-                        _ => {}
-                    }
+                    user_details::follow(&mut page.shown, changed);
                     cx.add(cx.path().clone());
                 },
             ),
@@ -514,8 +470,8 @@ pub fn checked(user: &User) -> std::result::Result<(), ValidationError> {
     Ok(())
 }
 
-/// Asks for the module that copies a phone number on a double click, which the cells' templates write; it writes
-/// nothing.
+/// Asks for the module that copies a phone number on a double click and for the styles of the bars of progress, which
+/// the cells' templates write; it writes nothing.
 pub struct Copying;
 
 impl<S> Component<S> for Copying {
@@ -525,6 +481,7 @@ impl<S> Component<S> for Copying {
 
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
         antilia_widgets::copying(head);
+        antilia_widgets::progress_styles(head);
         Ok(())
     }
 }

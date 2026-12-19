@@ -1,1 +1,14 @@
 page-title = Bean Grid · Bails Widgets (BW)
+users-edit-form-fields-first_name-label = First name
+users-edit-form-fields-last_name-label = Last name
+users-edit-form-fields-country-label = Country
+users-edit-form-fields-city-label = City
+users-edit-form-fields-address-label = Address
+antilia-crud-new-title = New user
+antilia-crud-delete-title = Delete
+antilia-crud-delete-question-record = Delete { $record }?
+antilia-crud-edit-title-record = Edit { $record }
+antilia-crud-added-record = Saved { $record }.
+antilia-crud-saved-record = Saved { $record }.
+antilia-crud-deleted-record = Deleted { $record }.
+antilia-crud-gone = That user no longer exists.

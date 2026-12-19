@@ -212,9 +212,3 @@ table.ant-dataview tr.ant-data-table-selection-toolbar a {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
-
-/* the bean grid's actions, as the CRUD panel's: icons on one line */
-.bean-grid-area th[data-dt-column-id="actions"],
-.bean-grid-area td:has(> span > .bean-grid-actions) {
-	white-space: nowrap;
-}

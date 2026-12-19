@@ -308,6 +308,7 @@ antilia-crud-delete = Löschen
 # The dialog that creates or edits a record, and its buttons.
 antilia-crud-new-title = Neuer Datensatz
 antilia-crud-edit-title = Datensatz bearbeiten
+antilia-crud-edit-title-record = { $record } bearbeiten
 antilia-crud-save = Speichern
 antilia-crud-cancel = Abbrechen
 # The dialog that asks before deleting a record; `-record` when the application names it.
