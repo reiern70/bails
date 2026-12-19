@@ -4638,31 +4638,35 @@ async fn a_popover_opens_where_asked_closes_by_escape_and_renames_the_project() 
              bubble.getAnimations().length === 0; }})()"
         )
     };
-    tab.click(&by_path("placements:right-bottom:button")).await;
-    tab.wait_for(&open("placed")).await;
-    tab.wait_for("byPath('placed').textContent.includes('Opened right bottom')")
+    tab.click(&by_path("cases:placements_case:placements:right-bottom:button"))
+        .await;
+    tab.wait_for(&open("popover")).await;
+    tab.wait_for("byPath('popover').textContent.includes('Opened Right bottom')")
         .await;
     tab.press("Escape").await;
-    tab.wait_for(&format!("!{}", open("placed"))).await;
+    tab.wait_for(&format!("!{}", open("popover"))).await;
 
-    tab.click(&by_path("ask")).await;
+    tab.click("[bails\\:path='cases'] .antilia-tab[data-tab='rich_case'] > [role=tab]")
+        .await;
+    tab.click(&by_path("cases:rich_case:ask")).await;
     tab.wait_for(&open("status")).await;
-    tab.wait_for("byPath('status:opened').textContent === 'Once'").await;
     tab.press("Escape").await;
     tab.wait_for(&format!("!{}", open("status"))).await;
 
-    tab.click(&by_path("rename_open")).await;
+    tab.click(&by_path("cases:rich_case:rename_open")).await;
     tab.wait_for(&open("rename")).await;
-    tab.run("byPath('rename:rename_form:name').value = 'Rails'").await;
+    tab.run("byPath('rename:rename_form:name').value = 'Gemini'").await;
     tab.click(&by_path("rename:rename_form:save")).await;
     tab.wait_for(&format!(
-        "byPath('project').textContent === 'Rails' && !{}",
+        "byPath('cases:rich_case:project').textContent === 'Gemini' && !{}",
         open("rename")
     ))
     .await;
 
-    let bottom = by_path("placements:bottom-center:button");
-    pictures_in_both_themes(&tab, "popovers", Some(&bottom), &open("placed")).await;
+    tab.click("[bails\\:path='cases'] .antilia-tab[data-tab='placements_case'] > [role=tab]")
+        .await;
+    let bottom = by_path("cases:placements_case:placements:bottom-center:button");
+    pictures_in_both_themes(&tab, "popovers", Some(&bottom), &open("popover")).await;
     assert!(browser.take_violations().is_empty());
 }
 

@@ -406,6 +406,7 @@ fn builder_keeping_uploads(mode: Mode, folder: &Path) -> AppBuilder {
 }
 
 fn builder_of(mode: Mode, folder: &Path, products: Products) -> AppBuilder {
+    popovers::started();
     App::builder()
         .mount::<HomePage>("/")
         .mount::<AddressBookPage>("/address-book")

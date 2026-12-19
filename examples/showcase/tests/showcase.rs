@@ -6910,32 +6910,37 @@ async fn the_progress_bar_speaks_the_language_asked() {
 async fn a_popover_opens_at_the_button_clicked_in_the_design_and_variant_chosen() {
     let mut tester = showcase();
     tester.start::<PopoversPage>(()).await;
+    let button = |place: &str| format!("cases:placements_case:placements:{place}:button");
     tester
         .assert_status(StatusCode::OK)
-        .assert_text("placements:top-left:button", "Top left")
-        .assert_text("placements:auto:button", "Auto")
+        .assert_text(&button("top-left"), "Top left")
+        .assert_text(&button("auto"), "Auto")
         .assert_attribute(
-            "placements:left-center:button",
+            &button("left-center"),
             "class",
             "ant-button ant-button--secondary ant-button--small popovers-demo__place popovers-demo__place--left-center",
         );
-    let placed = |tester: &Tester| tester.element("placed").expect("the popover").html().to_owned();
-    assert!(!placed(&tester).contains("data-trigger"), "{}", placed(&tester));
+    let shown = |tester: &Tester| tester.element("popover").expect("the popover").html().to_owned();
+    assert!(!shown(&tester).contains("data-trigger"), "{}", shown(&tester));
 
     tester
-        .fire_with("controls:design", "change", &[("design", "neon")])
+        .fire_with("cases:placements_case:controls:design", "change", &[("design", "neon")])
         .await;
     tester
-        .fire_with("controls:variant", "change", &[("variant", "warning")])
+        .fire_with(
+            "cases:placements_case:controls:variant",
+            "change",
+            &[("variant", "warning")],
+        )
         .await;
-    tester.click("placements:right-bottom:button").await;
-    tester.assert_updated("placed");
-    let html = placed(&tester);
+    tester.click(&button("right-bottom")).await;
+    tester.assert_updated("popover");
+    let html = shown(&tester);
     for expected in [
-        r#"data-trigger="bails-placements:right-bottom:button""#,
+        r#"data-trigger="bails-cases:placements_case:placements:right-bottom:button""#,
         r#"data-placement="right-bottom""#,
         "Right bottom",
-        "Opened right bottom, in the design and the variant chosen above.",
+        "Opened Right bottom, in the design and the variant chosen above.",
         "neon",
         "warning",
     ] {
@@ -6943,31 +6948,28 @@ async fn a_popover_opens_at_the_button_clicked_in_the_design_and_variant_chosen(
     }
 
     // The same button again closes it.
-    tester.click("placements:right-bottom:button").await;
-    assert!(!placed(&tester).contains("data-trigger"), "{}", placed(&tester));
+    tester.click(&button("right-bottom")).await;
+    assert!(!shown(&tester).contains("data-trigger"), "{}", shown(&tester));
 }
 
 #[tokio::test]
 async fn the_server_fills_its_popovers_and_renames_the_project_in_one() {
     let mut tester = showcase();
     tester.start::<PopoversPage>(()).await;
-    tester.assert_text("project", "Bails");
+    let project = "cases:rich_case:project";
+    tester.assert_text(project, "Apollo");
 
-    tester.click("ask").await;
-    tester
-        .assert_updated("status")
-        .assert_text("status:opened", "Once")
-        .assert_text("status:language", "en");
+    tester.click("cases:rich_case:ask").await;
+    tester.assert_updated("status");
     let status = tester.element("status").expect("the popover").html().to_owned();
-    assert!(status.contains(r#"data-trigger="bails-ask""#), "{status}");
-    tester.click("ask").await;
-    tester.click("ask").await;
-    tester.assert_text("status:opened", "2 times");
+    for expected in [r#"data-trigger="bails-cases:rich_case:ask""#, "Bails", "Rust", "Up for"] {
+        assert!(status.contains(expected), "{expected}: {status}");
+    }
 
-    tester.click("rename_open").await;
+    tester.click("cases:rich_case:rename_open").await;
     tester
         .assert_updated("rename")
-        .assert_value("rename:rename_form:name", "Bails");
+        .assert_value("rename:rename_form:name", "Apollo");
     tester
         .form("rename:rename_form")
         .fill("name", "  ")
@@ -6976,20 +6978,42 @@ async fn the_server_fills_its_popovers_and_renames_the_project_in_one() {
     tester.assert_text("rename:rename_form:name_missing", "Give the project a name.");
     tester
         .form("rename:rename_form")
-        .fill("name", "<Rails>")
+        .fill("name", "<Gemini>")
         .submit_with("save")
         .await;
     tester
-        .assert_text("project", "<Rails>")
-        .assert_contains("&lt;Rails&gt;");
+        .assert_text(project, "<Gemini>")
+        .assert_contains("&lt;Gemini&gt;");
     let rename = tester.element("rename").expect("the popover").html().to_owned();
     assert!(!rename.contains("data-trigger"), "{rename}");
+}
 
-    tester.click("fields:password:help_button").await;
-    tester.assert_updated("help");
-    let help = tester.element("help").expect("the popover").html().to_owned();
-    assert!(help.contains("At least 12 characters."), "{help}");
-    tester.assert_attribute("fields:password:help_button", "aria-label", "Help on Password");
+#[tokio::test]
+async fn one_popover_tells_of_a_design_a_field_and_a_country() {
+    let mut tester = showcase();
+    tester.start::<PopoversPage>(()).await;
+    for (button, expected) in [
+        (
+            "cases:gallery_case:gallery:designs:comic:open_it",
+            "antilia-popover-comic",
+        ),
+        ("cases:fields_case:fields:password:help", "At least 12 characters."),
+        ("cases:table_case:countries:0:about", "ISO"),
+    ] {
+        tester.click(button).await;
+        tester.assert_updated("popover");
+        let html = tester.element("popover").expect("the popover").html().to_owned();
+        assert!(html.contains(expected), "{button}: {expected}: {html}");
+        assert!(
+            html.contains(&format!(r#"data-trigger="bails-{button}""#)),
+            "{button}: {html}"
+        );
+    }
+    tester.assert_attribute(
+        "cases:fields_case:fields:password:help",
+        "aria-label",
+        "Help on Password",
+    );
 }
 
 #[tokio::test]
@@ -7003,8 +7027,8 @@ async fn the_popovers_speak_the_language_asked() {
         tester.set_header(ACCEPT_LANGUAGE, language);
         tester.start::<PopoversPage>(()).await;
         tester
-            .assert_text("placements:auto:button", auto)
-            .assert_text("ask", ask);
+            .assert_text("cases:placements_case:placements:auto:button", auto)
+            .assert_text("cases:rich_case:ask", ask);
     }
 }
 
