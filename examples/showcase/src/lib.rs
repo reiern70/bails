@@ -386,6 +386,9 @@ pub struct Kept {
     pub notes: Option<KeptNotes>,
     /// The code editor page's settings in JSON, and how they are saved.
     pub settings: Option<KeptSettings>,
+    /// What the user changed of the address book's contacts.
+    #[serde(default)]
+    pub contacts: contacts::ContactChanges,
     /// The name of the visitor, whose images and files the rich text editor page keeps apart.
     #[serde(default)]
     pub visitor: String,

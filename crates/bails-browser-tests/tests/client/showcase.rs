@@ -2198,8 +2198,10 @@ async fn drags_wider(path: &str, table: &str, column: &str) {
 async fn the_address_book_filters_by_a_box_ticked_and_a_value_found_and_shows_a_card() {
     let (_server, browser, tab) = page("/address-book").await;
     let count = "document.querySelector('.contacts__count').textContent";
-    tab.click(&by_id("bails-filters:facets:country:collapsible:values:DE:chosen"))
-        .await;
+    tab.click(&by_id(
+        "bails-split:first:filters:facets:country:collapsible:values:DE:chosen",
+    ))
+    .await;
     tab.wait_for(&format!("{count} === '285 of 2,500 contacts'")).await;
 
     tab.type_into("input[placeholder='Find a profession…']", "pil").await;
@@ -2216,10 +2218,26 @@ async fn the_address_book_filters_by_a_box_ticked_and_a_value_found_and_shows_a_
     ))
     .await;
 
-    tab.click("[data-dt-action='card']").await;
+    tab.click("[data-dt-action='contacts-card']").await;
     tab.wait_for(&opened("card_dialog")).await;
     tab.wait_for("document.getElementById('card-dialog-title').textContent.length > 0")
         .await;
+
+    // The search counts the filters again, as it is typed; on a phone the names stay readable, the table scrolling.
+    let (_server, other, tab) = page("/address-book").await;
+    tab.type_into("input[placeholder='Name or email']", "dario.alvarez102")
+        .await;
+    tab.wait_for(&format!(
+        "{count} === '1 of 2,500 contacts' && document.querySelectorAll('.contacts__filters input[type=checkbox]').length === 3"
+    ))
+    .await;
+    tab.resize(390, 844).await;
+    tab.wait_for(
+        "Math.abs(document.querySelector('.contacts__crud th[data-dt-column-id=name]').getBoundingClientRect().width - 130) < 1 \
+         && document.documentElement.scrollWidth <= window.innerWidth",
+    )
+    .await;
+    assert!(other.take_violations().is_empty());
     assert!(browser.take_violations().is_empty());
 }
 
