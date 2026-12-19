@@ -4335,6 +4335,8 @@ async fn the_master_shows_the_users_of_the_country_selected_in_the_detail_and_al
             .await;
         tester
             .assert_status(StatusCode::OK)
+            .assert_updated("tables:users")
+            .assert_updated("tables:users_title")
             .assert_text("tables:users_title", title);
         assert_eq!(tester.html().matches(" checked></td>").count(), 1, "one at a time");
     }
