@@ -105,6 +105,24 @@ describe('events', () => {
 		]);
 	});
 
+	test('a call sends the id of the focused element, capped in length, when it has one (#1164)', async () => {
+		page(
+			`${COUNTER}<input id="name"><input id="${'x'.repeat(1025)}" class="long"><input class="none">`
+		);
+		const focused = async (selector: string) => {
+			document.querySelector<HTMLElement>(selector)!.focus();
+			const call = server.requests.length;
+			click('#bails-increment');
+			server.requests[call].answer(json({ v: 1, state: '7f3a.4~R2' }));
+			await settle();
+			return server.body(call).filter(([name]) => name === 'bails-focus');
+		};
+
+		expect(await focused('#name')).toEqual([['bails-focus', 'name']]);
+		expect(await focused('.long')).toEqual([]);
+		expect(await focused('.none')).toEqual([]);
+	});
+
 	test('the closest element with the event\'s attribute sends it', () => {
 		page('<div data-bails-on-click="/p?e=card.click"><p><span id="inner">x</span></p></div><p id="outside">y</p>');
 
