@@ -80,9 +80,9 @@ impl Page for ChatPage {
             }),
             ask: Link::new(|chat: &mut Chat, cx| {
                 chat.socket = cx.has_open_socket();
-                cx.add("socket");
+                cx.add("open");
             }),
-            socket: Label::new(|chat: &Chat| chat.socket).with_markup_id(),
+            open: Label::new(|chat: &Chat| chat.socket).with_markup_id(),
         })
     }
 }
@@ -759,7 +759,7 @@ async fn the_tester_sends_by_ajax_the_events_of_a_session_carried_in_a_cookie() 
     );
     assert!(!tester.events_by_socket(), "the session is carried now");
     tester.click("ask").await;
-    tester.assert_text("socket", "true");
+    tester.assert_text("open", "true");
     tester.click("send").await;
     tester.assert_text("messages:count", "1");
     tester.receive().await;
@@ -775,21 +775,21 @@ async fn a_handler_knows_whether_its_page_has_an_open_socket() {
     let mut tester = Tester::new(app.clone());
     tester.start::<ChatPage>(()).await;
     tester.click("ask").await;
-    tester.assert_text("socket", "false");
+    tester.assert_text("open", "false");
 
     tester.connect().await;
     tester.click("ask").await;
-    tester.assert_text("socket", "true");
+    tester.assert_text("open", "true");
 
     let mut other = Tester::new(app);
     other.start::<ChatPage>(()).await;
     other.click("ask").await;
-    other.assert_text("socket", "false");
+    other.assert_text("open", "false");
     other.set_websocket(false).connect().await;
     other.click("ask").await;
-    other.assert_text("socket", "false");
+    other.assert_text("open", "false");
 
     tester.disconnect();
     tester.click("ask").await;
-    tester.assert_text("socket", "false");
+    tester.assert_text("open", "false");
 }
