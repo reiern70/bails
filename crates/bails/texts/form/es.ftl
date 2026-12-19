@@ -12,6 +12,7 @@ not-a-date-time = «{ $label }» debe ser una fecha y una hora, como 2026-12-31T
 not-a-uuid = «{ $label }» debe ser un UUID, como 67e55044-10b1-426f-9247-bb680e5fe0c8.
 not-json = «{ $label }» debe ser JSON, y deja de serlo en la línea { $line }, columna { $column }.
 not-a-choice = «{ $label }» debe ser una de las opciones.
+empty-choice = Elija una opción
 too-short = «{ $label }» debe tener al menos { $min } { $min ->
     [one] carácter
    *[other] caracteres
