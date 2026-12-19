@@ -5,8 +5,9 @@ use bails::asset::Asset;
 use crate::catalog::Demo;
 
 /// The screenshot of each demo shown, by its id, 640 pixels wide and 400 high.
-pub static ALL: [(&str, Asset); 41] = [
+pub static ALL: [(&str, Asset); 42] = [
     ("address-book", bails::asset!("images/demos/address-book.png")),
+    ("shop", bails::asset!("images/demos/shop.png")),
     ("json-grid", bails::asset!("images/demos/json-grid.png")),
     ("bean-grid", bails::asset!("images/demos/bean-grid.png")),
     ("crud", bails::asset!("images/demos/crud.png")),

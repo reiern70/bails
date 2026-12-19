@@ -163,9 +163,10 @@ fn the_texts_are_complete() {
 fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
     let ids: Vec<&str> = DEMOS.iter().map(|demo| demo.id).collect();
     assert_eq!(
-        ids[..34],
+        ids[..35],
         [
             "address-book",
+            "shop",
             "json-grid",
             "bean-grid",
             "crud",
@@ -201,12 +202,13 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
             "looks",
         ]
     );
-    assert!(DEMOS[34..].iter().all(|demo| demo.category == Category::Basics));
+    assert!(DEMOS[35..].iter().all(|demo| demo.category == Category::Basics));
     let shown: Vec<&str> = Demo::shown().map(|demo| demo.id).collect();
     assert_eq!(
         shown,
         [
             "address-book",
+            "shop",
             "json-grid",
             "bean-grid",
             "crud",
@@ -279,7 +281,7 @@ async fn the_home_page_lists_every_demo_by_category() {
         }
     }
     tester
-        .assert_text("demo_count", "41")
+        .assert_text("demo_count", "42")
         .assert_text("look_count", "4")
         .assert_text("theme_count", "12")
         .assert_contains("<span class=\"index__name\">Dropdown</span></a>")
