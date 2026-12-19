@@ -34,7 +34,7 @@ use crate::ajax::{
     REPLACE_META, STATE_FIELD, TAB_STATE_META, TOKEN_FIELD, VALIDATE_EVENT, VEIL_META, Veil, client_url,
 };
 use crate::component::shown;
-use crate::form::{Feedback, FormPart, Level, Message, Panels, PlainFeedback, SentTwice};
+use crate::form::{Feedback, FormPart, Level, Message, Panels, PlainFeedback, SentTwice, warn_unshown};
 use crate::given::Given;
 use crate::head::WrittenHead;
 use crate::hooks::{Kept, Seen};
@@ -881,6 +881,9 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 if let Some(url) = answer.redirect.take() {
                     answer.redirect = Some(app.routes.sites().fit(&url)?);
                 }
+            }
+            if answer.redirect.is_none() && !answer.reload {
+                warn_unshown(feedback.messages());
             }
             // The address bar moves on to the new version in place: the back button no longer reaches the old (#591).
             if made.1 != stored.key.version && answer.url.is_some() && answer.redirect.is_none() && !answer.reload {
@@ -1985,6 +1988,7 @@ async fn render<P: DataPage>(
         .with_nonce(exchange.nonce())
         .whole_page();
     cx.render_root(root.as_ref(), page)?;
+    warn_unshown(feedback.messages());
     let head = app.head.page(cx.take_head(), route, app.mode, exchange.nonce())?;
     let mut html_attributes = cx.take_html_attributes();
     let veil = cx.take_veil().or(app.veil).map(Veil::content);

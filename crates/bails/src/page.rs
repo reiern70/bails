@@ -1016,6 +1016,7 @@ impl<'r> PageContext<'r> {
 
     /// The text of `message` in the request's language (#361).
     pub(crate) fn message_text(&self, message: &crate::form::Message) -> Result<String> {
+        crate::form::note_shown(message);
         match (self.texts, message.text().plain()) {
             (Some(texts), _) => message.text_in(texts, self.language, self.locale),
             (None, Some(text)) => Ok(text.to_owned()),

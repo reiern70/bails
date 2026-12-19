@@ -294,6 +294,7 @@ mod panel;
 mod process;
 pub(crate) mod room;
 mod text_choices;
+mod unshown;
 mod uploaded;
 mod validate;
 
@@ -327,6 +328,7 @@ pub use lists::{ListChoice, ListMultipleChoice};
 pub use panel::FieldPanel;
 pub(crate) use panel::{AroundParts, Reading};
 pub use text_choices::{ChoiceKey, TextChoices};
+pub(crate) use unshown::{Told, note_shown, warn_unshown};
 pub use uploaded::UploadedFile;
 pub(crate) use validate::Later;
 #[cfg(feature = "regex")]
