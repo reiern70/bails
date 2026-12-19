@@ -508,27 +508,21 @@ async fn the_server_adds_inserts_renames_and_closes_tabs_and_what_was_typed_stay
     tab.click("[data-tab=\"lazy_case\"] > [role=\"tab\"]").await;
     tab.click(&format!("{} > [role=\"tab\"]", head(reports, "report")))
         .await;
-    tab.wait_for(&format!(
-        "byPath('{reports}:report:text')?.textContent.startsWith('The report') === true"
-    ))
-    .await;
-    let report: String = tab.eval(&format!("byPath('{reports}:report:text').textContent")).await;
+    let says =
+        |panel: &str, text: &str| format!("byPath('{reports}:{panel}')?.textContent.includes({text:?}) === true");
+    tab.wait_for(&says("report", "panel 1 created")).await;
     tab.click(&format!("{} > [role=\"tab\"]", head(reports, "live"))).await;
-    tab.wait_for(&format!(
-        "byPath('{reports}:live:clock')?.textContent.includes('UTC') === true"
-    ))
-    .await;
-    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    tab.wait_for(&says("live", "panel 2 created")).await;
     tab.click(&format!("{} > [role=\"tab\"]", head(reports, "report")))
         .await;
     tab.wait_for(&shown(reports, "report", "Report")).await;
-    tab.wait_for(&format!("byPath('{reports}:live:clock') === null")).await;
-    assert_eq!(
-        tab.eval::<String>(&format!("byPath('{reports}:report:text').textContent"))
-            .await,
-        report,
+    tab.wait_for(&format!("!({})", says("live", "panel 2 created"))).await;
+    assert!(
+        tab.eval::<bool>(&says("report", "panel 1 created")).await,
         "the report is kept"
     );
+    tab.click(&format!("{} > [role=\"tab\"]", head(reports, "live"))).await;
+    tab.wait_for(&says("live", "panel 3 created")).await;
     assert!(browser.take_violations().is_empty());
 }
 
