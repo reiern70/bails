@@ -437,6 +437,22 @@ impl Routes {
         })
     }
 
+    /// Page `P` with its parameters written as `pairs`, for an error (#1029). An error when `P` is not mounted, or its
+    /// URL does not lead to it or to parameters that convert.
+    pub(crate) fn error_page_of<P: DataPage>(&self, pairs: &[(String, String)]) -> Result<Home> {
+        let url = self.mounted::<P>(false)?.url(&pairs)?;
+        self.params_of::<P>(&url)?;
+        Ok(Home {
+            route: self.by_type[&TypeId::of::<P>()],
+            url,
+        })
+    }
+
+    /// The route of `page` and the URL it writes, before the URL listeners, the language and the base path.
+    pub(crate) fn page_at<'r>(&'r self, page: &'r Home) -> (&'r Route, &'r str) {
+        (&self.routes[page.route], &page.url)
+    }
+
     /// The page mounted at `/`, as the home page when the application names none (#184).
     pub(crate) fn root_home(&self) -> Option<Home> {
         let route = self
