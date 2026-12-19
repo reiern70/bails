@@ -298,12 +298,15 @@ mod text_choices;
 mod uploaded;
 mod validate;
 
+use std::future::ready;
+
 use crate::ajax::{
     AjaxAttributes, EVENT_ATTRIBUTE_PREFIX, SENT_TWICE_ATTRIBUTE, STATE_FIELD, TOKEN_FIELD, TYPING_DEBOUNCE,
     VALIDATE_EVENT,
 };
 use crate::asset::Asset;
 use crate::component::{child_of, for_each_child_of, no_such_event};
+use crate::handler::{Awaited, EventHandler};
 use crate::{
     BoxFuture, Child, Children, Component, Event, EventContext, Head, Markup, PageContext, RenderContext, Result,
     WithChildren,
@@ -398,12 +401,13 @@ pub trait FormHandler<S>: Send + Sync {
     fn validate(&self, state: &S, cx: &PageContext<'_>) -> Vec<ValidationError>;
 
     /// Runs when the input passed every check, after the handler of the button that submitted the form.
-    fn submit(&self, state: &mut S, cx: &mut EventContext<'_>);
+    fn submit<'a>(&'a self, state: &'a mut S, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()>;
 
     /// Runs when the form refused the input, once its messages were added, with the state as the fields left it;
     /// what it changes in the state is dropped with the input (#63). Nothing by default.
-    fn refuse(&self, state: &mut S, cx: &mut EventContext<'_>) {
+    fn refuse<'a>(&'a self, state: &'a mut S, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
         let _ = (state, cx);
+        Box::pin(ready(()))
     }
 
     /// Whether a submit of a form around it leaves it out, with the forms inside it: it is then processed only when
@@ -426,8 +430,9 @@ pub trait FormHandler<S>: Send + Sync {
 
     /// Runs once the form checked its input as the user typed, without taking it, the messages of what it refused
     /// added (#186); see [`Form::validating`]. What it changes in the state is dropped. Nothing by default.
-    fn validated(&self, state: &mut S, cx: &mut EventContext<'_>) {
+    fn validated<'a>(&'a self, state: &'a mut S, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
         let _ = (state, cx);
+        Box::pin(ready(()))
     }
 }
 
@@ -483,7 +488,7 @@ pub trait Submitter<S>: Send + Sync {
 
     /// Runs when the button submitted the form: when the input passed every check, or at once when the button does
     /// not [validate](Self::validates).
-    fn submit(&self, state: &mut S, cx: &mut EventContext<'_>);
+    fn submit<'a>(&'a self, state: &'a mut S, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()>;
 
     /// The path of the form the button submits from outside it (#1153): see [`Button::submits`]. `None`, the default,
     /// for the form around it.
@@ -494,8 +499,9 @@ pub trait Submitter<S>: Send + Sync {
     /// Runs when the form the button submitted refused the input, once its messages were added and before the forms'
     /// own [`refuse`](FormHandler::refuse), with the state as the fields left it; what it changes in the state is
     /// dropped with the input (#1152). Nothing by default.
-    fn refuse(&self, state: &mut S, cx: &mut EventContext<'_>) {
+    fn refuse<'a>(&'a self, state: &'a mut S, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
         let _ = (state, cx);
+        Box::pin(ready(()))
     }
 }
 
@@ -519,7 +525,7 @@ impl<'a, S: 'a> std::ops::Deref for FormSubmitter<'a, S> {
 }
 
 /// A handler of a form or a button.
-type Handler<S> = Box<dyn Fn(&mut S, &mut EventContext<'_>) + Send + Sync>;
+type Handler<S> = Box<dyn EventHandler<S>>;
 
 /// A form: a `<form>` whose fields and buttons are its children, and which processes a submit as the
 /// [module](self) says.
@@ -625,6 +631,15 @@ impl<S, C> Form<S, C> {
         self
     }
 
+    /// [`on_submit`](Self::on_submit) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    pub fn on_submit_async(
+        mut self,
+        handler: impl for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    ) -> Self {
+        self.on_submit = Some(Box::new(Awaited(handler)));
+        self
+    }
+
     /// Runs `handler` when the form refused the input, once the messages of what it refused were added, as Wicket's
     /// `onError` (#63). With the JavaScript client, a handler that adds components keeps the page: the Ajax answer
     /// updates them with the messages and the input the fields were sent, as the form in an open dialog, its fields
@@ -644,6 +659,15 @@ impl<S, C> Form<S, C> {
     /// ```
     pub fn on_error(mut self, handler: impl Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static) -> Self {
         self.on_error = Some(Box::new(handler));
+        self
+    }
+
+    /// [`on_error`](Self::on_error) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    pub fn on_error_async(
+        mut self,
+        handler: impl for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    ) -> Self {
+        self.on_error = Some(Box::new(Awaited(handler)));
         self
     }
 
@@ -684,6 +708,15 @@ impl<S, C> Form<S, C> {
     /// tells whoever types what exists, as it would at a submit, only faster.
     pub fn validating(mut self, handler: impl Fn(&mut S, &mut EventContext<'_>) + Send + Sync + 'static) -> Self {
         self.validating = Some(Box::new(handler));
+        self
+    }
+
+    /// [`validating`](Self::validating) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    pub fn validating_async(
+        mut self,
+        handler: impl for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync + 'static,
+    ) -> Self {
+        self.validating = Some(Box::new(Awaited(handler)));
         self
     }
 
@@ -806,15 +839,17 @@ impl<S, C: Children<S>> FormHandler<S> for Form<S, C> {
             .collect()
     }
 
-    fn submit(&self, state: &mut S, cx: &mut EventContext<'_>) {
-        if let Some(handler) = &self.on_submit {
-            handler(state, cx);
+    fn submit<'a>(&'a self, state: &'a mut S, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
+        match &self.on_submit {
+            Some(handler) => handler.handle(state, cx),
+            None => Box::pin(ready(())),
         }
     }
 
-    fn refuse(&self, state: &mut S, cx: &mut EventContext<'_>) {
-        if let Some(handler) = &self.on_error {
-            handler(state, cx);
+    fn refuse<'a>(&'a self, state: &'a mut S, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
+        match &self.on_error {
+            Some(handler) => handler.handle(state, cx),
+            None => Box::pin(ready(())),
         }
     }
 
@@ -830,9 +865,10 @@ impl<S, C: Children<S>> FormHandler<S> for Form<S, C> {
         self.validating.is_some()
     }
 
-    fn validated(&self, state: &mut S, cx: &mut EventContext<'_>) {
-        if let Some(handler) = &self.validating {
-            handler(state, cx);
+    fn validated<'a>(&'a self, state: &'a mut S, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
+        match &self.validating {
+            Some(handler) => handler.handle(state, cx),
+            None => Box::pin(ready(())),
         }
     }
 }
@@ -868,10 +904,27 @@ impl<F> Button<F> {
     }
 }
 
+impl<F> Button<Awaited<F>> {
+    /// [`new`](Button::new) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    pub fn new_async<S>(handler: F) -> Self
+    where
+        F: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync,
+    {
+        Self {
+            handler: Awaited(handler),
+            refused: NoRefusal,
+            validates: true,
+            whole_page: false,
+            form: None,
+            children: (),
+        }
+    }
+}
+
 /// What a button does when its form refuses the input: see [`Button::on_error`].
 pub trait OnRefusal<S>: Send + Sync {
     /// Runs when the form the button submitted refused the input.
-    fn refused(&self, state: &mut S, cx: &mut EventContext<'_>);
+    fn refused<'a>(&'a self, state: &'a mut S, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()>;
 }
 
 /// The [`OnRefusal`] of a button without [`Button::on_error`]: nothing.
@@ -879,7 +932,9 @@ pub trait OnRefusal<S>: Send + Sync {
 pub struct NoRefusal;
 
 impl<S> OnRefusal<S> for NoRefusal {
-    fn refused(&self, _state: &mut S, _cx: &mut EventContext<'_>) {}
+    fn refused<'a>(&'a self, _state: &'a mut S, _cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
+        Box::pin(ready(()))
+    }
 }
 
 /// The [`OnRefusal`] of a button with [`Button::on_error`]: its handler.
@@ -888,10 +943,10 @@ pub struct Refusal<H>(H);
 
 impl<S, H> OnRefusal<S> for Refusal<H>
 where
-    H: Fn(&mut S, &mut EventContext<'_>) + Send + Sync,
+    H: EventHandler<S>,
 {
-    fn refused(&self, state: &mut S, cx: &mut EventContext<'_>) {
-        (self.0)(state, cx);
+    fn refused<'a>(&'a self, state: &'a mut S, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
+        self.0.handle(state, cx)
     }
 }
 
@@ -918,6 +973,21 @@ impl<F, C, E> Button<F, C, E> {
         Button {
             handler: self.handler,
             refused: Refusal(handler),
+            validates: self.validates,
+            whole_page: self.whole_page,
+            form: self.form,
+            children: self.children,
+        }
+    }
+
+    /// [`on_error`](Self::on_error) with a handler that gives a future (#1150): see [`handler`](crate::handler).
+    pub fn on_error_async<S, H>(self, handler: H) -> Button<F, C, Refusal<Awaited<H>>>
+    where
+        H: for<'a> Fn(&'a mut S, &'a mut EventContext<'_>) -> BoxFuture<'a, ()> + Send + Sync,
+    {
+        Button {
+            handler: self.handler,
+            refused: Refusal(Awaited(handler)),
             validates: self.validates,
             whole_page: self.whole_page,
             form: self.form,
@@ -978,7 +1048,7 @@ impl<F, C, E> WithChildren for Button<F, C, E> {
 
 impl<S, F, C, E> Component<S> for Button<F, C, E>
 where
-    F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync,
+    F: EventHandler<S>,
     E: OnRefusal<S>,
     C: Children<S>,
 {
@@ -1028,7 +1098,7 @@ where
 
 impl<S, F, C, E> Submitter<S> for Button<F, C, E>
 where
-    F: Fn(&mut S, &mut EventContext<'_>) + Send + Sync,
+    F: EventHandler<S>,
     E: OnRefusal<S>,
     C: Children<S>,
 {
@@ -1040,12 +1110,12 @@ where
         self.form.clone()
     }
 
-    fn submit(&self, state: &mut S, cx: &mut EventContext<'_>) {
-        (self.handler)(state, cx);
+    fn submit<'a>(&'a self, state: &'a mut S, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
+        self.handler.handle(state, cx)
     }
 
-    fn refuse(&self, state: &mut S, cx: &mut EventContext<'_>) {
-        self.refused.refused(state, cx);
+    fn refuse<'a>(&'a self, state: &'a mut S, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
+        self.refused.refused(state, cx)
     }
 }
 

@@ -470,20 +470,24 @@ impl<S: Send, P: Clone + Send + Sync + 'static> Submitter<S> for SubmitterInside
         self.0.form()
     }
 
-    fn submit(&self, state: &mut S, cx: &mut EventContext<'_>) {
-        let mut parts = P::clone(&self.1.parts);
-        self.0.submit(&mut parts, cx);
-        if !cx.is_rejected() {
-            let _ = self.1.panel.join(parts, state);
-        }
+    fn submit<'a>(&'a self, state: &'a mut S, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let mut parts = P::clone(&self.1.parts);
+            self.0.submit(&mut parts, cx).await;
+            if !cx.is_rejected() {
+                let _ = self.1.panel.join(parts, state);
+            }
+        })
     }
 
-    fn refuse(&self, state: &mut S, cx: &mut EventContext<'_>) {
-        let mut parts = P::clone(&self.1.parts);
-        self.0.refuse(&mut parts, cx);
-        if !cx.is_rejected() {
-            let _ = self.1.panel.join(parts, state);
-        }
+    fn refuse<'a>(&'a self, state: &'a mut S, cx: &'a mut EventContext<'_>) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let mut parts = P::clone(&self.1.parts);
+            self.0.refuse(&mut parts, cx).await;
+            if !cx.is_rejected() {
+                let _ = self.1.panel.join(parts, state);
+            }
+        })
     }
 }
 
