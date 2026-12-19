@@ -1,11 +1,12 @@
 //! What a field reads of the values the components around it give (#347): `PageContext::given` in `Field::update` and
 //! in `Validator::validate_in` reads the nearest one of a type, as the event came, on a submit, on a check as the user
-//! types and in an Ajax update of the field alone.
+//! types and in an Ajax update of the field alone. A form's own validators read them too, and a field's `Converter`,
+//! which shows the value as it reads it (#1085).
 
-use bails::form::{Field, FieldPanel, FormPart, Range, ValidationError, Validator};
+use bails::form::{Converter, Field, FieldPanel, FormPart, Range, ValidationError, Validator};
 use bails::{
-    App, BoxFuture, Child, Component, ComponentExt, Container, FeedbackPanel, Form, Given, Label, Markup, Mode, Page,
-    PageContext, RenderContext, Result, TextField, WithChildren, lens, template,
+    App, BoxFuture, Child, Component, ComponentExt, Container, DataPage, FeedbackPanel, Form, Given, InState, Label,
+    Loaded, Markup, Mode, Page, PageContext, RenderContext, Result, TextArea, TextField, WithChildren, lens, template,
 };
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
@@ -266,4 +267,186 @@ async fn an_ajax_update_of_a_field_alone_reads_what_is_given_around_it_and_nothi
 
     tester.fire_with("outside", "change", &[("outside", "3")]).await;
     tester.assert_text("log", "cm 30 5 0 0 0 3");
+}
+
+#[template("templates/given_board.html")]
+struct BoardView;
+
+/// Lengths in millimetres.
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct Board {
+    width: u32,
+    note: u32,
+    height: u32,
+}
+
+/// Reads and shows a length in the [`Unit`] given around its field.
+struct InUnit;
+
+impl Converter<u32> for InUnit {
+    fn read(&self, input: &str, cx: &PageContext<'_>) -> std::result::Result<u32, ValidationError> {
+        let typed: u32 = input
+            .parse()
+            .map_err(|_| ValidationError::new("not-an-integer").with("example", "12"))?;
+        Ok(typed * cx.given::<Unit>().map_or(1, |unit| unit.0))
+    }
+
+    fn write(&self, value: &u32, cx: &RenderContext<'_>) -> String {
+        (value / cx.given::<Unit>().map_or(1, |unit| unit.0)).to_string()
+    }
+
+    fn empty(&self) -> Option<u32> {
+        Some(0)
+    }
+}
+
+/// The length at `.0`, of the field `.1`, is at most the [`Limit`] given around the form.
+struct FormWithinLimit(fn(&Board) -> u32, &'static str);
+
+impl Validator<Board> for FormWithinLimit {
+    fn validate(&self, _board: &Board) -> std::result::Result<(), ValidationError> {
+        Err(ValidationError::new("too-large").with("max", "nothing given"))
+    }
+
+    fn validate_in(&self, board: &Board, cx: &PageContext<'_>) -> std::result::Result<(), ValidationError> {
+        let max = cx.given::<Limit>().map_or(0, |limit| limit.0);
+        Range::max(max)
+            .validate(&(self.0)(board))
+            .map_err(|error| error.at(self.1))
+    }
+}
+
+fn board_view() -> impl Component<Board> {
+    use board_view::around;
+    use board_view::around::form;
+
+    BoardView {
+        around: Giving {
+            give: |_: &Board, given| {
+                given.give(Unit(10));
+                given.give(Limit(50));
+            },
+            inner: Container::new(board_view::Around {
+                form: Form::new(around::Form {
+                    width: TextField::new(lens!(Board => width)).converter(InUnit),
+                    note: TextArea::new(lens!(Board => note)).converter(InUnit),
+                    near: Giving {
+                        give: |_: &Board, given| {
+                            given.give(Unit(1000));
+                            given.give(Limit(2000));
+                        },
+                        inner: Container::new(form::Near {
+                            inner: Form::new(form::near::Inner {
+                                height: TextField::new(lens!(Board => height)).converter(InUnit),
+                            })
+                            .validator(FormWithinLimit(|board| board.height, "height")),
+                        }),
+                    },
+                    feedback: FeedbackPanel::new(),
+                })
+                .validator(FormWithinLimit(|board| board.width, "width"))
+                .validating(|_: &mut Board, cx| cx.add("around:form"))
+                .on_submit(|_: &mut Board, cx| {
+                    cx.add("around:form");
+                    cx.add("log");
+                }),
+            }),
+        },
+        log: Label::new(|board: &Board| format!("{} {} {}", board.width, board.note, board.height)).with_markup_id(),
+    }
+}
+
+struct BoardPage;
+
+impl Page for BoardPage {
+    type Params = ();
+    type State = Board;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Board> {
+        Ok(Board {
+            width: 20,
+            note: 30,
+            height: 1000,
+        })
+    }
+
+    fn build(_board: &Board) -> Box<dyn Component<Board>> {
+        Box::new(board_view())
+    }
+}
+
+/// The same forms, written for the state, in the tree of a page with data.
+struct LoadedBoardPage;
+
+impl DataPage for LoadedBoardPage {
+    type Params = ();
+    type State = Board;
+    type Data = ();
+
+    async fn init(_params: (), cx: &PageContext<'_>) -> Result<Board> {
+        <BoardPage as Page>::init((), cx).await
+    }
+
+    async fn load(_board: &Board, _cx: &PageContext<'_>) -> Result<()> {
+        Ok(())
+    }
+
+    fn build(_page: &Loaded<Board, ()>) -> Box<dyn Component<Loaded<Board, ()>>> {
+        Box::new(InState(board_view()))
+    }
+}
+
+async fn boards() -> [Tester; 2] {
+    let app = || App::builder().mode(Mode::Development);
+    let mut plain = Tester::new(app().mount::<BoardPage>("/board").build());
+    plain.start::<BoardPage>(()).await;
+    let mut loaded = Tester::new(app().mount::<LoadedBoardPage>("/board").build());
+    loaded.start::<LoadedBoardPage>(()).await;
+    [plain, loaded]
+}
+
+#[tokio::test]
+async fn a_converter_shows_a_value_in_the_unit_given_around_its_field_and_reads_it_back() {
+    for mut tester in boards().await {
+        for _ in 0..2 {
+            tester
+                .assert_value("around:form:width", "2")
+                .assert_value("around:form:note", "3")
+                .assert_value("around:form:near:inner:height", "1")
+                .assert_text("log", "20 30 1000");
+            // The fields as they show, sent back.
+            tester.form("around:form").submit().await;
+        }
+
+        // Rendered alone by Ajax, the form shows what it took in the same unit.
+        let form = tester.form("around:form").fill("width", "5").fill("note", "");
+        form.fill("near:inner:height", "2").submit().await;
+        tester
+            .assert_updated("around:form")
+            .assert_value("around:form:width", "5")
+            .assert_value("around:form:note", "0")
+            .assert_value("around:form:near:inner:height", "2")
+            .assert_text("log", "50 0 2000");
+    }
+}
+
+#[tokio::test]
+async fn a_form_s_validator_reads_what_is_given_around_its_form_on_a_submit_and_as_the_user_types() {
+    for mut tester in boards().await {
+        for typing in [true, false] {
+            let form = tester.form("around:form").fill("width", "6");
+            let form = form.fill("near:inner:height", "3");
+            if typing {
+                form.validate().await;
+            } else {
+                form.submit().await;
+            }
+            // Each form against the limit nearest to it.
+            tester.assert_feedback(
+                "around:form:feedback",
+                &["height must be at most 2000.", "width must be at most 50."],
+            );
+            tester.assert_text("log", "20 30 1000");
+        }
+    }
 }

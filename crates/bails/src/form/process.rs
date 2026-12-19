@@ -291,8 +291,8 @@ async fn process<S: Send + Sync>(
             continue;
         }
         let mut errors = Vec::new();
-        forms.run(index, state, cx, &mut |handler, state, _| {
-            errors = handler.validate(state)
+        forms.run(index, state, cx, &mut |handler, state, cx| {
+            errors = handler.validate(state, &cx.page_context().with_given(cx.gifts()));
         })?;
         let within = &forms.all[index];
         let named = |relative: &str| -> Result<(ComponentPath, Scope)> {
@@ -456,7 +456,7 @@ impl<S: Send> Reader<'_, S> {
 struct NoForm;
 
 impl<S> FormHandler<S> for NoForm {
-    fn validate(&self, _state: &S) -> Vec<ValidationError> {
+    fn validate(&self, _state: &S, _cx: &PageContext<'_>) -> Vec<ValidationError> {
         Vec::new()
     }
 

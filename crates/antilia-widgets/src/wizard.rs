@@ -119,7 +119,7 @@ use std::collections::BTreeMap;
 use bails::form::{FeedbackPanel, FormHandler, FormPart, Submitter, ValidationError, Validator};
 use bails::{
     Announcement, Args, BoxFuture, Child, Children, Component, ComponentPath, Error, ErrorKind, Event, EventContext,
-    Form, Head, Lens, Link, Markup, Model, RenderContext, Result, Template, WithChildren,
+    Form, Head, Lens, Link, Markup, Model, PageContext, RenderContext, Result, Template, WithChildren,
 };
 use serde::{Deserialize, Serialize};
 
@@ -563,12 +563,12 @@ impl<S, C: Children<S>> Wizard<S, C> {
     }
 
     /// The errors of the validators of `steps`, their paths from the form.
-    fn validate(&self, steps: &[&str], state: &S) -> Vec<ValidationError> {
+    fn validate(&self, steps: &[&str], state: &S, cx: &PageContext<'_>) -> Vec<ValidationError> {
         self.validators
             .iter()
             .filter(|(step, _)| steps.contains(&step.as_ref()))
             .filter_map(|(step, validator)| {
-                let error = validator.validate(state).err()?;
+                let error = validator.validate_in(state, cx).err()?;
                 Some(error.within(&format!("{BODY}{}{step}", ComponentPath::SEPARATOR)))
             })
             .collect()
@@ -847,7 +847,7 @@ impl<S: Send + Sync, C: Children<S>> Component<S> for WizardForm<'_, S, C> {
 
 impl<S, C: Children<S>> FormHandler<S> for WizardForm<'_, S, C> {
     /// The validators of the step shown; on the last step, those of every step shown.
-    fn validate(&self, state: &S) -> Vec<ValidationError> {
+    fn validate(&self, state: &S, cx: &PageContext<'_>) -> Vec<ValidationError> {
         let steps = self.wizard.steps(self.steps, state);
         let Some(current) = self.wizard.current(&steps, state) else {
             return Vec::new();
@@ -857,7 +857,7 @@ impl<S, C: Children<S>> FormHandler<S> for WizardForm<'_, S, C> {
         } else {
             vec![steps[current].key]
         };
-        self.wizard.validate(&checked, state)
+        self.wizard.validate(&checked, state, cx)
     }
 
     fn submit(&self, _state: &mut S, _cx: &mut EventContext<'_>) {}
