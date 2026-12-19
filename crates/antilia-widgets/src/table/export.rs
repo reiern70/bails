@@ -80,8 +80,8 @@ impl ExportFormat {
         }
     }
 
-    /// The icon of the action's link.
-    pub(super) fn icon(self) -> Icon {
+    /// The icon of the action's link, unless the application gives one.
+    fn icon(self) -> Icon {
         match self {
             Self::Csv => DOWNLOAD,
             Self::Xlsx => SHEET,
@@ -256,6 +256,7 @@ pub struct Export<P> {
     provider: P,
     file_name: Option<Cow<'static, str>>,
     label: Option<Cow<'static, str>>,
+    icon: Option<Icon>,
     footer: bool,
     delimiter: char,
     escape: bool,
@@ -279,6 +280,7 @@ impl<P> Export<P> {
             provider,
             file_name: None,
             label: None,
+            icon: None,
             footer: false,
             delimiter: ',',
             escape: true,
@@ -295,6 +297,12 @@ impl<P> Export<P> {
     /// The same export, whose link's label is the page's text `key`.
     pub fn label(mut self, key: impl Into<Cow<'static, str>>) -> Self {
         self.label = Some(key.into());
+        self
+    }
+
+    /// The same export, whose link is drawn as `icon`, beside the actions of the application's own icons.
+    pub fn icon(mut self, icon: Icon) -> Self {
+        self.icon = Some(icon);
         self
     }
 
@@ -376,6 +384,7 @@ pub(super) struct Exporting<R, F> {
     pub(super) format: ExportFormat,
     file_name: Cow<'static, str>,
     label: Cow<'static, str>,
+    pub(super) icon: Icon,
     footer: bool,
     delimiter: char,
     escape: bool,
@@ -390,6 +399,7 @@ impl<P: DataProvider + 'static> From<Export<P>> for Exporting<P::Row, P::Filter>
             format,
             file_name: export.file_name.unwrap_or(Cow::Borrowed(format.file_name())),
             label: export.label.unwrap_or(Cow::Borrowed(format.label())),
+            icon: export.icon.unwrap_or(format.icon()),
             footer: export.footer,
             delimiter: export.delimiter,
             escape: export.escape,

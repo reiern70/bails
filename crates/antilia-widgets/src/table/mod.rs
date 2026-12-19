@@ -3183,7 +3183,7 @@ where
         for export in &self.exports {
             let action = export.format.action();
             let url = enabled.then(|| cx.link_url(&link_event(action, None)));
-            exports.push((export.format, cx.text(export.label())?, url));
+            exports.push((export.format, export.icon, cx.text(export.label())?, url));
         }
         let count = if counted {
             let args = Args::new().with("count", selected);
@@ -3211,7 +3211,7 @@ where
         if let Some((title, apply)) = chooser {
             write_chooser(out, &layout.chooser, &title, &apply, enabled, self.pushed.is_some());
         }
-        for (format, label, url) in &exports {
+        for (format, icon, label, url) in &exports {
             out.markup("<span><a role=\"button\"");
             out.attribute("class", &look.classes(&[Part::TABLE_ACTION, format.part()]));
             out.attribute("data-dt-action", format.action());
@@ -3222,7 +3222,7 @@ where
                 None => out.markup(" aria-disabled=\"true\""),
             }
             out.markup(">");
-            format.icon().write(out);
+            icon.write(out);
             out.markup("</a></span>");
         }
         if let Some((count, clear)) = count {

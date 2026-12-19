@@ -4,6 +4,7 @@
 use std::io::Read;
 use std::sync::LazyLock;
 
+use antilia_widgets::Icon;
 use antilia_widgets::WidgetTextsExt;
 use antilia_widgets::fields;
 use antilia_widgets::table::{
@@ -127,6 +128,7 @@ impl<const MOST: u64> DataPage for ExportedPage<MOST> {
             .export(
                 Export::csv(PEOPLE.clone())
                     .file_name("people.csv")
+                    .icon(Icon::font("fa-solid fa-download"))
                     .with_footer()
                     .most(MOST),
             )
@@ -168,6 +170,18 @@ fn tester() -> Tester {
 
 fn select<'a>(html: &'a Html, selector: &str) -> Vec<scraper::ElementRef<'a>> {
     html.select(&Selector::parse(selector).expect("a selector")).collect()
+}
+
+#[tokio::test]
+async fn an_export_is_drawn_as_the_icon_given_or_as_its_formats() {
+    let mut tester = tester();
+    tester.start::<AllPage>(()).await;
+    let page = Html::parse_document(tester.html());
+    let drawn = |format: &str, what: &str| {
+        select(&page, &format!("a[data-dt-action=\"_antilia-export-{format}\"] {what}")).len()
+    };
+    assert_eq!((drawn("csv", ".fa-solid.fa-download"), drawn("csv", "svg")), (1, 0));
+    assert_eq!((drawn("xlsx", ".fa-solid"), drawn("xlsx", "svg")), (0, 1));
 }
 
 async fn act(tester: &mut Tester, fields: &[(&str, &str)]) {
