@@ -1,0 +1,148 @@
+# Crudifier
+
+Crudifier reads a PostgreSQL database and writes an admin application for it: a web application in which the people you
+let in list, search, filter, create, edit and delete the rows of every table.
+
+It is a generator, not a service. You run it once on your database and get a Cargo project in plain Rust and HTML, on
+[Bails](../../README.md) and its widgets. The project is yours to read, change and deploy; nothing of it runs anywhere
+else, and your database is never changed by the generator.
+
+![The films of the Pagila database, narrowed down to those rated PG](../../docs/images/crudifier/list.png)
+
+## Try it on two sample databases
+
+The demo runs two applications as Crudifier wrote them, with their databases:
+
+- **Pagila**, a film rental: films, actors, customers, rentals and payments, some 20 tables.
+- **AdventureWorks**, a bicycle maker: people, production, purchasing and sales, some 70 tables in five schemas.
+
+You need [Docker](https://docs.docker.com/get-docker/) with Compose 2.17 or later, Git, and some 15 GB of free disk for
+the build. You do not need Rust or PostgreSQL: everything is built and runs in containers.
+
+```sh
+git clone https://github.com/reiern70/bails
+cd bails
+```
+
+Then start Pagila alone, or both:
+
+| Command | Starts | Memory Docker needs to build it | The first time |
+|---|---|---|---|
+| `deploy/admin/demo.sh pagila` | Pagila | 6 GB | some 10 minutes |
+| `deploy/admin/demo.sh` | Pagila and AdventureWorks | 16 GB | some 20 minutes |
+
+The first time, the script downloads the databases, generates the applications and compiles them; after that they start
+in seconds, and take some 100 MB of memory together. Docker Desktop's memory is under *Settings, Resources*. If the
+build ends with `signal: 9` or `Killed`, it had too little: give it more, or start Pagila alone.
+
+The applications are then at:
+
+| Application | Address |
+|---|---|
+| Pagila | <http://localhost:3101> |
+| AdventureWorks | <http://localhost:3102> |
+
+Sign in as `demo`, with the password `demo`. Change what you like: only your own machine reaches the applications, and
+the data can be put back.
+
+```sh
+deploy/admin/demo.sh reset    # puts the data back as it was loaded
+deploy/admin/demo.sh stop     # stops the demo, keeping the data
+deploy/admin/demo.sh          # starts it again
+deploy/admin/demo.sh remove   # removes it, with its data and its images
+```
+
+Docker keeps what it built for the next time; `docker builder prune` frees that disk, of your other builds too.
+
+If a port is taken, choose others: `PAGILA_PORT=8101 ADVENTUREWORKS_PORT=8102 deploy/admin/demo.sh`.
+
+On Windows, run the script in WSL or Git Bash, or call Compose itself:
+`docker compose -f deploy/admin/compose.yaml up --build pagila`.
+
+## What the applications do
+
+![The products of AdventureWorks](../../docs/images/crudifier/adventureworks.png)
+
+**Lists.** Every table and view has a page with its rows, a page at a time, searched and sorted. On the left, the values
+of a column with the number of rows each has, to tick, and filters by the column's type: a text, a range of numbers or
+of dates.
+
+**Forms.** A row is created and edited in a dialog, whose fields follow the columns: a list for an enum, a search for a
+foreign key, a date picker for a date. The constraints of the database are checked, and what it refuses is said at the
+field.
+
+![Editing a film in a dialog](../../docs/images/crudifier/edit.png)
+
+**Relations.** A foreign key is a link to the row it points to, and from a row you reach the rows that point to it, as
+the rentals of one customer.
+
+![The rentals of one customer](../../docs/images/crudifier/related-rows.png)
+
+**Roles.** People sign in, and a role says what they may read, create, edit and delete, table by table.
+
+**The audit log.** Every change is kept: who made it, when, and the values before and after.
+
+![The audit log, with the values before and after a change](../../docs/images/crudifier/audit-log.png)
+
+The pages come in English, German, Spanish and French, and in several styles, light and dark. Views, and tables without
+a primary key, are read-only.
+
+## Use it on your own database
+
+You need Rust 1.88 or later and a PostgreSQL database. Crudifier is not on crates.io yet, so install it from this
+repository:
+
+```sh
+cargo install --locked --git https://github.com/reiern70/bails bails-crudifier
+```
+
+Write the application of a database:
+
+```sh
+cargo bails admin --from postgres://user:password@localhost:5432/shop --out shop-admin
+```
+
+It lists what it left out or made read-only, such as a column of a type that has no field yet.
+
+Run it, with a user `ana`, whose role is `admin`:
+
+```sh
+cd shop-admin
+export DATABASE_URL=postgres://user:password@localhost:5432/shop
+export BAILS_ADMIN_USERS=ana:admin:a-password
+cargo run
+```
+
+Then open <http://localhost:3000>. The application creates one table of its own in the database, `bails_audit`, the
+audit log.
+
+PostgreSQL is the only database it reads today; SQLite
+([#1252](https://github.com/reiern70/bails/issues/1252)) and MySQL
+([#1253](https://github.com/reiern70/bails/issues/1253)) are planned.
+
+| Setting | What it is |
+|---|---|
+| `DATABASE_URL` | The database |
+| `BAILS_ADMIN_USERS` | Who may sign in: `name:role:password`, several separated by commas |
+| `BAILS_ADDR` | The address it listens on, `127.0.0.1:3000` unless set |
+| `BAILS_MODE` | `production` on a server, behind a proxy that serves HTTPS |
+| `admin.toml` | The roles, `admin` and `reader` at first, and their rights on each table |
+
+Some options of `cargo bails admin`; `cargo bails admin --help` lists them all:
+
+| Option | What it does |
+|---|---|
+| `--schema sales` | Reads this schema alone; give it once per schema |
+| `--theme dark` | The style of the pages until a user chooses one |
+| `--mcp` | Adds an MCP server, through which AI agents read the tables with the rights of a role |
+| `--check` | Fails when the database is no longer as the application knows it |
+| `--update` | Writes the application anew after the database changed, keeping your own changes to the code |
+
+## The sample databases
+
+[Pagila](https://github.com/devrimgunduz/pagila) is under the PostgreSQL License. AdventureWorks is
+[Microsoft's](https://github.com/microsoft/sql-server-samples), with the schema of
+[AdventureWorks for Postgres](https://github.com/lorint/AdventureWorks-for-Postgres), both under the MIT License. They
+are downloaded when the demo is built and are not part of this repository.
+
+[The repository](https://github.com/reiern70/bails) · Licensed under the Apache License, Version 2.0.
