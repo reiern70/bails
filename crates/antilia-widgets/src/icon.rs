@@ -1,6 +1,8 @@
 use bails::html::HtmlWriter;
+use bails::{Component, Markup, RenderContext, Result};
 
-/// An icon: inline SVG markup, or the classes of a font's icon.
+/// An icon: inline SVG markup, or the classes of a font's icon. As a component of its own it shows in its template's
+/// element: `<span bails:id="icon"></span>`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Icon(Kind);
 
@@ -30,5 +32,22 @@ impl Icon {
                 out.markup(r#" aria-hidden="true"></i>"#);
             }
         }
+    }
+}
+
+impl<S: Send + Sync> Component<S> for Icon {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
+    fn render(&self, markup: &Markup, _state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        cx.open_tag(markup);
+        self.write(cx.out());
+        cx.close_tag(markup);
+        Ok(())
     }
 }
