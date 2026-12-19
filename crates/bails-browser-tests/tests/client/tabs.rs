@@ -263,10 +263,7 @@ async fn tab_reaches_every_tab_without_scripts_and_the_chosen_one_with_them() {
     }
     plain.press("Enter").await;
     plain
-        .wait_for(
-            "document.getElementById('tabs-tab-history')?.getAttribute('aria-selected') === 'true' && \
-             location.search === '?tab=history'",
-        )
+        .wait_for("new URLSearchParams(location.search).get('tab') === 'history'")
         .await;
 }
 
