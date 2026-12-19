@@ -178,12 +178,7 @@ impl KeptArticle {
         Self {
             text: text.to_owned(),
             saved: text.to_owned(),
-            // the first position of the text, where the browser puts the cursor
-            state: RichTextState {
-                anchor: 1,
-                head: 1,
-                ..RichTextState::default()
-            },
+            state: RichTextState::default(),
         }
     }
 }
@@ -585,7 +580,8 @@ impl RichTextDemo {
     fn known(&self) -> String {
         let state = &self.state;
         let selection = if state.is_cursor() {
-            text_with("rich-text-cursor-at", &Args::new().with("position", state.head))
+            // until the browser tells, the first position of the text
+            text_with("rich-text-cursor-at", &Args::new().with("position", state.head.max(1)))
         } else {
             text_with(
                 "rich-text-selected",
