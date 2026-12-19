@@ -459,6 +459,13 @@ async fn the_server_adds_inserts_renames_and_closes_tabs_and_what_was_typed_stay
     tab.click(&format!("{} > [role=\"tab\"]", head(drafts, "letter"))).await;
     tab.wait_for(&shown(drafts, "letter", "Letter")).await;
 
+    // The notes typed in above are not saved yet: the page asks until they are.
+    assert!(tab.eval::<bool>(ASKS_BEFORE_LEAVING).await);
+    tab.click(&format!("{} > [role=\"tab\"]", head(documents, "notes")))
+        .await;
+    tab.click(&by_path(&format!("{documents}:notes:form:save"))).await;
+    tab.wait_for("byPath('cases:documents_case:status').textContent === 'Saved notes.txt.'")
+        .await;
     assert!(!tab.eval::<bool>(ASKS_BEFORE_LEAVING).await);
     tab.type_into(&by_path(&format!("{drafts}:letter:form:text")), " Bring the plans.")
         .await;
@@ -4169,11 +4176,7 @@ async fn the_breadcrumbs_show_their_hidden_crumbs_go_back_by_ajax_and_lead_to_th
 
     tab.click("[bails\\:path='cases'] .antilia-tab[data-tab='settings_case'] > [role=tab]")
         .await;
-    tab.run(
-        "(() => { const separator = byPath('cases:settings_case:form:separator'); separator.value = 'arrow'; \
-         separator.dispatchEvent(new Event('change', { bubbles: true })); })()",
-    )
-    .await;
+    choose_in(&tab, "bails-cases:settings_case:form:separator", "Arrow →").await;
     tab.wait_for("byPath('cases:settings_case:preview:settings_trail').classList.contains('antilia-breadcrumb-arrow')")
         .await;
     assert!(
@@ -4185,6 +4188,8 @@ async fn the_breadcrumbs_show_their_hidden_crumbs_go_back_by_ajax_and_lead_to_th
         .starts_with("\"→\"")
     );
 
+    tab.click("[bails\\:path='cases'] .antilia-tab[data-tab='site_case'] > [role=tab]")
+        .await;
     tab.click(".breadcrumbs-demo__places a[href='/breadcrumbs?path=products']")
         .await;
     tab.wait_for(
