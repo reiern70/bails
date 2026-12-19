@@ -1127,7 +1127,7 @@ async fn the_answers_bring_the_variants_the_text_typed_the_clock_and_the_cart_al
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
-async fn the_json_grid_copies_a_phone_sorts_and_adds_a_user_in_its_floating_panel() {
+async fn the_json_grid_copies_a_phone_sorts_and_adds_a_user_in_its_dialog() {
     let (_server, browser, tab) = page("/dynamic-data-table").await;
     tab.run(
         "Object.defineProperty(navigator.clipboard, 'writeText', \
@@ -1143,25 +1143,17 @@ async fn the_json_grid_copies_a_phone_sorts_and_adds_a_user_in_its_floating_pane
     tab.wait_for("[...document.querySelectorAll('td b')].some((name) => name.textContent === 'Alvarez')")
         .await;
 
-    // Over the table, the veil covers the CRUD panel only.
-    choose_in(&tab, "grid-option-overlay", "over the table").await;
-    tab.wait_for("byPath('users:edit') != null").await;
+    // A dialog, which asks before it closes over a change.
     tab.click("[data-dt-action='antilia-crud-new']").await;
-    tab.wait_for(&floating("users:edit")).await;
-    let veiled = tab
-        .eval::<bool>(
-            "(() => { const veil = byPath('users:edit').getBoundingClientRect(); \
-             const grid = byPath('users').getBoundingClientRect(); \
-             return veil.top === grid.top && veil.height === grid.height; })()",
-        )
+    tab.wait_for("byPath('users:edit:form:fields:first_name') != null")
         .await;
-    assert!(veiled);
-    tab.press("Escape").await;
-    tab.wait_for(&format!("!({})", floating("users:edit"))).await;
-    choose_in(&tab, "grid-option-overlay", "over the page").await;
-    tab.click("[data-dt-action='antilia-crud-new']").await;
-    tab.wait_for(&floating("users:edit")).await;
     tab.type_into(&by_path("users:edit:form:fields:first_name"), "Wilma")
+        .await;
+    tab.press("Escape").await;
+    tab.wait_for("document.body.innerText.includes('Discard the changes?')")
+        .await;
+    tab.press("Escape").await;
+    tab.wait_for("!document.body.innerText.includes('Discard the changes?')")
         .await;
     tab.type_into(&by_path("users:edit:form:fields:last_name"), "Browsergrid")
         .await;
@@ -1172,7 +1164,8 @@ async fn the_json_grid_copies_a_phone_sorts_and_adds_a_user_in_its_floating_pane
     tab.click(&by_path("users:edit:form:save")).await;
     tab.wait_for("document.body.textContent.includes('Wilma Browsergrid')")
         .await;
-    tab.wait_for(&format!("!({})", floating("users:edit"))).await;
+    tab.wait_for("byPath('users:edit:form:fields:first_name') == null")
+        .await;
     assert!(browser.take_violations().is_empty());
 }
 
@@ -1180,7 +1173,7 @@ async fn the_json_grid_copies_a_phone_sorts_and_adds_a_user_in_its_floating_pane
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_json_grid_draws_its_actions_with_font_awesome_and_fills_its_rows_from_json() {
     let (_server, browser, tab) = page("/dynamic-data-table").await;
-    choose_in(&tab, "grid-option-icons", "Font Awesome").await;
+    choose_in(&tab, "grid-option-icons", "Icon::font").await;
     tab.wait_for("document.querySelector('#bails-users a.antilia-crud-edit i.fa-pen') !== null")
         .await;
     tab.wait_for(
@@ -1188,9 +1181,9 @@ async fn the_json_grid_draws_its_actions_with_font_awesome_and_fills_its_rows_fr
     )
     .await;
 
-    choose_in(&tab, "grid-option-rows", "the table").await;
+    choose_in(&tab, "grid-option-rows", "a mounted resource").await;
     tab.wait_for(&format!(
-        "document.querySelector('#bails-users [data-dt-rows]') !== null && {IDLE}"
+        "document.querySelector('#bails-users [data-dt-rows^=\"/api/users\"]') !== null && {IDLE}"
     ))
     .await;
     let keys = "[...document.querySelectorAll('#bails-users tbody tr[data-key]')].map((row) => row.dataset.key)";
@@ -1210,7 +1203,8 @@ async fn the_json_grid_draws_its_actions_with_font_awesome_and_fills_its_rows_fr
     .await;
 
     tab.click("#bails-users tbody tr[data-key] a.antilia-crud-edit").await;
-    tab.wait_for(&floating("users:edit")).await;
+    tab.wait_for("byPath('users:edit:form:fields:first_name') != null")
+        .await;
     assert!(browser.take_violations().is_empty());
 }
 
@@ -1397,7 +1391,7 @@ async fn downloaded(tab: &Tab, path: &str) {
 async fn a_rows_action_of_either_grid_downloads_its_user_as_a_jcard() {
     for (path, button) in [
         ("/dynamic-data-table", "a.grid-jcard"),
-        ("/bean-dynamic-data-table", "[bails\\:path$=':actions:jcard']"),
+        ("/bean-dynamic-data-table", "a.grid-jcard"),
     ] {
         let (_server, browser, tab) = page(path).await;
         let folder = browser.allow_downloads().await;
@@ -1419,7 +1413,11 @@ async fn a_rows_action_of_either_grid_downloads_its_user_as_a_jcard() {
         );
         // The columns are fitted to their content a moment after the page is ready.
         tab.wait_for(&format!("{actions} === '{}'", [each; 3].join(" "))).await;
-        rows_pushed(&tab).await;
+        if path == "/dynamic-data-table" {
+            rows_pushed(&tab).await;
+        } else {
+            tab.run(CALLS).await;
+        }
         tab.run("window.topics = []").await;
         tab.click(&format!("tr[data-key=\"{key}\"] {button}")).await;
         downloaded(&tab, path).await;
@@ -1447,66 +1445,47 @@ async fn a_rows_action_of_either_grid_downloads_its_user_as_a_jcard() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
-async fn a_row_of_either_grid_pushed_while_its_action_is_pressed_keeps_the_click() {
-    for (path, json, button) in [
-        ("/dynamic-data-table", false, "a.grid-jcard"),
-        ("/dynamic-data-table", true, "a.grid-jcard"),
-        ("/bean-dynamic-data-table", false, "[bails\\:path$=':actions:jcard']"),
-    ] {
-        let app = showcase::app(Mode::Development);
-        let server = Server::start(Router::new().bails(app.clone())).await;
-        let browser = Browser::launch().await;
-        let tab = browser.open(&server.url(path)).await;
-        started(&tab).await;
-        if json {
-            choose_in(&tab, "grid-option-rows", "the table").await;
-            tab.wait_for(&format!(
-                "document.querySelector('#bails-users [data-dt-rows]') !== null && {IDLE}"
-            ))
-            .await;
-        }
-        let folder = browser.allow_downloads().await;
-        rows_pushed(&tab).await;
-        let key: String = tab
-            .eval("document.querySelectorAll('tr[data-key]')[1].dataset.key")
-            .await;
-        let bar = format!("document.querySelector('tr[data-key=\"{key}\"] progress')");
-        let action = format!("tr[data-key=\"{key}\"] {button}");
-
-        // A value no user has, which the row written again by the push no longer shows.
-        tab.mouse_down(&action).await;
-        let left = format!("document.querySelector({action:?}).getBoundingClientRect().left");
-        tab.run(&format!(
-            "window.topics = []; window.left = {left}; {bar}.setAttribute('value', '0.5')"
-        ))
+async fn a_row_of_the_json_grid_pushed_while_its_action_is_pressed_keeps_the_click() {
+    let (path, button) = ("/dynamic-data-table", "a.grid-jcard");
+    let app = showcase::app(Mode::Development);
+    let server = Server::start(Router::new().bails(app.clone())).await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url(path)).await;
+    started(&tab).await;
+    let folder = browser.allow_downloads().await;
+    rows_pushed(&tab).await;
+    let key: String = tab
+        .eval("document.querySelectorAll('tr[data-key]')[1].dataset.key")
         .await;
-        app.pusher().send(
-            Audience::topic(showcase::progress::TOPIC),
-            RowsPush::changed([key.as_str()]).fire(showcase::progress::TOPIC),
-        );
-        // The columns of the bean grid move for a moment at each push (#991).
-        tab.wait_for(&format!(
-            "{bar}.getAttribute('value') !== '0.5' && {left} === window.left"
-        ))
-        .await;
-        tab.mouse_up(&action).await;
+    let bar = format!("document.querySelector('tr[data-key=\"{key}\"] progress')");
+    let action = format!("tr[data-key=\"{key}\"] {button}");
 
-        downloaded(&tab, path).await;
-        saved(&folder, &format!("user-{key}.json")).await;
-        assert!(browser.take_violations().is_empty());
-    }
+    // A value no user has, which the row written again by the push no longer shows.
+    tab.mouse_down(&action).await;
+    let left = format!("document.querySelector({action:?}).getBoundingClientRect().left");
+    tab.run(&format!(
+        "window.topics = []; window.left = {left}; {bar}.setAttribute('value', '0.5')"
+    ))
+    .await;
+    app.pusher().send(
+        Audience::topic(showcase::progress::TOPIC),
+        RowsPush::changed([key.as_str()]).fire(showcase::progress::TOPIC),
+    );
+    tab.wait_for(&format!(
+        "{bar}.getAttribute('value') !== '0.5' && {left} === window.left"
+    ))
+    .await;
+    tab.mouse_up(&action).await;
+
+    downloaded(&tab, path).await;
+    saved(&folder, &format!("user-{key}.json")).await;
+    assert!(browser.take_violations().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_json_grid_repaints_in_place_the_rows_the_server_pushes() {
     repaints_pushed_rows("/dynamic-data-table").await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
-async fn the_bean_grid_repaints_in_place_the_rows_the_server_pushes() {
-    repaints_pushed_rows("/bean-dynamic-data-table").await;
 }
 
 async fn repaints_pushed_rows(path: &str) {
@@ -1541,11 +1520,11 @@ async fn repaints_pushed_rows(path: &str) {
 
     let keys = "[...document.querySelectorAll('tr[data-key]')].map((row) => row.dataset.key).join()";
     let shown: String = tab.eval(keys).await;
-    tab.click("a[href*='e=push_rows.click']").await;
+    tab.click(&by_path("push_rows")).await;
     let mut reversed: Vec<&str> = shown.split(',').collect();
     reversed.reverse();
     tab.wait_for(&format!("{keys} === '{}'", reversed.join(","))).await;
-    tab.wait_for("document.body.innerText.includes('Pushed the rows of this page in reverse order.')")
+    tab.wait_for("document.body.innerText.includes('Pushed the rows of this page in reverse order via web sockets.')")
         .await;
     assert!(browser.take_violations().is_empty());
 }
@@ -1585,13 +1564,14 @@ async fn a_pushed_update_leaves_the_open_column_chooser_and_its_ticks() {
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_bean_grid_edits_a_user_from_the_link_of_their_last_name() {
     let (_server, browser, tab) = page("/bean-dynamic-data-table").await;
-    tab.click("[bails\\:path$=':last_name:edit']").await;
-    tab.wait_for(&floating("user_dialog")).await;
-    tab.type_into(&by_path("user_dialog:user_form:city"), " Nord").await;
-    tab.click(&by_path("user_dialog:user_form:save")).await;
+    tab.click("a[data-dt-action='antilia-crud-edit']:not(.ant-data-table-icon-action)")
+        .await;
+    tab.wait_for(&floating("users:edit")).await;
+    tab.type_into(&by_path("users:edit:form:fields:city"), " Nord").await;
+    tab.click(&by_path("users:edit:form:save")).await;
     tab.wait_for(&format!(
         "!({}) && document.body.textContent.includes(' Nord, ')",
-        floating("user_dialog")
+        floating("users:edit")
     ))
     .await;
     assert!(browser.take_violations().is_empty());
@@ -1638,20 +1618,20 @@ async fn the_bean_grid_veils_its_rows_for_a_rows_call_and_itself_for_the_others(
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_bean_grids_floating_panel_shows_over_the_page_or_the_table_takes_the_focus_moves_and_closes_on_escape() {
     let (_server, browser, tab) = page("/bean-dynamic-data-table").await;
-    let window = "[bails\\:path='user_dialog'] > .antilia-floating-overlay-window";
+    let window = "[bails\\:path='users:edit'] > .antilia-floating-overlay-window";
 
     // Over the page by default, fixed to the browser's window; the first field takes the focus; Escape closes it.
-    tab.click("[data-dt-action='new']").await;
-    tab.wait_for(&floating("user_dialog")).await;
+    tab.click("[data-dt-action='antilia-crud-new']").await;
+    tab.wait_for(&floating("users:edit")).await;
     assert_eq!(
-        tab.eval::<String>("getComputedStyle(byPath('user_dialog')).position")
+        tab.eval::<String>("getComputedStyle(byPath('users:edit')).position")
             .await,
         "fixed"
     );
-    tab.wait_for("document.activeElement === byPath('user_dialog:user_form:first_name')")
+    tab.wait_for("document.activeElement === byPath('users:edit:form:fields:first_name')")
         .await;
     tab.press("Escape").await;
-    tab.wait_for(&format!("!({})", floating("user_dialog"))).await;
+    tab.wait_for(&format!("!({})", floating("users:edit"))).await;
 
     // Over the table, the veil covers the grid only; the header moves the window.
     choose_in(&tab, "grid-option-unit", "percent of the parent").await;
@@ -1660,17 +1640,17 @@ async fn the_bean_grids_floating_panel_shows_over_the_page_or_the_table_takes_th
     choose_in(&tab, "grid-option-unit", "pixels").await;
     tab.wait_for("!document.querySelector('.ant-dataview-sized')").await;
     choose_in(&tab, "grid-option-overlay", "over the table").await;
-    tab.click("[data-dt-action='new']").await;
-    tab.wait_for(&floating("user_dialog")).await;
+    tab.click("[data-dt-action='antilia-crud-new']").await;
+    tab.wait_for(&floating("users:edit")).await;
     assert_eq!(
-        tab.eval::<String>("getComputedStyle(byPath('user_dialog')).position")
+        tab.eval::<String>("getComputedStyle(byPath('users:edit')).position")
             .await,
         "absolute"
     );
     let veiled = tab
         .eval::<bool>(
-            "(() => { const veil = byPath('user_dialog').getBoundingClientRect(); \
-             const grid = document.querySelector('.bean-grid-area').getBoundingClientRect(); \
+            "(() => { const veil = byPath('users:edit').getBoundingClientRect(); \
+             const grid = byPath('users').getBoundingClientRect(); \
              return veil.top === grid.top && veil.height === grid.height; })()",
         )
         .await;
@@ -1683,7 +1663,7 @@ async fn the_bean_grids_floating_panel_shows_over_the_page_or_the_table_takes_th
 
     // The close link closes it, and the server follows.
     tab.click(&format!("{window} a.antilia-floating-panel-close")).await;
-    tab.wait_for(&format!("!({})", floating("user_dialog"))).await;
+    tab.wait_for(&format!("!({})", floating("users:edit"))).await;
     assert!(browser.take_violations().is_empty());
 }
 
@@ -1691,7 +1671,7 @@ async fn the_bean_grids_floating_panel_shows_over_the_page_or_the_table_takes_th
 /// rows the page fills from JSON, and the bean grid, whose rows the server renders.
 const TWIN_GRIDS: [(&str, &str, &str); 2] = [
     ("json", "/dynamic-data-table", "bails-users:table"),
-    ("bean", "/bean-dynamic-data-table", "bails-grid:table"),
+    ("bean", "/bean-dynamic-data-table", "bails-users:table"),
 ];
 
 /// What the grid of the page shows, as a script whose value is a string: its rows by number and key, those selected
@@ -1912,7 +1892,7 @@ const GRID_LOOK: &str = r#"(() => {
     const spacing = ['padding-top', 'padding-left'];
     const header = table.querySelector('tr.ant-data-table-headers > th:nth-child(3)');
     const title = header.querySelector('.ant-data-table-sort-title');
-    const buttons = [...table.querySelectorAll('.ant-data-table-rows tr[data-key]:nth-child(2) a.ant-data-table-icon-action')];
+    const buttons = [...table.querySelectorAll('.ant-data-table-rows tr[data-key]:nth-of-type(2) a.ant-data-table-icon-action')];
     const navigation = table.querySelector('.ant-data-table-navigation');
     return [
         `the table: ${Math.round(box(table).width)} px wide, its navigation's parts \
@@ -1925,12 +1905,12 @@ ${[...navigation.children].map((part) => Math.round(box(part).width)).join(', ')
         look('.ant-data-table-selection-count', colors),
         look('tr.ant-data-table-headers > th[data-dt-column-id="first_name"]', [...colors, ...spacing, 'height']),
         look('tr.ant-data-table-headers > th[data-dt-column-id="first_name"] a.ant-data-table-sort', colors),
-        look('.ant-data-table-rows tr[data-key]:nth-child(1)', ['background-color', 'height']),
-        look('.ant-data-table-rows tr[data-key]:nth-child(1) > td:nth-child(4)', [...colors, ...spacing]),
-        look('.ant-data-table-rows tr[data-key]:nth-child(2)', ['background-color']),
-        look('.ant-data-table-rows tr[data-key]:nth-child(2) > td:nth-child(4)', [...colors, ...spacing]),
-        look('.ant-data-table-rows tr[data-key]:nth-child(2) > td:nth-child(7)', ['white-space', 'text-align']),
-        look('.ant-data-table-rows tr[data-key]:nth-child(2) a.ant-data-table-icon-action', [...colors, ...spacing, 'height']),
+        look('.ant-data-table-rows tr[data-key]:nth-of-type(1)', ['background-color', 'height']),
+        look('.ant-data-table-rows tr[data-key]:nth-of-type(1) > td:nth-child(4)', [...colors, ...spacing]),
+        look('.ant-data-table-rows tr[data-key]:nth-of-type(2)', ['background-color']),
+        look('.ant-data-table-rows tr[data-key]:nth-of-type(2) > td:nth-child(4)', [...colors, ...spacing]),
+        look('.ant-data-table-rows tr[data-key]:nth-of-type(2) > td:nth-child(7)', ['white-space', 'text-align']),
+        look('.ant-data-table-rows tr[data-key]:nth-of-type(2) a.ant-data-table-icon-action', [...colors, ...spacing, 'height']),
         look('tr.ant-data-table-footer > td:nth-child(4)', [...colors, ...spacing, 'height']),
         `the actions' header: ${title.textContent}, ${Math.round(box(header).right - box(title).right)} px from its \
 right, ${header.querySelector('.antilia-col-resizer') ? 'resized' : 'not resized'}`,
@@ -2142,7 +2122,7 @@ async fn the_details_column_dragged_wider_keeps_its_width_on_the_server() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_bean_grids_column_dragged_wider_keeps_its_width_on_the_server() {
-    drags_wider("/bean-dynamic-data-table", "bails-grid:table", "address").await;
+    drags_wider("/bean-dynamic-data-table", "bails-users:table", "address").await;
 }
 
 /// Drags the edge of the column `column` of the table with the id `table` 60 pixels right with the mouse, and sees
@@ -3988,7 +3968,7 @@ async fn the_json_list_loads_cards_as_it_scrolls_moves_between_them_and_repaints
         .await;
     tab.click(&by_path("edit_dialog:edit_form:save")).await;
     tab.wait_for(&format!("!({})", opened("edit_dialog"))).await;
-    tab.wait_for("document.body.innerText.includes('Wanda Browserlist was added.')")
+    tab.wait_for("document.body.innerText.includes('Added Wanda Browserlist.')")
         .await;
     tab.type_into(&by_path("options:filter"), "browserlist").await;
     tab.wait_for(&format!("{CARDS}.length === 1")).await;
@@ -4017,7 +3997,7 @@ async fn the_json_list_loads_cards_as_it_scrolls_moves_between_them_and_repaints
     tab.click("article[data-key] [data-dt-action='delete']").await;
     tab.wait_for(&opened("delete_dialog")).await;
     tab.click(&by_path("delete_dialog:confirm")).await;
-    tab.wait_for("document.body.innerText.includes('Wanda Browserlist was deleted.')")
+    tab.wait_for("document.body.innerText.includes('Deleted Wanda Browserlist.')")
         .await;
     tab.wait_for(&format!(
         "{CARDS}.length === 0 && byPath('users').textContent.includes('Nothing to show')"
@@ -4354,8 +4334,7 @@ async fn the_bean_grids_column_dragged_wider_keeps_its_width_while_a_repaint_sen
     let browser = Browser::launch().await;
     let tab = browser.open(&server.url("/bean-dynamic-data-table")).await;
     started(&tab).await;
-    server.wait_for_connections(1).await;
-    let header = "document.getElementById('bails-grid:table').querySelector(\"th[data-dt-column-id='address']\")";
+    let header = "document.getElementById('bails-users:table').querySelector(\"th[data-dt-column-id='address']\")";
     let width = format!("{header}.getBoundingClientRect().width");
     tab.wait_for(&format!(
         "{header}?.querySelector(':scope > .antilia-col-resizer') != null"
@@ -4363,13 +4342,18 @@ async fn the_bean_grids_column_dragged_wider_keeps_its_width_while_a_repaint_sen
     .await;
     let before: f64 = tab.eval(&width).await;
 
-    // The rows' progress, pushed, sends an event that renders the grid again; it is on its way when the column is
-    // dropped, and its answer, rendered before the server heard of the new width, comes after the drop.
+    // A setting renders the grid again; its call is on its way when the column is dropped, and its answer, rendered
+    // before the server heard of the new width, comes after the drop.
+    tab.click(&by_id("grid-option-count-control-toggle")).await;
+    let hidden: String = tab
+        .eval("[...document.querySelectorAll('[id^=\"grid-option-count-control-option-\"]')].find((option) => option.textContent.trim() === 'hidden').id")
+        .await;
     let sent = server.ajax().len();
     server.hold();
+    tab.click(&by_id(&hidden)).await;
     server.wait_for_ajax(sent + 1).await;
     tab.drag(
-        "[id='bails-grid:table'] th[data-dt-column-id='address'] > .antilia-col-resizer",
+        "[id='bails-users:table'] th[data-dt-column-id='address'] > .antilia-col-resizer",
         60.0,
         0.0,
     )

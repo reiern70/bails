@@ -225,8 +225,8 @@ impl Demo {
     pub fn explanation_keys(&self) -> Vec<String> {
         let paragraphs = match self.id {
             "address-book" => 3,
-            "json-grid" => 3,
-            "bean-grid" => 2,
+            "json-grid" => 32,
+            "bean-grid" => 9,
             "json-infinite-list" => 3,
             "tree" => 3,
             "tree-grid" => 3,
