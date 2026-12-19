@@ -564,8 +564,9 @@ function extensionsOf(options: Options): unknown[] {
 		['underline', Underline],
 		['strike', Strike],
 		['code', Code],
-		['superscript', Superscript],
-		['subscript', Subscript],
+		// Their keys are the editor's own, KEYS: Mod-. is the proofreader's.
+		['superscript', Superscript.extend({ addKeyboardShortcuts: () => ({}) })],
+		['subscript', Subscript.extend({ addKeyboardShortcuts: () => ({}) })],
 		['blockquote', Blockquote],
 		['horizontalRule', HorizontalRule],
 		['bulletList', BulletList],
@@ -890,6 +891,79 @@ function align(editor: Editor, value: string | null, check: boolean): boolean {
 	return on('heading') || paragraphs;
 }
 
+/** The keys of the tools, as their titles show them. */
+const SHORTCUTS: Record<string, string> = {
+	bold: 'Mod-B',
+	italic: 'Mod-I',
+	underline: 'Mod-U',
+	strike: 'Mod-Shift-S',
+	code: 'Mod-E',
+	superscript: 'Mod-Shift-.',
+	subscript: 'Mod-Shift-,',
+	link: 'Mod-K',
+	bulletList: 'Mod-Shift-8',
+	orderedList: 'Mod-Shift-7',
+	taskList: 'Mod-Shift-9',
+	blockquote: 'Mod-Shift-B',
+	codeBlock: 'Mod-Alt-C',
+	alignLeft: 'Mod-Shift-L',
+	alignCenter: 'Mod-Shift-E',
+	alignRight: 'Mod-Shift-R',
+	alignJustify: 'Mod-Shift-J',
+	undo: 'Mod-Z',
+	redo: 'Mod-Shift-Z'
+};
+
+/** The tools the editor runs by their keys itself, with Ctrl and Shift: the code of the key, and the tool's feature. */
+const KEYS: Record<string, { tool: string; feature: string }> = {
+	Period: { tool: 'superscript', feature: 'superscript' },
+	Comma: { tool: 'subscript', feature: 'subscript' },
+	l: { tool: 'alignLeft', feature: 'textAlign' },
+	e: { tool: 'alignCenter', feature: 'textAlign' },
+	r: { tool: 'alignRight', feature: 'textAlign' },
+	j: { tool: 'alignJustify', feature: 'textAlign' }
+};
+
+/** The keys of a tool as a page shows them: Ctrl+Shift+8, or ⌘⇧8 on a Mac. */
+function shownKeys(shortcut: string): string {
+	const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+	const names: Record<string, string> = mac ? { Mod: '⌘', Shift: '⇧', Alt: '⌥' } : { Mod: 'Ctrl' };
+	return shortcut.split('-').map((key) => names[key] ?? key).join(mac ? '' : '+');
+}
+
+/** Adds to the titles of the tools their keys. */
+function nameKeys(rich: RichEditor): void {
+	for (const button of [...tools(rich.toolbar), ...tools(rich.bubble)]) {
+		const shortcut = SHORTCUTS[button.dataset.tool ?? ''];
+		if (shortcut && !button.hasAttribute('data-extension')) {
+			button.title = `${button.getAttribute('aria-label') ?? ''} (${shownKeys(shortcut)})`;
+		}
+	}
+}
+
+/** Runs the tool of the key pressed, one of KEYS, or opens the form of the link; whether it was one. */
+function toolKey(rich: RichEditor, event: KeyboardEvent): boolean {
+	if (!(event.ctrlKey || event.metaKey) || event.altKey || rich.options.disabled) {
+		return false;
+	}
+	if (!event.shiftKey) {
+		const button = event.key.toLowerCase() === 'k' ? rich.toolbar?.querySelector<HTMLButtonElement>('button[data-tool="link"]') : null;
+		if (!button) {
+			return false;
+		}
+		event.preventDefault();
+		openPopup(rich, button);
+		return true;
+	}
+	const found = KEYS[event.code] ?? KEYS[event.key.toLowerCase()];
+	if (!found || !rich.options.features.has(found.feature)) {
+		return false;
+	}
+	event.preventDefault();
+	command(rich.editor, found.tool, false);
+	return true;
+}
+
 /** The tools opening a menu of their own, which no command of the editor disables. */
 const MENU_TOOLS = new Set(['table', 'images', 'storedImage', 'attachment', 'attachments']);
 
@@ -1017,6 +1091,9 @@ function refresh(rich: RichEditor): void {
 			}
 		} else if (tool === 'link' || tool === 'image') {
 			button.classList.toggle('antilia-rich-text-tool-active', editor.isActive(tool));
+		} else if (tool === 'images' || tool === 'attachments') {
+			const listed = tool === 'images' ? imagesOf(rich) : attachmentsOf(rich);
+			button.setAttribute('aria-disabled', String(listed.length === 0));
 		} else if (!MENU_TOOLS.has(tool)) {
 			button.setAttribute('aria-disabled', String(!command(editor, tool, true)));
 		}
@@ -1262,7 +1339,7 @@ function choose(rich: RichEditor, item: HTMLElement): void {
 
 /** A tool clicked: its command, or its menu or form opened or closed. */
 function useTool(rich: RichEditor, button: HTMLButtonElement): void {
-	if (button.getAttribute('aria-disabled') === 'true') {
+	if (button.getAttribute('aria-disabled') === 'true' && rich.open !== button) {
 		return;
 	}
 	const tool = button.dataset.tool ?? '';
@@ -1504,7 +1581,7 @@ function draw(host: HTMLElement): void {
 					send(host, 'rich-text-save');
 					return true;
 				}
-				return false;
+				return writable && rich !== null && toolKey(rich, event);
 			},
 			handleDrop: (_view: unknown, event: DragEvent, _slice: unknown, moved: boolean) => {
 				const files = filesOf(event.dataTransfer);
@@ -1620,6 +1697,7 @@ function draw(host: HTMLElement): void {
 	}
 	wire(rich);
 	wireUploads(rich);
+	nameKeys(rich);
 	refresh(rich);
 	const drawn = rich;
 	drawn.sent = fieldsOf(drawn).key;
