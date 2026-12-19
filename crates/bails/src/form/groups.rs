@@ -25,6 +25,9 @@ const INPUT_EVENTS: [&str; 3] = ["change", "input", "click"];
 /// What a group gives the inputs inside it: the values the state holds. `MANY` tells check boxes from radio buttons.
 struct Around<T, const MANY: bool>(Vec<T>);
 
+/// What a [`CheckGroup`] gives the [`CheckGroupSelector`]s inside it, whatever its values are.
+struct AroundChecks;
+
 /// What an input gives the group around it, which looks for it: its value.
 struct Offer<T, const MANY: bool>(T);
 
@@ -258,11 +261,17 @@ where
 
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         mark_group(markup, cx, "checkbox", "group", false)?;
+        // What a selector finds the group and its check boxes by.
+        let path = cx.path().to_string();
+        let name = cx.name_of(cx.path());
+        cx.set_bails_attribute("data-bails-check-group", &path);
+        cx.set_bails_attribute("data-bails-check-name", &name);
         cx.render_element(markup, &self.children, state)
     }
 
     fn provide(&self, state: &S, given: &mut Given<'_>) {
         given.give(Around::<T, true>(self.held(state)));
+        given.give(AroundChecks);
     }
 }
 
@@ -398,6 +407,96 @@ impl<S, T: Clone + PartialEq + Send + Sync + 'static> Component<S> for Check<T> 
 
     fn provide(&self, _state: &S, given: &mut Given<'_>) {
         given.give(Offer::<T, true>(self.0.clone()));
+    }
+}
+
+/// A check box that checks or unchecks every enabled [`Check`] of a [`CheckGroup`], as Wicket's `CheckGroupSelector`
+/// (#1004): an `<input type="checkbox">` inside the group, or outside it.
+///
+/// It is no field: it sends no value, and the state knows nothing of it. The client checks it while all of them are
+/// checked, after an Ajax update too, and shows it neither checked nor unchecked while some are. A change of it is one
+/// event of one of the check boxes it changed, so the group's [`on_update`](crate::ComponentExt::on_update) answers
+/// once for them all.
+///
+/// It is disabled without JavaScript, and while the group has no enabled check box.
+///
+/// ```
+/// use bails::CheckGroupSelector;
+///
+/// let inside_the_group = CheckGroupSelector::new();
+/// let beside_the_group = CheckGroupSelector::of("mails");
+/// ```
+#[derive(Clone, Debug, Default)]
+pub struct CheckGroupSelector {
+    /// The group's path from the parent; `None` for the group around.
+    group: Option<String>,
+}
+
+impl CheckGroupSelector {
+    /// The selector of the group around it.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The selector of the group at `path`, from the selector's parent: a sibling, `mails`, or a component in one,
+    /// `form:mails`.
+    pub fn of(path: impl Into<String>) -> Self {
+        Self {
+            group: Some(path.into()),
+        }
+    }
+
+    /// The path of its group.
+    fn path(&self, markup: &Markup, cx: &RenderContext<'_>) -> Result<ComponentPath> {
+        let Some(relative) = &self.group else {
+            return cx.giver::<AroundChecks>().ok_or_else(|| {
+                Error::new(
+                    ErrorKind::Internal,
+                    format!("a CheckGroupSelector at {} is inside no CheckGroup", markup.location()),
+                )
+            });
+        };
+        let mut path = cx.path().parent().unwrap_or_default();
+        for segment in relative.split(ComponentPath::SEPARATOR) {
+            path.push(segment).map_err(|error| {
+                Error::new(
+                    ErrorKind::Internal,
+                    format!(
+                        "the CheckGroupSelector at {} names `{relative}`, which is no path: {error}",
+                        markup.location()
+                    ),
+                )
+            })?;
+        }
+        Ok(path)
+    }
+}
+
+impl<S> Component<S> for CheckGroupSelector {
+    fn deaf() -> bool {
+        true
+    }
+
+    fn is_deaf(&self) -> bool {
+        true
+    }
+
+    fn render(&self, markup: &Markup, _state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        expect_element(markup, &["input"], "a CheckGroupSelector")?;
+        let path = self.path(markup, cx)?;
+        cx.set_bails_attribute("type", "checkbox");
+        cx.remove_attribute("name");
+        cx.remove_attribute("checked");
+        // The browser would restore what it showed when the user comes back, before the client knows.
+        cx.set_attribute("autocomplete", "off");
+        // The client enables it.
+        cx.set_flag("disabled");
+        if cx.is_enabled() {
+            cx.set_bails_attribute("data-bails-selects", path.as_str());
+        }
+        cx.open_tag(markup);
+        cx.close_tag(markup);
+        Ok(())
     }
 }
 
