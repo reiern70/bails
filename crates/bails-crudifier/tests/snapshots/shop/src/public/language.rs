@@ -1,5 +1,6 @@
 //! The table "language": its record, how it reads and writes it, and its page.
 
+use antilia_widgets::FieldExt as _;
 use antilia_widgets::crud::{ColumnFilter, Columns, Crud, CrudState};
 use antilia_widgets::fields;
 use antilia_widgets::table::{Column, TableData};
@@ -161,7 +162,7 @@ impl DataPage for Page {
                         .movable(),
                 }),
                 form: Container::new(view::crud::Form {
-                    name: bails::TextField::new(lens!(Language => name)).required(),
+                    name: bails::TextField::new(lens!(Language => name)).required().drawn_as_field(),
                     last_update: antilia_widgets::ZonedDatePicker::new(lens!(Language => last_update), |_: &Language| crate::zone()).required(),
                 }),
             })

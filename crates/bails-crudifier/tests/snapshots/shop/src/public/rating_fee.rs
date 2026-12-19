@@ -1,5 +1,6 @@
 //! The table "rating_fee": its record, how it reads and writes it, and its page.
 
+use antilia_widgets::FieldExt as _;
 use antilia_widgets::crud::{ColumnFilter, Columns, Crud, CrudState};
 use antilia_widgets::fields;
 use antilia_widgets::table::{Column, TableData};
@@ -149,7 +150,7 @@ impl DataPage for Page {
                 form: Container::new(view::crud::Form {
                     rating: antilia_widgets::Dropdown::new(lens!(RatingFee => rating), |_: &RatingFee| crate::public::MpaaRating::choices())
                         .renderer((crate::public::MpaaRating::choice_name, crate::public::MpaaRating::choice_name)).required(),
-                    fee: bails::TextField::new(lens!(RatingFee => fee)).localized().required(),
+                    fee: bails::TextField::new(lens!(RatingFee => fee)).localized().required().drawn_as_field(),
                 }),
             })
             .describe(|record: &RatingFee| record.id().map(|id| id.to_string()).unwrap_or_default()),

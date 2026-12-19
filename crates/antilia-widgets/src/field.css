@@ -1,0 +1,68 @@
+/*
+ * The fields of Bails drawn in the theme (#1081), this crate's own: a text or a password, a text of some lines and a
+ * check box. In the look of a framework they take its classes, and these rules give them only their place.
+ */
+
+.antilia-input,
+.antilia-textarea {
+	display: block;
+	box-sizing: border-box;
+	max-width: 100%;
+}
+
+.antilia-input:where(:not(.form-control, .input)),
+.antilia-textarea:where(:not(.form-control, .textarea)) {
+	width: 100%;
+	min-height: 2.1em;
+	padding: 0.45em 0.6em;
+	border: 1px solid var(--antilia-theme-border, #c9cfdb);
+	border-radius: var(--antilia-look-radius, 0.4em);
+	background: var(--antilia-theme-surface, #ffffff);
+	color: var(--antilia-theme-text, #1c2333);
+	color-scheme: var(--antilia-theme-color-scheme, light);
+	font: inherit;
+	font-weight: 400;
+}
+
+.antilia-input:where(:not(.form-control, .input)):focus-visible,
+.antilia-textarea:where(:not(.form-control, .textarea)):focus-visible {
+	outline: none;
+	border-color: var(--antilia-theme-accent, #2f5bd3);
+	box-shadow: var(--antilia-look-focus-ring, 0 0 0 3px color-mix(in srgb, var(--antilia-theme-accent, #2f5bd3) 25%, transparent));
+}
+
+.antilia-input.input,
+.antilia-textarea.textarea {
+	width: 100%;
+}
+
+.antilia-checkbox:where(:not(.form-check-input, .checkbox)) {
+	width: 1.1em;
+	height: 1.1em;
+	accent-color: var(--antilia-theme-accent, #2f5bd3);
+	color-scheme: var(--antilia-theme-color-scheme, light);
+}
+
+.antilia-checkbox:where(:not(.form-check-input, .checkbox)):focus-visible {
+	outline: 2px solid var(--antilia-theme-accent, #2f5bd3);
+	outline-offset: 1px;
+}
+
+.antilia-checkbox,
+.antilia-checkbox:is(.form-check-input, .checkbox) {
+	margin: 0 0.4em 0 0;
+	vertical-align: middle;
+}
+
+:is(.antilia-input, .antilia-textarea, .antilia-checkbox):where(:not(.form-control, .form-check-input, .input, .textarea, .checkbox)):disabled {
+	opacity: 0.55;
+	cursor: not-allowed;
+}
+
+:is(.antilia-input, .antilia-textarea, .antilia-checkbox)[aria-invalid="true"] {
+	border-color: var(--antilia-theme-error, #c62828);
+}
+
+.antilia-checkbox[aria-invalid="true"]:where(:not(.form-check-input, .checkbox)) {
+	outline: 1px solid var(--antilia-theme-error, #c62828);
+}
