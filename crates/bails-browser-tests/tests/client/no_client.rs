@@ -200,7 +200,7 @@ async fn without_the_client_a_form_is_posted_refused_and_taken_with_post_redirec
     assert_eq!(posts[1].field("message"), Some("Hello"));
 
     // Reloading shows the version again: nothing is posted twice.
-    tab.run("location.reload()").await;
+    tab.reload().await;
     tab.wait_for(&format!(
         "location.href === '{taken}' && document.readyState === 'complete' && {}.includes('Thank you')",
         text_of("feedback")

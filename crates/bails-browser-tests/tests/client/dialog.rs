@@ -147,7 +147,7 @@ async fn escape_closes_the_dialog_on_top_at_once_and_the_server_follows() {
     tab.wait_for("document.activeElement === byPath('page:add')").await;
 
     // Loaded again, the page shows both closed: the server's state followed.
-    tab.run("location.reload()").await;
+    tab.reload().await;
     let tab = contacts(&browser, &server).await;
     assert_eq!(tab.eval::<usize>(SHOWN).await, 0);
     browser.close().await;
@@ -217,7 +217,7 @@ async fn a_dialog_open_shows_again_when_the_page_loads_and_a_contact_removed_is_
 
     tab.click(&by_path("page:add")).await;
     tab.wait_for(&format!("{SHOWN} === 1")).await;
-    tab.run("location.reload()").await;
+    tab.reload().await;
     tab.wait_for("window.marker === undefined && document.readyState === 'complete'")
         .await;
     tab.wait_for("document.querySelector('.modal-dialog')?.hasAttribute('aria-labelledby') === true")
