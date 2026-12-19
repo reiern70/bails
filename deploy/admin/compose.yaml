@@ -1,76 +1,64 @@
-# The admin demos (#864): an application per sample database, their PostgreSQL server, and the reset of the samples at
-# three in the morning (UTC). build.sh builds the images. The applications publish their ports on this machine alone,
-# for a proxy that serves them over HTTPS. A visitor signs in as `demo`, whose password is no secret; the server's
-# passwords are, and come from .env.
+# The admin demos (#864) on one's own machine: an application per sample database, and their PostgreSQL server. demo.sh
+# starts them. The applications publish their ports on this machine alone, and the server none, so that the passwords
+# here are no secrets.
 
 name: bails-admin
 
-x-contained: &contained
-  restart: unless-stopped
-  init: true
-  security_opt: [no-new-privileges:true]
-  logging:
-    driver: json-file
-    options:
-      max-size: "10m"
-      max-file: "3"
-
 x-admin: &admin
-  <<: *contained
+  init: true
   read_only: true
   cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
   mem_limit: 128m
-  memswap_limit: 128m
-  pids_limit: 256
   depends_on:
     database:
       condition: service_healthy
+
+x-build: &build
+  context: .
+  additional_contexts:
+    bails: ../..
+  args:
+    CARGO_BUILD_JOBS:
 
 services:
   pagila:
     <<: *admin
     image: bails-admin-pagila
+    build:
+      <<: *build
+      target: pagila
     environment:
-      DATABASE_URL: postgres://demo:${DEMO_PASSWORD:?}@database/pagila
+      DATABASE_URL: postgres://demo:demo@database/pagila
       BAILS_ADMIN_USERS: demo:admin:demo
-      BAILS_ADMIN_NOTICE: "Name: demo. Password: demo. Every night the data is put back."
+      BAILS_ADMIN_NOTICE: "Name: demo. Password: demo."
     ports:
       - 127.0.0.1:${PAGILA_PORT:-3101}:3000
 
   adventureworks:
     <<: *admin
     image: bails-admin-adventureworks
+    build:
+      <<: *build
+      target: adventureworks
     environment:
-      DATABASE_URL: postgres://demo:${DEMO_PASSWORD:?}@database/adventureworks
+      DATABASE_URL: postgres://demo:demo@database/adventureworks
       BAILS_ADMIN_USERS: demo:admin:demo
-      BAILS_ADMIN_NOTICE: "Name: demo. Password: demo. Every night the data is put back."
+      BAILS_ADMIN_NOTICE: "Name: demo. Password: demo."
     ports:
       - 127.0.0.1:${ADVENTUREWORKS_PORT:-3102}:3000
 
   database:
-    <<: *contained
     image: bails-admin-database
+    build:
+      <<: *build
+      target: database
     environment:
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
-      DEMO_PASSWORD: ${DEMO_PASSWORD:?}
+      POSTGRES_PASSWORD: postgres
+      DEMO_PASSWORD: demo
     mem_limit: 512m
     volumes:
       - samples:/var/lib/postgresql/data
-
-  reset:
-    <<: *contained
-    image: bails-admin-database
-    entrypoint: [sh, -c, 'while sleep $$((86400 - ($$(date +%s) - 10800) % 86400)); do reset.sh; done']
-    healthcheck:
-      disable: true
-    environment:
-      PGHOST: database
-      PGUSER: postgres
-      PGPASSWORD: ${POSTGRES_PASSWORD:?}
-    mem_limit: 64m
-    depends_on:
-      database:
-        condition: service_healthy
 
 volumes:
   samples:

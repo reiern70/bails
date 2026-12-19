@@ -1,10 +1,10 @@
 # syntax=docker/dockerfile:1
 # The admin demos (#864): the applications bails-crudifier writes for two public sample databases, and the PostgreSQL
-# server that holds them. build.sh builds both: the target `database`, then, from the project generated from it, the
-# target `admin` once per sample.
+# server that holds them, a target each: `database`, `pagila` and `adventureworks`. compose.yaml builds the three; all
+# of it runs in Docker, with the repository as the build context `bails`.
 
 # Pagila, the film rental (PostgreSQL License), at its last release for PostgreSQL 17.
-FROM scratch AS pagila
+FROM scratch AS pagila-data
 ADD --chmod=644 --checksum=sha256:8ce358e4c8014087b85296694a0893887bd7a4190e3ce407f2721b86b98e5707 \
 	https://raw.githubusercontent.com/devrimgunduz/pagila/fef9675714cfba1756df4719b5e36075a7ddf90e/pagila-schema.sql /
 ADD --chmod=644 --checksum=sha256:fb81bec377687c83e11d2a24916ae28656d85550bf0ada798305bf7e2af9823b \
@@ -12,7 +12,7 @@ ADD --chmod=644 --checksum=sha256:fb81bec377687c83e11d2a24916ae28656d85550bf0ada
 
 # AdventureWorks, the bicycle maker (MIT License), its data as Microsoft publishes it, its schema for PostgreSQL from
 # lorint/AdventureWorks-for-Postgres (MIT License).
-FROM ruby:3-alpine@sha256:9dcabcff41be1383e226da7504827406e535d3b694763881608240759dc68cdc AS adventureworks
+FROM ruby:3-alpine@sha256:9dcabcff41be1383e226da7504827406e535d3b694763881608240759dc68cdc AS adventureworks-data
 WORKDIR /data
 ADD --checksum=sha256:58962e94ea386ef7cd3d8a08211bfd42a79d9b81bdd68fd4b6b0051de6c5bd42 \
 	https://github.com/Microsoft/sql-server-samples/releases/download/adventureworks/AdventureWorks-oltp-install-script.zip data.zip
@@ -23,28 +23,53 @@ ADD --checksum=sha256:f9c2575c21f1fc68ac9af655cb47d59ffbc1a85c1ae1b75312bb29994d
 RUN unzip -q data.zip '*.csv' && rm data.zip && ruby /scripts/update_csvs.rb && chmod -R a+rX /data
 
 FROM postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325 AS database
-COPY --from=pagila / /samples/pagila/
-COPY --from=adventureworks /data /samples/adventureworks/
+COPY --from=pagila-data / /samples/pagila/
+COPY --from=adventureworks-data /data /samples/adventureworks/
 COPY load.sh /docker-entrypoint-initdb.d/
 COPY reset.sh /usr/local/bin/
 HEALTHCHECK --interval=5s --start-period=5m CMD pg_isready -h 127.0.0.1 -U postgres
 
-# The application of one sample as a static binary. The build context `bails` is the repository, as build.sh hands it
-# over, and `project` the generated project, which finds the crates four folders up.
-FROM rust:1.88-alpine@sha256:9dfaae478ecd298b6b5a039e1f2cc4fc040fc818a2de9aa78fa714dea036574d AS build
+# The generator, `cargo bails admin`.
+FROM rust:1.88-alpine@sha256:9dfaae478ecd298b6b5a039e1f2cc4fc040fc818a2de9aa78fa714dea036574d AS crudifier
 RUN apk add --no-cache musl-dev
 WORKDIR /src
 COPY --from=bails Cargo.toml Cargo.lock ./
 COPY --from=bails crates/ crates/
+COPY --from=bails examples/ examples/
+COPY --from=bails deploy/site/ deploy/site/
 COPY --from=bails docs/ docs/
-COPY --from=project . target/admin/sample/
+ENV CARGO_INCREMENTAL=0
 ARG CARGO_BUILD_JOBS
-RUN cd target/admin/sample && CARGO_INCREMENTAL=0 cargo build --release --target-dir /target \
-	&& install -D -m 755 "/target/release/$(sed -n 's/^name = "\(.*\)"/\1/p' Cargo.toml | head -1)" /out/admin
+RUN cargo build --release --locked -p bails-crudifier --bin cargo-bails --target-dir /target
 
-FROM scratch AS admin
-COPY --from=build /out/admin /admin
+# The projects it writes from the two databases, loaded for this step alone.
+FROM database AS projects
+COPY --from=crudifier /target/release/cargo-bails /usr/local/bin/
+COPY generate.sh every_page.rs /src/deploy/admin/
+RUN export POSTGRES_PASSWORD=postgres DEMO_PASSWORD=demo \
+	&& { docker-entrypoint.sh postgres > /tmp/postgres.log 2>&1 & } \
+	&& until pg_isready -q -h 127.0.0.1 -U postgres; do \
+		kill -0 $! || { tail -n 20 /tmp/postgres.log; exit 1; }; \
+		sleep 1; \
+	done \
+	&& CARGO_BAILS=cargo-bails /src/deploy/admin/generate.sh postgres://postgres:postgres@127.0.0.1:5432
+
+# The applications as static binaries. A project finds the crates four folders up, and starts from Bails' Cargo.lock.
+FROM crudifier AS applications
+COPY --from=projects /src/target/admin/ target/admin/
+RUN set -e; for sample in pagila adventureworks; do \
+		cp Cargo.lock "target/admin/$sample/"; \
+		cargo build --release --manifest-path "target/admin/$sample/Cargo.toml" --target-dir /target; \
+	done
+
+FROM scratch AS application
 USER 65534:65534
 ENV BAILS_ADDR=0.0.0.0:3000 BAILS_MODE=production
 EXPOSE 3000
 ENTRYPOINT ["/admin"]
+
+FROM application AS pagila
+COPY --from=applications /target/release/pagila /admin
+
+FROM application AS adventureworks
+COPY --from=applications /target/release/adventureworks /admin
