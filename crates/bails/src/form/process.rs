@@ -4,7 +4,7 @@ use std::cmp::Reverse;
 use std::future::ready;
 
 use super::panel::{AroundParts, KeptParts, Reading};
-use super::validate::Named;
+use super::validate::{Later, Named};
 use super::{Field, FormHandler, FormPart, Level, Message, SentTwice, ValidationError, default_message};
 use crate::component::{below, shown};
 use crate::given::{Gifts, Given, SharedGifts, givers};
@@ -310,9 +310,16 @@ async fn process<S: Send + Sync>(
             continue;
         }
         let mut errors = Vec::new();
+        let later = Later::default();
         forms.run(index, state, cx, &mut |handler, state, cx| {
-            errors = handler.validate(state, &cx.page_context().with_given(cx.gifts()));
+            let page = cx.page_context().with_given(cx.gifts());
+            errors = handler.validate(state, &page.with_later(&later));
         })?;
+        if errors.is_empty() {
+            for check in later.take() {
+                errors.extend(check.await.err());
+            }
+        }
         let within = &forms.all[index];
         let named = |relative: &str| -> Result<(ComponentPath, Scope)> {
             let mut segments = within.segments.clone();
@@ -436,12 +443,21 @@ impl<S: Send> Reader<'_, S> {
                     kept: &self.kept,
                     around: &part.panels,
                 });
-                let cx = cx.with_given(part.field_given.as_deref().unwrap_or_default());
+                let later = Later::default();
+                let cx = cx
+                    .with_given(part.field_given.as_deref().unwrap_or_default())
+                    .with_later(&later);
                 let at = self.base.to_string();
-                (
-                    update(self.root, self.markup, at, state, &part.segments, &values, &cx).await,
-                    true,
-                )
+                let mut result = update(self.root, self.markup, at, state, &part.segments, &values, &cx).await;
+                if let Some(Ok(())) = result {
+                    for check in later.take() {
+                        if let Err(error) = check.await {
+                            result = Some(Err(error));
+                            break;
+                        }
+                    }
+                }
+                (result, true)
             }
         };
         let refused = if let Some(Err(error)) = result {
