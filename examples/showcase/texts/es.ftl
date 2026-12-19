@@ -185,7 +185,7 @@ breadcrumbs-place-laptops = Portátiles
 breadcrumbs-place-desktops = Sobremesa
 breadcrumbs-place-phones = Teléfonos
 breadcrumbs-place-smartphones = Smartphones
-breadcrumbs-place-phone-cases = Fundas
+breadcrumbs-place-phoneCases = Fundas
 breadcrumbs-place-services = Servicios
 breadcrumbs-place-support = Soporte
 breadcrumbs-place-training = Formación
@@ -359,8 +359,8 @@ desktop-closed = cerrada
 desktop-choices = talla { $size }, país { $country }, habilidades { $skills }
 desktop-sent = Enviado: { $choices }.
 demo-tabs-explanation-1 = Las Tabs de antilia-widgets muestran una lista de pestañas, arriba de sus paneles o a su izquierda, y el panel de la pestaña elegida. Haga clic en una pestaña, o dele el foco con Tab y muévase con las flechas, Inicio y Fin. Los paneles de todas las pestañas están en la página, así que elegir una no necesita petición y guarda lo que escribió en cada una; el servidor se entera de la pestaña elegida, que guarda la dirección de la página, así que una página cargada de nuevo, o un enlace a ella, abre la misma pestaña, también sin JavaScript.
-demo-tabs-explanation-2 = Las segundas pestañas toman cualquiera de nueve diseños, arriba o al lado: pestañas, píldoras y subrayado; segmentado, carpeta y elevado, pensados para pestañas arriba; barra lateral, pasos y tarjetas, pensados para pestañas al lado, que muestra la galería. Todos toman sus colores del tema. Las pestañas perezosas dibujan solo el panel de la pestaña elegida, vía Ajax al elegirla, y vacían el que dejan: En vivo muestra la hora a la que el servidor lo dibujó.
-demo-tabs-explanation-3 = Los doce meses son más pestañas de las que caben: un botón al final de su lista, mientras se desborda, abre un menú con todas las pestañas; elegir una la elige y la desplaza a la vista. Todo funciona bajo una Content Security Policy estricta, sin estilo en línea.
+demo-tabs-explanation-2 = Los documentos se pueden cerrar: con su ×, con Supr mientras su pestaña tiene el foco o con el botón central. Cada cambio que haga en un documento llega al servidor por Ajax, y el servidor marca su pestaña con un punto: cambios sin guardar. Cerrar una pestaña con cambios pregunta antes, en un diálogo; el servidor se entera entonces de la pestaña cerrada y la olvida. Guardar quita la marca. El botón antes de la × de un documento es una acción de la página: muestra en un popover lo que el servidor sabe del documento, en el color principal del tema cuando todo está guardado, ámbar con cambios. Nuevo documento añade una pestaña por Ajax sin volver a generar las demás, así que lo que escribió en ellas se queda.
+demo-tabs-explanation-3 = Las segundas pestañas toman cualquiera de nueve diseños, arriba o al lado: pestañas, píldoras y subrayado; segmentos, carpeta y elevadas, hechos para pestañas arriba; barra lateral, pasos y tarjetas, hechos para pestañas al lado, que muestra la galería. El servidor se entera de cada pestaña que elige, como dice la frase de debajo. Nuevo aviso cuenta en el título de Avisos, que se vuelve a generar solo por Ajax; elegir Avisos quita la cuenta. Una pestaña se puede poner también entre las demás. Los paneles de las pestañas perezosas se crean cuando su pestaña se elige por primera vez: Informe conserva su panel, En vivo lo crea de nuevo cada vez que la elige. Carta y Exportación se cierran en el servidor, que decide: Carta se cierra enseguida salvo que haya escrito en ella, Exportación se niega mientras está en marcha y Notas siempre pregunta antes. Los doce meses son más pestañas de las que caben: un botón al final de su lista abre un menú con todas. Todo toma sus colores del tema y funciona con una Content Security Policy estricta, sin estilos en línea.
 demo-menus-explanation-1 = El Menu de antilia-widgets muestra una barra de elementos, arriba o al lado. Cada elemento es un MenuItem con una clave, cuyo texto es su etiqueta, y un icono si se quiere: un enlace, que el navegador sigue; un evento, cuyo manejador se ejecuta en el servidor por Ajax; o un submenú de más elementos, tan profundo como se quiera, con separadores entre ellos. Si un elemento se muestra, si está activo y si es el actual se lee del estado de la página cada vez que el menú se dibuja.
 demo-menus-explanation-2 = Pulse un elemento con flecha para abrir su submenú; mientras uno de la barra está abierto, el puntero abre los demás, y en un submenú detenerse en un elemento abre el suyo. Las teclas funcionan como en los menús de un escritorio: las flechas a lo largo de la barra y arriba y abajo en un submenú, la flecha que apunta hacia fuera abre un submenú, Escape lo cierra, Inicio y Fin, y una letra lleva al siguiente elemento que empieza por ella. Elegir un elemento, un clic fuera o Tab cierra los menús.
 demo-menus-explanation-3 = La navegación lleva a esta página con la sección en su dirección: el elemento de la página mostrada se marca como actual, y también los que lo contienen; sus submenús se abren al detenerse el puntero en ellos, como en un sitio web. La barra lateral abre sus submenús en su sitio, los que contienen el elemento actual desde el principio, y el servidor marca el elemento elegido por Ajax. Los ajustes cambian la orientación, los cuatro diseños, barra, píldoras, subrayado y barra lateral, y cómo se abren los submenús. Todo toma sus colores del tema y funciona bajo una Content Security Policy estricta, sin estilo en línea.
@@ -539,26 +539,19 @@ double-number = Número
 # La demo de las pestañas.
 documents_case = Documentos, editados en el servidor
 designs_case = Cualquier diseño, arriba o al lado
-lazy_case = Paneles dibujados al elegirlos
+lazy_case = Paneles creados al seleccionarlos por primera vez
 months_case = Más pestañas de las que caben
 gallery_case = Una galería de diseños
 welcome = Bienvenida
 notes = notas.txt
 todo = tareas.txt
-welcome-text = Esta pestaña y los documentos guardan lo que escribe en ellos mientras pasa de uno a otro: los paneles de todas las pestañas están en la página. Guarde un documento: el servidor cuenta sus líneas y palabras y vuelve a dibujar la línea bajo las pestañas, por Ajax.
+welcome-text = Esta pestaña no se puede cerrar. Las demás son documentos: escriba en uno y el servidor se entera y marca su pestaña; guárdelo y la marca se va. Cierre un documento con cambios y se le preguntará antes.
 panel-dialog = Abrir un diálogo desde este panel
 panel-dialog-title = Un diálogo del panel
-panel-dialog-body = Este diálogo se dibuja en el panel de la pestaña, cuya caja pintaría la fila de pestañas por encima de él. Mientras está abierto, se muestra por encima de toda la página.
+panel-dialog-body = Este diálogo se dibuja en el panel de la pestaña, cuya caja pintaría la fila de pestañas por encima de él. Mientras está abierto, se muestra en una capa al final del body, por encima de toda la página.
 panel-dialog-close = Cerrar
 save = Guardar
-documents-start = Escriba en un documento y guárdelo, o abra uno nuevo; la pestaña elegida está en la dirección de la página.
-documents-saved = El servidor guardó { $name }: { $lines ->
-    [one] una línea
-   *[other] { $lines } líneas
-}, { $words ->
-    [one] una palabra
-   *[other] { $words } palabras
-}, por Ajax.
+documents-start = Cierre un documento con su ×, Supr o el botón central; uno con cambios pregunta antes.
 vertical = Al lado
 design = Diseño
 design-tabs = Pestañas
@@ -578,12 +571,9 @@ alerts-text = De qué le informamos, y si por correo o en la aplicación.
 privacy = Privacidad
 privacy-text = Quién ve su actividad, y qué guardamos de ella.
 summary = Resumen
-summary-text = Dibujado con la página, como el panel de toda pestaña que no es perezosa.
+summary-text = Mostrado con la página, como el panel de toda pestaña que no es perezosa.
 report = Informe
-report-text = El informe, dibujado por el servidor la primera vez que eligió esta pestaña, a las { $time }, y guardado desde entonces.
 live = En vivo
-live-text = Cifras en vivo, dibujadas de nuevo cada vez que elige esta pestaña y descartadas al dejarla: { $time }.
-refresh-clock = Preguntar de nuevo al servidor
 january = Enero
 february = Febrero
 march = Marzo
@@ -596,15 +586,6 @@ september = Septiembre
 october = Octubre
 november = Noviembre
 december = Diciembre
-month-text = { $month }: { $sales ->
-    [one] una venta
-   *[other] { $sales } ventas
-}. Registre una, y el servidor vuelve a dibujar solo esta línea y el total del año, por Ajax. Más pestañas de las que caben: el botón al final de las pestañas abre un menú con todas.
-record-sale = Registrar una venta
-year-sales = El año: { $sales ->
-    [one] una venta
-   *[other] { $sales } ventas
-}.
 along-the-top = Pensados para pestañas arriba
 down-the-side = Pensados para pestañas al lado
 overview = Resumen
@@ -623,29 +604,47 @@ review = Revisar
 review-text = Todo de un vistazo antes de hacer el pedido.
 new-document = Nuevo documento
 untitled = sin-titulo-{ $number }.txt
-documents-opened = El servidor abrió { $name } en una pestaña propia, añadida sola por Ajax: lo que escribió en los otros documentos se queda.
 closing-title = El servidor decide si una pestaña se cierra
 draft-letter = Carta
-draft-letter-text = Querida Ana, la reunión pasa al jueves a las diez.
+draft-letter-text = Querida Ana: la reunión pasa al jueves a las diez.
 draft-export = Exportación
 draft-notes = Notas
-draft-notes-text = El servidor mantiene abiertas estas notas: su pestaña no tiene ×.
+draft-notes-text = Estas notas no tienen nada que guardar, y aun así preguntan antes de cerrarse.
 export-idle = No se está exportando nada.
 export-busy = Exportando los informes…
 start-export = Iniciar la exportación
 stop-export = Detener la exportación
-closing-start = Carta y Exportación preguntan al servidor antes de cerrarse: cambie la carta, o inicie la exportación, y ciérrelas.
-closing-closed = El servidor cerró { $tab }.
-closing-running = La exportación está en marcha: deténgala antes de cerrar { $tab }.
-closing-shared = El servidor compartió { $tab }.
-draft-share = Compartir { $tab }
+closing-start = Carta y Exportación preguntan al servidor antes de cerrarse; Notas le pregunta primero a usted.
+documents-label = Documentos
+documents-about = Sobre este documento
+documents-info = { $name }: { $lines } líneas, { $characters } caracteres; { $state }.
+documents-unsaved = cambios sin guardar
+documents-all-saved = todo guardado
+documents-closed = El servidor olvidó { $name }, cerrado.
+documents-saved = { $name } guardado.
+documents-opened = { $name } abierto.
+settings-label = Ajustes
+settings-selected = El servidor conoce la pestaña seleccionada: { $tab }.
+reports-label = Informes
+report-text = El informe, creado al seleccionar esta pestaña por primera vez y guardado desde entonces: panel { $panel } creado.
+live-text = Cifras en vivo, creadas de nuevo cada vez que selecciona esta pestaña y descartadas al dejarla: panel { $panel } creado.
+panels-created = Paneles creados al seleccionar sus pestañas: { $count }.
+drafts-label = Borradores
+notes-question = ¿Cerrar { $tab }? No se guardan.
+months-label = Meses
+month-text = Las cifras de { $month }. Más pestañas de las que caben: el botón al final de las pestañas abre un menú con todas.
+closing-closed = El servidor olvidó { $tab }, cerrado.
+closing-running = La exportación está en curso: deténgala antes de cerrar { $tab }.
 closing-dialog-title = ¿Cerrar { $tab }?
 letter-changes = { $tab } tiene cambios sin guardar.
+documents-close-question = Los cambios en { $tab } no se han guardado. ¿Cerrar la pestaña y perderlos?
+closing-keep = Dejarla abierta
+closing-discard = Cerrar y perderlos
 new-alert = Nuevo aviso
 add-section = Añadir Seguridad tras Perfil
 alerts-count = Avisos ({ $count })
 security = Seguridad
-security-text = Su contraseña, los dispositivos en los que ha iniciado sesión y la verificación en dos pasos.
+security-text = Tu contraseña, los dispositivos con sesión iniciada y la verificación en dos pasos.
 
 # La demo de la lista desplegable.
 single = Una elección

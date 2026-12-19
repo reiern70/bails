@@ -193,3 +193,13 @@ async fn a_breadcrumb_takes_the_look_around_it() {
     );
     assert!(html.contains("antilia-breadcrumb-current active"), "{html}");
 }
+
+#[tokio::test]
+async fn a_name_the_template_gives_as_a_text_stays() {
+    let tester = page().await;
+    let html = written(&tester, "short");
+    assert!(
+        html.contains(r#"aria-label="Shop""#) && !html.contains(r#"aria-label="Breadcrumb""#),
+        "#1062: {html}"
+    );
+}

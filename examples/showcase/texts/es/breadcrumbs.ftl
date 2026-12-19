@@ -1,10 +1,11 @@
 page-title = Migas de pan · Bails Widgets (BW)
-breadcrumbs-site-title = Sitio
+site_case = Sitio
 breadcrumbs-site-intro = Cada miga lleva a esta página con el parámetro path, como lo harían las páginas de un sitio. Elija abajo una página para bajar, una miga para volver.
-breadcrumbs-folders-title = Carpetas
+folders_case = Carpetas
 breadcrumbs-folders-intro = Abra una carpeta abajo: el servidor añade su miga por Ajax. Elija una miga para volver a su carpeta. Se muestran cuatro migas como mucho: el botón … muestra las demás.
 breadcrumbs-empty = Esta carpeta está vacía.
-breadcrumbs-settings-title = Ajustes
+settings_case = Ajustes
 breadcrumbs-settings-intro = Una ruta larga: elija el separador y cuántas migas se muestran como mucho.
 breadcrumbs-separator = Separador
 breadcrumbs-max-items = Migas mostradas
+breadcrumbs-folders = Carpetas

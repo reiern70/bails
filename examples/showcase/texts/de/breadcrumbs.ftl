@@ -1,10 +1,11 @@
 page-title = Brotkrümelnavigation · Bails Widgets (BW)
-breadcrumbs-site-title = Website
+site_case = Website
 breadcrumbs-site-intro = Jeder Krümel führt zu dieser Seite mit dem Parameter path, wie die Seiten einer Website es täten. Wählen Sie unten eine Seite, um tiefer zu gehen, einen Krümel, um zurückzugehen.
-breadcrumbs-folders-title = Ordner
+folders_case = Ordner
 breadcrumbs-folders-intro = Öffnen Sie unten einen Ordner: Der Server fügt seinen Krümel per Ajax hinzu. Wählen Sie einen Krümel, um zu seinem Ordner zurückzukehren. Höchstens vier Krümel erscheinen: Die Schaltfläche … zeigt die anderen.
 breadcrumbs-empty = Dieser Ordner ist leer.
-breadcrumbs-settings-title = Einstellungen
+settings_case = Einstellungen
 breadcrumbs-settings-intro = Ein langer Pfad: Wählen Sie den Trenner und wie viele Krümel höchstens erscheinen.
 breadcrumbs-separator = Trenner
 breadcrumbs-max-items = Gezeigte Krümel
+breadcrumbs-folders = Ordner
