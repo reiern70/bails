@@ -129,6 +129,33 @@ impl DataPage for FilterPage {
     }
 }
 
+/// The same page, its search after the table's actions.
+struct LastPage;
+
+impl DataPage for LastPage {
+    type Params = ();
+    type State = Shown;
+    type Data = Data;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shown> {
+        Ok(Shown::default())
+    }
+
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> Result<Data> {
+        SearchPage::load(shown, cx).await
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        Box::new(SearchPeopleView {
+            people: AntiliaTable::new(InState(lens!(Shown => people)), |page: &View| &page.data().people)
+                .columns(search_people_view::People {
+                    name: Column::new(fields!(Person: name)).header("name"),
+                })
+                .search_with(10, SearchLook::new().after_actions()),
+        })
+    }
+}
+
 fn tester() -> Tester {
     let texts = Texts::builder()
         .add("en", "name = Name\nfilter = Filter\nfilter-hint = a name\n")
@@ -139,6 +166,7 @@ fn tester() -> Tester {
     let app = App::builder()
         .mount::<SearchPage>("/people")
         .mount::<FilterPage>("/filter")
+        .mount::<LastPage>("/last")
         .texts(texts)
         .mode(Mode::Development)
         .build();
@@ -224,4 +252,19 @@ async fn a_search_shows_its_label_and_placeholder_and_searches_without_a_button(
         .assert_updated("people")
         .assert_contains("Showing 1 to 2 of 2")
         .assert_not_contains(">Person 2<");
+}
+
+#[tokio::test]
+async fn the_search_comes_after_the_actions_when_its_look_says_so() {
+    let mut tester = tester();
+    tester.start::<LastPage>(()).await;
+    tester.assert_contains("<div class=\"ant-data-table-actions\"><div class=\"ant-data-table-navigation-prefix\"");
+    tester
+        .form("people:search:search")
+        .fill("text", "Person 2")
+        .submit_with("find")
+        .await;
+    tester
+        .assert_value("people:search:search:text", "Person 2")
+        .assert_contains("Showing 1 to 10 of 11");
 }
