@@ -1221,14 +1221,18 @@ impl<S, C: Children<S>> Component<S> for Button<'_, S, C> {
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let name = cx.field_name();
         cx.set_attribute("name", &name);
-        let variant = self.wizard.variants.iter().find(|(button, _)| *button == self.kind);
-        let parts: &[Part] = match (variant, self.kind) {
-            (Some((_, variant)), _) => &[Part::BUTTON, variant.part()],
-            (None, WizardButton::Next | WizardButton::Finish) => &[Part::BUTTON, Part::BUTTON_PRIMARY],
-            _ => &[Part::BUTTON],
-        };
         let look = self.wizard.look.get(state, cx);
-        look::add_classes(cx, &look, parts);
+        if let Some((_, variant)) = self.wizard.variants.iter().find(|(button, _)| *button == self.kind) {
+            // In place of the classes of its HTML, which are those of its own variant.
+            let classes = look.classes(&[Part::BUTTON, variant.part()]);
+            cx.set_attribute("class", &format!("{classes} antilia-wizard-{}", self.kind.id()));
+        } else {
+            let parts: &[Part] = match self.kind {
+                WizardButton::Next | WizardButton::Finish => &[Part::BUTTON, Part::BUTTON_PRIMARY],
+                _ => &[Part::BUTTON],
+            };
+            look::add_classes(cx, &look, parts);
+        }
         if !cx.is_enabled() {
             cx.set_flag("disabled");
         }
