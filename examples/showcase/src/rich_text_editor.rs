@@ -178,7 +178,12 @@ impl KeptArticle {
         Self {
             text: text.to_owned(),
             saved: text.to_owned(),
-            state: RichTextState::default(),
+            // the first position of the text, where the browser puts the cursor
+            state: RichTextState {
+                anchor: 1,
+                head: 1,
+                ..RichTextState::default()
+            },
         }
     }
 }

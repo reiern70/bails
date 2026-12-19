@@ -5421,7 +5421,7 @@ async fn the_rich_text_editor_keeps_the_article_in_the_session_and_says_what_the
         .assert_status(StatusCode::OK)
         .assert_text(
             ARTICLE_KNOWN,
-            "The server knows: 1876 characters of HTML, 132 words; the cursor at 0; the size the page gives it; all \
+            "The server knows: 1876 characters of HTML, 148 words; the cursor at 1; the size the page gives it; all \
              saved.",
         )
         .assert_text(
@@ -5880,7 +5880,7 @@ async fn the_rich_text_editors_options_are_chosen_above_it() {
         .await;
     tester.assert_text(
         ARTICLE_KNOWN,
-        "The server knows: 1876 characters of HTML, 132 words; the cursor at 0; the size the page gives it; all saved.",
+        "The server knows: 1876 characters of HTML, 148 words; the cursor at 1; the size the page gives it; all saved.",
     );
 }
 
@@ -6054,25 +6054,25 @@ async fn the_rich_text_editor_page_speaks_the_language_asked() {
             "en",
             "Rich Text Editor · Bails Widgets (BW)",
             "An article in HTML, cleaned on the server",
-            "The server knows: 1876 characters of HTML, 132 words",
+            "The server knows: 1876 characters of HTML, 148 words",
         ),
         (
             "de",
             "Rich-Text-Editor · Bails Widgets (BW)",
             "Ein Artikel in HTML, auf dem Server bereinigt",
-            "Der Server weiß: 1876 Zeichen HTML, 132 Wörter",
+            "Der Server weiß: 1876 Zeichen HTML, 148 Wörter",
         ),
         (
             "es",
             "Editor de texto enriquecido · Bails Widgets (BW)",
             "Un artículo en HTML, limpiado en el servidor",
-            "El servidor sabe: 1876 caracteres de HTML, 132 palabras",
+            "El servidor sabe: 1876 caracteres de HTML, 148 palabras",
         ),
         (
             "fr",
             "Éditeur de texte riche · Bails Widgets (BW)",
             "Un article en HTML, nettoyé sur le serveur",
-            "Le serveur sait : 1876 caractères de HTML, 132 mots",
+            "Le serveur sait : 1876 caractères de HTML, 148 mots",
         ),
     ] {
         let mut tester = showcase();

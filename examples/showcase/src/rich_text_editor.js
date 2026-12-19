@@ -76,9 +76,7 @@ window.antiliaRichTextExtensions.set("outline", outline);
 document.dispatchEvent(new Event("antilia-rich-text-extensions"));
 
 // What the page alone shows: a star in its title while the article has changes not saved, and how many characters the
-// notes have once the user changed them.
-
-let notesBefore = null;
+// notes have.
 
 const tell = () => {
     const modified = document.querySelector("[data-rich-text-demo-modified]")?.dataset.richTextDemoModified === "true";
@@ -90,13 +88,9 @@ const tell = () => {
     const counter = document.querySelector("[data-rich-text-demo-count]");
     const notes = document.querySelector("#rich-text-notes .antilia-rich-text-text");
     if (counter && notes) {
-        const characters = notes.textContent.length;
-        notesBefore ??= characters;
-        if (characters !== notesBefore || counter.textContent) {
-            const said = counter.dataset.richTextDemoCount.replace("{0}", String(characters));
-            if (counter.textContent !== said) {
-                counter.textContent = said;
-            }
+        const said = counter.dataset.richTextDemoCount.replace("{0}", String(notes.textContent.length));
+        if (counter.textContent !== said) {
+            counter.textContent = said;
         }
     }
 };
