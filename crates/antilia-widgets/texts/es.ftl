@@ -35,6 +35,7 @@ antilia-table-columns = Columnas
 antilia-table-apply = Aplicar
 antilia-table-export-csv = Exportar a CSV
 antilia-table-export-xlsx = Exportar a Excel
+antilia-table-export-most = { $label } (solo las primeras { $count } filas)
 antilia-table-move-column = Mover la columna: arrástrela o use las teclas de flecha
 antilia-table-resize-column = Cambiar el ancho de la columna
 

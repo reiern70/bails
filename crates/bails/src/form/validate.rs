@@ -2,11 +2,11 @@
 //! built-in ones, and their default messages.
 
 use std::borrow::Cow;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use crate::model::Lens;
 use crate::text::Scope;
-use crate::{Arg, Args, ComponentPath, Language, PageContext, Result, Texts, TextsBuilder};
+use crate::{Arg, Args, BoxFuture, ComponentPath, Language, PageContext, Result, Texts, TextsBuilder};
 
 /// The messages of the built-in validators and converters, then those of the file fields (#177), in each language they
 /// are written in (#258).
@@ -289,6 +289,128 @@ where
     fn validate(&self, value: &T) -> Result<(), ValidationError> {
         self(value)
     }
+}
+
+/// A validator that awaits, as one that asks the database whether a name is taken (#1151). `check` gets the value and
+/// the request's context and gives the future that checks: it takes with it what it needs of both, as a clone of the
+/// value and of the pool among the request's [extensions](PageContext::extension).
+///
+/// Every field, and a form, takes one as any validator. The form awaits it once every other validator of the field, or
+/// of the form, passed, and in their order; the first of a field that fails gives its error. It runs whenever the
+/// others do: on a submit, on [`on_update`](crate::ComponentExt::on_update), and in a
+/// [validating](crate::Form::validating) form at every pause in the typing.
+///
+/// Asked outside a form or a field's Ajax behavior, where nothing would await it, it refuses the value.
+///
+/// ```
+/// use bails::form::{Awaiting, Length, ValidationError};
+/// use bails::{PageContext, TextField, lens};
+///
+/// #[derive(Clone)]
+/// struct Users;
+///
+/// impl Users {
+///     async fn has(&self, name: &str) -> bool {
+///         name == "root"
+///     }
+/// }
+///
+/// struct Signup {
+///     name: String,
+/// }
+///
+/// let name = TextField::new(lens!(Signup => name))
+///     .validator(Length::min(3))
+///     .validator(Awaiting::new(|name: &String, cx: &PageContext<'_>| {
+///         let (name, users) = (name.clone(), cx.extension::<Users>().cloned());
+///         async move {
+///             match users {
+///                 Some(users) if !users.has(&name).await => Ok(()),
+///                 _ => Err(ValidationError::new("name-taken")),
+///             }
+///         }
+///     }));
+/// # fn of<C: bails::Component<Signup>>(_: C) {}
+/// # of(name);
+/// ```
+#[derive(Clone, Copy, Debug)]
+pub struct Awaiting<F>(F);
+
+impl<F> Awaiting<F> {
+    /// The validator whose future `check` gives.
+    pub fn new<T, W>(check: F) -> Self
+    where
+        T: ?Sized,
+        F: Fn(&T, &PageContext<'_>) -> W + Send + Sync,
+        W: Future<Output = Result<(), ValidationError>> + Send + 'static,
+    {
+        Self(check)
+    }
+}
+
+impl<T, F, W> Validator<T> for Awaiting<F>
+where
+    T: ?Sized,
+    F: Fn(&T, &PageContext<'_>) -> W + Send + Sync,
+    W: Future<Output = Result<(), ValidationError>> + Send + 'static,
+{
+    fn validate(&self, _value: &T) -> Result<(), ValidationError> {
+        Err(not_awaited())
+    }
+
+    fn validate_in(&self, value: &T, cx: &PageContext<'_>) -> Result<(), ValidationError> {
+        let later = cx.later().ok_or_else(not_awaited)?;
+        later.add(Box::pin((self.0)(value, cx)));
+        Ok(())
+    }
+}
+
+/// Why an [`Awaiting`] validator nothing awaits refuses every value.
+fn not_awaited() -> ValidationError {
+    tracing::error!("a validator that awaits was asked where nothing awaits it: the value is refused");
+    ValidationError::text("This could not be checked.")
+}
+
+type Check = BoxFuture<'static, Result<(), ValidationError>>;
+
+/// The checks the [`Awaiting`] validators of a field or a form left, for the form to await.
+#[derive(Default)]
+pub(crate) struct Later(Mutex<Vec<Check>>);
+
+impl Later {
+    fn add(&self, check: Check) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).push(check);
+    }
+
+    pub(super) fn take(&self) -> Vec<Check> {
+        std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+/// Asks `validator` about `value`, the component its error names [within](ValidationError::within) `prefix`, also when
+/// it [awaits](Awaiting): for a form that holds the validators of a part of it, as a wizard's of a step.
+pub fn validate_within<T: ?Sized>(
+    validator: &dyn Validator<T>,
+    value: &T,
+    cx: &PageContext<'_>,
+    prefix: &str,
+) -> Result<(), ValidationError> {
+    let own = Later::default();
+    validator
+        .validate_in(value, &cx.with_later(&own))
+        .map_err(|error| error.within(prefix))?;
+    let checks = own.take();
+    if checks.is_empty() {
+        return Ok(());
+    }
+    let later = cx.later().ok_or_else(not_awaited)?;
+    for check in checks {
+        let prefix = prefix.to_owned();
+        later.add(Box::pin(
+            async move { check.await.map_err(|error| error.within(&prefix)) },
+        ));
+    }
+    Ok(())
 }
 
 /// Checks the length of a text, in characters: `too-short` with `$min`, `too-long` with `$max`, or, between two,

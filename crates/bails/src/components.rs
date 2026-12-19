@@ -754,7 +754,8 @@ impl<S> Component<S> for RepeatingView<S> {
 }
 
 /// A value an attribute behavior can set: text, a [`Text`] in the page's language (#243), a [`Number`], a [`Date`] or a
-/// [`DateTime`] in the page's locale (#244), or `None` for no attribute.
+/// [`DateTime`] in the page's locale (#244), the URL of a page, a resource or an asset ([`UrlOf`](crate::UrlOf),
+/// [`SrcSet`](crate::SrcSet), #1125), or `None` for no attribute.
 pub trait AttributeValue {
     /// Whether the value is a [`Text`] of the bundles, which goes only into an attribute people read or hear (#243).
     const TEXT: bool = false;

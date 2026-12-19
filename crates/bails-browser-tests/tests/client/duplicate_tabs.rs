@@ -197,7 +197,7 @@ async fn a_reload_and_the_back_button_keep_the_page() {
     let test = TabsTest::open(DuplicateTabs::Home).await;
     let address = test.address().await;
 
-    test.tab.run("location.reload()").await;
+    test.tab.reload().await;
     test.tab
         .wait_for("document.readyState === 'complete' && window.Bails !== undefined")
         .await;
@@ -226,7 +226,7 @@ async fn a_page_s_address_whose_tab_closed_and_a_page_started_again_stay() {
 
     // Started again in its tab after its state expired: a new instance, at the address of the version that was.
     test.store.forget();
-    test.tab.run("location.reload()").await;
+    test.tab.reload().await;
     test.tab
         .wait_for("document.getElementById('bails-count').textContent === '0' && window.Bails !== undefined")
         .await;

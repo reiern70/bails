@@ -886,6 +886,8 @@ pub struct PageContext<'r> {
     field_markup: Option<&'r Markup>,
     /// The parts of the panels around that field, which it writes into (#948).
     reading: Option<crate::form::Reading<'r>>,
+    /// Where the validators that await leave their checks, while a form asks them (#1151).
+    later: Option<&'r crate::form::Later>,
     /// What the components around that field give, its own included (#347).
     given: &'r [Gift],
     /// The files the request brought for Bails' file fields (#177), while a field's input is read.
@@ -982,6 +984,7 @@ impl<'r> PageContext<'r> {
             field: None,
             field_markup: None,
             reading: None,
+            later: None,
             given: &[],
             files: None,
             going: None,
@@ -1110,6 +1113,20 @@ impl<'r> PageContext<'r> {
         'r: 'p,
     {
         PageContext { given, ..self }
+    }
+
+    pub(crate) fn with_later<'p>(self, later: &'p crate::form::Later) -> PageContext<'p>
+    where
+        'r: 'p,
+    {
+        PageContext {
+            later: Some(later),
+            ..self
+        }
+    }
+
+    pub(crate) fn later(&self) -> Option<&'r crate::form::Later> {
+        self.later
     }
 
     pub(crate) fn reading(&self) -> Option<crate::form::Reading<'r>> {
@@ -1430,6 +1447,12 @@ impl<'r> PageContext<'r> {
     /// ([`cookie::values`](crate::cookie::values)).
     pub fn cookie(&self, name: &str) -> Option<&'r str> {
         crate::cookie::value(&self.parts.headers, name)
+    }
+
+    /// The error the page is made for (#1029), as [`AppBuilder::error_page`](crate::AppBuilder::error_page) named it for
+    /// its kind; `None` on any other request, the page's own events included: what it shows later, its state keeps.
+    pub fn error_page(&self) -> Option<crate::ErrorPage<'r>> {
+        crate::app::ShownError::of(self.parts)
     }
 
     /// The request's headers.

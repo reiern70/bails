@@ -10,11 +10,12 @@ use antilia_widgets::table::{
     ACTION_EVENT, DESELECT_ACTION, MORE_ACTION, NEXT_PAGE_ACTION, RESIZE_COLUMNS_ACTION, ROWS_PER_PAGE_ACTION,
     SELECT_ACTION,
 };
-use bails::{App, Body, Mode};
+use bails::{App, Body, Component, Error, ErrorKind, Mode, Page, PageContext};
 use bails_test::{StatusCode, Tester};
 use http::header::{ACCEPT_LANGUAGE, CONTENT_DISPOSITION};
 use http::{Method, Request};
 use http_body_util::BodyExt;
+use serde::{Deserialize, Serialize};
 use showcase::catalog::{Category, DEMOS, Demo, Status};
 use showcase::{
     AddressBookPage, AutocompletePage, BeanGridPage, ButtonsPage, CodeEditorPage, DatePickerPage, DesktopPage,
@@ -752,26 +753,105 @@ async fn the_dates_are_told_below_the_form() {
     tester.assert_updated("form");
 }
 
-#[tokio::test]
-async fn an_address_without_a_page_answers_not_found_in_the_language_asked() {
-    for (language, title) in [
-        ("en", "Page not found"),
-        ("de", "Seite nicht gefunden"),
-        ("es", "Página no encontrada"),
-        ("fr", "Page introuvable"),
-    ] {
-        let mut tester = showcase();
-        tester.set_header(ACCEPT_LANGUAGE, language);
-        let fetched = tester.fetch_url("/no-such-page").await;
-        assert_eq!(fetched.status(), StatusCode::NOT_FOUND);
-        let html = fetched.text();
-        assert!(html.contains(&format!("<html lang=\"{language}\"")), "{html}");
-        assert!(html.contains(&format!("<h1>{title}</h1>")), "{html}");
-        assert!(html.contains("href=\"/\""), "{html}");
-        assert!(html.contains("<svg class=\"logo\""), "{html}");
-        assert!(html.contains("<a class=\"topbar__github\""), "{html}");
-        assert!(html.contains("<footer class=\"footer\">"), "{html}");
+/// A page that fails as its path says.
+struct FailingPage;
+
+#[derive(Serialize, Deserialize)]
+struct Failing {
+    how: String,
+}
+
+impl Page for FailingPage {
+    type Params = Failing;
+    type State = Failing;
+
+    async fn init(params: Failing, _cx: &PageContext<'_>) -> bails::Result<Failing> {
+        let kind = match params.how.as_str() {
+            "forbidden" => ErrorKind::Forbidden,
+            _ => ErrorKind::Internal,
+        };
+        Err(Error::new(kind, "the cellar is flooded"))
     }
+
+    fn build(_state: &Failing) -> Box<dyn Component<Failing>> {
+        unreachable!("the page always fails")
+    }
+}
+
+#[tokio::test]
+async fn the_error_pages_have_the_frame_of_the_others_in_the_theme_look_and_language_chosen() {
+    for (url, status, titles) in [
+        (
+            "/no-such-page",
+            StatusCode::NOT_FOUND,
+            [
+                "Page not found",
+                "Seite nicht gefunden",
+                "Página no encontrada",
+                "Page introuvable",
+            ],
+        ),
+        (
+            "/tree?s=1.1",
+            StatusCode::GONE,
+            [
+                "This page has expired",
+                "Diese Seite ist abgelaufen",
+                "Esta página ha caducado",
+                "Cette page a expiré",
+            ],
+        ),
+        (
+            "/failing/forbidden",
+            StatusCode::FORBIDDEN,
+            ["Not allowed", "Nicht erlaubt", "No permitido", "Non autorisé"],
+        ),
+        (
+            "/failing/internal",
+            StatusCode::INTERNAL_SERVER_ERROR,
+            [
+                "Something went wrong",
+                "Etwas ist schiefgegangen",
+                "Algo ha fallado",
+                "Une erreur est survenue",
+            ],
+        ),
+    ] {
+        for (language, title) in ["en", "de", "es", "fr"].into_iter().zip(titles) {
+            let app = showcase::builder(Mode::Production)
+                .mount::<FailingPage>("/failing/{how}")
+                .build();
+            let mut tester = Tester::new(app);
+            tester
+                .set_header(ACCEPT_LANGUAGE, language)
+                .set_cookie(COOKIE, "dark.daisyui");
+            tester.get(url).await;
+            tester.assert_status(status);
+            let html = tester.html();
+            let tag = &html[html.find("<html").unwrap()..];
+            let tag = &tag[..tag.find('>').unwrap()];
+            assert!(tag.contains(&format!("lang=\"{language}\"")), "{tag}");
+            assert!(tag.contains("antilia-theme-dark"), "{tag}");
+            assert!(tag.contains("data-antilia-look=\"daisyui\""), "{tag}");
+            assert!(html.contains(&format!(">{title}</h1>")), "{html}");
+            assert!(html.contains("class=\"topbar__settings\""), "{html}");
+            assert!(html.contains("<footer class=\"footer\">"), "{html}");
+            assert!(!html.contains("cellar"), "{html}");
+            assert_eq!(html.contains("href=\"/tree\""), status == StatusCode::GONE, "{html}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_theme_is_chosen_on_an_error_page() {
+    let mut tester = showcase();
+    tester.get("/no-such-page").await;
+    tester.assert_status(StatusCode::NOT_FOUND);
+
+    tester.fire_with("theme", "change", &[("theme", "dark")]).await;
+
+    assert_eq!(tester.cookie(COOKIE), Some("dark.antilia"));
+    tester.assert_contains("Page not found");
 }
 
 #[tokio::test]
@@ -1040,11 +1120,10 @@ async fn an_invoice_is_issued_once_however_it_is_sent() {
     assert!(!notifications(&tester).contains("must be at least 0.01"));
 
     tester.fire_with("form:amount", "change", &[("amount", "0")]).await;
-    assert!(
-        notifications(&tester).contains("must be at least 0.01"),
-        "{}",
-        notifications(&tester)
-    );
+    tester.assert_updated("form:errors").assert_updated("notifications");
+    let errors = tester.element("form:errors").unwrap().html().to_owned();
+    assert!(errors.contains("must be at least 0.01"), "{errors}");
+    assert!(!notifications(&tester).contains("must be at least 0.01"));
 }
 
 #[tokio::test]
@@ -4780,15 +4859,17 @@ async fn shows_progress_and_takes_pushed_rows(tester: &mut Tester, table: &str, 
     assert!(html.contains("<th"), "{html}");
     assert!(html.contains(">Progress<"), "the header of the column");
 
-    // Users the other tests leave as they are, which the grid shows while the pushed order comes.
-    tester.form(search).fill("text", "yusuf").submit().await;
-    let keys = row_keys(tester, table);
-    assert!(keys.len() > 1);
     let warning = "The page has no open web socket connection.";
     tester.click("push_rows").await;
     assert!(told(tester, warning));
     tester.connect().await;
-    tester.assert_no_push();
+    // Users the other tests leave as they are, which the grid shows while the pushed order comes.
+    tester.form(search).fill("text", "yusuf").submit().await;
+    let mut reversed = row_keys(tester, table);
+    assert!(reversed.len() > 1);
+    assert_ne!(reversed, keys);
+    reversed.reverse();
+    let reversed: Vec<String> = reversed.iter().map(ToString::to_string).collect();
     tester.click("push_rows").await;
     assert!(!told(tester, warning));
     tester.assert_status(StatusCode::OK);
@@ -4796,6 +4877,14 @@ async fn shows_progress_and_takes_pushed_rows(tester: &mut Tester, table: &str, 
         tester,
         "Pushed the rows of this page in reverse order via web sockets."
     ));
+    // The users who advance are pushed at any time; the first order pushed is this click's, as the other pushed none.
+    let order = loop {
+        let pushed = tester.receive().await.pushed().expect("a push");
+        if let Some(order) = pushed.fire.iter().find_map(|fire| fire.data.get("order")) {
+            break order.clone();
+        }
+    };
+    assert_eq!(order, serde_json::json!(reversed));
 }
 
 /// The paths of the tree grids: the one rendered on the server, and the one rendered from JSON.

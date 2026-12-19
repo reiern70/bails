@@ -1,12 +1,13 @@
 //! A table's rows exported as a file (#412), as Advanced Widgets' grids export them: CSV or an Excel workbook, by an
 //! action of its navigation that downloads it without leaving the page (#179), or follows its link without JavaScript.
-//! The file holds the rows the table's filter keeps, in its sort, or those selected when any are; its columns are those
-//! the table shows, in their order, that are exported ([`Column::not_exported`](super::Column::not_exported)).
+//! The file holds the rows the table's filter keeps, in its sort, or, when any are selected, those alone, whatever the
+//! filter, in the order they were selected (#1183); its columns are those the table shows, in their order, that are exported ([`Column::not_exported`](super::Column::not_exported)).
 
 use std::borrow::Cow;
+use std::str::FromStr;
 
 use bails::data::{DataProvider, Query, Sort};
-use bails::{BoxFuture, Error, ErrorKind, PageContext, Result};
+use bails::{BoxFuture, Error, ErrorKind, Keyed, PageContext, Result};
 use rust_xlsxwriter::{ExcelDateTime, Format, Workbook, Worksheet, XlsxError};
 use serde_json::Value;
 
@@ -325,15 +326,17 @@ impl<P> Export<P> {
         self
     }
 
-    /// The same export, of `rows` rows at most, at least one; the footer is left out when the rows are more.
+    /// The same export, of `rows` rows at most, at least one; when the rows are more, the footer is left out and the
+    /// link's label says how many the file holds. Rows selected one by one are all exported.
     pub fn most(mut self, rows: u64) -> Self {
         self.most = rows.max(1);
         self
     }
 }
 
-/// Reads the rows of an export from a provider, a page at a time.
+/// Reads the rows of an export from a provider.
 trait ReadRows<R, F>: Send + Sync {
+    /// The rows that `filter` keeps, in `sort`, up to `most`, a page at a time.
     fn read<'a>(
         &'a self,
         filter: &'a F,
@@ -341,9 +344,15 @@ trait ReadRows<R, F>: Send + Sync {
         most: u64,
         cx: &'a PageContext<'a>,
     ) -> BoxFuture<'a, Result<Vec<R>>>;
+
+    /// The rows with `keys`, in their order, whatever the filter; one that is gone is left out.
+    fn read_keys<'a>(&'a self, keys: &'a [String], cx: &'a PageContext<'a>) -> BoxFuture<'a, Result<Vec<R>>>;
 }
 
-impl<P: DataProvider> ReadRows<P::Row, P::Filter> for P {
+impl<P> ReadRows<P::Row, P::Filter> for P
+where
+    P: DataProvider<Row: Keyed<Key: FromStr>>,
+{
     fn read<'a>(
         &'a self,
         filter: &'a P::Filter,
@@ -369,6 +378,22 @@ impl<P: DataProvider> ReadRows<P::Row, P::Filter> for P {
             Ok(rows)
         })
     }
+
+    fn read_keys<'a>(&'a self, keys: &'a [String], cx: &'a PageContext<'a>) -> BoxFuture<'a, Result<Vec<P::Row>>> {
+        Box::pin(async move {
+            let mut rows = Vec::with_capacity(keys.len());
+            for text in keys {
+                let key = text.parse().map_err(|_| {
+                    Error::new(
+                        ErrorKind::Internal,
+                        format!("the key `{text}` of a selected row does not read back from its text"),
+                    )
+                })?;
+                rows.extend(self.row(&key, cx).await?);
+            }
+            Ok(rows)
+        })
+    }
 }
 
 /// An [`Export`] the table keeps, its provider's type erased.
@@ -383,7 +408,10 @@ pub(super) struct Exporting<R, F> {
     reader: Box<dyn ReadRows<R, F>>,
 }
 
-impl<P: DataProvider + 'static> From<Export<P>> for Exporting<P::Row, P::Filter> {
+impl<P> From<Export<P>> for Exporting<P::Row, P::Filter>
+where
+    P: DataProvider<Row: Keyed<Key: FromStr>> + 'static,
+{
     fn from(export: Export<P>) -> Self {
         let format = export.format;
         Self {
@@ -436,6 +464,15 @@ impl<R, F> Exporting<R, F> {
         cx: &'a PageContext<'a>,
     ) -> BoxFuture<'a, Result<Vec<R>>> {
         self.reader.read(filter, sort, self.most(), cx)
+    }
+
+    /// Reads the rows selected with `keys`, in their order, as many as the file can hold.
+    pub(super) fn selected<'a>(&'a self, keys: &'a [String], cx: &'a PageContext<'a>) -> BoxFuture<'a, Result<Vec<R>>> {
+        let held = match self.format {
+            ExportFormat::Csv => keys.len(),
+            ExportFormat::Xlsx => keys.len().min(usize::try_from(SHEET_ROWS - 2).unwrap_or(usize::MAX)),
+        };
+        self.reader.read_keys(&keys[..held], cx)
     }
 
     /// The file of `sheet`.
