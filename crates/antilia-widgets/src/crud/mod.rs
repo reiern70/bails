@@ -360,12 +360,14 @@ const SEARCH_CAPTION_CLASS: &str = "antilia-crud-search-caption";
 const HIDDEN_CLASS: &str = "antilia-crud-hidden";
 
 /// How a search in a table's navigation looks (#797), as Advanced Widgets' navigation shows a «Filter» with a
-/// placeholder and no button: by default its label is only heard, its field has no placeholder and a button searches.
+/// placeholder and no button: by default its label is only heard, its field has no placeholder, a button searches and
+/// it comes before the paging.
 #[derive(Clone, Debug)]
 pub struct SearchLook {
     label: Option<Cow<'static, str>>,
     placeholder: Option<Cow<'static, str>>,
     button: bool,
+    after_actions: bool,
 }
 
 impl Default for SearchLook {
@@ -381,6 +383,7 @@ impl SearchLook {
             label: None,
             placeholder: None,
             button: true,
+            after_actions: false,
         }
     }
 
@@ -401,6 +404,17 @@ impl SearchLook {
     pub fn without_button(mut self) -> Self {
         self.button = false;
         self
+    }
+
+    /// Shown after the table's actions, the last of them, as Advanced Widgets' CRUD panel shows it; before the paging
+    /// by default.
+    pub fn after_actions(mut self) -> Self {
+        self.after_actions = true;
+        self
+    }
+
+    pub(crate) fn is_after_actions(&self) -> bool {
+        self.after_actions
     }
 }
 
@@ -2528,10 +2542,12 @@ where
                 Some((ACTIONS, cx.text(ACTIONS)?, buttons.into_string()))
             },
             after: self.0.actions_after,
-            prefix: self
-                .0
-                .in_navigation
-                .then(|| (SEARCH, &search as &dyn Component<T>, part_markup(PREFIX))),
+            prefix: self.0.in_navigation.then(|| table::Prefix {
+                id: SEARCH,
+                component: &search,
+                markup: part_markup(PREFIX),
+                after_actions: self.0.search_look.is_after_actions(),
+            }),
         };
         render(&extras, cx)
     }
