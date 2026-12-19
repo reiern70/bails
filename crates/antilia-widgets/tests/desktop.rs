@@ -265,6 +265,8 @@ async fn the_desktop_writes_its_windows_taskbar_and_dialogs_for_the_module() {
             " are not saved. Close the window and lose them?",
             r#"data-desktop-dialog="prompt" hidden>"#,
             r#"data-text-rename-pane-title="Rename "#,
+            r#"data-text-new-pane-name="Pane "#,
+            "{number}",
             "{pane}",
             r#"maxlength="40""#,
         ],

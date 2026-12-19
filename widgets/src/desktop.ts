@@ -55,6 +55,7 @@ const PLACEHOLDER = '{window}';
 
 /** What the module puts the pane's name into, in the title of the dialog renaming it. */
 const PANE_PLACEHOLDER = '{pane}';
+const NUMBER_PLACEHOLDER = '{number}';
 
 /** The class of a desktop while a window moves or resizes. */
 const MOVING = 'antilia-desktop-moving';
@@ -553,7 +554,13 @@ function cleanName(name: string): string {
 	return Array.from(name.replace(/\p{Cc}/gu, '').trim()).slice(0, MOST_PANE_NAME).join('');
 }
 
-/** Adds a pane named `name`, and gives its id; `null` when the desktop has as many as it may. */
+/** The name the dialog of a new pane suggests, without the marks Fluent puts around what it inserts. */
+function suggestedName(desktop: HTMLElement): string {
+	return text(desktop, 'new-pane-name', `Pane ${NUMBER_PLACEHOLDER}`).replace(/[\u2068\u2069]/g, '')
+		.split(NUMBER_PLACEHOLDER).join(String(paneButtons(desktop).length + 1));
+}
+
+/** Adds a pane named `name`, or as suggested when blank, and gives its id; `null` when the desktop has as many as it may. */
 function addPane(desktop: HTMLElement, name: string): string | null {
 	const buttons = paneButtons(desktop);
 	if (buttons.length >= MOST_PANES || !buttons.length) {
@@ -569,7 +576,7 @@ function addPane(desktop: HTMLElement, name: string): string | null {
 	if (desktop.hasAttribute('data-editable-panes')) {
 		button.setAttribute('aria-keyshortcuts', 'F2 Delete');
 	}
-	const named = cleanName(name) || `${text(desktop, 'new-pane', 'New pane')} ${id}`;
+	const named = cleanName(name) || suggestedName(desktop);
 	button.textContent = named;
 	button.title = named;
 	last.after(button);
@@ -693,7 +700,7 @@ async function promptPane(desktop: HTMLElement, rename: string | null): Promise<
 	const title = rename === null
 		? text(desktop, 'new-pane', 'New pane')
 		: text(desktop, 'rename-pane-title', `Rename ${PANE_PLACEHOLDER}`).split(PANE_PLACEHOLDER).join(current);
-	return ask(desktop, 'prompt', title, current);
+	return ask(desktop, 'prompt', title, rename === null ? suggestedName(desktop) : current);
 }
 
 async function newPane(desktop: HTMLElement): Promise<string | null> {

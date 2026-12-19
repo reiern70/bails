@@ -422,6 +422,7 @@ antilia-desktop-new-window = Ein Fenster öffnen
 antilia-desktop-panes = Arbeitsflächen
 antilia-desktop-default-pane = Haupt
 antilia-desktop-new-pane = Neue Arbeitsfläche
+antilia-desktop-new-pane-name = Arbeitsfläche { $number }
 antilia-desktop-rename-pane = Arbeitsfläche umbenennen
 antilia-desktop-rename-pane-title = { $pane } umbenennen
 antilia-desktop-remove-pane = Arbeitsfläche entfernen
