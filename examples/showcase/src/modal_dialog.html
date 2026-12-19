@@ -58,6 +58,7 @@
 <button type="button" bails:id="open">Open a dialog</button>
 </form>
 </div>
+<div>
 <div bails:id="member_dialog">
 <div class="modal-dialog-header">
 <h1 id="member-dialog-title" bails:id="member_title" class="modal-dialog-title">New member</h1>
@@ -78,14 +79,14 @@
 </div>
 </form>
 </div>
+</div>
+<div>
 <div bails:id="delete_dialog">
 <div class="modal-dialog-header">
 <h1 id="delete-dialog-title" class="modal-dialog-title"><bails:message key="team-delete-title">Delete member</bails:message></h1>
 <button type="button" class="modal-dialog-close">×</button>
 </div>
-<div class="modal-dialog-body">
-<p bails:id="question">Delete Ada Lovelace from the team?</p>
-</div>
+<div class="modal-dialog-body" bails:id="question">Delete Ada Lovelace from the team?</div>
 <div class="modal-dialog-footer">
 <button type="button" data-modal-close bails:id="cancel">Cancel</button>
 <button type="button" bails:id="confirm">Delete</button>
@@ -128,6 +129,7 @@
 <div class="modal-dialog-footer">
 <button type="button" data-modal-close bails:id="close">Close</button>
 <button type="button" bails:id="ok">OK</button>
+</div>
 </div>
 </div>
 </div>

@@ -980,7 +980,7 @@ async fn a_member_refused_stays_in_the_open_dialog_whose_form_shows_why() {
 #[tokio::test]
 async fn the_options_shape_the_nested_dialogs() {
     let mut tester = team().await;
-    tester.assert_attribute("options:width", "placeholder", "40em");
+    tester.assert_attribute("options:width", "placeholder", "Width of its own");
     tester.fire_with("options:close_on_escape", "change", &[]).await;
     tester.fire_with("options:close_button", "change", &[]).await;
     tester.fire_with("options:size", "change", &[("size", "large")]).await;

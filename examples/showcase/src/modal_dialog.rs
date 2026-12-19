@@ -266,7 +266,7 @@ impl Page for ModalDialogPage {
                         cx.add("options:width");
                         cx.add("notifications");
                     })
-                    .set_attribute("placeholder", |_: &Staff| "40em".to_owned()),
+                    .set_attribute("placeholder", |_: &Staff| text("options-width")),
                 open: WidgetButton::new(|_: &Staff| {
                     ButtonOptions::new(text("options-open"))
                         .icon(font_awesome::WINDOW_RESTORE)

@@ -151,3 +151,10 @@
 	margin: 0;
 	max-width: 40em;
 }
+
+/* the list of a form's errors, empty until it has any */
+.member-form .feedbackPanel:empty {
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
