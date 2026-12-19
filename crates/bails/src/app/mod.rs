@@ -3049,7 +3049,7 @@ impl Inner {
         // The request listeners commit what a request answered with a success or a redirect did, when no state of it
         // was written to call them before (#181); should they fail, it failed.
         let answered = match answered {
-            Ok(response) if exchange.tracked.is_some() && is_kept(response.status()) => {
+            Ok(response) if exchange.tracked.is_some() && is_kept(&response) => {
                 match panics::catch(self.completing(exchange), self.forward_panics).await {
                     Ok(Ok(())) => Ok(response),
                     Ok(Err(error)) => Err(error.into()),
@@ -3066,7 +3066,7 @@ impl Inner {
         let mut shown = None;
         let (response, kept) = match answered {
             Ok(response) => {
-                let kept = is_kept(response.status());
+                let kept = is_kept(&response);
                 if let Some(tracked) = &exchange.tracked {
                     tracked.kept.store(kept, Ordering::Relaxed);
                 }
@@ -3083,7 +3083,7 @@ impl Inner {
                     // made.
                     (response, false) => {
                         shown = error;
-                        let kept = is_kept(response.status());
+                        let kept = is_kept(&response);
                         (response, kept)
                     }
                 }
@@ -3863,9 +3863,12 @@ impl Inner {
     }
 }
 
-/// Whether an answer of `status`, a success or a redirect, keeps what its request did.
-fn is_kept(status: StatusCode) -> bool {
-    status.is_success() || status.is_redirection()
+/// Whether `response`, a success, a redirect or a page of a status it chose (#1122), keeps what its request did.
+fn is_kept(response: &Response<Body>) -> bool {
+    let status = response.status();
+    response.extensions().get::<crate::page_answer::Chosen>().is_some()
+        || status.is_success()
+        || status.is_redirection()
 }
 
 /// Whether the request's body is a form, `application/x-www-form-urlencoded`.
