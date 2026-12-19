@@ -743,7 +743,7 @@ fn page<'a>(
         return Err("a key of a column of floating point numbers or JSON".to_owned());
     }
     let generated_key = key.len() == 1 && fields[key[0]].column.generated_key;
-    let label = label_of(&fields, &key);
+    let label = label_of(relation, &fields, &key);
     Ok(Page {
         schema,
         plan: relation_plan,
@@ -762,11 +762,15 @@ fn page<'a>(
 /// The names of the columns that most often label a row, best first.
 const LABELS: [&str; 6] = ["name", "title", "label", "code", "description", "email"];
 
-/// The field that labels a row of `fields` whose key is `key`: a text read as it is, not of the key, the one named as
-/// a label most often is, else the first.
-fn label_of(fields: &[Field<'_>], key: &[usize]) -> Option<usize> {
+/// The field that labels a row of `fields` whose key is `key`: a text read as it is, not of the key nor of a reference
+/// to another row, the one named as a label most often is, else the first.
+fn label_of(relation: &Relation, fields: &[Field<'_>], key: &[usize]) -> Option<usize> {
     let texts: Vec<usize> = (0..fields.len())
         .filter(|n| !key.contains(n) && fields[*n].mapping.rust == RustType::Text && fields[*n].mapping.cast.is_none())
+        .filter(|n| {
+            let name = &fields[*n].column.name;
+            !relation.foreign_keys.iter().any(|f| f.columns.contains(name))
+        })
         .collect();
     LABELS
         .iter()
@@ -1019,7 +1023,8 @@ fn main_rs(crate_name: &str, mcp: bool) -> String {
     format!(
         "//! Serves the admin application at `BAILS_ADDR`, `127.0.0.1:3000` by default, on the database `DATABASE_URL`, to the
 //! users of `BAILS_ADMIN_USERS` with the roles of `admin.toml`; it creates the audit log unless it is there, and warns
-//! of the tables changed since `schema.json`, which get no pages.
+//! of the tables changed since `schema.json`, which get no pages. `BAILS_MODE=production` shows no details of an error
+//! and answers requests from anywhere, behind a proxy that serves HTTPS.
 
 use std::net::SocketAddr;
 
@@ -1037,7 +1042,12 @@ async fn main() -> std::io::Result<()> {{
         eprintln!(\"warning: {{change}}\");
     }}
     let router = {router};
-    let app = {crate_name}::builder(&pool, rights, &drift, bails::Mode::Development).build();
+    let mode = match std::env::var(\"BAILS_MODE\").as_deref() {{
+        Ok(\"production\") => bails::Mode::Production,
+        Err(_) | Ok(\"\" | \"development\") => bails::Mode::Development,
+        Ok(_) => return Err(std::io::Error::other(\"BAILS_MODE is development or production\")),
+    }};
+    let app = {crate_name}::builder(&pool, rights, &drift, mode).build();
     let router = router.bails(app);
 
     let address = std::env::var(\"BAILS_ADDR\").unwrap_or_else(|_| \"127.0.0.1:3000\".into());
@@ -1415,6 +1425,10 @@ const TEXTS: [[&str; 18]; 4] = [
 fn schema_rs(schema: &SchemaPlan, pages: &[Page<'_>]) -> String {
     let mut rs = format!("//! The schema {}: its tables and its enums.\n\n", lit(&schema.schema));
     for page in pages {
+        // A table named as its schema.
+        if page.plan.module == schema.module {
+            rs.push_str("#[allow(clippy::module_inception)]\n");
+        }
         let _ = writeln!(rs, "pub mod {};", page.plan.module);
     }
     for e in &schema.enums {

@@ -112,6 +112,20 @@ jobs:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target/crudifier-shop
           BAILS_CRUDIFIER_PG_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
 
+  # The admin demos (deploy/admin): the applications of Pagila and AdventureWorks, generated, linted, every page opened.
+  admin-demos:
+    name: The admin demos of the sample databases
+    runs-on: ubuntu-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: deploy/admin/test.sh
+
   msrv:
     name: Build on the minimum supported Rust version
     runs-on: ubuntu-latest
