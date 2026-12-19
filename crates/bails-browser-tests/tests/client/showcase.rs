@@ -2112,7 +2112,7 @@ async fn the_master_and_detail_show_their_rows_320_pixels_high_under_their_navig
     .await;
     tab.wait_for(&format!("{users}.classList.contains('antilia-resizable-columns')"))
         .await;
-    choose(&tab, "options:resize", "none").await;
+    choose(&tab, "options:resize", "not").await;
     tab.wait_for(&format!(
         "!document.getElementById('bails-tables').querySelector('.antilia-resizable-columns') && \
          {users}.querySelector('.ant-data-table-body').getBoundingClientRect().height === 320"
