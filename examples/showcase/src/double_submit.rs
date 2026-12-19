@@ -40,8 +40,6 @@ pub struct Invoices {
     pub issued: Vec<Invoice>,
     /// Whether a veil covers the page while a request runs (#462).
     pub veiled: bool,
-    /// Whether the form shows its errors, which take no room otherwise.
-    pub refused: bool,
 }
 
 impl Framed for Invoices {
@@ -131,10 +129,7 @@ impl Page for DoubleSubmitPage {
                 ),
             }),
             form: Form::new(double_submit_view::Form {
-                errors: FeedbackPanel::within_parent()
-                    .at_least(Level::Error)
-                    .visible_when(|invoices: &Invoices| invoices.refused)
-                    .with_markup_id(),
+                errors: FeedbackPanel::within_parent().at_least(Level::Error).with_markup_id(),
                 customer: TextField::new(bails::lens!(Invoices => customer))
                     .max_length(100)
                     .required(),
@@ -145,8 +140,7 @@ impl Page for DoubleSubmitPage {
                         thread::sleep(CHECKING);
                         cx.add("form:total");
                     })
-                    .on_update_error(|invoices: &mut Invoices, cx| {
-                        invoices.refused = true;
+                    .on_update_error(|_: &mut Invoices, cx| {
                         cx.add("form:errors");
                         cx.add("form:amount");
                         cx.add("notifications");
@@ -154,7 +148,6 @@ impl Page for DoubleSubmitPage {
                 total: Label::new(Invoices::total).with_markup_id(),
                 issue: Button::new(|invoices: &mut Invoices, cx| {
                     thread::sleep(ISSUING);
-                    invoices.refused = false;
                     if let Some(mut amount) = invoices.amount {
                         amount.rescale(2);
                         let number = invoices.issued.len() + 1;
@@ -172,8 +165,7 @@ impl Page for DoubleSubmitPage {
                 })
                 .drawn_as_button(|_: &Invoices| ButtonOptions::default().variant(ButtonVariant::Primary)),
             })
-            .on_error(|invoices: &mut Invoices, cx| {
-                invoices.refused = true;
+            .on_error(|_: &mut Invoices, cx| {
                 cx.add("form");
                 cx.add("notifications");
             }),
