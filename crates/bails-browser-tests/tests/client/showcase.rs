@@ -2210,11 +2210,11 @@ async fn the_tree_grid_shows_the_card_of_a_row_clicked_and_takes_its_options() {
     let (_server, browser, tab) = page("/tree-grid").await;
     tab.wait_for("byPath('details:none') !== null").await;
 
-    tab.click("#bails-taxa tr[data-key=theropods] a.antilia-tree-toggle")
+    tab.click("[id$=taxa] tr[data-key=theropods] a.antilia-tree-toggle")
         .await;
-    tab.wait_for("document.querySelector('#bails-taxa tr[data-key=tyrannosaurus]') !== null")
+    tab.wait_for("document.querySelector('[id$=taxa] tr[data-key=tyrannosaurus]') !== null")
         .await;
-    tab.click("#bails-taxa tr[data-key=tyrannosaurus] a.antilia-tree-content")
+    tab.click("[id$=taxa] tr[data-key=tyrannosaurus] a.antilia-tree-content")
         .await;
     tab.wait_for("byPath('details:species:name')?.textContent === 'Tyrannosaurus rex'")
         .await;
@@ -2226,29 +2226,27 @@ async fn the_tree_grid_shows_the_card_of_a_row_clicked_and_takes_its_options() {
 
     guide_ends_with_the_rows_shown(&tab).await;
     choose(&tab, "options:resize", "stretching").await;
-    tab.wait_for("document.querySelector('#bails-taxa table')?.dataset.dtResize === 'stretch'")
+    tab.wait_for("document.querySelector('[id$=taxa] table')?.dataset.dtResize === 'stretch'")
         .await;
     choose(&tab, "options:icons", "Font Awesome").await;
-    tab.wait_for("document.querySelector('#bails-taxa .antilia-tree-icon svg.antilia-svg-icon') !== null")
+    tab.wait_for("document.querySelector('[id$=taxa] .antilia-tree-icon svg.antilia-svg-icon') !== null")
         .await;
     assert!(
-        tab.eval::<bool>("document.querySelector('#bails-taxa tr[data-key=tyrannosaurus]') !== null")
+        tab.eval::<bool>("document.querySelector('[id$=taxa] tr[data-key=tyrannosaurus]') !== null")
             .await,
         "the grid keeps its branches open"
     );
     guide_ends_with_the_rows_shown(&tab).await;
     choose(&tab, "options:icons", "Font Awesome, font").await;
-    tab.wait_for("document.querySelector('#bails-taxa .antilia-tree-icon i.fa-solid') !== null")
+    tab.wait_for("document.querySelector('[id$=taxa] .antilia-tree-icon i.fa-solid') !== null")
         .await;
     tab.wait_for(
         "[...document.fonts].some((face) => face.family.includes('Font Awesome') && face.status === 'loaded')",
     )
     .await;
     assert_eq!(
-        tab.eval::<String>(
-            "getComputedStyle(document.querySelector('#bails-taxa i.fa-folder'), '::before').fontFamily"
-        )
-        .await,
+        tab.eval::<String>("getComputedStyle(document.querySelector('[id$=taxa] i.fa-folder'), '::before').fontFamily")
+            .await,
         "\"Font Awesome 7 Free\""
     );
     guide_ends_with_the_rows_shown(&tab).await;
@@ -2260,7 +2258,7 @@ async fn the_tree_grid_shows_the_card_of_a_row_clicked_and_takes_its_options() {
 async fn guide_ends_with_the_rows_shown(tab: &Tab) {
     assert!(
         tab.eval::<bool>(
-            "(() => { const resizer = document.querySelector(\"#bails-taxa th[data-dt-column-id='name'] > \
+            "(() => { const resizer = document.querySelector(\"[id$=taxa] th[data-dt-column-id='name'] > \
              .antilia-col-resizer\"); const at = resizer.getBoundingClientRect(); \
              const pointer = (type) => new PointerEvent(type, { bubbles: true, pointerId: 1, button: 0, buttons: 1, \
              clientX: at.left, clientY: at.top }); resizer.dispatchEvent(pointer('pointerdown')); \

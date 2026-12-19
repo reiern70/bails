@@ -55,7 +55,8 @@ const key=grid.id?focused.get(grid.id):undefined;if(key!==undefined){focused.del
 function scan(root){const grids=Array.from(root.querySelectorAll(GRID));if(root instanceof HTMLElement&&root.matches(GRID)){grids.unshift(root);}
 grids.forEach(prepare);}
 function click(event){const target=event.target instanceof Element?event.target:null;const row=target?.closest(ROW);if(!target||!row||!gridOf(row)||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey){return;}
-const arrow=target.closest(TOGGLE);if(arrow&&row.hasAttribute('aria-expanded')&&(arrow instanceof HTMLAnchorElement||isJson(gridOf(row)))){event.preventDefault();toggle(row);}else if(row.hasAttribute('aria-selected')&&!target.closest(OWN_CLICK)){event.preventDefault();select(row);}}
+const arrow=target.closest(TOGGLE);if(arrow&&row.hasAttribute('aria-expanded')&&(arrow instanceof HTMLAnchorElement||isJson(gridOf(row)))){event.preventDefault();if(isJson(gridOf(row))){focus(row);}
+toggle(row);}else if(row.hasAttribute('aria-selected')&&!target.closest(OWN_CLICK)){event.preventDefault();select(row);}}
 function keydown(event){const row=event.target instanceof HTMLTableRowElement&&event.target.matches(ROW)?event.target:null;const grid=row&&gridOf(row);if(!row||!grid||event.altKey||event.ctrlKey||event.metaKey){return;}
 const rows=rowsOf(grid);const at=rows.indexOf(row);const level=levelOf(row);const expanded=row.getAttribute('aria-expanded');let handled=true;switch(event.key){case'ArrowDown':focus(rows[at+1]);break;case'ArrowUp':focus(rows[at-1]);break;case'Home':focus(rows[0]);break;case'End':focus(rows[rows.length-1]);break;case'ArrowRight':if(expanded==='false'){toggle(row);}else if(expanded==='true'&&rows[at+1]&&levelOf(rows[at+1])>level){focus(rows[at+1]);}
 break;case'ArrowLeft':if(expanded==='true'){toggle(row);}else{focus(rows.slice(0,at).reverse().find((each)=>levelOf(each)<level));}

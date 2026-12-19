@@ -10,6 +10,9 @@
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * See the License for the specific language governing permissions and
  * limitations under the License.
+ *
+ * The tree examples, in Wicket, React and Svelte: the trees side by side, or the tree grids one
+ * above the other, and the cards of the group or the species selected next to them.
  */
 .tree-demo {
 	display: grid;
@@ -23,7 +26,7 @@
 }
 
 /* a tree grid whose columns stretch it widens its column, the details moving aside */
-.tree-demo--single:has([data-dt-resize="stretch"]) {
+.tree-demo--single:has(.antilia-resizable-columns-stretch) {
 	grid-template-columns: minmax(min-content, 1fr) 19em;
 }
 
@@ -35,6 +38,14 @@
 	min-width: 0;
 }
 
+.tree-demo__title {
+	margin: 0 0 0.5em;
+	font-size: 1.05em;
+}
+
+.tree-demo__title code {
+	font-size: 0.95em;
+}
 
 /* the drop-downs choosing the icons of the trees and how the columns of the tree grids are resized */
 .tree-demo__options {
@@ -46,6 +57,11 @@
 
 .tree-demo__options > label {
 	font-weight: 600;
+}
+
+/* the drop-downs above trees side by side, on a line of their own */
+.tree-demo__options--wide {
+	grid-column: 1 / -1;
 }
 
 /* a tree: it has a height of its own, within which it scrolls with the slim scroll bars */
@@ -176,15 +192,4 @@
 	.tree-demo__details {
 		position: static;
 	}
-}
-
-/* the tree page: the options above both trees, and the title of each */
-.tree-demo__options--wide {
-	grid-column: 1 / -1;
-}
-
-.tree-demo__title {
-	margin: 0 0 0.5em;
-	font-size: 1rem;
-	font-weight: 600;
 }

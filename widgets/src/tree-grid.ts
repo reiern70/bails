@@ -262,6 +262,9 @@ function click(event: MouseEvent): void {
 	const arrow = target.closest(TOGGLE);
 	if (arrow && row.hasAttribute('aria-expanded') && (arrow instanceof HTMLAnchorElement || isJson(gridOf(row)!))) {
 		event.preventDefault();
+		if (isJson(gridOf(row)!)) {
+			focus(row);
+		}
 		toggle(row);
 	} else if (row.hasAttribute('aria-selected') && !target.closest(OWN_CLICK)) {
 		event.preventDefault();
