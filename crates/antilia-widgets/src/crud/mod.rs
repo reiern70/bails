@@ -3187,6 +3187,12 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Submitter<T> for OnDr
             button.submit(record, cx);
         }
     }
+
+    fn refuse(&self, state: &mut T, cx: &mut EventContext<'_>) {
+        if let (Some(FormPart::Button(button)), Some(record)) = (self.inner().form_part(), self.draft.get_mut(state)) {
+            button.refuse(record, cx);
+        }
+    }
 }
 
 /// The form of the dialog that asks whether to delete a record: the question, «Delete» and «Cancel».
