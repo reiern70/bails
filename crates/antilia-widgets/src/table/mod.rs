@@ -189,6 +189,9 @@ const MOST_WIDTHS: usize = 4096;
 /// The share of the table's width of the selection's column, when its columns have shares.
 const SELECTION_SHARE: f64 = 0.4;
 
+/// The narrowest the column of the check boxes is among columns with shares, in pixels.
+const SELECTION_LEAST: &str = "32";
+
 /// The width of the empty cell after the last column.
 const FILLER_WIDTH: &str = "3em";
 /// [`FILLER_WIDTH`] among columns resized in pixels, the only unit the columns' module restores.
@@ -2696,6 +2699,13 @@ where
             out.markup("<th class=\"ant-data-table-selection\"");
             if named {
                 out.attribute("data-dt-column-id", SELECTION_COLUMN);
+                // Columns that share the table's width would leave it less than its check boxes take (#1058).
+                let shared = cells
+                    .iter()
+                    .any(|cells| cells.header.is_some_and(|(_, column)| column.share().is_some()));
+                if shared {
+                    out.attribute("data-min-width", SELECTION_LEAST);
+                }
             }
             out.markup(">");
         }
