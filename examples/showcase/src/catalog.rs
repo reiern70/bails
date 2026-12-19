@@ -311,11 +311,8 @@ impl Demo {
 
     /// The numbers of the explanation's paragraphs that start in bold, with the text `<their key>-title`.
     pub fn explanation_titled(&self) -> &'static [usize] {
-        #[expect(
-            clippy::match_single_binding,
-            reason = "an arm for each demo whose explanation has such paragraphs"
-        )]
         match self.id {
+            "downloads" => &[2, 3, 4],
             _ => &[],
         }
     }
