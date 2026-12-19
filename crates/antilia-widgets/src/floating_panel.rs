@@ -15,7 +15,7 @@ use std::fmt;
 use bails::asset::Asset;
 use bails::component::{child_of, for_each_child_of};
 use bails::{
-    BoxFuture, Child, Children, Component, Error, ErrorKind, Event, EventContext, Head, Lens, Markup, Model,
+    Args, BoxFuture, Child, Children, Component, Error, ErrorKind, Event, EventContext, Head, Lens, Markup, Model,
     RenderContext, Result, WithChildren,
 };
 use serde::{Deserialize, Serialize};
@@ -42,7 +42,7 @@ pub(crate) static FRAME_CSS: Asset = Asset::new(
 type Handler<S> = Box<dyn Fn(&mut S, &mut EventContext<'_>) + Send + Sync>;
 
 /// The key of the text that titles a panel.
-type TitleKey<S> = Box<dyn Fn(&S) -> &'static str + Send + Sync>;
+type TitleKey<S> = Box<dyn Fn(&S) -> (&'static str, Args) + Send + Sync>;
 
 /// Where a [`FloatingPanel`] is shown.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -99,8 +99,8 @@ impl<S, L, M, C> FloatingPanel<S, L, M, C> {
         }
     }
 
-    /// The same panel, titled by the text whose key `key` reads, found as its own component finds texts.
-    pub(crate) fn title_key(mut self, key: impl Fn(&S) -> &'static str + Send + Sync + 'static) -> Self {
+    /// The same panel, titled by the text whose key and arguments `key` reads, found as its own component finds texts.
+    pub(crate) fn title_key(mut self, key: impl Fn(&S) -> (&'static str, Args) + Send + Sync + 'static) -> Self {
         self.title_key = Some(Box::new(key));
         self
     }
@@ -206,7 +206,10 @@ where
         }
         cx.open_tag(markup);
         let text = match &self.title_key {
-            Some(key) => cx.text(key(state))?,
+            Some(key) => {
+                let (key, args) = key(state);
+                cx.text_with(key, &args)?
+            }
             None => self.title.get(state),
         };
         let title = format!("{id}-title");

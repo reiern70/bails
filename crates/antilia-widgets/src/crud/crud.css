@@ -456,3 +456,21 @@ a.antilia-crud-group-name[aria-expanded="true"]::before {
 .antilia-crud-groups-rest {
 	margin-top: 0.5em;
 }
+
+.antilia-crud-form,
+.antilia-crud-question {
+	display: flex;
+	flex-direction: column;
+	gap: 0.75rem;
+}
+
+.antilia-crud-question p {
+	margin: 0;
+}
+
+.antilia-crud-buttons {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: 0.5rem;
+}
