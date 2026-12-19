@@ -3311,6 +3311,8 @@ async fn the_rich_text_editor_formats_the_article_and_the_server_keeps_cleans_an
         )
     ))
     .await;
+    tab.wait_for("document.title === '* Rich Text Editor · Bails Widgets (BW)'")
+        .await;
     tab.press_ctrl("s").await;
     tab.wait_for(&format!(
         "{} && {} && byPath('cases:article_case:saved:html')?.textContent === '<p>Hello <strong>sea</strong></p>' \
@@ -3319,6 +3321,8 @@ async fn the_rich_text_editor_formats_the_article_and_the_server_keeps_cleans_an
         article_known("all saved.")
     ))
     .await;
+    tab.wait_for("document.title === 'Rich Text Editor · Bails Widgets (BW)'")
+        .await;
     tab.run("document.activeElement.blur()").await;
     tab.wait_for(&article_heard(
         "The server heard you left the article, with its text changed: 1876 characters before, 33 now.",
@@ -3369,7 +3373,7 @@ async fn the_rich_text_editor_formats_the_article_and_the_server_keeps_cleans_an
     .await;
     tab.wait_for(&format!(
         "!{ARTICLE_TOOLS}.includes('bold') && {ARTICLE_TOOLS}.includes('italic') && \
-         byPath('cases:article_case:toolbar_rust:rust')?.textContent.includes('vec![Heading],\\n        vec![Italic,')"
+         byPath('cases:article_case:toolbar_rust:rust')?.textContent.includes('vec![Heading],\\n        vec![Italic],')"
     ))
     .await;
 
@@ -3421,8 +3425,8 @@ async fn the_rich_text_editor_formats_the_article_and_the_server_keeps_cleans_an
         .await;
     tab.click(&by_path("cases:cleaning_case:modes_form:send_unsafe")).await;
     tab.wait_for(
-        "byPath('cases:cleaning_case:modes_form:feedback')?.textContent.includes('The text holds what the editor \
-         does not take:')",
+        "[...document.querySelectorAll('.antilia-notification-body')].some((body) => body.textContent.includes('The \
+         text holds what the editor does not take:'))",
     )
     .await;
 
@@ -3437,35 +3441,42 @@ async fn the_rich_text_editor_formats_the_article_and_the_server_keeps_cleans_an
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn html_pasted_tells_what_it_lost_and_reports_no_violation_of_the_policy() {
+    const PASTED: &str = "byPath('cases:cleaning_case:modes_form:editor')";
     let (_server, browser, tab) = page("/rich-text-editor").await;
-    tab.wait_for(&article_shown("<h2>Field notes from the coast</h2>"))
+    tab.click("[data-tab=\"cleaning_case\"] > [role=\"tab\"]").await;
+    tab.wait_for(&format!("{PASTED}?.classList.contains('antilia-rich-text-editor')"))
         .await;
-    tab.click(&format!(
-        "{} .antilia-rich-text-content h2",
-        by_path("cases:article_case:editor_form:editor")
+    tab.click("#rich-text-paste .antilia-rich-text-content").await;
+    let paste = |html: &str| {
+        format!(
+            "((view) => {{ const data = new DataTransfer(); data.setData('text/html', {html:?}); \
+             data.setData('text/plain', 'Pasted'); \
+             view.dispatchEvent(new ClipboardEvent('paste', {{ clipboardData: data, bubbles: true, cancelable: true }})); }})\
+             ({PASTED}.querySelector('[contenteditable=\"true\"]'))"
+        )
+    };
+    tab.run(&paste(
+        "<p style=\"color:red\">Pasted <b onclick=\"alert(1)\" style=\"font-size:2em\">bold</b></p>\
+         <p><span onmouseover=\"alert(2)\">plain</span></p><iframe></iframe>",
     ))
     .await;
-    tab.press_ctrl("a").await;
-    tab.wait_for(&article_known("selected “Field notes from the coast"))
-        .await;
-    tab.run(&format!(
-        "((view) => {{ const data = new DataTransfer(); \
-         data.setData('text/html', '<p style=\"color:red\">Pasted <b onclick=\"alert(1)\" \
-         style=\"font-size:2em\">bold</b></p><p><span onmouseover=\"alert(2)\">plain</span></p>'); \
-         data.setData('text/plain', 'Pasted bold plain'); \
-         view.dispatchEvent(new ClipboardEvent('paste', {{ clipboardData: data, bubbles: true, cancelable: true }})); }})\
-         ({ARTICLE}.querySelector('[contenteditable=\"true\"]'))"
-    ))
-    .await;
-    tab.wait_for(&article_shown("Pasted <strong>bold</strong>")).await;
     tab.wait_for(&format!(
-        "{ARTICLE}.querySelector('.antilia-rich-text-content').textContent.includes('plain')"
+        "{PASTED}.querySelector('.antilia-rich-text-content').innerHTML.includes('Pasted <strong>bold</strong>') && \
+         {PASTED}.querySelector('.antilia-rich-text-content').textContent.includes('plain') && \
+         {PASTED}.querySelector('.antilia-rich-text-notice').textContent === 'Part of the paste was left out: scripts, \
+         embedded content.'"
     ))
     .await;
     tab.wait_for(
         "[...document.querySelectorAll('.antilia-notification-body')].some((body) => body.textContent === 'The \
-         paste lost what the editor does not keep: onclick, onmouseover, style.')",
+         editor left out of the paste: <iframe>, onclick, onmouseover, style.')",
     )
+    .await;
+    // the next change of the text takes the line away
+    tab.type_text("!").await;
+    tab.wait_for(&format!(
+        "{PASTED}.querySelector('.antilia-rich-text-notice').textContent === ''"
+    ))
     .await;
     let violations = browser.take_violations();
     assert!(violations.is_empty(), "{violations:?}");
@@ -3859,8 +3870,11 @@ async fn the_rich_text_editor_writes_the_notes_in_markdown_which_the_server_keep
     tab.type_text("Hello ").await;
     tab.press_ctrl("b").await;
     tab.type_text("sea").await;
-    tab.wait_for("byPath('cases:notes_case:kept:markdown')?.textContent === 'Hello **sea**'")
-        .await;
+    tab.wait_for(
+        "byPath('cases:notes_case:kept:markdown')?.textContent === 'Hello **sea**' && \
+         byPath('cases:notes_case:notes_form:count').textContent === 'Characters: 9'",
+    )
+    .await;
     tab.press_ctrl("s").await;
     tab.wait_for("byPath('cases:notes_case:notes_form:status')?.textContent === 'Saved the notes.'")
         .await;
@@ -4350,14 +4364,18 @@ async fn the_split_panels_are_dragged_keyed_collapsed_reset_stacked_and_kept_by_
     .await;
 }
 
-/// Holds the page's calls of `event` until `window.release()`, counting them in `window.held`.
+/// The JavaScript expression of whether the server heard the article's outline, which the editor tells as it starts.
+const OUTLINE_HEARD: &str = "byPath('cases:article_case:outline')?.textContent.includes('Field notes from the coast')";
+
+/// Holds the page's calls of `event` until `window.release()`, counting them in `window.held`; those that tell the
+/// article's outline, which each new editor does, go at once.
 fn holding(event: &str) -> String {
     format!(
         "window.held = 0; window.waiting = []; window.release = () => window.waiting.splice(0).forEach((go) => go()); \
          const fetching = window.fetch; window.fetch = (url, init) => {{ \
          const body = init?.body instanceof URLSearchParams ? init.body.toString() \
          : init?.body instanceof FormData ? [...init.body.values()].join('&') : String(init?.body ?? ''); \
-         if (!(String(url) + body).includes({event:?})) return fetching(url, init); \
+         if (/(^|[=&])outline(&|$)/.test(body) || !(String(url) + body).includes({event:?})) return fetching(url, init); \
          window.held++; window.heldAt = performance.now(); return new Promise((go) => window.waiting.push(go)).then(() => fetching(url, init)); }}"
     )
 }
@@ -4368,6 +4386,7 @@ async fn a_control_of_the_article_changed_while_the_editor_s_change_is_on_its_wa
     let (_server, browser, tab) = page("/rich-text-editor").await;
     tab.wait_for(&article_shown("<h2>Field notes from the coast</h2>"))
         .await;
+    tab.wait_for(OUTLINE_HEARD).await;
     let editor = by_path("cases:article_case:editor_form:editor");
     tab.run(&holding("rich-text-change")).await;
 
@@ -4398,6 +4417,7 @@ async fn the_click_the_veil_catches_between_the_press_and_the_release_goes_to_th
     let (_server, browser, tab) = page("/rich-text-editor").await;
     tab.wait_for(&article_shown("<h2>Field notes from the coast</h2>"))
         .await;
+    tab.wait_for(OUTLINE_HEARD).await;
     let upload_dialog = by_path("cases:article_case:controls:upload_dialog");
     tab.run(&holding("")).await;
 
