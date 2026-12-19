@@ -162,7 +162,7 @@ fn the_texts_are_complete() {
 fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
     let ids: Vec<&str> = DEMOS.iter().map(|demo| demo.id).collect();
     assert_eq!(
-        ids[..35],
+        ids[..34],
         [
             "address-book",
             "json-grid",
@@ -192,7 +192,6 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
             "split-panel",
             "resizable",
             "tabs",
-            "lazy-panel",
             "menus",
             "breadcrumbs",
             "modal-dialog",
@@ -201,7 +200,7 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
             "looks",
         ]
     );
-    assert!(DEMOS[35..].iter().all(|demo| demo.category == Category::Basics));
+    assert!(DEMOS[34..].iter().all(|demo| demo.category == Category::Basics));
     let shown: Vec<&str> = Demo::shown().map(|demo| demo.id).collect();
     assert_eq!(
         shown,
@@ -233,7 +232,6 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
             "split-panel",
             "resizable",
             "tabs",
-            "lazy-panel",
             "menus",
             "breadcrumbs",
             "modal-dialog",
@@ -246,7 +244,8 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
             "validation",
             "lists",
             "panels",
-            "partial-updates"
+            "partial-updates",
+            "lazy-panel"
         ]
     );
 }
@@ -284,6 +283,7 @@ async fn the_home_page_lists_every_demo_by_category() {
         .assert_text("theme_count", "12")
         .assert_contains("<span class=\"index__name\">Dropdown</span></a>")
         .assert_contains("data-description=\"A drop-down in the colors of the theme")
+        .assert_contains("data-image=\"/_bails/showcase/pictures/images/demos/dropdown-")
         .assert_not_contains("Works without JavaScript too");
 }
 
@@ -336,6 +336,66 @@ async fn what_runs_where_opens_from_the_home_page_and_the_footer() {
     }
 }
 
+#[test]
+fn every_demo_shown_has_a_screenshot_for_the_home_page() {
+    for demo in &DEMOS {
+        let picture = showcase::pictures::of(demo);
+        assert_eq!(picture.is_some(), demo.path().is_some(), "{}", demo.id);
+        if let Some(picture) = picture {
+            let bytes = picture.bytes();
+            assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n", "{}", demo.id);
+            assert_eq!(&bytes[16..24], [0, 0, 2, 128, 0, 0, 1, 144], "{}: 640 by 400", demo.id);
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_home_page_opens_a_connection_and_tells_whether_it_is_live() {
+    for (language, connecting, live) in [
+        ("en", "Connecting", "Live"),
+        ("de", "Verbinde", "Live"),
+        ("es", "Conectando", "En vivo"),
+        ("fr", "Connexion", "En direct"),
+    ] {
+        let mut tester = showcase();
+        tester.set_header(ACCEPT_LANGUAGE, language);
+        tester.get("/").await;
+        tester
+            .assert_contains("data-bails-push=")
+            .assert_contains(&format!("<span class=\"ws-status__connecting\">{connecting}</span>"))
+            .assert_contains(&format!("<span class=\"ws-status__live\">{live}</span>"));
+    }
+}
+
+#[tokio::test]
+async fn the_content_keeps_off_the_title_where_advanced_widgets_demo_has_its_tabs() {
+    let mut tester = showcase();
+    for (path, gap) in [("/dropdown", true), ("/address-book", false)] {
+        tester.get(path).await;
+        assert_eq!(tester.html().contains("demo__gap"), gap, "{path}");
+    }
+}
+
+/// The title of the page, for the demos that Advanced Widgets' demo titles otherwise than it names them.
+#[tokio::test]
+async fn a_page_titled_otherwise_than_its_demo_shows_its_title_and_is_linked_by_its_name() {
+    for (language, title, name) in [
+        ("en", "Modal Dialog Example", "Modal Dialog"),
+        ("de", "Beispiel für einen modalen Dialog", "Modaler Dialog"),
+        ("es", "Ejemplo de diálogo modal", "Diálogo modal"),
+        ("fr", "Exemple de boîte de dialogue modale", "Boîte de dialogue modale"),
+    ] {
+        let mut tester = showcase();
+        tester.set_header(ACCEPT_LANGUAGE, language);
+        tester.get("/modal-dialog").await;
+        tester
+            .assert_contains(&format!("<title>{title} · Bails Widgets (BW)</title>"))
+            .assert_contains(&format!(">{title}</span></h1>"));
+        tester.get("/").await;
+        tester.assert_contains(name).assert_not_contains(title);
+    }
+}
+
 fn name(demo: &Demo) -> String {
     let key = format!("{} = ", demo.name_key());
     include_str!("../texts/en.ftl")
@@ -349,7 +409,7 @@ fn name(demo: &Demo) -> String {
 async fn a_theme_or_a_look_chosen_is_kept_in_the_sites_cookie_and_the_page_loads_in_it() {
     let mut tester = home().await;
     tester.assert_contains(
-        "<html lang=\"en\" class=\"antilia-theme antilia-theme-browser antilia-look-antilia antilia-page-loading\"",
+        "<html lang=\"en\" class=\"antilia-theme antilia-theme-default antilia-look-antilia antilia-page-loading\"",
     );
 
     tester.take_set_cookies();
@@ -408,7 +468,7 @@ async fn a_cookie_the_showcase_does_not_know_leaves_the_default() {
         tester.set_cookie(COOKIE, value);
         tester.start::<HomePage>(()).await;
         tester
-            .assert_contains("class=\"antilia-theme antilia-theme-browser antilia-look-antilia antilia-page-loading\"");
+            .assert_contains("class=\"antilia-theme antilia-theme-default antilia-look-antilia antilia-page-loading\"");
     }
 }
 
@@ -471,7 +531,11 @@ async fn every_page_shows_it_is_bails_widgets_in_its_title_header_and_footer() {
             tester.get(path).await;
             tester
                 .assert_status(StatusCode::OK)
-                .assert_contains("Bails Widgets (BW)</title>")
+                .assert_contains(" · Bails Widgets (BW)</title>".trim_start_matches(match path {
+                    "/" => " · ",
+                    _ => "",
+                }))
+                .assert_contains("Ernesto Reinaldo Barreiro. ")
                 .assert_contains("</svg>\n<span>Bails Widgets (BW)</span>")
                 .assert_contains("<span class=\"footer__brand\">Bails Widgets (BW)</span>");
         }
@@ -528,6 +592,10 @@ async fn a_demo_links_its_neighbours_and_its_code_and_tells_what_it_is_about() {
     tester.start::<PartialUpdatesPage>(()).await;
     tester
         .assert_attribute("previous", "href", "/panels")
+        .assert_attribute("next", "href", "/lazy-panel");
+    tester.get("/lazy-panel").await;
+    tester
+        .assert_attribute("previous", "href", "/partial-updates")
         .assert_not_contains("bails:path=\"next\"");
 }
 
@@ -687,6 +755,9 @@ async fn an_address_without_a_page_answers_not_found_in_the_language_asked() {
         assert!(html.contains(&format!("<html lang=\"{language}\"")), "{html}");
         assert!(html.contains(&format!("<h1>{title}</h1>")), "{html}");
         assert!(html.contains("href=\"/\""), "{html}");
+        assert!(html.contains("<svg class=\"logo\""), "{html}");
+        assert!(html.contains("<a class=\"topbar__github\""), "{html}");
+        assert!(html.contains("<footer class=\"footer\">"), "{html}");
     }
 }
 

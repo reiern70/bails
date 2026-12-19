@@ -1,4 +1,4 @@
-page-title = Modaler Dialog · Bails Widgets (BW)
+page-title = Beispiel für einen modalen Dialog · Bails Widgets (BW)
 options-width-no-match = { $label } nimmt eine Zahl und eine CSS-Einheit, etwa 40em oder 600px.
 member_dialog-member_form-name-label = Name
 member_dialog-member_form-email-label = E-Mail

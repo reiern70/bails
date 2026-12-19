@@ -1,6 +1,14 @@
 /* The showcase's additions to Advanced Widgets' demo styles. */
 a.demo__code { text-decoration: none; }
 
+/* the home page's connection of pushes, live once it is open */
+.ws-status__live, [data-bails-connected] .ws-status__connecting { display: none; }
+[data-bails-connected] .ws-status__live { display: inline; }
+[data-bails-connected] .ws-status::before { background: var(--available); }
+
+/* where Advanced Widgets' demo has the tabs of its frameworks, whose margin keeps the content off the title */
+.demo__gap { margin-top: 16px; }
+
 .index__link--coming .index__name { color: var(--muted); }
 
 .wizard-demo__answers .bails-choice { display: flex; align-items: baseline; gap: 8px; }
@@ -10,3 +18,15 @@ a.demo__code { text-decoration: none; }
 
 .bean-grid-area { position: relative; }
 .theme-preview-floating { position: relative; min-height: 11em; }
+
+/* the logo: three cogs on the Bails shield, cut in the colour of the bar */
+.logo { flex: none; }
+.logo__shield { fill: #F27F1B; }
+.logo__cog--solid { fill: var(--surface); }
+.logo__cog--outline {
+	fill: none;
+	stroke: var(--surface);
+	stroke-width: 2;
+	stroke-linejoin: round;
+}
+.logo__cog--toned { fill: color-mix(in srgb, var(--surface) 60%, transparent); }
