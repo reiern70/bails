@@ -1573,6 +1573,22 @@ impl<'r> RenderContext<'r> {
         self.feedback
     }
 
+    /// `messages` without those a visible [`FeedbackPanel`] of the page shows, for a component that shows the others
+    /// another way (#1211). In an Ajax answer, only the panels the answer renders count, as for a
+    /// [fenced](FeedbackPanel::fenced) panel. All of them outside an application.
+    pub fn messages_no_panel_shows(
+        &self,
+        mut messages: Vec<crate::form::Message>,
+    ) -> Result<Vec<crate::form::Message>> {
+        if !messages.is_empty()
+            && let Some(panels) = self.panels
+        {
+            let panels = panels.all()?;
+            messages.retain(|message| !panels.iter().any(|panel| panel.holds(message)));
+        }
+        Ok(messages)
+    }
+
     /// The messages a handler kept for the next page the browser shows, with
     /// [`EventContext::message_on_next_page`](crate::EventContext::message_on_next_page) (#278), oldest first. Reading
     /// them takes them: the session keeps them no longer once the request is done, and every component the request
