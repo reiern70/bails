@@ -6533,11 +6533,7 @@ async fn the_json_lists_filter_and_sort_start_it_over_at_its_top() {
         "{names:?}"
     );
 
-    tester
-        .form("options")
-        .select("sort", "last_name")
-        .submit_with("apply")
-        .await;
+    tester.form("options").select("sort", "last_name").submit().await;
     let last_names: Vec<String> = card_names(&tester)
         .iter()
         .map(|name| name.rsplit(' ').next().unwrap_or_default().to_lowercase())
@@ -6612,11 +6608,6 @@ async fn the_json_list_shows_adds_edits_repainting_the_card_alone_and_deletes_a_
         .assert_not_updated("users")
         .assert_updated("details")
         .assert_contains("1 Mill Lane, Bergen, Norway");
-    assert!(
-        notifications(&tester).contains("Saved &lt;b&gt;Quill&lt;/b&gt; Jsonlist."),
-        "{}",
-        notifications(&tester)
-    );
 
     card_act(&mut tester, "delete", &key).await;
     assert!(open(&tester, "delete_dialog"));

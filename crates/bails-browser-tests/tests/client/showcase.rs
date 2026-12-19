@@ -4020,10 +4020,10 @@ async fn the_json_list_loads_cards_as_it_scrolls_moves_between_them_and_repaints
         "70% of the window high, scrolling"
     );
 
-    // Scrolled to its end, the list brings the next 24 cards, beside those it shows.
+    // Scrolled to its end, the list brings the next 24 cards, beside those it shows, whose progress the server pushes.
     tab.run(&format!(
-        "window.first = {CARDS}[0]; window.first.dataset.kept = 'yes'; window.added = []; \
-         window.Bails.onNodeAdded((element) => \
+        "window.first = {CARDS}[0]; window.added = []; \
+         window.Bails.onNodeAdded((element) => element.matches('article[data-key]') || \
          window.added.push(element.id + ' ' + element.querySelectorAll('article[data-key]').length))"
     ))
     .await;
@@ -4036,7 +4036,7 @@ async fn the_json_list_loads_cards_as_it_scrolls_moves_between_them_and_repaints
 
     assert!(
         tab.eval::<bool>(&format!(
-            "{CARDS}[0] === window.first && window.first.dataset.kept === 'yes' \
+            "{CARDS}[0] === window.first \
              && {CARDS}.every((card, at) => card.getAttribute('aria-posinset') === String(at + 1) \
              && card.parentElement === byPath('users')) \
              && document.getElementById('bails-users:entries') === null \
