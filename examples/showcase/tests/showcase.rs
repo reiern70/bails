@@ -1053,11 +1053,11 @@ async fn an_invoice_is_issued_once_however_it_is_sent() {
     assert!(!notifications(&tester).contains("must be at least 0.01"));
 
     tester.fire_with("form:amount", "change", &[("amount", "0")]).await;
-    assert!(
-        notifications(&tester).contains("must be at least 0.01"),
-        "{}",
-        notifications(&tester)
-    );
+    tester
+        .assert_updated("form:errors")
+        .assert_updated("notifications")
+        .assert_feedback("form:errors", &["Amount must be at least 0.01."]);
+    assert!(!notifications(&tester).contains("must be at least 0.01"));
 }
 
 #[tokio::test]
