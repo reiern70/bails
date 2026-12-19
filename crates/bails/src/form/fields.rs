@@ -5,8 +5,8 @@ use std::future::ready;
 use std::marker::PhantomData;
 
 use super::{
-    Convert, DisabledValues, DisabledWhen, Field, FormPart, INVALID_CLASS, NeverDisabled, RESERVED_NAMES,
-    ValidationError, Validator,
+    Convert, Converter, DisabledValues, DisabledWhen, Field, FormPart, INVALID_CLASS, NeverDisabled, RESERVED_NAMES,
+    TypeConverter, ValidationError, Validator,
 };
 use crate::{
     Binding, BoxFuture, Component, Error, ErrorKind, Markup, Model, PageContext, Place, RenderContext, Result,
@@ -84,12 +84,14 @@ fn limit_length(markup: &Markup, cx: &mut RenderContext<'_>, max: usize) {
 }
 
 /// What a text field and a text area share: their lens, whether they are required, their validators, whether they
-/// trim their input, whether they read and write it in the request's locale, and the most characters they take.
-struct TextInput<L, T> {
+/// trim their input, what converts it, and the most characters they take.
+struct TextInput<L, T, C = TypeConverter> {
     lens: L,
     required: bool,
     validators: Vec<Box<dyn Validator<T>>>,
     trim: bool,
+    converter: C,
+    /// Whether the text is the one people type in the request's locale, which some inputs never send.
     localized: bool,
     max_length: usize,
 }
@@ -101,8 +103,24 @@ impl<L, T> TextInput<L, T> {
             required: false,
             validators: Vec::new(),
             trim,
+            converter: TypeConverter::default(),
             localized: false,
             max_length,
+        }
+    }
+}
+
+impl<L, T, C> TextInput<L, T, C> {
+    /// The same input, converted by `converter`.
+    fn converter<D>(self, converter: D) -> TextInput<L, T, D> {
+        TextInput {
+            lens: self.lens,
+            required: self.required,
+            validators: self.validators,
+            trim: self.trim,
+            converter,
+            localized: false,
+            max_length: self.max_length,
         }
     }
 
@@ -110,15 +128,14 @@ impl<L, T> TextInput<L, T> {
     fn text<S, K>(&self, state: &S, cx: &RenderContext<'_>) -> String
     where
         L: Binding<S, K, Value = T>,
-        T: Convert,
+        C: Converter<T>,
     {
         match cx.input() {
             Some(input) => input.first().cloned().unwrap_or_default(),
-            None if self.localized => self
+            None => self
                 .lens
-                .read(state, |value| value.to_text(cx.locale()))
+                .read(state, |value| self.converter.write(value, cx))
                 .unwrap_or_default(),
-            None => self.lens.read(state, T::to_input).unwrap_or_default(),
         }
     }
 
@@ -130,7 +147,7 @@ impl<L, T> TextInput<L, T> {
     ) -> std::result::Result<(), ValidationError>
     where
         L: Binding<S, K, Value = T>,
-        T: Convert,
+        C: Converter<T>,
     {
         let sent = input.first().map_or("", String::as_str);
         let text = if self.trim { sent.trim() } else { sent };
@@ -138,13 +155,9 @@ impl<L, T> TextInput<L, T> {
             if self.required {
                 return Err(ValidationError::required());
             }
-            T::empty().ok_or_else(ValidationError::required)?
+            self.converter.empty().ok_or_else(ValidationError::required)?
         } else {
-            let value = if self.localized {
-                T::from_text(text, cx.locale())?
-            } else {
-                T::from_input(text)?
-            };
+            let value = self.converter.read(text, cx)?;
             for validator in &self.validators {
                 validator.validate_in(&value, cx)?;
             }
@@ -181,8 +194,8 @@ impl<L, T> TextInput<L, T> {
 /// # of(quantity);
 /// # of(note);
 /// ```
-pub struct TextField<L, T, K = Place> {
-    input: TextInput<L, T>,
+pub struct TextField<L, T, K = Place, C = TypeConverter> {
+    input: TextInput<L, T, C>,
     _kind: PhantomData<fn() -> K>,
 }
 
@@ -194,7 +207,9 @@ impl<L, T, K> TextField<L, T, K> {
             _kind: PhantomData,
         }
     }
+}
 
+impl<L, T, K, C> TextField<L, T, K, C> {
     /// The same field, which takes at most `max` characters, in place of [`TEXT_FIELD_MAX_LENGTH`] (#379): a
     /// [`Length`](super::Length) validator checks a text's length as a rule of the application; this guards what the
     /// server takes at all, before conversion, of any type. A line break sent as CRLF counts as one character.
@@ -224,6 +239,17 @@ impl<L, T, K> TextField<L, T, K> {
         self
     }
 
+    /// The same field, whose text `converter` reads and writes in place of the type's [`Convert`] (#1085), as a length
+    /// in the unit given around the field: see [`Converter`].
+    pub fn converter<D: Converter<T>>(self, converter: D) -> TextField<L, T, K, D> {
+        TextField {
+            input: self.input.converter(converter),
+            _kind: PhantomData,
+        }
+    }
+}
+
+impl<L, T, K> TextField<L, T, K> {
     /// The same field, which reads and writes its text as people type it in the request's locale (#244), with the
     /// value's [`Convert::from_text`] and [`Convert::to_text`]: `1234,5` and `31/12/2026` in Spain, `1234.5` and
     /// `12/31/2026` in Panama, as Wicket's converters do in the session's locale. A number is read strictly in the
@@ -241,6 +267,7 @@ impl<L, T, K> TextField<L, T, K> {
     /// # of(price);
     /// ```
     pub fn localized(mut self) -> Self {
+        self.input.converter.localized = true;
         self.input.localized = true;
         self
     }
@@ -249,10 +276,10 @@ impl<L, T, K> TextField<L, T, K> {
 /// The types of `<input>` the browser sends in a format of its own, which a localized field cannot read.
 const TYPED_INPUTS: [&str; 7] = ["number", "date", "time", "datetime-local", "month", "week", "range"];
 
-impl<S, L, T, K> Component<S> for TextField<L, T, K>
+impl<S, L, T, K, C> Component<S> for TextField<L, T, K, C>
 where
     L: Binding<S, K, Value = T>,
-    T: Convert,
+    C: Converter<T>,
 {
     fn deaf() -> bool {
         true
@@ -296,10 +323,10 @@ where
     }
 }
 
-impl<S, L, T, K> Field<S> for TextField<L, T, K>
+impl<S, L, T, K, C> Field<S> for TextField<L, T, K, C>
 where
     L: Binding<S, K, Value = T>,
-    T: Convert,
+    C: Converter<T>,
 {
     fn update<'a>(
         &'a self,
@@ -321,8 +348,8 @@ where
 /// It takes at most [`TEXT_AREA_MAX_LENGTH`] characters, 16 384, unless [`max_length`](Self::max_length) says another
 /// number, and writes it as its `maxlength`, as a [`TextField`] does (#379). A text area that takes more needs a
 /// larger [`state_limit`](crate::AppBuilder::state_limit) too, when its text goes into the page's state.
-pub struct TextArea<L, T, K = Place> {
-    input: TextInput<L, T>,
+pub struct TextArea<L, T, K = Place, C = TypeConverter> {
+    input: TextInput<L, T, C>,
     _kind: PhantomData<fn() -> K>,
 }
 
@@ -334,7 +361,9 @@ impl<L, T, K> TextArea<L, T, K> {
             _kind: PhantomData,
         }
     }
+}
 
+impl<L, T, K, C> TextArea<L, T, K, C> {
     /// The same text area, which takes at most `max` characters, in place of [`TEXT_AREA_MAX_LENGTH`] (#379), a line
     /// break counting as one.
     pub fn max_length(mut self, max: usize) -> Self {
@@ -353,12 +382,20 @@ impl<L, T, K> TextArea<L, T, K> {
         self.input.validators.push(Box::new(validator));
         self
     }
+
+    /// The same text area, whose text `converter` reads and writes, as [`TextField::converter`]'s.
+    pub fn converter<D: Converter<T>>(self, converter: D) -> TextArea<L, T, K, D> {
+        TextArea {
+            input: self.input.converter(converter),
+            _kind: PhantomData,
+        }
+    }
 }
 
-impl<S, L, T, K> Component<S> for TextArea<L, T, K>
+impl<S, L, T, K, C> Component<S> for TextArea<L, T, K, C>
 where
     L: Binding<S, K, Value = T>,
-    T: Convert,
+    C: Converter<T>,
 {
     fn deaf() -> bool {
         true
@@ -390,10 +427,10 @@ where
     }
 }
 
-impl<S, L, T, K> Field<S> for TextArea<L, T, K>
+impl<S, L, T, K, C> Field<S> for TextArea<L, T, K, C>
 where
     L: Binding<S, K, Value = T>,
-    T: Convert,
+    C: Converter<T>,
 {
     fn update<'a>(
         &'a self,

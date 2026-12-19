@@ -560,9 +560,9 @@ impl<S, D, C: Component<S>> Component<Loaded<S, D>> for InState<C> {
 
 /// A form written for the state, in the tree of a [`DataPage`]: its checks and its handler see the state alone.
 impl<S, D, C: Component<S>> FormHandler<Loaded<S, D>> for InState<C> {
-    fn validate(&self, page: &Loaded<S, D>) -> Vec<ValidationError> {
+    fn validate(&self, page: &Loaded<S, D>, cx: &PageContext<'_>) -> Vec<ValidationError> {
         match self.0.form_part() {
-            Some(FormPart::Form(form)) => form.validate(&page.state),
+            Some(FormPart::Form(form)) => form.validate(&page.state, cx),
             _ => Vec::new(),
         }
     }
@@ -1114,7 +1114,7 @@ impl<'r> PageContext<'r> {
     /// The value of type `T` the nearest component around the field whose input is being read gives, or the field
     /// itself, in [`Component::provide`], in [`Field::update`] and
     /// [`Validator::validate_in`](crate::form::Validator::validate_in) (#347): as the submit came, before any field
-    /// took its input. `None` when none does, and elsewhere. See the [`given`](crate::given#in-fields) module.
+    /// took its input. In a form's own checks, those around the form (#1085). `None` when none does, and elsewhere. See the [`given`](crate::given#in-fields) module.
     pub fn given<T: std::any::Any>(&self) -> Option<&'r T> {
         crate::given::nearest(self.given)
     }

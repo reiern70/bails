@@ -2807,14 +2807,14 @@ where
     K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
     /// The panel's validators, their paths from the form's element.
-    fn validate(&self, state: &T) -> Vec<ValidationError> {
+    fn validate(&self, state: &T, cx: &PageContext<'_>) -> Vec<ValidationError> {
         let Some(record) = self.crud.draft.get(state) else {
             return Vec::new();
         };
         self.crud
             .validators
             .iter()
-            .filter_map(|validator| validator.validate(record).err())
+            .filter_map(|validator| validator.validate_in(record, cx).err())
             .map(|error| error.within(FIELDS))
             .collect()
     }
@@ -3098,9 +3098,9 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Component<T> for OnDr
 /// A form inside the record's fields: its checks and handlers see the record, and the forms around it see what it is,
 /// one that is independent or that checks its input as the user types (#384).
 impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> FormHandler<T> for OnDraft<'_, T, R, F> {
-    fn validate(&self, state: &T) -> Vec<ValidationError> {
+    fn validate(&self, state: &T, cx: &PageContext<'_>) -> Vec<ValidationError> {
         match (self.inner().form_part(), self.draft.get(state)) {
-            (Some(FormPart::Form(form)), Some(record)) => form.validate(record),
+            (Some(FormPart::Form(form)), Some(record)) => form.validate(record, cx),
             _ => Vec::new(),
         }
     }
@@ -3283,7 +3283,7 @@ where
     P::Row: Clone + Default + Serialize + 'static,
     K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
-    fn validate(&self, _state: &T) -> Vec<ValidationError> {
+    fn validate(&self, _state: &T, _cx: &PageContext<'_>) -> Vec<ValidationError> {
         Vec::new()
     }
 

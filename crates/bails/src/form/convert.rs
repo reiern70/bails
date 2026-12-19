@@ -1,9 +1,9 @@
 //! Converters: how the text a field is sent becomes a value, and how a value shows in a field.
 
 use super::ValidationError;
-use crate::Language;
 #[cfg(feature = "formats")]
 use crate::format::input;
+use crate::{Language, PageContext, RenderContext};
 
 /// A type a field can hold: read from the text the browser sends, and written back as the text the field shows.
 ///
@@ -53,6 +53,79 @@ pub trait Convert: Sized {
     fn to_text(&self, locale: &Language) -> String {
         let _ = locale;
         self.to_input()
+    }
+}
+
+/// How one field's text becomes its value and back, in place of its type's [`Convert`]: for a text that depends on a
+/// value the components around the field [give](crate::given), as a unit (#1085). A field takes it with
+/// [`TextField::converter`](crate::TextField::converter).
+///
+/// ```
+/// use bails::form::{Converter, ValidationError};
+/// use bails::{PageContext, RenderContext, TextField, lens};
+///
+/// /// The millimetres of the unit the lengths inside a component are typed in.
+/// struct Unit(u32);
+///
+/// /// A length kept in millimetres, read and shown in the [`Unit`] given around its field.
+/// struct InUnit;
+///
+/// impl Converter<u32> for InUnit {
+///     fn read(&self, input: &str, cx: &PageContext<'_>) -> Result<u32, ValidationError> {
+///         let typed: u32 = input.parse().map_err(|_| ValidationError::new("not-an-integer").with("example", "12"))?;
+///         let unit = cx.given::<Unit>().map_or(1, |unit| unit.0);
+///         typed.checked_mul(unit).ok_or_else(|| ValidationError::new("too-large").with("max", u32::MAX / unit))
+///     }
+///
+///     fn write(&self, value: &u32, cx: &RenderContext<'_>) -> String {
+///         (value / cx.given::<Unit>().map_or(1, |unit| unit.0)).to_string()
+///     }
+/// }
+///
+/// struct Board { width: u32 }
+/// let width = TextField::new(lens!(Board => width)).converter(InUnit);
+/// # fn of<C: bails::Component<Board>>(_: C) {}
+/// # of(width);
+/// ```
+pub trait Converter<T>: Send + Sync {
+    /// The value of `input`, which is not empty. It reads what is given around the field as the submit came.
+    fn read(&self, input: &str, cx: &PageContext<'_>) -> Result<T, ValidationError>;
+
+    /// The text that shows `value` in the field, which [`read`](Self::read) reads back.
+    fn write(&self, value: &T, cx: &RenderContext<'_>) -> String;
+
+    /// The value of empty input, as [`Convert::empty`]: `None`, the default, when it is missing.
+    fn empty(&self) -> Option<T> {
+        None
+    }
+}
+
+/// The [`Converter`] of a field that was given none: its type's [`Convert`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TypeConverter {
+    /// Whether the text is the one people type in the request's locale.
+    pub(super) localized: bool,
+}
+
+impl<T: Convert> Converter<T> for TypeConverter {
+    fn read(&self, input: &str, cx: &PageContext<'_>) -> Result<T, ValidationError> {
+        if self.localized {
+            T::from_text(input, cx.locale())
+        } else {
+            T::from_input(input)
+        }
+    }
+
+    fn write(&self, value: &T, cx: &RenderContext<'_>) -> String {
+        if self.localized {
+            value.to_text(cx.locale())
+        } else {
+            value.to_input()
+        }
+    }
+
+    fn empty(&self) -> Option<T> {
+        T::empty()
     }
 }
 

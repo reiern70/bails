@@ -180,7 +180,7 @@ impl<S> Component<S> for Probe {
 }
 
 impl<S> FormHandler<S> for Probe {
-    fn validate(&self, _state: &S) -> Vec<ValidationError> {
+    fn validate(&self, _state: &S, _cx: &PageContext<'_>) -> Vec<ValidationError> {
         Vec::new()
     }
 
