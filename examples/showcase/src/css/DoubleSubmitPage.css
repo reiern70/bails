@@ -96,6 +96,10 @@
 	text-align: right;
 }
 
+.double-submit-demo .feedbackPanel:empty {
+	display: none;
+}
+
 /* the field's label above it on a phone */
 @media (max-width: 480px) {
 	.double-submit-demo__field {
