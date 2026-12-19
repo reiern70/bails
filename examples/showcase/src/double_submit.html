@@ -9,15 +9,18 @@
 <bails:extend layout="demo.html">
 <div class="double-submit-demo">
 <p class="double-submit-demo__hint"><bails:message key="double-hint">Issuing an invoice takes the server a second.</bails:message></p>
-<p class="double-submit-demo__veil"><a href="#" bails:id="veiling"><bails:message key="double-veil">Veil the page while a request runs</bails:message>: <span bails:id="switch">on</span></a></p>
+<bails:container bails:id="unveiled"></bails:container>
+<form bails:id="switches" class="double-submit-demo__switches">
+<label><input type="checkbox" bails:id="veil"> <bails:message key="double-veil">Veil the page while a request runs</bails:message></label>
+</form>
 <form bails:id="form" class="double-submit-demo__form">
+<div bails:id="errors"></div>
 <div class="double-submit-demo__field"><label for="invoice-customer"><bails:message key="double-customer">Customer</bails:message></label> <input type="text" id="invoice-customer" bails:id="customer"></div>
-<div class="double-submit-demo__field"><label for="invoice-amount"><bails:message key="double-amount">Amount</bails:message></label> <input type="text" inputmode="decimal" id="invoice-amount" bails:id="amount"> <span bails:id="total" class="double-submit-demo__total">145.20 with VAT</span></div>
-<div class="ant-button-bar"><button class="ant-button ant-button--primary ant-button--medium" bails:id="issue"><bails:message key="double-issue">Issue invoice</bails:message></button></div>
+<div class="double-submit-demo__field"><label for="invoice-amount"><bails:message key="double-amount">Amount</bails:message></label> <input type="number" min="0.01" step="0.01" id="invoice-amount" bails:id="amount"> <span bails:id="total" class="double-submit-demo__total">145.20 with VAT</span></div>
+<div class="ant-button-bar"><button bails:id="issue"><bails:message key="double-issue">Issue invoice</bails:message></button></div>
 </form>
 <section bails:id="issued" class="double-submit-demo__issued">
 <h3><bails:message key="double-issued">Invoices issued</bails:message></h3>
-<form bails:id="search" class="double-submit-demo__field"><label for="invoice-filter"><bails:message key="double-filter">Filter by customer</bails:message></label> <input type="search" id="invoice-filter" bails:id="filter"></form>
 <p bails:id="none" class="double-submit-demo__none"><bails:message key="double-none">No invoice issued yet.</bails:message></p>
 <table bails:id="table" class="double-submit-demo__invoices">
 <thead>

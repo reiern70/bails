@@ -21,8 +21,9 @@ use showcase::{
     DoubleSubmitPage, DownloadsPage, DropdownPage, FormsPage, HomePage, JsonGridPage, JsonListPage, LANGUAGES,
     LabelsPage, LazyPanelPage, LinksPage, ListsPage, LooksPage, LooksParams, MasterDetailPage, MenusPage,
     ModalDialogPage, NotificationsPage, PalettePage, PanelsPage, PartialUpdatesPage, Place, PopoversPage,
-    ProgressBarPage, ResizablePage, ResumableUploadPage, RichTextEditorPage, ScrollbarPage, SplitPanelPage, TabsPage,
-    ThemeEditorPage, TreeGridPage, TreePage, UploadPage, ValidationPage, WizardPage, app, app_keeping_uploads, texts,
+    ProgressBarPage, Protections, ResizablePage, ResumableUploadPage, RichTextEditorPage, ScrollbarPage,
+    SplitPanelPage, TabsPage, ThemeEditorPage, TreeGridPage, TreePage, UploadPage, ValidationPage, WizardPage, app,
+    app_keeping_uploads, texts,
 };
 use site_bar::COOKIE;
 use tower_service::Service;
@@ -957,7 +958,7 @@ async fn the_options_shape_the_nested_dialogs() {
 #[tokio::test]
 async fn an_invoice_is_issued_once_however_it_is_sent() {
     let mut tester = showcase();
-    tester.start::<DoubleSubmitPage>(()).await;
+    tester.start::<DoubleSubmitPage>(Protections::default()).await;
     tester
         .assert_value("form:customer", "Acme Ltd.")
         .assert_value("form:amount", "120.00")
@@ -979,6 +980,15 @@ async fn an_invoice_is_issued_once_however_it_is_sent() {
     tester.form("form").fill("amount", "0").submit_with("issue").await;
     tester.assert_attribute("form:amount", "aria-invalid", "true");
     assert!(
+        tester
+            .element("form:errors")
+            .unwrap()
+            .html()
+            .contains("must be between"),
+        "{}",
+        tester.element("form:errors").unwrap().html()
+    );
+    assert!(
         notifications(&tester).contains("must be between"),
         "{}",
         notifications(&tester)
@@ -988,19 +998,20 @@ async fn an_invoice_is_issued_once_however_it_is_sent() {
 #[tokio::test]
 async fn the_double_submits_page_loads_anew_without_its_veil_and_with_it_again() {
     let mut tester = showcase();
-    tester.start::<DoubleSubmitPage>(()).await;
+    const UNVEILED: &str = "<meta name=\"bails-veil\" content=\"none\">";
+    tester.start::<DoubleSubmitPage>(Protections::default()).await;
     tester
-        .assert_text("veiling:switch", "on")
+        .assert_attribute("switches:veil", "checked", "")
         .assert_not_contains("bails-veil");
 
-    tester.click("veiling").await;
-    tester
-        .assert_text("veiling:switch", "off")
-        .assert_contains("<meta name=\"bails-veil\" content=\"none\">");
+    tester.fire_with("switches:veil", "change", &[]).await;
+    tester.assert_contains(UNVEILED);
+    let switch = tester.element("switches:veil").unwrap().html().to_owned();
+    assert!(!switch.contains("checked"), "{switch}");
 
-    tester.click("veiling").await;
+    tester.fire_with("switches:veil", "change", &[("veil", "on")]).await;
     tester
-        .assert_text("veiling:switch", "on")
+        .assert_attribute("switches:veil", "checked", "")
         .assert_not_contains("bails-veil");
 }
 
@@ -1588,7 +1599,10 @@ async fn the_image_card_takes_its_image_whole_without_the_client_and_keeps_it_go
         .attach("body:upload:image", "notes.txt", "text/plain", b"Sunny.")
         .submit_with("next")
         .await;
-    tester.assert_text("card:form:title", "Upload an image");
+    tester
+        .assert_text("card:form:title", "Upload an image")
+        .assert_feedback("card:form:feedback", &["The file is no PNG, JPEG, GIF or WebP image."])
+        .assert_invisible("card:form:body:upload:current");
     tester
         .form("card:form")
         .attach("body:upload:image", "hills.png", "image/png", PNG)
@@ -1596,7 +1610,12 @@ async fn the_image_card_takes_its_image_whole_without_the_client_and_keeps_it_go
         .await;
     tester.assert_text("card:form:title", "What to do with hills.png");
     tester.form("card:form").submit_with("previous").await;
-    tester.assert_text("card:form:title", "Upload an image: hills.png");
+    tester
+        .assert_text("card:form:title", "Upload an image: hills.png")
+        .assert_text(
+            "card:form:body:upload:current",
+            "Uploaded: hills.png. Choose another image to replace it, or go on.",
+        );
     tester.form("card:form").submit_with("next").await;
     tester.assert_text("card:form:title", "What to do with hills.png");
 }

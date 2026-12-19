@@ -86,7 +86,7 @@ pub use code_editor::{CodeEditorPage, KeptNotes, KeptSample, KeptSamples, KeptSe
 pub use crud::CrudPage;
 pub use date_picker::DatePickerPage;
 pub use desktop::{DesktopPage, Office};
-pub use double_submit::DoubleSubmitPage;
+pub use double_submit::{DoubleSubmitPage, Protections};
 pub use downloads::DownloadsPage;
 pub use dropdown::DropdownPage;
 pub use forms::FormsPage;
