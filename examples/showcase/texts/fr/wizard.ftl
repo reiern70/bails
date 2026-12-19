@@ -43,6 +43,9 @@ upload =
     }
 upload-hint = Une image PNG, JPEG, GIF ou WebP de 2 Mo au plus, déposée ici ou choisie.
 upload-image-label = Image
+upload-current = Envoyée : { $file }. Choisissez une autre image pour la remplacer, ou continuez.
+upload-image-antilia-upload-too-large = L’image pèse plus de 2 Mo.
+upload-image-antilia-upload-wrong-type = Le fichier n’est pas une image PNG, JPEG, GIF ou WebP.
 way = Que faire de { $file }
 way-label = Que faire de l’image
 way-describe = La décrire

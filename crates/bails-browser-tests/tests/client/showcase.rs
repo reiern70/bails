@@ -359,7 +359,14 @@ async fn a_member_is_added_in_a_dialog_and_the_nested_dialogs_close_one_by_one()
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn a_double_click_issues_one_invoice() {
-    let (_server, browser, tab) = page("/double-submit").await;
+    for address in ["/double-submit", "/double-submit?veil=off"] {
+        issues_one_invoice(address).await;
+    }
+}
+
+/// A double click on the page at `address` issues one invoice.
+async fn issues_one_invoice(address: &str) {
+    let (_server, browser, tab) = page(address).await;
 
     tab.double_click(&by_path("form:issue")).await;
     tab.wait_for("byPath('issued').querySelectorAll('tbody tr').length === 1")

@@ -264,7 +264,7 @@ impl Demo {
             "notifications" => 3,
             "popovers" => 3,
             "modal-dialog" => 8,
-            "double-submit" => 3,
+            "double-submit" => 4,
             "scrollbar" => 2,
             "resizable" => 2,
             "breadcrumbs" => 3,
@@ -275,7 +275,7 @@ impl Demo {
             "tabs" => 3,
             "lazy-panel" => 2,
             "menus" => 3,
-            "wizard" => 3,
+            "wizard" => 4,
             "downloads" => 4,
             "upload" => 5,
             "resumable-upload" => 6,
@@ -317,6 +317,7 @@ impl Demo {
     /// The numbers of the explanation's paragraphs that start in bold, with the text `<their key>-title`.
     pub fn explanation_titled(&self) -> &'static [usize] {
         match self.id {
+            "double-submit" => &[2, 3],
             "downloads" => &[2, 3, 4],
             _ => &[],
         }
