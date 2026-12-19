@@ -279,7 +279,7 @@ macro_rules! card_wizard {
                         .required()
                         .max_size(IMAGE_MAX_SIZE)
                         .types(&IMAGES),
-                    current: Label::text("current", move |state: &WizardDemo| {
+                    current: Label::text("upload-current", move |state: &WizardDemo| {
                         Args::new().with("file", state.card($place).file().to_owned())
                     })
                     .visible_when(move |state: &WizardDemo| !state.card($place).image.is_empty()),
