@@ -1,1 +1,14 @@
 page-title = Grille Bean · Bails Widgets (BW)
+users-edit-form-fields-first_name-label = Prénom
+users-edit-form-fields-last_name-label = Nom
+users-edit-form-fields-country-label = Pays
+users-edit-form-fields-city-label = Ville
+users-edit-form-fields-address-label = Adresse
+antilia-crud-new-title = Nouvel utilisateur
+antilia-crud-delete-title = Supprimer
+antilia-crud-delete-question-record = Supprimer { $record } ?
+antilia-crud-edit-title-record = Modifier { $record }
+antilia-crud-added-record = { $record } enregistré.
+antilia-crud-saved-record = { $record } enregistré.
+antilia-crud-deleted-record = { $record } supprimé.
+antilia-crud-gone = Cet utilisateur n’existe plus.

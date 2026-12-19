@@ -343,6 +343,8 @@ const DELETE_CHANGED: &str = "antilia-crud-delete-changed";
 const TAKEN: &str = "antilia-crud-taken";
 const GONE: &str = "antilia-crud-gone";
 const QUESTION: &str = "antilia-crud-delete-question";
+const EDIT_TITLE: &str = "antilia-crud-edit-title";
+const EDIT_TITLE_RECORD: &str = "antilia-crud-edit-title-record";
 
 /// The markup of the panel's part `id`.
 fn part_markup(id: &str) -> &'static Markup {
@@ -630,6 +632,9 @@ struct Editing<R> {
     key: Option<String>,
     /// The version it was read at.
     version: u64,
+    /// What [`Crud::describe`] named it as it was read.
+    #[serde(default)]
+    name: Option<String>,
     /// The record, as the form changes it.
     draft: R,
 }
@@ -770,6 +775,7 @@ impl<R, F> CrudState<R, F> {
         self.editing = Some(Editing {
             key: Some(id.to_string()),
             version,
+            name: None,
             draft: record,
         });
         self.edit = DialogState::shown();
@@ -794,6 +800,16 @@ impl<T, R, F, X: ?Sized> Within<T, R, F, X> {
             state: Arc::clone(state),
             get,
             get_mut,
+        }
+    }
+}
+
+impl<T, R, F, X: ?Sized> Clone for Within<T, R, F, X> {
+    fn clone(&self) -> Self {
+        Self {
+            state: Arc::clone(&self.state),
+            get: self.get,
+            get_mut: self.get_mut,
         }
     }
 }
@@ -884,9 +900,10 @@ pub struct Crud<T, P: Records, K = ()> {
     on_edit: Option<Box<EditOf<T, P::Row>>>,
     on_search: Option<Arc<SearchedOf<T>>>,
     on_new: Arc<NewOf<T, P::Row>>,
-    size: DialogSize,
+    size: Option<DialogSize>,
+    confirm_discard: bool,
     floating: Option<Arc<PlacementOf<T>>>,
-    describe: Option<Box<Describe<P::Row>>>,
+    describe: Option<Arc<Describe<P::Row>>>,
     validators: Vec<Box<dyn Validator<P::Row>>>,
     validating: Option<Box<ValidatedOf<T>>>,
     look: Arc<WidgetLook<T>>,
@@ -954,7 +971,8 @@ where
             on_edit: None,
             on_search: None,
             on_new: Arc::new(OnceLock::new()),
-            size: DialogSize::Medium,
+            size: None,
+            confirm_discard: false,
             floating: None,
             describe: None,
             validators: Vec::new(),
@@ -1173,6 +1191,7 @@ impl<T, P: Records, K> Crud<T, P, K> {
             on_search: self.on_search,
             on_new: self.on_new,
             size: self.size,
+            confirm_discard: self.confirm_discard,
             floating: self.floating,
             describe: self.describe,
             validators: self.validators,
@@ -1239,7 +1258,7 @@ impl<T, P: Records, K> Crud<T, P, K> {
     /// Names a record in the panel's messages and in the question before deleting it with what `describe` gives,
     /// such as its name.
     pub fn describe(mut self, describe: impl Fn(&P::Row) -> String + Send + Sync + 'static) -> Self {
-        self.describe = Some(Box::new(describe));
+        self.describe = Some(Arc::new(describe));
         self
     }
 
@@ -1380,9 +1399,16 @@ impl<T, P: Records, K> Crud<T, P, K> {
         self
     }
 
-    /// The size of the dialog that edits a record; medium by default.
+    /// The size of the dialog that edits a record, which fits its form by default.
     pub fn dialog_size(mut self, size: DialogSize) -> Self {
-        self.size = size;
+        self.size = Some(size);
+        self
+    }
+
+    /// The dialog that edits a record asks before it closes over changes, as [`Dialog::confirm_discard`] does (#1026);
+    /// a [floating](Self::floating) panel does not.
+    pub fn confirm_discard(mut self) -> Self {
+        self.confirm_discard = true;
         self
     }
 
@@ -1630,6 +1656,7 @@ where
                 panel.editing = Some(Editing {
                     key: Some(key.to_string()),
                     version,
+                    name,
                     draft: record,
                 });
                 panel.edit.open(cx, below(crud, &[EDIT]));
@@ -1906,27 +1933,29 @@ where
             Some(placement) => {
                 let placement = Arc::clone(placement);
                 let record = Arc::clone(&self.state);
+                let describe = self.describe.clone();
                 let panel = FloatingPanel::new(open, |_: &T| String::new())
-                    .title_key(move |state_: &T| {
-                        if record.get(state_).is_some_and(CrudState::is_new) {
-                            "antilia-crud-new-title"
-                        } else {
-                            "antilia-crud-edit-title"
-                        }
-                    })
+                    .title_key(move |state_: &T| edit_title(record.get(state_), describe.as_deref()))
                     .placement(move |state_: &T| placement(state_))
                     .on_close(close)
                     .with_children(Only(EDIT_FORM, form));
                 (Box::new(panel), part_markup(EDIT_FLOATING))
             }
             None => {
-                let dialog = Dialog::new(open)
-                    .size(self.size)
-                    .on_close(close)
-                    .with_children(crud_view::Edit {
-                        title: Title(self),
-                        form,
-                    });
+                let dialog = Dialog::new(open).on_close(close);
+                let dialog = match self.size {
+                    Some(size) => dialog.size(size),
+                    None => dialog,
+                };
+                let dialog = if self.confirm_discard {
+                    dialog.confirm_discard()
+                } else {
+                    dialog
+                };
+                let dialog = dialog.with_children(crud_view::Edit {
+                    title: Title(self),
+                    form,
+                });
                 (Box::new(dialog), part_markup(EDIT))
             }
         }
@@ -1946,7 +1975,7 @@ where
             Some(placement) => {
                 let placement = Arc::clone(placement);
                 let panel = FloatingPanel::new(open, |_: &T| String::new())
-                    .title_key(|_: &T| "antilia-crud-delete-title")
+                    .title_key(|_: &T| ("antilia-crud-delete-title", Args::new()))
                     .placement(move |state_: &T| placement(state_))
                     .on_close(close)
                     .with_children(Only("confirm", confirm));
@@ -1954,7 +1983,6 @@ where
             }
             None => {
                 let dialog = Dialog::new(open)
-                    .size(DialogSize::Small)
                     .on_close(close)
                     .with_children(crud_view::Delete { confirm });
                 (Box::new(dialog), part_markup(DELETE))
@@ -2361,6 +2389,7 @@ fn open_new<T, R: Keyed + Default, F>(
         panel.editing = Some(Editing {
             key: None,
             version: 0,
+            name: None,
             draft,
         });
         panel.edit.open(cx, below(crud, &[EDIT]));
@@ -2373,6 +2402,25 @@ fn gone(cx: &mut EventContext<'_>, crud: &ComponentPath) -> Result<()> {
     say(cx, crud, Level::Warning, text);
     refresh(cx, crud, false);
     Ok(())
+}
+
+/// The key and the arguments of the title over the form: «New», or «Edit» with the record's name if the panel names
+/// records.
+fn edit_title<R, F>(panel: Option<&CrudState<R, F>>, describe: Option<&Describe<R>>) -> (&'static str, Args) {
+    let Some(editing) = panel.and_then(|panel| panel.editing.as_ref()) else {
+        return (EDIT_TITLE, Args::new());
+    };
+    if editing.key.is_none() {
+        return ("antilia-crud-new-title", Args::new());
+    }
+    let name = editing
+        .name
+        .clone()
+        .or_else(|| describe.map(|describe| describe(&editing.draft)));
+    match name {
+        Some(name) => (EDIT_TITLE_RECORD, Args::new().with("record", name)),
+        None => (EDIT_TITLE, Args::new()),
+    }
 }
 
 /// Closes the dialog that edits, forgetting the record.
@@ -2593,12 +2641,8 @@ where
     }
 
     fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
-        let new = self.0.state.get(state).is_some_and(CrudState::is_new);
-        let text = cx.text(if new {
-            "antilia-crud-new-title"
-        } else {
-            "antilia-crud-edit-title"
-        })?;
+        let (key, args) = edit_title(self.0.state.get(state), self.0.describe.as_deref());
+        let text = cx.text_with(key, &args)?;
         cx.open_tag(markup);
         cx.out().text(&text);
         cx.close_tag(markup);
@@ -3281,6 +3325,7 @@ mod tests {
             editing: Some(Editing {
                 key: None,
                 version: 0,
+                name: None,
                 draft: (),
             }),
             ..CrudState::default()
@@ -3311,6 +3356,6 @@ mod tests {
             .children()
             .map(Markup::id)
             .collect();
-        assert_eq!(form, [MESSAGES, FIELDS, "save", "cancel"]);
+        assert_eq!(form, [MESSAGES, FIELDS, "cancel", "save"]);
     }
 }
