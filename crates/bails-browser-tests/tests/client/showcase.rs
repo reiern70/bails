@@ -928,7 +928,7 @@ async fn two_files_go_at_once_and_those_unfinished_are_listed_after_a_reload_and
     tab.wait_for(&format!("{states} === 'queued,uploading,uploading'"))
         .await;
 
-    tab.run("location.reload()").await;
+    tab.reload().await;
     started(&tab).await;
     tab.wait_for("byPath('tracked').querySelectorAll('li').length === 2")
         .await;
@@ -1392,8 +1392,7 @@ async fn the_json_grids_columns_are_moved_resized_chosen_kept_and_reset() {
         .await;
 
     // The old document shows the same columns, so its mark has to be gone before the new one is read.
-    tab.run("window.reloaded = false; location.reload()").await;
-    tab.wait_for("window.reloaded === undefined").await;
+    tab.reload().await;
     started(&tab).await;
     tab.wait_for(&format!("{GRID_COLUMNS} === '{arranged}'")).await;
 
@@ -2219,8 +2218,7 @@ async fn drags_wider(path: &str, table: &str, column: &str) {
     .await;
     let resized: f64 = tab.eval(&width).await;
 
-    tab.run("window.reloaded = false; location.reload()").await;
-    tab.wait_for("window.reloaded === undefined").await;
+    tab.reload().await;
     started(&tab).await;
     tab.wait_for(&format!("Math.abs({width} - {resized}) < 3")).await;
     assert!(browser.take_violations().is_empty());
@@ -2456,8 +2454,7 @@ async fn the_resizables_are_dragged_keyed_reset_and_their_sizes_kept_by_the_serv
         )
     };
     // The old document satisfies the wait, so its mark has to be gone before the new one is read.
-    tab.run("window.reloaded = false; location.reload()").await;
-    tab.wait_for("window.reloaded === undefined").await;
+    tab.reload().await;
     started(&tab).await;
     tab.wait_for(&loaded(400)).await;
     tab.run("location.assign('/resizable')").await;
@@ -2982,11 +2979,8 @@ async fn the_desktops_windows_move_minimize_tile_and_launch_in_panes_and_the_ser
     );
     let tiled: String = tab.eval(&places).await;
 
-    tab.run("window.reloaded = false; location.reload()").await;
-    tab.wait_for(&format!(
-        "window.reloaded === undefined && document.readyState === 'complete' && {places} === {tiled:?}"
-    ))
-    .await;
+    tab.reload().await;
+    tab.wait_for(&format!("{places} === {tiled:?}")).await;
     started(&tab).await;
 
     choose_in(&tab, "bails-options:taskbar", "On the left").await;
@@ -3227,7 +3221,7 @@ async fn the_code_editor_highlights_its_languages_and_the_pages_own_and_the_serv
     ))
     .await;
 
-    tab.run("location.reload()").await;
+    tab.reload().await;
     started(&tab).await;
     tab.wait_for(&format!(
         "{} && {}",
@@ -3556,7 +3550,7 @@ async fn the_rich_text_editor_formats_the_article_and_the_server_keeps_cleans_an
     ))
     .await;
 
-    tab.run("location.reload()").await;
+    tab.reload().await;
     started(&tab).await;
     tab.wait_for(&format!(
         "{} && {}",
@@ -3774,7 +3768,7 @@ async fn the_notes_preview_follows_the_files_mark_their_changes_and_the_settings
     let json_editor = "byPath('cases:files_case:files:json:form:editor')";
     tab.wait_for(&format!(
         "{json_editor}?.classList.contains('antilia-code-editor') && {json_editor}.offsetHeight > 0 && \
-         {}.querySelector('.antilia-tab-mark').hidden",
+         {}.querySelector('.antilia-tab-mark').hidden && {IDLE}",
         file_tab("json")
     ))
     .await;
@@ -3894,7 +3888,7 @@ async fn the_notes_preview_follows_the_files_mark_their_changes_and_the_settings
     ))
     .await;
 
-    tab.run("location.reload()").await;
+    tab.reload().await;
     started(&tab).await;
     show_case(&tab, "notes_case").await;
     tab.wait_for(&format!(
@@ -4521,7 +4515,7 @@ async fn the_split_panels_are_dragged_keyed_collapsed_reset_stacked_and_kept_by_
     tab.wait_for(&known("260 px of the width, the editor 20 % of the height"))
         .await;
 
-    tab.run("location.href = '/split-panel'").await;
+    tab.go("/split-panel").await;
     started(&tab).await;
     tab.wait_for(&format!("{files} === 260 && {editor} === 65")).await;
 

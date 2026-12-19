@@ -89,7 +89,7 @@ async fn a_tab_clicked_shows_its_panel_by_ajax_and_goes_into_the_address_bar() {
     assert_eq!(tab.eval::<String>("window.marker").await, "kept");
 
     // The page loaded again opens at the tab its URL names.
-    tab.run("location.reload()").await;
+    tab.reload().await;
     tab.wait_for("window.marker === undefined && window.Bails !== undefined")
         .await;
     shows(&tab, "plan").await;

@@ -58,7 +58,7 @@ async fn the_counter_loads_the_page_over_plain_post_and_updates_its_panel_over_a
     }
 
     // The address names the version: reloading shows the same numbers.
-    tab.run("location.reload()").await;
+    tab.reload().await;
     tab.wait_for(&format!(
         "window.marker === undefined && document.readyState === 'complete' && {} === '3' && {} === '1'",
         text_of("ajax:count"),
