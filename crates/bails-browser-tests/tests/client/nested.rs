@@ -105,7 +105,14 @@ async fn with_the_client_a_form_inside_a_form_submits_its_own_fields() {
         ["outer:inner.submit", "outer.submit", "outer:inner.submit"],
         "{ajax:?}"
     );
-    let fields = ["bails-state", "bails-token", "name", "inner:name", "after"];
+    let fields = [
+        "bails-state",
+        "bails-token",
+        "bails-focus",
+        "name",
+        "inner:name",
+        "after",
+    ];
     assert_eq!(names(&ajax[0]), [&fields[..], &["inner:add"]].concat());
     assert_eq!(names(&ajax[1]), [&fields[..], &["save"]].concat());
     assert_eq!(names(&ajax[2]), [&fields[..], &["inner:add"]].concat());
