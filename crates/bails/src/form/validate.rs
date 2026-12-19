@@ -1040,7 +1040,9 @@ mod tests {
             .with("column", "8");
         for key in keys("en") {
             let text = default_message(key, &args).unwrap().unwrap();
-            assert!(text.starts_with("Name "), "{key}: {text}");
+            // The one message of a form, which names no field.
+            let start = if key == "already-sent" { "This form " } else { "Name " };
+            assert!(text.starts_with(start), "{key}: {text}");
         }
         assert_eq!(default_message("unknown", &args).unwrap(), None);
     }
