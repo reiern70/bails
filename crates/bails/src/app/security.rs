@@ -249,16 +249,20 @@ pub(crate) const LINK_NONCE_LEN: usize = 6;
 /// The length of the nonce of a link's key in URL-safe base64.
 const LINK_NONCE_CHARS: usize = 8;
 
-/// The length of a link's key as its URL writes it (#210): its nonce, 8 characters, then its MAC, 22.
-const LINK_KEY_LEN: usize = LINK_NONCE_CHARS + 22;
+/// The bytes of the MAC of a link's key (#325): 64 bits, which only requests to the server can guess at, in a page whose
+/// gzipped bytes are mostly these.
+const LINK_TAG_LEN: usize = 8;
+
+/// The length of a link's key as its URL writes it (#210): its nonce, 8 characters, then its MAC, 11.
+const LINK_KEY_LEN: usize = LINK_NONCE_CHARS + 11;
 
 /// The keys of the links of the page `instance` of the session of key `session` (#131).
 ///
 /// A link's key lets a `GET` without the client send its event's target, `<path>.<event>`, to a version of the page.
-/// It is the nonce of the answer that wrote it, 6 random bytes as 8 characters of URL-safe base64, then the first 16
+/// It is the nonce of the answer that wrote it, 6 random bytes as 8 characters of URL-safe base64, then the first 8
 /// bytes of an HMAC, keyed with the application's secret, of `bails link key 2\0`, then the session's key, the page
 /// instance, as 16 hexadecimal digits, the nonce and the target, each framed with its length as 8 bytes, big-endian, so
-/// no two inputs read alike, as 22 characters of URL-safe base64: 30 characters in all. It names one event of one page,
+/// no two inputs read alike, as 11 characters of URL-safe base64: 19 characters in all. It names one event of one page,
 /// and is worth nothing to another session or page. It does not name the version, which the URL's `s` does, so the
 /// client keeps a link's URL at the page's version by changing `s` alone; it is checked with the nonce it carries, not
 /// with anything of `s`.
@@ -305,9 +309,9 @@ impl LinkKeys {
         mac
     }
 
-    /// Whether `key` is a key of `target`, `<path>.<event>`, with the nonce it carries: 30 characters of URL-safe
-    /// base64 without trailing bits, 6 bytes of nonce and 16 of MAC, which is compared in constant time. Anything else
-    /// is refused before the HMAC is made, as is the key of the pages written before #210, without a nonce.
+    /// Whether `key` is a key of `target`, `<path>.<event>`, with the nonce it carries: 19 characters of URL-safe
+    /// base64 without trailing bits, 6 bytes of nonce and 8 of MAC, which is compared in constant time. Anything else
+    /// is refused before the HMAC is made, as are the keys of the pages written before #325, of another length.
     pub(crate) fn is_key(&self, target: &str, key: &str) -> bool {
         if key.len() != LINK_KEY_LEN {
             return false;
@@ -316,7 +320,7 @@ impl LinkKeys {
         let (Ok(nonce), Ok(tag)) = (URL_SAFE_NO_PAD.decode(nonce), URL_SAFE_NO_PAD.decode(tag)) else {
             return false;
         };
-        if nonce.len() != LINK_NONCE_LEN || tag.len() != 16 {
+        if nonce.len() != LINK_NONCE_LEN || tag.len() != LINK_TAG_LEN {
             return false;
         }
         target_mac(self.nonce_mac(&nonce), &[target])
@@ -341,7 +345,7 @@ impl AnswerLinkKeys {
         let mac = target_mac(self.mac.clone(), &[path, ".", event])
             .finalize()
             .into_bytes();
-        URL_SAFE_NO_PAD.encode_string(&mac[..16], out);
+        URL_SAFE_NO_PAD.encode_string(&mac[..LINK_TAG_LEN], out);
     }
 }
 
@@ -1300,9 +1304,9 @@ mod tests {
         assert_eq!(RenderKeys::new(&secret, &session).event_token("7.3", 42), expected);
     }
 
-    /// A link's key as #210 makes it, without what #168 feeds once for a page's links: a new HMAC for each key, of its
+    /// A link's key as #210 and #325 make it, without what #168 feeds once for a page's links: a new HMAC for each key, of its
     /// parts framed one by one, after the nonce in URL-safe base64.
-    fn key_of_210(
+    fn framed_key(
         secret: &[u8; 32],
         session: &SessionKey,
         instance: InstanceId,
@@ -1319,7 +1323,7 @@ mod tests {
         format!(
             "{}{}",
             URL_SAFE_NO_PAD.encode(nonce),
-            URL_SAFE_NO_PAD.encode(&mac.finalize().into_bytes()[..16])
+            URL_SAFE_NO_PAD.encode(&mac.finalize().into_bytes()[..8])
         )
     }
 
@@ -1343,19 +1347,19 @@ mod tests {
         let nonce = [0xf0, 0x0d, 0xca, 0xfe, 0x01, 0x02];
         // Computed apart from Bails, with Python's `hmac`.
         for (instance, target, expected) in [
-            (0, "link.click", "8A3K_gEC95CPAD1ftkDKL3FK82EMhg"),
-            (1, "rows.0.name.click", "8A3K_gECizqECQocxLNxxCfEyL4j9g"),
+            (0, "link.click", "8A3K_gEC95CPAD1ftkA"),
+            (1, "rows.0.name.click", "8A3K_gECizqECQocxLM"),
             (
                 0x0123_4567_89ab_cdef,
                 "rows.1999.cells.4.link.click",
-                "8A3K_gECh7eYAeiVFIoOVyuGHd-2Vw",
+                "8A3K_gECh7eYAeiVFIo",
             ),
-            (u64::MAX, "a.b", "8A3K_gECmI-oQsrbXl0pggEgzLActQ"),
-            (42, "año.clic", "8A3K_gEC0oMu1-5mZ9ie3qMk1TRj8w"),
+            (u64::MAX, "a.b", "8A3K_gECmI-oQsrbXl0"),
+            (42, "año.clic", "8A3K_gEC0oMu1-5mZ9g"),
             (
                 7,
                 "a-very-long-path.with.many.segments.that.goes.past.one.block.of.sha.two.five.six.click",
-                "8A3K_gEC9XnHLoLb-zH15rDtceue9w",
+                "8A3K_gEC9XnHLoLb-zE",
             ),
         ] {
             let links = LinkKeys::new(&secret, &session, InstanceId(instance));
@@ -1376,7 +1380,7 @@ mod tests {
                 let answer = links.of_answer(&nonce);
                 for len in 0..200 {
                     let target = format!("rows:{}.click", "x".repeat(len));
-                    let expected = key_of_210(&secret, &session, instance, &nonce, &target);
+                    let expected = framed_key(&secret, &session, instance, &nonce, &target);
                     assert_eq!(key(&answer, &target), expected, "{len}");
                     assert!(links.is_key(&target, &expected), "{len}");
                 }
@@ -1394,7 +1398,7 @@ mod tests {
         let target = "rows:7:name.click";
         let answer = links.of_answer(&random_bytes());
         let good = key(&answer, target);
-        assert_eq!(good.len(), 30);
+        assert_eq!(good.len(), 19);
         assert!(links.is_key(target, &good));
         assert!(
             links.is_key(target, &good),
@@ -1412,12 +1416,10 @@ mod tests {
             bytes[at] ^= 1;
             URL_SAFE_NO_PAD.encode(bytes)
         };
-        let full = URL_SAFE_NO_PAD.encode(
-            target_mac(links.nonce_mac(&URL_SAFE_NO_PAD.decode(nonce).unwrap()), &[target])
-                .finalize()
-                .into_bytes(),
-        );
-        // The last character of the MAC holds 2 of its bits, then 4 that must be 0.
+        let full = target_mac(links.nonce_mac(&URL_SAFE_NO_PAD.decode(nonce).unwrap()), &[target])
+            .finalize()
+            .into_bytes();
+        // The last character of the MAC holds 4 of its bits, then 2 that must be 0.
         let trailing = with_trailing_bit(&good);
         for (links, target, key, why) in [
             (
@@ -1447,7 +1449,7 @@ mod tests {
                 format!("{}{tag}", changed(nonce, 5)),
                 "another changed nonce",
             ),
-            (&links, target, format!("{nonce}{}", changed(tag, 15)), "a changed MAC"),
+            (&links, target, format!("{nonce}{}", changed(tag, 7)), "a changed MAC"),
             (
                 &links,
                 target,
@@ -1455,12 +1457,28 @@ mod tests {
                 "another answer's nonce",
             ),
             (&links, target, tag.to_owned(), "the MAC alone, as the keys before #210"),
-            (&links, target, good[..29].to_owned(), "a cut key"),
+            (&links, target, good[..18].to_owned(), "a cut key"),
             (&links, target, format!("{good}A"), "a key too long"),
-            (&links, target, format!("{nonce}{full}"), "the whole MAC"),
+            (
+                &links,
+                target,
+                format!("{nonce}{}", URL_SAFE_NO_PAD.encode(&full)),
+                "the whole MAC",
+            ),
+            (
+                &links,
+                target,
+                format!("{nonce}{}", URL_SAFE_NO_PAD.encode(&full[..16])),
+                "16 bytes of the MAC, as the keys before #325",
+            ),
             (&links, target, format!("{good}="), "padded"),
             (&links, target, trailing, "trailing bits set"),
-            (&links, target, "é".repeat(15), "30 bytes that are not base64"),
+            (
+                &links,
+                target,
+                format!("{}a", "é".repeat(9)),
+                "19 bytes that are not base64",
+            ),
             (&links, target, format!("é{}", &good[2..]), "a character cut in two"),
             (&links, target, String::new(), "no key"),
         ] {

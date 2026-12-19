@@ -760,7 +760,7 @@ async fn two_answers_of_a_page_write_their_own_request_token_and_link_keys_and_e
     assert_ne!(token, other_token, "a pad of its own in each answer");
     let key = |answer: &Answer| answer.link("increment.click").rsplit('~').next().unwrap().to_owned();
     let (link_key, other_key) = (key(&page), key(&again));
-    assert_eq!((link_key.len(), other_key.len()), (30, 30));
+    assert_eq!((link_key.len(), other_key.len()), (19, 19));
     assert_ne!(link_key[..8], other_key[..8], "a nonce of its own in each answer");
     assert_ne!(link_key[8..], other_key[8..], "and so another key");
 
@@ -811,7 +811,7 @@ async fn two_answers_of_a_page_write_their_own_request_token_and_link_keys_and_e
         (changed_at(key, 12), "a changed MAC"),
         (format!("{}{}", &other_key[..8], &key[8..]), "another answer's nonce"),
         (key[8..].to_owned(), "a key without its nonce, as before #210"),
-        (key[..29].to_owned(), "a cut key"),
+        (key[..18].to_owned(), "a cut key"),
     ] {
         let answer = browser.get(&format!("{start}~{bad}")).await;
         assert_eq!(answer.status, StatusCode::FORBIDDEN, "{why}");
