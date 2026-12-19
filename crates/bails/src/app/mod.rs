@@ -679,6 +679,11 @@ impl AppBuilder {
     /// segments and the query become [`P::Params`](DataPage::Params). A literal segment wins over a `{…}` one:
     /// `/customers/new` over `/customers/{id}`.
     ///
+    /// The last segments may be optional (#1120): `/search/{term?}` answers `/search` too, with `term` left out, so an
+    /// `Option` in the parameters. `/docs/{path*}` takes the rest of the path, or none, as one text, `guide/forms`:
+    /// never an empty segment, `.`, `..`, nor one holding a `/` or a `\`. The closest pattern wins: a literal, then
+    /// `{id}`, `{id?}` and `{id*}`.
+    ///
     /// # Panics
     ///
     /// When the path is malformed (it starts with `/`, has no empty segments and no `/` at its end, and names each
