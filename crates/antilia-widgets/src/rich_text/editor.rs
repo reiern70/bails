@@ -53,8 +53,8 @@ pub const MOST_POSITION: u32 = 10_000_000;
 /// The most characters of the text selected the browser sends, which [`RichTextState::selected`] holds.
 pub const MOST_SELECTED: usize = 1000;
 
-/// The event the module sends once the editor's schema dropped elements or attributes of HTML pasted, with `lost`: a
-/// JSON object `{"elements": {"font": 2}, "attributes": {"class": 3}}`, at most 32 names of each, read into a
+/// The event the module sends once the editor left elements or event handlers of HTML pasted out, with `lost`: a
+/// JSON object `{"elements": {"iframe": 2}, "attributes": {"onclick": 3}}`, at most 32 names of each, read into a
 /// [`CleaningReport`] for [`RichTextEditor::on_paste_cleaned`].
 pub const PASTE_CLEANED_EVENT: &str = "rich-text-paste-cleaned";
 
@@ -1065,9 +1065,9 @@ impl<S, T, V, K> RichTextEditor<S, T, V, K> {
         self
     }
 
-    /// Runs `handler` with what the editor's schema dropped of HTML the user pasted, when it dropped anything: the
-    /// elements none of its features reads, and the attributes it does not write. The server cleans the text again
-    /// as it hears it.
+    /// Runs `handler` with what the editor left out of HTML the user pasted, when it left anything out: the
+    /// elements, the images and the links none of its features keeps, and the event handlers, not the wrappers and
+    /// the styles of a word processor. The server cleans the text again as it hears it.
     pub fn on_paste_cleaned(
         mut self,
         handler: impl Fn(&mut S, &mut EventContext<'_>, &CleaningReport) + Send + Sync + 'static,
