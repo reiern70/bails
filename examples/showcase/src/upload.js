@@ -43,7 +43,7 @@ for (const name of HOOKS) {
 		if (!(event.target instanceof Element) || event.target.id !== FIELD) {
 			return;
 		}
-		const text = name === "error" ? `${said(name)} ${why(event.detail)}` : said(name);
+		const text = name === "error" ? said(name).replace("{0}", () => why(event.detail)) : said(name);
 		hook("browser", said("browser"), `antilia-upload:${name}`, text);
 	});
 }

@@ -14,10 +14,9 @@
 
 .rich-text-demo {
 	display: grid;
-	/* one column as wide as the page, however wide the pills of the cases or a table of the text */
+	/* a column as wide as the page, however wide the pills of the cases or a line of HTML */
 	grid-template-columns: minmax(0, 1fr);
 	gap: 16px;
-	--antilia-rich-text-editor-height: 26em;
 }
 
 .rich-text-demo section {
@@ -42,14 +41,11 @@
 	font-size: 14px;
 }
 
-.rich-text-demo__control select {
+.rich-text-demo__control .antilia-dropdown {
 	min-width: 9em;
 }
 
-.rich-text-demo__control .antilia-dropdown {
-	min-width: 12em;
-}
-
+/* the tools of the toolbar chosen one by one, on a line of their own, and the Java making it */
 .rich-text-demo__tools {
 	flex: 1 1 100%;
 	min-width: 0;
@@ -70,15 +66,21 @@
 	display: grid;
 	grid-template-columns: repeat(auto-fill, minmax(11em, 1fr));
 	gap: 4px 16px;
+}
+
+.rich-text-demo__tool label {
+	display: inline-flex;
+	gap: 6px;
+	align-items: center;
 	font-size: 14px;
 }
 
-.rich-text-demo__tool-list label {
-	margin-left: 6px;
+.rich-text-demo__java {
+	margin-bottom: 12px;
 }
 
-.rich-text-demo__rust {
-	margin-bottom: 12px;
+.rich-text-demo__java pre {
+	tab-size: 4;
 }
 
 .rich-text-demo__editor {
@@ -92,6 +94,11 @@
 	color: var(--muted);
 }
 
+/* set on the demo, so that a text area waiting for its editor takes the editor's room too */
+.rich-text-demo {
+	--antilia-rich-text-editor-height: 26em;
+}
+
 .rich-text-demo__actions {
 	display: flex;
 	flex-wrap: wrap;
@@ -103,6 +110,11 @@
 .rich-text-demo__status {
 	color: var(--muted);
 	font-size: 14px;
+}
+
+.rich-text-demo__count {
+	margin-left: auto;
+	font-variant-numeric: tabular-nums;
 }
 
 .rich-text-demo__status {
@@ -120,6 +132,7 @@
 	border-top: 1px solid var(--border-color);
 }
 
+/* the texts as saved, in the apps: the article read only, then the notes */
 .rich-text-demo__views {
 	display: flex;
 	flex-direction: column;
@@ -176,14 +189,21 @@
 	resize: vertical;
 }
 
+/* the keys of the feature of the page's own, KbdFeature, in the editor and as the page shows them */
+:is(.antilia-rich-text-editor, .rich-text-demo__view) kbd {
+	padding: 0.05em 0.4em;
+	border: 1px solid var(--border-color);
+	border-bottom-width: 2px;
+	border-radius: 4px;
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: 0.85em;
+}
+
+/* what the editor tells of its cleaning, in the case HTML from anywhere */
 .rich-text-demo__modes {
 	margin-top: 24px;
 	padding-top: 12px;
 	border-top: 1px solid var(--border-color);
-}
-
-.rich-text-demo__modes .antilia-rich-text-editor {
-	--antilia-rich-text-editor-height: 14em;
 }
 
 fieldset.rich-text-demo__control {
@@ -200,15 +220,10 @@ fieldset.rich-text-demo__control legend {
 }
 
 fieldset.rich-text-demo__control label {
-	margin: 0 12px 0 4px;
+	margin-right: 12px;
 }
 
-/* the keys of the feature of the page's own, in the editor and as the page shows them */
-:is(.antilia-rich-text-editor, .rich-text-demo__view) kbd {
-	padding: 0.05em 0.4em;
-	border: 1px solid var(--border-color);
-	border-bottom-width: 2px;
-	border-radius: 4px;
-	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-	font-size: 0.85em;
+/* the notes as saved, in Markdown: a height to scroll in */
+.rich-text-demo__notes-view {
+	max-height: 24rem;
 }

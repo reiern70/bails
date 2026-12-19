@@ -1,8 +1,8 @@
 //! The sign-in page, at `/sign-in`: a user of `BAILS_ADMIN_USERS` signs in with their name and password, and goes on
-//! to where they were going.
+//! to where they were going. The text of the environment variable `BAILS_ADMIN_NOTICE`, if any, shows above the form.
 
 use bails::{
-    Component, EventContext, FeedbackPanel, Form, Label, PageContext, PasswordField, TextField, lens, template,
+    Component, ComponentExt, EventContext, FeedbackPanel, Form, Label, PageContext, PasswordField, TextField, lens, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -35,6 +35,7 @@ impl bails::Page for Page {
             appearance: crate::layout::Appearance,
             choices: crate::layout::choices(),
             title: Label::new(|_: &State| crate::TITLE.to_owned()),
+            notice: Label::new(|_: &State| notice().unwrap_or_default()).visible_when(|_: &State| notice().is_some()),
             sign_in: Form::new(view::SignIn {
                 messages: FeedbackPanel::within_parent(),
                 name: TextField::new(lens!(State => name)).required(),
@@ -44,6 +45,13 @@ impl bails::Page for Page {
             .on_submit(sign_in),
         })
     }
+}
+
+/// What the application's environment says to who signs in, if anything.
+fn notice() -> Option<String> {
+    std::env::var("BAILS_ADMIN_NOTICE")
+        .ok()
+        .filter(|notice| !notice.trim().is_empty())
 }
 
 /// Signs the user in, renews the session, and sends the browser on; or says the name or the password is wrong.

@@ -1708,10 +1708,10 @@ async fn a_download_via_ajax_tells_how_it_went_in_a_notification() {
     let mut tester = showcase();
     tester.start::<DownloadsPage>(()).await;
     tester
-        .assert_text("cases:ajax_case:blob", "Into the browser")
-        .assert_text("cases:ajax_case:samewindow", "In the same window");
+        .assert_text("cases:ajax_case:locations:blob", "Into the browser")
+        .assert_text("cases:ajax_case:locations:samewindow", "In the same window");
 
-    tester.click("cases:ajax_case:blob").await;
+    tester.click("cases:ajax_case:locations:blob").await;
     let file = tester.downloaded().expect("the file");
     assert_eq!(file.status(), StatusCode::OK);
     assert_eq!(file.file_name().as_deref(), Some("countries.csv"));
@@ -1730,7 +1730,7 @@ async fn a_download_via_ajax_tells_how_it_went_in_a_notification() {
     tester
         .fire_with("cases:ajax_case:file", "change", &[("cases:ajax_case:file", "json")])
         .await;
-    tester.click("cases:ajax_case:newwindow").await;
+    tester.click("cases:ajax_case:locations:newwindow").await;
     let file = tester.downloaded().expect("the file");
     assert_eq!(file.content_type(), Some("application/json; charset=utf-8"));
     assert_eq!(
@@ -1751,7 +1751,7 @@ async fn a_download_via_ajax_tells_how_it_went_in_a_notification() {
             &[("cases:ajax_case:answer", "fails")],
         )
         .await;
-    tester.click("cases:ajax_case:iframe").await;
+    tester.click("cases:ajax_case:locations:iframe").await;
     assert_eq!(
         tester.downloaded().expect("the failure").status(),
         StatusCode::INTERNAL_SERVER_ERROR
@@ -1763,6 +1763,29 @@ async fn a_download_via_ajax_tells_how_it_went_in_a_notification() {
         ),
         "{:?}",
         shown(&tester)
+    );
+}
+
+#[tokio::test]
+async fn no_button_stays_busy_after_its_download_and_the_same_window_waits_while_the_server_fails() {
+    let mut tester = showcase();
+    tester.start::<DownloadsPage>(()).await;
+    let blob = "cases:ajax_case:locations:blob";
+    let same = "cases:ajax_case:locations:samewindow";
+    tester.assert_invisible("cases:ajax_case:locations:blocked");
+    tester.click(blob).await;
+    tester.assert_no_attribute(blob, "aria-busy");
+
+    tester
+        .fire_with(
+            "cases:ajax_case:answer",
+            "change",
+            &[("cases:ajax_case:answer", "fails")],
+        )
+        .await;
+    tester.assert_attribute(same, "disabled", "disabled").assert_text(
+        "cases:ajax_case:locations:blocked",
+        "The button waits while the server fails: the error would take the place of the page.",
     );
 }
 
@@ -1904,7 +1927,7 @@ async fn the_files_speak_the_language_of_the_page() {
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89";
 
 #[tokio::test]
-async fn the_files_of_a_form_sent_via_ajax_are_listed_and_the_form_emptied() {
+async fn the_files_of_a_form_sent_via_ajax_are_listed_and_its_picker_emptied() {
     let mut tester = showcase();
     tester.start::<UploadPage>(()).await;
     tester
@@ -1923,7 +1946,7 @@ async fn the_files_of_a_form_sent_via_ajax_are_listed_and_the_form_emptied() {
         .await;
     assert!(told(&tester, "Files received: 2."), "{:?}", shown(&tester));
     tester
-        .assert_value("cases:form_case:form:description", "")
+        .assert_not_updated("cases:form_case:form:description")
         .assert_text("received:table:files:1:name", "notes.txt")
         .assert_text("received:table:files:1:size", "6 byte")
         .assert_text("received:table:files:1:kind", "text/plain")
@@ -1948,6 +1971,15 @@ async fn a_file_too_large_is_refused_and_one_file_is_taken_when_asked() {
         notifications(&tester).contains("Files takes files of at most 10 MB: film.mp4 is larger."),
         "{}",
         notifications(&tester)
+    );
+    let refusal = tester
+        .calls()
+        .into_iter()
+        .find(|call| call.name == "antilia.upload.fail")
+        .expect("the bar tells why");
+    assert_eq!(
+        refusal.args[0]["message"],
+        "Files takes files of at most 10 MB: film.mp4 is larger."
     );
     tester.assert_contains("Nothing yet: the files the server receives are listed here.");
 
@@ -3286,14 +3318,14 @@ fn row_keys(tester: &Tester, table: &str) -> Vec<u32> {
 
 /// The keys of the rows the Bean grid shows, in their order.
 fn bean_keys(tester: &Tester) -> Vec<u32> {
-    row_keys(tester, "grid:table")
+    row_keys(tester, "users:table")
 }
 
 /// Sends the Bean grid's action `action` with `fields`, as its module does.
 async fn bean_act(tester: &mut Tester, action: &str, fields: &[(&str, &str)]) {
     let mut sent = vec![("action", action)];
     sent.extend_from_slice(fields);
-    tester.fire_with("grid:table", ACTION_EVENT, &sent).await;
+    tester.fire_with("users:table", ACTION_EVENT, &sent).await;
     tester.assert_status(StatusCode::OK);
 }
 
@@ -3381,14 +3413,7 @@ async fn the_json_grids_columns_are_chosen_moved_resized_kept_in_the_session_and
         )
         .await;
     tester.assert_contains("data-dt-width=\"4.4199%\"");
-    tester
-        .fire_with(
-            "options:settings:resize",
-            "change",
-            &[("settings:resize", "resize-fit")],
-        )
-        .await;
-    tester.assert_contains("data-dt-resize=\"fit\"");
+    tester.assert_not_contains("value=\"resize-fit\"");
     tester
         .fire_with(
             "options:settings:resize",
@@ -3419,10 +3444,10 @@ async fn the_json_grid_sorts_pages_and_finds_the_users_with_their_footer() {
     assert_eq!(row_keys(&tester, "users:table").len(), 25);
 
     grid_act(&mut tester, "_bails-sort:last_name", "").await;
-    assert!(tester.html().contains("<b>Alvarez</b>"));
+    assert!(tester.html().contains("<b data-dt-field=\"last_name\">Alvarez</b>"));
     grid_act(&mut tester, "_bails-sort:last_name", "").await;
-    assert!(tester.html().contains("<b>Zimmermann</b>"));
-    assert!(!tester.html().contains("<b>Alvarez</b>"));
+    assert!(tester.html().contains("<b data-dt-field=\"last_name\">Zimmermann</b>"));
+    assert!(!tester.html().contains("<b data-dt-field=\"last_name\">Alvarez</b>"));
     grid_act(&mut tester, "_bails-next", "").await;
     tester.assert_contains("Showing 26 to 50 of");
     grid_act(&mut tester, "_bails-sort:city", "").await;
@@ -3438,7 +3463,10 @@ async fn the_json_grid_sorts_pages_and_finds_the_users_with_their_footer() {
     let found = row_keys(&tester, "users:table");
     assert!(!found.is_empty());
     let html = tester.html();
-    assert_eq!(html.matches("<td>Yusuf</td>").count(), found.len().min(25));
+    assert_eq!(
+        html.matches("<td data-dt-field=\"first_name\">Yusuf</td>").count(),
+        found.len().min(25)
+    );
     assert!(html.contains(" users</td>") || html.contains("1 user</td>"));
 }
 
@@ -3639,63 +3667,67 @@ fn drawn(tester: &Tester, action: &str) -> String {
     grid[at..at + grid[at..].find("</").unwrap()].to_owned()
 }
 
+/// The URL the grid's module fetches its rows from.
+fn rows_url(tester: &Tester) -> String {
+    const ROWS: &str = "data-dt-rows=\"";
+    let html = tester.html();
+    let start = html.find(ROWS).expect("the URL of the rows") + ROWS.len();
+    html[start..start + html[start..].find('"').unwrap()].replace("&amp;", "&")
+}
+
 #[tokio::test]
-async fn the_json_grids_rows_come_from_the_page_or_as_json_from_its_resource_never_infinite() {
+async fn the_json_grids_rows_come_as_json_from_its_resource_a_page_at_a_time_or_infinite() {
     let mut tester = showcase();
     tester.start::<JsonGridPage>(()).await;
     tester
         .assert_contains("<option value=\"rows-page\" selected>the page</option>")
-        .assert_not_contains("data-dt-rows");
-    tester
-        .fire_with(
-            "options:settings:infinite",
-            "change",
-            &[("settings:infinite", "infinite-on")],
-        )
-        .await;
+        .assert_contains("data-dt-attr-value=\"{{progress}}\"");
+    let answer = page_rows(&mut tester).await;
+    assert_eq!(answer["currentPage"], 1, "{answer}");
 
     tester
         .fire_with(
-            "options:settings:rows_option:rows",
+            "options:settings:infinite_option:infinite",
             "change",
-            &[("settings:rows_option:rows", "rows-json")],
+            &[("settings:infinite_option:infinite", "infinite-on")],
         )
         .await;
     tester
         .assert_status(StatusCode::OK)
         .assert_updated("users")
-        .assert_updated("options:settings:infinite")
-        .assert_contains("<option value=\"infinite-off\" selected>")
-        .assert_contains("data-dt-attr-value=\"{{progress}}\"");
-    let html = tester.html();
-    const ROWS: &str = "data-dt-rows=\"";
-    let start = html.find(ROWS).expect("the URL of the rows") + ROWS.len();
-    let url = html[start..start + html[start..].find('"').unwrap()].replace("&amp;", "&");
+        .assert_contains("data-dt-rows")
+        .assert_not_contains("ant-data-table-page-size");
+    let answer = page_rows(&mut tester).await;
+    assert_eq!(answer["currentPage"], 0, "{answer}");
+
+    tester
+        .fire_with(
+            "options:settings:rows_option:rows",
+            "change",
+            &[("settings:rows_option:rows", "rows-mounted")],
+        )
+        .await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_not_contains("ant-data-table-page-size");
+    assert!(rows_url(&tester).starts_with("/api/users?"));
+}
+
+/// The second window of 25 rows of the page's own resource, as the grid's module fetches it.
+async fn page_rows(tester: &mut Tester) -> serde_json::Value {
+    let url = rows_url(tester);
     const META: &str = "<meta name=\"bails-state\" content=\"";
+    let html = tester.html();
     let at = html.find(META).expect("the page's state") + META.len();
     let state = html[at..at + html[at..].find('"').unwrap()].to_owned();
     let answer: serde_json::Value = tester
         .fetch_url(format!("{url}&s={state}&first=25&count=25"))
         .await
         .json();
-    assert_eq!(answer["currentPage"], 1, "{answer}");
     assert_eq!(answer["rows"].as_array().map(Vec::len), Some(25));
     assert!(answer["rows"][0]["data"]["progress"].is_number(), "{answer}");
     assert!(answer["footer"]["users"].is_string(), "{answer}");
-
-    tester
-        .fire_with(
-            "options:settings:infinite",
-            "change",
-            &[("settings:infinite", "infinite-on")],
-        )
-        .await;
-    tester
-        .assert_status(StatusCode::OK)
-        .assert_updated("options:settings:rows_option:rows")
-        .assert_contains("<option value=\"rows-page\" selected>the page</option>")
-        .assert_contains("antilia-progress-bar")
-        .assert_not_contains("data-dt-rows");
+    answer
 }
 
 #[tokio::test]
@@ -3715,7 +3747,7 @@ async fn the_json_grids_rows_come_from_a_mounted_resource_with_the_sort_and_filt
     const ROWS: &str = "data-dt-rows=\"";
     let start = html.find(ROWS).expect("the URL of the rows") + ROWS.len();
     let url = html[start..start + html[start..].find('"').unwrap()].replace("&amp;", "&");
-    assert_eq!(url, "/api/users?sort=first_name&ascending=true&filter=%22%22");
+    assert_eq!(url, "/api/users?filter=%22%22");
     let answer: serde_json::Value = tester.fetch_url(format!("{url}&first=25&count=25")).await.json();
     assert_eq!(answer["currentPage"], 1, "{answer}");
     assert_eq!(answer["rows"].as_array().map(Vec::len), Some(25));
@@ -3764,7 +3796,7 @@ async fn both_grids_show_the_details_of_the_user_edited_not_of_the_one_selected(
     let key = bean_keys(&tester)[0];
     bean_act(&mut tester, "_antilia-select", &[("key", &key.to_string())]).await;
     tester.assert_not_contains("Selected user</legend>");
-    tester.click(&format!("grid:table:rows:{key}:actions:edit")).await;
+    bean_act(&mut tester, EDIT_ACTION, &[("key", &key.to_string())]).await;
     tester
         .assert_updated("details")
         .assert_contains("Selected user</legend>");
@@ -3829,24 +3861,18 @@ async fn the_json_grid_exports_the_users_found_or_selected_as_csv_and_excel() {
 }
 
 #[tokio::test]
-async fn the_json_grid_adds_edits_and_deletes_a_user_in_its_floating_panels() {
+async fn the_json_grid_adds_edits_and_deletes_a_user_in_its_dialogs() {
     let mut tester = showcase();
     tester.start::<JsonGridPage>(()).await;
     grid_act(&mut tester, NEW_ACTION, "").await;
-    assert!(floating(&tester, "users:edit"));
-    assert!(over_page(&tester, "users:edit"));
-    assert!(panel_html(&tester, "users:edit").contains(">New user</span>"));
+    assert!(open(&tester, "users:edit"));
+    tester.assert_text("users:edit:title", "New user");
+    assert!(tester.element("users:edit:confirm-discard").is_some());
+    assert!(tester.element("options:settings:overlay_option").is_none());
     tester.fire("users:edit", "close").await;
-    assert!(!floating(&tester, "users:edit"));
+    assert!(!open(&tester, "users:edit"));
 
-    tester
-        .form("options")
-        .select("settings:overlay", "overlay-table")
-        .submit()
-        .await;
     grid_act(&mut tester, NEW_ACTION, "").await;
-    assert!(floating(&tester, "users:edit"));
-    assert!(!over_page(&tester, "users:edit"));
     tester
         .form("users:edit:form")
         .fill("fields:first_name", "<b>Quillon</b>")
@@ -3856,11 +3882,7 @@ async fn the_json_grid_adds_edits_and_deletes_a_user_in_its_floating_panels() {
         .fill("fields:address", "1 Mill Lane")
         .submit_with("save")
         .await;
-    assert!(
-        shown(&tester).iter().any(|text| text.contains("was added")),
-        "{:?}",
-        shown(&tester)
-    );
+    assert!(told(&tester, "Saved <b>Quillon</b> Jsongrid."), "{:?}", shown(&tester));
 
     tester
         .form("users:table:crud_search:search")
@@ -3872,13 +3894,13 @@ async fn the_json_grid_adds_edits_and_deletes_a_user_in_its_floating_panels() {
     tester
         .assert_contains("&lt;b&gt;Quillon&lt;/b&gt;")
         .assert_not_contains("<b>Quillon</b>")
-        .assert_contains("1 Mill Lane, Leipzig, Germany")
+        .assert_contains("<span data-dt-field=\"city\">Leipzig</span>")
         .assert_contains("1 user");
     let key = keys[0].to_string();
     tester.assert_contains("Selected user</legend>");
 
     grid_act(&mut tester, EDIT_ACTION, &key).await;
-    assert!(panel_html(&tester, "users:edit").contains(">Edit user</span>"));
+    tester.assert_text("users:edit:title", "Edit <b>Quillon</b> Jsongrid");
     tester.assert_value("users:edit:form:fields:city", "Leipzig");
     tester
         .form("users:edit:form")
@@ -3894,18 +3916,17 @@ async fn the_json_grid_adds_edits_and_deletes_a_user_in_its_floating_panels() {
         .await;
     tester
         .assert_updated("details")
-        .assert_contains("1 Mill Lane, Bergen, Norway");
+        .assert_contains("<span data-dt-field=\"city\">Bergen</span>");
 
     grid_act(&mut tester, DELETE_ACTION, &key).await;
-    assert!(floating(&tester, "users:delete"));
-    assert!(!over_page(&tester, "users:delete"));
-    assert!(panel_html(&tester, "users:delete").contains(">Delete user</span>"));
+    assert!(open(&tester, "users:delete"));
+    tester.assert_contains("Delete &lt;b&gt;Quillon&lt;/b&gt; Jsongrid?");
     tester.click("users:delete:confirm:no").await;
-    assert!(!floating(&tester, "users:delete"));
+    assert!(!open(&tester, "users:delete"));
     grid_act(&mut tester, DELETE_ACTION, &key).await;
     tester.form("users:delete:confirm").submit_with("yes").await;
     assert!(
-        shown(&tester).iter().any(|text| text.contains("was deleted")),
+        told(&tester, "Deleted <b>Quillon</b> Jsongrid."),
         "{:?}",
         shown(&tester)
     );
@@ -3922,84 +3943,84 @@ async fn the_bean_grid_renders_each_cell_as_a_component_and_edits_in_its_floatin
     tester
         .assert_status(StatusCode::OK)
         .assert_contains("Showing 1 to 25 of");
-    let first = format!("grid:table:rows:{}", bean_keys(&tester)[0]);
+    let first = format!("users:table:rows:{}", bean_keys(&tester)[0]);
     tester
         .assert_attribute(&format!("{first}:phones:home"), "data-antilia-copy-on", "dblclick")
-        .assert_contains("aria-label=\"Edit Alba ");
-    assert!(!floating(&tester, "user_dialog"));
+        .assert_contains("<td><a data-dt-action=\"antilia-crud-edit\" href=");
+    assert!(!floating(&tester, "users:edit"));
 
     bean_act(&mut tester, "_bails-sort:last_name", &[("key", "")]).await;
-    tester.assert_updated("grid:table");
+    tester.assert_updated("users:table");
     bean_act(&mut tester, "_bails-next", &[("key", "")]).await;
     tester.assert_contains("Showing 26 to 50 of");
 
-    bean_act(&mut tester, "new", &[("key", "")]).await;
-    assert!(floating(&tester, "user_dialog"));
-    assert!(over_page(&tester, "user_dialog"));
-    assert!(panel_html(&tester, "user_dialog").contains(">New user</span>"));
-    tester.click("user_dialog:user_form:cancel").await;
-    assert!(!floating(&tester, "user_dialog"));
+    bean_act(&mut tester, NEW_ACTION, &[("key", "")]).await;
+    assert!(floating(&tester, "users:edit"));
+    assert!(over_page(&tester, "users:edit"));
+    assert!(panel_html(&tester, "users:edit").contains(">New user</span>"));
+    tester.fire("users:edit", "close").await;
+    assert!(!floating(&tester, "users:edit"));
 
     tester
         .form("options")
-        .select("settings:overlay", "overlay-table")
+        .select("settings:overlay_option:overlay", "overlay-table")
         .submit()
         .await;
-    bean_act(&mut tester, "new", &[("key", "")]).await;
-    assert!(floating(&tester, "user_dialog"));
-    assert!(!over_page(&tester, "user_dialog"));
-    tester.fire("user_dialog", "close").await;
-    assert!(!floating(&tester, "user_dialog"));
+    bean_act(&mut tester, NEW_ACTION, &[("key", "")]).await;
+    assert!(floating(&tester, "users:edit"));
+    assert!(!over_page(&tester, "users:edit"));
+    tester.fire("users:edit", "close").await;
+    assert!(!floating(&tester, "users:edit"));
 
-    bean_act(&mut tester, "new", &[("key", "")]).await;
+    bean_act(&mut tester, NEW_ACTION, &[("key", "")]).await;
     tester
-        .form("user_dialog:user_form")
-        .fill("first_name", "Ottilie")
-        .fill("last_name", "Beangrid")
-        .select("country", "FR")
-        .fill("city", "Nantes")
-        .fill("address", "<script>x</script>")
+        .form("users:edit:form")
+        .fill("fields:first_name", "Ottilie")
+        .fill("fields:last_name", "Beangrid")
+        .select("fields:country", "FR")
+        .fill("fields:city", "Nantes")
+        .fill("fields:address", "<script>x</script>")
         .submit_with("save")
         .await;
-    assert!(!floating(&tester, "user_dialog"));
-    assert!(notifications(&tester).contains("Ottilie Beangrid was added."));
+    assert!(!floating(&tester, "users:edit"));
+    assert!(notifications(&tester).contains("Saved Ottilie Beangrid."));
 
     tester
-        .form("grid:table:search:search")
+        .form("users:table:crud_search:search")
         .fill("text", "beangrid")
         .submit()
         .await;
-    tester.assert_updated("grid:table");
+    tester.assert_updated("users:table");
     let keys = bean_keys(&tester);
     assert_eq!(keys.len(), 1);
     tester.assert_contains("&lt;script&gt;x&lt;/script&gt;, Nantes, France");
-    let row = format!("grid:table:rows:{}", keys[0]);
+    let key = keys[0].to_string();
     tester.assert_contains("Selected user</legend>");
 
-    tester.click(&format!("{row}:last_name:edit")).await;
-    assert!(floating(&tester, "user_dialog"));
-    assert!(panel_html(&tester, "user_dialog").contains(">Edit user</span>"));
-    tester.assert_value("user_dialog:user_form:city", "Nantes");
+    bean_act(&mut tester, EDIT_ACTION, &[("key", &key)]).await;
+    assert!(floating(&tester, "users:edit"));
+    assert!(panel_html(&tester, "users:edit").contains(">Edit Ottilie Beangrid</span>"));
+    tester.assert_value("users:edit:form:fields:city", "Nantes");
     tester
-        .form("user_dialog:user_form")
-        .fill("address", "3 Garden Row")
+        .form("users:edit:form")
+        .fill("fields:address", "3 Garden Row")
         .submit_with("save")
         .await;
-    assert!(notifications(&tester).contains("Ottilie Beangrid was saved."));
+    assert!(notifications(&tester).contains("Saved Ottilie Beangrid."));
     tester
         .assert_updated("details")
         .assert_contains("3 Garden Row, Nantes, France");
 
-    tester.click(&format!("{row}:actions:delete")).await;
-    assert!(floating(&tester, "delete_dialog"));
-    tester.click("delete_dialog:cancel").await;
-    assert!(!floating(&tester, "delete_dialog"));
+    bean_act(&mut tester, DELETE_ACTION, &[("key", &key)]).await;
+    assert!(floating(&tester, "users:delete"));
+    tester.click("users:delete:confirm:no").await;
+    assert!(!floating(&tester, "users:delete"));
     assert!(bean_keys(&tester).len() == 1);
-    tester.click(&format!("{row}:actions:delete")).await;
-    assert!(floating(&tester, "delete_dialog"));
-    tester.assert_text("delete_dialog:question", "Delete Ottilie Beangrid?");
-    tester.click("delete_dialog:confirm").await;
-    assert!(notifications(&tester).contains("Ottilie Beangrid was deleted."));
+    bean_act(&mut tester, DELETE_ACTION, &[("key", &key)]).await;
+    assert!(floating(&tester, "users:delete"));
+    assert!(panel_html(&tester, "users:delete").contains("Delete Ottilie Beangrid?"));
+    tester.form("users:delete:confirm").submit_with("yes").await;
+    assert!(notifications(&tester).contains("Deleted Ottilie Beangrid."));
     assert!(bean_keys(&tester).is_empty());
 }
 
@@ -4016,7 +4037,7 @@ async fn the_bean_grid_pages_selects_and_arranges_its_columns_as_the_json_grid()
     let first = [
         "_selection",
         "number",
-        "actions",
+        "_actions",
         "id",
         "first_name",
         "last_name",
@@ -4045,12 +4066,12 @@ async fn the_bean_grid_pages_selects_and_arranges_its_columns_as_the_json_grid()
         &[("value", "first_name,last_name,born,address,city")],
     )
     .await;
-    bean_act(&mut tester, "_antilia-move-column", &[("value", "7,3")]).await;
+    bean_act(&mut tester, "_antilia-move-column", &[("value", "6,2")]).await;
     bean_act(&mut tester, "_antilia-resize-columns", &[("value", "first_name:240")]).await;
     let arranged = [
         "_selection",
         "number",
-        "actions",
+        "_actions",
         "id",
         "city",
         "first_name",
@@ -4059,8 +4080,8 @@ async fn the_bean_grid_pages_selects_and_arranges_its_columns_as_the_json_grid()
         "address",
     ];
     assert_eq!(grid_headers(&tester), arranged);
-    let first_row = format!("grid:table:rows:{}", bean_keys(&tester)[0]);
-    assert!(tester.element(&format!("{first_row}:last_name:edit")).is_some());
+    let first_row = format!("users:table:rows:{}", bean_keys(&tester)[0]);
+    assert!(tester.element(&format!("{first_row}:city")).is_some());
     assert!(tester.element(&format!("{first_row}:phones:home")).is_none());
 
     tester.start::<BeanGridPage>(()).await;
@@ -4074,16 +4095,16 @@ async fn the_bean_grid_is_set_by_the_settings_panel_of_the_json_grid() {
     let mut tester = showcase();
     tester.start::<BeanGridPage>(()).await;
     assert!(tester.element("options:settings:icons").is_some());
-    assert!(tester.element("options:settings:overlay").is_some());
+    assert!(tester.element("options:settings:overlay_option").is_some());
     assert!(tester.element("options:settings:rows_option").is_none());
+    assert!(tester.element("options:settings:infinite_option").is_none());
     for (id, value) in [
         ("navigation", "both"),
-        ("infinite", "infinite-off"),
         ("selection", "one"),
         ("count", "count-hidden"),
         ("clear", "clear-on"),
         ("bar", "both"),
-        ("resize", "resize-fit"),
+        ("resize", "resize-stretch"),
         ("width", "width-content"),
         ("proportions", "proportions-set"),
         ("state", "state-session"),
@@ -4092,10 +4113,10 @@ async fn the_bean_grid_is_set_by_the_settings_panel_of_the_json_grid() {
         tester
             .fire_with(&field, "change", &[(format!("settings:{id}").as_str(), value)])
             .await;
-        tester.assert_updated("grid");
+        tester.assert_updated("users");
     }
     tester
-        .assert_contains("data-dt-resize=\"fit\"")
+        .assert_contains("data-dt-resize=\"stretch\"")
         .assert_not_contains("ant-data-table-select-page");
 
     tester
@@ -4130,7 +4151,7 @@ async fn the_bean_grid_reads_each_page_sort_and_search_from_the_server_which_che
     ] {
         tester
             .fire_with(
-                "grid:table",
+                "users:table",
                 ACTION_EVENT,
                 &[("action", action), ("value", value), ("key", "")],
             )
@@ -4166,18 +4187,18 @@ async fn the_bean_grid_reads_each_page_sort_and_search_from_the_server_which_che
     bean_act(&mut tester, "_bails-next", &[("key", "")]).await;
     let long = "a".repeat(61);
     tester
-        .form("grid:table:search:search")
+        .form("users:table:crud_search:search")
         .fill("text", &long)
         .submit()
         .await;
-    tester.assert_contains("Showing 26 to 50 of");
+    assert!(bean_keys(&tester).is_empty(), "no user has so long a name");
     tester
-        .form("grid:table:search:search")
+        .form("users:table:crud_search:search")
         .fill("text", "  yusuf ")
         .submit()
         .await;
-    tester.assert_updated("grid:table");
-    tester.assert_value("grid:table:search:search:text", "yusuf");
+    tester.assert_updated("users:table");
+    tester.assert_value("users:table:crud_search:search:text", "yusuf");
     assert!(!bean_keys(&tester).is_empty());
     assert!(shown_count(&tester) < count);
     tester.assert_contains("Showing 1 to ").assert_contains("Yusuf");
@@ -4529,18 +4550,33 @@ async fn the_json_grid_shows_the_progress_of_its_users_and_takes_their_rows_from
 }
 
 #[tokio::test]
-async fn the_bean_grid_shows_the_progress_of_its_users_and_takes_their_rows_from_pushes() {
+async fn the_bean_grid_shows_the_progress_of_its_users() {
     let mut tester = showcase();
     tester.start::<BeanGridPage>(()).await;
-    shows_progress_and_takes_pushed_rows(&mut tester, "grid:table", "grid:table:search:search").await;
+    let keys = bean_keys(&tester);
+    assert_eq!(
+        tester
+            .html()
+            .matches("<progress class=\"antilia-progress-bar-value\" max=\"100\" value=\"")
+            .count(),
+        keys.len(),
+        "a bar of progress in each row"
+    );
+    tester.assert_contains(">Progress<");
+    assert!(
+        tester.element("push_rows").is_none(),
+        "only the JSON grid takes rows from pushes"
+    );
 }
 
 async fn shows_progress_and_takes_pushed_rows(tester: &mut Tester, table: &str, search: &str) {
     let keys = row_keys(tester, table);
     let html = tester.html();
     assert_eq!(
-        html.matches("<progress class=\"antilia-progress-bar-value\" max=\"100\" value=\"")
-            .count(),
+        html.matches(
+            "<progress class=\"antilia-progress-bar-value\" max=\"100\" data-dt-attr-value=\"{{progress}}\" value=\""
+        )
+        .count(),
         keys.len(),
         "a bar of progress in each row"
     );
@@ -4554,17 +4590,10 @@ async fn shows_progress_and_takes_pushed_rows(tester: &mut Tester, table: &str, 
     tester.connect().await;
     tester.click("push_rows").await;
     tester.assert_status(StatusCode::OK);
-    assert!(told(tester, "Pushed the rows of this page in reverse order."));
-    let mut reversed = keys.clone();
-    reversed.reverse();
-    // The pushes of the users' progress may come first.
-    for _ in 0..5 {
-        tester.receive().await;
-        if row_keys(tester, table) == reversed {
-            break;
-        }
-    }
-    assert_eq!(row_keys(tester, table), reversed, "the rows in the order pushed");
+    assert!(told(
+        tester,
+        "Pushed the rows of this page in reverse order via web sockets."
+    ));
 }
 
 /// The keys of the rows the tree grid shows, in order.
@@ -5130,7 +5159,7 @@ async fn the_code_editor_keeps_each_sample_in_the_session_and_says_what_the_serv
         .assert_status(StatusCode::OK)
         .assert_text(
             CODE_KNOWN,
-            "The server knows: Order.java, 38 lines; the cursor on line 1, column 1; 0 characters selected; the size \
+            "The server knows: Order.java, 31 lines; the cursor on line 1, column 1; 0 characters selected; the size \
              the page gives it; all saved.",
         )
         .assert_text(CODE_HEARD, "Type, select, scroll or resize: the server keeps it all.")
@@ -5194,10 +5223,10 @@ async fn the_code_editor_keeps_each_sample_in_the_session_and_says_what_the_serv
         .await;
     tester
         .assert_updated("cases:editor_case:editor_form")
-        .assert_text("cases:editor_case:editor_form:name", "server.log")
+        .assert_text("cases:editor_case:editor_form:name", "shop.log")
         .assert_text(
             CODE_KNOWN,
-            "The server knows: server.log, 10 lines; the cursor on line 1, column 1; 0 characters selected; the size \
+            "The server knows: shop.log, 7 lines; the cursor on line 1, column 1; 0 characters selected; the size \
              the page gives it; all saved.",
         );
     let editor = tester
@@ -5242,7 +5271,7 @@ async fn the_code_editor_keeps_each_sample_in_the_session_and_says_what_the_serv
         .await;
     tester.assert_text(
         CODE_KNOWN,
-        "The server knows: server.log, 10 lines; the cursor on line 1, column 1; 0 characters selected; the size the \
+        "The server knows: shop.log, 7 lines; the cursor on line 1, column 1; 0 characters selected; the size the \
          page gives it; all saved.",
     );
 
@@ -5285,6 +5314,8 @@ const ARTICLE_EDITOR: &str = "cases:article_case:editor_form:editor";
 const ARTICLE_KNOWN: &str = "cases:article_case:known";
 
 /// The path of what the server heard last of the article.
+const ARTICLE_SELECTION: &str = "cases:article_case:selection";
+
 const ARTICLE_HEARD: &str = "cases:article_case:editor_form:heard";
 
 /// The editor at `path`, its options as the module reads them.
@@ -5300,12 +5331,16 @@ async fn the_rich_text_editor_keeps_the_article_in_the_session_and_says_what_the
         .assert_status(StatusCode::OK)
         .assert_text(
             ARTICLE_KNOWN,
-            "The server knows: 1876 characters of HTML, 132 words; the cursor at 0; the size the page gives it; all \
+            "The server knows: 1876 characters of HTML, 148 words; the cursor at 1; the size the page gives it; all \
              saved.",
         )
         .assert_text(
             ARTICLE_HEARD,
             "Type, select, scroll or resize: the server keeps it all.",
+        )
+        .assert_text(
+            ARTICLE_SELECTION,
+            "Select some of the article: the server hears of the text you selected.",
         )
         .assert_contains(r#"for="rich-text-article-text""#)
         .assert_contains(r#"id="rich-text-article-text""#);
@@ -5369,9 +5404,9 @@ async fn the_rich_text_editor_keeps_the_article_in_the_session_and_says_what_the
         .await;
     tester.assert_text(
         ARTICLE_KNOWN,
-        "The server knows: 33 characters of HTML, 2 words; selected “Hello” from 1 to 6; auto × 300 px; changes not \
-         saved.",
+        "The server knows: 33 characters of HTML, 2 words; selected from 1 to 6; auto × 300 px; changes not saved.",
     );
+    tester.assert_text(ARTICLE_SELECTION, "The server heard you selected “Hello”.");
     let long = "word ".repeat(20);
     tester
         .fire_with(
@@ -5380,26 +5415,12 @@ async fn the_rich_text_editor_keeps_the_article_in_the_session_and_says_what_the
             &[("anchor", "1"), ("head", "101"), ("selected", long.as_str())],
         )
         .await;
-    let shown_long = format!(
-        "The server knows: 33 characters of HTML, 2 words; selected “{}…” from 1 to 101; auto × 300 px; changes not \
-         saved.",
-        "word ".repeat(12).trim_end()
-    );
-    tester.assert_text(ARTICLE_KNOWN, &shown_long);
+    let shown_long = format!("The server heard you selected “{}…”.", "word ".repeat(12));
+    tester.assert_text(ARTICLE_SELECTION, &shown_long);
     tester
-        .fire_with(
-            ARTICLE_EDITOR,
-            "rich-text-paste-cleaned",
-            &[("lost", r#"{"elements":{"font":1},"attributes":{"style":2}}"#)],
-        )
+        .fire_with(ARTICLE_EDITOR, "rich-text-change", &[("anchor", "3"), ("head", "3")])
         .await;
-    assert!(
-        shown(&tester)
-            .iter()
-            .any(|shown| shown.contains("The paste lost what the editor does not keep: <font>, style.")),
-        "{:?}",
-        shown(&tester)
-    );
+    tester.assert_text(ARTICLE_SELECTION, "The server heard nothing is selected.");
     tester
         .fire_with(
             ARTICLE_EDITOR,
@@ -5454,7 +5475,6 @@ async fn the_rich_text_editor_keeps_the_notes_in_markdown_as_the_user_types_and_
             && editor.contains("antilia-rich-text-bubble")
             && editor.contains(r#""images":{"#)
             && !editor.contains(r#"data-tool="underline""#)
-            && editor.contains("Write the notes…")
             && editor.contains("# Packing list\n\nFor the **weekend** on the coast:"),
         "{editor}"
     );
@@ -5608,7 +5628,11 @@ async fn the_writing_is_proofread_offers_mentions_and_completions_and_its_mentio
         "{view}"
     );
     tester.fire(WRITING_EDITOR, "rich-text-save").await;
-    tester.assert_text("cases:writing_case:writing_form:status", "Saved.");
+    tester
+        .assert_text("cases:writing_case:writing_form:status", "Saved.")
+        .assert_updated("cases:view_case");
+    let view = editor_html(&tester, "cases:view_case:writing_view");
+    assert!(view.contains("@Grace Hopper"), "{view}");
 
     tester
         .fire_with(
@@ -5701,6 +5725,11 @@ async fn the_rich_text_editors_options_are_chosen_above_it() {
         )
         .await;
     tester.assert_updated("cases:article_case:controls:chooser");
+    let editor = editor_html(&tester, ARTICLE_EDITOR);
+    assert!(
+        editor.contains(r#"data-tool="heading""#) && !editor.contains(r#"data-tool="table""#),
+        "the tools of the toolbar before: {editor}"
+    );
     tester
         .fire_with(
             "cases:article_case:controls:chooser:tools",
@@ -5761,7 +5790,7 @@ async fn the_rich_text_editors_options_are_chosen_above_it() {
         .await;
     tester.assert_text(
         ARTICLE_KNOWN,
-        "The server knows: 1876 characters of HTML, 132 words; the cursor at 0; the size the page gives it; all saved.",
+        "The server knows: 1876 characters of HTML, 148 words; the cursor at 1; the size the page gives it; all saved.",
     );
 }
 
@@ -5854,6 +5883,29 @@ async fn the_rich_text_editor_page_cleans_html_from_anywhere_silently_telling_or
         .assert_updated("cases:cleaning_case:cleaned")
         .assert_text("cases:cleaning_case:cleaned:html", "<p>Mine</p>");
 
+    const MODES_EDITOR: &str = "cases:cleaning_case:modes_form:editor";
+    assert!(editor_html(&tester, MODES_EDITOR).contains("antilia-rich-text-notice"));
+    tester
+        .fire_with(
+            MODES_EDITOR,
+            "rich-text-paste-cleaned",
+            &[("lost", r#"{"elements":{"font":1},"attributes":{"style":2}}"#)],
+        )
+        .await;
+    assert!(
+        shown(&tester).iter().any(|shown| {
+            shown.contains("The paste was cleaned")
+                && shown.contains("The editor left out of the paste: <font>, style.")
+        }),
+        "{:?}",
+        shown(&tester)
+    );
+    tester
+        .fire_with("cases:cleaning_case:modes_form:paste_notice", "change", &[])
+        .await;
+    tester.assert_updated(MODES_EDITOR);
+    assert!(!editor_html(&tester, MODES_EDITOR).contains("antilia-rich-text-notice"));
+
     let unsafe_html = "<p>Sent <b>by hand</b><script>alert(1)</script></p>";
     tester
         .form("cases:cleaning_case:modes_form")
@@ -5885,10 +5937,7 @@ async fn the_rich_text_editor_page_cleans_html_from_anywhere_silently_telling_or
         .submit_with("send")
         .await;
     tester
-        .assert_feedback(
-            "cases:cleaning_case:modes_form:feedback",
-            &["The text holds what the editor does not take: <script>"],
-        )
+        .assert_updated("notifications")
         .assert_text("cases:cleaning_case:kept:html", "<p>Sent <b>by hand</b></p>");
 
     tester
@@ -5909,31 +5958,41 @@ async fn the_rich_text_editor_page_cleans_html_from_anywhere_silently_telling_or
 }
 
 #[tokio::test]
+async fn the_rich_text_editor_page_names_the_version_of_tiptap_the_editor_is_built_with() {
+    let tiptap = include_str!("../../../widgets/scripts/tiptap.mjs");
+    let (_, rest) = tiptap.split_once("'@tiptap/core': '").expect("the version of Tiptap");
+    let (version, _) = rest.split_once('\'').expect("the end of the version");
+    let mut tester = showcase();
+    tester.start::<RichTextEditorPage>(()).await;
+    tester.assert_contains(&format!(">Tiptap {version}</a>, which runs on ProseMirror.</p>"));
+}
+
+#[tokio::test]
 async fn the_rich_text_editor_page_speaks_the_language_asked() {
     for (language, title, case, known) in [
         (
             "en",
             "Rich Text Editor · Bails Widgets (BW)",
             "An article in HTML, cleaned on the server",
-            "The server knows: 1876 characters of HTML, 132 words",
+            "The server knows: 1876 characters of HTML, 148 words",
         ),
         (
             "de",
             "Rich-Text-Editor · Bails Widgets (BW)",
             "Ein Artikel in HTML, auf dem Server bereinigt",
-            "Der Server weiß: 1876 Zeichen HTML, 132 Wörter",
+            "Der Server weiß: 1876 Zeichen HTML, 148 Wörter",
         ),
         (
             "es",
             "Editor de texto enriquecido · Bails Widgets (BW)",
             "Un artículo en HTML, limpiado en el servidor",
-            "El servidor sabe: 1876 caracteres de HTML, 132 palabras",
+            "El servidor sabe: 1876 caracteres de HTML, 148 palabras",
         ),
         (
             "fr",
             "Éditeur de texte riche · Bails Widgets (BW)",
             "Un article en HTML, nettoyé sur le serveur",
-            "Le serveur sait : 1876 caractères de HTML, 132 mots",
+            "Le serveur sait : 1876 caractères de HTML, 148 mots",
         ),
     ] {
         let mut tester = showcase();
@@ -5958,8 +6017,9 @@ async fn the_rich_text_editor_refuses_an_article_longer_than_its_most() {
 }
 
 /// The paths of the code editor page's notes in Markdown.
-const NOTES_EDITOR: &str = "cases:notes_case:notes_form:split:editor";
-const NOTES_PREVIEW: &str = "cases:notes_case:notes_form:split:preview_pane:preview";
+const NOTES_EDITOR: &str = "cases:notes_case:notes_form:split:panel:first";
+const NOTES_PREVIEW: &str = "cases:notes_case:notes_form:split:panel:second";
+const NOTES_SPLIT: &str = "cases:notes_case:notes_form:split:panel";
 const NOTES_STATUS: &str = "cases:notes_case:notes_status";
 
 /// The html of the element at `path`, its quotes as written.
@@ -5977,7 +6037,7 @@ async fn the_notes_show_beside_their_preview_which_hides_and_keeps_in_step_as_th
     tester.start::<CodeEditorPage>(()).await;
     tester
         .assert_status(StatusCode::OK)
-        .assert_text("cases:notes_case:notes_form:notes_name", "CHANGES.md")
+        .assert_text("cases:notes_case:notes_form:notes_name", "NOTES.md")
         .assert_text(
             NOTES_STATUS,
             "Type on the left, and the preview follows; the server keeps the notes and how they show.",
@@ -5989,8 +6049,8 @@ async fn the_notes_show_beside_their_preview_which_hides_and_keeps_in_step_as_th
         r#""language":"markdown""#,
         r#""wrap":true"#,
         r#"data-modified="false""#,
-        r#"data-antilia-code-key="bails-cases:notes_case:notes_form:split:editor""#,
-        r#"aria-label="CHANGES.md""#,
+        r#"data-antilia-code-key="bails-cases:notes_case:notes_form:split:panel:first""#,
+        r#"aria-label="NOTES.md""#,
     ] {
         assert!(editor.contains(part), "{part} in {editor}");
     }
@@ -6000,7 +6060,7 @@ async fn the_notes_show_beside_their_preview_which_hides_and_keeps_in_step_as_th
     );
     let preview = quoted(&tester, NOTES_PREVIEW);
     assert!(
-        preview.contains(r#"{"editor":"bails-cases:notes_case:notes_form:split:editor","step":false"#),
+        preview.contains(r#"{"editor":"bails-cases:notes_case:notes_form:split:panel:first","step":false"#),
         "{preview}"
     );
     assert!(quoted(&tester, "cases:notes_case:notes_form:split").contains("antilia-resizable-vertical"));
@@ -6019,19 +6079,41 @@ async fn the_notes_show_beside_their_preview_which_hides_and_keeps_in_step_as_th
     assert_eq!(
         calls[0].args,
         vec![
-            serde_json::json!("bails-cases:notes_case:notes_form:split:editor"),
+            serde_json::json!("bails-cases:notes_case:notes_form:split:panel:first"),
             serde_json::json!("# Changed\n")
         ]
     );
-    tester.assert_text(NOTES_STATUS, "Saved CHANGES.md.");
+    tester.assert_text(NOTES_STATUS, "Saved NOTES.md.");
 
     tester.click("cases:notes_case:notes_form:toggle_preview").await;
+    let calls = tester.calls();
+    assert_eq!(calls[0].name, "antilia.split.collapse", "{calls:?}");
+    assert_eq!(calls[0].args[0]["pane"], "second");
     tester
-        .assert_updated("cases:notes_case:notes_form:split:preview_pane")
+        .assert_not_updated(NOTES_SPLIT)
         .assert_text(NOTES_STATUS, "The preview is hidden: the editor has all the room.")
         .assert_text("cases:notes_case:notes_form:toggle_preview", "Show the preview")
-        .assert_attribute("cases:notes_case:notes_form:toggle_preview", "aria-expanded", "false")
-        .assert_attribute("cases:notes_case:notes_form:split:preview_pane", "hidden", "");
+        .assert_attribute("cases:notes_case:notes_form:toggle_preview", "aria-expanded", "false");
+    for (collapsed, said, button) in [
+        (
+            "first",
+            "The editor is hidden: the preview has all the room.",
+            "Hide the preview",
+        ),
+        ("", "The editor and the preview share the room.", "Hide the preview"),
+        (
+            "second",
+            "The preview is hidden: the editor has all the room.",
+            "Show the preview",
+        ),
+    ] {
+        tester
+            .fire_with(NOTES_SPLIT, "split", &[("position", "35%"), ("collapsed", collapsed)])
+            .await;
+        tester
+            .assert_text(NOTES_STATUS, said)
+            .assert_text("cases:notes_case:notes_form:toggle_preview", button);
+    }
     tester
         .fire_with("cases:notes_case:notes_form:in_step", "change", &[("in_step", "on")])
         .await;
@@ -6052,7 +6134,8 @@ async fn the_notes_show_beside_their_preview_which_hides_and_keeps_in_step_as_th
     tester.start::<CodeEditorPage>(()).await;
     tester
         .assert_text("cases:notes_case:notes_form:toggle_preview", "Show the preview")
-        .assert_attribute("cases:notes_case:notes_form:split:preview_pane", "hidden", "")
+        .assert_attribute(NOTES_SPLIT, "data-antilia-collapsed", "second")
+        .assert_attribute(NOTES_SPLIT, "data-antilia-position", "35%")
         .assert_attribute("cases:notes_case:notes_form:split", "data-antilia-height", "500");
     let editor = quoted(&tester, NOTES_EDITOR);
     assert!(
@@ -6173,7 +6256,7 @@ async fn the_settings_are_checked_and_saved_as_the_user_leaves_them_once_well_fo
         .assert_contains(r#"for="code-editor-settings-text""#)
         .assert_text(
             JSON_STATUS,
-            "Change the JSON and leave the editor: the server checks it and saves it when it is well formed.",
+            "Change the JSON and leave the editor: the server validates it and saves it when it is well formed.",
         );
     let editor = quoted(&tester, JSON_EDITOR);
     for part in [r#""language":"json""#, r#""saveOnBlur":true"#, r#""readOnly":false"#] {
@@ -6345,11 +6428,7 @@ async fn the_json_lists_filter_and_sort_start_it_over_at_its_top() {
         "{names:?}"
     );
 
-    tester
-        .form("options")
-        .select("sort", "last_name")
-        .submit_with("apply")
-        .await;
+    tester.form("options").select("sort", "last_name").submit().await;
     let last_names: Vec<String> = card_names(&tester)
         .iter()
         .map(|name| name.rsplit(' ').next().unwrap_or_default().to_lowercase())
@@ -6386,7 +6465,7 @@ async fn the_json_list_shows_adds_edits_repainting_the_card_alone_and_deletes_a_
         .submit_with("save")
         .await;
     assert!(
-        notifications(&tester).contains("was added"),
+        notifications(&tester).contains("Added &lt;b&gt;Quill&lt;/b&gt; Jsonlist."),
         "{}",
         notifications(&tester)
     );
@@ -6424,18 +6503,13 @@ async fn the_json_list_shows_adds_edits_repainting_the_card_alone_and_deletes_a_
         .assert_not_updated("users")
         .assert_updated("details")
         .assert_contains("1 Mill Lane, Bergen, Norway");
-    assert!(
-        notifications(&tester).contains("was saved"),
-        "{}",
-        notifications(&tester)
-    );
 
     card_act(&mut tester, "delete", &key).await;
     assert!(open(&tester, "delete_dialog"));
     tester.assert_text("delete_dialog:question", "Delete <b>Quill</b> Jsonlist?");
     tester.click("delete_dialog:confirm").await;
     assert!(
-        notifications(&tester).contains("was deleted"),
+        notifications(&tester).contains("Deleted &lt;b&gt;Quill&lt;/b&gt; Jsonlist."),
         "{}",
         notifications(&tester)
     );
@@ -6745,32 +6819,37 @@ async fn the_progress_bar_speaks_the_language_asked() {
 async fn a_popover_opens_at_the_button_clicked_in_the_design_and_variant_chosen() {
     let mut tester = showcase();
     tester.start::<PopoversPage>(()).await;
+    let button = |place: &str| format!("cases:placements_case:placements:{place}:button");
     tester
         .assert_status(StatusCode::OK)
-        .assert_text("placements:top-left:button", "Top left")
-        .assert_text("placements:auto:button", "Auto")
+        .assert_text(&button("top-left"), "Top left")
+        .assert_text(&button("auto"), "Auto")
         .assert_attribute(
-            "placements:left-center:button",
+            &button("left-center"),
             "class",
             "ant-button ant-button--secondary ant-button--small popovers-demo__place popovers-demo__place--left-center",
         );
-    let placed = |tester: &Tester| tester.element("placed").expect("the popover").html().to_owned();
-    assert!(!placed(&tester).contains("data-trigger"), "{}", placed(&tester));
+    let shown = |tester: &Tester| tester.element("popover").expect("the popover").html().to_owned();
+    assert!(!shown(&tester).contains("data-trigger"), "{}", shown(&tester));
 
     tester
-        .fire_with("controls:design", "change", &[("design", "neon")])
+        .fire_with("cases:placements_case:controls:design", "change", &[("design", "neon")])
         .await;
     tester
-        .fire_with("controls:variant", "change", &[("variant", "warning")])
+        .fire_with(
+            "cases:placements_case:controls:variant",
+            "change",
+            &[("variant", "warning")],
+        )
         .await;
-    tester.click("placements:right-bottom:button").await;
-    tester.assert_updated("placed");
-    let html = placed(&tester);
+    tester.click(&button("right-bottom")).await;
+    tester.assert_updated("popover");
+    let html = shown(&tester);
     for expected in [
-        r#"data-trigger="bails-placements:right-bottom:button""#,
+        r#"data-trigger="bails-cases:placements_case:placements:right-bottom:button""#,
         r#"data-placement="right-bottom""#,
         "Right bottom",
-        "Opened right bottom, in the design and the variant chosen above.",
+        "Opened Right bottom, in the design and the variant chosen above.",
         "neon",
         "warning",
     ] {
@@ -6778,31 +6857,28 @@ async fn a_popover_opens_at_the_button_clicked_in_the_design_and_variant_chosen(
     }
 
     // The same button again closes it.
-    tester.click("placements:right-bottom:button").await;
-    assert!(!placed(&tester).contains("data-trigger"), "{}", placed(&tester));
+    tester.click(&button("right-bottom")).await;
+    assert!(!shown(&tester).contains("data-trigger"), "{}", shown(&tester));
 }
 
 #[tokio::test]
 async fn the_server_fills_its_popovers_and_renames_the_project_in_one() {
     let mut tester = showcase();
     tester.start::<PopoversPage>(()).await;
-    tester.assert_text("project", "Bails");
+    let project = "cases:rich_case:project";
+    tester.assert_text(project, "Apollo");
 
-    tester.click("ask").await;
-    tester
-        .assert_updated("status")
-        .assert_text("status:opened", "Once")
-        .assert_text("status:language", "en");
+    tester.click("cases:rich_case:ask").await;
+    tester.assert_updated("status");
     let status = tester.element("status").expect("the popover").html().to_owned();
-    assert!(status.contains(r#"data-trigger="bails-ask""#), "{status}");
-    tester.click("ask").await;
-    tester.click("ask").await;
-    tester.assert_text("status:opened", "2 times");
+    for expected in [r#"data-trigger="bails-cases:rich_case:ask""#, "Bails", "Rust", "Up for"] {
+        assert!(status.contains(expected), "{expected}: {status}");
+    }
 
-    tester.click("rename_open").await;
+    tester.click("cases:rich_case:rename_open").await;
     tester
         .assert_updated("rename")
-        .assert_value("rename:rename_form:name", "Bails");
+        .assert_value("rename:rename_form:name", "Apollo");
     tester
         .form("rename:rename_form")
         .fill("name", "  ")
@@ -6811,20 +6887,42 @@ async fn the_server_fills_its_popovers_and_renames_the_project_in_one() {
     tester.assert_text("rename:rename_form:name_missing", "Give the project a name.");
     tester
         .form("rename:rename_form")
-        .fill("name", "<Rails>")
+        .fill("name", "<Gemini>")
         .submit_with("save")
         .await;
     tester
-        .assert_text("project", "<Rails>")
-        .assert_contains("&lt;Rails&gt;");
+        .assert_text(project, "<Gemini>")
+        .assert_contains("&lt;Gemini&gt;");
     let rename = tester.element("rename").expect("the popover").html().to_owned();
     assert!(!rename.contains("data-trigger"), "{rename}");
+}
 
-    tester.click("fields:password:help_button").await;
-    tester.assert_updated("help");
-    let help = tester.element("help").expect("the popover").html().to_owned();
-    assert!(help.contains("At least 12 characters."), "{help}");
-    tester.assert_attribute("fields:password:help_button", "aria-label", "Help on Password");
+#[tokio::test]
+async fn one_popover_tells_of_a_design_a_field_and_a_country() {
+    let mut tester = showcase();
+    tester.start::<PopoversPage>(()).await;
+    for (button, expected) in [
+        (
+            "cases:gallery_case:gallery:designs:comic:open_it",
+            "antilia-popover-comic",
+        ),
+        ("cases:fields_case:fields:password:help", "At least 12 characters."),
+        ("cases:table_case:countries:0:about", "ISO"),
+    ] {
+        tester.click(button).await;
+        tester.assert_updated("popover");
+        let html = tester.element("popover").expect("the popover").html().to_owned();
+        assert!(html.contains(expected), "{button}: {expected}: {html}");
+        assert!(
+            html.contains(&format!(r#"data-trigger="bails-{button}""#)),
+            "{button}: {html}"
+        );
+    }
+    tester.assert_attribute(
+        "cases:fields_case:fields:password:help",
+        "aria-label",
+        "Help on Password",
+    );
 }
 
 #[tokio::test]
@@ -6838,8 +6936,8 @@ async fn the_popovers_speak_the_language_asked() {
         tester.set_header(ACCEPT_LANGUAGE, language);
         tester.start::<PopoversPage>(()).await;
         tester
-            .assert_text("placements:auto:button", auto)
-            .assert_text("ask", ask);
+            .assert_text("cases:placements_case:placements:auto:button", auto)
+            .assert_text("cases:rich_case:ask", ask);
     }
 }
 

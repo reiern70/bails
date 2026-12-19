@@ -222,7 +222,9 @@ impl Demo {
     /// the home page, else the [name](Self::name_key).
     pub fn title_key(&self) -> String {
         match self.id {
-            "master-detail" | "modal-dialog" | "theme-editor" => format!("demo-{}-title", self.id),
+            "json-infinite-list" | "master-detail" | "modal-dialog" | "theme-editor" => {
+                format!("demo-{}-title", self.id)
+            }
             _ => self.name_key(),
         }
     }
@@ -252,9 +254,9 @@ impl Demo {
     pub fn explanation_keys(&self) -> Vec<String> {
         let paragraphs = match self.id {
             "address-book" => 3,
-            "json-grid" => 3,
-            "bean-grid" => 2,
-            "json-infinite-list" => 3,
+            "json-grid" => 32,
+            "bean-grid" => 9,
+            "json-infinite-list" => 10,
             "tree" => 3,
             "tree-grid" => 3,
             "master-detail" => 2,
@@ -275,8 +277,8 @@ impl Demo {
             "menus" => 3,
             "wizard" => 3,
             "downloads" => 4,
-            "upload" => 4,
-            "resumable-upload" => 5,
+            "upload" => 5,
+            "resumable-upload" => 6,
             "looks" => 5,
             "theme-editor" => 2,
             "dropdown" => 3,
@@ -301,6 +303,9 @@ impl Demo {
     /// The numbers of the explanation's paragraphs that are the items of its list, as Advanced Widgets' demo has them.
     pub fn explanation_items(&self) -> RangeInclusive<usize> {
         match self.id {
+            "json-grid" => 2..=32,
+            "bean-grid" => 2..=9,
+            "json-infinite-list" => 2..=10,
             "modal-dialog" => 2..=7,
             _ => RangeInclusive::new(1, 0),
         }
@@ -308,11 +313,8 @@ impl Demo {
 
     /// The numbers of the explanation's paragraphs that start in bold, with the text `<their key>-title`.
     pub fn explanation_titled(&self) -> &'static [usize] {
-        #[expect(
-            clippy::match_single_binding,
-            reason = "an arm for each demo whose explanation has such paragraphs"
-        )]
         match self.id {
+            "downloads" => &[2, 3, 4],
             _ => &[],
         }
     }

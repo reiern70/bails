@@ -576,6 +576,99 @@ async fn on_a_phone_the_columns_keep_their_minimum_widths_and_the_table_scrolls_
     assert!(tab.eval::<f64>(&width("id")).await >= 199.5);
 }
 
+/// The contract's table, as wide as its parent, whose columns share its width, two of them with a minimum width.
+struct SharedPage;
+
+impl DataPage for SharedPage {
+    type Params = ();
+    type State = Shown;
+    type Data = Shows;
+
+    async fn init(params: (), cx: &PageContext<'_>) -> bails::Result<Shown> {
+        ContractPage::init(params, cx).await
+    }
+
+    async fn load(shown: &Shown, cx: &PageContext<'_>) -> bails::Result<Shows> {
+        ContractPage::load(shown, cx).await
+    }
+
+    fn build(_page: &Loaded<Shown, Shows>) -> Box<dyn Component<Loaded<Shown, Shows>>> {
+        Box::new(TableContractView {
+            people: AntiliaTable::new(InState(lens!(Shown => people)), |page: &Loaded<Shown, Shows>| {
+                &page.data().people
+            })
+            .full_width(true)
+            .selection(Selection::Many)
+            .resizable_columns(Some(Resizing::Stretch))
+            .columns(table_contract_view::People {
+                name: Column::new(fields!(Person: name))
+                    .sortable("name")
+                    .proportion(2.0)
+                    .min_width(300),
+                id: Column::new(fields!(Person: id))
+                    .header("number")
+                    .proportion(1.0)
+                    .min_width(200),
+                greet: Column::new(fields!(Person: name)).proportion(1.0),
+            })
+            .action("greet", |_: &mut Loaded<Shown, Shows>, _: &Person, _| {}),
+        })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn columns_that_share_the_width_keep_their_minimum_widths_and_their_shares_where_there_is_room() {
+    let texts = Texts::builder()
+        .add("en", TEXTS)
+        .widget_texts(&["en"])
+        .table_texts(&["en"])
+        .build()
+        .expect("the texts read");
+    let app = App::builder()
+        .mount::<SharedPage>("/people")
+        .texts(texts)
+        .widgets()
+        .mode(Mode::Development)
+        .build();
+    let server = bails_browser_tests::Server::start(Router::new().bails(app)).await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/people")).await;
+    // Exactly the least widths: those of the layout before the page got narrower are wider.
+    let held = format!(
+        "Math.abs({} - 300) < 1 && Math.abs({} - 200) < 1 && {} >= 31.5",
+        width("name"),
+        width("id"),
+        width("_selection")
+    );
+    tab.resize(390, 844).await;
+    tab.wait_for("window.Bails !== undefined && window.innerWidth === 390")
+        .await;
+    tab.wait_for(&held).await;
+    tab.wait_for("document.documentElement.scrollWidth > 500").await;
+
+    // The table the server draws again, its shares in percent, keeps them.
+    tab.click("#bails-people th.name a.ant-data-table-sort").await;
+    tab.wait_for(&format!(
+        "document.querySelector('#bails-people th.name[aria-sort=\"ascending\"]') !== null && {held}"
+    ))
+    .await;
+
+    // With room for the shares, the name gets twice the number's, and the table is as wide as the page.
+    tab.resize(1600, 900).await;
+    tab.wait_for(&format!(
+        "Math.abs({} - 2 * {}) < 3 && {} > 600 && document.documentElement.scrollWidth <= window.innerWidth",
+        width("name"),
+        width("id"),
+        width("name")
+    ))
+    .await;
+    tab.resize(390, 844).await;
+    tab.wait_for(&held).await;
+    assert!(browser.take_violations().is_empty());
+    browser.close().await;
+}
+
 /// The contract's table, whose columns the user resizes and chooses (#719).
 struct ResizedPage;
 

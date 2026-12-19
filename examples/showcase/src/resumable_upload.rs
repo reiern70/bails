@@ -46,8 +46,8 @@ pub const AT_ONCE: usize = 2;
 /// How long the server keeps an upload after its last chunk.
 pub const EXPIRY: Duration = Duration::from_secs(30 * 60);
 
-/// The path of the field, whose uploads the page lists.
-const FIELD: &str = "form:uploads";
+/// The part of the showcase the uploads belong to, whose unfinished ones the page lists.
+const CONTEXT: &str = "resumable-demo";
 
 /// The most files listed as received.
 const RECEIVED_MAX: usize = 12;
@@ -135,6 +135,7 @@ impl Page for ResumableUploadPage {
                     .max_files(20)
                     .max_size(MAX_SIZE)
                     .at_once(AT_ONCE)
+                    .context(CONTEXT)
                     .on("uploaded", received),
             }),
             limits: Label::new(|_: &ResumableDemo| {
@@ -258,7 +259,7 @@ fn received(state: &mut ResumableDemo, cx: &mut EventContext<'_>) {
     if let (Some(uploads), Some(session), Some(id)) = (uploads, session.as_deref(), id)
         && let Ok(Some(record)) = uploads.store().record(&id)
         && record.session == session
-        && record.field == FIELD
+        && record.context.as_deref() == Some(CONTEXT)
         && record.is_finished()
     {
         match digest(uploads.store(), &id) {
@@ -308,7 +309,7 @@ fn unfinished(uploads: Option<&Uploads>, session: Option<SessionKey>) -> Vec<Unf
         .unfinished(&Owner::Session(session))
         .unwrap_or_default()
         .into_iter()
-        .filter(|record| record.field == FIELD)
+        .filter(|record| record.context.as_deref() == Some(CONTEXT))
         .map(|record| Unfinished {
             id: record.id.to_string(),
             name: record.name,

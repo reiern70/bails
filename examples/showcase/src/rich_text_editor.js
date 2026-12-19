@@ -49,19 +49,22 @@ const headingsOf = (doc) => {
 
 const outline = (kit) => {
     let told = null;
+    const tell = (editor) => {
+        const headings = headingsOf(editor.state.doc);
+        const now = JSON.stringify(headings);
+        if (now !== told) {
+            told = now;
+            kit.send("outline", { headings });
+        }
+    };
     return {
         extension: kit.Extension.create({
             name: "outline",
             onCreate() {
-                told = JSON.stringify(headingsOf(this.editor.state.doc));
+                tell(this.editor);
             },
             onUpdate() {
-                const headings = headingsOf(this.editor.state.doc);
-                const now = JSON.stringify(headings);
-                if (now !== told) {
-                    told = now;
-                    kit.send("outline", { headings });
-                }
+                tell(this.editor);
             },
         }),
     };
@@ -71,3 +74,34 @@ window.antiliaRichTextExtensions ??= new Map();
 window.antiliaRichTextExtensions.set("kbd", keys);
 window.antiliaRichTextExtensions.set("outline", outline);
 document.dispatchEvent(new Event("antilia-rich-text-extensions"));
+
+// What the page alone shows: a star in its title while the article has changes not saved, and how many characters the
+// notes have.
+
+const tell = () => {
+    const modified = document.querySelector("[data-rich-text-demo-modified]")?.dataset.richTextDemoModified === "true";
+    const title = document.title.replace(/^\* /, "");
+    const shown = modified ? `* ${title}` : title;
+    if (document.title !== shown) {
+        document.title = shown;
+    }
+    const counter = document.querySelector("[data-rich-text-demo-count]");
+    const notes = document.querySelector("#rich-text-notes .antilia-rich-text-text");
+    if (counter && notes) {
+        const said = counter.dataset.richTextDemoCount.replace("{0}", String(notes.textContent.length));
+        if (counter.textContent !== said) {
+            counter.textContent = said;
+        }
+    }
+};
+
+const demo = document.querySelector(".rich-text-demo");
+if (demo) {
+    new MutationObserver(tell).observe(demo, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+        attributeFilter: ["data-rich-text-demo-modified"],
+    });
+    tell();
+}

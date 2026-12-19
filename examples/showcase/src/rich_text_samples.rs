@@ -76,7 +76,7 @@ pub const UNSAFE: &str = concat!(
 /// The text of the writing case: words its proofreader finds, and a mention.
 pub const WRITING: &str = concat!(
     "<h2>Writing, checked as you type</h2>",
-    "<p>Teh proofreader of this page knows a few words spelled wrong: recieve, seperate, definately. ",
+    "<p>Teh proofreader of this demo knows a few words spelled wrong: recieve, seperate, definately. ",
     "It sees a word said said twice, and&nbsp; two blanks between words.</p>",
     "<p>Ask <span class=\"antilia-mention\" data-mention=\"people\" data-id=\"ada\">@Ada Lovelace</span> ",
     "what she thinks.</p>",

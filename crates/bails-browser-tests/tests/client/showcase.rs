@@ -711,7 +711,7 @@ async fn a_file_and_a_report_are_saved_and_told() {
     let (_server, browser, tab) = page("/downloads").await;
     let folder = browser.allow_downloads().await;
 
-    tab.click(&by_path("cases:ajax_case:blob")).await;
+    tab.click(&by_path("cases:ajax_case:locations:blob")).await;
     let file = saved(&folder, "countries.csv").await;
     assert!(file.starts_with(b"\"Code\",\"Name\"\r\n"));
     notified(&tab, "success", "countries.csv: Into the browser.").await;
@@ -1152,7 +1152,7 @@ async fn the_answers_bring_the_variants_the_text_typed_the_clock_and_the_cart_al
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
-async fn the_json_grid_copies_a_phone_sorts_and_adds_a_user_in_its_floating_panel() {
+async fn the_json_grid_copies_a_phone_sorts_and_adds_a_user_in_its_dialog() {
     let (_server, browser, tab) = page("/dynamic-data-table").await;
     tab.run(
         "Object.defineProperty(navigator.clipboard, 'writeText', \
@@ -1168,25 +1168,17 @@ async fn the_json_grid_copies_a_phone_sorts_and_adds_a_user_in_its_floating_pane
     tab.wait_for("[...document.querySelectorAll('td b')].some((name) => name.textContent === 'Alvarez')")
         .await;
 
-    // Over the table, the veil covers the CRUD panel only.
-    choose_in(&tab, "grid-option-overlay", "over the table").await;
-    tab.wait_for("byPath('users:edit') != null").await;
+    // A dialog, which asks before it closes over a change.
     tab.click("[data-dt-action='antilia-crud-new']").await;
-    tab.wait_for(&floating("users:edit")).await;
-    let veiled = tab
-        .eval::<bool>(
-            "(() => { const veil = byPath('users:edit').getBoundingClientRect(); \
-             const grid = byPath('users').getBoundingClientRect(); \
-             return veil.top === grid.top && veil.height === grid.height; })()",
-        )
+    tab.wait_for("byPath('users:edit:form:fields:first_name') != null")
         .await;
-    assert!(veiled);
-    tab.press("Escape").await;
-    tab.wait_for(&format!("!({})", floating("users:edit"))).await;
-    choose_in(&tab, "grid-option-overlay", "over the page").await;
-    tab.click("[data-dt-action='antilia-crud-new']").await;
-    tab.wait_for(&floating("users:edit")).await;
     tab.type_into(&by_path("users:edit:form:fields:first_name"), "Wilma")
+        .await;
+    tab.press("Escape").await;
+    tab.wait_for("document.body.innerText.includes('Discard the changes?')")
+        .await;
+    tab.press("Escape").await;
+    tab.wait_for("!document.body.innerText.includes('Discard the changes?')")
         .await;
     tab.type_into(&by_path("users:edit:form:fields:last_name"), "Browsergrid")
         .await;
@@ -1197,7 +1189,8 @@ async fn the_json_grid_copies_a_phone_sorts_and_adds_a_user_in_its_floating_pane
     tab.click(&by_path("users:edit:form:save")).await;
     tab.wait_for("document.body.textContent.includes('Wilma Browsergrid')")
         .await;
-    tab.wait_for(&format!("!({})", floating("users:edit"))).await;
+    tab.wait_for("byPath('users:edit:form:fields:first_name') == null")
+        .await;
     assert!(browser.take_violations().is_empty());
 }
 
@@ -1205,7 +1198,7 @@ async fn the_json_grid_copies_a_phone_sorts_and_adds_a_user_in_its_floating_pane
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_json_grid_draws_its_actions_with_font_awesome_and_fills_its_rows_from_json() {
     let (_server, browser, tab) = page("/dynamic-data-table").await;
-    choose_in(&tab, "grid-option-icons", "Font Awesome").await;
+    choose_in(&tab, "grid-option-icons", "Icon::font").await;
     tab.wait_for("document.querySelector('#bails-users a.antilia-crud-edit i.fa-pen') !== null")
         .await;
     tab.wait_for(
@@ -1213,9 +1206,9 @@ async fn the_json_grid_draws_its_actions_with_font_awesome_and_fills_its_rows_fr
     )
     .await;
 
-    choose_in(&tab, "grid-option-rows", "the table").await;
+    choose_in(&tab, "grid-option-rows", "a mounted resource").await;
     tab.wait_for(&format!(
-        "document.querySelector('#bails-users [data-dt-rows]') !== null && {IDLE}"
+        "document.querySelector('#bails-users [data-dt-rows^=\"/api/users\"]') !== null && {IDLE}"
     ))
     .await;
     let keys = "[...document.querySelectorAll('#bails-users tbody tr[data-key]')].map((row) => row.dataset.key)";
@@ -1235,7 +1228,8 @@ async fn the_json_grid_draws_its_actions_with_font_awesome_and_fills_its_rows_fr
     .await;
 
     tab.click("#bails-users tbody tr[data-key] a.antilia-crud-edit").await;
-    tab.wait_for(&floating("users:edit")).await;
+    tab.wait_for("byPath('users:edit:form:fields:first_name') != null")
+        .await;
     assert!(browser.take_violations().is_empty());
 }
 
@@ -1422,7 +1416,7 @@ async fn downloaded(tab: &Tab, path: &str) {
 async fn a_rows_action_of_either_grid_downloads_its_user_as_a_jcard() {
     for (path, button) in [
         ("/dynamic-data-table", "a.grid-jcard"),
-        ("/bean-dynamic-data-table", "[bails\\:path$=':actions:jcard']"),
+        ("/bean-dynamic-data-table", "a.grid-jcard"),
     ] {
         let (_server, browser, tab) = page(path).await;
         let folder = browser.allow_downloads().await;
@@ -1444,7 +1438,11 @@ async fn a_rows_action_of_either_grid_downloads_its_user_as_a_jcard() {
         );
         // The columns are fitted to their content a moment after the page is ready.
         tab.wait_for(&format!("{actions} === '{}'", [each; 3].join(" "))).await;
-        rows_pushed(&tab).await;
+        if path == "/dynamic-data-table" {
+            rows_pushed(&tab).await;
+        } else {
+            tab.run(CALLS).await;
+        }
         tab.run("window.topics = []").await;
         tab.click(&format!("tr[data-key=\"{key}\"] {button}")).await;
         downloaded(&tab, path).await;
@@ -1472,66 +1470,47 @@ async fn a_rows_action_of_either_grid_downloads_its_user_as_a_jcard() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
-async fn a_row_of_either_grid_pushed_while_its_action_is_pressed_keeps_the_click() {
-    for (path, json, button) in [
-        ("/dynamic-data-table", false, "a.grid-jcard"),
-        ("/dynamic-data-table", true, "a.grid-jcard"),
-        ("/bean-dynamic-data-table", false, "[bails\\:path$=':actions:jcard']"),
-    ] {
-        let app = showcase::app(Mode::Development);
-        let server = Server::start(Router::new().bails(app.clone())).await;
-        let browser = Browser::launch().await;
-        let tab = browser.open(&server.url(path)).await;
-        started(&tab).await;
-        if json {
-            choose_in(&tab, "grid-option-rows", "the table").await;
-            tab.wait_for(&format!(
-                "document.querySelector('#bails-users [data-dt-rows]') !== null && {IDLE}"
-            ))
-            .await;
-        }
-        let folder = browser.allow_downloads().await;
-        rows_pushed(&tab).await;
-        let key: String = tab
-            .eval("document.querySelectorAll('tr[data-key]')[1].dataset.key")
-            .await;
-        let bar = format!("document.querySelector('tr[data-key=\"{key}\"] progress')");
-        let action = format!("tr[data-key=\"{key}\"] {button}");
-
-        // A value no user has, which the row written again by the push no longer shows.
-        tab.mouse_down(&action).await;
-        let left = format!("document.querySelector({action:?}).getBoundingClientRect().left");
-        tab.run(&format!(
-            "window.topics = []; window.left = {left}; {bar}.setAttribute('value', '0.5')"
-        ))
+async fn a_row_of_the_json_grid_pushed_while_its_action_is_pressed_keeps_the_click() {
+    let (path, button) = ("/dynamic-data-table", "a.grid-jcard");
+    let app = showcase::app(Mode::Development);
+    let server = Server::start(Router::new().bails(app.clone())).await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url(path)).await;
+    started(&tab).await;
+    let folder = browser.allow_downloads().await;
+    rows_pushed(&tab).await;
+    let key: String = tab
+        .eval("document.querySelectorAll('tr[data-key]')[1].dataset.key")
         .await;
-        app.pusher().send(
-            Audience::topic(showcase::progress::TOPIC),
-            RowsPush::changed([key.as_str()]).fire(showcase::progress::TOPIC),
-        );
-        // The columns of the bean grid move for a moment at each push (#991).
-        tab.wait_for(&format!(
-            "{bar}.getAttribute('value') !== '0.5' && {left} === window.left"
-        ))
-        .await;
-        tab.mouse_up(&action).await;
+    let bar = format!("document.querySelector('tr[data-key=\"{key}\"] progress')");
+    let action = format!("tr[data-key=\"{key}\"] {button}");
 
-        downloaded(&tab, path).await;
-        saved(&folder, &format!("user-{key}.json")).await;
-        assert!(browser.take_violations().is_empty());
-    }
+    // A value no user has, which the row written again by the push no longer shows.
+    tab.mouse_down(&action).await;
+    let left = format!("document.querySelector({action:?}).getBoundingClientRect().left");
+    tab.run(&format!(
+        "window.topics = []; window.left = {left}; {bar}.setAttribute('value', '0.5')"
+    ))
+    .await;
+    app.pusher().send(
+        Audience::topic(showcase::progress::TOPIC),
+        RowsPush::changed([key.as_str()]).fire(showcase::progress::TOPIC),
+    );
+    tab.wait_for(&format!(
+        "{bar}.getAttribute('value') !== '0.5' && {left} === window.left"
+    ))
+    .await;
+    tab.mouse_up(&action).await;
+
+    downloaded(&tab, path).await;
+    saved(&folder, &format!("user-{key}.json")).await;
+    assert!(browser.take_violations().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_json_grid_repaints_in_place_the_rows_the_server_pushes() {
     repaints_pushed_rows("/dynamic-data-table").await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
-async fn the_bean_grid_repaints_in_place_the_rows_the_server_pushes() {
-    repaints_pushed_rows("/bean-dynamic-data-table").await;
 }
 
 async fn repaints_pushed_rows(path: &str) {
@@ -1566,11 +1545,11 @@ async fn repaints_pushed_rows(path: &str) {
 
     let keys = "[...document.querySelectorAll('tr[data-key]')].map((row) => row.dataset.key).join()";
     let shown: String = tab.eval(keys).await;
-    tab.click("a[href*='e=push_rows.click']").await;
+    tab.click(&by_path("push_rows")).await;
     let mut reversed: Vec<&str> = shown.split(',').collect();
     reversed.reverse();
     tab.wait_for(&format!("{keys} === '{}'", reversed.join(","))).await;
-    tab.wait_for("document.body.innerText.includes('Pushed the rows of this page in reverse order.')")
+    tab.wait_for("document.body.innerText.includes('Pushed the rows of this page in reverse order via web sockets.')")
         .await;
     assert!(browser.take_violations().is_empty());
 }
@@ -1610,13 +1589,14 @@ async fn a_pushed_update_leaves_the_open_column_chooser_and_its_ticks() {
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_bean_grid_edits_a_user_from_the_link_of_their_last_name() {
     let (_server, browser, tab) = page("/bean-dynamic-data-table").await;
-    tab.click("[bails\\:path$=':last_name:edit']").await;
-    tab.wait_for(&floating("user_dialog")).await;
-    tab.type_into(&by_path("user_dialog:user_form:city"), " Nord").await;
-    tab.click(&by_path("user_dialog:user_form:save")).await;
+    tab.click("a[data-dt-action='antilia-crud-edit']:not(.ant-data-table-icon-action)")
+        .await;
+    tab.wait_for(&floating("users:edit")).await;
+    tab.type_into(&by_path("users:edit:form:fields:city"), " Nord").await;
+    tab.click(&by_path("users:edit:form:save")).await;
     tab.wait_for(&format!(
         "!({}) && document.body.textContent.includes(' Nord, ')",
-        floating("user_dialog")
+        floating("users:edit")
     ))
     .await;
     assert!(browser.take_violations().is_empty());
@@ -1663,20 +1643,20 @@ async fn the_bean_grid_veils_its_rows_for_a_rows_call_and_itself_for_the_others(
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_bean_grids_floating_panel_shows_over_the_page_or_the_table_takes_the_focus_moves_and_closes_on_escape() {
     let (_server, browser, tab) = page("/bean-dynamic-data-table").await;
-    let window = "[bails\\:path='user_dialog'] > .antilia-floating-overlay-window";
+    let window = "[bails\\:path='users:edit'] > .antilia-floating-overlay-window";
 
     // Over the page by default, fixed to the browser's window; the first field takes the focus; Escape closes it.
-    tab.click("[data-dt-action='new']").await;
-    tab.wait_for(&floating("user_dialog")).await;
+    tab.click("[data-dt-action='antilia-crud-new']").await;
+    tab.wait_for(&floating("users:edit")).await;
     assert_eq!(
-        tab.eval::<String>("getComputedStyle(byPath('user_dialog')).position")
+        tab.eval::<String>("getComputedStyle(byPath('users:edit')).position")
             .await,
         "fixed"
     );
-    tab.wait_for("document.activeElement === byPath('user_dialog:user_form:first_name')")
+    tab.wait_for("document.activeElement === byPath('users:edit:form:fields:first_name')")
         .await;
     tab.press("Escape").await;
-    tab.wait_for(&format!("!({})", floating("user_dialog"))).await;
+    tab.wait_for(&format!("!({})", floating("users:edit"))).await;
 
     // Over the table, the veil covers the grid only; the header moves the window.
     choose_in(&tab, "grid-option-unit", "percent of the parent").await;
@@ -1685,17 +1665,17 @@ async fn the_bean_grids_floating_panel_shows_over_the_page_or_the_table_takes_th
     choose_in(&tab, "grid-option-unit", "pixels").await;
     tab.wait_for("!document.querySelector('.ant-dataview-sized')").await;
     choose_in(&tab, "grid-option-overlay", "over the table").await;
-    tab.click("[data-dt-action='new']").await;
-    tab.wait_for(&floating("user_dialog")).await;
+    tab.click("[data-dt-action='antilia-crud-new']").await;
+    tab.wait_for(&floating("users:edit")).await;
     assert_eq!(
-        tab.eval::<String>("getComputedStyle(byPath('user_dialog')).position")
+        tab.eval::<String>("getComputedStyle(byPath('users:edit')).position")
             .await,
         "absolute"
     );
     let veiled = tab
         .eval::<bool>(
-            "(() => { const veil = byPath('user_dialog').getBoundingClientRect(); \
-             const grid = document.querySelector('.bean-grid-area').getBoundingClientRect(); \
+            "(() => { const veil = byPath('users:edit').getBoundingClientRect(); \
+             const grid = byPath('users').getBoundingClientRect(); \
              return veil.top === grid.top && veil.height === grid.height; })()",
         )
         .await;
@@ -1708,7 +1688,7 @@ async fn the_bean_grids_floating_panel_shows_over_the_page_or_the_table_takes_th
 
     // The close link closes it, and the server follows.
     tab.click(&format!("{window} a.antilia-floating-panel-close")).await;
-    tab.wait_for(&format!("!({})", floating("user_dialog"))).await;
+    tab.wait_for(&format!("!({})", floating("users:edit"))).await;
     assert!(browser.take_violations().is_empty());
 }
 
@@ -1716,7 +1696,7 @@ async fn the_bean_grids_floating_panel_shows_over_the_page_or_the_table_takes_th
 /// rows the page fills from JSON, and the bean grid, whose rows the server renders.
 const TWIN_GRIDS: [(&str, &str, &str); 2] = [
     ("json", "/dynamic-data-table", "bails-users:table"),
-    ("bean", "/bean-dynamic-data-table", "bails-grid:table"),
+    ("bean", "/bean-dynamic-data-table", "bails-users:table"),
 ];
 
 /// What the grid of the page shows, as a script whose value is a string: its rows by number and key, those selected
@@ -1937,7 +1917,7 @@ const GRID_LOOK: &str = r#"(() => {
     const spacing = ['padding-top', 'padding-left'];
     const header = table.querySelector('tr.ant-data-table-headers > th:nth-child(3)');
     const title = header.querySelector('.ant-data-table-sort-title');
-    const buttons = [...table.querySelectorAll('.ant-data-table-rows tr[data-key]:nth-child(2) a.ant-data-table-icon-action')];
+    const buttons = [...table.querySelectorAll('.ant-data-table-rows tr[data-key]:nth-of-type(2) a.ant-data-table-icon-action')];
     const navigation = table.querySelector('.ant-data-table-navigation');
     return [
         `the table: ${Math.round(box(table).width)} px wide, its navigation's parts \
@@ -1950,12 +1930,12 @@ ${[...navigation.children].map((part) => Math.round(box(part).width)).join(', ')
         look('.ant-data-table-selection-count', colors),
         look('tr.ant-data-table-headers > th[data-dt-column-id="first_name"]', [...colors, ...spacing, 'height']),
         look('tr.ant-data-table-headers > th[data-dt-column-id="first_name"] a.ant-data-table-sort', colors),
-        look('.ant-data-table-rows tr[data-key]:nth-child(1)', ['background-color', 'height']),
-        look('.ant-data-table-rows tr[data-key]:nth-child(1) > td:nth-child(4)', [...colors, ...spacing]),
-        look('.ant-data-table-rows tr[data-key]:nth-child(2)', ['background-color']),
-        look('.ant-data-table-rows tr[data-key]:nth-child(2) > td:nth-child(4)', [...colors, ...spacing]),
-        look('.ant-data-table-rows tr[data-key]:nth-child(2) > td:nth-child(7)', ['white-space', 'text-align']),
-        look('.ant-data-table-rows tr[data-key]:nth-child(2) a.ant-data-table-icon-action', [...colors, ...spacing, 'height']),
+        look('.ant-data-table-rows tr[data-key]:nth-of-type(1)', ['background-color', 'height']),
+        look('.ant-data-table-rows tr[data-key]:nth-of-type(1) > td:nth-child(4)', [...colors, ...spacing]),
+        look('.ant-data-table-rows tr[data-key]:nth-of-type(2)', ['background-color']),
+        look('.ant-data-table-rows tr[data-key]:nth-of-type(2) > td:nth-child(4)', [...colors, ...spacing]),
+        look('.ant-data-table-rows tr[data-key]:nth-of-type(2) > td:nth-child(7)', ['white-space', 'text-align']),
+        look('.ant-data-table-rows tr[data-key]:nth-of-type(2) a.ant-data-table-icon-action', [...colors, ...spacing, 'height']),
         look('tr.ant-data-table-footer > td:nth-child(4)', [...colors, ...spacing, 'height']),
         `the actions' header: ${title.textContent}, ${Math.round(box(header).right - box(title).right)} px from its \
 right, ${header.querySelector('.antilia-col-resizer') ? 'resized' : 'not resized'}`,
@@ -2167,7 +2147,7 @@ async fn the_details_column_dragged_wider_keeps_its_width_on_the_server() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_bean_grids_column_dragged_wider_keeps_its_width_on_the_server() {
-    drags_wider("/bean-dynamic-data-table", "bails-grid:table", "address").await;
+    drags_wider("/bean-dynamic-data-table", "bails-users:table", "address").await;
 }
 
 /// Drags the edge of the column `column` of the table with the id `table` 60 pixels right with the mouse, and sees
@@ -3014,9 +2994,9 @@ async fn the_code_editor_highlights_its_languages_and_the_pages_own_and_the_serv
 
     choose(&tab, "cases:editor_case:controls:language", "Log").await;
     tab.wait_for(&format!(
-        "byPath('cases:editor_case:editor_form:name')?.textContent === 'server.log' && \
+        "byPath('cases:editor_case:editor_form:name')?.textContent === 'shop.log' && \
          {}",
-        code_known("server.log, 10 lines; the cursor on line 1, column 1")
+        code_known("shop.log, 7 lines; the cursor on line 1, column 1")
     ))
     .await;
     let tokens = |kind: &str| {
@@ -3031,7 +3011,7 @@ async fn the_code_editor_highlights_its_languages_and_the_pages_own_and_the_serv
     assert!(
         tab.eval::<Vec<String>>(&tokens("number"))
             .await
-            .contains(&"2026-12-09 09:14:02.118".to_owned())
+            .contains(&"2026-10-14 08:12:03.114".to_owned())
     );
     assert!(
         tab.eval::<Vec<String>>(&tokens("typeName"))
@@ -3177,6 +3157,70 @@ async fn the_rich_text_editor_highlights_the_code_in_the_language_its_menu_choos
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_rich_text_editor_names_the_keys_of_its_tools_and_takes_them() {
+    let (_server, browser, tab) = page("/rich-text-editor").await;
+    tab.wait_for(&article_shown("<h2>Field notes from the coast</h2>"))
+        .await;
+    let editor = by_path("cases:article_case:editor_form:editor");
+    let tool = |name: &str| format!("{editor} > .antilia-rich-text-toolbar button[data-tool=\"{name}\"]");
+    for (name, title) in [
+        ("bold", "Bold (Ctrl+B)"),
+        ("superscript", "Superscript (Ctrl+Shift+.)"),
+        ("link", "Link (Ctrl+K)"),
+        ("textBackground", "Background color"),
+    ] {
+        assert_eq!(
+            tab.eval::<String>(&format!("document.querySelector({:?}).title", tool(name)))
+                .await,
+            title
+        );
+    }
+    // The article has no images and no files.
+    for name in ["images", "attachments"] {
+        assert!(
+            tab.eval::<bool>(&format!(
+                "document.querySelector({:?}).getAttribute('aria-disabled') === 'true'",
+                tool(name)
+            ))
+            .await,
+            "{name}"
+        );
+    }
+    let press = |key: &str, code: &str| {
+        format!(
+            "document.querySelector({:?}).dispatchEvent(new KeyboardEvent('keydown', {{ key: {key:?}, code: {code:?}, \
+             ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }}))",
+            format!("{editor} .antilia-rich-text-content [contenteditable]")
+        )
+    };
+    tab.click(&format!("{editor} .antilia-rich-text-content h2")).await;
+    tab.run(&press("E", "KeyE")).await;
+    tab.wait_for(&article_shown(
+        "<h2 class=\"antilia-text-center\">Field notes from the coast</h2>",
+    ))
+    .await;
+    tab.run(&press("L", "KeyL")).await;
+    tab.wait_for(&article_shown("<h2>Field notes from the coast</h2>"))
+        .await;
+    tab.run(&press(">", "Period")).await;
+    tab.wait_for(&format!(
+        "document.querySelector({:?}).getAttribute('aria-pressed') === 'true'",
+        tool("superscript")
+    ))
+    .await;
+    tab.press_ctrl("k").await;
+    tab.wait_for(&format!(
+        "document.querySelector({:?}).getAttribute('aria-expanded') === 'true'",
+        tool("link")
+    ))
+    .await;
+
+    let violations = browser.take_violations();
+    assert!(violations.is_empty(), "{violations:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_rich_text_editor_takes_the_page_s_own_keys_and_tells_the_outline() {
     let (_server, browser, tab) = page("/rich-text-editor").await;
     tab.wait_for(&article_shown("<h2>Field notes from the coast</h2>"))
@@ -3278,6 +3322,8 @@ async fn the_rich_text_editor_formats_the_article_and_the_server_keeps_cleans_an
         )
     ))
     .await;
+    tab.wait_for("document.title === '* Rich Text Editor · Bails Widgets (BW)'")
+        .await;
     tab.press_ctrl("s").await;
     tab.wait_for(&format!(
         "{} && {} && byPath('cases:article_case:saved:html')?.textContent === '<p>Hello <strong>sea</strong></p>' \
@@ -3286,6 +3332,8 @@ async fn the_rich_text_editor_formats_the_article_and_the_server_keeps_cleans_an
         article_known("all saved.")
     ))
     .await;
+    tab.wait_for("document.title === 'Rich Text Editor · Bails Widgets (BW)'")
+        .await;
     tab.run("document.activeElement.blur()").await;
     tab.wait_for(&article_heard(
         "The server heard you left the article, with its text changed: 1876 characters before, 33 now.",
@@ -3336,7 +3384,7 @@ async fn the_rich_text_editor_formats_the_article_and_the_server_keeps_cleans_an
     .await;
     tab.wait_for(&format!(
         "!{ARTICLE_TOOLS}.includes('bold') && {ARTICLE_TOOLS}.includes('italic') && \
-         byPath('cases:article_case:toolbar_rust:rust')?.textContent.includes('vec![Heading],\\n        vec![Italic,')"
+         byPath('cases:article_case:toolbar_rust:rust')?.textContent.includes('vec![Heading],\\n        vec![Italic],')"
     ))
     .await;
 
@@ -3388,8 +3436,8 @@ async fn the_rich_text_editor_formats_the_article_and_the_server_keeps_cleans_an
         .await;
     tab.click(&by_path("cases:cleaning_case:modes_form:send_unsafe")).await;
     tab.wait_for(
-        "byPath('cases:cleaning_case:modes_form:feedback')?.textContent.includes('The text holds what the editor \
-         does not take:')",
+        "[...document.querySelectorAll('.antilia-notification-body')].some((body) => body.textContent.includes('The \
+         text holds what the editor does not take:'))",
     )
     .await;
 
@@ -3404,35 +3452,42 @@ async fn the_rich_text_editor_formats_the_article_and_the_server_keeps_cleans_an
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn html_pasted_tells_what_it_lost_and_reports_no_violation_of_the_policy() {
+    const PASTED: &str = "byPath('cases:cleaning_case:modes_form:editor')";
     let (_server, browser, tab) = page("/rich-text-editor").await;
-    tab.wait_for(&article_shown("<h2>Field notes from the coast</h2>"))
+    tab.click("[data-tab=\"cleaning_case\"] > [role=\"tab\"]").await;
+    tab.wait_for(&format!("{PASTED}?.classList.contains('antilia-rich-text-editor')"))
         .await;
-    tab.click(&format!(
-        "{} .antilia-rich-text-content h2",
-        by_path("cases:article_case:editor_form:editor")
+    tab.click("#rich-text-paste .antilia-rich-text-content").await;
+    let paste = |html: &str| {
+        format!(
+            "((view) => {{ const data = new DataTransfer(); data.setData('text/html', {html:?}); \
+             data.setData('text/plain', 'Pasted'); \
+             view.dispatchEvent(new ClipboardEvent('paste', {{ clipboardData: data, bubbles: true, cancelable: true }})); }})\
+             ({PASTED}.querySelector('[contenteditable=\"true\"]'))"
+        )
+    };
+    tab.run(&paste(
+        "<p style=\"color:red\">Pasted <b onclick=\"alert(1)\" style=\"font-size:2em\">bold</b></p>\
+         <p><span onmouseover=\"alert(2)\">plain</span></p><iframe></iframe>",
     ))
     .await;
-    tab.press_ctrl("a").await;
-    tab.wait_for(&article_known("selected “Field notes from the coast"))
-        .await;
-    tab.run(&format!(
-        "((view) => {{ const data = new DataTransfer(); \
-         data.setData('text/html', '<p style=\"color:red\">Pasted <b onclick=\"alert(1)\" \
-         style=\"font-size:2em\">bold</b></p><p><span onmouseover=\"alert(2)\">plain</span></p>'); \
-         data.setData('text/plain', 'Pasted bold plain'); \
-         view.dispatchEvent(new ClipboardEvent('paste', {{ clipboardData: data, bubbles: true, cancelable: true }})); }})\
-         ({ARTICLE}.querySelector('[contenteditable=\"true\"]'))"
-    ))
-    .await;
-    tab.wait_for(&article_shown("Pasted <strong>bold</strong>")).await;
     tab.wait_for(&format!(
-        "{ARTICLE}.querySelector('.antilia-rich-text-content').textContent.includes('plain')"
+        "{PASTED}.querySelector('.antilia-rich-text-content').innerHTML.includes('Pasted <strong>bold</strong>') && \
+         {PASTED}.querySelector('.antilia-rich-text-content').textContent.includes('plain') && \
+         {PASTED}.querySelector('.antilia-rich-text-notice').textContent === 'Part of the paste was left out: scripts, \
+         embedded content.'"
     ))
     .await;
     tab.wait_for(
         "[...document.querySelectorAll('.antilia-notification-body')].some((body) => body.textContent === 'The \
-         paste lost what the editor does not keep: onclick, onmouseover, style.')",
+         editor left out of the paste: <iframe>, onclick, onmouseover, style.')",
     )
+    .await;
+    // the next change of the text takes the line away
+    tab.type_text("!").await;
+    tab.wait_for(&format!(
+        "{PASTED}.querySelector('.antilia-rich-text-notice').textContent === ''"
+    ))
     .await;
     let violations = browser.take_violations();
     assert!(violations.is_empty(), "{violations:?}");
@@ -3455,8 +3510,8 @@ async fn show_case(tab: &Tab, key: &str) {
 }
 
 /// The JavaScript expressions of the code editor page's notes in Markdown and their preview.
-const NOTES: &str = "byPath('cases:notes_case:notes_form:split:editor')";
-const NOTES_PREVIEW: &str = "byPath('cases:notes_case:notes_form:split:preview_pane:preview')";
+const NOTES: &str = "byPath('cases:notes_case:notes_form:split:panel:first')";
+const NOTES_PREVIEW: &str = "byPath('cases:notes_case:notes_form:split:panel:second')";
 
 /// The JavaScript expression of the code editor page's tab of file `key`.
 fn file_tab(key: &str) -> String {
@@ -3472,18 +3527,18 @@ async fn the_notes_preview_follows_the_files_mark_their_changes_and_the_settings
     let (_server, browser, tab) = page("/code-editor").await;
     show_case(&tab, "notes_case").await;
     tab.wait_for(&format!(
-        "{NOTES_PREVIEW}?.querySelector(':scope > h1')?.textContent === 'What changed' && \
+        "{NOTES_PREVIEW}?.querySelector(':scope > h1')?.textContent === 'Release notes' && \
          {NOTES_PREVIEW}.querySelectorAll('li.antilia-markdown-preview-task > p > input[type=checkbox][disabled]')\
          .length === 3 && \
          [...{NOTES_PREVIEW}.querySelectorAll('li.antilia-markdown-preview-task')]\
          .map((task) => `${{task.querySelector('input').checked}} ${{task.textContent}}`).join('|') === \
-         'true  Orders total themselves as they are typed|true  A printed live preview of the notes|\
-         false  Discounts per customer, next time' && \
-         {NOTES_PREVIEW}.querySelector('td.antilia-markdown-preview-right')?.textContent === 'as you type' && \
+         'true  A code editor, in any language|true  Markdown with a separate live preview|\
+         false  Coffee, still to do' && \
+         {NOTES_PREVIEW}.querySelector('td.antilia-markdown-preview-center')?.textContent === '✓' && \
          {NOTES_PREVIEW}.querySelector('pre code .tok-typeName')?.textContent === 'BigDecimal' && \
-         {NOTES_PREVIEW}.querySelector('blockquote')?.textContent.includes('<em>this</em>') && \
-         {NOTES_PREVIEW}.querySelector('blockquote em') === null && \
-         {NOTES_PREVIEW}.querySelector('a[href=\"/\"]')?.rel === 'noopener noreferrer' && \
+         {NOTES_PREVIEW}.querySelector('blockquote')?.textContent.includes('<b>this</b>') && \
+         {NOTES_PREVIEW}.querySelector('blockquote b') === null && \
+         {NOTES_PREVIEW}.querySelector('a[href=\"./\"]')?.rel === 'noopener noreferrer' && \
          {NOTES}?.classList.contains('antilia-code-editor')"
     ))
     .await;
@@ -3491,7 +3546,7 @@ async fn the_notes_preview_follows_the_files_mark_their_changes_and_the_settings
     // Typed at the end, the notes show in the preview, which stays where it is while not in step.
     tab.click(&format!(
         "{} .cm-line",
-        by_path("cases:notes_case:notes_form:split:editor")
+        by_path("cases:notes_case:notes_form:split:panel:first")
     ))
     .await;
     tab.press_ctrl("End").await;
@@ -3521,7 +3576,7 @@ async fn the_notes_preview_follows_the_files_mark_their_changes_and_the_settings
     .await;
     tab.press_ctrl("s").await;
     tab.wait_for(&format!(
-        "byPath('cases:notes_case:notes_status')?.textContent === 'Saved CHANGES.md.' && \
+        "byPath('cases:notes_case:notes_status')?.textContent === 'Saved NOTES.md.' && \
          {NOTES}.getAttribute('data-modified') === 'false'"
     ))
     .await;
@@ -3529,14 +3584,16 @@ async fn the_notes_preview_follows_the_files_mark_their_changes_and_the_settings
     // Hidden, the preview leaves the editor all the room; shown again, it is as it was.
     tab.click(&by_path("cases:notes_case:notes_form:toggle_preview")).await;
     tab.wait_for(&format!(
-        "byPath('cases:notes_case:notes_form:split:preview_pane').hidden && \
+        "{NOTES_PREVIEW}.parentElement.offsetWidth === 0 && \
+         getComputedStyle({NOTES_PREVIEW}).visibility === 'hidden' && \
          {NOTES}.getBoundingClientRect().width > \
          byPath('cases:notes_case:notes_form:split').clientWidth * 0.9"
     ))
     .await;
     tab.click(&by_path("cases:notes_case:notes_form:toggle_preview")).await;
     tab.wait_for(&format!(
-        "!byPath('cases:notes_case:notes_form:split:preview_pane').hidden && \
+        "{NOTES_PREVIEW}.parentElement.offsetWidth > 100 && \
+         getComputedStyle({NOTES_PREVIEW}).visibility === 'visible' && \
          [...{NOTES_PREVIEW}.querySelectorAll('h2')].at(-1)?.textContent === 'Added!'"
     ))
     .await;
@@ -3824,8 +3881,11 @@ async fn the_rich_text_editor_writes_the_notes_in_markdown_which_the_server_keep
     tab.type_text("Hello ").await;
     tab.press_ctrl("b").await;
     tab.type_text("sea").await;
-    tab.wait_for("byPath('cases:notes_case:kept:markdown')?.textContent === 'Hello **sea**'")
-        .await;
+    tab.wait_for(
+        "byPath('cases:notes_case:kept:markdown')?.textContent === 'Hello **sea**' && \
+         byPath('cases:notes_case:notes_form:count').textContent === 'Characters: 9'",
+    )
+    .await;
     tab.press_ctrl("s").await;
     tab.wait_for("byPath('cases:notes_case:notes_form:status')?.textContent === 'Saved the notes.'")
         .await;
@@ -3964,10 +4024,10 @@ async fn the_json_list_loads_cards_as_it_scrolls_moves_between_them_and_repaints
         "70% of the window high, scrolling"
     );
 
-    // Scrolled to its end, the list brings the next 24 cards, beside those it shows.
+    // Scrolled to its end, the list brings the next 24 cards, beside those it shows, whose progress the server pushes.
     tab.run(&format!(
-        "window.first = {CARDS}[0]; window.first.dataset.kept = 'yes'; window.added = []; \
-         window.Bails.onNodeAdded((element) => \
+        "window.first = {CARDS}[0]; window.added = []; \
+         window.Bails.onNodeAdded((element) => element.matches('article[data-key]') || \
          window.added.push(element.id + ' ' + element.querySelectorAll('article[data-key]').length))"
     ))
     .await;
@@ -3980,7 +4040,7 @@ async fn the_json_list_loads_cards_as_it_scrolls_moves_between_them_and_repaints
 
     assert!(
         tab.eval::<bool>(&format!(
-            "{CARDS}[0] === window.first && window.first.dataset.kept === 'yes' \
+            "{CARDS}[0] === window.first \
              && {CARDS}.every((card, at) => card.getAttribute('aria-posinset') === String(at + 1) \
              && card.parentElement === byPath('users')) \
              && document.getElementById('bails-users:entries') === null \
@@ -4036,7 +4096,7 @@ async fn the_json_list_loads_cards_as_it_scrolls_moves_between_them_and_repaints
         .await;
     tab.click(&by_path("edit_dialog:edit_form:save")).await;
     tab.wait_for(&format!("!({})", opened("edit_dialog"))).await;
-    tab.wait_for("document.body.innerText.includes('Wanda Browserlist was added.')")
+    tab.wait_for("document.body.innerText.includes('Added Wanda Browserlist.')")
         .await;
     tab.type_into(&by_path("options:filter"), "browserlist").await;
     tab.wait_for(&format!("{CARDS}.length === 1")).await;
@@ -4065,7 +4125,7 @@ async fn the_json_list_loads_cards_as_it_scrolls_moves_between_them_and_repaints
     tab.click("article[data-key] [data-dt-action='delete']").await;
     tab.wait_for(&opened("delete_dialog")).await;
     tab.click(&by_path("delete_dialog:confirm")).await;
-    tab.wait_for("document.body.innerText.includes('Wanda Browserlist was deleted.')")
+    tab.wait_for("document.body.innerText.includes('Deleted Wanda Browserlist.')")
         .await;
     tab.wait_for(&format!(
         "{CARDS}.length === 0 && byPath('users').textContent.includes('Nothing to show')"
@@ -4324,14 +4384,18 @@ async fn the_split_panels_are_dragged_keyed_collapsed_reset_stacked_and_kept_by_
     .await;
 }
 
-/// Holds the page's calls of `event` until `window.release()`, counting them in `window.held`.
+/// The JavaScript expression of whether the server heard the article's outline, which the editor tells as it starts.
+const OUTLINE_HEARD: &str = "byPath('cases:article_case:outline')?.textContent.includes('Field notes from the coast')";
+
+/// Holds the page's calls of `event` until `window.release()`, counting them in `window.held`; those that tell the
+/// article's outline, which each new editor does, go at once.
 fn holding(event: &str) -> String {
     format!(
         "window.held = 0; window.waiting = []; window.release = () => window.waiting.splice(0).forEach((go) => go()); \
          const fetching = window.fetch; window.fetch = (url, init) => {{ \
          const body = init?.body instanceof URLSearchParams ? init.body.toString() \
          : init?.body instanceof FormData ? [...init.body.values()].join('&') : String(init?.body ?? ''); \
-         if (!(String(url) + body).includes({event:?})) return fetching(url, init); \
+         if (/(^|[=&])outline(&|$)/.test(body) || !(String(url) + body).includes({event:?})) return fetching(url, init); \
          window.held++; window.heldAt = performance.now(); return new Promise((go) => window.waiting.push(go)).then(() => fetching(url, init)); }}"
     )
 }
@@ -4342,6 +4406,7 @@ async fn a_control_of_the_article_changed_while_the_editor_s_change_is_on_its_wa
     let (_server, browser, tab) = page("/rich-text-editor").await;
     tab.wait_for(&article_shown("<h2>Field notes from the coast</h2>"))
         .await;
+    tab.wait_for(OUTLINE_HEARD).await;
     let editor = by_path("cases:article_case:editor_form:editor");
     tab.run(&holding("rich-text-change")).await;
 
@@ -4372,6 +4437,7 @@ async fn the_click_the_veil_catches_between_the_press_and_the_release_goes_to_th
     let (_server, browser, tab) = page("/rich-text-editor").await;
     tab.wait_for(&article_shown("<h2>Field notes from the coast</h2>"))
         .await;
+    tab.wait_for(OUTLINE_HEARD).await;
     let upload_dialog = by_path("cases:article_case:controls:upload_dialog");
     tab.run(&holding("")).await;
 
@@ -4419,8 +4485,7 @@ async fn the_bean_grids_column_dragged_wider_keeps_its_width_while_a_repaint_sen
     let browser = Browser::launch().await;
     let tab = browser.open(&server.url("/bean-dynamic-data-table")).await;
     started(&tab).await;
-    server.wait_for_connections(1).await;
-    let header = "document.getElementById('bails-grid:table').querySelector(\"th[data-dt-column-id='address']\")";
+    let header = "document.getElementById('bails-users:table').querySelector(\"th[data-dt-column-id='address']\")";
     let width = format!("{header}.getBoundingClientRect().width");
     tab.wait_for(&format!(
         "{header}?.querySelector(':scope > .antilia-col-resizer') != null"
@@ -4428,13 +4493,18 @@ async fn the_bean_grids_column_dragged_wider_keeps_its_width_while_a_repaint_sen
     .await;
     let before: f64 = tab.eval(&width).await;
 
-    // The rows' progress, pushed, sends an event that renders the grid again; it is on its way when the column is
-    // dropped, and its answer, rendered before the server heard of the new width, comes after the drop.
+    // A setting renders the grid again; its call is on its way when the column is dropped, and its answer, rendered
+    // before the server heard of the new width, comes after the drop.
+    tab.click(&by_id("grid-option-count-control-toggle")).await;
+    let hidden: String = tab
+        .eval("[...document.querySelectorAll('[id^=\"grid-option-count-control-option-\"]')].find((option) => option.textContent.trim() === 'hidden').id")
+        .await;
     let sent = server.ajax().len();
     server.hold();
+    tab.click(&by_id(&hidden)).await;
     server.wait_for_ajax(sent + 1).await;
     tab.drag(
-        "[id='bails-grid:table'] th[data-dt-column-id='address'] > .antilia-col-resizer",
+        "[id='bails-users:table'] th[data-dt-column-id='address'] > .antilia-col-resizer",
         60.0,
         0.0,
     )
@@ -4581,31 +4651,35 @@ async fn a_popover_opens_where_asked_closes_by_escape_and_renames_the_project() 
              bubble.getAnimations().length === 0; }})()"
         )
     };
-    tab.click(&by_path("placements:right-bottom:button")).await;
-    tab.wait_for(&open("placed")).await;
-    tab.wait_for("byPath('placed').textContent.includes('Opened right bottom')")
+    tab.click(&by_path("cases:placements_case:placements:right-bottom:button"))
+        .await;
+    tab.wait_for(&open("popover")).await;
+    tab.wait_for("byPath('popover').textContent.includes('Opened Right bottom')")
         .await;
     tab.press("Escape").await;
-    tab.wait_for(&format!("!{}", open("placed"))).await;
+    tab.wait_for(&format!("!{}", open("popover"))).await;
 
-    tab.click(&by_path("ask")).await;
+    tab.click("[bails\\:path='cases'] .antilia-tab[data-tab='rich_case'] > [role=tab]")
+        .await;
+    tab.click(&by_path("cases:rich_case:ask")).await;
     tab.wait_for(&open("status")).await;
-    tab.wait_for("byPath('status:opened').textContent === 'Once'").await;
     tab.press("Escape").await;
     tab.wait_for(&format!("!{}", open("status"))).await;
 
-    tab.click(&by_path("rename_open")).await;
+    tab.click(&by_path("cases:rich_case:rename_open")).await;
     tab.wait_for(&open("rename")).await;
-    tab.run("byPath('rename:rename_form:name').value = 'Rails'").await;
+    tab.run("byPath('rename:rename_form:name').value = 'Gemini'").await;
     tab.click(&by_path("rename:rename_form:save")).await;
     tab.wait_for(&format!(
-        "byPath('project').textContent === 'Rails' && !{}",
+        "byPath('cases:rich_case:project').textContent === 'Gemini' && !{}",
         open("rename")
     ))
     .await;
 
-    let bottom = by_path("placements:bottom-center:button");
-    pictures_in_both_themes(&tab, "popovers", Some(&bottom), &open("placed")).await;
+    tab.click("[bails\\:path='cases'] .antilia-tab[data-tab='placements_case'] > [role=tab]")
+        .await;
+    let bottom = by_path("cases:placements_case:placements:bottom-center:button");
+    pictures_in_both_themes(&tab, "popovers", Some(&bottom), &open("popover")).await;
     assert!(browser.take_violations().is_empty());
 }
 

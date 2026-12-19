@@ -37,7 +37,8 @@ pub(crate) fn words(name: &str) -> Vec<String> {
     words
 }
 
-/// `ident` made safe: one that is empty or starts with a digit gets `fallback` before it, a keyword gets `_` after.
+/// `ident` made safe: one that is empty or starts with a digit gets `fallback` before it, a keyword gets
+/// `the_` before it: a template's field drops an underscore after its name.
 fn safe(ident: String, fallback: &str) -> String {
     let ident = if ident.is_empty() {
         fallback.to_owned()
@@ -47,7 +48,11 @@ fn safe(ident: String, fallback: &str) -> String {
         ident
     };
     if KEYWORDS.contains(&ident.as_str()) {
-        format!("{ident}_")
+        if fallback == "n" {
+            format!("the_{ident}")
+        } else {
+            format!("The{ident}")
+        }
     } else {
         ident
     }
@@ -117,12 +122,12 @@ mod tests {
         assert_eq!(snake_case("film_actor"), "film_actor");
         assert_eq!(snake_case("FilmActor"), "film_actor");
         assert_eq!(snake_case("Unit Price (€)"), "unit_price");
-        assert_eq!(snake_case("type"), "type_");
+        assert_eq!(snake_case("type"), "the_type");
         assert_eq!(snake_case("2fa"), "n2fa");
         assert_eq!(snake_case("ñ"), "n");
         assert_eq!(camel_case("film_actor"), "FilmActor");
         assert_eq!(camel_case("PG-13"), "Pg13");
-        assert_eq!(camel_case("self"), "Self_");
+        assert_eq!(camel_case("self"), "TheSelf");
         assert_eq!(camel_case("1st"), "N1st");
         assert_eq!(camel_case("HTTPServer"), "Httpserver");
     }
@@ -133,8 +138,8 @@ mod tests {
         assert_eq!(scope.claim("id".into()), "id_2");
         assert_eq!(scope.claim("name".into()), "name");
         assert_eq!(scope.claim("name".into()), "name_2");
-        assert_eq!(scope.claim("type_".into()), "type_");
-        assert_eq!(scope.claim("type_".into()), "type_2");
+        assert_eq!(scope.claim("the_type".into()), "the_type");
+        assert_eq!(scope.claim("the_type".into()), "the_type_2");
         assert_eq!(scope.claim("Pg13".into()), "Pg13");
         assert_eq!(scope.claim("Pg13".into()), "Pg13N2");
         assert_eq!(scope.claim("Film".into()), "Film");

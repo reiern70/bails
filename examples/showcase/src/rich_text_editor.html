@@ -8,9 +8,11 @@
 </head>
 <body>
 <bails:extend layout="demo.html">
+<p class="demo__based-on"><bails:message key="based-on">Based on</bails:message> <a href="https://tiptap.dev" target="_blank" rel="noopener noreferrer">Tiptap 3.35.2</a><bails:message key="based-on-too">, which runs on ProseMirror</bails:message>.</p>
 <div class="rich-text-demo">
 <div bails:id="cases">
-<section bails:id="article_case">
+<div bails:id="article_case">
+<section>
 <form bails:id="controls" class="rich-text-demo__controls">
 <label class="rich-text-demo__control"><bails:message key="toolbar">Toolbar</bails:message> <select bails:id="toolbar"></select></label>
 <label class="rich-text-demo__control"><bails:message key="colors">Text colors</bails:message> <select bails:id="colors"></select></label>
@@ -20,28 +22,31 @@
 <label class="rich-text-demo__control"><input type="checkbox" bails:id="count"> <bails:message key="count">Count the words</bails:message></label>
 <label class="rich-text-demo__control"><input type="checkbox" bails:id="highlight"> <bails:message key="highlight">Highlight the code</bails:message></label>
 <label class="rich-text-demo__control"><input type="checkbox" bails:id="keys"> <bails:message key="keys">Keyboard keys, a feature of the page's own</bails:message></label>
-<label class="rich-text-demo__control"><input type="checkbox" bails:id="upload_dialog"> <bails:message key="upload-dialog">Upload dialog</bails:message></label>
-<label class="rich-text-demo__control"><input type="checkbox" bails:id="delete_at_once"> <bails:message key="delete-at-once">Delete at once</bails:message></label>
+<label class="rich-text-demo__control"><input type="checkbox" bails:id="upload_dialog"> <bails:message key="upload-dialog">Upload images in a dialog</bails:message></label>
+<label class="rich-text-demo__control"><input type="checkbox" bails:id="delete_at_once"> <bails:message key="delete-at-once">Delete the images taken out at once, not when saved</bails:message></label>
 <fieldset bails:id="chooser" class="rich-text-demo__tools">
 <legend><bails:message key="tools">The tools of the toolbar</bails:message></legend>
-<div bails:id="tools" class="rich-text-demo__tool-list"></div>
+<span bails:id="tools" class="rich-text-demo__tool-list"></span>
 </fieldset>
 </form>
-<div bails:id="toolbar_rust" class="rich-text-demo__rust">
+<div bails:id="toolbar_rust" class="rich-text-demo__java">
 <h3 class="rich-text-demo__subtitle"><bails:message key="toolbar-rust">The toolbar in Rust</bails:message></h3>
 <pre><code bails:id="rust">RichTextEditorOptions::default()</code></pre>
 </div>
-<p class="rich-text-demo__status"><bails:message key="uploads-note">Images upload up to 2 MB and 2400 × 2400 pixels, five at a time, those larger scaled down if you say so, and may be stored permanently; files attach up to 5 MB, five at a time. They are kept a day, ten of each, and only you see them.</bails:message></p>
+<p class="rich-text-demo__status"><bails:message key="extras">The languages of the code blocks and the uploads.</bails:message></p>
 <form bails:id="editor_form" class="rich-text-demo__editor">
 <label bails:for="editor" class="rich-text-demo__name"><bails:message key="article-label">Article</bails:message></label>
 <div bails:id="editor" id="rich-text-article"></div>
 <div class="rich-text-demo__actions">
-<button type="submit" bails:id="save" class="ant-button ant-button--primary ant-button--small"><bails:message key="save">Save</bails:message></button>
+<button type="submit" bails:id="save"></button>
 <span bails:id="heard" class="rich-text-demo__heard" role="status">Type, select, scroll or resize: the server keeps it all.</span>
 </div>
 </form>
 <p bails:id="known" class="rich-text-demo__status">The server knows the article.</p>
-<p bails:id="outline" class="rich-text-demo__status" role="status">Change the headings of the article: the server hears of its outline.</p>
+<p class="rich-text-demo__status">
+<span bails:id="selection" class="rich-text-demo__selection" role="status">Select some of the article: the server hears of the text you selected.</span>
+<span bails:id="outline" class="rich-text-demo__outline" role="status">Change the headings of the article: the server hears of its outline.</span>
+</p>
 <div bails:id="saved" class="rich-text-demo__saved">
 <h3 class="rich-text-demo__subtitle"><bails:message key="as-shown">As a page shows it</bails:message></h3>
 <div bails:id="view" class="rich-text-demo__view"></div>
@@ -51,13 +56,16 @@
 </details>
 </div>
 </section>
-<section bails:id="notes_case">
+</div>
+<div bails:id="notes_case">
+<section>
 <form bails:id="notes_form" class="rich-text-demo__editor">
 <label for="rich-text-notes-text" class="rich-text-demo__name"><bails:message key="notes-label">Notes</bails:message></label>
 <div bails:id="editor" id="rich-text-notes"></div>
 <div class="rich-text-demo__actions">
-<button type="submit" bails:id="save" class="ant-button ant-button--primary ant-button--small"><bails:message key="save">Save</bails:message></button>
+<button type="submit" bails:id="save"></button>
 <span bails:id="status" class="rich-text-demo__heard" role="status">Format the notes as you like: the server keeps them as Markdown.</span>
+<span bails:id="count" class="rich-text-demo__heard rich-text-demo__count" aria-live="polite"></span>
 </div>
 </form>
 <div bails:id="kept" class="rich-text-demo__saved">
@@ -65,13 +73,15 @@
 <pre class="rich-text-demo__markdown"><code bails:id="markdown">The Markdown the server keeps.</code></pre>
 </div>
 </section>
-<section bails:id="cleaning_case">
+</div>
+<div bails:id="cleaning_case">
+<section>
 <p class="rich-text-demo__status"><bails:message key="cleaning-explanation">HTML from anywhere, cleaned.</bails:message></p>
 <form bails:id="cleaning_form" class="rich-text-demo__editor">
 <label for="rich-text-demo-unsafe" class="rich-text-demo__name"><bails:message key="unsafe-label">HTML from anywhere</bails:message></label>
 <textarea bails:id="unsafe_html" id="rich-text-demo-unsafe" class="rich-text-demo__unsafe" rows="12" spellcheck="false"></textarea>
 <div class="rich-text-demo__actions">
-<button type="submit" bails:id="clean" class="ant-button ant-button--primary ant-button--small"><bails:message key="clean">Clean</bails:message></button>
+<button type="submit" bails:id="clean"></button>
 </div>
 </form>
 <div bails:id="cleaned" class="rich-text-demo__saved">
@@ -89,14 +99,14 @@
 <legend><bails:message key="cleaning-legend">When the server removes something</bails:message></legend>
 <span bails:id="cleaning"></span>
 </fieldset>
+<label class="rich-text-demo__control"><input type="checkbox" bails:id="paste_notice"> <bails:message key="paste-notice">Tell what a paste lost</bails:message></label>
 </div>
 <label for="rich-text-paste-text" class="rich-text-demo__name"><bails:message key="paste-label">Paste here</bails:message></label>
 <div bails:id="editor" id="rich-text-paste"></div>
 <div class="rich-text-demo__actions">
-<button type="submit" bails:id="send" class="ant-button ant-button--primary ant-button--small"><bails:message key="send">Send</bails:message></button>
-<button type="submit" bails:id="send_unsafe" class="ant-button ant-button--secondary ant-button--small" data-rich-text-demo-unsafe="rich-text-demo-unsafe"><bails:message key="send-unsafe">Send the HTML from anywhere as its text</bails:message></button>
+<button type="submit" bails:id="send"></button>
+<button type="submit" bails:id="send_unsafe" data-rich-text-demo-unsafe="rich-text-demo-unsafe"></button>
 </div>
-<div bails:id="feedback"></div>
 </form>
 <div bails:id="kept" class="rich-text-demo__saved">
 <h3 class="rich-text-demo__subtitle"><bails:message key="kept">What the server kept</bails:message></h3>
@@ -104,7 +114,9 @@
 </div>
 </div>
 </section>
-<section bails:id="writing_case">
+</div>
+<div bails:id="writing_case">
+<section>
 <form bails:id="writing_controls" class="rich-text-demo__controls">
 <label class="rich-text-demo__control"><bails:message key="spellcheck">Spell check of the browser</bails:message> <select bails:id="spellcheck"></select></label>
 <label class="rich-text-demo__control"><bails:message key="text-language">Language of the text</bails:message> <select bails:id="text_language"></select></label>
@@ -115,7 +127,7 @@
 <label for="rich-text-writing-text" class="rich-text-demo__name"><bails:message key="writing-label">Text</bails:message></label>
 <div bails:id="editor" id="rich-text-writing"></div>
 <div class="rich-text-demo__actions">
-<button type="submit" bails:id="save" class="ant-button ant-button--primary ant-button--small"><bails:message key="save">Save</bails:message></button>
+<button type="submit" bails:id="save"></button>
 <span bails:id="status" class="rich-text-demo__heard" role="status">Not saved yet.</span>
 </div>
 </form>
@@ -125,13 +137,18 @@
 <p bails:id="mentions" class="rich-text-demo__status">The mentions the server reads.</p>
 </div>
 </section>
-<section bails:id="view_case" class="rich-text-demo__views">
+</div>
+<div bails:id="view_case">
+<section class="rich-text-demo__views">
 <p class="rich-text-demo__status"><bails:message key="view-explanation">The texts of the cases as last saved.</bails:message></p>
 <h3 class="rich-text-demo__subtitle"><bails:message key="article_case">An article in HTML</bails:message></h3>
 <div bails:id="article_view" class="rich-text-demo__view"></div>
 <h3 class="rich-text-demo__subtitle"><bails:message key="notes_case">Notes in Markdown</bails:message></h3>
 <div bails:id="notes_view" class="rich-text-demo__view rich-text-demo__notes-view"></div>
+<h3 class="rich-text-demo__subtitle"><bails:message key="writing_case">Writing</bails:message></h3>
+<div bails:id="writing_view" class="rich-text-demo__view"></div>
 </section>
+</div>
 </div>
 </div>
 </bails:extend>

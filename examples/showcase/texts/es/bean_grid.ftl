@@ -1,1 +1,14 @@
 page-title = Tabla Bean · Bails Widgets (BW)
+users-edit-form-fields-first_name-label = Nombre
+users-edit-form-fields-last_name-label = Apellido
+users-edit-form-fields-country-label = País
+users-edit-form-fields-city-label = Ciudad
+users-edit-form-fields-address-label = Dirección
+antilia-crud-new-title = Usuario nuevo
+antilia-crud-delete-title = Borrar
+antilia-crud-delete-question-record = ¿Borrar a { $record }?
+antilia-crud-edit-title-record = Editar a { $record }
+antilia-crud-added-record = { $record } guardado.
+antilia-crud-saved-record = { $record } guardado.
+antilia-crud-deleted-record = { $record } borrado.
+antilia-crud-gone = Ese usuario ya no existe.

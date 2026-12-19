@@ -209,6 +209,9 @@ where
             if !submits && element.attribute("type").is_none() {
                 cx.set_attribute("type", "button");
             }
+            if !submits && !cx.is_enabled() {
+                cx.set_attribute("disabled", "disabled");
+            }
         } else if !cx.is_enabled() {
             cx.set_attribute("aria-disabled", "true");
         }
