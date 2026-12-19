@@ -358,6 +358,107 @@ impl Validator<Option<String>> for Length {
     }
 }
 
+/// The validators of a field of choices or a check box, in order (#1148): [`Unchecked`] for none, and a [`Checked`] for
+/// each its `validator` adds.
+pub trait Checks<T: ?Sized>: Send + Sync {
+    /// Why the first validator that refuses `value` does.
+    fn check(&self, value: &T, cx: &PageContext<'_>) -> Result<(), ValidationError>;
+}
+
+/// No validators: see [`Checks`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Unchecked;
+
+impl<T: ?Sized> Checks<T> for Unchecked {
+    fn check(&self, _value: &T, _cx: &PageContext<'_>) -> Result<(), ValidationError> {
+        Ok(())
+    }
+}
+
+/// The validators `W`, then `V`: see [`Checks`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Checked<W, V>(pub(super) W, pub(super) V);
+
+impl<T: ?Sized, W: Checks<T>, V: Validator<T>> Checks<T> for Checked<W, V> {
+    fn check(&self, value: &T, cx: &PageContext<'_>) -> Result<(), ValidationError> {
+        self.0.check(value, cx)?;
+        self.1.validate_in(value, cx)
+    }
+}
+
+/// Checks how many items a collection holds, as the choices of a
+/// [`CheckBoxMultipleChoice`](super::CheckBoxMultipleChoice) (#1148): `too-few` with `$min`, `too-many` with `$max`, or,
+/// between two, `count-out-of-range` with both.
+///
+/// ```
+/// use bails::form::Count;
+/// use bails::{CheckBoxMultipleChoice, lens};
+///
+/// struct Talk {
+///     topics: Vec<String>,
+/// }
+///
+/// let topics = CheckBoxMultipleChoice::new(lens!(Talk => topics), |_: &Talk| {
+///     vec!["Rust".to_owned(), "Forms".to_owned(), "Ajax".to_owned()]
+/// })
+/// .required()
+/// .validator(Count::max(2));
+/// # fn of<C: bails::Component<Talk>>(_: C) {}
+/// # of(topics);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Count {
+    min: Option<usize>,
+    max: Option<usize>,
+}
+
+impl Count {
+    /// At least `min` items.
+    pub fn min(min: usize) -> Self {
+        Self {
+            min: Some(min),
+            max: None,
+        }
+    }
+
+    /// At most `max` items.
+    pub fn max(max: usize) -> Self {
+        Self {
+            min: None,
+            max: Some(max),
+        }
+    }
+
+    /// From `min` to `max` items.
+    pub fn between(min: usize, max: usize) -> Self {
+        Self {
+            min: Some(min),
+            max: Some(max),
+        }
+    }
+}
+
+impl<C: ?Sized> Validator<C> for Count
+where
+    for<'c> &'c C: IntoIterator,
+{
+    fn validate(&self, value: &C) -> Result<(), ValidationError> {
+        let count = value.into_iter().count();
+        let few = self.min.is_some_and(|min| count < min);
+        let many = self.max.is_some_and(|max| count > max);
+        if !few && !many {
+            return Ok(());
+        }
+        Err(match (self.min, self.max) {
+            (Some(min), Some(max)) => ValidationError::new("count-out-of-range")
+                .with("min", min)
+                .with("max", max),
+            (Some(min), None) => ValidationError::new("too-few").with("min", min),
+            (_, max) => ValidationError::new("too-many").with("max", max.unwrap_or_default()),
+        })
+    }
+}
+
 /// Checks that a value lies in a range: `too-small` with `$min`, `too-large` with `$max`, or, between two,
 /// `out-of-range` with both. The bounds belong to the range, and are the message's arguments as they are any text's
 /// (#244): an integer as it is, a decimal or a date in the request's locale, `0,01` and `31/12/2026` in Spain. A type
@@ -946,9 +1047,11 @@ mod tests {
                 for key in keys("en") {
                     let args = Args::new().with("label", "X1").with("input", "y");
                     let args = match key {
-                        "too-short" | "too-small" => args.with("min", bound),
-                        "too-long" | "too-large" => args.with("max", bound),
-                        "length-out-of-range" | "out-of-range" => args.with("min", bound).with("max", 9),
+                        "too-short" | "too-small" | "too-few" => args.with("min", bound),
+                        "too-long" | "too-large" | "too-many" => args.with("max", bound),
+                        "length-out-of-range" | "out-of-range" | "count-out-of-range" => {
+                            args.with("min", bound).with("max", 9)
+                        }
                         "not-json" => args.with("line", "2").with("column", "8"),
                         "not-equal" => args.with("other", "Email"),
                         "file-too-large" => args.with("file", "a.png").with("size", "2 MB"),
