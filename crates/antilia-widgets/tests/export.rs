@@ -109,6 +109,10 @@ impl<const MOST: u64> DataPage for ExportedPage<MOST> {
     }
 
     fn build(_page: &View) -> Box<dyn Component<View>> {
+        let csv = Export::csv(PEOPLE.clone())
+            .file_name("people.csv")
+            .with_footer()
+            .most(MOST);
         let table = AntiliaTable::new(InState(lens!(Shown => people)), |page: &View| &page.data().people)
             .columns(exported_view::People {
                 number: Column::new(fields!(Person: id)).header("number").not_exported(),
@@ -125,13 +129,11 @@ impl<const MOST: u64> DataPage for ExportedPage<MOST> {
             })
             .selection(Selection::Many)
             .column_chooser()
-            .export(
-                Export::csv(PEOPLE.clone())
-                    .file_name("people.csv")
-                    .icon(Icon::font("fa-solid fa-download"))
-                    .with_footer()
-                    .most(MOST),
-            )
+            .export(if MOST == 2 {
+                csv.icon(Icon::font("fa-solid fa-download"))
+            } else {
+                csv
+            })
             .export(
                 Export::xlsx(PEOPLE.clone())
                     .file_name("people.xlsx")
@@ -175,7 +177,7 @@ fn select<'a>(html: &'a Html, selector: &str) -> Vec<scraper::ElementRef<'a>> {
 #[tokio::test]
 async fn an_export_is_drawn_as_the_icon_given_or_as_its_formats() {
     let mut tester = tester();
-    tester.start::<AllPage>(()).await;
+    tester.start::<ExportedPage<2>>(()).await;
     let page = Html::parse_document(tester.html());
     let drawn = |format: &str, what: &str| {
         select(&page, &format!("a[data-dt-action=\"_antilia-export-{format}\"] {what}")).len()
