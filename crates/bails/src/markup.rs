@@ -187,6 +187,8 @@ pub enum Node {
     /// A `bails:href`, or another attribute that takes a path within the application, in the start tag of a plain
     /// element (#331).
     PathAttribute(PathAttribute),
+    /// The `bails:page` in the start tag of a plain `<a>` (#159): its `class`, its `href` and its mark.
+    PageAttribute(PageAttribute),
     /// The `bails:for` in the start tag of a plain element (#316): the attribute ` for="…"`, whose value is the id of
     /// the control of the component it names.
     LabelFor(LabelFor),
@@ -254,6 +256,79 @@ impl PathAttribute {
     /// The path within the application, not escaped.
     pub fn path(&self) -> &'static str {
         self.path
+    }
+}
+
+/// A `bails:page="orders?tab=open"` of a plain `<a>` of a template (#159), as Wicket's `<wicket:link>`: a link to the
+/// page mounted under the name `orders` ([`AppBuilder::mount_named`](crate::AppBuilder::mount_named)), with the
+/// parameters after the `?`. While the page shown is that one ([`RenderContext::shows`](crate::RenderContext::shows)),
+/// it has `aria-current="page"` and a class more, and no `href` when it has a `bails:current-disabled`.
+#[derive(Clone, Copy, Debug)]
+pub struct PageAttribute {
+    page: &'static str,
+    query: &'static str,
+    class: Option<&'static str>,
+    current_class: &'static str,
+    current_disabled: bool,
+    location: &'static str,
+}
+
+impl PageAttribute {
+    /// The `bails:page` at `location` that links to `page` with the parameters of `query`; `class`, the element's own,
+    /// and `current_class` are written as they are between double quotes.
+    pub const fn new(
+        page: &'static str,
+        query: &'static str,
+        class: Option<&'static str>,
+        current_class: &'static str,
+        current_disabled: bool,
+        location: &'static str,
+    ) -> Self {
+        Self {
+            page,
+            query,
+            class,
+            current_class,
+            current_disabled,
+            location,
+        }
+    }
+
+    /// The name the page is mounted under.
+    pub fn page(&self) -> &'static str {
+        self.page
+    }
+
+    /// The page's parameters, URL-encoded; empty without any.
+    pub fn query(&self) -> &'static str {
+        self.query
+    }
+
+    /// Where the template wrote it, `layout.html:3:8`.
+    pub fn location(&self) -> &'static str {
+        self.location
+    }
+
+    /// Writes the attributes of the link to `url`, which is the page shown when it is `current`.
+    pub(crate) fn write(&self, out: &mut crate::HtmlWriter, url: &str, current: bool) {
+        let mark = current.then_some(self.current_class);
+        if self.class.is_some() || mark.is_some() {
+            out.markup(" class=\"");
+            out.markup(self.class.unwrap_or_default());
+            if self.class.is_some_and(|class| !class.is_empty()) && mark.is_some() {
+                out.markup(" ");
+            }
+            out.markup(mark.unwrap_or_default());
+            out.markup("\"");
+        }
+        if current && self.current_disabled {
+            out.attribute("aria-disabled", "true");
+        } else {
+            out.attribute("href", url);
+        }
+        if current {
+            out.attribute("aria-current", "page");
+        }
     }
 }
 
@@ -476,6 +551,7 @@ impl Markup {
             | Node::Message(_)
             | Node::MessageAttribute(_)
             | Node::PathAttribute(_)
+            | Node::PageAttribute(_)
             | Node::LabelFor(_)
             | Node::Nonce
             | Node::Body
@@ -562,6 +638,14 @@ impl Markup {
                 | Node::PathAttribute(_)
                 | Node::LabelFor(_)
                 | Node::Nonce => start.push(' '),
+                Node::PageAttribute(link) => {
+                    if let Some(class) = link.class {
+                        start.push_str(" class=\"");
+                        start.push_str(class);
+                        start.push('"');
+                    }
+                    start.push(' ');
+                }
                 Node::Child(_) | Node::Enclosure(_) | Node::Body => break,
             }
         }
@@ -1077,6 +1161,22 @@ fn chosen(root: &'static Markup) -> &'static Markup {
 /// What the code the `#[template]` macro writes uses: not an interface of Bails.
 #[doc(hidden)]
 pub mod __private {
+    pub use inventory;
+
+    use super::PageAttribute;
+
+    /// A `bails:page` of a template of the program (#159), registered by the code of the `#[template]` macro.
+    pub struct TemplatePageLink(pub(crate) PageAttribute);
+
+    impl TemplatePageLink {
+        /// The one the template wrote.
+        pub const fn new(link: PageAttribute) -> Self {
+            Self(link)
+        }
+    }
+
+    inventory::collect!(TemplatePageLink);
+
     pub use crate::reread::{Source, current, files_read, read_again, same};
 
     /// The root a template's struct gives for `root` (#245).

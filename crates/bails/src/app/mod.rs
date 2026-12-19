@@ -316,6 +316,17 @@ impl App {
         self.inner.routes.url_of::<P>(params)
     }
 
+    /// Checks every `bails:page` of the program's templates (#159), so a test finds a link the pages' renders would
+    /// fail at: an error of kind [`Internal`](ErrorKind::Internal) with each whose name no page of the application has
+    /// ([`AppBuilder::mount_named`]), or whose parameters do not fit the page. The templates are those of the program
+    /// the check runs in, such as the test's.
+    pub fn check_page_links(&self) -> Result<()> {
+        match self.inner.routes.broken_links() {
+            broken if broken.is_empty() => Ok(()),
+            broken => Err(Error::new(ErrorKind::Internal, broken.join("\n"))),
+        }
+    }
+
     /// The URL of resource `R` with `params`, a path with its query: `/files/report.pdf?version=2` (#26). Handlers and
     /// components have it too: [`EventContext::url_of_resource`](crate::EventContext::url_of_resource) and
     /// [`RenderContext::url_of_resource`](crate::RenderContext::url_of_resource).
@@ -671,6 +682,25 @@ impl AppBuilder {
         self.routes
             .mount::<P>(path, Target::Page(Box::new(PageType::<P>::new())));
         self
+    }
+
+    /// Mounts page `P` at `path`, as [`mount`](Self::mount), under `name`, which templates link to it by (#159):
+    /// `mount_named::<OrdersPage>("orders", "/orders")` and `<a bails:page="orders">Orders</a>`, or
+    /// `<a bails:page="orders?tab=open">` with parameters. The link to the page shown has `aria-current="page"` and the
+    /// class `current`, or that of its `bails:current-class`. A component links with a [`PageLink`](crate::PageLink),
+    /// by the page's type.
+    ///
+    /// A name no page has is an error when its template renders. [`build`](Self::build) logs a warning for each such
+    /// link of the program's templates, and [`App::check_page_links`] gives them to a test.
+    ///
+    /// # Panics
+    ///
+    /// As [`mount`](Self::mount), and when `name` does not start with a letter, holds more than ASCII letters, digits,
+    /// `_` and `-`, or is another page's.
+    pub fn mount_named<P: DataPage>(self, name: &str, path: &str) -> Self {
+        let mut app = self.mount::<P>(path);
+        app.routes.name::<P>(name);
+        app
     }
 
     /// Mounts resource `R` at `path`, such as `/files/{name}` (#26): its `{…}` segments and its query become
@@ -1887,6 +1917,10 @@ impl AppBuilder {
             None => self.routes.root_home(),
         };
         self.routes.set_home(home);
+        // A warning, not a panic: a program may hold templates another of its applications renders.
+        for broken in self.routes.broken_links() {
+            tracing::warn!("a template links to no page of the application: {broken}");
+        }
         // The development aids, never in production (#184).
         let debug = debug::DebugAids::new(self.mode, self.client_log, self.debug_bar);
         for asset in debug.iter().flat_map(debug::DebugAids::assets) {

@@ -86,7 +86,11 @@ use proc_macro::TokenStream;
 /// components ask for theirs (`Component::head`): each URL once on the page, and brought by an Ajax answer too; the
 /// rest only the page writes. `bails:href="/cart.css"`, and `bails:src`, `bails:action`, `bails:formaction` and
 /// `bails:poster`, there and anywhere in a template, write the
-/// attribute after `bails:` with the application's base path in front (#331). With
+/// attribute after `bails:` with the application's base path in front (#331). `<a bails:page="orders?tab=open">`, on
+/// an `<a>` without a `bails:id` outside the `<bails:head>`s, links to the page mounted under the name `orders`
+/// (`AppBuilder::mount_named`) with those parameters, and marks the link to the page shown with `aria-current="page"`
+/// and the class `current`, or that of a `bails:current-class`; with `bails:current-disabled` that one has no `href`
+/// (#159). With
 /// `bails:asset="cart.css"` in the place of `href` or `src`, the style sheet or module
 /// is the file next to the template, compiled in as an asset as by [`asset!`], named below the template's module, read
 /// again in development, and served by every application, which the macro registers it with (#255). It registers it

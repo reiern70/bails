@@ -3,7 +3,7 @@
 
 use std::any::{TypeId, type_name};
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -20,6 +20,7 @@ use super::resources::ResourceHandler;
 use super::sites::Sites;
 use crate::ajax::RESOURCES_PATH;
 use crate::lifecycle::{MappedUrl, UrlListener};
+use crate::markup::__private::TemplatePageLink;
 use crate::{DataPage, Error, ErrorKind, Resource, Result};
 
 /// The query parameter that holds a page's state token: `/customers/42?s=7f3a.4`.
@@ -75,6 +76,8 @@ pub(crate) struct Routes {
     by_type: HashMap<TypeId, usize>,
     /// The pages, by the id their push tokens name them by (#297).
     by_mount: HashMap<MountId, usize>,
+    /// The pages mounted under a name, which templates link to them by (#159).
+    by_name: BTreeMap<String, NamedPage>,
     /// The listeners of the URLs written for them (#181), in order.
     url_listeners: Vec<Box<dyn UrlListener>>,
     /// The application's home page (#184).
@@ -85,6 +88,13 @@ pub(crate) struct Routes {
     /// The other sites the browser may be sent to (#372), set at build, which every redirect is checked against
     /// (#374).
     sites: Arc<Sites>,
+}
+
+/// A page mounted under a name (#159).
+struct NamedPage {
+    route: usize,
+    /// Whether the page's parameters convert from URL-encoded ones.
+    check: fn(&Route, &str) -> Result<()>,
 }
 
 /// The application's home page (#184): the page and its URL before the URL listeners map it, which they do each time it
@@ -191,6 +201,69 @@ impl Routes {
             target,
             rendered: AtomicUsize::new(0),
         });
+    }
+
+    /// Names page `P`, mounted already, `name` (#159); panics when the name is malformed or another page's.
+    pub(crate) fn name<P: DataPage>(&mut self, name: &str) {
+        let valid = name.starts_with(|c: char| c.is_ascii_alphabetic())
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+        assert!(
+            valid,
+            "cannot name a page `{}`: a name starts with a letter and holds only ASCII letters, digits, `_` and `-`",
+            name.escape_debug()
+        );
+        let route = self.by_type[&TypeId::of::<P>()];
+        let check: fn(&Route, &str) -> Result<()> = |route, query| route.encoded_params::<P::Params>(query).map(|_| ());
+        if let Some(other) = self.by_name.insert(name.to_owned(), NamedPage { route, check }) {
+            panic!(
+                "cannot name the page at `{}` `{name}`: the one at `{}` has that name already",
+                self.routes[route].pattern, self.routes[other.route].pattern
+            );
+        }
+    }
+
+    /// The page named `name` (#159); an error of kind [`Internal`](ErrorKind::Internal) when none is.
+    fn named(&self, name: &str) -> Result<&NamedPage> {
+        self.by_name.get(name).ok_or_else(|| {
+            let names: Vec<String> = self.by_name.keys().map(|name| format!("`{name}`")).collect();
+            let names = if names.is_empty() {
+                "none is named".to_owned()
+            } else {
+                format!("the names are {}", names.join(", "))
+            };
+            Error::new(
+                ErrorKind::Internal,
+                format!("no page is mounted under the name `{name}`: {names}"),
+            )
+        })
+    }
+
+    /// Where the page named `name` is mounted, and the URL it writes with the URL-encoded parameters `query` (#159), as
+    /// [`written_of`](Self::written_of).
+    pub(crate) fn written_of_name(&self, name: &str, query: &str) -> Result<(&Route, String)> {
+        let route = &self.routes[self.named(name)?.route];
+        let pairs: Vec<(String, String)> = form_urlencoded::parse(query.as_bytes()).into_owned().collect();
+        Ok((route, route.url(&pairs)?))
+    }
+
+    /// What is wrong with the `bails:page`s of the program's templates (#159), each with its place.
+    pub(crate) fn broken_links(&self) -> Vec<String> {
+        let mut broken: Vec<String> = inventory::iter::<TemplatePageLink>
+            .into_iter()
+            .filter_map(|TemplatePageLink(link)| {
+                let checked = self.written_of_name(link.page(), link.query()).and_then(|(route, _)| {
+                    let page = self.named(link.page())?;
+                    (page.check)(route, link.query())
+                });
+                let error = checked.err()?;
+                Some(format!("at {}: {}", link.location(), error.message()))
+            })
+            .collect();
+        broken.sort();
+        broken.dedup();
+        broken
     }
 
     /// The page or resource at the request's `path`, and the values of its `{…}` segments, decoded. Literal segments
@@ -623,6 +696,25 @@ impl fmt::Debug for Routes {
     }
 }
 
+/// Whether the page shown at `shown` is the one a link goes to (#159), whose URL is `mapped`, and `written` before the
+/// URL listeners, the language and the base path: the same path, and all the parameters of the link's query, as the
+/// page writes them or as the listeners do.
+pub(crate) fn is_shown(written: &str, mapped: &str, shown: &str) -> bool {
+    fn parts(url: &str) -> (&str, &str) {
+        url.split_once('?').unwrap_or((url, ""))
+    }
+    fn segments(path: &str) -> impl Iterator<Item = Cow<'_, [u8]>> {
+        split_path(path).map(|segment| percent_decode_str(segment).into())
+    }
+    let ((path, query), (shown_path, shown_query)) = (parts(mapped), parts(shown));
+    if !shown.starts_with('/') || !segments(path).eq(segments(shown_path)) {
+        return false;
+    }
+    let shown: Vec<_> = form_urlencoded::parse(shown_query.as_bytes()).collect();
+    let holds = |query: &str| form_urlencoded::parse(query.as_bytes()).all(|pair| shown.contains(&pair));
+    holds(parts(written).1) || holds(query)
+}
+
 /// Whether `name` is one of Bails' own query parameters of a page's URL: `s`, `e`, `r` and `bails-links`.
 pub(crate) fn is_reserved(name: &str) -> bool {
     name == STATE_PARAM || name == EVENT_PARAM || name == RESOURCE_PARAM || name == STATEFUL_LINKS_PARAM
@@ -959,6 +1051,7 @@ mod tests {
             ],
             by_type: HashMap::new(),
             by_mount: HashMap::new(),
+            by_name: BTreeMap::new(),
             url_listeners: Vec::new(),
             home: None,
             base: None,
@@ -986,6 +1079,7 @@ mod tests {
             routes: vec![route("/{page}"), route("/{kind}/{name}")],
             by_type: HashMap::new(),
             by_mount: HashMap::new(),
+            by_name: BTreeMap::new(),
             url_listeners: Vec::new(),
             home: None,
             base: None,
