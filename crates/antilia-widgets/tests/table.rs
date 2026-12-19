@@ -907,6 +907,72 @@ async fn an_infinite_table_grows_by_a_page_up_to_its_most() {
     tester.assert_status(StatusCode::NOT_FOUND);
 }
 
+/// Asks for the next rows as the module does from a table that shows `shown` rows up to the one of the key `last`, and
+/// gives the ids of the updates and the HTML of the first.
+async fn more(tester: &mut Tester, shown: usize, last: u32) -> (Vec<String>, String) {
+    let (shown, last) = (shown.to_string(), last.to_string());
+    let fields = [("action", "_antilia-more"), ("shown", &*shown), ("last", &*last)];
+    tester.fire_with("people", ACTION_EVENT, &fields).await;
+    tester.assert_status(StatusCode::OK);
+    let updates = &tester.ajax_answer().expect("an answer").updates;
+    (
+        updates.iter().map(|update| update.id.clone()).collect(),
+        updates[0].html.clone(),
+    )
+}
+
+/// `html` without the URLs of its links, which hold the render that wrote them.
+fn without_links(html: &str) -> String {
+    let mut parts = html.split("href=\"");
+    let mut out = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        out.push_str(&part[part.find('"').expect("the href ends")..]);
+    }
+    out
+}
+
+#[tokio::test]
+async fn the_next_rows_come_alone_to_a_table_that_shows_those_before() {
+    let mut tester = tester();
+    tester.start::<InfinitePage>(()).await;
+    act(&mut tester, "_antilia-select", "2").await;
+    let mut shown = keys(&tester);
+    for pages in 2..=4 {
+        let (ids, added) = more(&mut tester, shown.len(), *shown.last().expect("rows")).await;
+        assert_eq!(ids, ["bails-people:rows"]);
+        assert_eq!(added.matches("<tr id=").count(), 25, "{added}");
+        assert_eq!(added.contains("ant-data-table-more"), pages < 4);
+        tester.reload().await;
+        shown = keys(&tester);
+        assert_eq!(shown.len(), pages * 25);
+        let rows = &added[added.find("<tr").expect("rows")..added.find("</tbody>").expect("their end")];
+        assert!(
+            without_links(tester.html()).contains(&without_links(rows)),
+            "the rows as the whole table writes them: {rows}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_table_whose_next_rows_change_more_than_its_rows_renders_again() {
+    let mut tester = tester();
+    tester.start::<InfinitePage>(()).await;
+    let last = *keys(&tester).last().expect("rows");
+    assert_eq!(more(&mut tester, 24, last).await.0, ["bails-people"], "fewer shown");
+
+    tester.start::<InfinitePage>(()).await;
+    assert_eq!(
+        more(&mut tester, 25, last + 1).await.0,
+        ["bails-people"],
+        "another last"
+    );
+
+    // All the rows shown are selected, which the selection bar says no longer once there are more.
+    tester.start::<InfinitePage>(()).await;
+    act(&mut tester, "_antilia-select-page", "").await;
+    assert_eq!(more(&mut tester, 25, last).await.0, ["bails-people"]);
+}
+
 #[tokio::test]
 async fn the_navigation_shows_another_page_and_scrolls_the_table_back_into_sight() {
     let mut tester = tester();

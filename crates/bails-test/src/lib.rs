@@ -183,6 +183,7 @@ use bails::ajax::{
     DOWNLOADED_EVENT, DownloadMode, DownloadOrder, EVENT_ATTRIBUTE_PREFIX, HEAD_ATTRIBUTE, LINK_KEY_SEPARATOR,
     PAGE_SUBMIT_ATTRIBUTE, PROTOCOL_VERSION, STATE_FIELD, STATUS_FIELD, TEXT_FIELD, TOKEN_FIELD, link_event_url,
 };
+use bails::form::DEFAULT_BUTTON_CLASS;
 use bails::head::{CrossOrigin, LinkRel, Preload};
 use bails::push::MARK_META;
 use bails::state::SessionId;
@@ -1619,6 +1620,11 @@ impl Tester {
         }
         if let Some(url) = &ajax.url {
             page.url = resolve(&page.url, url);
+        } else if let (Some(base), Some(state)) = (&ajax.base, &ajax.state) {
+            let token = state.rsplit_once('~').map_or(state.as_str(), |(token, _)| token);
+            let query = if base.contains('?') { '&' } else { '?' };
+            let url = format!("{base}{query}s={}", utf8_percent_encode(token, QUERY_VALUE));
+            page.url = resolve(&page.url, &url);
         }
         for item in &ajax.head {
             if markup::has_attribute(&page.body, HEAD_ATTRIBUTE, &item.key()) {
@@ -1676,13 +1682,19 @@ impl Tester {
                 String::from_utf8_lossy(&body).into_owned(),
             );
             let location = answer.headers.get(LOCATION).filter(|_| answer.status.is_redirection());
-            let Some(location) = location else {
-                self.current = Some(answer);
-                return;
+            let refresh = (!self.javascript && answer.is_html())
+                .then(|| noscript_refresh(&answer.body))
+                .flatten();
+            let location = match (location, &refresh) {
+                (Some(location), _) => location
+                    .to_str()
+                    .unwrap_or_else(|_| panic!("the redirect from `{url}` goes to a URL that is not text")),
+                (None, Some(refresh)) => refresh,
+                (None, None) => {
+                    self.current = Some(answer);
+                    return;
+                }
             };
-            let location = location
-                .to_str()
-                .unwrap_or_else(|_| panic!("the redirect from `{url}` goes to a URL that is not text"));
             if leaves(location) {
                 // Another site's page (#372): the tester stops at the redirect.
                 self.left = Some(location.to_owned());
@@ -1964,11 +1976,12 @@ enum ControlKind {
     File { files: Vec<Attached>, multiple: bool },
     /// A button that submits the form, which sends `value` when it does, to its `formaction` without JavaScript, when
     /// it has one, as a button of a form inside another does (#142); one that posts the page whole (#471) is sent so
-    /// with JavaScript too.
+    /// with JavaScript too. A `default` one is the hidden button Enter presses (#947).
     Button {
         value: String,
         action: Option<String>,
         whole: bool,
+        default: bool,
     },
 }
 
@@ -2012,6 +2025,7 @@ impl Control {
     fn of(element: ElementRef<'_>) -> Option<Self> {
         let attr = |name: &str| element.value().attr(name);
         let name = attr("name")?.to_owned();
+        let is_default = element.value().classes().any(|class| class == DEFAULT_BUTTON_CLASS);
         let (kind, values) = match element.value().name() {
             "input" => match attr("type").unwrap_or("text").to_ascii_lowercase().as_str() {
                 kind @ ("checkbox" | "radio") => {
@@ -2025,6 +2039,7 @@ impl Control {
                         value: attr("value").unwrap_or_default().to_owned(),
                         action: attr("formaction").map(str::to_owned),
                         whole: attr(PAGE_SUBMIT_ATTRIBUTE).is_some(),
+                        default: is_default,
                     },
                     Vec::new(),
                 ),
@@ -2093,6 +2108,7 @@ impl Control {
                         value: attr("value").unwrap_or_default().to_owned(),
                         action: attr("formaction").map(str::to_owned),
                         whole: attr(PAGE_SUBMIT_ATTRIBUTE).is_some(),
+                        default: is_default,
                     },
                     Vec::new(),
                 ),
@@ -2299,13 +2315,17 @@ impl<'t> FormTester<'t> {
         self
     }
 
-    /// Submits the form without a button, as the browser does when the user presses Enter in a form without one:
-    /// only the form's own handler runs. Without JavaScript, a form inside another is no `<form>` (#142): the browser
+    /// Submits the form with its [default button](bails::Form::default_button), as Enter in a field does (#947); else
+    /// without a button, as the browser does when the user presses Enter in a form without one: only the form's own
+    /// handler runs. Without JavaScript, a form inside another is no `<form>` (#142): the browser
     /// posts the `<form>` around it, to that form's `action`, which processes it.
     #[track_caller]
     pub fn submit(self) -> impl Future<Output = &'t mut Tester> {
-        let fields = self.fields(None);
-        self.send(fields, None)
+        let default = self.controls.iter().position(|control| {
+            matches!(control.kind, ControlKind::Button { default: true, .. })
+                && control.within.as_deref() == Some(self.path.as_str())
+        });
+        self.press(default)
     }
 
     /// Submits the form with the button at `button`, a path from the form, as a click on it does.
@@ -2324,6 +2344,12 @@ impl<'t> FormTester<'t> {
             .controls
             .iter()
             .position(|control| control.path.as_deref() == Some(path.as_str()));
+        self.press(at)
+    }
+
+    /// Submits the form with the button at `at` among the controls, or with none.
+    #[track_caller]
+    fn press(self, at: Option<usize>) -> impl Future<Output = &'t mut Tester> {
         let (action, whole) = at.map_or((None, false), |at| match &self.controls[at].kind {
             ControlKind::Button { action, whole, .. } => (action.clone(), *whole),
             _ => (None, false),
@@ -2684,6 +2710,13 @@ fn with_state(href: &str, state: &str) -> Option<String> {
     let mut pairs: Vec<String> = pairs.into_iter().map(str::to_owned).collect();
     pairs[at] = format!("s={}", utf8_percent_encode(state, QUERY_VALUE));
     Some(format!("{}?{}{}", &href[..query_at], pairs.join("&"), &href[end..]))
+}
+
+/// Where a browser without JavaScript goes from the page `html` at once (#999): the URL of the `<meta
+/// http-equiv="refresh">` in a `<noscript>` of its head, which Bails writes when the page's links leave its state out.
+fn noscript_refresh(html: &str) -> Option<String> {
+    let (_, rest) = html.split_once("<noscript><meta http-equiv=\"refresh\" content=\"0;url=")?;
+    rest.split_once('"').map(|(url, _)| markup::unescape(url))
 }
 
 /// Where in `html` an element goes that an update puts at `place` (#409): before the element `before` inside the

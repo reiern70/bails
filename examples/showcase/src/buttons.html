@@ -9,7 +9,8 @@
 <bails:extend layout="demo.html">
 <div class="buttons-demo">
 <form bails:id="options" class="buttons-demo__options">
-<label><bails:message key="buttons-icons">Icons</bails:message> <select bails:id="icons"></select></label>
+<label bails:for="icons"><bails:message key="buttons-icons">Icons</bails:message></label>
+<select bails:id="icons"></select>
 </form>
 <p class="buttons-demo__clicked" role="status" bails:id="clicked">Click a button.</p>
 <div class="buttons-demo__scroll" bails:id="matrix">

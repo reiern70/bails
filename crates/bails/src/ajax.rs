@@ -256,7 +256,7 @@ pub fn client_url() -> &'static str {
 
 /// The answer to an Ajax request, sent as JSON with `Content-Type: application/json`.
 ///
-/// The client applies it in this order: `redirect` or `reload`, which end it; then `state` and `url`; then `head`,
+/// The client applies it in this order: `redirect` or `reload`, which end it; then `state` and `url` or `base`; then `head`,
 /// whose items it waits for; then `prepend`, `updates`, `focus` and `append`; then `download`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AjaxResponse {
@@ -271,6 +271,11 @@ pub struct AjaxResponse {
     /// The page's new URL, which replaces the current entry of the browser's history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
+
+    /// In place of `url`, when the state's token is long, as one that holds the state itself (#999): the page's URL
+    /// without it, to which the client adds the token of `state`, without the render's id, in `s`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
 
     /// The page's push mark (#139), when the components the answer updates subscribe the page to topics: a page that
     /// rendered without subscriptions, and so without a mark, takes it, and its connection catches up from it.
@@ -338,6 +343,7 @@ impl Default for AjaxResponse {
             version: PROTOCOL_VERSION,
             state: None,
             url: None,
+            base: None,
             mark: None,
             head: Vec::new(),
             prepend: Vec::new(),

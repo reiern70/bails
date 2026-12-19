@@ -21,7 +21,7 @@ use crate::ajax::{
 use crate::client_info::CLIENT_INFO_EVENT;
 use crate::component::{ChangeKind, child_of, for_each_child_of, no_such_event};
 use crate::configure::Configure;
-use crate::form::FormPart;
+use crate::form::{FeedbackPanel, FormPart};
 use crate::format::{Date, DateTime, Number};
 use crate::hooks::{HookContext, Presence, Stage};
 use crate::html::escape_owned;
@@ -2175,7 +2175,7 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
                         ),
                     ));
                 };
-                if crate::form::update_field(field, event, state, cx).await? {
+                if crate::form::update_field(&self.inner, field, event, state, cx).await? {
                     cx.keep_page();
                     (handler.run)(state, cx);
                 } else if let Some(refused) = &self.update_error {
@@ -2228,6 +2228,10 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
 
     fn form_part(&self) -> Option<FormPart<'_, S>> {
         self.inner.form_part()
+    }
+
+    fn feedback_panel(&self) -> Option<&FeedbackPanel> {
+        self.inner.feedback_panel()
     }
 
     fn type_name(&self) -> &'static str {

@@ -7,8 +7,8 @@ use std::sync::Mutex;
 
 use bails::hooks::HookContext;
 use bails::{
-    App, Component, ComponentExt, Container, Label, Link, Mode, Page, PageContext, RenderContext, RepeatingView,
-    Result, template,
+    App, Component, ComponentExt, Constant, Container, Label, Link, ListView, Mode, Page, PageContext, RenderContext,
+    RepeatingView, Result, template,
 };
 use bails_test::Tester;
 use serde::{Deserialize, Serialize};
@@ -178,4 +178,90 @@ async fn a_hidden_component_is_not_removed_and_hears_only_the_renders_it_shows_i
         "the panel was not rendered: {heard:?}"
     );
     tester.assert_invisible("note");
+}
+
+#[template("templates/hooks/turned.html")]
+struct TurnedView;
+
+#[derive(Default, Serialize, Deserialize)]
+struct Turned {
+    page: u32,
+}
+
+/// The rows a page of [`TurnedPage`] shows at a time.
+const TURNED_ROWS: u32 = 100;
+
+/// What the rows of [`TurnedPage`] heard.
+static TURNED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// A list turned page by page, whose rows hear their presence.
+struct TurnedPage;
+
+impl Page for TurnedPage {
+    type Params = ();
+    type State = Turned;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Turned> {
+        Ok(Turned::default())
+    }
+
+    fn build(turned: &Turned) -> Box<dyn Component<Turned>> {
+        let first = turned.page * TURNED_ROWS;
+        let told = |what: &'static str| {
+            move |_: &Turned, cx: &mut HookContext<'_>| TURNED.lock().unwrap().push(format!("{what} {}", cx.path()))
+        };
+        Box::new(TurnedView {
+            list: Container::new(turned_view::List {
+                rows: ListView::new(
+                    Constant((first..first + TURNED_ROWS).collect::<Vec<_>>()),
+                    move |key: u32| turned_view::list::Rows {
+                        name: Label::new(Constant(key))
+                            .on_initialize(told("initialized"))
+                            .on_readded(told("readded")),
+                    },
+                ),
+            })
+            .with_markup_id(),
+            next: Link::new(|turned: &mut Turned, cx| {
+                turned.page += 1;
+                cx.add("list");
+            }),
+            back: Link::new(|turned: &mut Turned, cx| {
+                turned.page -= 1;
+                cx.add("list");
+            }),
+            start: Link::new(|turned: &mut Turned, cx| {
+                turned.page = 0;
+                cx.add("list");
+            }),
+        })
+    }
+}
+
+/// #1011: the paths that left the page stay within a bound, whatever the rows it showed.
+#[tokio::test]
+async fn a_list_turned_for_long_keeps_its_state_small_and_forgets_the_first_rows() {
+    let app = App::builder()
+        .mount::<TurnedPage>("/turned")
+        .mode(Mode::Development)
+        .state_limit(9 * 1024)
+        .build();
+    let mut tester = Tester::new(app);
+    tester.start::<TurnedPage>(()).await;
+    let all_heard = |what: &str| {
+        let heard = std::mem::take(&mut *TURNED.lock().unwrap());
+        assert_eq!(heard.len(), TURNED_ROWS as usize, "{heard:?}");
+        assert!(heard.iter().all(|one| one.starts_with(what)), "{heard:?}");
+    };
+    all_heard("initialized");
+
+    for _ in 0..20 {
+        tester.click("next").await;
+        tester.assert_updated("list");
+        all_heard("initialized");
+    }
+    tester.click("back").await;
+    all_heard("readded");
+    tester.click("start").await;
+    all_heard("initialized");
 }

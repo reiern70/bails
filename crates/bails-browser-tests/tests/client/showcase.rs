@@ -103,6 +103,12 @@ async fn choose_in(tab: &Tab, select: &str, text: &str) {
 async fn the_home_page_previews_the_demo_pointed_at_and_tells_its_details() {
     let (_server, browser, tab) = page("/").await;
 
+    tab.wait_for("getComputedStyle(document.querySelector('.ws-status__live')).display !== 'none'")
+        .await;
+    assert!(
+        tab.eval::<bool>("getComputedStyle(document.querySelector('.ws-status__connecting')).display === 'none'")
+            .await
+    );
     tab.wait_for("document.querySelector('.index__preview').classList.contains('index__preview--ready')")
         .await;
     tab.wait_for("document.querySelector('.index__preview-name').textContent === 'Address Book'")
@@ -196,30 +202,38 @@ async fn the_palettes_move_and_order_the_choices_told_below_the_form() {
     // A double click adds a skill.
     tab.double_click(&format!(
         "{} [data-value=\"sql\"]",
-        by_id("bails-form:skills-control-available")
+        by_id("bails-form:cases:unordered_case:skills-control-available")
     ))
     .await;
     tab.wait_for("byPath('choices').textContent.startsWith('Skills: Rust, Bails, SQL;')")
         .await;
 
+    tab.click("[data-tab=\"ordered_case\"] > [role=\"tab\"]").await;
     // Up moves the column highlighted.
     tab.click(&format!(
         "{} [data-value=\"email\"]",
-        by_id("bails-form:columns-control-selected")
+        by_id("bails-form:cases:ordered_case:columns-control-selected")
     ))
     .await;
-    tab.click(&format!("{} .antilia-palette-up", by_path("form:columns")))
-        .await;
+    tab.click(&format!(
+        "{} .antilia-palette-up",
+        by_path("form:cases:ordered_case:columns")
+    ))
+    .await;
     tab.wait_for("byPath('choices').textContent.endsWith('columns: Name, Email, Country.')")
         .await;
 
+    tab.click("[data-tab=\"match_case\"] > [role=\"tab\"]").await;
     // The words typed at the start of the words of a name.
-    tab.click(&format!("{} .antilia-palette-filter", by_path("form:match_words")))
-        .await;
+    tab.click(&format!(
+        "{} .antilia-palette-filter",
+        by_path("form:cases:match_case:match_words")
+    ))
+    .await;
     tab.type_text("s ge").await;
     tab.wait_for(&format!(
         "[...document.querySelectorAll({:?})].map((row) => row.textContent).join() === 'South Georgia & South Sandwich Islands'",
-        format!("{} .antilia-palette-available .antilia-palette-item:not([hidden])", by_path("form:match_words"))
+        format!("{} .antilia-palette-available .antilia-palette-item:not([hidden])", by_path("form:cases:match_case:match_words"))
     ))
     .await;
     assert!(browser.take_violations().is_empty());
@@ -986,7 +1000,7 @@ async fn the_owner_and_the_countries_are_chosen_told_and_sent_and_the_owner_is_r
 
     tab.type_into(&by_id("bails-form:owner-control-text"), "alb").await;
     tab.wait_for(&format!(
-        "{0}.length === 10 && {0}[0] === 'Alba Schmidt'",
+        "{0}.length === 10 && {0}[0].startsWith('Alba Schmidt')",
         suggestions("form:owner")
     ))
     .await;
@@ -996,7 +1010,7 @@ async fn the_owner_and_the_countries_are_chosen_told_and_sent_and_the_owner_is_r
 
     tab.type_into(&by_id("bails-form:countries-control-text"), "jap").await;
     tab.wait_for(&format!(
-        "JSON.stringify({}) === '[\"Japan\"]' && \
+        "{0}.length === 1 && {0}[0].endsWith('Japan') && \
          document.querySelector('.antilia-autocomplete-menu:popover-open mark')?.textContent === 'Jap'",
         suggestions("form:countries")
     ))
@@ -3939,13 +3953,36 @@ async fn the_json_list_loads_cards_as_it_scrolls_moves_between_them_and_repaints
         "70% of the window high, scrolling"
     );
 
-    // Scrolled to its end, the list brings the next 24 cards.
+    // Scrolled to its end, the list brings the next 24 cards, beside those it shows.
+    tab.run(&format!(
+        "window.first = {CARDS}[0]; window.first.dataset.kept = 'yes'; window.added = []; \
+         window.Bails.onNodeAdded((element) => \
+         window.added.push(element.id + ' ' + element.querySelectorAll('article[data-key]').length))"
+    ))
+    .await;
     tab.run("byPath('users').scrollTop = byPath('users').scrollHeight")
         .await;
     tab.wait_for(&format!(
         "{CARDS}.length === 48 && byPath('users').getAttribute('aria-busy') === 'false'"
     ))
     .await;
+
+    assert!(
+        tab.eval::<bool>(&format!(
+            "{CARDS}[0] === window.first && window.first.dataset.kept === 'yes' \
+             && {CARDS}.every((card, at) => card.getAttribute('aria-posinset') === String(at + 1) \
+             && card.parentElement === byPath('users')) \
+             && document.getElementById('bails-users:entries') === null \
+             && byPath('users').lastElementChild.matches('a.json-infinite-list-more')"
+        ))
+        .await,
+        "the cards are added in their place"
+    );
+    assert_eq!(
+        tab.eval::<Vec<String>>("window.added").await,
+        ["bails-users:entries 24"],
+        "the new cards alone"
+    );
 
     // Page Down and Page Up move between the cards, Enter shows one's details.
     tab.run(&format!("{CARDS}[0].focus()")).await;
@@ -4178,7 +4215,7 @@ async fn the_split_panels_are_dragged_keyed_collapsed_reset_stacked_and_kept_by_
     tab.drag(&divider("files_split"), 80.0, 0.0).await;
     tab.wait_for(&format!(
         "{files} === 300 && {}",
-        known("300px of the width, the editor 65% of the height")
+        known("300 px of the width, the editor 65 % of the height")
     ))
     .await;
 
@@ -4190,14 +4227,14 @@ async fn the_split_panels_are_dragged_keyed_collapsed_reset_stacked_and_kept_by_
     tab.press("ArrowDown").await;
     tab.wait_for(&format!(
         "{editor} === 70 && {}",
-        known("300px of the width, the editor 70% of the height")
+        known("300 px of the width, the editor 70 % of the height")
     ))
     .await;
     tab.press("Home").await;
     tab.wait_for(&format!(
         "document.querySelector({:?}).getAttribute('aria-valuenow') === '20' && {}",
         divider("files_split:second"),
-        known("300px of the width, the editor 20% of the height")
+        known("300 px of the width, the editor 20 % of the height")
     ))
     .await;
 
@@ -4205,7 +4242,7 @@ async fn the_split_panels_are_dragged_keyed_collapsed_reset_stacked_and_kept_by_
         .await;
     tab.wait_for(&format!(
         "{files} === 0 && {}",
-        known("none of the width, the editor 20% of the height")
+        known("none of the width, the editor 20 % of the height")
     ))
     .await;
     assert_eq!(
@@ -4220,24 +4257,32 @@ async fn the_split_panels_are_dragged_keyed_collapsed_reset_stacked_and_kept_by_
         .await;
     tab.wait_for(&format!(
         "{files} === 300 && {}",
-        known("300px of the width, the editor 20% of the height")
+        known("300 px of the width, the editor 20 % of the height")
     ))
     .await;
 
     tab.double_click(&divider("files_split")).await;
     tab.wait_for(&format!(
         "{files} === 220 && {}",
-        known("220px of the width, the editor 20% of the height")
+        known("220 px of the width, the editor 20 % of the height")
     ))
     .await;
     tab.drag(&divider("files_split"), 40.0, 0.0).await;
-    tab.wait_for(&known("260px of the width, the editor 20% of the height"))
+    tab.wait_for(&known("260 px of the width, the editor 20 % of the height"))
         .await;
 
     tab.run("location.href = '/split-panel'").await;
     started(&tab).await;
     tab.wait_for(&format!("{files} === 260 && {editor} === 65")).await;
 
+    // The page's own panel does not stack: this one is told to, and an Ajax call has the module look at it again.
+    tab.run("byPath('files_split').setAttribute('data-antilia-stack-below', '600')")
+        .await;
+    tab.click(&by_path("form:collapsible")).await;
+    tab.wait_for(&format!(
+        "!byPath('settings').querySelector('.antilia-split-collapse') && {IDLE}"
+    ))
+    .await;
     tab.page()
         .execute(SetDeviceMetricsOverrideParams::new(520, 800, 1.0, false))
         .await
@@ -4251,7 +4296,7 @@ async fn the_split_panels_are_dragged_keyed_collapsed_reset_stacked_and_kept_by_
     tab.wait_for("!byPath('files_split').classList.contains('antilia-split-stacked') && byPath('files_split').classList.contains('antilia-split-horizontal')")
         .await;
 
-    tab.click(&by_path("switches:vertical")).await;
+    tab.click(&by_path("form:vertical")).await;
     tab.wait_for(
         "byPath('settings').classList.contains('antilia-split-vertical') && \
                   byPath('settings').style.getPropertyValue('--antilia-split-first') === '50'",
@@ -4468,11 +4513,9 @@ async fn a_button_clicked_is_told_and_a_disabled_one_tells_nothing() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
-async fn the_progress_bar_advances_by_the_servers_pushes_pauses_and_resets() {
+async fn the_progress_bar_advances_by_its_timer_pauses_and_resets() {
     let (_server, browser, tab) = page("/progress-bar").await;
     let value = "byPath('bar').querySelector('progress').value";
-    tab.wait_for("document.documentElement.hasAttribute('data-bails-connected')")
-        .await;
     assert_eq!(tab.eval::<f64>(value).await, 0.0);
     tab.click(&by_path("toggle")).await;
     tab.wait_for(&format!("{value} >= 15 && byPath('toggle').textContent === 'Pause'"))

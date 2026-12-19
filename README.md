@@ -237,8 +237,10 @@ What works:
   and its end, once per session across servers, by logout, timeout or eviction, swept by `bails-axum`; and the
   application's start and its stop (`app.stop().await`), within a timeout.
 - **Forms** processed in Wicket's order: fields bound to the state through lenses (`TextField`, `TextArea`,
-  `CheckBox`, `DropDownChoice`, `RadioChoice`, `CheckBoxMultipleChoice`), conversion, validation, form validators, several buttons, feedback messages by
-  component path shown in `FeedbackPanel`s, the input a form refused shown again, by Ajax too when its error handler
+  `CheckBox`, `DropDownChoice`, `RadioChoice`, `CheckBoxMultipleChoice`), radio buttons and check boxes placed freely
+  (`RadioGroup`, `CheckGroup`), fields made of other fields (`FieldPanel`), conversion, validation, form validators,
+  several buttons and the one Enter presses (`default_button`), feedback messages shown in `FeedbackPanel`s by component
+  path, level or predicate, fenced if asked, the input a form refused shown again, by Ajax too when its error handler
   adds the form (`Form::on_error`), fields that convert with the request's context, so a key finds its value in the
   database, a field's change by Ajax taken into the state before its handler runs (`.on_update("change", …)`, or
   `.on_change(…)` as the user types), forms that check their input as the user types without taking it

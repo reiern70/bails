@@ -36,6 +36,7 @@ mod notifications;
 mod palette;
 mod panels;
 mod partial_updates;
+pub mod pictures;
 mod popovers;
 pub mod product;
 pub mod progress;
@@ -101,7 +102,7 @@ pub use looks::{LooksPage, LooksParams};
 pub use master_detail::MasterDetailPage;
 pub use menus::{MenusPage, Place};
 pub use modal_dialog::ModalDialogPage;
-pub use notifications::NotificationsPage;
+pub use notifications::{NotificationsPage, NotificationsParams};
 pub use palette::PalettePage;
 pub use panels::PanelsPage;
 pub use partial_updates::PartialUpdatesPage;
@@ -465,9 +466,10 @@ fn builder_of(mode: Mode, folder: &Path, products: Products) -> AppBuilder {
         .widgets()
         .default_look(|page| frame::Chosen::of(page).look)
         .frameworks()
-        .head_decorator(frame::frameworks_first)
+        .head_decorator(frame::sheets_in_order)
         .assets(style::ALL)
         .assets([&style::DOWNLOADS_PNG])
+        .assets(pictures::ALL.iter().map(|(_, picture)| picture))
         .error_pages(errors::ShowcaseErrors)
         .mode(mode)
 }

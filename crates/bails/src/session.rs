@@ -196,7 +196,7 @@
 //! `docs/hosting.md` says more of running Bails on several servers.
 
 use std::any::{Any, TypeId, type_name};
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::fmt;
 use std::future::ready;
 use std::io;
@@ -224,8 +224,10 @@ use crate::{
     BoxFuture, Error, ErrorKind, InstanceId, Language, Result, SealingKey, SessionId, StateKey, StateStore, StateToken,
 };
 
+mod by_expiry;
 mod spill;
 
+use by_expiry::ByExpiry;
 use spill::Disk;
 pub use spill::SpillLimits;
 
@@ -357,7 +359,7 @@ pub struct MemorySessionStore {
 /// What a [`MemorySessionStore`] keeps.
 #[derive(Default)]
 struct MemorySessions {
-    sessions: HashMap<SessionId, Kept>,
+    sessions: ByExpiry<Bytes>,
     /// The sessions it forgot without being asked, not taken yet, the oldest first.
     forgotten: VecDeque<(SessionId, Forgotten)>,
     /// Where the sessions past its limit go, when it spills.
@@ -382,15 +384,9 @@ impl MemorySessions {
 
     /// Keeps `session` for `id` in memory, and makes room for it.
     fn keep(&mut self, id: &SessionId, session: Kept, now: Instant, limit: usize) {
-        self.sessions.insert(id.clone(), session);
+        self.sessions.insert(id.clone(), session.session, session.expires);
         if self.sessions.len() > limit {
-            let expired: Vec<SessionId> = self
-                .sessions
-                .iter()
-                .filter(|(_, kept)| kept.expires <= now)
-                .map(|(id, _)| id.clone())
-                .collect();
-            for id in expired {
+            for id in self.sessions.expired(now, usize::MAX) {
                 self.sessions.remove(&id);
                 self.forgot(id, Forgotten::Expired);
             }
@@ -398,14 +394,12 @@ impl MemorySessions {
         while self.sessions.len() > limit {
             let first = self
                 .sessions
-                .iter()
-                .filter(|(other, _)| *other != id)
-                .min_by_key(|(_, kept)| kept.expires)
-                .map(|(first, _)| first.clone())
+                .first(Some(id))
+                .cloned()
                 .expect("there are other sessions");
-            let session = self.sessions.remove(&first).expect("it is kept");
+            let (session, expires) = self.sessions.remove(&first).expect("it is kept");
             let forgotten = match &mut self.disk {
-                Some(disk) => disk.spill(first, session, now),
+                Some(disk) => disk.spill(first, Kept { session, expires }, now),
                 None => vec![(first, Forgotten::Evicted)],
             };
             for (id, why) in forgotten {
@@ -490,7 +484,7 @@ impl MemorySessionStore {
         let now = Instant::now();
         let kept = self.lock();
         let spilled = kept.disk.as_ref().map_or(0, |disk| disk.len(now));
-        kept.sessions.values().filter(|kept| kept.expires > now).count() + spilled
+        kept.sessions.live(now) + spilled
     }
 
     /// Whether it keeps no session that has not expired.
@@ -513,7 +507,7 @@ impl MemorySessionStore {
         let now = Instant::now();
         let mut kept = self.lock();
         let replaced = match kept.sessions.remove(id) {
-            Some(replaced) => Some(replaced.expires),
+            Some((_, expires)) => Some(expires),
             None => match &mut kept.disk {
                 Some(disk) => disk.take(id)?,
                 None => None,
@@ -539,7 +533,7 @@ impl MemorySessionStore {
         let now = Instant::now();
         let mut kept = self.lock();
         match kept.sessions.get(id) {
-            Some(session) if session.expires > now => return Ok(Some(session.session.clone())),
+            Some((session, expires)) if expires > now => return Ok(Some(session.clone())),
             Some(_) => {
                 kept.sessions.remove(id);
                 kept.forgot(id.clone(), Forgotten::Expired);
@@ -567,8 +561,8 @@ impl MemorySessionStore {
     /// Removes the session of `id`: gives when it expires, `None` when it keeps none.
     fn remove_now(&self, id: &SessionId) -> io::Result<Option<Instant>> {
         let mut kept = self.lock();
-        if let Some(session) = kept.sessions.remove(id) {
-            return Ok(Some(session.expires));
+        if let Some((_, expires)) = kept.sessions.remove(id) {
+            return Ok(Some(expires));
         }
         match &mut kept.disk {
             Some(disk) => disk.take(id),
@@ -624,14 +618,7 @@ impl SessionStore for MemorySessionStore {
         }
         let now = Instant::now();
         if taken.len() < limit {
-            let expired: Vec<SessionId> = kept
-                .sessions
-                .iter()
-                .filter(|(_, kept)| kept.expires <= now)
-                .map(|(id, _)| id.clone())
-                .take(limit - taken.len())
-                .collect();
-            for id in expired {
+            for id in kept.sessions.expired(now, limit - taken.len()) {
                 kept.sessions.remove(&id);
                 taken.push((id, Forgotten::Expired));
             }

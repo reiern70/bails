@@ -16,13 +16,16 @@ use serde_json::json;
 
 use crate::look::{Look, Part, WidgetLook};
 use crate::table::template::{RowActionsOf, Template, fill, lookup};
-use crate::table::{AsTableState, MORE_ACTION, RowsPush, TableData, Via, link_event, requested};
+use crate::table::{AsTableState, MORE_ACTION, RowsPush, TableData, Via, add_after, link_event, requested};
 use crate::{assets, modules};
 
 pub use crate::table::ACTION_EVENT;
 
 /// The call that scrolls a list back to its first entry ([`reload`]).
 pub const TOP_CALL: &str = "antilia-infinite-list-top";
+
+/// The call that moves the entries an answer adds to a list (#1010) to their place.
+const ADDED_CALL: &str = "antilia-infinite-list-added";
 
 /// The most bytes of an entry's key an event names.
 pub const MOST_KEY: usize = 1024;
@@ -223,6 +226,8 @@ struct Entry<'a, 'r> {
     key: &'a str,
     values: &'a serde_json::Value,
     cx: Option<&'a RenderContext<'r>>,
+    /// The path its links send their events to.
+    path: &'a ComponentPath,
 }
 
 impl RowActionsOf for Entry<'_, '_> {
@@ -235,7 +240,8 @@ impl RowActionsOf for Entry<'_, '_> {
     }
 
     fn link(&self, action: &str) -> Option<String> {
-        self.cx.map(|cx| cx.link_url(&link_event(action, Some(self.key))))
+        self.cx
+            .map(|cx| cx.link_url_at(self.path, &link_event(action, Some(self.key))))
     }
 
     fn checked(&self, path: &str) -> bool {
@@ -277,7 +283,9 @@ where
 
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         if let Some((shared, row, number)) = self.rendered {
-            return self.list.write_entry(Some(markup), shared, row, number, cx);
+            return self
+                .list
+                .write_entry(Some(markup), &cx.path().clone(), shared, row, number, cx);
         }
         let data = (self.list.rows)(state);
         let found = data
@@ -294,7 +302,7 @@ where
         };
         let shared = self.list.shared(self.markup, data, state, cx)?;
         self.list
-            .write_entry(Some(markup), &shared, row, number(data, index), cx)
+            .write_entry(Some(markup), &cx.path().clone(), &shared, row, number(data, index), cx)
     }
 
     fn has_markup_id(&self) -> bool {
@@ -328,9 +336,22 @@ where
     L: Lens<S>,
     L::Target: AsTableState,
 {
-    /// The list renders its entries.
-    fn render(&self, _markup: &Markup, _state: &S, _cx: &mut RenderContext<'_>) -> Result<()> {
+    /// The entries of the list's last page and its end, for the browser to add after those it shows (#1010); the list
+    /// renders the others.
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        let data = (self.list.rows)(state);
+        let look = self.list.look.get(state, cx);
+        let path = cx.path().parent().unwrap_or_default();
+        cx.open_tag(markup);
+        self.list
+            .write_entries(self.markup, data, data.last_added(), &path, state, cx)?;
+        self.list.write_end(data, &look, &path, cx)?;
+        cx.close_tag(markup);
         Ok(())
+    }
+
+    fn has_markup_id(&self) -> bool {
+        true
     }
 
     fn child<'b>(&'b self, _markup: &'b Markup, _state: &S, id: &str) -> Option<Child<'b, S>> {
@@ -373,10 +394,12 @@ where
         })
     }
 
-    /// Writes the entry of `row`, numbered `number`: into `markup` when it is a component, else in place.
+    /// Writes the entry of `row`, numbered `number`, whose links send their events to `path`: into `markup` when it is
+    /// a component, else in place.
     fn write_entry(
         &self,
         markup: Option<&Markup>,
+        path: &ComponentPath,
         shared: &Shared,
         row: &R,
         number: u64,
@@ -393,6 +416,7 @@ where
             key: &key,
             values: &values,
             cx: cx.is_enabled().then_some(&*cx),
+            path,
         };
         let written = shared.template.write(&entry);
         let meta = json!({ "key": key, "number": number });
@@ -429,11 +453,20 @@ where
         Ok(())
     }
 
-    /// Writes the entries: each a component of its own at its key, which renders alone after its row changed, unless
-    /// its key is no segment of a path.
-    fn write_entries(&self, markup: &Markup, data: &TableData<R>, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+    /// Writes the entries of the list at `path` from the index `from`: each a component of its own at its key, which
+    /// renders alone after its row changed, unless its key is no segment of a path.
+    fn write_entries(
+        &self,
+        markup: &Markup,
+        data: &TableData<R>,
+        from: usize,
+        path: &ComponentPath,
+        state: &S,
+        cx: &mut RenderContext<'_>,
+    ) -> Result<()> {
+        let within = cx.path() != path;
         let shared = self.shared(markup, data, state, cx)?;
-        for (index, row) in data.rows().iter().enumerate() {
+        for (index, row) in data.rows().iter().enumerate().skip(from) {
             let key = row.key().to_string();
             let number = number(data, index);
             if is_segment(&key) {
@@ -443,19 +476,29 @@ where
                     key: Cow::Borrowed(&key),
                     rendered: Some((&shared, row, number)),
                 };
+                if within {
+                    cx.render_child(&key, &entry, entry_markup(), state)?;
+                    continue;
+                }
                 let via = Via {
                     id: &key,
                     inner: &entry,
                 };
                 cx.render_child(ENTRIES_SEGMENT, &via, entry_markup(), state)?;
             } else {
-                self.write_entry(None, &shared, row, number, cx)?;
+                self.write_entry(None, path, &shared, row, number, cx)?;
             }
         }
         Ok(())
     }
 
-    fn write_end(&self, data: &TableData<R>, look: &Look, cx: &mut RenderContext<'_>) -> Result<()> {
+    fn write_end(
+        &self,
+        data: &TableData<R>,
+        look: &Look,
+        path: &ComponentPath,
+        cx: &mut RenderContext<'_>,
+    ) -> Result<()> {
         let shown = u64::try_from(data.rows().len()).unwrap_or(u64::MAX);
         let status = if data.count() == 0 {
             Some(cx.text("antilia-infinite-list-empty")?)
@@ -471,7 +514,7 @@ where
             .has_more()
             .then(|| cx.text("antilia-infinite-list-more"))
             .transpose()?;
-        let link = (more.is_some() && cx.is_enabled()).then(|| cx.link_url(&link_event(MORE_ACTION, None)));
+        let link = (more.is_some() && cx.is_enabled()).then(|| cx.link_url_at(path, &link_event(MORE_ACTION, None)));
         let out = cx.out();
         out.markup("<div");
         out.attribute("class", &look.classes(&[Part::LIST_STATUS]));
@@ -508,11 +551,17 @@ where
         cx.keep_page();
         if action == MORE_ACTION {
             let data = (self.rows)(state);
-            if data.has_more() {
+            let more = data.has_more();
+            let adds = more && data.are_shown(event);
+            if more {
                 let page = data.page().saturating_add(1);
                 self.state_mut(state)?.table_mut().set_page(page);
             }
-            cx.add(path);
+            if adds {
+                add_after(cx, path, ENTRIES_SEGMENT, ADDED_CALL);
+            } else {
+                cx.add(path);
+            }
             return Ok(());
         }
         let Some(handler) = self
@@ -618,8 +667,9 @@ where
             }
         }
         cx.open_tag(markup);
-        self.write_entries(markup, data, state, cx)?;
-        self.write_end(data, &look, cx)?;
+        let path = cx.path().clone();
+        self.write_entries(markup, data, 0, &path, state, cx)?;
+        self.write_end(data, &look, &path, cx)?;
         cx.close_tag(markup);
         Ok(())
     }

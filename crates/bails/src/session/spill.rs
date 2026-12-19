@@ -1,6 +1,5 @@
 //! The sessions a [`MemorySessionStore`](super::MemorySessionStore) moves to disk when it is full (#569).
 
-use std::collections::HashMap;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -11,6 +10,7 @@ use crate::clock::Instant;
 use bytes::Bytes;
 use sha2::{Digest, Sha256};
 
+use super::by_expiry::ByExpiry;
 use super::{Forgotten, Kept, now_millis};
 use crate::state::{SessionId, hex, random_bytes};
 
@@ -44,13 +44,8 @@ impl Default for SpillLimits {
 pub(super) struct Disk {
     root: PathBuf,
     limits: SpillLimits,
-    files: HashMap<SessionId, OnDisk>,
-    bytes: u64,
-}
-
-#[derive(Debug)]
-struct OnDisk {
-    expires: Instant,
+    /// The bytes of each session's file.
+    files: ByExpiry<u64>,
     bytes: u64,
 }
 
@@ -75,7 +70,7 @@ impl Disk {
                 bytes: limits.bytes,
                 sessions: limits.sessions.max(1),
             },
-            files: HashMap::new(),
+            files: ByExpiry::default(),
             bytes: 0,
         };
         let (now, millis) = (Instant::now(), now_millis());
@@ -100,7 +95,7 @@ impl Disk {
             {
                 let bytes = entry.metadata()?.len();
                 disk.bytes += bytes;
-                disk.files.insert(head.id, OnDisk { expires, bytes });
+                disk.files.insert(head.id, bytes, expires);
             } else {
                 remove(&path)?;
                 forgotten.push((head.id, Forgotten::Expired));
@@ -112,7 +107,7 @@ impl Disk {
 
     /// The sessions it keeps that have not expired.
     pub(super) fn len(&self, now: Instant) -> usize {
-        self.files.values().filter(|file| file.expires > now).count()
+        self.files.live(now)
     }
 
     /// Writes the session of `id` to its file: gives the sessions it forgot to keep within its limits, `id` among
@@ -137,23 +132,16 @@ impl Disk {
             return vec![(id, Forgotten::Evicted)];
         }
         self.bytes += bytes;
-        self.files.insert(
-            id.clone(),
-            OnDisk {
-                expires: kept.expires,
-                bytes,
-            },
-        );
+        self.files.insert(id.clone(), bytes, kept.expires);
         self.trim(Some(&id), now)
     }
 
     /// Takes the session of `id` back from its file: `None` when it keeps none, `Some(Err(why))` when it keeps one it
     /// forgot, `why`.
     pub(super) fn load(&mut self, id: &SessionId, now: Instant) -> io::Result<Option<Result<Kept, Forgotten>>> {
-        let Some(file) = self.files.get(id) else {
+        let Some((_, expires)) = self.files.get(id) else {
             return Ok(None);
         };
-        let expires = file.expires;
         let path = self.path(id);
         if expires <= now {
             self.discard(id);
@@ -172,7 +160,7 @@ impl Disk {
 
     /// Removes the file of `id`: gives when it expires, `None` when it keeps none.
     pub(super) fn take(&mut self, id: &SessionId) -> io::Result<Option<Instant>> {
-        if !self.files.contains_key(id) {
+        if self.files.get(id).is_none() {
             return Ok(None);
         }
         remove(&self.path(id))?;
@@ -181,13 +169,7 @@ impl Disk {
 
     /// Removes up to `limit` of the sessions that expired.
     pub(super) fn take_expired(&mut self, limit: usize, now: Instant) -> Vec<SessionId> {
-        let expired: Vec<SessionId> = self
-            .files
-            .iter()
-            .filter(|(_, file)| file.expires <= now)
-            .map(|(id, _)| id.clone())
-            .take(limit)
-            .collect();
+        let expired = self.files.expired(now, limit);
         for id in &expired {
             self.discard(id);
         }
@@ -204,13 +186,7 @@ impl Disk {
             }
         }
         while self.over() {
-            let first = self
-                .files
-                .iter()
-                .filter(|(other, _)| Some(*other) != kept)
-                .min_by_key(|(_, file)| file.expires)
-                .map(|(first, _)| first.clone());
-            let Some(first) = first.or_else(|| kept.cloned()) else {
+            let Some(first) = self.files.first(kept).or(kept).cloned() else {
                 break;
             };
             self.discard(&first);
@@ -232,9 +208,9 @@ impl Disk {
     }
 
     fn forget(&mut self, id: &SessionId) -> Option<Instant> {
-        let file = self.files.remove(id)?;
-        self.bytes = self.bytes.saturating_sub(file.bytes);
-        Some(file.expires)
+        let (bytes, expires) = self.files.remove(id)?;
+        self.bytes = self.bytes.saturating_sub(bytes);
+        Some(expires)
     }
 
     /// The file of `id`: a hash of it, so no id is ever a path.

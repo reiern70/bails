@@ -130,30 +130,3 @@
 	font-size: 14px;
 	cursor: pointer;
 }
-
-.split-demo__checks a[aria-pressed="true"] {
-	border-color: var(--accent);
-	font-weight: 600;
-}
-
-.split-demo__checks {
-	gap: 8px;
-	margin-bottom: 12px;
-}
-
-/* stacked on a phone: the layout as high as its panes, the files as high as their list, the editor above its console */
-.split-demo__layout:has(> .antilia-split-stacked) {
-	height: auto;
-}
-
-.antilia-split-stacked > .antilia-split-pane > .split-demo__pane {
-	height: auto;
-}
-
-.antilia-split-stacked > .antilia-split-pane > .split-demo__pane > .split-demo__body {
-	flex: none;
-}
-
-.antilia-split-stacked > .antilia-split-pane > .antilia-split:only-child {
-	height: 320px;
-}

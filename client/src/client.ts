@@ -75,6 +75,7 @@ import {
 	type Update
 } from './protocol.ts';
 import { PushConnection, type OpenEvents, type OpenSocket } from './push.ts';
+import { Selectors } from './selectors.ts';
 import { TabGuard, tabEnvironment, tabId, type TabEnvironment, type Verdict } from './tabs.ts';
 import { Topic, Topics, type Subscriber, type Unsubscribe } from './topics.ts';
 import { Busy, Indicators, LocalVeils, veilDrops } from './veil.ts';
@@ -115,6 +116,9 @@ export const TARGET_EVENTS = ['focus', 'blur', 'mouseenter', 'mouseleave'];
 
 /** The events of the keys a veil takes (#736). */
 const KEY_EVENTS = ['keydown', 'keypress', 'keyup'];
+
+/** What comes before the browser follows a link, opens it in a new tab or copies it (#999). */
+const LINK_EVENTS = ['pointerdown', 'focusin', 'click'];
 
 /** What the page's scripts can change. */
 export interface Options {
@@ -417,6 +421,8 @@ export class Client {
 	readonly #localVeils: LocalVeils;
 	/** The lazy panels' loads (#771). */
 	readonly #lazy: LazyPanels;
+	/** The check boxes that check a whole group (#1004). */
+	readonly #selectors: Selectors;
 	#queue: Array<Request | Pushed> = [];
 	#current: Request | Pushed | null = null;
 	/** Aborts the request on its way, its timer and the wait for its answer's head items. */
@@ -476,6 +482,7 @@ export class Client {
 			edits: () => this.#editCount,
 			apply: (answer, since, signal) => this.#applyLazy(answer, since, signal)
 		});
+		this.#selectors = new Selectors(this.#document, (box) => this.#edits.set(box, ++this.#editCount));
 		this.#session = new SessionWatch(
 			environment.window,
 			(url, init) => environment.fetch(url, init),
@@ -555,6 +562,14 @@ export class Client {
 		for (const type of KEY_EVENTS) {
 			window.addEventListener(type, keys, true);
 		}
+		const linked = (event: Event): void => {
+			if (isElement(event.target)) {
+				addState(event.target);
+			}
+		};
+		for (const type of LINK_EVENTS) {
+			this.#document.addEventListener(type, linked, true);
+		}
 		this.#document.addEventListener('input', edited, true);
 		this.#document.addEventListener('change', edited, true);
 		for (const type of EVENTS) {
@@ -567,6 +582,7 @@ export class Client {
 		window.addEventListener('pagehide', hidden);
 		this.#document.addEventListener('visibilitychange', visibility);
 		const unfollow = this.#caught.start();
+		const unselect = this.#selectors.start();
 		// The calls kept for the page are made once it has loaded, after the deferred scripts that register them; then
 		// the page connects for its pushes.
 		let loaded = false;
@@ -574,6 +590,7 @@ export class Client {
 			if (!loaded) {
 				loaded = true;
 				remember(this.#document);
+				this.#selectors.sync();
 				this.#whenChecked(() => {
 					this.#pageCalls();
 					this.#subscribe();
@@ -593,6 +610,9 @@ export class Client {
 			for (const type of KEY_EVENTS) {
 				window.removeEventListener(type, keys, true);
 			}
+			for (const type of LINK_EVENTS) {
+				this.#document.removeEventListener(type, linked, true);
+			}
 			this.#document.removeEventListener('input', edited, true);
 			this.#document.removeEventListener('change', edited, true);
 			for (const type of EVENTS) {
@@ -606,6 +626,7 @@ export class Client {
 			window.removeEventListener('pagehide', hidden);
 			this.#document.removeEventListener('visibilitychange', visibility);
 			unfollow();
+			unselect();
 			this.#tabs?.stop();
 			this.#tabs = null;
 			this.#checking = false;
@@ -1035,6 +1056,7 @@ export class Client {
 		}
 		// The lazy panels the page shows now load (#771).
 		this.#lazy.scan();
+		this.#selectors.sync();
 	}
 
 	/**
@@ -2089,6 +2111,12 @@ export class Client {
 		if (typeof answer.url === 'string') {
 			const history = this.#environment.window.history;
 			history.replaceState(history.state, '', answer.url);
+		} else if (typeof answer.base === 'string' && typeof answer.state === 'string') {
+			// The token is long, so the answer holds it once, in its state, with the render's id after its last `~` (#999).
+			const history = this.#environment.window.history;
+			const end = answer.state.lastIndexOf('~');
+			const token = end < 0 ? answer.state : answer.state.slice(0, end);
+			history.replaceState(history.state, '', withState(answer.base, token));
 		}
 		await this.#head(list<HeadItem>(answer.head), signal);
 		if (signal.aborted) {
@@ -2916,6 +2944,38 @@ function keepVersion(document: Document, state: string): void {
 			element.setAttribute('href', href.replace(version, (_, start: string) => start + queryValue(state)));
 		}
 	}
+}
+
+/** The links {@link addState} gave the page's state. */
+const STATED = new WeakSet<Element>();
+
+/**
+ * Gives the link around `target` the page's state, when it is a link with a key that the server wrote without it, as it
+ * does a long one, which holds the state itself (#999): the browser is about to follow it, open it in a new tab or copy
+ * it. One that has it since an earlier version gets the state the page has now.
+ */
+function addState(target: Element): void {
+	const link = target.closest<HTMLAnchorElement>('a[href]');
+	const href = link?.getAttribute('href');
+	if (!link || !href || !isSameOrigin(link.ownerDocument, href) || linkEventUrl(href) === null) {
+		return;
+	}
+	const version = new RegExp(`&${STATE_PARAM}=[^&#]*`);
+	if (!STATED.has(link) && new RegExp(`[?&]${STATE_PARAM}=`).test(href)) {
+		return;
+	}
+	const state = meta(link.ownerDocument, STATE_FIELD);
+	if (state !== '') {
+		link.setAttribute('href', withState(href.replace(version, ''), state));
+		STATED.add(link);
+	}
+}
+
+/** `url` with the state token `state` as the last parameter of its query. */
+function withState(url: string, state: string): string {
+	const end = url.indexOf('#');
+	const [start, hash] = end < 0 ? [url, ''] : [url.slice(0, end), url.slice(end)];
+	return `${start}${start.includes('?') ? '&' : '?'}${STATE_PARAM}=${queryValue(state)}${hash}`;
 }
 
 /**

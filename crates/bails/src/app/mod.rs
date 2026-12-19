@@ -2376,6 +2376,12 @@ impl Exchange {
         self.prefixed(&self.base)
     }
 
+    /// Whether the request asks for a page whose links hold its state token however long it is (#999).
+    pub(crate) fn stateful_links(&self) -> bool {
+        let query = self.parts.uri.query().unwrap_or_default();
+        form_urlencoded::parse(query.as_bytes()).any(|(name, _)| name == routes::STATEFUL_LINKS_PARAM)
+    }
+
     /// The nonce of the answer's Content-Security-Policy (#183), which the `<script>` and `<style>` elements of its HTML
     /// carry; none when the application sends no policy.
     pub(crate) fn nonce(&self) -> Option<&str> {
@@ -2478,6 +2484,30 @@ impl Failure {
             brought: None,
         }
     }
+}
+
+/// Where a link that left a long state token to the client goes when the client did not load (#999): to its page, whose
+/// links then hold the token, at the version the `Referer`, the address the link was followed from, names.
+fn stateful_page(exchange: &Exchange) -> String {
+    let token = exchange
+        .parts
+        .headers
+        .get(http::header::REFERER)
+        .and_then(|referer| referer.to_str().ok()?.parse::<http::Uri>().ok())
+        .filter(|from| from.path().ends_with(exchange.parts.uri.path()))
+        .and_then(|from| {
+            form_urlencoded::parse(from.query()?.as_bytes())
+                .find(|(name, _)| name == STATE_PARAM)
+                .map(|(_, token)| token.into_owned())
+        })
+        // However long: the browser had it in its address already.
+        .filter(|token| expired::is_token_text(token));
+    let mut url = exchange.page_url();
+    if let Some(token) = token {
+        routes::push_param(&mut url, STATE_PARAM, &[&token]);
+    }
+    routes::push_param(&mut url, routes::STATEFUL_LINKS_PARAM, &["1"]);
+    url
 }
 
 /// What the request of `parts`, for the page or resource at `route`, reaches: for the log of a panic (#156) and the
@@ -3234,11 +3264,13 @@ impl Inner {
             .split_once(LINK_KEY_SEPARATOR)
             .expect("a link's event holds its key");
         let (path, name) = parse_target(target, "event")?;
-        let token = query
+        let Some(token) = query
             .iter()
             .find(|(n, _)| n == STATE_PARAM)
             .map(|(_, value)| value.as_str())
-            .ok_or_else(|| Error::new(ErrorKind::BadRequest, "the request brought no state token"))?;
+        else {
+            return Ok(self.redirect(exchange, &stateful_page(exchange))?);
+        };
         let answered = async {
             if exchange.new_session() {
                 return Err(Error::new(ErrorKind::Expired, "the request brought no session").into());

@@ -7,7 +7,9 @@
 //! what the page announces (#185).
 
 use antilia_widgets::crud::{Changed, Columns, Crud, CrudState, DELETE_ACTION, EDIT_ACTION, NEW_ACTION, Write};
-use antilia_widgets::table::{ACTION_EVENT, Column, ROWS_PER_PAGE_ACTION, Selection, TOP_CALL, TableData, link_event};
+use antilia_widgets::table::{
+    ACTION_EVENT, Column, ROWS_PER_PAGE_ACTION, Reading, Selection, TOP_CALL, TableData, link_event,
+};
 use antilia_widgets::{Icon, Notifications, Placement, WidgetTextsExt, WidgetsExt, fields};
 use bails::data::{Identifiable, InRequest, MemoryCrud, Versioned};
 use bails::form::ValidationError;
@@ -135,6 +137,11 @@ fn crud_built(
         .validator(|product: &Product| match product.price {
             0 => Err(ValidationError::new("price-zero").at("price")),
             _ => Ok(()),
+        })
+        .on_search(|page: &mut View, cx| {
+            let found = format!("searched {}", page.products.table().filter());
+            page.changes.push(found);
+            cx.add("changes");
         }),
     };
     if let Some(permits) = permits {
@@ -188,6 +195,30 @@ impl DataPage for ShopPage {
     async fn load(shop: &Shop, cx: &PageContext<'_>) -> Result<Shown> {
         Ok(Shown {
             products: shop.products.rows(&PRODUCTS, PER_PAGE, cx).await?,
+        })
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        crud(PER_PAGE)
+    }
+}
+
+/// The panel whose rows are in one list that grows.
+struct InfiniteShopPage;
+
+impl DataPage for InfiniteShopPage {
+    type Params = ();
+    type State = Shop;
+    type Data = Shown;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shop> {
+        Ok(Shop::default())
+    }
+
+    async fn load(shop: &Shop, cx: &PageContext<'_>) -> Result<Shown> {
+        let reading = Reading::new().per_page(PER_PAGE).infinite();
+        Ok(Shown {
+            products: reading.load(&PRODUCTS, shop.products.table(), cx).await?,
         })
     }
 
@@ -405,6 +436,7 @@ fn app() -> App {
         .mount::<ShopPage>("/shop")
         .mount::<GridShopPage>("/grid")
         .mount::<EditorShopPage>("/editor")
+        .mount::<InfiniteShopPage>("/infinite")
         .mount::<MismatchedPage>("/mismatched")
         .mount::<FloatingShopPage>("/floating")
         .mount::<JsonShopPage>("/json")
@@ -805,6 +837,26 @@ async fn a_panel_of_json_rows_writes_its_row_template_answers_the_rows_and_edits
 }
 
 #[tokio::test]
+async fn the_rows_added_to_an_infinite_panel_have_its_actions() {
+    let (mut tester, _store) = shop().await;
+    tester.start::<InfiniteShopPage>(()).await;
+    let shown = keys(&tester);
+    let (count, last) = (shown.len().to_string(), shown[shown.len() - 1].to_string());
+    let more = [("action", "_antilia-more"), ("shown", &*count), ("last", &*last)];
+    tester.fire_with("products:table", ACTION_EVENT, &more).await;
+    tester.assert_status(StatusCode::OK);
+    let updates = &tester.ajax_answer().expect("an answer").updates;
+    assert_eq!(updates.len(), 1);
+    assert_eq!(updates[0].id, "bails-products:table:rows");
+    let rows = updates[0].html.matches("<tr id=").count();
+    assert!(rows > 0);
+    for action in [EDIT_ACTION, DELETE_ACTION] {
+        let written = format!("data-dt-action=\"{action}\"");
+        assert_eq!(updates[0].html.matches(&written).count(), rows, "{action}");
+    }
+}
+
+#[tokio::test]
 async fn edit_saves_the_record_at_the_version_it_read() {
     let (mut tester, store) = shop().await;
     act(&mut tester, EDIT_ACTION, "2").await;
@@ -946,6 +998,32 @@ async fn a_record_deleted_while_it_is_edited_closes_the_dialog() {
     assert!(!is_open(&tester, "products:edit"));
     assert_eq!(notified(&tester), [("warning".to_owned(), GONE.to_owned())]);
     assert!(stored(&store, 7).is_none());
+}
+
+#[tokio::test]
+async fn the_page_hears_the_search_of_the_toolbar_and_of_the_navigation() {
+    for (grid, search) in [
+        (false, "products:toolbar:search"),
+        (true, "products:table:crud_search:search"),
+    ] {
+        for javascript in [true, false] {
+            let mut tester = Tester::new(app()).with_extension(store());
+            if grid {
+                tester.start::<GridShopPage>(()).await;
+            } else {
+                tester.start::<ShopPage>(()).await;
+            }
+            tester.set_javascript(javascript);
+            tester.form(search).fill("text", " 2 ").submit_with("find").await;
+            tester
+                .assert_status(StatusCode::OK)
+                .assert_text("changes", "searched 2");
+            assert_eq!(keys(&tester), [2, 12, 20, 21, 22, 23, 24, 25]);
+            if javascript {
+                tester.assert_updated("changes");
+            }
+        }
+    }
 }
 
 // Without JavaScript.

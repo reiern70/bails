@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 use site_bar::{SiteExamples, SiteIndex};
 
 use crate::catalog::{Category, DEMOS, Demo, Status};
-use crate::frame::{Frame, Framed, frame, looks, open_runs_where};
+use crate::frame::{Explanation, Frame, Framed, frame, looks, open_runs_where};
+use crate::pictures;
 
 #[template("home.html")]
 pub struct HomeView;
@@ -70,6 +71,8 @@ impl Page for HomePage {
             look_count: Label::new(|_: &Home| looks().len()),
             // Advanced Widgets' twelve: neither the browser's nor Teal.
             theme_count: Label::new(|_: &Home| Theme::all().len() - 1),
+            // Nothing is pushed to it: it opens the connection the mark tells about.
+            connection: Container::empty().subscribe("home"),
             site_examples: Container::new(home_view::SiteExamples {
                 site_example: ListView::new(
                     |home: &Home| home.examples.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>(),
@@ -112,12 +115,7 @@ impl Page for HomePage {
                     }),
                     details_badge: Label::new(|home: &Home| Text::new(badge_key(home.demo())))
                         .visible_when(|home: &Home| badge_of(home.demo()).is_some()),
-                    details_explanation: ListView::new(
-                        |home: &Home| home.demo().explanation_keys(),
-                        |key: String| home_view::details::DetailsExplanation {
-                            details_paragraph: Label::new(move |_: &Home| Text::new(key.clone())),
-                        },
-                    ),
+                    details_explanation: Explanation(Home::demo),
                     details_go: Go,
                 }),
         })
@@ -150,6 +148,9 @@ impl Component<Home> for Entry {
         };
         cx.set_attribute("href", &crate::frame::link_of(demo));
         cx.set_attribute("data-description", &description);
+        if let Some(picture) = pictures::of(demo) {
+            cx.set_attribute("data-image", picture.url());
+        }
         if let Status::Coming { .. } = demo.status {
             cx.append_attribute("class", "index__link--coming", " ");
         }
