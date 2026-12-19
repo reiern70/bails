@@ -271,7 +271,23 @@ async fn the_dates_are_told_below_the_form_and_the_calendars_take_the_locale_cho
     tab.wait_for("document.getElementById('bails-form:born-control-calendar').matches(':popover-open')")
         .await;
     let after: String = tab.eval(first_day).await;
-    assert_eq!(after, "Monday", "the first day of the week changes with the locale");
+    assert_eq!(
+        after, "Montag",
+        "the first day of the week and its name change with the locale"
+    );
+    let shown: String = tab
+        .eval("document.getElementById('bails-form:born-control-text').value")
+        .await;
+    assert_eq!(shown, "20.05.1990");
+
+    // A date typed as Germany writes it is sent as ISO text.
+    tab.run(
+        "const box = document.getElementById('bails-form:born-control-text'); box.value = '3.2.1991'; \
+         box.dispatchEvent(new Event('change', { bubbles: true }))",
+    )
+    .await;
+    tab.wait_for("byPath('choices').textContent.startsWith('Born Feb 3, 1991;')")
+        .await;
     assert!(browser.take_violations().is_empty());
 }
 
