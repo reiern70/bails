@@ -816,6 +816,148 @@ impl Validator<Option<String>> for Url {
     }
 }
 
+/// A network of payment cards, which a [`CreditCard`] validator may ask for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum CardNetwork {
+    /// American Express.
+    AmericanExpress,
+    /// Diners Club.
+    DinersClub,
+    /// Discover.
+    Discover,
+    /// JCB.
+    Jcb,
+    /// Maestro.
+    Maestro,
+    /// Mastercard.
+    Mastercard,
+    /// UnionPay.
+    UnionPay,
+    /// Visa.
+    Visa,
+}
+
+impl CardNetwork {
+    /// Whether `digits`, at least 12 of them, start and end as a number of the network does.
+    fn issues(self, digits: &[u8]) -> bool {
+        let start = digits[..4]
+            .iter()
+            .fold(0, |start, digit| start * 10 + u32::from(*digit));
+        let length = digits.len();
+        match self {
+            Self::AmericanExpress => matches!(start, 3400..=3499 | 3700..=3799) && length == 15,
+            Self::DinersClub => {
+                matches!(start, 3000..=3059 | 3095 | 3600..=3699 | 3800..=3999) && (14..=19).contains(&length)
+            }
+            Self::Discover => matches!(start, 6011 | 6440..=6599) && (16..=19).contains(&length),
+            Self::Jcb => matches!(start, 3528..=3589) && (16..=19).contains(&length),
+            Self::Maestro => matches!(start, 5000..=5099 | 5600..=5899 | 6300..=6399 | 6700..=6799),
+            Self::Mastercard => matches!(start, 2221..=2720 | 5100..=5599) && length == 16,
+            Self::UnionPay => matches!(start, 6200..=6299) && (16..=19).contains(&length),
+            Self::Visa => matches!(start, 4000..=4999) && matches!(length, 13 | 16 | 19),
+        }
+    }
+}
+
+/// Checks that a text is the number of a payment card: `not-a-card-number`. 12 to 19 digits whose last one is the
+/// check digit of the others, with at most one space or hyphen between two digits; of any network, unless
+/// [`of`](Self::of) names those taken. It does not tell whether the card exists.
+///
+/// ```
+/// use bails::form::{CardNetwork, CreditCard, Validator};
+///
+/// assert!(CreditCard::new().validate("4111 1111 1111 1111").is_ok());
+/// assert!(CreditCard::of([CardNetwork::Mastercard]).validate("4111 1111 1111 1111").is_err());
+/// ```
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CreditCard {
+    networks: Option<Vec<CardNetwork>>,
+}
+
+impl CreditCard {
+    /// A card of any network.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// A card of one of `networks`.
+    pub fn of(networks: impl IntoIterator<Item = CardNetwork>) -> Self {
+        Self {
+            networks: Some(networks.into_iter().collect()),
+        }
+    }
+
+    /// The digits of `value`, when nothing else is there but a space or a hyphen between two of them.
+    fn digits(value: &str) -> Option<Vec<u8>> {
+        // 19 digits with a separator between every two.
+        if value.len() > 37 {
+            return None;
+        }
+        let mut digits = Vec::with_capacity(19);
+        let mut after_digit = false;
+        for byte in value.bytes() {
+            match byte {
+                b'0'..=b'9' => digits.push(byte - b'0'),
+                b' ' | b'-' if after_digit => {}
+                _ => return None,
+            }
+            after_digit = byte.is_ascii_digit();
+        }
+        (after_digit && (12..=19).contains(&digits.len())).then_some(digits)
+    }
+
+    /// Whether the last digit checks the others, by the Luhn algorithm.
+    fn checks_out(digits: &[u8]) -> bool {
+        let sum: u32 = digits
+            .iter()
+            .rev()
+            .enumerate()
+            .map(|(place, digit)| match (place % 2, u32::from(*digit)) {
+                (0, digit) => digit,
+                (_, digit) if digit > 4 => digit * 2 - 9,
+                (_, digit) => digit * 2,
+            })
+            .sum();
+        sum.is_multiple_of(10)
+    }
+
+    fn is_card(&self, value: &str) -> bool {
+        Self::digits(value).is_some_and(|digits| {
+            Self::checks_out(&digits)
+                && self
+                    .networks
+                    .as_ref()
+                    .is_none_or(|networks| networks.iter().any(|network| network.issues(&digits)))
+        })
+    }
+}
+
+impl Validator<str> for CreditCard {
+    fn validate(&self, value: &str) -> Result<(), ValidationError> {
+        if self.is_card(value) {
+            Ok(())
+        } else {
+            Err(ValidationError::new("not-a-card-number"))
+        }
+    }
+}
+
+impl Validator<String> for CreditCard {
+    fn validate(&self, value: &String) -> Result<(), ValidationError> {
+        Validator::<str>::validate(self, value)
+    }
+}
+
+/// An empty optional text is not checked.
+impl Validator<Option<String>> for CreditCard {
+    fn validate(&self, value: &Option<String>) -> Result<(), ValidationError> {
+        value
+            .as_deref()
+            .map_or(Ok(()), |value| Validator::<str>::validate(self, value))
+    }
+}
+
 /// A form's validator of two places that must hold the same value, a password or an email typed twice. Its
 /// error is about the second field: `not-equal`, with the first one's label as `$other`, when [`other`](Self::other) or
 /// [`other_text`](Self::other_text) names it, else `not-the-same`, which does not name it.
@@ -1039,6 +1181,49 @@ mod tests {
         }
         assert!(Email.validate(&format!("{}@b.co", "a".repeat(65))).is_err());
         assert_eq!(Email.validate(&None::<String>), Ok(()));
+    }
+
+    #[test]
+    fn card_numbers_need_their_length_their_check_digit_and_their_network() {
+        use CardNetwork::{
+            AmericanExpress, DinersClub, Discover, Jcb, Maestro, Mastercard, UnionPay, Visa as VisaCard,
+        };
+        for (network, number) in [
+            (VisaCard, "4111 1111 1111 1111"),
+            (VisaCard, "4222222222222"),
+            (Mastercard, "5555-5555-5555-4444"),
+            (Mastercard, "2223003122003222"),
+            (AmericanExpress, "3782 822463 10005"),
+            (DinersClub, "30569309025904"),
+            (Discover, "6011111111111117"),
+            (Jcb, "3530111333300000"),
+            (Maestro, "6759649826438453"),
+            (UnionPay, "6200000000000005"),
+        ] {
+            assert_eq!(CreditCard::new().validate(number), Ok(()), "{number}");
+            assert_eq!(CreditCard::of([network]).validate(number), Ok(()), "{number}");
+            let other = if network == VisaCard { Mastercard } else { VisaCard };
+            assert!(CreditCard::of([other]).validate(number).is_err(), "{number}");
+        }
+        for number in [
+            "",
+            "4111 1111 1111 1112",
+            "4111  1111 1111 1111",
+            " 4111111111111111",
+            "4111111111111111-",
+            "4111.1111.1111.1111",
+            "٤111111111111111",
+            "0000 0000 000",
+            "00000000000000000000",
+        ] {
+            assert_eq!(
+                CreditCard::new().validate(number),
+                Err(ValidationError::new("not-a-card-number")),
+                "{number}"
+            );
+        }
+        assert!(CreditCard::of([]).validate("4111111111111111").is_err());
+        assert_eq!(CreditCard::new().validate(&None::<String>), Ok(()));
     }
 
     #[test]

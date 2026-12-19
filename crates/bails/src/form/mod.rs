@@ -237,6 +237,7 @@
 //! | `no-match` | `$pattern` | Name is not in the expected form. |
 //! | `not-an-email` | | Name must be an email address, such as `name@example.com`. |
 //! | `not-a-url` | `$schemes` | Name must be a web address, such as `https://example.com`. |
+//! | `not-a-card-number` | | Name must be a valid card number. |
 //! | `not-equal` | `$other` | Repeat must be the same as Email. |
 //! | `not-the-same` | | Repeat must match the field it repeats. |
 //! | `file-too-large` | `$file`, `$size` | Photo takes files of at most 2 MB: beach.png is larger. |
@@ -332,8 +333,8 @@ pub(crate) use validate::Later;
 #[cfg(feature = "regex")]
 pub use validate::Pattern;
 pub use validate::{
-    Awaiting, Checked, Checks, Count, Email, Equal, EqualValue, FormTextsExt, Length, Range, Unchecked, Url,
-    ValidationError, Validator, form_text_languages, validate_within,
+    Awaiting, CardNetwork, Checked, Checks, Count, CreditCard, Email, Equal, EqualValue, FormTextsExt, Length, Range,
+    Unchecked, Url, ValidationError, Validator, form_text_languages, validate_within,
 };
 
 pub(crate) use file_fields::GRANT_SEPARATOR;
