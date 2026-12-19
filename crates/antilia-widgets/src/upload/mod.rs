@@ -125,7 +125,7 @@ use serde::{Deserialize, Serialize};
 
 pub use field::{GRANT_SUFFIX, UploadField, pause_uploads, resume_uploads};
 pub use picker::{CHOSEN_EVENT, ChosenFile, Design, FILES_FIELD, FilePicker, MOST_CHOSEN};
-pub use progress::UploadProgressBar;
+pub use progress::{UploadProgressBar, fail_upload};
 pub use resource::{ReceivedFile, UPLOADED_EVENT, UploadToResourceField, cancel_upload, start_upload};
 pub use store::{DiskStore, UploadId, UploadRecord, UploadStore};
 pub use types::FileType;

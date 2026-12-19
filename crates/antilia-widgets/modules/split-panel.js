@@ -36,6 +36,8 @@ panel.setAttribute('data-antilia-position',sent===''&&initial?written(initial):s
 window.Bails?.fire(panel,'split',{position:sent,collapsed:pane});}
 function move(panel,size){apply(panel,clamp(panel,size),collapsed(panel));}
 function toggle(panel,pane){const now=collapsed(panel);apply(panel,position(panel),now!==null&&now!==pane?null:pane);send(panel);}
+function collapseCall(sent){const panel=typeof sent?.id==='string'?document.getElementById(sent.id):null;const pane=sent?.pane;if(!panel?.matches(PANEL)||!collapsible(panel)||(pane!=='first'&&pane!=='second'&&pane!==null)){return;}
+panel.setAttribute('data-antilia-collapsed',pane??'');apply(panel,position(panel),pane);}
 function pointerdown(event){const panel=panelOf(event.target);if(!panel||event.button!==0||!(event.target instanceof Element)||event.target.closest('.antilia-split-collapse')){return;}
 if(!resizable(panel)){return;}
 event.preventDefault();drag={panel,pointer:event.pointerId};panel.classList.add('antilia-split-dragging');if(collapsed(panel)){apply(panel,position(panel),null);}}
@@ -55,5 +57,5 @@ const initial=length(panel.getAttribute('data-antilia-initial'));if(initial){eve
 function scan(root){const panels=Array.from(root.querySelectorAll(PANEL));if(root instanceof HTMLElement&&root.matches(PANEL)){panels.unshift(root);}
 for(const panel of panels){if(drag?.panel===panel){continue;}
 panel.removeAttribute('data-antilia-shown');panel.removeAttribute('data-antilia-collapsed-shown');stack(panel);apply(panel,position(panel),collapsed(panel));if(observer&&!watched.has(panel)&&panel.hasAttribute('data-antilia-stack-below')){watched.add(panel);observer.observe(panel);}}}
-function start(){document.addEventListener('pointerdown',pointerdown);document.addEventListener('pointermove',pointermove);document.addEventListener('pointerup',pointerup);document.addEventListener('pointercancel',pointerup);document.addEventListener('keydown',keydown);document.addEventListener('click',click);document.addEventListener('dblclick',dblclick);const bails=window.Bails;bails?.onNodeAdded((element)=>scan(element));bails?.Event?.subscribe(bails.Event.Topic?.AJAX_CALL_DONE??'/ajax/call/done',()=>scan(document));scan(document);}
+function start(){document.addEventListener('pointerdown',pointerdown);document.addEventListener('pointermove',pointermove);document.addEventListener('pointerup',pointerup);document.addEventListener('pointercancel',pointerup);document.addEventListener('keydown',keydown);document.addEventListener('click',click);document.addEventListener('dblclick',dblclick);const bails=window.Bails;bails?.register('antilia.split.collapse',collapseCall);bails?.onNodeAdded((element)=>scan(element));bails?.Event?.subscribe(bails.Event.Topic?.AJAX_CALL_DONE??'/ajax/call/done',()=>scan(document));scan(document);}
 if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',start,{once:true});}else{start();}

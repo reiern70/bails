@@ -1,7 +1,9 @@
 //! The bar of an upload (#407), Advanced Widgets' `UploadProgressBar`: the bytes sent, how fast and how long it still
 //! takes, then that the upload ended, or why it failed.
 
-use bails::{Component, Error, ErrorKind, Head, HtmlWriter, Markup, RenderContext, Result};
+use bails::{
+    Component, ComponentPath, Error, ErrorKind, EventContext, Head, HtmlWriter, Markup, RenderContext, Result,
+};
 
 use super::picker::write_texts;
 use crate::look::{Look, Part};
@@ -44,6 +46,21 @@ impl UploadProgressBar {
             source: Some(id.into()),
         }
     }
+}
+
+/// The most characters of a failure's message a bar is sent.
+const MOST_MESSAGE: usize = 500;
+
+/// Shows in the [`UploadProgressBar`] at `path` that the upload failed, as when the server refused the files of a form,
+/// whose Ajax call ended well all the same: in the form's `on_error`, say. It shows `message` as text, its first 500
+/// characters, or the bar's own text when it is empty.
+pub fn fail_upload(cx: &mut EventContext<'_>, path: &str, message: &str) {
+    let message: String = message.chars().take(MOST_MESSAGE).collect();
+    let id = format!("{}{path}", ComponentPath::MARKUP_ID_PREFIX);
+    cx.call(
+        "antilia.upload.fail",
+        vec![serde_json::json!({ "id": id, "message": message })],
+    );
 }
 
 impl<S> Component<S> for UploadProgressBar {
