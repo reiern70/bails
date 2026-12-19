@@ -3323,7 +3323,7 @@ async fn the_rich_text_editor_formats_the_article_and_the_server_keeps_cleans_an
     .await;
     tab.wait_for(&format!(
         "!{ARTICLE_TOOLS}.includes('bold') && {ARTICLE_TOOLS}.includes('italic') && \
-         byPath('cases:article_case:toolbar_rust:rust')?.textContent.includes('vec![Heading],\\n        vec![Italic,')"
+         byPath('cases:article_case:toolbar_rust:rust')?.textContent.includes('vec![Heading],\\n        vec![Italic],')"
     ))
     .await;
 
