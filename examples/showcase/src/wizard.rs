@@ -7,10 +7,10 @@ use antilia_widgets::wizard::{ButtonsPosition, OwnButton, TrailPosition, WizardB
 use antilia_widgets::{
     ButtonExt, ButtonOptions, ButtonVariant, Dialog, DialogSize, DialogState, Dropdown, Wizard, font_awesome,
 };
-use bails::form::ChoiceRenderer;
+use bails::form::{ChoiceRenderer, Level};
 use bails::{
-    Answer, Args, Component, ComponentExt, Error, ErrorKind, EventContext, Form, Label, Link, Markup, Page,
-    PageContext, RadioChoice, RenderContext, ResourceContext, Result, TextArea, TextField, template,
+    Answer, Args, Component, ComponentExt, ComponentPath, Error, ErrorKind, EventContext, Form, Label, Link, Markup,
+    Page, PageContext, RadioChoice, RenderContext, ResourceContext, Result, TextArea, TextField, template,
 };
 use http::HeaderValue;
 use http::header::X_CONTENT_TYPE_OPTIONS;
@@ -457,7 +457,7 @@ fn route(place: Place) -> impl Component<WizardDemo> {
 /// Tells the key or the card at `place` was cancelled, and starts it again; in a dialog, closes it.
 fn cancelled(state: &mut WizardDemo, cx: &mut EventContext<'_>, place: Place, card: bool) {
     let said = cx.text(if card { "card-cancelled" } else { "key-cancelled" });
-    cx.info(said.unwrap_or_default());
+    cx.message_for(ComponentPath::root(), Level::Info, said.unwrap_or_default());
     if card {
         start_card_again(state, cx, place);
     } else {
@@ -470,7 +470,7 @@ fn identified(state: &mut WizardDemo, cx: &mut EventContext<'_>, place: Place) {
     if let Some(taxon) = state.key(place).walk().2 {
         let name = cx.text(taxon).unwrap_or_else(|_| taxon.to_owned());
         let said = cx.text_with("identified", &Args::new().with("taxon", name));
-        cx.success(said.unwrap_or_default());
+        cx.message_for(ComponentPath::root(), Level::Success, said.unwrap_or_default());
     }
     *state.key_mut(place) = Key::default();
     done(state, cx, place, false);
@@ -479,7 +479,7 @@ fn identified(state: &mut WizardDemo, cx: &mut EventContext<'_>, place: Place) {
 fn ready(state: &mut WizardDemo, cx: &mut EventContext<'_>, place: Place) {
     let file = state.card(place).file().to_owned();
     let said = cx.text_with("ready", &Args::new().with("file", file));
-    cx.success(said.unwrap_or_default());
+    cx.message_for(ComponentPath::root(), Level::Success, said.unwrap_or_default());
     start_card_again(state, cx, place);
     done(state, cx, place, true);
 }
