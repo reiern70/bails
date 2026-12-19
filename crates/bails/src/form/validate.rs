@@ -957,7 +957,8 @@ mod tests {
                         "file-wrong-type" => args.with("file", "a.png"),
                         _ => args,
                     };
-                    assert!(text(&texts, language, key, &args).contains("X1"), "{language}: {key}");
+                    let text = text(&texts, language, key, &args);
+                    assert!(text.contains("X1") || key == "already-sent", "{language}: {key}");
                 }
             }
         }
@@ -1039,7 +1040,9 @@ mod tests {
             .with("column", "8");
         for key in keys("en") {
             let text = default_message(key, &args).unwrap().unwrap();
-            assert!(text.starts_with("Name "), "{key}: {text}");
+            // The one message of a form, which names no field.
+            let start = if key == "already-sent" { "This form " } else { "Name " };
+            assert!(text.starts_with(start), "{key}: {text}");
         }
         assert_eq!(default_message("unknown", &args).unwrap(), None);
     }

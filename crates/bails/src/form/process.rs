@@ -5,7 +5,7 @@ use std::future::ready;
 
 use super::panel::{AroundParts, KeptParts, Reading};
 use super::validate::Named;
-use super::{Field, FormHandler, FormPart, Level, Message, ValidationError, default_message};
+use super::{Field, FormHandler, FormPart, Level, Message, SentTwice, ValidationError, default_message};
 use crate::component::{below, shown};
 use crate::given::{Gifts, Given, SharedGifts, givers};
 use crate::state::encoded_len;
@@ -256,6 +256,25 @@ async fn process<S: Send + Sync>(
             && matches!(part.kind, Kind::Button { .. })
             && sent.get(&part.name).is_some()
     });
+
+    if purpose == Purpose::Submit && event.is_sent_twice() && handler.sent_twice() == SentTwice::Refused {
+        // The errors the first submit left stay, with the input it refused.
+        let input = cx.keep_errors(&base);
+        if input.is_none() {
+            let refusal = Refusal {
+                path: base.clone(),
+                scope: form_scope.clone(),
+                error: ValidationError::new("already-sent"),
+                input: None,
+                labels: Vec::new(),
+            };
+            let text = message(cx, &refusal)?;
+            cx.message_for(refusal.path, Level::Error, text);
+        }
+        cx.reject(input.unwrap_or_default());
+        handler.refuse(state, cx);
+        return Ok(());
+    }
 
     if let Some(button) = button.filter(|button| button.kind == Kind::Button { validates: false }) {
         return press(form, markup, button, &base, state, cx);

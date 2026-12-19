@@ -242,6 +242,16 @@ impl RenderKey {
         let salt = mix((u64::from(self.version) << 32) | u64::from(n));
         render_id(self.minted(), mix(self.render ^ salt))
     }
+
+    /// The render that a submit of a form sent twice spends, of the `version` this one's event made (#1043): fixed, so
+    /// each later submit of one render finds the one before it.
+    pub(crate) fn next(&self, version: u32) -> Self {
+        Self {
+            version,
+            render: render_id(self.minted(), mix(!self.render)),
+            ..self.clone()
+        }
+    }
 }
 
 /// How many [slots](RenderKey::slot) a store that keeps one spent render for each id tries for a render (#390).

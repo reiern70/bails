@@ -2,6 +2,7 @@
 ### `Texts::builder().form_texts(&["en"])`; they are Bails' default messages too. { $label } is the field's label, and the bounds, { $min } and
 ### { $max }, are numbers of characters in the lengths' messages.
 
+already-sent = This form was already sent. Check it before you send it again.
 required = { $label } is required.
 not-a-number = { $label } must be a number.
 not-an-integer = { $label } must be a whole number.
