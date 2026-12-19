@@ -1748,6 +1748,55 @@ async fn the_bean_grids_floating_panel_shows_over_the_page_or_the_table_takes_th
     assert!(browser.take_violations().is_empty());
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn escape_leaves_the_bean_grids_floating_form_open_over_changes_and_over_errors() {
+    let (_server, browser, tab) = page("/bean-dynamic-data-table").await;
+    let open = floating("users:edit");
+    tab.run(
+        "window.closes = 0; document.addEventListener('click', (event) => { \
+         if (event.target.closest('a.antilia-floating-panel-close')) { window.closes += 1; } }, true)",
+    )
+    .await;
+
+    // A user's form not touched closes.
+    tab.click("a[data-dt-action='antilia-crud-edit']:not(.ant-data-table-icon-action)")
+        .await;
+    tab.wait_for(&open).await;
+    tab.wait_for("document.activeElement === byPath('users:edit:form:fields:first_name')")
+        .await;
+    tab.press("Escape").await;
+    tab.wait_for(&format!("!({open})")).await;
+    assert_eq!(tab.eval::<u32>("window.closes").await, 1);
+
+    // Changed, it stays, with what was typed.
+    tab.click("[data-dt-action='antilia-crud-new']").await;
+    tab.wait_for(&open).await;
+    tab.type_into(&by_path("users:edit:form:fields:first_name"), "Ada")
+        .await;
+    tab.press("Escape").await;
+    assert_eq!(tab.eval::<u32>("window.closes").await, 1);
+
+    // Refused, its fields are written with what was typed, and it stays.
+    tab.run("byPath('users:edit:form').noValidate = true").await;
+    tab.click(&by_path("users:edit:form:save")).await;
+    tab.wait_for("byPath('users:edit:form')?.dataset.modified === 'true'")
+        .await;
+    assert_eq!(
+        tab.eval::<String>("byPath('users:edit:form:fields:first_name').defaultValue")
+            .await,
+        "Ada"
+    );
+    tab.press("Escape").await;
+    assert_eq!(tab.eval::<u32>("window.closes").await, 1);
+
+    // The close link closes it all the same.
+    tab.click("[bails\\:path='users:edit'] a.antilia-floating-panel-close")
+        .await;
+    tab.wait_for(&format!("!({open})")).await;
+    assert!(browser.take_violations().is_empty());
+}
+
 /// The grids that should look and behave alike (#543), by name, page and markup id of their table: the JSON grid, whose
 /// rows the page fills from JSON, and the bean grid, whose rows the server renders.
 const TWIN_GRIDS: [(&str, &str, &str); 2] = [
@@ -3658,13 +3707,29 @@ async fn html_pasted_tells_what_it_lost_and_reports_no_violation_of_the_policy()
     .await;
     tab.wait_for(
         "[...document.querySelectorAll('.antilia-notification-body')].some((body) => body.textContent === 'The \
-         editor left out of the paste: <iframe>, onclick, onmouseover, style.')",
+         editor left out of the paste: <iframe>, onclick, onmouseover.')",
     )
     .await;
     // the next change of the text takes the line away
     tab.type_text("!").await;
     tab.wait_for(&format!(
         "{PASTED}.querySelector('.antilia-rich-text-notice').textContent === ''"
+    ))
+    .await;
+    // the styles of Google Docs come as marks, its bold wrapper goes, and neither is told as a loss
+    tab.run(&paste(
+        "<b style=\"font-weight:normal\" id=\"docs-internal-guid-1\"><p>\
+         <span style=\"font-weight:400\">light </span><span style=\"font-weight:700\">heavy</span>\
+         <span style=\"font-style:italic\">slanted</span><span style=\"text-decoration:underline\">lined</span>\
+         <span style=\"text-decoration:line-through\">struck</span></p>\
+         <p style=\"text-align:center\"><mark>marked</mark></p><p>end</p></b>",
+    ))
+    .await;
+    tab.wait_for(&format!(
+        "((text) => text.includes('<strong>heavy</strong><em>slanted</em><u>lined</u><s>struck</s>') && \
+         text.includes('<p class=\"antilia-text-center\"><mark class=\"antilia-background-yellow\">marked</mark></p>') && \
+         !/<strong>[^<]*light/.test(text))({PASTED}.querySelector('.antilia-rich-text-content').innerHTML) && \
+         {PASTED}.querySelector('.antilia-rich-text-notice').textContent === ''"
     ))
     .await;
     let violations = browser.take_violations();

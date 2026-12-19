@@ -1392,6 +1392,11 @@ async fn a_floating_panel_edits_and_deletes_in_place_of_the_dialogs() {
     assert!(!open(&tester, "products:edit"));
 
     tester.click("products:toolbar:new").await;
+    let modified = |tester: &Tester| {
+        let form = tester.element("products:edit:form").expect("the form");
+        form.attribute("data-modified").map(str::to_owned)
+    };
+    assert_eq!(modified(&tester), None);
     tester
         .form("products:edit:form")
         .fill("fields:name", "Garden hose")
@@ -1399,6 +1404,7 @@ async fn a_floating_panel_edits_and_deletes_in_place_of_the_dialogs() {
         .submit_with("save")
         .await;
     assert!(open(&tester, "products:edit"), "refused input keeps it open");
+    assert_eq!(modified(&tester).as_deref(), Some("true"), "Escape keeps it open too");
     tester.fire("products:edit", "close").await;
     assert!(!open(&tester, "products:edit"));
 }

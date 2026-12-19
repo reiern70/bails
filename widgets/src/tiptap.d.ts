@@ -176,6 +176,9 @@ declare module 'tiptap' {
 	const TiptapNode: { create(config: Config): Configurable };
 	function mergeAttributes(...attributes: Attributes[]): Attributes;
 
+	/** ProseMirror's parser of a schema. */
+	const SchemaParser: { fromSchema(schema: unknown): { parseSlice(dom: ParentNode, how: unknown): unknown } };
+
 	const TextSelection: { between(anchor: unknown, head: unknown): unknown };
 
 	/** A widget of ProseMirror's, drawn at a position of the text without being of it. */

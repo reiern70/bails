@@ -151,6 +151,7 @@ pub mod ajax;
 pub mod announce;
 pub mod app;
 pub mod asset;
+pub mod behavior;
 pub mod body;
 mod border;
 pub mod client_info;
@@ -185,6 +186,7 @@ pub mod model;
 pub mod multipart;
 mod origin;
 pub mod page;
+mod page_answer;
 pub mod path;
 pub mod push;
 pub mod request_body;
@@ -212,6 +214,7 @@ pub use app::{
     App, AppBuilder, DefaultErrorPages, DuplicateTabs, ErrorPage, ErrorPages, ExpiredPages, PageHost, SessionEndGuard,
 };
 pub use bails_macros::{asset, lens, template};
+pub use behavior::Behavior;
 pub use body::Body;
 pub use border::Border;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]

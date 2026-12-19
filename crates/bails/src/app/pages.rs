@@ -2039,7 +2039,10 @@ async fn render<P: DataPage>(
     );
     route.rendered(html.len());
     keep::<P>(app, key, loaded, root);
-    Ok(html_response(StatusCode::OK, html))
+    let mut response = html_response(StatusCode::OK, html);
+    let for_error = super::ShownError::of(&exchange.parts).is_some();
+    exchange.session.page_answer().give(&mut response, for_error);
+    Ok(response)
 }
 
 /// The page's push `mark`, signed for its session and instance, when what `urls` rendered subscribes the page to

@@ -30,6 +30,7 @@ out-of-range = « { $label } » doit être entre { $min } et { $max }.
 no-match = « { $label } » n’a pas la forme attendue.
 not-an-email = « { $label } » doit être une adresse e-mail, comme name@example.com.
 not-a-url = « { $label } » doit être une adresse web, comme https://example.com.
+not-a-card-number = « { $label } » doit être un numéro de carte valide.
 not-equal = « { $label } » doit être identique à « { $other } ».
 not-the-same = « { $label } » doit être identique au champ qu’il répète.
 input-not-kept = Le formulaire contenait trop de données pour conserver « { $label } » : saisissez ce champ à nouveau.
