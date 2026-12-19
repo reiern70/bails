@@ -646,6 +646,9 @@ async fn columns_that_share_the_width_keep_their_minimum_widths_and_their_shares
         .await;
     tab.wait_for(&held).await;
     tab.wait_for("document.documentElement.scrollWidth > 500").await;
+    // Their cells wrap, unlike those of columns laid out by their content (#1074).
+    tab.wait_for("getComputedStyle(document.querySelector('#bails-people td.name')).whiteSpace === 'normal'")
+        .await;
 
     // The table the server draws again, its shares in percent, keeps them.
     tab.click("#bails-people th.name a.ant-data-table-sort").await;
