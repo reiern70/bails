@@ -4020,8 +4020,10 @@ async fn the_json_list_loads_cards_as_it_scrolls_moves_between_them_and_repaints
         .await,
         "the cards are added in their place"
     );
+    // The progress pushed meanwhile repaints cards one by one, each an element that holds no card.
     assert_eq!(
-        tab.eval::<Vec<String>>("window.added").await,
+        tab.eval::<Vec<String>>("window.added.filter((added) => !added.endsWith(' 0'))")
+            .await,
         ["bails-users:entries 24"],
         "the new cards alone"
     );
