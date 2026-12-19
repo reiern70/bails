@@ -3707,13 +3707,29 @@ async fn html_pasted_tells_what_it_lost_and_reports_no_violation_of_the_policy()
     .await;
     tab.wait_for(
         "[...document.querySelectorAll('.antilia-notification-body')].some((body) => body.textContent === 'The \
-         editor left out of the paste: <iframe>, onclick, onmouseover, style.')",
+         editor left out of the paste: <iframe>, onclick, onmouseover.')",
     )
     .await;
     // the next change of the text takes the line away
     tab.type_text("!").await;
     tab.wait_for(&format!(
         "{PASTED}.querySelector('.antilia-rich-text-notice').textContent === ''"
+    ))
+    .await;
+    // the styles of Google Docs come as marks, its bold wrapper goes, and neither is told as a loss
+    tab.run(&paste(
+        "<b style=\"font-weight:normal\" id=\"docs-internal-guid-1\"><p>\
+         <span style=\"font-weight:400\">light </span><span style=\"font-weight:700\">heavy</span>\
+         <span style=\"font-style:italic\">slanted</span><span style=\"text-decoration:underline\">lined</span>\
+         <span style=\"text-decoration:line-through\">struck</span></p>\
+         <p style=\"text-align:center\"><mark>marked</mark></p><p>end</p></b>",
+    ))
+    .await;
+    tab.wait_for(&format!(
+        "((text) => text.includes('<strong>heavy</strong><em>slanted</em><u>lined</u><s>struck</s>') && \
+         text.includes('<p class=\"antilia-text-center\"><mark class=\"antilia-background-yellow\">marked</mark></p>') && \
+         !/<strong>[^<]*light/.test(text))({PASTED}.querySelector('.antilia-rich-text-content').innerHTML) && \
+         {PASTED}.querySelector('.antilia-rich-text-notice').textContent === ''"
     ))
     .await;
     let violations = browser.take_violations();
