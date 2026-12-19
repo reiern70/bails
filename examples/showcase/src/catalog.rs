@@ -261,7 +261,7 @@ impl Demo {
             "progress-bar" => 2,
             "notifications" => 3,
             "popovers" => 3,
-            "modal-dialog" => 3,
+            "modal-dialog" => 8,
             "double-submit" => 3,
             "scrollbar" => 2,
             "resizable" => 2,
@@ -300,11 +300,8 @@ impl Demo {
 
     /// The numbers of the explanation's paragraphs that are the items of its list, as Advanced Widgets' demo has them.
     pub fn explanation_items(&self) -> RangeInclusive<usize> {
-        #[expect(
-            clippy::match_single_binding,
-            reason = "an arm for each demo whose explanation has a list"
-        )]
         match self.id {
+            "modal-dialog" => 2..=7,
             _ => RangeInclusive::new(1, 0),
         }
     }

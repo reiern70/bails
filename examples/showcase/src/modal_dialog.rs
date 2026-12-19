@@ -1,10 +1,13 @@
 //! The modal dialog, `/modal-dialog`.
 
-use antilia_widgets::{Dialog, DialogSize, DialogState, Dropdown};
+use antilia_widgets::{
+    Button as WidgetButton, ButtonOptions, ButtonSize, ButtonVariant, Dialog, DialogSize, DialogState, Dropdown, Icon,
+    font_awesome,
+};
 use bails::form::{LabelPosition, Level, Pattern, ValidationError};
 use bails::{
     Args, Button, CheckBox, Component, ComponentExt, ComponentPath, Container, EventContext, FeedbackPanel, Form,
-    Label, Link, ListView, Page, PageContext, RadioChoice, Result, Text, TextField, template,
+    Label, ListView, Page, PageContext, RadioChoice, Result, Text, TextField, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -191,13 +194,16 @@ impl Page for ModalDialogPage {
             std::mem::take(&mut layout.layout.notifications).feedback_without("member_dialog");
         Box::new(ModalDialogView {
             layout,
-            add: Link::new(|staff: &mut Staff, cx| {
-                staff.draft = Member {
-                    role: ROLES[0].to_owned(),
-                    ..Member::default()
-                };
-                staff.member_dialog.open(cx, "member_dialog");
-            }),
+            add: button("team-add", font_awesome::USER_PLUS, ButtonVariant::Primary).on(
+                "click",
+                |staff: &mut Staff, cx| {
+                    staff.draft = Member {
+                        role: ROLES[0].to_owned(),
+                        ..Member::default()
+                    };
+                    staff.member_dialog.open(cx, "member_dialog");
+                },
+            ),
             team: Container::new(modal_dialog_view::Team {
                 members: ListView::new(
                     |staff: &Staff| staff.members.iter().map(|member| member.id).collect::<Vec<_>>(),
@@ -207,27 +213,29 @@ impl Page for ModalDialogPage {
                             staff.member(id).map(|member| member.email.clone()).unwrap_or_default()
                         }),
                         role: Label::new(move |staff: &Staff| staff.role_of(id)),
-                        edit: Link::new(move |staff: &mut Staff, cx| match staff.member(id) {
-                            Some(member) => {
-                                staff.draft = member.clone();
-                                staff.member_dialog.open(cx, "member_dialog");
-                            }
-                            None => staff.gone(cx),
-                        })
-                        .set_attribute("aria-label", move |staff: &Staff| {
-                            format!("{} {}", text("team-edit"), staff.name_of(id))
-                        }),
-                        delete: Link::new(move |staff: &mut Staff, cx| {
-                            if staff.member(id).is_some() {
-                                staff.deleting = id;
-                                staff.delete_dialog.open(cx, "delete_dialog");
-                            } else {
-                                staff.gone(cx);
-                            }
-                        })
-                        .set_attribute("aria-label", move |staff: &Staff| {
-                            format!("{} {}", text("team-delete"), staff.name_of(id))
-                        }),
+                        edit: button("team-edit", font_awesome::PEN, ButtonVariant::Secondary)
+                            .on("click", move |staff: &mut Staff, cx| match staff.member(id) {
+                                Some(member) => {
+                                    staff.draft = member.clone();
+                                    staff.member_dialog.open(cx, "member_dialog");
+                                }
+                                None => staff.gone(cx),
+                            })
+                            .set_attribute("aria-label", move |staff: &Staff| {
+                                format!("{} {}", text("team-edit"), staff.name_of(id))
+                            }),
+                        delete: button("team-delete", font_awesome::TRASH_CAN, ButtonVariant::Secondary)
+                            .on("click", move |staff: &mut Staff, cx| {
+                                if staff.member(id).is_some() {
+                                    staff.deleting = id;
+                                    staff.delete_dialog.open(cx, "delete_dialog");
+                                } else {
+                                    staff.gone(cx);
+                                }
+                            })
+                            .set_attribute("aria-label", move |staff: &Staff| {
+                                format!("{} {}", text("team-delete"), staff.name_of(id))
+                            }),
                     },
                 ),
                 empty: Container::empty().visible_when(|staff: &Staff| staff.members.is_empty()),
@@ -258,13 +266,19 @@ impl Page for ModalDialogPage {
                         cx.add("options:width");
                         cx.add("notifications");
                     })
-                    .set_attribute("placeholder", |_: &Staff| text("options-width")),
-                summary: Label::new(summary).with_markup_id(),
-                open: Link::new(|staff: &mut Staff, cx| staff.dialog_1.open(cx, "dialog_1")),
+                    .set_attribute("placeholder", |_: &Staff| "40em".to_owned()),
+                open: WidgetButton::new(|_: &Staff| {
+                    ButtonOptions::new(text("options-open"))
+                        .icon(font_awesome::WINDOW_RESTORE)
+                        .variant(ButtonVariant::Primary)
+                })
+                .on("click", |staff: &mut Staff, cx| staff.dialog_1.open(cx, "dialog_1")),
             }),
             member_dialog: Dialog::new(bails::lens!(Staff => member_dialog))
                 .size(DialogSize::Medium)
                 .close_on_click(true)
+                .confirm_discard()
+                .discard_message(|_: &Staff| text("team-discard"))
                 .labelled_by("member-dialog-title")
                 .with_children(modal_dialog_view::MemberDialog {
                     member_title: Label::new(|staff: &Staff| {
@@ -295,6 +309,7 @@ impl Page for ModalDialogPage {
                             |role: &String| text(&format!("role-{role}")),
                         ))
                         .required(),
+                        cancel: button("team-cancel", font_awesome::XMARK, ButtonVariant::Secondary),
                         save: Button::new(|staff: &mut Staff, cx| staff.save(cx)),
                         feedback: FeedbackPanel::within_parent(),
                     })
@@ -310,32 +325,50 @@ impl Page for ModalDialogPage {
                             &Args::new().with("name", staff.name_of(staff.deleting)),
                         )
                     }),
-                    confirm: Link::new(|staff: &mut Staff, cx| staff.delete(cx)),
+                    cancel: button("team-cancel", font_awesome::XMARK, ButtonVariant::Secondary),
+                    confirm: button("team-delete", font_awesome::TRASH_CAN, ButtonVariant::Danger)
+                        .on("click", |staff: &mut Staff, cx| staff.delete(cx)),
                 }),
             dialog_1: chosen(Dialog::new(bails::lens!(Staff => dialog_1)), options, 1).with_children(
                 modal_dialog_view::Dialog1 {
                     title: title(1),
                     cross: cross(),
                     text: Label::new(|_: &Staff| Text::new("dialog-text")),
-                    nested: Link::new(|staff: &mut Staff, cx| staff.dialog_2.open(cx, "dialog_1:dialog_2")),
-                    ok: Link::new(|staff: &mut Staff, cx| staff.dialog_1.close(cx, "dialog_1")),
+                    close: button("dialog-close", font_awesome::XMARK, ButtonVariant::Secondary),
+                    nested: button("dialog-nested", font_awesome::LAYER_GROUP, ButtonVariant::Secondary)
+                        .on("click", |staff: &mut Staff, cx| {
+                            staff.dialog_2.open(cx, "dialog_1:dialog_2")
+                        }),
+                    ok: button("dialog-ok", font_awesome::CHECK, ButtonVariant::Primary)
+                        .on("click", |staff: &mut Staff, cx| staff.dialog_1.close(cx, "dialog_1")),
                     dialog_2: chosen(Dialog::new(bails::lens!(Staff => dialog_2)), options, 2).with_children(
                         modal_dialog_view::dialog_1::Dialog2 {
                             title: title(2),
                             cross: cross(),
                             text: Label::new(|_: &Staff| Text::new("dialog-text")),
-                            nested: Link::new(|staff: &mut Staff, cx| {
-                                staff.dialog_3.open(cx, "dialog_1:dialog_2:dialog_3");
-                            }),
-                            ok: Link::new(|staff: &mut Staff, cx| staff.dialog_2.close(cx, "dialog_1:dialog_2")),
+                            close: button("dialog-close", font_awesome::XMARK, ButtonVariant::Secondary),
+                            nested: button("dialog-nested", font_awesome::LAYER_GROUP, ButtonVariant::Secondary).on(
+                                "click",
+                                |staff: &mut Staff, cx| {
+                                    staff.dialog_3.open(cx, "dialog_1:dialog_2:dialog_3");
+                                },
+                            ),
+                            ok: button("dialog-ok", font_awesome::CHECK, ButtonVariant::Primary)
+                                .on("click", |staff: &mut Staff, cx| {
+                                    staff.dialog_2.close(cx, "dialog_1:dialog_2")
+                                }),
                             dialog_3: chosen(Dialog::new(bails::lens!(Staff => dialog_3)), options, DEEPEST)
                                 .with_children(modal_dialog_view::dialog_1::dialog_2::Dialog3 {
                                     title: title(DEEPEST),
                                     cross: cross(),
                                     text: Label::new(|_: &Staff| Text::new("dialog-deepest")),
-                                    ok: Link::new(|staff: &mut Staff, cx| {
-                                        staff.dialog_3.close(cx, "dialog_1:dialog_2:dialog_3");
-                                    }),
+                                    close: button("dialog-close", font_awesome::XMARK, ButtonVariant::Secondary),
+                                    ok: button("dialog-ok", font_awesome::CHECK, ButtonVariant::Primary).on(
+                                        "click",
+                                        |staff: &mut Staff, cx| {
+                                            staff.dialog_3.close(cx, "dialog_1:dialog_2:dialog_3");
+                                        },
+                                    ),
                                 }),
                         },
                     ),
@@ -345,29 +378,17 @@ impl Page for ModalDialogPage {
     }
 }
 
-fn kept(_staff: &mut Staff, cx: &mut EventContext<'_>) {
-    cx.add("options:summary");
-}
+/// Kept in the options for the next dialog; nothing to draw again.
+fn kept(_staff: &mut Staff, _cx: &mut EventContext<'_>) {}
 
-/// The options the server keeps for the next dialog, as the line under them says.
-fn summary(staff: &Staff) -> String {
-    let options = &staff.options;
-    let mut chosen = vec![text(&format!("options-size-{}", options.size))];
-    if let Some(width) = &options.width {
-        chosen.push(format!("{} {width}", text("options-width")));
-    }
-    for (on, key) in [
-        (options.close_on_escape, "options-close-on-escape"),
-        (options.close_button, "options-close-button"),
-        (options.close_on_click, "options-close-on-click"),
-        (options.draggable, "options-draggable"),
-        (options.foldable, "options-foldable"),
-    ] {
-        if on {
-            chosen.push(text(key));
-        }
-    }
-    text_with("options-summary", &Args::new().with("options", chosen.join(" · ")))
+/// A small button of an icon and the text `key`.
+fn button(key: &'static str, icon: Icon, variant: ButtonVariant) -> impl Component<Staff> {
+    WidgetButton::new(move |_: &Staff| {
+        ButtonOptions::new(text(key))
+            .icon(icon)
+            .variant(variant)
+            .size(ButtonSize::Small)
+    })
 }
 
 fn an_email(email: &str) -> std::result::Result<(), ValidationError> {
