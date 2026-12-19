@@ -16,10 +16,10 @@ use antilia_widgets::{
     ButtonExt, ButtonOptions, ButtonSize, ButtonVariant, Dropdown, DropdownOptions, MarkdownPreview, MultiDropdown,
     Notification, NotifyExt, ResizableSize, Tabs,
 };
-use bails::form::Level;
+use bails::form::{LabelPosition, Level};
 use bails::{
     Args, Button, CheckBox, CheckBoxMultipleChoice, Component, ComponentExt, Container, EventContext, Form, Label,
-    LabelPosition, Page, PageContext, RadioChoice, Result, TextArea, template,
+    Page, PageContext, RadioChoice, Result, TextArea, template,
 };
 use serde::{Deserialize, Serialize};
 
