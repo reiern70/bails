@@ -1,5 +1,6 @@
 //! The details below the table of either users' grid of the user last edited or saved (#605, #633).
 
+use antilia_widgets::crud::Changed;
 use bails::{Component, ComponentExt, Container, Label, template};
 
 use crate::users::{User, UserRecords};
@@ -28,4 +29,13 @@ pub fn details<S: Send + Sync + 'static>(shown: fn(&S) -> Option<u32>) -> impl C
         .visible_when(move |page: &S| read(shown(page)).is_some()),
     }
     .with_markup_id()
+}
+
+/// Follows what a CRUD panel wrote: a user added or saved shows, a user deleted does no more.
+pub fn follow(shown: &mut Option<u32>, changed: &Changed<User>) {
+    match changed {
+        Changed::Added { key, .. } | Changed::Saved { key, .. } => *shown = Some(*key),
+        Changed::Deleted { key } if *shown == Some(*key) => *shown = None,
+        _ => {}
+    }
 }

@@ -132,7 +132,7 @@ where
             name: name.into(),
             label,
         });
-        self.size = DialogSize::Large;
+        self.size = Some(DialogSize::Large);
         self
     }
 }
@@ -210,7 +210,7 @@ where
             })
         };
         let dialog = Dialog::new(open)
-            .size(self.size)
+            .size(self.size.unwrap_or(DialogSize::Large))
             .on_close(close)
             .with_children(pick_view::Pick {
                 title: Label::new(Caption {
