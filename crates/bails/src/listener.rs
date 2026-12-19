@@ -227,6 +227,12 @@ impl<'r> AjaxAnswerContext<'r> {
         self.page.peek_next_page(key)
     }
 
+    /// The text of `message` in the request's language (#361), as
+    /// [`RenderContext::message_text`](crate::RenderContext::message_text) gives it while rendering.
+    pub fn message_text(&self, message: &Message) -> Result<String> {
+        self.page.message_text(message)
+    }
+
     /// What the listener can see of the request: its headers and extensions, its language and its session.
     pub fn page_context(&self) -> PageContext<'r> {
         self.page

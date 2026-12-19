@@ -141,6 +141,7 @@
 //! `lang` follows.
 
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -534,16 +535,51 @@ impl Texts {
                     Some(name) => bundles.templates.get(*name),
                     None => Some(&bundles.application),
                 };
-                if let Some(text) = bundle
-                    .map(|bundle| bundle.format(key, args, locale))
-                    .transpose()?
-                    .flatten()
-                {
+                let Some(bundle) = bundle.filter(|bundle| bundle.keys.contains(key)) else {
+                    continue;
+                };
+                let filled = match args.filter(|args| args.has_texts()) {
+                    Some(args) => Some(self.fill(language, locale, scope, path, key, args)?),
+                    None => None,
+                };
+                if let Some(text) = bundle.format(key, filled.as_ref().or(args), locale)? {
                     return Ok(Some(text));
                 }
             }
         }
         Ok(None)
+    }
+
+    /// `args`, those of the text `outer`, each [`Text`] among them looked up and formatted as `outer` is (#364).
+    fn fill(
+        &self,
+        language: &Language,
+        locale: &Language,
+        scope: &Scope,
+        path: &ComponentPath,
+        outer: &str,
+        args: &Args,
+    ) -> Result<Args> {
+        let _level = Nesting::enter().ok_or_else(|| Error::new(ErrorKind::Internal, TOO_DEEP))?;
+        let mut filled = args.clone();
+        for (name, Arg(value)) in &mut filled.args {
+            if let ArgValue::Nested(text) = value {
+                let found = self
+                    .find(language, locale, scope, path, &text.key, Some(&text.args))
+                    .map_err(|error| {
+                        Error::new(
+                            ErrorKind::Internal,
+                            format!(
+                                "the argument `{name}` of the text `{outer}` is the text `{}`: {}",
+                                text.key,
+                                error.message()
+                            ),
+                        )
+                    })?;
+                *value = ArgValue::Text(found);
+            }
+        }
+        Ok(filled)
     }
 }
 
@@ -1337,11 +1373,19 @@ impl Args {
         self.args.iter().map(|(name, value)| (name.as_ref(), value))
     }
 
+    fn has_texts(&self) -> bool {
+        self.args
+            .iter()
+            .any(|(_, Arg(value))| matches!(value, ArgValue::Nested(_)))
+    }
+
     fn to_fluent(&self) -> FluentArgs<'_> {
         let mut args = FluentArgs::with_capacity(self.args.len());
         for (name, Arg(value)) in &self.args {
             match value {
                 ArgValue::Text(text) => args.set(name.as_ref(), text.as_str()),
+                // `Texts::fill` put the texts in their places.
+                ArgValue::Nested(text) => args.set(name.as_ref(), text.key()),
                 ArgValue::Number(number) => args.set(name.as_ref(), *number),
                 ArgValue::Decimal(text) => args.set(
                     name.as_ref(),
@@ -1368,8 +1412,9 @@ impl Args {
 }
 
 /// The value of an argument: text; a number, an integer or a float, by which a text chooses its plural form (`[one]`,
-/// `[other]`); an exact decimal; or a date, or a date and a time (#244). The text writes a decimal and a date in the
-/// request's locale; a number as it is, or in the locale with `NUMBER`: see [`format`](crate::format).
+/// `[other]`); an exact decimal; a date, or a date and a time (#244); or another [`Text`] (#364). The text writes a
+/// decimal and a date in the request's locale; a number as it is, or in the locale with `NUMBER`: see
+/// [`format`](crate::format).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Arg(pub(crate) ArgValue);
@@ -1382,6 +1427,54 @@ pub(crate) enum ArgValue {
     Decimal(String),
     /// A date, `2026-12-31`, or a date and a time, `2026-12-31T14:30:05`, as ISO 8601 writes them.
     Moment(String),
+    /// A text looked up as the one it is an argument of (#364).
+    Nested(#[serde(with = "nested")] Box<Text>),
+}
+
+/// The most texts one in another, as arguments, below the outermost one.
+const MAX_NESTED: usize = 8;
+
+const TOO_DEEP: &str = "a text has more than 8 levels of texts as arguments";
+
+thread_local! {
+    static NESTED: Cell<usize> = const { Cell::new(0) };
+}
+
+/// A level of texts in texts being read, written or formatted on this thread, until it is dropped.
+struct Nesting;
+
+impl Nesting {
+    /// Goes down a level; `None` below [`MAX_NESTED`].
+    fn enter() -> Option<Self> {
+        let level = NESTED.get();
+        (level < MAX_NESTED).then(|| {
+            NESTED.set(level + 1);
+            Self
+        })
+    }
+}
+
+impl Drop for Nesting {
+    fn drop(&mut self) {
+        NESTED.set(NESTED.get() - 1);
+    }
+}
+
+/// Writes and reads a nested text, no deeper than [`MAX_NESTED`]: what is kept is never too deep to read back.
+mod nested {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer, de, ser};
+
+    use super::{Nesting, TOO_DEEP, Text};
+
+    pub(super) fn serialize<S: Serializer>(text: &Text, serializer: S) -> Result<S::Ok, S::Error> {
+        let _level = Nesting::enter().ok_or_else(|| ser::Error::custom(TOO_DEEP))?;
+        text.serialize(serializer)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Box<Text>, D::Error> {
+        let _level = Nesting::enter().ok_or_else(|| de::Error::custom(TOO_DEEP))?;
+        Text::deserialize(deserializer).map(Box::new)
+    }
 }
 
 impl Arg {
@@ -1451,6 +1544,12 @@ impl From<&String> for Arg {
     }
 }
 
+impl From<Text> for Arg {
+    fn from(text: Text) -> Self {
+        Self(ArgValue::Nested(Box::new(text)))
+    }
+}
+
 impl From<f64> for Arg {
     fn from(number: f64) -> Self {
         Self(ArgValue::Number(number))
@@ -1497,6 +1596,8 @@ number_args!(i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize, f32
 ///   the value of an attribute: an argument with `<`, `&` or `"` shows as it is. Unicode isolation marks are not
 ///   written, as for every text: in an element's body `<bdi>` isolates a right-to-left argument; in an attribute
 ///   nothing does.
+/// - **A text in a text** (#364): an argument can be a `Text`, `Text::new("heard").with("what", Text::new("a-page"))`,
+///   looked up for the same component, in the same language, and given to the outer one as text; 8 levels at most.
 /// - **A missing text** fails the render, in every mode, as `RenderContext::text` does, and so does a key that is not
 ///   one, or arguments the text cannot be formatted with. [`Texts::check`] finds the texts a template uses, but not
 ///   those the code names: render each page that shows one in each language in a test.
@@ -1548,11 +1649,11 @@ impl Text {
 
 /// Where on the page a text is looked up: the templates the component sits in, and which segments of its path are
 /// items of a repeater. Contexts keep it while they walk the tree, down and up.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Scope {
     /// The templates the component sits in, from the page's down: each template's name and the depth of the
     /// component that renders it.
-    owners: Vec<(&'static str, usize)>,
+    owners: Vec<(Cow<'static, str>, usize)>,
     /// For each segment of the path, from the page down: whether it is an item of a repeater.
     items: Vec<bool>,
 }
@@ -1581,7 +1682,7 @@ impl Scope {
     pub(crate) fn enter(&mut self, template: &Markup) {
         let depth = self.items.len();
         self.owners
-            .extend(bundles_of(template).into_iter().map(|name| (name, depth)));
+            .extend(bundles_of(template).into_iter().map(|name| (name.into(), depth)));
     }
 
     /// The template entered last with `template` as its root markup is rendered.
@@ -1597,7 +1698,7 @@ impl Scope {
         if !same_template(parent, child) {
             let depth = self.items.len();
             self.owners
-                .extend(bundles_of(child).into_iter().map(|name| (name, depth)));
+                .extend(bundles_of(child).into_iter().map(|name| (name.into(), depth)));
         }
         self.push(std::ptr::eq(parent, child));
     }
@@ -1606,14 +1707,15 @@ impl Scope {
     /// component sits in, from the page's down, the key after the component's path from that template's component,
     /// then the key alone; then in the application's bundle (`None`), the key alone. The segments of a repeater's
     /// items are left out of the paths.
-    pub(crate) fn candidates(&self, path: &ComponentPath, key: &str) -> Vec<(Option<&'static str>, String)> {
+    pub(crate) fn candidates(&self, path: &ComponentPath, key: &str) -> Vec<(Option<&str>, String)> {
         let segments: Vec<&str> = path.segments().collect();
         let mut found = Vec::new();
-        for &(template, depth) in &self.owners {
+        for (template, depth) in &self.owners {
+            let template = template.as_ref();
             let prefix: Vec<&str> = segments
                 .iter()
                 .enumerate()
-                .skip(depth)
+                .skip(*depth)
                 .filter(|&(index, _)| !self.items.get(index).copied().unwrap_or(false))
                 .map(|(_, segment)| *segment)
                 .collect();

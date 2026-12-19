@@ -1,5 +1,6 @@
 //! Feedback messages, kept with the component they are about, and the [`FeedbackPanel`] that shows them.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::sync::Arc;
 
@@ -7,7 +8,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::component::{Child, shown};
 use crate::path::PathError;
-use crate::{Component, ComponentPath, Error, ErrorKind, Language, Markup, RenderContext, Result, Style, configure};
+use crate::text::Scope as TextScope;
+use crate::{
+    Component, ComponentPath, Error, ErrorKind, Language, Markup, RenderContext, Result, Style, Text, Texts, configure,
+};
 
 /// How much a [`Message`] matters; a [`FeedbackPanel`] gives its item the class `bails-feedback-<level>`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -38,22 +42,98 @@ impl Level {
 /// The key the messages kept for the next page the browser shows are left under (#278).
 pub(crate) const NEXT_PAGE_MESSAGES: &str = "bails-messages";
 
+/// What a [`Message`] says: a string, shown as it is, or a [`Text`], shown in the language of each render (#361). A
+/// string and a `Text` turn into one.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum MessageText {
+    /// A string, already in a language.
+    Plain(String),
+    /// A text of the bundles, looked up at each render that shows it.
+    Text(Text),
+}
+
+impl MessageText {
+    /// The string; `None` for a [`Text`], which has none until a context
+    /// [looks it up](crate::RenderContext::message_text).
+    pub fn plain(&self) -> Option<&str> {
+        match self {
+            Self::Plain(text) => Some(text),
+            Self::Text(_) => None,
+        }
+    }
+}
+
+impl From<&str> for MessageText {
+    fn from(text: &str) -> Self {
+        Self::Plain(text.to_owned())
+    }
+}
+
+impl From<String> for MessageText {
+    fn from(text: String) -> Self {
+        Self::Plain(text)
+    }
+}
+
+impl From<&String> for MessageText {
+    fn from(text: &String) -> Self {
+        Self::Plain(text.clone())
+    }
+}
+
+impl From<Cow<'_, str>> for MessageText {
+    fn from(text: Cow<'_, str>) -> Self {
+        Self::Plain(text.into_owned())
+    }
+}
+
+impl From<Text> for MessageText {
+    fn from(text: Text) -> Self {
+        Self::Text(text)
+    }
+}
+
 /// A feedback message: its text, its level, and the path of the component it is about.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Message {
     path: ComponentPath,
     level: Level,
-    text: String,
+    text: MessageText,
+    /// The component whose texts a [`Text`] is looked up among, the one whose handler added it; `None` for the
+    /// application's.
+    asker: Option<(ComponentPath, TextScope)>,
 }
 
 impl Message {
-    /// A message of `level` about the component at `path`.
-    pub fn new(path: ComponentPath, level: Level, text: impl Into<String>) -> Self {
+    /// A message of `level` about the component at `path`. A [`Text`] is looked up in the application's bundle; one a
+    /// handler adds with its context, as [`EventContext::message`](crate::EventContext::message), is looked up as the
+    /// handler's component's.
+    pub fn new(path: ComponentPath, level: Level, text: impl Into<MessageText>) -> Self {
         Self {
             path,
             level,
             text: text.into(),
+            asker: None,
         }
+    }
+
+    /// The message, its [`Text`] looked up as one of the component at `path`, in `scope`.
+    pub(crate) fn asked_by(mut self, path: &ComponentPath, scope: &TextScope) -> Self {
+        if let MessageText::Text(_) = self.text {
+            self.asker = Some((path.clone(), scope.clone()));
+        }
+        self
+    }
+
+    /// The message's text in `language`, its numbers and dates written in `locale`.
+    pub(crate) fn text_in(&self, texts: &Texts, language: &Language, locale: &Language) -> Result<String> {
+        let text = match &self.text {
+            MessageText::Plain(text) => return Ok(text.clone()),
+            MessageText::Text(text) => text,
+        };
+        let root = (ComponentPath::root(), TextScope::default());
+        let (path, scope) = self.asker.as_ref().unwrap_or(&root);
+        texts.find(language, locale, scope, path, text.key(), Some(text.args()))
     }
 
     /// The path of the component the message is about.
@@ -66,8 +146,9 @@ impl Message {
         self.level
     }
 
-    /// The message's text, as it is shown, escaped.
-    pub fn text(&self) -> &str {
+    /// What the message says. [`RenderContext::message_text`](crate::RenderContext::message_text) and the like on the
+    /// other contexts give it in a language.
+    pub fn text(&self) -> &MessageText {
         &self.text
     }
 }
@@ -81,7 +162,7 @@ impl Message {
 ///
 /// let filter = MessageFilter::new()
 ///     .at_least(Level::Warning)
-///     .matching(|message| !message.text().is_empty());
+///     .matching(|message| message.text().plain() != Some(""));
 ///
 /// assert!(filter.takes(&Message::new(ComponentPath::root(), Level::Error, "Refused.")));
 /// assert!(!filter.takes(&Message::new(ComponentPath::root(), Level::Info, "Saved.")));
@@ -143,7 +224,7 @@ impl fmt::Debug for MessageFilter {
 /// It is kept with the version of the page's state the event made, so that version shows them again when it is
 /// reloaded, and dropped with the next event. What the event [left for its Ajax answer](Self::left_for_answer) is not
 /// kept: only that answer shows it.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Feedback {
     messages: Vec<Message>,
     input: Vec<(ComponentPath, Vec<String>)>,
@@ -240,6 +321,8 @@ impl Feedback {
 /// ([`EventContext::message_on_next_page`](crate::EventContext::message_on_next_page), #278), and takes them: once
 /// shown they are gone. [`without_next_page`](Self::without_next_page) leaves them out, and
 /// [`next_page`](Self::next_page) shows them alone. A panel of a component's messages never shows them.
+///
+/// A message whose text is a [`Text`] shows in the language of each render (#361), and one that is missing fails it.
 ///
 /// Each message is an item, `<li class="bails-feedback-error">Name is required.</li>`, with its level in its class.
 /// At a `<ul>` or an `<ol>`, the items go right into the element; at any other element, into a
@@ -339,7 +422,7 @@ impl FeedbackPanel {
     ///
     /// let problems = FeedbackPanel::within("form").at_least(Level::Warning);
     /// let errors = FeedbackPanel::new().only(Level::Error);
-    /// let short = FeedbackPanel::new().matching(|message| message.text().len() < 80);
+    /// let short = FeedbackPanel::new().matching(|message| message.text().plain().is_none_or(|text| text.len() < 80));
     /// ```
     pub fn at_least(mut self, level: Level) -> Self {
         self.taken = self.taken.at_least(level);
@@ -612,17 +695,21 @@ impl<S> Component<S> for FeedbackPanel {
         shown.retain(|message| self.taken.takes(message));
         shown.extend(self.messages(cx, markup)?);
         let list = element.is_some_and(|element| element.is("ul") || element.is("ol"));
+        let mut texts = Vec::with_capacity(shown.len());
+        for message in &shown {
+            texts.push(cx.message_text(message)?);
+        }
         cx.open_tag(markup);
         if !shown.is_empty() {
             let out = cx.out();
             if !list {
                 out.markup("<ul class=\"bails-feedback\">");
             }
-            for message in &shown {
+            for (message, text) in shown.iter().zip(&texts) {
                 out.markup("<li");
                 out.attribute("class", &format!("bails-feedback-{}", message.level.name()));
                 out.markup(">");
-                out.text(&message.text);
+                out.text(text);
                 out.markup("</li>");
             }
             if !list {

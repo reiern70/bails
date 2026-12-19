@@ -1821,6 +1821,14 @@ impl<'r> RenderContext<'r> {
         self.find_text(key, Some(args))
     }
 
+    /// The text of `message`, for a component that shows feedback messages: the string it was given, or its
+    /// [`Text`](crate::Text) in the language of this render (#361), looked up as one of the component whose handler
+    /// added it. A missing text is an error, as for [`text`](Self::text).
+    pub fn message_text(&self, message: &crate::form::Message) -> Result<String> {
+        let (language, locale) = self.texts.of_component(self.given(), &self.language, self.locale());
+        message.text_in(self.texts, &language, locale)
+    }
+
     fn find_text(&self, key: &str, args: Option<&Args>) -> Result<String> {
         let (language, locale) = self.texts.of_component(self.given(), &self.language, self.locale());
         self.texts.find(&language, locale, &self.scope, &self.path, key, args)

@@ -28,7 +28,7 @@ use bails::lifecycle::{Rendered, Resolved};
 use bails::{
     App, AppBuilder, Args, Child, Children, Component, ComponentExt, Container, DataPage, Error, ErrorKind, Head,
     Label, Link, ListView, Loaded, Markup, Mode, Page, PageContext, RenderContext, Result, SessionEndGuard, Text,
-    Texts, WithChildren, current, template,
+    Texts, WithChildren, template,
 };
 use serde::{Deserialize, Serialize};
 use site_bar::{SiteBar, SiteBarExt, SiteBarTextsExt};
@@ -112,7 +112,12 @@ impl DataPage for LifecyclePage {
                         |page: &View| (0..page.data().trace.heard().len()).collect::<Vec<_>>(),
                         |index: usize| page::this_request::Heard {
                             said: Label::new(move |page: &View| {
-                                page.data().trace.heard().get(index).map(told).unwrap_or_default()
+                                // A row renders while what it says is there: the text of none is never shown.
+                                page.data()
+                                    .trace
+                                    .heard()
+                                    .get(index)
+                                    .map_or_else(|| Text::new("heard-begun"), told)
                             }),
                         },
                     ),
@@ -173,7 +178,12 @@ impl DataPage for LifecyclePage {
                         |page: &View| (0..page.data().requests.len()).collect::<Vec<_>>(),
                         |index: usize| page::requests::Rows {
                             method: Label::new(move |page: &View| row(page, index, |summary| summary.method.clone())),
-                            what: Label::new(move |page: &View| row(page, index, |summary| what(&summary.resolved))),
+                            what: Label::new(move |page: &View| {
+                                page.data()
+                                    .requests
+                                    .get(index)
+                                    .map_or_else(|| Text::new("for-other"), |summary| what(&summary.resolved))
+                            }),
                             status: Label::new(move |page: &View| {
                                 row(page, index, |summary| summary.status.to_string())
                             }),
@@ -213,30 +223,27 @@ fn row(page: &View, index: usize, show: impl Fn(&Summary) -> String) -> String {
     page.data().requests.get(index).map(show).unwrap_or_default()
 }
 
-/// What the page says was heard, in the request's language.
-fn told(heard: &Heard) -> String {
-    let version = |version: u32| Args::new().with("version", version);
+/// What the page says was heard.
+fn told(heard: &Heard) -> Text {
+    let version = |key: &'static str, version: u32| Text::new(key).with("version", version);
     match heard {
-        Heard::Begun => text("heard-begun", &Args::new()),
-        Heard::Resolved(resolved) => text("heard-resolved", &Args::new().with("what", what(resolved))),
-        Heard::Making { page } => text("heard-making", &Args::new().with("page", *page)),
-        Heard::Made { version: made } => text("heard-made", &version(*made)),
-        Heard::Reopening { version: shown } => text("heard-reopening", &version(*shown)),
-        Heard::Loaded { version: loaded } => text("heard-loaded", &version(*loaded)),
-        Heard::Handling { component, event } => text(
-            "heard-handling",
-            &Args::new()
-                .with("component", component.as_str())
-                .with("event", event.as_str()),
-        ),
-        Heard::Refused { component } => text("heard-refused", &Args::new().with("component", component.as_str())),
-        Heard::Handled { changed } => text("heard-handled", &Args::new().with("changed", yes_no(*changed))),
-        Heard::Saved { version: saved } => text("heard-saved", &version(*saved)),
-        Heard::RenderStarted(rendered) => text(rendering(*rendered, true), &Args::new()),
-        Heard::RenderFinished(rendered) => text(rendering(*rendered, false), &Args::new()),
-        Heard::Expired => text("heard-expired", &Args::new()),
-        Heard::Completing => text("heard-completing", &Args::new()),
-        Heard::Failed { status } => text("heard-failed", &Args::new().with("status", *status)),
+        Heard::Begun => Text::new("heard-begun"),
+        Heard::Resolved(resolved) => Text::new("heard-resolved").with("what", what(resolved)),
+        Heard::Making { page } => Text::new("heard-making").with("page", *page),
+        Heard::Made { version: made } => version("heard-made", *made),
+        Heard::Reopening { version: shown } => version("heard-reopening", *shown),
+        Heard::Loaded { version: loaded } => version("heard-loaded", *loaded),
+        Heard::Handling { component, event } => Text::new("heard-handling")
+            .with("component", component.as_str())
+            .with("event", event.as_str()),
+        Heard::Refused { component } => Text::new("heard-refused").with("component", component.as_str()),
+        Heard::Handled { changed } => Text::new("heard-handled").with("changed", yes_no(*changed)),
+        Heard::Saved { version: saved } => version("heard-saved", *saved),
+        Heard::RenderStarted(rendered) => Text::new(rendering(*rendered, true)),
+        Heard::RenderFinished(rendered) => Text::new(rendering(*rendered, false)),
+        Heard::Expired => Text::new("heard-expired"),
+        Heard::Completing => Text::new("heard-completing"),
+        Heard::Failed { status } => Text::new("heard-failed").with("status", *status),
     }
 }
 
@@ -255,57 +262,38 @@ fn rendering(rendered: Rendered, started: bool) -> &'static str {
     }
 }
 
-/// What a request was for, in the request's language.
-fn what(resolved: &Resolved) -> String {
+/// What a request was for.
+fn what(resolved: &Resolved) -> Text {
     match resolved {
-        Resolved::Page { page, route } => text(
-            "for-page",
-            &Args::new().with("page", short(page)).with("route", route.to_string()),
-        ),
+        Resolved::Page { page, route } => Text::new("for-page")
+            .with("page", short(page))
+            .with("route", route.to_string()),
         Resolved::Event {
             page, component, event, ..
-        } => text(
-            "for-event",
-            &Args::new()
-                .with("page", short(page))
-                .with("component", component.to_string())
-                .with("event", event.as_str()),
-        ),
+        } => Text::new("for-event")
+            .with("page", short(page))
+            .with("component", component.to_string())
+            .with("event", event.as_str()),
         Resolved::ComponentResource {
             page,
             component,
             resource,
             ..
-        } => text(
-            "for-component-resource",
-            &Args::new()
-                .with("page", short(page))
-                .with("component", component.to_string())
-                .with("resource", resource.as_str()),
-        ),
-        Resolved::Resource { resource, route } => text(
-            "for-resource",
-            &Args::new()
-                .with("resource", short(resource))
-                .with("route", route.to_string()),
-        ),
-        Resolved::Download => text("for-download", &Args::new()),
-        Resolved::Asset => text("for-asset", &Args::new()),
-        Resolved::Push => text("for-push", &Args::new()),
-        Resolved::Socket | Resolved::SocketCookies => text("for-socket", &Args::new()),
-        Resolved::CspReport => text("for-csp-report", &Args::new()),
-        Resolved::NotFound => text("for-not-found", &Args::new()),
-        _ => text("for-other", &Args::new()),
+        } => Text::new("for-component-resource")
+            .with("page", short(page))
+            .with("component", component.to_string())
+            .with("resource", resource.as_str()),
+        Resolved::Resource { resource, route } => Text::new("for-resource")
+            .with("resource", short(resource))
+            .with("route", route.to_string()),
+        Resolved::Download => Text::new("for-download"),
+        Resolved::Asset => Text::new("for-asset"),
+        Resolved::Push => Text::new("for-push"),
+        Resolved::Socket | Resolved::SocketCookies => Text::new("for-socket"),
+        Resolved::CspReport => Text::new("for-csp-report"),
+        Resolved::NotFound => Text::new("for-not-found"),
+        _ => Text::new("for-other"),
     }
-}
-
-/// The application's text `key` with `args`, in the language of the request being answered: what was heard and what a
-/// request was for, texts that hold another text (`heard-resolved` holds `for-page`), which a `Text`'s arguments
-/// cannot yet (#364). The key itself when there is no such text, which the tests' check of the texts rules out.
-fn text(key: &str, args: &Args) -> String {
-    current::request()
-        .and_then(|request| request.text_with(key, args).ok())
-        .unwrap_or_else(|| key.to_owned())
 }
 
 /// The page's `<body>`, which asks for the page's style sheet.

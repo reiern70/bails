@@ -968,6 +968,18 @@ impl<'r> PageContext<'r> {
         self.find_text(key, Some(args))
     }
 
+    /// The text of `message` in the request's language (#361).
+    pub(crate) fn message_text(&self, message: &crate::form::Message) -> Result<String> {
+        match (self.texts, message.text().plain()) {
+            (Some(texts), _) => message.text_in(texts, self.language, self.locale),
+            (None, Some(text)) => Ok(text.to_owned()),
+            (None, None) => Err(crate::Error::new(
+                crate::ErrorKind::Internal,
+                "no text of a message: the context was made outside a request, without the application's texts",
+            )),
+        }
+    }
+
     fn find_text(&self, key: &str, args: Option<&crate::text::Args>) -> Result<String> {
         let texts = self.texts.ok_or_else(|| {
             crate::Error::new(
