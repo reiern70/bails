@@ -18,6 +18,7 @@ use crate::ajax::{
     AjaxAttributes, CALL_LISTENERS_ATTRIBUTE, DOWNLOAD_FAILED_EVENT, DOWNLOADED_EVENT, EVENT_ATTRIBUTE_PREFIX,
     TIMER_ATTRIBUTE, TIMER_EVENT, TYPING_DEBOUNCE, Timer,
 };
+use crate::behavior::{Behavior, Tag};
 use crate::client_info::CLIENT_INFO_EVENT;
 use crate::component::{ChangeKind, child_of, for_each_child_of, no_such_event};
 use crate::configure::Configure;
@@ -871,6 +872,28 @@ pub trait ComponentExt<S>: Component<S> + Sized {
         Decorated::new(self).on_readded(hook)
     }
 
+    /// Asks for the head items `head` adds (#1128), after the component's own, in the page and in an Ajax answer that
+    /// renders it.
+    ///
+    /// ```
+    /// # use bails::{ComponentExt, Container, Decorated};
+    /// let chart: Decorated<(), Container<()>> = Container::empty().with_head(|_, head| {
+    ///     head.script("/chart.js");
+    /// });
+    /// ```
+    fn with_head(self, head: impl Fn(&S, &mut Head<'_>) + Send + Sync + 'static) -> Decorated<S, Self> {
+        Decorated::new(self).with_head(head)
+    }
+
+    /// Attaches `behavior` (#1128), after those attached before: see [`Behavior`].
+    ///
+    /// # Panics
+    ///
+    /// When one of its events has characters other than ASCII letters, digits and `-`: a mistake of the code.
+    fn with_behavior(self, behavior: impl Behavior<S> + 'static) -> Decorated<S, Self> {
+        Decorated::new(self).with_behavior(behavior)
+    }
+
     /// Runs `hook` before each render of the component while it is visible (#766), as Wicket's `onBeforeRender`.
     fn on_before_render(self, hook: impl Fn(&S, &mut RenderContext<'_>) + Send + Sync + 'static) -> Decorated<S, Self> {
         Decorated::new(self).on_before_render(hook)
@@ -1444,7 +1467,11 @@ pub struct Decorated<S, C, const PRESENCE: bool = false> {
     markup_id: bool,
     /// The language it renders in (#247).
     language: Option<Box<dyn Model<S, Value = Option<crate::Language>>>>,
-    behaviors: Vec<Behavior<S>>,
+    behaviors: Vec<AttributeBehavior<S>>,
+    /// What it asks of the head (#1128).
+    heads: Vec<Box<HeadFn<S>>>,
+    /// The behaviors attached to it, each with the events it answers (#1128).
+    attached: Vec<Attached<S>>,
     handlers: Vec<Handler<S>>,
     /// What runs when the field refused the input of an event that updates it.
     update_error: Option<Box<HandlerFn<S>>>,
@@ -1497,7 +1524,16 @@ type HandlerFn<S> = dyn Fn(&mut S, &mut EventContext<'_>) + Send + Sync;
 /// What [`ComponentExt::with_resource`] answers a resource's requests with.
 type ResourceHandler<S> = dyn Fn(&Params, &mut S, &ResourceContext<'_>) -> Result<Answer> + Send + Sync;
 
-struct Behavior<S> {
+/// What [`ComponentExt::with_head`] runs.
+type HeadFn<S> = dyn Fn(&S, &mut Head<'_>) + Send + Sync;
+
+/// What [`ComponentExt::with_behavior`] attached.
+struct Attached<S> {
+    behavior: Box<dyn Behavior<S>>,
+    events: Vec<Cow<'static, str>>,
+}
+
+struct AttributeBehavior<S> {
     name: Cow<'static, str>,
     kind: BehaviorKind,
     value: Option<Box<AttributeFn<S>>>,
@@ -1529,6 +1565,8 @@ impl<S, C> Decorated<S, C> {
             markup_id: false,
             language: None,
             behaviors: Vec::new(),
+            heads: Vec::new(),
+            attached: Vec::new(),
             handlers: Vec::new(),
             update_error: None,
             resources: Vec::new(),
@@ -1557,6 +1595,8 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
             markup_id,
             language,
             behaviors,
+            heads,
+            attached,
             handlers,
             update_error,
             resources,
@@ -1579,6 +1619,8 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
             markup_id,
             language,
             behaviors,
+            heads,
+            attached,
             handlers,
             update_error,
             resources,
@@ -1640,6 +1682,34 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         heard
     }
 
+    /// Asks for the head items `head` adds, after those given before: see [`ComponentExt::with_head`].
+    pub fn with_head(mut self, head: impl Fn(&S, &mut Head<'_>) + Send + Sync + 'static) -> Self {
+        self.heads.push(Box::new(head));
+        self
+    }
+
+    /// Attaches `behavior`, after those attached before: see [`ComponentExt::with_behavior`].
+    pub fn with_behavior(mut self, behavior: impl Behavior<S> + 'static) -> Self {
+        let events = behavior.events();
+        let events = if events.trim().is_empty() {
+            Vec::new()
+        } else {
+            event_names(events)
+        };
+        self.attached.push(Attached {
+            behavior: Box::new(behavior),
+            events,
+        });
+        self
+    }
+
+    /// The behaviors attached that act in `state`.
+    fn acting<'a, 's>(&'a self, state: &'s S) -> impl Iterator<Item = &'a Attached<S>> + use<'a, 's, S, C, PRESENCE> {
+        self.attached
+            .iter()
+            .filter(move |attached| attached.behavior.is_enabled(state))
+    }
+
     /// Runs `hook` before it renders, after those given before: see [`ComponentExt::on_before_render`].
     pub fn on_before_render(mut self, hook: impl Fn(&S, &mut RenderContext<'_>) + Send + Sync + 'static) -> Self {
         self.stages.push((Stage::Before, Box::new(hook)));
@@ -1689,7 +1759,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         M: Model<S> + 'static,
         M::Value: AttributeValue,
     {
-        self.behavior(name, BehaviorKind::Set, Some(value))
+        self.attribute(name, BehaviorKind::Set, Some(value))
     }
 
     /// Appends `value`'s value to the attribute `name`, after `separator`; adds nothing when that is `None`. A
@@ -1704,12 +1774,12 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         M: Model<S> + 'static,
         M::Value: AttributeValue,
     {
-        self.behavior(name, BehaviorKind::Append(separator), Some(value))
+        self.attribute(name, BehaviorKind::Append(separator), Some(value))
     }
 
     /// Removes the attribute `name`.
     pub fn remove_attribute(mut self, name: impl Into<Cow<'static, str>>) -> Self {
-        self.behaviors.push(Behavior {
+        self.behaviors.push(AttributeBehavior {
             name: name.into(),
             kind: BehaviorKind::Remove,
             value: None,
@@ -1980,7 +2050,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         self
     }
 
-    fn behavior<M>(mut self, name: impl Into<Cow<'static, str>>, kind: BehaviorKind, value: Option<M>) -> Self
+    fn attribute<M>(mut self, name: impl Into<Cow<'static, str>>, kind: BehaviorKind, value: Option<M>) -> Self
     where
         S: 'static,
         M: Model<S> + 'static,
@@ -1997,7 +2067,7 @@ impl<S, C, const PRESENCE: bool> Decorated<S, C, PRESENCE> {
         let value = value.map(|model| -> Box<AttributeFn<S>> {
             Box::new(move |state: &S, cx: &RenderContext<'_>| model.get(state).into_attribute(cx))
         });
-        self.behaviors.push(Behavior {
+        self.behaviors.push(AttributeBehavior {
             name,
             kind,
             value,
@@ -2143,8 +2213,12 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
             };
             cx.change(behavior.name.clone(), change, true);
         }
+        for attached in self.acting(state) {
+            attached.behavior.tag(state, &mut Tag::new(markup, cx))?;
+        }
         if cx.is_enabled() {
-            for event in self.handlers.iter().flat_map(|handler| &handler.events) {
+            let own = self.handlers.iter().flat_map(|handler| &handler.events);
+            for event in own.chain(self.acting(state).flat_map(|attached| &attached.events)) {
                 let url = escape_owned(cx.event_url(event));
                 let name = format!("{EVENT_ATTRIBUTE_PREFIX}{event}");
                 cx.change(Cow::Owned(name), ChangeKind::Set(Some(url)), true);
@@ -2246,6 +2320,12 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
                 own(state, cx);
             }
         }
+        for attached in self.acting(state) {
+            match stage {
+                Stage::Before => attached.behavior.before_render(state, cx),
+                Stage::After => attached.behavior.after_render(state, cx),
+            }
+        }
     }
 
     fn placeholder(&self) -> bool {
@@ -2263,6 +2343,7 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
         self.markup_id
             || self.placeholder
             || self.download_failed.is_some()
+            || self.attached.iter().any(|attached| attached.behavior.needs_markup_id())
             || self.handlers.iter().any(|handler| {
                 handler
                     .events
@@ -2365,7 +2446,17 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
                 (handler.run)(state, cx);
                 Box::pin(ready(Ok(())))
             }
-            None => self.inner.on_event(event, state, cx),
+            None => {
+                let answers = self
+                    .acting(state)
+                    .find(|attached| attached.events.iter().any(|own| own == event.name()));
+                let Some(attached) = answers else {
+                    return self.inner.on_event(event, state, cx);
+                };
+                cx.keep_page();
+                attached.behavior.on_event(event, state, cx);
+                Box::pin(ready(Ok(())))
+            }
         }
     }
 
@@ -2399,7 +2490,14 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
     }
 
     fn head(&self, state: &S, head: &mut Head<'_>) -> Result<()> {
-        self.inner.head(state, head)
+        self.inner.head(state, head)?;
+        for own in &self.heads {
+            own(state, head);
+        }
+        for attached in self.acting(state) {
+            attached.behavior.head(state, head)?;
+        }
+        Ok(())
     }
 
     fn form_part(&self) -> Option<FormPart<'_, S>> {
