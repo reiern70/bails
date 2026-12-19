@@ -4020,6 +4020,48 @@ async fn the_article_uploads_pictures_and_files_by_its_forms_and_its_dialog_scal
     assert!(violations.is_empty(), "{violations:?}");
 }
 
+/// The JavaScript pasting into the article `html` beside a picture `width` pixels wide named `name`.
+fn pasted_with_picture(html: &str, name: &str, width: u32) -> String {
+    format!(
+        "(async () => {{
+            const canvas = document.createElement('canvas');
+            canvas.width = {width};
+            canvas.getContext('2d').fillRect(0, 0, canvas.width, canvas.height);
+            const data = new DataTransfer();
+            data.items.add(new File([await new Promise((done) => canvas.toBlob(done, 'image/png'))], {name:?}, {{ type: 'image/png' }}));
+            data.setData('text/html', {html:?});
+            {ARTICLE}.querySelector('[contenteditable=\"true\"]').dispatchEvent(
+                new ClipboardEvent('paste', {{ clipboardData: data, bubbles: true, cancelable: true }}));
+        }})()"
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_paste_of_html_beside_a_picture_keeps_the_html_unless_it_is_only_that_picture() {
+    let (_server, browser, tab) = page("/rich-text-editor").await;
+    tab.wait_for(&article_shown("<h2>Field notes from the coast</h2>"))
+        .await;
+    tab.run(&pasted_with_picture(
+        "<p>Copied <strong>cells</strong></p>",
+        "cells.png",
+        7,
+    ))
+    .await;
+    tab.wait_for(&article_shown("Copied <strong>cells</strong>")).await;
+    // the picture of this one uploaded, that of the one before would be too
+    tab.run(&pasted_with_picture(
+        "<meta charset=\"utf-8\"><img src=\"/copied.png\">",
+        "copied.png",
+        9,
+    ))
+    .await;
+    tab.wait_for(&picture_shown(".png", 9)).await;
+    tab.wait_for(&format!("!({})", picture_shown(".png", 7))).await;
+    let violations = browser.take_violations();
+    assert!(violations.is_empty(), "{violations:?}");
+}
+
 /// The JavaScript expression of the notes' editor.
 const MARKDOWN_NOTES: &str = "byPath('cases:notes_case:notes_form:editor')";
 
