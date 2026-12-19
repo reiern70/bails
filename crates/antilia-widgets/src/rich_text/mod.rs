@@ -179,6 +179,7 @@ impl RichTextFeature {
                 .allow_elements(&["a"])
                 .allow_attribute("href", Values::Link, &["a"])
                 .allow_attribute("target", blank(), &["a"])
+                .require("a", "href")
                 .link_rel(LINK_REL),
             Self::BulletList => policy.allow_elements(&["ul", "li"]),
             Self::OrderedList => policy
@@ -220,6 +221,7 @@ impl RichTextFeature {
                 .allow_attribute("class", Values::Matching(attachment_class), &["a"])
                 .allow_attribute("data-size", Values::Matching(size), &["a"])
                 .allow_attribute("target", blank(), &["a"])
+                .require("a", "href")
                 .link_rel(LINK_REL),
             Self::TextAlign => {
                 policy
