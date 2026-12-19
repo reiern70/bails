@@ -9,7 +9,7 @@ use super::{
     ValidationError, Validator,
 };
 use crate::{
-    Binding, BoxFuture, Component, Error, ErrorKind, Language, Markup, Model, PageContext, Place, RenderContext, Result,
+    Binding, BoxFuture, Component, Error, ErrorKind, Markup, Model, PageContext, Place, RenderContext, Result,
 };
 
 /// Refuses an element other than those named `names`, for `what`, such as "a TextField".
@@ -126,7 +126,7 @@ impl<L, T> TextInput<L, T> {
         &self,
         input: &[String],
         state: &mut S,
-        locale: &Language,
+        cx: &PageContext<'_>,
     ) -> std::result::Result<(), ValidationError>
     where
         L: Binding<S, K, Value = T>,
@@ -141,12 +141,12 @@ impl<L, T> TextInput<L, T> {
             T::empty().ok_or_else(ValidationError::required)?
         } else {
             let value = if self.localized {
-                T::from_text(text, locale)?
+                T::from_text(text, cx.locale())?
             } else {
                 T::from_input(text)?
             };
             for validator in &self.validators {
-                validator.validate(&value)?;
+                validator.validate_in(&value, cx)?;
             }
             value
         };
@@ -307,7 +307,7 @@ where
         state: &'a mut S,
         cx: &'a PageContext<'_>,
     ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
-        Box::pin(ready(self.input.update(input, state, cx.locale())))
+        Box::pin(ready(self.input.update(input, state, cx)))
     }
 
     fn max_length(&self) -> Option<usize> {
@@ -401,7 +401,7 @@ where
         state: &'a mut S,
         cx: &'a PageContext<'_>,
     ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
-        Box::pin(ready(self.input.update(input, state, cx.locale())))
+        Box::pin(ready(self.input.update(input, state, cx)))
     }
 
     fn max_length(&self) -> Option<usize> {
@@ -510,7 +510,7 @@ where
         state: &'a mut S,
         cx: &'a PageContext<'_>,
     ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
-        Box::pin(ready(self.input.update(input, state, cx.locale())))
+        Box::pin(ready(self.input.update(input, state, cx)))
     }
 
     fn max_length(&self) -> Option<usize> {

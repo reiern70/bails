@@ -277,7 +277,7 @@ where
             let file = files.into_iter().next();
             if let Some(file) = &file {
                 for validator in &self.validators {
-                    validator.validate(file)?;
+                    validator.validate_in(file, cx)?;
                 }
             }
             self.lens.write(state, file);
@@ -405,7 +405,7 @@ where
         let result = self.input.files(input, cx).and_then(|files| {
             if !files.is_empty() {
                 for validator in &self.validators {
-                    validator.validate(&files)?;
+                    validator.validate_in(&files, cx)?;
                 }
             }
             self.lens.write(state, files);

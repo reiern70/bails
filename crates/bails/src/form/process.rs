@@ -7,7 +7,7 @@ use super::panel::{AroundParts, KeptParts, Reading};
 use super::validate::Named;
 use super::{Field, FormHandler, FormPart, Level, Message, ValidationError, default_message};
 use crate::component::{below, shown};
-use crate::given::{Gifts, Given, givers};
+use crate::given::{Gifts, Given, SharedGifts, givers};
 use crate::state::encoded_len;
 use crate::text::Scope;
 use crate::{BoxFuture, Component, ComponentPath, Error, ErrorKind, Event, EventContext, Markup, PageContext, Result};
@@ -39,6 +39,8 @@ struct Part {
     /// For a button, what the components around it give, its own included, as the submit came, which its handler
     /// reads (#230); nothing for a field.
     given: Gifts,
+    /// For a field, the same, which its conversion and its checks read (#347); nothing for a button.
+    field_given: SharedGifts,
     /// The paths of the [panels](super::FieldPanel) around a field, the outermost first (#948).
     panels: Vec<String>,
 }
@@ -233,6 +235,7 @@ async fn process<S: Send + Sync>(
         scope: &form_scope,
         within: 0,
         given: &mut given,
+        shared: None,
         unloaded: &unloaded,
         base: base.depth(),
     };
@@ -414,6 +417,7 @@ impl<S: Send> Reader<'_, S> {
                     kept: &self.kept,
                     around: &part.panels,
                 });
+                let cx = cx.with_given(part.field_given.as_deref().unwrap_or_default());
                 let at = self.base.to_string();
                 (
                     update(self.root, self.markup, at, state, &part.segments, &values, &cx).await,
@@ -502,6 +506,7 @@ pub(crate) async fn update_field<S: Send>(
             scope: &scope,
             within: 0,
             given: &mut given,
+            shared: None,
             unloaded: &unloaded,
             base: base.depth(),
         };
@@ -524,6 +529,7 @@ pub(crate) async fn update_field<S: Send>(
         },
         form: 0,
         given: Gifts::new(),
+        field_given: (!given.is_empty()).then(|| given.into()),
         panels: Vec::new(),
     });
     let mut input = Vec::new();
@@ -564,10 +570,22 @@ struct Way<'w> {
     scope: &'w Scope,
     within: usize,
     given: &'w mut Gifts,
+    /// What [`share`](Self::share) made of `given`, if it did.
+    shared: SharedGifts,
     /// The names of the lazy panels whose content had not loaded (#779).
     unloaded: &'w [&'w str],
     /// The depth of the component the walk started at: a panel around it reads nothing now (#948).
     base: usize,
+}
+
+impl Way<'_> {
+    /// What the components around give, shared by the fields that ask here (#347).
+    fn share(&mut self) -> SharedGifts {
+        if self.shared.is_none() && !self.given.is_empty() {
+            self.shared = Some(self.given.as_slice().into());
+        }
+        self.shared.clone()
+    }
 }
 
 /// Collects the visible and enabled fields and buttons in `component`, whose element is `markup`, `way.at` the path
@@ -630,6 +648,13 @@ fn collect<S>(
             let around = way.given.len();
             inner.provide(state, &mut Given::new(way.given, way.from + way.at.len()));
             let depth = way.from + way.at.len();
+            // A component that gives nothing leaves what is given inside it as it is around it.
+            let gives = way.given.len() > around;
+            let field_given = match kind {
+                Some(Kind::Field { .. }) if gives => Some(way.given.as_slice().into()),
+                Some(Kind::Field { .. }) => way.share(),
+                _ => None,
+            };
             let mut panels: Vec<usize> = match kind {
                 Some(Kind::Field { .. }) => givers::<AroundParts>(way.given)
                     .filter(|&panel| panel >= way.base)
@@ -663,6 +688,7 @@ fn collect<S>(
                     Kind::Button { .. } => way.given.clone(),
                     Kind::Field { .. } => Gifts::new(),
                 },
+                field_given: field_given.clone(),
                 panels: panels
                     .iter()
                     .map(|&panel| {
@@ -691,6 +717,7 @@ fn collect<S>(
                 scope: &scope,
                 within: holder,
                 given: &mut *way.given,
+                shared: if gives { field_given } else { way.shared.clone() },
                 unloaded: way.unloaded,
                 base: way.base,
             };
