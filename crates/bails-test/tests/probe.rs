@@ -81,7 +81,7 @@ impl Component<()> for Wrapper {
 }
 
 impl FormHandler<()> for Wrapper {
-    fn validate(&self, _state: &()) -> Vec<ValidationError> {
+    fn validate(&self, _state: &(), _cx: &PageContext<'_>) -> Vec<ValidationError> {
         Vec::new()
     }
 

@@ -303,7 +303,7 @@ use crate::{
 };
 
 pub use choices::{CHOICE_CLASS, CheckBoxMultipleChoice, LabelPosition, RadioChoice};
-pub use convert::Convert;
+pub use convert::{Convert, Converter, TypeConverter};
 #[doc(hidden)]
 pub use disabled::DisabledValues;
 pub use disabled::{DisabledWhen, NeverDisabled};
@@ -369,7 +369,9 @@ pub enum FormPart<'a, S> {
 /// What Bails asks of a form when it is submitted, besides its children: its own checks and its handler.
 pub trait FormHandler<S>: Send + Sync {
     /// The form's own checks, of the state with every field's input written into it: one error for each that fails.
-    fn validate(&self, state: &S) -> Vec<ValidationError>;
+    /// They read the values the components around the form give, its own included, with [`PageContext::given`], as the
+    /// submit came (#1085).
+    fn validate(&self, state: &S, cx: &PageContext<'_>) -> Vec<ValidationError>;
 
     /// Runs when the input passed every check, after the handler of the button that submitted the form.
     fn submit(&self, state: &mut S, cx: &mut EventContext<'_>);
@@ -711,10 +713,10 @@ impl<S, C: Children<S>> Component<S> for Form<S, C> {
 }
 
 impl<S, C: Children<S>> FormHandler<S> for Form<S, C> {
-    fn validate(&self, state: &S) -> Vec<ValidationError> {
+    fn validate(&self, state: &S, cx: &PageContext<'_>) -> Vec<ValidationError> {
         self.validators
             .iter()
-            .filter_map(|validator| validator.validate(state).err())
+            .filter_map(|validator| validator.validate_in(state, cx).err())
             .collect()
     }
 
