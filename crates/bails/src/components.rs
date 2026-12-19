@@ -55,6 +55,7 @@ pub(crate) fn needs_body(markup: &Markup, what: &str) -> Result<()> {
 pub struct Label<M> {
     model: M,
     multi_line: bool,
+    links: bool,
 }
 
 impl<M> Label<M> {
@@ -63,6 +64,7 @@ impl<M> Label<M> {
         Self {
             model,
             multi_line: false,
+            links: false,
         }
     }
 
@@ -72,6 +74,29 @@ impl<M> Label<M> {
     pub fn multi_line(mut self) -> Self {
         self.multi_line = true;
         self
+    }
+
+    /// Writes the `http` and `https` URLs and the email addresses of the text as links (#1135), as Wicket's
+    /// `SmartLinkLabel`, everything escaped: for a text its users typed. The punctuation after one stays out of it, and
+    /// a link to a site gets `rel="nofollow noopener noreferrer"`. The label's element is no `<a>` nor `<button>`,
+    /// which hold no link.
+    ///
+    /// ```
+    /// # use bails::Label;
+    /// # struct Note { text: String }
+    /// let text = Label::new(|note: &Note| note.text.clone()).multi_line().links();
+    /// ```
+    pub fn links(mut self) -> Self {
+        self.links = true;
+        self
+    }
+
+    fn write(&self, out: &mut crate::HtmlWriter, text: &str) {
+        if self.links {
+            crate::links::write(out, text);
+        } else {
+            out.text(text);
+        }
     }
 }
 
@@ -122,6 +147,20 @@ where
 
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         needs_body(markup, "a Label")?;
+        if self.links
+            && let Some(element) = markup
+                .element()
+                .filter(|element| element.is("a") || element.is("button"))
+        {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!(
+                    "a Label with links cannot go into the <{}> at {}",
+                    element.name(),
+                    markup.location()
+                ),
+            ));
+        }
         let text = self
             .model
             .get(state)
@@ -135,12 +174,12 @@ where
                     if index > 0 {
                         cx.out().markup("<br>");
                     }
-                    cx.out().text(line);
+                    self.write(cx.out(), line);
                 }
                 cx.out().markup("</p>");
             }
         } else {
-            cx.out().text(&text);
+            self.write(cx.out(), &text);
         }
         cx.close_tag(markup);
         Ok(())
