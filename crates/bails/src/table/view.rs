@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use crate::components::needs_body;
-use crate::path::key_search;
+use crate::path::{find_each, key_search};
 use crate::{
     Child, Children, Component, ComponentPath, Container, Error, ErrorKind, Keyed, Markup, RenderContext, Result,
     WithChildren,
@@ -92,6 +92,16 @@ where
         let finds = key_search::<R::Key>(id);
         let row = (self.rows)(state).rows().iter().find(|row| finds(&row.key()))?;
         Some(Child::owned(Box::new(Container::new((self.item)(row))), markup))
+    }
+
+    fn find_children<'a>(&'a self, markup: &'a Markup, state: &S, ids: &[&str]) -> Vec<Option<Child<'a, S>>> {
+        if let [id] = ids {
+            return vec![self.child(markup, state, id)];
+        }
+        find_each(ids, (self.rows)(state).rows(), |row| row.key().to_string())
+            .into_iter()
+            .map(|row| Some(Child::owned(Box::new(Container::new((self.item)(row?))), markup)))
+            .collect()
     }
 
     fn for_each_child(

@@ -13,8 +13,6 @@ a.demo__code { text-decoration: none; }
 
 .wizard-demo__answers .bails-choice { display: flex; align-items: baseline; gap: 8px; }
 .theme-editor-preview .ant-data-table { width: 100%; }
-.grid-no-connection { align-self: center; color: var(--muted); }
-[data-bails-connected] .grid-no-connection { visibility: hidden; }
 
 /* the gap Advanced Widgets' address book has between its search and the label */
 .contacts__crud .antilia-crud-search-text { margin-left: 10px; }

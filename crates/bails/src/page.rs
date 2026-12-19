@@ -24,7 +24,7 @@ use crate::access::{Access, AccessContext};
 use crate::app::Exchange;
 use crate::app::routes::{Route, Routes};
 use crate::client_info::ClientInfo;
-use crate::form::{FeedbackPanel, Field, FormHandler, FormPart, Submitter, ValidationError};
+use crate::form::{FeedbackPanel, Field, FormHandler, FormPart, SentTwice, Submitter, ValidationError};
 use crate::given::Gift;
 use crate::session::SessionCell;
 use crate::{
@@ -492,6 +492,26 @@ impl<S, D, C: Component<S>> Component<Loaded<S, D>> for InState<C> {
         Some(Child::owned(Box::new(InState(Held::new(child))), markup))
     }
 
+    fn find_children<'a>(
+        &'a self,
+        markup: &'a Markup,
+        page: &Loaded<S, D>,
+        ids: &[&str],
+    ) -> Vec<Option<Child<'a, Loaded<S, D>>>> {
+        self.0
+            .find_children(markup, &page.state, ids)
+            .into_iter()
+            .map(|child| {
+                let child = child?;
+                let markup = child.markup();
+                Some(Child::owned(
+                    Box::new(InState(Held::new(child))) as Box<dyn Component<_>>,
+                    markup,
+                ))
+            })
+            .collect()
+    }
+
     fn for_each_child(
         &self,
         markup: &Markup,
@@ -581,6 +601,13 @@ impl<S, D, C: Component<S>> FormHandler<Loaded<S, D>> for InState<C> {
 
     fn independent(&self) -> bool {
         matches!(self.0.form_part(), Some(FormPart::Form(form)) if form.independent())
+    }
+
+    fn sent_twice(&self) -> SentTwice {
+        match self.0.form_part() {
+            Some(FormPart::Form(form)) => form.sent_twice(),
+            _ => SentTwice::default(),
+        }
     }
 
     fn validates_as_typed(&self) -> bool {
@@ -768,6 +795,18 @@ impl<S> Component<S> for Held<'_, S> {
             Some(around) => Held::within(child, around.clone()),
             None => child,
         })
+    }
+
+    fn find_children<'a>(&'a self, markup: &'a Markup, state: &S, ids: &[&str]) -> Vec<Option<Child<'a, S>>> {
+        let _chosen = self.choose();
+        let children = self.child.component().find_children(markup, state, ids);
+        let Some(around) = &self.around else {
+            return children;
+        };
+        children
+            .into_iter()
+            .map(|child| Some(Held::within(child?, around.clone())))
+            .collect()
     }
 
     fn for_each_child(

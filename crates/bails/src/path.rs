@@ -6,6 +6,7 @@
 //! rendering ([`RenderContext::path`](crate::RenderContext::path)) and while dispatching an event.
 
 use std::any::{Any, TypeId};
+use std::collections::HashMap;
 use std::fmt;
 use std::str::FromStr;
 
@@ -225,6 +226,31 @@ fn shows_as(value: &impl fmt::Display, segment: &str) -> bool {
 pub(crate) fn key_search<K: fmt::Display + Any>(segment: &str) -> impl Fn(&K) -> bool {
     let search = Search::of::<K>(segment);
     move |key| search.finds(key)
+}
+
+/// The items whose keys' texts, as `key` writes them, are `segments`, each of which comes once, in the segments' order:
+/// for each the first such item, or `None`. It goes over the items once, however many the segments are, so a list finds
+/// the rows an answer updates with it (#1012): see [`Component::find_children`](crate::Component::find_children).
+pub fn find_each<T>(
+    segments: &[&str],
+    items: impl IntoIterator<Item = T>,
+    key: impl Fn(&T) -> String,
+) -> Vec<Option<T>> {
+    let mut missing: HashMap<&str, usize> = segments
+        .iter()
+        .enumerate()
+        .map(|(at, segment)| (*segment, at))
+        .collect();
+    let mut found: Vec<Option<T>> = segments.iter().map(|_| None).collect();
+    for item in items {
+        if missing.is_empty() {
+            break;
+        }
+        if let Some(at) = missing.remove(key(&item).as_str()) {
+            found[at] = Some(item);
+        }
+    }
+    found
 }
 
 /// What a [`key_search`] compares each key with, chosen once by the type of the keys.
@@ -790,6 +816,15 @@ mod tests {
             };
         }
         check!(i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize);
+    }
+
+    #[test]
+    fn find_each_gives_the_first_item_of_each_segment_in_the_segments_order() {
+        let rows = [(1, "a"), (2, "b"), (3, "c"), (2, "d")];
+
+        let found = find_each(&["3", "02", "2"], rows, |(key, _)| key.to_string());
+
+        assert_eq!(found, [Some((3, "c")), None, Some((2, "b"))]);
     }
 
     #[test]

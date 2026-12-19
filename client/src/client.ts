@@ -13,6 +13,8 @@ import { isWebUrl, trustedScriptUrl } from './trusted.ts';
 import {
 	AJAX_ATTRIBUTE,
 	PAGE_SUBMIT_ATTRIBUTE,
+	SENT_TWICE_ATTRIBUTE,
+	SENT_TWICE_FIELD,
 	AJAX_HEADER,
 	AWAY_META,
 	BASE_META,
@@ -365,6 +367,8 @@ interface Request {
 	uploading?: boolean;
 	/** Whether it was aborted on its way (#804): its `failure` runs, but no error shows and the queue goes on. */
 	cancelled?: boolean;
+	/** Whether its form was submitted before and that submit was not answered yet (#1043): `refuse` or `run`, as the form says. */
+	twice?: string;
 }
 
 /** A timer of an element (#186): its ticks are its element's event `timer`, one at a time. */
@@ -1198,7 +1202,12 @@ export class Client {
 			const same = (other: Request | Pushed | null): boolean =>
 				isRequest(other) && other.event === 'submit' && other.form === request.form && other.source === request.source;
 			if (same(this.#current) || this.#queue.some(same)) {
-				return;
+				const twice = request.source.getAttribute(SENT_TWICE_ATTRIBUTE);
+				const refused = (other: Request | Pushed | null): boolean => same(other) && (other as Request).twice === 'refuse';
+				if (twice !== 'run' && (twice !== 'refuse' || refused(this.#current) || this.#queue.some(refused))) {
+					return;
+				}
+				request.twice = twice;
 			}
 		}
 		for (const name of request.listeners) {
@@ -1449,6 +1458,13 @@ export class Client {
 			this.#next();
 			return;
 		}
+		// The answer to the submit before it took the form away (#1043).
+		if (request.twice && !this.#document.contains(request.source) && !this.#document.getElementById(request.source.id)) {
+			this.#moment('done', request);
+			this.#current = null;
+			this.#next();
+			return;
+		}
 		this.#moment('before', request);
 		if (this.#current !== request) {
 			return;
@@ -1470,6 +1486,9 @@ export class Client {
 		const fields = sentFields(request.attrs.ep);
 		const files = fields.some(([, value]) => typeof value !== 'string');
 		const body = bodyOf(this.#document, fields, [state, token, tab]);
+		if (request.twice === 'refuse') {
+			body.append(SENT_TWICE_FIELD, '1');
+		}
 		// Over the page's socket when it takes the events (#14), but a submit with a file, which goes as multipart.
 		const push = this.#push;
 		const socket = push?.events === true && !files;

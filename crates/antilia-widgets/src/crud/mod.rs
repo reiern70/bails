@@ -233,7 +233,8 @@ use bails::data::{
     DataProvider, Faceted, Filters, Identifiable, Master, Reference, Saved, Searched, Versioned, Written,
 };
 use bails::form::{
-    FeedbackPanel, Field, FormHandler, FormPart, Level, Submitter, TEXT_FIELD_MAX_LENGTH, ValidationError, Validator,
+    FeedbackPanel, Field, FormHandler, FormPart, Level, SentTwice, Submitter, TEXT_FIELD_MAX_LENGTH, ValidationError,
+    Validator,
 };
 
 use bails::{
@@ -2492,6 +2493,10 @@ where
     fn child<'b>(&'b self, markup: &'b Markup, state: &T, id: &str) -> Option<Child<'b, T>> {
         self.rows.child(markup, state, id)
     }
+
+    fn find_children<'b>(&'b self, markup: &'b Markup, state: &T, ids: &[&str]) -> Vec<Option<Child<'b, T>>> {
+        self.rows.find_children(markup, state, ids)
+    }
 }
 
 /// The data table of Advanced Widgets in the panel, with the column of the rows' actions; the panel answers those.
@@ -3119,6 +3124,13 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> FormHandler<T> for On
 
     fn independent(&self) -> bool {
         matches!(self.inner().form_part(), Some(FormPart::Form(form)) if form.independent())
+    }
+
+    fn sent_twice(&self) -> SentTwice {
+        match self.inner().form_part() {
+            Some(FormPart::Form(form)) => form.sent_twice(),
+            _ => SentTwice::default(),
+        }
     }
 
     fn validates_as_typed(&self) -> bool {

@@ -163,7 +163,7 @@ fn the_texts_are_complete() {
 fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
     let ids: Vec<&str> = DEMOS.iter().map(|demo| demo.id).collect();
     assert_eq!(
-        ids[..35],
+        ids[..34],
         [
             "address-book",
             "shop",
@@ -187,7 +187,6 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
             "resumable-upload",
             "code-editor",
             "rich-text-editor",
-            "ckeditor",
             "wizard",
             "double-submit",
             "scrollbar",
@@ -202,7 +201,7 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
             "looks",
         ]
     );
-    assert!(DEMOS[35..].iter().all(|demo| demo.category == Category::Basics));
+    assert!(DEMOS[34..].iter().all(|demo| demo.category == Category::Basics));
     let shown: Vec<&str> = Demo::shown().map(|demo| demo.id).collect();
     assert_eq!(
         shown,
@@ -310,13 +309,6 @@ async fn the_details_of_a_demo_open_in_a_dialog() {
         .assert_invisible("details:details_badge")
         .assert_contains("Dropdown and MultiDropdown of antilia-widgets are drop-downs")
         .assert_contains("href=\"/dropdown\"");
-
-    tester.click("categories:forms:demos:ckeditor:details_open").await;
-    tester
-        .assert_text("details:details_title", "CKEditor 5")
-        .assert_text("details:details_badge", "Coming: its issue tells how far it is")
-        .assert_contains("See issue #423 &rarr;")
-        .assert_contains("href=\"https://github.com/reiern70/bails/issues/423\"");
 }
 
 #[tokio::test]
@@ -330,12 +322,7 @@ async fn what_runs_where_opens_from_the_home_page_and_the_footer() {
         }
         tester
             .assert_attribute("runs_where:support:dropdown:link", "href", "/dropdown")
-            .assert_text("runs_where:support:dropdown:without_javascript", "Yes")
-            .assert_attribute(
-                "runs_where:support:ckeditor:link",
-                "href",
-                "https://github.com/reiern70/bails/issues/423",
-            );
+            .assert_text("runs_where:support:dropdown:without_javascript", "Yes");
     }
 }
 
@@ -1053,11 +1040,10 @@ async fn an_invoice_is_issued_once_however_it_is_sent() {
     assert!(!notifications(&tester).contains("must be at least 0.01"));
 
     tester.fire_with("form:amount", "change", &[("amount", "0")]).await;
-    assert!(
-        notifications(&tester).contains("must be at least 0.01"),
-        "{}",
-        notifications(&tester)
-    );
+    tester.assert_updated("form:errors").assert_updated("notifications");
+    let errors = tester.element("form:errors").unwrap().html().to_owned();
+    assert!(errors.contains("must be at least 0.01"), "{errors}");
+    assert!(!notifications(&tester).contains("must be at least 0.01"));
 }
 
 #[tokio::test]
@@ -1078,6 +1064,22 @@ async fn the_double_submits_page_loads_anew_without_its_veil_and_with_it_again()
     tester
         .assert_attribute("switches:veil", "checked", "")
         .assert_not_contains("bails-veil");
+}
+
+#[tokio::test]
+async fn the_double_submits_page_loads_anew_with_a_form_that_runs_each_submit() {
+    let mut tester = showcase();
+    tester.start::<DoubleSubmitPage>(Protections::default()).await;
+    tester
+        .assert_attribute("switches:version", "checked", "")
+        .assert_attribute("form", "data-bails-sent-twice", "refuse");
+
+    tester.fire_with("switches:version", "change", &[]).await;
+    tester
+        .assert_attribute("form", "data-bails-sent-twice", "run")
+        .assert_not_contains("bails-veil");
+    let switch = tester.element("switches:version").unwrap().html().to_owned();
+    assert!(!switch.contains("checked"), "{switch}");
 }
 
 #[tokio::test]
@@ -4777,17 +4779,32 @@ async fn shows_progress_and_takes_pushed_rows(tester: &mut Tester, table: &str, 
     assert!(html.contains("<th"), "{html}");
     assert!(html.contains(">Progress<"), "the header of the column");
 
+    let warning = "The page has no open web socket connection.";
+    tester.click("push_rows").await;
+    assert!(told(tester, warning));
+    tester.connect().await;
     // Users the other tests leave as they are, which the grid shows while the pushed order comes.
     tester.form(search).fill("text", "yusuf").submit().await;
-    let keys = row_keys(tester, table);
-    assert!(keys.len() > 1);
-    tester.connect().await;
+    let mut reversed = row_keys(tester, table);
+    assert!(reversed.len() > 1);
+    assert_ne!(reversed, keys);
+    reversed.reverse();
+    let reversed: Vec<String> = reversed.iter().map(ToString::to_string).collect();
     tester.click("push_rows").await;
+    assert!(!told(tester, warning));
     tester.assert_status(StatusCode::OK);
     assert!(told(
         tester,
         "Pushed the rows of this page in reverse order via web sockets."
     ));
+    // The users who advance are pushed at any time; the first order pushed is this click's, as the other pushed none.
+    let order = loop {
+        let pushed = tester.receive().await.pushed().expect("a push");
+        if let Some(order) = pushed.fire.iter().find_map(|fire| fire.data.get("order")) {
+            break order.clone();
+        }
+    };
+    assert_eq!(order, serde_json::json!(reversed));
 }
 
 /// The paths of the tree grids: the one rendered on the server, and the one rendered from JSON.

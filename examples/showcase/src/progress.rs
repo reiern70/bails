@@ -141,9 +141,13 @@ pub fn shown(users: impl IntoIterator<Item = u32>, cx: &PageContext<'_>) {
     }
 }
 
-/// Pushes to the request's page the rows of `users` in reverse order, and tells so.
+/// Pushes to the request's page the rows of `users` in reverse order, and tells so; without an open socket it warns.
 pub fn push_reversed(users: impl DoubleEndedIterator<Item = u32>, cx: &mut EventContext<'_>) {
     cx.keep_page();
+    if !cx.has_open_socket() {
+        cx.notify(Level::Warning, text("grid-no-connection"));
+        return;
+    }
     cx.push(cx.page_key(), RowsPush::order(users.rev()).fire(TOPIC));
     cx.notify(Level::Info, text("grid-pushed"));
 }

@@ -7,7 +7,7 @@ use std::future::ready;
 use std::marker::PhantomData;
 
 use super::fields::{control_name, expect_element};
-use super::{Field, FormPart, INVALID_CLASS, ValidationError};
+use super::{Checked, Checks, Field, FormPart, INVALID_CLASS, Unchecked, ValidationError};
 use crate::ajax::AjaxAttributes;
 use crate::component::{below, child_of, for_each_child_of, shown};
 use crate::given::{Gifts, giver, nearest};
@@ -68,10 +68,11 @@ struct Choice<T> {
 /// # }
 /// # let _ = Radio::new(Some(7_u32));
 /// ```
-pub struct RadioGroup<L, C = (), K = Place> {
+pub struct RadioGroup<L, C = (), K = Place, W = Unchecked> {
     lens: L,
     children: C,
     required: bool,
+    checks: W,
     _kind: PhantomData<fn() -> K>,
 }
 
@@ -82,18 +83,34 @@ impl<L, C, K> RadioGroup<L, C, K> {
             lens,
             children,
             required: false,
+            checks: Unchecked,
             _kind: PhantomData,
         }
     }
+}
 
+impl<L, C, K, W> RadioGroup<L, C, K, W> {
     /// The same group, which refuses no choice.
     pub fn required(mut self) -> Self {
         self.required = true;
         self
     }
+
+    /// The same group, which also checks the value with `validator` (#1148), after those it has. The first that fails
+    /// gives the field's error. No choice is not checked: whether it may be is what
+    /// [`required`](Self::required) says.
+    pub fn validator<V>(self, validator: V) -> RadioGroup<L, C, K, Checked<W, V>> {
+        RadioGroup {
+            lens: self.lens,
+            children: self.children,
+            required: self.required,
+            checks: Checked(self.checks, validator),
+            _kind: PhantomData,
+        }
+    }
 }
 
-impl<L, C, K> WithChildren for RadioGroup<L, C, K> {
+impl<L, C, K, W> WithChildren for RadioGroup<L, C, K, W> {
     type Children = C;
 }
 
@@ -127,11 +144,12 @@ macro_rules! holds_children {
     };
 }
 
-impl<S, L, C, T, K> Component<S> for RadioGroup<L, C, K>
+impl<S, L, C, T, K, W> Component<S> for RadioGroup<L, C, K, W>
 where
     L: Binding<S, K, Value = T>,
     C: Children<S>,
     T: Clone + PartialEq + Send + Sync + 'static,
+    W: Checks<T>,
 {
     holds_children!();
 
@@ -146,11 +164,12 @@ where
     }
 }
 
-impl<S, L, C, T, K> Field<S> for RadioGroup<L, C, K>
+impl<S, L, C, T, K, W> Field<S> for RadioGroup<L, C, K, W>
 where
     L: Binding<S, K, Value = T>,
     C: Children<S>,
     T: Clone + PartialEq + Send + Sync + 'static,
+    W: Checks<T>,
 {
     fn update<'a>(
         &'a self,
@@ -162,7 +181,7 @@ where
     }
 }
 
-impl<L, C, K> RadioGroup<L, C, K> {
+impl<L, C, K, W> RadioGroup<L, C, K, W> {
     /// Writes the value of the radio button the first of `input` names into `state`.
     fn choose<S, T>(
         &self,
@@ -174,6 +193,7 @@ impl<L, C, K> RadioGroup<L, C, K> {
         L: Binding<S, K, Value = T>,
         C: Children<S>,
         T: Clone + PartialEq + Send + Sync + 'static,
+        W: Checks<T>,
     {
         let sent = input.first();
         if sent.is_none() && !self.required {
@@ -194,6 +214,7 @@ impl<L, C, K> RadioGroup<L, C, K> {
             .find(|choice| choice.key == *sent)
             .filter(|choice| choice.enabled || is_held(choice))
             .ok_or_else(|| ValidationError::new("not-a-choice"))?;
+        self.checks.check(&choice.value, cx)?;
         self.lens.write(state, choice.value);
         Ok(())
     }
@@ -220,10 +241,11 @@ impl<L, C, K> RadioGroup<L, C, K> {
 /// # }
 /// # let _ = Check::new(7_u32);
 /// ```
-pub struct CheckGroup<L, C = (), K = Place> {
+pub struct CheckGroup<L, C = (), K = Place, W = Unchecked> {
     lens: L,
     children: C,
     required: bool,
+    checks: W,
     _kind: PhantomData<fn() -> K>,
 }
 
@@ -234,28 +256,45 @@ impl<L, C, K> CheckGroup<L, C, K> {
             lens,
             children,
             required: false,
+            checks: Unchecked,
             _kind: PhantomData,
         }
     }
+}
 
+impl<L, C, K, W> CheckGroup<L, C, K, W> {
     /// The same group, of which one check box at least must be checked.
     pub fn required(mut self) -> Self {
         self.required = true;
         self
     }
+
+    /// The same group, which also checks the values with `validator` (#1148), after those it has. The first that fails
+    /// gives the field's error. No choice at all is not checked: whether it may be is
+    /// what [`required`](Self::required) says; [`Count`](super::Count) checks how many there are.
+    pub fn validator<V>(self, validator: V) -> CheckGroup<L, C, K, Checked<W, V>> {
+        CheckGroup {
+            lens: self.lens,
+            children: self.children,
+            required: self.required,
+            checks: Checked(self.checks, validator),
+            _kind: PhantomData,
+        }
+    }
 }
 
-impl<L, C, K> WithChildren for CheckGroup<L, C, K> {
+impl<L, C, K, W> WithChildren for CheckGroup<L, C, K, W> {
     type Children = C;
 }
 
-impl<S, L, C, V, T, K> Component<S> for CheckGroup<L, C, K>
+impl<S, L, C, V, T, K, W> Component<S> for CheckGroup<L, C, K, W>
 where
     L: Binding<S, K, Value = V>,
     C: Children<S>,
     V: FromIterator<T>,
     for<'v> &'v V: IntoIterator<Item = &'v T>,
     T: Clone + PartialEq + Send + Sync + 'static,
+    W: Checks<V>,
 {
     holds_children!();
 
@@ -275,13 +314,14 @@ where
     }
 }
 
-impl<S, L, C, V, T, K> Field<S> for CheckGroup<L, C, K>
+impl<S, L, C, V, T, K, W> Field<S> for CheckGroup<L, C, K, W>
 where
     L: Binding<S, K, Value = V>,
     C: Children<S>,
     V: FromIterator<T>,
     for<'v> &'v V: IntoIterator<Item = &'v T>,
     T: Clone + PartialEq + Send + Sync + 'static,
+    W: Checks<V>,
 {
     fn update<'a>(
         &'a self,
@@ -293,7 +333,7 @@ where
     }
 }
 
-impl<L, C, K> CheckGroup<L, C, K> {
+impl<L, C, K, W> CheckGroup<L, C, K, W> {
     /// The values `state` holds.
     fn held<S, V, T>(&self, state: &S) -> Vec<T>
     where
@@ -319,6 +359,7 @@ impl<L, C, K> CheckGroup<L, C, K> {
         V: FromIterator<T>,
         for<'v> &'v V: IntoIterator<Item = &'v T>,
         T: Clone + PartialEq + Send + Sync + 'static,
+        W: Checks<V>,
     {
         let held = self.held(state);
         let mut sent: HashSet<&str> = input.iter().map(String::as_str).collect();
@@ -343,7 +384,12 @@ impl<L, C, K> CheckGroup<L, C, K> {
         if taken.is_empty() && self.required {
             return Err(ValidationError::required());
         }
-        self.lens.write(state, taken.into_iter().collect());
+        let none = taken.is_empty();
+        let taken: V = taken.into_iter().collect();
+        if !none {
+            self.checks.check(&taken, cx)?;
+        }
+        self.lens.write(state, taken);
         Ok(())
     }
 }

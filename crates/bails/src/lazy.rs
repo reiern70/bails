@@ -246,6 +246,10 @@ impl<S, C: Component<S>> Component<S> for LazyPanel<C> {
         self.inner.child(markup, state, id)
     }
 
+    fn find_children<'a>(&'a self, markup: &'a Markup, state: &S, ids: &[&str]) -> Vec<Option<Child<'a, S>>> {
+        self.inner.find_children(markup, state, ids)
+    }
+
     fn for_each_child(
         &self,
         markup: &Markup,
