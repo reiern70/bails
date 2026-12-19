@@ -16,17 +16,26 @@ The demo runs two applications as Crudifier wrote them, with their databases:
 - **Pagila**, a film rental: films, actors, customers, rentals and payments, some 20 tables.
 - **AdventureWorks**, a bicycle maker: people, production, purchasing and sales, some 70 tables in five schemas.
 
-You need [Docker](https://docs.docker.com/get-docker/) with Compose 2.17 or later, Git, and some 6 GB of free disk.
-You do not need Rust or PostgreSQL: everything is built and runs in containers.
+You need [Docker](https://docs.docker.com/get-docker/) with Compose 2.17 or later, Git, and some 15 GB of free disk for
+the build. You do not need Rust or PostgreSQL: everything is built and runs in containers.
 
 ```sh
 git clone https://github.com/reiern70/bails
 cd bails
-deploy/admin/demo.sh
 ```
 
-The first time, the script downloads the two databases, generates both applications and compiles them, which takes
-several minutes. Then it says where they are:
+Then start Pagila alone, or both:
+
+| Command | Starts | Memory Docker needs to build it | The first time |
+|---|---|---|---|
+| `deploy/admin/demo.sh pagila` | Pagila | 6 GB | some 10 minutes |
+| `deploy/admin/demo.sh` | Pagila and AdventureWorks | 16 GB | some 20 minutes |
+
+The first time, the script downloads the databases, generates the applications and compiles them; after that they start
+in seconds, and take some 100 MB of memory together. Docker Desktop's memory is under *Settings, Resources*. If the
+build ends with `signal: 9` or `Killed`, it had too little: give it more, or start Pagila alone.
+
+The applications are then at:
 
 | Application | Address |
 |---|---|
@@ -43,12 +52,16 @@ deploy/admin/demo.sh          # starts it again
 deploy/admin/demo.sh remove   # removes it, with its data and its images
 ```
 
+Docker keeps what it built for the next time; `docker builder prune` frees that disk, of your other builds too.
+
 If a port is taken, choose others: `PAGILA_PORT=8101 ADVENTUREWORKS_PORT=8102 deploy/admin/demo.sh`.
 
 On Windows, run the script in WSL or Git Bash, or call Compose itself:
-`docker compose -f deploy/admin/compose.yaml up --build`.
+`docker compose -f deploy/admin/compose.yaml up --build pagila`.
 
 ## What the applications do
+
+![The products of AdventureWorks](../../docs/images/crudifier/adventureworks.png)
 
 **Lists.** Every table and view has a page with its rows, a page at a time, searched and sorted. On the left, the values
 of a column with the number of rows each has, to tick, and filters by the column's type: a text, a range of numbers or
@@ -89,6 +102,8 @@ Write the application of a database:
 cargo bails admin --from postgres://user:password@localhost:5432/shop --out shop-admin
 ```
 
+It lists what it left out or made read-only, such as a column of a type that has no field yet.
+
 Run it, with a user `ana`, whose role is `admin`:
 
 ```sh
@@ -100,6 +115,10 @@ cargo run
 
 Then open <http://localhost:3000>. The application creates one table of its own in the database, `bails_audit`, the
 audit log.
+
+PostgreSQL is the only database it reads today; SQLite
+([#1252](https://github.com/reiern70/bails/issues/1252)) and MySQL
+([#1253](https://github.com/reiern70/bails/issues/1253)) are planned.
 
 | Setting | What it is |
 |---|---|

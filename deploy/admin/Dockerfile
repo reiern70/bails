@@ -54,13 +54,16 @@ RUN export POSTGRES_PASSWORD=postgres DEMO_PASSWORD=demo \
 	done \
 	&& CARGO_BAILS=cargo-bails /src/deploy/admin/generate.sh postgres://postgres:postgres@127.0.0.1:5432
 
-# The applications as static binaries. A project finds the crates four folders up, and starts from Bails' Cargo.lock.
-FROM crudifier AS applications
+# The applications as static binaries, AdventureWorks' after Pagila's, whose crates it takes as they are. A project finds
+# the crates four folders up, and starts from Bails' Cargo.lock. Its own code goes without optimization, which would take
+# half an hour more.
+FROM crudifier AS build-pagila
 COPY --from=projects /src/target/admin/ target/admin/
-RUN set -e; for sample in pagila adventureworks; do \
-		cp Cargo.lock "target/admin/$sample/"; \
-		cargo build --release --manifest-path "target/admin/$sample/Cargo.toml" --target-dir /target; \
-	done
+COPY application.sh /usr/local/bin/
+RUN application.sh pagila
+
+FROM build-pagila AS build-adventureworks
+RUN application.sh adventureworks
 
 FROM scratch AS application
 USER 65534:65534
@@ -69,7 +72,7 @@ EXPOSE 3000
 ENTRYPOINT ["/admin"]
 
 FROM application AS pagila
-COPY --from=applications /target/release/pagila /admin
+COPY --from=build-pagila /target/release/pagila /admin
 
 FROM application AS adventureworks
-COPY --from=applications /target/release/adventureworks /admin
+COPY --from=build-adventureworks /target/release/adventureworks /admin
