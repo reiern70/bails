@@ -76,8 +76,9 @@ start-again-tooltip = Un enlace: la página se dibuja de nuevo
 redo-tooltip = Nada que rehacer
 paste-tooltip = El portapapeles está vacío
 home-page-tooltip = Una página para marcadores: la de inicio de las demos
-document-text = notes.txt
+document-text =
+    notes.txt
 
-Comprar leche
-Llamar al banco
-Reservar los vuelos
+    Comprar leche
+    Llamar al banco
+    Reservar los vuelos

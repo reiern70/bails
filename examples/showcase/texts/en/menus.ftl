@@ -76,8 +76,9 @@ start-again-tooltip = A link: the page renders anew
 redo-tooltip = Nothing to redo
 paste-tooltip = The clipboard is empty
 home-page-tooltip = A bookmarkable page: the home page of the demos
-document-text = notes.txt
+document-text =
+    notes.txt
 
-Buy milk
-Call the bank
-Book the flights
+    Buy milk
+    Call the bank
+    Book the flights

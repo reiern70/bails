@@ -76,4 +76,9 @@ start-again-tooltip = Un lien : la page est redessinée
 redo-tooltip = Rien à rétablir
 paste-tooltip = Le presse-papiers est vide
 home-page-tooltip = Une page à mettre en favori : la page d’accueil des démos
-document-text = notes.txt
+document-text =
+    notes.txt
+
+    Acheter du lait
+    Appeler la banque
+    Réserver les vols

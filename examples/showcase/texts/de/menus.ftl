@@ -76,8 +76,9 @@ start-again-tooltip = Ein Link: die Seite wird neu dargestellt
 redo-tooltip = Nichts zu wiederholen
 paste-tooltip = Die Zwischenablage ist leer
 home-page-tooltip = Eine Seite mit Lesezeichen: die Startseite der Demos
-document-text = notes.txt
+document-text =
+    notes.txt
 
-Milch kaufen
-Die Bank anrufen
-Die Flüge buchen
+    Milch kaufen
+    Die Bank anrufen
+    Die Flüge buchen
