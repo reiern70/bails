@@ -3179,7 +3179,7 @@ async fn the_rich_text_editor_names_the_keys_of_its_tools_and_takes_them() {
         format!(
             "document.querySelector({:?}).dispatchEvent(new KeyboardEvent('keydown', {{ key: {key:?}, code: {code:?}, \
              ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }}))",
-            format!("{editor} .antilia-rich-text-content")
+            format!("{editor} .antilia-rich-text-content [contenteditable]")
         )
     };
     tab.click(&format!("{editor} .antilia-rich-text-content h2")).await;
