@@ -1,5 +1,7 @@
 //! The frame of every page, as Advanced Widgets' demo has it.
 
+use std::time::SystemTime;
+
 use std::marker::PhantomData;
 
 use antilia_widgets::look::LOOK_ATTRIBUTE;
@@ -8,6 +10,7 @@ use antilia_widgets::{
     Aspect, Dialog, DialogSize, DialogState, Dropdown, Kind, Look, Notifications, PageLoadingVeil, Position, Theme,
     ThemeChoice, ThrottleButton, ThrottleState, bootstrap_mode,
 };
+use bails::asset::Asset;
 use bails::cookie::Cookie;
 use bails::head::{HeadContext, HeadItem, HeadItems};
 use bails::model::{Constant, Lens};
@@ -15,6 +18,7 @@ use bails::{
     Args, Component, ComponentExt, Container, EventContext, Head, Label, Language, Link, ListView, Markup, PageContext,
     RenderContext, Result, Text, WithChildren, current, template,
 };
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use frameworks::{BOOTSTRAP, DAISYUI, Frameworks};
 use serde::{Deserialize, Serialize};
 use site_bar::{COOKIE, MAX_AGE, SiteIndex};
@@ -100,9 +104,12 @@ pub fn teal() -> Theme {
     Theme::custom("teal", "demo-theme-teal", false).expect("Teal is a theme of the showcase's own")
 }
 
+/// Advanced Widgets' twelve themes and the demo's own, as its demo offers them, then the browser's.
 pub fn themes() -> Vec<Theme> {
     let mut themes = Theme::all();
+    themes.retain(|theme| *theme != Theme::BROWSER);
     themes.push(teal());
+    themes.push(Theme::BROWSER);
     themes
 }
 
@@ -125,7 +132,7 @@ pub struct Chosen {
 impl Default for Chosen {
     fn default() -> Self {
         Chosen {
-            theme: Theme::BROWSER,
+            theme: Theme::DEFAULT,
             look: Look::ANTILIA,
         }
     }
@@ -176,10 +183,15 @@ pub fn text_with(key: &str, args: &Args) -> String {
         .unwrap_or_else(|| key.to_owned())
 }
 
+/// The commit the showcase was built from, when the build names it.
+const COMMIT: Option<&str> = option_env!("BAILS_COMMIT");
+
 /// The frame's type: dialogs are told by the children they fill.
 macro_rules! frame_view {
     ($state:ty) => {
         FrameView<
+            impl Component<$state>,
+            impl Component<$state>,
             impl Component<$state>,
             impl Component<$state>,
             impl Component<$state>,
@@ -240,6 +252,11 @@ fn framed<S: Framed>(notifications: Position, demo: bool) -> frame_view!(S) {
         throttle: ThrottleButton::new(part(|frame| &frame.throttle, |frame| &mut frame.throttle))
             .visible_when(move |_: &S| demo),
         runs_where_link: Link::new(open_runs_where::<S>),
+        year: Label::new(|_: &S| today().year()),
+        build_info: Label::new(|_: &S| {
+            text_with("build-info", &Args::new().with("commit", COMMIT.unwrap_or_default()))
+        })
+        .visible_when(|_: &S| COMMIT.is_some_and(|commit| !commit.is_empty())),
         version: Label::new(|_: &S| env!("CARGO_PKG_VERSION")),
         notifications: Notifications::new()
             .position(notifications)
@@ -361,14 +378,39 @@ impl<S: Framed> Component<S> for Appearance {
     }
 }
 
-/// Puts Bootstrap's and daisyUI's sheets first, so the others win.
-pub fn frameworks_first(_cx: &HeadContext<'_>, head: &mut HeadItems) {
-    for sheet in [&DAISYUI, &BOOTSTRAP] {
-        let key = HeadItem::style(sheet.url()).key().into_owned();
-        if let Some(item) = head.remove(&key) {
-            head.insert_first(item);
+/// Today, in UTC.
+pub fn today() -> NaiveDate {
+    DateTime::<Utc>::from(SystemTime::now()).date_naive()
+}
+
+/// The order of the style sheets in Advanced Widgets' demo: the framework's, the widgets', the frame's, then the
+/// page's, so that each wins over those before it, and the showcase's own last.
+pub fn sheets_in_order(_cx: &HeadContext<'_>, head: &mut HeadItems) {
+    let keys = |sheets: &[&Asset]| -> Vec<String> {
+        sheets
+            .iter()
+            .map(|sheet| HeadItem::style(sheet.url()).key().into_owned())
+            .collect()
+    };
+    let frameworks = keys(&[&BOOTSTRAP, &DAISYUI]);
+    let frame = keys(&[&style::BASE, &style::TEAL]);
+    let own = keys(&[&style::SHOWCASE]);
+    let widgets = keys(&[&style::BUTTONS]);
+    head.sort_by_key(|item| {
+        let key = item.key();
+        let is = |keys: &[String]| keys.iter().any(|other| *other == key);
+        if is(&frameworks) {
+            0
+        } else if is(&frame) {
+            2
+        } else if is(&own) {
+            4
+        } else if key.contains("/_bails/showcase/") && key.ends_with(".css") && !is(&widgets) {
+            3
+        } else {
+            1
         }
-    }
+    });
 }
 
 /// A demo page's header and its dialog about the demo.
@@ -386,19 +428,15 @@ pub fn demo<S: Framed>(
     impl Component<S>,
     impl Component<S>,
     impl Component<S>,
-    impl Component<S>
-    + WithChildren<
-        Children = demo_view::About<
-            impl Component<S>,
-            impl Component<S> + WithChildren<Children = demo_view::about::Explanation<impl Component<S>>>,
-        >,
-    >,
+    impl Component<S>,
+    impl Component<S> + WithChildren<Children = demo_view::About<impl Component<S>, impl Component<S>>>,
 > {
     DemoView {
         layout: framed(notifications, true),
         previous: Step::before(demo),
         next: Step::after(demo),
-        demo_title: Label::new(move |_: &S| Text::new(demo.name_key())),
+        demo_title: Label::new(move |_: &S| Text::new(demo.title_key())),
+        gap: Container::empty().visible_when(move |_: &S| demo.gap()),
         about_open: Link::new(|state: &mut S, cx| state.frame_mut().about.open(cx, "about")),
         code: Container::empty().set_attribute("href", Constant(demo.source_url().unwrap_or_default())),
         about: Dialog::new(part(|frame| &frame.about, |frame| &mut frame.about))
@@ -406,14 +444,52 @@ pub fn demo<S: Framed>(
             .size(DialogSize::Medium)
             .width("52em")
             .with_children(demo_view::About {
-                about_title: Label::new(move |_: &S| Text::new(demo.name_key())),
-                explanation: ListView::new(
-                    move |_: &S| demo.explanation_keys(),
-                    |key: String| demo_view::about::Explanation {
-                        paragraph: Label::new(move |_: &S| Text::new(key.clone())),
-                    },
-                ),
+                about_title: Label::new(move |_: &S| Text::new(demo.title_key())),
+                explanation: Explanation(move |_: &S| demo),
             }),
+    }
+}
+
+/// What a demo is about: its paragraphs, and those that are items in a list.
+pub struct Explanation<F>(pub F);
+
+impl<S, F> Component<S> for Explanation<F>
+where
+    F: Fn(&S) -> &'static Demo + Send + Sync,
+{
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        let demo = (self.0)(state);
+        let items = demo.explanation_items();
+        let mut paragraphs = Vec::new();
+        for (index, key) in demo.explanation_keys().into_iter().enumerate() {
+            let number = index + 1;
+            let title = match demo.explanation_titled().contains(&number) {
+                true => Some(cx.text(&format!("{key}-title"))?),
+                false => None,
+            };
+            paragraphs.push((number, title, cx.text(&key)?));
+        }
+        cx.open_tag(markup);
+        let out = cx.out();
+        for (number, title, text) in paragraphs {
+            let item = items.contains(&number);
+            if item && number == *items.start() {
+                out.markup("<ul>");
+            }
+            out.markup(if item { "<li>" } else { "<p>" });
+            if let Some(title) = title {
+                out.markup("<b>");
+                out.text(&title);
+                out.markup("</b> ");
+            }
+            out.text(&text);
+            out.markup(if item { "</li>" } else { "</p>" });
+            if item && number == *items.end() {
+                out.markup("</ul>");
+            }
+        }
+        cx.close_tag(markup);
+        Ok(())
     }
 }
 
