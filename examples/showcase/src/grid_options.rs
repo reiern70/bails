@@ -1,7 +1,7 @@
 //! The panel of the settings of the users' grid, the same on the JSON grid and the Bean grid (#593).
 
 use antilia_widgets::table::{Place, Resizing, Selection, TableState};
-use antilia_widgets::{Dropdown, Placement};
+use antilia_widgets::{Button, ButtonOptions, ButtonSize, Dropdown, Icon, Placement};
 use bails::form::Range;
 use bails::{Component, ComponentExt, Container, EventContext, InState, Lens, Loaded, TextField, lens, template};
 
@@ -17,19 +17,24 @@ pub trait Settings: Send + Sync + 'static {
     const GRID: &'static str;
     /// The key the grid's columns are kept under.
     const COLUMNS_KEY: &'static str;
-    /// The ids of the edit form and of the delete confirmation, drawn again when their place changes.
-    const DIALOGS: [&'static str; 2];
-    /// Whether the rows may come from elsewhere than the page, as JSON.
-    const ROWS_FROM: bool = false;
+    /// The paths of the edit form and of the delete confirmation, drawn again when their place changes; none for a grid
+    /// that shows them in dialogs.
+    const OVERLAYS: &'static [&'static str] = &[];
+    /// Whether the browser renders the rows from JSON, which may scroll infinitely and come from elsewhere.
+    const JSON: bool = false;
 
     fn options(&self) -> &GridOptions;
     fn options_mut(&mut self) -> &mut GridOptions;
     fn table_mut(&mut self) -> &mut TableState<String>;
-    fn placement(&self) -> &Placement;
-    fn placement_mut(&mut self) -> &mut Placement;
 
-    /// Follows the choice of infinite scroll, which the page's other options may not take; nothing by default.
-    fn infinite_chosen(&mut self, _cx: &mut EventContext<'_>) {}
+    /// Where the grid's overlays show, if it has any.
+    fn placement(&self) -> Option<&Placement> {
+        None
+    }
+
+    fn placement_mut(&mut self) -> Option<&mut Placement> {
+        None
+    }
 }
 
 /// The page's options.
@@ -54,11 +59,11 @@ impl<S: Settings> Lens<S> for Overlay {
     type Target = Placement;
 
     fn get<'s>(&self, state: &'s S) -> Option<&'s Placement> {
-        Some(state.placement())
+        state.placement()
     }
 
     fn get_mut<'s>(&self, state: &'s mut S) -> Option<&'s mut Placement> {
-        Some(state.placement_mut())
+        state.placement_mut()
     }
 }
 
@@ -79,35 +84,29 @@ where
     GridOptionsPanel {
         navigation: choice(setting(lens!(GridOptions => navigation)), PLACES.to_vec(), place)
             .on_update("change", redrawn::<S, D>),
-        infinite: choice(
-            setting(lens!(GridOptions => infinite)),
-            vec![false, true],
-            |infinite: &bool| {
-                if *infinite { "infinite-on" } else { "infinite-off" }
-            },
-        )
-        .on_update("change", |page: &mut Loaded<S, D>, cx: &mut EventContext<'_>| {
-            page.table_mut().set_page(0);
-            page.infinite_chosen(cx);
-            cx.add(S::GRID);
-        }),
-        rows_option: Container::new(grid_options_panel::RowsOption {
-            rows: choice(
-                setting(lens!(GridOptions => rows)),
-                vec![RowsFrom::Page, RowsFrom::Json, RowsFrom::Mounted],
-                |rows: &RowsFrom| rows.name(),
+        infinite_option: Container::new(grid_options_panel::InfiniteOption {
+            infinite: choice(
+                setting(lens!(GridOptions => infinite)),
+                vec![false, true],
+                |infinite: &bool| {
+                    if *infinite { "infinite-on" } else { "infinite-off" }
+                },
             )
             .on_update("change", |page: &mut Loaded<S, D>, cx: &mut EventContext<'_>| {
-                let options = page.options_mut();
-                if options.rows != RowsFrom::Page && options.infinite {
-                    options.infinite = false;
-                    page.table_mut().set_page(0);
-                    cx.add("options:settings:infinite");
-                }
+                page.table_mut().set_page(0);
                 cx.add(S::GRID);
             }),
         })
-        .visible_when(|_: &Loaded<S, D>| S::ROWS_FROM),
+        .visible_when(|_: &Loaded<S, D>| S::JSON),
+        rows_option: Container::new(grid_options_panel::RowsOption {
+            rows: choice(
+                setting(lens!(GridOptions => rows)),
+                vec![RowsFrom::Page, RowsFrom::Mounted],
+                |rows: &RowsFrom| rows.name(),
+            )
+            .on_update("change", redrawn::<S, D>),
+        })
+        .visible_when(|_: &Loaded<S, D>| S::JSON),
         selection: choice(
             setting(lens!(GridOptions => selection)),
             SELECTIONS.to_vec(),
@@ -152,10 +151,16 @@ where
         body_height: TextField::new(setting(lens!(GridOptions => height)))
             .required()
             .validator(Range::between(-MOST_HEIGHT, MOST_HEIGHT))
-            .on_update("change", redrawn::<S, D>),
+            .on_update("change", |page: &mut Loaded<S, D>, cx: &mut EventContext<'_>| {
+                if page.options().height == 0 {
+                    page.options_mut().height = -1;
+                    cx.add("options:settings:body_height");
+                }
+                cx.add(S::GRID);
+            }),
         resize: choice(
             setting(lens!(GridOptions => resize)),
-            vec![None, Some(Resizing::Fit), Some(Resizing::Stretch)],
+            vec![None, Some(Resizing::Stretch)],
             |resize: &Option<Resizing>| match resize {
                 None => "resize-none",
                 Some(Resizing::Fit) => "resize-fit",
@@ -175,19 +180,22 @@ where
             },
         )
         .on_update("change", resized::<S, D>),
-        overlay: choice(
-            InState(Overlay),
-            vec![Placement::Container, Placement::Page],
-            |placement: &Placement| match placement {
-                Placement::Container => "overlay-table",
-                Placement::Page => "overlay-page",
-            },
-        )
-        .on_update("change", |_: &mut Loaded<S, D>, cx: &mut EventContext<'_>| {
-            for dialog in S::DIALOGS {
-                cx.add(dialog);
-            }
-        }),
+        overlay_option: Container::new(grid_options_panel::OverlayOption {
+            overlay: choice(
+                InState(Overlay),
+                vec![Placement::Container, Placement::Page],
+                |placement: &Placement| match placement {
+                    Placement::Container => "overlay-table",
+                    Placement::Page => "overlay-page",
+                },
+            )
+            .on_update("change", |_: &mut Loaded<S, D>, cx: &mut EventContext<'_>| {
+                for dialog in S::OVERLAYS {
+                    cx.add(*dialog);
+                }
+            }),
+        })
+        .visible_when(|_: &Loaded<S, D>| !S::OVERLAYS.is_empty()),
         icons: choice(
             setting(lens!(GridOptions => icons)),
             ActionIcons::ALL.to_vec(),
@@ -260,4 +268,9 @@ fn resized<S: Settings, D>(page: &mut Loaded<S, D>, cx: &mut EventContext<'_>) {
 /// Draws the grid again after one of its options changed.
 fn redrawn<S: Settings, D>(_page: &mut Loaded<S, D>, cx: &mut EventContext<'_>) {
     cx.add(S::GRID);
+}
+
+/// A small button over a grid, named by the text `key` and drawn with `icon`.
+pub fn button<S: 'static>(key: &'static str, icon: Icon) -> impl Component<S> {
+    Button::new(move |_: &S| ButtonOptions::new(text(key)).size(ButtonSize::Small).icon(icon))
 }
