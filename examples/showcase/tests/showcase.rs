@@ -4572,20 +4572,27 @@ async fn the_address_book_adds_edits_and_deletes_contacts_for_its_session_alone(
         .assert_text(germans, "286")
         .assert_not_contains("<b>Ada</b>");
 
+    tester.form(CONTACTS_SEARCH).fill("text", "quillon").submit().await;
+    tester
+        .assert_text(count, "1 of 2,501 contacts")
+        .assert_text(germans, "1");
     contact_act(&mut tester, EDIT_ACTION, "2501").await;
     tester
         .form(edit)
         .select("fields:country", "ES")
         .submit_with("save")
         .await;
-    tester.assert_text(germans, "285");
+    tester.assert_not_contains(germans);
 
     contact_act(&mut tester, DELETE_ACTION, "2501").await;
     tester
         .form("split:second:contacts:delete:confirm")
         .submit_with("yes")
         .await;
-    contact_act(&mut tester, DELETE_ACTION, "1").await;
+    tester.assert_text(count, "0 of 2,500 contacts");
+    tester.form(CONTACTS_SEARCH).fill("text", "").submit().await;
+    let first = row_keys(&tester, "split:second:contacts:table")[0].to_string();
+    contact_act(&mut tester, DELETE_ACTION, &first).await;
     tester
         .form("split:second:contacts:delete:confirm")
         .submit_with("yes")

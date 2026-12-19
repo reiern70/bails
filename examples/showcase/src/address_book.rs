@@ -453,6 +453,7 @@ impl DataPage for AddressBookPage {
                         .action_icon(DELETE_ACTION, TRASH_CAN)
                         .describe(Contact::name)
                         .validator(checked)
+                        .on_search(|page: &mut View, cx| page.counted(cx))
                         .with_resource("vcard", |params, page: &mut View, cx| {
                             let contacts = ContactChanges::of(cx.session());
                             let contact = params
