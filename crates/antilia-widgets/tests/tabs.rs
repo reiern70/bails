@@ -273,6 +273,7 @@ impl Page for LooksPage {
             own: Tabs::new("own", lens!(Looks => own))
                 .lazy()
                 .look(|_: &Looks| Look::DAISYUI)
+                .closing(|_: &Looks, key| key == "second", |_: &mut Looks, _, _| {})
                 .with_children(looks_view::Own {
                     first: Container::new(looks_view::own::First { seen: Seen }),
                     second: Container::new(looks_view::own::Second { seen: Seen }),
@@ -665,7 +666,9 @@ async fn the_tabs_take_the_classes_of_their_look_and_give_it_to_their_panels() {
     assert!(
         pills.contains("data-current-classes=\"antilia-menu-current active\"")
             && pills.contains("<ul class=\"antilia-menu-list nav bg-body-tertiary border rounded\" role=\"menubar\"")
-            && pills.contains("<a class=\"antilia-menu-submenu-link antilia-menu-current active\""),
+            && pills.contains("<a class=\"antilia-menu-submenu-link dropdown-item antilia-menu-current active\"")
+            && pills.contains("<ul class=\"antilia-menu-submenu dropdown-menu\"")
+            && pills.contains("<div class=\"antilia-tab nav-item\""),
         "{pills}"
     );
     tester
@@ -682,7 +685,10 @@ async fn the_tabs_take_the_classes_of_their_look_and_give_it_to_their_panels() {
     assert!(
         own.contains("<div class=\"antilia-tabs-list tabs tabs-lift\" role=\"tablist\"")
             && own.contains("data-current-classes=\"antilia-menu-current menu-active\"")
-            && own.contains("<ul class=\"antilia-menu-list menu bg-base-200 rounded-box\" role=\"menubar\""),
+            && own.contains("<ul class=\"antilia-menu-list menu bg-base-200 rounded-box\" role=\"menubar\"")
+            && own.contains("<ul class=\"antilia-menu-submenu menu bg-base-100 rounded-box\"")
+            && own.contains("<div class=\"antilia-tab tab\"")
+            && own.contains("class=\"antilia-tab-close btn btn-xs btn-circle btn-ghost\""),
         "{own}"
     );
     tester.assert_text("own:first:seen", "daisyui");
