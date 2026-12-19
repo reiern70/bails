@@ -1,4 +1,6 @@
 page-title = Éditeur de texte riche · Bails Widgets (BW)
+based-on = Basé sur
+based-on-too = , qui fonctionne sur ProseMirror
 article_case = Un article en HTML, nettoyé sur le serveur
 notes_case = Notes en Markdown
 cleaning_case = Le nettoyage sur le serveur

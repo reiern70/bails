@@ -1,4 +1,6 @@
 page-title = Rich Text Editor · Bails Widgets (BW)
+based-on = Based on
+based-on-too = , which runs on ProseMirror
 article_case = An article in HTML, cleaned on the server
 notes_case = Notes in Markdown
 cleaning_case = The cleaning on the server
