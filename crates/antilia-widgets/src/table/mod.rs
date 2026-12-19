@@ -53,6 +53,7 @@ use bails::ajax::EVENT_ATTRIBUTE_PREFIX;
 use bails::data::{DataProvider, Query, Sort};
 use bails::hooks::{HookContext, KeptRow, Presence, RowHooks, RowPresence};
 use bails::markup::Node;
+use bails::path::find_each;
 use bails::push::{PUSH_ATTRIBUTE, PUSH_EVENT, Topic};
 use bails::table::last_page;
 use bails::{
@@ -3871,6 +3872,13 @@ where
     fn child<'b>(&'b self, _markup: &'b Markup, state: &S, id: &str) -> Option<Child<'b, S>> {
         let row = (self.table.rows)(state).find(id)?;
         Some(Child::owned(self.row(row), cell_markup()))
+    }
+
+    fn find_children<'b>(&'b self, _markup: &'b Markup, state: &S, ids: &[&str]) -> Vec<Option<Child<'b, S>>> {
+        find_each(ids, (self.table.rows)(state).rows(), |row| row.key().to_string())
+            .into_iter()
+            .map(|row| Some(Child::owned(self.row(row?), cell_markup())))
+            .collect()
     }
 
     fn for_each_child(

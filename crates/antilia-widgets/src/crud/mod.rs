@@ -2492,6 +2492,10 @@ where
     fn child<'b>(&'b self, markup: &'b Markup, state: &T, id: &str) -> Option<Child<'b, T>> {
         self.rows.child(markup, state, id)
     }
+
+    fn find_children<'b>(&'b self, markup: &'b Markup, state: &T, ids: &[&str]) -> Vec<Option<Child<'b, T>>> {
+        self.rows.find_children(markup, state, ids)
+    }
 }
 
 /// The data table of Advanced Widgets in the panel, with the column of the rows' actions; the panel answers those.

@@ -492,6 +492,26 @@ impl<S, D, C: Component<S>> Component<Loaded<S, D>> for InState<C> {
         Some(Child::owned(Box::new(InState(Held::new(child))), markup))
     }
 
+    fn find_children<'a>(
+        &'a self,
+        markup: &'a Markup,
+        page: &Loaded<S, D>,
+        ids: &[&str],
+    ) -> Vec<Option<Child<'a, Loaded<S, D>>>> {
+        self.0
+            .find_children(markup, &page.state, ids)
+            .into_iter()
+            .map(|child| {
+                let child = child?;
+                let markup = child.markup();
+                Some(Child::owned(
+                    Box::new(InState(Held::new(child))) as Box<dyn Component<_>>,
+                    markup,
+                ))
+            })
+            .collect()
+    }
+
     fn for_each_child(
         &self,
         markup: &Markup,
@@ -768,6 +788,18 @@ impl<S> Component<S> for Held<'_, S> {
             Some(around) => Held::within(child, around.clone()),
             None => child,
         })
+    }
+
+    fn find_children<'a>(&'a self, markup: &'a Markup, state: &S, ids: &[&str]) -> Vec<Option<Child<'a, S>>> {
+        let _chosen = self.choose();
+        let children = self.child.component().find_children(markup, state, ids);
+        let Some(around) = &self.around else {
+            return children;
+        };
+        children
+            .into_iter()
+            .map(|child| Some(Held::within(child?, around.clone())))
+            .collect()
     }
 
     fn for_each_child(

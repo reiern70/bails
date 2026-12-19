@@ -11,6 +11,8 @@
 //! enclosure's `id`. A `<bails:enclosure>`, which writes no element, has the update render the component whose markup
 //! holds it.
 
+use std::collections::{BTreeMap, HashMap};
+use std::ops::Bound;
 use std::sync::Mutex;
 
 use crate::ajax::{AjaxResponse, Call, Place, Update};
@@ -22,7 +24,7 @@ use crate::given::{Gifts, Given};
 use crate::markup::Enclosure;
 use crate::text::Scope;
 use crate::{
-    Component, ComponentPath, Error, ErrorKind, EventUrls, Head, HeadItem, Language, Markup, Mode, PageContext,
+    Child, Component, ComponentPath, Error, ErrorKind, EventUrls, Head, HeadItem, Language, Markup, Mode, PageContext,
     RenderContext, Result, Texts,
 };
 
@@ -52,13 +54,16 @@ pub(crate) struct Rendering<'a> {
 /// What a handler, and the application's Ajax listeners (#152), asked the answer for, with its paths read.
 #[derive(Default)]
 pub(crate) struct Wanted {
-    /// The components to render, none within another one, in the order they came.
-    updates: Vec<Target>,
+    /// The components to render, none within another one, in the order they came; `None` where one was that another
+    /// added later holds.
+    updates: Vec<Option<Target>>,
+    /// Where each of them is in `updates`, by its path's text.
+    positions: BTreeMap<String, usize>,
     focus: Option<Target>,
     prepended: Vec<Call>,
     calls: Vec<Call>,
     /// Where the elements of the components rendered go when the page lacks them, by the components' paths (#409).
-    places: Vec<(ComponentPath, Place)>,
+    places: HashMap<ComponentPath, Place>,
 }
 
 /// A component the answer renders or focuses.
@@ -84,23 +89,19 @@ impl Wanted {
             return Ok(None);
         }
         let focus = requested.focus.as_deref().map(read).transpose()?;
-        let places = requested
-            .places
-            .iter()
-            .map(|(path, into, before)| {
-                Ok((
-                    read(path)?,
-                    Place {
-                        into: read(into)?.markup_id(),
-                        before: before
-                            .as_deref()
-                            .map(read)
-                            .transpose()?
-                            .map(|before| before.markup_id()),
-                    },
-                ))
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let mut places = HashMap::with_capacity(requested.places.len());
+        for (path, into, before) in &requested.places {
+            let path = read(path)?;
+            let place = Place {
+                into: read(into)?.markup_id(),
+                before: before
+                    .as_deref()
+                    .map(read)
+                    .transpose()?
+                    .map(|before| before.markup_id()),
+            };
+            places.entry(path).or_insert(place);
+        }
         let mut wanted = Self {
             prepended: requested.prepended,
             calls: requested.calls,
@@ -119,14 +120,33 @@ impl Wanted {
     /// Renders the component at `path`, which is not the root, unless a component added before holds it; it takes the
     /// place of those it holds. `lenient`: see [`Target::lenient`].
     pub(crate) fn add(&mut self, path: ComponentPath, lenient: bool) {
-        if let Some(held) = self.updates.iter_mut().find(|other| path.is_within(&other.path)) {
-            if held.path == path {
+        let text = path.as_str();
+        let held = (1..=path.depth()).find_map(|depth| {
+            let around = path.prefix(depth);
+            Some((around.len(), *self.positions.get(around)?))
+        });
+        if let Some((len, at)) = held {
+            if len == text.len()
+                && let Some(held) = &mut self.updates[at]
+            {
                 held.lenient &= lenient;
             }
             return;
         }
-        self.updates.retain(|other| !other.path.is_within(&path));
-        self.updates.push(Target { path, lenient });
+        // The paths within this one start with it and the separator, so they come one after the other.
+        let within = format!("{text}{}", ComponentPath::SEPARATOR);
+        while let Some((inner, at)) = self
+            .positions
+            .range::<str, _>((Bound::Included(within.as_str()), Bound::Unbounded))
+            .next()
+            .filter(|(inner, _)| inner.starts_with(&within))
+            .map(|(inner, at)| (inner.clone(), *at))
+        {
+            self.positions.remove(&inner);
+            self.updates[at] = None;
+        }
+        self.positions.insert(text.to_owned(), self.updates.len());
+        self.updates.push(Some(Target { path, lenient }));
     }
 
     /// Moves the focus to the component at `path`, in place of the one asked for before.
@@ -146,7 +166,7 @@ impl Wanted {
 
     /// The paths of the components to render, none within another one, in the order they came.
     pub(crate) fn updates(&self) -> impl Iterator<Item = &ComponentPath> {
-        self.updates.iter().map(|target| &target.path)
+        self.updates.iter().flatten().map(|target| &target.path)
     }
 
     /// The answer, with the components rendered from `root` and `state`, as the page has them now; `None` when the page
@@ -156,7 +176,7 @@ impl Wanted {
     /// that writes no element of its own, and in development, one that a `<bails:enclosure>` at the page's own level
     /// shows with; the errors of rendering.
     pub(crate) fn answer<S: Sync>(
-        self,
+        mut self,
         root: &dyn Component<S>,
         state: &S,
         rendering: &Rendering<'_>,
@@ -176,14 +196,11 @@ impl Wanted {
         if rendering.lazy.is_none() {
             panels = panels.rendered(&rendered);
         }
-        for target in &self.updates {
-            match update(root, state, target, rendering, &panels)? {
+        let targets: Vec<&Target> = self.updates.iter().flatten().collect();
+        for (target, updated) in targets.iter().zip(update(root, state, &targets, rendering, &panels)) {
+            match updated? {
                 Updated::Shown(mut found, items) => {
-                    found.place = self
-                        .places
-                        .iter()
-                        .find(|(path, _)| *path == target.path)
-                        .map(|(_, place)| place.clone());
+                    found.place = self.places.remove(&target.path);
                     updates.push(found);
                     for item in items {
                         head.add(item);
@@ -223,8 +240,8 @@ enum Updated {
     Page,
 }
 
-/// The update of the component at `target`'s path: of the enclosure that shows with it, or with one on the way to it,
-/// in its place (#158), or of the component that holds such a `<bails:enclosure>`.
+/// The update of the component at each target's path, in the targets' order: of the enclosure that shows with it, or
+/// with one on the way to it, in its place (#158), or of the component that holds such a `<bails:enclosure>`.
 ///
 /// A component whose element carries no id (#140), or that writes none of its own, cannot be updated: the page has no
 /// element the answer could name. In development that is an error, which says so; in production the nearest component
@@ -233,107 +250,119 @@ enum Updated {
 fn update<S>(
     root: &dyn Component<S>,
     state: &S,
-    target: &Target,
+    targets: &[&Target],
     rendering: &Rendering<'_>,
     panels: &dyn PagePanels,
-) -> Result<Updated> {
-    let path = &target.path;
-    let mut found = Updated::Hidden;
-    let mut holder = None;
-    let mut no_id = None;
-    let mut holder_location = "";
-    walk(root, state, target, true, true, &mut |reached| {
-        let base = |at: ComponentPath| {
-            RenderContext::new(at, rendering.mode, rendering.urls)
-                .with_poll(rendering.poll)
-                .with_texts(rendering.texts, rendering.language.clone())
-                .with_routes(rendering.routes)
-                .with_listeners(rendering.listeners)
-                .with_component_listeners(rendering.components, rendering.forward_panics)
-                .with_feedback(rendering.feedback)
-                .with_panels(panels)
-                .with_page(rendering.page)
-                .with_lazy(rendering.lazy)
-        };
-        match reached {
-            Reached::Nowhere => {}
-            Reached::Leaf(leaf) => {
-                let cx = base(path.parent().unwrap_or_default())
-                    .at_parent(leaf.scope, leaf.parent, leaf.enabled)
-                    .in_form(leaf.form, leaf.inner_form)
-                    .with_given(leaf.given);
-                let (html, id, head) =
-                    cx.render_update(leaf.id, leaf.component, leaf.markup, (leaf.holder, leaf.parent), state)?;
-                match id {
-                    OwnId::Id(id) => found = Updated::Shown(Update { id, html, place: None }, head),
-                    OwnId::None => {
-                        no_id = Some(format!(
-                            "the Ajax answer updates `{path}`, a {} at {}, whose element carries no id, so the page \
-                             cannot find it: give it `.with_markup_id()`, or update a component around it",
-                            leaf.component.type_name(),
-                            leaf.markup.location()
-                        ));
+) -> Vec<Result<Updated>> {
+    let mut ends: Vec<Option<Result<End>>> = targets.iter().map(|_| None).collect();
+    walk(root, state, targets, true, true, &mut |at, reached| {
+        ends[at] = Some(reached.and_then(|reached| render(&targets[at].path, reached, state, rendering, panels)));
+    });
+    targets
+        .iter()
+        .zip(ends)
+        .map(|(target, end)| {
+            let around = match end {
+                None => return Ok(Updated::Hidden),
+                Some(end) => match end? {
+                    End::Updated(updated) => return Ok(updated),
+                    End::NoId { problem, location } => {
+                        if rendering.mode == Mode::Development {
+                            return Err(Error::new(ErrorKind::Internal, problem));
+                        }
+                        warn_once("update without an id", location, || {
+                            format!("{problem}; the component around it that carries an id is updated in its place")
+                        });
+                        match target.path.parent() {
+                            Some(parent) if !parent.is_root() => parent,
+                            _ => return Ok(Updated::Page),
+                        }
                     }
-                    OwnId::NoElement => {
-                        no_id = Some(format!(
-                            "the component at `{path}` writes no element of its own, so Ajax cannot update it: update \
-                             a component around it, such as a Container ({}, at {})",
-                            leaf.component.type_name(),
-                            leaf.markup.location()
-                        ));
-                    }
-                }
-                if no_id.is_some() {
-                    holder_location = leaf.markup.location();
-                }
-            }
-            Reached::Enclosure(leaf) => {
-                let cx = base(ancestor(path, leaf.at))
-                    .at_parent(leaf.scope, leaf.markup, leaf.enabled)
-                    .in_form(leaf.form, leaf.inner_form)
-                    .with_given(leaf.given);
-                let (html, id, head) = cx.render_enclosure_update(leaf.enclosure, leaf.holder, leaf.markup, state)?;
-                found = Updated::Shown(Update { id, html, place: None }, head);
-            }
-            Reached::Holder { at, enclosure } => holder = Some((at, enclosure)),
-        }
-        Ok(())
-    })?;
-    if let Some(problem) = no_id {
-        if rendering.mode == Mode::Development {
-            return Err(Error::new(ErrorKind::Internal, problem));
-        }
-        warn_once("update without an id", holder_location, || {
-            format!("{problem}; the component around it that carries an id is updated in its place")
-        });
-        return match path.parent() {
-            Some(parent) if !parent.is_root() => update(
-                root,
-                state,
-                &Target {
-                    path: parent,
-                    lenient: target.lenient,
+                    End::Holder { at: 0, enclosure } => return page_level(&target.path, enclosure, rendering.mode),
+                    End::Holder { at, .. } => ancestor(&target.path, at),
                 },
-                rendering,
-                panels,
-            ),
-            _ => Ok(Updated::Page),
-        };
-    }
-    match holder {
-        None => Ok(found),
-        Some((0, enclosure)) => page_level(path, enclosure, rendering.mode),
-        Some((at, _)) => update(
-            root,
-            state,
-            &Target {
-                path: ancestor(path, at),
+            };
+            let around = Target {
+                path: around,
                 lenient: target.lenient,
-            },
-            rendering,
-            panels,
-        ),
-    }
+            };
+            update(root, state, &[&around], rendering, panels)
+                .pop()
+                .unwrap_or(Ok(Updated::Hidden))
+        })
+        .collect()
+}
+
+/// What rendering where a walk ended gives.
+enum End {
+    Updated(Updated),
+    /// The component's element carries no id, or it writes none: `problem` says so, for its markup at `location`.
+    NoId {
+        problem: String,
+        location: &'static str,
+    },
+    /// See [`Reached::Holder`].
+    Holder {
+        at: usize,
+        enclosure: &'static Enclosure,
+    },
+}
+
+/// Renders where the walk to the component at `path` ended.
+fn render<S>(
+    path: &ComponentPath,
+    reached: Reached<'_, S>,
+    state: &S,
+    rendering: &Rendering<'_>,
+    panels: &dyn PagePanels,
+) -> Result<End> {
+    let base = |at: ComponentPath| {
+        RenderContext::new(at, rendering.mode, rendering.urls)
+            .with_poll(rendering.poll)
+            .with_texts(rendering.texts, rendering.language.clone())
+            .with_routes(rendering.routes)
+            .with_listeners(rendering.listeners)
+            .with_component_listeners(rendering.components, rendering.forward_panics)
+            .with_feedback(rendering.feedback)
+            .with_panels(panels)
+            .with_page(rendering.page)
+            .with_lazy(rendering.lazy)
+    };
+    Ok(match reached {
+        Reached::Nowhere => End::Updated(Updated::Hidden),
+        Reached::Leaf(leaf) => {
+            let cx = base(path.parent().unwrap_or_default())
+                .at_parent(leaf.scope, leaf.parent, leaf.enabled)
+                .in_form(leaf.form, leaf.inner_form)
+                .with_given(leaf.given);
+            let (html, id, head) =
+                cx.render_update(leaf.id, leaf.component, leaf.markup, (leaf.holder, leaf.parent), state)?;
+            let location = leaf.markup.location();
+            let problem = match id {
+                OwnId::Id(id) => return Ok(End::Updated(Updated::Shown(Update { id, html, place: None }, head))),
+                OwnId::None => format!(
+                    "the Ajax answer updates `{path}`, a {} at {location}, whose element carries no id, so the page \
+                     cannot find it: give it `.with_markup_id()`, or update a component around it",
+                    leaf.component.type_name(),
+                ),
+                OwnId::NoElement => format!(
+                    "the component at `{path}` writes no element of its own, so Ajax cannot update it: update a \
+                     component around it, such as a Container ({}, at {location})",
+                    leaf.component.type_name(),
+                ),
+            };
+            End::NoId { problem, location }
+        }
+        Reached::Enclosure(leaf) => {
+            let cx = base(ancestor(path, leaf.at))
+                .at_parent(leaf.scope, leaf.markup, leaf.enabled)
+                .in_form(leaf.form, leaf.inner_form)
+                .with_given(leaf.given);
+            let (html, id, head) = cx.render_enclosure_update(leaf.enclosure, leaf.holder, leaf.markup, state)?;
+            End::Updated(Updated::Shown(Update { id, html, place: None }, head))
+        }
+        Reached::Holder { at, enclosure } => End::Holder { at, enclosure },
+    })
 }
 
 /// The answer to an update of the component at `path`, which `enclosure`, a `<bails:enclosure>` at the page's own
@@ -373,7 +402,12 @@ fn focus<S>(root: &dyn Component<S>, state: &S, target: &Target, mode: Mode) -> 
     let path = &target.path;
     let mut found = None;
     let mut problem = None;
-    walk(root, state, target, false, false, &mut |reached| {
+    let mut failed = None;
+    walk(root, state, &[target], false, false, &mut |_, reached| {
+        let reached = reached.unwrap_or_else(|error| {
+            failed = Some(error);
+            Reached::Nowhere
+        });
         if let Reached::Leaf(leaf) = reached
             && crate::configure::visible(leaf.component, path.as_str(), state)
         {
@@ -401,8 +435,10 @@ fn focus<S>(root: &dyn Component<S>, state: &S, target: &Target, mode: Mode) -> 
                 }
             }
         }
-        Ok(())
-    })?;
+    });
+    if let Some(error) = failed {
+        return Err(error);
+    }
     if let Some((problem, location)) = problem {
         if mode == Mode::Development {
             return Err(Error::new(ErrorKind::Internal, problem));
@@ -470,32 +506,48 @@ struct Leaf<'a, S> {
     given: Gifts,
 }
 
-/// Walks from the page's `root` down to the component at `target`'s path, which is not the root, and calls `found` with
-/// where it ends: the component, or nowhere when the page does not show it. With `enclosing`, it ends at an enclosure
-/// on the way that shows with the component, or with one on the way to it (#158). With `giving`, it asks each component
-/// on the way for the values it gives the ones inside it (#287), once, from the root down, for the component's render.
+/// Walks from the page's `root` down to the components at the paths of `targets`, none of which is the root, and calls
+/// `found` with each target's index and where its walk ends: the component, or nowhere when the page does not show it.
+/// With `enclosing`, it ends at an enclosure on the way that shows with the component, or with one on the way to it
+/// (#158). With `giving`, it asks each component on the way for the values it gives the ones inside it (#287), once,
+/// from the root down, for the components' render.
 ///
-/// An error of kind [`Internal`](ErrorKind::Internal) when there is no component at the path and the target is not
-/// lenient.
+/// It goes through each component once for all the targets in it, so a list finds its rows in one pass (#1012); `found`
+/// hears of the targets in the tree's order, not in their own.
+///
+/// An error of kind [`Internal`](ErrorKind::Internal) for a target with no component at its path that is not lenient.
 fn walk<S>(
     root: &dyn Component<S>,
     state: &S,
-    target: &Target,
+    targets: &[&Target],
     enclosing: bool,
     giving: bool,
-    found: &mut dyn FnMut(Reached<'_, S>) -> Result<()>,
-) -> Result<()> {
-    let path = &target.path;
-    let segments: Vec<&str> = path.segments().collect();
-    if segments.is_empty() {
-        return Err(Error::new(
-            ErrorKind::Internal,
-            "in the Ajax answer: the page itself has no element of its own",
-        ));
+    found: &mut Found<'_, S>,
+) {
+    let mut goals = Vec::with_capacity(targets.len());
+    for (index, target) in targets.iter().enumerate() {
+        let segments: Vec<&str> = target.path.segments().collect();
+        if segments.is_empty() {
+            found(
+                index,
+                Err(Error::new(
+                    ErrorKind::Internal,
+                    "in the Ajax answer: the page itself has no element of its own",
+                )),
+            );
+        } else {
+            goals.push(Goal {
+                index,
+                target,
+                segments,
+            });
+        }
+    }
+    if goals.is_empty() {
+        return;
     }
     let way = Way {
-        path,
-        lenient: target.lenient,
+        depth: 0,
         enclosing,
         state,
         scope: Scope::default(),
@@ -504,15 +556,43 @@ fn walk<S>(
         inner_form: None,
         given: giving.then(Gifts::new),
     };
-    way.down(root, Markup::empty(), &segments, found)
+    way.down(root, Markup::empty(), &goals.iter().collect::<Vec<_>>(), found);
+}
+
+/// Hears where the walk to the target at an index ends.
+type Found<'f, S> = dyn FnMut(usize, Result<Reached<'_, S>>) + 'f;
+
+/// A component a walk goes to.
+struct Goal<'t> {
+    /// Where its target is among those of the walk.
+    index: usize,
+    target: &'t Target,
+    /// The segments of its path.
+    segments: Vec<&'t str>,
+}
+
+/// The goals at or below each child of the component at `depth`, the child's id first, in the order they came.
+fn by_child<'g, 't>(goals: &[&'g Goal<'t>], depth: usize) -> (Vec<&'t str>, Vec<Vec<&'g Goal<'t>>>) {
+    let mut places: HashMap<&str, usize> = HashMap::new();
+    let mut ids = Vec::new();
+    let mut groups: Vec<Vec<&Goal<'_>>> = Vec::new();
+    for goal in goals {
+        let id = goal.segments[depth];
+        let place = *places.entry(id).or_insert_with(|| {
+            ids.push(id);
+            groups.push(Vec::new());
+            groups.len() - 1
+        });
+        groups[place].push(*goal);
+    }
+    (ids, groups)
 }
 
 /// Where a walk is: the templates it went through, whether every component on the way is enabled, and the depths of
 /// the outermost and the innermost form on the way.
 struct Way<'p, S> {
-    path: &'p ComponentPath,
-    /// Whether a path that names no component leads nowhere, instead of being an error.
-    lenient: bool,
+    /// The depth of the component it is at.
+    depth: usize,
     /// Whether the walk ends at an enclosure that shows with the component it walks to (#158).
     enclosing: bool,
     state: &'p S,
@@ -524,19 +604,25 @@ struct Way<'p, S> {
     given: Option<Gifts>,
 }
 
+impl<S> Clone for Way<'_, S> {
+    fn clone(&self) -> Self {
+        Self {
+            scope: self.scope.clone(),
+            given: self.given.clone(),
+            ..*self
+        }
+    }
+}
+
 impl<S> Way<'_, S> {
-    /// Goes from `component`, at `markup`, down the segments of `here`, which are not none.
-    fn down(
-        mut self,
-        component: &dyn Component<S>,
-        markup: &Markup,
-        here: &[&str],
-        found: &mut dyn FnMut(Reached<'_, S>) -> Result<()>,
-    ) -> Result<()> {
-        let depth = self.path.depth() - here.len();
-        let configured = crate::configure::configured(component, self.path.prefix(depth), self.state);
+    /// Goes from `component`, at `markup`, down to `goals`, which are not none and are all below it.
+    fn down(mut self, component: &dyn Component<S>, markup: &Markup, goals: &[&Goal<'_>], found: &mut Found<'_, S>) {
+        let depth = self.depth;
+        let Some(first) = goals.first() else { return };
+        let at = first.target.path.prefix(depth);
+        let configured = crate::configure::configured(component, at, self.state);
         if !configured.is_visible() {
-            return found(Reached::Nowhere);
+            return nowhere(goals, found);
         }
         self.enabled = self.enabled && configured.is_enabled();
         if let Some(given) = &mut self.given {
@@ -546,19 +632,31 @@ impl<S> Way<'_, S> {
             self.form.get_or_insert(depth);
             self.inner_form = Some(depth);
         }
-        let Some((id, rest)) = here.split_first() else {
-            return found(Reached::Nowhere);
-        };
-        let at = self.path.prefix(depth);
-        let Some(child) = crate::configure::asking(markup, at, || component.child(markup, self.state, id)) else {
-            if self.lenient {
-                return found(Reached::Nowhere);
+        let (ids, groups) = by_child(goals, depth);
+        let children = crate::configure::asking(markup, at, || component.find_children(markup, self.state, &ids));
+        for ((id, goals), child) in ids.iter().zip(groups).zip(children) {
+            match child {
+                Some(child) => self.clone().child(component, (markup, at), id, &child, goals, found),
+                None => {
+                    for goal in goals {
+                        found(goal.index, goal.missing());
+                    }
+                }
             }
-            return Err(Error::new(
-                ErrorKind::Internal,
-                format!("the Ajax answer names `{}`, but there is no component there", self.path),
-            ));
-        };
+        }
+    }
+
+    /// Goes on to `goals`, which are at or below `child`, the child `id` of `component`, at its markup and path `at`.
+    fn child(
+        mut self,
+        component: &dyn Component<S>,
+        (markup, at): (&Markup, &str),
+        id: &str,
+        child: &Child<'_, S>,
+        mut goals: Vec<&Goal<'_>>,
+        found: &mut Found<'_, S>,
+    ) {
+        let depth = self.depth;
         self.scope.down(markup, child.markup());
         // The enclosures the child sits in, the outermost first, unless it is an item of a repeater, which sits in its
         // repeater's (#158).
@@ -571,45 +669,92 @@ impl<S> Way<'_, S> {
             }
         }
         for enclosure in enclosures.into_iter().rev() {
-            if self.enclosing && enclosure.child().starts_with(here) {
+            if self.enclosing {
                 // It shows with the component walked to, or with one on the way to it: it renders in its place.
-                if enclosure.element().is_none() {
-                    return found(Reached::Holder { at: depth, enclosure });
-                }
-                self.scope.pop();
-                return found(Reached::Enclosure(EnclosureLeaf {
-                    enclosure,
+                goals.retain(|goal| {
+                    if !enclosure.child().starts_with(&goal.segments[depth..]) {
+                        return true;
+                    }
+                    let reached = if enclosure.element().is_none() {
+                        Reached::Holder { at: depth, enclosure }
+                    } else {
+                        let way = self.clone().before_child();
+                        Reached::Enclosure(EnclosureLeaf {
+                            enclosure,
+                            holder: component,
+                            markup,
+                            at: depth,
+                            enabled: way.enabled,
+                            scope: way.scope,
+                            form: way.form,
+                            inner_form: way.inner_form,
+                            given: way.given.unwrap_or_default(),
+                        })
+                    };
+                    found(goal.index, Ok(reached));
+                    false
+                });
+            }
+            if goals.is_empty() {
+                return;
+            }
+            if !shows(component, at, markup, enclosure, self.state) {
+                return nowhere(&goals, found);
+            }
+        }
+        goals.retain(|goal| {
+            if goal.segments.len() > depth + 1 {
+                return true;
+            }
+            let way = self.clone().before_child();
+            found(
+                goal.index,
+                Ok(Reached::Leaf(Leaf {
+                    id,
+                    component: child.component(),
+                    markup: child.markup(),
                     holder: component,
-                    markup,
-                    at: depth,
-                    enabled: self.enabled,
-                    scope: self.scope,
-                    form: self.form,
-                    inner_form: self.inner_form,
-                    given: self.given.unwrap_or_default(),
-                }));
-            }
-            if !shows(component, self.path.prefix(depth), markup, enclosure, self.state) {
-                return found(Reached::Nowhere);
-            }
+                    parent: markup,
+                    enabled: way.enabled,
+                    scope: way.scope,
+                    form: way.form,
+                    inner_form: way.inner_form,
+                    given: way.given.unwrap_or_default(),
+                })),
+            );
+            false
+        });
+        self.depth += 1;
+        self.down(child.component(), child.markup(), &goals, found);
+    }
+
+    /// The templates the child sits in, but not the child itself: rendering it goes down to it.
+    fn before_child(mut self) -> Self {
+        self.scope.pop();
+        self
+    }
+}
+
+impl Goal<'_> {
+    /// Where its walk ends when there is no component on the way.
+    fn missing<'a, S>(&self) -> Result<Reached<'a, S>> {
+        if self.target.lenient {
+            return Ok(Reached::Nowhere);
         }
-        if rest.is_empty() {
-            // The templates the child sits in, but not the child itself: rendering it goes down to it.
-            self.scope.pop();
-            return found(Reached::Leaf(Leaf {
-                id,
-                component: child.component(),
-                markup: child.markup(),
-                holder: component,
-                parent: markup,
-                enabled: self.enabled,
-                scope: self.scope,
-                form: self.form,
-                inner_form: self.inner_form,
-                given: self.given.unwrap_or_default(),
-            }));
-        }
-        self.down(child.component(), child.markup(), rest, found)
+        Err(Error::new(
+            ErrorKind::Internal,
+            format!(
+                "the Ajax answer names `{}`, but there is no component there",
+                self.target.path
+            ),
+        ))
+    }
+}
+
+/// The walk to each of `goals` ends where the page shows nothing.
+fn nowhere<S>(goals: &[&Goal<'_>], found: &mut Found<'_, S>) {
+    for goal in goals {
+        found(goal.index, Ok(Reached::Nowhere));
     }
 }
 
@@ -645,7 +790,15 @@ mod tests {
         wanted.add(ComponentPath::parse("count").unwrap(), false);
         wanted.add(ComponentPath::parse("count").unwrap(), true);
 
-        assert!(wanted.updates.iter().all(|target| !target.lenient));
+        assert!(wanted.updates.iter().flatten().all(|target| !target.lenient));
+    }
+
+    #[test]
+    fn a_component_takes_the_place_of_all_those_it_holds_and_of_no_other() {
+        assert_eq!(
+            outermost(&["list-a:1", "list:1:name", "list1", "list:2", "list", "list:3", "lista"]),
+            paths(&["list-a:1", "list1", "list", "lista"])
+        );
     }
 
     #[test]
