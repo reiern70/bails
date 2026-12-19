@@ -104,6 +104,9 @@ impl Page for ButtonsPage {
             .with_markup_id(),
             drawn_button: Link::new(|_: &mut Clicks, _| {})
                 .drawn_as_button(move |clicks: &Clicks| save(clicks).icon(SQUARE).icon_only()),
+            drawn_disabled_button: Link::new(|_: &mut Clicks, _| {})
+                .drawn_as_button(save)
+                .enabled_when(|_: &Clicks| false),
             drawn_disabled: Link::new(|_: &mut Clicks, _| {})
                 .drawn_as_button(save)
                 .enabled_when(|_: &Clicks| false),
@@ -288,6 +291,8 @@ async fn a_link_drawn_as_a_button_keeps_its_handler_and_takes_the_look_around_it
     assert!(html.contains(r#"aria-label="Save &lt;&amp;&gt;""#), "{html}");
     assert!(!html.contains("ant-button__label"), "{html}");
 
+    let html = written(&tester, "drawn_disabled_button");
+    assert!(html.contains(r#"disabled="disabled""#), "{html}");
     let html = written(&tester, "drawn_disabled");
     assert!(html.contains(r#"aria-disabled="true""#), "{html}");
     assert!(!html.contains("href"), "{html}");
