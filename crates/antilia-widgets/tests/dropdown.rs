@@ -187,6 +187,7 @@ fn app() -> App {
     App::builder()
         .mount::<OrderPage>("/order")
         .mount::<ContractPage>("/contract")
+        .mount::<TripPage>("/trip")
         .texts(texts)
         .widgets()
         .mode(Mode::Development)
@@ -548,5 +549,63 @@ async fn a_drop_down_that_breaks_the_contract_fails_its_check() {
             .iter()
             .any(|problem| problem.contains("Pesto!")),
         "a text the fixture has not"
+    );
+}
+
+#[template("templates/dropdown_none.html")]
+struct TripView;
+
+#[derive(Default, Serialize, Deserialize)]
+struct Trip {
+    country: String,
+}
+
+struct TripPage;
+
+impl Page for TripPage {
+    type Params = ();
+    type State = Trip;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Trip> {
+        Ok(Trip::default())
+    }
+
+    fn build(_trip: &Trip) -> Box<dyn Component<Trip>> {
+        Box::new(TripView {
+            form: Form::new(trip_view::Form {
+                country: Dropdown::new(lens!(Trip => country), |_: &Trip| {
+                    ["", "Norway", "Spain"].map(str::to_owned).to_vec()
+                })
+                .renderer((
+                    |country: &String| country.clone(),
+                    |country: &String| {
+                        if country.is_empty() {
+                            "Choose <one>".to_owned()
+                        } else {
+                            country.clone()
+                        }
+                    },
+                )),
+            }),
+        })
+    }
+}
+
+#[tokio::test]
+async fn the_label_of_the_choice_of_none_is_the_placeholder() {
+    let mut tester = Tester::new(app());
+    tester.start::<TripPage>(()).await;
+    let country = written(&tester, "form:country");
+    assert_eq!(
+        country
+            .matches(r#"<span class="antilia-dropdown-value antilia-dropdown-placeholder">Choose &lt;one&gt;</span>"#)
+            .count(),
+        2,
+        "in the button and among the parts the module copies: {country}"
+    );
+    assert!(!country.contains("title="), "nothing chosen, no title: {country}");
+    assert!(
+        country.contains(r#"<span class="antilia-dropdown-text">Choose &lt;one&gt;</span>"#),
+        "{country}"
     );
 }

@@ -16,10 +16,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
 use crate::frame::{Frame, Framed, demo, text, text_with};
-use crate::names;
 use crate::progress;
 use crate::user_details;
-use crate::users::{MAX_LENGTH, User, UserRecords, countries};
+use crate::users::{ADDRESS_MAX_LENGTH, MAX_LENGTH, User, UserRecords, countries, country_label};
 
 #[template("json_list.html")]
 struct JsonListView;
@@ -314,15 +313,17 @@ impl DataPage for JsonListPage {
                         last_name: TextField::new(InState(lens!(JsonList => draft.last_name)))
                             .required()
                             .max_length(MAX_LENGTH),
-                        country: Dropdown::new(InState(lens!(JsonList => draft.country)), |_: &View| countries())
-                            .renderer((|code: &String| code.clone(), |code: &String| names::country(code)))
-                            .required(),
+                        country: Dropdown::new(InState(lens!(JsonList => draft.country)), |page: &View| {
+                            countries(&page.draft.country)
+                        })
+                        .renderer((|code: &String| code.clone(), |code: &String| country_label(code)))
+                        .required(),
                         city: TextField::new(InState(lens!(JsonList => draft.city)))
                             .required()
                             .max_length(MAX_LENGTH),
                         address: TextField::new(InState(lens!(JsonList => draft.address)))
                             .required()
-                            .max_length(MAX_LENGTH),
+                            .max_length(ADDRESS_MAX_LENGTH),
                         save: Button::new(|page: &mut View, cx| page.save(cx)),
                     })
                     .on_error(|_: &mut View, cx| {

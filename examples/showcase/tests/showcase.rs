@@ -3971,6 +3971,11 @@ async fn the_json_grid_adds_edits_and_deletes_a_user_in_its_dialogs() {
     grid_act(&mut tester, NEW_ACTION, "").await;
     assert!(open(&tester, "users:edit"));
     tester.assert_text("users:edit:title", "New user");
+    tester
+        .assert_attribute("users:edit:form:fields:first_name", "placeholder", "First name")
+        .assert_attribute("users:edit:form:fields:address", "placeholder", "Address")
+        .assert_value("users:edit:form:fields:country", "")
+        .assert_contains(">Choose One<");
     assert!(tester.element("users:edit:confirm-discard").is_some());
     assert!(tester.element("options:settings:overlay_option").is_none());
     tester.fire("users:edit", "close").await;
@@ -6588,7 +6593,11 @@ async fn the_json_list_shows_adds_edits_repainting_the_card_alone_and_deletes_a_
 
     tester.click("options:add").await;
     assert!(open(&tester, "edit_dialog"));
-    tester.assert_text("edit_dialog:edit_title", "New user");
+    tester
+        .assert_text("edit_dialog:edit_title", "New user")
+        .assert_attribute("edit_dialog:edit_form:city", "placeholder", "City")
+        .assert_value("edit_dialog:edit_form:country", "")
+        .assert_contains(">Choose One<");
     tester
         .form("edit_dialog:edit_form")
         .fill("first_name", "<b>Quill</b>")
