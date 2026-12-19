@@ -220,36 +220,3 @@
 .contact-card__details dd {
 	margin: 0;
 }
-
-/* the filters beside the contacts until the split panel comes (#115), above them on a phone */
-.contacts__split {
-	display: grid;
-	grid-template-columns: 300px minmax(0, 1fr);
-}
-
-.contacts__filters {
-	border-right: 1px solid var(--antilia-theme-border, #ddd);
-}
-
-@media (max-width: 760px) {
-	.contacts__split {
-		grid-template-columns: minmax(0, 1fr);
-	}
-
-	.contacts__filters {
-		max-height: min(26em, 50vh);
-		border-right: 0;
-		border-bottom: 1px solid var(--antilia-theme-border, #ddd);
-	}
-}
-
-.contacts__search {
-	display: block;
-	margin-bottom: 0.5em;
-}
-
-/* a row's actions side by side */
-.contacts__results .ant-button-bar {
-	flex-wrap: nowrap;
-	gap: 0.25rem;
-}
