@@ -290,6 +290,7 @@ mod file_type;
 mod files;
 mod groups;
 mod lists;
+mod outside;
 mod panel;
 mod process;
 pub(crate) mod room;
@@ -324,6 +325,7 @@ pub use file_type::FileType;
 pub use files::{FilePart, FileParts, FileSink};
 pub use groups::{Check, CheckGroup, CheckGroupSelector, Radio, RadioGroup};
 pub use lists::{ListChoice, ListMultipleChoice};
+pub(crate) use outside::{Outside, find as outside_button, path as outside_path};
 pub use panel::FieldPanel;
 pub(crate) use panel::{AroundParts, Reading};
 pub use text_choices::{ChoiceKey, TextChoices};
@@ -482,6 +484,12 @@ pub trait Submitter<S>: Send + Sync {
     /// Runs when the button submitted the form: when the input passed every check, or at once when the button does
     /// not [validate](Self::validates).
     fn submit(&self, state: &mut S, cx: &mut EventContext<'_>);
+
+    /// The path of the form the button submits from outside it (#1153): see [`Button::submits`]. `None`, the default,
+    /// for the form around it.
+    fn form(&self) -> Option<String> {
+        None
+    }
 
     /// Runs when the form the button submitted refused the input, once its messages were added and before the forms'
     /// own [`refuse`](FormHandler::refuse), with the state as the fields left it; what it changes in the state is
@@ -819,6 +827,7 @@ pub struct Button<F, C = (), E = NoRefusal> {
     refused: E,
     validates: bool,
     whole_page: bool,
+    form: Option<String>,
     children: C,
 }
 
@@ -834,6 +843,7 @@ impl<F> Button<F> {
             refused: NoRefusal,
             validates: true,
             whole_page: false,
+            form: None,
             children: (),
         }
     }
@@ -891,6 +901,7 @@ impl<F, C, E> Button<F, C, E> {
             refused: Refusal(handler),
             validates: self.validates,
             whole_page: self.whole_page,
+            form: self.form,
             children: self.children,
         }
     }
@@ -911,6 +922,24 @@ impl<F, C, E> Button<F, C, E> {
         self
     }
 
+    /// The same button, which submits the form at `form`, a path from the page's root, from outside it (#1153): a «Save»
+    /// in a page's toolbar, or in a dialog's footer. The form is processed as with a button of its own, and its element
+    /// gets HTML's `form` attribute, so it works without the JavaScript client.
+    ///
+    /// The server refuses it while it is hidden or disabled, or for another form.
+    ///
+    /// ```
+    /// # use bails::Button;
+    /// # struct Person { name: String }
+    /// let save = Button::new(|_: &mut Person, _| {}).submits("panel:form");
+    /// # fn of<C: bails::Component<Person>>(_: C) {}
+    /// # of(save);
+    /// ```
+    pub fn submits(mut self, form: impl Into<String>) -> Self {
+        self.form = Some(form.into());
+        self
+    }
+
     /// The same button, with `children` for the nested ids of its element.
     pub fn with_children<D>(self, children: D) -> Button<F, D, E> {
         Button {
@@ -918,6 +947,7 @@ impl<F, C, E> Button<F, C, E> {
             refused: self.refused,
             validates: self.validates,
             whole_page: self.whole_page,
+            form: self.form,
             children,
         }
     }
@@ -943,8 +973,13 @@ where
 
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         fields::expect_element(markup, &["button", "input"], "a Button")?;
-        let name = fields::control_name(cx, markup)?;
-        cx.set_bails_attribute("name", &name);
+        match &self.form {
+            Some(form) => outside::write(form, markup, cx)?,
+            None => {
+                let name = fields::control_name(cx, markup)?;
+                cx.set_bails_attribute("name", &name);
+            }
+        }
         if !cx.is_enabled() {
             cx.set_flag("disabled");
         }
@@ -980,6 +1015,10 @@ where
 {
     fn validates(&self) -> bool {
         self.validates
+    }
+
+    fn form(&self) -> Option<String> {
+        self.form.clone()
     }
 
     fn submit(&self, state: &mut S, cx: &mut EventContext<'_>) {

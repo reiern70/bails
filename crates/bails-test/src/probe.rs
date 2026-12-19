@@ -29,7 +29,7 @@ use bails::{BoxFuture, Component, EventContext, Markup, PageContext, RenderConte
 ///   [`sent_twice`](FormHandler::sent_twice);
 /// - [`Probe::Field`]: `true` for [`takes_files`](Field::takes_files), [`Probe::MAX_LENGTH`] for
 ///   [`max_length`](Field::max_length), and `false` for [`keeps_input`](Field::keeps_input);
-/// - [`Probe::Button`]: `false` for [`validates`](Submitter::validates);
+/// - [`Probe::Button`]: `false` for [`validates`](Submitter::validates), and [`Probe::FORM`] for [`form`](Submitter::form);
 ///
 /// and each a [`type_name`](Component::type_name) of its own. A method added to one of these traits, with a default,
 /// gets an answer here that is not the default, so every wrapper's test checks it. The methods that need a context,
@@ -62,6 +62,9 @@ impl Probe {
     /// Every probe.
     pub const ALL: [Probe; 3] = [Probe::Form, Probe::Field, Probe::Button];
 
+    /// The form [`Probe::Button`] submits.
+    pub const FORM: &str = "probe:form";
+
     /// The most characters each value of [`Probe::Field`] may have.
     pub const MAX_LENGTH: usize = 7;
 
@@ -90,6 +93,7 @@ impl Probe {
             }
             (Probe::Button, Some(FormPart::Button(button))) => {
                 self.check("Submitter::validates", button.validates(), false);
+                self.check("Submitter::form", button.form().as_deref(), Some(Self::FORM));
             }
             (_, part) => panic!(
                 "the wrapper of the probe {self:?} is {} to a form, not what the probe is",
@@ -225,6 +229,10 @@ impl<S> Field<S> for Probe {
 }
 
 impl<S> Submitter<S> for Probe {
+    fn form(&self) -> Option<String> {
+        Some(Self::FORM.to_owned())
+    }
+
     fn validates(&self) -> bool {
         false
     }

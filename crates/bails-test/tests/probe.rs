@@ -130,6 +130,13 @@ impl Field<()> for Wrapper {
 }
 
 impl Submitter<()> for Wrapper {
+    fn form(&self) -> Option<String> {
+        match self.part() {
+            FormPart::Button(button) if self.forwards => button.form(),
+            _ => None,
+        }
+    }
+
     fn validates(&self) -> bool {
         match self.part() {
             FormPart::Button(button) if self.forwards => button.validates(),

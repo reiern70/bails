@@ -660,6 +660,13 @@ impl<S, D, C: Component<S>> Submitter<Loaded<S, D>> for InState<C> {
         }
     }
 
+    fn form(&self) -> Option<String> {
+        match self.0.form_part() {
+            Some(FormPart::Button(button)) => button.form(),
+            _ => None,
+        }
+    }
+
     fn submit(&self, page: &mut Loaded<S, D>, cx: &mut EventContext<'_>) {
         if let Some(FormPart::Button(button)) = self.0.form_part() {
             button.submit(&mut page.state, cx);

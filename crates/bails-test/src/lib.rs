@@ -2366,6 +2366,49 @@ impl<'t> FormTester<'t> {
         self.press(at)
     }
 
+    /// Submits the form with the button at `button`, a path from the page's root, which is outside the form and
+    /// [submits](bails::Button::submits) it (#1153), as a click on it does.
+    ///
+    /// # Panics
+    ///
+    /// When the page has no such button, it is disabled, or it submits another form.
+    #[track_caller]
+    pub fn submit_from(mut self, button: &str) -> impl Future<Output = &'t mut Tester> {
+        let control = {
+            let document = Html::parse_document(self.tester.html());
+            let at = |path: &str| {
+                document
+                    .tree
+                    .nodes()
+                    .filter_map(ElementRef::wrap)
+                    .find(|element| element.value().attr(PATH_ATTRIBUTE) == Some(path))
+            };
+            let form = at(&self.path).and_then(|form| {
+                std::iter::once(form)
+                    .chain(form.ancestors().filter_map(ElementRef::wrap))
+                    .find(|element| element.value().name() == "form")
+            });
+            let id = form.and_then(|form| form.value().attr("id"));
+            at(button)
+                .filter(|button| id.is_some() && button.value().attr("form") == id)
+                .and_then(Control::of)
+        };
+        match control {
+            Some(control) if matches!(control.kind, ControlKind::Button { .. }) => {
+                if control.disabled {
+                    self.fail(format_args!("cannot submit from `{button}`: it is disabled"));
+                }
+                self.controls.push(control);
+            }
+            _ => self.fail(format_args!(
+                "cannot submit from `{button}`: it is no button that submits the form `{}`",
+                self.path
+            )),
+        }
+        let at = self.controls.len() - 1;
+        self.press(Some(at))
+    }
+
     /// Submits the form with the button at `at` among the controls, or with none.
     #[track_caller]
     fn press(self, at: Option<usize>) -> impl Future<Output = &'t mut Tester> {

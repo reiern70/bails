@@ -34,7 +34,9 @@ use crate::ajax::{
     REPLACE_META, STATE_FIELD, TAB_STATE_META, TOKEN_FIELD, VALIDATE_EVENT, VEIL_META, Veil, client_url,
 };
 use crate::component::shown;
-use crate::form::{Feedback, FormPart, Level, Message, Panels, PlainFeedback, SentTwice};
+use crate::form::{
+    Feedback, FormPart, Level, Message, Outside, Panels, PlainFeedback, SentTwice, outside_button, outside_path,
+};
 use crate::given::Given;
 use crate::head::WrittenHead;
 use crate::hooks::{Kept, Seen};
@@ -483,7 +485,8 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 EventRender::Beside(token) => Some(token.clone()),
                 _ => None,
             };
-            let targets = [target.clone()];
+            let mut targets = vec![target.clone()];
+            targets.extend(outside_path(&event));
             let cx = PageContext::new(exchange, &app.routes, P::template());
             let (mut page, root) = hosted::<P>(app, &stored.key, state, &cx, Focus::Paths(&targets)).await?;
             let opened = (stored.key.instance, stored.key.version);
@@ -505,6 +508,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 }
                 (Err(error), _) => return Err(error),
             };
+            let outside = outside_button(root.as_ref(), &page, &target, &event)?;
             // The components the page holds before the event, which the event may remove (#766).
             let before = crate::hooks::paths(root.as_ref(), &page)?;
             // The page listeners may refuse the event before its handler runs and before it spends its render (#181).
@@ -587,7 +591,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 Markup::empty(),
                 &target,
                 &segments,
-                &event,
+                (&event, outside.as_ref()),
                 &mut page,
                 &mut cx,
             )
@@ -1185,7 +1189,7 @@ fn dispatch<'a, S: Send + Sync>(
     markup: &'a Markup,
     path: &'a ComponentPath,
     rest: &'a [&'a str],
-    event: &'a Event,
+    (event, outside): (&'a Event, Option<&'a Outside<'a, S>>),
     state: &'a mut S,
     cx: &'a mut EventContext<'_>,
 ) -> BoxFuture<'a, Result<()>> {
@@ -1201,7 +1205,7 @@ fn dispatch<'a, S: Send + Sync>(
     match rest.split_first() {
         None => match component.form_part() {
             Some(FormPart::Form(form)) if event.name() == "submit" => Box::pin(async move {
-                crate::form::submit(component, markup, form, event, state, cx).await?;
+                crate::form::submit(component, markup, form, (event, outside), state, cx).await?;
                 if cx.is_rejected() {
                     return Ok(());
                 }
@@ -1229,7 +1233,18 @@ fn dispatch<'a, S: Send + Sync>(
                     cx.in_form(path.depth() - rest.len() - 1);
                 }
                 cx.scope_mut().down(markup, child.markup());
-                Box::pin(async move { dispatch(child.component(), child.markup(), path, rest, event, state, cx).await })
+                Box::pin(async move {
+                    dispatch(
+                        child.component(),
+                        child.markup(),
+                        path,
+                        rest,
+                        (event, outside),
+                        state,
+                        cx,
+                    )
+                    .await
+                })
             }
             None => Box::pin(ready(Err(Error::new(
                 ErrorKind::NotFound,
