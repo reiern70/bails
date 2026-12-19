@@ -4,7 +4,8 @@ use std::convert::Infallible;
 use std::error::Error as StdError;
 use std::fmt;
 use std::fs::File;
-use std::io::Read;
+use std::io::{self, Read, Seek, SeekFrom};
+use std::ops::Range;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::task::{Context, Poll};
@@ -64,6 +65,15 @@ impl FileBody {
             left: length,
             temporary,
         }
+    }
+
+    /// The bytes of `range` alone, which lies inside the file's length (#1123).
+    pub(crate) fn part(mut self, range: Range<u64>) -> io::Result<Self> {
+        if let Some(file) = &mut self.file {
+            file.seek(SeekFrom::Start(range.start))?;
+        }
+        self.left = range.end - range.start;
+        Ok(self)
     }
 }
 
