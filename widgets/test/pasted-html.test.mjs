@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { counted, lostOf, MOST_LOST_NAMES, withoutInlineAttributes } from '../src/shared/pasted-html.ts';
+import { counted, lossesOf, lostOf, MOST_LOST_NAMES, withoutInlineAttributes } from '../src/shared/pasted-html.ts';
 
 test('the styles and the event handlers of the tags are taken out, each for a separator', () => {
 	assert.equal(
@@ -106,4 +106,24 @@ test('a loss tells at most its number of names of each kind, those of no name le
 	const lost = lostOf(pasted, () => false, counted());
 	assert.equal(Object.keys(lost.elements).length, MOST_LOST_NAMES);
 	assert.equal(lost.elements['9'], undefined);
+});
+
+test('the user is told the kinds of what a paste lost, not the wrappers of a word processor (#1042)', () => {
+	const losses = (html, read, kept = '') => {
+		const pasted = counted();
+		const written = counted();
+		withoutInlineAttributes(html, pasted);
+		withoutInlineAttributes(kept, written);
+		return lossesOf(lostOf(pasted, (name) => read.includes(name), written), pasted, written);
+	};
+	assert.deepEqual(losses('<h2 onclick="a()">b</h2><iframe></iframe><input><table></table>', ['h2']), [
+		'scripts',
+		'embedded',
+		'forms',
+		'tables'
+	]);
+	assert.deepEqual(losses('<b>a</b><script>b</script>', []), ['scripts', 'formatting']);
+	assert.deepEqual(losses('<p class=a style="color:red"><span>b</span><o:p></o:p></p>', ['p']), []);
+	assert.deepEqual(losses('<img src="data:a"><a href="javascript:b">c</a>', ['img', 'a']), ['images', 'links']);
+	assert.deepEqual(losses('<img src="/a"><a href="/b">c</a>', ['img', 'a'], '<img src="/a"><a href="/b">c</a>'), []);
 });

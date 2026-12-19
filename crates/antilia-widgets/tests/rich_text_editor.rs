@@ -94,6 +94,7 @@ impl Page for EditorsPage {
                             vec![RichTextTool::Link, RichTextTool::Undo],
                         ],
                         limit: Some(280),
+                        paste_notice: true,
                         read_only: articles.heard.iter().any(|each| each == "save"),
                         resize: Some(ResizeAxis::Both),
                         cleaning: RichTextCleaning::Report,
@@ -120,6 +121,7 @@ impl Page for EditorsPage {
             locked: RichTextEditor::new(lens!(Articles => locked), lens!(Articles => locked_state))
                 .options(RichTextEditorOptions {
                     read_only: true,
+                    paste_notice: true,
                     resize: None,
                     ..RichTextEditorOptions::default()
                 })
@@ -641,6 +643,25 @@ async fn the_text_selected_is_heard_within_its_cap_and_none_for_a_cursor() {
             .await;
         tester.assert_status(StatusCode::BAD_REQUEST);
     }
+}
+
+#[tokio::test]
+async fn the_line_of_what_a_paste_lost_waits_empty_under_the_toolbar_once_asked() {
+    let tester = page().await;
+    const LINE: &str =
+        r#"<div class="antilia-rich-text-notice" role="status"></div><div class="antilia-rich-text-scroller"#;
+    let notes = written(&tester, "form:notes");
+    assert!(notes.contains(LINE), "{notes}");
+    assert!(notes.contains("Part of the paste was left out: {0}."), "{notes}");
+    assert!(notes.contains("embedded content"), "{notes}");
+    let article = written(&tester, "form:article");
+    assert!(
+        !article.contains("antilia-rich-text-notice") && !article.contains("pasteNotice"),
+        "{article}"
+    );
+    // nothing to paste into
+    let locked = written(&tester, "locked");
+    assert!(!locked.contains("antilia-rich-text-notice"), "{locked}");
 }
 
 #[tokio::test]

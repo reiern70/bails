@@ -88,6 +88,48 @@ export function lostOf(pasted: Counted, read: (element: string) => boolean, writ
 	return any ? { elements, attributes } : null;
 }
 
+/** What the line of a paste's loss names, in its order. */
+export const LOSSES = ['scripts', 'embedded', 'forms', 'images', 'tables', 'links', 'formatting'] as const;
+
+export type Loss = (typeof LOSSES)[number];
+
+const ELEMENTS_OF: Record<Loss, string> = {
+	scripts: 'script noscript',
+	embedded: 'iframe frame frameset object embed applet video audio canvas svg math',
+	forms: 'form input button select textarea',
+	images: 'img picture',
+	tables: 'table',
+	links: 'a',
+	formatting: 'h1 h2 h3 h4 h5 h6 b strong i em u s strike del code pre sub sup mark ul ol li blockquote hr'
+};
+
+const LOSS_OF = new Map<string, Loss>(LOSSES.flatMap((loss) => ELEMENTS_OF[loss].split(' ').map((name) => [name, loss] as const)));
+
+/**
+ * What the user is told a paste lost: the kinds of the elements `lost`, its event handlers as scripts, and the images
+ * and the links of `pasted` the editor did not write, `written`, for their addresses. The wrappers and the styles of a
+ * word processor are no loss: their text stays.
+ */
+export function lossesOf(lost: Lost | null, pasted: Counted, written: Counted): Loss[] {
+	const losses = new Set<Loss>();
+	for (const name of Object.keys(lost?.elements ?? {})) {
+		const loss = LOSS_OF.get(name);
+		if (loss) {
+			losses.add(loss);
+		}
+	}
+	if (Object.keys(lost?.attributes ?? {}).some((name) => name.startsWith('on'))) {
+		losses.add('scripts');
+	}
+	if ((pasted.elements.get('img') ?? 0) > (written.elements.get('img') ?? 0)) {
+		losses.add('images');
+	}
+	if (pasted.elements.has('a') && !written.elements.has('a')) {
+		losses.add('links');
+	}
+	return LOSSES.filter((loss) => losses.has(loss));
+}
+
 /**
  * The HTML pasted, without the `style` and the `on…` attributes of its tags; its elements and their attributes
  * counted into `seen`, those of the clipboard's wrappers apart.
