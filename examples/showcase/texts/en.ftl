@@ -1061,6 +1061,7 @@ grid-field-last-name = Last name
 grid-field-country = Country
 grid-field-city = City
 grid-field-address = Address
+grid-choose-one = Choose One
 grid-footer-users = { $count ->
     [one] 1 user
    *[other] { $count } users
