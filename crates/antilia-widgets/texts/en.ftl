@@ -285,6 +285,7 @@ antilia-desktop-new-window = Open a window
 antilia-desktop-panes = Panes
 antilia-desktop-default-pane = Main
 antilia-desktop-new-pane = New pane
+antilia-desktop-new-pane-name = Pane { $number }
 antilia-desktop-rename-pane = Rename the pane
 antilia-desktop-rename-pane-title = Rename { $pane }
 antilia-desktop-remove-pane = Remove the pane

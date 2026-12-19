@@ -13,7 +13,7 @@ function modifiedIn(part){if(says(part)){return true;}
 for(const mark of Array.from(part.querySelectorAll(`[${MODIFIED_ATTRIBUTE}]`))){if(says(mark)&&counts(mark.parentElement,part)){return true;}}
 return Array.from(part.querySelectorAll(FIELDS)).some((field)=>counts(field,part)&&edited(field));}
 function guardPage(modified){let sent=null;let sentAt=0;document.addEventListener('submit',(event)=>{sent=event;sentAt=performance.now();},true);window.addEventListener('beforeunload',(event)=>{const sending=sent!==null&&!sent.defaultPrevented&&performance.now()-sentAt<SENDING_MS;if(!sending&&modified()){event.preventDefault();event.returnValue='';}});}
-return{guardPage,modifiedIn};})();const DESKTOP='[data-antilia-desktop]';const SIDES=['bottom','top','left','right'];const PIXELS_PATTERN=/^\d{1,5}$/;const PANE_PATTERN=/^\d{1,4}$/;const MOST_PIXELS=10000;const MOST_PANES=12;const MOST_PANE_NAME=40;const DEFAULT_PANE='0';const WIDTH=420;const HEIGHT=280;const CASCADE=28;const VISIBLE=80;const THRESHOLD=4;const CONTROLS='button, a[href], input, select, textarea, [contenteditable]';const FIELDS='input, textarea, select';const PLACEHOLDER='{window}';const PANE_PLACEHOLDER='{pane}';const MOVING='antilia-desktop-moving';const EXPANDED='antilia-desktop-expanded';const DISCARD_EVENT='antilia-desktop:discard';let drag=null;let taskbarDrag=null;let openMenu=null;const pending=new Set();let flushing=0;function fire(desktop,event,fields){globalThis.window.Bails?.fire(desktop,event,fields);}
+return{guardPage,modifiedIn};})();const DESKTOP='[data-antilia-desktop]';const SIDES=['bottom','top','left','right'];const PIXELS_PATTERN=/^\d{1,5}$/;const PANE_PATTERN=/^\d{1,4}$/;const MOST_PIXELS=10000;const MOST_PANES=12;const MOST_PANE_NAME=40;const DEFAULT_PANE='0';const WIDTH=420;const HEIGHT=280;const CASCADE=28;const VISIBLE=80;const THRESHOLD=4;const CONTROLS='button, a[href], input, select, textarea, [contenteditable]';const FIELDS='input, textarea, select';const PLACEHOLDER='{window}';const PANE_PLACEHOLDER='{pane}';const NUMBER_PLACEHOLDER='{number}';const MOVING='antilia-desktop-moving';const EXPANDED='antilia-desktop-expanded';const DISCARD_EVENT='antilia-desktop:discard';let drag=null;let taskbarDrag=null;let openMenu=null;const pending=new Set();let flushing=0;function fire(desktop,event,fields){globalThis.window.Bails?.fire(desktop,event,fields);}
 function text(desktop,name,fallback){return desktop.getAttribute(`data-text-${name}`)??fallback;}
 function pixels(element,name){const value=element.getAttribute(name)??'';return PIXELS_PATTERN.test(value)?Number(value):null;}
 function px(value){return`${Math.round(Math.min(MOST_PIXELS, Math.max(-MOST_PIXELS, value)))}px`;}
@@ -86,9 +86,10 @@ function showPane(desktop,pane){if(!PANE_PATTERN.test(pane)||pane===shownPane(de
 desktop.setAttribute('data-pane',pane);closeMenu(false);refresh(desktop);send(desktop);}
 function paneButtons(desktop){return Array.from(taskbarOf(desktop)?.querySelectorAll('.antilia-desktop-pane[data-pane]')??[]);}
 function cleanName(name){return Array.from(name.replace(/\p{Cc}/gu,'').trim()).slice(0,MOST_PANE_NAME).join('');}
+function suggestedName(desktop){return text(desktop,'new-pane-name',`Pane ${NUMBER_PLACEHOLDER}`).replace(/[\u2068\u2069]/g,'').split(NUMBER_PLACEHOLDER).join(String(paneButtons(desktop).length+1));}
 function addPane(desktop,name){const buttons=paneButtons(desktop);if(buttons.length>=MOST_PANES||!buttons.length){return null;}
 const id=String(Math.max(...buttons.map((button)=>Number(button.getAttribute('data-pane'))||0))+1);const last=buttons[buttons.length-1];const button=document.createElement('button');button.type='button';button.className=desktop.getAttribute('data-pane-class')||'antilia-desktop-pane';button.setAttribute('data-pane',id);button.setAttribute('aria-pressed','false');if(desktop.hasAttribute('data-editable-panes')){button.setAttribute('aria-keyshortcuts','F2 Delete');}
-const named=cleanName(name)||`${text(desktop, 'new-pane', 'New pane')} ${id}`;button.textContent=named;button.title=named;last.after(button);return id;}
+const named=cleanName(name)||suggestedName(desktop);button.textContent=named;button.title=named;last.after(button);return id;}
 function renamePane(desktop,pane,name){const button=paneButtons(desktop).find((each)=>each.getAttribute('data-pane')===pane);const named=cleanName(name);if(!button||!named){return;}
 button.textContent=named;button.title=named;send(desktop);}
 function removePane(desktop,pane){if(pane===DEFAULT_PANE){return;}
@@ -104,7 +105,7 @@ async function promptPane(desktop,rename){const current=rename===null
 ?''
 :(paneButtons(desktop).find((button)=>button.getAttribute('data-pane')===rename)?.textContent??'').trim();const title=rename===null
 ?text(desktop,'new-pane','New pane')
-:text(desktop,'rename-pane-title',`Rename ${PANE_PLACEHOLDER}`).split(PANE_PLACEHOLDER).join(current);return ask(desktop,'prompt',title,current);}
+:text(desktop,'rename-pane-title',`Rename ${PANE_PLACEHOLDER}`).split(PANE_PLACEHOLDER).join(current);return ask(desktop,'prompt',title,rename===null?suggestedName(desktop):current);}
 async function newPane(desktop){const name=await promptPane(desktop,null);return name===null?null:addPane(desktop,name);}
 async function rename(desktop,pane){const name=await promptPane(desktop,pane);if(name!==null){renamePane(desktop,pane,name);}}
 function placeMenu(desktop,menu,anchor){const box=desktop.getBoundingClientRect();const at=anchor.getBoundingClientRect();const style=menu.style;for(const side of['left','top','right','bottom']){style.removeProperty(`--antilia-desktop-menu-${side}`);}

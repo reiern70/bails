@@ -94,6 +94,9 @@ const WINDOW_PLACEHOLDER: &str = "{window}";
 /// What the module puts the name of the pane into, in the title of the dialog renaming it.
 const PANE_PLACEHOLDER: &str = "{pane}";
 
+/// Where the name of a new pane has its number, filled in by the module.
+const NUMBER_PLACEHOLDER: &str = "{number}";
+
 /// The smallest size of a window that says none.
 const MIN_WIDTH: u32 = 180;
 const MIN_HEIGHT: u32 = 100;
@@ -1214,6 +1217,11 @@ where
             &Args::new().with("pane", PANE_PLACEHOLDER),
         )?;
         cx.set_attribute("data-text-rename-pane-title", &rename);
+        let new_name = cx.text_with(
+            "antilia-desktop-new-pane-name",
+            &Args::new().with("number", NUMBER_PLACEHOLDER),
+        )?;
+        cx.set_attribute("data-text-new-pane-name", &new_name);
         for (attribute, parts) in [
             ("data-menu-class", &[Part::DESKTOP_MENU][..]),
             ("data-menu-group-class", &[Part::DESKTOP_MENU_GROUP][..]),

@@ -422,6 +422,7 @@ antilia-desktop-new-window = Ouvrir une fenêtre
 antilia-desktop-panes = Bureaux
 antilia-desktop-default-pane = Principal
 antilia-desktop-new-pane = Nouveau bureau
+antilia-desktop-new-pane-name = Bureau { $number }
 antilia-desktop-rename-pane = Renommer le bureau
 antilia-desktop-rename-pane-title = Renommer { $pane }
 antilia-desktop-remove-pane = Supprimer le bureau

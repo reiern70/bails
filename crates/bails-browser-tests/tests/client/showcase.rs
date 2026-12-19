@@ -2923,6 +2923,26 @@ async fn the_desktops_windows_move_minimize_tile_and_launch_in_panes_and_the_ser
     tab.wait_for(&desktop_asks("prompt", "Rename Dropdowns")).await;
     tab.click("[data-desktop-dialog=prompt] [data-confirm=cancel]").await;
 
+    let panes = "document.querySelectorAll('.antilia-desktop-pane[data-pane]')";
+    let number: u32 = tab.eval(&format!("{panes}.length + 1")).await;
+    let suggested = format!("Pane {number}");
+    let name = "document.querySelector('[data-desktop-dialog=prompt] input')";
+    tab.click("[data-action=add-pane]").await;
+    tab.wait_for(&format!(
+        "{} && {name}.value === {suggested:?}",
+        desktop_asks("prompt", "New pane")
+    ))
+    .await;
+    tab.run(&format!("{name}.value = ' '")).await;
+    tab.click("[data-desktop-dialog=prompt] [data-confirm=ok]").await;
+    tab.wait_for(&format!(
+        "{panes}.length === {number} && {panes}[{number} - 1].textContent === {suggested:?} && {}",
+        desktop_knows(&format!("showing {suggested}"))
+    ))
+    .await;
+    tab.click("[data-action=remove-pane]").await;
+    tab.wait_for(&format!("{panes}.length === {number} - 1")).await;
+
     tab.click(".antilia-desktop-pane[data-pane='0']").await;
     tab.wait_for(&format!("!{json}.hidden && !{bean}.hidden && {dropdowns}.hidden"))
         .await;
