@@ -20,6 +20,14 @@
 //! </div>
 //! ```
 //!
+//! # Rendered on the server or from JSON
+//!
+//! By default a branch's toggle renders the grid again. A grid made [`json`](TreeGrid::json) is rendered on the server
+//! as the page is, then its module opens a branch in the browser, as a [`Tree`](crate::Tree)'s does: it reads the
+//! branch's children the first time from the grid's resource [`CHILDREN_RESOURCE`], builds their rows from the columns'
+//! templates, filling their fields as text alone, and tells the server what opened or closed with [`EXPANDED_FIELD`],
+//! which renders nothing again.
+//!
 //! # Events
 //!
 //! A branch's toggle sends the grid's event [`TOGGLE_EVENT`] and a row the event [`SELECT_EVENT`], each with the
@@ -33,11 +41,13 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt;
 use std::sync::Arc;
 
+use bails::ajax::AjaxAttributes;
 use bails::asset::Asset;
 use bails::markup::Node;
+use bails::resource::Answer;
 use bails::{
-    BoxFuture, Component, EachChild, Error, ErrorKind, Event, EventContext, Head, HtmlWriter, Lens, Markup,
-    RenderContext, Result, TrustedHtml, WithChildren,
+    BoxFuture, Component, EachChild, Error, ErrorKind, Event, EventContext, Head, HtmlWriter, Lens, Markup, Params,
+    RenderContext, ResourceContext, Result, TrustedHtml, WithChildren,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -46,6 +56,7 @@ use crate::Icon;
 use crate::table::column::write_resizer;
 use crate::table::template::fill;
 use crate::table::{Column, MIN_WIDTH, MOST_WIDTH, RESIZE_COLUMNS_ACTION, Resizing};
+use crate::tree::{CHILDREN_RESOURCE, EXPANDED_FIELD, branch_children, write_icon_parts, write_part};
 use crate::{assets, modules};
 
 /// The event a branch's toggle sends, with [`KEY_FIELD`].
@@ -226,6 +237,8 @@ pub struct TreeGrid<S, P: TreeProvider<S>, L, C = ()> {
     tree_column: Option<Cow<'static, str>>,
     label: Option<Cow<'static, str>>,
     select_branches: bool,
+    open_on_select: bool,
+    json: bool,
     height: Option<u32>,
     resizing: Option<Resizing>,
     icons: Box<dyn Fn(&S) -> TreeIcons + Send + Sync>,
@@ -242,6 +255,8 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>> TreeGrid<S, P, L
             tree_column: None,
             label: None,
             select_branches: false,
+            open_on_select: false,
+            json: false,
             height: None,
             resizing: Some(Resizing::Fit),
             icons: Box::new(|_| TreeIcons::BUILT_IN),
@@ -261,6 +276,8 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
             tree_column: self.tree_column,
             label: self.label,
             select_branches: self.select_branches,
+            open_on_select: self.open_on_select,
+            json: self.json,
             height: self.height,
             resizing: self.resizing,
             icons: self.icons,
@@ -294,6 +311,18 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
     /// The same grid, whose branches are selected too, not its leaves alone.
     pub fn select_branches(mut self) -> Self {
         self.select_branches = true;
+        self
+    }
+
+    /// The same grid, which opens a branch as the user selects it.
+    pub fn open_on_select(mut self) -> Self {
+        self.open_on_select = true;
+        self
+    }
+
+    /// The same grid, whose branches open in the browser, their children loaded as JSON the first time (#1024).
+    pub fn json(mut self) -> Self {
+        self.json = true;
         self
     }
 
@@ -536,6 +565,31 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
         Ok(())
     }
 
+    /// The template of a row, its cells unfilled, which a JSON grid's module builds the rows from.
+    fn write_row_part(&self, cells: &[Cell<'_, P::Node>], out: &mut HtmlWriter) {
+        write_part(out, "row", |out| {
+            out.markup("<tr>");
+            for cell in cells {
+                out.markup("<td role=\"gridcell\"");
+                write_class(out, cell);
+                out.markup(">");
+                let content = TrustedHtml::trust(cell.template.clone());
+                if cell.tree {
+                    out.markup(
+                        "<div class=\"antilia-tree-row\"><span class=\"antilia-tree-toggle\" aria-hidden=\"true\"></span>\
+                         <span class=\"antilia-tree-icon\" aria-hidden=\"true\"></span><span class=\"antilia-tree-content\">",
+                    );
+                    out.trusted(&content);
+                    out.markup("</span></div>");
+                } else {
+                    out.trusted(&content);
+                }
+                out.markup("</td>");
+            }
+            out.markup("</tr>");
+        });
+    }
+
     /// The row an event names by its key, among those the grid shows.
     fn shown(&self, key: &str, state: &S) -> Result<Row<P::Node>> {
         let refused = || Error::new(ErrorKind::BadRequest, "the tree grid shows no such node");
@@ -555,28 +609,42 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
             return self.resize(state, cx);
         }
         let row = self.shown(&key, state)?;
+        let expanded = match cx.param::<String>(EXPANDED_FIELD)?.as_deref() {
+            None => None,
+            Some("true") => Some(true),
+            Some("false") => Some(false),
+            Some(_) => {
+                return Err(Error::new(
+                    ErrorKind::BadRequest,
+                    "a toggle of the tree grid is open or not",
+                ));
+            }
+        };
         let grid = self
             .state
             .get_mut(state)
             .ok_or_else(|| Error::new(ErrorKind::Internal, "the state of the tree grid is not there"))?;
-        if name == TOGGLE_EVENT {
+        if name == TOGGLE_EVENT || (self.open_on_select && row.branch) {
             if !row.branch {
                 return Err(Error::new(
                     ErrorKind::BadRequest,
                     "a leaf of the tree grid has no toggle",
                 ));
             }
-            if row.expanded {
+            let open = name != TOGGLE_EVENT || expanded.unwrap_or(!row.expanded);
+            if !open {
                 grid.expanded.remove(&key);
-            } else if grid.expanded.len() >= MOST_OPEN {
-                return Err(Error::new(
-                    ErrorKind::BadRequest,
-                    "the tree grid has too many branches open",
-                ));
-            } else {
-                grid.expanded.insert(key);
+            } else if !grid.expanded.contains(&key) {
+                if grid.expanded.len() >= MOST_OPEN {
+                    return Err(Error::new(
+                        ErrorKind::BadRequest,
+                        "the tree grid has too many branches open",
+                    ));
+                }
+                grid.expanded.insert(key.clone());
             }
-        } else {
+        }
+        if name == SELECT_EVENT {
             if !self.is_selectable(&row) {
                 return Err(Error::new(
                     ErrorKind::BadRequest,
@@ -586,8 +654,10 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeGridState>, C: EachChild<Col
             grid.selected = Some(key);
         }
         cx.keep_page();
-        let path = cx.path().to_string();
-        cx.add(path);
+        if !self.json {
+            let path = cx.path().to_string();
+            cx.add(path);
+        }
         if name == SELECT_EVENT
             && let Some(handler) = &self.on_select
         {
@@ -801,6 +871,19 @@ where
             cx.set_attribute(crate::scrollbar::SCROLLBAR_ATTRIBUTE, "");
             cx.set_attribute(crate::scrollbar::HEADER_ATTRIBUTE, HEAD_SELECTOR);
         }
+        if self.json {
+            cx.set_attribute("data-antilia-tree-expand", &texts.expand);
+            cx.set_attribute("data-antilia-tree-collapse", &texts.collapse);
+            if self.open_on_select {
+                cx.set_attribute("data-antilia-tree-open-on-select", "");
+            }
+            if self.select_branches {
+                cx.set_attribute("data-antilia-tree-select-branches", "");
+            }
+            if let Some(selected) = &grid.selected {
+                cx.set_attribute("data-antilia-tree-selected", selected);
+            }
+        }
         if cx.is_enabled() {
             let mut events = vec![TOGGLE_EVENT, SELECT_EVENT];
             if self.resizing.is_some() {
@@ -809,6 +892,11 @@ where
             for event in events {
                 let url = cx.event_url(event);
                 cx.set_attribute(format!("{}{event}", bails::ajax::EVENT_ATTRIBUTE_PREFIX), &url);
+            }
+            if self.json {
+                let url = crate::input::without_state(&cx.resource_url(CHILDREN_RESOURCE));
+                cx.set_attribute("data-antilia-tree-children", &url);
+                cx.set_ajax_attributes(TOGGLE_EVENT, AjaxAttributes::new().no_veil());
             }
         }
         cx.open_tag(markup);
@@ -846,7 +934,12 @@ where
             out.text(&empty);
             out.markup("</td></tr>");
         }
-        cx.out().markup("</tbody></table>");
+        let out = cx.out();
+        out.markup("</tbody></table>");
+        if self.json {
+            self.write_row_part(&cells, out);
+            write_icon_parts(out, &icons);
+        }
         cx.close_tag(markup);
         Ok(())
     }
@@ -862,6 +955,25 @@ where
         cx: &'a mut EventContext<'_>,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(std::future::ready(self.handle(event, state, cx)))
+    }
+
+    fn on_resource<'a>(
+        &'a self,
+        name: &'a str,
+        params: &'a Params,
+        state: &'a mut S,
+        _cx: &'a ResourceContext<'_>,
+    ) -> BoxFuture<'a, Result<Answer>> {
+        let answer = if self.json && name == CHILDREN_RESOURCE {
+            self.grid(state)
+                .and_then(|grid| branch_children(&self.provider, &grid.expanded, params, state))
+        } else {
+            Err(Error::new(
+                ErrorKind::NotFound,
+                format!("the tree grid has no resource `{name}`"),
+            ))
+        };
+        Box::pin(std::future::ready(answer))
     }
 
     fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
@@ -890,6 +1002,7 @@ impl<S, P: TreeProvider<S>, L, C> fmt::Debug for TreeGrid<S, P, L, C> {
         f.debug_struct("TreeGrid")
             .field("tree_column", &self.tree_column)
             .field("select_branches", &self.select_branches)
+            .field("json", &self.json)
             .field("height", &self.height)
             .field("resizing", &self.resizing)
             .finish_non_exhaustive()

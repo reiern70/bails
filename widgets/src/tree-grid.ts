@@ -2,10 +2,14 @@
  * The tree grids of antilia-widgets (#416), Bails' own module: a click on a branch's toggle sends the grid's toggle
  * and a click on a row its select, by Ajax in place of their links; the keys of a WAI-ARIA tree grid move the focus
  * among the rows, open and close a branch and select a row; the focus stays on its row while the server renders the
- * grid again. It writes no markup: it sets the indent of each row and the height of a grid by their styles, from
+ * grid again. A grid made from JSON (#1024) opens and closes its branches itself: it reads a branch's children the
+ * first time from the grid's resource, builds their rows from the grid's template with the DOM, filling their fields as
+ * text alone, and tells the server what opened or closed. It sets the indent of each row and the height of a grid by their styles, from
  * their aria-level and data-antilia-height, again after each Ajax call, as an update that morphs a grid takes its
  * styles away, and leaves the rows the grid's single stop of the Tab key.
  */
+
+import { copyPart, fill, isNode, type JsonNode, MOST_LEVEL, MOST_NODES, readChildren } from './shared/tree-nodes.ts';
 
 /** A tree grid, the component's element. */
 const GRID = '[data-antilia-tree-grid]';
@@ -14,7 +18,7 @@ const GRID = '[data-antilia-tree-grid]';
 const ROW = 'tr[data-key]';
 
 /** A branch's toggle. */
-const TOGGLE = 'a.antilia-tree-toggle';
+const TOGGLE = '.antilia-tree-toggle';
 
 /** The links of a row, which the rows stand for. */
 const LINKS = 'a.antilia-tree-toggle, a.antilia-tree-content';
@@ -35,9 +39,18 @@ function gridOf(element: Element): HTMLElement | null {
 	return element.closest<HTMLElement>(GRID);
 }
 
-/** The rows of a grid, not those of a grid in it. */
-function rowsOf(grid: HTMLElement): HTMLTableRowElement[] {
+function isJson(grid: HTMLElement): boolean {
+	return grid.hasAttribute('data-antilia-tree-children');
+}
+
+/** The rows of a grid, also those of the branches closed, not those of a grid in it. */
+function allRowsOf(grid: HTMLElement): HTMLTableRowElement[] {
 	return Array.from(grid.querySelectorAll<HTMLTableRowElement>(ROW)).filter((row) => gridOf(row) === grid);
+}
+
+/** The rows of a grid the user sees. */
+function rowsOf(grid: HTMLElement): HTMLTableRowElement[] {
+	return allRowsOf(grid).filter((row) => !row.hidden);
 }
 
 function levelOf(row: Element): number {
@@ -45,11 +58,11 @@ function levelOf(row: Element): number {
 	return LEVEL_PATTERN.test(level) ? Number(level) : 1;
 }
 
-function send(row: HTMLTableRowElement, event: 'toggle' | 'select'): void {
+function send(row: HTMLTableRowElement, event: 'toggle' | 'select', fields: Record<string, string> = {}): void {
 	const grid = gridOf(row);
 	const key = row.getAttribute('data-key');
 	if (grid && key !== null) {
-		window.Bails?.fire(grid, event, { key });
+		window.Bails?.fire(grid, event, { key, ...fields });
 	}
 }
 
@@ -58,10 +71,162 @@ function focus(row: HTMLTableRowElement | undefined): void {
 		return;
 	}
 	const grid = gridOf(row);
-	for (const each of grid ? rowsOf(grid) : []) {
+	for (const each of grid ? allRowsOf(grid) : []) {
 		each.tabIndex = each === row ? 0 : -1;
 	}
 	row.focus();
+}
+
+/** The rows of a branch's descendants, also those hidden. */
+function descendantsOf(grid: HTMLElement, row: HTMLTableRowElement): HTMLTableRowElement[] {
+	const rows = allRowsOf(grid);
+	const after = rows.slice(rows.indexOf(row) + 1);
+	const end = after.findIndex((each) => levelOf(each) <= levelOf(row));
+	return end < 0 ? after : after.slice(0, end);
+}
+
+/** The keys of a row's lineage, root first. */
+function lineageOf(grid: HTMLElement, row: HTMLTableRowElement): string[] {
+	const keys = [row.getAttribute('data-key') ?? ''];
+	let level = levelOf(row);
+	for (const each of allRowsOf(grid).slice(0, allRowsOf(grid).indexOf(row)).reverse()) {
+		if (levelOf(each) < level) {
+			level = levelOf(each);
+			keys.unshift(each.getAttribute('data-key') ?? '');
+		}
+	}
+	return keys;
+}
+
+/** The icon of a row: a leaf, or a branch closed or open. */
+function setIcon(grid: HTMLElement, row: HTMLTableRowElement): void {
+	const expanded = row.getAttribute('aria-expanded');
+	row.querySelector('.antilia-tree-icon')
+		?.replaceChildren(copyPart(grid, expanded === null ? 'leaf' : expanded === 'true' ? 'folder-open' : 'folder'));
+}
+
+/** The rows of `nodes`, at `level`, built from the grid's template, each followed by its children's. */
+function build(grid: HTMLElement, nodes: JsonNode[], level: number, rows: HTMLTableRowElement[] = []): HTMLTableRowElement[] {
+	for (const node of nodes) {
+		if (rows.length >= MOST_NODES || level > MOST_LEVEL) {
+			break;
+		}
+		const row = isNode(node) ? copyPart(grid, 'row').querySelector('tr') : null;
+		if (!row) {
+			continue;
+		}
+		fill(row, node.data, { key: node.key, level: String(level) });
+		const branch = !node.leaf;
+		row.className = branch ? 'antilia-tree-item antilia-tree-grid-row' : 'antilia-tree-item antilia-tree-grid-row antilia-tree-item--leaf';
+		row.setAttribute('role', 'row');
+		row.setAttribute('data-key', node.key);
+		row.setAttribute('aria-level', String(level));
+		row.tabIndex = -1;
+		if (branch) {
+			row.setAttribute('aria-expanded', String(Array.isArray(node.children)));
+			row.querySelector(TOGGLE)?.append(copyPart(grid, 'toggle'));
+		}
+		if (!branch || grid.hasAttribute('data-antilia-tree-select-branches')) {
+			row.setAttribute('aria-selected', 'false');
+		}
+		row.querySelector<HTMLElement>('.antilia-tree-row')?.style.setProperty('--antilia-tree-level', String(level));
+		setIcon(grid, row);
+		rows.push(row);
+		build(grid, node.children ?? [], level + 1, rows);
+	}
+	return rows;
+}
+
+/** Shows the rows whose ancestors are all open, hides the others, and keeps one shown the stop of the Tab key. */
+function show(grid: HTMLElement, changed: HTMLTableRowElement): void {
+	let closed = Infinity;
+	for (const row of allRowsOf(grid)) {
+		const level = levelOf(row);
+		if (level <= closed) {
+			closed = row.getAttribute('aria-expanded') === 'false' ? level : Infinity;
+			row.hidden = false;
+		} else {
+			if (row === document.activeElement) {
+				focus(changed);
+			}
+			row.hidden = true;
+		}
+	}
+	if (!rowsOf(grid).some((row) => row.tabIndex === 0)) {
+		allRowsOf(grid).forEach((row) => (row.tabIndex = row === changed ? 0 : -1));
+	}
+}
+
+/** Shows a JSON grid's branch open or closed. */
+function expand(grid: HTMLElement, row: HTMLTableRowElement, open: boolean): void {
+	row.setAttribute('aria-expanded', String(open));
+	setIcon(grid, row);
+	const label = grid.getAttribute(open ? 'data-antilia-tree-collapse' : 'data-antilia-tree-expand');
+	if (label) {
+		row.querySelector(`a${TOGGLE}`)?.setAttribute('aria-label', label);
+	}
+	show(grid, row);
+}
+
+/** The row a JSON grid shows selected: the one whose key the grid keeps. */
+function markSelected(grid: HTMLElement): void {
+	const key = grid.getAttribute('data-antilia-tree-selected');
+	for (const row of allRowsOf(grid).filter((each) => each.hasAttribute('aria-selected'))) {
+		const selected = row.getAttribute('data-key') === key;
+		row.setAttribute('aria-selected', String(selected));
+		row.classList.toggle('antilia-tree-item--selected', selected);
+	}
+}
+
+/** Reads the children of a JSON grid's branch `row` and puts their rows after it. */
+async function load(grid: HTMLElement, row: HTMLTableRowElement): Promise<void> {
+	const toggle = row.querySelector(TOGGLE);
+	toggle?.classList.add('antilia-tree-toggle--loading');
+	row.setAttribute('aria-busy', 'true');
+	const nodes = await readChildren(grid.getAttribute('data-antilia-tree-children') ?? '', lineageOf(grid, row));
+	toggle?.classList.remove('antilia-tree-toggle--loading');
+	row.removeAttribute('aria-busy');
+	if (!row.isConnected) {
+		return;
+	}
+	if (nodes === null) {
+		expand(grid, row, false);
+		send(row, 'toggle', { expanded: 'false' });
+		return;
+	}
+	row.setAttribute('data-antilia-tree-loaded', '');
+	const shown = new Set(allRowsOf(grid).map((each) => each.getAttribute('data-key')));
+	row.after(...build(grid, nodes, levelOf(row) + 1).filter((each) => !shown.has(each.getAttribute('data-key'))));
+	markSelected(grid);
+	show(grid, row);
+}
+
+/** Opens or closes a branch, a JSON grid's in the browser. */
+function toggle(row: HTMLTableRowElement): void {
+	const grid = gridOf(row);
+	if (!grid || !isJson(grid)) {
+		send(row, 'toggle');
+		return;
+	}
+	const open = row.getAttribute('aria-expanded') !== 'true';
+	expand(grid, row, open);
+	send(row, 'toggle', { expanded: String(open) });
+	if (open && !row.hasAttribute('data-antilia-tree-loaded') && !row.hasAttribute('aria-busy') &&
+		descendantsOf(grid, row).length === 0) {
+		void load(grid, row);
+	}
+}
+
+function select(row: HTMLTableRowElement): void {
+	const grid = gridOf(row);
+	if (grid && isJson(grid)) {
+		if (grid.hasAttribute('data-antilia-tree-open-on-select') && row.getAttribute('aria-expanded') === 'false') {
+			toggle(row);
+		}
+		grid.setAttribute('data-antilia-tree-selected', row.getAttribute('data-key') ?? '');
+		markSelected(grid);
+	}
+	send(row, 'select');
 }
 
 function prepare(grid: HTMLElement): void {
@@ -94,12 +259,13 @@ function click(event: MouseEvent): void {
 	if (!target || !row || !gridOf(row) || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) {
 		return;
 	}
-	if (target.closest(TOGGLE)) {
+	const arrow = target.closest(TOGGLE);
+	if (arrow && row.hasAttribute('aria-expanded') && (arrow instanceof HTMLAnchorElement || isJson(gridOf(row)!))) {
 		event.preventDefault();
-		send(row, 'toggle');
+		toggle(row);
 	} else if (row.hasAttribute('aria-selected') && !target.closest(OWN_CLICK)) {
 		event.preventDefault();
-		send(row, 'select');
+		select(row);
 	}
 }
 
@@ -130,14 +296,14 @@ function keydown(event: KeyboardEvent): void {
 			break;
 		case 'ArrowRight':
 			if (expanded === 'false') {
-				send(row, 'toggle');
+				toggle(row);
 			} else if (expanded === 'true' && rows[at + 1] && levelOf(rows[at + 1]) > level) {
 				focus(rows[at + 1]);
 			}
 			break;
 		case 'ArrowLeft':
 			if (expanded === 'true') {
-				send(row, 'toggle');
+				toggle(row);
 			} else {
 				focus(rows.slice(0, at).reverse().find((each) => levelOf(each) < level));
 			}
@@ -145,9 +311,9 @@ function keydown(event: KeyboardEvent): void {
 		case 'Enter':
 		case ' ':
 			if (row.hasAttribute('aria-selected')) {
-				send(row, 'select');
+				select(row);
 			} else if (expanded !== null) {
-				send(row, 'toggle');
+				toggle(row);
 			}
 			break;
 		default:

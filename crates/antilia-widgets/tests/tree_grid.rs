@@ -7,6 +7,7 @@ use bails::text::Texts;
 use bails::{App, Component, ComponentExt, Label, Mode, Page, PageContext, Result, lens, template};
 use bails_test::{StatusCode, Tester};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 #[template("templates/tree_grid.html")]
 struct TreeGridsView;
@@ -93,6 +94,7 @@ struct Garden {
     taxa: TreeGridState,
     leaves: TreeGridState,
     bare: TreeGridState,
+    json: TreeGridState,
     chosen: String,
 }
 
@@ -106,6 +108,7 @@ impl Page for TreeGridsPage {
         Ok(Garden {
             taxa: TreeGridState::expanded(["plants"]),
             leaves: TreeGridState::expanded(["animals"]),
+            json: TreeGridState::expanded(["animals", "flowers"]),
             ..Garden::default()
         })
     }
@@ -134,6 +137,14 @@ impl Page for TreeGridsPage {
             bare: TreeGrid::new(lens!(Garden => bare), Taxa { empty: true }).columns(tree_grids_view::Bare {
                 name: Column::new(fields!(Taxon: name)).header("name"),
             }),
+            json: TreeGrid::new(lens!(Garden => json), Taxa { empty: false })
+                .columns(tree_grids_view::Json {
+                    name: Column::new(fields!(Taxon: name)).header("name"),
+                    rank: Column::new(fields!(Taxon: rank)).header("rank"),
+                })
+                .json()
+                .select_branches()
+                .open_on_select(),
             chosen: Label::new(|garden: &Garden| garden.chosen.clone()).with_markup_id(),
         })
     }
@@ -369,4 +380,92 @@ async fn a_grid_of_no_rows_says_so() {
         ),
         "{html}"
     );
+}
+
+/// The children of the JSON grid's branch whose lineage is `keys`, as its resource answers them.
+async fn fetch_children(tester: &mut Tester, grid: &str, keys: &[&str]) -> (StatusCode, Value) {
+    const META: &str = "<meta name=\"bails-state\" content=\"";
+    let html = tester.html();
+    let start = html.find(META).expect("the page has its state") + META.len();
+    let end = start + html[start..].find('"').expect("the meta element ends");
+    let query: String = keys.iter().map(|key| format!("&key={key}")).collect();
+    let url = format!("/trees?r={grid}.children{query}&s={}", &html[start..end]);
+    let fetched = tester.fetch_url(url).await;
+    let status = fetched.status();
+    let value = if status == StatusCode::OK {
+        fetched.json()
+    } else {
+        Value::Null
+    };
+    (status, value)
+}
+
+#[tokio::test]
+async fn a_json_grid_writes_its_rows_its_templates_and_where_its_children_are() {
+    let tester = page().await;
+    assert_eq!(keys(&tester, "json"), ["plants", "animals", "cat"]);
+    let html = written(&tester, "json");
+    for part in [
+        r#"data-antilia-tree-expand="Expand" data-antilia-tree-collapse="Collapse" data-antilia-tree-open-on-select="" data-antilia-tree-select-branches="""#,
+        r#"data-antilia-tree-children="/trees?r=json.children""#,
+        r#"<template class="antilia-tree-template" data-antilia-tree-part="row"><tr><td role="gridcell" class="antilia-tree-grid-tree-cell"><div class="antilia-tree-row">"#,
+        r#"<span class="antilia-tree-content">{{name}}</span></div></td><td role="gridcell" class="rank">{{rank}}</td></tr></template>"#,
+        r#"<template class="antilia-tree-template" data-antilia-tree-part="folder-open"><svg"#,
+    ] {
+        assert!(html.contains(part), "{part} in {html}");
+    }
+    let server = written(&tester, "taxa");
+    assert!(
+        !server.contains("<template") && !server.contains("data-antilia-tree-children"),
+        "{server}"
+    );
+}
+
+#[tokio::test]
+async fn a_json_grid_keeps_what_opened_and_is_selected_and_renders_nothing() {
+    let mut tester = page().await;
+    tester
+        .fire_with("json", "toggle", &[("key", "animals"), ("expanded", "false")])
+        .await;
+    tester.assert_status(StatusCode::OK).assert_not_updated("json");
+    tester.fire_with("json", "select", &[("key", "plants")]).await;
+    tester.assert_status(StatusCode::OK).assert_not_updated("json");
+    tester.reload().await;
+    assert_eq!(
+        keys(&tester, "json"),
+        ["plants", "flowers", "rose", "ferns", "animals"],
+        "the selection opened its branch"
+    );
+    assert!(written(&tester, "json").contains(r#"data-antilia-tree-selected="plants""#));
+    tester
+        .fire_with("json", "toggle", &[("key", "plants"), ("expanded", "maybe")])
+        .await;
+    tester.assert_status(StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_json_grids_resource_gives_a_branchs_children_alone() {
+    let mut tester = page().await;
+    let (status, answer) = fetch_children(&mut tester, "json", &["plants"]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        answer,
+        json!({ "nodes": [
+            {
+                "key": "flowers",
+                "leaf": false,
+                "data": { "key": "flowers", "parent": "plants", "name": "Flowering plants", "rank": "phylum" },
+                "children": [
+                    { "key": "rose", "leaf": true, "data": { "key": "rose", "parent": "flowers", "name": "Rose", "rank": "species" } }
+                ]
+            },
+            { "key": "ferns", "leaf": true, "data": { "key": "ferns", "parent": "plants", "name": "Ferns", "rank": "phylum" } }
+        ] })
+    );
+    for lineage in [&[][..], &["flowers"][..], &["plants", "ferns"][..], &["nowhere"][..]] {
+        let (status, _) = fetch_children(&mut tester, "json", lineage).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{lineage:?}");
+    }
+    let (status, _) = fetch_children(&mut tester, "taxa", &["plants"]).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
