@@ -895,6 +895,7 @@ pub struct Crud<T, P: Records, K = ()> {
     picks: Option<picks::Picker<P::Row>>,
     key_fields: Vec<&'static str>,
     actions_after: Option<&'static str>,
+    own_last: bool,
     row_actions: Vec<&'static str>,
     icons: Vec<(&'static str, Icon)>,
     on_edit: Option<Box<EditOf<T, P::Row>>>,
@@ -966,6 +967,7 @@ where
             picks: None,
             key_fields: Vec::new(),
             actions_after: None,
+            own_last: false,
             row_actions: Vec::new(),
             icons: vec![(EDIT_ACTION, PENCIL), (DELETE_ACTION, BIN)],
             on_edit: None,
@@ -1185,6 +1187,7 @@ impl<T, P: Records, K> Crud<T, P, K> {
             picks: self.picks,
             key_fields: self.key_fields,
             actions_after: self.actions_after,
+            own_last: self.own_last,
             row_actions: self.row_actions,
             icons: self.icons,
             on_edit: self.on_edit,
@@ -1801,6 +1804,18 @@ where
         if self.writes() { self.new_in_navigation() } else { self }
     }
 
+    /// Shows the panel's own actions after the application's: «Edit» and «Delete» after the [rows'
+    /// actions](Self::row_action), and «New» in the table's [navigation](Self::in_navigation) after its column chooser
+    /// and its exports, as Advanced Widgets' demo shows them; before them by default.
+    pub fn own_actions_last(mut self) -> Self {
+        self.own_last = true;
+        if self.in_navigation && self.writes() {
+            self.new_in_navigation()
+        } else {
+            self
+        }
+    }
+
     /// Gives the search in the table's [navigation](Self::in_navigation) the label, placeholder and button `look` has
     /// (#797).
     pub fn search_look(mut self, look: SearchLook) -> Self {
@@ -1835,7 +1850,10 @@ where
         let fill = Arc::clone(&self.on_new);
         let icon = self.icon_of(NEW_ACTION).unwrap_or(PLUS);
         let permits = Arc::clone(&self.permits);
-        let new = ToolbarAction::new(NEW_ACTION, "antilia-crud-new-title", icon);
+        let mut new = ToolbarAction::new(NEW_ACTION, "antilia-crud-new-title", icon);
+        if self.own_last {
+            new = new.last();
+        }
         self.table = self
             .table
             .toolbar_action(new, move |state_: &mut T, cx: &mut EventContext<'_>| {
@@ -2484,7 +2502,11 @@ where
             .into_iter()
             .filter(|&(_, write)| self.0.permitted(write))
             .map(|(action, _)| action);
-        let actions: Vec<&'static str> = panel_actions.chain(own).collect();
+        let actions: Vec<&'static str> = if self.0.own_last {
+            own.chain(panel_actions).collect()
+        } else {
+            panel_actions.chain(own).collect()
+        };
         for &action in &actions {
             // Links, which work without JavaScript too (#131), drawn as buttons.
             buttons.markup("<a role=\"button\"");

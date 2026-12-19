@@ -66,6 +66,7 @@ pub struct ToolbarAction {
     name: Cow<'static, str>,
     label: Cow<'static, str>,
     icon: Icon,
+    last: bool,
 }
 
 impl ToolbarAction {
@@ -75,7 +76,19 @@ impl ToolbarAction {
             name: name.into(),
             label: label.into(),
             icon,
+            last: false,
         }
+    }
+
+    /// The same action, after the table's column chooser and exports rather than before them.
+    pub fn last(mut self) -> Self {
+        self.last = true;
+        self
+    }
+
+    /// Whether it is after the table's column chooser and exports.
+    pub fn is_last(&self) -> bool {
+        self.last
     }
 
     /// The action's name, which its button sends.
