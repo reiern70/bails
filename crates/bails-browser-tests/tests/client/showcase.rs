@@ -2799,6 +2799,15 @@ fn in_window(key: &str, inside: &str) -> String {
     format!("{} {inside}", by_id(&format!("bails-desktop:{key}-window")))
 }
 
+/// The JavaScript expression of whether the desktop's dialog `kind` is shown, titled `title`.
+fn desktop_asks(kind: &str, title: &str) -> String {
+    format!(
+        "!document.querySelector('[data-desktop-dialog={kind}]').hidden && \
+         document.querySelector('[data-desktop-dialog={kind}] h1').textContent\
+         .replace(/[\\u2068\\u2069]/g, '') === {title:?}"
+    )
+}
+
 /// The JavaScript expression of whether what the server knows of the desktop says `text`.
 fn desktop_knows(text: &str) -> String {
     format!("byPath('states')?.textContent.includes({text:?})")
@@ -2856,11 +2865,14 @@ async fn the_desktops_windows_move_minimize_tile_and_launch_in_panes_and_the_ser
     tab.click(&in_window("notes-1", "textarea")).await;
     tab.type_text("A note").await;
     tab.click(&in_window("notes-1", "[data-action=close]")).await;
-    tab.wait_for("!document.querySelector('[data-desktop-dialog=confirm]').hidden")
-        .await;
+    tab.wait_for(&desktop_asks("confirm", "Close Notes?")).await;
     tab.click("[data-desktop-dialog=confirm] [data-confirm=discard]").await;
     tab.wait_for(&format!("{notes} === null && !{}", desktop_knows("Notes")))
         .await;
+
+    tab.click("[data-action=rename-pane]").await;
+    tab.wait_for(&desktop_asks("prompt", "Rename Dropdowns")).await;
+    tab.click("[data-desktop-dialog=prompt] [data-confirm=cancel]").await;
 
     tab.click(".antilia-desktop-pane[data-pane='0']").await;
     tab.wait_for(&format!("!{json}.hidden && !{bean}.hidden && {dropdowns}.hidden"))
