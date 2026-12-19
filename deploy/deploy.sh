@@ -19,7 +19,7 @@ fail() {
 ARCH=$(ssh "$TARGET" uname -m)
 [ "$ARCH" = x86_64 ] || fail "the instance is $ARCH, the image is built for x86_64 (linux/amd64)"
 
-docker buildx build --platform linux/amd64 --load -f "$DEPLOY/Dockerfile" -t bails-site:incoming "$ROOT"
+docker buildx build --platform linux/amd64 --load --build-arg "BAILS_COMMIT=$(git -C "$ROOT" rev-parse --short HEAD)" -f "$DEPLOY/Dockerfile" -t bails-site:incoming "$ROOT"
 
 # the folder of the site, the user's, made once
 ssh "$TARGET" "[ -d $REMOTE ] || { sudo mkdir -p $REMOTE && sudo chown \"\$(id -u):\$(id -g)\" $REMOTE; }"

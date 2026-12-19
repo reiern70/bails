@@ -558,6 +558,14 @@ antilia-rich-text-editor-bubble = Mise en forme de la sélection
 antilia-rich-text-editor-count = Caractères : { $characters } · Mots : { $words }
 antilia-rich-text-editor-count-limit = Caractères : { $characters } sur { $limit } · Mots : { $words }
 antilia-rich-text-editor-task = Tâche : { $task }
+antilia-rich-text-editor-paste-lost = Une partie du collage a été écartée : { $lost }.
+antilia-rich-text-editor-paste-scripts = scripts
+antilia-rich-text-editor-paste-embedded = contenu intégré
+antilia-rich-text-editor-paste-forms = champs de formulaire
+antilia-rich-text-editor-paste-images = images
+antilia-rich-text-editor-paste-tables = tableaux
+antilia-rich-text-editor-paste-links = liens
+antilia-rich-text-editor-paste-formatting = mise en forme
 antilia-rich-text-editor-resize = Faites glisser, ou utilisez les flèches, pour redimensionner l'éditeur
 antilia-rich-text-editor-rejected = Le texte contient ce que l'éditeur n'accepte pas : { $names }
 

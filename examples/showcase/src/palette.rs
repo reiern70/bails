@@ -1,10 +1,11 @@
 //! The palettes, `/palette`.
 
-use antilia_widgets::{Palette, PaletteMatch};
+use antilia_widgets::tabs::Design;
+use antilia_widgets::{Palette, PaletteMatch, Tabs};
 use bails::form::ChoiceRenderer;
 use bails::{
-    Args, Button, CheckBox, Component, ComponentExt, EventContext, Form, Label, Lens, Page, PageContext, RenderContext,
-    Result, template,
+    Args, Button, CheckBox, Component, ComponentExt, Container, EventContext, Form, Label, Lens, Page, PageContext,
+    RenderContext, Result, template,
 };
 use serde::{Deserialize, Serialize};
 
@@ -22,6 +23,7 @@ pub const COLUMNS: [&str; 7] = ["name", "email", "phone", "city", "country", "bo
 #[derive(Serialize, Deserialize)]
 pub struct Palettes {
     pub frame: Frame,
+    pub case: String,
     pub skills: Vec<String>,
     pub filterable: bool,
     pub columns: Vec<String>,
@@ -39,6 +41,7 @@ impl Default for Palettes {
     fn default() -> Self {
         Palettes {
             frame: Frame::default(),
+            case: String::new(),
             skills: vec!["rust".into(), "bails".into()],
             filterable: true,
             columns: vec!["name".into(), "country".into(), "email".into()],
@@ -187,35 +190,57 @@ impl Page for PalettePage {
         Box::new(PaletteView {
             layout: demo(state.frame.notifications, Demo::shown_by("palette.rs")),
             form: Form::new(palette_view::Form {
-                filterable: CheckBox::new(bails::lens!(Palettes => filterable))
-                    .on_update("change", |_: &mut Palettes, cx| cx.add("form:skills")),
-                skills: skills_palette(bails::lens!(Palettes => skills))
-                    .configure(move |options| options.unfiltered = unfiltered)
-                    .on_update("change", told),
-                ordered: CheckBox::new(bails::lens!(Palettes => ordered)).on_update(
-                    "change",
-                    |state: &mut Palettes, cx| {
-                        if !state.ordered {
-                            // the columns take the order of the choices again
-                            state
-                                .columns
-                                .sort_by_key(|column| COLUMNS.iter().position(|known| known == column));
-                        }
-                        cx.add("form:columns");
-                        cx.add("choices");
-                    },
-                ),
-                numbered: CheckBox::new(bails::lens!(Palettes => numbered))
-                    .on_update("change", |_: &mut Palettes, cx| cx.add("form:columns")),
-                columns: columns.on_update("change", told),
-                countries: countries_palette(bails::lens!(Palettes => countries))
-                    .on_update("change", |_: &mut Palettes, cx| cx.add("form:countries_chosen")),
-                countries_chosen: Label::new(Palettes::countries_chosen).with_markup_id(),
-                match_start: matching(bails::lens!(Palettes => match_start), PaletteMatch::Start),
-                match_anywhere: matching(bails::lens!(Palettes => match_anywhere), PaletteMatch::Anywhere),
-                match_end: matching(bails::lens!(Palettes => match_end), PaletteMatch::End),
-                match_words: matching(bails::lens!(Palettes => match_words), PaletteMatch::Words),
-                disabled: skills_palette(bails::lens!(Palettes => disabled)).enabled_when(|_: &Palettes| false),
+                cases: Tabs::new("case", bails::lens!(Palettes => case))
+                    .design(Design::Pills)
+                    .label("cases")
+                    .with_children(palette_view::form::Cases {
+                        unordered_case: Container::new(palette_view::form::cases::UnorderedCase {
+                            filterable: CheckBox::new(bails::lens!(Palettes => filterable))
+                                .on_update("change", |_: &mut Palettes, cx| {
+                                    cx.add("form:cases:unordered_case:skills")
+                                }),
+                            skills: skills_palette(bails::lens!(Palettes => skills))
+                                .configure(move |options| options.unfiltered = unfiltered)
+                                .on_update("change", told),
+                        }),
+                        ordered_case: Container::new(palette_view::form::cases::OrderedCase {
+                            ordered: CheckBox::new(bails::lens!(Palettes => ordered)).on_update(
+                                "change",
+                                |state: &mut Palettes, cx| {
+                                    if !state.ordered {
+                                        // the columns take the order of the choices again
+                                        state
+                                            .columns
+                                            .sort_by_key(|column| COLUMNS.iter().position(|known| known == column));
+                                    }
+                                    cx.add("form:cases:ordered_case:columns");
+                                    cx.add("choices");
+                                },
+                            ),
+                            numbered: CheckBox::new(bails::lens!(Palettes => numbered))
+                                .on_update("change", |_: &mut Palettes, cx| {
+                                    cx.add("form:cases:ordered_case:columns")
+                                }),
+                            columns: columns.on_update("change", told),
+                        }),
+                        many_case: Container::new(palette_view::form::cases::ManyCase {
+                            countries: countries_palette(bails::lens!(Palettes => countries))
+                                .on_update("change", |_: &mut Palettes, cx| {
+                                    cx.add("form:cases:many_case:countries_chosen")
+                                }),
+                            countries_chosen: Label::new(Palettes::countries_chosen).with_markup_id(),
+                        }),
+                        match_case: Container::new(palette_view::form::cases::MatchCase {
+                            match_start: matching(bails::lens!(Palettes => match_start), PaletteMatch::Start),
+                            match_anywhere: matching(bails::lens!(Palettes => match_anywhere), PaletteMatch::Anywhere),
+                            match_end: matching(bails::lens!(Palettes => match_end), PaletteMatch::End),
+                            match_words: matching(bails::lens!(Palettes => match_words), PaletteMatch::Words),
+                        }),
+                        disabled_case: Container::new(palette_view::form::cases::DisabledCase {
+                            disabled: skills_palette(bails::lens!(Palettes => disabled))
+                                .enabled_when(|_: &Palettes| false),
+                        }),
+                    }),
                 send: Button::new(|state: &mut Palettes, cx| {
                     let sent = text_with("sent", &Args::new().with("choices", state.choices()));
                     cx.info(sent);

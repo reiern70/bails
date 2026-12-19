@@ -558,6 +558,14 @@ antilia-rich-text-editor-bubble = Formato de la selección
 antilia-rich-text-editor-count = Caracteres: { $characters } · Palabras: { $words }
 antilia-rich-text-editor-count-limit = Caracteres: { $characters } de { $limit } · Palabras: { $words }
 antilia-rich-text-editor-task = Tarea: { $task }
+antilia-rich-text-editor-paste-lost = Se omitió parte de lo pegado: { $lost }.
+antilia-rich-text-editor-paste-scripts = scripts
+antilia-rich-text-editor-paste-embedded = contenido incrustado
+antilia-rich-text-editor-paste-forms = campos de formulario
+antilia-rich-text-editor-paste-images = imágenes
+antilia-rich-text-editor-paste-tables = tablas
+antilia-rich-text-editor-paste-links = enlaces
+antilia-rich-text-editor-paste-formatting = formato
 antilia-rich-text-editor-resize = Arrastre, o use las flechas, para cambiar el tamaño del editor
 antilia-rich-text-editor-rejected = El texto contiene lo que el editor no acepta: { $names }
 

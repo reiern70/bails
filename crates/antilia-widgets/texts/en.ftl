@@ -598,6 +598,14 @@ antilia-rich-text-editor-count = Characters: { $characters } · Words: { $words 
 antilia-rich-text-editor-count-limit = Characters: { $characters } of { $limit } · Words: { $words }
 # The name of the checkbox of a task, its text filled in by the browser.
 antilia-rich-text-editor-task = Task: { $task }
+antilia-rich-text-editor-paste-lost = Part of the paste was left out: { $lost }.
+antilia-rich-text-editor-paste-scripts = scripts
+antilia-rich-text-editor-paste-embedded = embedded content
+antilia-rich-text-editor-paste-forms = form fields
+antilia-rich-text-editor-paste-images = images
+antilia-rich-text-editor-paste-tables = tables
+antilia-rich-text-editor-paste-links = links
+antilia-rich-text-editor-paste-formatting = formatting
 antilia-rich-text-editor-resize = Drag, or use the arrow keys, to resize the editor
 # A text refused, naming what the cleaning would take away.
 antilia-rich-text-editor-rejected = The text holds what the editor does not take: { $names }
