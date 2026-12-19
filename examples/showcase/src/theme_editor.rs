@@ -6,19 +6,19 @@ use antilia_widgets::table::{AntiliaTable, Column, Export, Place, Reading, Selec
 use antilia_widgets::tabs::Design;
 use antilia_widgets::theme_editor::{EditedTheme, ThemeEditor, draft_theme};
 use antilia_widgets::{
-    Button as WidgetButton, ButtonOptions, Dialog, DialogSize, DialogState, FloatingPanel, Notification, Notifications,
-    NotifyExt, ProgressBar, Tabs, ThemeExt, fields,
+    Button as WidgetButton, ButtonOptions, CollapsiblePanel, Dialog, DialogSize, DialogState, FloatingPanel,
+    Notification, Notifications, NotifyExt, Placement, ProgressBar, Tabs, ThemeExt, fields,
 };
 use bails::form::Level;
 use bails::{
-    Component, ComponentExt, ComponentPath, Container, DataPage, InState, Link, Loaded, PageContext, Result, lens,
-    template,
+    Component, ComponentExt, ComponentPath, Container, DataPage, Form, InState, Link, Loaded, PageContext, Result,
+    lens, template,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::bean_grid::MAX_SEARCH;
 use crate::catalog::Demo;
-use crate::frame::{Frame, Framed, demo, text};
+use crate::frame::{Frame, Framed, demo, text, theme_choice};
 use crate::json_grid::search_look;
 use crate::users::{User, Users};
 
@@ -33,12 +33,41 @@ const LEVELS: [(Level, &str); 4] = [
     (Level::Success, "success"),
 ];
 
+/// Which of the preview's collapsible panels are open.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Opened {
+    pub collapsible: bool,
+    pub nested: bool,
+    pub first: bool,
+    pub deeper: bool,
+    pub second: bool,
+    pub floating: bool,
+    pub tabs: bool,
+    pub dialog: bool,
+}
+
+impl Default for Opened {
+    fn default() -> Self {
+        Self {
+            collapsible: true,
+            nested: true,
+            first: true,
+            deeper: true,
+            second: false,
+            floating: false,
+            tabs: false,
+            dialog: false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ThemeStudio {
     pub frame: Frame,
     pub edited: EditedTheme,
     pub tab: String,
     pub pill: String,
+    pub opened: Opened,
     pub dialog: DialogState,
     pub floating: DialogState,
     pub json_users: TableState<String>,
@@ -61,6 +90,17 @@ impl Framed for View {
     fn frame_mut(&mut self) -> &mut Frame {
         &mut self.frame
     }
+
+    fn theme_chosen(&mut self) {
+        self.edited = EditedTheme::starting(&self.frame.theme);
+    }
+}
+
+/// A panel of the preview titled by the text `title`, open as the place `opened` says, which keeps the user's choice.
+macro_rules! folding {
+    ($opened:ident, $title:literal) => {
+        CollapsiblePanel::new(InState(lens!(ThemeStudio => opened.$opened)), |_: &View| text($title)).remember()
+    };
 }
 
 /// The grid of a preview, set as Advanced Widgets' previews set theirs.
@@ -107,8 +147,9 @@ impl DataPage for ThemeEditorPage {
         let editor = ComponentPath::parse("editor").unwrap_or_else(|_| ComponentPath::root());
         Box::new(ThemeEditorView {
             layout: demo(page.frame.notifications, Demo::shown_by("theme_editor.rs")),
+            start: Form::new(theme_editor_view::Start { theme: theme_choice() }),
             editor: ThemeEditor::new(InState(lens!(ThemeStudio => edited)))
-                .starts(crate::frame::themes())
+                .compact()
                 .on_edit(|_: &mut View, cx| {
                     // The preview's stack shows its notifications again in each render: those shown go first.
                     cx.close_notifications();
@@ -169,23 +210,45 @@ impl DataPage for ThemeEditorPage {
                             }),
                         }),
                         panels: Container::new(theme_editor_view::preview::tabs::Panels {
-                            pills: Tabs::new("pill", InState(lens!(ThemeStudio => pill)))
-                                .design(Design::Pills)
-                                .with_children(theme_editor_view::preview::tabs::panels::Pills {
-                                    first: Container::empty(),
-                                    second: Container::empty(),
-                                    third: Container::empty(),
-                                }),
-                            open_floating: Link::new(|page: &mut View, cx| {
-                                page.floating.open(cx, "preview:tabs:panels:floating");
-                            }),
-                            floating: FloatingPanel::new(InState(lens!(ThemeStudio => floating)), |_: &View| {
-                                text("theme-editor-floating-title")
-                            }),
-                            open_dialog: Link::new(|page: &mut View, cx| {
-                                page.dialog.open(cx, "preview:tabs:panels:dialog");
-                            }),
-                            dialog: Dialog::new(InState(lens!(ThemeStudio => dialog))).size(DialogSize::Small),
+                            collapsible: folding!(collapsible, "theme-editor-collapsible"),
+                            nested: folding!(nested, "theme-editor-nested").with_children(
+                                theme_editor_view::preview::tabs::panels::Nested {
+                                    first: folding!(first, "theme-editor-nested-first").with_children(
+                                        theme_editor_view::preview::tabs::panels::nested::First {
+                                            deeper: folding!(deeper, "theme-editor-nested-deeper"),
+                                        },
+                                    ),
+                                    second: folding!(second, "theme-editor-nested-second"),
+                                },
+                            ),
+                            floating: folding!(floating, "theme-editor-floating-section").with_children(
+                                theme_editor_view::preview::tabs::panels::Floating {
+                                    floating: FloatingPanel::new(
+                                        InState(lens!(ThemeStudio => floating)),
+                                        |_: &View| text("theme-editor-floating-title"),
+                                    )
+                                    .placement(|_: &View| Placement::Inline),
+                                },
+                            ),
+                            tabs: folding!(tabs, "theme-editor-tabs-section").with_children(
+                                theme_editor_view::preview::tabs::panels::Tabs {
+                                    pills: Tabs::new("pill", InState(lens!(ThemeStudio => pill)))
+                                        .design(Design::Pills)
+                                        .with_children(theme_editor_view::preview::tabs::panels::tabs::Pills {
+                                            first: Container::empty(),
+                                            second: Container::empty(),
+                                            third: Container::empty(),
+                                        }),
+                                },
+                            ),
+                            dialog: folding!(dialog, "theme-editor-dialog-section").with_children(
+                                theme_editor_view::preview::tabs::panels::Dialog {
+                                    open: Link::new(|page: &mut View, cx| {
+                                        page.dialog.open(cx, "preview:tabs:panels:dialog:dialog");
+                                    }),
+                                    dialog: Dialog::new(InState(lens!(ThemeStudio => dialog))).size(DialogSize::Small),
+                                },
+                            ),
                         }),
                         notifications_tab: Container::new(theme_editor_view::preview::tabs::NotificationsTab {
                             stack: Notifications::new().timeout(Duration::ZERO).showing(|_: &View| {

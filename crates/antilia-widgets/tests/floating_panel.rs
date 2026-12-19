@@ -18,6 +18,7 @@ struct Board {
     over_page: bool,
     closed: u32,
     name: String,
+    inline: DialogState,
     fixed: DialogState,
     bootstrap: DialogState,
 }
@@ -30,7 +31,7 @@ impl Page for PanelsPage {
 
     async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Board> {
         let mut board = Board::default();
-        for state in [&mut board.fixed, &mut board.bootstrap] {
+        for state in [&mut board.inline, &mut board.fixed, &mut board.bootstrap] {
             *state = serde_json::from_value(serde_json::json!({"open": true, "opened": 1})).unwrap();
         }
         Ok(board)
@@ -62,6 +63,8 @@ impl Page for PanelsPage {
                         save: bails::Button::new(|_: &mut Board, _| {}),
                     }),
                 }),
+            inline: FloatingPanel::new(lens!(Board => inline), |_: &Board| "Inline".to_owned())
+                .placement(|_: &Board| Placement::Inline),
             fixed: FloatingPanel::new(lens!(Board => fixed), |_: &Board| "Fixed".to_owned())
                 .closable(false)
                 .draggable(false),
@@ -127,6 +130,28 @@ async fn a_closed_panel_is_its_element_hidden_and_a_link_opens_it_over_its_conta
         "{open}"
     );
     assert!(tester.element("edit:form:name").is_some());
+}
+
+#[tokio::test]
+async fn an_inline_panel_is_a_part_of_the_page_and_closes() {
+    let mut tester = page().await;
+    let open = written(&tester, "inline");
+    for part in [
+        r#"class="antilia-floating-inline""#,
+        r#"<div role="group" aria-labelledby="bails-inline-title"><div class="antilia-floating-panel">"#,
+        r#"role="button" aria-label="Close""#,
+    ] {
+        assert!(open.contains(part), "{part} in {open}");
+    }
+    for part in ["overlay", "aria-modal", "draggable"] {
+        assert!(!open.contains(part), "{part} in {open}");
+    }
+    tester.fire("inline", "close").await;
+    let closed = written(&tester, "inline");
+    assert!(
+        closed.contains(" hidden") && !closed.contains("antilia-floating"),
+        "{closed}"
+    );
 }
 
 #[tokio::test]

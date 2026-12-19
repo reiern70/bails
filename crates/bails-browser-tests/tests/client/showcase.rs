@@ -933,6 +933,12 @@ async fn the_looks_change_framework_and_a_column_tells_its_button_and_opens_its_
 
     tab.click(&by_path("framework:sample:primary")).await;
     notified(&tab, "info", "Clicked: Save").await;
+    tab.click(&by_path("framework:sample:open_popover")).await;
+    tab.wait_for("byPath('framework:sample:popover').querySelector(':popover-open') !== null")
+        .await;
+    tab.press("Escape").await;
+    tab.wait_for("document.querySelector('.antilia-popover:popover-open') === null")
+        .await;
     tab.click(&by_path("mixed:sample:open_dialog")).await;
     tab.wait_for(&opened("mixed:sample:dialog")).await;
     assert!(browser.take_violations().is_empty());
@@ -940,7 +946,7 @@ async fn the_looks_change_framework_and_a_column_tells_its_button_and_opens_its_
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
-async fn the_preview_takes_the_color_typed_and_its_grids_dialog_and_notifications_work() {
+async fn the_preview_takes_the_color_chosen_and_its_grids_dialog_and_notifications_work() {
     let (_server, browser, tab) = page("/theme-editor").await;
 
     tab.click("[data-tab=\"json_grid\"] > [role=\"tab\"]").await;
@@ -966,13 +972,16 @@ async fn the_preview_takes_the_color_typed_and_its_grids_dialog_and_notification
         "byPath('preview:tabs:panels')?.checkVisibility() === true && {IDLE}"
     ))
     .await;
-    tab.click(&by_path("preview:tabs:panels:open_dialog")).await;
-    tab.wait_for(&format!("{} && {IDLE}", opened("preview:tabs:panels:dialog")))
+    let dialog = "preview:tabs:panels:dialog:dialog";
+    tab.click(&format!("{} summary", by_path("preview:tabs:panels:dialog")))
         .await;
-    tab.run("byPath('preview:tabs:panels:dialog').querySelector('[data-modal-close]').click()")
-        .await;
-    tab.wait_for(&format!("!({}) && {IDLE}", opened("preview:tabs:panels:dialog")))
-        .await;
+    tab.click(&by_path("preview:tabs:panels:dialog:open")).await;
+    tab.wait_for(&format!("{} && {IDLE}", opened(dialog))).await;
+    tab.run(&format!(
+        "byPath({dialog:?}).querySelector('[data-modal-close]').click()"
+    ))
+    .await;
+    tab.wait_for(&format!("!({}) && {IDLE}", opened(dialog))).await;
 
     tab.click("[data-tab=\"notifications_tab\"] > [role=\"tab\"]").await;
     tab.wait_for(&format!(
@@ -991,10 +1000,12 @@ async fn the_preview_takes_the_color_typed_and_its_grids_dialog_and_notification
     tab.wait_for("document.querySelectorAll('.antilia-notification').length === 4")
         .await;
 
-    let primary = by_path("editor:form:properties:primary:value");
-    tab.run(&format!("document.querySelector({primary:?}).value = ''"))
-        .await;
-    tab.type_into(&primary, "#1f2a5c").await;
+    // The browser's own dialog of a color is out of reach: the swatch is set as it sets it.
+    tab.run(
+        "const primary = byPath('editor:form:properties:primary:picker'); primary.value = '#1f2a5c'; \
+         primary.dispatchEvent(new Event('input', { bubbles: true }))",
+    )
+    .await;
     tab.wait_for(
         "getComputedStyle(byPath('preview')).getPropertyValue('--antilia-theme-primary').trim() === '#1f2a5c'",
     )
@@ -2837,6 +2848,15 @@ fn in_window(key: &str, inside: &str) -> String {
     format!("{} {inside}", by_id(&format!("bails-desktop:{key}-window")))
 }
 
+/// The JavaScript expression of whether the desktop's dialog `kind` is shown, titled `title`.
+fn desktop_asks(kind: &str, title: &str) -> String {
+    format!(
+        "!document.querySelector('[data-desktop-dialog={kind}]').hidden && \
+         document.querySelector('[data-desktop-dialog={kind}] h1').textContent\
+         .replace(/[\\u2068\\u2069]/g, '') === {title:?}"
+    )
+}
+
 /// The JavaScript expression of whether what the server knows of the desktop says `text`.
 fn desktop_knows(text: &str) -> String {
     format!("byPath('states')?.textContent.includes({text:?})")
@@ -2894,11 +2914,14 @@ async fn the_desktops_windows_move_minimize_tile_and_launch_in_panes_and_the_ser
     tab.click(&in_window("notes-1", "textarea")).await;
     tab.type_text("A note").await;
     tab.click(&in_window("notes-1", "[data-action=close]")).await;
-    tab.wait_for("!document.querySelector('[data-desktop-dialog=confirm]').hidden")
-        .await;
+    tab.wait_for(&desktop_asks("confirm", "Close Notes?")).await;
     tab.click("[data-desktop-dialog=confirm] [data-confirm=discard]").await;
     tab.wait_for(&format!("{notes} === null && !{}", desktop_knows("Notes")))
         .await;
+
+    tab.click("[data-action=rename-pane]").await;
+    tab.wait_for(&desktop_asks("prompt", "Rename Dropdowns")).await;
+    tab.click("[data-desktop-dialog=prompt] [data-confirm=cancel]").await;
 
     tab.click(".antilia-desktop-pane[data-pane='0']").await;
     tab.wait_for(&format!("!{json}.hidden && !{bean}.hidden && {dropdowns}.hidden"))
