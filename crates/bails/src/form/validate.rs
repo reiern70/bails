@@ -125,6 +125,8 @@ pub struct ValidationError {
     args: Args,
     named: Vec<(Cow<'static, str>, Named)>,
     at: Option<String>,
+    /// The error [`and`](Self::and) added, with the one added after it.
+    more: Option<Box<ValidationError>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -151,6 +153,7 @@ impl ValidationError {
             args: Args::new(),
             named: Vec::new(),
             at: None,
+            more: None,
         }
     }
 
@@ -161,6 +164,7 @@ impl ValidationError {
             args: Args::new(),
             named: Vec::new(),
             at: None,
+            more: None,
         }
     }
 
@@ -184,6 +188,59 @@ impl ValidationError {
         self
     }
 
+    /// The error, and `other` after it (#1162): a validator that finds several things wrong reports them all, as
+    /// Wicket's `IValidatable.error` called more than once. Each has its own message, in this order, and, in a form's
+    /// validator, its own [`at`](Self::at). What the other methods set or tell is of the first alone.
+    ///
+    /// ```
+    /// use bails::form::ValidationError;
+    ///
+    /// let both = ValidationError::new("too-plain").and(ValidationError::new("needs-a-digit"));
+    /// ```
+    pub fn and(mut self, other: ValidationError) -> Self {
+        let mut last = &mut self.more;
+        while let Some(error) = last {
+            last = &mut error.more;
+        }
+        *last = Some(Box::new(other));
+        self
+    }
+
+    /// What a validator that found `errors` gives: `Ok` when there are none, else the first [and](Self::and) the others
+    /// (#1162).
+    ///
+    /// ```
+    /// use bails::form::{Length, ValidationError, Validator};
+    ///
+    /// fn strong(password: &String) -> Result<(), ValidationError> {
+    ///     let digit = password.chars().any(|c| c.is_ascii_digit());
+    ///     ValidationError::all(
+    ///         Length::min(12)
+    ///             .validate(password)
+    ///             .err()
+    ///             .into_iter()
+    ///             .chain((!digit).then(|| ValidationError::new("needs-a-digit"))),
+    ///     )
+    /// }
+    /// # assert!(strong(&"short".to_owned()).is_err());
+    /// # assert!(strong(&"long enough 1".to_owned()).is_ok());
+    /// ```
+    pub fn all(errors: impl IntoIterator<Item = ValidationError>) -> Result<(), ValidationError> {
+        errors.into_iter().reduce(Self::and).map_or(Ok(()), Err)
+    }
+
+    /// The error alone, then each of those [`and`](Self::and) added.
+    pub(crate) fn split(mut self) -> Vec<ValidationError> {
+        let mut errors = Vec::new();
+        let mut more = self.more.take();
+        errors.push(self);
+        while let Some(mut error) = more {
+            more = error.more.take();
+            errors.push(*error);
+        }
+        errors
+    }
+
     /// The same error, of a validator whose paths are from the component at `prefix`: those of [`at`](Self::at) and
     /// [`with_label`](Self::with_label) are from the form then.
     pub fn within(mut self, prefix: &str) -> Self {
@@ -194,6 +251,7 @@ impl ValidationError {
         for path in labels.chain(&mut self.at) {
             *path = format!("{prefix}{}{path}", ComponentPath::SEPARATOR);
         }
+        self.more = self.more.map(|error| Box::new(error.within(prefix)));
         self
     }
 
@@ -248,7 +306,7 @@ impl ValidationError {
 /// Any `Fn(&T) -> Result<(), ValidationError>` is a validator; Bails brings [`Length`], [`Range`], [`Email`], [`Url`],
 /// the form's [`Equal`] and, with the `regex` feature, [`Pattern`].
 pub trait Validator<T: ?Sized>: Send + Sync {
-    /// `Ok` when `value` passes; else why not.
+    /// `Ok` when `value` passes; else why not, for [several](ValidationError::all) reasons at times.
     fn validate(&self, value: &T) -> Result<(), ValidationError>;
 
     /// As [`validate`](Self::validate), which it calls by default, for a field whose input is being read with `cx`: a
