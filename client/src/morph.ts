@@ -6,6 +6,7 @@
  */
 
 import { REPLACE_ATTRIBUTE, WIDGET_ATTRIBUTE } from './protocol.ts';
+import { trustedAttribute, trustedHtml } from './trusted.ts';
 
 /** What a morph tells the client, and what it asks it. */
 export interface MorphContext {
@@ -45,11 +46,11 @@ const BODY_START = /^\s*<body[\s/>]/i;
 export function parse(html: string, id: string, document: Document): Element | null {
 	if (BODY_START.test(html)) {
 		const page = document.implementation.createHTMLDocument('');
-		page.documentElement.innerHTML = html;
+		page.documentElement.innerHTML = trustedHtml(document, html);
 		return page.body;
 	}
 	const template = document.createElement('template');
-	template.innerHTML = html;
+	template.innerHTML = trustedHtml(document, html);
 	const elements = Array.from(template.content.children);
 	return elements.find((element) => element.id === id) ?? elements[0] ?? null;
 }
@@ -174,7 +175,7 @@ function morphElement(from: Element, to: Element, cx: MorphContext, byPlace: boo
 	const tag = from.namespaceURI === HTML_NAMESPACE ? from.localName : '';
 	if (tag === 'template') {
 		if (from.innerHTML !== to.innerHTML) {
-			from.innerHTML = to.innerHTML;
+			(from as HTMLTemplateElement).content.replaceChildren((to as HTMLTemplateElement).content);
 		}
 	} else if (tag === 'textarea') {
 		morphTextArea(from as HTMLTextAreaElement, to as HTMLTextAreaElement, cx);
@@ -199,12 +200,16 @@ function syncAttributes(from: Element, to: Element, openable: boolean): void {
 	}
 	for (const attribute of Array.from(to.attributes)) {
 		if (!isNonce(attribute) && !(openable && isOpen(attribute)) && from.getAttributeNS(attribute.namespaceURI, attribute.localName) !== attribute.value) {
+			const value = trustedAttribute(from, attribute);
+			if (value === null) {
+				continue;
+			}
 			// An attribute without a namespace by its name: one with a colon, as development's `bails:path`, is no
 			// prefix there, which `setAttributeNS` would refuse.
 			if (attribute.namespaceURI === null) {
-				from.setAttribute(attribute.name, attribute.value);
+				from.setAttribute(attribute.name, value);
 			} else {
-				from.setAttributeNS(attribute.namespaceURI, attribute.name, attribute.value);
+				from.setAttributeNS(attribute.namespaceURI, attribute.name, value);
 			}
 		}
 	}
