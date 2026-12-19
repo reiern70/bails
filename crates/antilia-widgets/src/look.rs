@@ -50,6 +50,13 @@ pub const LOOK_ATTRIBUTE: &str = tables::LOOK_ATTRIBUTE;
 /// The prefix of the class of each look an element is in: `antilia-look-<name>`.
 pub const LOOK_CLASS_PREFIX: &str = "antilia-look-";
 
+/// The buttons of the frameworks' looks, `look_buttons.css`, this crate's own.
+pub(crate) static BUTTONS_CSS: Asset = Asset::new(
+    "widgets/look-buttons.css",
+    "text/css; charset=utf-8",
+    include_bytes!("look_buttons.css"),
+);
+
 /// A part of a widget, as a button, a primary button, or a table's header, which a [`Look`] gives its classes: the
 /// parts of Advanced Widgets' `LookPart`, as constants of this type, `Part::BUTTON_PRIMARY` for `button-primary`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -295,12 +302,17 @@ impl Look {
     }
 
     /// The style sheets that bridge the frameworks of the looks it is made of to the widgets: `look-bootstrap.css`,
-    /// `look-daisyui.css`; none for [`Look::ANTILIA`]. The page brings the frameworks' own.
+    /// `look-daisyui.css`, then that of their buttons; none for [`Look::ANTILIA`]. The page brings the frameworks' own.
     pub fn styles(&self) -> Vec<&'static Asset> {
-        self.looks()
+        let mut styles: Vec<_> = self
+            .looks()
             .iter()
             .filter_map(|look| tables::LOOKS[usize::from(look.base)].1)
-            .collect()
+            .collect();
+        if !styles.is_empty() {
+            styles.push(&BUTTONS_CSS);
+        }
+        styles
     }
 
     /// The text that labels a look that is not made of others in a [`LookChoice`]: `antilia-look-<name>`.
@@ -755,11 +767,18 @@ mod tests {
     fn the_framework_looks_bring_their_bridges_and_antilia_none() {
         let urls = |look: Look| look.styles().iter().map(|style| style.url()).collect::<Vec<_>>();
         assert!(urls(Look::ANTILIA).is_empty());
-        assert_eq!(urls(Look::BOOTSTRAP), [assets::LOOK_BOOTSTRAP_CSS.url()]);
-        assert_eq!(urls(Look::DAISYUI), [assets::LOOK_DAISYUI_CSS.url()]);
+        assert_eq!(
+            urls(Look::BOOTSTRAP),
+            [assets::LOOK_BOOTSTRAP_CSS.url(), BUTTONS_CSS.url()]
+        );
+        assert_eq!(urls(Look::DAISYUI), [assets::LOOK_DAISYUI_CSS.url(), BUTTONS_CSS.url()]);
         assert_eq!(
             urls(Look::DAISYUI.with(Aspect::Color, Look::BOOTSTRAP)),
-            [assets::LOOK_DAISYUI_CSS.url(), assets::LOOK_BOOTSTRAP_CSS.url()]
+            [
+                assets::LOOK_DAISYUI_CSS.url(),
+                assets::LOOK_BOOTSTRAP_CSS.url(),
+                BUTTONS_CSS.url()
+            ]
         );
     }
 }
