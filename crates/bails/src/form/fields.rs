@@ -753,12 +753,12 @@ where
 /// # of(country);
 /// ```
 pub struct DropDownChoice<L, M, R = DisplayChoices, D = NeverDisabled, K = Place, W = Unchecked> {
-    lens: L,
-    choices: M,
-    renderer: R,
-    disabled: D,
-    required: bool,
-    checks: W,
+    pub(super) lens: L,
+    pub(super) choices: M,
+    pub(super) renderer: R,
+    pub(super) disabled: D,
+    pub(super) required: bool,
+    pub(super) checks: W,
     _kind: PhantomData<fn() -> K>,
 }
 
