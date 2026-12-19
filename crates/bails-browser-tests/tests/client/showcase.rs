@@ -2228,7 +2228,7 @@ async fn the_tree_grid_shows_the_card_of_a_row_clicked_and_takes_its_options() {
     choose(&tab, "options:resize", "stretching").await;
     tab.wait_for("document.querySelector('[id$=taxa] table')?.dataset.dtResize === 'stretch'")
         .await;
-    choose(&tab, "options:icons", "Font Awesome").await;
+    choose(&tab, "options:icons", "Icon::svg").await;
     tab.wait_for("document.querySelector('[id$=taxa] .antilia-tree-icon svg.antilia-svg-icon') !== null")
         .await;
     assert!(
@@ -2237,7 +2237,7 @@ async fn the_tree_grid_shows_the_card_of_a_row_clicked_and_takes_its_options() {
         "the grid keeps its branches open"
     );
     guide_ends_with_the_rows_shown(&tab).await;
-    choose(&tab, "options:icons", "Font Awesome, font").await;
+    choose(&tab, "options:icons", "Icon::font").await;
     tab.wait_for("document.querySelector('[id$=taxa] .antilia-tree-icon i.fa-solid') !== null")
         .await;
     tab.wait_for(
