@@ -364,6 +364,33 @@ async fn a_double_click_issues_one_invoice() {
     }
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_double_click_without_the_veil_is_refused_with_a_message() {
+    let (_server, browser, tab) = page("/double-submit?veil=off").await;
+
+    tab.double_click(&by_path("form:issue")).await;
+    tab.wait_for("byPath('form:errors').textContent.includes('already sent')")
+        .await;
+    assert_eq!(
+        tab.eval::<usize>("byPath('issued').querySelectorAll('tbody tr').length")
+            .await,
+        1
+    );
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_double_click_with_both_protections_off_issues_two_invoices() {
+    let (_server, browser, tab) = page("/double-submit?veil=off&version=off").await;
+
+    tab.double_click(&by_path("form:issue")).await;
+    tab.wait_for("byPath('issued').querySelectorAll('tbody tr').length === 2")
+        .await;
+    assert!(browser.take_violations().is_empty());
+}
+
 /// A double click on the page at `address` issues one invoice.
 async fn issues_one_invoice(address: &str) {
     let (_server, browser, tab) = page(address).await;

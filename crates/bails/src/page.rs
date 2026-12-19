@@ -24,7 +24,7 @@ use crate::access::{Access, AccessContext};
 use crate::app::Exchange;
 use crate::app::routes::{Route, Routes};
 use crate::client_info::ClientInfo;
-use crate::form::{FeedbackPanel, Field, FormHandler, FormPart, Submitter, ValidationError};
+use crate::form::{FeedbackPanel, Field, FormHandler, FormPart, SentTwice, Submitter, ValidationError};
 use crate::given::Gift;
 use crate::session::SessionCell;
 use crate::{
@@ -581,6 +581,13 @@ impl<S, D, C: Component<S>> FormHandler<Loaded<S, D>> for InState<C> {
 
     fn independent(&self) -> bool {
         matches!(self.0.form_part(), Some(FormPart::Form(form)) if form.independent())
+    }
+
+    fn sent_twice(&self) -> SentTwice {
+        match self.0.form_part() {
+            Some(FormPart::Form(form)) => form.sent_twice(),
+            _ => SentTwice::default(),
+        }
     }
 
     fn validates_as_typed(&self) -> bool {

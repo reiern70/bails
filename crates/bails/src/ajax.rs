@@ -116,6 +116,13 @@ pub const TAB_FIELD: &str = "bails-tab";
 /// version, so the upload's answer, which does, keeps all of the page's state.
 pub const BESIDE_FIELD: &str = "bails-beside";
 
+/// The attribute of a form that says what becomes of a submit made while another of it waits or is on its way (#1043),
+/// as [`Form::sent_twice`](crate::Form::sent_twice) asks: `refuse` or `run`. Without it, the client drops it.
+pub const SENT_TWICE_ATTRIBUTE: &str = "data-bails-sent-twice";
+
+/// The field, with the value `1`, of a submit its form refuses as sent twice (#1043).
+pub const SENT_TWICE_FIELD: &str = "bails-sent-twice";
+
 /// The attribute of a form's button whose submit the JavaScript client leaves to the browser (#471), which posts the
 /// page whole: [`Button::posts_page`](crate::Button::posts_page).
 pub const PAGE_SUBMIT_ATTRIBUTE: &str = "data-bails-page-submit";

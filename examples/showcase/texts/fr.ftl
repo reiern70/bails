@@ -176,9 +176,9 @@ demo-modal-dialog-explanation-8 = Sous l’équipe, Options d’une boîte de di
 demo-double-submit-explanation-1 = Un formulaire qui émet des factures, où le serveur prend une seconde pour chacune. Quoi que fasse l’utilisateur pendant qu’il travaille, un formulaire rendu émet une facture : un double clic, Entrée pressée deux fois sur le bouton, un second clic pendant que le premier attend son tour, un clic sur le bouton juste en quittant le montant, dont le serveur vérifie le changement.
 demo-double-submit-explanation-2-title = Le voile :
 demo-double-submit-explanation-2 = le client couvre la page pendant qu’une requête tourne, si bien qu’un second clic tombe sur le voile. Entrée et Espace sont aussi retenues dessous, un clic est voilé dès que le client le met en file, pas seulement une fois envoyé, et le clic sur un bouton dont l’appui a fait envoyer à un champ son changement attend ce changement.
-demo-double-submit-explanation-3-title = Le rendu dépensé :
-demo-double-submit-explanation-3 = chaque rendu d’une page prend un événement. Un second envoi depuis le même rendu, si le voile manque, un script qui ne s’est pas chargé, un appareil lent, n’exécute rien. Éteignez le voile et double-cliquez sur « Émettre la facture » : le second clic atteint le serveur, qui lui répond comme au premier.
-demo-double-submit-explanation-4 = Sans le voile, un double clic n’émet toujours qu’une facture : chaque page de Bails dépense ses rendus, aussi n’y a-t-il pas d’interrupteur pour cela.
+demo-double-submit-explanation-3-title = L’envoi du formulaire :
+demo-double-submit-explanation-3 = le formulaire refuse un second envoi depuis le même rendu, si le voile manque : un script qui ne s’est pas chargé, un appareil lent. Éteignez le voile et double-cliquez sur « Émettre la facture » : le second clic atteint le serveur, qui le refuse avec un message.
+demo-double-submit-explanation-4 = Sans l’un ni l’autre, un double clic émet deux factures.
 demo-scrollbar-explanation-1 = Le Scrollbar d’antilia-widgets donne à n’importe quel composant qui défile des barres de défilement identiques dans tous les navigateurs : celles du navigateur sont masquées et des barres fines aux couleurs du thème sont dessinées sur les bords du composant. Il continue de défiler nativement, à la molette, au clavier, au toucher et avec les technologies d’assistance ; le curseur se fait glisser et un clic sur la piste avance d’une page vers le clic. Les listes des listes déroulantes, des autocomplétions et des palettes, le corps des dialogues, et les tableaux de données et les tableaux arborescents d’une hauteur donnée défilent aussi dans ces barres.
 demo-scrollbar-explanation-2 = La première boîte garde la barre propre au navigateur, pour comparer. Le Scrollbar dessine les barres dans les sens où le CSS du composant le laisse défiler, ou dans ceux qu’on lui donne : la troisième boîte ne demande que l’horizontale. Les barres suivent les changements du contenu : le bouton + rend à nouveau la dernière boîte par Ajax, sa barre prend la nouvelle taille et le serveur fait défiler la boîte, en douceur, jusqu’à la première des lignes ajoutées ; les autres boutons la font défiler jusqu’au début, jusqu’à la fin, jusqu’à une position et jusqu’à une ligne. Changez le thème dans la barre du haut et les barres le suivent.
 scrollbar-line = Ligne { $number }
@@ -542,8 +542,9 @@ dialog-ok = OK
 dialog-close = Fermer
 
 # La démo des doubles envois.
-double-hint = Émettre une facture prend une seconde au serveur, vérifier un montant un peu moins. Double-cliquez sur « Émettre la facture », appuyez deux fois sur Entrée dessus, ou changez le montant et cliquez aussitôt sur le bouton : chaque fois une seule facture est émise. L’interrupteur montre la page de nouveau sans son voile.
+double-hint = Émettre une facture prend une seconde au serveur, vérifier un montant un peu moins. Double-cliquez sur « Émettre la facture », appuyez deux fois sur Entrée dessus, ou changez le montant et cliquez aussitôt sur le bouton : chaque fois une seule facture est émise. Les interrupteurs montrent la page de nouveau sans ce qui la protège.
 double-veil = Voiler la page pendant une requête
+double-version = Refuser un formulaire envoyé deux fois (Form::sent_twice)
 double-customer = Client
 double-customer-sample = Acme SARL
 double-amount = Montant

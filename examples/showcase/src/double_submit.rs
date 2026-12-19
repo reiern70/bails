@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use antilia_widgets::{ButtonExt, ButtonOptions, ButtonVariant};
 use bails::ajax::Veil;
-use bails::form::{Level, Range};
+use bails::form::{Level, Range, SentTwice};
 use bails::{
     Args, Button, CheckBox, Component, ComponentExt, Container, FeedbackPanel, Form, Label, ListView, Markup, Page,
     PageContext, RenderContext, Result, TextField, template,
@@ -40,6 +40,8 @@ pub struct Invoices {
     pub issued: Vec<Invoice>,
     /// Whether a veil covers the page while a request runs (#462).
     pub veiled: bool,
+    /// Whether the form refuses a submit sent twice (#1043).
+    pub refusing: bool,
 }
 
 impl Framed for Invoices {
@@ -53,6 +55,15 @@ impl Framed for Invoices {
 }
 
 impl Invoices {
+    /// The address of the page with its switches as they are.
+    fn protections(&self) -> Protections {
+        let off = |on: bool| (!on).then(|| "off".to_owned());
+        Protections {
+            veil: off(self.veiled),
+            version: off(self.refusing),
+        }
+    }
+
     fn total(&self) -> String {
         match self.amount {
             Some(amount) => {
@@ -74,11 +85,14 @@ impl Invoices {
     }
 }
 
-/// What the page's address says: `?veil=off` for the page without its veil.
+/// What the page's address says: `?veil=off` for the page without its veil, `?version=off` for a form that runs each
+/// submit.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Protections {
     /// `off` for the page without its veil.
     pub veil: Option<String>,
+    /// `off` for a form that runs each submit, sent twice or not.
+    pub version: Option<String>,
 }
 
 /// The veil taken off the page whose address says so.
@@ -91,6 +105,15 @@ impl Component<Invoices> for Unveiled {
         }
         Ok(())
     }
+}
+
+/// A check box that turns a protection on or off and shows the page anew with it.
+fn switch<L: bails::Lens<Invoices, Target = bool>>(lens: L) -> impl Component<Invoices> {
+    CheckBox::new(lens).on_update("change", |invoices: &mut Invoices, cx| {
+        if cx.redirect::<DoubleSubmitPage>(invoices.protections()).is_err() {
+            cx.keep_page();
+        }
+    })
 }
 
 /// The double submits' page.
@@ -106,6 +129,7 @@ impl Page for DoubleSubmitPage {
             customer: text("double-customer-sample"),
             amount: Some(Decimal::new(12_000, 2)),
             veiled: params.veil.as_deref() != Some("off"),
+            refusing: params.version.as_deref() != Some("off"),
             ..Invoices::default()
         })
     }
@@ -115,18 +139,8 @@ impl Page for DoubleSubmitPage {
             layout: demo(invoices.frame.notifications, Demo::shown_by("double_submit.rs")),
             unveiled: Unveiled,
             switches: Form::new(double_submit_view::Switches {
-                // the page shown anew, with its veil or without: the spent render still refuses the second click
-                veil: CheckBox::new(bails::lens!(Invoices => veiled)).on_update(
-                    "change",
-                    |invoices: &mut Invoices, cx| {
-                        let params = Protections {
-                            veil: (!invoices.veiled).then(|| "off".to_owned()),
-                        };
-                        if cx.redirect::<DoubleSubmitPage>(params).is_err() {
-                            cx.keep_page();
-                        }
-                    },
-                ),
+                veil: switch(bails::lens!(Invoices => veiled)),
+                version: switch(bails::lens!(Invoices => refusing)),
             }),
             form: Form::new(double_submit_view::Form {
                 errors: FeedbackPanel::within_parent().at_least(Level::Error).with_markup_id(),
@@ -165,6 +179,11 @@ impl Page for DoubleSubmitPage {
                     cx.add("form:errors");
                 })
                 .drawn_as_button(|_: &Invoices| ButtonOptions::default().variant(ButtonVariant::Primary)),
+            })
+            .sent_twice(if invoices.refusing {
+                SentTwice::Refused
+            } else {
+                SentTwice::Runs
             })
             // the form lists them, so no notification tells them again
             .on_error(|_: &mut Invoices, cx| cx.add("form")),

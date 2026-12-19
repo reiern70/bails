@@ -34,7 +34,7 @@ use crate::ajax::{
     REPLACE_META, STATE_FIELD, TAB_STATE_META, TOKEN_FIELD, VALIDATE_EVENT, VEIL_META, Veil, client_url,
 };
 use crate::component::shown;
-use crate::form::{Feedback, FormPart, Level, Message, Panels, PlainFeedback};
+use crate::form::{Feedback, FormPart, Level, Message, Panels, PlainFeedback, SentTwice};
 use crate::given::Given;
 use crate::head::WrittenHead;
 use crate::hooks::{Kept, Seen};
@@ -63,6 +63,9 @@ pub(crate) enum EventRender {
     /// Beside an Ajax submit's upload on its way (#811), which spent the render or will: spent by none, and the event
     /// makes no version, so it must leave the page's state as it was. With the token of the version it is of.
     Beside(StateToken),
+    /// Spent by a submit sent again (#1043), on the version the submit before it made, for the version of this number;
+    /// with the token of the version it is of.
+    Next(u32, StateToken),
 }
 
 /// What the event that made a version did besides its state (#176), sealed after the state: kept only when it did one
@@ -82,7 +85,12 @@ enum Stale {
     Answered(Response<Body>),
     /// The render's first event failed: this one runs, and makes the version of this number in its stead.
     Again(u32),
+    /// The form takes a submit sent twice (#1043): it goes on from the version the first one made.
+    Next(StateToken, StoredState),
 }
+
+/// How many submits of one render a form takes one after the other (#1043); the ones past them run nothing.
+const SENT_TWICE_LIMIT: usize = 16;
 
 /// The key of the warning a double submit's copy of the page shows, when the first event takes longer than the
 /// [stale wait](crate::AppBuilder::stale_wait) (#176); [`STILL_PROCESSING`] unless the application's texts have it.
@@ -460,13 +468,16 @@ impl<P: DataPage> PageHandler for PageType<P> {
             match &render {
                 EventRender::Spent(Spent::Again(again), token) => {
                     // A submit with files that stopped before them cannot run again, even when the first failed.
-                    return match stale::<P>(app, route, exchange, &stored, token, again, false).await? {
+                    return match stale::<P>(app, route, exchange, &stored, token, again, false, false).await? {
                         Stale::Answered(response) => Ok(response),
-                        Stale::Again(_) => unreachable!("a stale submit with files runs no handler"),
+                        Stale::Again(_) | Stale::Next(..) => unreachable!("a stale submit with files runs no handler"),
                     };
                 }
                 EventRender::Spent(Spent::Clashed, token) => return own::<P>(app, route, exchange, &stored, token),
-                EventRender::Spent(Spent::First(_), _) | EventRender::Unspent(..) | EventRender::Beside(_) => {}
+                EventRender::Spent(Spent::First(_), _)
+                | EventRender::Unspent(..)
+                | EventRender::Beside(_)
+                | EventRender::Next(..) => {}
             }
             let beside = match &render {
                 EventRender::Beside(token) => Some(token.clone()),
@@ -481,7 +492,19 @@ impl<P: DataPage> PageHandler for PageType<P> {
             });
             let segments: Vec<&str> = target.segments().collect();
             // An event refused here, for a target that is not there, is hidden or is disabled, spends nothing (#176).
-            locate(root.as_ref(), Markup::empty(), &target, &segments, &page)?;
+            let sent_twice = match (
+                locate(root.as_ref(), Markup::empty(), &target, &segments, &page),
+                &render,
+            ) {
+                (Ok(sent_twice), _) if event.name() == "submit" => sent_twice,
+                (Ok(_), _) => SentTwice::Answered,
+                // The submit before this one took the form away (#1043).
+                (Err(_), EventRender::Next(_, token)) => {
+                    app.save_unsaved(exchange).await;
+                    return own::<P>(app, route, exchange, &stored, token);
+                }
+                (Err(error), _) => return Err(error),
+            };
             // The components the page holds before the event, which the event may remove (#766).
             let before = crate::hooks::paths(root.as_ref(), &page)?;
             // The page listeners may refuse the event before its handler runs and before it spends its render (#181).
@@ -494,6 +517,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 EventRender::Spent(Spent::First(version), _) => version,
                 EventRender::Spent(Spent::Again(_) | Spent::Clashed, _) => unreachable!("answered above"),
                 EventRender::Beside(_) => stored.key.version,
+                EventRender::Next(version, _) => version,
                 EventRender::Unspent(id, token) => {
                     let (version, render) = match app.spend(&stored.key, id).await? {
                         Spent::First(version) => {
@@ -506,8 +530,22 @@ impl<P: DataPage> PageHandler for PageType<P> {
                             (version, render)
                         }
                         Spent::Again(again) => {
-                            match stale::<P>(app, route, exchange, &stored, &token, &again, true).await? {
+                            let takes = sent_twice != SentTwice::Answered;
+                            match stale::<P>(app, route, exchange, &stored, &token, &again, true, takes).await? {
                                 Stale::Answered(response) => return Ok(response),
+                                Stale::Next(token, made) => {
+                                    drop(root);
+                                    let event = match sent_twice {
+                                        SentTwice::Refused => event.again(),
+                                        _ => event,
+                                    };
+                                    let (made, render) =
+                                        match follow::<P>(app, route, exchange, (token, made), again.render).await? {
+                                            Followed::Answered(response) => return Ok(response),
+                                            Followed::Spent(made, render) => (made, render),
+                                        };
+                                    return self.event(app, route, exchange, made, target, event, render).await;
+                                }
                                 // The first failed: this one tries again, and its version takes the place of the page
                                 // as it was, which the first left.
                                 Stale::Again(version) => (version, again.render),
@@ -536,6 +574,9 @@ impl<P: DataPage> PageHandler for PageType<P> {
             let mut cx = EventContext::new(exchange, &app.routes, target.clone(), &event, &exchange.texts)
                 .for_page(stored.key.instance)
                 .with_room(room);
+            if event.is_sent_twice() {
+                cx = cx.with_shown(before_feedback.clone());
+            }
             // The handler, its listeners and the hooks after it reach the partial page answer without a context (#781).
             let mut scope = crate::current::answered().filter(|_| exchange.ajax);
             if let Some(scope) = &scope {
@@ -1200,14 +1241,14 @@ fn dispatch<'a, S: Send + Sync>(
 
 /// Walks from `component` down the `rest` of the path, as [`dispatch`] does, to the target of an event, without sending
 /// it: every component on the way, and the target, must be there, visible and enabled, before the event spends its
-/// render (#176).
+/// render (#176). Gives what becomes of a submit sent twice to the target, a form (#1043).
 fn locate<S: Send + Sync>(
     component: &dyn Component<S>,
     markup: &Markup,
     path: &ComponentPath,
     rest: &[&str],
     state: &S,
-) -> Result<()> {
+) -> Result<SentTwice> {
     let here = path.prefix(path.depth() - rest.len());
     if !crate::configure::usable(component, here, state) {
         return Err(Error::new(
@@ -1216,7 +1257,10 @@ fn locate<S: Send + Sync>(
         ));
     }
     match rest.split_first() {
-        None => Ok(()),
+        None => Ok(match component.form_part() {
+            Some(FormPart::Form(form)) => form.sent_twice(),
+            _ => SentTwice::Answered,
+        }),
         Some((id, rest)) => match crate::configure::asking(markup, here, || component.child(markup, state, id)) {
             Some(child) if !shown(component, here, markup, child.markup(), state) => Err(hidden_enclosure(path)),
             Some(child) => locate(child.component(), child.markup(), path, rest, state),
@@ -1229,7 +1273,9 @@ fn locate<S: Send + Sync>(
 /// goes to what the render's first event made, or to where that event sent it. Should the first event take longer
 /// than the [stale wait](crate::AppBuilder::stale_wait), it goes to a copy of the page as it was, `stored`, with a
 /// warning that the earlier request is still being processed. Should the first have failed, this one runs, when it
-/// `may_run`, as a try again; else the browser goes to the page as it was.
+/// `may_run`, as a try again; else the browser goes to the page as it was. An event that `goes_on`, a submit of a form
+/// that takes it twice (#1043), does so from the version the first made, unless that sent the browser elsewhere.
+#[allow(clippy::too_many_arguments)]
 async fn stale<P: DataPage>(
     app: &Inner,
     route: &Route,
@@ -1238,6 +1284,7 @@ async fn stale<P: DataPage>(
     token: &StateToken,
     again: &Again,
     may_run: bool,
+    goes_on: bool,
 ) -> Result<Stale> {
     let came_from = stored.key.version;
     let (state, token) = match app.made(exchange, again).await? {
@@ -1260,6 +1307,7 @@ async fn stale<P: DataPage>(
                 Some(Outcome::Failed) if may_run && made.key.version > came_from => {
                     return Ok(Stale::Again(made.key.version));
                 }
+                None if goes_on => return Ok(Stale::Next(token, made)),
                 Some(Outcome::Failed) | None => (state, token),
             }
         }
@@ -1292,6 +1340,48 @@ async fn stale<P: DataPage>(
     let base = base_url::<P>(app, route, exchange, &state)?;
     let url = version_url(exchange, &base, token.as_str());
     Ok(Stale::Answered(app.redirect(exchange, &url)?))
+}
+
+/// Where a submit sent twice goes on from (#1043).
+enum Followed {
+    /// Nowhere: it runs nothing.
+    Answered(Response<Body>),
+    /// The version the submit before it made, whose next render it spent.
+    Spent(StoredState, EventRender),
+}
+
+/// Spends the next render of `made`, the version the first submit of `render` made, for a submit sent twice (#1043).
+/// When another one spent it, this one waits for what that made, and goes on from there.
+async fn follow<P: DataPage>(
+    app: &Inner,
+    route: &Route,
+    exchange: &Exchange,
+    (mut token, mut made): (StateToken, StoredState),
+    mut render: RenderKey,
+) -> Result<Followed> {
+    for _ in 0..SENT_TWICE_LIMIT {
+        let next = render.next(made.key.version);
+        let (version, next) = match app.spend(&made.key, next.render).await? {
+            Spent::First(version) => (version, next),
+            Spent::Again(again) => match stale::<P>(app, route, exchange, &made, &token, &again, true, true).await? {
+                Stale::Answered(response) => return Ok(Followed::Answered(response)),
+                Stale::Again(version) => (version, again.render),
+                Stale::Next(after, version) => {
+                    (token, made, render) = (after, version, again.render);
+                    continue;
+                }
+            },
+            Spent::Clashed => break,
+        };
+        let key = StateKey {
+            version,
+            ..made.key.clone()
+        };
+        app.unsaved(exchange, key, made.state.clone(), next, token.clone());
+        app.detach(exchange);
+        return Ok(Followed::Spent(made, EventRender::Next(version, token)));
+    }
+    Ok(Followed::Answered(own::<P>(app, route, exchange, &made, &token)?))
 }
 
 /// Answers an event with the version it came from, running nothing (#390).

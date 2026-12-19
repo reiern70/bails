@@ -4,7 +4,7 @@
 use std::future::ready;
 use std::sync::LazyLock;
 
-use bails::form::{FeedbackPanel, Field, FormHandler, FormPart, Submitter, ValidationError};
+use bails::form::{FeedbackPanel, Field, FormHandler, FormPart, SentTwice, Submitter, ValidationError};
 use bails::{BoxFuture, Component, EventContext, Markup, PageContext, RenderContext, ResourceBody, Result};
 
 /// A form part whose every answer that needs no context differs from the trait's default: a component that wraps it
@@ -25,7 +25,8 @@ use bails::{BoxFuture, Component, EventContext, Markup, PageContext, RenderConte
 /// of every name; as a form part:
 ///
 /// - [`Probe::Form`]: `true` for [`independent`](FormHandler::independent) and
-///   [`validates_as_typed`](FormHandler::validates_as_typed);
+///   [`validates_as_typed`](FormHandler::validates_as_typed), and [`SentTwice::Runs`] for
+///   [`sent_twice`](FormHandler::sent_twice);
 /// - [`Probe::Field`]: `true` for [`takes_files`](Field::takes_files), [`Probe::MAX_LENGTH`] for
 ///   [`max_length`](Field::max_length), and `false` for [`keeps_input`](Field::keeps_input);
 /// - [`Probe::Button`]: `false` for [`validates`](Submitter::validates);
@@ -79,6 +80,7 @@ impl Probe {
         match (self, wrapper.form_part()) {
             (Probe::Form, Some(FormPart::Form(form))) => {
                 self.check("FormHandler::independent", form.independent(), true);
+                self.check("FormHandler::sent_twice", form.sent_twice(), SentTwice::Runs);
                 self.check("FormHandler::validates_as_typed", form.validates_as_typed(), true);
             }
             (Probe::Field, Some(FormPart::Field(field))) => {
@@ -188,6 +190,10 @@ impl<S> FormHandler<S> for Probe {
 
     fn independent(&self) -> bool {
         true
+    }
+
+    fn sent_twice(&self) -> SentTwice {
+        SentTwice::Runs
     }
 
     fn validates_as_typed(&self) -> bool {

@@ -957,7 +957,8 @@ mod tests {
                         "file-wrong-type" => args.with("file", "a.png"),
                         _ => args,
                     };
-                    assert!(text(&texts, language, key, &args).contains("X1"), "{language}: {key}");
+                    let text = text(&texts, language, key, &args);
+                    assert!(text.contains("X1") || key == "already-sent", "{language}: {key}");
                 }
             }
         }

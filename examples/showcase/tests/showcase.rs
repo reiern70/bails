@@ -1081,6 +1081,22 @@ async fn the_double_submits_page_loads_anew_without_its_veil_and_with_it_again()
 }
 
 #[tokio::test]
+async fn the_double_submits_page_loads_anew_with_a_form_that_runs_each_submit() {
+    let mut tester = showcase();
+    tester.start::<DoubleSubmitPage>(Protections::default()).await;
+    tester
+        .assert_attribute("switches:version", "checked", "")
+        .assert_attribute("form", "data-bails-sent-twice", "refuse");
+
+    tester.fire_with("switches:version", "change", &[]).await;
+    tester
+        .assert_attribute("form", "data-bails-sent-twice", "run")
+        .assert_not_contains("bails-veil");
+    let switch = tester.element("switches:version").unwrap().html().to_owned();
+    assert!(!switch.contains("checked"), "{switch}");
+}
+
+#[tokio::test]
 async fn the_tabs_keep_the_tab_chosen_in_the_address_and_redraw_in_the_design_chosen() {
     let settings = "cases:designs_case:settings";
     let mut tester = showcase();

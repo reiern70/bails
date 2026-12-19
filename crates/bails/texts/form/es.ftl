@@ -2,6 +2,7 @@
 ### `Texts::builder().form_texts(&["es"])`. { $label } is the field's label, and the bounds, { $min } and
 ### { $max }, are numbers of characters in the lengths' messages.
 
+already-sent = Este formulario ya se envió. Revíselo antes de enviarlo de nuevo.
 required = Falta «{ $label }».
 not-a-number = «{ $label }» debe ser un número.
 not-an-integer = «{ $label }» debe ser un número entero.

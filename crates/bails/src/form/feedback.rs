@@ -377,6 +377,20 @@ impl Feedback {
             .any(|message| message.level == Level::Error && message.path == *path)
     }
 
+    /// The error messages of the component at `path` and of those in it.
+    pub(crate) fn errors_in(&self, path: &ComponentPath) -> Vec<Message> {
+        self.messages
+            .iter()
+            .filter(|message| message.level == Level::Error && message.path.prefix(path.depth()) == path.as_str())
+            .cloned()
+            .collect()
+    }
+
+    /// The input kept.
+    pub(crate) fn into_input(self) -> Vec<(ComponentPath, Vec<String>)> {
+        self.input
+    }
+
     /// Whether there are neither messages nor input.
     pub fn is_empty(&self) -> bool {
         self.messages.is_empty() && self.input.is_empty()

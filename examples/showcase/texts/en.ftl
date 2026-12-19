@@ -176,9 +176,9 @@ demo-modal-dialog-explanation-8 = Below the team, Options of a dialog sets what 
 demo-double-submit-explanation-1 = A form that issues invoices, where the server takes a second for each. Whatever the user does while it works, one rendered form issues one invoice: a double click, Enter pressed twice on the button, a second click while the first one waits its turn, a click on the button just as the amount, whose change the server checks, is left.
 demo-double-submit-explanation-2-title = The veil:
 demo-double-submit-explanation-2 = the client covers the page while a request runs, so a second click falls on the veil. Enter and Space are held under it too, a click is veiled as soon as the client queues it, not only once it is sent, and the click on a button whose press made a field send its change waits for that change.
-demo-double-submit-explanation-3-title = The spent render:
-demo-double-submit-explanation-3 = each render of a page takes one event. A second submit from the same render, should the veil be missed, a script that did not load, a slow device, runs nothing. Switch the veil off and double-click "Issue invoice": the second click reaches the server, which answers it as the first.
-demo-double-submit-explanation-4 = With the veil off, a double click still issues one invoice: every page of Bails spends its renders, so there is no switch for it.
+demo-double-submit-explanation-3-title = The form's submit:
+demo-double-submit-explanation-3 = the form refuses a second submit from the same render, should the veil be missed: a script that did not load, a slow device. Switch the veil off and double-click "Issue invoice": the second click reaches the server, which refuses it with a message.
+demo-double-submit-explanation-4 = With both off, a double click issues two invoices.
 demo-scrollbar-explanation-1 = The Scrollbar of antilia-widgets gives any component that scrolls scroll bars that look the same in every browser: the browser's own are hidden and slim bars in the colors of the theme are drawn over the edges of the component. It keeps scrolling natively, with the wheel, the keys, touch and assistive technology; the thumb can be dragged and a click on the track pages towards the click. The lists of the drop-downs, the auto-completes and the palettes, the dialogs' bodies, and the data tables and tree grids of a height scroll in them too.
 demo-scrollbar-explanation-2 = The first box keeps the browser's own scroll bar, to compare. The Scrollbar draws the bars in the directions the CSS of the component lets it scroll, or in those given to it: the third box asks for the horizontal one alone. The bars follow changes of the content: the + button renders the last box again via Ajax, its bar takes the new size and the server scrolls the box, smoothly, to the first of the lines added; the other buttons scroll it to its top, its bottom, a position and a line. Change the theme in the top bar and the bars follow it.
 scrollbar-line = Line { $number }
@@ -542,8 +542,9 @@ dialog-ok = OK
 dialog-close = Close
 
 # The Double submits demo.
-double-hint = Issuing an invoice takes the server a second, checking an amount a little less. Double-click "Issue invoice", press Enter twice on it, or change the amount and click the button at once: each issues one invoice. The switch shows the page anew without its veil.
+double-hint = Issuing an invoice takes the server a second, checking an amount a little less. Double-click "Issue invoice", press Enter twice on it, or change the amount and click the button at once: each issues one invoice. The switches show the page anew without what protects it.
 double-veil = Veil the page while a request runs
+double-version = Refuse a form sent twice (Form::sent_twice)
 double-customer = Customer
 double-customer-sample = Acme Ltd.
 double-amount = Amount

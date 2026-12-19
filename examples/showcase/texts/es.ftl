@@ -176,9 +176,9 @@ demo-modal-dialog-explanation-8 = Bajo el equipo, Opciones de un diálogo fija l
 demo-double-submit-explanation-1 = Un formulario que emite facturas, en el que el servidor tarda un segundo en cada una. Haga lo que haga el usuario mientras trabaja, un formulario renderizado emite una factura: un doble clic, Intro pulsado dos veces sobre el botón, un segundo clic mientras el primero espera su turno, un clic en el botón justo al dejar el importe, cuyo cambio comprueba el servidor.
 demo-double-submit-explanation-2-title = El velo:
 demo-double-submit-explanation-2 = el cliente cubre la página mientras corre una petición, así que un segundo clic cae sobre el velo. Intro y Espacio también quedan retenidos bajo él, un clic queda velado en cuanto el cliente lo pone en cola, no solo cuando se envía, y el clic en un botón cuya pulsación hizo que un campo enviara su cambio espera ese cambio.
-demo-double-submit-explanation-3-title = El render gastado:
-demo-double-submit-explanation-3 = cada render de una página admite un evento. Un segundo envío desde el mismo render, por si el velo falla, un script que no cargó, un dispositivo lento, no ejecuta nada. Desactive el velo y haga doble clic en «Emitir factura»: el segundo clic llega al servidor, que lo responde como el primero.
-demo-double-submit-explanation-4 = Con el velo desactivado, un doble clic sigue emitiendo una factura: cada página de Bails gasta sus renders, así que no hay interruptor para ello.
+demo-double-submit-explanation-3-title = El envío del formulario:
+demo-double-submit-explanation-3 = el formulario rechaza un segundo envío desde el mismo render, por si el velo falla: un script que no cargó, un dispositivo lento. Desactive el velo y haga doble clic en «Emitir factura»: el segundo clic llega al servidor, que lo rechaza con un mensaje.
+demo-double-submit-explanation-4 = Con ambos desactivados, un doble clic emite dos facturas.
 demo-scrollbar-explanation-1 = El Scrollbar de antilia-widgets da a cualquier componente que se desplaza barras de desplazamiento iguales en todos los navegadores: las del navegador se ocultan y se dibujan barras finas en los colores del tema sobre los bordes del componente. Sigue desplazándose de forma nativa con la rueda, las teclas, el tacto y las tecnologías de asistencia; el cursor de la barra se puede arrastrar y un clic en la pista avanza una página hacia el clic. Las listas de los desplegables, los autocompletados y las paletas, los cuerpos de los diálogos, y las tablas de datos y las tablas en árbol con una altura se desplazan también en ellas.
 demo-scrollbar-explanation-2 = El primer cuadro conserva la barra propia del navegador, para comparar. El Scrollbar dibuja las barras en las direcciones en que el CSS del componente le deja desplazarse, o en las que se le indican: el tercer cuadro pide solo la horizontal. Las barras siguen los cambios del contenido: el botón + vuelve a generar el último cuadro por Ajax, su barra toma el nuevo tamaño y el servidor desplaza el cuadro, con suavidad, a la primera de las líneas añadidas; los demás botones lo desplazan al inicio, al final, a una posición y a una línea. Cambie el tema en la barra superior y las barras lo siguen.
 scrollbar-line = Línea { $number }
@@ -542,8 +542,9 @@ dialog-ok = Aceptar
 dialog-close = Cerrar
 
 # La demo de los envíos dobles.
-double-hint = Emitir una factura le lleva al servidor un segundo, comprobar un importe algo menos. Haga doble clic en «Emitir factura», pulse Intro dos veces sobre él, o cambie el importe y pulse el botón enseguida: cada vez se emite una sola factura. El interruptor muestra la página de nuevo sin su velo.
+double-hint = Emitir una factura le lleva al servidor un segundo, comprobar un importe algo menos. Haga doble clic en «Emitir factura», pulse Intro dos veces sobre él, o cambie el importe y pulse el botón enseguida: cada vez se emite una sola factura. Los interruptores muestran la página de nuevo sin lo que la protege.
 double-veil = Velar la página mientras corre una petición
+double-version = Rechazar un formulario enviado dos veces (Form::sent_twice)
 double-customer = Cliente
 double-customer-sample = Acme S.L.
 double-amount = Importe

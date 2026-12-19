@@ -30,6 +30,7 @@ pub struct Event {
     form: Params,
     refused: RefusedFiles,
     files: UploadedFiles,
+    sent_twice: bool,
 }
 
 /// The files of a submit the application refused (#66), by their fields' names.
@@ -48,6 +49,7 @@ impl Event {
             form: Params::new(),
             refused: RefusedFiles::default(),
             files: UploadedFiles::default(),
+            sent_twice: false,
         }
     }
 
@@ -67,6 +69,17 @@ impl Event {
     pub(crate) fn with_files(mut self, files: UploadedFiles) -> Self {
         self.files = files;
         self
+    }
+
+    /// The same event, a submit of a form that was sent already (#1043).
+    pub(crate) fn again(mut self) -> Self {
+        self.sent_twice = true;
+        self
+    }
+
+    /// Whether the event is a submit of a form that was sent already (#1043), as the server found or the client says.
+    pub(crate) fn is_sent_twice(&self) -> bool {
+        self.sent_twice || self.form.get(crate::ajax::SENT_TWICE_FIELD) == Some("1")
     }
 
     /// The files the submit brought for Bails' file fields (#177).
@@ -281,6 +294,8 @@ pub struct EventContext<'r> {
     feedback: Feedback,
     /// Whether a form refused its input, so the state goes back to what it was before the event (#9).
     rejected: bool,
+    /// What the page showed before a submit sent twice (#1043).
+    shown: Feedback,
     /// The depth of the form the component sits in, whose fields are named after their paths from it (#9).
     form: Option<usize>,
     /// The page instance the event is sent to (#13).
@@ -366,6 +381,7 @@ impl<'r> EventContext<'r> {
             prepended: Vec::new(),
             feedback: Feedback::new(),
             rejected: false,
+            shown: Feedback::new(),
             form: None,
             instance: None,
             pushes: Vec::new(),
@@ -389,6 +405,26 @@ impl<'r> EventContext<'r> {
     pub(crate) fn with_room(mut self, room: usize) -> Self {
         self.room = Some(room);
         self
+    }
+
+    /// The same context, of a submit sent twice, on a page that shows `shown` (#1043).
+    pub(crate) fn with_shown(mut self, shown: Feedback) -> Self {
+        self.shown = shown;
+        self
+    }
+
+    /// Keeps the errors the page shows for the form at `form` and what is in it, and gives the input kept with them;
+    /// `None` when there are none (#1043).
+    pub(crate) fn keep_errors(&mut self, form: &ComponentPath) -> Option<Vec<(ComponentPath, Vec<String>)>> {
+        let shown = std::mem::take(&mut self.shown);
+        let errors = shown.errors_in(form);
+        if errors.is_empty() {
+            return None;
+        }
+        for error in errors {
+            self.feedback.push(error);
+        }
+        Some(shown.into_input())
     }
 
     /// The bytes the feedback may take when a form refuses its input (#379); `None` for no limit.
