@@ -6045,6 +6045,16 @@ async fn the_rich_text_editor_page_cleans_html_from_anywhere_silently_telling_or
 }
 
 #[tokio::test]
+async fn the_rich_text_editor_page_names_the_version_of_tiptap_the_editor_is_built_with() {
+    let tiptap = include_str!("../../../widgets/scripts/tiptap.mjs");
+    let (_, rest) = tiptap.split_once("'@tiptap/core': '").expect("the version of Tiptap");
+    let (version, _) = rest.split_once('\'').expect("the end of the version");
+    let mut tester = showcase();
+    tester.start::<RichTextEditorPage>(()).await;
+    tester.assert_contains(&format!(">Tiptap {version}</a>, which runs on ProseMirror.</p>"));
+}
+
+#[tokio::test]
 async fn the_rich_text_editor_page_speaks_the_language_asked() {
     for (language, title, case, known) in [
         (
