@@ -47,6 +47,7 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 use std::future::{Future, ready};
 use std::marker::PhantomData;
+use std::str::FromStr;
 use std::sync::Arc;
 
 use bails::ajax::EVENT_ATTRIBUTE_PREFIX;
@@ -1295,7 +1296,8 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
     }
 
     /// Adds `export` to the table's navigation (#412): a link that downloads the rows its filter keeps, or those
-    /// selected, as a file of its format, read from its provider; the table keeps one export of each format.
+    /// selected, as a file of its format, read from its provider; the table keeps one export of each format. The
+    /// selected rows are read by their keys, which read back from their text.
     ///
     /// ```
     /// # use bails::{InState, Loaded, lens};
@@ -1323,6 +1325,7 @@ impl<S, R, F, C> AntiliaTable<S, R, F, C> {
     pub fn export<P>(mut self, export: Export<P>) -> Self
     where
         P: DataProvider<Row = R, Filter = F> + 'static,
+        R: Keyed<Key: FromStr>,
     {
         let exporting = Exporting::from(export);
         self.exports.retain(|other| other.format != exporting.format);
@@ -2502,23 +2505,22 @@ where
             .iter()
             .map(|(id, column)| cx.text(column.header_key(id)))
             .collect::<Result<Vec<_>>>()?;
-        let read = {
-            let table = self.table(state)?.table();
-            export.rows(table.filter(), self.sort_of(table), &page)
+        let kept = self.table(state)?;
+        let read = match self.selected_keys(kept) {
+            Some(keys) => export.selected(keys, &page),
+            None => {
+                let table = kept.table();
+                export.rows(table.filter(), self.sort_of(table), &page)
+            }
         };
-        let mut rows = read.await?;
+        let rows = read.await?;
         let data = (self.rows)(state);
-        let selection = match self.selection {
-            Selection::None => None,
-            Selection::One | Selection::Many => self
-                .table(state)?
+        let kept = self.table(state)?;
+        let selected = self.selection != Selection::None
+            && kept
                 .selection()
-                .filter(|selection| selection.selected_count(data.count()) > 0),
-        };
-        if let Some(selection) = selection {
-            rows.retain(|row| selection.is_selected(&row.key()));
-        }
-        let whole = selection.is_none() && data.count() <= export.most();
+                .is_some_and(|selection| selection.selected_count(data.count()) > 0);
+        let whole = !selected && data.count() <= export.most();
         let footer = data
             .footer()
             .filter(|_| export.footer() && whole)
@@ -2543,6 +2545,12 @@ where
             footer,
         };
         Ok(Answer::bytes(export.content_type(), export.file(&sheet)?).download(export.file_name()))
+    }
+
+    /// The keys of the rows selected one by one; `None` when none are, or when every row the filter keeps is.
+    fn selected_keys<'t>(&self, kept: &'t Kept<F>) -> Option<&'t [String]> {
+        let selection = kept.selection().filter(|_| self.selection != Selection::None)?;
+        (!selection.is_all_selected() && !selection.selected().is_empty()).then(|| selection.selected())
     }
 
     /// The order of the rows that `table` asks for, when one of the table's columns sorts them so; else `None`, the
@@ -3228,7 +3236,12 @@ where
         for export in &self.exports {
             let action = export.format.action();
             let url = enabled.then(|| cx.link_url(&link_event(action, None)));
-            exports.push((export.format, cx.text(export.label())?, url));
+            let mut label = cx.text(export.label())?;
+            if data.count() > export.most() && self.selected_keys(kept).is_none() {
+                let args = Args::new().with("label", label).with("count", export.most());
+                label = cx.text_with("antilia-table-export-most", &args)?;
+            }
+            exports.push((export.format, label, url));
         }
         let count = if counted {
             let args = Args::new().with("count", selected);
