@@ -827,6 +827,10 @@ where
             resizable::mark_resizable(cx, axis, self.width, self.height, view.size, &label);
         }
         if enabled {
+            // A save, which the user asked for, veils the page (#1233).
+            for event in [CHANGE_EVENT, FOCUS_EVENT, BLUR_EVENT] {
+                cx.default_ajax_attributes(event, bails::ajax::AjaxAttributes::new().no_veil());
+            }
             for event in [CHANGE_EVENT, FOCUS_EVENT, BLUR_EVENT, SAVE_EVENT] {
                 let url = cx.event_url(event);
                 cx.set_attribute(format!("{}{event}", bails::ajax::EVENT_ATTRIBUTE_PREFIX), &url);
