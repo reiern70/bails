@@ -312,23 +312,8 @@ async fn notifications_chosen_show_in_their_corners_at_once_and_the_feedback_mes
 async fn a_member_is_added_in_a_dialog_and_the_nested_dialogs_close_one_by_one() {
     let (_server, browser, tab) = page("/modal-dialog").await;
 
-    tab.click(&by_path("add")).await;
-    tab.wait_for(&opened("member_dialog")).await;
-    tab.type_into(&by_path("member_dialog:member_form:name"), "Barbara Liskov")
-        .await;
-    tab.type_into(&by_path("member_dialog:member_form:email"), "barbara@example.com")
-        .await;
-    tab.click(&by_path("member_dialog:member_form:save")).await;
-    tab.wait_for("byPath('team').textContent.includes('Barbara Liskov')")
-        .await;
-    tab.wait_for(&format!("!({})", opened("member_dialog"))).await;
-
-    tab.click(&by_path("team:members:1:edit")).await;
-    tab.wait_for(&opened("member_dialog")).await;
-    tab.press("Escape").await;
-    tab.wait_for(&format!("!({})", opened("member_dialog"))).await;
-
-    // Over changes, the dialog asks first: kept, then discarded.
+    // Over changes, the dialog asks first: kept, then discarded. Before a name is saved, as
+    // Chrome then lists it under the field and takes the first Escape.
     tab.click(&by_path("add")).await;
     tab.wait_for(&opened("member_dialog")).await;
     tab.type_into(&by_path("member_dialog:member_form:name"), "Nobody")
@@ -343,6 +328,22 @@ async fn a_member_is_added_in_a_dialog_and_the_nested_dialogs_close_one_by_one()
     tab.press("Escape").await;
     tab.wait_for(asked).await;
     tab.click(&by_path("member_dialog:confirm-discard:discard")).await;
+    tab.wait_for(&format!("!({})", opened("member_dialog"))).await;
+
+    tab.click(&by_path("add")).await;
+    tab.wait_for(&opened("member_dialog")).await;
+    tab.type_into(&by_path("member_dialog:member_form:name"), "Barbara Liskov")
+        .await;
+    tab.type_into(&by_path("member_dialog:member_form:email"), "barbara@example.com")
+        .await;
+    tab.click(&by_path("member_dialog:member_form:save")).await;
+    tab.wait_for("byPath('team').textContent.includes('Barbara Liskov')")
+        .await;
+    tab.wait_for(&format!("!({})", opened("member_dialog"))).await;
+
+    tab.click(&by_path("team:members:1:edit")).await;
+    tab.wait_for(&opened("member_dialog")).await;
+    tab.press("Escape").await;
     tab.wait_for(&format!("!({})", opened("member_dialog"))).await;
 
     tab.click(&by_path("options:open")).await;
