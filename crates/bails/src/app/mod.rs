@@ -152,6 +152,7 @@ mod csp_reports;
 mod debug;
 mod detach;
 mod development;
+pub(crate) mod document;
 mod downloads;
 mod errors;
 mod expired;
@@ -198,6 +199,7 @@ use tower_service::Service;
 
 pub use detach::Detach;
 pub use development::PeerAddress;
+pub use document::Document;
 pub use errors::{DefaultErrorPages, ErrorPage, ErrorPages};
 pub use expired::ExpiredPages;
 pub use host::PageHost;
