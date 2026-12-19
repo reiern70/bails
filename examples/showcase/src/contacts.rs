@@ -1,20 +1,32 @@
-//! The contacts of the address book: the same 2,500 as Advanced Widgets' demo, drawn from the same seed, read only.
+//! The contacts of the address book: the same 2,500 as Advanced Widgets' demo, drawn from the same seed;
+//! a session keeps what its user changed of them.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
-use bails::Keyed;
-use bails::data::{DataProvider, Query, Sort, SortOrder};
-use bails::{Args, PageContext, Result};
-use std::time::{SystemTime, UNIX_EPOCH};
-
-use chrono::{DateTime, Datelike, NaiveDate};
+use bails::data::{
+    CrudProvider, DataProvider, Identifiable, Query, Saved, Searched, Sort, SortOrder, Versioned, Written,
+};
+use bails::form::ValidationError;
+use bails::session::SessionGuard;
+use bails::{Args, Error, ErrorKind, PageContext, Result};
+use chrono::{Datelike, NaiveDate};
 use serde::{Deserialize, Serialize};
 
-use crate::frame::{text, text_with};
-use crate::names;
+use crate::Kept;
+use crate::frame::{text, text_with, today};
+use crate::names::{self, COUNTRIES};
 
 /// How many contacts there are.
 pub const SIZE: usize = 2500;
+
+/// The most contacts a session holds.
+pub const MOST: usize = 3000;
+
+/// The longest name or city, e-mail address and phone number.
+pub const MAX_NAME: usize = 60;
+pub const MAX_EMAIL: usize = 100;
+pub const MAX_PHONE: usize = 25;
 
 /// The most values of a category the filter keeps, and the longest search.
 pub const MOST_CHOSEN: usize = 60;
@@ -154,18 +166,39 @@ pub const PROFESSIONS: [&str; 18] = [
     "TEACHER",
 ];
 
-/// A contact.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A contact, with what the table's templates write of it, which [`Contact::shown`] fills.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Contact {
+    /// 0 for one not saved yet.
     pub id: u32,
-    pub first_name: &'static str,
-    pub last_name: &'static str,
+    pub first_name: String,
+    pub last_name: String,
     pub email: String,
     pub phone: String,
-    pub city: &'static str,
-    pub country: &'static str,
-    pub born: NaiveDate,
-    pub profession: &'static str,
+    pub city: String,
+    pub country: String,
+    pub born: Option<NaiveDate>,
+    pub profession: String,
+    #[serde(default)]
+    pub initials: String,
+    #[serde(default)]
+    pub tel: String,
+    #[serde(default)]
+    pub country_name: String,
+    #[serde(default)]
+    pub profession_name: String,
+    #[serde(default)]
+    pub born_on: String,
+    #[serde(default)]
+    pub age: String,
+}
+
+impl Identifiable for Contact {
+    type Id = u32;
+
+    fn id(&self) -> Option<u32> {
+        (self.id != 0).then_some(self.id)
+    }
 }
 
 impl Contact {
@@ -173,32 +206,68 @@ impl Contact {
         format!("{} {}", self.first_name, self.last_name)
     }
 
-    pub fn initials(&self) -> String {
-        self.first_name
-            .chars()
-            .take(1)
-            .chain(self.last_name.chars().take(1))
-            .collect()
+    /// The contact with what the templates write, in the page's language.
+    pub fn shown(&self) -> Self {
+        let first = |name: &str| name.chars().next().map(String::from).unwrap_or_default();
+        Self {
+            initials: first(&self.first_name) + &first(&self.last_name),
+            tel: self.phone.replace(' ', "-"),
+            country_name: names::country(&self.country),
+            profession_name: profession(&self.profession),
+            born_on: self.born.map(born).unwrap_or_default(),
+            age: self
+                .born
+                .and_then(|born| today().years_since(born))
+                .map(|age| age.to_string())
+                .unwrap_or_default(),
+            ..self.clone()
+        }
     }
 
-    /// The number a `tel:` link calls.
-    pub fn tel(&self) -> String {
-        self.phone.replace(' ', "-")
+    /// The contact without what [`shown`](Self::shown) fills, as a session keeps it.
+    fn kept(&self) -> Self {
+        Self {
+            id: self.id,
+            first_name: self.first_name.clone(),
+            last_name: self.last_name.clone(),
+            email: self.email.clone(),
+            phone: self.phone.clone(),
+            city: self.city.clone(),
+            country: self.country.clone(),
+            born: self.born,
+            profession: self.profession.clone(),
+            ..Self::default()
+        }
     }
 
-    pub fn profession_name(&self) -> String {
-        profession(self.profession)
-    }
-
-    pub fn age(&self) -> u32 {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |since| since.as_secs());
-        DateTime::from_timestamp(i64::try_from(now).unwrap_or_default(), 0)
-            .unwrap_or_default()
-            .date_naive()
-            .years_since(self.born)
-            .unwrap_or_default()
+    /// Checks what the form's fields do not: the phone number, the day of birth and the codes.
+    pub fn check(&self) -> std::result::Result<(), ValidationError> {
+        let long = [
+            ("first_name", &self.first_name, MAX_NAME),
+            ("last_name", &self.last_name, MAX_NAME),
+            ("city", &self.city, MAX_NAME),
+            ("email", &self.email, MAX_EMAIL),
+            ("phone", &self.phone, MAX_PHONE),
+        ];
+        if let Some((field, ..)) = long.iter().find(|(_, text, most)| text.chars().count() > *most) {
+            return Err(ValidationError::new("grid-too-long").at(*field));
+        }
+        if !is_phone(&self.phone) {
+            return Err(ValidationError::new("contacts-phone-wrong").at("phone"));
+        }
+        if !self
+            .born
+            .is_some_and(|born| born >= first_birth_date() && born <= today())
+        {
+            return Err(ValidationError::new("contacts-born-wrong").at("born"));
+        }
+        if !PROFESSIONS.contains(&self.profession.as_str()) {
+            return Err(ValidationError::new("contacts-choice-wrong").at("profession"));
+        }
+        if !COUNTRIES.contains(&self.country.as_str()) {
+            return Err(ValidationError::new("contacts-choice-wrong").at("country"));
+        }
+        Ok(())
     }
 
     /// The contact as a vCard 4.0, the file address books import.
@@ -207,16 +276,21 @@ impl Contact {
             "BEGIN:VCARD".to_owned(),
             "VERSION:4.0".to_owned(),
             format!("FN:{}", vcard_text(&self.name())),
-            format!("N:{};{};;;", vcard_text(self.last_name), vcard_text(self.first_name)),
+            format!("N:{};{};;;", vcard_text(&self.last_name), vcard_text(&self.first_name)),
             format!("EMAIL:{}", vcard_text(&self.email)),
-            format!("TEL;VALUE=uri:tel:{}", self.tel()),
+            format!("TEL;VALUE=uri:tel:{}", self.phone.replace(' ', "-")),
             format!(
                 "ADR:;;;{};;;{}",
-                vcard_text(self.city),
-                vcard_text(&names::country(self.country))
+                vcard_text(&self.city),
+                vcard_text(&names::country(&self.country))
             ),
-            format!("BDAY:{}", self.born.format("%Y%m%d")),
-            format!("TITLE:{}", vcard_text(&self.profession_name())),
+            format!(
+                "BDAY:{}",
+                self.born
+                    .map(|born| born.format("%Y%m%d").to_string())
+                    .unwrap_or_default()
+            ),
+            format!("TITLE:{}", vcard_text(&profession(&self.profession))),
             "END:VCARD".to_owned(),
             String::new(),
         ]
@@ -230,6 +304,22 @@ fn vcard_text(value: &str) -> String {
         .replace(',', "\\,")
         .replace(';', "\\;")
         .replace('\n', "\\n")
+}
+
+/// The first day of birth taken.
+pub fn first_birth_date() -> NaiveDate {
+    NaiveDate::from_ymd_opt(1900, 1, 1).unwrap_or_default()
+}
+
+/// Whether `phone` is a number a `tel:` link calls: a leading plus, a digit, then 2 to 24 digits, spaces, dashes and
+/// brackets.
+fn is_phone(phone: &str) -> bool {
+    let number = phone.strip_prefix('+').unwrap_or(phone);
+    (3..=25).contains(&number.len())
+        && number.starts_with(|first: char| first.is_ascii_digit())
+        && number
+            .chars()
+            .all(|other| other.is_ascii_digit() || " ()-".contains(other))
 }
 
 /// `day` as the page's language writes a date of medium length.
@@ -299,30 +389,101 @@ fn generate() -> Vec<Contact> {
             let line = random.below(10000);
             Contact {
                 id: u32::try_from(id).unwrap_or_default(),
-                first_name,
-                last_name,
+                first_name: first_name.to_owned(),
+                last_name: last_name.to_owned(),
                 email,
                 phone: format!("+{code} {area:03} {line:04}"),
-                city,
-                country,
-                born,
-                profession,
+                city: city.to_owned(),
+                country: country.to_owned(),
+                born: Some(born),
+                profession: profession.to_owned(),
+                ..Contact::default()
             }
         })
         .collect()
 }
 
-/// Every contact.
-pub fn all() -> &'static [Contact] {
-    &CONTACTS
+/// What a session's user changed of the contacts.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContactChanges {
+    /// The contacts added or saved, with their versions.
+    saved: BTreeMap<u32, (u64, Contact)>,
+    /// The contacts deleted of those every session starts with.
+    deleted: BTreeSet<u32>,
+    /// How many contacts were ever added, so that no id is given twice.
+    added: u32,
 }
 
-/// The contact `id`.
-pub fn get(id: u32) -> Option<&'static Contact> {
-    usize::try_from(id)
-        .ok()
-        .and_then(|id| id.checked_sub(1))
-        .and_then(|index| CONTACTS.get(index))
+impl ContactChanges {
+    /// The changes the session `kept` holds.
+    pub fn of(kept: Result<SessionGuard<'_, Kept>>) -> Self {
+        kept.map(|kept| kept.contacts.clone()).unwrap_or_default()
+    }
+
+    /// The contacts, in the order they were added.
+    pub fn all(&self) -> impl Iterator<Item = &Contact> {
+        CONTACTS
+            .iter()
+            .filter(|contact| !self.deleted.contains(&contact.id))
+            .map(|contact| self.saved.get(&contact.id).map_or(contact, |(_, saved)| saved))
+            .chain(self.saved.range(first_added()..).map(|(_, (_, added))| added))
+    }
+
+    /// How many contacts there are.
+    pub fn count(&self) -> usize {
+        SIZE - self.deleted.len() + self.saved.range(first_added()..).count()
+    }
+
+    /// The contact `id` and its version.
+    pub fn get(&self, id: u32) -> Option<(u64, &Contact)> {
+        if let Some((version, contact)) = self.saved.get(&id) {
+            return Some((*version, contact));
+        }
+        let index = usize::try_from(id).ok()?.checked_sub(1)?;
+        CONTACTS
+            .get(index)
+            .filter(|contact| !self.deleted.contains(&contact.id))
+            .map(|contact| (0, contact))
+    }
+
+    /// Adds `contact` with an id of its own; `None` when the session holds as many as it may.
+    fn add(&mut self, contact: &Contact) -> Option<u32> {
+        if self.count() >= MOST {
+            return None;
+        }
+        let id = first_added().checked_add(self.added)?;
+        self.added += 1;
+        self.saved.insert(id, (0, Contact { id, ..contact.kept() }));
+        Some(id)
+    }
+
+    /// Writes `contact` over the one of its id, when that is still at `version`.
+    fn update(&mut self, contact: &Contact, version: u64) -> bool {
+        if self.get(contact.id).is_none_or(|(held, _)| held != version) {
+            return false;
+        }
+        self.saved.insert(contact.id, (version + 1, contact.kept()));
+        true
+    }
+
+    fn delete(&mut self, id: u32, version: u64) -> Written {
+        match self.get(id) {
+            None => Written::Gone,
+            Some((held, _)) if held != version => Written::Changed,
+            Some(_) => {
+                self.saved.remove(&id);
+                if id < first_added() {
+                    self.deleted.insert(id);
+                }
+                Written::Done
+            }
+        }
+    }
+}
+
+/// The id of the first contact a session adds.
+fn first_added() -> u32 {
+    u32::try_from(SIZE).unwrap_or(u32::MAX).saturating_add(1)
 }
 
 /// A category of the filters.
@@ -347,9 +508,9 @@ impl Facet {
 
     pub fn value_of(self, contact: &Contact) -> String {
         match self {
-            Facet::Country => contact.country.to_owned(),
-            Facet::BirthYear => contact.born.year().to_string(),
-            Facet::Profession => contact.profession.to_owned(),
+            Facet::Country => contact.country.clone(),
+            Facet::BirthYear => contact.born.map(|born| born.year().to_string()).unwrap_or_default(),
+            Facet::Profession => contact.profession.clone(),
         }
     }
 
@@ -365,17 +526,19 @@ impl Facet {
     /// Whether `value` is one of the category's.
     pub fn holds(self, value: &str) -> bool {
         match self {
-            Facet::Country => CITIES.iter().any(|(code, _)| *code == value),
-            Facet::BirthYear => value.parse::<i32>().is_ok_and(|year| (1955..2005).contains(&year)),
+            Facet::Country => COUNTRIES.contains(&value),
+            Facet::BirthYear => value
+                .parse::<i32>()
+                .is_ok_and(|year| (1900..=today().year()).contains(&year)),
             Facet::Profession => PROFESSIONS.contains(&value),
         }
     }
 
     /// The category's values the other categories leave, with how many contacts have each, the most common first,
     /// those chosen with none among them.
-    pub fn values(self, filter: &ContactFilter) -> Vec<FacetValue> {
+    pub fn values(self, filter: &ContactFilter, contacts: &ContactChanges) -> Vec<FacetValue> {
         let mut counts: Vec<(String, usize)> = Vec::new();
-        for contact in all().iter().filter(|contact| filter.matches(contact, Some(self))) {
+        for contact in contacts.all().filter(|contact| filter.matches(contact, Some(self))) {
             let value = self.value_of(contact);
             match counts.iter_mut().find(|(other, _)| *other == value) {
                 Some((_, count)) => *count += 1,
@@ -479,75 +642,34 @@ impl ContactFilter {
     }
 }
 
-/// A contact as a row of the table shows it, with what its templates write.
-#[derive(Clone, Debug, Serialize)]
-pub struct ContactRow {
-    pub id: u32,
-    pub initials: String,
-    pub first_name: &'static str,
-    pub last_name: &'static str,
-    pub email: String,
-    pub phone: String,
-    pub tel: String,
-    pub profession_name: String,
-    pub country_name: String,
-    pub city: &'static str,
-    pub born: String,
-    #[serde(skip)]
-    pub born_on: NaiveDate,
-    pub age: u32,
-    /// What its actions say to those who hear them.
-    pub card: String,
-    pub vcard: String,
-}
-
-impl ContactRow {
-    fn of(contact: &Contact) -> Self {
-        Self {
-            id: contact.id,
-            initials: contact.initials(),
-            first_name: contact.first_name,
-            last_name: contact.last_name,
-            email: contact.email.clone(),
-            phone: contact.phone.clone(),
-            tel: contact.tel(),
-            profession_name: contact.profession_name(),
-            country_name: names::country(contact.country),
-            city: contact.city,
-            born: born(contact.born),
-            born_on: contact.born,
-            age: contact.age(),
-            card: text("contacts-card"),
-            vcard: text("contacts-vcard"),
-        }
+impl Searched for ContactFilter {
+    fn search(&mut self, text: &str) {
+        self.text = text.trim().chars().take(MAX_SEARCH).collect();
     }
 }
 
-impl Keyed for ContactRow {
-    type Key = u32;
-
-    fn key(&self) -> u32 {
-        self.id
-    }
-}
-
-/// The contacts the filter keeps, in the sort's order, by last and first name else.
+/// The contacts of the request's session the filter keeps, in the sort's order, by last and first name else.
+#[derive(Clone, Copy, Debug)]
 pub struct Contacts;
 
 impl Contacts {
-    pub fn found(filter: &ContactFilter, sort: Option<&Sort>) -> Vec<&'static Contact> {
-        let mut found: Vec<&Contact> = all().iter().filter(|contact| filter.matches(contact, None)).collect();
+    fn found<'c>(contacts: &'c ContactChanges, filter: &ContactFilter, sort: Option<&Sort>) -> Vec<&'c Contact> {
+        let mut found: Vec<&Contact> = contacts.all().filter(|contact| filter.matches(contact, None)).collect();
         let key = sort.map_or("name", |sort| sort.key.as_str());
-        let by_name = |contact: &Contact| (names::fold(contact.last_name), names::fold(contact.first_name));
         found.sort_by_cached_key(|contact| {
             let first = match key {
                 "email" => contact.email.clone(),
-                "profession" => names::fold(&contact.profession_name()),
-                "country" => names::fold(&names::country(contact.country)),
-                "born" => contact.born.to_string(),
+                "profession" => names::fold(&profession(&contact.profession)),
+                "country" => names::fold(&names::country(&contact.country)),
+                "born" => contact.born.map(|born| born.to_string()).unwrap_or_default(),
                 _ => String::new(),
             };
-            (first, by_name(contact), contact.id)
+            (
+                first,
+                names::fold(&contact.last_name),
+                names::fold(&contact.first_name),
+                contact.id,
+            )
         });
         if sort.is_some_and(|sort| sort.order == SortOrder::Descending) {
             found.reverse();
@@ -557,24 +679,55 @@ impl Contacts {
 }
 
 impl DataProvider for Contacts {
-    type Row = ContactRow;
+    type Row = Contact;
     type Filter = ContactFilter;
 
-    async fn count(&self, filter: &ContactFilter, _cx: &PageContext<'_>) -> Result<u64> {
-        Ok(all().iter().filter(|contact| filter.matches(contact, None)).count() as u64)
+    async fn count(&self, filter: &ContactFilter, cx: &PageContext<'_>) -> Result<u64> {
+        let contacts = ContactChanges::of(cx.session());
+        Ok(contacts.all().filter(|contact| filter.matches(contact, None)).count() as u64)
     }
 
-    async fn rows(&self, query: &Query<'_, ContactFilter>, _cx: &PageContext<'_>) -> Result<Vec<ContactRow>> {
-        let found = Self::found(query.filter, query.sort);
-        Ok(query
-            .slice(&found)
-            .iter()
-            .map(|contact| ContactRow::of(contact))
-            .collect())
+    async fn rows(&self, query: &Query<'_, ContactFilter>, cx: &PageContext<'_>) -> Result<Vec<Contact>> {
+        let contacts = ContactChanges::of(cx.session());
+        let found = Self::found(&contacts, query.filter, query.sort);
+        Ok(query.slice(&found).iter().map(|contact| contact.shown()).collect())
     }
 
-    async fn row(&self, id: &u32, _cx: &PageContext<'_>) -> Result<Option<ContactRow>> {
-        Ok(get(*id).map(ContactRow::of))
+    async fn row(&self, id: &u32, cx: &PageContext<'_>) -> Result<Option<Contact>> {
+        Ok(ContactChanges::of(cx.session())
+            .get(*id)
+            .map(|(_, contact)| contact.shown()))
+    }
+}
+
+impl CrudProvider for Contacts {
+    async fn find(&self, id: &u32, cx: &PageContext<'_>) -> Result<Option<Versioned<Contact>>> {
+        Ok(ContactChanges::of(cx.session())
+            .get(*id)
+            .map(|(version, contact)| Versioned {
+                record: contact.shown(),
+                version,
+            }))
+    }
+
+    async fn save(&self, contact: &Contact, version: Option<u64>, cx: &PageContext<'_>) -> Result<Saved<u32>> {
+        if contact.check().is_err() {
+            return Err(Error::new(ErrorKind::BadRequest, "not a contact"));
+        }
+        let mut kept = cx.session::<Kept>()?;
+        match (contact.id(), version) {
+            (None, _) => kept
+                .contacts
+                .add(contact)
+                .map(Saved::Inserted)
+                .ok_or_else(|| Error::new(ErrorKind::TooLarge, "the session holds no more contacts")),
+            (Some(_), Some(version)) if kept.contacts.update(contact, version) => Ok(Saved::Updated),
+            _ => Ok(Saved::Stale),
+        }
+    }
+
+    async fn delete(&self, id: &u32, version: u64, cx: &PageContext<'_>) -> Result<Written> {
+        Ok(cx.session::<Kept>()?.contacts.delete(*id, version))
     }
 }
 
@@ -584,23 +737,81 @@ mod tests {
 
     #[test]
     fn the_contacts_are_those_of_advanced_widgets_demo() {
-        assert_eq!(all().len(), SIZE);
-        assert_eq!(get(0), None);
-        assert_eq!(get(1).map(|contact| contact.id), Some(1));
-        assert_eq!(get(2501), None);
-        assert!(all().iter().all(|contact| contact.email.is_ascii()));
+        let contacts = ContactChanges::default();
+        assert_eq!(contacts.all().count(), SIZE);
+        assert_eq!(contacts.count(), SIZE);
+        assert_eq!(contacts.get(0), None);
+        assert_eq!(
+            contacts.get(1).map(|(version, contact)| (version, contact.id)),
+            Some((0, 1))
+        );
+        assert_eq!(contacts.get(2501), None);
+        assert!(contacts.all().all(|contact| contact.email.is_ascii()));
     }
 
     #[test]
     fn a_category_counts_the_contacts_the_others_leave() {
+        let contacts = ContactChanges::default();
         let mut filter = ContactFilter::default();
-        let countries = Facet::Country.values(&filter);
+        let countries = Facet::Country.values(&filter, &contacts);
         filter.choose(Facet::Country, "ES", true);
-        assert_eq!(Facet::Country.values(&filter), countries);
+        assert_eq!(Facet::Country.values(&filter, &contacts), countries);
         let spaniards = countries.iter().find(|value| value.id == "ES").map(|value| value.count);
-        let years: usize = Facet::BirthYear.values(&filter).iter().map(|value| value.count).sum();
+        let years: usize = Facet::BirthYear
+            .values(&filter, &contacts)
+            .iter()
+            .map(|value| value.count)
+            .sum();
         assert_eq!(Some(years), spaniards);
         filter.choose(Facet::Country, "XX", true);
         assert_eq!(filter.countries, ["ES"]);
+    }
+
+    #[test]
+    fn a_session_adds_saves_and_deletes_contacts_of_its_own() {
+        let mut contacts = ContactChanges::default();
+        let (_, first) = contacts.get(1).expect("the first contact");
+        let mut first = first.clone();
+        first.city = "Utrecht".to_owned();
+        assert!(contacts.update(&first, 0));
+        assert!(!contacts.update(&first, 0), "saved since");
+        assert_eq!(
+            contacts
+                .get(1)
+                .map(|(version, contact)| (version, contact.city.as_str())),
+            Some((1, "Utrecht"))
+        );
+
+        assert_eq!(contacts.add(&first), Some(2501));
+        assert_eq!(contacts.count(), SIZE + 1);
+        assert_eq!(contacts.delete(2501, 0), Written::Done);
+        assert_eq!(contacts.add(&first), Some(2502), "no id is given twice");
+
+        assert_eq!(contacts.delete(1, 0), Written::Changed);
+        assert_eq!(contacts.delete(1, 1), Written::Done);
+        assert_eq!(contacts.delete(1, 1), Written::Gone);
+        assert_eq!(contacts.count(), SIZE);
+        assert_eq!(contacts.all().count(), SIZE);
+        assert_eq!(ContactChanges::default().count(), SIZE, "another session's");
+    }
+
+    #[test]
+    fn a_session_holds_no_more_contacts_than_it_may() {
+        let mut contacts = ContactChanges::default();
+        let first = contacts.get(1).expect("the first contact").1.clone();
+        for _ in SIZE..MOST {
+            assert!(contacts.add(&first).is_some());
+        }
+        assert_eq!(contacts.add(&first), None);
+    }
+
+    #[test]
+    fn a_phone_number_is_what_a_link_calls() {
+        for phone in ["+89 525 5681", "555", "1 (20) 30-40"] {
+            assert!(is_phone(phone), "{phone}");
+        }
+        for phone in ["", "12", "++12 34", "call me", "+1234567890123456789012345678"] {
+            assert!(!is_phone(phone), "{phone}");
+        }
     }
 }

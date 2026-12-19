@@ -251,7 +251,7 @@ impl Demo {
     /// The keys of the paragraphs of the demo's explanation.
     pub fn explanation_keys(&self) -> Vec<String> {
         let paragraphs = match self.id {
-            "address-book" => 3,
+            "address-book" => 9,
             "json-grid" => 3,
             "bean-grid" => 2,
             "json-infinite-list" => 3,
@@ -300,11 +300,8 @@ impl Demo {
 
     /// The numbers of the explanation's paragraphs that are the items of its list, as Advanced Widgets' demo has them.
     pub fn explanation_items(&self) -> RangeInclusive<usize> {
-        #[expect(
-            clippy::match_single_binding,
-            reason = "an arm for each demo whose explanation has a list"
-        )]
         match self.id {
+            "address-book" => 2..=9,
             _ => RangeInclusive::new(1, 0),
         }
     }
