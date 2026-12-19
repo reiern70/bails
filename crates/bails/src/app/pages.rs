@@ -2226,7 +2226,7 @@ fn with_head_markup(mut html: String, markup: &str) -> String {
 /// when it is written right to left, unless the start tag has a `lang` of its own: a page that speaks one language
 /// only says which. `language` is one of the application's, never what the request asked for, and is written escaped
 /// as any attribute. A page without `<html>`, or whose `<html>` comes after other elements, is left as it is.
-fn with_language(mut html: String, language: &Language) -> String {
+pub(crate) fn with_language(mut html: String, language: &Language) -> String {
     let Some(tag) = html_tag(&html) else {
         return html;
     };
@@ -2246,7 +2246,7 @@ fn with_language(mut html: String, language: &Language) -> String {
 /// place of the template's, words appended go after the template's value, but those it holds already. Each value is
 /// written escaped, between double quotes. A page without `<html>`, or whose `<html>` comes after other elements, is
 /// left as it is.
-fn with_html_attributes(mut html: String, attributes: &HtmlAttributes) -> String {
+pub(crate) fn with_html_attributes(mut html: String, attributes: &HtmlAttributes) -> String {
     if attributes.is_empty() {
         return html;
     }
