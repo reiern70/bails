@@ -19,7 +19,7 @@ look-bootstrap-color-antilia-size-antilia = Bootstrap + Antilia
 look-daisyui = daisyUI
 
 # Qué funciona dónde.
-support-lead = Cada componente de antilia-widgets en Bails, cada uno en todos los temas y aspectos; los que aún llegarán enlazan la incidencia que los trae. Los componentes suelen funcionar con JavaScript, actualizándose en su sitio; la columna de alternativa indica si siguen funcionando los enlaces y formularios simples con recarga completa de la página cuando JavaScript está desactivado o falla.
+support-lead = Cada componente de antilia-widgets en Bails, cada uno en todos los temas y aspectos. Los componentes suelen funcionar con JavaScript, actualizándose en su sitio; la columna de alternativa indica si siguen funcionando los enlaces y formularios simples con recarga completa de la página cuando JavaScript está desactivado o falla.
 support-component = Componente
 support-category = Categoría
 support-without-javascript = Alternativa sin JavaScript
@@ -108,8 +108,6 @@ demo-code-editor = Editor de código
 demo-code-editor-description = Código en Java, JavaScript, TypeScript, JSON, Markdown o una gramática propia, resaltado con los colores del tema: el servidor guarda el texto, el cursor, la selección y el tamaño. Markdown se muestra junto a su vista previa en vivo.
 demo-rich-text-editor = Editor de texto enriquecido
 demo-rich-text-editor-description = Texto con títulos, listas, enlaces, tablas, imágenes y alineación, desde una barra de herramientas propia, con los colores del tema. El servidor limpia el HTML antes de guardarlo, con el cursor, la selección y el tamaño; o el editor guarda Markdown.
-demo-ckeditor = CKEditor 5
-demo-ckeditor-description = CKEditor 5, un editor completo con su propia barra, globos y diálogos, con los colores del tema y el contrato del editor de texto enriquecido. La aplicación trae CKEditor y su licencia; el servidor limpia el HTML antes de guardarlo.
 demo-wizard = Wizard
 demo-wizard-description = Pasos que solo se conocen sobre la marcha, que se ramifican según las respuestas: una clave dicotómica de mosquitos y una ficha con imagen subida por Ajax, luego descrita o con un texto encima; botones arriba o abajo, el rastro de los pasos visitados alrededor del título.
 demo-double-submit = Envíos dobles

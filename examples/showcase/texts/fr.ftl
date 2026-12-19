@@ -19,7 +19,7 @@ look-bootstrap-color-antilia-size-antilia = Bootstrap + Antilia
 look-daisyui = daisyUI
 
 # Ce qui fonctionne où.
-support-lead = Chaque composant d’antilia-widgets dans Bails, chacun dans chaque thème et chaque apparence ; ceux qui arrivent encore renvoient au ticket qui les apporte. Les composants fonctionnent normalement avec JavaScript, en se mettant à jour sur place ; la colonne de repli indique si les liens et formulaires simples, avec rechargement complet de la page, fonctionnent encore quand JavaScript est désactivé ou échoue.
+support-lead = Chaque composant d’antilia-widgets dans Bails, chacun dans chaque thème et chaque apparence. Les composants fonctionnent normalement avec JavaScript, en se mettant à jour sur place ; la colonne de repli indique si les liens et formulaires simples, avec rechargement complet de la page, fonctionnent encore quand JavaScript est désactivé ou échoue.
 support-component = Composant
 support-category = Catégorie
 support-without-javascript = Solution de repli sans JavaScript
@@ -108,8 +108,6 @@ demo-code-editor = Éditeur de code
 demo-code-editor-description = Du code en Java, JavaScript, TypeScript, JSON, Markdown ou une grammaire à vous, coloré aux couleurs du thème : le serveur garde le texte, le curseur, la sélection et la taille. Le Markdown s’affiche à côté de son aperçu en direct.
 demo-rich-text-editor = Éditeur de texte enrichi
 demo-rich-text-editor-description = Du texte avec titres, listes, liens, tableaux, images et alignement, depuis une barre d’outils propre aux composants, aux couleurs du thème. Le serveur nettoie le HTML avant de le garder, avec le curseur, la sélection et la taille ; ou l’éditeur garde du Markdown.
-demo-ckeditor = CKEditor 5
-demo-ckeditor-description = CKEditor 5, un éditeur complet avec sa propre barre d’outils, ses bulles et ses boîtes de dialogue, aux couleurs du thème, avec le contrat de l’éditeur de texte enrichi. L’application apporte CKEditor et sa licence ; le serveur nettoie le HTML avant de le garder.
 demo-wizard = Assistant
 demo-wizard-description = Des étapes connues seulement au fil du chemin, qui bifurquent selon les réponses : une clé dichotomique des moustiques et une fiche avec une image envoyée par Ajax, puis décrite ou recouverte d’un texte ; des boutons en haut ou en bas, la trace des étapes visitées autour du titre.
 demo-double-submit = Doubles envois
