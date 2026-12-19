@@ -1426,6 +1426,28 @@ impl<'r> PageContext<'r> {
         self.set_cookie(crate::cookie::Cookie::removal(name))
     }
 
+    /// Answers with `status` where the page is shown (#1122), as Wicket's `WebResponse.setStatus`: `410 Gone` for a
+    /// product no longer sold, with the page's own markup. The page is kept and takes events, as with a `200`. Set in
+    /// [`load`](DataPage::load) it holds for each time the page is shown; in `init`, for the first alone. An Ajax
+    /// answer keeps its own, and so does a page shown for an [error](Self::error_page).
+    ///
+    /// An error of kind [`Internal`](crate::ErrorKind::Internal) for a status that carries no page, a redirect's among
+    /// them: see [`redirect`](Self::redirect).
+    pub fn set_status(&self, status: http::StatusCode) -> Result<()> {
+        self.session.page_answer().set_status(status)
+    }
+
+    /// Sets the header `name` of the page's answer, in place of the value it had (#1122), as Wicket's
+    /// `WebPage.setHeaders`: `X-Robots-Tag: noindex`; from where [`set_status`](Self::set_status) does.
+    ///
+    /// An error of kind [`Internal`](crate::ErrorKind::Internal) for a header Bails answers for, as `Set-Cookie`,
+    /// `Location`, `Content-Type`, the [security headers](crate::headers) and `Access-Control-…`, and for a
+    /// `Cache-Control` without `private` or `no-store`, or with `public` or `s-maxage`: a page holds its session's
+    /// tokens.
+    pub fn set_header(&self, name: http::HeaderName, value: http::HeaderValue) -> Result<()> {
+        self.session.page_answer().set_header(name, value)
+    }
+
     /// The value of the cookie `name` the request brings; the first, when it brings several
     /// ([`cookie::values`](crate::cookie::values)).
     pub fn cookie(&self, name: &str) -> Option<&'r str> {
