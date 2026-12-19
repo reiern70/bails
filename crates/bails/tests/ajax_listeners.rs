@@ -126,7 +126,11 @@ impl AjaxRequestListener for Feedback {
             "other"
         };
         let updates: Vec<&str> = cx.updates().map(ComponentPath::as_str).collect();
-        let messages: Vec<&str> = cx.messages().iter().map(|message| message.text()).collect();
+        let messages: Vec<&str> = cx
+            .messages()
+            .iter()
+            .filter_map(|message| message.text().plain())
+            .collect();
         let count = cx
             .state::<Basket>()
             .map(|basket| basket.count)

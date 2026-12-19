@@ -3,13 +3,13 @@
 //! reads again; when one changes, the application pushes a reload to its pages. Never in production, nor unless asked.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
-use bails::app::PeerAddress;
-use bails::push::{PUSH_ATTRIBUTE, PUSH_PATH, TOKEN_PARAM, Timer};
+use bails::app::{ErrorPage, PeerAddress};
+use bails::push::{MARK_META, PUSH_ATTRIBUTE, PUSH_PATH, TOKEN_PARAM, Timer};
 use bails::socket::SOCKET_PATH;
-use bails::{App, Component, Label, Mode, Page, PageContext, Result, Texts, template};
+use bails::{App, AppBuilder, Component, Error, ErrorKind, Label, Mode, Page, PageContext, Result, Texts, template};
 use bails_test::Tester;
 use bytes::Bytes;
 use http::{Request, StatusCode};
@@ -80,6 +80,10 @@ impl Drop for Dir {
 }
 
 fn app(dir: &Dir, mode: Mode, live: bool) -> App {
+    builder(dir, mode, live).build()
+}
+
+fn builder(dir: &Dir, mode: Mode, live: bool) -> AppBuilder {
     let texts = Texts::builder().dir(&dir.0).build().unwrap();
     App::builder()
         .mount::<LivePage>("/")
@@ -88,7 +92,6 @@ fn app(dir: &Dir, mode: Mode, live: bool) -> App {
         .poll_interval(Duration::ZERO)
         .live_reload(live)
         .extension(Timer::new(|duration| Box::pin(tokio::time::sleep(duration))))
-        .build()
 }
 
 async fn started(dir: &Dir, mode: Mode, live: bool) -> Tester {
@@ -177,4 +180,123 @@ async fn a_far_peer_cannot_open_the_connection_that_brings_the_reload() {
     // From a near machine, the page's own connection opens.
     tester.connect().await;
     assert!(tester.is_connected());
+}
+
+/// A page that fails while its test says so.
+struct MendedPage;
+
+static BROKEN: AtomicBool = AtomicBool::new(false);
+
+impl Page for MendedPage {
+    type Params = ();
+    type State = Visit;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Visit> {
+        if BROKEN.load(Ordering::Relaxed) {
+            return Err(Error::new(ErrorKind::Internal, "broken"));
+        }
+        Ok(Visit)
+    }
+
+    fn build(visit: &Visit) -> Box<dyn Component<Visit>> {
+        LivePage::build(visit)
+    }
+}
+
+#[tokio::test]
+async fn an_error_page_reloads_once_a_file_changes() {
+    let dir = Dir::new();
+    let mut tester = Tester::new(
+        builder(&dir, Mode::Development, true)
+            .mount::<MendedPage>("/mended")
+            .build(),
+    );
+    tester.start::<MendedPage>(()).await;
+    let page = html_tokens(&tester).unwrap();
+
+    tester.connect().await;
+    BROKEN.store(true, Ordering::Relaxed);
+    dir.write("en.ftl", "greeting = Good morning\n");
+    tester.receive().await;
+    assert_eq!(tester.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let error = html_tokens(&tester).expect("the error page subscribes");
+    assert_eq!(error.split('~').next(), page.split('~').next());
+    assert!(!error.contains(' '), "one token: {error}");
+    assert!(tester.html().contains("<script src=\"/_bails/"), "{}", tester.html());
+
+    tester.connect().await;
+    BROKEN.store(false, Ordering::Relaxed);
+    dir.write("en.ftl", "greeting = Good evening\n");
+    tester.receive().await;
+    assert_eq!(tester.status(), StatusCode::OK);
+    assert!(tester.html().contains("<p>Good evening, "), "{}", tester.html());
+}
+
+/// The status, the session's cookie and the body of `app`'s answer to `method` of `url` with `cookie`.
+async fn asked(app: &App, method: &str, url: &str, cookie: &str) -> (StatusCode, String, String) {
+    let request = Request::builder()
+        .method(method)
+        .uri(url)
+        .header("cookie", cookie)
+        .header("accept", "text/html")
+        .body(Full::new(Bytes::new()))
+        .unwrap();
+    let response = app.clone().call(request).await.unwrap();
+    let (parts, body) = response.into_parts();
+    let set: Vec<&str> = parts
+        .headers
+        .get_all("set-cookie")
+        .iter()
+        .map(|value| value.to_str().unwrap().split(';').next().unwrap())
+        .collect();
+    let body = String::from_utf8(body.collect().await.unwrap().to_bytes().to_vec()).unwrap();
+    (parts.status, set.join("; "), body)
+}
+
+#[tokio::test]
+async fn an_error_page_subscribes_only_for_a_page_asked_for_with_a_session_kept() {
+    let dir = Dir::new();
+    let live = app(&dir, Mode::Development, true);
+    let (_, cookie, _) = asked(&live, "GET", "/", "").await;
+    assert!(!cookie.is_empty());
+
+    let (status, _, body) = asked(&live, "GET", "/none", &cookie).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(body.contains(PUSH_ATTRIBUTE) && body.contains(MARK_META), "{body}");
+
+    for (method, url, cookie) in [
+        ("GET", "/none", ""),
+        ("POST", "/none", cookie.as_str()),
+        ("GET", "/?e=name.click~key", cookie.as_str()),
+        ("GET", "/?r=name", cookie.as_str()),
+    ] {
+        let (status, _, body) = asked(&live, method, url, cookie).await;
+        assert!(!status.is_success(), "{method} {url}: {status}");
+        assert!(!body.contains(PUSH_ATTRIBUTE), "{method} {url}: {body}");
+        assert!(!body.contains("<script"), "{method} {url}: {body}");
+    }
+    for (mode, on) in [(Mode::Production, true), (Mode::Development, false)] {
+        let still = app(&dir, mode, on);
+        let (_, cookie, _) = asked(&still, "GET", "/", "").await;
+        let (status, _, body) = asked(&still, "GET", "/none", &cookie).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert!(!body.contains(PUSH_ATTRIBUTE) && !body.contains("<script"), "{body}");
+    }
+}
+
+#[tokio::test]
+async fn an_applications_own_error_page_subscribes_when_it_has_an_html() {
+    let dir = Dir::new();
+    for (own, subscribes) in [
+        ("<!DOCTYPE html><html class=\"own\"><body>Own</body></html>", true),
+        ("<p>Own</p>", false),
+    ] {
+        let app = builder(&dir, Mode::Development, true)
+            .error_pages(move |_: &ErrorPage<'_>| own.to_owned())
+            .build();
+        let (_, cookie, _) = asked(&app, "GET", "/", "").await;
+        let (_, _, body) = asked(&app, "GET", "/none", &cookie).await;
+        assert_eq!(body.contains(PUSH_ATTRIBUTE), subscribes, "{body}");
+        assert_eq!(body == own, !subscribes, "{body}");
+    }
 }

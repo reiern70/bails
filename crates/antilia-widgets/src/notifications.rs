@@ -944,16 +944,18 @@ impl<S> Notifications<S> {
             .into_iter()
             .map(|notification| self.shown(cx, texts, notification))
             .collect();
-        shown.extend(self.messages(cx, markup)?.into_iter().map(|message| Shown {
-            level: message.level(),
-            kind: None,
-            id: String::new(),
-            title: texts.title(message.level()).to_owned(),
-            body: Body::Text(message.text().to_owned()),
-            timeout: self.timeout_of(message.level()),
-            closable: true,
-            position: None,
-        }));
+        for message in self.messages(cx, markup)? {
+            shown.push(Shown {
+                level: message.level(),
+                kind: None,
+                id: String::new(),
+                title: texts.title(message.level()).to_owned(),
+                body: Body::Text(cx.message_text(&message)?),
+                timeout: self.timeout_of(message.level()),
+                closable: true,
+                position: None,
+            });
+        }
         let left = cx
             .feedback()
             .left_for_answer(LEFT)
