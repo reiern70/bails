@@ -49,6 +49,8 @@ mod rich_text_files;
 mod rich_text_samples;
 mod rich_text_writing;
 mod scrollbar;
+mod shop;
+mod shop_records;
 mod split_panel;
 pub mod store;
 mod style;
@@ -112,6 +114,7 @@ pub use resizable::{KeptSizes, ResizablePage};
 pub use resumable_upload::ResumableUploadPage;
 pub use rich_text_editor::{KeptArticle, RichTextEditorPage};
 pub use scrollbar::ScrollbarPage;
+pub use shop::ShopPage;
 pub use split_panel::SplitPanelPage;
 pub use tabs::{Chosen, TabsPage};
 pub use theme_editor::ThemeEditorPage;
@@ -355,6 +358,10 @@ pub fn texts() -> Texts {
         .add_template("address_book", "de", include_str!("../texts/de/address_book.ftl"))
         .add_template("address_book", "es", include_str!("../texts/es/address_book.ftl"))
         .add_template("address_book", "fr", include_str!("../texts/fr/address_book.ftl"))
+        .add_template("shop", "en", include_str!("../texts/en/shop.ftl"))
+        .add_template("shop", "de", include_str!("../texts/de/shop.ftl"))
+        .add_template("shop", "es", include_str!("../texts/es/shop.ftl"))
+        .add_template("shop", "fr", include_str!("../texts/fr/shop.ftl"))
         .add_template("contact_card", "en", include_str!("../texts/en/contact_card.ftl"))
         .add_template("contact_card", "de", include_str!("../texts/de/contact_card.ftl"))
         .add_template("contact_card", "es", include_str!("../texts/es/contact_card.ftl"))
@@ -393,6 +400,9 @@ pub struct Kept {
     /// What the user changed of the address book's contacts.
     #[serde(default)]
     pub contacts: contacts::ContactChanges,
+    /// The shop of the shop's page, once the user changed it.
+    #[serde(default)]
+    pub shop: Option<shop_records::ShopRecords>,
     /// The name of the visitor, whose images and files the rich text editor page keeps apart.
     #[serde(default)]
     pub visitor: String,
@@ -417,6 +427,7 @@ fn builder_of(mode: Mode, folder: &Path, products: Products) -> AppBuilder {
     App::builder()
         .mount::<HomePage>("/")
         .mount::<AddressBookPage>("/address-book")
+        .mount::<ShopPage>("/shop")
         .mount::<JsonGridPage>("/dynamic-data-table")
         .mount_resource::<antilia_widgets::table::JsonRowsResource<json_grid::UsersRows>>("/api/users")
         .mount::<BeanGridPage>("/bean-dynamic-data-table")

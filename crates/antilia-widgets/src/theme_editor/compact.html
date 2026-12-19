@@ -1,0 +1,15 @@
+<link bails:id="sheet" rel="stylesheet" href="theme.css">
+<span bails:id="probe" hidden></span>
+<form bails:id="form" class="theme-editor-properties antilia-theme-editor-form">
+<div class="theme-editor-grid">
+<div bails:id="properties" class="theme-editor-property"><div class="theme-editor-property-text"><code bails:id="variable">primary</code><small bails:id="description">headers</small><div bails:id="error" class="antilia-theme-editor-error"></div></div><div class="theme-editor-property-input"><input bails:id="picker" type="color"><input bails:id="value" type="text" size="18" spellcheck="false" autocomplete="off"><select bails:id="scheme"></select></div></div>
+</div>
+<div class="theme-editor-output-name"><label><bails:message key="antilia-theme-editor-class">Class</bails:message> <input bails:id="class" type="text" class="theme-editor-class" spellcheck="false" autocomplete="off"></label><div bails:id="class_error" class="antilia-theme-editor-error"></div></div>
+<button bails:id="apply" type="submit" class="ant-button ant-button--primary antilia-theme-editor-apply"><bails:message key="antilia-theme-editor-apply">Apply</bails:message></button>
+</form>
+<div bails:id="contrast" class="antilia-theme-editor-contrast"></div>
+<div bails:id="export" class="antilia-theme-editor-export">
+<label class="theme-editor-output-css"><span><bails:message key="antilia-theme-editor-yours">Your theme:</bails:message></span><textarea bails:id="css" class="theme-editor-css" readonly rows="6" spellcheck="false" aria-label="CSS"></textarea></label>
+<button bails:id="css_copy" type="button" class="theme-editor-copy"><bails:message key="antilia-theme-editor-copy">Copy to the clipboard</bails:message></button>
+</div>
+<div bails:id="sample" class="antilia-theme-editor-sample"></div>

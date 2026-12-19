@@ -61,6 +61,9 @@ category-basics = Basics
 # The demos, in the order of the home page.
 demo-address-book = Address Book
 demo-address-book-description = A realistic application built only from these widgets: 2,500 contacts searched by facets with live counts, find bars, a split panel and a grid you can sort, page, rearrange and export as CSV.
+demo-shop = Shop
+demo-shop-title = Shop: generic CRUD
+demo-shop-description = Users, orders and products in tabs, each a generic CRUD panel; an order picks its user and product in auto-completes, and creates them in dialogs stacked three deep.
 demo-json-grid = JSON Grid
 demo-json-grid-description = A data grid whose rows are drawn from per-column HTML templates: one light component that sorts, pages, filters, edits in a dialog and repaints rows pushed live; the grid of antilia-widgets' CRUD panel.
 demo-bean-grid = Bean Grid
@@ -158,6 +161,7 @@ demo-address-book-explanation-6 = Above the table, the filters chosen are chips 
 demo-address-book-explanation-7 = The table is an AntiliaTable: rows to select, sortable columns, pages of 25, 50 or 100 rows, a search by name or email in its navigation, columns to resize, to move by their handle and to hide or show with the column chooser (City is hidden at first), and an export of the selected contacts, or of all, as CSV
 demo-address-book-explanation-8 = The card in each row shows the contact in a Dialog; the arrow saves the contact as a vCard, the file address books import
 demo-address-book-explanation-9 = The pencil of a row edits the contact in a dialog, the bin deletes it after asking, and the button on top adds one: a Crud on the contacts. What you change is yours alone: your session keeps it, and the counts of the filters follow it
+demo-shop-explanation-1 = A shop's users, orders and products, each in a tab, with the same generic Crud: listed, searched, created, edited and deleted. A new order picks its user and its product in auto-completes that find them by name or by key; the plus next to each opens a dialog over the order's that creates one, which the auto-complete then chooses. A product's dialog has a plus of its own for its warehouse, so the dialogs stack three deep; each closes alone, back to the one beneath. The shop is your session's own.
 demo-notifications-explanation-1 = The Notifications of antilia-widgets show short messages as toasts, stacked in a corner of the window or in the middle of its top or bottom edge. Each has a header, with the icon of its type, a title and a button closing it, and a text. It stays until the user closes it, or goes after a timeout, which a bar along its bottom counts down, 5 seconds by default, while errors stay until closed; the countdown waits while the pointer is over the notification or the focus in it, and Escape closes the one that has the focus. There are four types, success, error, warning and information, in the colors of the theme.
 demo-notifications-explanation-2 = Choose a notification in the first form and show it via Ajax: a handler calls notify_with with it. The page's feedback messages become notifications too: save the second form without a name, and the required field's error shows as one; with a name, the handler's success does. Every page of this demo shows its feedback messages this way, with the Notifications of its frame.
 demo-notifications-explanation-3 = «Show after a redirect» keeps the notification over a redirect to the page, whose Notifications show it once it loads, as after signing in elsewhere and coming back.

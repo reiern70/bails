@@ -70,6 +70,7 @@ fn app() -> App {
         .expect("the texts read");
     App::builder()
         .mount::<StudioPage>("/studio")
+        .mount::<CompactPage>("/compact")
         .texts(texts)
         .widgets()
         .mode(Mode::Development)
@@ -553,4 +554,86 @@ async fn the_style_sheet_and_the_rust_are_copied_to_the_clipboard() {
     tester.fire_with(PRIMARY, "input", &[(PRIMARY_FIELD, "#1F2A5C")]).await;
     tester.assert_updated("editor:export");
     assert!(copied(&tester, "editor:export:css_copy").contains("--antilia-theme-primary: #1f2a5c;"));
+}
+
+/// The studio whose editor is compact (#1073).
+struct CompactPage;
+
+impl Page for CompactPage {
+    type Params = ();
+    type State = Studio;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Studio> {
+        Ok(Studio::default())
+    }
+
+    fn build(_studio: &Studio) -> Box<dyn Component<Studio>> {
+        Box::new(StudioView {
+            editor: ThemeEditor::new(lens!(Studio => theme))
+                .compact()
+                .on_edit(|studio: &mut Studio, cx| {
+                    studio.edits += 1;
+                    cx.add("edits");
+                }),
+            edits: Label::new(|studio: &Studio| studio.edits.to_string()).with_markup_id(),
+        })
+    }
+}
+
+#[tokio::test]
+async fn the_compact_editor_has_one_input_for_each_property_and_edits_the_same_theme() {
+    let mut tester = Tester::new(app());
+    tester.start::<CompactPage>(()).await;
+    tester
+        .assert_attribute("editor", "class", "antilia-theme-editor antilia-theme-editor-compact")
+        .assert_text("editor:form:properties:primary:variable", "primary")
+        .assert_attribute(
+            "editor:form:properties:primary:variable",
+            "title",
+            "--antilia-theme-primary",
+        )
+        .assert_invisible("editor:form:properties:primary:value")
+        .assert_invisible("editor:form:properties:primary:scheme")
+        .assert_invisible("editor:form:properties:veil:picker")
+        .assert_value("editor:form:properties:color-scheme:scheme", "light")
+        .assert_invisible("editor:form:properties:color-scheme:value")
+        .assert_value("editor:form:class", "my-theme")
+        .assert_contains("Your theme:")
+        .assert_not_contains("WCAG")
+        .assert_not_contains("Start from");
+
+    tester
+        .fire_with(
+            "editor:form:properties:primary:picker",
+            "input",
+            &[("properties:primary:picker", "#1f2a5c")],
+        )
+        .await;
+    tester
+        .assert_updated("editor:sheet")
+        .assert_updated("editor:export")
+        .assert_text("edits", "1");
+    tester
+        .fire_with(
+            "editor:form:properties:shadow:value",
+            "input",
+            &[("properties:shadow:value", "url(x)")],
+        )
+        .await;
+    tester.assert_contains("This is not a shadow");
+    tester
+        .fire_with(
+            "editor:form:properties:color-scheme:scheme",
+            "change",
+            &[("properties:color-scheme:scheme", "dark")],
+        )
+        .await;
+    let css = tester
+        .element("editor:export:css")
+        .expect("the export")
+        .text()
+        .to_owned();
+    assert!(css.contains("--antilia-theme-primary: #1f2a5c;"), "{css}");
+    assert!(css.contains("color-scheme: dark"), "{css}");
+    tester.assert_not_contains(" style=");
 }
