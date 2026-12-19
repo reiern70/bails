@@ -1,5 +1,6 @@
 //! The table "coupon": its record, how it reads and writes it, and its page.
 
+use antilia_widgets::FieldExt as _;
 use antilia_widgets::crud::{ColumnFilter, Columns, Crud, CrudState};
 use antilia_widgets::fields;
 use antilia_widgets::table::{Column, TableData};
@@ -154,9 +155,9 @@ impl DataPage for Page {
                         .movable(),
                 }),
                 form: Container::new(view::crud::Form {
-                    coupon_id: bails::TextField::new(lens!(Coupon => coupon_id)).required(),
-                    percent: bails::TextField::new(lens!(Coupon => percent)).required(),
-                    access_token: bails::TextField::new(lens!(Coupon => access_token)),
+                    coupon_id: bails::TextField::new(lens!(Coupon => coupon_id)).required().drawn_as_field(),
+                    percent: bails::TextField::new(lens!(Coupon => percent)).required().drawn_as_field(),
+                    access_token: bails::TextField::new(lens!(Coupon => access_token)).drawn_as_field(),
                 }),
             })
             .describe(label),

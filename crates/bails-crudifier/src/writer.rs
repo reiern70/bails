@@ -364,6 +364,15 @@ impl Field<'_> {
         self.column.not_null && !self.column.generated_key && self.edit != Edit::Check
     }
 
+    /// Whether a field of Bails edits it, which antilia-widgets draws.
+    fn drawn_as_field(&self) -> bool {
+        self.refers.is_none()
+            && matches!(
+                self.edit,
+                Edit::Text | Edit::Number(_) | Edit::Amount | Edit::Json | Edit::Check
+            )
+    }
+
     /// The kind `bails-sqlx` filters it as, if it does.
     fn filtered(&self) -> Option<(&'static str, &'static str)> {
         if self.refers.is_some() {
@@ -1555,10 +1564,15 @@ use sqlx::{{FromRow, Row}};
                 ""
             };
         let component_ext = if page.pickers.is_empty() { "" } else { "ComponentExt, " };
+        let field_ext = if page.edited().any(Field::drawn_as_field) {
+            "use antilia_widgets::FieldExt as _;\n"
+        } else {
+            ""
+        };
         format!(
             "//! The table {}: its record, how it reads and writes it, and its page.
 
-use antilia_widgets::crud::{{{column_filter}Columns, Crud, CrudState}};
+{field_ext}use antilia_widgets::crud::{{{column_filter}Columns, Crud, CrudState}};
 use antilia_widgets::fields;
 use antilia_widgets::table::{{Column, TableData}};
 use bails::data::{{Filters, Identifiable, InRequest}};
@@ -1983,7 +1997,8 @@ fn panel(page: &Page<'_>, scoped: Option<&Field<'_>>) -> String {
             }
         };
         let required = if f.required() { ".required()" } else { "" };
-        let _ = writeln!(form, "                    {}: {widget}{required},", f.ident);
+        let drawn = if f.drawn_as_field() { ".drawn_as_field()" } else { "" };
+        let _ = writeln!(form, "                    {}: {widget}{required}{drawn},", f.ident);
     }
     if form.is_empty() {
         rs.push_str("                form: Container::empty(),\n");
@@ -2911,12 +2926,12 @@ mod tests {
             ".sort(\"odd\", \"\\\"Odd\\\"\")",
             "odd: row.try_get(\"Odd\")?,",
             ".filter(\"seen\", \"seen\", Filtered::Date)",
-            "name: bails::TextField::new(lens!(Item => name)).required(),",
-            "price: bails::TextField::new(lens!(Item => price)).localized(),",
-            "active: bails::CheckBox::new(lens!(Item => active)),",
+            "name: bails::TextField::new(lens!(Item => name)).required().drawn_as_field(),",
+            "price: bails::TextField::new(lens!(Item => price)).localized().drawn_as_field(),",
+            "active: bails::CheckBox::new(lens!(Item => active)).drawn_as_field(),",
             "added: antilia_widgets::DatePicker::new(lens!(Item => added)),",
             "seen: antilia_widgets::ZonedDatePicker::new(lens!(Item => seen), |_: &Item| crate::zone()),",
-            "data: bails::TextArea::new(lens!(Item => data)),",
+            "data: bails::TextArea::new(lens!(Item => data)).drawn_as_field(),",
             ".renderer((yes_no, yes_no_label))",
             ".describe(label)",
             "pub fn label(record: &Item) -> String {",
@@ -2939,7 +2954,7 @@ mod tests {
         assert!(tag.contains(".written_key([\"code\"])"));
         assert!(tag.contains(".key_fields([\"code\"])"), "{tag}");
         assert!(
-            tag.contains("code: bails::TextField::new(lens!(Tag => code)).required(),"),
+            tag.contains("code: bails::TextField::new(lens!(Tag => code)).required().drawn_as_field(),"),
             "{tag}"
         );
         assert!(tag.contains("Table::new(\"tag\")"));

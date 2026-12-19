@@ -257,6 +257,14 @@ impl Look {
         self.looks().contains(&look)
     }
 
+    /// The look the parts of `aspect` take, one that is not made of others.
+    pub(crate) fn of(&self, aspect: Aspect) -> Look {
+        Look {
+            base: self.aspects[aspect as usize].unwrap_or(self.base),
+            aspects: [None; 4],
+        }
+    }
+
     /// The classes of the element in the look: `antilia-look-<name>` of each look it is made of.
     pub fn element_classes(&self) -> String {
         self.looks()
