@@ -170,7 +170,38 @@ impl Target {
 #[derive(PartialEq, Eq)]
 enum Segment {
     Literal(String),
+    /// `{name}`
     Param(String),
+    /// `{name?}`, which a path may end before (#1120).
+    Optional(String),
+    /// `{name*}`, every segment left of the path, or none (#1120).
+    Rest(String),
+}
+
+impl Segment {
+    /// The name of its parameter.
+    fn param(&self) -> Option<&str> {
+        match self {
+            Self::Literal(_) => None,
+            Self::Param(name) | Self::Optional(name) | Self::Rest(name) => Some(name),
+        }
+    }
+
+    /// How closely it says what it matches: the higher, the closer.
+    fn rank(&self) -> u8 {
+        match self {
+            Self::Literal(_) => 3,
+            Self::Param(_) => 2,
+            Self::Optional(_) => 1,
+            Self::Rest(_) => 0,
+        }
+    }
+}
+
+/// Whether `part`, a decoded segment, may be one of a `{name*}`'s (#1120): never what a file system or a browser reads
+/// as another path, so a value joined to a directory stays under it.
+fn is_rest_part(part: &str) -> bool {
+    !part.is_empty() && part != "." && part != ".." && !part.contains(['/', '\\', '\0'])
 }
 
 impl Routes {
@@ -270,7 +301,7 @@ impl Routes {
     }
 
     /// The page or resource at the request's `path`, and the values of its `{…}` segments, decoded. Literal segments
-    /// win over parameters: `/customers/new` over `/customers/{id}`.
+    /// win over parameters: `/customers/new` over `/customers/{id}`, and those over `{id?}` and `{id*}`.
     pub(crate) fn find(&self, path: &str) -> Option<(&Route, Vec<(String, String)>)> {
         if is_bails_path(path) {
             return None;
@@ -288,15 +319,17 @@ impl Routes {
             .iter()
             .filter(|route| route.matches(&parts))
             .max_by_key(|route| route.specificity())?;
-        let params = route
-            .segments
-            .iter()
-            .zip(parts)
-            .filter_map(|(segment, value)| match segment {
-                Segment::Param(name) => Some((name.clone(), value)),
-                Segment::Literal(_) => None,
-            })
-            .collect();
+        let mut parts = parts.into_iter();
+        let mut params = Vec::new();
+        for segment in &route.segments {
+            let value = match segment {
+                Segment::Rest(_) => Some(parts.by_ref().collect::<Vec<_>>().join("/")).filter(|rest| !rest.is_empty()),
+                _ => parts.next(),
+            };
+            if let (Some(name), Some(value)) = (segment.param(), value) {
+                params.push((name.to_owned(), value));
+            }
+        }
         Some((route, params))
     }
 
@@ -437,6 +470,22 @@ impl Routes {
         })
     }
 
+    /// Page `P` with its parameters written as `pairs`, for an error (#1029). An error when `P` is not mounted, or its
+    /// URL does not lead to it or to parameters that convert.
+    pub(crate) fn error_page_of<P: DataPage>(&self, pairs: &[(String, String)]) -> Result<Home> {
+        let url = self.mounted::<P>(false)?.url(&pairs)?;
+        self.params_of::<P>(&url)?;
+        Ok(Home {
+            route: self.by_type[&TypeId::of::<P>()],
+            url,
+        })
+    }
+
+    /// The route of `page` and the URL it writes, before the URL listeners, the language and the base path.
+    pub(crate) fn page_at<'r>(&'r self, page: &'r Home) -> (&'r Route, &'r str) {
+        (&self.routes[page.route], &page.url)
+    }
+
     /// The page mounted at `/`, as the home page when the application names none (#184).
     pub(crate) fn root_home(&self) -> Option<Home> {
         let route = self
@@ -565,25 +614,23 @@ impl Route {
         self.segments.len() == segments.len()
             && self.segments.iter().zip(segments).all(|pair| match pair {
                 (Segment::Literal(a), Segment::Literal(b)) => a == b,
-                (Segment::Param(_), Segment::Param(_)) => true,
-                _ => false,
+                (a, b) => a.rank() == b.rank(),
             })
     }
 
     fn matches(&self, parts: &[String]) -> bool {
-        self.segments.len() == parts.len()
-            && self.segments.iter().zip(parts).all(|(segment, part)| match segment {
-                Segment::Literal(literal) => literal == part,
-                Segment::Param(_) => !part.is_empty(),
-            })
+        let mut parts = parts.iter();
+        self.segments.iter().all(|segment| match segment {
+            Segment::Literal(literal) => parts.next() == Some(literal),
+            Segment::Param(_) => parts.next().is_some_and(|part| !part.is_empty()),
+            Segment::Optional(_) => parts.next().is_none_or(|part| !part.is_empty()),
+            Segment::Rest(_) => parts.by_ref().all(|part| is_rest_part(part)),
+        }) && parts.next().is_none()
     }
 
-    /// Which segments are literal, in order: the larger, the more specific.
-    fn specificity(&self) -> Vec<bool> {
-        self.segments
-            .iter()
-            .map(|segment| matches!(segment, Segment::Literal(_)))
-            .collect()
+    /// The rank of each segment, in order, and a higher one where the pattern ends: the larger, the more specific.
+    fn specificity(&self) -> Vec<u8> {
+        self.segments.iter().map(Segment::rank).chain([u8::MAX]).collect()
     }
 
     /// The URL of this page or resource with `params`: the named ones fill the `{…}` segments, the others go into the
@@ -598,27 +645,52 @@ impl Route {
                 format!("the parameter `{name}` of `{}` is Bails' own", self.pattern),
             ));
         }
+        let fault = |name: &str, problem: &str| {
+            Error::new(
+                ErrorKind::Internal,
+                format!("the parameter `{name}` of `{}` {problem}", self.pattern),
+            )
+        };
         let mut url = String::new();
+        let mut left_out: Option<&str> = None;
         for segment in &self.segments {
-            url.push('/');
-            match segment {
-                Segment::Literal(literal) => url.extend(utf8_percent_encode(literal, SEGMENT)),
-                Segment::Param(name) => {
-                    let at = pairs.iter().position(|(n, _)| n == name).ok_or_else(|| {
-                        Error::new(
-                            ErrorKind::Internal,
-                            format!("the parameters of `{}` have no `{name}`", self.pattern),
-                        )
-                    })?;
-                    let (_, value) = pairs.remove(at);
-                    if value.is_empty() {
-                        return Err(Error::new(
-                            ErrorKind::Internal,
-                            format!("the parameter `{name}` of `{}` is empty", self.pattern),
-                        ));
-                    }
-                    url.extend(utf8_percent_encode(&value, SEGMENT));
+            let name = match segment {
+                Segment::Literal(literal) => {
+                    url.push('/');
+                    url.extend(utf8_percent_encode(literal, SEGMENT));
+                    continue;
                 }
+                Segment::Param(name) | Segment::Optional(name) | Segment::Rest(name) => name,
+            };
+            let value = pairs.iter().position(|(n, _)| n == name).map(|at| pairs.remove(at).1);
+            let value = match (segment, value) {
+                (Segment::Param(_), None) => {
+                    return Err(Error::new(
+                        ErrorKind::Internal,
+                        format!("the parameters of `{}` have no `{name}`", self.pattern),
+                    ));
+                }
+                (Segment::Param(_), Some(value)) if value.is_empty() => return Err(fault(name, "is empty")),
+                (_, Some(value)) if !value.is_empty() => value,
+                _ => {
+                    left_out = left_out.or(Some(name));
+                    continue;
+                }
+            };
+            if let Some(missing) = left_out {
+                return Err(fault(name, &format!("comes after `{missing}`, which has no value")));
+            }
+            if let Segment::Rest(_) = segment {
+                for part in value.split('/') {
+                    if !is_rest_part(part) {
+                        return Err(fault(name, "has a segment that is empty, `.`, `..` or holds a `\\`"));
+                    }
+                    url.push('/');
+                    url.extend(utf8_percent_encode(part, SEGMENT));
+                }
+            } else {
+                url.push('/');
+                url.extend(utf8_percent_encode(&value, SEGMENT));
             }
         }
         if url.is_empty() {
@@ -637,10 +709,7 @@ impl Route {
 
     /// The names of the `{…}` segments.
     fn param_names(&self) -> impl Iterator<Item = &str> {
-        self.segments.iter().filter_map(|segment| match segment {
-            Segment::Param(name) => Some(name.as_str()),
-            Segment::Literal(_) => None,
-        })
+        self.segments.iter().filter_map(Segment::param)
     }
 
     /// The parameters of the page at this route from `encoded`, the URL-encoded pairs a push token carries (#297): read
@@ -740,12 +809,22 @@ fn parse_pattern(pattern: &str) -> Result<Vec<Segment>, String> {
     if is_bails_path(pattern) {
         return Err(format!("the paths under `{RESOURCES_PATH}` are Bails' own"));
     }
-    let mut segments = Vec::new();
+    let mut segments: Vec<Segment> = Vec::new();
     for segment in split_path(pattern) {
+        if let Some(Segment::Rest(name)) = segments.last() {
+            return Err(format!(
+                "nothing comes after `{{{name}*}}`, which takes the rest of the path"
+            ));
+        }
         if segment.is_empty() {
             return Err("a path has no empty segments, and no `/` at its end".into());
         }
         if let Some(name) = segment.strip_prefix('{').and_then(|rest| rest.strip_suffix('}')) {
+            let (name, kind): (&str, fn(String) -> Segment) = match (name.strip_suffix('?'), name.strip_suffix('*')) {
+                (Some(name), _) => (name, Segment::Optional),
+                (_, Some(name)) => (name, Segment::Rest),
+                _ => (name, Segment::Param),
+            };
             let mut chars = name.chars();
             let valid = chars
                 .next()
@@ -757,12 +836,22 @@ fn parse_pattern(pattern: &str) -> Result<Vec<Segment>, String> {
             if is_reserved(name) {
                 return Err(format!("the parameter `{name}` is Bails' own"));
             }
-            if segments.contains(&Segment::Param(name.to_owned())) {
+            if segments.iter().any(|segment| segment.param() == Some(name)) {
                 return Err(format!("the parameter `{name}` comes twice"));
             }
-            segments.push(Segment::Param(name.to_owned()));
+            let segment = kind(name.to_owned());
+            if let (Segment::Param(_), Some(Segment::Optional(optional))) = (&segment, segments.last()) {
+                return Err(format!(
+                    "`{{{name}}}` comes after `{{{optional}?}}`, which may be left out"
+                ));
+            }
+            segments.push(segment);
         } else if segment.contains(['{', '}', '?', '#', '%']) {
             return Err(format!("the segment `{segment}` holds `{{`, `}}`, `?`, `#` or `%`"));
+        } else if let Some(Segment::Optional(optional)) = segments.last() {
+            return Err(format!(
+                "`{segment}` comes after `{{{optional}?}}`, which may be left out"
+            ));
         } else {
             segments.push(Segment::Literal(segment.to_owned()));
         }
@@ -780,7 +869,7 @@ pub(crate) fn parse_prefix(path: &str) -> Result<Vec<String>, String> {
         .into_iter()
         .map(|segment| match segment {
             Segment::Literal(literal) => Ok(literal),
-            Segment::Param(name) => Err(format!(
+            Segment::Param(name) | Segment::Optional(name) | Segment::Rest(name) => Err(format!(
                 "`{{{name}}}` is a parameter, not a path a page is mounted under"
             )),
         })
@@ -992,6 +1081,14 @@ mod tests {
             ("/_bails/client.js", "Bails' own"),
             ("/a/x{id}", "holds `{`"),
             ("/a?b", "holds `{`, `}`, `?`"),
+            ("/a/{?}", "does not name a parameter"),
+            ("/a/{id?*}", "does not name a parameter"),
+            ("/a/{id}/{id?}", "comes twice"),
+            ("/a/{s*}", "Bails' own"),
+            ("/a/{id?}/b", "may be left out"),
+            ("/a/{id?}/{tab}", "may be left out"),
+            ("/a/{path*}/b", "takes the rest"),
+            ("/a/{path*}/{id?}", "takes the rest"),
         ] {
             let error = parse_pattern(pattern).map(|_| ()).unwrap_err();
             assert!(error.contains(problem), "{pattern}: {error}");
@@ -1074,6 +1171,108 @@ mod tests {
         assert!(routes.find("/customers/42/").is_none());
         assert!(routes.find("/customers").is_none());
         assert!(routes.find("/customers/%FF").is_none(), "not UTF-8");
+    }
+
+    /// The patterns mounted, each for a page of its own type name.
+    fn routes(patterns: &[&str]) -> Routes {
+        Routes {
+            routes: patterns.iter().map(|pattern| route(pattern)).collect(),
+            ..Routes::default()
+        }
+    }
+
+    #[test]
+    fn a_path_may_end_before_its_optional_segments() {
+        let routes = routes(&["/search/{term?}/{page?}", "/search/all", "/search/{term}/{page}/print"]);
+        let found = |path: &str| {
+            let (route, params) = routes.find(path)?;
+            let params: Vec<String> = params.iter().map(|(name, value)| format!("{name}={value}")).collect();
+            Some(format!("{} {}", route.pattern(), params.join(" ")))
+        };
+
+        assert_eq!(found("/search").unwrap(), "/search/{term?}/{page?} ");
+        assert_eq!(found("/search/a%20b").unwrap(), "/search/{term?}/{page?} term=a b");
+        assert_eq!(found("/search/a/2").unwrap(), "/search/{term?}/{page?} term=a page=2");
+        assert_eq!(found("/search/all").unwrap(), "/search/all ");
+        assert_eq!(
+            found("/search/a/2/print").unwrap(),
+            "/search/{term}/{page}/print term=a page=2"
+        );
+        for path in ["/search/", "/search//2", "/search/a/", "/search/a/2/3", "/"] {
+            assert!(found(path).is_none(), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_rest_segment_takes_what_is_left_of_the_path() {
+        let routes = routes(&["/docs/{path*}", "/docs/{page}", "/docs/new", "/docs", "/{all*}"]);
+        let found = |path: &str| {
+            let (route, params) = routes.find(path)?;
+            Some((
+                route.pattern().to_owned(),
+                params.into_iter().next().map(|(_, value)| value),
+            ))
+        };
+        let of = |pattern: &str, value: Option<&str>| Some((pattern.to_owned(), value.map(str::to_owned)));
+
+        assert_eq!(found("/docs"), of("/docs", None));
+        assert_eq!(found("/docs/new"), of("/docs/new", None));
+        assert_eq!(found("/docs/a"), of("/docs/{page}", Some("a")));
+        assert_eq!(found("/docs/a%20b/c"), of("/docs/{path*}", Some("a b/c")));
+        assert_eq!(found("/other/x"), of("/{all*}", Some("other/x")));
+        assert_eq!(found("/"), of("/{all*}", None));
+        assert_eq!(found("/_bails/x"), None);
+    }
+
+    #[test]
+    fn a_rest_segment_never_names_another_path() {
+        let routes = routes(&["/files/{path*}"]);
+        for path in [
+            "/files/../secret",
+            "/files/a/%2e%2E/secret",
+            "/files/./a",
+            "/files/a%2Fb",
+            "/files/..%2Fsecret",
+            "/files/..%5Csecret",
+            "/files/a%00b",
+            "/files//etc/passwd",
+            "/files/a/",
+        ] {
+            assert!(routes.find(path).is_none(), "{path}");
+        }
+        for value in ["../secret", "a//b", "/a", "a/", "a/./b", "a\\b", "a\0"] {
+            let error = route("/files/{path*}").url(&[("path", value)]).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::Internal, "{value}");
+        }
+    }
+
+    #[test]
+    fn optional_and_rest_segments_are_written_when_they_have_a_value() {
+        let search = route("/search/{term?}/{page?}");
+        assert_eq!(search.url(&()).unwrap(), "/search");
+        assert_eq!(search.url(&[("term", "")]).unwrap(), "/search");
+        assert_eq!(
+            search.url(&[("term", "a/b"), ("sort", "up")]).unwrap(),
+            "/search/a%2Fb?sort=up"
+        );
+        assert_eq!(search.url(&[("page", "2"), ("term", "a")]).unwrap(), "/search/a/2");
+        let error = search.url(&[("page", "2")]).unwrap_err();
+        assert!(error.message().contains("comes after `term`"), "{error}");
+
+        let docs = route("/docs/{path*}");
+        assert_eq!(docs.url(&()).unwrap(), "/docs");
+        assert_eq!(docs.url(&[("path", "guide/a b?")]).unwrap(), "/docs/guide/a%20b%3F");
+        assert_eq!(route("/{path*}").url(&()).unwrap(), "/");
+    }
+
+    #[test]
+    #[should_panic(expected = "a page is mounted at `/docs/{path*}` already")]
+    fn two_rest_segments_at_one_place_are_refused() {
+        struct One;
+        struct Two;
+        let mut routes = Routes::default();
+        routes.mount::<One>("/docs/{path*}", Target::Page(Box::new(())));
+        routes.mount::<Two>("/docs/{rest*}", Target::Page(Box::new(())));
     }
 
     #[test]

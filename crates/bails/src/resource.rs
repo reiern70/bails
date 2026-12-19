@@ -26,6 +26,14 @@
 //! when the answer has such a validator, so the browser keeps its copy and asks each time whether it is still the
 //! current one, and `no-store` when it has none.
 //!
+//! # Ranges
+//!
+//! An answer of bytes or of a [file](Answer::file) takes a `GET` of a part of it (`Range: bytes=100-199`), as a video's
+//! player and a resumed download send (#1123): `206 Partial Content` with that part alone, or `416` past the end. An
+//! `If-Range` that names another version gets the whole answer, so give the answer a validator when its content changes.
+//! Several ranges at once get the whole answer, as do a [temporary file](Answer::temporary_file) and a
+//! [stream](Answer::stream), which are made anew for each request.
+//!
 //! # Methods
 //!
 //! A resource takes `GET` and `HEAD` by default; [`Resource::METHODS`] adds others, such as `POST`, `PUT` or `DELETE`,
@@ -76,7 +84,9 @@
 //! ```
 
 use std::fmt;
+use std::fs::File;
 use std::future::Future;
+use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
@@ -84,8 +94,8 @@ use std::time::{Duration, SystemTime};
 use bytes::Bytes;
 use futures_util::{Stream, StreamExt};
 use http::header::{
-    CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE, ETAG, IF_MODIFIED_SINCE, IF_NONE_MATCH,
-    LAST_MODIFIED, LOCATION, REFERRER_POLICY,
+    ACCEPT_RANGES, CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG,
+    IF_MODIFIED_SINCE, IF_NONE_MATCH, IF_RANGE, LAST_MODIFIED, LOCATION, RANGE, REFERRER_POLICY,
 };
 use http::request::Parts;
 use http::{HeaderMap, HeaderName, HeaderValue, Method, Response, StatusCode};
@@ -734,11 +744,8 @@ impl Answer {
             return Err(Error::new(ErrorKind::Internal, fault));
         }
         // Opened first, so a temporary file goes with the body whatever is answered.
-        let (body, length) = self.body.into_body()?;
+        let body = self.body.open()?;
         let mut headers = self.headers;
-        if let Some(length) = length {
-            headers.insert(CONTENT_LENGTH, HeaderValue::from(length));
-        }
         if self.status.is_redirection() {
             redirect_to_sites(&mut headers, sites)?;
         }
@@ -759,17 +766,60 @@ impl Answer {
         let not_modified = reads
             && self.status == StatusCode::OK
             && is_not_modified(&parts.headers, self.etag.as_deref(), self.last_modified);
-        let mut response = if not_modified {
+        let (status, body) = if not_modified {
             headers.remove(CONTENT_DISPOSITION);
-            headers.remove(CONTENT_LENGTH);
-            let mut response = Response::new(Body::empty());
-            *response.status_mut() = StatusCode::NOT_MODIFIED;
-            response
+            (StatusCode::NOT_MODIFIED, Body::empty())
         } else {
-            let mut response = Response::new(body);
-            *response.status_mut() = self.status;
-            response
+            let part = match body.ranged_length() {
+                Some(length)
+                    if reads
+                        && self.status == StatusCode::OK
+                        && !headers.contains_key(ACCEPT_RANGES)
+                        && !headers.contains_key(CONTENT_RANGE) =>
+                {
+                    headers.insert(ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+                    let asked = parts.method == Method::GET
+                        && is_same_version(&parts.headers, self.etag.as_deref(), self.last_modified);
+                    let part = if asked {
+                        part_of(&parts.headers, length)
+                    } else {
+                        Part::Whole
+                    };
+                    match &part {
+                        Part::Whole => {}
+                        Part::Of(range) => {
+                            let value = format!("bytes {}-{}/{length}", range.start, range.end - 1);
+                            headers.insert(CONTENT_RANGE, ascii(&value));
+                        }
+                        Part::Outside => {
+                            headers.insert(CONTENT_RANGE, ascii(&format!("bytes */{length}")));
+                        }
+                    }
+                    part
+                }
+                _ => Part::Whole,
+            };
+            match part {
+                Part::Whole => {
+                    if let Some(length) = body.file_length() {
+                        headers.insert(CONTENT_LENGTH, HeaderValue::from(length));
+                    }
+                    (self.status, body.whole())
+                }
+                Part::Of(range) => {
+                    headers.insert(CONTENT_LENGTH, HeaderValue::from(range.end - range.start));
+                    (StatusCode::PARTIAL_CONTENT, body.part(range)?)
+                }
+                Part::Outside => {
+                    headers.remove(CONTENT_DISPOSITION);
+                    headers.remove(CONTENT_TYPE);
+                    headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+                    (StatusCode::RANGE_NOT_SATISFIABLE, Body::empty())
+                }
+            }
         };
+        let mut response = Response::new(body);
+        *response.status_mut() = status;
         *response.headers_mut() = headers;
         Ok(response)
     }
@@ -783,19 +833,20 @@ enum Content {
 }
 
 impl Content {
-    /// The response's body, and the length of a file's: an error of kind [`Internal`](ErrorKind::Internal) for a file
-    /// that cannot be opened, deleted then when it is a temporary one.
-    fn into_body(self) -> Result<(Body, Option<u64>)> {
+    /// The body ready to send, its file open: an error of kind [`Internal`](ErrorKind::Internal) for a file that cannot
+    /// be opened, deleted then when it is a temporary one.
+    fn open(self) -> Result<Opened> {
         match self {
-            Self::Bytes(bytes) => Ok((Body::from(bytes), None)),
-            Self::Stream(stream) => Ok((Body::stream(StreamBody::new(stream)), None)),
+            Self::Bytes(bytes) => Ok(Opened::Bytes(bytes)),
+            Self::Stream(stream) => Ok(Opened::Stream(stream)),
             Self::File { path, temporary } => {
-                let opened = std::fs::File::open(&path).and_then(|file| Ok((file.metadata()?.len(), file)));
+                let opened = File::open(&path).and_then(|file| Ok((file.metadata()?.len(), file)));
                 match opened {
-                    Ok((length, file)) => {
-                        let body = FileBody::new(file, path, length, temporary);
-                        Ok((Body::stream(body), Some(length)))
-                    }
+                    Ok((length, file)) => Ok(Opened::File {
+                        body: FileBody::new(file, path, length, temporary),
+                        length,
+                        temporary,
+                    }),
                     Err(error) => {
                         if temporary {
                             let _ = std::fs::remove_file(&path);
@@ -809,6 +860,122 @@ impl Content {
             }
         }
     }
+}
+
+/// The body of an [`Answer`] about to go.
+enum Opened {
+    Bytes(Bytes),
+    File {
+        body: FileBody,
+        length: u64,
+        temporary: bool,
+    },
+    Stream(AnswerStream),
+}
+
+impl Opened {
+    /// Its length when a request may ask for a part of it (#1123).
+    fn ranged_length(&self) -> Option<u64> {
+        match self {
+            Self::Bytes(bytes) => Some(bytes.len() as u64),
+            Self::File { length, temporary, .. } => (!temporary).then_some(*length),
+            Self::Stream(_) => None,
+        }
+    }
+
+    /// The length of a file.
+    fn file_length(&self) -> Option<u64> {
+        match self {
+            Self::File { length, .. } => Some(*length),
+            _ => None,
+        }
+    }
+
+    fn whole(self) -> Body {
+        match self {
+            Self::Bytes(bytes) => Body::from(bytes),
+            Self::File { body, .. } => Body::stream(body),
+            Self::Stream(stream) => Body::stream(StreamBody::new(stream)),
+        }
+    }
+
+    /// The bytes of `range`, which lies inside its length.
+    fn part(self, range: Range<u64>) -> Result<Body> {
+        match self {
+            Self::Bytes(bytes) => {
+                let place = |at: u64| usize::try_from(at).expect("a place in memory");
+                Ok(Body::from(bytes.slice(place(range.start)..place(range.end))))
+            }
+            Self::File { body, .. } => body
+                .part(range)
+                .map(Body::stream)
+                .map_err(|error| Error::internal("cannot read a part of the file to answer", error)),
+            Self::Stream(_) => unreachable!("a stream has no parts"),
+        }
+    }
+}
+
+/// What a request asks of an answer's bytes (#1123).
+#[derive(Debug, PartialEq, Eq)]
+enum Part {
+    Whole,
+    Of(Range<u64>),
+    /// A range that starts past the end.
+    Outside,
+}
+
+/// The part the request's `Range` asks of `length` bytes: the whole for none, a malformed one, another unit and several
+/// ranges, as HTTP lets a server do.
+fn part_of(request: &HeaderMap, length: u64) -> Part {
+    let mut values = request.get_all(RANGE).iter();
+    let (Some(value), None) = (values.next(), values.next()) else {
+        return Part::Whole;
+    };
+    let Some((first, last)) = value
+        .to_str()
+        .ok()
+        .and_then(|value| value.split_once('='))
+        .filter(|(unit, _)| unit.trim().eq_ignore_ascii_case("bytes"))
+        .and_then(|(_, range)| range.trim().split_once('-'))
+    else {
+        return Part::Whole;
+    };
+    let number = |text: &str| {
+        text.bytes()
+            .all(|byte| byte.is_ascii_digit())
+            .then(|| text.parse::<u64>().ok())
+            .flatten()
+    };
+    let range = match (number(first), number(last)) {
+        (Some(first), Some(last)) if first <= last => first..last.saturating_add(1).min(length),
+        (Some(first), None) if last.is_empty() => first..length,
+        (None, Some(count)) if first.is_empty() => length.saturating_sub(count)..length,
+        _ => return Part::Whole,
+    };
+    if length == 0 {
+        Part::Whole
+    } else if range.start >= range.end {
+        Part::Outside
+    } else {
+        Part::Of(range)
+    }
+}
+
+/// Whether the request's `If-Range`, if any, names the version of `etag` and `last_modified`: compared strongly, the
+/// date as it was written.
+fn is_same_version(request: &HeaderMap, etag: Option<&str>, last_modified: Option<SystemTime>) -> bool {
+    let Some(value) = request.get(IF_RANGE) else {
+        return true;
+    };
+    let Ok(value) = value.to_str() else {
+        return false;
+    };
+    etag == Some(value) || last_modified.is_some_and(|time| httpdate::fmt_http_date(time) == value)
+}
+
+/// `value`, ASCII written by Bails, as a header's.
+fn ascii(value: &str) -> HeaderValue {
+    HeaderValue::from_str(value).expect("the value is ASCII")
 }
 
 impl fmt::Debug for Content {
@@ -1045,6 +1212,53 @@ mod tests {
 
         let header = content_disposition(&"é".repeat(500));
         assert!(header.len() < 2_000, "{}", header.len());
+    }
+
+    #[test]
+    fn a_range_is_one_part_inside_the_length() {
+        let part = |value: &str, length: u64| part_of(&get(&[("range", value)]).headers, length);
+
+        assert_eq!(part("bytes=0-0", 10), Part::Of(0..1));
+        assert_eq!(part("bytes=2-5", 10), Part::Of(2..6));
+        assert_eq!(part("Bytes=4-", 10), Part::Of(4..10));
+        assert_eq!(part("bytes=8-99", 10), Part::Of(8..10));
+        assert_eq!(part("bytes=8-18446744073709551615", 10), Part::Of(8..10));
+        assert_eq!(part("bytes=-3", 10), Part::Of(7..10));
+        assert_eq!(part("bytes=-99", 10), Part::Of(0..10));
+        for outside in ["bytes=10-", "bytes=10-12", "bytes=-0"] {
+            assert_eq!(part(outside, 10), Part::Outside, "{outside}");
+        }
+        for whole in [
+            "bytes=5-2",
+            "bytes=-",
+            "bytes=",
+            "bytes",
+            "bytes=a-b",
+            "bytes=+1-2",
+            "bytes=0-1,4-5",
+            "rows=0-1",
+            "bytes=99999999999999999999-",
+        ] {
+            assert_eq!(part(whole, 10), Part::Whole, "{whole}");
+        }
+        assert_eq!(part("bytes=0-", 0), Part::Whole);
+        assert_eq!(part_of(&HeaderMap::new(), 10), Part::Whole);
+        let twice = get(&[("range", "bytes=0-1"), ("range", "bytes=2-3")]);
+        assert_eq!(part_of(&twice.headers, 10), Part::Whole);
+    }
+
+    #[test]
+    fn if_range_names_the_version_strongly() {
+        let time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let date = httpdate::fmt_http_date(time);
+        let same = |value: &str| is_same_version(&get(&[("if-range", value)]).headers, Some("\"v1\""), Some(time));
+
+        assert!(same("\"v1\""));
+        assert!(same(&date));
+        assert!(!same("W/\"v1\""));
+        assert!(!same("\"v2\""));
+        assert!(!same(&httpdate::fmt_http_date(time + Duration::from_secs(1))));
+        assert!(is_same_version(&HeaderMap::new(), None, None));
     }
 
     #[test]

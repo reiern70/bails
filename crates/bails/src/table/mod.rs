@@ -148,7 +148,7 @@ use std::collections::HashSet;
 
 use crate::form::Button;
 use crate::hooks::{HookContext, KeptRow, Presence, RowHooks, RowPresence};
-use crate::path::key_search;
+use crate::path::{find_each, key_search};
 use crate::{
     Args, Child, Children, Component, ComponentPath, Constant, Container, Error, ErrorKind, EventContext, Keyed, Label,
     Lens, Link, Markup, RenderContext, Result, Template, TextsBuilder, template,
@@ -899,6 +899,20 @@ where
         let finds = key_search::<R::Key>(id);
         let index = rows.iter().position(|row| finds(&row.key()))?;
         Some(Child::owned(Box::new(self.row(&rows[index], index)), markup))
+    }
+
+    fn find_children<'b>(&'b self, markup: &'b Markup, state: &S, ids: &[&str]) -> Vec<Option<Child<'b, S>>> {
+        if let [id] = ids {
+            return vec![self.child(markup, state, id)];
+        }
+        let rows = (self.table.rows)(state).rows().iter().enumerate();
+        find_each(ids, rows, |(_, row)| row.key().to_string())
+            .into_iter()
+            .map(|found| {
+                let (index, row) = found?;
+                Some(Child::owned(Box::new(self.row(row, index)), markup))
+            })
+            .collect()
     }
 
     fn for_each_child(

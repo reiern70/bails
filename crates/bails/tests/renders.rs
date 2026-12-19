@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use bails::form::FeedbackPanel;
+use bails::form::{FeedbackPanel, SentTwice};
 use bails::push::Timer;
 use bails::{
     App, BoxFuture, Button, Component, ComponentExt, EventContext, Form, Label, Link, MemoryStore, Mode, Page,
@@ -138,6 +138,20 @@ impl Page for RendersPage {
                     tally.count += 10;
                 }),
             }),
+            refusing: Form::new(renders_view::Refusing {
+                save: Button::new(|tally: &mut Tally, cx| {
+                    ran(cx);
+                    tally.count += 10;
+                }),
+            })
+            .sent_twice(SentTwice::Refused),
+            running: Form::new(renders_view::Running {
+                save: Button::new(|tally: &mut Tally, cx| {
+                    ran(cx);
+                    tally.count += 10;
+                }),
+            })
+            .sent_twice(SentTwice::Runs),
         })
     }
 }
@@ -534,6 +548,17 @@ impl Browser {
         let (state, token) = (page.meta("bails-state"), page.meta("bails-token"));
         self.post(
             &page.action(),
+            &[("bails-state", &state), ("bails-token", &token), ("save", "")],
+            &[],
+        )
+        .await
+    }
+
+    /// Sends the form at `form` of `page` with its button, as a browser does without the client.
+    async fn submit_to(&self, page: &Answer, form: &str) -> Answer {
+        let (state, token) = (page.meta("bails-state"), page.meta("bails-token"));
+        self.post(
+            &format!("/renders?e={form}.submit"),
             &[("bails-state", &state), ("bails-token", &token), ("save", "")],
             &[],
         )
@@ -944,6 +969,113 @@ async fn an_event_sent_again_while_the_first_takes_too_long_goes_to_a_copy_with_
         assert_eq!(browser.count(from_copy.location()).await, 1, "{kind:?}");
         assert_eq!(runs.count(), 2, "{kind:?}");
     }
+}
+
+// A form's submit sent twice (#1043).
+
+const ALREADY_SENT: &str = "This form was already sent. Check it before you send it again.";
+
+#[tokio::test]
+async fn a_form_that_refuses_a_submit_sent_twice_runs_once_and_says_so() {
+    for kind in KINDS {
+        let (browser, runs, _) = app(kind, WAIT);
+        let page = browser.get("/renders").await;
+
+        let first = browser.submit_to(&page, "refusing").await;
+        let second = browser.submit_to(&page, "refusing").await;
+        let third = browser.submit_to(&page, "refusing").await;
+
+        let made = browser.get(first.location()).await;
+        assert_eq!(made.count(), 10, "{kind:?}");
+        assert!(!made.body.contains(ALREADY_SENT), "{kind:?}: {}", made.body);
+        for answer in [&second, &third] {
+            assert_eq!(answer.status, StatusCode::SEE_OTHER, "{kind:?}: {}", answer.body);
+            let refused = browser.get(answer.location()).await;
+            assert_eq!(refused.count(), 10, "{kind:?}");
+            assert_eq!(
+                refused.body.matches(ALREADY_SENT).count(),
+                1,
+                "{kind:?}: {}",
+                refused.body
+            );
+        }
+        assert_eq!(runs.count(), 1, "{kind:?}");
+
+        // From the page that says so, the form goes again.
+        let page = browser.get(third.location()).await;
+        let again = browser.submit_to(&page, "refusing").await;
+        let again = browser.get(again.location()).await;
+        assert_eq!(again.count(), 20, "{kind:?}");
+        assert!(!again.body.contains(ALREADY_SENT), "{kind:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_form_refuses_the_submit_its_page_says_is_sent_twice_and_one_that_does_not_ignores_it() {
+    let (browser, runs, _) = app(Kind::Spending, WAIT);
+    let page = browser.get("/renders").await;
+    let (state, token) = (page.meta("bails-state"), page.meta("bails-token"));
+    let fields = [
+        ("bails-state", state.as_str()),
+        ("bails-token", &token),
+        ("save", ""),
+        (bails::ajax::SENT_TWICE_FIELD, "1"),
+    ];
+
+    let refused = browser.post("/renders?e=refusing.submit", &fields, &[]).await;
+    let refused = browser.get(refused.location()).await;
+    assert!(refused.body.contains(ALREADY_SENT), "{}", refused.body);
+    assert_eq!(runs.count(), 0);
+
+    let page = browser.get("/renders").await;
+    let (state, token) = (page.meta("bails-state"), page.meta("bails-token"));
+    let fields = [
+        ("bails-state", state.as_str()),
+        ("bails-token", &token),
+        ("save", ""),
+        (bails::ajax::SENT_TWICE_FIELD, "1"),
+    ];
+    let taken = browser.post(&page.action(), &fields, &[]).await;
+    assert_eq!(browser.count(taken.location()).await, 10);
+    assert_eq!(runs.count(), 1);
+}
+
+#[tokio::test]
+async fn a_form_that_runs_each_submit_runs_one_sent_again_on_what_the_one_before_made() {
+    for kind in KINDS {
+        let (browser, runs, _) = app(kind, WAIT);
+        let page = browser.get("/renders").await;
+        let send = || browser.submit_to(&page, "running");
+
+        let (a, b, c) = tokio::join!(send(), send(), send());
+
+        let mut counts = Vec::new();
+        for answer in [&a, &b, &c] {
+            assert_eq!(answer.status, StatusCode::SEE_OTHER, "{kind:?}: {}", answer.body);
+            counts.push(browser.count(answer.location()).await);
+        }
+        counts.sort_unstable();
+        assert_eq!(counts, [10, 20, 30], "{kind:?}");
+        assert_eq!(runs.count(), 3, "{kind:?}");
+
+        // Another form's submit of that render is answered as the first.
+        let other = browser.submit(&page).await;
+        assert_eq!(browser.count(other.location()).await, 10, "{kind:?}");
+        assert_eq!(runs.count(), 3, "{kind:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_submit_sent_more_often_than_its_form_takes_runs_no_more() {
+    let (browser, runs, _) = app(Kind::Shared, WAIT);
+    let page = browser.get("/renders").await;
+
+    for _ in 0..20 {
+        let answer = browser.submit_to(&page, "running").await;
+        assert_eq!(answer.status, StatusCode::SEE_OTHER, "{}", answer.body);
+    }
+
+    assert_eq!(runs.count(), 17);
 }
 
 // Events that change nothing (#218).

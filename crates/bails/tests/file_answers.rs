@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use bails::{Answer, App, Resource, ResourceContext, Result};
 use bails_test::{StatusCode, Tester};
 use bytes::Bytes;
-use http::header::{CONTENT_LENGTH, CONTENT_TYPE};
+use http::header::{ACCEPT_RANGES, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, IF_NONE_MATCH, IF_RANGE, RANGE};
 use serde::{Deserialize, Serialize};
 
 /// The file of `name` in the temporary directory, apart for each run.
@@ -44,6 +44,17 @@ impl Resource for Report {
     }
 }
 
+/// Ten bytes in memory, of a version.
+struct Digits;
+
+impl Resource for Digits {
+    type Params = ();
+
+    async fn respond(_params: (), _cx: &ResourceContext<'_>) -> Result<Answer> {
+        Ok(Answer::text("0123456789").etag("v1"))
+    }
+}
+
 /// Rows sent as they are made.
 struct Rows;
 
@@ -64,6 +75,7 @@ fn tester() -> Tester {
         App::builder()
             .mount_resource::<Kept>("/kept/{name}")
             .mount_resource::<Report>("/reports/{name}")
+            .mount_resource::<Digits>("/digits")
             .mount_resource::<Rows>("/rows")
             .build(),
     )
@@ -102,4 +114,65 @@ async fn a_stream_goes_as_it_comes() {
     tester.assert_status(StatusCode::OK);
     assert_eq!(tester.html(), "row 1\nrow 2\nrow 3\n");
     assert!(tester.headers().get(CONTENT_LENGTH).is_none());
+}
+
+#[tokio::test]
+async fn a_range_gets_its_part_of_a_file() {
+    let file = path("video.txt");
+    std::fs::write(&file, "0123456789".repeat(20_000)).unwrap();
+    let mut tester = tester();
+    tester.get("/kept/video.txt").await;
+    assert_eq!(tester.headers()[ACCEPT_RANGES], "bytes");
+
+    tester.set_header(RANGE, "bytes=100003-100006");
+    tester.get("/kept/video.txt").await;
+    tester.assert_status(StatusCode::PARTIAL_CONTENT);
+    assert_eq!(tester.html(), "3456");
+    assert_eq!(tester.headers()[CONTENT_RANGE], "bytes 100003-100006/200000");
+    assert_eq!(tester.headers()[CONTENT_LENGTH], "4");
+
+    tester.set_header(RANGE, "bytes=5-");
+    tester.get("/kept/video.txt").await;
+    assert_eq!(tester.html().len(), 199_995);
+
+    tester.set_header(RANGE, "bytes=200000-");
+    tester.get("/kept/video.txt").await;
+    tester.assert_status(StatusCode::RANGE_NOT_SATISFIABLE);
+    assert_eq!(tester.headers()[CONTENT_RANGE], "bytes */200000");
+    assert_eq!(tester.html(), "");
+    std::fs::remove_file(file).unwrap();
+}
+
+#[tokio::test]
+async fn a_range_gets_its_part_of_the_version_it_names() {
+    let mut tester = tester();
+    tester.set_header(RANGE, "bytes=-3").set_header(IF_RANGE, "\"v1\"");
+    tester.get("/digits").await;
+    tester.assert_status(StatusCode::PARTIAL_CONTENT);
+    assert_eq!(tester.html(), "789");
+
+    tester.set_header(IF_RANGE, "\"v0\"");
+    tester.get("/digits").await;
+    tester.assert_status(StatusCode::OK);
+    assert_eq!(tester.html(), "0123456789");
+    assert!(tester.headers().get(CONTENT_RANGE).is_none());
+
+    tester.set_header(IF_NONE_MATCH, "\"v1\"");
+    tester.get("/digits").await;
+    tester.assert_status(StatusCode::NOT_MODIFIED);
+}
+
+#[tokio::test]
+async fn what_is_made_for_each_request_goes_whole() {
+    let mut tester = tester();
+    tester.set_header(RANGE, "bytes=0-3");
+    tester.get("/reports/whole.csv").await;
+    tester.assert_status(StatusCode::OK);
+    assert_eq!(tester.html(), "country,capital\nUruguay,Montevideo\n");
+    assert!(tester.headers().get(ACCEPT_RANGES).is_none());
+    assert!(!path("whole.csv").exists());
+
+    tester.get("/rows").await;
+    tester.assert_status(StatusCode::OK);
+    assert_eq!(tester.html(), "row 1\nrow 2\nrow 3\n");
 }

@@ -257,6 +257,14 @@ impl Look {
         self.looks().contains(&look)
     }
 
+    /// The look the parts of `aspect` take, one that is not made of others.
+    pub(crate) fn of(&self, aspect: Aspect) -> Look {
+        Look {
+            base: self.aspects[aspect as usize].unwrap_or(self.base),
+            aspects: [None; 4],
+        }
+    }
+
     /// The classes of the element in the look: `antilia-look-<name>` of each look it is made of.
     pub fn element_classes(&self) -> String {
         self.looks()
@@ -497,6 +505,10 @@ impl<S, C: Component<S>> Component<S> for Dressed<C> {
 
     fn child<'a>(&'a self, markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {
         self.inner.child(markup, state, id)
+    }
+
+    fn find_children<'a>(&'a self, markup: &'a Markup, state: &S, ids: &[&str]) -> Vec<Option<Child<'a, S>>> {
+        self.inner.find_children(markup, state, ids)
     }
 
     fn for_each_child(

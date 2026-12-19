@@ -1,5 +1,6 @@
 //! The table "refund": its record, how it reads and writes it, and its page.
 
+use antilia_widgets::FieldExt as _;
 use antilia_widgets::crud::{ColumnFilter, Columns, Crud, CrudState};
 use antilia_widgets::fields;
 use antilia_widgets::table::{Column, TableData};
@@ -157,7 +158,7 @@ impl DataPage for Page {
                 }),
                 form: Container::new(view::crud::Form {
                     payment_paid_at: antilia_widgets::ZonedDatePicker::new(lens!(Refund => payment_paid_at), |_: &Refund| crate::zone()).required(),
-                    payment_id: bails::TextField::new(lens!(Refund => payment_id)).required(),
+                    payment_id: bails::TextField::new(lens!(Refund => payment_id)).required().drawn_as_field(),
                 }),
             })
             .describe(|record: &Refund| record.id().map(|id| id.to_string()).unwrap_or_default()),

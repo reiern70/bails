@@ -37,7 +37,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use futures_util::future::try_join_all;
 
-use crate::{BoxFuture, Component, ComponentPath, Error, ErrorKind, Markup, Model, PageContext, Result};
+use crate::{BoxFuture, Child, Component, ComponentPath, Error, ErrorKind, Markup, Model, PageContext, Result};
 
 /// Loads a value for a request from a key the state `S` gives; never stored.
 pub trait Loader<S: ?Sized>: Clone + Send + Sync + 'static {
@@ -170,24 +170,50 @@ pub(crate) enum Focus<'p> {
     Lazy(&'p ComponentPath),
 }
 
-impl Focus<'_> {
-    fn targets(&self) -> &[ComponentPath] {
-        match self {
+/// Where a component is as to the components whose loaders run.
+struct Near<'p> {
+    /// Whether it is at or below one of them.
+    within: bool,
+    /// Those below it.
+    below: Vec<&'p ComponentPath>,
+}
+
+impl<'p> Near<'p> {
+    /// Where the page's root is.
+    fn root(focus: Focus<'p>) -> Self {
+        let targets = match focus {
             Focus::Page => &[],
             Focus::Paths(paths) => paths,
-            Focus::Lazy(path) => std::slice::from_ref(*path),
+            Focus::Lazy(path) => std::slice::from_ref(path),
+        };
+        Self {
+            within: matches!(focus, Focus::Page) || targets.iter().any(ComponentPath::is_root),
+            below: targets.iter().filter(|target| !target.is_root()).collect(),
         }
     }
 
-    /// Whether `path` is at or below a target, and whether it is on the way to one.
-    fn reaches(&self, path: &ComponentPath) -> (bool, bool) {
-        if let Focus::Page = self {
-            return (true, false);
+    /// The ids of the children, of the component at `depth` this is about, that are targets or on the way to some, in
+    /// the targets' order, and where each is.
+    fn children(&self, depth: usize) -> (Vec<&'p str>, HashMap<&'p str, Near<'p>>) {
+        let mut ids = Vec::new();
+        let mut children = HashMap::new();
+        for target in &self.below {
+            let mut segments = target.segments().skip(depth);
+            let Some(id) = segments.next() else { continue };
+            let child = children.entry(id).or_insert_with(|| {
+                ids.push(id);
+                Near {
+                    within: self.within,
+                    below: Vec::new(),
+                }
+            });
+            if segments.next().is_none() {
+                child.within = true;
+            } else {
+                child.below.push(*target);
+            }
         }
-        let targets = self.targets();
-        let within = targets.iter().any(|target| path.is_within(target));
-        let on_way = targets.iter().any(|target| target != path && target.is_within(path));
-        (within, on_way)
+        (ids, children)
     }
 }
 
@@ -201,7 +227,19 @@ pub(crate) async fn run<S>(root: &dyn Component<S>, state: &S, cx: &PageContext<
         lazily: false,
         stopped: false,
     };
-    walk(root, Markup::empty(), state, &ComponentPath::root(), focus, &mut loads)?;
+    let lazy = match focus {
+        Focus::Lazy(path) => Some(path),
+        Focus::Page | Focus::Paths(_) => None,
+    };
+    let near = Near::root(focus);
+    walk(
+        root,
+        Markup::empty(),
+        state,
+        &ComponentPath::root(),
+        (&near, lazy),
+        &mut loads,
+    )?;
     let Loads { pending, .. } = loads;
     let mut values = Erased::new();
     for done in try_join_all(pending).await? {
@@ -213,79 +251,54 @@ pub(crate) async fn run<S>(root: &dyn Component<S>, state: &S, cx: &PageContext<
     Ok(())
 }
 
+/// Asks `component`, at `path`, and those inside it for their loaders: `near` says where it is as to the components
+/// whose loaders run, and `lazy` is the lazy panel that renders lazily now.
 fn walk<S>(
     component: &dyn Component<S>,
     markup: &Markup,
     state: &S,
     path: &ComponentPath,
-    focus: Focus<'_>,
+    (near, lazy): (&Near<'_>, Option<&ComponentPath>),
     loads: &mut Loads<'_>,
 ) -> Result<()> {
-    let (within, on_way) = focus.reaches(path);
-    if !(within || on_way) || !crate::configure::visible(component, path.as_str(), state) {
+    let on_way = !near.below.is_empty();
+    if !(near.within || on_way) || !crate::configure::visible(component, path.as_str(), state) {
         return Ok(());
     }
-    if within {
-        loads.lazily = matches!(focus, Focus::Lazy(lazy) if lazy == path);
+    if near.within {
+        loads.lazily = lazy == Some(path);
         loads.stopped = false;
         component.loaders(state, loads);
         if loads.stopped && !on_way {
             return Ok(());
         }
     }
-    if !within && reach(component, markup, state, path, focus, loads)? {
-        return Ok(());
-    }
-    crate::configure::asking(markup, path.as_str(), || {
-        component.for_each_child(markup, state, &mut |id, child| {
-            if !crate::component::shown(component, path.as_str(), markup, child.markup(), state) {
-                return Ok(());
-            }
-            let path = path
-                .child(id)
-                .map_err(|error| Error::new(ErrorKind::Internal, format!("below `{path}`: {error}")))?;
-            walk(child.component(), child.markup(), state, &path, focus, loads)
-        })
-    })
-}
-
-/// Walks from `component`, on the way to the targets of `focus`, down to each with [`Component::child`], which builds
-/// only the components on the way (#851): a list builds the target's row, not all its rows. Whether it could; when
-/// `component` answers no child for an id, its children are walked one by one, as before.
-fn reach<S>(
-    component: &dyn Component<S>,
-    markup: &Markup,
-    state: &S,
-    path: &ComponentPath,
-    focus: Focus<'_>,
-    loads: &mut Loads<'_>,
-) -> Result<bool> {
-    let mut ids: Vec<&str> = Vec::new();
-    for target in focus.targets() {
-        if let Some(id) = target.segments().nth(path.depth())
-            && target.is_within(path)
-            && !ids.contains(&id)
-        {
-            ids.push(id);
-        }
-    }
-    let mut children = Vec::with_capacity(ids.len());
-    for id in ids {
-        match crate::configure::asking(markup, path.as_str(), || component.child(markup, state, id)) {
-            Some(child) => children.push((id, child)),
-            None => return Ok(false),
-        }
-    }
-    for (id, child) in children {
+    let (ids, children) = near.children(path.depth());
+    let elsewhere = Near {
+        within: near.within,
+        below: Vec::new(),
+    };
+    let mut visit = |id: &str, child: &Child<'_, S>| {
         if !crate::component::shown(component, path.as_str(), markup, child.markup(), state) {
-            continue;
+            return Ok(());
         }
         let path = path
             .child(id)
             .map_err(|error| Error::new(ErrorKind::Internal, format!("below `{path}`: {error}")))?;
-        walk(child.component(), child.markup(), state, &path, focus, loads)?;
+        let near = children.get(id).unwrap_or(&elsewhere);
+        walk(child.component(), child.markup(), state, &path, (near, lazy), loads)
+    };
+    if !near.within {
+        // On the way to the targets, it builds only the children on the way (#851), all at once (#1012): a list builds
+        // the targets' rows, not all its rows. When it answers no child for an id, its children are walked one by one.
+        let found = crate::configure::asking(markup, path.as_str(), || component.find_children(markup, state, &ids));
+        if let Some(found) = found.into_iter().collect::<Option<Vec<_>>>() {
+            return ids.iter().zip(&found).try_for_each(|(id, child)| visit(id, child));
+        }
     }
-    Ok(true)
+    crate::configure::asking(markup, path.as_str(), || {
+        component.for_each_child(markup, state, &mut |id, child| visit(id, &child))
+    })
 }
 
 #[cfg(test)]
@@ -294,17 +307,20 @@ mod tests {
 
     #[test]
     fn a_path_is_within_its_target_or_on_the_way_to_it() {
-        let target = ComponentPath::parse("form:name").unwrap();
-        let targets = [target.clone()];
-        let focus = Focus::Paths(&targets);
-        assert_eq!(focus.reaches(&ComponentPath::root()), (false, true));
-        assert_eq!(focus.reaches(&ComponentPath::parse("form").unwrap()), (false, true));
-        assert_eq!(focus.reaches(&target), (true, false));
-        assert_eq!(
-            focus.reaches(&ComponentPath::parse("form:name:x").unwrap()),
-            (true, false)
-        );
-        assert_eq!(focus.reaches(&ComponentPath::parse("other").unwrap()), (false, false));
-        assert_eq!(Focus::Page.reaches(&target), (true, false));
+        let targets = ["form:name", "list", "form:note"].map(|path| ComponentPath::parse(path).unwrap());
+
+        let root = Near::root(Focus::Paths(&targets));
+        assert!(!root.within);
+        let (ids, children) = root.children(0);
+        assert_eq!(ids, ["form", "list"]);
+        assert!(children["list"].within && children["list"].below.is_empty());
+        let form = &children["form"];
+        assert!(!form.within);
+        assert_eq!(form.below, [&targets[0], &targets[2]]);
+        let (ids, children) = form.children(1);
+        assert_eq!(ids, ["name", "note"]);
+        assert!(children.values().all(|child| child.within && child.below.is_empty()));
+
+        assert!(Near::root(Focus::Page).within);
     }
 }

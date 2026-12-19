@@ -621,7 +621,8 @@ impl<S> Notifications<S> {
     }
 
     /// The same, showing every feedback message of the page (#9) as a notification, titled by its level, in place of
-    /// a [`FeedbackPanel`](bails::FeedbackPanel).
+    /// a [`FeedbackPanel`](bails::FeedbackPanel). Those a visible panel of the page shows in the same answer, such as
+    /// one of a form in a dialog, are left out (#1211).
     pub fn feedback(mut self) -> Self {
         self.feedback = Some(Feedback::All);
         self
@@ -636,8 +637,8 @@ impl<S> Notifications<S> {
     }
 
     /// The same, leaving out the feedback messages of the component at `path`, from the component's parent, and of
-    /// the components in it, which a [`FeedbackPanel`](bails::FeedbackPanel) there shows, as one of a form in a
-    /// dialog does (#463); each call leaves out one more.
+    /// the components in it, also when no [`FeedbackPanel`](bails::FeedbackPanel) shows them (#463); each call leaves
+    /// out one more.
     pub fn feedback_without(mut self, path: impl Into<String>) -> Self {
         self.without.push(path.into());
         self
@@ -722,7 +723,7 @@ impl<S> Notifications<S> {
             shown.retain(|message| !message.path().is_within(&target));
         }
         shown.retain(|message| self.taken.takes(message));
-        Ok(shown)
+        cx.messages_no_panel_shows(shown)
     }
 
     fn target(cx: &RenderContext<'_>, markup: &Markup, relative: &str, what: &str) -> Result<ComponentPath> {

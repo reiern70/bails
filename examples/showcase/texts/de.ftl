@@ -19,7 +19,7 @@ look-bootstrap-color-antilia-size-antilia = Bootstrap + Antilia
 look-daisyui = daisyUI
 
 # Was wo läuft.
-support-lead = Jede Komponente von antilia-widgets in Bails, jede in jedem Farbschema und Aussehen; die noch kommenden verlinken das Issue, das sie bringt. Komponenten laufen normalerweise mit JavaScript und aktualisieren sich an Ort und Stelle; die Fallback-Spalte sagt, ob einfache Links und Formulare mit vollständigem Neuladen der Seite noch funktionieren, wenn JavaScript aus ist oder fehlschlägt.
+support-lead = Jede Komponente von antilia-widgets in Bails, jede in jedem Farbschema und Aussehen. Komponenten laufen normalerweise mit JavaScript und aktualisieren sich an Ort und Stelle; die Fallback-Spalte sagt, ob einfache Links und Formulare mit vollständigem Neuladen der Seite noch funktionieren, wenn JavaScript aus ist oder fehlschlägt.
 support-component = Komponente
 support-category = Kategorie
 support-without-javascript = Fallback ohne JavaScript
@@ -108,8 +108,6 @@ demo-code-editor = Code-Editor
 demo-code-editor-description = Code in Java, JavaScript, TypeScript, JSON, Markdown oder einer eigenen Grammatik, in den Farben des Farbschemas hervorgehoben: Der Server hält Text, Cursor, Auswahl und Größe. Markdown erscheint neben seiner Live-Vorschau.
 demo-rich-text-editor = Rich-Text-Editor
 demo-rich-text-editor-description = Text mit Überschriften, Listen, Links, Tabellen, Bildern und Ausrichtung, aus einer eigenen Werkzeugleiste, in den Farben des Farbschemas. Der Server bereinigt das HTML, bevor er es behält, mit Cursor, Auswahl und Größe; oder der Editor behält Markdown.
-demo-ckeditor = CKEditor 5
-demo-ckeditor-description = CKEditor 5, ein vollständiger Editor mit eigener Werkzeugleiste, Sprechblasen und Dialogen, in den Farben des Farbschemas, mit dem Vertrag des Rich-Text-Editors. Die Anwendung bringt CKEditor und seine Lizenz; der Server bereinigt das HTML, bevor er es behält.
 demo-wizard = Wizard
 demo-wizard-description = Schritte, die sich erst unterwegs ergeben und von den Antworten abzweigen: ein Bestimmungsschlüssel für Stechmücken und eine per Ajax hochgeladene Bildkarte, dann beschrieben oder mit einem Text darüber; Schaltflächen oben oder unten, die Spur der besuchten Schritte um den Titel.
 demo-double-submit = Doppeltes Absenden
@@ -176,9 +174,9 @@ demo-modal-dialog-explanation-8 = Unter dem Team legt Optionen eines Dialogs fes
 demo-double-submit-explanation-1 = Ein Formular, das Rechnungen ausstellt, wobei der Server für jede eine Sekunde braucht. Was der Benutzer auch tut, während er arbeitet, ein gerendertes Formular stellt eine Rechnung aus: ein Doppelklick, zweimal Enter auf der Schaltfläche, ein zweiter Klick, während der erste wartet, ein Klick auf die Schaltfläche, gerade wenn der Betrag verlassen wird, dessen Änderung der Server prüft.
 demo-double-submit-explanation-2-title = Der Schleier:
 demo-double-submit-explanation-2 = Der Client bedeckt die Seite, solange eine Anfrage läuft, sodass ein zweiter Klick auf den Schleier fällt. Enter und Leertaste werden darunter ebenfalls zurückgehalten, ein Klick wird verschleiert, sobald der Client ihn einreiht, nicht erst, wenn er gesendet wird, und der Klick auf eine Schaltfläche, deren Drücken ein Feld seine Änderung senden ließ, wartet auf diese Änderung.
-demo-double-submit-explanation-3-title = Das verbrauchte Rendering:
-demo-double-submit-explanation-3 = Jedes Rendering einer Seite nimmt ein Ereignis. Ein zweites Absenden aus demselben Rendering, falls der Schleier versagt, ein Skript, das nicht geladen wurde, ein langsames Gerät, führt nichts aus. Schalten Sie den Schleier aus und doppelklicken Sie auf „Rechnung ausstellen“: Der zweite Klick erreicht den Server, der ihn wie den ersten beantwortet.
-demo-double-submit-explanation-4 = Ist der Schleier aus, stellt ein Doppelklick trotzdem eine Rechnung aus: Jede Seite von Bails verbraucht ihre Renderings, daher gibt es dafür keinen Schalter.
+demo-double-submit-explanation-3-title = Das Absenden des Formulars:
+demo-double-submit-explanation-3 = Das Formular lehnt ein zweites Absenden aus demselben Rendering ab, falls der Schleier versagt: ein Skript, das nicht geladen wurde, ein langsames Gerät. Schalten Sie den Schleier aus und doppelklicken Sie auf „Rechnung ausstellen“: Der zweite Klick erreicht den Server, der ihn mit einer Meldung ablehnt.
+demo-double-submit-explanation-4 = Sind beide aus, stellt ein Doppelklick zwei Rechnungen aus.
 demo-scrollbar-explanation-1 = Scrollbar von antilia-widgets gibt jeder rollenden Komponente Bildlaufleisten, die in jedem Browser gleich aussehen: die eigenen des Browsers werden ausgeblendet und schmale Leisten in den Farben des Farbschemas über ihre Ränder gezeichnet. Sie rollt weiter wie gewohnt mit Mausrad, Tasten, Touch und Hilfstechnologien; der Schieber lässt sich ziehen, und ein Klick auf die Leiste blättert in seine Richtung. Auch die Listen der Auswahllisten, der Autovervollständigungen und der Paletten, die Inhalte der Dialoge sowie die Datentabellen und Baumtabellen mit einer Höhe rollen in ihnen.
 demo-scrollbar-explanation-2 = Das erste Feld behält die Leiste des Browsers zum Vergleich. Scrollbar zeichnet die Leisten in den Richtungen, in denen das CSS der Komponente sie rollen lässt, oder in den angegebenen: das dritte Feld verlangt nur die waagrechte. Die Leisten folgen dem Inhalt: Der Knopf + zeichnet das letzte Feld per Ajax neu, seine Leiste übernimmt die neue Größe, und der Server rollt das Feld sanft zur ersten der neuen Zeilen; die anderen Knöpfe rollen es an den Anfang, ans Ende, auf eine Position und zu einer Zeile. Wechseln Sie das Farbschema in der oberen Leiste, und die Leisten folgen ihm.
 scrollbar-line = Zeile { $number }
@@ -539,8 +537,9 @@ dialog-ok = OK
 dialog-close = Schließen
 
 # Die Demo des doppelten Absendens.
-double-hint = Eine Rechnung auszustellen kostet den Server eine Sekunde, einen Betrag zu prüfen etwas weniger. Doppelklicken Sie auf „Rechnung ausstellen“, drücken Sie zweimal Enter darauf oder ändern Sie den Betrag und klicken Sie sofort auf die Schaltfläche: jedes Mal wird eine einzige Rechnung ausgestellt. Der Schalter zeigt die Seite neu ohne ihren Schleier.
+double-hint = Eine Rechnung auszustellen kostet den Server eine Sekunde, einen Betrag zu prüfen etwas weniger. Doppelklicken Sie auf „Rechnung ausstellen“, drücken Sie zweimal Enter darauf oder ändern Sie den Betrag und klicken Sie sofort auf die Schaltfläche: jedes Mal wird eine einzige Rechnung ausgestellt. Die Schalter zeigen die Seite neu ohne das, was sie schützt.
 double-veil = Seite während einer Anfrage verschleiern
+double-version = Ein zweimal gesendetes Formular ablehnen (Form::sent_twice)
 double-customer = Kunde
 double-customer-sample = Acme GmbH
 double-amount = Betrag

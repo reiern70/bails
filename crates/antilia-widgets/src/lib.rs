@@ -265,6 +265,7 @@ pub mod date_picker;
 pub mod desktop;
 pub mod dialog;
 pub mod dropdown;
+mod field;
 pub mod floating_panel;
 #[cfg(feature = "font-awesome")]
 #[rustfmt::skip]
@@ -327,6 +328,7 @@ pub use date_picker::{DatePicker, DatePickerOptions};
 pub use desktop::{Desktop, DesktopState, DesktopWindow, TaskbarSide};
 pub use dialog::{ConfirmDiscard, Dialog, DialogClose, DialogSize, DialogState};
 pub use dropdown::{ChoiceGroups, Dropdown, DropdownOptions, MultiDropdown, NoGroups, TextGroups};
+pub use field::{DrawnAsField, FieldExt};
 pub use floating_panel::{FloatingPanel, Placement};
 pub use icon::Icon;
 pub use infinite_list::InfiniteList;
@@ -548,6 +550,7 @@ pub fn assets() -> &'static [&'static Asset] {
             .copied()
             .chain([
                 &crud::CRUD_CSS,
+                &field::FIELD_CSS,
                 &floating_panel::FRAME_CSS,
                 &lazy_panel::LAZY_PANEL_CSS,
                 &look::BUTTONS_CSS,

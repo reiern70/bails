@@ -35,6 +35,7 @@ antilia-table-columns = Spalten
 antilia-table-apply = Anwenden
 antilia-table-export-csv = Als CSV exportieren
 antilia-table-export-xlsx = Nach Excel exportieren
+antilia-table-export-most = { $label } (nur die ersten { $count } Zeilen)
 antilia-table-move-column = Spalte verschieben: ziehen oder mit den Pfeiltasten
 antilia-table-resize-column = Spaltenbreite ändern
 
@@ -422,6 +423,7 @@ antilia-desktop-new-window = Ein Fenster öffnen
 antilia-desktop-panes = Arbeitsflächen
 antilia-desktop-default-pane = Haupt
 antilia-desktop-new-pane = Neue Arbeitsfläche
+antilia-desktop-new-pane-name = Arbeitsfläche { $number }
 antilia-desktop-rename-pane = Arbeitsfläche umbenennen
 antilia-desktop-rename-pane-title = { $pane } umbenennen
 antilia-desktop-remove-pane = Arbeitsfläche entfernen

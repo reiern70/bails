@@ -26,7 +26,7 @@ use crate::format::{Date, DateTime, Number};
 use crate::hooks::{HookContext, Presence, Stage};
 use crate::html::escape_owned;
 use crate::load::{Loader, Loads};
-use crate::path::key_search;
+use crate::path::{find_each, key_search};
 use crate::push::{DATA_FIELD, PUSH_ATTRIBUTE, PUSH_EVENT, TOPIC_FIELD, Topic};
 use crate::{
     Announcement, Answer, Args, BoxFuture, Child, Children, Component, ComponentPath, Constant, DataPage,
@@ -605,6 +605,16 @@ where
         Some(Child::owned(Box::new(Container::new((self.row)(key))), markup))
     }
 
+    fn find_children<'a>(&'a self, markup: &'a Markup, state: &S, ids: &[&str]) -> Vec<Option<Child<'a, S>>> {
+        if let [id] = ids {
+            return vec![self.child(markup, state, id)];
+        }
+        find_each(ids, self.keys.get(state), K::to_string)
+            .into_iter()
+            .map(|key| Some(Child::owned(Box::new(Container::new((self.row)(key?))), markup)))
+            .collect()
+    }
+
     fn for_each_child(
         &self,
         markup: &Markup,
@@ -721,6 +731,13 @@ impl<S> Component<S> for RepeatingView<S> {
             .map(|(_, component)| Child::borrowed(component.as_ref(), markup))
     }
 
+    fn find_children<'a>(&'a self, markup: &'a Markup, _state: &S, ids: &[&str]) -> Vec<Option<Child<'a, S>>> {
+        find_each(ids, &self.children, |(key, _)| key.clone())
+            .into_iter()
+            .map(|child| child.map(|(_, component)| Child::borrowed(component.as_ref(), markup)))
+            .collect()
+    }
+
     fn for_each_child(
         &self,
         markup: &Markup,
@@ -736,7 +753,8 @@ impl<S> Component<S> for RepeatingView<S> {
 }
 
 /// A value an attribute behavior can set: text, a [`Text`] in the page's language (#243), a [`Number`], a [`Date`] or a
-/// [`DateTime`] in the page's locale (#244), or `None` for no attribute.
+/// [`DateTime`] in the page's locale (#244), the URL of a page, a resource or an asset ([`UrlOf`](crate::UrlOf),
+/// [`SrcSet`](crate::SrcSet), #1125), or `None` for no attribute.
 pub trait AttributeValue {
     /// Whether the value is a [`Text`] of the bundles, which goes only into an attribute people read or hear (#243).
     const TEXT: bool = false;
@@ -2266,6 +2284,18 @@ impl<S: Send, C: Component<S>, const PRESENCE: bool> Component<S> for Decorated<
         let _chosen = crate::markup::speaking(&language);
         let child = self.inner.child(markup, state, id)?;
         Some(crate::page::Held::speaking(child, language))
+    }
+
+    fn find_children<'a>(&'a self, markup: &'a Markup, state: &S, ids: &[&str]) -> Vec<Option<Child<'a, S>>> {
+        let Some(language) = self.spoken(state) else {
+            return self.inner.find_children(markup, state, ids);
+        };
+        let _chosen = crate::markup::speaking(&language);
+        self.inner
+            .find_children(markup, state, ids)
+            .into_iter()
+            .map(|child| Some(crate::page::Held::speaking(child?, language.clone())))
+            .collect()
     }
 
     fn for_each_child(

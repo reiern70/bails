@@ -284,7 +284,7 @@ async fn an_ajax_update_of_a_component_deep_in_the_page_reads_what_the_whole_pag
 }
 
 #[tokio::test]
-async fn each_update_of_an_answer_asks_the_components_on_its_own_way_down() {
+async fn the_updates_of_an_answer_ask_each_component_on_their_ways_down_once() {
     let (mut tester, run) = board().await;
     asked(run);
 
@@ -293,7 +293,7 @@ async fn each_update_of_an_answer_asks_the_components_on_its_own_way_down() {
     tester
         .assert_text("outer:inner:innermost:deepest", "um dark 3")
         .assert_text("outer:sibling:cousin", "in dark 2");
-    assert_eq!(asked(run), ["outer", "inner", "innermost", "outer", "sibling"]);
+    assert_eq!(asked(run), ["outer", "inner", "innermost", "sibling"]);
 }
 
 #[tokio::test]

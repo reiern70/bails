@@ -5,8 +5,8 @@ use std::future::ready;
 
 use super::fields::{expect_element, render_select};
 use super::{
-    CheckBoxMultipleChoice, ChoiceRenderer, DisabledValues, DisabledWhen, DisplayChoices, DropDownChoice, Field,
-    FormPart, NeverDisabled, ValidationError,
+    CheckBoxMultipleChoice, Checked, Checks, ChoiceRenderer, DisabledValues, DisabledWhen, DisplayChoices,
+    DropDownChoice, Field, FormPart, NeverDisabled, Unchecked, ValidationError,
 };
 use crate::{Binding, BoxFuture, Component, Markup, Model, PageContext, Place, RenderContext, Result};
 
@@ -35,8 +35,8 @@ const ROWS: usize = 8;
 /// # fn of<C: bails::Component<Order>>(_: C) {}
 /// # of(size);
 /// ```
-pub struct ListChoice<L, M, R = DisplayChoices, D = NeverDisabled, K = Place> {
-    choice: DropDownChoice<L, M, R, D, K>,
+pub struct ListChoice<L, M, R = DisplayChoices, D = NeverDisabled, K = Place, W = Unchecked> {
+    choice: DropDownChoice<L, M, R, D, K, W>,
     rows: Option<usize>,
 }
 
@@ -50,9 +50,9 @@ impl<L, M, K> ListChoice<L, M, DisplayChoices, NeverDisabled, K> {
     }
 }
 
-impl<L, M, R, D, K> ListChoice<L, M, R, D, K> {
+impl<L, M, R, D, K, W> ListChoice<L, M, R, D, K, W> {
     /// The same list, its choices shown by `renderer`.
-    pub fn renderer<R2>(self, renderer: R2) -> ListChoice<L, M, R2, D, K> {
+    pub fn renderer<R2>(self, renderer: R2) -> ListChoice<L, M, R2, D, K, W> {
         ListChoice {
             choice: self.choice.renderer(renderer),
             rows: self.rows,
@@ -60,7 +60,7 @@ impl<L, M, R, D, K> ListChoice<L, M, R, D, K> {
     }
 
     /// The same list, the choices `disabled` says, from the state, disabled (#335): see [`DisabledWhen`].
-    pub fn disabled_when<D2>(self, disabled: D2) -> ListChoice<L, M, R, D2, K> {
+    pub fn disabled_when<D2>(self, disabled: D2) -> ListChoice<L, M, R, D2, K, W> {
         ListChoice {
             choice: self.choice.disabled_when(disabled),
             rows: self.rows,
@@ -78,14 +78,25 @@ impl<L, M, R, D, K> ListChoice<L, M, R, D, K> {
         self.choice = self.choice.required();
         self
     }
+
+    /// The same list box, which also checks the choice with `validator` (#1148), after those it has. The first that fails
+    /// gives the field's error. An empty choice is not checked: whether it may be is what
+    /// [`required`](Self::required) says.
+    pub fn validator<V>(self, validator: V) -> ListChoice<L, M, R, D, K, Checked<W, V>> {
+        ListChoice {
+            choice: self.choice.validator(validator),
+            rows: self.rows,
+        }
+    }
 }
 
-impl<S, L, M, R, D, T, K> Component<S> for ListChoice<L, M, R, D, K>
+impl<S, L, M, R, D, T, K, W> Component<S> for ListChoice<L, M, R, D, K, W>
 where
     L: Binding<S, K, Value = T>,
     M: Model<S, Value = Vec<T>>,
     R: ChoiceRenderer<T>,
     D: DisabledWhen<S, T>,
+    W: Checks<T>,
 {
     fn deaf() -> bool {
         true
@@ -111,20 +122,21 @@ where
     }
 }
 
-impl<S, L, M, R, D, T, K> Field<S> for ListChoice<L, M, R, D, K>
+impl<S, L, M, R, D, T, K, W> Field<S> for ListChoice<L, M, R, D, K, W>
 where
     L: Binding<S, K, Value = T>,
     M: Model<S, Value = Vec<T>>,
     R: ChoiceRenderer<T>,
     D: DisabledWhen<S, T>,
+    W: Checks<T>,
 {
     fn update<'a>(
         &'a self,
         input: &'a [String],
         state: &'a mut S,
-        _cx: &'a PageContext<'_>,
+        cx: &'a PageContext<'_>,
     ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
-        Box::pin(ready(self.choice.choose(input, state)))
+        Box::pin(ready(self.choice.choose(input, state, cx)))
     }
 }
 
@@ -153,8 +165,8 @@ where
 /// # fn of<C: bails::Component<Order>>(_: C) {}
 /// # of(toppings);
 /// ```
-pub struct ListMultipleChoice<L, M, R = DisplayChoices, D = NeverDisabled, K = Place> {
-    choice: CheckBoxMultipleChoice<L, M, R, D, K>,
+pub struct ListMultipleChoice<L, M, R = DisplayChoices, D = NeverDisabled, K = Place, W = Unchecked> {
+    choice: CheckBoxMultipleChoice<L, M, R, D, K, W>,
     rows: Option<usize>,
 }
 
@@ -168,9 +180,9 @@ impl<L, M, K> ListMultipleChoice<L, M, DisplayChoices, NeverDisabled, K> {
     }
 }
 
-impl<L, M, R, D, K> ListMultipleChoice<L, M, R, D, K> {
+impl<L, M, R, D, K, W> ListMultipleChoice<L, M, R, D, K, W> {
     /// The same list, its choices shown by `renderer`.
-    pub fn renderer<R2>(self, renderer: R2) -> ListMultipleChoice<L, M, R2, D, K> {
+    pub fn renderer<R2>(self, renderer: R2) -> ListMultipleChoice<L, M, R2, D, K, W> {
         ListMultipleChoice {
             choice: self.choice.renderer(renderer),
             rows: self.rows,
@@ -178,7 +190,7 @@ impl<L, M, R, D, K> ListMultipleChoice<L, M, R, D, K> {
     }
 
     /// The same list, the choices `disabled` says, from the state, disabled (#335): see [`DisabledWhen`].
-    pub fn disabled_when<D2>(self, disabled: D2) -> ListMultipleChoice<L, M, R, D2, K> {
+    pub fn disabled_when<D2>(self, disabled: D2) -> ListMultipleChoice<L, M, R, D2, K, W> {
         ListMultipleChoice {
             choice: self.choice.disabled_when(disabled),
             rows: self.rows,
@@ -196,9 +208,19 @@ impl<L, M, R, D, K> ListMultipleChoice<L, M, R, D, K> {
         self.choice = self.choice.required();
         self
     }
+
+    /// The same list, which also checks the choices with `validator` (#1148), after those it has. The first that fails
+    /// gives the field's error. No choice at all is not checked: whether it may be is
+    /// what [`required`](Self::required) says; [`Count`](super::Count) checks how many there are.
+    pub fn validator<V>(self, validator: V) -> ListMultipleChoice<L, M, R, D, K, Checked<W, V>> {
+        ListMultipleChoice {
+            choice: self.choice.validator(validator),
+            rows: self.rows,
+        }
+    }
 }
 
-impl<S, L, M, R, D, T, C, K> Component<S> for ListMultipleChoice<L, M, R, D, K>
+impl<S, L, M, R, D, T, C, K, W> Component<S> for ListMultipleChoice<L, M, R, D, K, W>
 where
     L: Binding<S, K, Value = C>,
     M: Model<S, Value = Vec<T>>,
@@ -206,6 +228,7 @@ where
     D: DisabledWhen<S, T>,
     C: FromIterator<T>,
     for<'c> &'c C: IntoIterator<Item = &'c T>,
+    W: Checks<C>,
 {
     fn deaf() -> bool {
         true
@@ -240,7 +263,7 @@ where
     }
 }
 
-impl<S, L, M, R, D, T, C, K> Field<S> for ListMultipleChoice<L, M, R, D, K>
+impl<S, L, M, R, D, T, C, K, W> Field<S> for ListMultipleChoice<L, M, R, D, K, W>
 where
     L: Binding<S, K, Value = C>,
     M: Model<S, Value = Vec<T>>,
@@ -248,13 +271,14 @@ where
     D: DisabledWhen<S, T>,
     C: FromIterator<T>,
     for<'c> &'c C: IntoIterator<Item = &'c T>,
+    W: Checks<C>,
 {
     fn update<'a>(
         &'a self,
         input: &'a [String],
         state: &'a mut S,
-        _cx: &'a PageContext<'_>,
+        cx: &'a PageContext<'_>,
     ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
-        Box::pin(ready(self.choice.choose(input, state)))
+        Box::pin(ready(self.choice.choose(input, state, cx)))
     }
 }

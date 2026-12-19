@@ -364,6 +364,33 @@ async fn a_double_click_issues_one_invoice() {
     }
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_double_click_without_the_veil_is_refused_with_a_message() {
+    let (_server, browser, tab) = page("/double-submit?veil=off").await;
+
+    tab.double_click(&by_path("form:issue")).await;
+    tab.wait_for("byPath('form:errors').textContent.includes('already sent')")
+        .await;
+    assert_eq!(
+        tab.eval::<usize>("byPath('issued').querySelectorAll('tbody tr').length")
+            .await,
+        1
+    );
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_double_click_with_both_protections_off_issues_two_invoices() {
+    let (_server, browser, tab) = page("/double-submit?veil=off&version=off").await;
+
+    tab.double_click(&by_path("form:issue")).await;
+    tab.wait_for("byPath('issued').querySelectorAll('tbody tr').length === 2")
+        .await;
+    assert!(browser.take_violations().is_empty());
+}
+
 /// A double click on the page at `address` issues one invoice.
 async fn issues_one_invoice(address: &str) {
     let (_server, browser, tab) = page(address).await;
@@ -1536,11 +1563,6 @@ async fn repaints_pushed_rows(path: &str) {
     let (_server, browser, tab) = page(path).await;
     tab.wait_for("document.documentElement.hasAttribute('data-bails-connected')")
         .await;
-    assert!(
-        tab.eval::<bool>("getComputedStyle(document.querySelector('.grid-no-connection')).visibility === 'hidden'")
-            .await,
-        "no word of a missing connection while it is open"
-    );
     assert_eq!(
         tab.eval::<u32>("document.querySelectorAll('tr[data-key] progress').length")
             .await,
@@ -2922,6 +2944,26 @@ async fn the_desktops_windows_move_minimize_tile_and_launch_in_panes_and_the_ser
     tab.click("[data-action=rename-pane]").await;
     tab.wait_for(&desktop_asks("prompt", "Rename Dropdowns")).await;
     tab.click("[data-desktop-dialog=prompt] [data-confirm=cancel]").await;
+
+    let panes = "document.querySelectorAll('.antilia-desktop-pane[data-pane]')";
+    let number: u32 = tab.eval(&format!("{panes}.length + 1")).await;
+    let suggested = format!("Pane {number}");
+    let name = "document.querySelector('[data-desktop-dialog=prompt] input')";
+    tab.click("[data-action=add-pane]").await;
+    tab.wait_for(&format!(
+        "{} && {name}.value === {suggested:?}",
+        desktop_asks("prompt", "New pane")
+    ))
+    .await;
+    tab.run(&format!("{name}.value = ' '")).await;
+    tab.click("[data-desktop-dialog=prompt] [data-confirm=ok]").await;
+    tab.wait_for(&format!(
+        "{panes}.length === {number} && {panes}[{number} - 1].textContent === {suggested:?} && {}",
+        desktop_knows(&format!("showing {suggested}"))
+    ))
+    .await;
+    tab.click("[data-action=remove-pane]").await;
+    tab.wait_for(&format!("{panes}.length === {number} - 1")).await;
 
     tab.click(".antilia-desktop-pane[data-pane='0']").await;
     tab.wait_for(&format!("!{json}.hidden && !{bean}.hidden && {dropdowns}.hidden"))

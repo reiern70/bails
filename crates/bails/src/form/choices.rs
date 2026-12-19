@@ -6,8 +6,8 @@ use std::marker::PhantomData;
 
 use super::fields::{control_name, expect_element};
 use super::{
-    ChoiceRenderer, DisabledValues, DisabledWhen, DisplayChoices, Field, FormPart, INVALID_CLASS, NeverDisabled,
-    ValidationError,
+    Checked, Checks, ChoiceRenderer, DisabledValues, DisabledWhen, DisplayChoices, Field, FormPart, INVALID_CLASS,
+    NeverDisabled, Unchecked, ValidationError,
 };
 use crate::{Binding, BoxFuture, Component, HtmlWriter, Markup, Model, PageContext, Place, RenderContext, Result};
 
@@ -49,13 +49,14 @@ const GROUP_ELEMENTS: [&str; 3] = ["div", "fieldset", "span"];
 /// # fn of<C: bails::Component<Order>>(_: C) {}
 /// # of(size);
 /// ```
-pub struct RadioChoice<L, M, R = DisplayChoices, D = NeverDisabled, K = Place> {
+pub struct RadioChoice<L, M, R = DisplayChoices, D = NeverDisabled, K = Place, W = Unchecked> {
     lens: L,
     choices: M,
     renderer: R,
     disabled: D,
     required: bool,
     position: LabelPosition,
+    checks: W,
     _kind: PhantomData<fn() -> K>,
 }
 
@@ -69,14 +70,15 @@ impl<L, M, K> RadioChoice<L, M, DisplayChoices, NeverDisabled, K> {
             disabled: NeverDisabled,
             required: false,
             position: LabelPosition::default(),
+            checks: Unchecked,
             _kind: PhantomData,
         }
     }
 }
 
-impl<L, M, R, D, K> RadioChoice<L, M, R, D, K> {
+impl<L, M, R, D, K, W> RadioChoice<L, M, R, D, K, W> {
     /// The same radio buttons, their choices shown by `renderer`.
-    pub fn renderer<R2>(self, renderer: R2) -> RadioChoice<L, M, R2, D, K> {
+    pub fn renderer<R2>(self, renderer: R2) -> RadioChoice<L, M, R2, D, K, W> {
         RadioChoice {
             lens: self.lens,
             choices: self.choices,
@@ -84,12 +86,13 @@ impl<L, M, R, D, K> RadioChoice<L, M, R, D, K> {
             disabled: self.disabled,
             required: self.required,
             position: self.position,
+            checks: self.checks,
             _kind: PhantomData,
         }
     }
 
     /// The same radio buttons, the choices `disabled` says, from the state, disabled (#335): see [`DisabledWhen`].
-    pub fn disabled_when<D2>(self, disabled: D2) -> RadioChoice<L, M, R, D2, K> {
+    pub fn disabled_when<D2>(self, disabled: D2) -> RadioChoice<L, M, R, D2, K, W> {
         RadioChoice {
             lens: self.lens,
             choices: self.choices,
@@ -97,6 +100,7 @@ impl<L, M, R, D, K> RadioChoice<L, M, R, D, K> {
             disabled,
             required: self.required,
             position: self.position,
+            checks: self.checks,
             _kind: PhantomData,
         }
     }
@@ -112,14 +116,31 @@ impl<L, M, R, D, K> RadioChoice<L, M, R, D, K> {
         self.required = true;
         self
     }
+
+    /// The same radio buttons, which also check the choice with `validator` (#1148), after those they have. The first that fails
+    /// gives the field's error. An empty choice is not checked: whether it may be is what
+    /// [`required`](Self::required) says.
+    pub fn validator<V>(self, validator: V) -> RadioChoice<L, M, R, D, K, Checked<W, V>> {
+        RadioChoice {
+            lens: self.lens,
+            choices: self.choices,
+            renderer: self.renderer,
+            disabled: self.disabled,
+            required: self.required,
+            position: self.position,
+            checks: Checked(self.checks, validator),
+            _kind: PhantomData,
+        }
+    }
 }
 
-impl<S, L, M, R, D, T, K> Component<S> for RadioChoice<L, M, R, D, K>
+impl<S, L, M, R, D, T, K, W> Component<S> for RadioChoice<L, M, R, D, K, W>
 where
     L: Binding<S, K, Value = T>,
     M: Model<S, Value = Vec<T>>,
     R: ChoiceRenderer<T>,
     D: DisabledWhen<S, T>,
+    W: Checks<T>,
 {
     fn deaf() -> bool {
         true
@@ -156,31 +177,38 @@ where
     }
 }
 
-impl<S, L, M, R, D, T, K> Field<S> for RadioChoice<L, M, R, D, K>
+impl<S, L, M, R, D, T, K, W> Field<S> for RadioChoice<L, M, R, D, K, W>
 where
     L: Binding<S, K, Value = T>,
     M: Model<S, Value = Vec<T>>,
     R: ChoiceRenderer<T>,
     D: DisabledWhen<S, T>,
+    W: Checks<T>,
 {
     fn update<'a>(
         &'a self,
         input: &'a [String],
         state: &'a mut S,
-        _cx: &'a PageContext<'_>,
+        cx: &'a PageContext<'_>,
     ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
-        Box::pin(ready(self.choose(input, state)))
+        Box::pin(ready(self.choose(input, state, cx)))
     }
 }
 
-impl<L, M, R, D, K> RadioChoice<L, M, R, D, K> {
+impl<L, M, R, D, K, W> RadioChoice<L, M, R, D, K, W> {
     /// Writes the choice whose value is the first of `input` into `state`.
-    fn choose<S, T>(&self, input: &[String], state: &mut S) -> std::result::Result<(), ValidationError>
+    fn choose<S, T>(
+        &self,
+        input: &[String],
+        state: &mut S,
+        cx: &PageContext<'_>,
+    ) -> std::result::Result<(), ValidationError>
     where
         L: Binding<S, K, Value = T>,
         M: Model<S, Value = Vec<T>>,
         R: ChoiceRenderer<T>,
         D: DisabledWhen<S, T>,
+        W: Checks<T>,
     {
         let choices = self.choices.get(state);
         let disabled = DisabledValues::of(&choices, state, &self.renderer, &self.disabled);
@@ -192,6 +220,9 @@ impl<L, M, R, D, K> RadioChoice<L, M, R, D, K> {
             .into_iter()
             .find(|choice| self.renderer.value(choice) == sent)
             .ok_or_else(|| ValidationError::new("not-a-choice"))?;
+        if !sent.is_empty() {
+            self.checks.check(&choice, cx)?;
+        }
         self.lens.write(state, choice);
         Ok(())
     }
@@ -222,13 +253,14 @@ impl<L, M, R, D, K> RadioChoice<L, M, R, D, K> {
 /// # fn of<C: bails::Component<Order>>(_: C) {}
 /// # of(toppings);
 /// ```
-pub struct CheckBoxMultipleChoice<L, M, R = DisplayChoices, D = NeverDisabled, K = Place> {
+pub struct CheckBoxMultipleChoice<L, M, R = DisplayChoices, D = NeverDisabled, K = Place, W = Unchecked> {
     pub(super) lens: L,
     pub(super) choices: M,
     pub(super) renderer: R,
     pub(super) disabled: D,
     pub(super) required: bool,
     position: LabelPosition,
+    checks: W,
     _kind: PhantomData<fn() -> K>,
 }
 
@@ -242,14 +274,15 @@ impl<L, M, K> CheckBoxMultipleChoice<L, M, DisplayChoices, NeverDisabled, K> {
             disabled: NeverDisabled,
             required: false,
             position: LabelPosition::default(),
+            checks: Unchecked,
             _kind: PhantomData,
         }
     }
 }
 
-impl<L, M, R, D, K> CheckBoxMultipleChoice<L, M, R, D, K> {
+impl<L, M, R, D, K, W> CheckBoxMultipleChoice<L, M, R, D, K, W> {
     /// The same check boxes, their choices shown by `renderer`.
-    pub fn renderer<R2>(self, renderer: R2) -> CheckBoxMultipleChoice<L, M, R2, D, K> {
+    pub fn renderer<R2>(self, renderer: R2) -> CheckBoxMultipleChoice<L, M, R2, D, K, W> {
         CheckBoxMultipleChoice {
             lens: self.lens,
             choices: self.choices,
@@ -257,12 +290,13 @@ impl<L, M, R, D, K> CheckBoxMultipleChoice<L, M, R, D, K> {
             disabled: self.disabled,
             required: self.required,
             position: self.position,
+            checks: self.checks,
             _kind: PhantomData,
         }
     }
 
     /// The same check boxes, the choices `disabled` says, from the state, disabled (#335): see [`DisabledWhen`].
-    pub fn disabled_when<D2>(self, disabled: D2) -> CheckBoxMultipleChoice<L, M, R, D2, K> {
+    pub fn disabled_when<D2>(self, disabled: D2) -> CheckBoxMultipleChoice<L, M, R, D2, K, W> {
         CheckBoxMultipleChoice {
             lens: self.lens,
             choices: self.choices,
@@ -270,6 +304,7 @@ impl<L, M, R, D, K> CheckBoxMultipleChoice<L, M, R, D, K> {
             disabled,
             required: self.required,
             position: self.position,
+            checks: self.checks,
             _kind: PhantomData,
         }
     }
@@ -285,9 +320,25 @@ impl<L, M, R, D, K> CheckBoxMultipleChoice<L, M, R, D, K> {
         self.required = true;
         self
     }
+
+    /// The same check boxes, which also check the choices with `validator` (#1148), after those they have. The first that fails
+    /// gives the field's error. No choice at all is not checked: whether it may be is
+    /// what [`required`](Self::required) says; [`Count`](super::Count) checks how many there are.
+    pub fn validator<V>(self, validator: V) -> CheckBoxMultipleChoice<L, M, R, D, K, Checked<W, V>> {
+        CheckBoxMultipleChoice {
+            lens: self.lens,
+            choices: self.choices,
+            renderer: self.renderer,
+            disabled: self.disabled,
+            required: self.required,
+            position: self.position,
+            checks: Checked(self.checks, validator),
+            _kind: PhantomData,
+        }
+    }
 }
 
-impl<S, L, M, R, D, T, C, K> Component<S> for CheckBoxMultipleChoice<L, M, R, D, K>
+impl<S, L, M, R, D, T, C, K, W> Component<S> for CheckBoxMultipleChoice<L, M, R, D, K, W>
 where
     L: Binding<S, K, Value = C>,
     M: Model<S, Value = Vec<T>>,
@@ -295,6 +346,7 @@ where
     D: DisabledWhen<S, T>,
     C: FromIterator<T>,
     for<'c> &'c C: IntoIterator<Item = &'c T>,
+    W: Checks<C>,
 {
     fn deaf() -> bool {
         true
@@ -330,7 +382,7 @@ where
     }
 }
 
-impl<S, L, M, R, D, T, C, K> Field<S> for CheckBoxMultipleChoice<L, M, R, D, K>
+impl<S, L, M, R, D, T, C, K, W> Field<S> for CheckBoxMultipleChoice<L, M, R, D, K, W>
 where
     L: Binding<S, K, Value = C>,
     M: Model<S, Value = Vec<T>>,
@@ -338,18 +390,19 @@ where
     D: DisabledWhen<S, T>,
     C: FromIterator<T>,
     for<'c> &'c C: IntoIterator<Item = &'c T>,
+    W: Checks<C>,
 {
     fn update<'a>(
         &'a self,
         input: &'a [String],
         state: &'a mut S,
-        _cx: &'a PageContext<'_>,
+        cx: &'a PageContext<'_>,
     ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
-        Box::pin(ready(self.choose(input, state)))
+        Box::pin(ready(self.choose(input, state, cx)))
     }
 }
 
-impl<L, M, R, D, K> CheckBoxMultipleChoice<L, M, R, D, K> {
+impl<L, M, R, D, K, W> CheckBoxMultipleChoice<L, M, R, D, K, W> {
     /// The values of the choices `state` holds.
     pub(super) fn held<S, T, C>(&self, state: &S) -> Vec<String>
     where
@@ -365,12 +418,18 @@ impl<L, M, R, D, K> CheckBoxMultipleChoice<L, M, R, D, K> {
     }
 
     /// Writes the choices whose values `input` holds into `state`, in the order of the choices.
-    pub(super) fn choose<S, T, C>(&self, input: &[String], state: &mut S) -> std::result::Result<(), ValidationError>
+    pub(super) fn choose<S, T, C>(
+        &self,
+        input: &[String],
+        state: &mut S,
+        cx: &PageContext<'_>,
+    ) -> std::result::Result<(), ValidationError>
     where
         L: Binding<S, K, Value = C>,
         M: Model<S, Value = Vec<T>>,
         R: ChoiceRenderer<T>,
         D: DisabledWhen<S, T>,
+        W: Checks<C>,
         C: FromIterator<T>,
         for<'c> &'c C: IntoIterator<Item = &'c T>,
     {
@@ -391,11 +450,15 @@ impl<L, M, R, D, K> CheckBoxMultipleChoice<L, M, R, D, K> {
         {
             return Err(ValidationError::new("not-a-choice"));
         }
+        let none = taken.is_empty();
         let chosen = choices
             .into_iter()
             .filter(|(value, _)| taken.contains(&value.as_str()))
             .map(|(_, choice)| choice)
             .collect();
+        if !none {
+            self.checks.check(&chosen, cx)?;
+        }
         self.lens.write(state, chosen);
         Ok(())
     }

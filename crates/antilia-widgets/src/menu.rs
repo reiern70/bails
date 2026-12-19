@@ -1066,7 +1066,7 @@ struct Drawn<'a> {
     label: &'a str,
     tooltip: Option<&'a str>,
     current: bool,
-    /// Whether it takes the focus with Tab: one item of the bar.
+    /// Whether it is the one item of the bar that takes the focus with Tab once the module runs.
     focusable: bool,
     submenu: Option<Submenu>,
 }
@@ -1092,6 +1092,7 @@ impl Drawn<'_> {
         if let Some(path) = path {
             out.attribute("bails:path", path);
         }
+        let followed = href.is_some();
         match href {
             Some(Href::Page(href)) => out.attribute("href", href),
             Some(Href::Event { link, event }) => {
@@ -1103,11 +1104,12 @@ impl Drawn<'_> {
             None => {}
         }
         out.markup(" role=\"menuitem\"");
-        out.markup(if self.focusable {
-            " tabindex=\"0\""
-        } else {
-            " tabindex=\"-1\""
-        });
+        // A link that goes somewhere keeps its place in the order of Tab until the module takes it out (#1094).
+        if self.focusable {
+            out.markup(" tabindex=\"0\"");
+        } else if !followed {
+            out.markup(" tabindex=\"-1\"");
+        }
         if self.current {
             out.attribute("aria-current", "page");
         }

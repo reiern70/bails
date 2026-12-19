@@ -24,7 +24,7 @@ use crate::access::{Access, AccessContext};
 use crate::app::Exchange;
 use crate::app::routes::{Route, Routes};
 use crate::client_info::ClientInfo;
-use crate::form::{FeedbackPanel, Field, FormHandler, FormPart, Submitter, ValidationError};
+use crate::form::{FeedbackPanel, Field, FormHandler, FormPart, SentTwice, Submitter, ValidationError};
 use crate::given::Gift;
 use crate::session::SessionCell;
 use crate::{
@@ -492,6 +492,26 @@ impl<S, D, C: Component<S>> Component<Loaded<S, D>> for InState<C> {
         Some(Child::owned(Box::new(InState(Held::new(child))), markup))
     }
 
+    fn find_children<'a>(
+        &'a self,
+        markup: &'a Markup,
+        page: &Loaded<S, D>,
+        ids: &[&str],
+    ) -> Vec<Option<Child<'a, Loaded<S, D>>>> {
+        self.0
+            .find_children(markup, &page.state, ids)
+            .into_iter()
+            .map(|child| {
+                let child = child?;
+                let markup = child.markup();
+                Some(Child::owned(
+                    Box::new(InState(Held::new(child))) as Box<dyn Component<_>>,
+                    markup,
+                ))
+            })
+            .collect()
+    }
+
     fn for_each_child(
         &self,
         markup: &Markup,
@@ -581,6 +601,13 @@ impl<S, D, C: Component<S>> FormHandler<Loaded<S, D>> for InState<C> {
 
     fn independent(&self) -> bool {
         matches!(self.0.form_part(), Some(FormPart::Form(form)) if form.independent())
+    }
+
+    fn sent_twice(&self) -> SentTwice {
+        match self.0.form_part() {
+            Some(FormPart::Form(form)) => form.sent_twice(),
+            _ => SentTwice::default(),
+        }
     }
 
     fn validates_as_typed(&self) -> bool {
@@ -770,6 +797,18 @@ impl<S> Component<S> for Held<'_, S> {
         })
     }
 
+    fn find_children<'a>(&'a self, markup: &'a Markup, state: &S, ids: &[&str]) -> Vec<Option<Child<'a, S>>> {
+        let _chosen = self.choose();
+        let children = self.child.component().find_children(markup, state, ids);
+        let Some(around) = &self.around else {
+            return children;
+        };
+        children
+            .into_iter()
+            .map(|child| Some(Held::within(child?, around.clone())))
+            .collect()
+    }
+
     fn for_each_child(
         &self,
         markup: &Markup,
@@ -847,6 +886,8 @@ pub struct PageContext<'r> {
     field_markup: Option<&'r Markup>,
     /// The parts of the panels around that field, which it writes into (#948).
     reading: Option<crate::form::Reading<'r>>,
+    /// Where the validators that await leave their checks, while a form asks them (#1151).
+    later: Option<&'r crate::form::Later>,
     /// What the components around that field give, its own included (#347).
     given: &'r [Gift],
     /// The files the request brought for Bails' file fields (#177), while a field's input is read.
@@ -943,6 +984,7 @@ impl<'r> PageContext<'r> {
             field: None,
             field_markup: None,
             reading: None,
+            later: None,
             given: &[],
             files: None,
             going: None,
@@ -1071,6 +1113,20 @@ impl<'r> PageContext<'r> {
         'r: 'p,
     {
         PageContext { given, ..self }
+    }
+
+    pub(crate) fn with_later<'p>(self, later: &'p crate::form::Later) -> PageContext<'p>
+    where
+        'r: 'p,
+    {
+        PageContext {
+            later: Some(later),
+            ..self
+        }
+    }
+
+    pub(crate) fn later(&self) -> Option<&'r crate::form::Later> {
+        self.later
     }
 
     pub(crate) fn reading(&self) -> Option<crate::form::Reading<'r>> {
@@ -1391,6 +1447,12 @@ impl<'r> PageContext<'r> {
     /// ([`cookie::values`](crate::cookie::values)).
     pub fn cookie(&self, name: &str) -> Option<&'r str> {
         crate::cookie::value(&self.parts.headers, name)
+    }
+
+    /// The error the page is made for (#1029), as [`AppBuilder::error_page`](crate::AppBuilder::error_page) named it for
+    /// its kind; `None` on any other request, the page's own events included: what it shows later, its state keeps.
+    pub fn error_page(&self) -> Option<crate::ErrorPage<'r>> {
+        crate::app::ShownError::of(self.parts)
     }
 
     /// The request's headers.
