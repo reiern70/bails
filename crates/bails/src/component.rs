@@ -26,7 +26,7 @@ use bails_template::template::CAPTION_TYPES;
 use crate::ajax::{AJAX_ATTRIBUTE, AjaxAttributes, EVENT_ATTRIBUTE_PREFIX};
 use crate::app::panics;
 use crate::app::routes::{Route, Routes};
-use crate::form::{Feedback, FeedbackPanel, FormPart, PagePanels};
+use crate::form::{Feedback, FeedbackPanel, FormPart, PagePanels, no_panel_shows};
 use crate::given::{self, Gifts, Given};
 use crate::html::{escape, escape_owned};
 use crate::html_attributes::{self, HtmlAttributes};
@@ -1595,8 +1595,12 @@ impl<'r> RenderContext<'r> {
         if !messages.is_empty()
             && let Some(panels) = self.panels
         {
-            let panels = panels.all()?;
-            messages.retain(|message| !panels.iter().any(|panel| panel.holds(message)));
+            let kept: Vec<_> = self
+                .kept_messages()
+                .into_iter()
+                .filter_map(|(_, message)| message)
+                .collect();
+            messages = no_panel_shows(panels.all()?, messages, self.feedback, &kept);
         }
         Ok(messages)
     }
@@ -1607,6 +1611,26 @@ impl<'r> RenderContext<'r> {
     /// renders reads them all. None outside a request.
     pub fn next_page_messages(&self) -> Vec<crate::form::Message> {
         crate::form::Message::of_next_page(self.left_for_next_page(crate::form::NEXT_PAGE_MESSAGES))
+    }
+
+    /// The messages kept for the next page the browser shows, each with its place among them, `None` for one that does
+    /// not read. They stay kept.
+    pub(crate) fn kept_messages(&self) -> Vec<(usize, Option<crate::form::Message>)> {
+        self.page
+            .as_ref()
+            .map(|page| page.peek_next_page(crate::form::NEXT_PAGE_MESSAGES))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|kept| crate::form::Message::of_next_page(vec![kept]).pop())
+            .enumerate()
+            .collect()
+    }
+
+    /// Takes the messages at `places` among those kept for the next page.
+    pub(crate) fn take_kept_messages(&self, places: &[usize]) {
+        if let Some(page) = self.page.as_ref().filter(|_| !places.is_empty()) {
+            page.take_next_page(crate::form::NEXT_PAGE_MESSAGES, places);
+        }
     }
 
     /// The values a handler left under `key` for the next page the browser shows, with

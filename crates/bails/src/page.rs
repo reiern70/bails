@@ -953,6 +953,14 @@ impl<'r> PageContext<'r> {
             .unwrap_or_default()
     }
 
+    /// Takes the values at `places` among those kept under `key` for the next page the browser shows, as the request
+    /// shows them.
+    pub(crate) fn take_next_page(&self, key: &str, places: &[usize]) {
+        if let Ok(mut session) = self.session.borrow() {
+            session.take_next_page(key, places);
+        }
+    }
+
     /// The values kept under `key` for the next page the browser shows (#278), which stay kept; none while a handler
     /// holds the session's guard.
     pub(crate) fn peek_next_page(&self, key: &str) -> Vec<serde_json::Value> {
