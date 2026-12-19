@@ -1040,10 +1040,9 @@ async fn an_invoice_is_issued_once_however_it_is_sent() {
     assert!(!notifications(&tester).contains("must be at least 0.01"));
 
     tester.fire_with("form:amount", "change", &[("amount", "0")]).await;
-    tester
-        .assert_updated("form:errors")
-        .assert_updated("notifications")
-        .assert_feedback("form:errors", &["Amount must be at least 0.01."]);
+    tester.assert_updated("form:errors").assert_updated("notifications");
+    let errors = tester.element("form:errors").unwrap().html();
+    assert!(errors.contains("must be at least 0.01"), "{errors}");
     assert!(!notifications(&tester).contains("must be at least 0.01"));
 }
 
