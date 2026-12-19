@@ -229,6 +229,8 @@
 //! | `too-short`, `too-long` | `$min`, `$max` | Name must be at least 2 characters long. |
 //! | `input-not-kept` | | Name could not be kept, as the form held too much: type it again. |
 //! | `length-out-of-range` | `$min`, `$max` | Name must be between 2 and 40 characters long. |
+//! | `too-few`, `too-many` | `$min`, `$max` | Topics takes at least 2 choices. |
+//! | `count-out-of-range` | `$min`, `$max` | Topics takes between 2 and 4 choices. |
 //! | `too-small`, `too-large` | `$min`, `$max` | Name must be at least 18. |
 //! | `out-of-range` | `$min`, `$max` | Name must be between 1 and 9. |
 //! | `no-match` | `$pattern` | Name is not in the expected form. |
@@ -325,7 +327,8 @@ pub use uploaded::UploadedFile;
 #[cfg(feature = "regex")]
 pub use validate::Pattern;
 pub use validate::{
-    Email, Equal, EqualValue, FormTextsExt, Length, Range, Url, ValidationError, Validator, form_text_languages,
+    Checked, Checks, Count, Email, Equal, EqualValue, FormTextsExt, Length, Range, Unchecked, Url, ValidationError,
+    Validator, form_text_languages,
 };
 
 pub(crate) use file_fields::GRANT_SEPARATOR;

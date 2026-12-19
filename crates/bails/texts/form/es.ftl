@@ -20,6 +20,15 @@ too-long = «{ $label }» debe tener como máximo { $max } { $max ->
    *[other] caracteres
 }.
 length-out-of-range = «{ $label }» debe tener entre { $min } y { $max } caracteres.
+too-few = «{ $label }» requiere al menos { $min } { $min ->
+    [one] opción
+   *[other] opciones
+}.
+too-many = «{ $label }» admite como máximo { $max } { $max ->
+    [one] opción
+   *[other] opciones
+}.
+count-out-of-range = «{ $label }» requiere entre { $min } y { $max } opciones.
 too-small = «{ $label }» debe ser como mínimo { $min }.
 too-large = «{ $label }» debe ser como máximo { $max }.
 out-of-range = «{ $label }» debe estar entre { $min } y { $max }.
