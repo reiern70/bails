@@ -95,10 +95,10 @@ function restore(root){if(!root.isConnected){return;}
 const memory=memoryOf(root);const found=(id)=>{const submenu=root.ownerDocument.getElementById(id);const link=submenu&&root.contains(submenu)?triggerOf(root,submenu):null;return submenu&&link&&submenuOf(root,link)===submenu?[submenu,link]:null;};if(inline(root)){for(const[id,opened]of memory.inPlace){const parts=found(id);if(parts){show(parts[1],parts[0],opened&&!disabled(parts[1]));}else{memory.inPlace.delete(id);}}}else{let placed=false;for(const id of Array.from(memory.popups)){const parts=found(id);const list=parts&&listOf(parts[1]);if(!parts||!list||disabled(parts[1])||!onBar(parts[1])&&list.hidden){memory.popups.delete(id);continue;}
 placed||(placed=parts[0].hidden!==false);show(parts[1],parts[0],true);}
 if(memory.popups.size===0){follow(root,false);}else if(placed){placeAll(root);}}
-const roving=memory.roving?root.ownerDocument.getElementById(memory.roving):null;const items=itemsOf(barOf(root));if(roving&&items.includes(roving)){for(const item of items){set(item,"tabindex",item===roving?"0":"-1");}}
-memory.observer?.takeRecords();}
+settle(root);memory.observer?.takeRecords();}
+function settle(root){const{roving:id}=memoryOf(root);const items=itemsOf(barOf(root));const roving=items.find((item)=>id!==null&&item.id===id)??items.find((item)=>item.getAttribute("tabindex")==="0")??items[0];for(const item of root.querySelectorAll('[role="menuitem"]')){set(item,"tabindex",item===roving?"0":"-1");}}
 function start(page,root){const memory=memoryOf(root);if(memory.observer){return;}
-page.roots.add(root);memory.observer=new page.view.MutationObserver(()=>restore(root));memory.observer.observe(root,{subtree:true,childList:true,attributes:true,attributeFilter:["hidden","aria-expanded","tabindex","aria-disabled"]});}
+page.roots.add(root);settle(root);memory.observer=new page.view.MutationObserver(()=>restore(root));memory.observer.observe(root,{subtree:true,childList:true,attributes:true,attributeFilter:["hidden","aria-expanded","tabindex","aria-disabled"]});}
 function stopMenu(page,root){const memory=memories.get(root);if(!memory){return;}
 page.view.clearTimeout(memory.resting);page.view.clearTimeout(memory.away);memory.observer?.disconnect();memories.delete(root);page.following.delete(root);page.roots.delete(root);}
 function added(page,element){const around=rootOf(element);if(around){start(page,around);}

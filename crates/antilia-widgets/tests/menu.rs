@@ -447,7 +447,7 @@ async fn the_menu_writes_its_bar_its_drop_downs_and_their_items() {
     );
     let help = link(&tester, &menu, "help").unwrap();
     assert_eq!(value(&help, "aria-current"), None);
-    assert_eq!(value(&help, "tabindex").as_deref(), Some("-1"));
+    assert_eq!(value(&help, "tabindex"), None, "Tab reaches it without scripts (#1094)");
     assert_eq!(value(&help, "role").as_deref(), Some("menuitem"));
 
     // An event is the menu's child, a link that sends its click: by the client, and with a key without it.
@@ -455,7 +455,7 @@ async fn the_menu_writes_its_bar_its_drop_downs_and_their_items() {
     assert_eq!(value(&new, "class").as_deref(), Some("antilia-menu-submenu-link"));
     assert_eq!(value(&new, "data-menu-item").as_deref(), Some("new"));
     assert_eq!(value(&new, "role").as_deref(), Some("menuitem"));
-    assert_eq!(value(&new, "tabindex").as_deref(), Some("-1"));
+    assert_eq!(value(&new, "tabindex"), None);
     let href = value(&new, "href").unwrap();
     assert!(
         href.starts_with("/notes?s=") && href.contains("&e=menu:new.click~"),
@@ -519,21 +519,21 @@ async fn a_menu_that_opens_its_submenus_in_place_writes_open_those_holding_the_c
          aria-labelledby=\"bails-sections-item-basics\">\
          <li class=\"antilia-menu-submenu-item\" role=\"none\">\
          <a class=\"antilia-menu-submenu-link antilia-menu-current\" id=\"bails-sections-item-intro\" \
-         data-menu-item=\"intro\" href=\"/guide/intro\" role=\"menuitem\" tabindex=\"-1\" aria-current=\"page\">\
+         data-menu-item=\"intro\" href=\"/guide/intro\" role=\"menuitem\" aria-current=\"page\">\
          <span class=\"antilia-menu-label\">Introduction</span></a></li>\
          <li class=\"antilia-menu-submenu-item\" role=\"none\">\
          <a class=\"antilia-menu-submenu-link\" id=\"bails-sections-item-setup\" data-menu-item=\"setup\" \
-         href=\"/guide/setup\" role=\"menuitem\" tabindex=\"-1\">\
+         href=\"/guide/setup\" role=\"menuitem\">\
          <span class=\"antilia-menu-label\">Setup</span></a></li>\
          </ul></li>\
          <li class=\"antilia-menu-separator\" role=\"separator\" aria-orientation=\"horizontal\"></li>\
          <li class=\"antilia-menu-submenu-item\" role=\"none\">\
          <a class=\"antilia-menu-submenu-link\" id=\"bails-sections-item-faq\" data-menu-item=\"faq\" \
-         href=\"/guide/faq\" role=\"menuitem\" tabindex=\"-1\"><span class=\"antilia-menu-label\">Questions</span></a>\
+         href=\"/guide/faq\" role=\"menuitem\"><span class=\"antilia-menu-label\">Questions</span></a>\
          </li></ul></li>\
          <li class=\"antilia-menu-item\" role=\"none\">\
          <a class=\"antilia-menu-link\" id=\"bails-sections-item-about\" data-menu-item=\"about\" href=\"/about\" \
-         role=\"menuitem\" tabindex=\"-1\"><span class=\"antilia-menu-label\">About</span></a></li>\
+         role=\"menuitem\"><span class=\"antilia-menu-label\">About</span></a></li>\
          </ul></nav>"
     );
 }
@@ -840,7 +840,7 @@ async fn markup_that_breaks_the_contract_fails_its_check() {
     assert_eq!(
         check(&html.replacen(r#" data-bails-on-click="""#, "", 1)),
         [format!(
-            r#"<nav> 1:<ul> 2:<li> 2:<ul> 1:<li> 1:<a> has the attributes {{"class": "antilia-menu-submenu-link", "data-menu-item": "new", "href": "{}", "id": "menu-item-new", "role": "menuitem", "tabindex": "-1"}}, not {{"class": "antilia-menu-submenu-link", "data-menu-item": "new", "id": "menu-item-new", "role": "menuitem", "tabindex": "-1"}}"#,
+            r#"<nav> 1:<ul> 2:<li> 2:<ul> 1:<li> 1:<a> has the attributes {{"class": "antilia-menu-submenu-link", "data-menu-item": "new", "href": "{}", "id": "menu-item-new", "role": "menuitem"}}, not {{"class": "antilia-menu-submenu-link", "data-menu-item": "new", "id": "menu-item-new", "role": "menuitem"}}"#,
             new.replace("&amp;", "&")
         )]
     );

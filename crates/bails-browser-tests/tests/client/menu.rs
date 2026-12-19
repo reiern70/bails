@@ -266,6 +266,15 @@ async fn press_to(tab: &Tab, key: &str, id: &str) {
     tab.wait_for(&format!("document.activeElement?.id === '{id}'")).await;
 }
 
+/// The ids of the items of the menu `menu` that Tab reaches.
+async fn tab_stops(tab: &Tab, menu: &str) -> Vec<String> {
+    tab.eval(&format!(
+        "[...document.querySelectorAll('#{menu} [role=menuitem]')]\
+             .filter((item) => item.tabIndex >= 0).map((item) => item.id)"
+    ))
+    .await
+}
+
 /// The JavaScript expression of whether no submenu of the menu `menu` pops up.
 fn closed(menu: &str) -> String {
     format!(
@@ -295,6 +304,8 @@ async fn the_keys_move_along_the_bar_and_through_its_drop_downs() {
     let (_server, browser, tab) = menus(&Forgetful::default()).await;
 
     // One item of the bar takes the focus with Tab: the first, as none is current.
+    assert_eq!(tab_stops(&tab, "bar").await, ["bar-item-file"]);
+    assert_eq!(tab_stops(&tab, "side").await, ["side-item-docs"]);
     tab.press("Tab").await;
     tab.press("Tab").await;
     tab.press("Tab").await;
@@ -491,6 +502,27 @@ async fn without_scripts_the_submenus_show_under_their_items_and_send_their_even
     let (file, edit) = (bounds(&tab, "bar-item-file").await, bounds(&tab, "bar-item-edit").await);
     assert!((file[1] - edit[1]).abs() < 1.0, "the bar's items stay in line");
 
+    // Tab goes through every item that can be followed, those of the submenus too (#1094).
+    tab.run("document.getElementById('bar-item-file').focus()").await;
+    for item in [
+        "bar-item-new",
+        "bar-item-open",
+        "bar-item-pdf",
+        "bar-item-html",
+        "bar-item-purge",
+        "bar-item-close",
+        "bar-item-cut",
+        "bar-item-copy",
+        "bar-item-about",
+        "side-item-docs",
+        "side-item-guide",
+        "side-item-types",
+        "side-item-traits",
+        "side-item-news",
+    ] {
+        press_to(&tab, "Tab", item).await;
+    }
+
     // An item of a submenu in a submenu is followed as a link.
     tab.run("document.getElementById('bar-item-pdf').focus()").await;
     tab.press("Enter").await;
@@ -564,6 +596,8 @@ async fn a_menu_that_opens_its_submenus_in_place_is_walked_as_a_tree() {
             .await,
         "side-item-docs"
     );
+    assert_eq!(tab_stops(&tab, "side").await, ["side-item-docs"]);
+    assert_eq!(tab_stops(&tab, "bar").await, ["bar-item-file"]);
     tab.click(&by_id("side-item-docs")).await;
     tab.wait_for(&format!("!{} && !{}", open("side", "docs"), open("side", "api")))
         .await;
