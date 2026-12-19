@@ -151,6 +151,9 @@ impl<'s, S: StateStore + ?Sized> StoreSuite<'s, S> {
             let stored = self.load(CHECK, &session, &token).await;
             let stored = stored.unwrap_or_else(|| panic!("{CHECK}: a state of {} bytes is gone", state.len()));
             assert_eq!(stored.key, key, "{CHECK}: the state came back with another key");
+            if let Some(named) = self.store.instance_of(&session, &token) {
+                assert_eq!(named, key.instance, "{CHECK}: the token names another page");
+            }
             assert!(
                 stored.state == state,
                 "{CHECK}: a state of {} bytes came back changed, with {} bytes",

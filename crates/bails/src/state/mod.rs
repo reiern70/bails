@@ -370,6 +370,16 @@ pub trait StateStore: Send + Sync {
     /// token that was tampered with is an error of kind [`Forbidden`](crate::ErrorKind::Forbidden).
     fn load<'a>(&'a self, session: &'a SessionId, token: &'a StateToken) -> BoxFuture<'a, Result<Option<StoredState>>>;
 
+    /// The page instance that `token` names within `session`, whether its version is kept or gone, read from the token
+    /// alone (#1126): a link of an expired page is checked for it before the page
+    /// [starts again](crate::AppBuilder::run_expired_events_of).
+    ///
+    /// By default `None`, for a token that does not tell: such a link expires.
+    fn instance_of(&self, session: &SessionId, token: &StateToken) -> Option<InstanceId> {
+        let _ = (session, token);
+        None
+    }
+
     /// Forgets every state of `session`, which has ended: at logout, or when a login gave it a new id (#28).
     ///
     /// By default it forgets nothing, and the states expire with their `ttl`: a store that keeps them in the page

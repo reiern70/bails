@@ -194,8 +194,15 @@ impl SealedStore {
         Ok(self.opened(session, token)?.map(|opened| opened.stored))
     }
 
-    /// The version `token` seals within `session`, with the key that sealed it and when it expires.
+    /// The version `token` seals within `session`, unless it expired.
     fn opened(&self, session: &SessionId, token: &StateToken) -> Result<Option<Opened>> {
+        Ok(self
+            .unsealed(session, token)?
+            .filter(|opened| now_millis() < opened.expires))
+    }
+
+    /// The version `token` seals within `session`, expired or not, with the key that sealed it and when it expires.
+    fn unsealed(&self, session: &SessionId, token: &StateToken) -> Result<Option<Opened>> {
         let bytes = URL_SAFE_NO_PAD.decode(token.as_str()).map_err(|_| tampered())?;
         let [format, key_id, rest @ ..] = bytes.as_slice() else {
             return Err(tampered());
@@ -240,7 +247,7 @@ impl SealedStore {
         let version = u32::from_le_bytes(fixed[8..12].try_into().expect("4 bytes"));
         let expires = u64::from_le_bytes(fixed[12..20].try_into().expect("8 bytes"));
         let (sealed_session, state) = rest.split_at_checked(usize::from(fixed[20])).ok_or_else(tampered)?;
-        if sealed_session != session.as_str().as_bytes() || now_millis() >= expires {
+        if sealed_session != session.as_str().as_bytes() {
             return Ok(None);
         }
         Ok(Some(Opened {
@@ -288,6 +295,10 @@ fn tampered() -> Error {
 }
 
 impl StateStore for SealedStore {
+    fn instance_of(&self, session: &SessionId, token: &StateToken) -> Option<InstanceId> {
+        Some(self.unsealed(session, token).ok()??.stored.key.instance)
+    }
+
     fn save<'a>(&'a self, key: &'a StateKey, state: Bytes, ttl: Duration) -> BoxFuture<'a, Result<StateToken>> {
         Box::pin(ready(Ok(self.seal(key, &state, ttl))))
     }
@@ -430,6 +441,12 @@ mod tests {
                 .unwrap();
 
             assert_eq!(store.load(&session, &token).await.unwrap(), None);
+            assert_eq!(store.instance_of(&session, &token), Some(InstanceId(77)), "still named");
+            assert_eq!(
+                store.instance_of(&SessionId::generate(), &token),
+                None,
+                "another session's"
+            );
         }
     }
 
