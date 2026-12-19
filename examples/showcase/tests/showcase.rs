@@ -4280,6 +4280,8 @@ async fn the_master_shows_the_users_of_the_country_selected_in_the_detail_and_al
             .await;
         tester
             .assert_status(StatusCode::OK)
+            .assert_updated("tables:users")
+            .assert_updated("tables:users_title")
             .assert_text("tables:users_title", title);
         assert_eq!(tester.html().matches(" checked></td>").count(), 1, "one at a time");
     }
@@ -4596,9 +4598,13 @@ async fn shows_progress_and_takes_pushed_rows(tester: &mut Tester, table: &str, 
     ));
 }
 
+/// The paths of the tree grids: the one rendered on the server, and the one rendered from JSON.
+const SERVER_GRID: &str = "cases:server_case:taxa";
+const JSON_GRID: &str = "cases:json_case:json";
+
 /// The keys of the rows the tree grid shows, in order.
 fn rows(tester: &Tester) -> Vec<String> {
-    let html = tester.element("taxa").expect("the tree grid").html().to_owned();
+    let html = tester.element(SERVER_GRID).expect("the tree grid").html().to_owned();
     html.split("data-key=\"")
         .skip(1)
         .filter_map(|rest| rest.split('"').next())
@@ -4645,11 +4651,13 @@ async fn the_tree_grid_shows_the_tree_of_life_open_to_the_dinosaurs_and_the_card
         .assert_invisible("details:group")
         .assert_invisible("details:species");
 
-    tester.fire_with("taxa", "toggle", &[("key", "theropods")]).await;
-    tester.assert_updated("taxa");
+    tester.fire_with(SERVER_GRID, "toggle", &[("key", "theropods")]).await;
+    tester.assert_updated(SERVER_GRID);
     assert!(rows(&tester).contains(&"tyrannosaurus".to_owned()));
 
-    tester.fire_with("taxa", "select", &[("key", "tyrannosaurus")]).await;
+    tester
+        .fire_with(SERVER_GRID, "select", &[("key", "tyrannosaurus")])
+        .await;
     tester
         .assert_updated("details")
         .assert_invisible("details:none")
@@ -4666,7 +4674,7 @@ async fn the_tree_grid_shows_the_tree_of_life_open_to_the_dinosaurs_and_the_card
         "AnimalsVertebratesReptilesDinosaursTheropodsTyrannosaurus rex",
     );
 
-    tester.fire_with("taxa", "select", &[("key", "pterosaurs")]).await;
+    tester.fire_with(SERVER_GRID, "select", &[("key", "pterosaurs")]).await;
     tester
         .assert_text("details:group:name", "Pterosaurs")
         .assert_text("details:group:lived", "228–66 Ma")
@@ -4677,7 +4685,7 @@ async fn the_tree_grid_shows_the_tree_of_life_open_to_the_dinosaurs_and_the_card
         "a group selected opens"
     );
 
-    tester.fire_with("taxa", "select", &[("key", "ediacaran")]).await;
+    tester.fire_with(SERVER_GRID, "select", &[("key", "ediacaran")]).await;
     tester.assert_invisible("details:group:scientific");
 }
 
@@ -4685,25 +4693,25 @@ async fn the_tree_grid_shows_the_tree_of_life_open_to_the_dinosaurs_and_the_card
 async fn the_tree_grids_columns_and_icons_change_with_the_options() {
     let mut tester = showcase();
     tester.start::<TreeGridPage>(()).await;
-    assert!(!tester.element("taxa").unwrap().html().contains("antilia-svg-icon"));
+    assert!(!tester.element(SERVER_GRID).unwrap().html().contains("antilia-svg-icon"));
 
     tester
         .fire_with("options:resize", "change", &[("resize", "stretch")])
         .await;
     tester
-        .assert_updated("taxa")
+        .assert_updated(SERVER_GRID)
         .assert_contains(r#"data-dt-resize="stretch""#);
     tester
         .fire_with("options:resize", "change", &[("resize", "none")])
         .await;
-    assert!(!tester.element("taxa").unwrap().html().contains("data-dt-resize"));
+    assert!(!tester.element(SERVER_GRID).unwrap().html().contains("data-dt-resize"));
 
     tester.fire_with("options:icons", "change", &[("icons", "svg")]).await;
-    tester.assert_updated("taxa");
-    assert!(tester.element("taxa").unwrap().html().contains("antilia-svg-icon"));
+    tester.assert_updated(SERVER_GRID);
+    assert!(tester.element(SERVER_GRID).unwrap().html().contains("antilia-svg-icon"));
 
     tester.fire_with("options:icons", "change", &[("icons", "font")]).await;
-    let taxa = tester.element("taxa").unwrap();
+    let taxa = tester.element(SERVER_GRID).unwrap();
     let grid = taxa.html();
     assert!(grid.contains(r#"<i class="fa-solid fa-folder-open" aria-hidden="true"></i>"#));
     assert!(!grid.contains("antilia-svg-icon"));
@@ -4746,18 +4754,40 @@ async fn the_tree_grid_speaks_the_language_asked() {
         tester.start::<TreeGridPage>(()).await;
         tester.assert_contains(header);
         for key in ["synapsids", "mammals"] {
-            tester.fire_with("taxa", "toggle", &[("key", key)]).await;
+            tester.fire_with(SERVER_GRID, "toggle", &[("key", key)]).await;
         }
-        tester.fire_with("taxa", "select", &[("key", "mammoth")]).await;
+        tester.fire_with(SERVER_GRID, "select", &[("key", "mammoth")]).await;
         tester
             .assert_text("details:species:name", name)
             .assert_text("details:species:lived", lived);
         for key in ["theropods", "birds"] {
-            tester.fire_with("taxa", "toggle", &[("key", key)]).await;
+            tester.fire_with(SERVER_GRID, "toggle", &[("key", key)]).await;
         }
-        tester.fire_with("taxa", "select", &[("key", "dodo")]).await;
+        tester.fire_with(SERVER_GRID, "select", &[("key", "dodo")]).await;
         tester.assert_text("details:species:lived", until);
     }
+}
+
+#[tokio::test]
+async fn the_json_tree_grid_gives_a_groups_children_keeps_what_opened_and_takes_the_options() {
+    let mut tester = showcase();
+    tester.start::<TreeGridPage>(()).await;
+    tester
+        .assert_contains("TreeGrid · Bails components")
+        .assert_contains("TreeGrid::json · Rendered from JSON")
+        .assert_contains(r#"data-antilia-tree-children="/tree-grid?r=cases:json_case:json.children""#);
+    tester
+        .fire_with(JSON_GRID, "toggle", &[("key", "theropods"), ("expanded", "true")])
+        .await;
+    tester.assert_not_updated(JSON_GRID);
+    tester.fire_with(JSON_GRID, "select", &[("key", "tyrannosaurus")]).await;
+    tester
+        .assert_not_updated(JSON_GRID)
+        .assert_text("details:species:name", "Tyrannosaurus rex");
+    tester.fire_with("options:icons", "change", &[("icons", "font")]).await;
+    tester.assert_updated(SERVER_GRID).assert_updated(JSON_GRID);
+    assert!(nodes(&tester, JSON_GRID).contains(&"tyrannosaurus".to_owned()));
+    assert!(!nodes(&tester, SERVER_GRID).contains(&"tyrannosaurus".to_owned()));
 }
 
 /// The keys of the nodes of the tree at `path`, in their order.

@@ -9,6 +9,10 @@
 	text-decoration: none;
 }
 
+.antilia-tree-grid-row[hidden] {
+	display: none;
+}
+
 .antilia-tree-grid-empty > td {
 	color: var(--antilia-theme-muted, GrayText);
 	text-align: center;

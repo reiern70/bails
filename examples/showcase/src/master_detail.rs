@@ -178,7 +178,8 @@ impl MasterDetail {
         let chosen = self.countries.selected().first().cloned().unwrap_or_default();
         self.users.set_filter(chosen);
         self.users.set_page(0);
-        cx.add("tables");
+        cx.add("tables:users_title");
+        cx.add("tables:users");
     }
 
     /// Forgets the widths the user gave the columns of both tables, once a setting of theirs changed.
@@ -275,7 +276,7 @@ impl DataPage for MasterDetailPage {
                 .body_height(Some(BODY_HEIGHT))
                 .resizable_columns(resizing(&page.resize))
                 .full_width(page.width == WIDTHS[0]),
-                users_title: Label::new(users_title),
+                users_title: Label::new(users_title).with_markup_id(),
                 users: AntiliaTable::new(InState(lens!(MasterDetail => users)), |page: &View| &page.data().users)
                     .columns(master_detail_view::tables::Users {
                         number: Column::new(fields!(User: id)).header("grid-number").fixed_width(),

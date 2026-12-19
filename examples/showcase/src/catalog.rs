@@ -222,7 +222,7 @@ impl Demo {
     /// the home page, else the [name](Self::name_key).
     pub fn title_key(&self) -> String {
         match self.id {
-            "json-infinite-list" | "master-detail" | "modal-dialog" | "theme-editor" => {
+            "json-infinite-list" | "master-detail" | "modal-dialog" | "theme-editor" | "tree" | "tree-grid" => {
                 format!("demo-{}-title", self.id)
             }
             _ => self.name_key(),
@@ -257,9 +257,9 @@ impl Demo {
             "json-grid" => 32,
             "bean-grid" => 9,
             "json-infinite-list" => 10,
-            "tree" => 3,
-            "tree-grid" => 3,
-            "master-detail" => 2,
+            "tree" => 7,
+            "tree-grid" => 8,
+            "master-detail" => 4,
             "progress-bar" => 2,
             "notifications" => 3,
             "popovers" => 3,
@@ -306,6 +306,9 @@ impl Demo {
             "json-grid" => 2..=32,
             "bean-grid" => 2..=9,
             "json-infinite-list" => 2..=10,
+            "tree" => 2..=7,
+            "tree-grid" => 2..=8,
+            "master-detail" => 2..=4,
             "modal-dialog" => 2..=7,
             _ => RangeInclusive::new(1, 0),
         }

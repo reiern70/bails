@@ -90,6 +90,7 @@ fn children(parent: Option<&str>) -> Vec<Taxon> {
 #[derive(Default, Serialize, Deserialize)]
 struct Garden {
     taxa: TreeGridState,
+    json: TreeGridState,
     chosen: String,
 }
 
@@ -102,6 +103,7 @@ impl Page for GardenPage {
     async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Garden> {
         Ok(Garden {
             taxa: TreeGridState::expanded(["plants"]),
+            json: TreeGridState::expanded(["plants"]),
             ..Garden::default()
         })
     }
@@ -117,6 +119,18 @@ impl Page for GardenPage {
                 .select_branches()
                 .height(HEIGHT)
                 .resizable(Some(Resizing::Fit))
+                .on_select(|garden: &mut Garden, taxon: &Taxon, cx| {
+                    garden.chosen = taxon.name.to_owned();
+                    cx.add("chosen");
+                }),
+            json: TreeGrid::new(lens!(Garden => json), Taxa)
+                .columns(tree_grid_view::Json {
+                    name: Column::new(fields!(Taxon: name)).header("name"),
+                    rank: Column::new(fields!(Taxon: rank)).header("rank"),
+                })
+                .json()
+                .select_branches()
+                .open_on_select()
                 .on_select(|garden: &mut Garden, taxon: &Taxon, cx| {
                     garden.chosen = taxon.name.to_owned();
                     cx.add("chosen");
@@ -318,4 +332,88 @@ async fn a_column_resized_keeps_its_width_on_the_server() {
     ready(&tab).await;
     tab.wait_for(&format!("Math.abs({width} - {resized}) < 3")).await;
     assert!(browser.take_violations().is_empty());
+}
+
+/// The keys of the rows of the JSON grid the user sees.
+const JSON_ROWS: &str = "[...document.querySelectorAll('#bails-json tr[data-key]')].filter((row) => row.offsetParent) \
+                         .map((row) => row.dataset.key).join()";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_json_grid_loads_a_branchs_children_once_builds_their_rows_as_text_and_the_server_keeps_what_opened() {
+    let server = serve().await;
+    let browser = Browser::launch().await;
+    let tab = browser.open(&server.url("/garden")).await;
+    ready(&tab).await;
+    assert_eq!(tab.eval::<String>(JSON_ROWS).await, "plants,flowers,ferns,animals");
+
+    tab.run("window.kept = true; document.querySelector('#bails-json tr[data-key=flowers]').focus()")
+        .await;
+    tab.press("ArrowRight").await;
+    tab.wait_for(&format!("{JSON_ROWS} === 'plants,flowers,rose,ferns,animals'"))
+        .await;
+    assert_eq!(
+        tab.eval::<String>(
+            "(() => { const row = document.querySelector('#bails-json tr[data-key=rose]'); \
+             const mark = row.querySelector('i'); \
+             return [row.cells[0].querySelector('.antilia-tree-content').textContent, row.cells[1].textContent, \
+             row.cells[1].className, row.getAttribute('aria-level'), mark.title, mark.hasAttribute('lang'), \
+             row.querySelector('.antilia-tree-icon svg') !== null].join(); })()"
+        )
+        .await,
+        "Rose i,genus,rank,3,genus,false,true",
+        "every column is filled, as text"
+    );
+    let ajax = server.wait_for_answers(1).await;
+    assert_eq!(ajax[0].event().as_deref(), Some("json.toggle"));
+    assert_eq!(ajax[0].field("key"), Some("flowers"));
+    assert_eq!(ajax[0].field("expanded"), Some("true"));
+
+    tab.press("ArrowRight").await;
+    focused(&tab, "rose").await;
+    tab.press("Enter").await;
+    tab.wait_for("document.getElementById('bails-chosen').textContent === 'Rose'")
+        .await;
+    // Closing an ancestor hides the rows below it, and the focus goes to it.
+    tab.click("#bails-json tr[data-key=plants] .antilia-tree-toggle").await;
+    tab.wait_for(&format!("{JSON_ROWS} === 'plants,animals'")).await;
+    focused(&tab, "plants").await;
+    tab.press("ArrowRight").await;
+    tab.wait_for(&format!("{JSON_ROWS} === 'plants,flowers,rose,ferns,animals'"))
+        .await;
+
+    // Selecting a branch opens it.
+    tab.click("#bails-json tr[data-key=animals] td:last-child").await;
+    tab.wait_for(&format!("{JSON_ROWS} === 'plants,flowers,rose,ferns,animals,cat'"))
+        .await;
+    tab.wait_for("document.getElementById('bails-chosen').textContent === 'Animals'")
+        .await;
+    assert_eq!(
+        tab.eval::<String>(
+            "[...document.querySelectorAll('#bails-json tr[aria-selected=true]')].map((row) => row.dataset.key).join()"
+        )
+        .await,
+        "animals"
+    );
+    assert_eq!(
+        server
+            .exchanges()
+            .iter()
+            .filter(|exchange| exchange.uri.to_string().contains("r=json.children"))
+            .count(),
+        2,
+        "a branch's children are read once: the flowers', the animals'"
+    );
+    assert!(tab.eval::<bool>("window.kept === true").await, "no link was followed");
+
+    tab.run("window.before = true; location.reload()").await;
+    tab.wait_for("window.before === undefined").await;
+    ready(&tab).await;
+    assert_eq!(
+        tab.eval::<String>(JSON_ROWS).await,
+        "plants,flowers,rose,ferns,animals,cat",
+        "the server renders what opened"
+    );
+    let violations = browser.take_violations();
+    assert!(violations.is_empty(), "{violations:?}");
 }

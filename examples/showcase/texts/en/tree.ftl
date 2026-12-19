@@ -1,10 +1,10 @@
-page-title = Tree · Bails Widgets (BW)
-section-server = rendered on the server
-section-json = loaded as JSON
+page-title = Tree and Tree::json Example · Bails Widgets (BW)
+section-server = Bails components
+section-json = Rendered from JSON
 icons = Icons
 icons-built-in = built in
-icons-svg = Font Awesome, inline SVG
-icons-font = Font Awesome, font
+icons-svg = Icon::svg, inline SVG
+icons-font = Icon::font, font
 tree-of-life = Tree of life
 selected = Selected
 lineage = Lineage

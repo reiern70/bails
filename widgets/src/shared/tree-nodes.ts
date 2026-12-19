@@ -1,0 +1,111 @@
+/*
+ * What the trees (tree.ts) and the tree grids (tree-grid.ts) made from JSON share: a branch's children read from the
+ * component's resource, and a node's template copied from the component's own and filled as text alone.
+ */
+
+/** The most nodes built from one answer. */
+export const MOST_NODES = 5000;
+
+/** The deepest level shown. */
+export const MOST_LEVEL = 64;
+
+/** The most bytes of a key, as the server takes them. */
+const MOST_KEY = 200;
+
+/** A field of a template: `{{name}}`, `{{{name}}}`, `{{@key}}` or `{{a.b}}`. */
+const FIELD_PATTERN = /\{\{\{?\s*(@?[A-Za-z0-9_.-]{1,100})\s*\}?\}\}/g;
+
+/** A node as the resource gives it. */
+export interface JsonNode {
+	key: string;
+	leaf: boolean;
+	data: unknown;
+	children?: JsonNode[];
+}
+
+export function isNode(value: unknown): value is JsonNode {
+	if (value === null || typeof value !== 'object') {
+		return false;
+	}
+	const node = value as Record<string, unknown>;
+	return typeof node.key === 'string' && node.key !== '' && node.key.length <= MOST_KEY &&
+		typeof node.leaf === 'boolean' && (node.children === undefined || Array.isArray(node.children));
+}
+
+/** A copy of the component's template `part`. */
+export function copyPart(host: HTMLElement, name: string): DocumentFragment {
+	const template = Array.from(host.querySelectorAll<HTMLTemplateElement>(':scope > template.antilia-tree-template'))
+		.find((each) => each.getAttribute('data-antilia-tree-part') === name);
+	return template ? document.importNode(template.content, true) : document.createDocumentFragment();
+}
+
+/** The value at `path` of a node's fields, as text. */
+function valueOf(data: unknown, meta: Record<string, string>, path: string): string {
+	if (path.startsWith('@')) {
+		return meta[path.slice(1)] ?? '';
+	}
+	let value: unknown = data;
+	for (const name of path.split('.')) {
+		value = value !== null && typeof value === 'object' && Object.hasOwn(value, name)
+			? (value as Record<string, unknown>)[name]
+			: undefined;
+	}
+	return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' ? String(value) : '';
+}
+
+/** Whether a template fills the attribute `name`: none that runs script or names an address. */
+function fillable(name: string): boolean {
+	return name === 'class' || name === 'title' || name === 'alt' || name.startsWith('aria-') ||
+		(name.startsWith('data-') && !name.startsWith('data-bails'));
+}
+
+/** Fills the fields of a node's template in its text and the attributes it may, as text alone. */
+export function fill(root: Node, data: unknown, meta: Record<string, string>): void {
+	const filled = (text: string): string => text.replace(FIELD_PATTERN, (_, path: string) => valueOf(data, meta, path));
+	const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+	for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+		if (node instanceof Text) {
+			if (node.data.includes('{{')) {
+				node.data = filled(node.data);
+			}
+		} else if (node instanceof Element) {
+			for (const attribute of Array.from(node.attributes)) {
+				if (!attribute.value.includes('{{')) {
+					continue;
+				}
+				if (fillable(attribute.name)) {
+					attribute.value = filled(attribute.value);
+				} else {
+					node.removeAttribute(attribute.name);
+				}
+			}
+		}
+	}
+}
+
+/** Whether `url` is of the page's own site. */
+function siteUrl(url: string): boolean {
+	return url !== '' && !/^[A-Za-z][A-Za-z0-9+.-]*:/.test(url) && !url.startsWith('//') && !url.includes('\\');
+}
+
+/** Reads the children of the branch whose lineage is `keys`, root first, from `url`; null when they cannot be read. */
+export async function readChildren(url: string, keys: string[]): Promise<JsonNode[] | null> {
+	if (!siteUrl(url)) {
+		return null;
+	}
+	const address = new URL(url, document.baseURI);
+	const state = document.querySelector('meta[name="bails-state"]')?.getAttribute('content');
+	if (state) {
+		address.searchParams.set('s', state);
+	}
+	for (const key of keys) {
+		address.searchParams.append('key', key);
+	}
+	try {
+		const response = await fetch(address.href, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+		const answer = response.ok ? await response.json() as { nodes?: unknown } : null;
+		return Array.isArray(answer?.nodes) ? answer.nodes as JsonNode[] : null;
+	} catch {
+		return null;
+	}
+}
