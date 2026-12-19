@@ -1146,13 +1146,13 @@ without the client, a `GET` of the page's URL with the version and the event wit
 URL, so the page writes it there alone, and `data-bails-on-click` has no value (#140, see [Markup](#markup)):
 
 ```
-/counter?s=7f3a.4~hV2k9QpZx3LmN0aB7cYtRw5sEfGj1uKd&e=increment.click~8A3K_gECXq3v9mJb2LkPq0aZ1yB7cQ
+/counter?s=7f3a.4~hV2k9QpZx3LmN0aB7cYtRw5sEfGj1uKd&e=increment.click~8A3K_gECXq3v9mJb2Lk
 ```
 
 - `s`: the version the event goes to, as in the page's own URL, with the id of the page's render (see
   [Each render's events count once](#each-renders-events-count-once)).
-- `e`: the component's path and the event, then `~` and the link's key, 30 characters of base64url: the nonce of the
-  answer that wrote the link, 6 random bytes, then 16 bytes of an HMAC, made with the application's secret, of the
+- `e`: the component's path and the event, then `~` and the link's key, 19 characters of base64url: the nonce of the
+  answer that wrote the link, 6 random bytes, then 8 bytes of an HMAC, made with the application's secret, of the
   session's key (a keyed hash of the session id, never the id), the page instance, the nonce and `<path>.<event>`,
   each with its length. It stands for the request token, which a `GET` cannot carry in a body and which never goes
   into a URL: it lets that one event of that one page go, in that session alone. In another session, for another page

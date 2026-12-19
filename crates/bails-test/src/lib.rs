@@ -215,13 +215,13 @@ pub const HOST_NAME: &str = "bails.test";
 
 /// `text` without the renders' ids that the state tokens of a page's events carry (#176), `<state token>~<render>`:
 /// two renders of one version of a page differ in them alone, so a test that compares them, or reads the version a
-/// page's events bring, takes them out. A link's key, `~` and 30 characters, stays: [`without_answer_bytes`] takes
+/// page's events bring, takes them out. A link's key, `~` and 19 characters, stays: [`without_answer_bytes`] takes
 /// it out too.
 ///
 /// ```
 /// let page = "<meta name=\"bails-state\" content=\"7.3~AAAAAAAAAAAqH1Mb6pXvR8F5vCdTk0xZ\">";
 /// assert_eq!(bails_test::without_renders(page), "<meta name=\"bails-state\" content=\"7.3\">");
-/// let link = "?e=more.click~8A3K_gEC95CPAD1ftkDKL3FK82EMhg";
+/// let link = "?e=more.click~8A3K_gEC95CPAD1ftkA";
 /// assert_eq!(bails_test::without_renders(link), link);
 /// ```
 pub fn without_renders(text: &str) -> String {
@@ -252,12 +252,12 @@ pub fn without_renders(text: &str) -> String {
 /// `text` without what each answer of a page draws anew, so that two answers of one version of a page read alike: the
 /// renders' ids (#176), as [`without_renders`] takes them out; the request token, masked with the answer's pad (#210),
 /// in the `bails-token` meta element and the forms' hidden fields, whose values it empties; and the links' keys, made
-/// with the answer's nonce (#210), `~` and 30 characters, of which it keeps the `~`.
+/// with the answer's nonce (#210), `~` and 19 characters, of which it keeps the `~`.
 ///
 /// ```
 /// let page = "<meta name=\"bails-token\" content=\"pbSHluHww9ItPA8eaXhLWo0XEDI7eg1jzIb654JFBY4\">\
 ///             <input type=\"hidden\" name=\"bails-token\" value=\"pbSHluHww9ItPA8eaXhLWo0XEDI7eg1jzIb654JFBY4\">\
-///             <a href=\"/?s=7.3~AAAAAAAAAAAqH1Mb6pXvR8F5vCdTk0xZ&amp;e=more.click~8A3K_gEC95CPAD1ftkDKL3FK82EMhg\">";
+///             <a href=\"/?s=7.3~AAAAAAAAAAAqH1Mb6pXvR8F5vCdTk0xZ&amp;e=more.click~8A3K_gEC95CPAD1ftkA\">";
 /// assert_eq!(
 ///     bails_test::without_answer_bytes(page),
 ///     "<meta name=\"bails-token\" content=\"\"><input type=\"hidden\" name=\"bails-token\" value=\"\">\
@@ -265,7 +265,7 @@ pub fn without_renders(text: &str) -> String {
 /// );
 /// ```
 pub fn without_answer_bytes(text: &str) -> String {
-    const KEY: usize = 30;
+    const KEY: usize = 19;
     let text = without_renders(text);
     let url_safe = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_';
     let bytes = text.as_bytes();
