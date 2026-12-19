@@ -1038,7 +1038,8 @@ async fn an_invoice_is_issued_once_however_it_is_sent() {
         .assert_value("form:amount", "120.00")
         .assert_text("form:total", "145.20 with VAT")
         .assert_visible("issued:none")
-        .assert_invisible("issued:table");
+        .assert_invisible("issued:table")
+        .assert_invisible("form:errors");
 
     tester.fire_with("form:amount", "change", &[("amount", "200")]).await;
     tester

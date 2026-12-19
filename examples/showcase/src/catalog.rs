@@ -312,6 +312,7 @@ impl Demo {
     /// The numbers of the explanation's paragraphs that start in bold, with the text `<their key>-title`.
     pub fn explanation_titled(&self) -> &'static [usize] {
         match self.id {
+            "double-submit" => &[2, 3],
             "downloads" => &[2, 3, 4],
             _ => &[],
         }
