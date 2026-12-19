@@ -24,7 +24,6 @@ x-build: &build
 services:
   pagila:
     <<: *admin
-    image: bails-admin-pagila
     build:
       <<: *build
       target: pagila
@@ -37,7 +36,6 @@ services:
 
   adventureworks:
     <<: *admin
-    image: bails-admin-adventureworks
     build:
       <<: *build
       target: adventureworks
@@ -49,7 +47,6 @@ services:
       - 127.0.0.1:${ADVENTUREWORKS_PORT:-3102}:3000
 
   database:
-    image: bails-admin-database
     build:
       <<: *build
       target: database
