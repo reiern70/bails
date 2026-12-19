@@ -214,10 +214,7 @@ impl<'r> AjaxAnswerContext<'r> {
     /// shows them in the feedback panels it renders that show them, so a listener adds those when there are any. They
     /// stay kept until a component renders them.
     pub fn next_page_messages(&self) -> Vec<Message> {
-        self.left_for_next_page(crate::form::NEXT_PAGE_MESSAGES)
-            .into_iter()
-            .filter_map(|value| serde_json::from_value(value).ok())
-            .collect()
+        Message::of_next_page(self.left_for_next_page(crate::form::NEXT_PAGE_MESSAGES))
     }
 
     /// The values kept under `key` for the next page the browser shows (#278), oldest first, those the event's handler

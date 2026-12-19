@@ -699,6 +699,21 @@ impl<'r> EventContext<'r> {
         message.text_in(self.texts, &language, locale)
     }
 
+    /// `message` as one the component the event was sent to adds; `None`, and the event fails, when its text is missing.
+    fn asked(&mut self, message: Message) -> Option<Message> {
+        if message.text().plain().is_some() {
+            return Some(message);
+        }
+        let message = message.asked_by(&self.path, &self.scope);
+        match self.message_text(&message) {
+            Ok(wording) => Some(message.worded(wording)),
+            Err(error) => {
+                self.fail(error);
+                None
+            }
+        }
+    }
+
     /// Adds a message of `level` for the component the event was sent to, as [`message_for`](Self::message_for).
     pub fn message(&mut self, level: Level, text: impl Into<MessageText>) {
         let path = self.path.clone();
@@ -711,10 +726,12 @@ impl<'r> EventContext<'r> {
     ///
     /// `text` is a string, or a [`Text`](crate::Text), which shows in the language of each render (#361):
     /// `cx.success(Text::new("thanks").with("name", name))`. It is looked up among the texts of the component the event
-    /// was sent to, as [`text`](Self::text) looks it up, whichever component the message is about.
+    /// was sent to, as [`text`](Self::text) looks it up, whichever component the message is about; the event fails when
+    /// it is missing.
     pub fn message_for(&mut self, path: ComponentPath, level: Level, text: impl Into<MessageText>) {
-        self.feedback
-            .push(Message::new(path, level, text).asked_by(&self.path, &self.scope));
+        if let Some(message) = self.asked(Message::new(path, level, text)) {
+            self.feedback.push(message);
+        }
     }
 
     /// Adds an information message for the component the event was sent to: [`message`](Self::message) with
@@ -756,8 +773,10 @@ impl<'r> EventContext<'r> {
     /// such as the feedback panels the application's [Ajax listeners](crate::AjaxRequestListener) add. It is about no
     /// component: its path is the page's.
     pub fn message_on_next_page(&mut self, level: Level, text: impl Into<MessageText>) {
-        let message = Message::new(ComponentPath::root(), level, text).asked_by(&self.path, &self.scope);
-        match serde_json::to_value(message) {
+        let Some(message) = self.asked(Message::new(ComponentPath::root(), level, text)) else {
+            return;
+        };
+        match message.for_next_page() {
             Ok(value) => self.leave_for_next_page(crate::form::NEXT_PAGE_MESSAGES, value),
             Err(error) => self.fail(crate::Error::internal("a message for the next page", error)),
         }

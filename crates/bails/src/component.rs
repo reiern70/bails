@@ -1578,10 +1578,7 @@ impl<'r> RenderContext<'r> {
     /// them takes them: the session keeps them no longer once the request is done, and every component the request
     /// renders reads them all. None outside a request.
     pub fn next_page_messages(&self) -> Vec<crate::form::Message> {
-        self.left_for_next_page(crate::form::NEXT_PAGE_MESSAGES)
-            .into_iter()
-            .filter_map(|value| serde_json::from_value(value).ok())
-            .collect()
+        crate::form::Message::of_next_page(self.left_for_next_page(crate::form::NEXT_PAGE_MESSAGES))
     }
 
     /// The values a handler left under `key` for the next page the browser shows, with

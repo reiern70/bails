@@ -102,6 +102,21 @@ pub struct Message {
     /// The component whose texts a [`Text`] is looked up among, the one whose handler added it; `None` for the
     /// application's.
     asker: Option<(ComponentPath, TextScope)>,
+    /// What a [`Text`] said in the language of the handler that added it, for the servers of a rolling deploy that know
+    /// strings alone.
+    #[serde(skip)]
+    wording: Option<String>,
+}
+
+/// A message kept in the session for the next page (#278): a string, which every version of Bails reads, and the
+/// [`Text`] it is the wording of, which those before #361 pass over.
+#[derive(Serialize, Deserialize)]
+struct NextPageMessage {
+    path: ComponentPath,
+    level: Level,
+    text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    of: Option<(Text, Option<(ComponentPath, TextScope)>)>,
 }
 
 impl Message {
@@ -114,6 +129,7 @@ impl Message {
             level,
             text: text.into(),
             asker: None,
+            wording: None,
         }
     }
 
@@ -123,6 +139,54 @@ impl Message {
             self.asker = Some((path.clone(), scope.clone()));
         }
         self
+    }
+
+    /// The message with `wording`, what its [`Text`] says in the handler's language.
+    pub(crate) fn worded(mut self, wording: String) -> Self {
+        self.wording = Some(wording);
+        self
+    }
+
+    /// The message's string, or the wording of its [`Text`] in the handler's language.
+    fn plain(&self) -> &str {
+        match &self.text {
+            MessageText::Plain(text) => text,
+            MessageText::Text(text) => self.wording.as_deref().unwrap_or(text.key()),
+        }
+    }
+
+    /// The message as the session keeps it for the next page.
+    pub(crate) fn for_next_page(self) -> serde_json::Result<serde_json::Value> {
+        let text = self.plain().to_owned();
+        serde_json::to_value(NextPageMessage {
+            path: self.path,
+            level: self.level,
+            text,
+            of: match self.text {
+                MessageText::Plain(_) => None,
+                MessageText::Text(text) => Some((text, self.asker)),
+            },
+        })
+    }
+
+    /// The messages of `kept`, the values [`for_next_page`](Self::for_next_page) gave.
+    pub(crate) fn of_next_page(kept: Vec<serde_json::Value>) -> Vec<Self> {
+        kept.into_iter()
+            .filter_map(|value| serde_json::from_value(value).ok())
+            .map(|kept: NextPageMessage| {
+                let (text, asker) = match kept.of {
+                    Some((text, asker)) => (MessageText::Text(text), asker),
+                    None => (MessageText::Plain(kept.text), None),
+                };
+                Self {
+                    path: kept.path,
+                    level: kept.level,
+                    text,
+                    asker,
+                    wording: None,
+                }
+            })
+            .collect()
     }
 
     /// The message's text in `language`, its numbers and dates written in `locale`.
@@ -232,6 +296,35 @@ pub struct Feedback {
     left: Vec<(String, serde_json::Value)>,
 }
 
+/// The feedback as the formats 1 to 3 of the pages' states keep it: each message's text a string.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct PlainFeedback {
+    messages: Vec<(ComponentPath, Level, String)>,
+    input: Vec<(ComponentPath, Vec<String>)>,
+}
+
+impl From<PlainFeedback> for Feedback {
+    fn from(plain: PlainFeedback) -> Self {
+        Self {
+            messages: plain
+                .messages
+                .into_iter()
+                .map(|(path, level, text)| Message::new(path, level, text))
+                .collect(),
+            input: plain.input,
+            left: Vec::new(),
+        }
+    }
+}
+
+/// The feedback as a format of the pages' states writes it.
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(crate) enum KeptFeedback<'a> {
+    Plain(PlainFeedback),
+    Whole(&'a Feedback),
+}
+
 static NONE: Feedback = Feedback {
     messages: Vec::new(),
     input: Vec::new(),
@@ -242,6 +335,21 @@ impl Feedback {
     /// No messages and no input.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The feedback as `format` of the pages' states writes it.
+    pub(crate) fn kept_as(&self, format: u8) -> KeptFeedback<'_> {
+        if format > 3 {
+            return KeptFeedback::Whole(self);
+        }
+        KeptFeedback::Plain(PlainFeedback {
+            messages: self
+                .messages
+                .iter()
+                .map(|message| (message.path.clone(), message.level, message.plain().to_owned()))
+                .collect(),
+            input: self.input.clone(),
+        })
     }
 
     /// No messages and no input, for a context that has no feedback to show.
@@ -727,5 +835,34 @@ impl<S> Component<S> for FeedbackPanel {
     /// A form's answer renders it again with the messages of its submit (#140).
     fn has_markup_id(&self) -> bool {
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_message_for_the_next_page_reads_in_the_versions_before_and_after_texts() {
+        let path = ComponentPath::parse("form").unwrap();
+        let text = Text::new("thanks").with("name", "Ana");
+        let message = Message::new(path.clone(), Level::Success, text.clone()).asked_by(&path, &TextScope::at(1));
+
+        let kept = message.clone().worded("Thanks, Ana!".into()).for_next_page().unwrap();
+
+        // What the versions before read.
+        assert_eq!(
+            (&kept["path"], &kept["level"], &kept["text"]),
+            (&json!("form"), &json!("Success"), &json!("Thanks, Ana!"))
+        );
+        assert_eq!(Message::of_next_page(vec![kept]), [message]);
+
+        // What they write, as a string is written still.
+        let old = json!({"path": "form", "level": "Info", "text": "Saved."});
+        let saved = Message::new(path, Level::Info, "Saved.");
+        assert_eq!(saved.clone().for_next_page().unwrap(), old);
+        assert_eq!(Message::of_next_page(vec![old]), [saved]);
     }
 }
