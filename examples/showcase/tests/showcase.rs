@@ -2701,8 +2701,7 @@ async fn the_panels_open_a_dialog_and_the_notifications_come_in_each_level() {
     }
 
     let panel = "preview:tabs:panels:floating:floating";
-    assert!(floating(&tester, panel));
-    assert!(!over_page(&tester, panel));
+    assert!(panel_html(&tester, panel).contains(r#"class="antilia-floating-inline""#));
     assert!(panel_html(&tester, panel).contains(">A floating panel</span>"));
 
     tester.click("preview:tabs:panels:dialog:open").await;

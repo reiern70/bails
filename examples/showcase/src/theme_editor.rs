@@ -7,7 +7,7 @@ use antilia_widgets::tabs::Design;
 use antilia_widgets::theme_editor::{EditedTheme, ThemeEditor, draft_theme};
 use antilia_widgets::{
     Button as WidgetButton, ButtonOptions, CollapsiblePanel, Dialog, DialogSize, DialogState, FloatingPanel,
-    Notification, Notifications, NotifyExt, ProgressBar, Tabs, ThemeExt, fields,
+    Notification, Notifications, NotifyExt, Placement, ProgressBar, Tabs, ThemeExt, fields,
 };
 use bails::form::Level;
 use bails::{
@@ -226,7 +226,8 @@ impl DataPage for ThemeEditorPage {
                                     floating: FloatingPanel::new(
                                         InState(lens!(ThemeStudio => floating)),
                                         |_: &View| text("theme-editor-floating-title"),
-                                    ),
+                                    )
+                                    .placement(|_: &View| Placement::Inline),
                                 },
                             ),
                             tabs: folding!(tabs, "theme-editor-tabs-section").with_children(
