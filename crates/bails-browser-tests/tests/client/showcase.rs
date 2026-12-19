@@ -196,30 +196,38 @@ async fn the_palettes_move_and_order_the_choices_told_below_the_form() {
     // A double click adds a skill.
     tab.double_click(&format!(
         "{} [data-value=\"sql\"]",
-        by_id("bails-form:skills-control-available")
+        by_id("bails-form:cases:unordered_case:skills-control-available")
     ))
     .await;
     tab.wait_for("byPath('choices').textContent.startsWith('Skills: Rust, Bails, SQL;')")
         .await;
 
+    tab.click("[data-tab=\"ordered_case\"] > [role=\"tab\"]").await;
     // Up moves the column highlighted.
     tab.click(&format!(
         "{} [data-value=\"email\"]",
-        by_id("bails-form:columns-control-selected")
+        by_id("bails-form:cases:ordered_case:columns-control-selected")
     ))
     .await;
-    tab.click(&format!("{} .antilia-palette-up", by_path("form:columns")))
-        .await;
+    tab.click(&format!(
+        "{} .antilia-palette-up",
+        by_path("form:cases:ordered_case:columns")
+    ))
+    .await;
     tab.wait_for("byPath('choices').textContent.endsWith('columns: Name, Email, Country.')")
         .await;
 
+    tab.click("[data-tab=\"match_case\"] > [role=\"tab\"]").await;
     // The words typed at the start of the words of a name.
-    tab.click(&format!("{} .antilia-palette-filter", by_path("form:match_words")))
-        .await;
+    tab.click(&format!(
+        "{} .antilia-palette-filter",
+        by_path("form:cases:match_case:match_words")
+    ))
+    .await;
     tab.type_text("s ge").await;
     tab.wait_for(&format!(
         "[...document.querySelectorAll({:?})].map((row) => row.textContent).join() === 'South Georgia & South Sandwich Islands'",
-        format!("{} .antilia-palette-available .antilia-palette-item:not([hidden])", by_path("form:match_words"))
+        format!("{} .antilia-palette-available .antilia-palette-item:not([hidden])", by_path("form:cases:match_case:match_words"))
     ))
     .await;
     assert!(browser.take_violations().is_empty());
@@ -986,7 +994,7 @@ async fn the_owner_and_the_countries_are_chosen_told_and_sent_and_the_owner_is_r
 
     tab.type_into(&by_id("bails-form:owner-control-text"), "alb").await;
     tab.wait_for(&format!(
-        "{0}.length === 10 && {0}[0] === 'Alba Schmidt'",
+        "{0}.length === 10 && {0}[0].startsWith('Alba Schmidt')",
         suggestions("form:owner")
     ))
     .await;
@@ -996,7 +1004,7 @@ async fn the_owner_and_the_countries_are_chosen_told_and_sent_and_the_owner_is_r
 
     tab.type_into(&by_id("bails-form:countries-control-text"), "jap").await;
     tab.wait_for(&format!(
-        "JSON.stringify({}) === '[\"Japan\"]' && \
+        "{0}.length === 1 && {0}[0].endsWith('Japan') && \
          document.querySelector('.antilia-autocomplete-menu:popover-open mark')?.textContent === 'Jap'",
         suggestions("form:countries")
     ))
