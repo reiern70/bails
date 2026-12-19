@@ -2047,22 +2047,14 @@ fn with_meta(
         let Some(content) = content else {
             continue;
         };
-        meta.markup("<meta");
-        meta.attribute("name", name);
-        meta.attribute("content", content);
-        meta.markup(">");
+        write_meta(&mut meta, name, content);
     }
     if let Some(url) = stateful {
         meta.markup("<noscript><meta http-equiv=\"refresh\"");
         meta.attribute("content", &format!("0;url={url}"));
         meta.markup("></noscript>");
     }
-    meta.markup("<script");
-    meta.attribute("src", &base::join(base, client_url()));
-    if let Some(nonce) = nonce {
-        meta.attribute("nonce", nonce);
-    }
-    meta.markup("></script>");
+    write_client(&mut meta, nonce, base);
     if let Some(debug) = debug {
         meta.push_raw(debug);
     }
@@ -2071,6 +2063,54 @@ fn with_meta(
         let end = rfind_ignoring_case(&html, "</body>").unwrap_or(html.len());
         html.insert_str(end, &head.body);
     }
+    with_head_markup(html, meta.as_str())
+}
+
+/// The error page `html`, whose `<html>` subscribes with `token`, and which catches up from `mark` (#291); as it is
+/// without an `<html>`.
+pub(super) fn with_live_reload(
+    html: String,
+    token: &str,
+    mark: &str,
+    nonce: Option<&str>,
+    base: Option<&BasePath>,
+) -> String {
+    if html_tag(&html).is_none() {
+        return html;
+    }
+    let mut attributes = HtmlAttributes::default();
+    attributes.append(PUSH_ATTRIBUTE, token, " ");
+    let html = with_html_attributes(html, &attributes);
+    let mut head = HtmlWriter::new();
+    for (name, content) in [(BASE_META, base.map(BasePath::as_str)), (MARK_META, Some(mark))] {
+        if let Some(content) = content {
+            write_meta(&mut head, name, content);
+        }
+    }
+    write_client(&mut head, nonce, base);
+    with_head_markup(html, head.as_str())
+}
+
+/// Writes `<meta name="<name>" content="<content>">`.
+fn write_meta(out: &mut HtmlWriter, name: &str, content: &str) {
+    out.markup("<meta");
+    out.attribute("name", name);
+    out.attribute("content", content);
+    out.markup(">");
+}
+
+/// Writes the `<script>` of the client.
+fn write_client(out: &mut HtmlWriter, nonce: Option<&str>, base: Option<&BasePath>) {
+    out.markup("<script");
+    out.attribute("src", &base::join(base, client_url()));
+    if let Some(nonce) = nonce {
+        out.attribute("nonce", nonce);
+    }
+    out.markup("></script>");
+}
+
+/// `html` with `markup` at the end of its head, or after its doctype without one.
+fn with_head_markup(mut html: String, markup: &str) -> String {
     let at = find_ignoring_case(&html, "</head>").unwrap_or_else(|| {
         let start = html.len() - html.trim_start().len();
         if starts_with_ignoring_case(&html[start..], "<!doctype") {
@@ -2079,7 +2119,7 @@ fn with_meta(
             0
         }
     });
-    html.insert_str(at, meta.as_str());
+    html.insert_str(at, markup);
     html
 }
 

@@ -161,6 +161,7 @@ impl Inner {
             detached: std::sync::Mutex::new(None),
             tab: std::sync::OnceLock::new(),
             tracked,
+            started: None,
             prefix: None,
             base_path: self.base.clone(),
         };
@@ -351,6 +352,7 @@ impl Inner {
             detached: std::sync::Mutex::new(None),
             tab: std::sync::OnceLock::new(),
             tracked: None,
+            started: None,
             prefix: url_language.map(prefix::UrlPrefix::new),
             base_path: self.base.clone(),
         };
