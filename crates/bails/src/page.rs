@@ -1432,6 +1432,12 @@ impl<'r> PageContext<'r> {
         crate::cookie::value(&self.parts.headers, name)
     }
 
+    /// The error the page is made for (#1029), as [`AppBuilder::error_page`](crate::AppBuilder::error_page) named it for
+    /// its kind; `None` on any other request, the page's own events included: what it shows later, its state keeps.
+    pub fn error_page(&self) -> Option<crate::ErrorPage<'r>> {
+        crate::app::ShownError::of(self.parts)
+    }
+
     /// The request's headers.
     pub fn headers(&self) -> &'r http::HeaderMap {
         &self.parts.headers
