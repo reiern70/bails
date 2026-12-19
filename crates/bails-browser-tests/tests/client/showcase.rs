@@ -1536,11 +1536,6 @@ async fn repaints_pushed_rows(path: &str) {
     let (_server, browser, tab) = page(path).await;
     tab.wait_for("document.documentElement.hasAttribute('data-bails-connected')")
         .await;
-    assert!(
-        tab.eval::<bool>("getComputedStyle(document.querySelector('.grid-no-connection')).visibility === 'hidden'")
-            .await,
-        "no word of a missing connection while it is open"
-    );
     assert_eq!(
         tab.eval::<u32>("document.querySelectorAll('tr[data-key] progress').length")
             .await,

@@ -214,6 +214,15 @@ where
         Some(Inside::child_of(child, parts, self))
     }
 
+    fn find_children<'a>(&'a self, markup: &'a Markup, state: &S, ids: &[&str]) -> Vec<Option<Child<'a, S>>> {
+        let parts = Arc::new(self.parts(state));
+        self.inner
+            .find_children(markup, &parts, ids)
+            .into_iter()
+            .map(|child| Some(Inside::child_of(child?, parts.clone(), self)))
+            .collect()
+    }
+
     fn for_each_child(
         &self,
         markup: &Markup,
@@ -372,6 +381,15 @@ impl<S: Send, P: Clone + Send + Sync + 'static> Component<S> for Inside<'_, S, P
     fn child<'a>(&'a self, markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
         let child = self.child.component().child(markup, &self.parts, id)?;
         Some(Inside::child_of(child, self.parts.clone(), self.panel))
+    }
+
+    fn find_children<'a>(&'a self, markup: &'a Markup, _state: &S, ids: &[&str]) -> Vec<Option<Child<'a, S>>> {
+        self.child
+            .component()
+            .find_children(markup, &self.parts, ids)
+            .into_iter()
+            .map(|child| Some(Inside::child_of(child?, self.parts.clone(), self.panel)))
+            .collect()
     }
 
     fn for_each_child(

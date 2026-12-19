@@ -163,7 +163,7 @@ fn the_texts_are_complete() {
 fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
     let ids: Vec<&str> = DEMOS.iter().map(|demo| demo.id).collect();
     assert_eq!(
-        ids[..35],
+        ids[..34],
         [
             "address-book",
             "shop",
@@ -187,7 +187,6 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
             "resumable-upload",
             "code-editor",
             "rich-text-editor",
-            "ckeditor",
             "wizard",
             "double-submit",
             "scrollbar",
@@ -202,7 +201,7 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
             "looks",
         ]
     );
-    assert!(DEMOS[35..].iter().all(|demo| demo.category == Category::Basics));
+    assert!(DEMOS[34..].iter().all(|demo| demo.category == Category::Basics));
     let shown: Vec<&str> = Demo::shown().map(|demo| demo.id).collect();
     assert_eq!(
         shown,
@@ -310,13 +309,6 @@ async fn the_details_of_a_demo_open_in_a_dialog() {
         .assert_invisible("details:details_badge")
         .assert_contains("Dropdown and MultiDropdown of antilia-widgets are drop-downs")
         .assert_contains("href=\"/dropdown\"");
-
-    tester.click("categories:forms:demos:ckeditor:details_open").await;
-    tester
-        .assert_text("details:details_title", "CKEditor 5")
-        .assert_text("details:details_badge", "Coming: its issue tells how far it is")
-        .assert_contains("See issue #423 &rarr;")
-        .assert_contains("href=\"https://github.com/reiern70/bails/issues/423\"");
 }
 
 #[tokio::test]
@@ -330,12 +322,7 @@ async fn what_runs_where_opens_from_the_home_page_and_the_footer() {
         }
         tester
             .assert_attribute("runs_where:support:dropdown:link", "href", "/dropdown")
-            .assert_text("runs_where:support:dropdown:without_javascript", "Yes")
-            .assert_attribute(
-                "runs_where:support:ckeditor:link",
-                "href",
-                "https://github.com/reiern70/bails/issues/423",
-            );
+            .assert_text("runs_where:support:dropdown:without_javascript", "Yes");
     }
 }
 
@@ -4781,8 +4768,13 @@ async fn shows_progress_and_takes_pushed_rows(tester: &mut Tester, table: &str, 
     tester.form(search).fill("text", "yusuf").submit().await;
     let keys = row_keys(tester, table);
     assert!(keys.len() > 1);
-    tester.connect().await;
+    let warning = "The page has no open web socket connection.";
     tester.click("push_rows").await;
+    assert!(told(tester, warning));
+    tester.connect().await;
+    tester.assert_no_push();
+    tester.click("push_rows").await;
+    assert!(!told(tester, warning));
     tester.assert_status(StatusCode::OK);
     assert!(told(
         tester,

@@ -116,6 +116,8 @@ pub(crate) struct Subscriber {
     pub(crate) session: SessionKey,
     pub(crate) page: PageKey,
     pub(crate) topics: HashSet<Topic>,
+    /// Whether it is a WebSocket, not server-sent events.
+    pub(crate) socket: bool,
 }
 
 impl Subscriber {
@@ -375,6 +377,14 @@ impl Hub {
             }
         }
         CatchUp::Missed(missed)
+    }
+
+    /// Whether `page` has a WebSocket open to this server that still takes pushes (#1031).
+    pub(crate) fn has_socket(&self, page: &PageKey) -> bool {
+        self.lock()
+            .connections
+            .values()
+            .any(|held| held.subscriber.socket && held.subscriber.page == *page && !held.mailbox.lock().ended)
     }
 
     /// How many connections the hub holds.
@@ -903,6 +913,7 @@ impl Inner {
                 page: security::page_key(&self.secret, &session, instance),
                 session: session.clone(),
                 topics,
+                socket: false,
             },
             since,
             watched: Watched {
@@ -1108,6 +1119,7 @@ mod tests {
             session: SessionKey::new(session.into()),
             page: PageKey::new(page.into()),
             topics: topics.iter().map(|topic| Topic::new(topic.to_string())).collect(),
+            socket: false,
         }
     }
 
@@ -1154,6 +1166,26 @@ mod tests {
             (vec!["people".into(), "news".into(), "bea-1".into()], false)
         );
         assert_eq!(drain(&ana2), (vec!["news".into(), "ana".into()], false));
+    }
+
+    #[test]
+    fn a_page_has_a_socket_while_its_own_is_open_and_takes_pushes() {
+        let hub = Arc::new(Hub::new(8, 100, 16));
+        let key = |page: &str| PageKey::new(page.into());
+        let socket = |page: &str| Subscriber {
+            socket: true,
+            ..subscriber("ana", page, &[])
+        };
+        let _events = hub.connect(subscriber("ana", "events", &[]), None).ok().unwrap();
+        let dropped = hub.connect(socket("dropped"), None).ok().unwrap();
+        let ended = hub.connect(socket("ended"), None).ok().unwrap();
+        assert!(!hub.has_socket(&key("events")), "server-sent events are no socket");
+        assert!(hub.has_socket(&key("dropped")) && hub.has_socket(&key("ended")));
+
+        drop(dropped);
+        ended.end();
+        assert!(!hub.has_socket(&key("dropped")));
+        assert!(!hub.has_socket(&key("ended")), "it takes no more pushes");
     }
 
     /// Where a connection starts: from `mark`, and after the push `last`.

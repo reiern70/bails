@@ -6,6 +6,7 @@ use crate::ajax::Call;
 use crate::announce::{Announcements, Reach};
 use crate::app::base::BasePath;
 use crate::app::prefix::UrlPrefix;
+use crate::app::push::Hub;
 use crate::app::routes::Routes;
 use crate::app::security;
 use crate::app::{Exchange, accept_language};
@@ -285,6 +286,8 @@ pub struct EventContext<'r> {
     form: Option<usize>,
     /// The page instance the event is sent to (#13).
     instance: Option<InstanceId>,
+    /// This server's connections, which the page's socket is one of (#1031).
+    hub: Option<&'r Hub>,
     /// What the handler pushed, which goes once the event is handled (#13).
     pushes: Vec<(Audience, Push)>,
     /// The download the handler ordered (#179).
@@ -368,6 +371,7 @@ impl<'r> EventContext<'r> {
             rejected: false,
             form: None,
             instance: None,
+            hub: None,
             pushes: Vec::new(),
             download: None,
             compression: None,
@@ -379,9 +383,10 @@ impl<'r> EventContext<'r> {
         }
     }
 
-    /// The context of an event sent to the page `instance` (#13).
-    pub(crate) fn for_page(mut self, instance: InstanceId) -> Self {
+    /// The context of an event sent to the page `instance` (#13), whose connection is one of `hub`'s.
+    pub(crate) fn for_page(mut self, instance: InstanceId, hub: &'r Hub) -> Self {
         self.instance = Some(instance);
+        self.hub = Some(hub);
         self
     }
 
@@ -1129,6 +1134,16 @@ impl<'r> EventContext<'r> {
     pub fn page_key(&self) -> PageKey {
         let instance = self.instance.expect("the event is sent to a page");
         self.session.page_key(instance)
+    }
+
+    /// Whether the page the event is sent to has an open WebSocket, which brings it what is pushed to it (#1031),
+    /// however the event itself came: an event sent by Ajax while the socket is open finds it too. `false` for a page
+    /// connected by server-sent events, and for one whose socket is open to another server of the application.
+    pub fn has_open_socket(&self) -> bool {
+        match (self.hub, self.instance) {
+            (Some(hub), Some(instance)) => hub.has_socket(&self.session.page_key(instance)),
+            _ => false,
+        }
     }
 
     /// The full URL of `url` (#475), a path such as `url_of` and `url_of_resource` write, with the scheme, the host and

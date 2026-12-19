@@ -479,14 +479,16 @@ function restore(root) {
       placeAll(root);
     }
   }
-  const roving = memory.roving ? root.ownerDocument.getElementById(memory.roving) : null;
-  const items = itemsOf(barOf(root));
-  if (roving && items.includes(roving)) {
-    for (const item of items) {
-      set(item, "tabindex", item === roving ? "0" : "-1");
-    }
-  }
+  settle(root);
   memory.observer?.takeRecords();
+}
+function settle(root) {
+  const { roving: id } = memoryOf(root);
+  const items = itemsOf(barOf(root));
+  const roving = items.find((item) => id !== null && item.id === id) ?? items.find((item) => item.getAttribute("tabindex") === "0") ?? items[0];
+  for (const item of root.querySelectorAll('[role="menuitem"]')) {
+    set(item, "tabindex", item === roving ? "0" : "-1");
+  }
 }
 function start(page, root) {
   const memory = memoryOf(root);
@@ -494,6 +496,7 @@ function start(page, root) {
     return;
   }
   page.roots.add(root);
+  settle(root);
   memory.observer = new page.view.MutationObserver(() => restore(root));
   memory.observer.observe(root, {
     subtree: true,

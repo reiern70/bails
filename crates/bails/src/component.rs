@@ -163,6 +163,14 @@ pub trait Component<S>: Send + Sync {
         None
     }
 
+    /// The children with the given ids, each of which comes once, in their order: what [`child`](Self::child) gives for
+    /// each, as the default asks it. A list finds them all in one pass over its items, and a component that hands
+    /// `child` on to another one hands this on too, so that an answer that updates many rows does not walk the list
+    /// once per row (#1012).
+    fn find_children<'a>(&'a self, markup: &'a Markup, state: &S, ids: &[&str]) -> Vec<Option<Child<'a, S>>> {
+        ids.iter().map(|id| self.child(markup, state, id)).collect()
+    }
+
     /// Calls `visit` with each child and its id, in the order of the markup, and stops at the first error.
     fn for_each_child(
         &self,
@@ -722,6 +730,10 @@ impl<S> Component<S> for Box<dyn Component<S> + '_> {
 
     fn child<'a>(&'a self, markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {
         (**self).child(markup, state, id)
+    }
+
+    fn find_children<'a>(&'a self, markup: &'a Markup, state: &S, ids: &[&str]) -> Vec<Option<Child<'a, S>>> {
+        (**self).find_children(markup, state, ids)
     }
 
     fn for_each_child(
