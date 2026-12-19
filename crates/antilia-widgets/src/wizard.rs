@@ -124,6 +124,7 @@ use bails::{
 use serde::{Deserialize, Serialize};
 
 use crate::assets;
+use crate::button::ButtonVariant;
 use crate::icon::Icon;
 use crate::look::{self, Look, Part, WidgetLook};
 
@@ -321,6 +322,7 @@ pub struct Wizard<S, C = ()> {
     title_level: u8,
     dialog: bool,
     title_args: Option<TitleArgs<S>>,
+    variants: Vec<(WizardButton, ButtonVariant)>,
     last_when: Vec<(Cow<'static, str>, Condition<S>)>,
     own: Vec<(Cow<'static, str>, OwnButton<S>)>,
     look: WidgetLook<S>,
@@ -345,6 +347,7 @@ impl<S> Wizard<S> {
             title_level: 2,
             dialog: false,
             title_args: None,
+            variants: Vec::new(),
             last_when: Vec::new(),
             own: Vec::new(),
             look: WidgetLook::default(),
@@ -367,6 +370,7 @@ impl<S, C> Wizard<S, C> {
             title_level: self.title_level,
             dialog: self.dialog,
             title_args: self.title_args,
+            variants: self.variants,
             last_when: self.last_when,
             own: self.own,
             look: self.look,
@@ -408,6 +412,14 @@ impl<S, C> Wizard<S, C> {
     /// Finish on the last step alone, each with its icon; [`WizardButton::ALL`] for all of them.
     pub fn buttons(mut self, buttons: &[WizardButton]) -> Self {
         self.buttons = Some(buttons.to_vec());
+        self
+    }
+
+    /// The same wizard, whose button `button` is drawn as `variant` (#1053), as Advanced Widgets draws Cancel as a ghost
+    /// button; Next and Finish are primary buttons otherwise.
+    pub fn button_variant(mut self, button: WizardButton, variant: ButtonVariant) -> Self {
+        self.variants.retain(|(other, _)| *other != button);
+        self.variants.push((button, variant));
         self
     }
 
@@ -1209,8 +1221,10 @@ impl<S, C: Children<S>> Component<S> for Button<'_, S, C> {
     fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
         let name = cx.field_name();
         cx.set_attribute("name", &name);
-        let parts: &[Part] = match self.kind {
-            WizardButton::Next | WizardButton::Finish => &[Part::BUTTON, Part::BUTTON_PRIMARY],
+        let variant = self.wizard.variants.iter().find(|(button, _)| *button == self.kind);
+        let parts: &[Part] = match (variant, self.kind) {
+            (Some((_, variant)), _) => &[Part::BUTTON, variant.part()],
+            (None, WizardButton::Next | WizardButton::Finish) => &[Part::BUTTON, Part::BUTTON_PRIMARY],
             _ => &[Part::BUTTON],
         };
         let look = self.wizard.look.get(state, cx);
