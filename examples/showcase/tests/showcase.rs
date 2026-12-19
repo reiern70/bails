@@ -6429,11 +6429,7 @@ async fn the_json_lists_filter_and_sort_start_it_over_at_its_top() {
         "{names:?}"
     );
 
-    tester
-        .form("options")
-        .select("sort", "last_name")
-        .submit()
-        .await;
+    tester.form("options").select("sort", "last_name").submit().await;
     let last_names: Vec<String> = card_names(&tester)
         .iter()
         .map(|name| name.rsplit(' ').next().unwrap_or_default().to_lowercase())
