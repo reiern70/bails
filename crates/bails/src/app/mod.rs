@@ -845,8 +845,8 @@ impl AppBuilder {
     /// subscribes to topics (#13), looks at the files at the [poll interval](Self::poll_interval), at least 100 ms
     /// apart; when one changed, the application pushes a reload to its pages. So it needs the runtime's
     /// [`Timer`](crate::push::Timer) in the requests' extensions, which `bails-axum` gives, and a page with an
-    /// `<html>`. The error page of a request for a page reloads
-    /// too (#291), when the browser keeps the request's session.
+    /// `<html>`. The error page of a request for a page reloads too (#291), when the browser keeps the request's
+    /// session.
     pub fn live_reload(mut self, live: bool) -> Self {
         self.live_reload = live;
         self
