@@ -191,6 +191,21 @@ async fn a_component_shown_by_ajax_gets_its_files_loaded_before_the_calls_run() 
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn under_a_policy_that_requires_trusted_types_an_answer_s_files_load_and_its_update_is_applied() {
+    let (_server, browser, tab) = open_under(Csp::strict().trusted_types()).await;
+
+    tab.click(&bails_browser_tests::by_id("bails-show")).await;
+
+    tab.wait_for("window.drawn !== undefined").await;
+    assert_eq!(
+        tab.eval::<serde_json::Value>("window.drawn").await,
+        json!({ "id": "bails-map", "width": "321px", "charts": 1 })
+    );
+    browser.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn under_a_policy_of_nonces_alone_the_files_an_answer_brings_get_the_page_s_nonce() {
     const NONCE_ALONE: [&str; 0] = [];
     let policy = Csp::strict()

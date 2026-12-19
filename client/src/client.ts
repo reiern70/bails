@@ -9,6 +9,7 @@ import { SessionWatch } from './expiry.ts';
 import { readWarning } from './warning.ts';
 import { LazyPanels } from './lazy.ts';
 import { morph, parse, remember, replaces } from './morph.ts';
+import { isWebUrl, trustedScriptUrl } from './trusted.ts';
 import {
 	AJAX_ATTRIBUTE,
 	PAGE_SUBMIT_ATTRIBUTE,
@@ -2766,19 +2767,6 @@ function headKey(item: HeadItem): string | null {
 }
 
 /**
- * Whether `url` is of the web, `http:` or `https:`, as the page's base resolves it: the server sends no other, and the
- * client does not add one, so no item is ever inline code, as a `data:` or `javascript:` URL is (#182).
- */
-function isWebUrl(document: Document, url: string): boolean {
-	try {
-		const protocol = new URL(url, document.baseURI).protocol;
-		return protocol === 'https:' || protocol === 'http:';
-	} catch {
-		return false;
-	}
-}
-
-/**
  * The element of a head item, as the page writes it, with its key and the page's nonce (#183) on a script, a style
  * sheet or a preload link; `null` for a kind the client does not know, or a URL not of the web.
  */
@@ -2809,7 +2797,7 @@ function headElement(document: Document, item: HeadItem, key: string, nonce: str
 			// Added scripts run in the order they were added, as the page's own do, unless asked otherwise.
 			script.async = item.async === true;
 			script.defer = item.defer === true;
-			script.src = url;
+			script.src = trustedScriptUrl(document, url);
 			element = script;
 		} else if (item.kind === 'style' || item.kind === 'link') {
 			const link = document.createElement('link');
