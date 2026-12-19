@@ -9,7 +9,7 @@ use bails::{Args, Error, ErrorKind, PageContext, Result};
 use chrono::{DateTime, Datelike, NaiveDate};
 use serde_json::{Value, json};
 
-use crate::frame::text_with;
+use crate::frame::{text, text_with};
 use crate::names;
 use serde::{Deserialize, Serialize};
 
@@ -83,11 +83,30 @@ pub const MOST: usize = 2000;
 /// The longest text of a user's field.
 pub const MAX_LENGTH: usize = 60;
 
-/// The countries of the users, by code.
-pub fn countries() -> Vec<String> {
-    let mut codes: Vec<String> = CITIES.iter().map(|(code, _)| (*code).to_owned()).collect();
-    codes.sort();
-    codes
+/// The longest address of a user.
+pub const ADDRESS_MAX_LENGTH: usize = 120;
+
+/// The countries a user may have, by name, after the empty choice of a user who has none yet, which `country` tells.
+pub fn countries(country: &str) -> Vec<String> {
+    country
+        .is_empty()
+        .then(String::new)
+        .into_iter()
+        .chain(
+            names::by_name(names::COUNTRIES, names::country)
+                .into_iter()
+                .map(str::to_owned),
+        )
+        .collect()
+}
+
+/// The name of the country `code`, or what the empty choice asks for.
+pub fn country_label(code: &str) -> String {
+    if code.is_empty() {
+        text("grid-choose-one")
+    } else {
+        names::country(code)
+    }
 }
 
 /// A user.
@@ -114,7 +133,8 @@ pub struct User {
 }
 
 impl User {
-    /// Whether a text of the user is longer than [`MAX_LENGTH`].
+    /// The field of the user whose text is too long: an address longer than [`ADDRESS_MAX_LENGTH`], another longer than
+    /// [`MAX_LENGTH`].
     pub fn too_long(&self) -> Option<&'static str> {
         [
             ("first_name", &self.first_name),
@@ -125,7 +145,14 @@ impl User {
             ("cell_phone", &self.cell_phone),
         ]
         .into_iter()
-        .find(|(_, text)| text.chars().count() > MAX_LENGTH)
+        .find(|(field, text)| {
+            let most = if *field == "address" {
+                ADDRESS_MAX_LENGTH
+            } else {
+                MAX_LENGTH
+            };
+            text.chars().count() > most
+        })
         .map(|(field, _)| field)
     }
 

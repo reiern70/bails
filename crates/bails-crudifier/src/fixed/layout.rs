@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use antilia_widgets::{Button, ButtonOptions, ButtonVariant, Menu, MenuItem, Theme};
+use antilia_widgets::{Button, ButtonExt, ButtonOptions, ButtonSize, ButtonVariant, Menu, MenuItem, Theme};
 use bails::cookie::Cookie;
 use bails::{
     Component, EventContext, Head, Label, Language, Link, Markup, PageContext, RenderContext, Result, current, template,
@@ -40,7 +40,11 @@ pub fn layout<S: Send + Sync + 'static>() -> LayoutView<
         menu: menu(),
         choices: choices(),
         user: Label::new(|_: &S| user().unwrap_or_default()),
-        sign_out: Link::new(sign_out::<S>),
+        sign_out: Link::new(sign_out::<S>).drawn_as_button(|_: &S| {
+            ButtonOptions::new("")
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Small)
+        }),
     }
 }
 

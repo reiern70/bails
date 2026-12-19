@@ -71,6 +71,9 @@ const PARENT_WIDTH = '--antilia-resizable-columns-parent-width';
 const STRETCH = 'antilia-resizable-columns-stretch';
 const LAID_OUT = 'antilia-resizable-columns-laid-out';
 
+/** The class of a table laid out by the shares of its columns, whose cells wrap (#1074). */
+const SHARED = 'antilia-resizable-columns-shared';
+
 /** The body of a table of a height, which scrolls its rows, and the table of those rows. */
 const BODY = '.ant-data-table-body';
 const ROWS = 'table.ant-data-table-rows';
@@ -822,7 +825,7 @@ function layOutShares(page: Page, table: HTMLTableElement, given: number[]): voi
 	const columns = cells.map((cell) => cell.getAttribute(COLUMN_ID));
 	table.setAttribute(FILL, '');
 	apply(table, fitted(table, { columns, widths: given.map((share) => room * share / sum), fill: true }));
-	table.classList.add(LAID_OUT);
+	table.classList.add(LAID_OUT, SHARED);
 }
 
 /** Whether the columns of the table stretch it and the server gave them no widths, or this module laid them out. */
