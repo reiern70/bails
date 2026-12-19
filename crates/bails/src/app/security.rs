@@ -1462,7 +1462,7 @@ mod tests {
             (
                 &links,
                 target,
-                format!("{nonce}{}", URL_SAFE_NO_PAD.encode(&full)),
+                format!("{nonce}{}", URL_SAFE_NO_PAD.encode(&full[..])),
                 "the whole MAC",
             ),
             (
