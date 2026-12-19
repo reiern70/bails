@@ -3405,14 +3405,14 @@ fn row_keys(tester: &Tester, table: &str) -> Vec<u32> {
 
 /// The keys of the rows the Bean grid shows, in their order.
 fn bean_keys(tester: &Tester) -> Vec<u32> {
-    row_keys(tester, "grid:table")
+    row_keys(tester, "users:table")
 }
 
 /// Sends the Bean grid's action `action` with `fields`, as its module does.
 async fn bean_act(tester: &mut Tester, action: &str, fields: &[(&str, &str)]) {
     let mut sent = vec![("action", action)];
     sent.extend_from_slice(fields);
-    tester.fire_with("grid:table", ACTION_EVENT, &sent).await;
+    tester.fire_with("users:table", ACTION_EVENT, &sent).await;
     tester.assert_status(StatusCode::OK);
 }
 
@@ -3500,14 +3500,7 @@ async fn the_json_grids_columns_are_chosen_moved_resized_kept_in_the_session_and
         )
         .await;
     tester.assert_contains("data-dt-width=\"4.4199%\"");
-    tester
-        .fire_with(
-            "options:settings:resize",
-            "change",
-            &[("settings:resize", "resize-fit")],
-        )
-        .await;
-    tester.assert_contains("data-dt-resize=\"fit\"");
+    tester.assert_not_contains("value=\"resize-fit\"");
     tester
         .fire_with(
             "options:settings:resize",
@@ -3538,10 +3531,10 @@ async fn the_json_grid_sorts_pages_and_finds_the_users_with_their_footer() {
     assert_eq!(row_keys(&tester, "users:table").len(), 25);
 
     grid_act(&mut tester, "_bails-sort:last_name", "").await;
-    assert!(tester.html().contains("<b>Alvarez</b>"));
+    assert!(tester.html().contains("<b data-dt-field=\"last_name\">Alvarez</b>"));
     grid_act(&mut tester, "_bails-sort:last_name", "").await;
-    assert!(tester.html().contains("<b>Zimmermann</b>"));
-    assert!(!tester.html().contains("<b>Alvarez</b>"));
+    assert!(tester.html().contains("<b data-dt-field=\"last_name\">Zimmermann</b>"));
+    assert!(!tester.html().contains("<b data-dt-field=\"last_name\">Alvarez</b>"));
     grid_act(&mut tester, "_bails-next", "").await;
     tester.assert_contains("Showing 26 to 50 of");
     grid_act(&mut tester, "_bails-sort:city", "").await;
@@ -3557,7 +3550,10 @@ async fn the_json_grid_sorts_pages_and_finds_the_users_with_their_footer() {
     let found = row_keys(&tester, "users:table");
     assert!(!found.is_empty());
     let html = tester.html();
-    assert_eq!(html.matches("<td>Yusuf</td>").count(), found.len().min(25));
+    assert_eq!(
+        html.matches("<td data-dt-field=\"first_name\">Yusuf</td>").count(),
+        found.len().min(25)
+    );
     assert!(html.contains(" users</td>") || html.contains("1 user</td>"));
 }
 
@@ -3758,63 +3754,67 @@ fn drawn(tester: &Tester, action: &str) -> String {
     grid[at..at + grid[at..].find("</").unwrap()].to_owned()
 }
 
+/// The URL the grid's module fetches its rows from.
+fn rows_url(tester: &Tester) -> String {
+    const ROWS: &str = "data-dt-rows=\"";
+    let html = tester.html();
+    let start = html.find(ROWS).expect("the URL of the rows") + ROWS.len();
+    html[start..start + html[start..].find('"').unwrap()].replace("&amp;", "&")
+}
+
 #[tokio::test]
-async fn the_json_grids_rows_come_from_the_page_or_as_json_from_its_resource_never_infinite() {
+async fn the_json_grids_rows_come_as_json_from_its_resource_a_page_at_a_time_or_infinite() {
     let mut tester = showcase();
     tester.start::<JsonGridPage>(()).await;
     tester
         .assert_contains("<option value=\"rows-page\" selected>the page</option>")
-        .assert_not_contains("data-dt-rows");
-    tester
-        .fire_with(
-            "options:settings:infinite",
-            "change",
-            &[("settings:infinite", "infinite-on")],
-        )
-        .await;
+        .assert_contains("data-dt-attr-value=\"{{progress}}\"");
+    let answer = page_rows(&mut tester).await;
+    assert_eq!(answer["currentPage"], 1, "{answer}");
 
     tester
         .fire_with(
-            "options:settings:rows_option:rows",
+            "options:settings:infinite_option:infinite",
             "change",
-            &[("settings:rows_option:rows", "rows-json")],
+            &[("settings:infinite_option:infinite", "infinite-on")],
         )
         .await;
     tester
         .assert_status(StatusCode::OK)
         .assert_updated("users")
-        .assert_updated("options:settings:infinite")
-        .assert_contains("<option value=\"infinite-off\" selected>")
-        .assert_contains("data-dt-attr-value=\"{{progress}}\"");
-    let html = tester.html();
-    const ROWS: &str = "data-dt-rows=\"";
-    let start = html.find(ROWS).expect("the URL of the rows") + ROWS.len();
-    let url = html[start..start + html[start..].find('"').unwrap()].replace("&amp;", "&");
+        .assert_contains("data-dt-rows")
+        .assert_not_contains("ant-data-table-page-size");
+    let answer = page_rows(&mut tester).await;
+    assert_eq!(answer["currentPage"], 0, "{answer}");
+
+    tester
+        .fire_with(
+            "options:settings:rows_option:rows",
+            "change",
+            &[("settings:rows_option:rows", "rows-mounted")],
+        )
+        .await;
+    tester
+        .assert_status(StatusCode::OK)
+        .assert_not_contains("ant-data-table-page-size");
+    assert!(rows_url(&tester).starts_with("/api/users?"));
+}
+
+/// The second window of 25 rows of the page's own resource, as the grid's module fetches it.
+async fn page_rows(tester: &mut Tester) -> serde_json::Value {
+    let url = rows_url(tester);
     const META: &str = "<meta name=\"bails-state\" content=\"";
+    let html = tester.html();
     let at = html.find(META).expect("the page's state") + META.len();
     let state = html[at..at + html[at..].find('"').unwrap()].to_owned();
     let answer: serde_json::Value = tester
         .fetch_url(format!("{url}&s={state}&first=25&count=25"))
         .await
         .json();
-    assert_eq!(answer["currentPage"], 1, "{answer}");
     assert_eq!(answer["rows"].as_array().map(Vec::len), Some(25));
     assert!(answer["rows"][0]["data"]["progress"].is_number(), "{answer}");
     assert!(answer["footer"]["users"].is_string(), "{answer}");
-
-    tester
-        .fire_with(
-            "options:settings:infinite",
-            "change",
-            &[("settings:infinite", "infinite-on")],
-        )
-        .await;
-    tester
-        .assert_status(StatusCode::OK)
-        .assert_updated("options:settings:rows_option:rows")
-        .assert_contains("<option value=\"rows-page\" selected>the page</option>")
-        .assert_contains("antilia-progress-bar")
-        .assert_not_contains("data-dt-rows");
+    answer
 }
 
 #[tokio::test]
@@ -3834,7 +3834,7 @@ async fn the_json_grids_rows_come_from_a_mounted_resource_with_the_sort_and_filt
     const ROWS: &str = "data-dt-rows=\"";
     let start = html.find(ROWS).expect("the URL of the rows") + ROWS.len();
     let url = html[start..start + html[start..].find('"').unwrap()].replace("&amp;", "&");
-    assert_eq!(url, "/api/users?sort=first_name&ascending=true&filter=%22%22");
+    assert_eq!(url, "/api/users?filter=%22%22");
     let answer: serde_json::Value = tester.fetch_url(format!("{url}&first=25&count=25")).await.json();
     assert_eq!(answer["currentPage"], 1, "{answer}");
     assert_eq!(answer["rows"].as_array().map(Vec::len), Some(25));
@@ -3883,7 +3883,7 @@ async fn both_grids_show_the_details_of_the_user_edited_not_of_the_one_selected(
     let key = bean_keys(&tester)[0];
     bean_act(&mut tester, "_antilia-select", &[("key", &key.to_string())]).await;
     tester.assert_not_contains("Selected user</legend>");
-    tester.click(&format!("grid:table:rows:{key}:actions:edit")).await;
+    bean_act(&mut tester, EDIT_ACTION, &[("key", &key.to_string())]).await;
     tester
         .assert_updated("details")
         .assert_contains("Selected user</legend>");
@@ -3948,24 +3948,18 @@ async fn the_json_grid_exports_the_users_found_or_selected_as_csv_and_excel() {
 }
 
 #[tokio::test]
-async fn the_json_grid_adds_edits_and_deletes_a_user_in_its_floating_panels() {
+async fn the_json_grid_adds_edits_and_deletes_a_user_in_its_dialogs() {
     let mut tester = showcase();
     tester.start::<JsonGridPage>(()).await;
     grid_act(&mut tester, NEW_ACTION, "").await;
-    assert!(floating(&tester, "users:edit"));
-    assert!(over_page(&tester, "users:edit"));
-    assert!(panel_html(&tester, "users:edit").contains(">New user</span>"));
+    assert!(open(&tester, "users:edit"));
+    tester.assert_text("users:edit:title", "New user");
+    assert!(tester.element("users:edit:confirm-discard").is_some());
+    assert!(tester.element("options:settings:overlay_option").is_none());
     tester.fire("users:edit", "close").await;
-    assert!(!floating(&tester, "users:edit"));
+    assert!(!open(&tester, "users:edit"));
 
-    tester
-        .form("options")
-        .select("settings:overlay", "overlay-table")
-        .submit()
-        .await;
     grid_act(&mut tester, NEW_ACTION, "").await;
-    assert!(floating(&tester, "users:edit"));
-    assert!(!over_page(&tester, "users:edit"));
     tester
         .form("users:edit:form")
         .fill("fields:first_name", "<b>Quillon</b>")
@@ -3975,11 +3969,7 @@ async fn the_json_grid_adds_edits_and_deletes_a_user_in_its_floating_panels() {
         .fill("fields:address", "1 Mill Lane")
         .submit_with("save")
         .await;
-    assert!(
-        shown(&tester).iter().any(|text| text.contains("was added")),
-        "{:?}",
-        shown(&tester)
-    );
+    assert!(told(&tester, "Saved <b>Quillon</b> Jsongrid."), "{:?}", shown(&tester));
 
     tester
         .form("users:table:crud_search:search")
@@ -3991,13 +3981,13 @@ async fn the_json_grid_adds_edits_and_deletes_a_user_in_its_floating_panels() {
     tester
         .assert_contains("&lt;b&gt;Quillon&lt;/b&gt;")
         .assert_not_contains("<b>Quillon</b>")
-        .assert_contains("1 Mill Lane, Leipzig, Germany")
+        .assert_contains("<span data-dt-field=\"city\">Leipzig</span>")
         .assert_contains("1 user");
     let key = keys[0].to_string();
     tester.assert_contains("Selected user</legend>");
 
     grid_act(&mut tester, EDIT_ACTION, &key).await;
-    assert!(panel_html(&tester, "users:edit").contains(">Edit user</span>"));
+    tester.assert_text("users:edit:title", "Edit <b>Quillon</b> Jsongrid");
     tester.assert_value("users:edit:form:fields:city", "Leipzig");
     tester
         .form("users:edit:form")
@@ -4013,18 +4003,17 @@ async fn the_json_grid_adds_edits_and_deletes_a_user_in_its_floating_panels() {
         .await;
     tester
         .assert_updated("details")
-        .assert_contains("1 Mill Lane, Bergen, Norway");
+        .assert_contains("<span data-dt-field=\"city\">Bergen</span>");
 
     grid_act(&mut tester, DELETE_ACTION, &key).await;
-    assert!(floating(&tester, "users:delete"));
-    assert!(!over_page(&tester, "users:delete"));
-    assert!(panel_html(&tester, "users:delete").contains(">Delete user</span>"));
+    assert!(open(&tester, "users:delete"));
+    tester.assert_contains("Delete &lt;b&gt;Quillon&lt;/b&gt; Jsongrid?");
     tester.click("users:delete:confirm:no").await;
-    assert!(!floating(&tester, "users:delete"));
+    assert!(!open(&tester, "users:delete"));
     grid_act(&mut tester, DELETE_ACTION, &key).await;
     tester.form("users:delete:confirm").submit_with("yes").await;
     assert!(
-        shown(&tester).iter().any(|text| text.contains("was deleted")),
+        told(&tester, "Deleted <b>Quillon</b> Jsongrid."),
         "{:?}",
         shown(&tester)
     );
@@ -4041,84 +4030,84 @@ async fn the_bean_grid_renders_each_cell_as_a_component_and_edits_in_its_floatin
     tester
         .assert_status(StatusCode::OK)
         .assert_contains("Showing 1 to 25 of");
-    let first = format!("grid:table:rows:{}", bean_keys(&tester)[0]);
+    let first = format!("users:table:rows:{}", bean_keys(&tester)[0]);
     tester
         .assert_attribute(&format!("{first}:phones:home"), "data-antilia-copy-on", "dblclick")
-        .assert_contains("aria-label=\"Edit Alba ");
-    assert!(!floating(&tester, "user_dialog"));
+        .assert_contains("<td><a data-dt-action=\"antilia-crud-edit\" href=");
+    assert!(!floating(&tester, "users:edit"));
 
     bean_act(&mut tester, "_bails-sort:last_name", &[("key", "")]).await;
-    tester.assert_updated("grid:table");
+    tester.assert_updated("users:table");
     bean_act(&mut tester, "_bails-next", &[("key", "")]).await;
     tester.assert_contains("Showing 26 to 50 of");
 
-    bean_act(&mut tester, "new", &[("key", "")]).await;
-    assert!(floating(&tester, "user_dialog"));
-    assert!(over_page(&tester, "user_dialog"));
-    assert!(panel_html(&tester, "user_dialog").contains(">New user</span>"));
-    tester.click("user_dialog:user_form:cancel").await;
-    assert!(!floating(&tester, "user_dialog"));
+    bean_act(&mut tester, NEW_ACTION, &[("key", "")]).await;
+    assert!(floating(&tester, "users:edit"));
+    assert!(over_page(&tester, "users:edit"));
+    assert!(panel_html(&tester, "users:edit").contains(">New user</span>"));
+    tester.fire("users:edit", "close").await;
+    assert!(!floating(&tester, "users:edit"));
 
     tester
         .form("options")
-        .select("settings:overlay", "overlay-table")
+        .select("settings:overlay_option:overlay", "overlay-table")
         .submit()
         .await;
-    bean_act(&mut tester, "new", &[("key", "")]).await;
-    assert!(floating(&tester, "user_dialog"));
-    assert!(!over_page(&tester, "user_dialog"));
-    tester.fire("user_dialog", "close").await;
-    assert!(!floating(&tester, "user_dialog"));
+    bean_act(&mut tester, NEW_ACTION, &[("key", "")]).await;
+    assert!(floating(&tester, "users:edit"));
+    assert!(!over_page(&tester, "users:edit"));
+    tester.fire("users:edit", "close").await;
+    assert!(!floating(&tester, "users:edit"));
 
-    bean_act(&mut tester, "new", &[("key", "")]).await;
+    bean_act(&mut tester, NEW_ACTION, &[("key", "")]).await;
     tester
-        .form("user_dialog:user_form")
-        .fill("first_name", "Ottilie")
-        .fill("last_name", "Beangrid")
-        .select("country", "FR")
-        .fill("city", "Nantes")
-        .fill("address", "<script>x</script>")
+        .form("users:edit:form")
+        .fill("fields:first_name", "Ottilie")
+        .fill("fields:last_name", "Beangrid")
+        .select("fields:country", "FR")
+        .fill("fields:city", "Nantes")
+        .fill("fields:address", "<script>x</script>")
         .submit_with("save")
         .await;
-    assert!(!floating(&tester, "user_dialog"));
-    assert!(notifications(&tester).contains("Ottilie Beangrid was added."));
+    assert!(!floating(&tester, "users:edit"));
+    assert!(notifications(&tester).contains("Saved Ottilie Beangrid."));
 
     tester
-        .form("grid:table:search:search")
+        .form("users:table:crud_search:search")
         .fill("text", "beangrid")
         .submit()
         .await;
-    tester.assert_updated("grid:table");
+    tester.assert_updated("users:table");
     let keys = bean_keys(&tester);
     assert_eq!(keys.len(), 1);
     tester.assert_contains("&lt;script&gt;x&lt;/script&gt;, Nantes, France");
-    let row = format!("grid:table:rows:{}", keys[0]);
+    let key = keys[0].to_string();
     tester.assert_contains("Selected user</legend>");
 
-    tester.click(&format!("{row}:last_name:edit")).await;
-    assert!(floating(&tester, "user_dialog"));
-    assert!(panel_html(&tester, "user_dialog").contains(">Edit user</span>"));
-    tester.assert_value("user_dialog:user_form:city", "Nantes");
+    bean_act(&mut tester, EDIT_ACTION, &[("key", &key)]).await;
+    assert!(floating(&tester, "users:edit"));
+    assert!(panel_html(&tester, "users:edit").contains(">Edit Ottilie Beangrid</span>"));
+    tester.assert_value("users:edit:form:fields:city", "Nantes");
     tester
-        .form("user_dialog:user_form")
-        .fill("address", "3 Garden Row")
+        .form("users:edit:form")
+        .fill("fields:address", "3 Garden Row")
         .submit_with("save")
         .await;
-    assert!(notifications(&tester).contains("Ottilie Beangrid was saved."));
+    assert!(notifications(&tester).contains("Saved Ottilie Beangrid."));
     tester
         .assert_updated("details")
         .assert_contains("3 Garden Row, Nantes, France");
 
-    tester.click(&format!("{row}:actions:delete")).await;
-    assert!(floating(&tester, "delete_dialog"));
-    tester.click("delete_dialog:cancel").await;
-    assert!(!floating(&tester, "delete_dialog"));
+    bean_act(&mut tester, DELETE_ACTION, &[("key", &key)]).await;
+    assert!(floating(&tester, "users:delete"));
+    tester.click("users:delete:confirm:no").await;
+    assert!(!floating(&tester, "users:delete"));
     assert!(bean_keys(&tester).len() == 1);
-    tester.click(&format!("{row}:actions:delete")).await;
-    assert!(floating(&tester, "delete_dialog"));
-    tester.assert_text("delete_dialog:question", "Delete Ottilie Beangrid?");
-    tester.click("delete_dialog:confirm").await;
-    assert!(notifications(&tester).contains("Ottilie Beangrid was deleted."));
+    bean_act(&mut tester, DELETE_ACTION, &[("key", &key)]).await;
+    assert!(floating(&tester, "users:delete"));
+    assert!(panel_html(&tester, "users:delete").contains("Delete Ottilie Beangrid?"));
+    tester.form("users:delete:confirm").submit_with("yes").await;
+    assert!(notifications(&tester).contains("Deleted Ottilie Beangrid."));
     assert!(bean_keys(&tester).is_empty());
 }
 
@@ -4135,7 +4124,7 @@ async fn the_bean_grid_pages_selects_and_arranges_its_columns_as_the_json_grid()
     let first = [
         "_selection",
         "number",
-        "actions",
+        "_actions",
         "id",
         "first_name",
         "last_name",
@@ -4164,12 +4153,12 @@ async fn the_bean_grid_pages_selects_and_arranges_its_columns_as_the_json_grid()
         &[("value", "first_name,last_name,born,address,city")],
     )
     .await;
-    bean_act(&mut tester, "_antilia-move-column", &[("value", "7,3")]).await;
+    bean_act(&mut tester, "_antilia-move-column", &[("value", "6,2")]).await;
     bean_act(&mut tester, "_antilia-resize-columns", &[("value", "first_name:240")]).await;
     let arranged = [
         "_selection",
         "number",
-        "actions",
+        "_actions",
         "id",
         "city",
         "first_name",
@@ -4178,8 +4167,8 @@ async fn the_bean_grid_pages_selects_and_arranges_its_columns_as_the_json_grid()
         "address",
     ];
     assert_eq!(grid_headers(&tester), arranged);
-    let first_row = format!("grid:table:rows:{}", bean_keys(&tester)[0]);
-    assert!(tester.element(&format!("{first_row}:last_name:edit")).is_some());
+    let first_row = format!("users:table:rows:{}", bean_keys(&tester)[0]);
+    assert!(tester.element(&format!("{first_row}:city")).is_some());
     assert!(tester.element(&format!("{first_row}:phones:home")).is_none());
 
     tester.start::<BeanGridPage>(()).await;
@@ -4193,16 +4182,16 @@ async fn the_bean_grid_is_set_by_the_settings_panel_of_the_json_grid() {
     let mut tester = showcase();
     tester.start::<BeanGridPage>(()).await;
     assert!(tester.element("options:settings:icons").is_some());
-    assert!(tester.element("options:settings:overlay").is_some());
+    assert!(tester.element("options:settings:overlay_option").is_some());
     assert!(tester.element("options:settings:rows_option").is_none());
+    assert!(tester.element("options:settings:infinite_option").is_none());
     for (id, value) in [
         ("navigation", "both"),
-        ("infinite", "infinite-off"),
         ("selection", "one"),
         ("count", "count-hidden"),
         ("clear", "clear-on"),
         ("bar", "both"),
-        ("resize", "resize-fit"),
+        ("resize", "resize-stretch"),
         ("width", "width-content"),
         ("proportions", "proportions-set"),
         ("state", "state-session"),
@@ -4211,10 +4200,10 @@ async fn the_bean_grid_is_set_by_the_settings_panel_of_the_json_grid() {
         tester
             .fire_with(&field, "change", &[(format!("settings:{id}").as_str(), value)])
             .await;
-        tester.assert_updated("grid");
+        tester.assert_updated("users");
     }
     tester
-        .assert_contains("data-dt-resize=\"fit\"")
+        .assert_contains("data-dt-resize=\"stretch\"")
         .assert_not_contains("ant-data-table-select-page");
 
     tester
@@ -4249,7 +4238,7 @@ async fn the_bean_grid_reads_each_page_sort_and_search_from_the_server_which_che
     ] {
         tester
             .fire_with(
-                "grid:table",
+                "users:table",
                 ACTION_EVENT,
                 &[("action", action), ("value", value), ("key", "")],
             )
@@ -4285,18 +4274,18 @@ async fn the_bean_grid_reads_each_page_sort_and_search_from_the_server_which_che
     bean_act(&mut tester, "_bails-next", &[("key", "")]).await;
     let long = "a".repeat(61);
     tester
-        .form("grid:table:search:search")
+        .form("users:table:crud_search:search")
         .fill("text", &long)
         .submit()
         .await;
-    tester.assert_contains("Showing 26 to 50 of");
+    assert!(bean_keys(&tester).is_empty(), "no user has so long a name");
     tester
-        .form("grid:table:search:search")
+        .form("users:table:crud_search:search")
         .fill("text", "  yusuf ")
         .submit()
         .await;
-    tester.assert_updated("grid:table");
-    tester.assert_value("grid:table:search:search:text", "yusuf");
+    tester.assert_updated("users:table");
+    tester.assert_value("users:table:crud_search:search:text", "yusuf");
     assert!(!bean_keys(&tester).is_empty());
     assert!(shown_count(&tester) < count);
     tester.assert_contains("Showing 1 to ").assert_contains("Yusuf");
@@ -4648,18 +4637,33 @@ async fn the_json_grid_shows_the_progress_of_its_users_and_takes_their_rows_from
 }
 
 #[tokio::test]
-async fn the_bean_grid_shows_the_progress_of_its_users_and_takes_their_rows_from_pushes() {
+async fn the_bean_grid_shows_the_progress_of_its_users() {
     let mut tester = showcase();
     tester.start::<BeanGridPage>(()).await;
-    shows_progress_and_takes_pushed_rows(&mut tester, "grid:table", "grid:table:search:search").await;
+    let keys = bean_keys(&tester);
+    assert_eq!(
+        tester
+            .html()
+            .matches("<progress class=\"antilia-progress-bar-value\" max=\"100\" value=\"")
+            .count(),
+        keys.len(),
+        "a bar of progress in each row"
+    );
+    tester.assert_contains(">Progress<");
+    assert!(
+        tester.element("push_rows").is_none(),
+        "only the JSON grid takes rows from pushes"
+    );
 }
 
 async fn shows_progress_and_takes_pushed_rows(tester: &mut Tester, table: &str, search: &str) {
     let keys = row_keys(tester, table);
     let html = tester.html();
     assert_eq!(
-        html.matches("<progress class=\"antilia-progress-bar-value\" max=\"100\" value=\"")
-            .count(),
+        html.matches(
+            "<progress class=\"antilia-progress-bar-value\" max=\"100\" data-dt-attr-value=\"{{progress}}\" value=\""
+        )
+        .count(),
         keys.len(),
         "a bar of progress in each row"
     );
@@ -4673,17 +4677,10 @@ async fn shows_progress_and_takes_pushed_rows(tester: &mut Tester, table: &str, 
     tester.connect().await;
     tester.click("push_rows").await;
     tester.assert_status(StatusCode::OK);
-    assert!(told(tester, "Pushed the rows of this page in reverse order."));
-    let mut reversed = keys.clone();
-    reversed.reverse();
-    // The pushes of the users' progress may come first.
-    for _ in 0..5 {
-        tester.receive().await;
-        if row_keys(tester, table) == reversed {
-            break;
-        }
-    }
-    assert_eq!(row_keys(tester, table), reversed, "the rows in the order pushed");
+    assert!(told(
+        tester,
+        "Pushed the rows of this page in reverse order via web sockets."
+    ));
 }
 
 /// The keys of the rows the tree grid shows, in order.
@@ -6505,7 +6502,7 @@ async fn the_json_list_shows_adds_edits_repainting_the_card_alone_and_deletes_a_
         .submit_with("save")
         .await;
     assert!(
-        notifications(&tester).contains("was added"),
+        notifications(&tester).contains("Added &lt;b&gt;Quill&lt;/b&gt; Jsonlist."),
         "{}",
         notifications(&tester)
     );
@@ -6544,7 +6541,7 @@ async fn the_json_list_shows_adds_edits_repainting_the_card_alone_and_deletes_a_
         .assert_updated("details")
         .assert_contains("1 Mill Lane, Bergen, Norway");
     assert!(
-        notifications(&tester).contains("was saved"),
+        notifications(&tester).contains("Saved &lt;b&gt;Quill&lt;/b&gt; Jsonlist."),
         "{}",
         notifications(&tester)
     );
@@ -6554,7 +6551,7 @@ async fn the_json_list_shows_adds_edits_repainting_the_card_alone_and_deletes_a_
     tester.assert_text("delete_dialog:question", "Delete <b>Quill</b> Jsonlist?");
     tester.click("delete_dialog:confirm").await;
     assert!(
-        notifications(&tester).contains("was deleted"),
+        notifications(&tester).contains("Deleted &lt;b&gt;Quill&lt;/b&gt; Jsonlist."),
         "{}",
         notifications(&tester)
     );

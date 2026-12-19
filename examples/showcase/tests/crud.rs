@@ -481,7 +481,7 @@ async fn input_the_form_or_the_panel_refuses_keeps_the_dialog_open() {
     act(&mut tester, EDIT_ACTION, "8").await;
     assert!(is_open(&tester, "tabs:products:crud:edit"));
     tester
-        .assert_text("tabs:products:crud:edit:title", "Edit product")
+        .assert_text("tabs:products:crud:edit:title", "Edit Kite")
         .assert_value("tabs:products:crud:edit:form:fields:name", "Kite")
         .assert_value("tabs:products:crud:edit:form:fields:price", "15.75");
 
