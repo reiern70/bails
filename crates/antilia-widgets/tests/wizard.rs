@@ -6,7 +6,7 @@
 
 use antilia_widgets::font_awesome;
 use antilia_widgets::wizard::{ButtonsPosition, OwnButton, TrailPosition, WizardButton, WizardState, title_id};
-use antilia_widgets::{Dialog, DialogSize, DialogState, WidgetTextsExt, WidgetsExt, Wizard};
+use antilia_widgets::{ButtonVariant, Dialog, DialogSize, DialogState, WidgetTextsExt, WidgetsExt, Wizard};
 use bails::form::ValidationError;
 use bails::{
     App, Args, Button, CheckBox, Component, ComponentExt, Container, Form, Label, Link, Mode, Page, PageContext,
@@ -807,6 +807,7 @@ impl Page for TripPage {
         Box::new(TripView {
             wizard: Wizard::new(lens!(Trip => wizard))
                 .buttons(&WizardButton::ALL)
+                .button_variant(WizardButton::Cancel, ButtonVariant::Ghost)
                 .trail(TrailPosition::AboveTitle)
                 .title_level(4)
                 .title_args(|trip: &Trip| Args::new().with("name", trip.name.clone()))
@@ -898,6 +899,13 @@ async fn each_button_shows_disabled_where_it_has_nothing_to_do_and_finish_on_the
         "no trail on the first step"
     );
     assert!(tester.html().contains("ant-button__icon"));
+    for (button, classes) in [
+        ("cancel", "ant-button ant-button--ghost antilia-wizard-cancel"),
+        ("first", "ant-button antilia-wizard-first"),
+        ("next", "ant-button ant-button--primary antilia-wizard-next"),
+    ] {
+        tester.assert_attribute(&format!("wizard:form:{button}"), "class", classes);
+    }
     tester
         .form("wizard:form")
         .fill("body:who:name", "Ana")
