@@ -186,7 +186,7 @@ where
                 vec![Placement::Container, Placement::Page],
                 |placement: &Placement| match placement {
                     Placement::Container => "overlay-table",
-                    Placement::Page => "overlay-page",
+                    Placement::Page | Placement::Inline => "overlay-page",
                 },
             )
             .on_update("change", |_: &mut Loaded<S, D>, cx: &mut EventContext<'_>| {
