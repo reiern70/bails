@@ -239,7 +239,7 @@ impl Demo {
             "scrollbar" => 2,
             "resizable" => 2,
             "breadcrumbs" => 3,
-            "split-panel" => 3,
+            "split-panel" => 2,
             "code-editor" => 5,
             "rich-text-editor" => 3,
             "desktop" => 5,

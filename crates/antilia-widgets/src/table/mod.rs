@@ -162,6 +162,12 @@ pub const RESERVED_ACTION_PREFIX: &str = "_";
 /// The function of the table's module that scrolls a table back to its first row: `antilia-table-top({ id })`.
 pub const TOP_CALL: &str = "antilia-table-top";
 
+/// The call that moves the rows an answer adds to an infinite table (#1010) to their place.
+const ADDED_CALL: &str = "antilia-table-added";
+
+/// The field of the [`MORE_ACTION`] that holds the key of the last row the browser shows.
+const LAST_FIELD: &str = "last";
+
 /// The rows a page shows when the reading is not told otherwise.
 const ROWS_PER_PAGE: u64 = 20;
 
@@ -241,7 +247,7 @@ type CellFn<S, R> = dyn Fn(&R) -> Box<dyn Component<S>> + Send + Sync;
 type CellComponents<S, R> = Vec<(Cow<'static, str>, Box<CellFn<S, R>>)>;
 
 /// The segment of the paths of the components of the cells, `<table>:rows:<key>:<column>`.
-const ROWS_SEGMENT: &str = "rows";
+pub(crate) const ROWS_SEGMENT: &str = "rows";
 
 /// The id of the table's search ([`AntiliaTable::search`]), its child.
 const SEARCH_SEGMENT: &str = "search";
@@ -253,7 +259,7 @@ const TOOLBAR_SEGMENT: &str = "toolbar";
 struct CellsView;
 
 /// The element the component of a cell renders in.
-fn cell_markup() -> &'static Markup {
+pub(crate) fn cell_markup() -> &'static Markup {
     <CellsView<(), ()> as bails::Template>::markup()
         .find("cell")
         .unwrap_or_else(|| panic!("cells.html has no `cell`"))
@@ -605,6 +611,11 @@ impl<R> TableData<R> {
         self.more
     }
 
+    /// The index of the first row of the last page an infinite table shows.
+    pub(crate) fn last_added(&self) -> usize {
+        usize::try_from(self.page.saturating_mul(self.per_page)).map_or(self.rows.len(), |at| at.min(self.rows.len()))
+    }
+
     /// The data of the footer row, if the reading read one.
     pub fn footer(&self) -> Option<&Value> {
         self.footer.as_ref()
@@ -617,6 +628,16 @@ impl<R: Keyed> TableData<R> {
     pub fn find(&self, key: &str) -> Option<&R> {
         self.rows.iter().find(|row| row.key().to_string() == key)
     }
+
+    /// Whether the browser, as `event` says, shows these rows, so that the next ones can be added after them (#1010).
+    pub(crate) fn are_shown(&self, event: &Event) -> bool {
+        let form = event.form();
+        form.get(json::SHOWN_FIELD) == Some(self.rows.len().to_string().as_str())
+            && self
+                .rows
+                .last()
+                .is_some_and(|row| form.get(LAST_FIELD) == Some(row.key().to_string().as_str()))
+    }
 }
 
 /// Renders the table at `path` again, once the Ajax answer of the event is applied, and scrolls it back to its first
@@ -625,6 +646,13 @@ impl<R: Keyed> TableData<R> {
 pub fn reload(cx: &mut EventContext<'_>, path: &str) {
     cx.add(path);
     cx.call(TOP_CALL, vec![json!({ "id": markup_id(path) })]);
+}
+
+/// Answers with the child `segment` of the component at `path` alone, which holds what comes after the rows shown, and
+/// has `call` move it to its place (#1010).
+pub(crate) fn add_after(cx: &mut EventContext<'_>, path: &str, segment: &str, call: &str) {
+    cx.insert(format!("{path}{}{segment}", ComponentPath::SEPARATOR), path, None);
+    cx.call(call, vec![json!({ "id": markup_id(path) })]);
 }
 
 fn markup_id(path: &str) -> String {
@@ -1503,6 +1531,8 @@ struct RowShown<'a, 'r> {
     reasons: &'a [String],
     key: &'a str,
     cx: Option<&'a RenderContext<'r>>,
+    /// The table's path, which the links send their events to.
+    table: &'a ComponentPath,
     values: &'a serde_json::Value,
 }
 
@@ -1520,7 +1550,8 @@ impl RowActionsOf for RowShown<'_, '_> {
     }
 
     fn link(&self, action: &str) -> Option<String> {
-        self.cx.map(|cx| cx.link_url(&link_event(action, Some(self.key))))
+        self.cx
+            .map(|cx| cx.link_url_at(self.table, &link_event(action, Some(self.key))))
     }
 
     fn checked(&self, path: &str) -> bool {
@@ -2771,24 +2802,14 @@ where
                     cx,
                 )?;
             }
-            None => self.rows(id, cells, filler.as_deref(), data, order, &selected, look, state, cx)?,
+            None => {
+                let rows = ordered(data.rows(), order);
+                self.rows(id, cells, filler.as_deref(), data, &rows, 0, &selected, look, state, cx)?;
+            }
         }
         if data.has_more() {
-            let more = cx.text("antilia-table-more")?;
-            let url = enabled.then(|| cx.link_url(&link_event(MORE_ACTION, None)));
-            let out = cx.out();
-            out.markup("<tr");
-            out.attribute("class", MORE_CLASS);
-            out.markup("><td");
-            out.attribute("colspan", &width);
-            out.markup("><a");
-            if let Some(url) = url {
-                out.attribute("href", &url);
-            }
-            out.attribute("data-dt-action", MORE_ACTION);
-            out.markup(">");
-            out.text(&more);
-            out.markup("</a></td></tr>");
+            let path = cx.path().clone();
+            write_more(&path, columns, cx)?;
         }
         let out = cx.out();
         if height.is_some() {
@@ -3285,7 +3306,85 @@ where
         Ok(())
     }
 
-    /// Writes the rows shown, each with its id, its key, its number and its cells, its templates filled with its data.
+    /// Renders the rows of the last page of an infinite table, and the row that loads more, at `<table>:rows`, for the
+    /// browser to add after those it shows (#1010).
+    pub(crate) fn render_added(
+        &self,
+        table: &Markup,
+        markup: &Markup,
+        state: &S,
+        extras: Option<&Extras<'_, S>>,
+        cx: &mut RenderContext<'_>,
+    ) -> Result<()> {
+        let path = cx.path().parent().unwrap_or_default();
+        let kept = self.table(state)?;
+        let data = (self.rows)(state);
+        let session = cx.page_context().and_then(|page| page.session_key());
+        let columns = self.columns_state(kept, session.as_ref());
+        let after = extras.and_then(|extras| extras.after);
+        let cells = self.arrange(self.cells(table, extras, cx)?, columns.as_ref(), after);
+        let look = self.look.get(state, cx);
+        let filler = self.has_filler(&cells).then(|| look.classes(&[Part::TABLE_FILLER]));
+        let selected = |row: &R| kept.selection().is_some_and(|kept| kept.is_selected(&row.key()));
+        let width = cells.len() + usize::from(self.selection != Selection::None) + usize::from(filler.is_some());
+        let rows: Vec<&R> = data.rows().iter().collect();
+        cx.open_tag(markup);
+        cx.out().markup("<table><tbody>");
+        self.rows(
+            &path.markup_id(),
+            &cells,
+            filler.as_deref(),
+            data,
+            &rows,
+            data.last_added(),
+            &selected,
+            &look,
+            state,
+            cx,
+        )?;
+        if data.has_more() {
+            write_more(&path, width, cx)?;
+        }
+        cx.out().markup("</tbody></table>");
+        cx.close_tag(markup);
+        Ok(())
+    }
+
+    /// Whether the next rows of an infinite table can be added after those the browser shows, as `event` says, with
+    /// nothing else of the table changing.
+    fn adds(&self, event: &Event, state: &S) -> Result<bool> {
+        let data = (self.rows)(state);
+        let kept = self.table(state)?;
+        let same = kept.selection().is_none_or(|kept| {
+            let whole = self.selection == Selection::Many
+                && !kept.is_all_selected()
+                && data.rows().iter().all(|row| kept.is_selected(&row.key()));
+            kept.order().is_empty() && kept.asking().is_none() && !whole
+        });
+        Ok(same
+            && self.json.is_none()
+            && self.toolbars.is_empty()
+            && data.is_infinite()
+            && data.has_more()
+            && data.are_shown(event))
+    }
+
+    /// Shows the next page of an infinite table, its rows added after those shown.
+    fn add_next(&self, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
+        let page = (self.rows)(state).page().saturating_add(1);
+        self.table_mut(state)?.table_mut().set_page(page);
+        let path = cx.path().as_str().to_owned();
+        add_after(cx, &path, ROWS_SEGMENT, ADDED_CALL);
+        Ok(())
+    }
+
+    /// The component at `<table>:rows`, of the table of `markup`.
+    pub(crate) fn rows_child<'a>(&'a self, markup: &'a Markup) -> Box<dyn Component<S> + 'a> {
+        Box::new(CellRows { table: self, markup })
+    }
+
+    /// Writes `rows` from the index `from`, each with its id, its key, its number and its cells, its templates filled
+    /// with its data.
     #[allow(clippy::too_many_arguments)]
     fn rows(
         &self,
@@ -3293,7 +3392,8 @@ where
         cells: &[Cells<'_, R>],
         filler: Option<&str>,
         data: &TableData<R>,
-        order: &[String],
+        rows: &[&R],
+        from: usize,
         selected: &dyn Fn(&R) -> bool,
         look: &Look,
         state: &S,
@@ -3301,9 +3401,15 @@ where
     ) -> Result<()> {
         let select_row = cx.text("antilia-table-select-row")?;
         let enabled = cx.is_enabled();
+        let within = cx.path().markup_id() != id;
+        let table = if within {
+            cx.path().parent().unwrap_or_default()
+        } else {
+            cx.path().clone()
+        };
         let mut body = HtmlWriter::new();
         let mut keys = HashSet::new();
-        for (index, row) in ordered(data.rows(), order).into_iter().enumerate() {
+        for (index, &row) in rows.iter().enumerate().skip(from) {
             let key = row.key().to_string();
             if !self.components.is_empty() {
                 checked_key(&key, &mut keys)?;
@@ -3393,7 +3499,11 @@ where
                                 id: &key,
                                 inner: &row_cell,
                             };
-                            cx.render_child(ROWS_SEGMENT, &row, cell_markup(), state)?;
+                            if within {
+                                cx.render_child(&key, &row_cell, cell_markup(), state)?;
+                            } else {
+                                cx.render_child(ROWS_SEGMENT, &row, cell_markup(), state)?;
+                            }
                         }
                         None => {
                             let written = cells.header.and_then(|(_, column)| {
@@ -3408,6 +3518,7 @@ where
                                 reasons: &reasons,
                                 key: &key,
                                 cx: enabled.then_some(&*cx),
+                                table: &table,
                                 values,
                             };
                             let template = cells.template.write(&shown);
@@ -3669,7 +3780,10 @@ impl<S, R: Keyed, F, C> RowPresence<S> for AntiliaTable<S, R, F, C> {
 
 /// The rows of a table whose cells are components, each at its key, where an event finds them among those the page
 /// loaded.
-struct CellRows<'a, S, R, F, C>(&'a AntiliaTable<S, R, F, C>);
+struct CellRows<'a, S, R, F, C> {
+    table: &'a AntiliaTable<S, R, F, C>,
+    markup: &'a Markup,
+}
 
 impl<S, R, F, C> CellRows<'_, S, R, F, C> {
     fn row(&self, row: &R) -> Box<CellRow<'_, S, R, F, C>>
@@ -3677,7 +3791,7 @@ impl<S, R, F, C> CellRows<'_, S, R, F, C> {
         R: Clone,
     {
         Box::new(CellRow {
-            table: self.0,
+            table: self.table,
             row: row.clone(),
         })
     }
@@ -3690,13 +3804,17 @@ where
     F: 'static,
     C: EachChild<Column<R>> + Send + Sync,
 {
-    /// The table renders the cells.
-    fn render(&self, _markup: &Markup, _state: &S, _cx: &mut RenderContext<'_>) -> Result<()> {
-        Ok(())
+    /// The rows added to an infinite table; the table renders the others.
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        self.table.render_added(self.markup, markup, state, None, cx)
+    }
+
+    fn has_markup_id(&self) -> bool {
+        true
     }
 
     fn child<'b>(&'b self, _markup: &'b Markup, state: &S, id: &str) -> Option<Child<'b, S>> {
-        let row = (self.0.rows)(state).find(id)?;
+        let row = (self.table.rows)(state).find(id)?;
         Some(Child::owned(self.row(row), cell_markup()))
     }
 
@@ -3706,7 +3824,7 @@ where
         state: &S,
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
-        for row in (self.0.rows)(state).rows() {
+        for row in (self.table.rows)(state).rows() {
             visit(&row.key().to_string(), Child::owned(self.row(row), cell_markup()))?;
         }
         Ok(())
@@ -3747,6 +3865,28 @@ where
         }
         Ok(())
     }
+}
+
+/// Writes the row of the infinite table at `path`, `columns` wide, that loads more rows.
+fn write_more(path: &ComponentPath, columns: usize, cx: &mut RenderContext<'_>) -> Result<()> {
+    let more = cx.text("antilia-table-more")?;
+    let url = cx
+        .is_enabled()
+        .then(|| cx.link_url_at(path, &link_event(MORE_ACTION, None)));
+    let out = cx.out();
+    out.markup("<tr");
+    out.attribute("class", MORE_CLASS);
+    out.markup("><td");
+    out.attribute("colspan", &columns.to_string());
+    out.markup("><a");
+    if let Some(url) = url {
+        out.attribute("href", &url);
+    }
+    out.attribute("data-dt-action", MORE_ACTION);
+    out.markup(">");
+    out.text(&more);
+    out.markup("</a></td></tr>");
+    Ok(())
 }
 
 /// The rows in the order a push gave them (#413): `order` when it names each of them once, else as they are.
@@ -3886,9 +4026,11 @@ where
     /// The components of the cells, at `rows:<key>:<column>` ([`component_cells`](Self::component_cells)), the
     /// search, at `search` ([`search`](AntiliaTable::search)), and the page's toolbars, at `toolbar<n>`
     /// ([`top_toolbar`](Self::top_toolbar)).
-    fn child<'a>(&'a self, _markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
+    fn child<'a>(&'a self, markup: &'a Markup, state: &S, id: &str) -> Option<Child<'a, S>> {
         match id {
-            ROWS_SEGMENT if !self.components.is_empty() => Some(Child::owned(Box::new(CellRows(self)), cell_markup())),
+            ROWS_SEGMENT if !self.components.is_empty() || (self.rows)(state).is_infinite() => {
+                Some(Child::owned(self.rows_child(markup), cell_markup()))
+            }
             SEARCH_SEGMENT => self
                 .search
                 .as_deref()
@@ -3903,7 +4045,7 @@ where
 
     fn for_each_child(
         &self,
-        _markup: &Markup,
+        markup: &Markup,
         _state: &S,
         visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
     ) -> Result<()> {
@@ -3922,7 +4064,7 @@ where
         if self.components.is_empty() {
             return Ok(());
         }
-        visit(ROWS_SEGMENT, Child::owned(Box::new(CellRows(self)), cell_markup()))
+        visit(ROWS_SEGMENT, Child::owned(self.rows_child(markup), cell_markup()))
     }
 
     fn on_event<'a>(
@@ -3940,6 +4082,13 @@ where
             && self.json.as_ref().is_some_and(|json| json.reading.infinite)
         {
             return Box::pin(ready(self.recounted(event, state, cx)));
+        }
+        if event.name() == ACTION_EVENT && event.form().get(ACTION_FIELD) == Some(MORE_ACTION) {
+            match self.adds(event, state) {
+                Ok(true) => return Box::pin(ready(self.add_next(state, cx))),
+                Ok(false) => {}
+                Err(error) => return Box::pin(ready(Err(error))),
+            }
         }
         let most = match event.form().get(ACTION_FIELD) {
             Some(SHOW_COLUMNS_ACTION) => MOST_CHOSEN,

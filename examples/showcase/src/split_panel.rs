@@ -1,9 +1,12 @@
 //! Split Panel, `/split-panel`: an editor's layout, the files beside an editor above its console, the files' divider
 //! kept in the session and the editor's in the page's state, told below them; and a panel whose orientation, divider
-//! and buttons are switched by Ajax.
+//! and buttons are checked by Ajax.
 
-use antilia_widgets::{SplitOrientation, SplitPane, SplitPanel, SplitSize, SplitState};
-use bails::{Args, Component, ComponentExt, Container, EventContext, Label, Link, Page, PageContext, Result, template};
+use antilia_widgets::{Scrollbar, SplitOrientation, SplitPane, SplitPanel, SplitSize, SplitState};
+use bails::{
+    Args, CheckBox, Component, ComponentExt, Container, EventContext, Form, Label, ListView, Page, PageContext, Result,
+    template,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::Kept;
@@ -23,8 +26,16 @@ pub const EDITOR_POSITION: SplitSize = SplitSize::Percent(65.0);
 pub const EDITOR_MIN: SplitSize = SplitSize::Percent(20.0);
 pub const CONSOLE_MIN: SplitSize = SplitSize::Pixels(60);
 
-/// The width below which the files go above the editor.
-pub const STACK_BELOW: u32 = 600;
+/// The files the first pane lists.
+const FILES: [&str; 7] = [
+    "Cargo.toml",
+    "src/",
+    "  lib.rs",
+    "  split_panel.rs",
+    "  split_panel.html",
+    "tests/",
+    "  showcase.rs",
+];
 
 /// What the editor shows: how the layout above is made.
 const CODE: &str = r#"SplitPanel::new(lens!(Layout => files))
@@ -60,7 +71,7 @@ pub struct Splits {
     /// Whether the settings' panes are one above the other.
     pub vertical: bool,
     /// Whether the settings' divider moves.
-    pub fixed: bool,
+    pub resizable: bool,
     /// Whether the settings' divider has buttons.
     pub collapsible: bool,
 }
@@ -80,7 +91,10 @@ fn described(state: SplitState, initial: SplitSize) -> String {
     match state.collapsed {
         Some(SplitPane::First) => text("split-none"),
         Some(SplitPane::Second) => text("split-all"),
-        None => state.position.unwrap_or(initial).to_string(),
+        None => match state.position.unwrap_or(initial) {
+            SplitSize::Percent(percent) => format!("{} %", percent.round()),
+            SplitSize::Pixels(pixels) => format!("{pixels} px"),
+        },
     }
 }
 
@@ -97,22 +111,9 @@ fn told(_: &mut Splits, _: SplitState, cx: &mut EventContext<'_>) {
     cx.add("sizes");
 }
 
-fn pressed(on: bool) -> &'static str {
-    if on { "true" } else { "false" }
-}
-
-/// A button switching what `flag` reaches in the state, and the settings' panel with it.
-fn switch(
-    flag: fn(&mut Splits) -> &mut bool,
-    on: fn(&Splits) -> bool,
-) -> impl Component<Splits> + bails::WithChildren<Children = ()> {
-    Link::new(move |splits: &mut Splits, cx| {
-        let value = flag(splits);
-        *value = !*value;
-        cx.add("settings");
-        cx.add("switches");
-    })
-    .set_attribute("aria-pressed", move |splits: &Splits| pressed(on(splits)))
+/// Renders the settings' panel again with what was checked.
+fn settings_changed(_: &mut Splits, cx: &mut EventContext<'_>) {
+    cx.add("settings");
 }
 
 /// The page.
@@ -127,6 +128,7 @@ impl Page for SplitPanelPage {
         Ok(Splits {
             frame: Frame::of(cx),
             files,
+            resizable: true,
             collapsible: true,
             ..Splits::default()
         })
@@ -140,7 +142,6 @@ impl Page for SplitPanelPage {
                 .min(FILES_MIN)
                 .max(FILES_MAX)
                 .collapsible(true)
-                .stack_below(STACK_BELOW)
                 .on_split(|splits: &mut Splits, state, cx| {
                     if let Ok(mut kept) = cx.session::<Kept>() {
                         kept.files_split = state;
@@ -148,7 +149,18 @@ impl Page for SplitPanelPage {
                     told(splits, state, cx);
                 })
                 .with_children(split_panel_view::FilesSplit {
-                    first: Container::empty(),
+                    first: Container::new(split_panel_view::files_split::First {
+                        body: Scrollbar::new(Container::new(split_panel_view::files_split::first::Body {
+                            files: ListView::new(
+                                |_: &Splits| (0..FILES.len()).collect::<Vec<_>>(),
+                                |place: usize| split_panel_view::files_split::first::body::Files {
+                                    name: Label::new(move |_: &Splits| {
+                                        FILES.get(place).copied().unwrap_or_default().to_owned()
+                                    }),
+                                },
+                            ),
+                        })),
+                    }),
                     second: SplitPanel::new(bails::lens!(Splits => editor))
                         .orientation(SplitOrientation::Vertical)
                         .position(EDITOR_POSITION)
@@ -158,33 +170,42 @@ impl Page for SplitPanelPage {
                         .on_split(told)
                         .with_children(split_panel_view::files_split::Second {
                             first: Container::new(split_panel_view::files_split::second::First {
-                                code: Label::new(|_: &Splits| CODE.to_owned()),
+                                body: Scrollbar::new(Container::new(
+                                    split_panel_view::files_split::second::first::Body {
+                                        code: Label::new(|_: &Splits| CODE.to_owned()),
+                                    },
+                                )),
                             }),
                             second: Container::new(split_panel_view::files_split::second::Second {
-                                output: Label::new(|_: &Splits| CONSOLE.to_owned()),
+                                body: Scrollbar::new(Container::new(
+                                    split_panel_view::files_split::second::second::Body {
+                                        output: Label::new(|_: &Splits| CONSOLE.to_owned()),
+                                    },
+                                )),
                             }),
                         }),
                 }),
             sizes: Label::new(Splits::sizes).with_markup_id(),
-            switches: Container::new(split_panel_view::Switches {
-                vertical: switch(|splits| &mut splits.vertical, |splits| splits.vertical),
-                moves: switch(|splits| &mut splits.fixed, |splits| !splits.fixed),
-                buttons: switch(|splits| &mut splits.collapsible, |splits| splits.collapsible),
-            })
-            .with_markup_id(),
+            form: Form::new(split_panel_view::Form {
+                vertical: CheckBox::new(bails::lens!(Splits => vertical)).on_update("change", settings_changed),
+                resizable: CheckBox::new(bails::lens!(Splits => resizable)).on_update("change", settings_changed),
+                collapsible: CheckBox::new(bails::lens!(Splits => collapsible)).on_update("change", settings_changed),
+            }),
             settings: SplitPanel::new(bails::lens!(Splits => settings))
                 .orientation(if splits.vertical {
                     SplitOrientation::Vertical
                 } else {
                     SplitOrientation::Horizontal
                 })
-                .resizable(!splits.fixed)
+                .resizable(splits.resizable)
                 .collapsible(splits.collapsible)
-                .min(SplitSize::Percent(15.0))
-                .min_second(SplitSize::Percent(15.0))
                 .with_children(split_panel_view::Settings {
-                    first: Container::empty(),
-                    second: Container::empty(),
+                    first: Container::new(split_panel_view::settings::First {
+                        body: Scrollbar::new(Container::empty()),
+                    }),
+                    second: Container::new(split_panel_view::settings::Second {
+                        body: Scrollbar::new(Container::empty()),
+                    }),
                 }),
         })
     }

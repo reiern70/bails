@@ -98,10 +98,10 @@ fn name_cell(person: &Person) -> impl Component<View> + use<> {
 }
 
 /// The page; with `SHOWN`, its ids written by the column, not as they are; with `JSON`, its rows JSON, without the
-/// components.
-struct CellPage<const SHOWN: bool = false, const JSON: bool = false>;
+/// components; with `INFINITE`, its rows in one list that grows.
+struct CellPage<const SHOWN: bool = false, const JSON: bool = false, const INFINITE: bool = false>;
 
-impl<const SHOWN: bool, const JSON: bool> DataPage for CellPage<SHOWN, JSON> {
+impl<const SHOWN: bool, const JSON: bool, const INFINITE: bool> DataPage for CellPage<SHOWN, JSON, INFINITE> {
     type Params = ();
     type State = Shown;
     type Data = Data;
@@ -111,8 +111,10 @@ impl<const SHOWN: bool, const JSON: bool> DataPage for CellPage<SHOWN, JSON> {
     }
 
     async fn load(shown: &Shown, cx: &PageContext<'_>) -> Result<Data> {
+        let reading = Reading::new().per_page(10);
+        let reading = if INFINITE { reading.infinite() } else { reading };
         Ok(Data {
-            people: Reading::new().per_page(10).load(&People, &shown.people, cx).await?,
+            people: reading.load(&People, &shown.people, cx).await?,
         })
     }
 
@@ -156,6 +158,7 @@ fn tester_with(gone: &Gone) -> Tester {
         .mount::<CellPage>("/people")
         .mount::<CellPage<true>>("/shown")
         .mount::<CellPage<true, true>>("/json")
+        .mount::<CellPage<false, false, true>>("/infinite")
         .texts(texts)
         .mode(Mode::Development)
         .build();
@@ -218,6 +221,22 @@ async fn a_cells_component_takes_its_events_with_its_own_row() {
     tester.assert_status(StatusCode::OK).assert_text("edited", "3");
     tester.click("people:rows:10:name:edit").await;
     tester.assert_text("edited", "10");
+}
+
+#[tokio::test]
+async fn the_cells_of_rows_added_to_an_infinite_table_are_components_at_the_same_paths() {
+    let mut tester = tester();
+    tester.start::<CellPage<false, false, true>>(()).await;
+    let more = [("action", "_antilia-more"), ("shown", "10"), ("last", "10")];
+    tester.fire_with("people", ACTION_EVENT, &more).await;
+    tester.assert_status(StatusCode::OK);
+    let updates = &tester.ajax_answer().expect("an answer").updates;
+    assert_eq!(updates.len(), 1);
+    assert_eq!(updates[0].id, "bails-people:rows");
+    let added = row(&tester, 12);
+    assert!(added.contains("bails:path=\"people:rows:12:name:edit\""), "{added}");
+    tester.click("people:rows:12:name:edit").await;
+    tester.assert_status(StatusCode::OK).assert_text("edited", "12");
 }
 
 #[tokio::test]
