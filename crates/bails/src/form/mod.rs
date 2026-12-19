@@ -314,7 +314,7 @@ pub use convert::{Convert, Converter, TypeConverter};
 pub use disabled::DisabledValues;
 pub use disabled::{DisabledWhen, NeverDisabled};
 pub use feedback::{Feedback, FeedbackPanel, Level, Message, MessageFilter, MessageText};
-pub(crate) use feedback::{NEXT_PAGE_MESSAGES, PagePanels, Panels, PlainFeedback};
+pub(crate) use feedback::{NEXT_PAGE_MESSAGES, PagePanels, Panels, PlainFeedback, no_panel_shows};
 pub use fields::{
     CheckBox, ChoiceRenderer, DisplayChoices, DropDownChoice, PasswordField, TEXT_AREA_MAX_LENGTH,
     TEXT_FIELD_MAX_LENGTH, TextArea, TextField,
