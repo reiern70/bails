@@ -4763,15 +4763,17 @@ async fn shows_progress_and_takes_pushed_rows(tester: &mut Tester, table: &str, 
     assert!(html.contains("<th"), "{html}");
     assert!(html.contains(">Progress<"), "the header of the column");
 
-    // Users the other tests leave as they are, which the grid shows while the pushed order comes.
-    tester.form(search).fill("text", "yusuf").submit().await;
-    let keys = row_keys(tester, table);
-    assert!(keys.len() > 1);
     let warning = "The page has no open web socket connection.";
     tester.click("push_rows").await;
     assert!(told(tester, warning));
     tester.connect().await;
-    tester.assert_no_push();
+    // Users the other tests leave as they are, which the grid shows while the pushed order comes.
+    tester.form(search).fill("text", "yusuf").submit().await;
+    let mut reversed = row_keys(tester, table);
+    assert!(reversed.len() > 1);
+    assert_ne!(reversed, keys);
+    reversed.reverse();
+    let reversed: Vec<String> = reversed.iter().map(ToString::to_string).collect();
     tester.click("push_rows").await;
     assert!(!told(tester, warning));
     tester.assert_status(StatusCode::OK);
@@ -4779,6 +4781,14 @@ async fn shows_progress_and_takes_pushed_rows(tester: &mut Tester, table: &str, 
         tester,
         "Pushed the rows of this page in reverse order via web sockets."
     ));
+    // The users who advance are pushed at any time; the first order pushed is this click's, as the other pushed none.
+    let order = loop {
+        let pushed = tester.receive().await.pushed().expect("a push");
+        if let Some(order) = pushed.fire.iter().find_map(|fire| fire.data.get("order")) {
+            break order.clone();
+        }
+    };
+    assert_eq!(order, serde_json::json!(reversed));
 }
 
 /// The paths of the tree grids: the one rendered on the server, and the one rendered from JSON.
