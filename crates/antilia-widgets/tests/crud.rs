@@ -122,7 +122,12 @@ fn crud_built(
         .rows_per_page(per_page)
         .with_children(shop_view::Products {
             columns: Columns::new(shop_view::products::Columns {
-                name: Column::new(fields!(Product: name)).sortable("name"),
+                // A column to choose, for the column chooser.
+                name: if own_last {
+                    Column::new(fields!(Product: name)).sortable("name").hideable()
+                } else {
+                    Column::new(fields!(Product: name)).sortable("name")
+                },
                 price: Column::new(fields!(Product: price)).sortable("price"),
             }),
             form: Container::new(shop_view::products::Form {
