@@ -315,7 +315,7 @@ pub use autocomplete::{
     MultiAutocomplete, NoAction, OnAction, SearchAutocomplete,
 };
 pub use breadcrumb::{Breadcrumb, Crumb, Separator as BreadcrumbSeparator};
-pub use button::{Button, ButtonOptions, ButtonSize, ButtonVariant};
+pub use button::{Button, ButtonExt, ButtonOptions, ButtonSize, ButtonVariant, DrawnAsButton};
 pub use chart::{Chart, ChartKind, Point};
 pub use chips::{Chips, ChipsOptions, NoSuggestions};
 pub use clipboard::{Clipboard, ClipboardOptions, CopyOn, copying};
@@ -344,7 +344,7 @@ pub use rich_text::{
     RichTextFeature, RichTextFormat, RichTextPolicy, RichTextState, RichTextTool, RichTextView,
 };
 pub use scrollbar::{ScrollTo, Scrollbar, ScrollbarAxis, scroll};
-pub use split_panel::{SplitOrientation, SplitPane, SplitPanel, SplitSize, SplitState};
+pub use split_panel::{SplitOrientation, SplitPane, SplitPanel, SplitPanelAt, SplitSize, SplitState};
 pub use style::{LookExt, Styled, ThemeExt, bootstrap_mode};
 pub use tabs::Tabs;
 pub use theme::{Theme, ThemeChoice, ThemeError};

@@ -454,6 +454,10 @@ pub struct RichTextEditorOptions {
     pub limit: Option<u32>,
     /// Whether the characters and the words are counted below the text; no by default.
     pub count: bool,
+    /// Whether the editor tells the user what a paste lost, in a polite line under its toolbar, until the text
+    /// changes again; no by default. The server hears of it either way, with
+    /// [`on_paste_cleaned`](RichTextEditor::on_paste_cleaned).
+    pub paste_notice: bool,
     /// Whether the user only reads the text, which the server then keeps as it is; no by default.
     pub read_only: bool,
     /// Whether the browser checks the spelling; as the browser does by default.
@@ -573,6 +577,7 @@ impl Default for RichTextEditorOptions {
             extensions: Vec::new(),
             limit: None,
             count: false,
+            paste_notice: false,
             read_only: false,
             spellcheck: None,
             language: None,
@@ -736,6 +741,8 @@ struct Sent<'a> {
     extensions: Vec<&'static str>,
     limit: Option<u32>,
     count: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    paste_notice: Option<SentPasteNotice>,
     task: Option<String>,
     read_only: bool,
     disabled: bool,
@@ -752,6 +759,20 @@ struct Sent<'a> {
     proofread: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     suggesters: Vec<SentSuggester<'a>>,
+}
+
+/// What the line of a paste's loss says, as the module reads it.
+#[derive(Serialize)]
+struct SentPasteNotice {
+    /// The line, `{0}` in the place of what was lost.
+    line: String,
+    scripts: String,
+    embedded: String,
+    forms: String,
+    images: String,
+    tables: String,
+    links: String,
+    formatting: String,
 }
 
 /// A suggester as the module reads it.
@@ -2593,6 +2614,20 @@ where
             None
         };
         let writable = enabled && !options.read_only;
+        let paste_notice = if options.paste_notice && writable {
+            Some(SentPasteNotice {
+                line: cx.text_with("antilia-rich-text-editor-paste-lost", &Args::new().with("lost", "{0}"))?,
+                scripts: cx.text("antilia-rich-text-editor-paste-scripts")?,
+                embedded: cx.text("antilia-rich-text-editor-paste-embedded")?,
+                forms: cx.text("antilia-rich-text-editor-paste-forms")?,
+                images: cx.text("antilia-rich-text-editor-paste-images")?,
+                tables: cx.text("antilia-rich-text-editor-paste-tables")?,
+                links: cx.text("antilia-rich-text-editor-paste-links")?,
+                formatting: cx.text("antilia-rich-text-editor-paste-formatting")?,
+            })
+        } else {
+            None
+        };
         let limits = &options.uploads;
         let images = writable
             .then(|| self.image_store(&options))
@@ -2689,6 +2724,7 @@ where
             extensions: options.html_extensions().iter().map(RichTextExtension::name).collect(),
             limit: options.limit,
             count,
+            paste_notice,
             task,
             read_only: options.read_only,
             disabled: !enabled,
@@ -2862,6 +2898,9 @@ where
         out.trusted(&TrustedHtml::trust(toolbars.into_string()));
         if uploading.images.is_some() || uploading.attachments.is_some() {
             out.markup("<p class=\"antilia-rich-text-message\" role=\"alert\" hidden></p>");
+        }
+        if sent.paste_notice.is_some() {
+            out.markup("<div class=\"antilia-rich-text-notice\" role=\"status\"></div>");
         }
         out.markup("<div class=\"antilia-rich-text-scroller antilia-scrollbar\"><div class=\"antilia-rich-text-content\" data-antilia-scrollbar=\"both\"></div></div>");
         if sent.count.is_some() {

@@ -56,7 +56,7 @@ import {
 } from 'tiptap';
 import { highlight } from './shared/code-highlight.ts';
 import { imageSize, imageType } from './shared/image-headers.ts';
-import { countName, counted, type Counted, lostOf, withoutInlineAttributes } from './shared/pasted-html.ts';
+import { countName, counted, type Counted, LOSSES, lossesOf, lostOf, type Loss, withoutInlineAttributes } from './shared/pasted-html.ts';
 
 /** An editor's element, its options as JSON. */
 const HOST = '[data-antilia-rich-text-editor]';
@@ -144,6 +144,8 @@ interface Options {
 	extensions: string[];
 	limit: number | null;
 	count: string | null;
+	/** What the line of a paste's loss says, `null` for no line. */
+	pasteNotice: Record<'line' | Loss, string> | null;
 	task: string | null;
 	readOnly: boolean;
 	disabled: boolean;
@@ -222,6 +224,8 @@ interface RichEditor {
 	aids: Aids | null;
 	/** The elements and the attributes of the HTML being pasted. */
 	pasted: Counted | null;
+	/** Whether the change under way is the paste the line tells of. */
+	pasting: boolean;
 	/** The elements a rule of the schema reads, by their names. */
 	read: Set<string> | null;
 	/** The features of the page's own, by name. */
@@ -269,6 +273,7 @@ function optionsOf(host: HTMLElement): Options | null {
 		extensions: strings(raw.extensions, EXTENSION_NAME),
 		limit: typeof limit === 'number' && Number.isInteger(limit) && limit > 0 ? limit : null,
 		count: text('count'),
+		pasteNotice: pasteNoticeOf(raw.pasteNotice),
 		task: text('task'),
 		readOnly: flag('readOnly'),
 		disabled: flag('disabled'),
@@ -289,6 +294,13 @@ function record(value: unknown): Record<string, unknown> | null {
 
 function positive(value: unknown): number | null {
 	return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : null;
+}
+
+function pasteNoticeOf(value: unknown): Options['pasteNotice'] {
+	const raw = record(value);
+	return raw && ['line', ...LOSSES].every((name) => typeof raw[name] === 'string')
+		? (raw as Record<'line' | Loss, string>)
+		: null;
 }
 
 function imageLimits(value: unknown): ImageLimits | null {
@@ -789,9 +801,19 @@ function ownOf(host: HTMLElement, options: Options): Map<string, Own> | null {
 	return own;
 }
 
-/** Tells the server what the editor's schema dropped of the HTML pasted, `pasted`, if anything. */
+/** Says `said` in the line of a paste's loss, if the editor has one; nothing for an empty text. */
+function notice(rich: RichEditor, said: string): void {
+	const line = rich.host.querySelector<HTMLElement>(':scope > .antilia-rich-text-notice');
+	if (line && line.textContent !== said) {
+		line.textContent = said;
+	}
+}
+
+/** Tells the server and the user what the editor's schema dropped of the HTML pasted, `pasted`, if anything. */
 function tellPasteLost(rich: RichEditor, pasted: Counted, slice: PastedSlice): void {
-	if (rich.options.disabled || !rich.host.closest(`[data-bails-on-${PASTE_CLEANED}]`)) {
+	const texts = rich.options.pasteNotice;
+	const heard = rich.host.closest(`[data-bails-on-${PASTE_CLEANED}]`) !== null;
+	if (rich.options.disabled || (!heard && !texts)) {
 		return;
 	}
 	rich.read ??= readOf(rich.editor);
@@ -804,7 +826,15 @@ function tellPasteLost(rich: RichEditor, pasted: Counted, slice: PastedSlice): v
 		}
 	});
 	const lost = lostOf(pasted, (name) => read.has(name), written);
-	if (lost) {
+	if (texts) {
+		const losses = lossesOf(lost, pasted, written);
+		notice(rich, losses.length ? texts.line.replace('{0}', () => losses.map((loss) => texts[loss]).join(', ')) : '');
+		rich.pasting = true;
+		queueMicrotask(() => {
+			rich.pasting = false;
+		});
+	}
+	if (lost && heard) {
 		window.Bails?.fire(rich.host, PASTE_CLEANED, { lost: JSON.stringify(lost) });
 	}
 }
@@ -1493,6 +1523,9 @@ function draw(host: HTMLElement): void {
 		onUpdate: () => {
 			if (rich) {
 				area.value = textOf(rich.editor, rich.options);
+				if (!rich.pasting) {
+					notice(rich, '');
+				}
 				later(host);
 			}
 		},
@@ -1538,6 +1571,7 @@ function draw(host: HTMLElement): void {
 		scaling: null,
 		choosing: null,
 		pasted: null,
+		pasting: false,
 		read: null,
 		aids: writable && aidsOf(options)
 			? {

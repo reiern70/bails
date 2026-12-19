@@ -6,7 +6,8 @@ FROM rust:1.88-alpine@sha256:9dfaae478ecd298b6b5a039e1f2cc4fc040fc818a2de9aa78fa
 RUN apk add --no-cache musl-dev
 WORKDIR /src
 COPY . .
-RUN CARGO_INCREMENTAL=0 cargo build --release --locked -p bails-site \
+ARG BAILS_COMMIT=
+RUN BAILS_COMMIT=$BAILS_COMMIT CARGO_INCREMENTAL=0 cargo build --release --locked -p bails-site \
 	&& install -D -m 755 target/release/bails-site /out/bails-site \
 	&& install -d -m 700 /out/files/data
 

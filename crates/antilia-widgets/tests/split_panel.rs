@@ -1,8 +1,13 @@
 //! The split panels (#115): nested, their position, limits and texts in the markup, what the browser sends kept in the
 //! state through a lens, refused when wrong, and a panel that neither moves nor collapses taking no events.
 
-use antilia_widgets::{SplitOrientation, SplitPane, SplitPanel, SplitSize, SplitState, WidgetTextsExt, WidgetsExt};
-use bails::{App, Component, ComponentExt, Container, Label, Mode, Page, PageContext, Result, Texts, lens, template};
+use antilia_widgets::{
+    SplitOrientation, SplitPane, SplitPanel, SplitPanelAt, SplitSize, SplitState, WidgetTextsExt, WidgetsExt,
+};
+use bails::{
+    App, Component, ComponentExt, Container, EventContext, Label, Link, Mode, Page, PageContext, Result, Texts, lens,
+    template,
+};
 use bails_test::Tester;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -60,6 +65,11 @@ impl Page for SplitsPage {
                     second: Container::empty(),
                 }),
             splits: Label::new(|layout: &Layout| layout.splits.to_string()).with_markup_id(),
+            toggle: Link::new(|layout: &mut Layout, cx: &mut EventContext<'_>| {
+                let shown = layout.editor.collapsed != Some(SplitPane::Second);
+                layout.editor.collapsed = shown.then_some(SplitPane::Second);
+                SplitPanelAt::new("editor").collapse(cx, layout.editor.collapsed);
+            }),
         })
     }
 }
@@ -211,4 +221,24 @@ fn a_state_keeps_its_size_and_pane_in_json() {
     };
     let json = serde_json::to_string(&state).expect("it writes");
     assert_eq!(json, r#"{"position":{"percent":30.0},"collapsed":"second"}"#);
+}
+
+#[tokio::test]
+async fn the_server_collapses_a_pane_without_writing_the_panel_again() {
+    let mut tester = page().await;
+    for pane in [serde_json::json!("second"), serde_json::Value::Null] {
+        tester.click("toggle").await;
+        let calls = tester.calls();
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        assert_eq!(calls[0].name, "antilia.split.collapse");
+        assert_eq!(
+            calls[0].args,
+            [serde_json::json!({ "id": "bails-editor", "pane": pane })]
+        );
+        tester.assert_not_updated("editor").assert_text("splits", "0");
+    }
+    tester.click("toggle").await;
+    tester.reload().await;
+    let html = written(&tester, "editor");
+    assert!(html.contains(r#"data-antilia-collapsed="second""#), "{html}");
 }
