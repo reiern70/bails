@@ -41,6 +41,13 @@ pub trait Convert: Sized {
         None
     }
 
+    /// Whether every value is a whole number (#1159), so that a [`TextField`](crate::TextField) in an
+    /// `<input type="number">` with a `min` need not let the browser take fractions: `false`, the default, writes
+    /// `step="any"`.
+    fn whole() -> bool {
+        false
+    }
+
     /// The value of `input` as people type it in `locale`, which is not empty: what a
     /// [localized](crate::TextField::localized) field reads. By default as [`from_input`](Self::from_input).
     fn from_text(input: &str, locale: &Language) -> Result<Self, ValidationError> {
@@ -98,6 +105,11 @@ pub trait Converter<T>: Send + Sync {
     fn empty(&self) -> Option<T> {
         None
     }
+
+    /// Whether every value is a whole number, as [`Convert::whole`]: `false` by default.
+    fn whole(&self) -> bool {
+        false
+    }
 }
 
 /// The [`Converter`] of a field that was given none: its type's [`Convert`].
@@ -127,6 +139,10 @@ impl<T: Convert> Converter<T> for TypeConverter {
     fn empty(&self) -> Option<T> {
         T::empty()
     }
+
+    fn whole(&self) -> bool {
+        T::whole()
+    }
 }
 
 impl Convert for String {
@@ -147,6 +163,10 @@ impl Convert for String {
 impl<T: Convert> Convert for Option<T> {
     fn from_input(input: &str) -> Result<Self, ValidationError> {
         T::from_input(input).map(Some)
+    }
+
+    fn whole() -> bool {
+        T::whole()
     }
 
     fn to_input(&self) -> String {
@@ -178,6 +198,10 @@ macro_rules! integers {
                             "1234".to_owned()
                         })
                     })
+                }
+
+                fn whole() -> bool {
+                    true
                 }
 
                 fn to_input(&self) -> String {

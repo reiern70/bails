@@ -5,8 +5,8 @@ use std::future::ready;
 use std::marker::PhantomData;
 
 use super::{
-    Checked, Checks, Convert, Converter, DisabledValues, DisabledWhen, Field, FormPart, INVALID_CLASS, NeverDisabled,
-    RESERVED_NAMES, TypeConverter, Unchecked, ValidationError, Validator,
+    Bounds, Checked, Checks, Convert, Converter, DisabledValues, DisabledWhen, Field, FormPart, INVALID_CLASS,
+    NeverDisabled, RESERVED_NAMES, TypeConverter, Unchecked, ValidationError, Validator, bounds,
 };
 use crate::{
     Binding, BoxFuture, Component, Error, ErrorKind, Markup, Model, PageContext, Place, RenderContext, Result,
@@ -94,6 +94,8 @@ struct TextInput<L, T, C = TypeConverter> {
     /// Whether the text is the one people type in the request's locale, which some inputs never send.
     localized: bool,
     max_length: usize,
+    /// Whether the text is the type's own, not that of a converter given.
+    own_text: bool,
 }
 
 impl<L, T> TextInput<L, T> {
@@ -106,6 +108,7 @@ impl<L, T> TextInput<L, T> {
             converter: TypeConverter::default(),
             localized: false,
             max_length,
+            own_text: true,
         }
     }
 }
@@ -121,6 +124,7 @@ impl<L, T, C> TextInput<L, T, C> {
             converter,
             localized: false,
             max_length: self.max_length,
+            own_text: false,
         }
     }
 
@@ -137,6 +141,27 @@ impl<L, T, C> TextInput<L, T, C> {
                 .read(state, |value| self.converter.write(value, cx))
                 .unwrap_or_default(),
         }
+    }
+
+    /// Writes the bounds of the validators into the next element, whose value is `text` (#1159).
+    fn write_bounds(&self, markup: &Markup, cx: &mut RenderContext<'_>, text: &str)
+    where
+        C: Converter<T>,
+    {
+        let bounds: Vec<Bounds<String>> = self
+            .validators
+            .iter()
+            .map(|validator| {
+                let Bounds { min, max, step } = validator.bounds();
+                Bounds {
+                    min: min.map(|min| self.converter.write(&min, cx)),
+                    max: max.map(|max| self.converter.write(&max, cx)),
+                    // A converter of the field's own may show the value in another unit than the step's.
+                    step: step.filter(|_| self.own_text),
+                }
+            })
+            .collect();
+        bounds::write(markup, cx, text, self.converter.whole(), bounds.into_iter());
     }
 
     fn update<S, K>(
@@ -180,6 +205,8 @@ impl<L, T, C> TextInput<L, T, C> {
 /// empty with its message (#379). It writes the number as the element's `maxlength`, so the browser stops the user
 /// first, on an `<input>` of text (no `type`, or `text`, `search`, `url`, `tel`, `email` or `password`); a smaller
 /// `maxlength` in the template stays.
+///
+/// The bounds of its [`Range`](super::Range) and its step go to the element's `min`, `max` and `step` (#1159).
 ///
 /// Its text is that of HTML's inputs, `1234.5`, `2026-12-31`, whatever the request's language; a
 /// [localized](Self::localized) field reads and writes it as people type it in the request's locale, `1234,5` and
@@ -312,6 +339,7 @@ where
         if kind.is_none_or(|kind| LIMITED_INPUTS.iter().any(|limited| kind.eq_ignore_ascii_case(limited))) {
             limit_length(markup, cx, self.input.max_length);
         }
+        self.input.write_bounds(markup, cx, &text);
         mark(cx, self.input.required);
         cx.open_tag(markup);
         cx.close_tag(markup);

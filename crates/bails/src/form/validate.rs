@@ -4,6 +4,8 @@
 use std::borrow::Cow;
 use std::sync::{LazyLock, Mutex, PoisonError};
 
+use super::Bounds;
+use super::bounds::on_step;
 use crate::model::Lens;
 use crate::text::Scope;
 use crate::{Arg, Args, BoxFuture, ComponentPath, Language, PageContext, Result, Texts, TextsBuilder};
@@ -279,6 +281,15 @@ pub trait Validator<T: ?Sized>: Send + Sync {
     fn validate_in(&self, value: &T, cx: &PageContext<'_>) -> Result<(), ValidationError> {
         let _ = cx;
         self.validate(value)
+    }
+
+    /// The bounds it keeps the value between, which a [`TextField`](crate::TextField) writes into its element (#1159),
+    /// so the browser keeps them too: those of a [`Range`] and a [`StepRange`]; none by default.
+    fn bounds(&self) -> Bounds<T>
+    where
+        T: Sized,
+    {
+        Bounds::default()
     }
 }
 
@@ -585,6 +596,9 @@ where
 /// `out-of-range` with both. The bounds belong to the range, and are the message's arguments as they are any text's
 /// (#244): an integer as it is, a decimal or a date in the request's locale, `0,01` and `31/12/2026` in Spain. A type
 /// of an application's own is a bound once it converts into an [`Arg`].
+///
+/// A [`TextField`](crate::TextField) writes them as its element's `min` and `max` when the template's `type` is
+/// `number`, `range`, `date`, `time` or `datetime-local` (#1159); a stricter one in the template stays.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Range<T> {
     min: Option<T>,
@@ -615,9 +629,34 @@ impl<T> Range<T> {
             max: Some(max),
         }
     }
+
+    /// The same range, of the values `step` apart alone, counted from its smallest, or from [`Steps::origin`] without
+    /// one (#1159): see [`StepRange`].
+    ///
+    /// ```
+    /// use bails::form::{Range, Validator};
+    ///
+    /// let boxes = Range::between(6, 60).step(6);
+    /// assert!(boxes.validate(&12).is_ok());
+    /// assert!(boxes.validate(&13).is_err());
+    /// ```
+    pub fn step(self, step: T::Step) -> StepRange<T>
+    where
+        T: Steps,
+    {
+        StepRange { range: self, step }
+    }
 }
 
 impl<T: PartialOrd + Clone + Into<Arg> + Send + Sync> Validator<T> for Range<T> {
+    fn bounds(&self) -> Bounds<T> {
+        Bounds {
+            min: self.min.clone(),
+            max: self.max.clone(),
+            step: None,
+        }
+    }
+
     fn validate(&self, value: &T) -> Result<(), ValidationError> {
         let small = self.min.as_ref().is_some_and(|min| value < min);
         let large = self.max.as_ref().is_some_and(|max| value > max);
@@ -639,10 +678,256 @@ impl<T: PartialOrd + Clone + Into<Arg> + Send + Sync> Validator<T> for Range<T> 
 
 /// An empty optional value is not checked.
 impl<T: PartialOrd + Clone + Into<Arg> + Send + Sync> Validator<Option<T>> for Range<T> {
+    fn bounds(&self) -> Bounds<Option<T>> {
+        let bounds = Validator::<T>::bounds(self);
+        Bounds {
+            min: bounds.min.map(Some),
+            max: bounds.max.map(Some),
+            step: bounds.step,
+        }
+    }
+
     fn validate(&self, value: &Option<T>) -> Result<(), ValidationError> {
         value
             .as_ref()
             .map_or(Ok(()), |value| Validator::<T>::validate(self, value))
+    }
+}
+
+/// A value a [`StepRange`] takes in steps (#1159): the numbers, whose step is a number; a `NaiveDate`, whose step is of
+/// days; and a `NaiveTime` and a `NaiveDateTime`, whose step is of seconds.
+pub trait Steps: Sized {
+    /// How far one value is from the next.
+    type Step: Clone + Send + Sync;
+
+    /// Where the steps are counted from without a smallest value, as HTML counts them: `0`, `1970-01-01`, `00:00`.
+    fn origin() -> Self;
+
+    /// Whether the value is a whole number of steps from `from`; any is when `step` is not more than nothing.
+    fn on_step(&self, from: &Self, step: &Self::Step) -> bool;
+
+    /// The step as HTML writes it, `0.01`.
+    fn step_input(step: &Self::Step) -> String;
+
+    /// The step in a message.
+    fn step_arg(step: &Self::Step) -> Arg;
+}
+
+macro_rules! integer_steps {
+    ($($integer:ty),*) => {
+        $(
+            impl Steps for $integer {
+                type Step = $integer;
+
+                fn origin() -> Self {
+                    0
+                }
+
+                fn on_step(&self, from: &Self, step: &Self) -> bool {
+                    *step < 1 || self.rem_euclid(*step) == from.rem_euclid(*step)
+                }
+
+                fn step_input(step: &Self) -> String {
+                    step.to_string()
+                }
+
+                fn step_arg(step: &Self) -> Arg {
+                    Arg::from(*step)
+                }
+            }
+        )*
+    };
+}
+
+integer_steps!(i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize);
+
+impl Steps for f64 {
+    type Step = f64;
+
+    fn origin() -> Self {
+        0.0
+    }
+
+    fn on_step(&self, from: &Self, step: &Self) -> bool {
+        // A step that is no number is none.
+        step.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) || on_step((self - from) / step)
+    }
+
+    fn step_input(step: &Self) -> String {
+        step.to_string()
+    }
+
+    fn step_arg(step: &Self) -> Arg {
+        Arg::from(*step)
+    }
+}
+
+#[cfg(feature = "decimal")]
+impl Steps for rust_decimal::Decimal {
+    type Step = rust_decimal::Decimal;
+
+    fn origin() -> Self {
+        Self::ZERO
+    }
+
+    fn on_step(&self, from: &Self, step: &Self) -> bool {
+        *step <= Self::ZERO
+            || self
+                .checked_sub(*from)
+                .and_then(|apart| apart.checked_rem(*step))
+                .is_some_and(|rest| rest.is_zero())
+    }
+
+    fn step_input(step: &Self) -> String {
+        step.to_string()
+    }
+
+    fn step_arg(step: &Self) -> Arg {
+        Arg::from(*step)
+    }
+}
+
+#[cfg(feature = "chrono")]
+impl Steps for chrono::NaiveDate {
+    type Step = u32;
+
+    fn origin() -> Self {
+        chrono::DateTime::UNIX_EPOCH.date_naive()
+    }
+
+    fn on_step(&self, from: &Self, days: &u32) -> bool {
+        *days == 0 || (*self - *from).num_days() % i64::from(*days) == 0
+    }
+
+    fn step_input(days: &u32) -> String {
+        days.to_string()
+    }
+
+    fn step_arg(days: &u32) -> Arg {
+        Arg::from(*days)
+    }
+}
+
+/// Whether `apart` is a whole number of steps of `seconds`.
+#[cfg(feature = "chrono")]
+fn seconds_apart(apart: chrono::TimeDelta, seconds: u32) -> bool {
+    seconds == 0 || (apart.subsec_nanos() == 0 && apart.num_seconds() % i64::from(seconds) == 0)
+}
+
+/// A step of `seconds` in a message: `00:15`, or the seconds from a day on.
+#[cfg(feature = "chrono")]
+fn seconds_arg(seconds: u32) -> Arg {
+    chrono::NaiveTime::from_num_seconds_from_midnight_opt(seconds, 0).map_or_else(|| Arg::from(seconds), Arg::from)
+}
+
+#[cfg(feature = "chrono")]
+impl Steps for chrono::NaiveTime {
+    type Step = u32;
+
+    fn origin() -> Self {
+        Self::MIN
+    }
+
+    fn on_step(&self, from: &Self, seconds: &u32) -> bool {
+        seconds_apart(*self - *from, *seconds)
+    }
+
+    fn step_input(seconds: &u32) -> String {
+        seconds.to_string()
+    }
+
+    fn step_arg(seconds: &u32) -> Arg {
+        seconds_arg(*seconds)
+    }
+}
+
+#[cfg(feature = "chrono")]
+impl Steps for chrono::NaiveDateTime {
+    type Step = u32;
+
+    fn origin() -> Self {
+        chrono::DateTime::UNIX_EPOCH.naive_utc()
+    }
+
+    fn on_step(&self, from: &Self, seconds: &u32) -> bool {
+        seconds_apart(*self - *from, *seconds)
+    }
+
+    fn step_input(seconds: &u32) -> String {
+        seconds.to_string()
+    }
+
+    fn step_arg(seconds: &u32) -> Arg {
+        seconds_arg(*seconds)
+    }
+}
+
+/// Checks that a value lies in a [`Range`] and is one of its steps (#1159): what a range gives, or `off-step`, with
+/// `$step` and `$min`, where the steps are counted from. A [`TextField`](crate::TextField) writes the step as its
+/// element's `step`, where it writes the bounds.
+///
+/// ```
+/// use bails::form::StepRange;
+/// use bails::{TextField, lens};
+///
+/// struct Product {
+///     price: f64,
+/// }
+///
+/// let price = TextField::new(lens!(Product => price)).validator(StepRange::new(0.05));
+/// # fn of<C: bails::Component<Product>>(_: C) {}
+/// # of(price);
+/// ```
+pub struct StepRange<T: Steps> {
+    range: Range<T>,
+    step: T::Step,
+}
+
+impl<T: Steps> StepRange<T> {
+    /// Any value `step` apart from the next, counted from [`Steps::origin`]. [`Range::step`] gives one its bounds.
+    pub fn new(step: T::Step) -> Self {
+        Self {
+            range: Range { min: None, max: None },
+            step,
+        }
+    }
+}
+
+impl<T: Steps + PartialOrd + Clone + Into<Arg> + Send + Sync> Validator<T> for StepRange<T> {
+    fn validate(&self, value: &T) -> Result<(), ValidationError> {
+        Validator::<T>::validate(&self.range, value)?;
+        let from = self.range.min.clone().unwrap_or_else(T::origin);
+        if value.on_step(&from, &self.step) {
+            return Ok(());
+        }
+        Err(ValidationError::new("off-step")
+            .with("step", T::step_arg(&self.step))
+            .with("min", from))
+    }
+
+    fn bounds(&self) -> Bounds<T> {
+        Bounds {
+            step: Some(T::step_input(&self.step)),
+            ..Validator::<T>::bounds(&self.range)
+        }
+    }
+}
+
+/// An empty optional value is not checked.
+impl<T: Steps + PartialOrd + Clone + Into<Arg> + Send + Sync> Validator<Option<T>> for StepRange<T> {
+    fn validate(&self, value: &Option<T>) -> Result<(), ValidationError> {
+        value
+            .as_ref()
+            .map_or(Ok(()), |value| Validator::<T>::validate(self, value))
+    }
+
+    fn bounds(&self) -> Bounds<Option<T>> {
+        let bounds = Validator::<T>::bounds(self);
+        Bounds {
+            min: bounds.min.map(Some),
+            max: bounds.max.map(Some),
+            step: bounds.step,
+        }
     }
 }
 
@@ -1361,6 +1646,7 @@ mod tests {
                         }
                         "not-json" => args.with("line", "2").with("column", "8"),
                         "not-equal" => args.with("other", "Email"),
+                        "off-step" => args.with("step", bound).with("min", bound),
                         "file-too-large" => args.with("file", "a.png").with("size", "2 MB"),
                         "files-too-large" => args.with("size", "2 MB"),
                         "too-many-files" => args.with("count", bound),
@@ -1447,7 +1733,8 @@ mod tests {
             .with("schemes", "http")
             .with("other", "Email")
             .with("line", "2")
-            .with("column", "8");
+            .with("column", "8")
+            .with("step", 5);
         for key in keys("en") {
             let text = default_message(key, &args).unwrap().unwrap();
             // The one message of a form, which names no field.
