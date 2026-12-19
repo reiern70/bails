@@ -420,6 +420,51 @@ fn updated(tester: &Tester) -> Vec<String> {
 }
 
 #[tokio::test]
+async fn the_next_entries_come_alone_to_a_list_that_shows_those_before() {
+    let mut tester = page().await;
+    let more = [("action", MORE_ACTION), ("shown", "24"), ("last", "24")];
+    tester.fire_with("users", "action", &more).await;
+    tester.assert_status(StatusCode::OK);
+    assert_eq!(updated(&tester), ["bails-users:entries"]);
+    let answer = tester.ajax_answer().expect("an answer");
+    let place = answer.updates[0].place.as_ref().expect("a place");
+    assert_eq!((place.into.as_str(), &place.before), ("bails-users", &None));
+    assert_eq!(answer.append.len(), 1);
+    assert_eq!(answer.append[0].name, "antilia-infinite-list-added");
+    let added = answer.updates[0].html.clone();
+    let keys_of = |html: &str| html.matches("data-key=\"").count();
+    assert_eq!(keys_of(&added), 24, "{added}");
+    for part in [
+        r#"data-key="25" tabindex="0" aria-posinset="25" aria-setsize="60" data-dt-action="details" id="bails-users:entries:25""#,
+        r#"e=users:entries:48.action-65646974-3438~"#,
+        &format!("e=users.action-{}~", hex(MORE_ACTION)),
+    ] {
+        assert!(added.contains(part), "{part} in {added}");
+    }
+    tester.reload().await;
+    assert_eq!(keys(&tester, "users"), numbers(1, 48), "the state keeps the page");
+
+    let more = [("action", MORE_ACTION), ("shown", "48"), ("last", "48")];
+    tester.fire_with("users", "action", &more).await;
+    let added = tester.ajax_answer().expect("an answer").updates[0].html.clone();
+    assert_eq!(keys_of(&added), 12, "{added}");
+    assert!(added.contains("role=\"status\">All 60 shown</div>"), "{added}");
+    assert!(!added.contains("json-infinite-list-more"), "{added}");
+}
+
+#[tokio::test]
+async fn a_list_that_shows_other_entries_than_the_server_thinks_renders_again() {
+    for (shown, last) in [("23", "24"), ("24", "25"), ("x", "24")] {
+        let mut tester = page().await;
+        let more = [("action", MORE_ACTION), ("shown", shown), ("last", last)];
+        tester.fire_with("users", "action", &more).await;
+        tester.assert_status(StatusCode::OK);
+        assert_eq!(updated(&tester), ["bails-users"], "{shown} {last}");
+        assert_eq!(keys(&tester, "users"), numbers(1, 48));
+    }
+}
+
+#[tokio::test]
 async fn an_entry_whose_row_changed_is_repainted_alone() {
     let mut tester = page().await;
     tester.fire("rename", "click").await;

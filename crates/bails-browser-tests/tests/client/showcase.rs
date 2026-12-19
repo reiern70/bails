@@ -3939,13 +3939,36 @@ async fn the_json_list_loads_cards_as_it_scrolls_moves_between_them_and_repaints
         "70% of the window high, scrolling"
     );
 
-    // Scrolled to its end, the list brings the next 24 cards.
+    // Scrolled to its end, the list brings the next 24 cards, beside those it shows.
+    tab.run(&format!(
+        "window.first = {CARDS}[0]; window.first.dataset.kept = 'yes'; window.added = []; \
+         window.Bails.onNodeAdded((element) => \
+         window.added.push(element.id + ' ' + element.querySelectorAll('article[data-key]').length))"
+    ))
+    .await;
     tab.run("byPath('users').scrollTop = byPath('users').scrollHeight")
         .await;
     tab.wait_for(&format!(
         "{CARDS}.length === 48 && byPath('users').getAttribute('aria-busy') === 'false'"
     ))
     .await;
+
+    assert!(
+        tab.eval::<bool>(&format!(
+            "{CARDS}[0] === window.first && window.first.dataset.kept === 'yes' \
+             && {CARDS}.every((card, at) => card.getAttribute('aria-posinset') === String(at + 1) \
+             && card.parentElement === byPath('users')) \
+             && document.getElementById('bails-users:entries') === null \
+             && byPath('users').lastElementChild.matches('a.json-infinite-list-more')"
+        ))
+        .await,
+        "the cards are added in their place"
+    );
+    assert_eq!(
+        tab.eval::<Vec<String>>("window.added").await,
+        ["bails-users:entries 24"],
+        "the new cards alone"
+    );
 
     // Page Down and Page Up move between the cards, Enter shows one's details.
     tab.run(&format!("{CARDS}[0].focus()")).await;
