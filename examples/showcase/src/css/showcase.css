@@ -33,3 +33,6 @@ a.demo__code { text-decoration: none; }
 	stroke-linejoin: round;
 }
 .logo__cog--toned { fill: color-mix(in srgb, var(--surface) 60%, transparent); }
+
+/* what a demo is about starts at the top of its dialog, as in Advanced Widgets' demo */
+.demo__explanation > p:first-child { margin-top: 0; }

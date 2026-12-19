@@ -4625,6 +4625,16 @@ async fn the_address_book_adds_edits_and_deletes_contacts_for_its_session_alone(
     tester.start::<AddressBookPage>(()).await;
 
     contact_act(&mut tester, NEW_ACTION, "").await;
+    tester.assert_attribute(&format!("{edit}:fields:first_name"), "placeholder", "First name");
+    tester
+        .form(edit)
+        .fill("fields:first_name", "Ada")
+        .submit_with("save")
+        .await;
+    // No country and no profession is chosen for the user.
+    for field in ["country", "profession"] {
+        tester.assert_attribute(&format!("{edit}:fields:{field}"), "aria-invalid", "true");
+    }
     tester
         .form(edit)
         .fill("fields:first_name", "<b>Ada</b>")

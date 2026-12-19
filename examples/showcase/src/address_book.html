@@ -41,12 +41,12 @@
 <td bails:id="city">{{city}}</td>
 </table>
 <div bails:id="form">
-<label><bails:message key="contacts-field-first-name">First name</bails:message> <input type="text" bails:id="first_name" autocomplete="given-name"></label>
-<label><bails:message key="contacts-field-last-name">Last name</bails:message> <input type="text" bails:id="last_name" autocomplete="family-name"></label>
-<label><bails:message key="contacts-email">Email</bails:message> <input type="email" bails:id="email" autocomplete="email"></label>
-<label><bails:message key="contacts-phone">Phone</bails:message> <input type="text" inputmode="tel" bails:id="phone" autocomplete="tel"></label>
+<label><bails:message key="contacts-field-first-name">First name</bails:message> <input type="text" bails:id="first_name" bails:message-placeholder="contacts-field-first-name" autocomplete="given-name"></label>
+<label><bails:message key="contacts-field-last-name">Last name</bails:message> <input type="text" bails:id="last_name" bails:message-placeholder="contacts-field-last-name" autocomplete="family-name"></label>
+<label><bails:message key="contacts-email">Email</bails:message> <input type="email" bails:id="email" bails:message-placeholder="contacts-email" autocomplete="email"></label>
+<label><bails:message key="contacts-phone">Phone</bails:message> <input type="text" inputmode="tel" bails:id="phone" bails:message-placeholder="contacts-phone" autocomplete="tel"></label>
 <label><bails:message key="contacts-country">Country</bails:message> <select bails:id="country" autocomplete="country"></select></label>
-<label><bails:message key="contacts-city">City</bails:message> <input type="text" bails:id="city" autocomplete="address-level2"></label>
+<label><bails:message key="contacts-city">City</bails:message> <input type="text" bails:id="city" bails:message-placeholder="contacts-city" autocomplete="address-level2"></label>
 <label><bails:message key="contacts-born">Born</bails:message> <input type="date" bails:id="born" autocomplete="bday"></label>
 <label><bails:message key="contacts-profession">Profession</bails:message> <select bails:id="profession"></select></label>
 </div>
@@ -83,7 +83,7 @@
 </div>
 </div>
 <div class="modal-dialog-footer">
-<button type="button" class="ant-button ant-button--small" data-modal-close><bails:message key="contacts-close">Close</bails:message></button>
+<button type="button" class="ant-button ant-button--secondary ant-button--small" data-modal-close><span class="ant-button__icon" bails:id="close_icon"></span><span class="ant-button__label"><bails:message key="contacts-close">Close</bails:message></span></button>
 </div>
 </div>
 </bails:extend>

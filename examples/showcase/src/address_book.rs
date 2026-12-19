@@ -2,7 +2,9 @@
 //! a collapsible panel, the contacts on the data table of templates.
 
 use antilia_widgets::crud::{Changed, Columns, Crud, CrudState, DELETE_ACTION, EDIT_ACTION, NEW_ACTION, SearchLook};
-use antilia_widgets::font_awesome::{ADDRESS_CARD, DOWNLOAD, ERASER, FILTER_CIRCLE_XMARK, PEN, TRASH_CAN, USER_PLUS};
+use antilia_widgets::font_awesome::{
+    ADDRESS_CARD, DOWNLOAD, ERASER, FILTER_CIRCLE_XMARK, PEN, TRASH_CAN, USER_PLUS, XMARK,
+};
 use antilia_widgets::table::{BodyHeight, Column, Export, Place, Reading, Resizing, Selection, TableData};
 use antilia_widgets::{
     Autocomplete, Button, ButtonOptions, ButtonSize, ButtonVariant, ChoiceProvider, CollapsibleActions,
@@ -230,6 +232,19 @@ fn named(codes: &[&'static str], name: fn(&str) -> String) -> Vec<String> {
         .collect()
 }
 
+/// The choices `all`, after none at all while `chosen` is none: a new contact's is chosen by the user.
+fn or_none(chosen: &str, mut all: Vec<String>) -> Vec<String> {
+    if chosen.is_empty() {
+        all.insert(0, String::new());
+    }
+    all
+}
+
+/// The label of the choice `key`, empty for none, where the drop-down shows its placeholder.
+fn chosen(key: &str, label: fn(&str) -> String) -> String {
+    if key.is_empty() { String::new() } else { label(key) }
+}
+
 /// The title of the category `facet`, with how many of its values are chosen.
 fn title(facet: Facet, page: &View) -> String {
     let name = text(&format!("contacts-facet-{}", facet.key()));
@@ -399,20 +414,26 @@ impl DataPage for AddressBookPage {
                                     .max_length(MAX_EMAIL)
                                     .validator(Email),
                                 phone: TextField::new(lens!(Contact => phone)).required().max_length(MAX_PHONE),
-                                country: Dropdown::new(lens!(Contact => country), |_: &Contact| {
-                                    named(&COUNTRIES, names::country)
+                                country: Dropdown::new(lens!(Contact => country), |contact: &Contact| {
+                                    or_none(&contact.country, named(&COUNTRIES, names::country))
                                 })
-                                .renderer((|code: &String| code.clone(), |code: &String| names::country(code)))
+                                .renderer((
+                                    |code: &String| code.clone(),
+                                    |code: &String| chosen(code, names::country),
+                                ))
                                 .required(),
                                 city: TextField::new(lens!(Contact => city)).required().max_length(MAX_NAME),
                                 born: DatePicker::new(lens!(Contact => born))
                                     .required()
                                     .min(contacts::first_birth_date())
                                     .max(today()),
-                                profession: Dropdown::new(lens!(Contact => profession), |_: &Contact| {
-                                    PROFESSIONS.map(str::to_owned).to_vec()
+                                profession: Dropdown::new(lens!(Contact => profession), |contact: &Contact| {
+                                    or_none(&contact.profession, PROFESSIONS.map(str::to_owned).to_vec())
                                 })
-                                .renderer((|key: &String| key.clone(), |key: &String| contacts::profession(key)))
+                                .renderer((
+                                    |key: &String| key.clone(),
+                                    |key: &String| chosen(key, contacts::profession),
+                                ))
                                 .required(),
                             }),
                         })
@@ -436,6 +457,8 @@ impl DataPage for AddressBookPage {
                                 .column_chooser()
                                 .export(Export::csv(Contacts).file_name("contacts.csv"))
                         })
+                        .dialog_size(DialogSize::Medium)
+                        .own_actions_last()
                         .actions_after("number")
                         .row_action(CARD, ADDRESS_CARD, |page: &mut View, contact: &Contact, cx| {
                             page.show_card(contact, cx);
@@ -488,6 +511,7 @@ impl DataPage for AddressBookPage {
                     lives: of_card(|contact| format!("{}, {}", contact.city, contact.country_name)),
                     born: of_card(|contact| contact.born_on.clone()),
                     age: of_card(|contact| contact.age.clone()),
+                    close_icon: XMARK,
                 }),
         })
     }
