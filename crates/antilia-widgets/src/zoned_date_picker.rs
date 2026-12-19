@@ -265,16 +265,21 @@ where
         &'a self,
         input: &'a [String],
         state: &'a mut S,
-        _cx: &'a PageContext<'_>,
+        cx: &'a PageContext<'_>,
     ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
-        Box::pin(ready(self.take(input, state)))
+        Box::pin(ready(self.take(input, state, cx)))
     }
 }
 
 impl<L, T, F, K> ZonedDatePicker<L, T, F, K> {
     /// Reads the first of `input` strictly as a date and a time on the zone's clock, converts it to the moment, checks
     /// it is in the range and the validators take it, and writes it into `state`.
-    fn take<S, Z>(&self, input: &[String], state: &mut S) -> std::result::Result<(), ValidationError>
+    fn take<S, Z>(
+        &self,
+        input: &[String],
+        state: &mut S,
+        cx: &PageContext<'_>,
+    ) -> std::result::Result<(), ValidationError>
     where
         L: Binding<S, K, Value = T>,
         T: Instant,
@@ -324,7 +329,7 @@ impl<L, T, F, K> ZonedDatePicker<L, T, F, K> {
         }
         let value = T::from_instant(instant);
         for validator in &self.validators {
-            validator.validate(&value)?;
+            validator.validate_in(&value, cx)?;
         }
         self.lens.write(state, value);
         Ok(())

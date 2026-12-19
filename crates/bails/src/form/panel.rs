@@ -281,7 +281,7 @@ where
             Some((parts, sent)) => (self.join)(parts).and_then(|value| {
                 if sent {
                     for validator in &self.validators {
-                        validator.validate(&value)?;
+                        validator.validate_in(&value, cx)?;
                     }
                 }
                 self.lens.write(state, value);

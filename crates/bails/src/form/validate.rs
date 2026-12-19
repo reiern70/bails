@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 
 use crate::model::Lens;
 use crate::text::Scope;
-use crate::{Arg, Args, ComponentPath, Language, Result, Texts, TextsBuilder};
+use crate::{Arg, Args, ComponentPath, Language, PageContext, Result, Texts, TextsBuilder};
 
 /// The messages of the built-in validators and converters, then those of the file fields (#177), in each language they
 /// are written in (#258).
@@ -250,6 +250,36 @@ impl ValidationError {
 pub trait Validator<T: ?Sized>: Send + Sync {
     /// `Ok` when `value` passes; else why not.
     fn validate(&self, value: &T) -> Result<(), ValidationError>;
+
+    /// As [`validate`](Self::validate), which it calls by default, for a field whose input is being read with `cx`: a
+    /// validator that checks against a value the components around the field give reads it with
+    /// [`PageContext::given`] (#347). A field calls it for its validators; a form calls `validate` for its own.
+    ///
+    /// ```
+    /// use bails::PageContext;
+    /// use bails::form::{Range, ValidationError, Validator};
+    ///
+    /// /// The most a component lets the numbers inside it be.
+    /// struct Limit(u32);
+    ///
+    /// /// At most the [`Limit`] given around the field; any number without one.
+    /// struct WithinLimit;
+    ///
+    /// impl Validator<u32> for WithinLimit {
+    ///     fn validate(&self, _number: &u32) -> Result<(), ValidationError> {
+    ///         Ok(())
+    ///     }
+    ///
+    ///     fn validate_in(&self, number: &u32, cx: &PageContext<'_>) -> Result<(), ValidationError> {
+    ///         cx.given::<Limit>()
+    ///             .map_or(Ok(()), |limit| Range::max(limit.0).validate(number))
+    ///     }
+    /// }
+    /// ```
+    fn validate_in(&self, value: &T, cx: &PageContext<'_>) -> Result<(), ValidationError> {
+        let _ = cx;
+        self.validate(value)
+    }
 }
 
 impl<T: ?Sized, F> Validator<T> for F

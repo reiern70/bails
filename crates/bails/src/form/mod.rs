@@ -411,6 +411,8 @@ pub trait Field<S>: Send + Sync {
     /// request's extensions, and refuses a key that names none, or one the user may not see (#64). The form awaits
     /// its fields one after the other, in the order of the markup.
     ///
+    /// It reads the values the components around the field give with [`PageContext::given`] (#347).
+    ///
     /// It runs at a submit, at a field's own Ajax behavior, and, in a [validating](Form::validating) form, at every pause
     /// in the user's typing, whose writes are dropped: it does nothing besides writing the state, no database writes and
     /// no sends, and a lookup it makes runs as often.

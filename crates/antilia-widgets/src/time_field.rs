@@ -316,9 +316,9 @@ where
         &'a self,
         input: &'a [String],
         state: &'a mut S,
-        _cx: &'a PageContext<'_>,
+        cx: &'a PageContext<'_>,
     ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
-        Box::pin(ready(self.take(input, state)))
+        Box::pin(ready(self.take(input, state, cx)))
     }
 }
 
@@ -335,7 +335,7 @@ fn written(time: NaiveTime) -> String {
 impl<L, T, K> TimeField<L, T, K> {
     /// Reads the first of `input` strictly, converts it, checks it is in the range and the validators take it, and
     /// writes it into `state`.
-    fn take<S>(&self, input: &[String], state: &mut S) -> std::result::Result<(), ValidationError>
+    fn take<S>(&self, input: &[String], state: &mut S, cx: &PageContext<'_>) -> std::result::Result<(), ValidationError>
     where
         L: Binding<S, K, Value = T>,
         T: Convert,
@@ -360,7 +360,7 @@ impl<L, T, K> TimeField<L, T, K> {
             return Err(ValidationError::new("antilia-timefield-too-late").with("max", written(max)));
         }
         for validator in &self.validators {
-            validator.validate(&value)?;
+            validator.validate_in(&value, cx)?;
         }
         self.lens.write(state, value);
         Ok(())

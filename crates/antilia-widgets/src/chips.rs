@@ -307,15 +307,20 @@ where
         &'a self,
         input: &'a [String],
         state: &'a mut S,
-        _cx: &'a PageContext<'_>,
+        cx: &'a PageContext<'_>,
     ) -> BoxFuture<'a, std::result::Result<(), ValidationError>> {
-        Box::pin(ready(self.take(input, state)))
+        Box::pin(ready(self.take(input, state, cx)))
     }
 }
 
 impl<L, T, M, K> Chips<L, T, M, K> {
     /// Converts and checks each value of `input`, and writes them into `state`.
-    fn take<S, U>(&self, input: &[String], state: &mut S) -> std::result::Result<(), ValidationError>
+    fn take<S, U>(
+        &self,
+        input: &[String],
+        state: &mut S,
+        cx: &PageContext<'_>,
+    ) -> std::result::Result<(), ValidationError>
     where
         L: Binding<S, K, Value = Vec<T>>,
         T: Convert,
@@ -342,7 +347,7 @@ impl<L, T, M, K> Chips<L, T, M, K> {
         for text in &texts {
             let value = T::from_input(text)?;
             for validator in &self.validators {
-                validator.validate(&value)?;
+                validator.validate_in(&value, cx)?;
             }
             values.push(value);
         }
