@@ -909,7 +909,7 @@
             }
           },
           "not_null": true,
-          "default": "nextval('sales.refund_refund_id_seq'::regclass)",
+          "default": "nextval('refund_refund_id_seq'::regclass)",
           "generated_key": true,
           "computed": false,
           "comment": null
@@ -990,7 +990,7 @@
             }
           },
           "not_null": true,
-          "default": "nextval('sales.rental_rental_id_seq'::regclass)",
+          "default": "nextval('rental_rental_id_seq'::regclass)",
           "generated_key": true,
           "computed": false,
           "comment": null

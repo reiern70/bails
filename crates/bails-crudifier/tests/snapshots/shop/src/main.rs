@@ -1,6 +1,7 @@
 //! Serves the admin application at `BAILS_ADDR`, `127.0.0.1:3000` by default, on the database `DATABASE_URL`, to the
 //! users of `BAILS_ADMIN_USERS` with the roles of `admin.toml`; it creates the audit log unless it is there, and warns
-//! of the tables changed since `schema.json`, which get no pages.
+//! of the tables changed since `schema.json`, which get no pages. `BAILS_MODE=production` shows no details of an error
+//! and answers requests from anywhere, behind a proxy that serves HTTPS.
 
 use std::net::SocketAddr;
 
@@ -18,7 +19,12 @@ async fn main() -> std::io::Result<()> {
         eprintln!("warning: {change}");
     }
     let router = shop_admin::mcp::from_env(&pool, &rights, &drift).map_err(std::io::Error::other)?;
-    let app = shop_admin::builder(&pool, rights, &drift, bails::Mode::Development).build();
+    let mode = match std::env::var("BAILS_MODE").as_deref() {
+        Ok("production") => bails::Mode::Production,
+        Err(_) | Ok("" | "development") => bails::Mode::Development,
+        Ok(_) => return Err(std::io::Error::other("BAILS_MODE is development or production")),
+    };
+    let app = shop_admin::builder(&pool, rights, &drift, mode).build();
     let router = router.bails(app);
 
     let address = std::env::var("BAILS_ADDR").unwrap_or_else(|_| "127.0.0.1:3000".into());
