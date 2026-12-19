@@ -36,3 +36,9 @@
 	display: grid;
 	gap: 0.2em;
 }
+
+/* Bails' own: a picker's label is beside its field, not around it */
+.shop-field {
+	display: grid;
+	gap: 0.2em;
+}

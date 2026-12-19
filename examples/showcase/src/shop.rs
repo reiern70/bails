@@ -124,7 +124,12 @@ macro_rules! listed {
             .json_rows(|rows| rows)
             .table(|table| table.resizable_columns(None))
             .in_navigation()
-            .search_look(SearchLook::new().placeholder("shop-search").without_button())
+            .search_look(
+                SearchLook::new()
+                    .placeholder("shop-search")
+                    .without_button()
+                    .after_actions(),
+            )
     };
 }
 
