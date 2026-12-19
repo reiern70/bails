@@ -22,7 +22,7 @@ impl App {
     ///
     /// The texts are the application's in `language`, or in its default language when it does not speak it; numbers and
     /// dates are written in `language`. The URLs of pages, resources, assets and `bails:href` paths begin with the
-    /// application's [public origin](AppBuilder::public_origin), and stay paths without one.
+    /// application's [public origin](crate::AppBuilder::public_origin), and stay paths without one.
     ///
     /// The current request, when there is one, is out of reach, its session and its user included: a component that
     /// [needs](crate::ComponentExt::needs) a right is hidden. The components' [head items](crate::Component::head) are
