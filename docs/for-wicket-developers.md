@@ -268,7 +268,8 @@ Wicket's pages show a change at the next reload by hand. `AppBuilder::live_reloa
 themselves in development: each subscribes, in its `<html>`, to the application's own topic, and its connection to
 the server (#13) looks at the files at the poll interval, at least 100 ms apart. When a template a page rendered, an
 asset or a file of the texts changed, the application pushes a reload to its pages. It needs the runtime's timer,
-which `bails-axum` gives; an error page does not reload by itself yet (#291), and production never does.
+which `bails-axum` gives. A development error page reloads too, when the browser keeps its session; production
+never does.
 
 ## Pages and `PageParameters`
 

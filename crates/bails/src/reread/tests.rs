@@ -690,6 +690,7 @@ macro_rules! page {
 
 page!(DevelopmentPage, DevelopmentView);
 page!(ProductionPage, ProductionView);
+page!(LivePage, LiveView);
 
 /// The status and body of `app`'s answer to a `GET` of `/`.
 async fn get(app: &App) -> (u16, String) {
@@ -748,6 +749,99 @@ async fn a_development_application_renders_the_template_as_its_file_is_now() {
     let (status, page) = get(&app).await;
     assert_eq!(status, 200, "{page}");
     assert!(page.contains("<h1>Back, <em"), "{page}");
+}
+
+/// The value of `name="…"` in `html`.
+fn value<'h>(html: &'h str, name: &str) -> &'h str {
+    let start = html
+        .find(&format!("{name}=\""))
+        .unwrap_or_else(|| panic!("no {name}: {html}"))
+        + name.len()
+        + 2;
+    html[start..].split('"').next().unwrap()
+}
+
+/// `app`'s answer to a `GET` of `url` with `cookie`.
+async fn ask(app: &App, url: &str, cookie: &str) -> http::Response<crate::Body> {
+    let timer = crate::push::Timer::new(|duration| Box::pin(tokio::time::sleep(duration)));
+    let request = Request::get(url)
+        .header("cookie", cookie)
+        .extension(timer)
+        .body(Full::new(Bytes::new()))
+        .unwrap();
+    app.clone().call(request).await.unwrap()
+}
+
+/// Waits for the reload pushed to the page `html`, on its connection.
+async fn reloaded(app: &App, html: &str, cookie: &str, change: impl FnOnce()) {
+    let mark = html
+        .split("name=\"bails-push-mark\"")
+        .nth(1)
+        .expect("the page has its mark");
+    let query = form_urlencoded::Serializer::new(String::new())
+        .append_pair("t", value(html, "data-bails-push"))
+        .append_pair("mark", value(mark, "content"))
+        .finish();
+    let response = ask(app, &format!("{}?{query}", crate::push::PUSH_PATH), cookie).await;
+    assert_eq!(response.status(), 200);
+    change();
+    let mut body = response.into_body();
+    let wait = async {
+        loop {
+            let frame = body.frame().await.expect("the connection stays open").unwrap();
+            if String::from_utf8_lossy(&frame.into_data().unwrap()).contains("\"reload\":true") {
+                break;
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), wait)
+        .await
+        .expect("a reload is pushed");
+}
+
+#[tokio::test]
+async fn a_template_that_breaks_reloads_to_the_error_page_which_reloads_once_mended() {
+    let dir = Crate::new();
+    let good = "<html><body><p>Hello <b bails:id=\"name\">x</b></p></body></html>";
+    dir.write("home.html", good);
+    let (_, roots) = dir.template("home.html", &["home.html"], &[]);
+    LiveView::root().set(roots[0]).unwrap();
+    let app = App::builder()
+        .mount::<LivePage>("/")
+        .mode(Mode::Development)
+        .poll_interval(Duration::ZERO)
+        .live_reload(true)
+        .build();
+    let text = async |response: http::Response<crate::Body>| {
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        String::from_utf8(body.to_vec()).unwrap()
+    };
+
+    let response = ask(&app, "/", "").await;
+    let cookie = response.headers()["set-cookie"]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+    let page = text(response).await;
+    reloaded(&app, &page, &cookie, || {
+        dir.write(
+            "home.html",
+            "<html><body><p>Hello <b bails:id=\"renamed\">x</b></p></body></html>",
+        );
+    })
+    .await;
+
+    let response = ask(&app, "/", &cookie).await;
+    assert_eq!(response.status(), 500);
+    let error = text(response).await;
+    assert!(error.contains("added `renamed` and removed `name`"), "{error}");
+    reloaded(&app, &error, &cookie, || dir.write("home.html", good)).await;
+
+    let response = ask(&app, "/", &cookie).await;
+    assert_eq!(response.status(), 200);
 }
 
 #[tokio::test]

@@ -982,6 +982,14 @@ impl Inner {
         if !session.brought() || key != watched.session || (watched.kept && !session.kept()) {
             return Asked::Gone;
         }
+        // An error page is no page of the application, so no access is asked: its token, which only development
+        // signs, names the topic of its reloads alone (#291).
+        if watched.mount == MountId::ERROR_PAGE {
+            return match self.live_reload {
+                Some(_) => Asked::Allowed,
+                None => Asked::Refused,
+            };
+        }
         let Some(route) = self.routes.page_by_mount(watched.mount) else {
             tracing::debug!("a connection names a page that is not mounted, so it is refused");
             return Asked::Refused;

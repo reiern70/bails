@@ -1143,6 +1143,12 @@ impl RequestSession {
         self.adopted
     }
 
+    /// Whether the browser keeps the session as it is now, though the request fails: the request brought it, and did
+    /// not give it a new id (#291).
+    pub(crate) fn outlives_failure(&self) -> bool {
+        self.adopted && !self.moved
+    }
+
     /// Whether the session the request's cookie named ended without this request: its record is gone or expired.
     pub(crate) fn ended(&self) -> bool {
         self.sent.is_some() && !self.adopted && !self.left_alone

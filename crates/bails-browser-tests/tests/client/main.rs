@@ -65,6 +65,7 @@ mod intercept;
 mod lazy;
 mod links;
 mod listeners;
+mod live_reload;
 mod long_state;
 mod look_ajax;
 mod look_around;
