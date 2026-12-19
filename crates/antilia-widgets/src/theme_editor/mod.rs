@@ -362,7 +362,7 @@ fn assemble<S: Send + Sync + 'static>(
         theme: theme.clone(),
         on_edit: on_edit.clone(),
     };
-    let scheme = scheme(theme, on_edit.clone());
+    let scheme = scheme(theme, on_edit.clone(), SchemeLabels);
     let name = named(Place::name(theme.clone()), read_name, NAME_ERROR, on_edit.clone());
     let class = named(Place::class(theme.clone()), read_class, CLASS_ERROR, on_edit.clone());
     let properties = {
@@ -539,7 +539,7 @@ fn compact_row<S: Send + Sync + 'static>(
             error: FeedbackPanel::within_parent(),
             picker: Box::new(hidden()),
             value: Box::new(hidden()),
-            scheme: Box::new(scheme(theme, on_edit)),
+            scheme: Box::new(scheme(theme, on_edit, SchemeValues)),
         };
     };
     let row = row(theme, property, on_edit);
@@ -558,9 +558,13 @@ fn compact_row<S: Send + Sync + 'static>(
 }
 
 /// The choice of light or dark.
-fn scheme<S: Send + Sync + 'static>(theme: &Edited<S>, on_edit: Option<Handler<S>>) -> impl Component<S> + use<S> {
+fn scheme<S: Send + Sync + 'static, L: ChoiceRenderer<bool> + 'static>(
+    theme: &Edited<S>,
+    on_edit: Option<Handler<S>>,
+    labels: L,
+) -> impl Component<S> + use<S, L> {
     Dropdown::new(Place::dark(theme.clone()), |_: &S| vec![false, true])
-        .renderer(SchemeLabels)
+        .renderer(labels)
         .required()
         .on_update("change", move |state: &mut S, cx: &mut EventContext<'_>| {
             edited(state, cx, on_edit.as_ref(), &[SAMPLE]);
@@ -983,6 +987,19 @@ impl ChoiceRenderer<bool> for SchemeLabels {
             "antilia-theme-editor-light"
         };
         cx.text(key).unwrap_or_else(|_| self.value(dark))
+    }
+}
+
+/// Light and dark as the style sheet writes them, the compact editor's labels.
+struct SchemeValues;
+
+impl ChoiceRenderer<bool> for SchemeValues {
+    fn value(&self, dark: &bool) -> String {
+        SchemeLabels.value(dark)
+    }
+
+    fn label(&self, dark: &bool, _cx: &RenderContext<'_>) -> String {
+        SchemeLabels.value(dark)
     }
 }
 

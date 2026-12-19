@@ -90,6 +90,9 @@
 .theme-editor-property-input input[type="text"] {
 	flex: 1 1 auto;
 	min-width: 0;
+}
+
+.antilia-theme-editor:not(.antilia-theme-editor-compact) .theme-editor-property-input input[type="text"] {
 	font-family: monospace;
 }
 
@@ -168,8 +171,8 @@
 }
 
 /* the text fields and the texts to take away, in the colors of the page's theme, which a look's own classes override,
- * this rule weighing nothing */
-:where(.antilia-theme-editor-form, .theme-editor-output) :where(input[type="text"], textarea) {
+ * this rule weighing nothing; the compact form leaves them to the browser and the look, as Advanced Widgets' does */
+:where(.antilia-theme-editor:not(.antilia-theme-editor-compact)) :where(.antilia-theme-editor-form, .theme-editor-output) :where(input[type="text"], textarea) {
 	box-sizing: border-box;
 	padding: 0.3em 0.45em;
 	border: 1px solid var(--antilia-theme-border, #c4c9d4);
@@ -195,6 +198,7 @@
 .antilia-theme-editor-compact > .theme-editor-properties,
 .antilia-theme-editor-compact > .antilia-theme-editor-export {
 	display: contents;
+	font-size: inherit;
 }
 
 .antilia-theme-editor-compact .theme-editor-grid {
