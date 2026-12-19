@@ -435,6 +435,8 @@ antilia-theme-editor-download-css = Download the CSS
 antilia-theme-editor-download-rust = Download the Rust
 antilia-theme-editor-copy-css = Copy the CSS
 antilia-theme-editor-copy-rust = Copy the Rust
+antilia-theme-editor-yours = Your theme:
+antilia-theme-editor-copy = Copy to the clipboard
 # A text and its background whose contrast is below what WCAG 2 asks for, as 2.84 and 4.5.
 antilia-theme-editor-contrast = { $foreground } on { $background } has a contrast of { $ratio }:1, below the { $needed }:1 WCAG asks for.
 antilia-theme-editor-contrast-fine = Every text has the contrast WCAG asks for.
@@ -463,6 +465,7 @@ antilia-theme-editor-property-progress = the filled part of a progress bar
 antilia-theme-editor-property-progress-dark = the gradient end of the filled part
 antilia-theme-editor-property-track = the empty part of a progress bar
 antilia-theme-editor-property-veil = the dimming over content blocked by a veil or a dialog
+antilia-theme-editor-property-color-scheme = the color scheme of form controls
 antilia-theme-editor-property-success = the color of what went well, such as a notification of success
 antilia-theme-editor-property-error = the color of what went wrong, such as a notification of error
 antilia-theme-editor-property-warning = the color of what asks for attention, such as a warning
