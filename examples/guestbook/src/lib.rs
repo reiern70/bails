@@ -32,7 +32,7 @@ use bails::form::{FormTextsExt, Length};
 use bails::{
     Answer, App, AppBuilder, Args, Button, Component, ComponentExt, Container, DataPage, Error, ErrorKind,
     EventContext, FeedbackPanel, Form, InState, Label, Language, Link, ListView, Loaded, Mode, PageContext, Resource,
-    ResourceContext, Result, TextArea, TextField, Texts, lens, template,
+    ResourceContext, Result, Text, TextArea, TextField, Texts, lens, template,
 };
 use serde::{Deserialize, Serialize};
 use site_bar::{SiteBar, SiteBarExt, SiteBarTextsExt};

@@ -23,13 +23,13 @@ impl Page for FiltersPage {
             errors: FeedbackPanel::new().only(Level::Error),
             problems: FeedbackPanel::within("part").at_least(Level::Warning),
             short: FeedbackPanel::new()
-                .matching(|message| message.text().len() < 8)
+                .matching(|message| message.text().plain().is_some_and(|text| text.len() < 8))
                 .matching(|message| message.level() != Level::Error),
             outer: FeedbackPanel::new().fenced(),
             part: Container::new(filters_view::Part {
                 inner: FeedbackPanel::within_parent()
                     .at_least(Level::Warning)
-                    .matching(|message| message.text() != "Old."),
+                    .matching(|message| message.text().plain() != Some("Old.")),
                 say: Link::new(|_: &mut (), cx| {
                     cx.info("Info.");
                     cx.success("Success.");

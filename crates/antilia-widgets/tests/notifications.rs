@@ -102,8 +102,8 @@ impl Page for NoticesPage {
             Filter::Least => notifications.feedback_at_least(Level::Warning),
             Filter::Only => notifications.feedback_only(Level::Success),
             Filter::Matching => notifications
-                .feedback_matching(|message| message.text() > "5")
-                .feedback_matching(|message| message.text() != "7"),
+                .feedback_matching(|message| message.text().plain() > Some("5"))
+                .feedback_matching(|message| message.text().plain() != Some("7")),
             Filter::None => notifications,
         };
         Box::new(NoticesView {
