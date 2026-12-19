@@ -35,6 +35,8 @@ struct Visit {
 #[derive(Default, Serialize, Deserialize)]
 struct Chat {
     count: u32,
+    /// Whether the page had an open socket when asked last.
+    socket: bool,
 }
 
 struct ChatPage;
@@ -76,6 +78,11 @@ impl Page for ChatPage {
                 cx.push(Audience::topic("chat"), Push::new().message(json!("lost")));
                 panic!("the chat failed");
             }),
+            ask: Link::new(|chat: &mut Chat, cx| {
+                chat.socket = cx.has_open_socket();
+                cx.add("socket");
+            }),
+            socket: Label::new(|chat: &Chat| chat.socket).with_markup_id(),
         })
     }
 }
@@ -751,6 +758,8 @@ async fn the_tester_sends_by_ajax_the_events_of_a_session_carried_in_a_cookie() 
         "the session's cookie, set through the cookie path"
     );
     assert!(!tester.events_by_socket(), "the session is carried now");
+    tester.click("ask").await;
+    tester.assert_text("socket", "true");
     tester.click("send").await;
     tester.assert_text("messages:count", "1");
     tester.receive().await;
@@ -758,4 +767,29 @@ async fn the_tester_sends_by_ajax_the_events_of_a_session_carried_in_a_cookie() 
 
     tester.reload().await.connect().await;
     assert!(tester.is_connected() && !tester.events_by_socket(), "pushes alone");
+}
+
+#[tokio::test]
+async fn a_handler_knows_whether_its_page_has_an_open_socket() {
+    let app = app();
+    let mut tester = Tester::new(app.clone());
+    tester.start::<ChatPage>(()).await;
+    tester.click("ask").await;
+    tester.assert_text("socket", "false");
+
+    tester.connect().await;
+    tester.click("ask").await;
+    tester.assert_text("socket", "true");
+
+    let mut other = Tester::new(app);
+    other.start::<ChatPage>(()).await;
+    other.click("ask").await;
+    other.assert_text("socket", "false");
+    other.set_websocket(false).connect().await;
+    other.click("ask").await;
+    other.assert_text("socket", "false");
+
+    tester.disconnect();
+    tester.click("ask").await;
+    tester.assert_text("socket", "false");
 }

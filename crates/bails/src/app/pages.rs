@@ -534,7 +534,7 @@ impl<P: DataPage> PageHandler for PageType<P> {
                 before_outcome.as_ref(),
             );
             let mut cx = EventContext::new(exchange, &app.routes, target.clone(), &event, &exchange.texts)
-                .for_page(stored.key.instance)
+                .for_page(stored.key.instance, &app.hub)
                 .with_room(room);
             // The handler, its listeners and the hooks after it reach the partial page answer without a context (#781).
             let mut scope = crate::current::answered().filter(|_| exchange.ajax);
