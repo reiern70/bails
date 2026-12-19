@@ -149,8 +149,11 @@ export interface CallAttributes {
 	ep?: Array<[string, string]>;
 	/** The names of the functions registered with `Bails.parameters` whose parameters the calls send. */
 	dep?: string[];
-	/** Whether the calls send the fields of the form the element is in, or is, but its files (#186). */
-	f?: boolean;
+	/**
+	 * Whether the calls send the fields of the form the element is in, or is, but its files (#186); or the id of the
+	 * form they submit, whose files they send too (#1154).
+	 */
+	f?: boolean | string;
 	/** The id of the element, `hidden` meanwhile, that shows the calls wait or are on their way, in place of the veil. */
 	i?: string;
 	/** Whether the calls neither mark the page busy nor show a veil, the page's or a region's (#487). */

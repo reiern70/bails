@@ -40,6 +40,10 @@ impl<C: Component<Note>> Component<Note> for Around<C> {
         self.0.is_enabled(state)
     }
 
+    fn form_submitter(&self, event: &str) -> Option<bails::form::FormSubmitter<'_, Note>> {
+        self.0.form_submitter(event)
+    }
+
     fn configure(&self, state: &Note, configure: &mut bails::configure::Configure) {
         self.0.configure(state, configure);
     }

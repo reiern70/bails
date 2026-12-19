@@ -5,7 +5,9 @@ use std::future::ready;
 
 use super::panel::{AroundParts, KeptParts, Reading};
 use super::validate::{Later, Named};
-use super::{Field, FormHandler, FormPart, Level, Message, Outside, SentTwice, ValidationError, default_message};
+use super::{
+    Field, FormHandler, FormPart, Level, Message, Outside, SentTwice, Submitter, ValidationError, default_message,
+};
 use crate::component::{below, shown};
 use crate::given::{Gifts, Given, SharedGifts, givers};
 use crate::state::encoded_len;
@@ -265,6 +267,7 @@ async fn process<S: Send + Sync>(
             scope: button.scope.clone(),
             given: button.given.clone(),
             validates: button.validates,
+            event: button.event.clone(),
         }),
         (None, Some(button)) => Some(Pressed {
             root: form,
@@ -274,6 +277,7 @@ async fn process<S: Send + Sync>(
             scope: button.scope.clone(),
             given: button.given.clone(),
             validates: button.kind == Kind::Button { validates: true },
+            event: None,
         }),
         (None, None) => None,
     };
@@ -943,6 +947,8 @@ struct Pressed<'a, S> {
     scope: Scope,
     given: Gifts,
     validates: bool,
+    /// The event whose [behavior](Component::form_submitter) presses it (#1154); `None` for a button.
+    event: Option<String>,
 }
 
 /// Runs the handler of `button` for `press`, the context acting for it.
@@ -955,13 +961,25 @@ fn press<S>(button: &Pressed<'_, S>, state: &mut S, cx: &mut EventContext<'_>, p
         state,
         &button.segments,
         &mut |component, state| {
-            if let Some(FormPart::Button(submitter)) = component.form_part() {
+            let mut run = |submitter: &dyn Submitter<S>| {
                 let outer = cx.enter(path.clone(), button.scope.clone(), Some(button.given.clone()));
                 match press {
                     Press::Taken => submitter.submit(state, cx),
                     Press::Refused => submitter.refuse(state, cx),
                 }
                 cx.leave(outer);
+            };
+            match &button.event {
+                Some(event) => {
+                    if let Some(submitter) = component.form_submitter(event) {
+                        run(&*submitter);
+                    }
+                }
+                None => {
+                    if let Some(FormPart::Button(submitter)) = component.form_part() {
+                        run(submitter);
+                    }
+                }
             }
         },
     );

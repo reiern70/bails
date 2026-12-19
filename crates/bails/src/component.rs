@@ -70,6 +70,13 @@ pub trait Component<S>: Send + Sync {
         true
     }
 
+    /// What the component's `event` submits a form with (#1154): see
+    /// [`ComponentExt::submit_on`](crate::ComponentExt::submit_on). `None`, the default, when it submits none.
+    fn form_submitter(&self, event: &str) -> Option<crate::form::FormSubmitter<'_, S>> {
+        let _ = event;
+        None
+    }
+
     /// The configure step (#765), once per component per request tree, after `is_visible` and `is_enabled`.
     fn configure(&self, state: &S, configure: &mut crate::configure::Configure) {
         let _ = (state, configure);
@@ -535,6 +542,10 @@ where
         self.inner.is_enabled(state)
     }
 
+    fn form_submitter(&self, event: &str) -> Option<crate::form::FormSubmitter<'_, S>> {
+        self.inner.form_submitter(event)
+    }
+
     fn configure(&self, state: &S, configure: &mut crate::configure::Configure) {
         self.inner.configure(state, configure);
     }
@@ -677,6 +688,10 @@ impl<S> Component<S> for Box<dyn Component<S> + '_> {
 
     fn is_enabled(&self, state: &S) -> bool {
         (**self).is_enabled(state)
+    }
+
+    fn form_submitter(&self, event: &str) -> Option<crate::form::FormSubmitter<'_, S>> {
+        (**self).form_submitter(event)
     }
 
     fn configure(&self, state: &S, configure: &mut crate::configure::Configure) {
@@ -1794,6 +1809,12 @@ impl<'r> RenderContext<'r> {
         }
         let form = self.path.ancestors().find(|path| path.depth() == innermost)?;
         Some(self.urls.event_url(&form, "submit"))
+    }
+
+    /// The path of the innermost form around the component being rendered.
+    pub(crate) fn around_form(&self) -> Option<ComponentPath> {
+        let depth = self.inner_form.or(self.form)?;
+        self.path.ancestors().find(|path| path.depth() == depth)
     }
 
     /// The component being rendered writes a control that takes files: an `<input type="file">` it writes itself,

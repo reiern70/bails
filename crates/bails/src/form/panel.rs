@@ -6,7 +6,7 @@ use std::future::ready;
 use std::marker::PhantomData;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use super::{Field, FormPart, INVALID_CLASS, ValidationError, Validator};
+use super::{Field, FormPart, FormSubmitter, INVALID_CLASS, Submitter, ValidationError, Validator};
 use crate::ajax::AjaxAttributes;
 use crate::component::below;
 use crate::{
@@ -334,6 +334,11 @@ impl<S: Send, P: Clone + Send + Sync + 'static> Component<S> for Inside<'_, S, P
         self.child.component().is_enabled(&self.parts)
     }
 
+    fn form_submitter(&self, event: &str) -> Option<FormSubmitter<'_, S>> {
+        let submitter = self.child.component().form_submitter(event)?;
+        Some(FormSubmitter::new(SubmitterInside(submitter, self)))
+    }
+
     fn configure(&self, _state: &S, configure: &mut crate::configure::Configure) {
         self.child.component().configure(&self.parts, configure);
     }
@@ -450,6 +455,35 @@ impl<S: Send, P: Clone + Send + Sync + 'static> Component<S> for Inside<'_, S, P
 
     fn provide(&self, _state: &S, given: &mut Given<'_>) {
         self.child.component().provide(&self.parts, given);
+    }
+}
+
+/// What a component inside a panel submits a form with, its state the parts (#1154).
+struct SubmitterInside<'a, S, P>(FormSubmitter<'a, P>, &'a Inside<'a, S, P>);
+
+impl<S: Send, P: Clone + Send + Sync + 'static> Submitter<S> for SubmitterInside<'_, S, P> {
+    fn validates(&self) -> bool {
+        self.0.validates()
+    }
+
+    fn form(&self) -> Option<String> {
+        self.0.form()
+    }
+
+    fn submit(&self, state: &mut S, cx: &mut EventContext<'_>) {
+        let mut parts = P::clone(&self.1.parts);
+        self.0.submit(&mut parts, cx);
+        if !cx.is_rejected() {
+            let _ = self.1.panel.join(parts, state);
+        }
+    }
+
+    fn refuse(&self, state: &mut S, cx: &mut EventContext<'_>) {
+        let mut parts = P::clone(&self.1.parts);
+        self.0.refuse(&mut parts, cx);
+        if !cx.is_rejected() {
+            let _ = self.1.panel.join(parts, state);
+        }
     }
 }
 
