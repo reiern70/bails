@@ -17,8 +17,19 @@ unsubscribe(topic,subscriber){if(topic===undefined||topic===null){this.#subscrib
 publish(topic,...args){const event=Object.freeze({type:topic});let passed=true;const subscriptions=[...(this.#subscribers.get(topic)??[]),...(this.#subscribers.get(ALL_TOPICS)??[])];for(const{subscriber}of subscriptions){try{if((subscriber)(event,...args)===false){passed=false;}}catch(error){console.error(`Bails: a subscriber of ${topic} failed`,error);}}
 return passed;}
 #remove(topic,removed){const kept=(this.#subscribers.get(topic)??[]).filter((other)=>!removed(other));if(kept.length>0){this.#subscribers.set(topic,kept);}else{this.#subscribers.delete(topic);}}}
-const ELEMENT_NODE=1;const HTML_NAMESPACE='http://www.w3.org/1999/xhtml';const OPENABLE='details, dialog';const written=new WeakMap();const BODY_START=/^\s*<body[\s/>]/i;function parse(html,id,document){if(BODY_START.test(html)){const page=document.implementation.createHTMLDocument('');page.documentElement.innerHTML=html;return page.body;}
-const template=document.createElement('template');template.innerHTML=html;const elements=Array.from(template.content.children);return elements.find((element)=>element.id===id)??elements[0]??null;}
+const POLICY='bails';const policies=new WeakMap();function factoryOf(document){return(document.defaultView)?.trustedTypes;}
+function policyOf(document){const factory=factoryOf(document);if(!factory){return null;}
+let policy=policies.get(factory);if(policy===undefined){try{policy=factory.createPolicy(POLICY,{createHTML:(html)=>html,createScript:(script)=>script,createScriptURL:(url)=>{if(!isWebUrl(document,url)){throw new TypeError(`Bails: the script ${url} is not of the web`);}
+return url;}});}catch{policy=null;}
+policies.set(factory,policy);}
+return policy;}
+function isWebUrl(document,url){try{const protocol=new URL(url,document.baseURI).protocol;return protocol==='https:'||protocol==='http:';}catch{return false;}}
+function trustedHtml(document,html){return(policyOf(document)?.createHTML(html)??html);}
+function trustedScriptUrl(document,url){return(policyOf(document)?.createScriptURL(url)??url);}
+function trustedAttribute(element,attribute){const{value}=attribute;const document=element.ownerDocument;const type=factoryOf(document)?.getAttributeType(element.localName,attribute.localName,element.namespaceURI,attribute.namespaceURI);switch(type){case'TrustedHTML':return trustedHtml(document,value);case'TrustedScript':return(policyOf(document)?.createScript(value)??value);case'TrustedScriptURL':try{return trustedScriptUrl(document,value);}catch(error){console.error(error);return null;}
+default:return value;}}
+const ELEMENT_NODE=1;const HTML_NAMESPACE='http://www.w3.org/1999/xhtml';const OPENABLE='details, dialog';const written=new WeakMap();const BODY_START=/^\s*<body[\s/>]/i;function parse(html,id,document){if(BODY_START.test(html)){const page=document.implementation.createHTMLDocument('');page.documentElement.innerHTML=trustedHtml(document,html);return page.body;}
+const template=document.createElement('template');template.innerHTML=trustedHtml(document,html);const elements=Array.from(template.content.children);return elements.find((element)=>element.id===id)??elements[0]??null;}
 function replaces(next,byDefault){const value=next.getAttribute(REPLACE_ATTRIBUTE);return value==='1'||(value!=='0'&&byDefault);}
 function morph(target,next,cx,whole=false){if(whole){replace(target,next,cx);}else{morphNode(target,next,cx,false);}}
 function remember(root){const elements=Array.from(root.querySelectorAll(OPENABLE));if(root instanceof Element&&isOpenable(root)){elements.push(root);}
@@ -36,9 +47,10 @@ morphElement(element,next,cx,byPlace);}
 function morphElement(from,to,cx,byPlace){if(isControl(from)&&from.getAttribute('name')!==to.getAttribute('name')){if(byPlace){cx.renamed(from);}
 cx={...cx,keeps:()=>false};}
 const openable=isOpenable(from);syncAttributes(from,to,openable);if(openable){morphOpen(from,to);}
-const tag=from.namespaceURI===HTML_NAMESPACE?from.localName:'';if(tag==='template'){if(from.innerHTML!==to.innerHTML){from.innerHTML=to.innerHTML;}}else if(tag==='textarea'){morphTextArea(from,to,cx);}else if(tag==='select'){morphSelect(from,to,cx);}else if((from).isContentEditable===true&&from.ownerDocument.activeElement===from){}else{morphChildren(from,to,cx);if(tag==='input'){morphInput(from,cx);}}}
+const tag=from.namespaceURI===HTML_NAMESPACE?from.localName:'';if(tag==='template'){if(from.innerHTML!==to.innerHTML){(from).content.replaceChildren((to).content);}}else if(tag==='textarea'){morphTextArea(from,to,cx);}else if(tag==='select'){morphSelect(from,to,cx);}else if((from).isContentEditable===true&&from.ownerDocument.activeElement===from){}else{morphChildren(from,to,cx);if(tag==='input'){morphInput(from,cx);}}}
 function syncAttributes(from,to,openable){for(const attribute of Array.from(from.attributes)){const keeps=isNonce(attribute)||holdsFocus(from,attribute)||(openable&&isOpen(attribute));if(!keeps&&!to.hasAttributeNS(attribute.namespaceURI,attribute.localName)){from.removeAttributeNS(attribute.namespaceURI,attribute.localName);}}
-for(const attribute of Array.from(to.attributes)){if(!isNonce(attribute)&&!(openable&&isOpen(attribute))&&from.getAttributeNS(attribute.namespaceURI,attribute.localName)!==attribute.value){if(attribute.namespaceURI===null){from.setAttribute(attribute.name,attribute.value);}else{from.setAttributeNS(attribute.namespaceURI,attribute.name,attribute.value);}}}}
+for(const attribute of Array.from(to.attributes)){if(!isNonce(attribute)&&!(openable&&isOpen(attribute))&&from.getAttributeNS(attribute.namespaceURI,attribute.localName)!==attribute.value){const value=trustedAttribute(from,attribute);if(value===null){continue;}
+if(attribute.namespaceURI===null){from.setAttribute(attribute.name,value);}else{from.setAttributeNS(attribute.namespaceURI,attribute.name,value);}}}}
 function isOpen(attribute){return attribute.namespaceURI===null&&attribute.localName==='open';}
 function holdsFocus(element,attribute){return attribute.name==='tabindex'&&attribute.value==='-1'&&element.ownerDocument.activeElement===element;}
 function isNonce(attribute){return attribute.namespaceURI===null&&attribute.localName==='nonce';}
@@ -637,11 +649,10 @@ function groupOf(input){if(input.name===''){return[input];}
 const all=input.form?Array.from(input.form.elements):Array.from(input.ownerDocument.querySelectorAll('input'));return all.filter((other)=>other.localName==='input'&&(other).type===input.type&&(other).name===input.name&&!(other).disabled);}
 function headKey(item){const text=(value)=>typeof value==='string'&&value!=='';switch(item?.kind){case'script':case'style':return text(item.url)?item.url:null;case'link':return text(item.url)&&text(item.rel)?`${item.rel} ${item.url}`:null;case'meta':if(text(item.name)){return`name ${item.name}`;}
 return text(item.property)?`property ${item.property}`:null;default:return null;}}
-function isWebUrl(document,url){try{const protocol=new URL(url,document.baseURI).protocol;return protocol==='https:'||protocol==='http:';}catch{return false;}}
 function headElement(document,item,key,nonce){let element;let fetches=true;if(item.kind==='meta'){const meta=document.createElement('meta');if(typeof item.name==='string'){meta.name=item.name;}else{meta.setAttribute('property',item.property??'');}
 meta.content=item.content??'';element=meta;fetches=false;}else{const url=item.url??'';if(!isWebUrl(document,url)){console.error(`Bails: the head item ${url} is not of the web`);return null;}
 if(item.kind==='script'){const script=document.createElement('script');if(item.classic!==true){script.type='module';}
-script.async=item.async===true;script.defer=item.defer===true;script.src=url;element=script;}else if(item.kind==='style'||item.kind==='link'){const link=document.createElement('link');link.rel=item.kind==='style'?'stylesheet':(item.rel??'');link.href=url;if(typeof item.as==='string'){link.setAttribute('as',item.as);}
+script.async=item.async===true;script.defer=item.defer===true;script.src=trustedScriptUrl(document,url);element=script;}else if(item.kind==='style'||item.kind==='link'){const link=document.createElement('link');link.rel=item.kind==='style'?'stylesheet':(item.rel??'');link.href=url;if(typeof item.as==='string'){link.setAttribute('as',item.as);}
 fetches=item.kind==='style'||item.rel==='preload'||item.rel==='modulepreload';element=link;}else{return null;}}
 if(typeof item.media==='string'){element.setAttribute('media',item.media);}
 if(typeof item.integrity==='string'){element.setAttribute('integrity',item.integrity);}

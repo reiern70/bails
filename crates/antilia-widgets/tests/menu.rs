@@ -418,6 +418,7 @@ async fn the_menu_writes_its_bar_its_drop_downs_and_their_items() {
     assert!(
         asks("/_bails/widgets/modules/menu-", ".js")
             && asks("/_bails/widgets/menu-", ".css")
+            && asks("/_bails/widgets/menu-no-script-", ".css")
             && asks("/_bails/widgets/themes-", ".css")
             && asks("/_bails/widgets/look-", ".css"),
         "the page loads the menu's module and style sheets: {head:?}"

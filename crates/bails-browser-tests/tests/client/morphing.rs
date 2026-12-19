@@ -31,8 +31,9 @@ window.go = () => Bails.fire(document.getElementById('bails-go'), 'click', {});
 ";
 
 /// What the server serves: the page's body, and the answers to come, in order.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct Script {
+    policy: &'static str,
     body: Arc<Mutex<String>>,
     answers: Arc<Mutex<VecDeque<Value>>>,
 }
@@ -77,7 +78,7 @@ fn router(script: Script) -> Router {
             "/morphing",
             get(|State(script): State<Script>| async move {
                 let body = script.body.lock().unwrap().clone();
-                ([(CONTENT_SECURITY_POLICY, "default-src 'self'")], Html(page(&body)))
+                ([(CONTENT_SECURITY_POLICY, script.policy)], Html(page(&body)))
             }),
         )
         .route(
@@ -105,8 +106,15 @@ struct MorphTest {
 
 impl MorphTest {
     async fn open(body: &str) -> Self {
-        let script = Script::default();
-        *script.body.lock().unwrap() = body.to_owned();
+        Self::open_under("default-src 'self'", body).await
+    }
+
+    async fn open_under(policy: &'static str, body: &str) -> Self {
+        let script = Script {
+            policy,
+            body: Arc::new(Mutex::new(body.to_owned())),
+            answers: Arc::default(),
+        };
         let server = Server::start(router(script.clone())).await;
         let browser = Browser::launch().await;
         let tab = browser.open(&server.url("/morphing")).await;
@@ -931,5 +939,61 @@ async fn a_focused_field_keeps_its_text_but_the_answer_of_its_own_submit_clears_
     test.applied().await;
     assert_eq!(test.tab.value("#message").await, "");
     assert_eq!(test.eval::<String>("document.activeElement.id").await, "message");
+    test.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn updates_are_applied_on_a_page_that_requires_trusted_types() {
+    // Inline handlers are let through, so that the one an update changes is seen to run.
+    let mut test = MorphTest::open_under(
+        "default-src 'self'; script-src 'self' 'unsafe-inline'; require-trusted-types-for 'script'; \
+         trusted-types bails",
+        r#"<div id="panel"><button type="button" id="inline" onclick="window.ran = 'old'">Old</button><iframe id="frame" srcdoc="old"></iframe><template id="inert"><p>old</p></template></div>"#,
+    )
+    .await;
+    test.tab
+        .run("window.kept = document.getElementById('inline'); window.held = document.getElementById('inert');")
+        .await;
+
+    test.update(&[(
+        "panel",
+        r#"<div id="panel"><button type="button" id="inline" onclick="window.ran = 'new'">New</button><iframe id="frame" srcdoc="new"></iframe><template id="inert"><p>new</p></template></div>"#,
+    )])
+    .await;
+    test.tab.click("#inline").await;
+
+    assert_eq!(
+        test.eval::<Value>(
+            "[window.ran, document.getElementById('inline') === window.kept, window.kept.textContent, \
+             document.getElementById('frame').srcdoc, document.getElementById('inert') === window.held, \
+             window.held.innerHTML]"
+        )
+        .await,
+        json!(["new", true, "New", "new", true, "<p>new</p>"])
+    );
+    assert!(test.browser.take_violations().is_empty());
+
+    // The page does require them: a string is refused, and so is a second policy of the client's name.
+    assert_eq!(
+        test.eval::<Value>(
+            "[() => { document.getElementById('panel').innerHTML = '<p>x</p>'; }, \
+              () => trustedTypes.createPolicy('bails', {})].map((act) => { \
+                try { act(); return 'done'; } catch (error) { return error.name; } })"
+        )
+        .await,
+        json!(["TypeError", "TypeError"])
+    );
+    let found = Mutex::new(Vec::new());
+    eventually(
+        "the two violations",
+        || async {
+            let mut found = found.lock().unwrap();
+            found.extend(test.browser.take_violations());
+            (found.len() >= 2).then_some(())
+        },
+        || format!("they were {:?}", found.lock().unwrap()),
+    )
+    .await;
     test.close().await;
 }

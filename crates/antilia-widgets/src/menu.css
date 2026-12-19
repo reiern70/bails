@@ -1,0 +1,6 @@
+@media (scripting:none){
+[data-antilia-menu] [aria-haspopup]:not([aria-disabled=true])+.antilia-menu-submenu{display:block;position:static;z-index:auto;min-width:0;max-height:none;overflow:visible;margin:.1em 0 .1em 1.05em;padding:0 0 0 .45em;border:0;border-inline-start:1px solid var(--antilia-theme-border, #c9cfdb);border-radius:0;background:transparent;box-shadow:none;color:inherit}
+[data-antilia-menu].antilia-menu-horizontal>.antilia-menu-list{align-items:flex-start}
+[data-antilia-menu] [aria-haspopup]{cursor:default}
+[data-antilia-menu] [aria-haspopup]::after{display:none}
+}

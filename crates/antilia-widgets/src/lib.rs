@@ -551,6 +551,7 @@ pub fn assets() -> &'static [&'static Asset] {
                 &floating_panel::FRAME_CSS,
                 &lazy_panel::LAZY_PANEL_CSS,
                 &look::BUTTONS_CSS,
+                &menu::NO_SCRIPT_CSS,
                 &theme_editor::THEME_EDITOR_CSS,
                 &throttle::THROTTLE_CSS,
                 &time_field::TIME_FIELD_CSS,
