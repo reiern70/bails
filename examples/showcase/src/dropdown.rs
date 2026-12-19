@@ -1,9 +1,9 @@
 //! The drop-downs, `/dropdown`.
 
-use antilia_widgets::{Dialog, DialogSize, DialogState, Dropdown, MultiDropdown};
-use bails::{
-    Args, Button, Component, ComponentExt, EventContext, Form, Label, Link, Page, PageContext, Result, template,
+use antilia_widgets::{
+    Button as WidgetButton, ButtonOptions, Dialog, DialogSize, DialogState, Dropdown, MultiDropdown, font_awesome,
 };
+use bails::{Args, Button, Component, ComponentExt, EventContext, Form, Label, Page, PageContext, Result, template};
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::Demo;
@@ -173,7 +173,10 @@ impl Page for DropdownPage {
                 text_with("units-chosen", &Args::new().with("unit", units::name(&state.unit)))
             })
             .with_markup_id(),
-            choose_unit: Link::new(|state: &mut Dropdowns, cx| {
+            choose_unit: WidgetButton::new(|_: &Dropdowns| {
+                ButtonOptions::new(text("units-choose")).icon(font_awesome::RULER_COMBINED)
+            })
+            .on("click", |state: &mut Dropdowns, cx| {
                 state.unit_choice = state.unit.clone();
                 state.unit_dialog.open(cx, "unit_dialog");
             }),

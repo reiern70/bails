@@ -700,6 +700,33 @@ pub(super) fn placeholder(text: &str) -> Option<(&str, bool, usize)> {
         })
 }
 
+/// `template` with each placeholder of `from` a placeholder of `to`, raw as it was.
+pub(super) fn renamed(template: &str, from: &str, to: &str) -> String {
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(at) = rest.find("{{") {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let length = match placeholder(rest) {
+            Some((path, raw, length)) if path == from => {
+                let (open, close) = if raw { ("{{{", "}}}") } else { ("{{", "}}") };
+                out.push_str(open);
+                out.push_str(to);
+                out.push_str(close);
+                length
+            }
+            other => {
+                let length = other.map_or(1, |(_, _, length)| length);
+                out.push_str(&rest[..length]);
+                length
+            }
+        };
+        rest = &rest[length..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// The value at the dotted `path` of `value`, as JavaScript reads `value.a.b`.
 pub(crate) fn lookup<'v>(value: &'v Value, path: &str) -> Option<&'v Value> {
     path.split('.').try_fold(value, |value, name| match value {
@@ -753,6 +780,18 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_placeholder_is_renamed_and_no_other() {
+        assert_eq!(
+            renamed(
+                "{{{name}}} {{ name }} <b title=\"{{name}}\">{{names}}</b> {{",
+                "name",
+                "$shown.name"
+            ),
+            "{{{$shown.name}}} {{$shown.name}} <b title=\"{{$shown.name}}\">{{names}}</b> {{"
+        );
+    }
 
     /// A row whose actions are as the test says.
     struct Row {

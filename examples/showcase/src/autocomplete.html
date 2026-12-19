@@ -23,9 +23,29 @@
 <label class="autocomplete-demo__field"><bails:message key="reviewer">Reviewer</bails:message> <input type="text" bails:id="reviewer"></label>
 <label class="autocomplete-demo__field"><bails:message key="markets">Markets</bails:message> <input type="text" bails:id="markets"></label>
 </section>
+<section>
+<h3><bails:message key="find">Find and add</bails:message></h3>
+<label class="autocomplete-demo__field"><bails:message key="visits">Countries to visit</bails:message> <input type="text" bails:id="visit_find"></label>
+<div bails:id="visits">
+<ul class="autocomplete-demo__list">
+<li bails:id="visit"><span class="ac-country"><span class="ac-flag" aria-hidden="true" bails:id="flag"></span><span bails:id="name">Spain</span></span><button type="button" class="autocomplete-demo__remove" bails:id="remove">×</button></li>
+</ul>
+<p class="autocomplete-demo__none" bails:id="none"><bails:message key="visits-none">No countries yet: those you find are listed here.</bails:message></p>
+</div>
+</section>
 <p><button class="autocomplete-demo__send" bails:id="send"><bails:message key="send">Send</bails:message></button></p>
 </form>
+<form bails:id="search_form" class="autocomplete-demo__form autocomplete-demo__search">
+<section>
+<h3><bails:message key="search-title">Search box</bails:message></h3>
+<label class="autocomplete-demo__field"><bails:message key="search">Users</bails:message> <input type="text" spellcheck="false" bails:id="search"></label>
+<p><button class="autocomplete-demo__send" bails:id="search_send"><bails:message key="search-send">Search</bails:message></button></p>
+<p bails:id="searched" class="autocomplete-demo__searched" role="status">Searched for “alba”: 41 users match.</p>
+</section>
+</form>
 <p bails:id="choices" class="autocomplete-demo__choices">Owner: nobody; team: nobody; countries: nobody.</p>
+<p bails:id="calling" class="autocomplete-demo__calling" role="status">Calling Alba Schmidt at 612-555-0134…</p>
+<div bails:id="font_awesome"></div>
 </div>
 </bails:extend>
 </body>

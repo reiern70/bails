@@ -2,7 +2,8 @@
  * The infinite lists of antilia-widgets (#116), Bails' own module: asks for the next entries as a list's «Show more»
  * link comes into sight, saying «Loading…» meanwhile; sends the actions of the entries' elements with their keys; Enter
  * on an entry sends its action, Page Down and Page Up move between the entries of a feed; scrolls a list back to its
- * first entry for the server's call. It writes no markup, only the status' text and the list's aria-busy.
+ * first entry for the server's call, and moves the entries an answer adds (#1010) after those shown. It writes no
+ * markup, only the status' text and the list's aria-busy.
  */
 
 /** An infinite list, the component's element. */
@@ -35,6 +36,9 @@ const MORE_ACTION = '_antilia-more';
 /** The server's call that scrolls a list back to its first entry. */
 const TOP_CALL = 'antilia-infinite-list-top';
 
+/** The server's call that moves the entries an answer added to a list to their place. */
+const ADDED_CALL = 'antilia-infinite-list-added';
+
 /** The most characters of a key or an action sent. */
 const MOST_SENT = 1024;
 
@@ -66,6 +70,15 @@ function send(list: HTMLElement, action: string, key: string | null): boolean {
 	const fields: Record<string, string> = { action };
 	if (key !== null) {
 		fields.key = key;
+	}
+	if (action === MORE_ACTION) {
+		// With these, the server sends the next entries alone when the list shows what it thinks.
+		const entries = entriesOf(list);
+		fields.shown = String(entries.length);
+		const last = entries.at(-1)?.getAttribute('data-key') ?? '';
+		if (last.length <= MOST_SENT) {
+			fields.last = last;
+		}
 	}
 	return window.Bails?.fire(list, 'action', fields) ?? false;
 }
@@ -209,11 +222,47 @@ function top(target: { id?: unknown }): void {
 	}
 }
 
+/** Puts the entries of the answer, at the list's end in an element of their own, after those shown, with the new end. */
+function added(target: { id?: unknown }): void {
+	const list = typeof target?.id === 'string' ? document.getElementById(target.id) : null;
+	const box = list && document.getElementById(`${list.id}:entries`);
+	if (!list?.matches(LIST) || !box || box.parentElement !== list) {
+		return;
+	}
+	const status = list.querySelector<HTMLElement>(`:scope > ${STATUS}`);
+	const shown = entriesOf(list).filter((entry) => !box.contains(entry));
+	const keys = new Set(shown.map((entry) => entry.getAttribute('data-key')));
+	const fresh = Array.from(box.querySelectorAll<HTMLElement>(`:scope > ${ENTRY}`));
+	const count = fresh[0]?.getAttribute('aria-setsize');
+	for (const entry of fresh) {
+		// One whose row moved since is shown already.
+		if (!keys.has(entry.getAttribute('data-key'))) {
+			list.insertBefore(entry, status);
+		}
+	}
+	for (const entry of shown) {
+		if (count && entry.getAttribute('aria-setsize') !== count) {
+			entry.setAttribute('aria-setsize', count);
+		}
+	}
+	const end = box.querySelector<HTMLElement>(`:scope > ${STATUS}`);
+	if (status && end) {
+		status.className = end.className;
+		status.textContent = end.textContent;
+		status.hidden = end.hidden;
+	}
+	if (!box.querySelector(`:scope > ${MORE}`)) {
+		list.querySelector(`:scope > ${MORE}`)?.remove();
+	}
+	box.remove();
+}
+
 function start(): void {
 	document.addEventListener('click', click);
 	document.addEventListener('keydown', keydown);
 	const bails = window.Bails;
 	bails?.register(TOP_CALL, top as (...args: never[]) => unknown);
+	bails?.register(ADDED_CALL, added as (...args: never[]) => unknown);
 	bails?.onNodeAdded(rescan);
 	bails?.Event?.subscribe(bails.Event.Topic?.AJAX_CALL_FAILURE ?? '/ajax/call/failure', () => {
 		for (const list of loading) {

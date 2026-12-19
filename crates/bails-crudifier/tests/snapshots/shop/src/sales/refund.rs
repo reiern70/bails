@@ -134,6 +134,7 @@ impl DataPage for Page {
             })
             .rows_per_page(PER_PAGE)
             .permits(|write| crate::access::permits("sales.refund", write))
+            .json_rows(|rows| rows)
             .filter(ColumnFilter::range("refund_id", "refund_id"))
             .filter(ColumnFilter::dates("payment_paid_at", "payment_paid_at"))
             .filter(ColumnFilter::range("payment_id", "payment_id"))

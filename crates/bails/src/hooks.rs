@@ -6,8 +6,9 @@
 //!
 //! - a path that is gone was [removed](Presence::Removed): its hook runs on the component the old state built, with
 //!   the old state, so what it needs must come from that state or from its path;
-//! - a path that is new was [initialized](Presence::Initialized), or [readded](Presence::Readded) when the page held
-//!   it in an earlier version: a component that leaves and comes back is not initialized twice.
+//! - a path that is new was [initialized](Presence::Initialized), or [readded](Presence::Readded) when it left the
+//!   page before: a component that leaves and comes back is not initialized twice, unless 1,024 others left since
+//!   (#1011), as each version keeps only the last ones that left.
 //!
 //! When a page is made, each of its components is initialized. A component that is only hidden is not removed, as in
 //! Wicket. [`Component::rendering`] runs before and after each visible component renders.
@@ -40,7 +41,7 @@
 //! });
 //! ```
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -52,7 +53,8 @@ use crate::{Component, Keyed, Result};
 /// What happened to a component's place in the page (#766).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Presence {
-    /// It is in the page for the first time: as the page is made, or after an event.
+    /// It is in the page for the first time, as the page is made or after an event, or it left so long ago that the
+    /// page forgot it (#1011).
     Initialized,
     /// An event took it out of the page. It runs on the component the state before the event built, with that state.
     Removed,
@@ -104,8 +106,8 @@ impl<'a> HookContext<'a> {
     }
 }
 
-/// The paths a page held in any of its versions so far, hashed, which a version keeps: a path that comes back is
-/// readded, not initialized. Kept as 8 bytes a path, sorted.
+/// The last paths that left a page, hashed, which a version keeps: one that comes back is readded, not initialized.
+/// Kept as 8 bytes a path, the last to leave at the end, [`Seen::MOST`] at most (#1011).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Seen(pub(crate) Vec<u64>);
 
@@ -131,15 +133,10 @@ impl<'de> Deserialize<'de> for Seen {
                 if !bytes.len().is_multiple_of(8) {
                     return Err(E::invalid_length(bytes.len(), &self));
                 }
-                let mut hashes: Vec<u64> = bytes
-                    .as_chunks::<8>()
-                    .0
-                    .iter()
-                    .map(|chunk| u64::from_be_bytes(*chunk))
-                    .collect();
-                hashes.sort_unstable();
-                hashes.dedup();
-                Ok(Seen(hashes))
+                let chunks = bytes.as_chunks::<8>().0;
+                // A version written before the bound may hold more.
+                let last = &chunks[chunks.len().saturating_sub(Seen::MOST)..];
+                Ok(Seen(last.iter().map(|chunk| u64::from_be_bytes(*chunk)).collect()))
             }
         }
 
@@ -148,14 +145,20 @@ impl<'de> Deserialize<'de> for Seen {
 }
 
 impl Seen {
-    fn holds(&self, hash: u64) -> bool {
-        self.0.binary_search(&hash).is_ok()
+    /// The most paths kept: 8 KiB of the page's state.
+    const MOST: usize = 1024;
+
+    /// Takes out those of `hashes` it holds, and returns them.
+    fn take(&mut self, hashes: impl IntoIterator<Item = u64>) -> HashSet<u64> {
+        let wanted: HashSet<u64> = hashes.into_iter().collect();
+        self.0.extract_if(.., |hash| wanted.contains(hash)).collect()
     }
 
-    fn add(&mut self, hash: u64) {
-        if let Err(at) = self.0.binary_search(&hash) {
-            self.0.insert(at, hash);
-        }
+    /// Adds `hashes` as the last to leave, and forgets the first ones past the bound.
+    fn leave(&mut self, hashes: &[u64]) {
+        self.take(hashes.iter().copied());
+        self.0.extend_from_slice(hashes);
+        self.0.drain(..self.0.len().saturating_sub(Self::MOST));
     }
 }
 
@@ -321,15 +324,13 @@ fn run_rows<S>(
 }
 
 /// Initializes every component of a page just made, `root` built with `state`, and every row its widgets show: what
-/// it saw.
+/// its version keeps.
 pub(crate) fn made<S>(root: &dyn Component<S>, state: &S, calls: &mut Vec<Call>) -> Result<Kept> {
     // One walk initializes the components and finds their paths and rows (#842); the rows' hooks need one more when a
     // widget hears them.
-    let mut hashes = Vec::new();
     let mut found = Vec::new();
     visit(root, Markup::empty(), state, &mut |path, component| {
         if component.hears_presence() {
-            hashes.push(hash(path.as_str()));
             component.presence(state, Presence::Initialized, &mut HookContext::new(path, false, calls));
         }
         if let Some(hooks) = component.row_presence() {
@@ -337,11 +338,9 @@ pub(crate) fn made<S>(root: &dyn Component<S>, state: &S, calls: &mut Vec<Call>)
         }
         Ok(())
     })?;
-    hashes.sort_unstable();
-    hashes.dedup();
     found.sort_by(|one, other| one.0.cmp(&other.0));
     let mut kept = Kept {
-        paths: Seen(hashes),
+        paths: Seen::default(),
         rows: Rows(found),
     };
     let changed = RowsChanged::between(&Rows::default(), &kept.rows);
@@ -377,8 +376,8 @@ impl Changed {
         run(old, state, &wanted, ajax, calls)
     }
 
-    /// Runs the hooks of the components added, on `root`, built with `state`, the state after the event, and adds them
-    /// to `seen`: those `seen` held are readded, the others initialized.
+    /// Runs the hooks of the components added, on `root`, built with `state`, the state after the event: those
+    /// `seen` held are readded and taken out of it, the others initialized.
     pub(crate) fn add<S>(
         &self,
         root: &dyn Component<S>,
@@ -390,20 +389,23 @@ impl Changed {
         if self.added.is_empty() {
             return Ok(());
         }
+        let back = seen.take(self.added.iter().map(|path| hash(path)));
         let wanted = |path: &str| {
             self.added.contains(path).then(|| {
-                if seen.holds(hash(path)) {
+                if back.contains(&hash(path)) {
                     Presence::Readded
                 } else {
                     Presence::Initialized
                 }
             })
         };
-        run(root, state, &wanted, ajax, calls)?;
-        for path in &self.added {
-            seen.add(hash(path));
-        }
-        Ok(())
+        run(root, state, &wanted, ajax, calls)
+    }
+
+    /// Adds the components removed to `seen`, after [`add`](Self::add), so that they push out none that comes back.
+    pub(crate) fn leave(&self, seen: &mut Seen) {
+        let left: Vec<u64> = self.removed.iter().map(|path| hash(path)).collect();
+        seen.leave(&left);
     }
 }
 
@@ -558,7 +560,7 @@ impl Rows {
 /// What a version keeps of its page's components (#766) and rows (#782).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Kept {
-    /// The hashed paths the page held so far, those of rows too.
+    /// The hashed paths that left the page last, those of rows too.
     pub(crate) paths: Seen,
     /// The rows the version shows.
     pub(crate) rows: Rows,
@@ -568,6 +570,8 @@ pub(crate) struct Kept {
 pub(crate) struct RowsChanged {
     removed: BTreeMap<String, Vec<(KeptRow, Presence)>>,
     added: Vec<(String, String, KeptRow)>,
+    /// The hashed paths of those removed, which [`remove`](Self::remove) leaves here.
+    left: Vec<u64>,
 }
 
 impl RowsChanged {
@@ -575,8 +579,10 @@ impl RowsChanged {
         let paths = |rows: &Rows| rows.each().map(|(_, path, _)| path).collect::<BTreeSet<_>>();
         let (had, has) = (paths(before), paths(now));
         let mut removed: BTreeMap<String, Vec<(KeptRow, Presence)>> = BTreeMap::new();
+        let mut left = Vec::new();
         for (widget, path, row) in before.each() {
             if !has.contains(&path) {
+                left.push(hash(&path));
                 removed
                     .entry(widget.to_owned())
                     .or_default()
@@ -588,7 +594,7 @@ impl RowsChanged {
             .filter(|(_, path, _)| !had.contains(path))
             .map(|(widget, path, row)| (widget.to_owned(), path, row.clone()))
             .collect();
-        Self { removed, added }
+        Self { removed, added, left }
     }
 
     /// Runs the removed rows' hooks on the widgets of `root`, built with `state`: those whose widget `root` lacks are
@@ -609,8 +615,8 @@ impl RowsChanged {
         !self.removed.is_empty()
     }
 
-    /// Runs the added rows' hooks on `root`, built with `state`, and adds them to `seen`: those `seen` held are
-    /// readded, the others initialized.
+    /// Runs the added rows' hooks on `root`, built with `state`: those `seen` held are readded and taken out
+    /// of it, the others initialized.
     pub(crate) fn add<S>(
         &self,
         root: &dyn Component<S>,
@@ -619,9 +625,10 @@ impl RowsChanged {
         ajax: bool,
         calls: &mut Vec<Call>,
     ) -> Result<()> {
+        let back = seen.take(self.added.iter().map(|(_, path, _)| hash(path)));
         let mut wanted: BTreeMap<String, Vec<(KeptRow, Presence)>> = BTreeMap::new();
         for (widget, path, row) in &self.added {
-            let presence = if seen.holds(hash(path)) {
+            let presence = if back.contains(&hash(path)) {
                 Presence::Readded
             } else {
                 Presence::Initialized
@@ -629,10 +636,12 @@ impl RowsChanged {
             wanted.entry(widget.clone()).or_default().push((row.clone(), presence));
         }
         run_rows(root, state, wanted, ajax, calls)?;
-        for (_, path, _) in &self.added {
-            seen.add(hash(path));
-        }
         Ok(())
+    }
+
+    /// Adds the rows removed to `seen`, after [`add`](Self::add), so that they push out none that comes back.
+    pub(crate) fn leave(&self, seen: &mut Seen) {
+        seen.leave(&self.left);
     }
 }
 
@@ -647,13 +656,31 @@ mod tests {
     }
 
     #[test]
-    fn seen_stays_sorted_without_duplicates() {
+    fn seen_keeps_the_last_to_leave_without_duplicates() {
         let mut seen = Seen::default();
-        for hash in [5, 1, 5, 3] {
-            seen.add(hash);
-        }
+        seen.leave(&[5, 1, 3]);
+        seen.leave(&[5]);
         assert_eq!(seen.0, vec![1, 3, 5]);
-        assert!(seen.holds(3) && !seen.holds(2));
+        assert_eq!(seen.take([3, 4]), HashSet::from([3]));
+        assert_eq!(seen.0, vec![1, 5]);
+    }
+
+    #[test]
+    fn seen_forgets_the_first_to_leave_past_its_bound() {
+        let most = Seen::MOST as u64;
+        let mut seen = Seen::default();
+        for hash in 0..most + 10 {
+            seen.leave(&[hash]);
+        }
+        assert_eq!(seen.0, (10..most + 10).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_version_written_before_the_bound_is_read_within_it() {
+        let most = Seen::MOST as u64;
+        let bytes = postcard::to_allocvec(&Seen((0..most * 3).collect())).unwrap();
+        let seen = postcard::from_bytes::<Seen>(&bytes).unwrap();
+        assert_eq!(seen.0, (most * 2..most * 3).collect::<Vec<_>>());
     }
 
     #[test]

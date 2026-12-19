@@ -1626,6 +1626,15 @@ impl<S> Component<S> for Panel<'_, S> {
         }
     }
 
+    /// The panel of a tab not chosen shows no messages.
+    fn feedback_panel(&self) -> Option<&bails::form::FeedbackPanel> {
+        if self.rendered {
+            self.inner.component().feedback_panel()
+        } else {
+            None
+        }
+    }
+
     fn type_name(&self) -> &'static str {
         self.inner.component().type_name()
     }

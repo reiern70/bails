@@ -115,6 +115,10 @@ the browser download without leaving the page (#179). The names are constants in
   for each choice: its `<input type="radio">` or `<input type="checkbox">` of the id `<the element's id>.<n>`, under
   the field's name, and its `<label for>`. A required group of radio buttons has `aria-required="true"`, and a refused
   group `aria-invalid="true"` and the class `bails-invalid`.
+- A `RadioGroup` or a `CheckGroup` (#946) is an element of the page's own around inputs placed anywhere in it. Each
+  input is sent under the group's name, with its path from the group as value (`rows:7:pick`), never the value it
+  stands for; the server looks it up among the inputs the page shows. A `FieldPanel` (#948) has inputs of its own
+  names. A change of any field inside a group or a panel sends the whole value of its `on_update` or `on_change`.
 - An element whose component asks what the browser tells of itself (#186, `ComponentExt::on_client_info`) has
   `data-bails-on-client-info="<url>"`. The client sends that event once the page shows the element, when the page loads
   or an answer adds it, without the veil, by Ajax, or over the page's socket once it opened; once while the page is
@@ -124,6 +128,9 @@ the browser download without leaving the page (#179). The names are constants in
   after their paths from the outermost form, so they keep apart. Enter in one of its text fields goes to it too: the
   client prevents the browser's submit of the outer `<form>`, which would go with that form's first button, and
   submits the inner form with its first button, or without one when it has none.
+- A form with a default button (#947, `Form::default_button`) writes a `<button type="submit">` before its other
+  controls, off sight and out of the Tab order, with the name, value, `form…` and `data-bails-…` attributes of the
+  named button: it is the form's first button, so Enter presses it, and the server sees a press of the named one.
 - An event the browser does not have, such as a data table's row action (#62), is fired by a script with
   `Bails.fire(element, event, fields)` (see [The client](#the-client)): its name is any of ASCII letters, digits and
   `-`, and the element, or the closest one around it, has its attribute, `data-bails-on-action`.
@@ -294,6 +301,9 @@ the browser download without leaving the page (#179). The names are constants in
   reloading and bookmarks show this version: the page's URL with the version's token in `s`. When the page gives the
   parameters of its state's URL (`Page::params`, #65), such as the tab chosen, it is the URL of those parameters, so
   the address bar follows what the page shows; else the one the page was opened with.
+- `base` (string): in place of `url` when the version's token is longer than 64 characters, as one that holds the state
+  itself (#999), so the answer holds it once: the same URL without `s`, to which the client adds, as the last parameter,
+  the token of `state` up to its last `~`.
 - `mark` (string): the page's push mark (#139), when the components the answer updates subscribe the page to topics.
   A page that rendered without subscriptions has none, and takes this one for the `bails-push-mark` meta element, so
   its connection [catches up](#catching-up) from it; a page that has one keeps it.
@@ -326,7 +336,7 @@ the browser download without leaving the page (#179). The names are constants in
   session's data, and the version's number. Only an application in development mode that shows the bar sends it; the
   client applies nothing of it.
 
-The client applies them in this order: `redirect` or `reload`; then `state` and `url`; then `head`, waiting for its
+The client applies them in this order: `redirect` or `reload`; then `state` and `url` or `base`; then `head`, waiting for its
 items to load; then `prepend`, `updates`, `focus` and `append`, so the components find their scripts and style sheets;
 then `download`.
 
@@ -1126,7 +1136,8 @@ has, a file of the inner form making it multipart. Its buttons have `formaction`
 browser posts the whole outer `<form>` to it, and the server processes the inner form, without the form around it. A
 submit of the outer form processes the forms inside it too, unless one is independent (#163): the whole `<form>`'s
 fields are what the browser posts either way. Enter in a field is the browser's: it submits the outer `<form>` with its
-first button, so the form that button belongs to processes it, or the outer form when the `<form>` has no button.
+first button, so the form that button belongs to processes it, or the outer form when the `<form>` has no button. A
+default button of the outer form (#947) is that first button.
 
 ### Links
 
@@ -1163,6 +1174,19 @@ with a key (`<a href>` with `data-bails-on-click` and an `e` holding `~`) to it,
 copied, goes to the version the page shows. A link followed twice runs its event once: the second time, the browser
 goes where the first went, as after two posts of that render. The back button loads its version's page anew, whose
 links carry a render of their own: followed, each makes a version from it.
+
+A version's token longer than 64 characters, as the `SealedStore`'s, which is the state, is not repeated in each link
+(#999): the links' `href` has no `s`.
+
+- The client adds it, as the last parameter, to the link with a key that gets a `pointerdown`, a `focusin` or a
+  `click`, so one opened in a new tab, or copied, goes to the version the page shows.
+- The page's head holds `<noscript><meta http-equiv="refresh" content="0;url=<page>?s=<token>&amp;bails-links=1">`, when
+  it has such links: without JavaScript the browser goes at once to the same version with `bails-links`, whose links
+  hold the token. The `303` to an event sent without the client goes to a URL with `bails-links` too.
+- When JavaScript runs but the client did not load, a link is followed without `s`: the server runs no event, and
+  answers with a `303` to the page with `bails-links`, at the version the `Referer` names in its `s`, or started again
+  when it names none. The links there work.
+- The URL of a lazy panel's content, `data-bails-lazy`, has no `s` either (#1014): the client adds it as it loads it.
 Pages and answers carry the tokens and keys, so they are all `Cache-Control: no-store`.
 
 A key never reaches another site in a `Referer` (#188). The address bar never shows a link's URL, since the answer to

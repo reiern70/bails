@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use antilia_widgets::upload::{
     ChosenFile, Design, FilePicker, FileType, ReceivedFile, UploadProgressBar, UploadToResourceField, cancel_upload,
-    start_upload,
+    fail_upload, start_upload,
 };
 use antilia_widgets::{Button as WidgetButton, WidgetTextsExt, WidgetsExt};
 use bails::{
@@ -87,6 +87,9 @@ impl Page for DeskPage {
                     desk.tell(format!("saved {count}"));
                     cx.add("told");
                 }),
+            })
+            .on_error(|_: &mut Desk, cx| {
+                fail_upload(cx, "form:progress", &format!("<b>{}", "é".repeat(600)));
             }),
             single: Form::new(desk_view::Single {
                 document: FilePicker::new(FileField::new(lens!(Desk => document)).max_size(1000)),
@@ -465,4 +468,28 @@ async fn the_buttons_start_and_cancel_the_upload_by_calls() {
     let calls = tester.calls();
     assert_eq!(calls[0].name, "antilia.upload.cancel");
     assert_eq!(calls[0].args, vec![serde_json::json!({ "id": "sent-files" })]);
+}
+
+#[tokio::test]
+async fn the_server_tells_a_forms_bar_why_its_files_were_refused() {
+    let mut tester = desk().await;
+    tester
+        .form("form")
+        .attach("photos", "big.png", "image/png", [PNG, &[0; 1000]].concat())
+        .submit_with("save")
+        .await;
+    let calls: Vec<_> = tester
+        .calls()
+        .into_iter()
+        .filter(|call| call.name == "antilia.upload.fail")
+        .collect();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    let sent = &calls[0].args[0];
+    let id = sent["id"].as_str().expect("an id");
+    assert!(
+        written(&tester, "form:progress").contains(&format!("id=\"{id}\"")),
+        "{id}"
+    );
+    assert_eq!(sent["message"], format!("<b>{}", "é".repeat(497)), "capped");
+    tester.assert_text("told", "");
 }

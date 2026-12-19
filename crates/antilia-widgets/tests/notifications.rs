@@ -41,6 +41,18 @@ struct Setup {
     /// They leave out the feedback of the form `order`, which shows its own.
     #[serde(default)]
     apart: bool,
+    /// The filter of their feedback.
+    #[serde(default)]
+    filter: Filter,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+enum Filter {
+    #[default]
+    None,
+    Least,
+    Only,
+    Matching,
 }
 
 /// The icon of the kind `note`.
@@ -86,6 +98,14 @@ impl Page for NoticesPage {
         if notices.setup.apart {
             notifications = notifications.feedback_without("order");
         }
+        notifications = match notices.setup.filter {
+            Filter::Least => notifications.feedback_at_least(Level::Warning),
+            Filter::Only => notifications.feedback_only(Level::Success),
+            Filter::Matching => notifications
+                .feedback_matching(|message| message.text() > "5")
+                .feedback_matching(|message| message.text() != "7"),
+            Filter::None => notifications,
+        };
         Box::new(NoticesView {
             notifications: notifications.feedback().position(position).look(|notices: &Notices| {
                 if notices.setup.bootstrap {
@@ -798,6 +818,7 @@ const WRITTEN: [(&str, &str, Setup, Option<&str>); 4] = [
             kinds: false,
             bad: false,
             apart: false,
+            filter: Filter::None,
         },
         None,
     ),
@@ -810,6 +831,7 @@ const WRITTEN: [(&str, &str, Setup, Option<&str>); 4] = [
             kinds: false,
             bad: false,
             apart: false,
+            filter: Filter::None,
         },
         Some("greet"),
     ),
@@ -822,6 +844,7 @@ const WRITTEN: [(&str, &str, Setup, Option<&str>); 4] = [
             kinds: false,
             bad: false,
             apart: false,
+            filter: Filter::None,
         },
         Some("many"),
     ),
@@ -834,6 +857,7 @@ const WRITTEN: [(&str, &str, Setup, Option<&str>); 4] = [
             kinds: false,
             bad: false,
             apart: false,
+            filter: Filter::None,
         },
         Some("placed"),
     ),
@@ -996,4 +1020,25 @@ async fn markup_that_breaks_the_contract_fails_its_check() {
         check(&html.replacen(r#"name="bails-token""#, r#"name="token""#, 1)),
         ["<div> 9:<form> holds 2 nodes, not 1"]
     );
+}
+
+#[tokio::test]
+async fn they_show_the_feedback_their_filter_takes() {
+    for (filter, texts) in [
+        (Filter::Least, &["Last."][..]),
+        (Filter::Only, &["7", "6", "5", "4", "3"]),
+        (Filter::Matching, &["Last.", "6"]),
+    ] {
+        let mut tester = notices(Setup {
+            filter,
+            ..Setup::default()
+        })
+        .await;
+        tester.click("many").await;
+        let shown: Vec<String> = written(&incoming(&tester, "notifications"))
+            .into_iter()
+            .map(|(_, text)| text)
+            .collect();
+        assert_eq!(shown, texts, "{filter:?}");
+    }
 }

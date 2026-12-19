@@ -20,9 +20,10 @@ use showcase::{
     AddressBookPage, AutocompletePage, BeanGridPage, ButtonsPage, CodeEditorPage, DatePickerPage, DesktopPage,
     DoubleSubmitPage, DownloadsPage, DropdownPage, FormsPage, HomePage, JsonGridPage, JsonListPage, LANGUAGES,
     LabelsPage, LazyPanelPage, LinksPage, ListsPage, LooksPage, LooksParams, MasterDetailPage, MenusPage,
-    ModalDialogPage, NotificationsPage, PalettePage, PanelsPage, PartialUpdatesPage, Place, PopoversPage,
-    ProgressBarPage, ResizablePage, ResumableUploadPage, RichTextEditorPage, ScrollbarPage, SplitPanelPage, TabsPage,
-    ThemeEditorPage, TreeGridPage, TreePage, UploadPage, ValidationPage, WizardPage, app, app_keeping_uploads, texts,
+    ModalDialogPage, NotificationsPage, NotificationsParams, PalettePage, PanelsPage, PartialUpdatesPage, Place,
+    PopoversPage, ProgressBarPage, ResizablePage, ResumableUploadPage, RichTextEditorPage, ScrollbarPage,
+    SplitPanelPage, TabsPage, ThemeEditorPage, TreeGridPage, TreePage, UploadPage, ValidationPage, WizardPage, app,
+    app_keeping_uploads, texts,
 };
 use site_bar::COOKIE;
 use tower_service::Service;
@@ -73,7 +74,7 @@ async fn dates() -> Tester {
 
 async fn toasts() -> Tester {
     let mut tester = showcase();
-    tester.start::<NotificationsPage>(()).await;
+    tester.start::<NotificationsPage>(NotificationsParams::default()).await;
     tester.assert_status(StatusCode::OK);
     tester
 }
@@ -656,13 +657,16 @@ async fn the_palettes_are_told_below_the_form_and_sent() {
     let mut tester = palettes().await;
     tester
         .assert_text("choices", "Skills: Rust, Bails; columns: Name, Country, Email.")
-        .assert_text("form:countries_chosen", "3 chosen: Germany, Spain, Uruguay.")
+        .assert_text(
+            "form:cases:many_case:countries_chosen",
+            "3 chosen: Germany, Spain, Uruguay.",
+        )
         .assert_attribute("previous", "href", "/autocomplete")
         .assert_attribute("next", "href", "/date-picker")
         .assert_contains(">Columns left out<")
         .assert_contains(">In the report<");
     let disabled = tester
-        .element("form:disabled")
+        .element("form:cases:disabled_case:disabled")
         .expect("the disabled one")
         .html()
         .to_owned();
@@ -670,44 +674,61 @@ async fn the_palettes_are_told_below_the_form_and_sent() {
 
     // The columns in the order sent; unordered, in the order of the choices again.
     tester
-        .fire_with("form:columns", "change", &[("columns", "email"), ("columns", "name")])
+        .fire_with(
+            "form:cases:ordered_case:columns",
+            "change",
+            &[
+                ("cases:ordered_case:columns", "email"),
+                ("cases:ordered_case:columns", "name"),
+            ],
+        )
         .await;
     tester
         .assert_updated("choices")
         .assert_text("choices", "Skills: Rust, Bails; columns: Email, Name.");
-    tester.fire_with("form:ordered", "change", &[]).await;
+    tester.fire_with("form:cases:ordered_case:ordered", "change", &[]).await;
     tester
-        .assert_updated("form:columns")
+        .assert_updated("form:cases:ordered_case:columns")
         .assert_text("choices", "Skills: Rust, Bails; columns: Name, Email.");
-    let columns = tester.element("form:columns").expect("the columns").html().to_owned();
+    let columns = tester
+        .element("form:cases:ordered_case:columns")
+        .expect("the columns")
+        .html()
+        .to_owned();
     assert!(!columns.contains("antilia-palette-ordered"), "{columns}");
 
     // No filter for the skills once the check box says so.
     assert!(
         tester
-            .element("form:skills")
+            .element("form:cases:unordered_case:skills")
             .expect("the skills")
             .html()
             .contains("antilia-palette-filter")
     );
-    tester.fire_with("form:filterable", "change", &[]).await;
-    tester.assert_updated("form:skills");
+    tester
+        .fire_with("form:cases:unordered_case:filterable", "change", &[])
+        .await;
+    tester.assert_updated("form:cases:unordered_case:skills");
     assert!(
         !tester
-            .element("form:skills")
+            .element("form:cases:unordered_case:skills")
             .expect("the skills")
             .html()
             .contains("antilia-palette-filter")
     );
 
     tester
-        .fire_with("form:countries", "change", &[("countries", "UY")])
+        .fire_with(
+            "form:cases:many_case:countries",
+            "change",
+            &[("cases:many_case:countries", "UY")],
+        )
         .await;
-    tester.assert_text("form:countries_chosen", "1 chosen: Uruguay.");
+    tester.assert_text("form:cases:many_case:countries_chosen", "1 chosen: Uruguay.");
 
     tester
         .form("form")
-        .select_many("skills", &["css", "sql"])
+        .select_many("cases:unordered_case:skills", &["css", "sql"])
         .submit_with("send")
         .await;
     tester.assert_contains("Sent: Skills: CSS, SQL; columns: Name, Email.");
@@ -718,7 +739,10 @@ async fn the_palettes_are_told_below_the_form_and_sent() {
     tester
         .assert_contains("<title>Palette · Bails Widgets (BW)</title>")
         .assert_contains(">Dans n’importe quel ordre<")
-        .assert_text("form:countries_chosen", "3 choisis : Allemagne, Espagne, Uruguay.");
+        .assert_text(
+            "form:cases:many_case:countries_chosen",
+            "3 choisis : Allemagne, Espagne, Uruguay.",
+        );
 }
 
 #[tokio::test]
@@ -807,22 +831,23 @@ async fn a_position_chosen_goes_with_the_notification_and_the_page_stays() {
 }
 
 #[tokio::test]
-async fn a_note_of_the_page_s_own_in_its_markup_is_written_by_the_server_and_close_all_closes_them() {
+async fn a_note_in_html_is_cleaned_and_written_by_the_server_and_close_all_closes_them() {
     let mut tester = toasts().await;
     tester
         .form("show_form")
         .select("kind", "note")
-        .fill("message", "Mind the <b>step</b>.")
+        .fill(
+            "message",
+            "Mind the <strong>step</strong><img src=x onerror=alert(1)><script>alert(1)</script>.",
+        )
         .check("markup", true)
         .submit_with("show")
         .await;
     assert_eq!(shown(&tester).len(), 1, "the server writes it");
     let html = notifications(&tester);
     assert!(
-        html.contains(
-            "<div class=\"antilia-notification-body\"><strong>Mind the &lt;b&gt;step&lt;/b&gt;.</strong></div>"
-        ),
-        "the page's markup, the message as text: {html}"
+        html.contains("Mind the <strong>step</strong>") && !html.contains("onerror") && !html.contains("<script>alert"),
+        "the message's HTML, cleaned: {html}"
     );
     assert!(
         html.contains("antilia-notification antilia-notification-note"),
@@ -830,7 +855,7 @@ async fn a_note_of_the_page_s_own_in_its_markup_is_written_by_the_server_and_clo
     );
     assert!(html.contains("<template data-antilia-notification=\"note\">"), "{html}");
 
-    tester.form("show_form").submit_with("close_all").await;
+    tester.click("show_form:close_all").await;
     let prepended: Vec<_> = tester.prepended().into_iter().map(|call| call.name).collect();
     assert_eq!(prepended, ["antilia.notifications.close-all"]);
 }
@@ -841,10 +866,12 @@ async fn a_notification_comes_over_a_redirect() {
     tester
         .form("show_form")
         .fill("title", "Welcome back")
+        .select("position", "bottom-left")
         .submit_with("show_after_redirect")
         .await;
     let shown = shown(&tester);
     assert!(shown.iter().any(|shown| shown.contains("Welcome back")), "{shown:?}");
+    tester.assert_value("show_form:position", "bottom-left");
 }
 
 #[tokio::test]
@@ -2744,12 +2771,23 @@ async fn the_auto_completes_suggest_users_and_countries_and_show_the_disabled_va
 
     let users = suggested(&mut tester, "form:owner", "alb").await;
     assert!(
-        users.starts_with(r#"[{"id":"23","label":"Alba Schmidt"},{"id":"41","label":"Alba Eriksen"}"#),
+        users.starts_with(r#"[{"id":"23","label":"Alba Schmidt","fields":{"address":""#),
         "{users}"
     );
     assert_eq!(users.matches("\"id\"").count(), 10, "{users}");
+    for field in [
+        "born",
+        "cellPhone",
+        "city",
+        "countryName",
+        "firstName",
+        "homePhone",
+        "lastName",
+    ] {
+        assert!(users.contains(&format!("\"{field}\":\"")), "{field}: {users}");
+    }
     let countries = suggested(&mut tester, "form:countries", "spa").await;
-    assert_eq!(countries, r#"[{"id":"ES","label":"Spain"}]"#);
+    assert_eq!(countries, r#"[{"id":"ES","label":"Spain","fields":{"flag":"🇪🇸"}}]"#);
 
     let mut tester = showcase();
     tester.set_header(ACCEPT_LANGUAGE, "es");
@@ -2758,7 +2796,58 @@ async fn the_auto_completes_suggest_users_and_countries_and_show_the_disabled_va
         .assert_contains("<title>Autocompletado · Bails Widgets (BW)</title>")
         .assert_contains(">Un valor<");
     let countries = suggested(&mut tester, "form:countries", "esp").await;
-    assert_eq!(countries, r#"[{"id":"ES","label":"España"}]"#);
+    assert_eq!(countries, r#"[{"id":"ES","label":"España","fields":{"flag":"🇪🇸"}}]"#);
+}
+
+#[tokio::test]
+async fn the_countries_found_are_listed_once_and_removed() {
+    let mut tester = autocompletes().await;
+    tester.assert_contains("No countries yet: those you find are listed here.");
+
+    for country in [r#"[{"id":"ES","label":"Spain"}]"#, r#"[{"id":"JP","label":"Japan"}]"#] {
+        tester
+            .fire_with("form:visit_find", "change", &[("visit_find", country)])
+            .await;
+        tester.assert_updated("form:visits");
+    }
+    tester
+        .assert_text("form:visits:visit:ES:flag", "🇪🇸")
+        .assert_text("form:visits:visit:JP:name", "Japan")
+        .assert_attribute("form:visits:visit:JP:remove", "aria-label", "Remove Japan")
+        .assert_not_contains("No countries yet");
+    let countries = suggested(&mut tester, "form:visit_find", "spa").await;
+    assert_eq!(countries, "[]");
+
+    tester.click("form:visits:visit:ES:remove").await;
+    tester.click("form:visits:visit:JP:remove").await;
+    tester.assert_contains("No countries yet: those you find are listed here.");
+}
+
+#[tokio::test]
+async fn a_users_phone_is_called_and_the_search_tells_how_many_match() {
+    let mut tester = autocompletes().await;
+    tester.assert_not_contains("Calling ");
+    tester
+        .fire_with("form:owner", "action", &[("action", "call"), ("id", "23")])
+        .await;
+    tester.assert_updated("calling");
+    let calling = tester.element("calling").expect("whom it calls").text().to_owned();
+    assert!(calling.starts_with("Calling Alba Schmidt at "), "{calling}");
+
+    tester
+        .form("search_form")
+        .fill("search", "alba")
+        .submit_with("search_send")
+        .await;
+    tester
+        .assert_updated("search_form:searched")
+        .assert_text("search_form:searched", "Searched for “alba”: 27 users match.");
+    tester
+        .form("search_form")
+        .fill("search", &"a".repeat(41))
+        .submit_with("search_send")
+        .await;
+    assert!(notifications(&tester).contains("40"), "{}", notifications(&tester));
 }
 
 #[tokio::test]
@@ -6654,12 +6743,12 @@ async fn the_split_panels_keep_the_files_in_the_session_and_switch_the_settings_
     tester.start::<SplitPanelPage>(()).await;
     tester.assert_status(StatusCode::OK).assert_text(
         "sizes",
-        "The files take 220px of the width, the editor 65% of the height.",
+        "The files take 220 px of the width, the editor 65 % of the height.",
     );
     let layout = tester.element("files_split").expect("the layout").html().to_owned();
     assert!(
         layout.contains(r#"data-antilia-min="140px" data-antilia-max="50%""#)
-            && layout.contains(r#"data-antilia-stack-below="600""#)
+            && !layout.contains("data-antilia-stack-below")
             && layout.contains(r#"class="antilia-split-pane antilia-split-second"><div bails:id="second" class="antilia-split antilia-split-vertical"#),
         "{layout}"
     );
@@ -6672,25 +6761,25 @@ async fn the_split_panels_keep_the_files_in_the_session_and_switch_the_settings_
         .await;
     tester.assert_updated("sizes").assert_text(
         "sizes",
-        "The files take 300px of the width, the editor 40% of the height.",
+        "The files take 300 px of the width, the editor 40 % of the height.",
     );
     tester
         .fire_with("files_split", "split", &[("position", "300px"), ("collapsed", "first")])
         .await;
     tester.assert_text(
         "sizes",
-        "The files take none of the width, the editor 40% of the height.",
+        "The files take none of the width, the editor 40 % of the height.",
     );
 
     tester.start::<SplitPanelPage>(()).await;
     tester.assert_text(
         "sizes",
-        "The files take none of the width, the editor 65% of the height.",
+        "The files take none of the width, the editor 65 % of the height.",
     );
 
-    tester.click("switches:vertical").await;
-    tester.click("switches:moves").await;
-    tester.click("switches:buttons").await;
+    tester.fire_with("form:vertical", "change", &[("vertical", "on")]).await;
+    tester.fire_with("form:resizable", "change", &[]).await;
+    tester.fire_with("form:collapsible", "change", &[]).await;
     let settings = tester
         .element("settings")
         .expect("the settings' panel")
@@ -6702,7 +6791,6 @@ async fn the_split_panels_keep_the_files_in_the_session_and_switch_the_settings_
             && !settings.contains("antilia-split-collapse"),
         "{settings}"
     );
-    tester.assert_attribute("switches:vertical", "aria-pressed", "true");
 }
 
 #[tokio::test]
@@ -6753,7 +6841,7 @@ async fn the_buttons_come_in_every_variant_and_size_and_tell_which_was_clicked()
 #[tokio::test]
 async fn the_buttons_speak_the_language_asked() {
     for (language, clicked, large) in [
-        ("de", "Klicken Sie eine Schaltfläche.", "Groß"),
+        ("de", "Klicken Sie auf eine Schaltfläche.", "Groß"),
         ("es", "Pulse un botón.", "Grande"),
         ("fr", "Cliquez sur un bouton.", "Grande"),
     ] {
@@ -6767,15 +6855,10 @@ async fn the_buttons_speak_the_language_asked() {
 }
 
 #[tokio::test]
-async fn the_progress_bar_advances_by_the_pushes_it_gets_until_it_is_full() {
+async fn the_progress_bar_advances_by_its_timer_until_it_is_full() {
     let mut tester = showcase();
     tester.start::<ProgressBarPage>(()).await;
     tester.assert_status(StatusCode::OK).assert_text("toggle", "Start");
-    assert!(
-        tester
-            .element("bar")
-            .is_some_and(|bar| bar.attribute("data-bails-push").is_some())
-    );
     let bar = |tester: &Tester, path: &str| tester.element(path).expect("a bar").html().to_owned();
     assert!(bar(&tester, "bar").contains(r#"value="0""#), "{}", bar(&tester, "bar"));
     assert!(
@@ -6790,22 +6873,10 @@ async fn the_progress_bar_advances_by_the_pushes_it_gets_until_it_is_full() {
     );
     assert!(bar(&tester, "still").contains("still"), "{}", bar(&tester, "still"));
 
-    // A push while the bar is not running, or of another run, is left alone.
-    tester
-        .fire_with("bar", "push", &[("topic", "progress-bar-tick"), ("data", "1")])
-        .await;
-    tester.assert_not_updated("bar");
-
     tester.click("toggle").await;
     tester.assert_updated("toggle").assert_text("toggle", "Pause");
-    tester
-        .fire_with("bar", "push", &[("topic", "progress-bar-tick"), ("data", "0")])
-        .await;
-    tester.assert_not_updated("bar");
     for _ in 0..34 {
-        tester
-            .fire_with("bar", "push", &[("topic", "progress-bar-tick"), ("data", "1")])
-            .await;
+        tester.fire("bar", "timer").await;
     }
     assert!(
         bar(&tester, "bar").contains(r#"value="100""#),
