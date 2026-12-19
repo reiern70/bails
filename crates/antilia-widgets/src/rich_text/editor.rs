@@ -204,8 +204,8 @@ impl RichTextTool {
         &[
             Self::Table,
             Self::Image,
-            Self::Images,
             Self::StoredImage,
+            Self::Images,
             Self::Attachment,
             Self::Attachments,
         ],
@@ -740,7 +740,7 @@ struct Sent<'a> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     extensions: Vec<&'static str>,
     limit: Option<u32>,
-    count: Option<String>,
+    count: Option<SentCount>,
     #[serde(skip_serializing_if = "Option::is_none")]
     paste_notice: Option<SentPasteNotice>,
     task: Option<String>,
@@ -759,6 +759,15 @@ struct Sent<'a> {
     proofread: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     suggesters: Vec<SentSuggester<'a>>,
+}
+
+/// What the count under the text says, `{0}` in the place of the number, as the module reads it.
+#[derive(Serialize)]
+struct SentCount {
+    characters: String,
+    character: String,
+    words: String,
+    word: String,
 }
 
 /// What the line of a paste's loss says, as the module reads it.
@@ -2596,15 +2605,26 @@ where
         };
         let name = cx.field_name();
         let count = if options.count || options.limit.is_some() {
-            let mut args = Args::new().with("characters", "{0}").with("words", "{1}");
-            let key = match options.limit {
+            let args = Args::new().with("count", "{0}");
+            let (characters, character) = match options.limit {
                 Some(limit) => {
-                    args.set("limit", limit);
-                    "antilia-rich-text-editor-count-limit"
+                    let said = cx.text_with(
+                        "antilia-rich-text-editor-characters-of-limit",
+                        &args.clone().with("limit", limit),
+                    )?;
+                    (said.clone(), said)
                 }
-                None => "antilia-rich-text-editor-count",
+                None => (
+                    cx.text_with("antilia-rich-text-editor-characters", &args)?,
+                    cx.text_with("antilia-rich-text-editor-character", &args)?,
+                ),
             };
-            Some(cx.text_with(key, &args)?)
+            Some(SentCount {
+                characters,
+                character,
+                words: cx.text_with("antilia-rich-text-editor-words", &args)?,
+                word: cx.text_with("antilia-rich-text-editor-word", &args)?,
+            })
         } else {
             None
         };

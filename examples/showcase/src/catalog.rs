@@ -1,5 +1,7 @@
 //! The demos, in the order of Advanced Widgets' demo, then Bails' basics.
 
+use std::ops::RangeInclusive;
+
 /// The categories, in the home page's order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Category {
@@ -171,7 +173,6 @@ pub const DEMOS: [Demo; 42] = [
     scripted("split-panel", Category::Layout, "/split-panel", "split_panel.rs"),
     scripted("resizable", Category::Layout, "/resizable", "resizable.rs"),
     shown("tabs", Category::Layout, "/tabs", "tabs.rs"),
-    shown("lazy-panel", Category::Layout, "/lazy-panel", "lazy_panel.rs"),
     shown("menus", Category::Layout, "/menus", "menus.rs"),
     scripted("breadcrumbs", Category::Layout, "/breadcrumbs", "breadcrumbs.rs"),
     shown("modal-dialog", Category::Layout, "/modal-dialog", "modal_dialog.rs"),
@@ -190,6 +191,7 @@ pub const DEMOS: [Demo; 42] = [
         "/partial-updates",
         "partial_updates.rs",
     ),
+    shown("lazy-panel", Category::Basics, "/lazy-panel", "lazy_panel.rs"),
 ];
 
 impl Demo {
@@ -214,6 +216,31 @@ impl Demo {
     /// `demo-<id>`.
     pub fn name_key(&self) -> String {
         format!("demo-{}", self.id)
+    }
+
+    /// The title of its page: `demo-<id>-title` for those Advanced Widgets' demo titles otherwise than it names them on
+    /// the home page, else the [name](Self::name_key).
+    pub fn title_key(&self) -> String {
+        match self.id {
+            "master-detail" | "modal-dialog" | "theme-editor" => format!("demo-{}-title", self.id),
+            _ => self.name_key(),
+        }
+    }
+
+    /// Whether its content keeps off its title: not where Advanced Widgets' demo has no tabs of frameworks between them.
+    pub fn gap(&self) -> bool {
+        !matches!(
+            self.id,
+            "address-book"
+                | "bean-grid"
+                | "master-detail"
+                | "downloads"
+                | "upload"
+                | "wizard"
+                | "double-submit"
+                | "theme-editor"
+                | "looks"
+        )
     }
 
     /// `demo-<id>-description`.
@@ -269,6 +296,28 @@ impl Demo {
         (1..=paragraphs)
             .map(|paragraph| format!("demo-{}-explanation-{paragraph}", self.id))
             .collect()
+    }
+
+    /// The numbers of the explanation's paragraphs that are the items of its list, as Advanced Widgets' demo has them.
+    pub fn explanation_items(&self) -> RangeInclusive<usize> {
+        #[expect(
+            clippy::match_single_binding,
+            reason = "an arm for each demo whose explanation has a list"
+        )]
+        match self.id {
+            _ => RangeInclusive::new(1, 0),
+        }
+    }
+
+    /// The numbers of the explanation's paragraphs that start in bold, with the text `<their key>-title`.
+    pub fn explanation_titled(&self) -> &'static [usize] {
+        #[expect(
+            clippy::match_single_binding,
+            reason = "an arm for each demo whose explanation has such paragraphs"
+        )]
+        match self.id {
+            _ => &[],
+        }
     }
 
     /// The page's address, when shown.
@@ -405,7 +454,9 @@ mod tests {
         assert_eq!(looks.next(), Some(labels));
         assert_eq!(labels.previous(), Some(looks));
         assert_eq!(validation.next(), Demo::of("lists"));
-        assert_eq!(Demo::of("partial-updates").unwrap().next(), None);
+        let lazy_panel = Demo::of("lazy-panel").unwrap();
+        assert_eq!(Demo::of("partial-updates").unwrap().next(), Some(lazy_panel));
+        assert_eq!(lazy_panel.next(), None);
         assert_eq!(Demo::shown_by("date_picker.rs"), date_picker);
         assert_eq!(
             dropdown.source_url().as_deref(),

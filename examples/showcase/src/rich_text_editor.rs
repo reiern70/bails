@@ -178,7 +178,12 @@ impl KeptArticle {
         Self {
             text: text.to_owned(),
             saved: text.to_owned(),
-            state: RichTextState::default(),
+            // the first position of the text, where the browser puts the cursor
+            state: RichTextState {
+                anchor: 1,
+                head: 1,
+                ..RichTextState::default()
+            },
         }
     }
 }
@@ -321,60 +326,28 @@ fn tool_label(name: &str) -> String {
     text(&format!("antilia-rich-text-editor-tool-{key}"))
 }
 
-/// The elements that end a word: those of blocks, a line break and a line.
-const BLOCKS: [&str; 20] = [
-    "p",
-    "h1",
-    "h2",
-    "h3",
-    "h4",
-    "h5",
-    "h6",
-    "li",
-    "ul",
-    "ol",
-    "td",
-    "th",
-    "tr",
-    "table",
-    "tbody",
-    "blockquote",
-    "pre",
-    "div",
-    "br",
-    "hr",
-];
-
-/// The words of `html`: what its text holds between blanks and blocks, the tags left out.
-fn words(html: &str) -> usize {
-    let mut words = 0;
-    let mut tag: Option<String> = None;
-    let mut in_word = false;
-    for character in html.chars() {
-        match (&mut tag, character) {
-            (None, '<') => tag = Some(String::new()),
-            (Some(name), '>') => {
-                let name = name.trim_start_matches('/');
-                let name = name
-                    .split(|c: char| c.is_whitespace() || c == '/')
-                    .next()
-                    .unwrap_or_default();
-                if BLOCKS.contains(&name.to_ascii_lowercase().as_str()) {
-                    in_word = false;
-                }
-                tag = None;
-            }
-            (Some(name), _) => name.push(character),
-            (None, _) if character.is_whitespace() => in_word = false,
-            (None, _) => {
-                if !in_word {
-                    words += 1;
-                }
-                in_word = true;
-            }
+/// The words of a text in HTML or Markdown: what is between its tags, its entities and its marks.
+fn words(text: &str) -> usize {
+    let mut plain = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(next) = rest.chars().next() {
+        let end = match next {
+            '<' => rest.find('>'),
+            '&' => rest[1..]
+                .find(|c: char| !c.is_ascii_alphanumeric() && c != '#')
+                .filter(|&length| length > 0 && rest[1 + length..].starts_with(';'))
+                .map(|length| 1 + length),
+            _ => None,
+        };
+        if let Some(end) = end {
+            plain.push(' ');
+            rest = &rest[end + 1..];
+        } else {
+            plain.push(if "#*>`_[]()~-".contains(next) { ' ' } else { next });
+            rest = &rest[next.len_utf8()..];
         }
     }
-    words
+    plain.split_whitespace().count()
 }
 
 /// The Rust making `toolbar`.

@@ -163,7 +163,7 @@ fn the_texts_are_complete() {
 fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
     let ids: Vec<&str> = DEMOS.iter().map(|demo| demo.id).collect();
     assert_eq!(
-        ids[..35],
+        ids[..34],
         [
             "address-book",
             "json-grid",
@@ -193,7 +193,6 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
             "split-panel",
             "resizable",
             "tabs",
-            "lazy-panel",
             "menus",
             "breadcrumbs",
             "modal-dialog",
@@ -202,7 +201,7 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
             "looks",
         ]
     );
-    assert!(DEMOS[35..].iter().all(|demo| demo.category == Category::Basics));
+    assert!(DEMOS[34..].iter().all(|demo| demo.category == Category::Basics));
     let shown: Vec<&str> = Demo::shown().map(|demo| demo.id).collect();
     assert_eq!(
         shown,
@@ -234,7 +233,6 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
             "split-panel",
             "resizable",
             "tabs",
-            "lazy-panel",
             "menus",
             "breadcrumbs",
             "modal-dialog",
@@ -247,7 +245,8 @@ fn the_demos_are_those_of_advanced_widgets_then_the_basics() {
             "validation",
             "lists",
             "panels",
-            "partial-updates"
+            "partial-updates",
+            "lazy-panel"
         ]
     );
 }
@@ -285,6 +284,7 @@ async fn the_home_page_lists_every_demo_by_category() {
         .assert_text("theme_count", "12")
         .assert_contains("<span class=\"index__name\">Dropdown</span></a>")
         .assert_contains("data-description=\"A drop-down in the colors of the theme")
+        .assert_contains("data-image=\"/_bails/showcase/pictures/images/demos/dropdown-")
         .assert_not_contains("Works without JavaScript too");
 }
 
@@ -337,6 +337,66 @@ async fn what_runs_where_opens_from_the_home_page_and_the_footer() {
     }
 }
 
+#[test]
+fn every_demo_shown_has_a_screenshot_for_the_home_page() {
+    for demo in &DEMOS {
+        let picture = showcase::pictures::of(demo);
+        assert_eq!(picture.is_some(), demo.path().is_some(), "{}", demo.id);
+        if let Some(picture) = picture {
+            let bytes = picture.bytes();
+            assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n", "{}", demo.id);
+            assert_eq!(&bytes[16..24], [0, 0, 2, 128, 0, 0, 1, 144], "{}: 640 by 400", demo.id);
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_home_page_opens_a_connection_and_tells_whether_it_is_live() {
+    for (language, connecting, live) in [
+        ("en", "Connecting", "Live"),
+        ("de", "Verbinde", "Live"),
+        ("es", "Conectando", "En vivo"),
+        ("fr", "Connexion", "En direct"),
+    ] {
+        let mut tester = showcase();
+        tester.set_header(ACCEPT_LANGUAGE, language);
+        tester.get("/").await;
+        tester
+            .assert_contains("data-bails-push=")
+            .assert_contains(&format!("<span class=\"ws-status__connecting\">{connecting}</span>"))
+            .assert_contains(&format!("<span class=\"ws-status__live\">{live}</span>"));
+    }
+}
+
+#[tokio::test]
+async fn the_content_keeps_off_the_title_where_advanced_widgets_demo_has_its_tabs() {
+    let mut tester = showcase();
+    for (path, gap) in [("/dropdown", true), ("/address-book", false)] {
+        tester.get(path).await;
+        assert_eq!(tester.html().contains("demo__gap"), gap, "{path}");
+    }
+}
+
+/// The title of the page, for the demos that Advanced Widgets' demo titles otherwise than it names them.
+#[tokio::test]
+async fn a_page_titled_otherwise_than_its_demo_shows_its_title_and_is_linked_by_its_name() {
+    for (language, title, name) in [
+        ("en", "Modal Dialog Example", "Modal Dialog"),
+        ("de", "Beispiel für einen modalen Dialog", "Modaler Dialog"),
+        ("es", "Ejemplo de diálogo modal", "Diálogo modal"),
+        ("fr", "Exemple de boîte de dialogue modale", "Boîte de dialogue modale"),
+    ] {
+        let mut tester = showcase();
+        tester.set_header(ACCEPT_LANGUAGE, language);
+        tester.get("/modal-dialog").await;
+        tester
+            .assert_contains(&format!("<title>{title} · Bails Widgets (BW)</title>"))
+            .assert_contains(&format!(">{title}</span></h1>"));
+        tester.get("/").await;
+        tester.assert_contains(name).assert_not_contains(title);
+    }
+}
+
 fn name(demo: &Demo) -> String {
     let key = format!("{} = ", demo.name_key());
     include_str!("../texts/en.ftl")
@@ -350,7 +410,7 @@ fn name(demo: &Demo) -> String {
 async fn a_theme_or_a_look_chosen_is_kept_in_the_sites_cookie_and_the_page_loads_in_it() {
     let mut tester = home().await;
     tester.assert_contains(
-        "<html lang=\"en\" class=\"antilia-theme antilia-theme-browser antilia-look-antilia antilia-page-loading\"",
+        "<html lang=\"en\" class=\"antilia-theme antilia-theme-default antilia-look-antilia antilia-page-loading\"",
     );
 
     tester.take_set_cookies();
@@ -409,7 +469,7 @@ async fn a_cookie_the_showcase_does_not_know_leaves_the_default() {
         tester.set_cookie(COOKIE, value);
         tester.start::<HomePage>(()).await;
         tester
-            .assert_contains("class=\"antilia-theme antilia-theme-browser antilia-look-antilia antilia-page-loading\"");
+            .assert_contains("class=\"antilia-theme antilia-theme-default antilia-look-antilia antilia-page-loading\"");
     }
 }
 
@@ -472,7 +532,11 @@ async fn every_page_shows_it_is_bails_widgets_in_its_title_header_and_footer() {
             tester.get(path).await;
             tester
                 .assert_status(StatusCode::OK)
-                .assert_contains("Bails Widgets (BW)</title>")
+                .assert_contains(" · Bails Widgets (BW)</title>".trim_start_matches(match path {
+                    "/" => " · ",
+                    _ => "",
+                }))
+                .assert_contains("Ernesto Reinaldo Barreiro. ")
                 .assert_contains("</svg>\n<span>Bails Widgets (BW)</span>")
                 .assert_contains("<span class=\"footer__brand\">Bails Widgets (BW)</span>");
         }
@@ -529,6 +593,10 @@ async fn a_demo_links_its_neighbours_and_its_code_and_tells_what_it_is_about() {
     tester.start::<PartialUpdatesPage>(()).await;
     tester
         .assert_attribute("previous", "href", "/panels")
+        .assert_attribute("next", "href", "/lazy-panel");
+    tester.get("/lazy-panel").await;
+    tester
+        .assert_attribute("previous", "href", "/partial-updates")
         .assert_not_contains("bails:path=\"next\"");
 }
 
@@ -711,6 +779,9 @@ async fn an_address_without_a_page_answers_not_found_in_the_language_asked() {
         assert!(html.contains(&format!("<html lang=\"{language}\"")), "{html}");
         assert!(html.contains(&format!("<h1>{title}</h1>")), "{html}");
         assert!(html.contains("href=\"/\""), "{html}");
+        assert!(html.contains("<svg class=\"logo\""), "{html}");
+        assert!(html.contains("<a class=\"topbar__github\""), "{html}");
+        assert!(html.contains("<footer class=\"footer\">"), "{html}");
     }
 }
 
@@ -5196,7 +5267,7 @@ async fn the_code_editor_keeps_each_sample_in_the_session_and_says_what_the_serv
         .assert_status(StatusCode::OK)
         .assert_text(
             CODE_KNOWN,
-            "The server knows: Order.java, 38 lines; the cursor on line 1, column 1; 0 characters selected; the size \
+            "The server knows: Order.java, 31 lines; the cursor on line 1, column 1; 0 characters selected; the size \
              the page gives it; all saved.",
         )
         .assert_text(CODE_HEARD, "Type, select, scroll or resize: the server keeps it all.")
@@ -5260,10 +5331,10 @@ async fn the_code_editor_keeps_each_sample_in_the_session_and_says_what_the_serv
         .await;
     tester
         .assert_updated("cases:editor_case:editor_form")
-        .assert_text("cases:editor_case:editor_form:name", "server.log")
+        .assert_text("cases:editor_case:editor_form:name", "shop.log")
         .assert_text(
             CODE_KNOWN,
-            "The server knows: server.log, 10 lines; the cursor on line 1, column 1; 0 characters selected; the size \
+            "The server knows: shop.log, 7 lines; the cursor on line 1, column 1; 0 characters selected; the size \
              the page gives it; all saved.",
         );
     let editor = tester
@@ -5308,7 +5379,7 @@ async fn the_code_editor_keeps_each_sample_in_the_session_and_says_what_the_serv
         .await;
     tester.assert_text(
         CODE_KNOWN,
-        "The server knows: server.log, 10 lines; the cursor on line 1, column 1; 0 characters selected; the size the \
+        "The server knows: shop.log, 7 lines; the cursor on line 1, column 1; 0 characters selected; the size the \
          page gives it; all saved.",
     );
 
@@ -5368,7 +5439,7 @@ async fn the_rich_text_editor_keeps_the_article_in_the_session_and_says_what_the
         .assert_status(StatusCode::OK)
         .assert_text(
             ARTICLE_KNOWN,
-            "The server knows: 1876 characters of HTML, 132 words; the cursor at 0; the size the page gives it; all \
+            "The server knows: 1876 characters of HTML, 148 words; the cursor at 1; the size the page gives it; all \
              saved.",
         )
         .assert_text(
@@ -5827,7 +5898,7 @@ async fn the_rich_text_editors_options_are_chosen_above_it() {
         .await;
     tester.assert_text(
         ARTICLE_KNOWN,
-        "The server knows: 1876 characters of HTML, 132 words; the cursor at 0; the size the page gives it; all saved.",
+        "The server knows: 1876 characters of HTML, 148 words; the cursor at 1; the size the page gives it; all saved.",
     );
 }
 
@@ -6001,25 +6072,25 @@ async fn the_rich_text_editor_page_speaks_the_language_asked() {
             "en",
             "Rich Text Editor · Bails Widgets (BW)",
             "An article in HTML, cleaned on the server",
-            "The server knows: 1876 characters of HTML, 132 words",
+            "The server knows: 1876 characters of HTML, 148 words",
         ),
         (
             "de",
             "Rich-Text-Editor · Bails Widgets (BW)",
             "Ein Artikel in HTML, auf dem Server bereinigt",
-            "Der Server weiß: 1876 Zeichen HTML, 132 Wörter",
+            "Der Server weiß: 1876 Zeichen HTML, 148 Wörter",
         ),
         (
             "es",
             "Editor de texto enriquecido · Bails Widgets (BW)",
             "Un artículo en HTML, limpiado en el servidor",
-            "El servidor sabe: 1876 caracteres de HTML, 132 palabras",
+            "El servidor sabe: 1876 caracteres de HTML, 148 palabras",
         ),
         (
             "fr",
             "Éditeur de texte riche · Bails Widgets (BW)",
             "Un article en HTML, nettoyé sur le serveur",
-            "Le serveur sait : 1876 caractères de HTML, 132 mots",
+            "Le serveur sait : 1876 caractères de HTML, 148 mots",
         ),
     ] {
         let mut tester = showcase();
@@ -6064,7 +6135,7 @@ async fn the_notes_show_beside_their_preview_which_hides_and_keeps_in_step_as_th
     tester.start::<CodeEditorPage>(()).await;
     tester
         .assert_status(StatusCode::OK)
-        .assert_text("cases:notes_case:notes_form:notes_name", "CHANGES.md")
+        .assert_text("cases:notes_case:notes_form:notes_name", "NOTES.md")
         .assert_text(
             NOTES_STATUS,
             "Type on the left, and the preview follows; the server keeps the notes and how they show.",
@@ -6077,7 +6148,7 @@ async fn the_notes_show_beside_their_preview_which_hides_and_keeps_in_step_as_th
         r#""wrap":true"#,
         r#"data-modified="false""#,
         r#"data-antilia-code-key="bails-cases:notes_case:notes_form:split:panel:first""#,
-        r#"aria-label="CHANGES.md""#,
+        r#"aria-label="NOTES.md""#,
     ] {
         assert!(editor.contains(part), "{part} in {editor}");
     }
@@ -6110,7 +6181,7 @@ async fn the_notes_show_beside_their_preview_which_hides_and_keeps_in_step_as_th
             serde_json::json!("# Changed\n")
         ]
     );
-    tester.assert_text(NOTES_STATUS, "Saved CHANGES.md.");
+    tester.assert_text(NOTES_STATUS, "Saved NOTES.md.");
 
     tester.click("cases:notes_case:notes_form:toggle_preview").await;
     let calls = tester.calls();

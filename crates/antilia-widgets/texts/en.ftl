@@ -593,8 +593,11 @@ antilia-rich-text-editor-cancel = Cancel
 antilia-rich-text-editor-toolbar = Formatting
 antilia-rich-text-editor-bubble = Formatting of the selection
 # The count below the text, its numbers filled in by the browser.
-antilia-rich-text-editor-count = Characters: { $characters } · Words: { $words }
-antilia-rich-text-editor-count-limit = Characters: { $characters } of { $limit } · Words: { $words }
+antilia-rich-text-editor-characters = { $count } characters
+antilia-rich-text-editor-character = { $count } character
+antilia-rich-text-editor-characters-of-limit = { $count } of { $limit } characters
+antilia-rich-text-editor-words = { $count } words
+antilia-rich-text-editor-word = { $count } word
 # The name of the checkbox of a task, its text filled in by the browser.
 antilia-rich-text-editor-task = Task: { $task }
 antilia-rich-text-editor-paste-lost = Part of the paste was left out: { $lost }.
