@@ -557,6 +557,28 @@ async fn decorators_see_every_item_in_order_and_run_in_the_order_added_for_pages
 }
 
 #[tokio::test]
+async fn a_page_names_its_other_languages_and_its_feed() {
+    let items = [
+        HeadItem::link(LinkRel::Alternate, "/en").hreflang("en"),
+        HeadItem::link(LinkRel::Alternate, "/en").hreflang("x-default"),
+        HeadItem::link(LinkRel::Alternate, "/news.xml")
+            .content_type("application/rss+xml")
+            .title("News"),
+        HeadItem::link(LinkRel::Icon, "/a.png").sizes("32x32"),
+    ];
+    let app = items
+        .iter()
+        .fold(global_builder(), |app, item| app.head(item.clone()))
+        .build();
+    let mut tester = Tester::new(app);
+
+    tester.start::<BoardPage>(()).await;
+
+    let links: Vec<HeadItem> = tester.head().into_iter().filter(|item| item.rel().is_some()).collect();
+    assert_eq!(links, items);
+}
+
+#[tokio::test]
 async fn a_decorator_reorders_and_drops_items() {
     let app = App::builder()
         .mount::<BoardPage>("/board")

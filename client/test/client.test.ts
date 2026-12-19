@@ -937,6 +937,36 @@ describe('head items', () => {
 		expect(items()).toEqual([`link ${STYLE}`]);
 	});
 
+	test('alternate links of one URL in two languages are two items, with what they lead to', async () => {
+		page(COUNTER);
+
+		click('#bails-increment');
+		server.requests[0].answer(
+			json({
+				v: 1,
+				head: [
+					{ kind: 'link', rel: 'alternate', url: '/en', hreflang: 'en' },
+					{ kind: 'link', rel: 'alternate', url: '/en', hreflang: 'x-default' },
+					{ kind: 'link', rel: 'alternate', url: '/en', hreflang: 'en' },
+					{ kind: 'link', rel: 'alternate', url: '/news.xml', type: 'application/rss+xml', title: 'News' },
+					{ kind: 'link', rel: 'icon', url: '/a.png', sizes: '32x32' }
+				]
+			})
+		);
+		await settle();
+
+		expect(items()).toEqual([
+			'link alternate /en en',
+			'link alternate /en x-default',
+			'link alternate /news.xml',
+			'link icon /a.png'
+		]);
+		expect(element('alternate /en en').getAttribute('hreflang')).toBe('en');
+		const feed = element('alternate /news.xml');
+		expect([feed.getAttribute('type'), feed.getAttribute('title')]).toEqual(['application/rss+xml', 'News']);
+		expect(element('icon /a.png').getAttribute('sizes')).toBe('32x32');
+	});
+
 	test('links, metas, classic scripts and the end of the body: each as the page writes it, the nonce where it fetches', async () => {
 		stop();
 		client = new Client({ ...environment, nonce: 'n0' });

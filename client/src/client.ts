@@ -2755,7 +2755,10 @@ function headKey(item: HeadItem): string | null {
 		case 'style':
 			return text(item.url) ? item.url : null;
 		case 'link':
-			return text(item.url) && text(item.rel) ? `${item.rel} ${item.url}` : null;
+			if (!text(item.url) || !text(item.rel)) {
+				return null;
+			}
+			return text(item.hreflang) ? `${item.rel} ${item.url} ${item.hreflang}` : `${item.rel} ${item.url}`;
 		case 'meta':
 			if (text(item.name)) {
 				return `name ${item.name}`;
@@ -2805,6 +2808,12 @@ function headElement(document: Document, item: HeadItem, key: string, nonce: str
 			link.href = url;
 			if (typeof item.as === 'string') {
 				link.setAttribute('as', item.as);
+			}
+			for (const name of ['hreflang', 'type', 'title', 'sizes'] as const) {
+				const value = item[name];
+				if (item.kind === 'link' && typeof value === 'string') {
+					link.setAttribute(name, value);
+				}
 			}
 			fetches = item.kind === 'style' || item.rel === 'preload' || item.rel === 'modulepreload';
 			element = link;

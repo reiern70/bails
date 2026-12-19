@@ -187,7 +187,7 @@ use bails::form::DEFAULT_BUTTON_CLASS;
 use bails::head::{CrossOrigin, LinkRel, Preload};
 use bails::push::MARK_META;
 use bails::state::SessionId;
-use bails::{AjaxResponse, App, Body, ComponentPath, DataPage, HeadItem, Mode, Resource};
+use bails::{AjaxResponse, App, Body, ComponentPath, DataPage, HeadItem, HeadKind, Mode, Resource};
 use bytes::Bytes;
 use http::header::HeaderName;
 use http::header::{CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE, COOKIE, HOST, LOCATION, ORIGIN, SET_COOKIE};
@@ -1894,6 +1894,20 @@ fn head_item(element: ElementRef<'_>) -> HeadItem {
     }
     if let Some(media) = value.attr("media") {
         item = item.media(media);
+    }
+    if item.kind == HeadKind::Related {
+        if let Some(language) = value.attr("hreflang") {
+            item = item.hreflang(language);
+        }
+        if let Some(content_type) = value.attr("type") {
+            item = item.content_type(content_type);
+        }
+        if let Some(title) = value.attr("title") {
+            item = item.title(title);
+        }
+        if let Some(sizes) = value.attr("sizes") {
+            item = item.sizes(sizes);
+        }
     }
     if let Some(integrity) = value.attr("integrity") {
         item = item.integrity(integrity);
