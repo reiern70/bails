@@ -139,6 +139,7 @@ impl DataPage for Page {
                     let _ = cx.redirect::<crate::public::film::by_language_id::Page>(crate::public::film::by_language_id::Opened::of(&key));
                 }
             })
+            .json_rows(|rows| rows)
             .filter(ColumnFilter::range("language_id", "language_id"))
             .filter(ColumnFilter::text("name", "name"))
             .filter(ColumnFilter::dates("last_update", "last_update"))

@@ -488,7 +488,7 @@ pub trait StateStore: Send + Sync {
 /// this version of Bails reads has expired for it. See [rolling deploys](crate::session#rolling-deploys).
 ///
 /// - 1: the page's route, its state, its feedback, and what the event that made it did besides (#176), when it did.
-/// - 2: as 1, with the hashed paths of the components the page held so far after its state (#766), so a component
+/// - 2: as 1, with the hashed paths of the components that left the page last after its state (#766), so a component
 ///   that comes back is readded, not initialized again.
 /// - 3: as 2, with the rows the page's widgets show after the hashed paths (#782): each row's key and the fields its
 ///   widget keeps of it.

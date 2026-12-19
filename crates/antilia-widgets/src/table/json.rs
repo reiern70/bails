@@ -419,7 +419,30 @@ pub(super) struct Entry {
     pub(super) disabled: Vec<(String, String)>,
 }
 
+/// The name in a row's data of the texts its columns show in place of their fields ([`Column::shown`](super::Column)).
+const SHOWN_TEXTS: &str = "$shown";
+
+/// The name among [`SHOWN_TEXTS`] of the text of the column `id`, of the characters a placeholder's path takes.
+fn shown_name(id: &str) -> String {
+    id.chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '$' })
+        .collect()
+}
+
+/// The path in a row's data of the text the column `id` shows in place of its first field.
+pub(super) fn shown_path(id: &str) -> String {
+    format!("{SHOWN_TEXTS}.{}", shown_name(id))
+}
+
 impl Entry {
+    /// Adds the text `text` that the column `id` shows in place of its first field.
+    pub(super) fn show(&mut self, id: &str, text: String) {
+        if !self.data[SHOWN_TEXTS].is_object() {
+            self.data[SHOWN_TEXTS] = json!({});
+        }
+        self.data[SHOWN_TEXTS][shown_name(id)] = Value::String(text);
+    }
+
     /// The row as the answer's `rows` hold it.
     pub(super) fn to_json(&self) -> Value {
         let mut row = json!({ "key": self.key, "number": self.number, "selected": self.selected, "data": self.data });

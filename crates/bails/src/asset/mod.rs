@@ -474,6 +474,7 @@ impl Assets {
     pub(crate) fn new() -> Self {
         let mut assets = Self::default();
         assets.add(&crate::app::client::CLIENT);
+        assets.add(&crate::form::STYLE);
         for asset in inventory::iter::<__private::TemplateAsset> {
             assets.add(asset.0);
         }
@@ -807,7 +808,7 @@ mod tests {
         assert_eq!(assets.add_built("site/all.css", "text/css", b"a {}".to_vec()), url);
 
         assert!(url.starts_with("/_bails/site/all-") && url.ends_with(".css"), "{url}");
-        assert_eq!(assets.by_url.len(), 2, "{assets:?}");
+        assert_eq!(assets.by_url.len(), 3, "{assets:?}");
         assert_eq!(assets.integrities()[&url], integrity_of(b"a {}"));
     }
 
@@ -837,7 +838,7 @@ mod tests {
         assets.add(&STYLE);
         assets.add(&SAME);
 
-        assert_eq!(assets.by_url.len(), 2, "{assets:?}");
+        assert_eq!(assets.by_url.len(), 3, "{assets:?}");
     }
 
     #[test]
@@ -896,7 +897,7 @@ mod tests {
         assert_eq!(&assets.by_url[&written].bytes[..], CART.bytes());
         assert_eq!(&assets.by_url[&minified].bytes[..], b"export const cart=1;");
         assert!(assets.by_url[&minified].minified && !assets.by_url[&written].minified);
-        assert_eq!(assets.by_url.len(), 3, "{assets:?}");
+        assert_eq!(assets.by_url.len(), 4, "{assets:?}");
         each_url_is_of_its_bytes(&assets);
 
         // Not minifying: the head items keep the asset as written.

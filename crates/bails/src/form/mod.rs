@@ -1,6 +1,6 @@
 //! Forms (#9): a [`Form`], its fields bound through lenses into the page's state ([`TextField`], [`TextArea`],
 //! [`CheckBox`], [`DropDownChoice`], [`RadioChoice`], [`CheckBoxMultipleChoice`], [`ListChoice`],
-//! [`ListMultipleChoice`], [`RadioGroup`], [`CheckGroup`], [`FileField`], [`FilesField`]), its [`Button`]s, the conversion and validation of their
+//! [`ListMultipleChoice`], [`RadioGroup`], [`CheckGroup`], [`FieldPanel`], [`FileField`], [`FilesField`]), its [`Button`]s, the conversion and validation of their
 //! input, and the [`FeedbackPanel`] that shows the messages.
 //!
 //! ```
@@ -287,6 +287,7 @@ mod file_type;
 mod files;
 mod groups;
 mod lists;
+mod panel;
 mod process;
 pub(crate) mod room;
 mod text_choices;
@@ -294,9 +295,10 @@ mod uploaded;
 mod validate;
 
 use crate::ajax::{AjaxAttributes, EVENT_ATTRIBUTE_PREFIX, STATE_FIELD, TOKEN_FIELD, TYPING_DEBOUNCE, VALIDATE_EVENT};
+use crate::asset::Asset;
 use crate::component::{child_of, for_each_child_of, no_such_event};
 use crate::{
-    BoxFuture, Child, Children, Component, Event, EventContext, Markup, PageContext, RenderContext, Result,
+    BoxFuture, Child, Children, Component, Event, EventContext, Head, Markup, PageContext, RenderContext, Result,
     WithChildren,
 };
 
@@ -305,8 +307,8 @@ pub use convert::Convert;
 #[doc(hidden)]
 pub use disabled::DisabledValues;
 pub use disabled::{DisabledWhen, NeverDisabled};
-pub(crate) use feedback::NEXT_PAGE_MESSAGES;
-pub use feedback::{Feedback, FeedbackPanel, Level, Message};
+pub use feedback::{Feedback, FeedbackPanel, Level, Message, MessageFilter};
+pub(crate) use feedback::{NEXT_PAGE_MESSAGES, PagePanels, Panels};
 pub use fields::{
     CheckBox, ChoiceRenderer, DisplayChoices, DropDownChoice, PasswordField, TEXT_AREA_MAX_LENGTH,
     TEXT_FIELD_MAX_LENGTH, TextArea, TextField,
@@ -314,8 +316,10 @@ pub use fields::{
 pub use file_fields::{FileControl, FileField, FileTextsExt, FilesField, UploadProgress, file_text_languages};
 pub use file_type::FileType;
 pub use files::{FilePart, FileParts, FileSink};
-pub use groups::{Check, CheckGroup, Radio, RadioGroup};
+pub use groups::{Check, CheckGroup, CheckGroupSelector, Radio, RadioGroup};
 pub use lists::{ListChoice, ListMultipleChoice};
+pub use panel::FieldPanel;
+pub(crate) use panel::{AroundParts, Reading};
 pub use text_choices::{ChoiceKey, TextChoices};
 pub use uploaded::UploadedFile;
 #[cfg(feature = "regex")]
@@ -333,6 +337,17 @@ use validate::default_message;
 
 /// The class a field with an error message gets, besides `aria-invalid="true"`.
 pub const INVALID_CLASS: &str = "bails-invalid";
+
+/// The class of the hidden button Enter presses in a form with a [default button](Form::default_button).
+pub const DEFAULT_BUTTON_CLASS: &str = "bails-default-button";
+
+/// What hides the [`DEFAULT_BUTTON_CLASS`]: off sight but rendered, as a browser may pass over one that is not.
+pub(crate) static STYLE: Asset = Asset::new(
+    "form.css",
+    "text/css; charset=utf-8",
+    include_bytes!("../../assets/form.css"),
+)
+.minified_already();
 
 /// What a component is to a form; see [`Component::form_part`].
 ///
@@ -461,6 +476,7 @@ pub struct Form<S, C = ()> {
     validating: Option<Handler<S>>,
     validators: Vec<Box<dyn Validator<S>>>,
     independent: bool,
+    default_button: Option<String>,
 }
 
 impl<S, C> Form<S, C> {
@@ -473,7 +489,30 @@ impl<S, C> Form<S, C> {
             validating: None,
             validators: Vec::new(),
             independent: false,
+            default_button: None,
         }
+    }
+
+    /// The same form, where Enter in a field presses the button at `button`, its path from the form, `save` or
+    /// `actions:save`, wherever the markup has it, as Wicket's `Form#setDefaultButton` (#947); without one, the
+    /// browser presses the form's first button, which may be Cancel.
+    ///
+    /// The form writes a button off sight, which neither the Tab key nor a screen reader reaches, before its other
+    /// controls, with the name, the value and the other attributes of the submit of the named one: Enter presses it
+    /// without JavaScript too, and the submit is the named button's. A form inside another has its own.
+    ///
+    /// Rendering fails when the form has no such button, or it is hidden, disabled, or a button of a form inside it.
+    ///
+    /// ```
+    /// # use bails::Form;
+    /// # struct Person;
+    /// # fn person<C>(children: C) -> Form<Person, C> {
+    /// Form::new(children).default_button("save")
+    /// # }
+    /// ```
+    pub fn default_button(mut self, button: impl Into<String>) -> Self {
+        self.default_button = Some(button.into());
+        self
     }
 
     /// The same form, independent of the forms around it: a submit of one of them neither reads, checks nor writes
@@ -616,9 +655,24 @@ impl<S, C: Children<S>> Component<S> for Form<S, C> {
         if enabled && !around.is_some() {
             write_tokens(cx);
         }
-        let result = cx.render_body(markup, &self.children, state);
+        let default = self.default_button.as_deref().filter(|_| enabled);
+        if let Some(button) = default {
+            cx.await_default_button(button, markup)?;
+        }
+        let mut result = cx.render_body(markup, &self.children, state);
+        if default.is_some() {
+            let written = cx.write_default_button(markup);
+            result = result.and(written);
+        }
         cx.close_form(markup, around);
         result
+    }
+
+    fn head(&self, _state: &S, head: &mut Head<'_>) -> Result<()> {
+        if self.default_button.is_some() {
+            head.style(STYLE.url());
+        }
+        Ok(())
     }
 
     fn child<'a>(&'a self, markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {

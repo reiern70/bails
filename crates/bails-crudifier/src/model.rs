@@ -2,6 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 
+fn is_false(value: &bool) -> bool {
+    !value
+}
+
 /// The tables, views and enums of a database's schemas, each list in the order of their names.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Database {
@@ -47,6 +51,9 @@ pub struct Relation {
     pub foreign_keys: Vec<ForeignKey>,
     /// Its CHECK constraints, by name; a column's NOT NULL is the column's own.
     pub checks: Vec<Check>,
+    /// Whether it holds more rows than a list of choices shows, as the database's statistics say.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub large: bool,
 }
 
 impl Relation {
@@ -101,6 +108,9 @@ pub struct Column {
     pub computed: bool,
     /// Its comment (`COMMENT ON COLUMN`).
     pub comment: Option<String>,
+    /// Whether its rows share a few values, as the database's statistics say.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub few_values: bool,
 }
 
 /// A column's type.

@@ -197,5 +197,6 @@ describe('lazy panels', () => {
 		expect(contentUrl(document, 'https://elsewhere.example/p?r=a.bails-lazy', '1.2')).toBeNull();
 		expect(contentUrl(document, '', '1.2')).toBeNull();
 		expect(contentUrl(document, '/p?s=1.1&r=a.bails-lazy', '1.2~x')).toContain('s=1.2&r=a.bails-lazy');
+		expect(contentUrl(document, '/p?r=a.bails-lazy', '1.2~x')).toContain('/p?r=a.bails-lazy&s=1.2');
 	});
 });

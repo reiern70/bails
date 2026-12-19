@@ -20,9 +20,10 @@ use showcase::{
     AddressBookPage, AutocompletePage, BeanGridPage, ButtonsPage, CodeEditorPage, DatePickerPage, DesktopPage,
     DoubleSubmitPage, DownloadsPage, DropdownPage, FormsPage, HomePage, JsonGridPage, JsonListPage, LANGUAGES,
     LabelsPage, LazyPanelPage, LinksPage, ListsPage, LooksPage, LooksParams, MasterDetailPage, MenusPage,
-    ModalDialogPage, NotificationsPage, PalettePage, PanelsPage, PartialUpdatesPage, Place, PopoversPage,
-    ProgressBarPage, ResizablePage, ResumableUploadPage, RichTextEditorPage, ScrollbarPage, SplitPanelPage, TabsPage,
-    ThemeEditorPage, TreeGridPage, TreePage, UploadPage, ValidationPage, WizardPage, app, app_keeping_uploads, texts,
+    ModalDialogPage, NotificationsPage, NotificationsParams, PalettePage, PanelsPage, PartialUpdatesPage, Place,
+    PopoversPage, ProgressBarPage, ResizablePage, ResumableUploadPage, RichTextEditorPage, ScrollbarPage,
+    SplitPanelPage, TabsPage, ThemeEditorPage, TreeGridPage, TreePage, UploadPage, ValidationPage, WizardPage, app,
+    app_keeping_uploads, texts,
 };
 use site_bar::COOKIE;
 use tower_service::Service;
@@ -73,7 +74,7 @@ async fn dates() -> Tester {
 
 async fn toasts() -> Tester {
     let mut tester = showcase();
-    tester.start::<NotificationsPage>(()).await;
+    tester.start::<NotificationsPage>(NotificationsParams::default()).await;
     tester.assert_status(StatusCode::OK);
     tester
 }
@@ -736,22 +737,23 @@ async fn a_position_chosen_goes_with_the_notification_and_the_page_stays() {
 }
 
 #[tokio::test]
-async fn a_note_of_the_page_s_own_in_its_markup_is_written_by_the_server_and_close_all_closes_them() {
+async fn a_note_in_html_is_cleaned_and_written_by_the_server_and_close_all_closes_them() {
     let mut tester = toasts().await;
     tester
         .form("show_form")
         .select("kind", "note")
-        .fill("message", "Mind the <b>step</b>.")
+        .fill(
+            "message",
+            "Mind the <strong>step</strong><img src=x onerror=alert(1)><script>alert(1)</script>.",
+        )
         .check("markup", true)
         .submit_with("show")
         .await;
     assert_eq!(shown(&tester).len(), 1, "the server writes it");
     let html = notifications(&tester);
     assert!(
-        html.contains(
-            "<div class=\"antilia-notification-body\"><strong>Mind the &lt;b&gt;step&lt;/b&gt;.</strong></div>"
-        ),
-        "the page's markup, the message as text: {html}"
+        html.contains("Mind the <strong>step</strong>") && !html.contains("onerror") && !html.contains("<script>alert"),
+        "the message's HTML, cleaned: {html}"
     );
     assert!(
         html.contains("antilia-notification antilia-notification-note"),
@@ -759,7 +761,7 @@ async fn a_note_of_the_page_s_own_in_its_markup_is_written_by_the_server_and_clo
     );
     assert!(html.contains("<template data-antilia-notification=\"note\">"), "{html}");
 
-    tester.form("show_form").submit_with("close_all").await;
+    tester.click("show_form:close_all").await;
     let prepended: Vec<_> = tester.prepended().into_iter().map(|call| call.name).collect();
     assert_eq!(prepended, ["antilia.notifications.close-all"]);
 }
@@ -770,10 +772,12 @@ async fn a_notification_comes_over_a_redirect() {
     tester
         .form("show_form")
         .fill("title", "Welcome back")
+        .select("position", "bottom-left")
         .submit_with("show_after_redirect")
         .await;
     let shown = shown(&tester);
     assert!(shown.iter().any(|shown| shown.contains("Welcome back")), "{shown:?}");
+    tester.assert_value("show_form:position", "bottom-left");
 }
 
 #[tokio::test]
@@ -6475,12 +6479,12 @@ async fn the_split_panels_keep_the_files_in_the_session_and_switch_the_settings_
     tester.start::<SplitPanelPage>(()).await;
     tester.assert_status(StatusCode::OK).assert_text(
         "sizes",
-        "The files take 220px of the width, the editor 65% of the height.",
+        "The files take 220 px of the width, the editor 65 % of the height.",
     );
     let layout = tester.element("files_split").expect("the layout").html().to_owned();
     assert!(
         layout.contains(r#"data-antilia-min="140px" data-antilia-max="50%""#)
-            && layout.contains(r#"data-antilia-stack-below="600""#)
+            && !layout.contains("data-antilia-stack-below")
             && layout.contains(r#"class="antilia-split-pane antilia-split-second"><div bails:id="second" class="antilia-split antilia-split-vertical"#),
         "{layout}"
     );
@@ -6493,25 +6497,25 @@ async fn the_split_panels_keep_the_files_in_the_session_and_switch_the_settings_
         .await;
     tester.assert_updated("sizes").assert_text(
         "sizes",
-        "The files take 300px of the width, the editor 40% of the height.",
+        "The files take 300 px of the width, the editor 40 % of the height.",
     );
     tester
         .fire_with("files_split", "split", &[("position", "300px"), ("collapsed", "first")])
         .await;
     tester.assert_text(
         "sizes",
-        "The files take none of the width, the editor 40% of the height.",
+        "The files take none of the width, the editor 40 % of the height.",
     );
 
     tester.start::<SplitPanelPage>(()).await;
     tester.assert_text(
         "sizes",
-        "The files take none of the width, the editor 65% of the height.",
+        "The files take none of the width, the editor 65 % of the height.",
     );
 
-    tester.click("switches:vertical").await;
-    tester.click("switches:moves").await;
-    tester.click("switches:buttons").await;
+    tester.fire_with("form:vertical", "change", &[("vertical", "on")]).await;
+    tester.fire_with("form:resizable", "change", &[]).await;
+    tester.fire_with("form:collapsible", "change", &[]).await;
     let settings = tester
         .element("settings")
         .expect("the settings' panel")
@@ -6523,7 +6527,6 @@ async fn the_split_panels_keep_the_files_in_the_session_and_switch_the_settings_
             && !settings.contains("antilia-split-collapse"),
         "{settings}"
     );
-    tester.assert_attribute("switches:vertical", "aria-pressed", "true");
 }
 
 #[tokio::test]
@@ -6588,15 +6591,10 @@ async fn the_buttons_speak_the_language_asked() {
 }
 
 #[tokio::test]
-async fn the_progress_bar_advances_by_the_pushes_it_gets_until_it_is_full() {
+async fn the_progress_bar_advances_by_its_timer_until_it_is_full() {
     let mut tester = showcase();
     tester.start::<ProgressBarPage>(()).await;
     tester.assert_status(StatusCode::OK).assert_text("toggle", "Start");
-    assert!(
-        tester
-            .element("bar")
-            .is_some_and(|bar| bar.attribute("data-bails-push").is_some())
-    );
     let bar = |tester: &Tester, path: &str| tester.element(path).expect("a bar").html().to_owned();
     assert!(bar(&tester, "bar").contains(r#"value="0""#), "{}", bar(&tester, "bar"));
     assert!(
@@ -6611,22 +6609,10 @@ async fn the_progress_bar_advances_by_the_pushes_it_gets_until_it_is_full() {
     );
     assert!(bar(&tester, "still").contains("still"), "{}", bar(&tester, "still"));
 
-    // A push while the bar is not running, or of another run, is left alone.
-    tester
-        .fire_with("bar", "push", &[("topic", "progress-bar-tick"), ("data", "1")])
-        .await;
-    tester.assert_not_updated("bar");
-
     tester.click("toggle").await;
     tester.assert_updated("toggle").assert_text("toggle", "Pause");
-    tester
-        .fire_with("bar", "push", &[("topic", "progress-bar-tick"), ("data", "0")])
-        .await;
-    tester.assert_not_updated("bar");
     for _ in 0..34 {
-        tester
-            .fire_with("bar", "push", &[("topic", "progress-bar-tick"), ("data", "1")])
-            .await;
+        tester.fire("bar", "timer").await;
     }
     assert!(
         bar(&tester, "bar").contains(r#"value="100""#),

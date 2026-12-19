@@ -35,6 +35,13 @@ impl Shown for rust_decimal::Decimal {
     }
 }
 
+/// As its digits, which a browser's numbers do not all hold.
+impl Shown for i64 {
+    fn shown(&self) -> String {
+        self.to_string()
+    }
+}
+
 impl Shown for f64 {
     fn shown(&self) -> String {
         localized(|locale| Number::decimal(&self.to_string())?.format(locale).ok(), self)

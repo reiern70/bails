@@ -4,7 +4,7 @@ use antilia_widgets::crud::{ColumnFilter, Columns, Crud, CrudState};
 use antilia_widgets::fields;
 use antilia_widgets::table::{Column, TableData};
 use bails::data::{Filters, Identifiable, InRequest};
-use bails::{Component, Container, DataPage, InState, Loaded, PageContext, lens, template};
+use bails::{Component, ComponentExt, Container, DataPage, InState, Loaded, PageContext, lens, template};
 use bails_sqlx::records::{Filtered, SqlCrud, Table, TableRecord, Values};
 use sqlx::postgres::{PgPool, PgRow};
 use sqlx::{FromRow, Row};
@@ -86,12 +86,16 @@ pub const PER_PAGE: u64 = 20;
 pub struct State {
     /// The panel's state.
     pub crud: CrudState<Rental, Filters>,
+    /// The state of the panel that picks the rows "film_id" is narrowed to.
+    pub picker0: CrudState<crate::public::film::Film, Filters>,
 }
 
 /// What the page loads for each request.
 pub struct Shown {
     /// The records of the page of the list shown.
     pub rows: TableData<Rental>,
+    /// The rows to narrow "film_id" to, while the user picks them.
+    pub picker0: TableData<crate::public::film::Film>,
 }
 
 /// What the address of the page asks: the record it opens, if any, by its key as text.
@@ -130,6 +134,11 @@ impl DataPage for Page {
     async fn load(state: &State, cx: &PageContext<'_>) -> bails::Result<Shown> {
         Ok(Shown {
             rows: state.crud.rows(&RECORDS, PER_PAGE, cx).await?,
+            picker0: if state.picker0.is_picking() && crate::access::reads("/public/film") {
+                state.picker0.rows(&crate::public::film::RECORDS, PER_PAGE, cx).await?
+            } else {
+                TableData::default()
+            },
         })
     }
 
@@ -146,18 +155,19 @@ impl DataPage for Page {
                 |record: &Rental| record.film_id.as_ref(),
                 crate::public::film::Opened::of,
             )
+            .json_rows(|rows| rows)
             .filter(ColumnFilter::range("rental_id", "rental_id"))
-            .filter(ColumnFilter::refers(
+            .facet(crate::access::picked(
+                antilia_widgets::crud::Facet::values("film_id", "film_id"),
                 "film_id",
-                "film_id",
-                antilia_widgets::crud::Lookup::new(crate::public::film::RECORDS, crate::public::film::label),
+                "/public/film",
             ))
             .filter(ColumnFilter::dates("rented_at", "rented_at"))
             .filter(ColumnFilter::dates("returned_at", "returned_at"))
-            .collapsible_filters()
             .with_children(view::Crud {
                 columns: Columns::new(view::crud::Columns {
                     rental_id: Column::new(fields!(Rental: rental_id))
+                        .shown(|record: &Rental| crate::shown::Shown::shown(&record.rental_id))
                         .sortable("rental_id")
                         .hideable()
                         .movable(),
@@ -186,6 +196,74 @@ impl DataPage for Page {
                 }),
             })
             .describe(|record: &Rental| record.id().map(|id| id.to_string()).unwrap_or_default()),
+            picker0: Crud::new(
+                antilia_widgets::crud::ReadOnly(crate::public::film::RECORDS),
+                InState(lens!(State => picker0)),
+                |page: &Loaded<State, Shown>| &page.data().picker0,
+            )
+            .rows_per_page(PER_PAGE)
+            .json_rows(|rows| rows)
+            .picks("film_id", crate::public::film::label)
+            .filter(ColumnFilter::range("film_id", "picker0-film_id"))
+            .filter(ColumnFilter::text("title", "picker0-title"))
+            .facet(antilia_widgets::crud::Facet::values("description", "picker0-description"))
+            .filter(ColumnFilter::range("release_year", "picker0-release_year"))
+            .facet(antilia_widgets::crud::Facet::values("language_id", "picker0-language_id"))
+            .filter(ColumnFilter::range("rental_rate", "picker0-rental_rate"))
+            .filter(ColumnFilter::range("length", "picker0-length"))
+            .facet(antilia_widgets::crud::Facet::values("rating", "picker0-rating"))
+            .filter(ColumnFilter::range("title_length", "picker0-title_length"))
+            .with_children(view::Picker0 {
+                columns: Columns::new(view::picker0::Columns {
+                    film_id: Column::new(fields!(crate::public::film::Film: film_id))
+                        .header("picker0-film_id")
+                        .sortable("film_id")
+                        .hideable()
+                        .movable(),
+                    title: Column::new(fields!(crate::public::film::Film: title))
+                        .header("picker0-title")
+                        .sortable("title")
+                        .hideable()
+                        .movable(),
+                    description: Column::new(fields!(crate::public::film::Film: description))
+                        .header("picker0-description")
+                        .sortable("description")
+                        .hideable()
+                        .movable(),
+                    release_year: Column::new(fields!(crate::public::film::Film: release_year))
+                        .header("picker0-release_year")
+                        .sortable("release_year")
+                        .hideable()
+                        .movable(),
+                    language_id: Column::new(fields!(crate::public::film::Film: language_id))
+                        .header("picker0-language_id")
+                        .sortable("language_id")
+                        .hideable()
+                        .movable(),
+                    rental_rate: Column::new(fields!(crate::public::film::Film: rental_rate))
+                        .header("picker0-rental_rate")
+                        .shown(|record: &crate::public::film::Film| crate::shown::Shown::shown(&record.rental_rate))
+                        .sortable("rental_rate")
+                        .hideable()
+                        .movable(),
+                    length: Column::new(fields!(crate::public::film::Film: length))
+                        .header("picker0-length")
+                        .sortable("length")
+                        .hideable()
+                        .movable(),
+                    rating: Column::new(fields!(crate::public::film::Film: rating))
+                        .header("picker0-rating")
+                        .sortable("rating")
+                        .hideable()
+                        .movable(),
+                    title_length: Column::new(fields!(crate::public::film::Film: title_length))
+                        .header("picker0-title_length")
+                        .sortable("title_length")
+                        .hideable()
+                        .movable(),
+                }),
+            })
+            .visible_when(|_: &Loaded<State, Shown>| crate::access::reads("/public/film")),
         })
     }
 }
@@ -300,6 +378,7 @@ pub mod by_film_id {
                     |record: &Rental| record.film_id.as_ref(),
                     crate::public::film::Opened::of,
                 )
+                .json_rows(|rows| rows)
                 .filter(ColumnFilter::range("rental_id", "rental_id"))
                 .filter(ColumnFilter::dates("rented_at", "rented_at"))
                 .filter(ColumnFilter::dates("returned_at", "returned_at"))
@@ -307,6 +386,7 @@ pub mod by_film_id {
                 .with_children(view::Crud {
                     columns: Columns::new(view::crud::Columns {
                         rental_id: Column::new(fields!(Rental: rental_id))
+                            .shown(|record: &Rental| crate::shown::Shown::shown(&record.rental_id))
                             .sortable("rental_id")
                             .hideable()
                             .movable(),

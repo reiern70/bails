@@ -99,6 +99,7 @@ impl DataPage for Page {
                 &page.data().rows
             })
             .rows_per_page(PER_PAGE)
+            .json_rows(|rows| rows)
             .filter(ColumnFilter::text("line", "line"))
             .filter(ColumnFilter::dates("read_at", "read_at"))
             .collapsible_filters()

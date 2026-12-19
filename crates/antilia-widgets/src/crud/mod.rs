@@ -445,6 +445,10 @@ impl<S, C: Component<S>> Component<S> for Attributed<C> {
         self.inner.form_part()
     }
 
+    fn feedback_panel(&self) -> Option<&bails::form::FeedbackPanel> {
+        self.inner.feedback_panel()
+    }
+
     fn on_event<'a>(
         &'a self,
         event: &'a Event,
@@ -2404,10 +2408,15 @@ fn close_edit<R, F>(panel: &mut CrudState<R, F>, cx: &mut EventContext<'_>, crud
     panel.edit.close(cx, below(crud, &[EDIT]));
 }
 
-/// The data table of Advanced Widgets in the panel, with the column of the rows' actions; the panel answers those.
-struct Listed<'a, T, P: Records, K>(&'a Crud<T, P, K>);
+/// The rows added to the panel's table when it is infinite (#1010), with the column of the rows' actions.
+struct ListedRows<'a, T, P: Records, K> {
+    listed: Listed<'a, T, P, K>,
+    table: &'a Markup,
+    /// The table's own, which holds the components of its cells.
+    rows: Box<dyn Component<T> + 'a>,
+}
 
-impl<T, P, K> Component<T> for Listed<'_, T, P, K>
+impl<T, P, K> Component<T> for ListedRows<'_, T, P, K>
 where
     T: Send + Sync + 'static,
     P: Records<Filter: Searched> + Clone + 'static,
@@ -2415,6 +2424,39 @@ where
     K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
 {
     fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
+        self.listed.with_extras(cx, |extras, cx| {
+            self.listed
+                .0
+                .table
+                .render_added(self.table, markup, state, Some(extras), cx)
+        })
+    }
+
+    fn has_markup_id(&self) -> bool {
+        true
+    }
+
+    fn child<'b>(&'b self, markup: &'b Markup, state: &T, id: &str) -> Option<Child<'b, T>> {
+        self.rows.child(markup, state, id)
+    }
+}
+
+/// The data table of Advanced Widgets in the panel, with the column of the rows' actions; the panel answers those.
+struct Listed<'a, T, P: Records, K>(&'a Crud<T, P, K>);
+
+impl<T, P, K> Listed<'_, T, P, K>
+where
+    T: Send + Sync + 'static,
+    P: Records<Filter: Searched> + Clone + 'static,
+    P::Row: Clone + Default + Serialize + 'static,
+    K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
+{
+    /// Gives `render` what the panel adds to its table.
+    fn with_extras(
+        &self,
+        cx: &mut RenderContext<'_>,
+        render: impl FnOnce(&Extras<'_, T>, &mut RenderContext<'_>) -> Result<()>,
+    ) -> Result<()> {
         let mut buttons = HtmlWriter::new();
         let own = self.0.row_actions.iter().copied();
         let panel_actions = [(EDIT_ACTION, Write::Edit), (DELETE_ACTION, Write::Delete)]
@@ -2448,7 +2490,21 @@ where
                 .in_navigation
                 .then(|| (SEARCH, &search as &dyn Component<T>, part_markup(PREFIX))),
         };
-        self.0.table.render_with(markup, state, Some(&extras), cx)
+        render(&extras, cx)
+    }
+}
+
+impl<T, P, K> Component<T> for Listed<'_, T, P, K>
+where
+    T: Send + Sync + 'static,
+    P: Records<Filter: Searched> + Clone + 'static,
+    P::Row: Clone + Default + Serialize + 'static,
+    K: EachChild<dyn CrudPart<P::Row>> + Send + Sync + 'static,
+{
+    fn render(&self, markup: &Markup, state: &T, cx: &mut RenderContext<'_>) -> Result<()> {
+        self.with_extras(cx, |extras, cx| {
+            self.0.table.render_with(markup, state, Some(extras), cx)
+        })
     }
 
     /// The table writes its element, with the id of its path.
@@ -2460,7 +2516,16 @@ where
         if self.0.in_navigation && id == SEARCH {
             return Some(Child::owned(Box::new(self.0.prefix()), part_markup(PREFIX)));
         }
-        self.0.table.child(markup, state, id)
+        let child = self.0.table.child(markup, state, id)?;
+        if id == table::ROWS_SEGMENT {
+            let rows = ListedRows {
+                listed: Listed(self.0),
+                table: markup,
+                rows: self.0.table.rows_child(markup),
+            };
+            return Some(Child::owned(Box::new(rows), table::cell_markup()));
+        }
+        Some(child)
     }
 
     fn for_each_child(
@@ -2954,6 +3019,10 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Component<T> for OnDr
         );
     }
 
+    fn feedback_panel(&self) -> Option<&FeedbackPanel> {
+        self.inner().feedback_panel()
+    }
+
     fn form_part(&self) -> Option<FormPart<'_, T>> {
         Some(match self.inner().form_part()? {
             FormPart::Form(_) => FormPart::Form(self),
@@ -3028,6 +3097,10 @@ impl<T: Send + Sync, R: Send + Sync + 'static, F: 'static> Field<T> for OnDraft<
             Some(FormPart::Field(field)) => field.max_length(),
             _ => None,
         }
+    }
+
+    fn keeps_input(&self) -> bool {
+        !matches!(self.inner().form_part(), Some(FormPart::Field(field)) if !field.keeps_input())
     }
 }
 

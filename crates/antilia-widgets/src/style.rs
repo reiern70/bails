@@ -317,6 +317,10 @@ where
         self.inner.form_part()
     }
 
+    fn feedback_panel(&self) -> Option<&bails::form::FeedbackPanel> {
+        self.inner.feedback_panel()
+    }
+
     /// Gives the components inside it the look of its element, if it has one (#301): the widgets' parts the server
     /// writes take it, as those the browser draws take it from [`LOOK_ATTRIBUTE`].
     fn provide(&self, state: &S, given: &mut bails::Given<'_>) {

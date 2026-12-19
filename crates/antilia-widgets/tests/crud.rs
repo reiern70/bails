@@ -7,7 +7,9 @@
 //! what the page announces (#185).
 
 use antilia_widgets::crud::{Changed, Columns, Crud, CrudState, DELETE_ACTION, EDIT_ACTION, NEW_ACTION, Write};
-use antilia_widgets::table::{ACTION_EVENT, Column, ROWS_PER_PAGE_ACTION, Selection, TOP_CALL, TableData, link_event};
+use antilia_widgets::table::{
+    ACTION_EVENT, Column, ROWS_PER_PAGE_ACTION, Reading, Selection, TOP_CALL, TableData, link_event,
+};
 use antilia_widgets::{Icon, Notifications, Placement, WidgetTextsExt, WidgetsExt, fields};
 use bails::data::{Identifiable, InRequest, MemoryCrud, Versioned};
 use bails::form::ValidationError;
@@ -188,6 +190,30 @@ impl DataPage for ShopPage {
     async fn load(shop: &Shop, cx: &PageContext<'_>) -> Result<Shown> {
         Ok(Shown {
             products: shop.products.rows(&PRODUCTS, PER_PAGE, cx).await?,
+        })
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        crud(PER_PAGE)
+    }
+}
+
+/// The panel whose rows are in one list that grows.
+struct InfiniteShopPage;
+
+impl DataPage for InfiniteShopPage {
+    type Params = ();
+    type State = Shop;
+    type Data = Shown;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shop> {
+        Ok(Shop::default())
+    }
+
+    async fn load(shop: &Shop, cx: &PageContext<'_>) -> Result<Shown> {
+        let reading = Reading::new().per_page(PER_PAGE).infinite();
+        Ok(Shown {
+            products: reading.load(&PRODUCTS, shop.products.table(), cx).await?,
         })
     }
 
@@ -405,6 +431,7 @@ fn app() -> App {
         .mount::<ShopPage>("/shop")
         .mount::<GridShopPage>("/grid")
         .mount::<EditorShopPage>("/editor")
+        .mount::<InfiniteShopPage>("/infinite")
         .mount::<MismatchedPage>("/mismatched")
         .mount::<FloatingShopPage>("/floating")
         .mount::<JsonShopPage>("/json")
@@ -802,6 +829,26 @@ async fn a_panel_of_json_rows_writes_its_row_template_answers_the_rows_and_edits
 
     act(&mut tester, EDIT_ACTION, "2").await;
     assert!(is_open(&tester, "products:edit"));
+}
+
+#[tokio::test]
+async fn the_rows_added_to_an_infinite_panel_have_its_actions() {
+    let (mut tester, _store) = shop().await;
+    tester.start::<InfiniteShopPage>(()).await;
+    let shown = keys(&tester);
+    let (count, last) = (shown.len().to_string(), shown[shown.len() - 1].to_string());
+    let more = [("action", "_antilia-more"), ("shown", &*count), ("last", &*last)];
+    tester.fire_with("products:table", ACTION_EVENT, &more).await;
+    tester.assert_status(StatusCode::OK);
+    let updates = &tester.ajax_answer().expect("an answer").updates;
+    assert_eq!(updates.len(), 1);
+    assert_eq!(updates[0].id, "bails-products:table:rows");
+    let rows = updates[0].html.matches("<tr id=").count();
+    assert!(rows > 0);
+    for action in [EDIT_ACTION, DELETE_ACTION] {
+        let written = format!("data-dt-action=\"{action}\"");
+        assert_eq!(updates[0].html.matches(&written).count(), rows, "{action}");
+    }
 }
 
 #[tokio::test]

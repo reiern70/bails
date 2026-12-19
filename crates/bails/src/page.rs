@@ -24,7 +24,7 @@ use crate::access::{Access, AccessContext};
 use crate::app::Exchange;
 use crate::app::routes::{Route, Routes};
 use crate::client_info::ClientInfo;
-use crate::form::{Field, FormHandler, FormPart, Submitter, ValidationError};
+use crate::form::{FeedbackPanel, Field, FormHandler, FormPart, Submitter, ValidationError};
 use crate::session::SessionCell;
 use crate::{
     Announcement, Answer, Binding, BoxFuture, Child, Component, Computed, Event, EventContext, Head, Language, Lens,
@@ -537,6 +537,10 @@ impl<S, D, C: Component<S>> Component<Loaded<S, D>> for InState<C> {
         self.0.head(&page.state, head)
     }
 
+    fn feedback_panel(&self) -> Option<&FeedbackPanel> {
+        self.0.feedback_panel()
+    }
+
     fn form_part(&self) -> Option<FormPart<'_, Loaded<S, D>>> {
         Some(match self.0.form_part()? {
             FormPart::Form(_) => FormPart::Form(self),
@@ -612,6 +616,10 @@ impl<S, D, C: Component<S>> Field<Loaded<S, D>> for InState<C> {
             Some(FormPart::Field(field)) => field.max_length(),
             _ => None,
         }
+    }
+
+    fn keeps_input(&self) -> bool {
+        !matches!(self.0.form_part(), Some(FormPart::Field(field)) if !field.keeps_input())
     }
 }
 
@@ -805,6 +813,11 @@ impl<S> Component<S> for Held<'_, S> {
     fn form_part(&self) -> Option<FormPart<'_, S>> {
         self.child.component().form_part()
     }
+
+    fn feedback_panel(&self) -> Option<&FeedbackPanel> {
+        self.child.component().feedback_panel()
+    }
+
     fn type_name(&self) -> &'static str {
         self.child.component().type_name()
     }
@@ -831,6 +844,8 @@ pub struct PageContext<'r> {
     field: Option<&'r crate::ComponentPath>,
     /// The markup of that field, for one that looks at the components inside it (#946).
     field_markup: Option<&'r Markup>,
+    /// The parts of the panels around that field, which it writes into (#948).
+    reading: Option<crate::form::Reading<'r>>,
     /// The files the request brought for Bails' file fields (#177), while a field's input is read.
     files: Option<&'r crate::form::UploadedFiles>,
     /// Where a page about to be shown sends the browser instead (#270, #296): from a fresh visit's `init`, and from
@@ -924,6 +939,7 @@ impl<'r> PageContext<'r> {
             locale,
             field: None,
             field_markup: None,
+            reading: None,
             files: None,
             going: None,
             routes: None,
@@ -1020,6 +1036,21 @@ impl<'r> PageContext<'r> {
             field_markup: Some(markup),
             ..self
         }
+    }
+
+    /// The same context, for a field that finds the panels around it in `reading` (#948).
+    pub(crate) fn with_reading<'p>(self, reading: crate::form::Reading<'p>) -> PageContext<'p>
+    where
+        'r: 'p,
+    {
+        PageContext {
+            reading: Some(reading),
+            ..self
+        }
+    }
+
+    pub(crate) fn reading(&self) -> Option<crate::form::Reading<'r>> {
+        self.reading
     }
 
     /// The markup of the field whose input is being read (#946).

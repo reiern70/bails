@@ -141,6 +141,7 @@ impl DataPage for Page {
             .rows_per_page(PER_PAGE)
             .permits(|write| crate::access::permits("sales.payment", write))
             .key_fields(["paid_at", "payment_id"])
+            .json_rows(|rows| rows)
             .filter(ColumnFilter::range("payment_id", "payment_id"))
             .filter(ColumnFilter::range("rental_id", "rental_id"))
             .filter(ColumnFilter::range("amount", "amount"))
@@ -153,6 +154,7 @@ impl DataPage for Page {
                         .hideable()
                         .movable(),
                     rental_id: Column::new(fields!(Payment: rental_id))
+                        .shown(|record: &Payment| crate::shown::Shown::shown(&record.rental_id))
                         .sortable("rental_id")
                         .hideable()
                         .movable(),
