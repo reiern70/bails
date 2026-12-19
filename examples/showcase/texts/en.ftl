@@ -19,7 +19,7 @@ look-bootstrap-color-antilia-size-antilia = Bootstrap + Antilia
 look-daisyui = daisyUI
 
 # What runs where.
-support-lead = Every component of antilia-widgets in Bails, each in every theme and look; those still coming link the issue that brings them. Components normally run with JavaScript, updating in place; the fallback column says whether plain links and forms with a full page reload still work when JavaScript is off or fails.
+support-lead = Every component of antilia-widgets in Bails, each in every theme and look. Components normally run with JavaScript, updating in place; the fallback column says whether plain links and forms with a full page reload still work when JavaScript is off or fails.
 support-component = Component
 support-category = Category
 support-without-javascript = Fallback without JavaScript
@@ -108,8 +108,6 @@ demo-code-editor = Code Editor
 demo-code-editor-description = Code in Java, JavaScript, TypeScript, JSON, Markdown or a grammar of your own, highlighted in the colors of the theme: the server keeps the text, the cursor, the selection and the size. Markdown shows beside its live preview.
 demo-rich-text-editor = Rich Text Editor
 demo-rich-text-editor-description = Text with headings, lists, links, tables, images and alignment, from a toolbar of the components' own, in the colors of the theme. The server cleans the HTML before it keeps it, with the cursor, the selection and the size; or the editor keeps Markdown.
-demo-ckeditor = CKEditor 5
-demo-ckeditor-description = CKEditor 5, a complete editor with its own toolbar, balloons and dialogs, in the colors of the theme, with the contract of the Rich Text Editor. The application brings CKEditor and its license; the server cleans the HTML before it keeps it.
 demo-wizard = Wizard
 demo-wizard-description = Steps known only as the user goes, branching on the answers: a dichotomous key of mosquitoes and an image card uploaded by Ajax, then described or given a text over it; buttons above or below, the trail of the steps visited around the title.
 demo-double-submit = Double submits

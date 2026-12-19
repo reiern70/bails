@@ -19,7 +19,7 @@ look-bootstrap-color-antilia-size-antilia = Bootstrap + Antilia
 look-daisyui = daisyUI
 
 # Was wo läuft.
-support-lead = Jede Komponente von antilia-widgets in Bails, jede in jedem Farbschema und Aussehen; die noch kommenden verlinken das Issue, das sie bringt. Komponenten laufen normalerweise mit JavaScript und aktualisieren sich an Ort und Stelle; die Fallback-Spalte sagt, ob einfache Links und Formulare mit vollständigem Neuladen der Seite noch funktionieren, wenn JavaScript aus ist oder fehlschlägt.
+support-lead = Jede Komponente von antilia-widgets in Bails, jede in jedem Farbschema und Aussehen. Komponenten laufen normalerweise mit JavaScript und aktualisieren sich an Ort und Stelle; die Fallback-Spalte sagt, ob einfache Links und Formulare mit vollständigem Neuladen der Seite noch funktionieren, wenn JavaScript aus ist oder fehlschlägt.
 support-component = Komponente
 support-category = Kategorie
 support-without-javascript = Fallback ohne JavaScript
@@ -108,8 +108,6 @@ demo-code-editor = Code-Editor
 demo-code-editor-description = Code in Java, JavaScript, TypeScript, JSON, Markdown oder einer eigenen Grammatik, in den Farben des Farbschemas hervorgehoben: Der Server hält Text, Cursor, Auswahl und Größe. Markdown erscheint neben seiner Live-Vorschau.
 demo-rich-text-editor = Rich-Text-Editor
 demo-rich-text-editor-description = Text mit Überschriften, Listen, Links, Tabellen, Bildern und Ausrichtung, aus einer eigenen Werkzeugleiste, in den Farben des Farbschemas. Der Server bereinigt das HTML, bevor er es behält, mit Cursor, Auswahl und Größe; oder der Editor behält Markdown.
-demo-ckeditor = CKEditor 5
-demo-ckeditor-description = CKEditor 5, ein vollständiger Editor mit eigener Werkzeugleiste, Sprechblasen und Dialogen, in den Farben des Farbschemas, mit dem Vertrag des Rich-Text-Editors. Die Anwendung bringt CKEditor und seine Lizenz; der Server bereinigt das HTML, bevor er es behält.
 demo-wizard = Wizard
 demo-wizard-description = Schritte, die sich erst unterwegs ergeben und von den Antworten abzweigen: ein Bestimmungsschlüssel für Stechmücken und eine per Ajax hochgeladene Bildkarte, dann beschrieben oder mit einem Text darüber; Schaltflächen oben oder unten, die Spur der besuchten Schritte um den Titel.
 demo-double-submit = Doppeltes Absenden

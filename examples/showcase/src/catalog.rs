@@ -115,16 +115,8 @@ const fn shown(id: &'static str, category: Category, path: &'static str, source:
     }
 }
 
-const fn coming(id: &'static str, category: Category, issue: u32) -> Demo {
-    Demo {
-        id,
-        category,
-        status: Status::Coming { issue },
-    }
-}
-
 /// Every demo, in order.
-pub const DEMOS: [Demo; 43] = [
+pub const DEMOS: [Demo; 42] = [
     scripted("address-book", Category::Examples, "/address-book", "address_book.rs"),
     shown("shop", Category::Examples, "/shop", "shop.rs"),
     shown("json-grid", Category::Data, "/dynamic-data-table", "json_grid.rs"),
@@ -167,7 +159,6 @@ pub const DEMOS: [Demo; 43] = [
         "/rich-text-editor",
         "rich_text_editor.rs",
     ),
-    coming("ckeditor", Category::Forms, 423),
     shown("wizard", Category::Forms, "/wizard", "wizard.rs"),
     shown("double-submit", Category::Forms, "/double-submit", "double_submit.rs"),
     scripted("scrollbar", Category::Layout, "/scrollbar", "scrollbar.rs"),
@@ -472,9 +463,6 @@ mod tests {
             dropdown.source_url().as_deref(),
             Some("https://github.com/reiern70/bails/blob/main/examples/showcase/src/dropdown.rs")
         );
-        assert_eq!(
-            Demo::of("ckeditor").unwrap().issue_url().as_deref(),
-            Some("https://github.com/reiern70/bails/issues/423")
-        );
+        assert_eq!(Demo::of("ckeditor"), None);
     }
 }
