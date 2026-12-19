@@ -363,15 +363,12 @@ async fn a_tab_chosen_is_kept_in_the_address_and_a_lazy_panel_loads_when_chosen(
     tab.click("[data-tab=\"lazy_case\"] > [role=\"tab\"]").await;
     tab.wait_for("location.search.includes('case=lazy_case')").await;
     tab.click("[data-tab=\"live\"] > [role=\"tab\"]").await;
-    tab.wait_for("byPath('cases:lazy_case:reports:live:clock')?.textContent.includes('UTC') === true")
+    tab.wait_for("byPath('cases:lazy_case:reports:live')?.textContent.includes('panel 1 created') === true")
         .await;
     tab.wait_for("location.search.includes('report=live')").await;
 
     tab.click("[data-tab=\"months_case\"] > [role=\"tab\"]").await;
-    tab.click(&by_path("cases:months_case:months:january:record")).await;
-    tab.wait_for("byPath('cases:months_case:year').textContent === 'The year: 190 sales.'")
-        .await;
-    tab.wait_for("byPath('cases:months_case:months:january:text').textContent.startsWith('January: 13 sales.')")
+    tab.wait_for("byPath('cases:months_case:months:january').textContent.startsWith('The figures of January.')")
         .await;
     assert!(browser.take_violations().is_empty());
 }
@@ -418,14 +415,21 @@ async fn the_server_adds_inserts_renames_and_closes_tabs_and_what_was_typed_stay
     tab.type_into(&by_path(&format!("{documents}:untitled-1:form:text")), "A new idea")
         .await;
     tab.click(&by_path(&format!("{documents}:untitled-1:form:save"))).await;
-    tab.wait_for("byPath('cases:documents_case:status').textContent.startsWith('The server saved untitled-1.txt')")
+    tab.wait_for("byPath('cases:documents_case:status').textContent === 'Saved untitled-1.txt.'")
         .await;
 
     let drafts = "cases:documents_case:drafts";
     let closing = "byPath('cases:documents_case:closing').textContent";
-    tab.click(&format!("{} > .antilia-tab-actions > button", head(drafts, "notes")))
-        .await;
-    tab.wait_for(&format!("{closing} === 'The server shared Notes.'")).await;
+    tab.click(&format!(
+        "{} > .antilia-tab-actions > button",
+        head(documents, "untitled-1")
+    ))
+    .await;
+    tab.wait_for(
+        "byPath('cases:documents_case:info').textContent.includes('untitled-1.txt: 1 lines, 10 characters; all saved.')",
+    )
+    .await;
+    tab.press("Escape").await;
     tab.click(&format!("{} > [role=\"tab\"]", head(drafts, "export"))).await;
     tab.click(&by_path(&format!("{drafts}:export:toggle"))).await;
     tab.wait_for(&format!(
@@ -444,7 +448,7 @@ async fn the_server_adds_inserts_renames_and_closes_tabs_and_what_was_typed_stay
     .await;
     tab.click(&format!("{} .antilia-tab-close", head(drafts, "export")))
         .await;
-    tab.wait_for(&format!("{closing} === 'The server closed Export.'"))
+    tab.wait_for(&format!("{closing} === 'The server forgot Export, closed.'"))
         .await;
     tab.wait_for(&format!(
         "document.querySelector({:?}) === null",
@@ -455,6 +459,13 @@ async fn the_server_adds_inserts_renames_and_closes_tabs_and_what_was_typed_stay
     tab.click(&format!("{} > [role=\"tab\"]", head(drafts, "letter"))).await;
     tab.wait_for(&shown(drafts, "letter", "Letter")).await;
 
+    // The notes typed in above are not saved yet: the page asks until they are.
+    assert!(tab.eval::<bool>(ASKS_BEFORE_LEAVING).await);
+    tab.click(&format!("{} > [role=\"tab\"]", head(documents, "notes")))
+        .await;
+    tab.click(&by_path(&format!("{documents}:notes:form:save"))).await;
+    tab.wait_for("byPath('cases:documents_case:status').textContent === 'Saved notes.txt.'")
+        .await;
     assert!(!tab.eval::<bool>(ASKS_BEFORE_LEAVING).await);
     tab.type_into(&by_path(&format!("{drafts}:letter:form:text")), " Bring the plans.")
         .await;
@@ -464,7 +475,7 @@ async fn the_server_adds_inserts_renames_and_closes_tabs_and_what_was_typed_stay
         .await;
     tab.wait_for(&opened("cases:documents_case:closing_dialog")).await;
     tab.click(&by_path("cases:documents_case:closing_dialog:discard")).await;
-    tab.wait_for(&format!("{closing} === 'The server closed Letter.'"))
+    tab.wait_for(&format!("{closing} === 'The server forgot Letter, closed.'"))
         .await;
     tab.wait_for(&format!(
         "document.querySelector({:?}) === null",
@@ -473,7 +484,6 @@ async fn the_server_adds_inserts_renames_and_closes_tabs_and_what_was_typed_stay
     .await;
     assert!(!tab.eval::<bool>(ASKS_BEFORE_LEAVING).await);
     tab.wait_for(&shown(drafts, "notes", "Notes")).await;
-    assert!(!tab.has(&format!("{} .antilia-tab-close", head(drafts, "notes"))).await);
 
     let settings = "cases:designs_case:settings";
     tab.click("[data-tab=\"designs_case\"] > [role=\"tab\"]").await;
@@ -498,27 +508,21 @@ async fn the_server_adds_inserts_renames_and_closes_tabs_and_what_was_typed_stay
     tab.click("[data-tab=\"lazy_case\"] > [role=\"tab\"]").await;
     tab.click(&format!("{} > [role=\"tab\"]", head(reports, "report")))
         .await;
-    tab.wait_for(&format!(
-        "byPath('{reports}:report:text')?.textContent.startsWith('The report') === true"
-    ))
-    .await;
-    let report: String = tab.eval(&format!("byPath('{reports}:report:text').textContent")).await;
+    let says =
+        |panel: &str, text: &str| format!("byPath('{reports}:{panel}')?.textContent.includes({text:?}) === true");
+    tab.wait_for(&says("report", "panel 1 created")).await;
     tab.click(&format!("{} > [role=\"tab\"]", head(reports, "live"))).await;
-    tab.wait_for(&format!(
-        "byPath('{reports}:live:clock')?.textContent.includes('UTC') === true"
-    ))
-    .await;
-    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    tab.wait_for(&says("live", "panel 2 created")).await;
     tab.click(&format!("{} > [role=\"tab\"]", head(reports, "report")))
         .await;
     tab.wait_for(&shown(reports, "report", "Report")).await;
-    tab.wait_for(&format!("byPath('{reports}:live:clock') === null")).await;
-    assert_eq!(
-        tab.eval::<String>(&format!("byPath('{reports}:report:text').textContent"))
-            .await,
-        report,
+    tab.wait_for(&format!("!({})", says("live", "panel 2 created"))).await;
+    assert!(
+        tab.eval::<bool>(&says("report", "panel 1 created")).await,
         "the report is kept"
     );
+    tab.click(&format!("{} > [role=\"tab\"]", head(reports, "live"))).await;
+    tab.wait_for(&says("live", "panel 3 created")).await;
     assert!(browser.take_violations().is_empty());
 }
 
@@ -700,7 +704,7 @@ async fn a_file_and_a_report_are_saved_and_told() {
     let (_server, browser, tab) = page("/downloads").await;
     let folder = browser.allow_downloads().await;
 
-    tab.click(&by_path("cases:ajax_case:blob")).await;
+    tab.click(&by_path("cases:ajax_case:locations:blob")).await;
     let file = saved(&folder, "countries.csv").await;
     assert!(file.starts_with(b"\"Code\",\"Name\"\r\n"));
     notified(&tab, "success", "countries.csv: Into the browser.").await;
@@ -2112,7 +2116,7 @@ async fn the_master_and_detail_show_their_rows_320_pixels_high_under_their_navig
     .await;
     tab.wait_for(&format!("{users}.classList.contains('antilia-resizable-columns')"))
         .await;
-    choose(&tab, "options:resize", "none").await;
+    choose(&tab, "options:resize", "not").await;
     tab.wait_for(&format!(
         "!document.getElementById('bails-tables').querySelector('.antilia-resizable-columns') && \
          {users}.querySelector('.ant-data-table-body').getBoundingClientRect().height === 320"
@@ -2228,11 +2232,11 @@ async fn the_tree_grid_shows_the_card_of_a_row_clicked_and_takes_its_options() {
     let (_server, browser, tab) = page("/tree-grid").await;
     tab.wait_for("byPath('details:none') !== null").await;
 
-    tab.click("#bails-taxa tr[data-key=theropods] a.antilia-tree-toggle")
+    tab.click("[id$=taxa] tr[data-key=theropods] a.antilia-tree-toggle")
         .await;
-    tab.wait_for("document.querySelector('#bails-taxa tr[data-key=tyrannosaurus]') !== null")
+    tab.wait_for("document.querySelector('[id$=taxa] tr[data-key=tyrannosaurus]') !== null")
         .await;
-    tab.click("#bails-taxa tr[data-key=tyrannosaurus] a.antilia-tree-content")
+    tab.click("[id$=taxa] tr[data-key=tyrannosaurus] a.antilia-tree-content")
         .await;
     tab.wait_for("byPath('details:species:name')?.textContent === 'Tyrannosaurus rex'")
         .await;
@@ -2244,29 +2248,27 @@ async fn the_tree_grid_shows_the_card_of_a_row_clicked_and_takes_its_options() {
 
     guide_ends_with_the_rows_shown(&tab).await;
     choose(&tab, "options:resize", "stretching").await;
-    tab.wait_for("document.querySelector('#bails-taxa table')?.dataset.dtResize === 'stretch'")
+    tab.wait_for("document.querySelector('[id$=taxa] table')?.dataset.dtResize === 'stretch'")
         .await;
-    choose(&tab, "options:icons", "Font Awesome").await;
-    tab.wait_for("document.querySelector('#bails-taxa .antilia-tree-icon svg.antilia-svg-icon') !== null")
+    choose(&tab, "options:icons", "Icon::svg").await;
+    tab.wait_for("document.querySelector('[id$=taxa] .antilia-tree-icon svg.antilia-svg-icon') !== null")
         .await;
     assert!(
-        tab.eval::<bool>("document.querySelector('#bails-taxa tr[data-key=tyrannosaurus]') !== null")
+        tab.eval::<bool>("document.querySelector('[id$=taxa] tr[data-key=tyrannosaurus]') !== null")
             .await,
         "the grid keeps its branches open"
     );
     guide_ends_with_the_rows_shown(&tab).await;
-    choose(&tab, "options:icons", "Font Awesome, font").await;
-    tab.wait_for("document.querySelector('#bails-taxa .antilia-tree-icon i.fa-solid') !== null")
+    choose(&tab, "options:icons", "Icon::font").await;
+    tab.wait_for("document.querySelector('[id$=taxa] .antilia-tree-icon i.fa-solid') !== null")
         .await;
     tab.wait_for(
         "[...document.fonts].some((face) => face.family.includes('Font Awesome') && face.status === 'loaded')",
     )
     .await;
     assert_eq!(
-        tab.eval::<String>(
-            "getComputedStyle(document.querySelector('#bails-taxa i.fa-folder'), '::before').fontFamily"
-        )
-        .await,
+        tab.eval::<String>("getComputedStyle(document.querySelector('[id$=taxa] i.fa-folder'), '::before').fontFamily")
+            .await,
         "\"Font Awesome 7 Free\""
     );
     guide_ends_with_the_rows_shown(&tab).await;
@@ -2278,7 +2280,7 @@ async fn the_tree_grid_shows_the_card_of_a_row_clicked_and_takes_its_options() {
 async fn guide_ends_with_the_rows_shown(tab: &Tab) {
     assert!(
         tab.eval::<bool>(
-            "(() => { const resizer = document.querySelector(\"#bails-taxa th[data-dt-column-id='name'] > \
+            "(() => { const resizer = document.querySelector(\"[id$=taxa] th[data-dt-column-id='name'] > \
              .antilia-col-resizer\"); const at = resizer.getBoundingClientRect(); \
              const pointer = (type) => new PointerEvent(type, { bubbles: true, pointerId: 1, button: 0, buttons: 1, \
              clientX: at.left, clientY: at.top }); resizer.dispatchEvent(pointer('pointerdown')); \
@@ -3001,9 +3003,9 @@ async fn the_code_editor_highlights_its_languages_and_the_pages_own_and_the_serv
 
     choose(&tab, "cases:editor_case:controls:language", "Log").await;
     tab.wait_for(&format!(
-        "byPath('cases:editor_case:editor_form:name')?.textContent === 'server.log' && \
+        "byPath('cases:editor_case:editor_form:name')?.textContent === 'shop.log' && \
          {}",
-        code_known("server.log, 10 lines; the cursor on line 1, column 1")
+        code_known("shop.log, 7 lines; the cursor on line 1, column 1")
     ))
     .await;
     let tokens = |kind: &str| {
@@ -3018,7 +3020,7 @@ async fn the_code_editor_highlights_its_languages_and_the_pages_own_and_the_serv
     assert!(
         tab.eval::<Vec<String>>(&tokens("number"))
             .await
-            .contains(&"2026-12-09 09:14:02.118".to_owned())
+            .contains(&"2026-10-14 08:12:03.114".to_owned())
     );
     assert!(
         tab.eval::<Vec<String>>(&tokens("typeName"))
@@ -3329,6 +3331,8 @@ async fn the_rich_text_editor_formats_the_article_and_the_server_keeps_cleans_an
         )
     ))
     .await;
+    tab.wait_for("document.title === '* Rich Text Editor · Bails Widgets (BW)'")
+        .await;
     tab.press_ctrl("s").await;
     tab.wait_for(&format!(
         "{} && {} && byPath('cases:article_case:saved:html')?.textContent === '<p>Hello <strong>sea</strong></p>' \
@@ -3337,6 +3341,8 @@ async fn the_rich_text_editor_formats_the_article_and_the_server_keeps_cleans_an
         article_known("all saved.")
     ))
     .await;
+    tab.wait_for("document.title === 'Rich Text Editor · Bails Widgets (BW)'")
+        .await;
     tab.run("document.activeElement.blur()").await;
     tab.wait_for(&article_heard(
         "The server heard you left the article, with its text changed: 1876 characters before, 33 now.",
@@ -3387,7 +3393,7 @@ async fn the_rich_text_editor_formats_the_article_and_the_server_keeps_cleans_an
     .await;
     tab.wait_for(&format!(
         "!{ARTICLE_TOOLS}.includes('bold') && {ARTICLE_TOOLS}.includes('italic') && \
-         byPath('cases:article_case:toolbar_rust:rust')?.textContent.includes('vec![Heading],\\n        vec![Italic,')"
+         byPath('cases:article_case:toolbar_rust:rust')?.textContent.includes('vec![Heading],\\n        vec![Italic],')"
     ))
     .await;
 
@@ -3439,8 +3445,8 @@ async fn the_rich_text_editor_formats_the_article_and_the_server_keeps_cleans_an
         .await;
     tab.click(&by_path("cases:cleaning_case:modes_form:send_unsafe")).await;
     tab.wait_for(
-        "byPath('cases:cleaning_case:modes_form:feedback')?.textContent.includes('The text holds what the editor \
-         does not take:')",
+        "[...document.querySelectorAll('.antilia-notification-body')].some((body) => body.textContent.includes('The \
+         text holds what the editor does not take:'))",
     )
     .await;
 
@@ -3455,35 +3461,42 @@ async fn the_rich_text_editor_formats_the_article_and_the_server_keeps_cleans_an
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn html_pasted_tells_what_it_lost_and_reports_no_violation_of_the_policy() {
+    const PASTED: &str = "byPath('cases:cleaning_case:modes_form:editor')";
     let (_server, browser, tab) = page("/rich-text-editor").await;
-    tab.wait_for(&article_shown("<h2>Field notes from the coast</h2>"))
+    tab.click("[data-tab=\"cleaning_case\"] > [role=\"tab\"]").await;
+    tab.wait_for(&format!("{PASTED}?.classList.contains('antilia-rich-text-editor')"))
         .await;
-    tab.click(&format!(
-        "{} .antilia-rich-text-content h2",
-        by_path("cases:article_case:editor_form:editor")
+    tab.click("#rich-text-paste .antilia-rich-text-content").await;
+    let paste = |html: &str| {
+        format!(
+            "((view) => {{ const data = new DataTransfer(); data.setData('text/html', {html:?}); \
+             data.setData('text/plain', 'Pasted'); \
+             view.dispatchEvent(new ClipboardEvent('paste', {{ clipboardData: data, bubbles: true, cancelable: true }})); }})\
+             ({PASTED}.querySelector('[contenteditable=\"true\"]'))"
+        )
+    };
+    tab.run(&paste(
+        "<p style=\"color:red\">Pasted <b onclick=\"alert(1)\" style=\"font-size:2em\">bold</b></p>\
+         <p><span onmouseover=\"alert(2)\">plain</span></p><iframe></iframe>",
     ))
     .await;
-    tab.press_ctrl("a").await;
-    tab.wait_for(&article_known("selected “Field notes from the coast"))
-        .await;
-    tab.run(&format!(
-        "((view) => {{ const data = new DataTransfer(); \
-         data.setData('text/html', '<p style=\"color:red\">Pasted <b onclick=\"alert(1)\" \
-         style=\"font-size:2em\">bold</b></p><p><span onmouseover=\"alert(2)\">plain</span></p>'); \
-         data.setData('text/plain', 'Pasted bold plain'); \
-         view.dispatchEvent(new ClipboardEvent('paste', {{ clipboardData: data, bubbles: true, cancelable: true }})); }})\
-         ({ARTICLE}.querySelector('[contenteditable=\"true\"]'))"
-    ))
-    .await;
-    tab.wait_for(&article_shown("Pasted <strong>bold</strong>")).await;
     tab.wait_for(&format!(
-        "{ARTICLE}.querySelector('.antilia-rich-text-content').textContent.includes('plain')"
+        "{PASTED}.querySelector('.antilia-rich-text-content').innerHTML.includes('Pasted <strong>bold</strong>') && \
+         {PASTED}.querySelector('.antilia-rich-text-content').textContent.includes('plain') && \
+         {PASTED}.querySelector('.antilia-rich-text-notice').textContent === 'Part of the paste was left out: scripts, \
+         embedded content.'"
     ))
     .await;
     tab.wait_for(
         "[...document.querySelectorAll('.antilia-notification-body')].some((body) => body.textContent === 'The \
-         paste lost what the editor does not keep: onclick, onmouseover, style.')",
+         editor left out of the paste: <iframe>, onclick, onmouseover, style.')",
     )
+    .await;
+    // the next change of the text takes the line away
+    tab.type_text("!").await;
+    tab.wait_for(&format!(
+        "{PASTED}.querySelector('.antilia-rich-text-notice').textContent === ''"
+    ))
     .await;
     let violations = browser.take_violations();
     assert!(violations.is_empty(), "{violations:?}");
@@ -3506,8 +3519,8 @@ async fn show_case(tab: &Tab, key: &str) {
 }
 
 /// The JavaScript expressions of the code editor page's notes in Markdown and their preview.
-const NOTES: &str = "byPath('cases:notes_case:notes_form:split:editor')";
-const NOTES_PREVIEW: &str = "byPath('cases:notes_case:notes_form:split:preview_pane:preview')";
+const NOTES: &str = "byPath('cases:notes_case:notes_form:split:panel:first')";
+const NOTES_PREVIEW: &str = "byPath('cases:notes_case:notes_form:split:panel:second')";
 
 /// The JavaScript expression of the code editor page's tab of file `key`.
 fn file_tab(key: &str) -> String {
@@ -3523,18 +3536,18 @@ async fn the_notes_preview_follows_the_files_mark_their_changes_and_the_settings
     let (_server, browser, tab) = page("/code-editor").await;
     show_case(&tab, "notes_case").await;
     tab.wait_for(&format!(
-        "{NOTES_PREVIEW}?.querySelector(':scope > h1')?.textContent === 'What changed' && \
+        "{NOTES_PREVIEW}?.querySelector(':scope > h1')?.textContent === 'Release notes' && \
          {NOTES_PREVIEW}.querySelectorAll('li.antilia-markdown-preview-task > p > input[type=checkbox][disabled]')\
          .length === 3 && \
          [...{NOTES_PREVIEW}.querySelectorAll('li.antilia-markdown-preview-task')]\
          .map((task) => `${{task.querySelector('input').checked}} ${{task.textContent}}`).join('|') === \
-         'true  Orders total themselves as they are typed|true  A printed live preview of the notes|\
-         false  Discounts per customer, next time' && \
-         {NOTES_PREVIEW}.querySelector('td.antilia-markdown-preview-right')?.textContent === 'as you type' && \
+         'true  A code editor, in any language|true  Markdown with a separate live preview|\
+         false  Coffee, still to do' && \
+         {NOTES_PREVIEW}.querySelector('td.antilia-markdown-preview-center')?.textContent === '✓' && \
          {NOTES_PREVIEW}.querySelector('pre code .tok-typeName')?.textContent === 'BigDecimal' && \
-         {NOTES_PREVIEW}.querySelector('blockquote')?.textContent.includes('<em>this</em>') && \
-         {NOTES_PREVIEW}.querySelector('blockquote em') === null && \
-         {NOTES_PREVIEW}.querySelector('a[href=\"/\"]')?.rel === 'noopener noreferrer' && \
+         {NOTES_PREVIEW}.querySelector('blockquote')?.textContent.includes('<b>this</b>') && \
+         {NOTES_PREVIEW}.querySelector('blockquote b') === null && \
+         {NOTES_PREVIEW}.querySelector('a[href=\"./\"]')?.rel === 'noopener noreferrer' && \
          {NOTES}?.classList.contains('antilia-code-editor')"
     ))
     .await;
@@ -3542,7 +3555,7 @@ async fn the_notes_preview_follows_the_files_mark_their_changes_and_the_settings
     // Typed at the end, the notes show in the preview, which stays where it is while not in step.
     tab.click(&format!(
         "{} .cm-line",
-        by_path("cases:notes_case:notes_form:split:editor")
+        by_path("cases:notes_case:notes_form:split:panel:first")
     ))
     .await;
     tab.press_ctrl("End").await;
@@ -3572,7 +3585,7 @@ async fn the_notes_preview_follows_the_files_mark_their_changes_and_the_settings
     .await;
     tab.press_ctrl("s").await;
     tab.wait_for(&format!(
-        "byPath('cases:notes_case:notes_status')?.textContent === 'Saved CHANGES.md.' && \
+        "byPath('cases:notes_case:notes_status')?.textContent === 'Saved NOTES.md.' && \
          {NOTES}.getAttribute('data-modified') === 'false'"
     ))
     .await;
@@ -3580,14 +3593,16 @@ async fn the_notes_preview_follows_the_files_mark_their_changes_and_the_settings
     // Hidden, the preview leaves the editor all the room; shown again, it is as it was.
     tab.click(&by_path("cases:notes_case:notes_form:toggle_preview")).await;
     tab.wait_for(&format!(
-        "byPath('cases:notes_case:notes_form:split:preview_pane').hidden && \
+        "{NOTES_PREVIEW}.parentElement.offsetWidth === 0 && \
+         getComputedStyle({NOTES_PREVIEW}).visibility === 'hidden' && \
          {NOTES}.getBoundingClientRect().width > \
          byPath('cases:notes_case:notes_form:split').clientWidth * 0.9"
     ))
     .await;
     tab.click(&by_path("cases:notes_case:notes_form:toggle_preview")).await;
     tab.wait_for(&format!(
-        "!byPath('cases:notes_case:notes_form:split:preview_pane').hidden && \
+        "{NOTES_PREVIEW}.parentElement.offsetWidth > 100 && \
+         getComputedStyle({NOTES_PREVIEW}).visibility === 'visible' && \
          [...{NOTES_PREVIEW}.querySelectorAll('h2')].at(-1)?.textContent === 'Added!'"
     ))
     .await;
@@ -3875,8 +3890,11 @@ async fn the_rich_text_editor_writes_the_notes_in_markdown_which_the_server_keep
     tab.type_text("Hello ").await;
     tab.press_ctrl("b").await;
     tab.type_text("sea").await;
-    tab.wait_for("byPath('cases:notes_case:kept:markdown')?.textContent === 'Hello **sea**'")
-        .await;
+    tab.wait_for(
+        "byPath('cases:notes_case:kept:markdown')?.textContent === 'Hello **sea**' && \
+         byPath('cases:notes_case:notes_form:count').textContent === 'Characters: 9'",
+    )
+    .await;
     tab.press_ctrl("s").await;
     tab.wait_for("byPath('cases:notes_case:notes_form:status')?.textContent === 'Saved the notes.'")
         .await;
@@ -4015,10 +4033,10 @@ async fn the_json_list_loads_cards_as_it_scrolls_moves_between_them_and_repaints
         "70% of the window high, scrolling"
     );
 
-    // Scrolled to its end, the list brings the next 24 cards, beside those it shows.
+    // Scrolled to its end, the list brings the next 24 cards, beside those it shows, whose progress the server pushes.
     tab.run(&format!(
-        "window.first = {CARDS}[0]; window.first.dataset.kept = 'yes'; window.added = []; \
-         window.Bails.onNodeAdded((element) => \
+        "window.first = {CARDS}[0]; window.added = []; \
+         window.Bails.onNodeAdded((element) => element.matches('article[data-key]') || \
          window.added.push(element.id + ' ' + element.querySelectorAll('article[data-key]').length))"
     ))
     .await;
@@ -4031,7 +4049,7 @@ async fn the_json_list_loads_cards_as_it_scrolls_moves_between_them_and_repaints
 
     assert!(
         tab.eval::<bool>(&format!(
-            "{CARDS}[0] === window.first && window.first.dataset.kept === 'yes' \
+            "{CARDS}[0] === window.first \
              && {CARDS}.every((card, at) => card.getAttribute('aria-posinset') === String(at + 1) \
              && card.parentElement === byPath('users')) \
              && document.getElementById('bails-users:entries') === null \
@@ -4040,8 +4058,10 @@ async fn the_json_list_loads_cards_as_it_scrolls_moves_between_them_and_repaints
         .await,
         "the cards are added in their place"
     );
+    // The progress pushed meanwhile repaints cards one by one, each an element that holds no card.
     assert_eq!(
-        tab.eval::<Vec<String>>("window.added").await,
+        tab.eval::<Vec<String>>("window.added.filter((added) => !added.endsWith(' 0'))")
+            .await,
         ["bails-users:entries 24"],
         "the new cards alone"
     );
@@ -4196,8 +4216,8 @@ async fn the_json_list_is_pictured_light_and_dark() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_breadcrumbs_show_their_hidden_crumbs_go_back_by_ajax_and_lead_to_the_site_pages() {
-    let (_server, _browser, tab) = page("/breadcrumbs").await;
-    let trail = "byPath('folder_view:folder_trail')";
+    let (_server, _browser, tab) = page("/breadcrumbs?case=folders_case").await;
+    let trail = "byPath('cases:folders_case:folder_view:folder_trail')";
     let shown = format!(
         "Array.from({trail}.querySelectorAll('.antilia-breadcrumb-item')).filter((item) => !item.hidden && \
          item.getClientRects().length > 0).map((item) => item.textContent.trim())"
@@ -4217,15 +4237,19 @@ async fn the_breadcrumbs_show_their_hidden_crumbs_go_back_by_ajax_and_lead_to_th
         ["My drive", "Documents", "Projects", "widgets", "src"]
     );
 
-    tab.click(&by_path("folder_view:folder_trail:1")).await;
-    tab.wait_for("byPath('folder_view:folder_heading').textContent === 'Documents'")
+    tab.click(&by_path("cases:folders_case:folder_view:folder_trail:1"))
         .await;
-    tab.click(&by_path("folder_view:subfolders:invoices:open")).await;
-    tab.wait_for("byPath('folder_view:folder_heading').textContent === 'Invoices'")
+    tab.wait_for("byPath('cases:folders_case:folder_view:folder_heading').textContent === 'Documents'")
+        .await;
+    tab.click(&by_path("cases:folders_case:folder_view:subfolders:invoices:open"))
+        .await;
+    tab.wait_for("byPath('cases:folders_case:folder_view:folder_heading').textContent === 'Invoices'")
         .await;
 
-    tab.click(&by_path("settings:separators:arrow:choose")).await;
-    tab.wait_for("byPath('settings:settings_trail').classList.contains('antilia-breadcrumb-arrow')")
+    tab.click("[bails\\:path='cases'] .antilia-tab[data-tab='settings_case'] > [role=tab]")
+        .await;
+    choose_in(&tab, "bails-cases:settings_case:form:separator", "Arrow →").await;
+    tab.wait_for("byPath('cases:settings_case:preview:settings_trail').classList.contains('antilia-breadcrumb-arrow')")
         .await;
     assert!(
         tab.eval::<String>(
@@ -4236,13 +4260,18 @@ async fn the_breadcrumbs_show_their_hidden_crumbs_go_back_by_ajax_and_lead_to_th
         .starts_with("\"→\"")
     );
 
+    tab.click("[bails\\:path='cases'] .antilia-tab[data-tab='site_case'] > [role=tab]")
+        .await;
     tab.click(".breadcrumbs-demo__places a[href='/breadcrumbs?path=products']")
         .await;
-    tab.wait_for("location.search === '?path=products' && byPath('site_heading')?.textContent === 'Products'")
-        .await;
+    tab.wait_for(
+        "location.search === '?path=products' && byPath('cases:site_case:site_heading')?.textContent === 'Products'",
+    )
+    .await;
     started(&tab).await;
-    tab.click("[bails\\:path='site_trail'] a[href='/breadcrumbs']").await;
-    tab.wait_for("location.search === '' && byPath('site_heading')?.textContent === 'Home'")
+    tab.click("[bails\\:path='cases:site_case:site_trail'] a[href='/breadcrumbs']")
+        .await;
+    tab.wait_for("location.search === '' && byPath('cases:site_case:site_heading')?.textContent === 'Home'")
         .await;
 }
 
@@ -4366,14 +4395,18 @@ async fn the_split_panels_are_dragged_keyed_collapsed_reset_stacked_and_kept_by_
     .await;
 }
 
-/// Holds the page's calls of `event` until `window.release()`, counting them in `window.held`.
+/// The JavaScript expression of whether the server heard the article's outline, which the editor tells as it starts.
+const OUTLINE_HEARD: &str = "byPath('cases:article_case:outline')?.textContent.includes('Field notes from the coast')";
+
+/// Holds the page's calls of `event` until `window.release()`, counting them in `window.held`; those that tell the
+/// article's outline, which each new editor does, go at once.
 fn holding(event: &str) -> String {
     format!(
         "window.held = 0; window.waiting = []; window.release = () => window.waiting.splice(0).forEach((go) => go()); \
          const fetching = window.fetch; window.fetch = (url, init) => {{ \
          const body = init?.body instanceof URLSearchParams ? init.body.toString() \
          : init?.body instanceof FormData ? [...init.body.values()].join('&') : String(init?.body ?? ''); \
-         if (!(String(url) + body).includes({event:?})) return fetching(url, init); \
+         if (/(^|[=&])outline(&|$)/.test(body) || !(String(url) + body).includes({event:?})) return fetching(url, init); \
          window.held++; window.heldAt = performance.now(); return new Promise((go) => window.waiting.push(go)).then(() => fetching(url, init)); }}"
     )
 }
@@ -4384,6 +4417,7 @@ async fn a_control_of_the_article_changed_while_the_editor_s_change_is_on_its_wa
     let (_server, browser, tab) = page("/rich-text-editor").await;
     tab.wait_for(&article_shown("<h2>Field notes from the coast</h2>"))
         .await;
+    tab.wait_for(OUTLINE_HEARD).await;
     let editor = by_path("cases:article_case:editor_form:editor");
     tab.run(&holding("rich-text-change")).await;
 
@@ -4414,6 +4448,7 @@ async fn the_click_the_veil_catches_between_the_press_and_the_release_goes_to_th
     let (_server, browser, tab) = page("/rich-text-editor").await;
     tab.wait_for(&article_shown("<h2>Field notes from the coast</h2>"))
         .await;
+    tab.wait_for(OUTLINE_HEARD).await;
     let upload_dialog = by_path("cases:article_case:controls:upload_dialog");
     tab.run(&holding("")).await;
 

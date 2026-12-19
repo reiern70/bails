@@ -278,7 +278,11 @@ where
             })
             .collect();
         cx.append_attribute("class", &look.classes(&[Part::BREADCRUMB, self.separator.part()]), " ");
-        if element.attribute("aria-label").is_none() && element.attribute("aria-labelledby").is_none() {
+        // A name the template gives as a text is among the element's messages, not its attributes (#1062).
+        let named = ["aria-label", "aria-labelledby"].iter().any(|name| {
+            element.attribute(name).is_some() || element.messages().iter().any(|message| message.name() == *name)
+        });
+        if !named {
             let label = cx.text(LABEL_TEXT)?;
             cx.set_attribute("aria-label", &label);
         }

@@ -3,7 +3,7 @@
 use antilia_widgets::font_awesome::{UPLOAD, XMARK};
 use antilia_widgets::upload::{
     ChosenFile, Design, FilePicker, FileType, ReceivedFile, UploadProgressBar, UploadToResourceField, cancel_upload,
-    start_upload,
+    fail_upload, start_upload,
 };
 use antilia_widgets::{
     Button as WidgetButton, ButtonOptions, ButtonSize, ButtonVariant, Notification, NotifyExt, Tabs, ThrottlePanel,
@@ -232,7 +232,8 @@ impl Page for UploadPage {
                                 "change",
                                 |state: &mut UploadDemo, cx| {
                                     state.selection = None;
-                                    cx.add("cases:form_case:form");
+                                    cx.add("cases:form_case:form:files");
+                                    cx.add("cases:form_case:form:selection");
                                 },
                             ),
                             progress: UploadProgressBar::new(),
@@ -245,16 +246,13 @@ impl Page for UploadPage {
                             ajax_submit: Button::new(|state: &mut UploadDemo, cx| {
                                 let files = form_files(state);
                                 state.take(files, cx, Way::AjaxForm);
-                                state.description.clear();
                                 state.selection = None;
-                                cx.add("cases:form_case:form");
+                                cx.add("cases:form_case:form:files");
+                                cx.add("cases:form_case:form:selection");
                                 cx.add("received");
                             }),
                         })
-                        .on_error(|_: &mut UploadDemo, cx| {
-                            cx.add("cases:form_case:form");
-                            cx.add("notifications");
-                        }),
+                        .on_error(|_: &mut UploadDemo, cx| refused(cx, "cases:form_case:form:progress")),
                     }),
                     resource_case: Container::new(upload_view::cases::ResourceCase {
                         resource_files: field(state.several_resource, Way::Resource).on_failure(
@@ -317,7 +315,9 @@ impl Page for UploadPage {
                             .at_once(),
                         drop_progress: UploadProgressBar::of(DROP_FIELD),
                         several_images: CheckBox::new(bails::lens!(UploadDemo => several_images))
-                            .on_update("change", |_: &mut UploadDemo, cx| cx.add("cases:drop_case:drop_form")),
+                            .on_update("change", |_: &mut UploadDemo, cx| {
+                                cx.add("cases:drop_case:drop_form:images")
+                            }),
                         drop_form: Form::new(upload_view::cases::drop_case::DropForm {
                             images,
                             drop_form_progress: UploadProgressBar::new(),
@@ -325,13 +325,12 @@ impl Page for UploadPage {
                                 let images: Vec<UploadedFile> =
                                     state.images.drain(..).chain(state.image.take()).collect();
                                 state.take(images, cx, Way::DroppedInForm);
-                                cx.add("cases:drop_case:drop_form");
+                                cx.add("cases:drop_case:drop_form:images");
                                 cx.add("received");
                             }),
                         })
                         .on_error(|_: &mut UploadDemo, cx| {
-                            cx.add("cases:drop_case:drop_form");
-                            cx.add("notifications");
+                            refused(cx, "cases:drop_case:drop_form:drop_form_progress");
                         }),
                     }),
                 }),
@@ -366,6 +365,18 @@ impl Page for UploadPage {
 /// The files of the form case, one or several.
 fn form_files(state: &mut UploadDemo) -> Vec<UploadedFile> {
     state.files.drain(..).chain(state.file.take()).collect()
+}
+
+/// Shows in the bar at `bar` why the server refused the files of its form.
+fn refused(cx: &mut EventContext<'_>, bar: &str) {
+    let why = cx
+        .messages()
+        .iter()
+        .find(|message| message.level() == Level::Error)
+        .map(|message| message.text().to_owned())
+        .unwrap_or_else(|| text("upload-refused"));
+    fail_upload(cx, bar, &why);
+    cx.add("notifications");
 }
 
 /// Tells what the browser said of the files chosen, before sending any.

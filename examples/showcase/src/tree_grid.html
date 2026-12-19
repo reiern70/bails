@@ -10,15 +10,30 @@
 <div class="tree-demo tree-demo--single">
 <div class="tree-demo__stack">
 <form bails:id="options" class="tree-demo__options">
-<label><bails:message key="resize">Resizable columns</bails:message> <select bails:id="resize"></select></label>
-<label><bails:message key="icons">Icons</bails:message> <select bails:id="icons"></select></label>
+<label bails:for="resize"><bails:message key="resize">Resizable columns</bails:message></label>
+<select bails:id="resize"></select>
+<label bails:for="icons"><bails:message key="icons">Icons</bails:message></label>
+<select bails:id="icons"></select>
 </form>
+<div bails:id="cases">
+<section bails:id="server_case">
 <div bails:id="taxa" class="tree-demo__box tree-demo__box--table">
 <td bails:id="name">{{name}}</td>
 <td bails:id="scientific" class="tree-demo-scientific">{{scientific}}</td>
 <td bails:id="rank">{{rank}}</td>
 <td bails:id="period">{{period}}</td>
 <td bails:id="lived">{{lived}}</td>
+</div>
+</section>
+<section bails:id="json_case">
+<div bails:id="json" class="tree-demo__box tree-demo__box--table">
+<td bails:id="name">{{name}}</td>
+<td bails:id="scientific" class="tree-demo-scientific">{{scientific}}</td>
+<td bails:id="rank">{{rank}}</td>
+<td bails:id="period">{{period}}</td>
+<td bails:id="lived">{{lived}}</td>
+</div>
+</section>
 </div>
 </div>
 <aside class="tree-demo__details">
@@ -47,7 +62,7 @@
 <dt><bails:message key="lived">Lived</bails:message></dt><dd bails:id="lived"></dd>
 </dl>
 </article>
-<p bails:id="none" class="tree-demo-taxon__none"><bails:message key="none-selected">Select a group or a species in the tree to see its card here.</bails:message></p>
+<p bails:id="none" class="tree-demo-taxon__none"><bails:message key="none-selected">Select a group or a species in a tree to see its card here.</bails:message></p>
 </section>
 </aside>
 </div>

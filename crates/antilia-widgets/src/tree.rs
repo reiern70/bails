@@ -398,28 +398,6 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeState>> Tree<S, P, L> {
         Ok(())
     }
 
-    /// The templates a JSON tree's module builds items from: the node's, unfilled, and the icons.
-    fn write_templates(&self, template: &str, icons: &TreeIcons, out: &mut HtmlWriter) {
-        out.markup("<template");
-        out.attribute("class", TEMPLATE_CLASS);
-        out.markup(" data-antilia-tree-part=\"node\">");
-        out.trusted(&TrustedHtml::trust(template.to_owned()));
-        out.markup("</template>");
-        for (part, icon) in [
-            ("toggle", &icons.toggle),
-            ("folder", &icons.folder),
-            ("folder-open", &icons.folder_open),
-            ("leaf", &icons.leaf),
-        ] {
-            out.markup("<template");
-            out.attribute("class", TEMPLATE_CLASS);
-            out.attribute("data-antilia-tree-part", part);
-            out.markup(">");
-            icon.write(out);
-            out.markup("</template>");
-        }
-    }
-
     fn handle(&self, event: &Event, state: &mut S, cx: &mut EventContext<'_>) -> Result<()> {
         let (name, key) = requested(event, cx)?;
         let shown = self.find(&key, state)?;
@@ -484,66 +462,86 @@ impl<S, P: TreeProvider<S>, L: Lens<S, Target = TreeState>> Tree<S, P, L> {
         }
         Ok(())
     }
+}
 
-    /// The children of the branch whose lineage, root first, `params` give in [`KEY_FIELD`], as JSON: each node's
-    /// key, whether it is a leaf, its fields and, for a branch open, its own children.
-    fn children(&self, params: &Params, state: &S) -> Result<Answer> {
-        let refused = || Error::new(ErrorKind::BadRequest, "the tree has no such branch");
-        let lineage: Vec<&str> = params.get_all(KEY_FIELD).take(MOST_LEVEL).collect();
-        if lineage.is_empty() || lineage.len() >= MOST_LEVEL || lineage.iter().any(|key| key.len() > MOST_KEY) {
-            return Err(refused());
-        }
-        let tree = self.tree(state)?;
-        let mut nodes = self.provider.roots(state)?;
-        let mut branch = None;
-        for (at, key) in lineage.iter().enumerate() {
-            let node = nodes
-                .into_iter()
-                .find(|node| self.provider.key(node) == *key)
-                .filter(|node| self.provider.has_children(state, node))
-                .ok_or_else(refused)?;
-            nodes = self.provider.children(state, &node)?;
-            if at + 1 == lineage.len() {
-                branch = Some(node);
-            }
-        }
-        branch.ok_or_else(refused)?;
-        let mut count = 0;
-        let mut seen = HashSet::new();
-        let nodes = self.to_json(state, tree, nodes, lineage.len() + 1, &mut count, &mut seen)?;
-        Answer::json(&json!({ "nodes": nodes }))
+/// The children of the branch whose lineage, root first, `params` give in [`KEY_FIELD`], as JSON: each node's key,
+/// whether it is a leaf, its fields and, for a branch `open`, its own children.
+pub(crate) fn branch_children<S, P: TreeProvider<S>>(
+    provider: &P,
+    open: &BTreeSet<String>,
+    params: &Params,
+    state: &S,
+) -> Result<Answer> {
+    let refused = || Error::new(ErrorKind::BadRequest, "the tree has no such branch");
+    let lineage: Vec<&str> = params.get_all(KEY_FIELD).take(MOST_LEVEL).collect();
+    if lineage.is_empty() || lineage.len() >= MOST_LEVEL || lineage.iter().any(|key| key.len() > MOST_KEY) {
+        return Err(refused());
     }
+    let mut nodes = provider.roots(state)?;
+    for key in &lineage {
+        let node = nodes
+            .into_iter()
+            .find(|node| provider.key(node) == *key)
+            .filter(|node| provider.has_children(state, node))
+            .ok_or_else(refused)?;
+        nodes = provider.children(state, &node)?;
+    }
+    let (mut count, mut seen) = (0, HashSet::new());
+    let nodes = nodes_json(provider, open, state, nodes, lineage.len() + 1, &mut count, &mut seen)?;
+    Answer::json(&json!({ "nodes": nodes }))
+}
 
-    fn to_json(
-        &self,
-        state: &S,
-        tree: &TreeState,
-        nodes: Vec<P::Node>,
-        level: usize,
-        count: &mut usize,
-        seen: &mut HashSet<String>,
-    ) -> Result<Vec<Value>> {
-        let mut out = Vec::new();
-        for node in nodes {
-            if *count >= MOST_NODES {
-                break;
-            }
-            let key = self.provider.key(&node);
-            if key.is_empty() || key.len() > MOST_KEY || !seen.insert(key.clone()) {
-                continue;
-            }
-            *count += 1;
-            let leaf = !self.provider.has_children(state, &node);
-            let data = serde_json::to_value(&node)
-                .map_err(|error| Error::new(ErrorKind::Internal, format!("a node of the tree: {error}")))?;
-            let mut entry = json!({ "key": key, "leaf": leaf, "data": data });
-            if !leaf && level < MOST_LEVEL && tree.expanded.contains(&key) {
-                let children = self.provider.children(state, &node)?;
-                entry["children"] = Value::Array(self.to_json(state, tree, children, level + 1, count, seen)?);
-            }
-            out.push(entry);
+fn nodes_json<S, P: TreeProvider<S>>(
+    provider: &P,
+    open: &BTreeSet<String>,
+    state: &S,
+    nodes: Vec<P::Node>,
+    level: usize,
+    count: &mut usize,
+    seen: &mut HashSet<String>,
+) -> Result<Vec<Value>> {
+    let mut out = Vec::new();
+    for node in nodes {
+        if *count >= MOST_NODES {
+            break;
         }
-        Ok(out)
+        let key = provider.key(&node);
+        if key.is_empty() || key.len() > MOST_KEY || !seen.insert(key.clone()) {
+            continue;
+        }
+        *count += 1;
+        let leaf = !provider.has_children(state, &node);
+        let data = serde_json::to_value(&node)
+            .map_err(|error| Error::new(ErrorKind::Internal, format!("a node of the tree: {error}")))?;
+        let mut entry = json!({ "key": key, "leaf": leaf, "data": data });
+        if !leaf && level < MOST_LEVEL && open.contains(&key) {
+            let children = provider.children(state, &node)?;
+            entry["children"] = Value::Array(nodes_json(provider, open, state, children, level + 1, count, seen)?);
+        }
+        out.push(entry);
+    }
+    Ok(out)
+}
+
+/// Writes the template `part` a module builds the nodes of a tree or a tree grid made from JSON from.
+pub(crate) fn write_part(out: &mut HtmlWriter, part: &str, write: impl FnOnce(&mut HtmlWriter)) {
+    out.markup("<template");
+    out.attribute("class", TEMPLATE_CLASS);
+    out.attribute("data-antilia-tree-part", part);
+    out.markup(">");
+    write(out);
+    out.markup("</template>");
+}
+
+/// Writes the templates of the icons of a tree or a tree grid made from JSON.
+pub(crate) fn write_icon_parts(out: &mut HtmlWriter, icons: &TreeIcons) {
+    for (part, icon) in [
+        ("toggle", &icons.toggle),
+        ("folder", &icons.folder),
+        ("folder-open", &icons.folder_open),
+        ("leaf", &icons.leaf),
+    ] {
+        write_part(out, part, |out| icon.write(out));
     }
 }
 
@@ -706,7 +704,8 @@ where
         out.text(&empty);
         out.markup("</p>");
         if self.json {
-            self.write_templates(&template, &icons, out);
+            write_part(out, "node", |out| out.trusted(&TrustedHtml::trust(template)));
+            write_icon_parts(out, &icons);
         }
         cx.close_tag(markup);
         Ok(())
@@ -733,7 +732,8 @@ where
         _cx: &'a ResourceContext<'_>,
     ) -> BoxFuture<'a, Result<Answer>> {
         let answer = if self.json && name == CHILDREN_RESOURCE {
-            self.children(params, state)
+            self.tree(state)
+                .and_then(|tree| branch_children(&self.provider, &tree.expanded, params, state))
         } else {
             Err(Error::new(
                 ErrorKind::NotFound,
