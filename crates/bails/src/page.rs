@@ -1100,7 +1100,7 @@ impl<'r> PageContext<'r> {
     }
 
     /// The value of type `T` the nearest component around the field whose input is being read gives, or the field
-    /// itself, in [`Component::provide`](crate::Component::provide), in [`Field::update`] and
+    /// itself, in [`Component::provide`], in [`Field::update`] and
     /// [`Validator::validate_in`](crate::form::Validator::validate_in) (#347): as the submit came, before any field
     /// took its input. `None` when none does, and elsewhere. See the [`given`](crate::given#in-fields) module.
     pub fn given<T: std::any::Any>(&self) -> Option<&'r T> {
