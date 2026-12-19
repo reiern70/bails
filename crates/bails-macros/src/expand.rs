@@ -835,6 +835,26 @@ fn path_attribute(attribute: &template::PathAttribute) -> TokenStream {
     quote!(::bails::markup::PathAttribute::new(#name, #path))
 }
 
+/// The `PageAttribute` of a `bails:page` (#159).
+fn page_attribute(attribute: &template::PageAttribute) -> TokenStream {
+    let template::PageAttribute {
+        page,
+        query,
+        class,
+        current_class,
+        current_disabled,
+        label,
+        line,
+        column,
+    } = attribute;
+    let class = match class {
+        Some(class) => quote!(::core::option::Option::Some(#class)),
+        None => quote!(::core::option::Option::None),
+    };
+    let location = format!("{label}:{line}:{column}");
+    quote!(::bails::markup::PageAttribute::new(#page, #query, #class, #current_class, #current_disabled, #location))
+}
+
 /// The `LabelFor` of a `bails:for` (#316).
 fn label_for(label: &template::LabelFor) -> TokenStream {
     let target = &label.target;
@@ -925,6 +945,16 @@ impl Statics {
             Piece::PathAttribute(attribute) => {
                 let attribute = path_attribute(attribute);
                 Some(quote!(::bails::markup::Node::PathAttribute(#attribute)))
+            }
+            Piece::PageAttribute(attribute) => {
+                let attribute = page_attribute(attribute);
+                // Registered, so the application checks the name when it is built.
+                self.items.push(quote! {
+                    ::bails::markup::__private::inventory::submit! {
+                        ::bails::markup::__private::TemplatePageLink::new(#attribute)
+                    }
+                });
+                Some(quote!(::bails::markup::Node::PageAttribute(#attribute)))
             }
             Piece::LabelFor(label) => {
                 let label = label_for(label);

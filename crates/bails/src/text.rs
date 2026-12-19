@@ -1703,7 +1703,12 @@ fn body_messages(body: &'static [Node], ids: &mut Vec<&'static str>, found: &mut
                 attributes(enclosure.element(), ids, found);
                 body_messages(enclosure.body(), ids, found);
             }
-            Node::Text(_) | Node::PathAttribute(_) | Node::LabelFor(_) | Node::Nonce | Node::Body => {}
+            Node::Text(_)
+            | Node::PathAttribute(_)
+            | Node::PageAttribute(_)
+            | Node::LabelFor(_)
+            | Node::Nonce
+            | Node::Body => {}
         }
     }
 }

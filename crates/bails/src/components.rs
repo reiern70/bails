@@ -1,4 +1,4 @@
-//! The built-in components (#3): [`Label`], [`TrustedLabel`], [`Container`], [`Link`], [`ListView`] and
+//! The built-in components (#3): [`Label`], [`TrustedLabel`], [`Container`], [`Link`], [`PageLink`], [`ListView`] and
 //! [`RepeatingView`] (#31), and [`ComponentExt`], which adds visibility, enabling, placeholders, attribute behaviors and
 //! Ajax behaviors (#10) to any component.
 //!
@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use std::fmt::Display;
 use std::future::ready;
 
-use bails_template::template::{CAPTION_TYPES, caption_types, takes_no_text, where_texts_go};
+use bails_template::template::{CAPTION_TYPES, DEFAULT_CURRENT_CLASS, caption_types, takes_no_text, where_texts_go};
 
 use crate::access::{Need, Needed, Shown};
 use crate::ajax::{
@@ -29,9 +29,9 @@ use crate::load::{Loader, Loads};
 use crate::path::key_search;
 use crate::push::{DATA_FIELD, PUSH_ATTRIBUTE, PUSH_EVENT, TOPIC_FIELD, Topic};
 use crate::{
-    Announcement, Answer, Args, BoxFuture, Child, Children, Component, ComponentPath, Constant, DownloadFailure, Error,
-    ErrorKind, Event, EventContext, Head, Markup, Model, Params, RenderContext, ResourceContext, Result, Text,
-    TrustedHtml, WithChildren,
+    Announcement, Answer, Args, BoxFuture, Child, Children, Component, ComponentPath, Constant, DataPage,
+    DownloadFailure, Error, ErrorKind, Event, EventContext, Head, Markup, Model, Params, RenderContext,
+    ResourceContext, Result, Text, TrustedHtml, WithChildren,
 };
 
 pub(crate) fn needs_body(markup: &Markup, what: &str) -> Result<()> {
@@ -396,6 +396,153 @@ where
             Err(no_such_event(event))
         };
         Box::pin(ready(result))
+    }
+}
+
+/// Links to a page by its type and parameters (#159), as Wicket's `BookmarkablePageLink`.
+///
+/// ```
+/// use bails::PageLink;
+/// # #[derive(serde::Serialize, serde::Deserialize)]
+/// # struct OrderId { id: u32 }
+/// # struct OrderPage;
+/// # impl bails::Page for OrderPage {
+/// #     type Params = OrderId;
+/// #     type State = ();
+/// #     async fn init(_: OrderId, _: &bails::PageContext<'_>) -> bails::Result<()> { Ok(()) }
+/// #     fn build(_: &()) -> Box<dyn bails::Component<()>> { unimplemented!() }
+/// # }
+/// struct Order {
+///     id: u32,
+/// }
+///
+/// let link = PageLink::to::<OrderPage>(|order: &Order| OrderId { id: order.id });
+/// # let _: PageLink<Order> = link;
+/// ```
+///
+/// It writes the page's URL into the `href` of its `<a>`: a plain `GET`, which works without the client, opens in a new
+/// tab and can be bookmarked. The link to the page shown ([`RenderContext::shows`]) gets `aria-current="page"` and the
+/// class `current`. Disabled, it has no `href`, and gets `aria-disabled="true"`. A page that is not mounted, or whose
+/// path its parameters do not fit, is an error that names the link's path when it renders.
+///
+/// A template links to a page without a component with `<a bails:page="orders">`: see
+/// [`AppBuilder::mount_named`](crate::AppBuilder::mount_named).
+pub struct PageLink<S, C = ()> {
+    target: Box<dyn LinkTarget<S>>,
+    children: C,
+    current_class: Cow<'static, str>,
+    any_params: bool,
+    disabled_when_current: bool,
+}
+
+/// The URL of a link's page for the state, and whether the page shown is that one; with any parameters when the flag
+/// says so.
+trait LinkTarget<S>: Fn(&S, bool, &RenderContext<'_>) -> Result<(String, bool)> + Send + Sync {}
+
+impl<S, F> LinkTarget<S> for F where F: Fn(&S, bool, &RenderContext<'_>) -> Result<(String, bool)> + Send + Sync {}
+
+impl<S> PageLink<S> {
+    /// A link to page `P` with the parameters `params` gives for the state.
+    pub fn to<P: DataPage>(params: impl Model<S, Value = P::Params> + 'static) -> Self {
+        Self {
+            target: Box::new(move |state: &S, any_params: bool, cx: &RenderContext<'_>| {
+                cx.link_to::<P>(&params.get(state), any_params)
+            }),
+            children: (),
+            current_class: Cow::Borrowed(DEFAULT_CURRENT_CLASS),
+            any_params: false,
+            disabled_when_current: false,
+        }
+    }
+}
+
+impl<S, C> PageLink<S, C> {
+    /// The same link, with `children` for the nested ids of its element.
+    pub fn with_children<D>(self, children: D) -> PageLink<S, D> {
+        PageLink {
+            target: self.target,
+            children,
+            current_class: self.current_class,
+            any_params: self.any_params,
+            disabled_when_current: self.disabled_when_current,
+        }
+    }
+
+    /// The class the link gets while it links to the page shown, in place of `current`.
+    pub fn current_class(mut self, class: impl Into<Cow<'static, str>>) -> Self {
+        self.current_class = class.into();
+        self
+    }
+
+    /// Takes the link for the one to the page shown whatever that page's parameters are, as a menu's link to the
+    /// orders while any order is shown.
+    pub fn current_for_any_params(mut self) -> Self {
+        self.any_params = true;
+        self
+    }
+
+    /// Disables the link while it links to the page shown, as Wicket's automatic links are.
+    pub fn disabled_when_current(mut self) -> Self {
+        self.disabled_when_current = true;
+        self
+    }
+}
+
+impl<S, C> WithChildren for PageLink<S, C> {
+    type Children = C;
+}
+
+impl<S, C: Children<S>> Component<S> for PageLink<S, C> {
+    fn deaf() -> bool {
+        <C as Children<S>>::all_deaf()
+    }
+
+    fn is_deaf(&self) -> bool {
+        <C as Children<S>>::all_deaf()
+    }
+
+    fn render(&self, markup: &Markup, state: &S, cx: &mut RenderContext<'_>) -> Result<()> {
+        if !markup.element().is_some_and(|element| element.is("a")) {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!("the page link `{}` at {} needs an <a>", cx.path(), markup.location()),
+            ));
+        }
+        let (url, current) = (self.target)(state, self.any_params, cx).map_err(|error| {
+            Error::new(
+                error.kind(),
+                format!(
+                    "the page link `{}` at {}: {}",
+                    cx.path(),
+                    markup.location(),
+                    error.message()
+                ),
+            )
+        })?;
+        if cx.is_enabled() && !(current && self.disabled_when_current) {
+            cx.set_attribute("href", &url);
+        } else {
+            cx.remove_attribute("href");
+            cx.set_attribute("aria-disabled", "true");
+        }
+        if current {
+            cx.set_attribute("aria-current", "page");
+            cx.append_attribute("class", &self.current_class, " ");
+        }
+        cx.render_element(markup, &self.children, state)
+    }
+
+    fn child<'a>(&'a self, markup: &'a Markup, _state: &S, id: &str) -> Option<Child<'a, S>> {
+        child_of(markup, &self.children, id)
+    }
+
+    fn for_each_child(
+        &self,
+        markup: &Markup,
+        _state: &S,
+        visit: &mut dyn FnMut(&str, Child<'_, S>) -> Result<()>,
+    ) -> Result<()> {
+        for_each_child_of(markup, &self.children, visit)
     }
 }
 

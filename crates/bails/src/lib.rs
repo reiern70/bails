@@ -72,7 +72,7 @@
 //!
 //! - [`component`]: the [`Component`] trait, the [`Markup`] it renders into and the [`RenderContext`] (#2, #3).
 //! - [`markup`]: the [`Markup`] of templates, which the [`template`] macro writes at compile time (#2).
-//! - [`components`]: the built-in components, [`Label`], [`Container`], [`Link`], [`ListView`], [`RepeatingView`]
+//! - [`components`]: the built-in components, [`Label`], [`Container`], [`Link`], [`PageLink`], [`ListView`], [`RepeatingView`]
 //!   (#31), and [`ComponentExt`] for visibility, attribute behaviors (#3) and Ajax behaviors (#10).
 //! - [`head`]: the scripts and style sheets components need in the page's `<head>`, which they ask the [`Head`] for
 //!   (#60).
@@ -219,7 +219,9 @@ pub use component::{
     BorderTemplate, Child, Children, Component, EachChild, EventUrls, Markup, RenderContext, Template, Varied,
     WithChildren,
 };
-pub use components::{ComponentExt, Container, Decorated, Label, Link, ListView, RepeatingView, TrustedLabel};
+pub use components::{
+    ComponentExt, Container, Decorated, Label, Link, ListView, PageLink, RepeatingView, TrustedLabel,
+};
 pub use compression::{Compression, Level as CompressionLevel};
 pub use download::{Download, DownloadFailure, DownloadMode};
 pub use error::{Error, ErrorKind, Result};
