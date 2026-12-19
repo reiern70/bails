@@ -253,7 +253,7 @@ impl Demo {
     /// The keys of the paragraphs of the demo's explanation.
     pub fn explanation_keys(&self) -> Vec<String> {
         let paragraphs = match self.id {
-            "address-book" => 3,
+            "address-book" => 9,
             "json-grid" => 32,
             "bean-grid" => 9,
             "json-infinite-list" => 10,
@@ -271,7 +271,7 @@ impl Demo {
             "split-panel" => 2,
             "code-editor" => 5,
             "rich-text-editor" => 3,
-            "desktop" => 5,
+            "desktop" => 6,
             "tabs" => 3,
             "lazy-panel" => 2,
             "menus" => 3,
@@ -303,6 +303,7 @@ impl Demo {
     /// The numbers of the explanation's paragraphs that are the items of its list, as Advanced Widgets' demo has them.
     pub fn explanation_items(&self) -> RangeInclusive<usize> {
         match self.id {
+            "address-book" => 2..=9,
             "json-grid" => 2..=32,
             "bean-grid" => 2..=9,
             "json-infinite-list" => 2..=10,

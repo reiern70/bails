@@ -3888,6 +3888,11 @@ async fn the_json_grid_adds_edits_and_deletes_a_user_in_its_dialogs() {
     grid_act(&mut tester, NEW_ACTION, "").await;
     assert!(open(&tester, "users:edit"));
     tester.assert_text("users:edit:title", "New user");
+    tester
+        .assert_attribute("users:edit:form:fields:first_name", "placeholder", "First name")
+        .assert_attribute("users:edit:form:fields:address", "placeholder", "Address")
+        .assert_value("users:edit:form:fields:country", "")
+        .assert_contains(">Choose One<");
     assert!(tester.element("users:edit:confirm-discard").is_some());
     assert!(tester.element("options:settings:overlay_option").is_none());
     tester.fire("users:edit", "close").await;
@@ -4446,10 +4451,13 @@ async fn the_master_and_detail_take_the_width_and_the_layout_chosen() {
     tester.assert_not_contains("data-dt-fill");
 }
 
-const COUNTRY_DE: &str = "filters:facets:country:collapsible:values:DE:chosen";
+const CONTACTS_SEARCH: &str = "split:second:contacts:table:crud_search:search";
+const COUNTRY_DE: &str = "split:first:filters:facets:country:collapsible:values:DE:chosen";
 
 async fn tick(tester: &mut Tester, path: &str, checked: bool) {
-    let name = path.strip_prefix("filters:facets:").expect("a check box of the facets");
+    let name = path
+        .strip_prefix("split:first:filters:facets:")
+        .expect("a check box of the facets");
     let fields: &[(&str, &str)] = if checked { &[(name, "on")] } else { &[] };
     tester.fire_with(path, "change", fields).await;
 }
@@ -4460,54 +4468,59 @@ async fn the_address_book_counts_by_facets_and_chips_what_is_chosen() {
     tester.start::<AddressBookPage>(()).await;
     tester
         .assert_status(StatusCode::OK)
-        .assert_text("summary:count", "2,500 of 2,500 contacts")
-        .assert_text("filters:facets:country:collapsible:values:DE:count", "285")
-        .assert_text("filters:facets:country:collapsible:more", "12 more: find them above")
+        .assert_text("split:second:summary:count", "2,500 of 2,500 contacts")
+        .assert_text("split:first:filters:facets:country:collapsible:values:DE:count", "285")
+        .assert_text(
+            "split:first:filters:facets:country:collapsible:more",
+            "12 more: find them above",
+        )
         .assert_contains("May 21, 1973")
-        .assert_not_contains("bails:path=\"summary:chips:");
-    assert_eq!(row_keys(&tester, "table").len(), 25);
+        .assert_not_contains("bails:path=\"split:second:summary:chips:");
+    assert_eq!(row_keys(&tester, "split:second:contacts:table").len(), 25);
 
     tick(&mut tester, COUNTRY_DE, true).await;
     tester
         .assert_status(StatusCode::OK)
-        .assert_text("summary:count", "285 of 2,500 contacts")
-        .assert_text("filters:facets:country:collapsible:values:US:count", "262")
-        .assert_text("summary:chips:0-DE:value", "Germany")
-        .assert_attribute("summary:chips:0-DE:remove", "aria-label", "Remove Germany")
+        .assert_text("split:second:summary:count", "285 of 2,500 contacts")
+        .assert_text("split:first:filters:facets:country:collapsible:values:US:count", "262")
+        .assert_text("split:second:summary:chips:0-DE:value", "Germany")
+        .assert_attribute("split:second:summary:chips:0-DE:remove", "aria-label", "Remove Germany")
         .assert_contains("Country (1)");
 
-    tester.click("summary:chips:0-DE:remove").await;
+    tester.click("split:second:summary:chips:0-DE:remove").await;
     tester
-        .assert_text("summary:count", "2,500 of 2,500 contacts")
-        .assert_not_contains("bails:path=\"summary:chips:");
+        .assert_text("split:second:summary:count", "2,500 of 2,500 contacts")
+        .assert_not_contains("bails:path=\"split:second:summary:chips:");
 }
 
 #[tokio::test]
 async fn a_value_found_is_chosen_and_the_eraser_and_clear_all_clear_the_filters() {
     let mut tester = showcase();
     tester.start::<AddressBookPage>(()).await;
-    let find = "filters:facets:profession:collapsible:find";
+    let find = "split:first:filters:facets:profession:collapsible:find";
     tester
         .fire_with(find, "change", &[("profession:collapsible:find", "PILOT")])
         .await;
     tester
         .assert_status(StatusCode::OK)
-        .assert_text("summary:chips:2-PILOT:value", "Pilot")
+        .assert_text("split:second:summary:chips:2-PILOT:value", "Pilot")
         .assert_contains("Profession (1)");
     tester
         .fire_with(find, "change", &[("profession:collapsible:find", "ASTRONAUT")])
         .await;
-    tester.assert_not_contains("summary:chips:2-ASTRONAUT");
+    tester.assert_not_contains("split:second:summary:chips:2-ASTRONAUT");
 
     tick(&mut tester, COUNTRY_DE, true).await;
     tester.assert_contains("Country (1)");
-    tester.click("filters:facets:country:collapsible:actions:clear").await;
+    tester
+        .click("split:first:filters:facets:country:collapsible:actions:clear")
+        .await;
     tester
         .assert_not_contains("Country (1)")
         .assert_contains("Profession (1)");
-    tester.click("filters:clear_all").await;
+    tester.click("split:first:filters:clear_all").await;
     tester
-        .assert_text("summary:count", "2,500 of 2,500 contacts")
+        .assert_text("split:second:summary:count", "2,500 of 2,500 contacts")
         .assert_not_contains("Profession (1)");
 }
 
@@ -4516,13 +4529,19 @@ async fn the_address_book_searches_sorts_shows_a_card_and_saves_a_vcard() {
     let mut tester = showcase();
     tester.start::<AddressBookPage>(()).await;
     tester
-        .fire_with("search:text", "input", &[("text", "dario.alvarez102")])
+        .form(CONTACTS_SEARCH)
+        .fill("text", "dario.alvarez102")
+        .submit()
         .await;
-    tester.assert_text("summary:count", "1 of 2,500 contacts");
-    assert_eq!(row_keys(&tester, "table"), [102]);
+    tester.assert_text("split:second:summary:count", "1 of 2,500 contacts");
+    assert_eq!(row_keys(&tester, "split:second:contacts:table"), [102]);
 
     tester
-        .fire_with("table", ACTION_EVENT, &[("action", "card"), ("key", "102")])
+        .fire_with(
+            "split:second:contacts:table",
+            ACTION_EVENT,
+            &[("action", "contacts-card"), ("key", "102")],
+        )
         .await;
     tester
         .assert_text("card_dialog:card_title", "Dario Alvarez")
@@ -4531,22 +4550,124 @@ async fn the_address_book_searches_sorts_shows_a_card_and_saves_a_vcard() {
         .assert_attribute("card_dialog:phone", "href", "tel:+89-525-5681");
 
     tester
-        .fire_with("table", ACTION_EVENT, &[("action", "vcard"), ("key", "102")])
+        .fire_with(
+            "split:second:contacts:table",
+            ACTION_EVENT,
+            &[("action", "contacts-vcard"), ("key", "102")],
+        )
         .await;
     tester.assert_status(StatusCode::OK);
     tester
-        .fire_with("table", ACTION_EVENT, &[("action", "card"), ("key", "103")])
+        .fire_with(
+            "split:second:contacts:table",
+            ACTION_EVENT,
+            &[("action", "contacts-card"), ("key", "103")],
+        )
         .await;
-    tester.assert_updated("table").assert_not_updated("card_dialog");
+    tester
+        .assert_updated("split:second:contacts:table")
+        .assert_not_updated("card_dialog");
 
     let mut tester = showcase();
     tester.start::<AddressBookPage>(()).await;
     tester
-        .fire_with("table", ACTION_EVENT, &[("action", "_bails-sort:born"), ("key", "")])
+        .fire_with(
+            "split:second:contacts:table",
+            ACTION_EVENT,
+            &[("action", "_bails-sort:born"), ("key", "")],
+        )
         .await;
     tester
         .assert_contains(", 1955 <small")
         .assert_contains("Showing 1 to 25 of 2500");
+}
+
+async fn contact_act(tester: &mut Tester, action: &str, key: &str) {
+    let table = "split:second:contacts:table";
+    tester
+        .fire_with(table, ACTION_EVENT, &[("action", action), ("key", key)])
+        .await;
+}
+
+#[tokio::test]
+async fn the_address_book_adds_edits_and_deletes_contacts_for_its_session_alone() {
+    let edit = "split:second:contacts:edit:form";
+    let count = "split:second:summary:count";
+    let germans = "split:first:filters:facets:country:collapsible:values:DE:count";
+    let mut tester = showcase();
+    tester.start::<AddressBookPage>(()).await;
+
+    contact_act(&mut tester, NEW_ACTION, "").await;
+    tester.assert_attribute(&format!("{edit}:fields:first_name"), "placeholder", "First name");
+    tester
+        .form(edit)
+        .fill("fields:first_name", "Ada")
+        .submit_with("save")
+        .await;
+    // No country and no profession is chosen for the user.
+    for field in ["country", "profession"] {
+        let element = tester
+            .element(&format!("{edit}:fields:{field}"))
+            .expect("the drop-down");
+        assert!(element.html().contains("aria-invalid=\"true\""), "{field}");
+    }
+    tester
+        .form(edit)
+        .fill("fields:first_name", "<b>Ada</b>")
+        .fill("fields:last_name", "Quillon")
+        .fill("fields:email", "ada@example.com")
+        .fill("fields:phone", "call me")
+        .select("fields:country", "DE")
+        .fill("fields:city", "Leipzig")
+        .fill("fields:born", "1990-05-17")
+        .select("fields:profession", "PILOT")
+        .submit_with("save")
+        .await;
+    tester
+        .assert_attribute(&format!("{edit}:fields:phone"), "aria-invalid", "true")
+        .assert_contains("Write a phone number");
+    tester
+        .form(edit)
+        .fill("fields:phone", "+49 341 5550")
+        .submit_with("save")
+        .await;
+    tester
+        .assert_text(count, "2,501 of 2,501 contacts")
+        .assert_text(germans, "286")
+        .assert_not_contains("<b>Ada</b>");
+
+    tester.form(CONTACTS_SEARCH).fill("text", "quillon").submit().await;
+    tester
+        .assert_text(count, "1 of 2,501 contacts")
+        .assert_text(germans, "1");
+    contact_act(&mut tester, EDIT_ACTION, "2501").await;
+    tester
+        .form(edit)
+        .select("fields:country", "ES")
+        .submit_with("save")
+        .await;
+    tester.assert_not_contains(germans);
+
+    contact_act(&mut tester, DELETE_ACTION, "2501").await;
+    tester
+        .form("split:second:contacts:delete:confirm")
+        .submit_with("yes")
+        .await;
+    tester.assert_text(count, "0 of 2,500 contacts");
+    tester.form(CONTACTS_SEARCH).fill("text", "").submit().await;
+    let first = row_keys(&tester, "split:second:contacts:table")[0].to_string();
+    contact_act(&mut tester, DELETE_ACTION, &first).await;
+    tester
+        .form("split:second:contacts:delete:confirm")
+        .submit_with("yes")
+        .await;
+    tester.assert_text(count, "2,499 of 2,499 contacts");
+    tester.get("/address-book").await;
+    tester.assert_text(count, "2,499 of 2,499 contacts");
+
+    let mut other = showcase();
+    other.start::<AddressBookPage>(()).await;
+    other.assert_text(count, "2,500 of 2,500 contacts");
 }
 
 #[tokio::test]
@@ -4554,14 +4675,16 @@ async fn the_address_book_exports_the_contacts_found_as_csv() {
     let mut tester = showcase();
     tester.start::<AddressBookPage>(()).await;
     tester
-        .fire_with("search:text", "input", &[("text", "dario.alvarez102")])
+        .form(CONTACTS_SEARCH)
+        .fill("text", "dario.alvarez102")
+        .submit()
         .await;
-    let (name, bytes) = grid_export(&mut tester, "table", "csv").await;
+    let (name, bytes) = grid_export(&mut tester, "split:second:contacts:table", "csv").await;
     assert_eq!(name.as_deref(), Some("contacts.csv"));
     assert_eq!(
         String::from_utf8(bytes).expect("UTF-8"),
         "\"Name\",\"Email\",\"Phone\",\"Profession\",\"Country\",\"Born\"\r\n\
-         \"Dario Alvarez\",\"dario.alvarez102@example.com\",\"'+89 525 5681\",\"Pharmacist\",\"Germany, Leipzig\",\"2001-06-30\"\r\n"
+         \"Dario Alvarez\",\"dario.alvarez102@example.com\",\"'+89 525 5681\",\"Pharmacist\",\"Germany\",\"2001-06-30\"\r\n"
     );
 }
 
@@ -5073,8 +5196,9 @@ async fn the_desktop_holds_the_grids_and_the_dropdowns_and_tells_what_the_server
     tester.start::<DesktopPage>(()).await;
     tester.assert_status(StatusCode::OK).assert_text(
         "states",
-        "The server knows: taskbar below; panes Grids, Dropdowns, showing Grids; JSON grid where the page puts it; \
-         Bean grid where the page puts it; Dropdowns where the page puts it; Keyboard where the page puts it.",
+        "The server knows: taskbar below; panes Grids, Dropdowns, showing Grids; JSON grid at 16, 16, 900 × 460; \
+         Bean grid at 56, 56, 900 × 460; Dropdowns at 16, 16, 700 × 460 in Dropdowns; Keyboard at 560, 16, \
+         640 × 620 in Grids, minimized.",
     );
     let html = tester.html().to_owned();
     for part in [
@@ -5087,7 +5211,7 @@ async fn the_desktop_holds_the_grids_and_the_dropdowns_and_tells_what_the_server
         ">Grids</button>",
         ">Dropdowns</button>",
         r#"data-kind="notes""#,
-        r#"data-kind="people""#,
+        r#"data-kind="bean-grid""#,
         "<kbd>F11</kbd>",
     ] {
         assert!(html.contains(part), "{part} in {html}");
@@ -5097,7 +5221,10 @@ async fn the_desktop_holds_the_grids_and_the_dropdowns_and_tells_what_the_server
         .expect("the JSON grid")
         .html()
         .to_owned();
-    assert!(users.contains("<td>Alba</td>"), "{users}");
+    assert!(
+        users.contains("<td>Alba</td>") && users.contains("antilia-crud-edit"),
+        "{users}"
+    );
 
     tester
         .fire_with(
@@ -5157,40 +5284,139 @@ async fn the_desktop_holds_the_grids_and_the_dropdowns_and_tells_what_the_server
         .fire_with("desktop", "launch", &[("kind", "notes"), ("pane", "0")])
         .await;
     tester
-        .fire_with("desktop", "launch", &[("kind", "people"), ("pane", "0")])
+        .fire_with("desktop", "launch", &[("kind", "bean-grid"), ("pane", "0")])
         .await;
     let opened = tester.ajax_answer().expect("an Ajax answer").updates.clone();
     assert!(
-        opened.iter().any(|update| update.id == "bails-desktop:people-2-window"),
+        opened
+            .iter()
+            .any(|update| update.id == "bails-desktop:bean-grid-2-window"),
         "{opened:?}"
     );
-    let people = tester
-        .element("desktop:people-2")
-        .expect("the people")
-        .html()
-        .to_owned();
-    assert!(people.contains("<li"), "{people}");
-    assert!(!people.contains("<textarea"), "{people}");
     tester.assert_text(
         "states",
         "The server knows: taskbar above, filling the page; panes Grids, Dropdowns, Mine, showing Grids; \
          Bean grid at 40, 30, 800 × 400 in Grids; JSON grid at 16, 16, 900 × 460 in Grids, folded; \
          Dropdowns at 16, 16, 700 × 460 in Dropdowns; Keyboard at 560, 16, 640 × 620 in Grids; \
-         Notes at 200, 40, 360 × 240 in Grids; People at 240, 80, 320 × 300 in Grids.",
+         Notes at 200, 40, 360 × 240 in Grids; Bean grid at 96, 56, 900 × 460 in Grids.",
     );
 
     tester
-        .form("desktop:dropdowns")
+        .form("desktop:dropdowns:form")
         .select("size", "XL")
         .select("country", "ES")
         .submit_with("send")
         .await;
     let told = shown(&tester);
     assert!(
-        told.len() == 1 && told[0].contains("Sent: size XL, country Spain, skills Rust, Bails."),
+        told.len() == 1 && told[0].contains("Sent: Size XL, country Spain; skills: Rust, Bails; languages: nothing"),
         "{told:?}"
     );
     tester.assert_updated("desktop:dropdowns");
+}
+
+#[tokio::test]
+async fn the_desktops_grids_add_edit_and_delete_users_each_window_launched_with_a_grid_of_its_own() {
+    let mut tester = showcase();
+    tester.start::<DesktopPage>(()).await;
+    for kind in ["bean-grid", "bean-grid", "notes"] {
+        tester
+            .fire_with("desktop", "launch", &[("kind", kind), ("pane", "0")])
+            .await;
+    }
+    tester.assert_text(
+        "desktop:notes-3:notes",
+        "Write here. The window keeps what you write while you move it, fold it or minimize it.",
+    );
+
+    let grids = [
+        "desktop:json",
+        "desktop:bean",
+        "desktop:bean-grid-1:bean",
+        "desktop:bean-grid-2:bean",
+    ];
+    for grid in grids {
+        let users = panel_html(&tester, &format!("{grid}:users"));
+        for part in [
+            EDIT_ACTION,
+            DELETE_ACTION,
+            "grid-jcard",
+            r#"data-modified="false""#,
+            ">Actions<",
+            "New user",
+        ] {
+            assert!(users.contains(part), "{grid}: {part} in {users}");
+        }
+        let linked = users.contains(r#"<a role="button" data-dt-action="antilia-crud-edit""#);
+        assert_eq!(linked, grid != "desktop:json", "{grid}: the last name edits");
+    }
+
+    let users = "desktop:bean-grid-2:bean:users";
+    let (table, edit, delete) = (
+        format!("{users}:table"),
+        format!("{users}:edit"),
+        format!("{users}:delete"),
+    );
+    tester
+        .fire_with(&table, ACTION_EVENT, &[("action", NEW_ACTION), ("key", "")])
+        .await;
+    assert!(floating(&tester, &edit) && over_page(&tester, &edit));
+    assert!(panel_html(&tester, &edit).contains(r#"data-modified="auto""#));
+    assert!(
+        !floating(&tester, "desktop:bean:users:edit"),
+        "the other windows open no form"
+    );
+    tester
+        .form(&format!("{edit}:form"))
+        .fill("fields:first_name", "Wanda")
+        .fill("fields:last_name", "Windowed")
+        .select("fields:country", "DE")
+        .fill("fields:city", "Leipzig")
+        .fill("fields:address", "1 Mill Lane")
+        .submit_with("save")
+        .await;
+    assert!(
+        shown(&tester).iter().any(|text| text.contains("Saved Wanda Windowed.")),
+        "{:?}",
+        shown(&tester)
+    );
+
+    tester
+        .form(&format!("{table}:crud_search:search"))
+        .fill("text", "windowed")
+        .submit()
+        .await;
+    let keys = row_keys(&tester, &table);
+    assert_eq!(keys.len(), 1);
+    assert!(
+        row_keys(&tester, "desktop:bean:users:table").len() > 1,
+        "the other windows search on their own"
+    );
+    let key = keys[0].to_string();
+    tester
+        .fire_with(&table, ACTION_EVENT, &[("action", EDIT_ACTION), ("key", &key)])
+        .await;
+    tester.assert_value(&format!("{edit}:form:fields:city"), "Leipzig");
+    tester
+        .form(&format!("{edit}:form"))
+        .fill("fields:city", "Bergen")
+        .submit_with("save")
+        .await;
+    assert!(panel_html(&tester, users).contains("1 Mill Lane, Bergen, Germany"));
+    tester
+        .fire_with(&table, ACTION_EVENT, &[("action", DELETE_ACTION), ("key", &key)])
+        .await;
+    assert!(floating(&tester, &delete));
+    tester.form(&format!("{delete}:confirm")).submit_with("yes").await;
+    assert!(row_keys(&tester, &table).is_empty());
+
+    tester
+        .fire_with("desktop", "dispose", &[("window", "bean-grid-2")])
+        .await;
+    tester.assert_status(StatusCode::OK);
+    tester.reload().await;
+    assert!(tester.element(users).is_none(), "the window closed is gone");
+    tester.assert_status(StatusCode::OK);
 }
 
 /// The path of the code editor page's editor.
@@ -6505,7 +6731,11 @@ async fn the_json_list_shows_adds_edits_repainting_the_card_alone_and_deletes_a_
 
     tester.click("options:add").await;
     assert!(open(&tester, "edit_dialog"));
-    tester.assert_text("edit_dialog:edit_title", "New user");
+    tester
+        .assert_text("edit_dialog:edit_title", "New user")
+        .assert_attribute("edit_dialog:edit_form:city", "placeholder", "City")
+        .assert_value("edit_dialog:edit_form:country", "")
+        .assert_contains(">Choose One<");
     tester
         .form("edit_dialog:edit_form")
         .fill("first_name", "<b>Quill</b>")

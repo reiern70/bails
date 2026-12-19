@@ -93,16 +93,10 @@ h2 {
 }
 
 .admin-tables a {
-	display: block;
-	padding: 0.3em 0.5em;
-	border-radius: 0.3em;
+	justify-content: flex-start;
+	width: 100%;
 	overflow-wrap: anywhere;
-	text-decoration: none;
-}
-
-.admin-tables a:hover,
-.admin-tables a:focus-visible {
-	background: var(--antilia-theme-hover);
+	white-space: normal;
 }
 
 .admin-warning {

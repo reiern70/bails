@@ -1,9 +1,9 @@
 //! The home page, at `/`: a link to the page of each table the user may read, the time zone the forms' moments are on,
 //! and the tables changed since the project was written, which have no pages.
 
-use antilia_widgets::Dropdown;
+use antilia_widgets::{Button, ButtonOptions, ButtonVariant, CollapsiblePanel, Dropdown};
 use bails::model::Constant;
-use bails::{Component, ComponentExt, Container, Form, Label, ListView, PageContext, lens, template};
+use bails::{Component, ComponentExt, Container, Form, Label, Lens, ListView, PageContext, lens, template};
 use serde::{Deserialize, Serialize};
 
 #[template("home.html")]
@@ -12,11 +12,28 @@ struct View;
 /// The home page.
 pub struct Page;
 
-/// The home page's state: the time zone chosen, by its IANA name, and the tables changed.
+/// The home page's state: the time zone chosen, by its IANA name, the tables changed, and whether the panel
+/// of each schema of the menu is expanded.
 #[derive(Serialize, Deserialize)]
 pub struct State {
     zone: String,
     changed: Vec<String>,
+    expanded: Vec<bool>,
+}
+
+/// Whether the panel of the schema at a place of the menu is expanded.
+struct Expanded(usize);
+
+impl Lens<State> for Expanded {
+    type Target = bool;
+
+    fn get<'s>(&self, state: &'s State) -> Option<&'s bool> {
+        state.expanded.get(self.0)
+    }
+
+    fn get_mut<'s>(&self, state: &'s mut State) -> Option<&'s mut bool> {
+        state.expanded.get_mut(self.0)
+    }
 }
 
 /// The schemas with a table the user may read, by their places in the menu.
@@ -43,6 +60,7 @@ impl bails::Page for Page {
                 .extension::<crate::access::Changed>()
                 .map(|changed| changed.0.clone())
                 .unwrap_or_default(),
+            expanded: vec![true; crate::MENU.len()],
         })
     }
 
@@ -56,17 +74,22 @@ impl bails::Page for Page {
             schemas: ListView::new(
                 |_: &State| schemas(),
                 |n: usize| view::Schemas {
-                    schema: Label::new(move |_: &State| crate::MENU[n].0.to_owned()),
-                    links: ListView::new(
-                        move |_: &State| tables(n),
-                        move |m: usize| {
-                            let (path, caption) = crate::MENU[n].1[m];
-                            view::schemas::Links {
-                                link: Label::new(move |_: &State| caption.to_owned())
-                                    .set_attribute("href", Constant(path.to_owned())),
-                            }
-                        },
-                    ),
+                    schema: CollapsiblePanel::new(Expanded(n), move |_: &State| crate::MENU[n].0.to_owned())
+                        .remember()
+                        .with_children(view::schemas::Schema {
+                            links: ListView::new(
+                                move |_: &State| tables(n),
+                                move |m: usize| {
+                                    let (path, caption) = crate::MENU[n].1[m];
+                                    view::schemas::schema::Links {
+                                        link: Button::new(move |_: &State| {
+                                            ButtonOptions::new(caption).variant(ButtonVariant::Ghost)
+                                        })
+                                        .set_attribute("href", Constant(path.to_owned())),
+                                    }
+                                },
+                            ),
+                        }),
                 },
             ),
             settings: Form::new(view::Settings {

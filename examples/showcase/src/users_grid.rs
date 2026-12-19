@@ -12,8 +12,7 @@ use bails::{
 
 use crate::frame::text;
 use crate::json_grid::{GridOptions, ROWS_PER_PAGE, SLOW};
-use crate::names;
-use crate::users::{MAX_LENGTH, User, UserRecords, countries, exported_day};
+use crate::users::{ADDRESS_MAX_LENGTH, MAX_LENGTH, User, UserRecords, countries, country_label, exported_day};
 
 /// An hourglass, the icon of the slow action.
 const HOURGLASS: Icon = Icon::svg(
@@ -68,11 +67,13 @@ pub fn fields() -> impl Component<User> {
         last_name: TextField::new(lens!(User => last_name))
             .required()
             .max_length(MAX_LENGTH),
-        country: Dropdown::new(lens!(User => country), |_: &User| countries())
-            .renderer((|code: &String| code.clone(), |code: &String| names::country(code)))
+        country: Dropdown::new(lens!(User => country), |user: &User| countries(&user.country))
+            .renderer((|code: &String| code.clone(), |code: &String| country_label(code)))
             .required(),
         city: TextField::new(lens!(User => city)).required().max_length(MAX_LENGTH),
-        address: TextField::new(lens!(User => address)).required().max_length(MAX_LENGTH),
+        address: TextField::new(lens!(User => address))
+            .required()
+            .max_length(ADDRESS_MAX_LENGTH),
     }
 }
 

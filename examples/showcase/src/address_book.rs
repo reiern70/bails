@@ -1,24 +1,30 @@
 //! The Address Book, `/address-book`: Advanced Widgets' 2,500 contacts searched by facets, each category of the filters
 //! a collapsible panel, the contacts on the data table of templates.
 
-use antilia_widgets::font_awesome::{ERASER, FILTER_CIRCLE_XMARK};
-use antilia_widgets::table::{
-    AntiliaTable, BodyHeight, Column, Export, Place, Reading, Selection, TableData, TableState,
+use antilia_widgets::crud::{Changed, Columns, Crud, CrudState, DELETE_ACTION, EDIT_ACTION, NEW_ACTION, SearchLook};
+use antilia_widgets::font_awesome::{
+    ADDRESS_CARD, DOWNLOAD, ERASER, FILTER_CIRCLE_XMARK, PEN, TRASH_CAN, USER_PLUS, XMARK,
 };
+use antilia_widgets::table::{BodyHeight, Column, Export, Place, Reading, Resizing, Selection, TableData};
 use antilia_widgets::{
     Autocomplete, Button, ButtonOptions, ButtonSize, ButtonVariant, ChoiceProvider, CollapsibleActions,
-    CollapsiblePanel, Dialog, DialogSize, DialogState, fields,
+    CollapsiblePanel, DatePicker, Dialog, DialogSize, DialogState, Dropdown, SplitPanel, SplitSize, SplitState, fields,
 };
+use bails::form::{Email, ValidationError};
 use bails::{
     Answer, Args, BoxFuture, CheckBox, Component, ComponentExt, Container, DataPage, Download, DownloadMode,
     EventContext, Form, InState, Label, Lens, Link, ListView, Loaded, PageContext, Result, TextField, lens, template,
 };
 use serde::{Deserialize, Serialize};
 
+use crate::Kept;
 use crate::catalog::Demo;
-use crate::contacts::{self, ContactFilter, ContactRow, Contacts, Facet, FacetValue, MAX_SEARCH, SIZE, SORTABLE};
-use crate::frame::{Frame, Framed, demo, text, text_with};
-use crate::names;
+use crate::contacts::{
+    self, Contact, ContactChanges, ContactFilter, Contacts, Facet, FacetValue, MAX_EMAIL, MAX_NAME, MAX_PHONE, MOST,
+    PROFESSIONS, SORTABLE,
+};
+use crate::frame::{Frame, Framed, demo, text, text_with, today};
+use crate::names::{self, COUNTRIES};
 use crate::users::exported_day;
 
 #[template("address_book.html")]
@@ -36,6 +42,24 @@ const ROWS_PER_PAGE: [u64; 3] = [25, 50, 100];
 /// The height of the table's body.
 const BODY_HEIGHT: BodyHeight = BodyHeight::Pixels(560);
 
+/// The filters' width at first, the least and the most the divider leaves them, and the least it leaves the contacts.
+const FILTERS: SplitSize = SplitSize::Pixels(300);
+const FILTERS_MIN: SplitSize = SplitSize::Pixels(220);
+const FILTERS_MAX: SplitSize = SplitSize::Percent(50.0);
+const CONTACTS_MIN: SplitSize = SplitSize::Pixels(420);
+
+/// The width under which the filters are above the contacts.
+const STACK_BELOW: u32 = 760;
+
+/// The paths of what an event renders again.
+const FILTERS_PATH: &str = "split:first:filters";
+const SUMMARY_PATH: &str = "split:second:summary";
+const CONTACTS_PATH: &str = "split:second:contacts";
+
+/// The actions of a row, by their texts.
+const CARD: &str = "contacts-card";
+const VCARD: &str = "contacts-vcard";
+
 /// How many values of a category are listed besides those chosen.
 const LISTED: usize = 6;
 
@@ -45,8 +69,8 @@ const MAX_FOUND: usize = 10;
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct AddressBook {
     pub frame: Frame,
-    pub contacts: TableState<ContactFilter>,
-    pub search: String,
+    pub split: SplitState,
+    pub contacts: CrudState<Contact, ContactFilter>,
     pub country: FacetState,
     pub birth_year: FacetState,
     pub profession: FacetState,
@@ -72,7 +96,11 @@ pub struct Listed {
 }
 
 pub struct Shown {
-    pub contacts: TableData<ContactRow>,
+    pub contacts: TableData<Contact>,
+    /// How many contacts there are, whatever the filter.
+    pub total: usize,
+    /// The contact the card shows, if any.
+    pub card: Option<Contact>,
     /// The values of each category, in the order of [`Facet::ALL`].
     pub values: [Vec<FacetValue>; 3],
 }
@@ -111,14 +139,14 @@ impl AddressBook {
     }
 
     fn filter(&self) -> &ContactFilter {
-        self.contacts.filter()
+        self.contacts.table().filter()
     }
 
     /// Lists again the values of each category for the filter: those chosen, then the most common others.
-    fn list(&mut self) {
+    fn list(&mut self, contacts: &ContactChanges) {
         let filter = self.filter().clone();
         for facet in Facet::ALL {
-            let values = facet.values(&filter);
+            let values = facet.values(&filter, contacts);
             let (chosen, others): (Vec<&FacetValue>, Vec<&FacetValue>) =
                 values.iter().partition(|value| filter.is_chosen(facet, &value.id));
             self.facet_mut(facet).listed = chosen
@@ -132,20 +160,21 @@ impl AddressBook {
         }
     }
 
-    /// Shows the first page of the contacts the filter now keeps, and the filters again.
-    fn filtered(&mut self, cx: &mut EventContext<'_>) {
-        self.list();
-        self.contacts.set_page(0);
-        cx.add("filters");
-        cx.add("summary");
-        cx.add("table");
+    /// Counts the filters again, and the contacts they keep.
+    fn counted(&mut self, cx: &mut EventContext<'_>) {
+        self.list(&ContactChanges::of(cx.session()));
+        cx.add(FILTERS_PATH);
+        cx.add(SUMMARY_PATH);
     }
 
     fn change(&mut self, change: impl FnOnce(&mut ContactFilter), cx: &mut EventContext<'_>) {
         let mut filter = self.filter().clone();
         change(&mut filter);
-        self.contacts.set_filter(filter);
-        self.filtered(cx);
+        let table = self.contacts.table_mut();
+        table.set_filter(filter);
+        table.set_page(0);
+        self.counted(cx);
+        cx.add(CONTACTS_PATH);
     }
 
     /// Takes the check boxes of `facet` as they were left.
@@ -168,20 +197,52 @@ impl AddressBook {
         }
     }
 
-    fn searched(&mut self, cx: &mut EventContext<'_>) {
-        let text: String = self.search.trim().chars().take(MAX_SEARCH).collect();
-        self.change(|filter| filter.text = text, cx);
-    }
-
-    fn show_card(&mut self, contact: &ContactRow, cx: &mut EventContext<'_>) {
+    fn show_card(&mut self, contact: &Contact, cx: &mut EventContext<'_>) {
         self.card = Some(contact.id);
         self.card_dialog.open(cx, "card_dialog");
     }
 }
 
-/// The contact the card shows, if any.
-fn carded(page: &View) -> Option<&'static contacts::Contact> {
-    page.card.and_then(contacts::get)
+/// What `value` gives of the contact the card shows.
+fn of_card(value: impl Fn(&Contact) -> String + Send + Sync + 'static) -> Label<impl Fn(&View) -> String> {
+    Label::new(move |page: &View| page.data().card.as_ref().map(&value).unwrap_or_default())
+}
+
+/// How many contacts the session of the request answered holds.
+fn held() -> usize {
+    bails::current::request()
+        .and_then(|request| request.session::<Kept>().ok().map(|kept| kept.contacts.count()))
+        .unwrap_or_default()
+}
+
+/// Checks a contact: what it holds, then whether the session has room for a new one.
+fn checked(contact: &Contact) -> std::result::Result<(), ValidationError> {
+    contact.check()?;
+    if contact.id == 0 && held() >= MOST {
+        return Err(ValidationError::new("contacts-full").with("max", MOST));
+    }
+    Ok(())
+}
+
+/// The codes `codes`, in the order of their names.
+fn named(codes: &[&'static str], name: fn(&str) -> String) -> Vec<String> {
+    names::by_name(codes.iter().copied(), name)
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The choices `all`, after none at all while `chosen` is none: a new contact's is chosen by the user.
+fn or_none(chosen: &str, mut all: Vec<String>) -> Vec<String> {
+    if chosen.is_empty() {
+        all.insert(0, String::new());
+    }
+    all
+}
+
+/// The label of the choice `key`, empty for none, where the drop-down shows its placeholder.
+fn chosen(key: &str, label: fn(&str) -> String) -> String {
+    if key.is_empty() { String::new() } else { label(key) }
 }
 
 /// The title of the category `facet`, with how many of its values are chosen.
@@ -202,8 +263,8 @@ impl DataPage for AddressBookPage {
     type Data = Shown;
 
     async fn init(_params: (), cx: &PageContext<'_>) -> Result<AddressBook> {
-        let mut contacts = TableState::new(ContactFilter::default());
-        contacts.sort_by("name");
+        let mut contacts = CrudState::new();
+        contacts.table_mut().sort_by("name");
         let expanded = FacetState {
             expanded: true,
             ..FacetState::default()
@@ -216,212 +277,249 @@ impl DataPage for AddressBookPage {
             profession: expanded,
             ..AddressBook::default()
         };
-        book.list();
+        book.list(&ContactChanges::of(cx.session()));
         Ok(book)
     }
 
     async fn load(book: &AddressBook, cx: &PageContext<'_>) -> Result<Shown> {
         let filter = book.filter();
+        let changes = ContactChanges::of(cx.session());
         Ok(Shown {
             contacts: Reading::new()
                 .per_page(PER_PAGE)
                 .sortable(SORTABLE)
-                .load(&Contacts, &book.contacts, cx)
+                .load(&Contacts, book.contacts.table(), cx)
                 .await?,
-            values: Facet::ALL.map(|facet| facet.values(filter)),
+            values: Facet::ALL.map(|facet| facet.values(filter, &changes)),
+            total: changes.count(),
+            card: book
+                .card
+                .and_then(|id| changes.get(id))
+                .map(|(_, contact)| contact.shown()),
         })
     }
 
     fn build(page: &View) -> Box<dyn Component<View>> {
         Box::new(AddressBookView {
             layout: demo(page.frame.notifications, Demo::shown_by("address_book.rs")),
-            filters: Container::new(address_book_view::Filters {
-                clear_all: Button::new(|_: &View| {
-                    ButtonOptions::new(text("contacts-clear-all"))
-                        .icon(FILTER_CIRCLE_XMARK)
-                        .variant(ButtonVariant::Ghost)
-                        .size(ButtonSize::Small)
-                })
-                .visible_when(|page: &View| !page.filter().is_empty())
-                .on("click", |page: &mut View, cx| page.change(ContactFilter::clear_all, cx)),
-                facets: Form::new(address_book_view::filters::Facets {
-                    country: facet(Facet::Country),
-                    birth_year: facet(Facet::BirthYear),
-                    profession: facet(Facet::Profession),
-                }),
-            })
-            .with_markup_id(),
-            summary: Container::new(address_book_view::Summary {
-                count: Label::new(|page: &View| {
-                    text_with(
-                        "contacts-count",
-                        &Args::new()
-                            .with("count", page.data().contacts.count())
-                            .with("total", SIZE),
-                    )
-                }),
-                chips: ListView::new(chips, |key: String| {
-                    let (facet, value) = chip(&key);
-                    let label = facet.label(&value);
-                    let shown = label.clone();
-                    address_book_view::summary::Chips {
-                        facet: Label::new(move |_: &View| text(&format!("contacts-facet-{}", facet.key()))),
-                        value: Label::new(move |_: &View| shown.clone()),
-                        remove: Link::new(move |page: &mut View, cx| {
-                            page.change(|filter| filter.choose(facet, &value, false), cx);
+            split: SplitPanel::new(InState(lens!(AddressBook => split)))
+                .position(FILTERS)
+                .min(FILTERS_MIN)
+                .max(FILTERS_MAX)
+                .min_second(CONTACTS_MIN)
+                .collapsible(true)
+                .stack_below(STACK_BELOW)
+                .with_children(address_book_view::Split {
+                    first: Container::new(address_book_view::split::First {
+                        filters: Container::new(address_book_view::split::first::Filters {
+                            clear_all: Button::new(|_: &View| {
+                                ButtonOptions::new(text("contacts-clear-all"))
+                                    .icon(FILTER_CIRCLE_XMARK)
+                                    .variant(ButtonVariant::Ghost)
+                                    .size(ButtonSize::Small)
+                            })
+                            .visible_when(|page: &View| !page.filter().is_empty())
+                            .on("click", |page: &mut View, cx| page.change(ContactFilter::clear_all, cx)),
+                            facets: Form::new(address_book_view::split::first::filters::Facets {
+                                country: facet(Facet::Country),
+                                birth_year: facet(Facet::BirthYear),
+                                profession: facet(Facet::Profession),
+                            }),
                         })
-                        .set_attribute("aria-label", move |_: &View| {
-                            text_with("contacts-chip-remove", &Args::new().with("value", label.clone()))
+                        .with_markup_id(),
+                    }),
+                    second: Container::new(address_book_view::split::Second {
+                        summary: Container::new(address_book_view::split::second::Summary {
+                            count: Label::new(|page: &View| {
+                                let data = page.data();
+                                text_with(
+                                    "contacts-count",
+                                    &Args::new()
+                                        .with("count", data.contacts.count())
+                                        .with("total", data.total),
+                                )
+                            }),
+                            chips: ListView::new(chips, |key: String| {
+                                let (facet, value) = chip(&key);
+                                let label = facet.label(&value);
+                                let shown = label.clone();
+                                address_book_view::split::second::summary::Chips {
+                                    facet: Label::new(move |_: &View| text(&format!("contacts-facet-{}", facet.key()))),
+                                    value: Label::new(move |_: &View| shown.clone()),
+                                    remove: Link::new(move |page: &mut View, cx| {
+                                        page.change(|filter| filter.choose(facet, &value, false), cx);
+                                    })
+                                    .set_attribute(
+                                        "aria-label",
+                                        move |_: &View| {
+                                            text_with("contacts-chip-remove", &Args::new().with("value", label.clone()))
+                                        },
+                                    ),
+                                }
+                            }),
+                        })
+                        .with_markup_id()
+                        // What the panel wrote: the filters count it too.
+                        .on_announce(|_: &Changed<Contact>, page: &mut View, cx| page.counted(cx)),
+                        contacts: Crud::new(Contacts, InState(lens!(AddressBook => contacts)), |page: &View| {
+                            &page.data().contacts
+                        })
+                        .rows_per_page(PER_PAGE)
+                        .with_children(address_book_view::split::second::Contacts {
+                            columns: Columns::new(address_book_view::split::second::contacts::Columns {
+                                number: Column::new(fields!(Contact: id))
+                                    .header("grid-number")
+                                    .fixed_width()
+                                    .not_exported()
+                                    .proportion(0.45)
+                                    .min_width(40),
+                                name: arranged(
+                                    Column::new(fields!(Contact: initials, first_name, last_name)),
+                                    1.7,
+                                    130,
+                                )
+                                .header("contacts-name")
+                                .sortable("name")
+                                .export(Contact::name),
+                                email: arranged(Column::new(fields!(Contact: email)), 2.2, 160)
+                                    .header("contacts-email")
+                                    .sortable("email"),
+                                phone: arranged(Column::new(fields!(Contact: phone, tel)), 1.3, 110)
+                                    .header("contacts-phone")
+                                    .export(|contact: &Contact| contact.phone.clone()),
+                                profession: arranged(Column::new(fields!(Contact: profession_name)), 1.3, 100)
+                                    .header("contacts-profession")
+                                    .sortable("profession"),
+                                country: arranged(Column::new(fields!(Contact: country_name, city)), 1.5, 110)
+                                    .header("contacts-country")
+                                    .sortable("country")
+                                    .export(|contact: &Contact| contact.country_name.clone()),
+                                born: arranged(Column::new(fields!(Contact: born_on, age)), 1.5, 110)
+                                    .header("contacts-born")
+                                    .sortable("born")
+                                    .export(|contact: &Contact| contact.born.map(exported_day)),
+                                city: arranged(Column::new(fields!(Contact: city)), 1.0, 100)
+                                    .header("contacts-city")
+                                    .hidden(),
+                            }),
+                            form: Container::new(address_book_view::split::second::contacts::Form {
+                                first_name: TextField::new(lens!(Contact => first_name))
+                                    .required()
+                                    .max_length(MAX_NAME),
+                                last_name: TextField::new(lens!(Contact => last_name))
+                                    .required()
+                                    .max_length(MAX_NAME),
+                                email: TextField::new(lens!(Contact => email))
+                                    .required()
+                                    .max_length(MAX_EMAIL)
+                                    .validator(Email),
+                                phone: TextField::new(lens!(Contact => phone)).required().max_length(MAX_PHONE),
+                                country: Dropdown::new(lens!(Contact => country), |contact: &Contact| {
+                                    or_none(&contact.country, named(&COUNTRIES, names::country))
+                                })
+                                .renderer((
+                                    |code: &String| code.clone(),
+                                    |code: &String| chosen(code, names::country),
+                                ))
+                                .required(),
+                                city: TextField::new(lens!(Contact => city)).required().max_length(MAX_NAME),
+                                born: DatePicker::new(lens!(Contact => born))
+                                    .required()
+                                    .min(contacts::first_birth_date())
+                                    .max(today()),
+                                profession: Dropdown::new(lens!(Contact => profession), |contact: &Contact| {
+                                    or_none(&contact.profession, PROFESSIONS.map(str::to_owned).to_vec())
+                                })
+                                .renderer((
+                                    |key: &String| key.clone(),
+                                    |key: &String| chosen(key, contacts::profession),
+                                ))
+                                .required(),
+                            }),
+                        })
+                        .in_navigation()
+                        .search_look(
+                            SearchLook::new()
+                                .label("contacts-search")
+                                .placeholder("contacts-search-placeholder")
+                                .without_button(),
+                        )
+                        .table(|table| {
+                            table
+                                .selection(Selection::Many)
+                                .selection_count()
+                                .navigation(Place::Top)
+                                .rows_per_page(ROWS_PER_PAGE)
+                                .body_height(Some(BODY_HEIGHT))
+                                .full_width(true)
+                                .resizable_columns(Some(Resizing::Stretch))
+                                .movable_columns()
+                                .column_chooser()
+                                .export(Export::csv(Contacts).file_name("contacts.csv"))
+                        })
+                        .dialog_size(DialogSize::Medium)
+                        .own_actions_last()
+                        .actions_after("number")
+                        .row_action(CARD, ADDRESS_CARD, |page: &mut View, contact: &Contact, cx| {
+                            page.show_card(contact, cx);
+                        })
+                        .row_action(VCARD, DOWNLOAD, |_: &mut View, contact: &Contact, cx| {
+                            let download = Download::resource(CONTACTS_PATH, "vcard")
+                                .param("id", contact.id.to_string())
+                                .mode(DownloadMode::SameWindow);
+                            if cx.download(download).is_err() {
+                                cx.keep_page();
+                            }
+                        })
+                        .action_icon(NEW_ACTION, USER_PLUS)
+                        .action_icon(EDIT_ACTION, PEN)
+                        .action_icon(DELETE_ACTION, TRASH_CAN)
+                        .describe(Contact::name)
+                        .validator(checked)
+                        .on_search(|page: &mut View, cx| page.counted(cx))
+                        .with_resource("vcard", |params, page: &mut View, cx| {
+                            let contacts = ContactChanges::of(cx.session());
+                            let contact = params
+                                .get("id")
+                                .and_then(|id| id.parse().ok())
+                                .and_then(|id| contacts.get(id))
+                                .map(|(_, contact)| contact)
+                                .filter(|contact| page.filter().matches(contact, None))
+                                .ok_or_else(|| bails::Error::new(bails::ErrorKind::NotFound, "no such contact"))?;
+                            Ok(Answer::bytes("text/vcard", contact.vcard().into_bytes())
+                                .download(&format!("contact-{}.vcf", contact.id)))
                         }),
-                    }
+                    }),
                 }),
-            })
-            .with_markup_id(),
-            search: Form::new(address_book_view::Search {
-                text: TextField::new(InState(lens!(AddressBook => search)))
-                    .max_length(MAX_SEARCH)
-                    .on_change(|page: &mut View, cx| page.searched(cx)),
-            }),
-            table: AntiliaTable::new(InState(lens!(AddressBook => contacts)), |page: &View| {
-                &page.data().contacts
-            })
-            .selection(Selection::Many)
-            .selection_count()
-            .navigation(Place::Top)
-            .rows_per_page(ROWS_PER_PAGE)
-            .body_height(Some(BODY_HEIGHT))
-            .full_width(true)
-            .movable_columns()
-            .column_chooser()
-            .columns(address_book_view::Table {
-                number: Column::new(fields!(ContactRow: id))
-                    .header("grid-number")
-                    .fixed_width()
-                    .not_exported()
-                    .proportion(0.45)
-                    .min_width(40),
-                actions: Column::new(fields!(ContactRow: card, vcard))
-                    .header("contacts-actions")
-                    .fixed_width()
-                    .not_exported()
-                    .proportion(1.25)
-                    .min_width(124),
-                name: Column::new(fields!(ContactRow: initials, first_name, last_name))
-                    .header("contacts-name")
-                    .hideable()
-                    .movable()
-                    .proportion(1.7)
-                    .min_width(130)
-                    .sortable("name")
-                    .export(|contact: &ContactRow| format!("{} {}", contact.first_name, contact.last_name)),
-                email: Column::new(fields!(ContactRow: email))
-                    .header("contacts-email")
-                    .hideable()
-                    .movable()
-                    .proportion(2.2)
-                    .min_width(160)
-                    .sortable("email"),
-                phone: Column::new(fields!(ContactRow: phone, tel))
-                    .header("contacts-phone")
-                    .hideable()
-                    .movable()
-                    .proportion(1.3)
-                    .min_width(110)
-                    .export(|contact: &ContactRow| contact.phone.clone()),
-                profession: Column::new(fields!(ContactRow: profession_name))
-                    .header("contacts-profession")
-                    .hideable()
-                    .movable()
-                    .proportion(1.3)
-                    .min_width(100)
-                    .sortable("profession"),
-                country: Column::new(fields!(ContactRow: country_name, city))
-                    .header("contacts-country")
-                    .hideable()
-                    .movable()
-                    .proportion(1.5)
-                    .min_width(110)
-                    .sortable("country"),
-                born: Column::new(fields!(ContactRow: born, age))
-                    .header("contacts-born")
-                    .hideable()
-                    .movable()
-                    .proportion(1.5)
-                    .min_width(110)
-                    .sortable("born")
-                    .export(|contact: &ContactRow| exported_day(contact.born_on)),
-                city: Column::new(fields!(ContactRow: city))
-                    .header("contacts-city")
-                    .hideable()
-                    .hidden()
-                    .movable()
-                    .proportion(1.0)
-                    .min_width(100),
-            })
-            .export(Export::csv(Contacts).file_name("contacts.csv"))
-            .action("card", |page: &mut View, contact: &ContactRow, cx| {
-                page.show_card(contact, cx)
-            })
-            .action("vcard", |_: &mut View, contact: &ContactRow, cx| {
-                let download = Download::resource("table", "vcard")
-                    .param("id", contact.id.to_string())
-                    .mode(DownloadMode::SameWindow);
-                if cx.download(download).is_err() {
-                    cx.keep_page();
-                }
-            })
-            .with_resource("vcard", |params, page: &mut View, _cx| {
-                let contact = params
-                    .get("id")
-                    .and_then(|id| id.parse().ok())
-                    .and_then(contacts::get)
-                    .filter(|contact| page.filter().matches(contact, None))
-                    .ok_or_else(|| bails::Error::new(bails::ErrorKind::NotFound, "no such contact"))?;
-                Ok(Answer::bytes("text/vcard", contact.vcard().into_bytes())
-                    .download(&format!("contact-{}.vcf", contact.id)))
-            }),
             card_dialog: Dialog::new(InState(lens!(AddressBook => card_dialog)))
                 .size(DialogSize::Medium)
                 .labelled_by("card-dialog-title")
                 .with_children(address_book_view::CardDialog {
-                    card_title: Label::new(|page: &View| carded(page).map(contacts::Contact::name).unwrap_or_default()),
-                    initials: Label::new(|page: &View| {
-                        carded(page).map(contacts::Contact::initials).unwrap_or_default()
+                    card_title: of_card(Contact::name),
+                    initials: of_card(|contact| contact.initials.clone()),
+                    name: of_card(Contact::name),
+                    profession: of_card(|contact| contact.profession_name.clone()),
+                    email: of_card(|contact| contact.email.clone()).set_attribute("href", |page: &View| {
+                        page.data()
+                            .card
+                            .as_ref()
+                            .map(|contact| format!("mailto:{}", contact.email))
                     }),
-                    name: Label::new(|page: &View| carded(page).map(contacts::Contact::name).unwrap_or_default()),
-                    profession: Label::new(|page: &View| {
-                        carded(page).map(contacts::Contact::profession_name).unwrap_or_default()
+                    phone: of_card(|contact| contact.phone.clone()).set_attribute("href", |page: &View| {
+                        page.data().card.as_ref().map(|contact| format!("tel:{}", contact.tel))
                     }),
-                    email: Label::new(|page: &View| {
-                        carded(page).map(|contact| contact.email.clone()).unwrap_or_default()
-                    })
-                    .set_attribute("href", |page: &View| {
-                        carded(page).map(|contact| format!("mailto:{}", contact.email))
-                    }),
-                    phone: Label::new(|page: &View| {
-                        carded(page).map(|contact| contact.phone.clone()).unwrap_or_default()
-                    })
-                    .set_attribute("href", |page: &View| {
-                        carded(page).map(|contact| format!("tel:{}", contact.tel()))
-                    }),
-                    lives: Label::new(|page: &View| {
-                        carded(page)
-                            .map(|contact| format!("{}, {}", contact.city, names::country(contact.country)))
-                            .unwrap_or_default()
-                    }),
-                    born: Label::new(|page: &View| {
-                        carded(page)
-                            .map(|contact| contacts::born(contact.born))
-                            .unwrap_or_default()
-                    }),
-                    age: Label::new(|page: &View| {
-                        carded(page)
-                            .map(|contact| contact.age().to_string())
-                            .unwrap_or_default()
-                    }),
+                    lives: of_card(|contact| format!("{}, {}", contact.city, contact.country_name)),
+                    born: of_card(|contact| contact.born_on.clone()),
+                    age: of_card(|contact| contact.age.clone()),
+                    close_icon: XMARK,
                 }),
         })
     }
+}
+
+/// A column the user hides and moves, whose share of the table's width is `share` and whose least width `min`.
+fn arranged(column: Column<Contact>, share: f64, min: u16) -> Column<Contact> {
+    column.hideable().movable().proportion(share).min_width(min)
 }
 
 /// The keys of the chips of the values chosen: `<category's place>-<value>`.
@@ -566,12 +664,12 @@ impl Lens<AddressBook> for Chosen {
 struct FacetChoices(Facet);
 
 impl FacetChoices {
-    fn found(&self, term: &str, page: &View) -> Vec<FacetValue> {
+    fn found(&self, term: &str, page: &View, contacts: &ContactChanges) -> Vec<FacetValue> {
         let typed = names::fold(term);
         let filter = page.filter();
         let (mut starting, containing): (Vec<FacetValue>, Vec<FacetValue>) = self
             .0
-            .values(filter)
+            .values(filter, contacts)
             .into_iter()
             .filter(|value| !filter.is_chosen(self.0, &value.id) && names::fold(&value.label).contains(&typed))
             .partition(|value| names::fold(&value.label).starts_with(&typed));
@@ -588,11 +686,11 @@ impl ChoiceProvider<View> for FacetChoices {
         term: &'a str,
         max: usize,
         page: &'a View,
-        _cx: &'a PageContext<'_>,
+        cx: &'a PageContext<'_>,
     ) -> BoxFuture<'a, Result<Vec<String>>> {
         Box::pin(async move {
             Ok(self
-                .found(term, page)
+                .found(term, page, &ContactChanges::of(cx.session()))
                 .into_iter()
                 .take(max)
                 .map(|value| value.id)
