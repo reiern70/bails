@@ -193,7 +193,7 @@
 
 .lists-demo__day--weekend {
 	border-color: var(--primary);
-	color: var(--primary);
+	color: var(--antilia-theme-accent);
 }
 
 .lists-demo__users {

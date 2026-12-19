@@ -2593,9 +2593,9 @@ async fn a_color_edited_draws_the_preview_again_in_the_theme_edited() {
 
     tester
         .fire_with(
-            "editor:form:properties:primary:value",
+            "editor:form:properties:primary:picker",
             "input",
-            &[("properties:primary:value", "#1F2A5C")],
+            &[("properties:primary:picker", "#1f2a5c")],
         )
         .await;
 
@@ -2609,6 +2609,39 @@ async fn a_color_edited_draws_the_preview_again_in_the_theme_edited() {
         css.text()
     );
     assert!(css.text().contains(&class), "{}", css.text());
+}
+
+#[tokio::test]
+async fn a_theme_chosen_above_the_editor_is_the_page_s_and_the_editor_s() {
+    let mut tester = studio().await;
+    let before = sheet(&tester);
+    tester.fire_with("start:theme", "change", &[("theme", "dark")]).await;
+    tester.assert_value("theme", "dark").assert_value("start:theme", "dark");
+    assert_ne!(sheet(&tester), before);
+    tester.get("/theme-editor").await;
+    tester.assert_value("theme", "dark");
+}
+
+#[tokio::test]
+async fn a_look_s_tab_closes_and_its_popover_opens_in_its_own_column() {
+    let mut tester = showcase();
+    tester.start::<LooksPage>(LooksParams::default()).await;
+    tester
+        .fire_with(
+            "framework:sample:tabs",
+            "closing",
+            &[("tab", "notes"), ("modified", "false")],
+        )
+        .await;
+    tester.click("antilia:sample:open_popover").await;
+    tester
+        .assert_contains("<h3")
+        .assert_contains("In the Bootstrap look its header and body")
+        .assert_attribute("antilia:sample:open_popover", "id", "bails-antilia:sample:open_popover");
+    tester.reload().await;
+    tester
+        .assert_invisible("framework:sample:tabs:notes")
+        .assert_visible("antilia:sample:tabs:notes");
 }
 
 #[tokio::test]
@@ -2650,19 +2683,32 @@ async fn the_grids_are_filtered_by_name_and_sorted_by_a_header() {
 async fn the_panels_open_a_dialog_and_the_notifications_come_in_each_level() {
     let mut tester = studio().await;
 
-    let panel = "preview:tabs:panels:floating";
-    assert!(floating(&tester, panel));
-    assert!(!over_page(&tester, panel));
-    assert!(panel_html(&tester, panel).contains(">A floating panel</span>"));
-    tester.fire(panel, "close").await;
-    assert!(!floating(&tester, panel));
-    tester.click("preview:tabs:panels:open_floating").await;
-    tester.assert_updated(panel);
-    assert!(floating(&tester, panel));
+    let panels = "preview:tabs:panels";
+    for (panel, expanded) in [
+        ("collapsible", true),
+        ("nested", true),
+        ("nested:first", true),
+        ("nested:first:deeper", true),
+        ("nested:second", false),
+        ("floating", false),
+        ("tabs", false),
+        ("dialog", false),
+    ] {
+        let path = format!("{panels}:{panel}");
+        let element = tester.element(&path).unwrap_or_else(|| panic!("no element at {path}"));
+        let html = element.html();
+        let details = html.split_once("<details").and_then(|(_, rest)| rest.split_once('>'));
+        let (details, _) = details.unwrap_or_else(|| panic!("no panel in {html}"));
+        assert_eq!(details.contains(" open"), expanded, "{panel}: {details}");
+    }
 
-    tester.click("preview:tabs:panels:open_dialog").await;
-    tester.assert_updated("preview:tabs:panels:dialog");
-    assert!(open(&tester, "preview:tabs:panels:dialog"));
+    let panel = "preview:tabs:panels:floating:floating";
+    assert!(panel_html(&tester, panel).contains(r#"class="antilia-floating-inline""#));
+    assert!(panel_html(&tester, panel).contains(">A floating panel</span>"));
+
+    tester.click("preview:tabs:panels:dialog:open").await;
+    tester.assert_updated("preview:tabs:panels:dialog:dialog");
+    assert!(open(&tester, "preview:tabs:panels:dialog:dialog"));
 
     let stack = "preview:tabs:notifications_tab:stack";
     let levels = |tester: &Tester| -> Vec<String> {

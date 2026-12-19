@@ -70,6 +70,9 @@ impl Frame {
 pub trait Framed: Send + Sync + 'static {
     fn frame(&self) -> &Frame;
     fn frame_mut(&mut self) -> &mut Frame;
+
+    /// Hears that the user chose the page's theme, in the top bar or with [`theme_choice`].
+    fn theme_chosen(&mut self) {}
 }
 
 /// A part of the [`Frame`], as a lens.
@@ -234,11 +237,7 @@ fn framed<S: Framed>(notifications: Position, demo: bool) -> frame_view!(S) {
         appearance: Appearance,
         // no click reaches a widget before the modules of the page have started
         veil: PageLoadingVeil,
-        theme: ThemeChoice::updating(
-            part(|frame| &frame.theme, |frame| &mut frame.theme),
-            themes(),
-            chosen::<S>,
-        ),
+        theme: theme_choice(),
         look: Dropdown::new(part(|frame| &frame.look, |frame| &mut frame.look), |_: &S| looks())
             .renderer((|look: &Look| look.name(), look_label))
             .required()
@@ -315,6 +314,18 @@ fn own_name(code: &str) -> &'static str {
         .iter()
         .find(|(known, _)| *known == code)
         .map_or("English", |(_, name)| name)
+}
+
+/// The choice of the page's theme, as in the top bar.
+pub fn theme_choice<S: Framed>() -> impl Component<S> {
+    ThemeChoice::updating(
+        part(|frame| &frame.theme, |frame| &mut frame.theme),
+        themes(),
+        |state: &mut S, cx: &mut EventContext<'_>| {
+            state.theme_chosen();
+            chosen(state, cx);
+        },
+    )
 }
 
 /// Keeps the theme and look in the site's cookie and reloads.
