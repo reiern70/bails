@@ -3330,7 +3330,7 @@ async fn the_rich_text_editor_formats_the_article_and_the_server_keeps_cleans_an
     .await;
     tab.wait_for(&format!(
         "!{ARTICLE_TOOLS}.includes('bold') && {ARTICLE_TOOLS}.includes('italic') && \
-         byPath('cases:article_case:toolbar_rust:rust')?.textContent.includes('vec![Heading],\\n        vec![Italic,')"
+         byPath('cases:article_case:toolbar_rust:rust')?.textContent.includes('vec![Heading],\\n        vec![Italic],')"
     ))
     .await;
 
@@ -3530,14 +3530,16 @@ async fn the_notes_preview_follows_the_files_mark_their_changes_and_the_settings
     // Hidden, the preview leaves the editor all the room; shown again, it is as it was.
     tab.click(&by_path("cases:notes_case:notes_form:toggle_preview")).await;
     tab.wait_for(&format!(
-        "{NOTES_PREVIEW}.offsetWidth === 0 && \
+        "{NOTES_PREVIEW}.parentElement.offsetWidth === 0 && \
+         getComputedStyle({NOTES_PREVIEW}).visibility === 'hidden' && \
          {NOTES}.getBoundingClientRect().width > \
          byPath('cases:notes_case:notes_form:split').clientWidth * 0.9"
     ))
     .await;
     tab.click(&by_path("cases:notes_case:notes_form:toggle_preview")).await;
     tab.wait_for(&format!(
-        "{NOTES_PREVIEW}.offsetWidth > 0 && \
+        "{NOTES_PREVIEW}.parentElement.offsetWidth > 100 && \
+         getComputedStyle({NOTES_PREVIEW}).visibility === 'visible' && \
          [...{NOTES_PREVIEW}.querySelectorAll('h2')].at(-1)?.textContent === 'Added!'"
     ))
     .await;

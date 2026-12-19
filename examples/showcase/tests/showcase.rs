@@ -1980,7 +1980,7 @@ async fn the_files_of_a_form_sent_via_ajax_are_listed_and_its_picker_emptied() {
         .await;
     assert!(told(&tester, "Files received: 2."), "{:?}", shown(&tester));
     tester
-        .assert_value("cases:form_case:form:description", "Holidays")
+        .assert_not_updated("cases:form_case:form:description")
         .assert_text("received:table:files:1:name", "notes.txt")
         .assert_text("received:table:files:1:size", "6 byte")
         .assert_text("received:table:files:1:kind", "text/plain")
