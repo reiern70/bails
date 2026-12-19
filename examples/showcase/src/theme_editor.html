@@ -7,6 +7,7 @@
 </head>
 <body>
 <bails:extend layout="demo.html">
+<form bails:id="start" class="theme-editor-start"><label><bails:message key="start-from">Start from the theme</bails:message> <select bails:id="theme"></select></label></form>
 <div class="theme-editor-settings"><div bails:id="editor"></div></div>
 <div bails:id="preview" class="theme-editor-preview">
 <div bails:id="tabs">
@@ -38,24 +39,23 @@
 </div>
 <div bails:id="panels">
 <div class="theme-preview-panels">
-<section>
-<h3><bails:message key="floating-section">Floating panel</bails:message></h3>
-<p><a href="#" bails:id="open_floating"><bails:message key="open-floating">Open a floating panel</bails:message></a></p>
-<div class="theme-preview-floating">
-<div bails:id="floating"><p><bails:message key="floating-body">A window with a title bar, as the tables show their forms in.</bails:message></p></div>
-</div>
-</section>
-<section>
-<h3><bails:message key="tabs-section">Tabs</bails:message></h3>
-<div bails:id="pills">
+<div bails:id="collapsible"><bails:message key="collapsible-body">Its title takes the theme's primary colors, like the headings of a table.</bails:message></div>
+<div bails:id="nested"><div class="theme-preview-nested">
+<p><bails:message key="nested-body">Collapsible panels inside each other, each opened and closed on its own.</bails:message></p>
+<div bails:id="first"><div class="theme-preview-nested">
+<p><bails:message key="nested-first-body">It holds one more level.</bails:message></p>
+<div bails:id="deeper"><bails:message key="nested-deeper-body">The deepest panel, still in the theme's colors.</bails:message></div>
+</div></div>
+<div bails:id="second"><bails:message key="nested-second-body">Closed at first; open it to see its text.</bails:message></div>
+</div></div>
+<div bails:id="floating"><div bails:id="floating"><bails:message key="floating-body">A window with a title bar, as the tables show their forms in.</bails:message></div></div>
+<div bails:id="tabs"><div bails:id="pills">
 <div bails:id="first"><p><bails:message key="tab-content">Content of the tab</bails:message> <bails:message key="first">First</bails:message></p></div>
 <div bails:id="second"><p><bails:message key="tab-content">Content of the tab</bails:message> <bails:message key="second">Second</bails:message></p></div>
 <div bails:id="third"><p><bails:message key="tab-content">Content of the tab</bails:message> <bails:message key="third">Third</bails:message></p></div>
-</div>
-</section>
-<section>
-<h3><bails:message key="dialog-section">Modal dialog</bails:message></h3>
-<p><a href="#" bails:id="open_dialog"><bails:message key="open-dialog">Open a modal dialog</bails:message></a></p>
+</div></div>
+<div bails:id="dialog">
+<p><a href="#" bails:id="open"><bails:message key="open-dialog">Open a modal dialog</bails:message></a></p>
 <div bails:id="dialog">
 <div class="modal-dialog-header">
 <h1 class="modal-dialog-title"><bails:message key="dialog-title">A themed dialog</bails:message></h1>
@@ -64,7 +64,7 @@
 <div class="modal-dialog-body"><p><bails:message key="dialog-body">The dialog follows the colors of the preview.</bails:message></p></div>
 <div class="modal-dialog-footer"><button type="button" class="ant-button ant-button--small" data-modal-close><bails:message key="dialog-close">Close</bails:message></button></div>
 </div>
-</section>
+</div>
 </div>
 </div>
 <div bails:id="notifications_tab">

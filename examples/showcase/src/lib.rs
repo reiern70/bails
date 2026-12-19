@@ -20,7 +20,6 @@ mod forms;
 mod frame;
 mod grid_options;
 mod home;
-mod icons;
 mod json_grid;
 mod json_list;
 mod labels;
