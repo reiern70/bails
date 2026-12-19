@@ -253,7 +253,7 @@ impl Demo {
     /// The keys of the paragraphs of the demo's explanation.
     pub fn explanation_keys(&self) -> Vec<String> {
         let paragraphs = match self.id {
-            "address-book" => 3,
+            "address-book" => 9,
             "json-grid" => 32,
             "bean-grid" => 9,
             "json-infinite-list" => 10,
@@ -263,19 +263,19 @@ impl Demo {
             "progress-bar" => 2,
             "notifications" => 3,
             "popovers" => 3,
-            "modal-dialog" => 3,
-            "double-submit" => 3,
+            "modal-dialog" => 8,
+            "double-submit" => 4,
             "scrollbar" => 2,
             "resizable" => 2,
             "breadcrumbs" => 3,
             "split-panel" => 2,
             "code-editor" => 5,
             "rich-text-editor" => 3,
-            "desktop" => 5,
+            "desktop" => 6,
             "tabs" => 3,
             "lazy-panel" => 2,
             "menus" => 3,
-            "wizard" => 3,
+            "wizard" => 4,
             "downloads" => 4,
             "upload" => 5,
             "resumable-upload" => 6,
@@ -303,12 +303,14 @@ impl Demo {
     /// The numbers of the explanation's paragraphs that are the items of its list, as Advanced Widgets' demo has them.
     pub fn explanation_items(&self) -> RangeInclusive<usize> {
         match self.id {
+            "address-book" => 2..=9,
             "json-grid" => 2..=32,
             "bean-grid" => 2..=9,
             "json-infinite-list" => 2..=10,
             "tree" => 2..=7,
             "tree-grid" => 2..=8,
             "master-detail" => 2..=4,
+            "modal-dialog" => 2..=7,
             _ => RangeInclusive::new(1, 0),
         }
     }
@@ -316,6 +318,7 @@ impl Demo {
     /// The numbers of the explanation's paragraphs that start in bold, with the text `<their key>-title`.
     pub fn explanation_titled(&self) -> &'static [usize] {
         match self.id {
+            "double-submit" => &[2, 3],
             "downloads" => &[2, 3, 4],
             _ => &[],
         }

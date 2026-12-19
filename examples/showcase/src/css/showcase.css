@@ -16,6 +16,9 @@ a.demo__code { text-decoration: none; }
 .grid-no-connection { align-self: center; color: var(--muted); }
 [data-bails-connected] .grid-no-connection { visibility: hidden; }
 
+/* the gap Advanced Widgets' address book has between its search and the label */
+.contacts__crud .antilia-crud-search-text { margin-left: 10px; }
+
 .bean-grid-area { position: relative; }
 .theme-preview-floating { position: relative; min-height: 11em; }
 
@@ -30,3 +33,6 @@ a.demo__code { text-decoration: none; }
 	stroke-linejoin: round;
 }
 .logo__cog--toned { fill: color-mix(in srgb, var(--surface) 60%, transparent); }
+
+/* what a demo is about starts at the top of its dialog, as in Advanced Widgets' demo */
+.demo__explanation > p:first-child { margin-top: 0; }

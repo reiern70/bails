@@ -549,7 +549,8 @@ impl Tester {
         self.go(url)
     }
 
-    /// Clicks the component at `path`: sends it a `click` event, as [`fire`](Self::fire) does.
+    /// Clicks the component at `path`: sends it a `click` event, as [`fire`](Self::fire) does, or follows the `href` of
+    /// an `<a>` that takes none, as a [`PageLink`](bails::PageLink)'s, to a page of the application (#159).
     ///
     /// # Panics
     ///
@@ -594,7 +595,7 @@ impl Tester {
             Ok(tokens) => tokens,
             Err(why) => self.fail(format_args!("cannot send `{event}` to `{path}`: {why}")),
         };
-        let link = (!self.javascript).then(|| match self.link_href(path, event, fields) {
+        let mut link = (!self.javascript).then(|| match self.link_href(path, event, fields) {
             Ok(href) => resolve(&self.current().url, &href),
             Err(why) => self.fail(format_args!(
                 "cannot send `{event}` to `{path}` without JavaScript: {why}"
@@ -609,7 +610,13 @@ impl Tester {
             Some(_) => String::new(),
             None => match self.try_event_url(path, event) {
                 Ok(url) => url,
-                Err(why) => self.fail(format_args!("cannot send `{event}` to `{path}`: {why}")),
+                Err(why) => match self.plain_href(path, event, fields) {
+                    Some(href) => {
+                        link = Some(href);
+                        String::new()
+                    }
+                    None => self.fail(format_args!("cannot send `{event}` to `{path}`: {why}")),
+                },
             },
         };
         async move {
@@ -623,6 +630,18 @@ impl Tester {
             }
             self
         }
+    }
+
+    /// The `href` a click on the component at `path` follows, with the client too: that of an `<a>` that takes no event,
+    /// to a path of the application (#159).
+    #[track_caller]
+    fn plain_href(&self, path: &str, event: &str, fields: &[(&str, &str)]) -> Option<String> {
+        let href = self.link_href(path, event, fields).ok()?;
+        let Found::Element(element) = self.find_preferring(path, |element| element.name() == "a") else {
+            return None;
+        };
+        let takes_clicks = element.attribute(&format!("{EVENT_ATTRIBUTE_PREFIX}click")).is_some();
+        (!takes_clicks && href.starts_with('/') && !href.starts_with("//")).then_some(href)
     }
 
     /// The `href` a browser without JavaScript follows for a click on the component at `path` (#131): its element is

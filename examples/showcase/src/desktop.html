@@ -3,55 +3,42 @@
 <head>
 <bails:head>
 <link rel="stylesheet" bails:asset="css/DynamicTableExamplePage.css">
+<link rel="stylesheet" bails:asset="css/UsersGrid.css">
+<link rel="stylesheet" bails:asset="css/DropdownExamplesPanel.css">
 <link rel="stylesheet" bails:asset="css/DesktopPage.css">
 </bails:head>
 </head>
 <body>
 <bails:extend layout="demo.html">
+<span bails:id="copying"></span>
 <div class="desktop-demo">
 <form bails:id="options" class="desktop-demo__options">
 <label class="desktop-demo__option"><bails:message key="taskbar">Taskbar</bails:message> <select bails:id="taskbar"></select></label>
 <button bails:id="open_keyboard"></button>
 </form>
 <div bails:id="desktop" class="desktop-demo__desktop">
-<div bails:id="json" class="desktop-demo__grid">
-<table bails:id="users">
-<td bails:id="number">{{@number}}</td>
-<td bails:id="id">{{id}}</td>
-<td bails:id="first_name" data-footer="{{users}}">{{first_name}}</td>
-<td bails:id="last_name"><b>{{last_name}}</b></td>
-<td bails:id="born" data-footer="{{age}}">{{born}}</td>
-<td bails:id="address">{{address}}, {{city}}, {{country_name}}</td>
-<td bails:id="phones"><span class="user-phones"><b><bails:message key="grid-home">Home:</bails:message></b> <span data-antilia-copy="{{home_phone}}" data-antilia-copy-on="dblclick" data-antilia-host-class="antilia-clipboard-host">{{home_phone}}<template><span class="antilia-clipboard-copied" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 12l5 5L20 6" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path></svg></span><span class="antilia-clipboard-status" role="status"></span></template></span><b><bails:message key="grid-cell">Cell:</bails:message></b> <span data-antilia-copy="{{cell_phone}}" data-antilia-copy-on="dblclick" data-antilia-host-class="antilia-clipboard-host">{{cell_phone}}<template><span class="antilia-clipboard-copied" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 12l5 5L20 6" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path></svg></span><span class="antilia-clipboard-status" role="status"></span></template></span></span></td>
-<td bails:id="progress"><progress max="100" value="{{progress}}"></progress></td>
-<td bails:id="home_phone">{{home_phone}}</td>
-<td bails:id="cell_phone">{{cell_phone}}</td>
-<td bails:id="city">{{city}}</td>
-<td bails:id="country">{{country_name}}</td>
-</table>
-</div>
-<div bails:id="bean" class="desktop-demo__grid">
-<table bails:id="users">
-<td bails:id="number">{{@number}}</td>
-<td bails:id="id">{{id}}</td>
-<td bails:id="first_name" data-footer="{{users}}">{{first_name}}</td>
-<td bails:id="last_name"><b>{{last_name}}</b></td>
-<td bails:id="born" data-footer="{{age}}">{{born}}</td>
-<td bails:id="address">{{address}}, {{city}}, {{country_name}}</td>
-<td bails:id="phones"><span class="user-phones"><b><bails:message key="grid-home">Home:</bails:message></b> <span data-antilia-copy="{{home_phone}}" data-antilia-copy-on="dblclick" data-antilia-host-class="antilia-clipboard-host">{{home_phone}}<template><span class="antilia-clipboard-copied" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 12l5 5L20 6" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path></svg></span><span class="antilia-clipboard-status" role="status"></span></template></span><b><bails:message key="grid-cell">Cell:</bails:message></b> <span data-antilia-copy="{{cell_phone}}" data-antilia-copy-on="dblclick" data-antilia-host-class="antilia-clipboard-host">{{cell_phone}}<template><span class="antilia-clipboard-copied" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 12l5 5L20 6" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path></svg></span><span class="antilia-clipboard-status" role="status"></span></template></span></span></td>
-<td bails:id="progress"><progress max="100" value="{{progress}}"></progress></td>
-<td bails:id="home_phone">{{home_phone}}</td>
-<td bails:id="cell_phone">{{cell_phone}}</td>
-<td bails:id="city">{{city}}</td>
-<td bails:id="country">{{country_name}}</td>
-</table>
-</div>
-<form bails:id="dropdowns" class="desktop-demo__dropdowns">
-<label class="desktop-demo__field"><bails:message key="size">Size</bails:message> <select bails:id="size"></select></label>
-<label class="desktop-demo__field"><bails:message key="country">Country</bails:message> <select bails:id="country"></select></label>
-<label class="desktop-demo__field"><bails:message key="skills">Skills</bails:message> <select bails:id="skills" multiple></select></label>
-<p><button class="ant-button ant-button--small" bails:id="send"><bails:message key="send">Send</bails:message></button></p>
+<div bails:id="json" class="desktop-demo__grid"></div>
+<div bails:id="bean" class="desktop-demo__grid"></div>
+<div bails:id="dropdowns" class="dropdown-demo">
+<form bails:id="form" class="dropdown-demo__form">
+<section>
+<h3><bails:message key="single">One choice</bails:message></h3>
+<label class="dropdown-demo__field"><bails:message key="size">Size</bails:message> <select bails:id="size"></select></label>
+<label class="dropdown-demo__field"><bails:message key="country">Country</bails:message> <select bails:id="country"></select></label>
+</section>
+<section>
+<h3><bails:message key="multiple">Several choices</bails:message></h3>
+<label class="dropdown-demo__field"><bails:message key="skills">Skills</bails:message> <select bails:id="skills" multiple></select></label>
+<label class="dropdown-demo__field"><bails:message key="languages">Languages</bails:message> <select bails:id="languages" multiple></select></label>
+</section>
+<section>
+<h3><bails:message key="disabled-title">Disabled</bails:message></h3>
+<label class="dropdown-demo__field"><bails:message key="size">Size</bails:message> <select bails:id="disabled"></select></label>
+</section>
+<p><button class="dropdown-demo__send" bails:id="send"><bails:message key="send">Send</bails:message></button></p>
 </form>
+<p bails:id="choices" class="dropdown-demo__choices">Size M, country Germany; skills: Rust, Bails; languages: nothing.</p>
+</div>
 <div bails:id="keyboard">
 <dl class="desktop-demo__keys">
 <dt><kbd>F11</kbd></dt><dd><bails:message key="key-f11">Maximizes the window the focus is in, and restores it.</bails:message></dd>
@@ -65,17 +52,17 @@
 <dt><kbd>Esc</kbd></dt><dd><bails:message key="key-escape">Takes the desktop that fills the page back into it, from the taskbar.</bails:message></dd>
 <dt><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>←</kbd></dt><dd><bails:message key="key-previous-pane">Shows the pane before.</bails:message></dd>
 <dt><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>→</kbd></dt><dd><bails:message key="key-next-pane">Shows the pane after.</bails:message></dd>
-<dt><bails:message key="key-panes">The panes of the taskbar</bails:message></dt><dd><bails:message key="key-panes-help">Show a pane; + adds one, the pencil renames the one shown, F2 too, the bin removes it.</bails:message></dd>
+<dt><bails:message key="key-panes">The panes of the taskbar</bails:message></dt><dd><bails:message key="key-panes-help">Show a pane; + adds one, the pencil renames the one shown, F2 or a double click too, the bin removes it.</bails:message></dd>
 <dt><bails:message key="key-move-to-pane">Moving a window</bails:message></dt><dd><bails:message key="key-move-to-pane-help">The first button on the right of its title bar moves it to another pane, or to a new one.</bails:message></dd>
-<dt><bails:message key="key-launcher">The launcher of the taskbar</bails:message></dt><dd><bails:message key="key-launcher-help">Opens a new window of a kind in the pane shown; closed, it is gone.</bails:message></dd>
+<dt><bails:message key="key-launcher">The launcher of the taskbar</bails:message></dt><dd><bails:message key="key-launcher-help">Opens a new window of a type in the pane shown; closed, it is gone.</bails:message></dd>
 </dl>
 </div>
 <div bails:id="opened" class="desktop-demo__opened">
-<textarea bails:id="notes" class="desktop-demo__notes" bails:message-aria-label="notes" bails:message-placeholder="notes-text"></textarea>
-<ul bails:id="people" class="desktop-demo__people"><li bails:id="person"><span bails:id="name"></span></li></ul>
+<textarea bails:id="notes" class="desktop-demo__notes" bails:message-aria-label="notes"></textarea>
+<div bails:id="bean" class="desktop-demo__grid"></div>
 </div>
 </div>
-<p bails:id="states" class="desktop-demo__states" role="status"></p>
+<p bails:id="states" class="desktop-demo__states"></p>
 </div>
 </bails:extend>
 </body>

@@ -312,6 +312,24 @@ async fn notifications_chosen_show_in_their_corners_at_once_and_the_feedback_mes
 async fn a_member_is_added_in_a_dialog_and_the_nested_dialogs_close_one_by_one() {
     let (_server, browser, tab) = page("/modal-dialog").await;
 
+    // Over changes, the dialog asks first: kept, then discarded. Before a name is saved, as
+    // Chrome then lists it under the field and takes the first Escape.
+    tab.click(&by_path("add")).await;
+    tab.wait_for(&opened("member_dialog")).await;
+    tab.type_into(&by_path("member_dialog:member_form:name"), "Nobody")
+        .await;
+    tab.press("Escape").await;
+    let asked = "[...document.querySelectorAll('[role=dialog], [role=alertdialog]')].some((dialog) => \
+                 dialog.getClientRects().length > 0 && dialog.textContent.includes('Discard the changes?'))";
+    tab.wait_for(asked).await;
+    tab.press("Escape").await;
+    tab.wait_for(&format!("!({asked})")).await;
+    assert!(tab.eval::<bool>(&opened("member_dialog")).await, "kept, it stays");
+    tab.press("Escape").await;
+    tab.wait_for(asked).await;
+    tab.click(&by_path("member_dialog:confirm-discard:discard")).await;
+    tab.wait_for(&format!("!({})", opened("member_dialog"))).await;
+
     tab.click(&by_path("add")).await;
     tab.wait_for(&opened("member_dialog")).await;
     tab.type_into(&by_path("member_dialog:member_form:name"), "Barbara Liskov")
@@ -341,7 +359,14 @@ async fn a_member_is_added_in_a_dialog_and_the_nested_dialogs_close_one_by_one()
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn a_double_click_issues_one_invoice() {
-    let (_server, browser, tab) = page("/double-submit").await;
+    for address in ["/double-submit", "/double-submit?veil=off"] {
+        issues_one_invoice(address).await;
+    }
+}
+
+/// A double click on the page at `address` issues one invoice.
+async fn issues_one_invoice(address: &str) {
+    let (_server, browser, tab) = page(address).await;
 
     tab.double_click(&by_path("form:issue")).await;
     tab.wait_for("byPath('issued').querySelectorAll('tbody tr').length === 1")
@@ -536,17 +561,7 @@ async fn an_item_of_a_submenu_is_told_and_the_side_bar_marks_the_view_chosen() {
     tab.click(&format!("{application} [data-menu-item=\"save\"]")).await;
     tab.wait_for(
         "byPath('cases:application_case:application_status').textContent === \
-         'The server saved notes.txt: 3 lines, via Ajax.'",
-    )
-    .await;
-
-    tab.click(&format!("{application} [data-menu-item=\"edit\"]")).await;
-    tab.click(&format!("{application} [data-menu-item=\"cut\"]")).await;
-    tab.wait_for("!byPath('cases:application_case:document').textContent.includes('Book the flights')")
-        .await;
-    tab.wait_for(
-        "byPath('cases:application_case:application').querySelector('[data-menu-item=\"paste\"]')\
-         ?.getAttribute('aria-disabled') === null",
+         'You chose File › Save, via Ajax.'",
     )
     .await;
 
@@ -2183,8 +2198,10 @@ async fn drags_wider(path: &str, table: &str, column: &str) {
 async fn the_address_book_filters_by_a_box_ticked_and_a_value_found_and_shows_a_card() {
     let (_server, browser, tab) = page("/address-book").await;
     let count = "document.querySelector('.contacts__count').textContent";
-    tab.click(&by_id("bails-filters:facets:country:collapsible:values:DE:chosen"))
-        .await;
+    tab.click(&by_id(
+        "bails-split:first:filters:facets:country:collapsible:values:DE:chosen",
+    ))
+    .await;
     tab.wait_for(&format!("{count} === '285 of 2,500 contacts'")).await;
 
     tab.type_into("input[placeholder='Find a profession…']", "pil").await;
@@ -2201,10 +2218,26 @@ async fn the_address_book_filters_by_a_box_ticked_and_a_value_found_and_shows_a_
     ))
     .await;
 
-    tab.click("[data-dt-action='card']").await;
+    tab.click("[data-dt-action='contacts-card']").await;
     tab.wait_for(&opened("card_dialog")).await;
     tab.wait_for("document.getElementById('card-dialog-title').textContent.length > 0")
         .await;
+
+    // The search counts the filters again, as it is typed; on a phone the names stay readable, the table scrolling.
+    let (_server, other, tab) = page("/address-book").await;
+    tab.type_into("input[placeholder='Name or email']", "dario.alvarez102")
+        .await;
+    tab.wait_for(&format!(
+        "{count} === '1 of 2,500 contacts' && document.querySelectorAll('.contacts__filters input[type=checkbox]').length === 3"
+    ))
+    .await;
+    tab.resize(390, 844).await;
+    tab.wait_for(
+        "Math.abs(document.querySelector('.contacts__crud th[data-dt-column-id=name]').getBoundingClientRect().width - 130) < 1 \
+         && document.documentElement.scrollWidth <= window.innerWidth",
+    )
+    .await;
+    assert!(other.take_violations().is_empty());
     assert!(browser.take_violations().is_empty());
 }
 
@@ -2712,6 +2745,47 @@ async fn a_window_the_launcher_opens_comes_in_front_active_over_the_windows_of_i
     tab.click(&in_window("notes-1", "[data-action=close]")).await;
     tab.wait_for(&format!("{notes} === null && !{}", desktop_knows("Notes")))
         .await;
+    assert!(browser.take_violations().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn a_desktops_grid_edits_a_user_by_its_last_name_and_asks_before_its_window_closes_with_changes() {
+    let (_server, browser, tab) = page("/desktop").await;
+    let bean = desktop_window("bean");
+    tab.wait_for(&format!("!{bean}.hidden && {bean}.hasAttribute('data-active')"))
+        .await;
+    // What is typed in the search is nothing to lose.
+    tab.click(&in_window("bean", "input[name$='text']")).await;
+    tab.type_text("al").await;
+    assert!(!tab.eval::<bool>(ASKS_BEFORE_LEAVING).await);
+
+    let field = "document.querySelector('.user-edit input')";
+    let form_open = format!("{field} !== null && {field}.checkVisibility()");
+    tab.click(&in_window(
+        "bean",
+        "tbody td a[data-dt-action='antilia-crud-edit']:not(.ant-data-table-action)",
+    ))
+    .await;
+    tab.wait_for(&form_open).await;
+    assert!(!tab.eval::<bool>(ASKS_BEFORE_LEAVING).await);
+    tab.click(".user-edit input").await;
+    tab.type_text("Zoe").await;
+    assert!(tab.eval::<bool>(ASKS_BEFORE_LEAVING).await);
+
+    // The form covers the page: the window closes by its own button, as the keyboard presses it.
+    tab.run(&format!("{bean}.querySelector('[data-action=close]').click()"))
+        .await;
+    tab.wait_for("!document.querySelector('[data-desktop-dialog=confirm]').hidden")
+        .await;
+    tab.run("document.querySelector('[data-desktop-dialog=confirm] [data-confirm=discard]').click()")
+        .await;
+    tab.wait_for(&format!(
+        "{bean}.hidden && {}",
+        desktop_knows("Bean grid at 56, 56, 900 × 460 in Grids, closed")
+    ))
+    .await;
+    assert!(!tab.eval::<bool>(ASKS_BEFORE_LEAVING).await);
     assert!(browser.take_violations().is_empty());
 }
 

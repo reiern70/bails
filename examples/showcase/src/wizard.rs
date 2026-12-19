@@ -4,7 +4,9 @@ use std::io::Read;
 
 use antilia_widgets::upload::{FileType, Upload, UploadField, Uploads};
 use antilia_widgets::wizard::{ButtonsPosition, OwnButton, TrailPosition, WizardButton, WizardState, title_id};
-use antilia_widgets::{Dialog, DialogSize, DialogState, Dropdown, Wizard, font_awesome};
+use antilia_widgets::{
+    ButtonExt, ButtonOptions, ButtonVariant, Dialog, DialogSize, DialogState, Dropdown, Wizard, font_awesome,
+};
 use bails::form::ChoiceRenderer;
 use bails::{
     Answer, Args, Component, ComponentExt, Error, ErrorKind, EventContext, Form, Label, Link, Markup, Page,
@@ -279,6 +281,10 @@ macro_rules! card_wizard {
                         .required()
                         .max_size(IMAGE_MAX_SIZE)
                         .types(&IMAGES),
+                    current: Label::text("upload-current", move |state: &WizardDemo| {
+                        Args::new().with("file", state.card($place).file().to_owned())
+                    })
+                    .visible_when(move |state: &WizardDemo| !state.card($place).image.is_empty()),
                 },
                 way: wizard_view::Way {
                     thumbnail: picture($place),
@@ -362,14 +368,14 @@ impl Page for WizardPage {
                 .on_update("change", restyled),
             }),
             key: key_wizard!(state, key, Place::Page, wizard_view::Key),
-            open_key: Link::new(|state: &mut WizardDemo, cx| open(state, cx, false)),
+            open_key: Link::new(|state: &mut WizardDemo, cx| open(state, cx, false)).drawn_as_button(opener),
             key_dialog: in_dialog(bails::lens!(WizardDemo => key_dialog), false).with_children(
                 wizard_view::KeyDialog {
                     wizard: key_wizard!(state, key_in_dialog, Place::Dialog, wizard_view::key_dialog::Wizard),
                 },
             ),
             card: card_wizard!(state, card, Place::Page, wizard_view::Card),
-            open_card: Link::new(|state: &mut WizardDemo, cx| open(state, cx, true)),
+            open_card: Link::new(|state: &mut WizardDemo, cx| open(state, cx, true)).drawn_as_button(opener),
             card_dialog: in_dialog(bails::lens!(WizardDemo => card_dialog), true).with_children(
                 wizard_view::CardDialog {
                     wizard: card_wizard!(state, card_in_dialog, Place::Dialog, wizard_view::card_dialog::Wizard),
@@ -383,6 +389,7 @@ impl Page for WizardPage {
 fn styled(wizard: Wizard<WizardDemo>, state: &WizardDemo) -> Wizard<WizardDemo> {
     wizard
         .buttons(&WizardButton::ALL)
+        .button_variant(WizardButton::Cancel, ButtonVariant::Ghost)
         .buttons_position(if state.buttons == "top" {
             ButtonsPosition::Top
         } else {
@@ -412,12 +419,17 @@ where
 {
     let dialog = Place::Dialog.dialog(card).unwrap_or_default();
     Dialog::new(state)
-        .size(DialogSize::Large)
+        .size(if card { DialogSize::Large } else { DialogSize::Medium })
         .labelled_by(title_id(&format!("{dialog}:wizard")))
         .top_layer(true)
         .confirm_discard()
         .discard_title(bails::Constant(bails::Text::new("discard-entered")))
         .on_close(move |state: &mut WizardDemo, cx| cancelled(state, cx, Place::Dialog, card))
+}
+
+/// The button opening a wizard in its dialog, whose words the template has.
+fn opener(_: &WizardDemo) -> ButtonOptions {
+    ButtonOptions::default().icon(font_awesome::WINDOW_RESTORE)
 }
 
 /// Opens the key or the card in its dialog, in a wizard of its own, where the settings put its buttons and trail.

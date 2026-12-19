@@ -28,7 +28,7 @@
 <div bails:id="culex"></div>
 </div>
 <p class="wizard-demo__note"><bails:message key="disclaimer">Not for identifying mosquitoes.</bails:message></p>
-<p class="wizard-demo__open"><a bails:id="open_key" class="ant-button"><bails:message key="in-dialog">Open in a dialog</bails:message></a></p>
+<button type="button" bails:id="open_key" class="wizard-demo__open"><bails:message key="in-dialog">Open in a dialog</bails:message></button>
 <div bails:id="key_dialog"><bails:container bails:id="wizard">
 <div bails:id="couplet_1"></div>
 <div bails:id="couplet_2"></div>
@@ -51,7 +51,7 @@
 <div bails:id="caption"></div>
 <div bails:id="preview"></div>
 </div>
-<p class="wizard-demo__open"><a bails:id="open_card" class="ant-button"><bails:message key="in-dialog">Open in a dialog</bails:message></a></p>
+<button type="button" bails:id="open_card" class="wizard-demo__open"><bails:message key="in-dialog">Open in a dialog</bails:message></button>
 <div bails:id="card_dialog"><bails:container bails:id="wizard">
 <div bails:id="upload"></div>
 <div bails:id="way"></div>
@@ -114,6 +114,7 @@
 <bails:fragment name="upload">
 <p class="wizard-demo__hint"><bails:message key="upload-hint">A PNG, JPEG, GIF or WebP image of 2 MB at most, dropped here or chosen.</bails:message></p>
 <div bails:id="image"></div>
+<p bails:id="current" class="wizard-demo__hint">Uploaded: hills.png.</p>
 </bails:fragment>
 <bails:fragment name="way">
 <div class="wizard-demo__way">

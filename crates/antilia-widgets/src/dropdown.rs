@@ -475,9 +475,14 @@ impl Drawn<'_> {
             .collect()
     }
 
-    /// The placeholder's text.
+    /// The placeholder's text: the label of the choice of none, if it has one.
     fn placeholder(&self) -> &str {
-        self.options.placeholder.as_deref().unwrap_or_default()
+        self.entries
+            .iter()
+            .find(|entry| entry.value.is_empty() && !entry.label.is_empty())
+            .map(|entry| entry.label.as_str())
+            .or(self.options.placeholder.as_deref())
+            .unwrap_or_default()
     }
 
     /// The button that shows the choice and opens the list.
@@ -485,7 +490,7 @@ impl Drawn<'_> {
         let chosen: Vec<(usize, &str)> = self
             .chosen()
             .into_iter()
-            .filter(|(_, label)| !label.is_empty())
+            .filter(|(at, label)| !label.is_empty() && !self.entries[*at].value.is_empty())
             .collect();
         out.markup("<button type=\"button\"");
         out.attribute("class", &self.classes(&[Part::DROPDOWN_TOGGLE]));
@@ -708,9 +713,9 @@ impl Drawn<'_> {
 /// A drop-down of one choice: a form field whose value is a `T` in the state, through a lens, chosen among those a
 /// model gives; see the [module](self).
 ///
-/// A choice that may be left empty is an `Option`, with `None` among the choices as the option of value `""`; with an
-/// empty label, the drop-down shows its placeholder while it is chosen. [Required](Self::required), the field
-/// refuses it.
+/// A choice that may be left empty is an `Option`, with `None` among the choices as the option of value `""`; while it
+/// is chosen, the drop-down shows its label dimmed, or its placeholder if the label is empty.
+/// [Required](Self::required), the field refuses it.
 ///
 /// ```
 /// use bails::lens;

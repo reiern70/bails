@@ -145,6 +145,8 @@ pub enum Piece {
     /// A `bails:href`, or another of [`PATH_ATTRIBUTES`], of a plain element (#331), in its start tag, after the
     /// attributes it writes as they are.
     PathAttribute(PathAttribute),
+    /// A `bails:page` of a plain `<a>` (#159), in its start tag, after the attributes it writes as they are.
+    PageAttribute(PageAttribute),
     /// A `bails:for` of a plain element (#316), in its start tag, after the attributes it writes as they are.
     LabelFor(LabelFor),
     /// The `<bails:child/>` of a layout, where the content of the template that extends it goes.
@@ -180,6 +182,28 @@ pub struct SlotElement {
     pub label_for: Option<LabelFor>,
     /// What kind of element it is.
     pub kind: Kind,
+}
+
+/// A `bails:page="orders?tab=open"` of a plain `<a>` (#159): a link to the page mounted under the name `orders`, with
+/// the parameters after the `?`, which marks itself while the page shown is that one.
+#[derive(Debug)]
+pub struct PageAttribute {
+    /// The name the page is mounted under.
+    pub page: String,
+    /// The page's parameters, URL-encoded, as in a query; empty without any.
+    pub query: String,
+    /// The value of the element's `class`, ready to be written between double quotes.
+    pub class: Option<String>,
+    /// The class the link to the page shown gets, ready to be written between double quotes.
+    pub current_class: String,
+    /// Whether the link to the page shown has no `href`.
+    pub current_disabled: bool,
+    /// The template it is in.
+    pub label: Rc<str>,
+    /// The line it starts at.
+    pub line: usize,
+    /// The column it starts at.
+    pub column: usize,
 }
 
 /// A `bails:href="/favicon.svg"` (#331), or another of [`PATH_ATTRIBUTES`]: the attribute `href`, whose value is a path
@@ -269,9 +293,13 @@ pub fn has_messages(body: &[Piece]) -> bool {
                 .is_some_and(|element| !element.messages.is_empty())
                 || has_messages(&enclosure.body)
         }
-        Piece::Text(_) | Piece::PathAttribute(_) | Piece::LabelFor(_) | Piece::Child | Piece::Nonce | Piece::Body => {
-            false
-        }
+        Piece::Text(_)
+        | Piece::PathAttribute(_)
+        | Piece::PageAttribute(_)
+        | Piece::LabelFor(_)
+        | Piece::Child
+        | Piece::Nonce
+        | Piece::Body => false,
     })
 }
 
@@ -294,6 +322,7 @@ fn add_slots<'p>(body: &'p [Piece], found: &mut Vec<&'p Slot>) {
             }
             Piece::Text(_)
             | Piece::PathAttribute(_)
+            | Piece::PageAttribute(_)
             | Piece::MessageAttribute(_)
             | Piece::LabelFor(_)
             | Piece::Child
@@ -330,6 +359,7 @@ fn add_labels(body: &[Piece], found: &mut Vec<LabelFor>) {
             }
             Piece::Text(_)
             | Piece::PathAttribute(_)
+            | Piece::PageAttribute(_)
             | Piece::MessageAttribute(_)
             | Piece::Child
             | Piece::Nonce
@@ -400,6 +430,14 @@ const FRAGMENT: &str = "bails:fragment";
 const ENCLOSURE: &str = "bails:enclosure";
 const REMOVE: &str = "bails:remove";
 const ASSET: &str = "bails:asset";
+/// The name of the page a plain `<a>` links to (#159).
+const PAGE: &str = "bails:page";
+/// The class a `bails:page` link gets while it links to the page shown (#159).
+const CURRENT_CLASS: &str = "bails:current-class";
+/// Leaves the `href` out of a `bails:page` link while it links to the page shown (#159).
+const CURRENT_DISABLED: &str = "bails:current-disabled";
+/// The class of the link to the page shown without a `bails:current-class` (#159).
+pub const DEFAULT_CURRENT_CLASS: &str = "current";
 /// The attribute of an element whose text keeps its white space as written (#184).
 pub const KEEP_WHITESPACE: &str = "bails:keep-whitespace";
 /// The attribute of an element whose comments are written when the template strips its own (#322).
@@ -1106,7 +1144,7 @@ impl Reader<'_> {
                 // Read with the element, once it is known what it is.
                 continue;
             }
-            if path_attribute(&attribute.name).is_some() {
+            if path_attribute(&attribute.name).is_some() || is_page_attribute(&attribute.name) {
                 continue;
             }
             if attribute.name.eq_ignore_ascii_case(FOR) {
@@ -1118,8 +1156,8 @@ impl Reader<'_> {
                     offset: attribute.offset,
                     message: format!(
                         "unknown attribute `{}`: the `bails:` attributes are bails:id, bails:for, bails:enclosure, \
-                         bails:href, bails:src, bails:action, bails:formaction, bails:poster, bails:keep-whitespace, \
-                         bails:keep-comments and bails:message-…",
+                         bails:href, bails:src, bails:action, bails:formaction, bails:poster, bails:page, \
+                         bails:current-class, bails:current-disabled, bails:keep-whitespace, bails:keep-comments and bails:message-…",
                         attribute.name
                     ),
                 });
@@ -1157,6 +1195,18 @@ impl Reader<'_> {
             });
         }
 
+        if (enclosure.is_some() || id.is_some())
+            && let Some(attribute) = element.attributes.iter().find(|a| is_page_attribute(&a.name))
+        {
+            return Err(Error {
+                offset: attribute.offset,
+                message: format!(
+                    "{} goes on a plain <a>: the component of one with a bails:id is a PageLink, and one with a \
+                     bails:enclosure goes inside the enclosure",
+                    attribute.name.to_ascii_lowercase()
+                ),
+            });
+        }
         if let Some(attribute) = enclosure {
             if container || id.is_some() {
                 return Err(Error {
@@ -1180,7 +1230,8 @@ impl Reader<'_> {
             // A plain element: its tags are static text, and its ids belong to the same level as its siblings.
             refuse_nonce(element)?;
             let messages = self.message_attributes(element)?;
-            self.start_tag(element, path_attributes(element)?, messages, label_for, out);
+            let page = self.page_attribute(element)?;
+            self.start_tag(element, path_attributes(element)?, page, messages, label_for, out);
             self.pieces(&element.children, out, siblings)?;
             if let Some((start, end)) = element.end_tag {
                 push_text(out, &self.source[start..end]);
@@ -1272,6 +1323,82 @@ impl Reader<'_> {
             column,
             offset: attribute.offset,
         })
+    }
+
+    /// Reads the `bails:page="…"` of the plain `element` (#159), with its `bails:current-class` and
+    /// `bails:current-disabled`.
+    fn page_attribute(&self, element: &Element) -> Result<Option<PageAttribute>, Error> {
+        let find = |name: &str| element.attributes.iter().find(|a| a.name.eq_ignore_ascii_case(name));
+        let refused = |attribute: &Attribute, message: String| Error {
+            offset: attribute.offset,
+            message,
+        };
+        let quoted = |attribute: &Attribute| {
+            let value = attribute.value.as_deref().unwrap_or("");
+            if attribute.single_quoted {
+                value.replace('"', "&quot;")
+            } else {
+                value.to_owned()
+            }
+        };
+        let (class, disabled) = (find(CURRENT_CLASS), find(CURRENT_DISABLED));
+        let Some(attribute) = find(PAGE) else {
+            return match class.or(disabled) {
+                Some(other) => Err(refused(
+                    other,
+                    format!("{} goes with a {PAGE}", other.name.to_ascii_lowercase()),
+                )),
+                None => Ok(None),
+            };
+        };
+        if !element.is("a") {
+            return Err(refused(
+                attribute,
+                format!("{PAGE} goes on an <a>, not on a <{}>", element.name),
+            ));
+        }
+        if let Some(written) = ["href", "bails:href", "aria-current"].into_iter().find_map(find) {
+            return Err(refused(
+                attribute,
+                format!("<a> has `{}`, which {PAGE} writes: keep one", written.name),
+            ));
+        }
+        let value = attribute.value.as_deref().unwrap_or("");
+        let named = unescape(value).filter(|named| {
+            let (page, query) = named.split_once('?').unwrap_or((named, ""));
+            is_valid_id(page) && !query.bytes().any(|byte| byte <= b' ' || byte == 0x7f || byte == b'#')
+        });
+        let Some(named) = named else {
+            return Err(refused(
+                attribute,
+                format!(
+                    "{PAGE} `{value}` must be the name a page is mounted under, of ASCII letters, digits, `_` and `-`, \
+                     and its parameters after a `?`, if any, as `orders?tab=open`"
+                ),
+            ));
+        };
+        if let Some(class) = class
+            && class.value.as_deref().unwrap_or("").trim().is_empty()
+        {
+            return Err(refused(class, format!("{CURRENT_CLASS} needs a class")));
+        }
+        if let Some(disabled) = disabled
+            && disabled.value.is_some()
+        {
+            return Err(refused(disabled, format!("{CURRENT_DISABLED} takes no value")));
+        }
+        let (page, query) = named.split_once('?').unwrap_or((&named, ""));
+        let (line, column) = html::line_column(self.source, attribute.offset);
+        Ok(Some(PageAttribute {
+            page: page.to_owned(),
+            query: query.to_owned(),
+            class: find("class").map(quoted),
+            current_class: class.map_or_else(|| DEFAULT_CURRENT_CLASS.to_owned(), quoted),
+            current_disabled: disabled.is_some(),
+            label: self.label.clone(),
+            line,
+            column,
+        }))
     }
 
     /// Reads a `<bails:message key="…">`: it takes only `key`, the key of a text. Its children with a `bails:id`, or
@@ -1827,7 +1954,7 @@ impl Reader<'_> {
             return Err(not_plain(attribute.offset, &format!("`{}`", attribute.name)));
         }
         refuse_nonce(element)?;
-        self.start_tag(element, path_attributes(element)?, Vec::new(), None, out);
+        self.start_tag(element, path_attributes(element)?, None, Vec::new(), None, out);
         self.around(element, |reader| {
             for node in &element.children {
                 match node {
@@ -1853,13 +1980,15 @@ impl Reader<'_> {
         &self,
         element: &Element,
         paths: Vec<PathAttribute>,
+        page: Option<PageAttribute>,
         messages: Vec<MessageAttribute>,
         label_for: Option<LabelFor>,
         out: &mut Vec<Piece>,
     ) {
         let tag = &self.source[element.start..element.start_tag_end];
         // `bails:keep-whitespace` and `bails:keep-comments` tell the template how to read the element, and a
-        // `bails:message-…` is written as the attribute it names: the page sees none of them (#184, #242, #322).
+        // `bails:message-…` is written as the attribute it names: the page sees none of them (#184, #242, #322). The
+        // `class` of a link to a page is written with its own (#159).
         let mut left_out = element
             .attributes
             .iter()
@@ -1867,6 +1996,8 @@ impl Reader<'_> {
                 reads_element(&attribute.name)
                     || is_message_attribute(&attribute.name)
                     || path_attribute(&attribute.name).is_some()
+                    || is_page_attribute(&attribute.name)
+                    || (page.is_some() && attribute.name.eq_ignore_ascii_case("class"))
                     || attribute.name.eq_ignore_ascii_case(FOR)
             })
             .peekable();
@@ -1885,7 +2016,7 @@ impl Reader<'_> {
             Cow::Owned(kept)
         };
         let nonce = takes_nonce(element);
-        if !nonce && paths.is_empty() && messages.is_empty() && label_for.is_none() {
+        if !nonce && paths.is_empty() && page.is_none() && messages.is_empty() && label_for.is_none() {
             push_text(out, &tag);
             return;
         }
@@ -1895,6 +2026,7 @@ impl Reader<'_> {
             out.push(Piece::Nonce);
         }
         out.extend(paths.into_iter().map(Piece::PathAttribute));
+        out.extend(page.map(Piece::PageAttribute));
         out.extend(messages.into_iter().map(Piece::MessageAttribute));
         out.extend(label_for.map(Piece::LabelFor));
         push_text(out, &tag[end..]);
@@ -2054,6 +2186,13 @@ fn path_attribute(name: &str) -> Option<&'static str> {
         .iter()
         .copied()
         .find(|known| known.eq_ignore_ascii_case(name))
+}
+
+/// Whether `name` is a `bails:page`, or an attribute that goes with one (#159).
+fn is_page_attribute(name: &str) -> bool {
+    [PAGE, CURRENT_CLASS, CURRENT_DISABLED]
+        .iter()
+        .any(|known| known.eq_ignore_ascii_case(name))
 }
 
 /// Reads the `bails:href` of `element` and the others of [`PATH_ATTRIBUTES`] (#331), each a path within the application
@@ -2304,6 +2443,16 @@ mod tests {
                         .collect();
                     format!("{{{key} at {line}:{column}{}}}", parts.concat())
                 }
+                Piece::PageAttribute(link) => format!(
+                    "{{{}?{} class={:?}+{} disabled={} at {}:{}}}",
+                    link.page,
+                    link.query,
+                    link.class,
+                    link.current_class,
+                    link.current_disabled,
+                    link.line,
+                    link.column
+                ),
                 Piece::PathAttribute(attribute) => format!("{{{}=<{}>}}", attribute.name, attribute.path),
                 Piece::MessageAttribute(attribute) => message_attribute(attribute),
                 Piece::LabelFor(label) => {
@@ -2359,6 +2508,65 @@ mod tests {
 
     fn refused(source: &str) -> String {
         template(source).expect_err("the template should be refused").message
+    }
+
+    #[test]
+    fn a_link_to_a_page_keeps_its_class_for_the_mark() {
+        let read = |source| pieces(&template(source).unwrap().root.body);
+        assert_eq!(
+            read(r#"<p><a class="item" id="l" bails:page="orders?tab=a&amp;n=1">Orders</a></p>"#),
+            [
+                r#"<p><a id="l""#,
+                r#"{orders?tab=a&n=1 class=Some("item")+current disabled=false at 1:27}"#,
+                ">Orders</a></p>"
+            ]
+        );
+        assert_eq!(
+            read(r#"<a bails:page="home" bails:current-class="active on" bails:current-disabled>Home</a>"#),
+            ["<a", "{home? class=None+active on disabled=true at 1:4}", ">Home</a>"]
+        );
+    }
+
+    #[test]
+    fn a_malformed_link_to_a_page_is_refused() {
+        for (source, why) in [
+            (r#"<b bails:page="orders"></b>"#, "goes on an <a>, not on a <b>"),
+            (r#"<a bails:page="orders" href="/orders"></a>"#, "has `href`"),
+            (
+                r#"<a bails:page="orders" bails:href="/orders"></a>"#,
+                "has `bails:href`",
+            ),
+            (
+                r#"<a bails:page="orders" aria-current="page"></a>"#,
+                "has `aria-current`",
+            ),
+            (r#"<a bails:page></a>"#, "must be the name"),
+            (r#"<a bails:page="/orders"></a>"#, "must be the name"),
+            (r#"<a bails:page="orders#top"></a>"#, "must be the name"),
+            (r#"<a bails:page="orders?a=b#top"></a>"#, "must be the name"),
+            (
+                r#"<a bails:page="orders" bails:current-class=" "></a>"#,
+                "needs a class",
+            ),
+            (
+                r#"<a bails:page="orders" bails:current-disabled="no"></a>"#,
+                "takes no value",
+            ),
+            (
+                r#"<a bails:current-class="active" href="/"></a>"#,
+                "goes with a bails:page",
+            ),
+            (r#"<a bails:id="x" bails:page="orders"></a>"#, "is a PageLink"),
+            (
+                r#"<a bails:enclosure="x" bails:page="orders"><b bails:id="x"></b></a>"#,
+                "goes inside the enclosure",
+            ),
+        ] {
+            let message = refused(source);
+            assert!(message.contains(why), "{source}: {message}");
+        }
+        let message = refused(r#"<bails:head><a bails:page="orders"></a></bails:head>"#);
+        assert!(message.contains("bails:page"), "{message}");
     }
 
     #[test]
@@ -3534,7 +3742,7 @@ mod tests {
         assert_eq!(
             refused("<p bails:enclosur=\"a\"></p>"),
             "unknown attribute `bails:enclosur`: the `bails:` attributes are bails:id, bails:for, bails:enclosure, \
-             bails:href, bails:src, bails:action, bails:formaction, bails:poster, bails:keep-whitespace, \
+             bails:href, bails:src, bails:action, bails:formaction, bails:poster, bails:page, bails:current-class, bails:current-disabled, bails:keep-whitespace, \
              bails:keep-comments and bails:message-…"
         );
     }

@@ -25,7 +25,7 @@ use bails_template::template::CAPTION_TYPES;
 
 use crate::ajax::{AJAX_ATTRIBUTE, AjaxAttributes, EVENT_ATTRIBUTE_PREFIX};
 use crate::app::panics;
-use crate::app::routes::Routes;
+use crate::app::routes::{Route, Routes};
 use crate::form::{Feedback, FeedbackPanel, FormPart, PagePanels};
 use crate::given::{self, Gifts, Given};
 use crate::html::{escape, escape_owned};
@@ -33,14 +33,14 @@ use crate::html_attributes::{self, HtmlAttributes};
 use crate::lifecycle::{ComponentInfo, ComponentListener, ComponentTag, Named, tell_components};
 pub use crate::markup::Markup;
 use crate::markup::{
-    Element, ElementKind, Enclosure, HeadPart, LabelFor, Message, MessageAttribute, Node, StaticElement,
+    Element, ElementKind, Enclosure, HeadPart, LabelFor, Message, MessageAttribute, Node, PageAttribute, StaticElement,
 };
 use crate::push::Topic;
 use crate::text::Scope;
 use crate::{
-    AjaxAttributesContext, AjaxRequestListener, Announcement, Answer, Args, BoxFuture, ComponentPath, Error, ErrorKind,
-    Event, EventContext, Head, HeadItem, HtmlWriter, Language, Mode, PageContext, Params, Resource, ResourceBody,
-    ResourceContext, Result, Texts,
+    AjaxAttributesContext, AjaxRequestListener, Announcement, Answer, Args, BoxFuture, ComponentPath, DataPage, Error,
+    ErrorKind, Event, EventContext, Head, HeadItem, HtmlWriter, Language, Mode, PageContext, Params, Resource,
+    ResourceBody, ResourceContext, Result, Texts,
 };
 
 /// A piece of a page that renders HTML and may answer events.
@@ -999,6 +999,7 @@ impl<'a, S> Held<'a, S> {
                 | Node::Message(_)
                 | Node::MessageAttribute(_)
                 | Node::PathAttribute(_)
+                | Node::PageAttribute(_)
                 | Node::LabelFor(_)
                 | Node::Nonce
                 | Node::Body => {}
@@ -1953,6 +1954,69 @@ impl<'r> RenderContext<'r> {
         self.urls.push_token(topic)
     }
 
+    /// The bookmarkable URL of page `P` with `params` (#159), for the component to write into its markup, as a
+    /// [`PageLink`](crate::PageLink) does: `<a href="/orders/42">`.
+    ///
+    /// An error of kind [`Internal`](ErrorKind::Internal) when `P` is not mounted, when `params` do not fit its path,
+    /// or when the component is rendered outside an application, as by a test of the component alone.
+    pub fn url_of<P: DataPage>(&self, params: &P::Params) -> Result<String> {
+        self.page_routes()?.url_of::<P>(params)
+    }
+
+    /// Whether the page being rendered is `P` with `params` (#159), so a link to it is the current one of its menu: its
+    /// [URL](Self::page_url) has the same path, and every query parameter `params` write, with the same value. The page
+    /// may have more: `/orders` is the page shown at `/orders?sort=date`. An error as for [`url_of`](Self::url_of).
+    pub fn shows<P: DataPage>(&self, params: &P::Params) -> Result<bool> {
+        let routes = self.page_routes()?;
+        let (route, written) = routes.written_of::<P>(params)?;
+        self.current_link(routes, route, written).map(|(_, current)| current)
+    }
+
+    /// The URL of page `P` with `params`, and whether the page being rendered is that one, or `P` with any parameters
+    /// when `any_params` (#159).
+    pub(crate) fn link_to<P: DataPage>(&self, params: &P::Params, any_params: bool) -> Result<(String, bool)> {
+        let routes = self.page_routes()?;
+        let (route, written) = routes.written_of::<P>(params)?;
+        let (url, current) = self.current_link(routes, route, written)?;
+        let any = any_params
+            && crate::current::request().is_some_and(|request| request.page() == Some(std::any::type_name::<P>()));
+        Ok((url, current || any))
+    }
+
+    /// Writes the attributes of a template's `bails:page` (#159) into `out`, for a component that writes the nodes of
+    /// its markup itself. An error that says where the template wrote it, as for [`url_of`](Self::url_of).
+    pub fn write_page_attribute(&self, link: &PageAttribute, out: &mut HtmlWriter) -> Result<()> {
+        let (url, current) = self.page_link(link)?;
+        link.write(out, &url, current);
+        Ok(())
+    }
+
+    /// The URL of a template's `bails:page`, and whether the page being rendered is that one (#159).
+    fn page_link(&self, link: &PageAttribute) -> Result<(String, bool)> {
+        self.page_routes()
+            .and_then(|routes| {
+                let (route, written) = routes.written_of_name(link.page(), link.query())?;
+                self.current_link(routes, route, written)
+            })
+            .map_err(|error| Error::new(error.kind(), format!("at {}: {}", link.location(), error.message())))
+    }
+
+    /// The URL of the page at `route` that writes `written`, and whether the page being rendered is at it.
+    fn current_link(&self, routes: &Routes, route: &Route, written: String) -> Result<(String, bool)> {
+        let url = routes.mapped(route, written.clone())?;
+        let current = crate::app::routes::is_shown(&written, &url, self.page_url());
+        Ok((url, current))
+    }
+
+    fn page_routes(&self) -> Result<&'r Routes> {
+        self.routes.ok_or_else(|| {
+            Error::new(
+                ErrorKind::Internal,
+                "the URLs of pages are known only in an application's pages",
+            )
+        })
+    }
+
     /// The URL of resource `R` with `params` (#26), for the component to write into its markup:
     /// `<img src="/photos/42">`.
     ///
@@ -2365,7 +2429,7 @@ impl<'r> RenderContext<'r> {
                                 ));
                             }
                             // The template's reader refuses them in a <bails:head>.
-                            Node::LabelFor(_) | Node::Body => {}
+                            Node::PageAttribute(_) | Node::LabelFor(_) | Node::Body => {}
                             Node::Enclosure(enclosure) => {
                                 return Err(Error::new(
                                     ErrorKind::Internal,
@@ -2438,6 +2502,10 @@ impl<'r> RenderContext<'r> {
                 Node::PathAttribute(attribute) => {
                     let url = self.url_of_path(attribute.path())?;
                     self.out.attribute(attribute.name(), &url);
+                }
+                Node::PageAttribute(link) => {
+                    let (url, current) = self.page_link(link)?;
+                    link.write(&mut self.out, &url, current);
                 }
                 Node::Enclosure(enclosure) => {
                     self.render_enclosure(enclosure, markup, children, state, None)?;

@@ -87,7 +87,7 @@ pub use code_editor::{CodeEditorPage, KeptNotes, KeptSample, KeptSamples, KeptSe
 pub use crud::CrudPage;
 pub use date_picker::DatePickerPage;
 pub use desktop::{DesktopPage, Office};
-pub use double_submit::DoubleSubmitPage;
+pub use double_submit::{DoubleSubmitPage, Protections};
 pub use downloads::DownloadsPage;
 pub use dropdown::DropdownPage;
 pub use forms::FormsPage;
@@ -331,6 +331,10 @@ pub fn texts() -> Texts {
         .add_template("json_grid", "de", include_str!("../texts/de/json_grid.ftl"))
         .add_template("json_grid", "es", include_str!("../texts/es/json_grid.ftl"))
         .add_template("json_grid", "fr", include_str!("../texts/fr/json_grid.ftl"))
+        .add_template("user_fields", "en", include_str!("../texts/en/user_fields.ftl"))
+        .add_template("user_fields", "de", include_str!("../texts/de/user_fields.ftl"))
+        .add_template("user_fields", "es", include_str!("../texts/es/user_fields.ftl"))
+        .add_template("user_fields", "fr", include_str!("../texts/fr/user_fields.ftl"))
         .add_template("json_list", "en", include_str!("../texts/en/json_list.ftl"))
         .add_template("json_list", "de", include_str!("../texts/de/json_list.ftl"))
         .add_template("json_list", "es", include_str!("../texts/es/json_list.ftl"))
@@ -386,6 +390,9 @@ pub struct Kept {
     pub notes: Option<KeptNotes>,
     /// The code editor page's settings in JSON, and how they are saved.
     pub settings: Option<KeptSettings>,
+    /// What the user changed of the address book's contacts.
+    #[serde(default)]
+    pub contacts: contacts::ContactChanges,
     /// The name of the visitor, whose images and files the rich text editor page keeps apart.
     #[serde(default)]
     pub visitor: String,

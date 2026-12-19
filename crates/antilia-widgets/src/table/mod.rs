@@ -3206,18 +3206,24 @@ where
         };
         let out = cx.out();
         out.markup("<div class=\"ant-data-table-actions\">");
-        for ((action, _), label) in self.navigating.toolbar.iter().zip(&labels) {
-            out.markup("<span><button type=\"button\" class=\"ant-data-table-action ant-data-table-icon-action\"");
-            out.attribute("data-dt-action", action.name());
-            out.attribute("title", label);
-            out.attribute("aria-label", label);
-            if !enabled {
-                out.markup(" aria-disabled=\"true\"");
+        let write_actions = |out: &mut HtmlWriter, last: bool| {
+            for ((action, _), label) in self.navigating.toolbar.iter().zip(&labels) {
+                if action.is_last() != last {
+                    continue;
+                }
+                out.markup("<span><button type=\"button\" class=\"ant-data-table-action ant-data-table-icon-action\"");
+                out.attribute("data-dt-action", action.name());
+                out.attribute("title", label);
+                out.attribute("aria-label", label);
+                if !enabled {
+                    out.markup(" aria-disabled=\"true\"");
+                }
+                out.markup(">");
+                action.icon().write(out);
+                out.markup("</button></span>");
             }
-            out.markup(">");
-            action.icon().write(out);
-            out.markup("</button></span>");
-        }
+        };
+        write_actions(out, false);
         if let Some((title, apply)) = chooser {
             write_chooser(out, &layout.chooser, &title, &apply, enabled, self.pushed.is_some());
         }
@@ -3235,6 +3241,7 @@ where
             format.icon().write(out);
             out.markup("</a></span>");
         }
+        write_actions(out, true);
         if let Some((count, clear)) = count {
             out.markup("<span class=\"ant-data-table-selection-count\"><span role=\"status\">");
             out.text(&count);
@@ -3944,6 +3951,7 @@ pub(crate) fn template(column: &Markup, cx: &RenderContext<'_>) -> Result<String
             Node::Message(message) => out.text(&cx.text(message.key())?),
             Node::MessageAttribute(attribute) => out.attribute(attribute.name(), &cx.text(attribute.message().key())?),
             Node::PathAttribute(attribute) => out.attribute(attribute.name(), &cx.url_of_path(attribute.path())?),
+            Node::PageAttribute(link) => cx.write_page_attribute(link, &mut out)?,
             _ => {
                 return Err(Error::new(
                     ErrorKind::Internal,

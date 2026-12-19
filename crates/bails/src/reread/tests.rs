@@ -163,6 +163,9 @@ fn write_body(body: &[Node], out: &mut String) {
             Node::PathAttribute(attribute) => {
                 out.push_str(&format!(" {}=<{}>", attribute.name(), attribute.path()));
             }
+            Node::PageAttribute(attribute) => {
+                out.push_str(&format!(" page=<{}?{}>", attribute.page(), attribute.query()));
+            }
             Node::Body => out.push_str("<body>"),
             Node::LabelFor(_) | Node::Nonce => {}
         }
@@ -174,6 +177,23 @@ fn checked(source: &'static Source, k: usize, poll: Duration) -> std::result::Re
     check(source.roots()[k], poll)
         .map(written)
         .map_err(|error| error.to_string())
+}
+
+#[test]
+fn a_changed_link_to_a_page_is_read_on_the_next_render() {
+    let dir = Crate::new();
+    dir.write("home.html", "<a bails:page=\"orders\">Orders</a>");
+    let (source, _) = dir.template("home.html", &["home.html"], &[]);
+    assert_eq!(
+        checked(source, 0, Duration::ZERO).unwrap(),
+        "<a page=<orders?>>Orders</a>"
+    );
+
+    dir.write("home.html", "<a bails:page=\"orders?tab=open\">Open orders</a>");
+    assert_eq!(
+        checked(source, 0, Duration::ZERO).unwrap(),
+        "<a page=<orders?tab=open>>Open orders</a>"
+    );
 }
 
 #[test]

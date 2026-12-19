@@ -8,7 +8,8 @@
 
 use antilia_widgets::crud::{Changed, Columns, Crud, CrudState, DELETE_ACTION, EDIT_ACTION, NEW_ACTION, Write};
 use antilia_widgets::table::{
-    ACTION_EVENT, Column, ROWS_PER_PAGE_ACTION, Reading, Selection, TOP_CALL, TableData, link_event,
+    ACTION_EVENT, Column, PLUS, ROWS_PER_PAGE_ACTION, Reading, Selection, TOP_CALL, TableData, ToolbarAction,
+    link_event,
 };
 use antilia_widgets::{Icon, Notifications, Placement, WidgetTextsExt, WidgetsExt, fields};
 use bails::data::{Identifiable, InRequest, MemoryCrud, Versioned};
@@ -96,7 +97,7 @@ fn crud(per_page: u64) -> Box<dyn Component<View>> {
 /// The panel, its search and «New» in the table's navigation when `grid`, as Advanced Widgets' grids show them, with
 /// the rows a page shows chosen and the rows selected.
 fn crud_shown(per_page: u64, grid: bool) -> Box<dyn Component<View>> {
-    crud_built(per_page, grid, None, false, false, None)
+    crud_built(per_page, grid, None, false, false, None, false)
 }
 
 /// The panel, floating as `floating` says, its rows JSON (#455) when `json`, «Edit» and «New» icons and the actions
@@ -108,6 +109,7 @@ fn crud_built(
     json: bool,
     icons: bool,
     permits: Option<fn(Write) -> bool>,
+    own_last: bool,
 ) -> Box<dyn Component<View>> {
     let mut shop = ShopView {
         notifications: Notifications::new(),
@@ -120,7 +122,12 @@ fn crud_built(
         .rows_per_page(per_page)
         .with_children(shop_view::Products {
             columns: Columns::new(shop_view::products::Columns {
-                name: Column::new(fields!(Product: name)).sortable("name"),
+                // A column to choose, for the column chooser.
+                name: if own_last {
+                    Column::new(fields!(Product: name)).sortable("name").hideable()
+                } else {
+                    Column::new(fields!(Product: name)).sortable("name")
+                },
                 price: Column::new(fields!(Product: price)).sortable("price"),
             }),
             form: Container::new(shop_view::products::Form {
@@ -169,6 +176,17 @@ fn crud_built(
     }
     if icons {
         shop.products = shop.products.action_icon(NEW_ACTION, Icon::font("fa-solid fa-star"));
+    }
+    if own_last {
+        shop.products = shop
+            .products
+            .row_action("copy", PLUS, |_: &mut View, _: &Product, _| {})
+            .table(|table| {
+                table
+                    .column_chooser()
+                    .toolbar_action(ToolbarAction::new("print", "copy", PLUS), |_: &mut View, _| {})
+            })
+            .own_actions_last();
     }
     Box::new(shop.on_announce(|changed: &Changed<Product>, page: &mut View, cx| {
         page.changes.push(match changed {
@@ -246,7 +264,15 @@ impl DataPage for EditorShopPage {
     }
 
     fn build(_page: &View) -> Box<dyn Component<View>> {
-        crud_built(PER_PAGE, false, None, false, false, Some(|write| write == Write::Edit))
+        crud_built(
+            PER_PAGE,
+            false,
+            None,
+            false,
+            false,
+            Some(|write| write == Write::Edit),
+            false,
+        )
     }
 }
 
@@ -292,7 +318,30 @@ impl DataPage for IconShopPage {
     }
 
     fn build(_page: &View) -> Box<dyn Component<View>> {
-        crud_built(PER_PAGE, true, None, true, true, None)
+        crud_built(PER_PAGE, true, None, true, true, None, false)
+    }
+}
+
+/// The panel whose own actions come after the application's (#1059).
+struct OwnLastShopPage;
+
+impl DataPage for OwnLastShopPage {
+    type Params = ();
+    type State = Shop;
+    type Data = Shown;
+
+    async fn init(_params: (), _cx: &PageContext<'_>) -> Result<Shop> {
+        Ok(Shop::default())
+    }
+
+    async fn load(shop: &Shop, cx: &PageContext<'_>) -> Result<Shown> {
+        Ok(Shown {
+            products: shop.products.rows(&PRODUCTS, PER_PAGE, cx).await?,
+        })
+    }
+
+    fn build(_page: &View) -> Box<dyn Component<View>> {
+        crud_built(PER_PAGE, true, None, false, false, None, true)
     }
 }
 
@@ -315,7 +364,7 @@ impl DataPage for JsonShopPage {
     }
 
     fn build(_page: &View) -> Box<dyn Component<View>> {
-        crud_built(PER_PAGE, false, None, true, false, None)
+        crud_built(PER_PAGE, false, None, true, false, None, false)
     }
 }
 
@@ -337,7 +386,7 @@ impl DataPage for FloatingShopPage {
     }
 
     fn build(_page: &View) -> Box<dyn Component<View>> {
-        crud_built(PER_PAGE, false, Some(Placement::Page), false, false, None)
+        crud_built(PER_PAGE, false, Some(Placement::Page), false, false, None, false)
     }
 }
 
@@ -423,6 +472,7 @@ const TEXTS: &str = "
 name = Name
 price = Price
 price-zero = A product has a price.
+copy = Copy
 ";
 
 fn app() -> App {
@@ -441,6 +491,7 @@ fn app() -> App {
         .mount::<FloatingShopPage>("/floating")
         .mount::<JsonShopPage>("/json")
         .mount::<IconShopPage>("/icons")
+        .mount::<OwnLastShopPage>("/own-last")
         .mount::<ShopInFormPage>("/order")
         .texts(texts)
         .widgets()
@@ -1024,6 +1075,27 @@ async fn the_page_hears_the_search_of_the_toolbar_and_of_the_navigation() {
             }
         }
     }
+}
+
+#[tokio::test]
+async fn the_panels_own_actions_come_after_the_applications_when_it_says_so() {
+    let mut tester = Tester::new(app()).with_extension(store());
+    tester.start::<OwnLastShopPage>(()).await;
+    tester.assert_status(StatusCode::OK);
+    let place = |what: &str| {
+        let html = tester.html();
+        html.find(what).unwrap_or_else(|| panic!("no {what} in {html}"))
+    };
+    let action = |name: &str| place(&format!("data-dt-action=\"{name}\""));
+    assert!(action("print") < place("ant-data-table-column-chooser"));
+    assert!(place("ant-data-table-column-chooser") < action(NEW_ACTION));
+    assert!(action("copy") < action(EDIT_ACTION));
+    assert!(action(EDIT_ACTION) < action(DELETE_ACTION));
+
+    tester
+        .fire_with("products:table", ACTION_EVENT, &[("action", NEW_ACTION), ("key", "")])
+        .await;
+    assert!(is_open(&tester, "products:edit"));
 }
 
 // Without JavaScript.
