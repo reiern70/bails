@@ -32,7 +32,7 @@ pub static SAMPLES: [Sample; 6] = [
     },
     Sample {
         key: "typescript",
-        name: "shapes.ts",
+        name: "readings.ts",
         language: CodeLanguage::TypeScript,
         text: TYPESCRIPT,
     },
@@ -50,7 +50,7 @@ pub static SAMPLES: [Sample; 6] = [
     },
     Sample {
         key: "log",
-        name: "server.log",
+        name: "shop.log",
         language: CodeLanguage::Page(Cow::Borrowed("log")),
         text: LOG,
     },
@@ -66,17 +66,13 @@ impl Sample {
 const JAVA: &str = r#"package com.example.shop;
 
 import java.math.BigDecimal;
-import java.util.ArrayList;
 import java.util.List;
 
 /**
- * An order: its lines and what they come to.
+ * An order: its lines, and what they come to.
  */
-public class Order
+public record Order(String customer, List<Line> lines)
 {
-    private final List<Line> lines = new ArrayList<>();
-
-    /** A line: a product, how many of it and its price. */
     public record Line(String product, int quantity, BigDecimal price)
     {
         BigDecimal total()
@@ -85,169 +81,155 @@ public class Order
         }
     }
 
-    public Order add(String product, int quantity, BigDecimal price)
-    {
-        if (quantity <= 0)
-        {
-            throw new IllegalArgumentException("a line orders one at least");
-        }
-        lines.add(new Line(product, quantity, price));
-        return this;
-    }
-
     public BigDecimal total()
     {
-        return lines.stream().map(Line::total).reduce(BigDecimal.ZERO, BigDecimal::add);
+        return lines.stream()
+            .map(Line::total)
+            .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    public boolean isEmpty()
+    {
+        return lines.isEmpty(); // nothing ordered yet
     }
 }
 "#;
 
-const JAVASCRIPT: &str = r#"// Counts the words of a text and tells the most frequent ones.
-export function countWords(text) {
+const JAVASCRIPT: &str = r#"// Counts the words of a text, the most frequent first.
+export function countWords(text, top = 5) {
     const counts = new Map();
-    for (const word of text.toLowerCase().match(/[\p{L}']+/gu) ?? []) {
+    for (const word of text.toLowerCase().match(/\p{L}+/gu) ?? []) {
         counts.set(word, (counts.get(word) ?? 0) + 1);
     }
-    return counts;
-}
-
-export function mostFrequent(text, howMany = 3) {
-    return [...countWords(text)]
+    return [...counts]
         .sort(([, a], [, b]) => b - a)
-        .slice(0, howMany)
-        .map(([word, count]) => `${word} (${count})`);
+        .slice(0, top)
+        .map(([word, count]) => `${word}: ${count}`);
 }
 
-console.log(mostFrequent('the cat and the hat and the bat'));
+console.log(countWords('the cat and the hat and the bat'));
 "#;
 
-const TYPESCRIPT: &str = r#"interface Point {
-    readonly x: number;
-    readonly y: number;
+const TYPESCRIPT: &str = r#"/** A temperature, in the unit it was measured in. */
+interface Reading {
+    value: number;
+    unit: 'C' | 'F';
+    at: Date;
 }
 
-type Shape =
-    | { kind: 'circle'; centre: Point; radius: number }
-    | { kind: 'rectangle'; corner: Point; width: number; height: number };
+export function toCelsius(reading: Reading): number {
+    return reading.unit === 'C' ? reading.value : (reading.value - 32) * 5 / 9;
+}
 
-/** The area of a shape. */
-export function area(shape: Shape): number {
-    switch (shape.kind) {
-        case 'circle':
-            return Math.PI * shape.radius ** 2;
-        case 'rectangle':
-            return shape.width * shape.height;
+export function average(readings: readonly Reading[]): number | null {
+    if (!readings.length) {
+        return null;
     }
+    const sum = readings.reduce((total, each) => total + toCelsius(each), 0);
+    return Math.round(sum / readings.length * 10) / 10;
 }
-
-const shapes: Shape[] = [
-    { kind: 'circle', centre: { x: 0, y: 0 }, radius: 2 },
-    { kind: 'rectangle', corner: { x: 1, y: 1 }, width: 3, height: 4 },
-];
-console.log(shapes.map(area).reduce((sum, each) => sum + each, 0).toFixed(2));
 "#;
 
 const JSON: &str = r#"{
-    "name": "shop",
+    "name": "shop-front",
     "version": "1.4.0",
     "private": true,
     "scripts": {
-        "build": "tsc -p .",
-        "test": "node --test"
+        "build": "vite build",
+        "test": "vitest run"
     },
     "dependencies": {
-        "decimal.js": "^10.4.3"
+        "@antilia/react": "^1.0.0",
+        "react": "^19.0.0"
     },
-    "engines": {
-        "node": ">=20"
-    }
+    "browserslist": ["defaults", "not dead"],
+    "sideEffects": false
 }
 "#;
 
-const MARKDOWN: &str = r#"# Shop
+const MARKDOWN: &str = r#"# Shop front
 
-A small shop: **orders**, their *lines* and what they come to.
+A **small** shop, built with *Bails Widgets*.
 
 ## Getting started
 
-1. Install the dependencies.
-2. Run the tests.
+1. Install the dependencies: `npm install`
+2. Run it: `npm run dev`
+3. Open [the shop](http://localhost:5173)
+
+## An order in Java
 
 ```java
-Order order = new Order().add("Tea", 2, new BigDecimal("3.50"));
+Order order = new Order("Ada", List.of(new Line("tea", 2, price)));
+BigDecimal total = order.total();
 ```
 
-| Product | Price |
-| ------- | ----: |
-| Tea     |  3.50 |
-| Coffee  |  4.20 |
+## Its settings
 
-- [x] Orders
-- [ ] Invoices
+```json
+{ "currency": "EUR", "taxes": true }
+```
 
-> Prices are in euros.
+> Fenced code blocks take the grammar of their language.
 "#;
 
-const LOG: &str = r#"2026-12-09 09:14:02.118 INFO  [main] Shop starting on port 8080
-2026-12-09 09:14:02.731 DEBUG [main] Loaded 42 products from "products.json"
-2026-12-09 09:14:03.005 INFO  [main] Shop started in 887 ms
-2026-12-09 09:20:41.552 WARN  [worker-3] Order 1187 took 1250 ms to price
-2026-12-09 09:21:07.904 ERROR [worker-1] Order 1190 failed: "card declined"
-IllegalStateException: payment refused
-    at com.example.shop.Payments.charge(Payments.java:88)
-    at com.example.shop.Orders.pay(Orders.java:41)
-2026-12-09 09:21:08.010 INFO  [worker-1] Order 1190 put back in the basket
+const LOG: &str = r#"2026-10-14 08:12:03.114 INFO  [main] Starting the shop on port 8080
+2026-10-14 08:12:04.502 INFO  [main] Connected to "jdbc:postgresql://db/shop"
+2026-10-14 08:13:17.020 WARN  [http-3] Slow request: GET /orders took 1840 ms
+2026-10-14 08:14:45.866 ERROR [http-7] Order 4711 failed: IllegalStateException
+2026-10-14 08:14:45.867 DEBUG [http-7] Rolled back the transaction
+2026-10-14 08:15:00.000 INFO  [scheduler] Sent 12 confirmation emails
 "#;
 
 /// The files the third case opens in tabs: the keys of their samples.
 pub const FILES: [&str; 4] = ["java", "javascript", "json", "markdown"];
 
 /// The name of the notes in Markdown the second case shows beside their preview.
-pub const NOTES_NAME: &str = "CHANGES.md";
+pub const NOTES_NAME: &str = "NOTES.md";
 
 /// The notes in Markdown, as the page starts them.
-pub const NOTES: &str = r#"# What changed
+pub const NOTES: &str = r#"# Release notes
 
-The **orders** page now shows *each line* as it is typed: write on the left, read on the
-right, and open [the other demos](/) in a new tab.
+The **shop** now shows *what you type* as you type it: edit on the left, read on the
+right, and find [the other demos](./) in a new tab.
 
-## In this release
+## What changed
 
-- [x] Orders total themselves as they are typed
-- [x] A ~~printed~~ live preview of the notes
-- [ ] Discounts per customer, next time
+- [x] A code editor, in any language
+- [x] Markdown with a ~~separate~~ live preview
+- [ ] Coffee, still to do
 
-| Part | Before | Now |
-|:--|:-:|--:|
-| Totals | on save | as you type |
-| Preview | none | beside the text |
+| Widget | Light | Dark | Phone |
+|:--|:-:|:-:|:-:|
+| Code editor | ✓ | ✓ | ✓ |
+| Preview | ✓ | ✓ | ✓ |
 
-## Totalling an order
+## The total of an order
 
 ```java
-BigDecimal total = lines.stream()
+BigDecimal total = order.lines().stream()
     .map(Line::total)
     .reduce(BigDecimal.ZERO, BigDecimal::add);
 ```
 
-> Markup such as <em>this</em> shows as text: the preview never runs what it shows.
+> HTML such as <b>this</b> shows as text: the preview never runs what it shows.
 
 ---
 
-1. Write on the left
+1. Edit on the left
 2. Read on the right
 3. Save with `Ctrl+S`
 
-## In step with the editor
+## Keeping the preview in step
 
-Tick *Keep the preview in step* and the preview follows where you are: move the cursor,
-type or scroll the notes, and the matching part of the preview comes into view. Untick it,
-and each side scrolls on its own.
+Tick *Keep the preview in step* and the preview follows the place you are at: move the
+cursor, type or scroll the editor, and the part of the preview it matches comes into view.
+Untick it, and each side scrolls on its own.
 
-### When the notes grow
+### In a long text
 
-The longer the notes, the more it helps: on its own the preview often shows another part than
-the one being written; in step, the heading you write under stays in sight beside you.
+The longer the notes, the more it helps: on its own, the preview often shows another part
+than the one being edited; in step, the heading you write under stays in sight beside you.
 "#;
 
 /// The name of the settings in JSON the fourth case checks as the user leaves them.
@@ -255,16 +237,16 @@ pub const SETTINGS_NAME: &str = "settings.json";
 
 /// The settings in JSON, as the page starts them.
 pub const SETTINGS: &str = r#"{
-    "theme": "harbour",
+    "theme": "ocean",
     "editor": {
         "tabSize": 4,
-        "wrap": false,
+        "lineWrapping": false,
         "languages": ["java", "json", "markdown"]
     },
-    "saveOnLeave": true,
+    "autosave": true,
     "recent": [
-        { "file": "Order.java", "line": 18 },
-        { "file": "package.json", "line": 2 }
+        { "file": "Order.java", "line": 12 },
+        { "file": "package.json", "line": 3 }
     ]
 }
 "#;
