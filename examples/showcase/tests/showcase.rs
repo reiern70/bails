@@ -1058,12 +1058,15 @@ async fn an_invoice_is_issued_once_however_it_is_sent() {
             .element("form:errors")
             .unwrap()
             .html()
-            .contains("must be between"),
+            .contains("must be at least 0.01"),
         "{}",
         tester.element("form:errors").unwrap().html()
     );
+    assert!(!notifications(&tester).contains("must be at least 0.01"));
+
+    tester.fire_with("form:amount", "change", &[("amount", "0")]).await;
     assert!(
-        notifications(&tester).contains("must be between"),
+        notifications(&tester).contains("must be at least 0.01"),
         "{}",
         notifications(&tester)
     );

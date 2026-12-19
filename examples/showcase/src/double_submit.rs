@@ -135,7 +135,8 @@ impl Page for DoubleSubmitPage {
                     .required(),
                 amount: TextField::new(bails::lens!(Invoices => amount))
                     .required()
-                    .validator(Range::between(Decimal::new(1, 2), Decimal::new(99_999_999, 2)))
+                    .validator(Range::min(Decimal::new(1, 2)))
+                    .validator(Range::max(Decimal::new(99_999_999, 2)))
                     .on_update("change", |_: &mut Invoices, cx| {
                         thread::sleep(CHECKING);
                         cx.add("form:total");
@@ -165,10 +166,8 @@ impl Page for DoubleSubmitPage {
                 })
                 .drawn_as_button(|_: &Invoices| ButtonOptions::default().variant(ButtonVariant::Primary)),
             })
-            .on_error(|_: &mut Invoices, cx| {
-                cx.add("form");
-                cx.add("notifications");
-            }),
+            // the form lists them, so no notification tells them again
+            .on_error(|_: &mut Invoices, cx| cx.add("form")),
             issued: Container::new(double_submit_view::Issued {
                 none: Container::empty().visible_when(|invoices: &Invoices| invoices.issued.is_empty()),
                 table: Container::new(double_submit_view::issued::Table {
