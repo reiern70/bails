@@ -77,6 +77,7 @@ impl Invoices {
 /// What the page's address says: `?veil=off` for the page without its veil.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Protections {
+    /// `off` for the page without its veil.
     pub veil: Option<String>,
 }
 
