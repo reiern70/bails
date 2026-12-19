@@ -177,9 +177,11 @@ const THEME = EditorView.theme({
 	'.cm-gutters': {
 		backgroundColor: 'var(--antilia-code-editor-gutter-background)',
 		color: 'var(--antilia-code-editor-gutter-text)',
-		border: 'none'
+		border: 'none',
+		borderRight: '1px solid var(--antilia-code-editor-border)'
 	},
 	'.cm-activeLine, .cm-activeLineGutter': { backgroundColor: 'var(--antilia-code-editor-active-line)' },
+	'.cm-activeLineGutter': { color: 'var(--antilia-code-editor-text)' },
 	'.cm-selectionBackground': { backgroundColor: 'var(--antilia-code-editor-selection-blurred)' },
 	'&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': {
 		backgroundColor: 'var(--antilia-code-editor-selection)'

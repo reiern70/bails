@@ -3146,6 +3146,70 @@ async fn the_rich_text_editor_highlights_the_code_in_the_language_its_menu_choos
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
+async fn the_rich_text_editor_names_the_keys_of_its_tools_and_takes_them() {
+    let (_server, browser, tab) = page("/rich-text-editor").await;
+    tab.wait_for(&article_shown("<h2>Field notes from the coast</h2>"))
+        .await;
+    let editor = by_path("cases:article_case:editor_form:editor");
+    let tool = |name: &str| format!("{editor} > .antilia-rich-text-toolbar button[data-tool=\"{name}\"]");
+    for (name, title) in [
+        ("bold", "Bold (Ctrl+B)"),
+        ("superscript", "Superscript (Ctrl+Shift+.)"),
+        ("link", "Link (Ctrl+K)"),
+        ("textBackground", "Background color"),
+    ] {
+        assert_eq!(
+            tab.eval::<String>(&format!("document.querySelector({:?}).title", tool(name)))
+                .await,
+            title
+        );
+    }
+    // The article has no images and no files.
+    for name in ["images", "attachments"] {
+        assert!(
+            tab.eval::<bool>(&format!(
+                "document.querySelector({:?}).getAttribute('aria-disabled') === 'true'",
+                tool(name)
+            ))
+            .await,
+            "{name}"
+        );
+    }
+    let press = |key: &str, code: &str| {
+        format!(
+            "document.querySelector({:?}).dispatchEvent(new KeyboardEvent('keydown', {{ key: {key:?}, code: {code:?}, \
+             ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }}))",
+            format!("{editor} .antilia-rich-text-content [contenteditable]")
+        )
+    };
+    tab.click(&format!("{editor} .antilia-rich-text-content h2")).await;
+    tab.run(&press("E", "KeyE")).await;
+    tab.wait_for(&article_shown(
+        "<h2 class=\"antilia-text-center\">Field notes from the coast</h2>",
+    ))
+    .await;
+    tab.run(&press("L", "KeyL")).await;
+    tab.wait_for(&article_shown("<h2>Field notes from the coast</h2>"))
+        .await;
+    tab.run(&press(">", "Period")).await;
+    tab.wait_for(&format!(
+        "document.querySelector({:?}).getAttribute('aria-pressed') === 'true'",
+        tool("superscript")
+    ))
+    .await;
+    tab.press_ctrl("k").await;
+    tab.wait_for(&format!(
+        "document.querySelector({:?}).getAttribute('aria-expanded') === 'true'",
+        tool("link")
+    ))
+    .await;
+
+    let violations = browser.take_violations();
+    assert!(violations.is_empty(), "{violations:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "a browser test: cargo test -p bails-browser-tests -- --ignored"]
 async fn the_rich_text_editor_takes_the_page_s_own_keys_and_tells_the_outline() {
     let (_server, browser, tab) = page("/rich-text-editor").await;
     tab.wait_for(&article_shown("<h2>Field notes from the coast</h2>"))
@@ -4545,31 +4609,35 @@ async fn a_popover_opens_where_asked_closes_by_escape_and_renames_the_project() 
              bubble.getAnimations().length === 0; }})()"
         )
     };
-    tab.click(&by_path("placements:right-bottom:button")).await;
-    tab.wait_for(&open("placed")).await;
-    tab.wait_for("byPath('placed').textContent.includes('Opened right bottom')")
+    tab.click(&by_path("cases:placements_case:placements:right-bottom:button"))
+        .await;
+    tab.wait_for(&open("popover")).await;
+    tab.wait_for("byPath('popover').textContent.includes('Opened Right bottom')")
         .await;
     tab.press("Escape").await;
-    tab.wait_for(&format!("!{}", open("placed"))).await;
+    tab.wait_for(&format!("!{}", open("popover"))).await;
 
-    tab.click(&by_path("ask")).await;
+    tab.click("[bails\\:path='cases'] .antilia-tab[data-tab='rich_case'] > [role=tab]")
+        .await;
+    tab.click(&by_path("cases:rich_case:ask")).await;
     tab.wait_for(&open("status")).await;
-    tab.wait_for("byPath('status:opened').textContent === 'Once'").await;
     tab.press("Escape").await;
     tab.wait_for(&format!("!{}", open("status"))).await;
 
-    tab.click(&by_path("rename_open")).await;
+    tab.click(&by_path("cases:rich_case:rename_open")).await;
     tab.wait_for(&open("rename")).await;
-    tab.run("byPath('rename:rename_form:name').value = 'Rails'").await;
+    tab.run("byPath('rename:rename_form:name').value = 'Gemini'").await;
     tab.click(&by_path("rename:rename_form:save")).await;
     tab.wait_for(&format!(
-        "byPath('project').textContent === 'Rails' && !{}",
+        "byPath('cases:rich_case:project').textContent === 'Gemini' && !{}",
         open("rename")
     ))
     .await;
 
-    let bottom = by_path("placements:bottom-center:button");
-    pictures_in_both_themes(&tab, "popovers", Some(&bottom), &open("placed")).await;
+    tab.click("[bails\\:path='cases'] .antilia-tab[data-tab='placements_case'] > [role=tab]")
+        .await;
+    let bottom = by_path("cases:placements_case:placements:bottom-center:button");
+    pictures_in_both_themes(&tab, "popovers", Some(&bottom), &open("popover")).await;
     assert!(browser.take_violations().is_empty());
 }
 

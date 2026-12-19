@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 use crate::model::{
     Action, Check, Column, DataType, Database, EnumType, ForeignKey, Key, Relation, RelationKind, TypeKind,
@@ -86,8 +86,18 @@ pub async fn read_schema(pool: &PgPool, options: &ReadOptions) -> Result<Databas
         return Err(ReadError::NoSuchSchema(missing.clone()));
     }
 
-    let types = Types::read(pool).await?;
-    let enums = read_enums(pool, &schemas).await?;
+    // PostgreSQL writes a type, or a default, with its schema unless it finds it by the search path: here the schemas
+    // read, whatever the connection's own, so that the generator and the application it writes read the same.
+    let mut connection = pool.begin().await?;
+    sqlx::query(
+        "select set_config('search_path', coalesce((select string_agg(quote_ident(s.name), ', ' order by s.place) \
+         from unnest($1::text[]) with ordinality s(name, place)), ''), true)",
+    )
+    .bind(&schemas)
+    .execute(&mut *connection)
+    .await?;
+    let types = Types::read(&mut connection).await?;
+    let enums = read_enums(&mut connection, &schemas).await?;
 
     let rows: Vec<(i64, String, String, String, Option<String>)> = sqlx::query_as(&format!(
         "select c.oid::int8, n.nspname::text, c.relname::text, c.relkind::text, obj_description(c.oid, 'pg_class') \
@@ -98,7 +108,7 @@ pub async fn read_schema(pool: &PgPool, options: &ReadOptions) -> Result<Databas
         not_of_an_extension("pg_class", "c.oid")
     ))
     .bind(&schemas)
-    .fetch_all(pool)
+    .fetch_all(&mut *connection)
     .await?;
     let oids: Vec<i64> = rows.iter().map(|r| r.0).collect();
     let mut relations: Vec<(i64, Relation)> = rows
@@ -132,7 +142,7 @@ pub async fn read_schema(pool: &PgPool, options: &ReadOptions) -> Result<Databas
         sqlx::query_scalar("select oid::int8 from pg_class where oid = any($1::int8[]::oid[]) and reltuples > $2")
             .bind(&oids)
             .bind(LARGE)
-            .fetch_all(pool)
+            .fetch_all(&mut *connection)
             .await?;
     for oid in large {
         if let Some(&i) = index.get(&oid) {
@@ -160,7 +170,7 @@ pub async fn read_schema(pool: &PgPool, options: &ReadOptions) -> Result<Databas
          order by a.attrelid, a.attnum",
     )
     .bind(&oids)
-    .fetch_all(pool)
+    .fetch_all(&mut *connection)
     .await?;
     for (oid, name, type_oid, sql, not_null, default, identity, generated, comment) in columns {
         let Some(&i) = index.get(&oid) else { continue };
@@ -182,7 +192,7 @@ pub async fn read_schema(pool: &PgPool, options: &ReadOptions) -> Result<Databas
     )
     .bind(&schemas)
     .bind(FEW_VALUES)
-    .fetch_all(pool)
+    .fetch_all(&mut *connection)
     .await?;
     let few: HashSet<(String, String, String)> = few.into_iter().collect();
     for (_, relation) in &mut relations {
@@ -214,7 +224,7 @@ pub async fn read_schema(pool: &PgPool, options: &ReadOptions) -> Result<Databas
         column_names("con.confkey", "con.confrelid", None),
     ))
     .bind(&oids)
-    .fetch_all(pool)
+    .fetch_all(&mut *connection)
     .await?;
     for (oid, name, kind, columns, target_schema, target_table, target_columns, on_delete, on_update, definition) in
         constraints
@@ -251,7 +261,7 @@ pub async fn read_schema(pool: &PgPool, options: &ReadOptions) -> Result<Databas
         column_names("i.indkey::int2[]", "i.indrelid", Some("i.indnkeyatts")),
     ))
     .bind(&oids)
-    .fetch_all(pool)
+    .fetch_all(&mut *connection)
     .await?;
     for (oid, name, columns) in uniques {
         if let Some(&i) = index.get(&oid) {
@@ -276,7 +286,7 @@ fn action(code: &str) -> Action {
     }
 }
 
-async fn read_enums(pool: &PgPool, schemas: &[String]) -> Result<Vec<EnumType>, ReadError> {
+async fn read_enums(connection: &mut PgConnection, schemas: &[String]) -> Result<Vec<EnumType>, ReadError> {
     let rows: Vec<(String, String, Vec<String>, Option<String>)> = sqlx::query_as(&format!(
         "select n.nspname::text, t.typname::text, \
          array(select e.enumlabel::text from pg_enum e where e.enumtypid = t.oid order by e.enumsortorder), \
@@ -286,7 +296,7 @@ async fn read_enums(pool: &PgPool, schemas: &[String]) -> Result<Vec<EnumType>, 
         not_of_an_extension("pg_type", "t.oid")
     ))
     .bind(schemas)
-    .fetch_all(pool)
+    .fetch_all(&mut *connection)
     .await?;
     Ok(rows
         .into_iter()
@@ -315,7 +325,7 @@ struct TypeRow {
 struct Types(HashMap<i64, TypeRow>);
 
 impl Types {
-    async fn read(pool: &PgPool) -> Result<Self, ReadError> {
+    async fn read(connection: &mut PgConnection) -> Result<Self, ReadError> {
         type Row = (i64, String, String, String, String, i64, i64, String, Option<String>);
         let rows: Vec<Row> = sqlx::query_as(
             "select t.oid::int8, n.nspname::text, t.typname::text, t.typtype::text, t.typcategory::text, \
@@ -323,7 +333,7 @@ impl Types {
              case when t.typtype = 'd' then format_type(t.typbasetype, t.typtypmod) end \
              from pg_type t join pg_namespace n on n.oid = t.typnamespace",
         )
-        .fetch_all(pool)
+        .fetch_all(&mut *connection)
         .await?;
         Ok(Self(
             rows.into_iter()
