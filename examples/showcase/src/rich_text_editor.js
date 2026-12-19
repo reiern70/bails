@@ -49,19 +49,22 @@ const headingsOf = (doc) => {
 
 const outline = (kit) => {
     let told = null;
+    const tell = (editor) => {
+        const headings = headingsOf(editor.state.doc);
+        const now = JSON.stringify(headings);
+        if (now !== told) {
+            told = now;
+            kit.send("outline", { headings });
+        }
+    };
     return {
         extension: kit.Extension.create({
             name: "outline",
             onCreate() {
-                told = JSON.stringify(headingsOf(this.editor.state.doc));
+                tell(this.editor);
             },
             onUpdate() {
-                const headings = headingsOf(this.editor.state.doc);
-                const now = JSON.stringify(headings);
-                if (now !== told) {
-                    told = now;
-                    kit.send("outline", { headings });
-                }
+                tell(this.editor);
             },
         }),
     };

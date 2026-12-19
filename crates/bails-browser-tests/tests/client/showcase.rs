@@ -2997,9 +2997,9 @@ async fn the_code_editor_highlights_its_languages_and_the_pages_own_and_the_serv
 
     choose(&tab, "cases:editor_case:controls:language", "Log").await;
     tab.wait_for(&format!(
-        "byPath('cases:editor_case:editor_form:name')?.textContent === 'server.log' && \
+        "byPath('cases:editor_case:editor_form:name')?.textContent === 'shop.log' && \
          {}",
-        code_known("server.log, 10 lines; the cursor on line 1, column 1")
+        code_known("shop.log, 7 lines; the cursor on line 1, column 1")
     ))
     .await;
     let tokens = |kind: &str| {
@@ -3014,7 +3014,7 @@ async fn the_code_editor_highlights_its_languages_and_the_pages_own_and_the_serv
     assert!(
         tab.eval::<Vec<String>>(&tokens("number"))
             .await
-            .contains(&"2026-12-09 09:14:02.118".to_owned())
+            .contains(&"2026-10-14 08:12:03.114".to_owned())
     );
     assert!(
         tab.eval::<Vec<String>>(&tokens("typeName"))
@@ -3466,18 +3466,18 @@ async fn the_notes_preview_follows_the_files_mark_their_changes_and_the_settings
     let (_server, browser, tab) = page("/code-editor").await;
     show_case(&tab, "notes_case").await;
     tab.wait_for(&format!(
-        "{NOTES_PREVIEW}?.querySelector(':scope > h1')?.textContent === 'What changed' && \
+        "{NOTES_PREVIEW}?.querySelector(':scope > h1')?.textContent === 'Release notes' && \
          {NOTES_PREVIEW}.querySelectorAll('li.antilia-markdown-preview-task > p > input[type=checkbox][disabled]')\
          .length === 3 && \
          [...{NOTES_PREVIEW}.querySelectorAll('li.antilia-markdown-preview-task')]\
          .map((task) => `${{task.querySelector('input').checked}} ${{task.textContent}}`).join('|') === \
-         'true  Orders total themselves as they are typed|true  A printed live preview of the notes|\
-         false  Discounts per customer, next time' && \
-         {NOTES_PREVIEW}.querySelector('td.antilia-markdown-preview-right')?.textContent === 'as you type' && \
+         'true  A code editor, in any language|true  Markdown with a separate live preview|\
+         false  Coffee, still to do' && \
+         {NOTES_PREVIEW}.querySelector('td.antilia-markdown-preview-center')?.textContent === '✓' && \
          {NOTES_PREVIEW}.querySelector('pre code .tok-typeName')?.textContent === 'BigDecimal' && \
-         {NOTES_PREVIEW}.querySelector('blockquote')?.textContent.includes('<em>this</em>') && \
-         {NOTES_PREVIEW}.querySelector('blockquote em') === null && \
-         {NOTES_PREVIEW}.querySelector('a[href=\"/\"]')?.rel === 'noopener noreferrer' && \
+         {NOTES_PREVIEW}.querySelector('blockquote')?.textContent.includes('<b>this</b>') && \
+         {NOTES_PREVIEW}.querySelector('blockquote b') === null && \
+         {NOTES_PREVIEW}.querySelector('a[href=\"./\"]')?.rel === 'noopener noreferrer' && \
          {NOTES}?.classList.contains('antilia-code-editor')"
     ))
     .await;
@@ -3515,7 +3515,7 @@ async fn the_notes_preview_follows_the_files_mark_their_changes_and_the_settings
     .await;
     tab.press_ctrl("s").await;
     tab.wait_for(&format!(
-        "byPath('cases:notes_case:notes_status')?.textContent === 'Saved CHANGES.md.' && \
+        "byPath('cases:notes_case:notes_status')?.textContent === 'Saved NOTES.md.' && \
          {NOTES}.getAttribute('data-modified') === 'false'"
     ))
     .await;

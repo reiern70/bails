@@ -5178,7 +5178,7 @@ async fn the_code_editor_keeps_each_sample_in_the_session_and_says_what_the_serv
         .assert_status(StatusCode::OK)
         .assert_text(
             CODE_KNOWN,
-            "The server knows: Order.java, 38 lines; the cursor on line 1, column 1; 0 characters selected; the size \
+            "The server knows: Order.java, 31 lines; the cursor on line 1, column 1; 0 characters selected; the size \
              the page gives it; all saved.",
         )
         .assert_text(CODE_HEARD, "Type, select, scroll or resize: the server keeps it all.")
@@ -5242,10 +5242,10 @@ async fn the_code_editor_keeps_each_sample_in_the_session_and_says_what_the_serv
         .await;
     tester
         .assert_updated("cases:editor_case:editor_form")
-        .assert_text("cases:editor_case:editor_form:name", "server.log")
+        .assert_text("cases:editor_case:editor_form:name", "shop.log")
         .assert_text(
             CODE_KNOWN,
-            "The server knows: server.log, 10 lines; the cursor on line 1, column 1; 0 characters selected; the size \
+            "The server knows: shop.log, 7 lines; the cursor on line 1, column 1; 0 characters selected; the size \
              the page gives it; all saved.",
         );
     let editor = tester
@@ -5290,7 +5290,7 @@ async fn the_code_editor_keeps_each_sample_in_the_session_and_says_what_the_serv
         .await;
     tester.assert_text(
         CODE_KNOWN,
-        "The server knows: server.log, 10 lines; the cursor on line 1, column 1; 0 characters selected; the size the \
+        "The server knows: shop.log, 7 lines; the cursor on line 1, column 1; 0 characters selected; the size the \
          page gives it; all saved.",
     );
 
@@ -6046,7 +6046,7 @@ async fn the_notes_show_beside_their_preview_which_hides_and_keeps_in_step_as_th
     tester.start::<CodeEditorPage>(()).await;
     tester
         .assert_status(StatusCode::OK)
-        .assert_text("cases:notes_case:notes_form:notes_name", "CHANGES.md")
+        .assert_text("cases:notes_case:notes_form:notes_name", "NOTES.md")
         .assert_text(
             NOTES_STATUS,
             "Type on the left, and the preview follows; the server keeps the notes and how they show.",
@@ -6059,7 +6059,7 @@ async fn the_notes_show_beside_their_preview_which_hides_and_keeps_in_step_as_th
         r#""wrap":true"#,
         r#"data-modified="false""#,
         r#"data-antilia-code-key="bails-cases:notes_case:notes_form:split:panel:first""#,
-        r#"aria-label="CHANGES.md""#,
+        r#"aria-label="NOTES.md""#,
     ] {
         assert!(editor.contains(part), "{part} in {editor}");
     }
@@ -6092,7 +6092,7 @@ async fn the_notes_show_beside_their_preview_which_hides_and_keeps_in_step_as_th
             serde_json::json!("# Changed\n")
         ]
     );
-    tester.assert_text(NOTES_STATUS, "Saved CHANGES.md.");
+    tester.assert_text(NOTES_STATUS, "Saved NOTES.md.");
 
     tester.click("cases:notes_case:notes_form:toggle_preview").await;
     let calls = tester.calls();
