@@ -554,6 +554,17 @@ impl Browser {
         .await
     }
 
+    /// Sends the form at `form` of `page` with its button, as a browser does without the client.
+    async fn submit_to(&self, page: &Answer, form: &str) -> Answer {
+        let (state, token) = (page.meta("bails-state"), page.meta("bails-token"));
+        self.post(
+            &format!("/renders?e={form}.submit"),
+            &[("bails-state", &state), ("bails-token", &token), ("save", "")],
+            &[],
+        )
+        .await
+    }
+
     /// The count of the page the answer `to` sends the browser to.
     async fn count(&self, to: &str) -> u32 {
         let page = self.get(to).await;
@@ -970,9 +981,9 @@ async fn a_form_that_refuses_a_submit_sent_twice_runs_once_and_says_so() {
         let (browser, runs, _) = app(kind, WAIT);
         let page = browser.get("/renders").await;
 
-        let first = browser.fire(&page, "refusing.submit").await;
-        let second = browser.fire(&page, "refusing.submit").await;
-        let third = browser.fire(&page, "refusing.submit").await;
+        let first = browser.submit_to(&page, "refusing").await;
+        let second = browser.submit_to(&page, "refusing").await;
+        let third = browser.submit_to(&page, "refusing").await;
 
         let made = browser.get(first.location()).await;
         assert_eq!(made.count(), 10, "{kind:?}");
@@ -992,7 +1003,7 @@ async fn a_form_that_refuses_a_submit_sent_twice_runs_once_and_says_so() {
 
         // From the page that says so, the form goes again.
         let page = browser.get(third.location()).await;
-        let again = browser.fire(&page, "refusing.submit").await;
+        let again = browser.submit_to(&page, "refusing").await;
         let again = browser.get(again.location()).await;
         assert_eq!(again.count(), 20, "{kind:?}");
         assert!(!again.body.contains(ALREADY_SENT), "{kind:?}");
@@ -1034,7 +1045,7 @@ async fn a_form_that_runs_each_submit_runs_one_sent_again_on_what_the_one_before
     for kind in KINDS {
         let (browser, runs, _) = app(kind, WAIT);
         let page = browser.get("/renders").await;
-        let send = || browser.fire(&page, "running.submit");
+        let send = || browser.submit_to(&page, "running");
 
         let (a, b, c) = tokio::join!(send(), send(), send());
 
@@ -1060,7 +1071,7 @@ async fn a_submit_sent_more_often_than_its_form_takes_runs_no_more() {
     let page = browser.get("/renders").await;
 
     for _ in 0..20 {
-        let answer = browser.fire(&page, "running.submit").await;
+        let answer = browser.submit_to(&page, "running").await;
         assert_eq!(answer.status, StatusCode::SEE_OTHER, "{}", answer.body);
     }
 
