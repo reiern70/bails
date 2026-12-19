@@ -411,10 +411,11 @@ impl Inner {
         if !parts.headers.contains_key(ORIGIN) {
             return plain(StatusCode::FORBIDDEN, "Forbidden");
         }
-        let subscribed = match self.subscribed(&parts) {
+        let mut subscribed = match self.subscribed(&parts) {
             Ok(subscribed) => subscribed,
             Err(refused) => return refused,
         };
+        subscribed.subscriber.socket = true;
         // A session the browser carries in a cookie sends its events by Ajax: other requests change that cookie.
         let events = cookie(&parts.headers, self.sessions.data_cookie()).is_none_or(str::is_empty);
         let (connection, pulse) = match self.connect(&parts, subscribed).await {

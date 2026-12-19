@@ -4768,8 +4768,13 @@ async fn shows_progress_and_takes_pushed_rows(tester: &mut Tester, table: &str, 
     tester.form(search).fill("text", "yusuf").submit().await;
     let keys = row_keys(tester, table);
     assert!(keys.len() > 1);
-    tester.connect().await;
+    let warning = "The page has no open web socket connection.";
     tester.click("push_rows").await;
+    assert!(told(tester, warning));
+    tester.connect().await;
+    tester.assert_no_push();
+    tester.click("push_rows").await;
+    assert!(!told(tester, warning));
     tester.assert_status(StatusCode::OK);
     assert!(told(
         tester,
