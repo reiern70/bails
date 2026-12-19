@@ -1,0 +1,76 @@
+# The admin demos (#864): an application per sample database, their PostgreSQL server, and the reset of the samples at
+# three in the morning (UTC). build.sh builds the images. The applications publish their ports on this machine alone,
+# for a proxy that serves them over HTTPS. A visitor signs in as `demo`, whose password is no secret; the server's
+# passwords are, and come from .env.
+
+name: bails-admin
+
+x-contained: &contained
+  restart: unless-stopped
+  init: true
+  security_opt: [no-new-privileges:true]
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+x-admin: &admin
+  <<: *contained
+  read_only: true
+  cap_drop: [ALL]
+  mem_limit: 128m
+  memswap_limit: 128m
+  pids_limit: 256
+  depends_on:
+    database:
+      condition: service_healthy
+
+services:
+  pagila:
+    <<: *admin
+    image: bails-admin-pagila
+    environment:
+      DATABASE_URL: postgres://demo:${DEMO_PASSWORD:?}@database/pagila
+      BAILS_ADMIN_USERS: demo:admin:demo
+      BAILS_ADMIN_NOTICE: "Name: demo. Password: demo. Every night the data is put back."
+    ports:
+      - 127.0.0.1:${PAGILA_PORT:-3101}:3000
+
+  adventureworks:
+    <<: *admin
+    image: bails-admin-adventureworks
+    environment:
+      DATABASE_URL: postgres://demo:${DEMO_PASSWORD:?}@database/adventureworks
+      BAILS_ADMIN_USERS: demo:admin:demo
+      BAILS_ADMIN_NOTICE: "Name: demo. Password: demo. Every night the data is put back."
+    ports:
+      - 127.0.0.1:${ADVENTUREWORKS_PORT:-3102}:3000
+
+  database:
+    <<: *contained
+    image: bails-admin-database
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      DEMO_PASSWORD: ${DEMO_PASSWORD:?}
+    mem_limit: 512m
+    volumes:
+      - samples:/var/lib/postgresql/data
+
+  reset:
+    <<: *contained
+    image: bails-admin-database
+    entrypoint: [sh, -c, 'while sleep $$((86400 - ($$(date +%s) - 10800) % 86400)); do reset.sh; done']
+    healthcheck:
+      disable: true
+    environment:
+      PGHOST: database
+      PGUSER: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD:?}
+    mem_limit: 64m
+    depends_on:
+      database:
+        condition: service_healthy
+
+volumes:
+  samples:

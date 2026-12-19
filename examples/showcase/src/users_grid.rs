@@ -3,13 +3,17 @@
 //! come from.
 
 use antilia_widgets::table::{AntiliaTable, Column, Export, ToolbarAction};
-use antilia_widgets::{Icon, NotifyExt, fields};
+use antilia_widgets::{Dropdown, Icon, NotifyExt, fields};
 use bails::form::Level;
-use bails::{Answer, Download, DownloadMode, Error, ErrorKind, EventContext, Params, Result};
+use bails::{
+    Answer, Component, Download, DownloadMode, Error, ErrorKind, EventContext, Params, Result, TextField, lens,
+    template,
+};
 
 use crate::frame::text;
 use crate::json_grid::{GridOptions, ROWS_PER_PAGE, SLOW};
-use crate::users::{User, UserRecords, exported_day};
+use crate::names;
+use crate::users::{MAX_LENGTH, User, UserRecords, countries, exported_day};
 
 /// An hourglass, the icon of the slow action.
 const HOURGLASS: Icon = Icon::svg(
@@ -50,6 +54,26 @@ where
             },
         );
     if options.count { table.selection_count() } else { table }
+}
+
+#[template("user_fields.html")]
+struct UserFields;
+
+/// The fields of the form of a user, the same in every dialog that edits one.
+pub fn fields() -> impl Component<User> {
+    UserFields {
+        first_name: TextField::new(lens!(User => first_name))
+            .required()
+            .max_length(MAX_LENGTH),
+        last_name: TextField::new(lens!(User => last_name))
+            .required()
+            .max_length(MAX_LENGTH),
+        country: Dropdown::new(lens!(User => country), |_: &User| countries())
+            .renderer((|code: &String| code.clone(), |code: &String| names::country(code)))
+            .required(),
+        city: TextField::new(lens!(User => city)).required().max_length(MAX_LENGTH),
+        address: TextField::new(lens!(User => address)).required().max_length(MAX_LENGTH),
+    }
 }
 
 /// The resource of a grid that answers a user's jCard.
@@ -146,17 +170,6 @@ pub fn phones(share: f64) -> Column<User> {
         Column::new(fields!(User: home_phone, cell_phone))
             .header("grid-phones")
             .export(|user: &User| format!("{} / {}", user.home_phone, user.cell_phone)),
-        share,
-    )
-}
-
-/// The user's progress, a bar the pushes of the grid move.
-pub fn progress(share: f64) -> Column<User> {
-    arranged(
-        Column::new(fields!(User: progress))
-            .header("grid-progress")
-            .progress_bar()
-            .export_format("0\"%\""),
         share,
     )
 }

@@ -34,18 +34,16 @@ const FORMULA_START: [char; 7] = ['=', '+', '-', '@', '\t', '\r', '\n'];
 /// The widest an Excel column is made to fit its values, in pixels.
 const WIDEST: u32 = 400;
 
-/// A tray and an arrow down into it: the icon of the CSV export.
+/// An arrow down to a line: the icon of the CSV export.
 const DOWNLOAD: Icon = Icon::svg(
-    "<svg aria-hidden=\"true\" focusable=\"false\" viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" \
-     stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 4v11 \
-     M7 10l5 5 5-5 M5 20h14\"></path></svg>",
+    "<svg aria-hidden=\"true\" focusable=\"false\" viewBox=\"0 0 24 24\" width=\"18\" height=\"18\"><path \
+     fill=\"currentColor\" d=\"M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z\"></path></svg>",
 );
 
 /// A grid of cells: the icon of the Excel export.
 const SHEET: Icon = Icon::svg(
-    "<svg aria-hidden=\"true\" focusable=\"false\" viewBox=\"0 0 24 24\" width=\"18\" height=\"18\" fill=\"none\" \
-     stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 5h16v14H4z \
-     M4 10h16 M4 15h16 M10 5v14\"></path></svg>",
+    "<svg aria-hidden=\"true\" focusable=\"false\" viewBox=\"0 0 24 24\" width=\"18\" height=\"18\"><path \
+     fill=\"currentColor\" d=\"M20 2H4c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zM8 20H4v-4h4v4zm0-6H4v-4h4v4zm0-6H4V4h4v4zm6 12h-4v-4h4v4zm0-6h-4v-4h4v4zm0-6h-4V4h4v4zm6 12h-4v-4h4v4zm0-6h-4v-4h4v4zm0-6h-4V4h4v4z\"></path></svg>",
 );
 
 /// The format of a table's export.

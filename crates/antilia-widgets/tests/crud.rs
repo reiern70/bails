@@ -689,7 +689,7 @@ async fn input_the_form_or_the_validator_refuses_keeps_the_dialog_open() {
     act(&mut tester, EDIT_ACTION, "2").await;
     assert!(is_open(&tester, "products:edit"));
     tester
-        .assert_text("products:edit:title", "Edit record")
+        .assert_text("products:edit:title", "Edit Product 02")
         .assert_value("products:edit:form:fields:name", "Product 02");
 
     tester

@@ -34,7 +34,7 @@ antilia-table-select-all = Select all { $total } rows
 antilia-table-all-selected = All { $total } rows are selected.
 antilia-table-columns = Columns
 antilia-table-apply = Apply
-antilia-table-export-csv = Export as CSV
+antilia-table-export-csv = Export to CSV
 antilia-table-export-xlsx = Export to Excel
 antilia-table-move-column = Move the column: drag it, or use the arrow keys
 antilia-table-resize-column = Resize column
@@ -368,6 +368,7 @@ antilia-crud-delete = Delete
 # The dialog that creates or edits a record, and its buttons.
 antilia-crud-new-title = New record
 antilia-crud-edit-title = Edit record
+antilia-crud-edit-title-record = Edit { $record }
 antilia-crud-save = Save
 antilia-crud-cancel = Cancel
 # The dialog that asks before deleting a record; `-record` when the application names it.
@@ -531,7 +532,7 @@ antilia-rich-text-editor-tool-code = Code
 antilia-rich-text-editor-tool-superscript = Superscript
 antilia-rich-text-editor-tool-subscript = Subscript
 antilia-rich-text-editor-tool-text-color = Text color
-antilia-rich-text-editor-tool-text-background = Highlight color
+antilia-rich-text-editor-tool-text-background = Background color
 antilia-rich-text-editor-tool-link = Link
 antilia-rich-text-editor-tool-bullet-list = Bulleted list
 antilia-rich-text-editor-tool-ordered-list = Numbered list
@@ -553,8 +554,8 @@ antilia-rich-text-editor-paragraph = Paragraph
 antilia-rich-text-editor-plain-code = Plain text
 antilia-rich-text-editor-heading = Heading { $level }
 # The menus of the colors.
-antilia-rich-text-editor-default-color = Default color
-antilia-rich-text-editor-no-background = No highlight
+antilia-rich-text-editor-default-color = Default
+antilia-rich-text-editor-no-background = None
 antilia-rich-text-editor-color-gray = Gray
 antilia-rich-text-editor-color-brown = Brown
 antilia-rich-text-editor-color-red = Red
@@ -593,8 +594,11 @@ antilia-rich-text-editor-cancel = Cancel
 antilia-rich-text-editor-toolbar = Formatting
 antilia-rich-text-editor-bubble = Formatting of the selection
 # The count below the text, its numbers filled in by the browser.
-antilia-rich-text-editor-count = Characters: { $characters } · Words: { $words }
-antilia-rich-text-editor-count-limit = Characters: { $characters } of { $limit } · Words: { $words }
+antilia-rich-text-editor-characters = { $count } characters
+antilia-rich-text-editor-character = { $count } character
+antilia-rich-text-editor-characters-of-limit = { $count } of { $limit } characters
+antilia-rich-text-editor-words = { $count } words
+antilia-rich-text-editor-word = { $count } word
 # The name of the checkbox of a task, its text filled in by the browser.
 antilia-rich-text-editor-task = Task: { $task }
 antilia-rich-text-editor-paste-lost = Part of the paste was left out: { $lost }.

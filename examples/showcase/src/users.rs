@@ -172,7 +172,7 @@ impl User {
             address: format!("{} {street}", 1 + spread(613, 180)),
             home_phone: format!("{:03}-555-{:04}", 200 + spread(431, 800), spread(9973, 10_000)),
             cell_phone: format!("{:03}-555-{:04}", 200 + spread(577, 800), spread(7907, 10_000)),
-            progress: u8::try_from(spread(37, 101)).unwrap_or_default(),
+            progress: 0,
             ..self
         }
     }
