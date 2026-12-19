@@ -103,6 +103,12 @@ async fn choose_in(tab: &Tab, select: &str, text: &str) {
 async fn the_home_page_previews_the_demo_pointed_at_and_tells_its_details() {
     let (_server, browser, tab) = page("/").await;
 
+    tab.wait_for("getComputedStyle(document.querySelector('.ws-status__live')).display !== 'none'")
+        .await;
+    assert!(
+        tab.eval::<bool>("getComputedStyle(document.querySelector('.ws-status__connecting')).display === 'none'")
+            .await
+    );
     tab.wait_for("document.querySelector('.index__preview').classList.contains('index__preview--ready')")
         .await;
     tab.wait_for("document.querySelector('.index__preview-name').textContent === 'Address Book'")

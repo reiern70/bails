@@ -193,7 +193,7 @@ async fn an_editor_writes_its_text_area_options_state_and_events() {
             r#"data-antilia-rich-text-editor="{&quot;features&quot;:[&quot;heading&quot;,&quot;bold&quot;,"#,
             r#"&quot;textAlign&quot;],&quot;colors&quot;:[&quot;antilia-color-gray&quot;,"#,
             r#"&quot;backgrounds&quot;:[&quot;antilia-background-gray&quot;,"#,
-            r#"&quot;otherSites&quot;:false,&quot;headingLevels&quot;:[1,2,3,4],&quot;limit&quot;:null,&quot;count&quot;:&quot;Characters: {0} · Words: {1}&quot;,&quot;task&quot;:&quot;Task: {0}&quot;,&quot;readOnly&quot;:false,&quot;disabled&quot;:false,&quot;spellcheck&quot;:false,&quot;language&quot;:&quot;en-GB&quot;,&quot;placeholder&quot;:null,&quot;label&quot;:null,&quot;revision&quot;:0}""#,
+            r#"&quot;otherSites&quot;:false,&quot;headingLevels&quot;:[1,2,3,4],&quot;limit&quot;:null,&quot;count&quot;:{&quot;characters&quot;:&quot;{0} characters&quot;,&quot;character&quot;:&quot;{0} character&quot;,&quot;words&quot;:&quot;{0} words&quot;,&quot;word&quot;:&quot;{0} word&quot;},&quot;task&quot;:&quot;Task: {0}&quot;,&quot;readOnly&quot;:false,&quot;disabled&quot;:false,&quot;spellcheck&quot;:false,&quot;language&quot;:&quot;en-GB&quot;,&quot;placeholder&quot;:null,&quot;label&quot;:null,&quot;revision&quot;:0}""#,
             r#"data-antilia-rich-text-state="{&quot;anchor&quot;:0,&quot;head&quot;:0,&quot;top&quot;:0,&quot;left&quot;:0}""#,
             r#"data-bails-widget=""#,
             r#"data-antilia-handle-label="Drag, or use the arrow keys, to resize the editor""#,
@@ -276,7 +276,7 @@ async fn the_toolbar_holds_the_tools_of_the_features_with_their_menus_and_forms(
             r#"data-tool="undo""#,
             r#"antilia-resizable-both"#,
             r#"&quot;features&quot;:[&quot;bold&quot;,&quot;italic&quot;,&quot;link&quot;]"#,
-            r#"&quot;limit&quot;:280,&quot;count&quot;:&quot;Characters: {0} of 280 · Words: {1}&quot;"#,
+            r#"&quot;limit&quot;:280,&quot;count&quot;:{&quot;characters&quot;:&quot;{0} of 280 characters&quot;,&quot;character&quot;:&quot;{0} of 280 characters&quot;,&quot;words&quot;:&quot;{0} words&quot;,&quot;word&quot;:&quot;{0} word&quot;}"#,
             r#"&quot;placeholder&quot;:&quot;Nothing yet&quot;,&quot;label&quot;:&quot;The notes&quot;"#,
             r#"data-antilia-min-width="240""#,
             r#"aria-label="The notes">"#,
@@ -338,7 +338,7 @@ async fn the_texts_are_in_the_language_of_the_request() {
             r#"title="Fett""#,
             ">Überschrift 2</button>",
             r#"title="Rot""#,
-            "Zeichen: {0} · Wörter: {1}",
+            "{0} Zeichen",
             "Ziehen oder die Pfeiltasten nutzen",
         ],
     );
@@ -420,11 +420,11 @@ async fn a_cleaning_that_reports_keeps_the_clean_html_and_tells_what_it_took_awa
     tester.assert_status(StatusCode::OK);
     let now = known(&tester);
     assert!(
-        now.contains(r#"| ["cleaned <h1>, <script>, href"] |"#),
+        now.contains(r#"| ["cleaned <a>, <h1>, <script>, href"] |"#),
         "the handler heard what was taken away: {now}"
     );
-    assert!(now.contains(r#"| Big<p><b>bold</b> <a>x</a></p> |"#), "{now}");
-    assert!(now.contains("notes cleaned <h1>, <script>, href"), "{now}");
+    assert!(now.contains(r#"| Big<p><b>bold</b> x</p> |"#), "{now}");
+    assert!(now.contains("notes cleaned <a>, <h1>, <script>, href"), "{now}");
     tester
         .fire_with("form:notes", CHANGE_EVENT, &[("text", "<p><em>fine</em></p>")])
         .await;

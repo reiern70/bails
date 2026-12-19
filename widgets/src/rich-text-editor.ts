@@ -131,6 +131,14 @@ const IGNORED = /[\u0000-\u0020\u007f-\u00a0\u1680\u180e\u2000-\u2029\u205f\u300
 
 type Attributes = Record<string, unknown>;
 
+/** The texts of the count under the text, `{0}` in the place of the number, each for one and for more. */
+interface CountTexts {
+	characters: string;
+	character: string;
+	words: string;
+	word: string;
+}
+
 interface Options {
 	format: 'html' | 'markdown';
 	features: Set<string>;
@@ -143,7 +151,7 @@ interface Options {
 	/** The names of the features of the page's own. */
 	extensions: string[];
 	limit: number | null;
-	count: string | null;
+	count: CountTexts | null;
 	/** What the line of a paste's loss says, `null` for no line. */
 	pasteNotice: Record<'line' | Loss, string> | null;
 	task: string | null;
@@ -251,6 +259,15 @@ function strings(value: unknown, pattern: RegExp): string[] {
 		: [];
 }
 
+/** The texts of the count, `null` for none. */
+function countTextsOf(value: unknown): CountTexts | null {
+	const given = value as Partial<Record<keyof CountTexts, unknown>> | null | undefined;
+	const { characters, character, words, word } = given ?? {};
+	return typeof characters === 'string' && typeof character === 'string' && typeof words === 'string' && typeof word === 'string'
+		? { characters, character, words, word }
+		: null;
+}
+
 function optionsOf(host: HTMLElement): Options | null {
 	const raw = parsed(host, 'data-antilia-rich-text-editor');
 	if (!raw) {
@@ -272,7 +289,7 @@ function optionsOf(host: HTMLElement): Options | null {
 		highlight: flag('highlight'),
 		extensions: strings(raw.extensions, EXTENSION_NAME),
 		limit: typeof limit === 'number' && Number.isInteger(limit) && limit > 0 ? limit : null,
-		count: text('count'),
+		count: countTextsOf(raw.count),
 		pasteNotice: pasteNoticeOf(raw.pasteNotice),
 		task: text('task'),
 		readOnly: flag('readOnly'),
@@ -1019,7 +1036,10 @@ function count(rich: RichEditor): void {
 		return;
 	}
 	const characters = counter.characters();
-	status.textContent = rich.options.count.replace('{0}', String(characters)).replace('{1}', String(counter.words()));
+	const words = counter.words();
+	const texts = rich.options.count;
+	const said = (characters === 1 ? texts.character : texts.characters).replace('{0}', String(characters));
+	status.textContent = `${said} · ${(words === 1 ? texts.word : texts.words).replace('{0}', String(words))}`;
 	status.classList.toggle('antilia-rich-text-status-full', rich.options.limit !== null && characters >= rich.options.limit);
 	status.hidden = false;
 }

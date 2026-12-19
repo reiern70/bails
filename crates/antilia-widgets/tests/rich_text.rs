@@ -84,12 +84,13 @@ fn links_go_only_to_safe_addresses_and_carry_the_policy_s_rel() {
     assert_eq!(
         cleaned.html.as_str(),
         concat!(
-            r#"<a>a</a><a>b</a><a>c</a><a>d</a><a>e</a>"#,
+            "abcde",
             r#"<a href="mailto:ana@example.com" rel="noopener noreferrer nofollow">f</a>"#,
             r#"<a href="page#top" target="_blank" rel="noopener noreferrer nofollow">g</a>"#,
         )
     );
     assert_eq!(cleaned.report.attributes().get("href"), Some(&5));
+    assert_eq!(cleaned.report.elements().get("a"), Some(&5));
     assert_eq!(cleaned.report.attributes().get("target"), Some(&1));
     assert_eq!(cleaned.report.attributes().get("rel"), None);
 }

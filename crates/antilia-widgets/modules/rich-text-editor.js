@@ -324,10 +324,13 @@ return{countName,counted,LOSSES,lossesOf,lostOf,withoutInlineAttributes};})();co
 function strings(value,pattern){return Array.isArray(value)
 ?value.filter((each)=>typeof each==='string'&&pattern.test(each)).slice(0,64)
 :[];}
+function countTextsOf(value){const given=value;const{characters,character,words,word}=given??{};return typeof characters==='string'&&typeof character==='string'&&typeof words==='string'&&typeof word==='string'
+?{characters,character,words,word}
+:null;}
 function optionsOf(host){const raw=parsed(host,'data-antilia-rich-text-editor');if(!raw){return null;}
 const flag=(name)=>raw[name]===true;const text=(name)=>(typeof raw[name]==='string'?(raw[name]):null);const limit=raw.limit;const language=text('language');return{format:raw.format==='markdown'?'markdown':'html',features:new Set(strings(raw.features,/^[a-zA-Z]{1,32}$/)),colors:strings(raw.colors,PALETTE_CLASS),backgrounds:strings(raw.backgrounds,PALETTE_CLASS),otherSites:flag('otherSites'),headingLevels:Array.isArray(raw.headingLevels)
 ?raw.headingLevels.filter((level)=>Number.isInteger(level)&&level>=1&&level<=6)
-:[],highlight:flag('highlight'),extensions:strings(raw.extensions,EXTENSION_NAME),limit:typeof limit==='number'&&Number.isInteger(limit)&&limit>0?limit:null,count:text('count'),pasteNotice:pasteNoticeOf(raw.pasteNotice),task:text('task'),readOnly:flag('readOnly'),disabled:flag('disabled'),spellcheck:typeof raw.spellcheck==='boolean'?raw.spellcheck:null,language:language!==null&&LANGUAGE.test(language)?language:null,placeholder:text('placeholder'),label:text('label'),images:imageLimits(raw.images),attachments:attachmentLimits(raw.attachments),proofread:flag('proofread'),suggesters:suggestersOf(raw.suggesters)};}
+:[],highlight:flag('highlight'),extensions:strings(raw.extensions,EXTENSION_NAME),limit:typeof limit==='number'&&Number.isInteger(limit)&&limit>0?limit:null,count:countTextsOf(raw.count),pasteNotice:pasteNoticeOf(raw.pasteNotice),task:text('task'),readOnly:flag('readOnly'),disabled:flag('disabled'),spellcheck:typeof raw.spellcheck==='boolean'?raw.spellcheck:null,language:language!==null&&LANGUAGE.test(language)?language:null,placeholder:text('placeholder'),label:text('label'),images:imageLimits(raw.images),attachments:attachmentLimits(raw.attachments),proofread:flag('proofread'),suggesters:suggestersOf(raw.suggesters)};}
 function record(value){return typeof value==='object'&&value!==null&&!Array.isArray(value)?(value):null;}
 function positive(value){return typeof value==='number'&&Number.isInteger(value)&&value>0?value:null;}
 function pasteNoticeOf(value){const raw=record(value);return raw&&['line',...LOSSES].every((name)=>typeof raw[name]==='string')
@@ -412,7 +415,7 @@ for(const item of button.parentElement?.querySelectorAll('[data-color]')??[]){if
 for(const item of rich.toolbar?.querySelectorAll('[data-command]')??[]){const can=tableCommand(editor.can().chain(),item.dataset.command??'');item.setAttribute('aria-disabled',String(!can?.run()));}
 count(rich);}
 function count(rich){const status=rich.status;const counter=rich.editor.storage.characterCount;if(!status||rich.options.count===null||!counter?.characters||!counter.words){return;}
-const characters=counter.characters();status.textContent=rich.options.count.replace('{0}',String(characters)).replace('{1}',String(counter.words()));status.classList.toggle('antilia-rich-text-status-full',rich.options.limit!==null&&characters>=rich.options.limit);status.hidden=false;}
+const characters=counter.characters();const words=counter.words();const texts=rich.options.count;const said=(characters===1?texts.character:texts.characters).replace('{0}',String(characters));status.textContent=`${said} · ${(words === 1 ? texts.word : texts.words).replace('{0}', String(words))}`;status.classList.toggle('antilia-rich-text-status-full',rich.options.limit!==null&&characters>=rich.options.limit);status.hidden=false;}
 function popupOf(button){const next=button.nextElementSibling;return next instanceof HTMLElement&&next.classList.contains('antilia-rich-text-menu')?next:null;}
 function itemsOf(popup){return Array.from(popup.querySelectorAll('.antilia-rich-text-menu-item, .antilia-rich-text-palette-color')).filter((item)=>item.getAttribute('aria-disabled')!=='true');}
 function close(rich,focusTool=false){const button=rich.open;if(!button){return;}
