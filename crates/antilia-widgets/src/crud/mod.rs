@@ -840,6 +840,9 @@ type PlacementOf<T> = dyn Fn(&T) -> Placement + Send + Sync;
 /// What runs when a row's «Edit» opens its record.
 type EditOf<T, R> = dyn Fn(&mut T, &R, &mut EventContext<'_>) + Send + Sync;
 
+/// What runs once the panel's search changed its table's filter ([`Crud::on_search`]).
+type SearchedOf<T> = dyn Fn(&mut T, &mut EventContext<'_>) + Send + Sync;
+
 /// What runs once the record's form checked its input as the user typed ([`Crud::validating`]).
 type ValidatedOf<T> = dyn Fn(&mut T, &mut EventContext<'_>) + Send + Sync;
 
@@ -895,6 +898,7 @@ pub struct Crud<T, P: Records, K = ()> {
     row_actions: Vec<&'static str>,
     icons: Vec<(&'static str, Icon)>,
     on_edit: Option<Box<EditOf<T, P::Row>>>,
+    on_search: Option<Arc<SearchedOf<T>>>,
     on_new: Arc<NewOf<T, P::Row>>,
     size: Option<DialogSize>,
     confirm_discard: bool,
@@ -965,6 +969,7 @@ where
             row_actions: Vec::new(),
             icons: vec![(EDIT_ACTION, PENCIL), (DELETE_ACTION, BIN)],
             on_edit: None,
+            on_search: None,
             on_new: Arc::new(OnceLock::new()),
             size: None,
             confirm_discard: false,
@@ -1183,6 +1188,7 @@ impl<T, P: Records, K> Crud<T, P, K> {
             row_actions: self.row_actions,
             icons: self.icons,
             on_edit: self.on_edit,
+            on_search: self.on_search,
             on_new: self.on_new,
             size: self.size,
             confirm_discard: self.confirm_discard,
@@ -1344,6 +1350,16 @@ impl<T, P: Records, K> Crud<T, P, K> {
         H: Fn(&mut T, &P::Row, &mut EventContext<'_>) + Send + Sync + 'static,
     {
         self.on_edit = Some(Box::new(handler));
+        self
+    }
+
+    /// Runs `handler` once the panel's search, in its toolbar or in its [navigation](Self::in_navigation), changed
+    /// the table's filter, with and without JavaScript: to show again what the page counts of the records found.
+    pub fn on_search<H>(mut self, handler: H) -> Self
+    where
+        H: Fn(&mut T, &mut EventContext<'_>) + Send + Sync + 'static,
+    {
+        self.on_search = Some(Arc::new(handler));
         self
     }
 
@@ -1831,30 +1847,41 @@ where
         self
     }
 
+    /// What the search does, for the panel at a path: the table keeps the records it finds, from the first page.
+    fn searched(&self) -> impl Fn(&mut T, &mut EventContext<'_>, &ComponentPath) + Send + Sync + use<T, P, K> {
+        let search = Arc::clone(&self.state);
+        let heard = self.on_search.clone();
+        move |state, cx, crud| {
+            if let Some(crud) = search.get_mut(state) {
+                let text = crud.search.trim().to_owned();
+                let mut filter = crud.table.filter().clone();
+                filter.search(&text);
+                crud.table.set_filter(filter);
+            }
+            refresh(cx, crud, search.get(state).is_some_and(CrudState::shows_groups));
+            if let Some(heard) = &heard {
+                heard(state, cx);
+            }
+        }
+    }
+
     /// The search in the table's navigation.
     fn prefix(&self) -> impl Component<T> + '_ {
-        let search = Arc::clone(&self.state);
+        let searched = self.searched();
         let text = Within::new(&self.state, |crud| Some(&crud.search), |crud| Some(&mut crud.search));
         navigation_search(
             text,
             TEXT_FIELD_MAX_LENGTH,
             self.search_look.clone(),
             move |state: &mut T, cx: &mut EventContext<'_>, table: &ComponentPath| {
-                if let Some(crud) = search.get_mut(state) {
-                    let text = crud.search.trim().to_owned();
-                    let mut filter = crud.table.filter().clone();
-                    filter.search(&text);
-                    crud.table.set_filter(filter);
-                }
-                let crud = ancestor(table, 1);
-                refresh(cx, &crud, search.get(state).is_some_and(CrudState::shows_groups));
+                searched(state, cx, &ancestor(table, 1));
             },
         )
     }
 
     /// The toolbar: the search and the button «New».
     fn toolbar(&self) -> impl Component<T> + '_ {
-        let search = Arc::clone(&self.state);
+        let searched = self.searched();
         let new = Arc::clone(&self.state);
         let fill = Arc::clone(&self.on_new);
         Container::new(crud_view::Toolbar {
@@ -1870,14 +1897,8 @@ where
             .independent()
             // The search keeps the records it finds, from the first page; the table loads them.
             .on_submit(move |state: &mut T, cx: &mut EventContext<'_>| {
-                if let Some(crud) = search.get_mut(state) {
-                    let text = crud.search.trim().to_owned();
-                    let mut filter = crud.table.filter().clone();
-                    filter.search(&text);
-                    crud.table.set_filter(filter);
-                }
                 let crud = ancestor(cx.path(), 2);
-                refresh(cx, &crud, search.get(state).is_some_and(CrudState::shows_groups));
+                searched(state, cx, &crud);
             }),
             new: look::dressed(
                 Link::new(move |state: &mut T, cx: &mut EventContext<'_>| {
